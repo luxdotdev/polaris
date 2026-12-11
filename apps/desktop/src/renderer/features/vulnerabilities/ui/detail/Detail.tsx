@@ -212,7 +212,9 @@ export const Detail = (props: DetailProps) => {
           onReopen={() => void changes.reopen()}
         />
       )}
-      {v.status === "open" ? null : <HistorySection v={v} sweeps={sweeps} />}
+      {v.status === "open" && v.lastLeadDismissal === undefined ? null : (
+        <HistorySection v={v} sweeps={sweeps} />
+      )}
       <Evidence v={v} onOpenSession={props.onOpenSession} />
       {Predicate.isTagged(v.evidence, "Proved") ? (
         <Prose title="Attack" text={v.attackScenario} />

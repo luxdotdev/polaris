@@ -9,6 +9,7 @@ import {
   Dismissal,
   LeadActor,
   LeadDismissal,
+  LeadDismissalRecord,
   SessionId,
   type Sweep,
   SweepCredit,
@@ -103,22 +104,34 @@ const credits = (now: number, sweeps: ReadonlyArray<number>, severity: Vulnerabi
   );
 
 /** A Lead's own dismissal, on the proposal of the Sweep that found it. */
-const leadDismissal = (now: number) =>
+const LEAD_STAMP = new LeadDismissal({
+  lead: new LeadActor({
+    constellationId: HARDEN,
+    sessionId: LEAD_SESSION,
+    harness: "claude",
+    model: "opus-5.5",
+  }),
+  proposedBy: SessionId.make("s-sweep-9"),
+});
+
+const leadDismissal = (now: number, hours = 18) =>
   new Dismissal({
     reason: "false-positive",
     note: "The refresh handler logs only the token's hash; checked against auth/refresh.ts:41.",
     by: Actor.cases.Client.make({}),
-    at: before(now, 18),
+    at: before(now, hours),
     imported: null,
-    lead: new LeadDismissal({
-      lead: new LeadActor({
-        constellationId: HARDEN,
-        sessionId: LEAD_SESSION,
-        harness: "claude",
-        model: "opus-5.5",
-      }),
-      proposedBy: SessionId.make("s-sweep-9"),
-    }),
+    lead: LEAD_STAMP,
+  });
+
+/** What the record keeps of the Lead's last dismissal, through a reopen. */
+export const leadRecord = (dismissal: Dismissal, reopenedAt: string | null) =>
+  new LeadDismissalRecord({
+    dismissal: LEAD_STAMP,
+    reason: dismissal.reason,
+    note: dismissal.note ?? "",
+    at: dismissal.at,
+    reopenedAt,
   });
 
 export const bookVulnerabilities = (now: number): ReadonlyArray<Vulnerability> => {
@@ -153,8 +166,13 @@ export const bookVulnerabilities = (now: number): ReadonlyArray<Vulnerability> =
     make(13, "Refresh token is written to the debug log", "medium", [8, 9], {
       status: "dismissed",
       dismissal: leadDismissal(now),
+      lastLeadDismissal: leadRecord(leadDismissal(now), null),
     }),
     make(14, "Origin check accepts any subdomain", "medium", [10]),
+    make(16, "Token form is cached by the browser", "low", [10], {
+      reopenedByUser: true,
+      lastLeadDismissal: leadRecord(leadDismissal(now, 20), before(now, 6)),
+    }),
     make(15, "Upload response lacks nosniff", "low", [11]),
   ];
 };
@@ -164,6 +182,7 @@ export const BOOK_HOMES: ReadonlyArray<readonly [number, VulnerabilityBookKey]> 
   [12, SESSION_COOKIE_KEY],
   [13, SESSION_COOKIE_KEY],
   [14, CSRF_KEY],
+  [16, CSRF_KEY],
   [15, UPLOAD_KEY],
 ];
 

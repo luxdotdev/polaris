@@ -46,8 +46,11 @@ export interface VulnerabilitiesApi {
     checkout: VulnerabilityCheckout | null,
     on: Watch<VulnerabilityFeedItem>
   ) => () => void;
-  /** The Workspace's books and Loops with their open counts. */
-  readonly books: (at: VulnerabilitiesAt) => Promise<Result<VulnerabilityBooks>>;
+  /** One page of the Workspace's books and Loops with their open counts; `cursor` is a `next`. */
+  readonly books: (
+    at: VulnerabilitiesAt,
+    cursor: string | null
+  ) => Promise<Result<VulnerabilityBooks>>;
   /** The user's own dismissal; agents can only propose one. */
   readonly dismiss: (at: VulnerabilitiesAt, input: DismissInput) => Promise<Result<Vulnerability>>;
   readonly reopen: (at: VulnerabilitiesAt, input: ReopenInput) => Promise<Result<Vulnerability>>;
@@ -68,11 +71,14 @@ export const liveVulnerabilitiesApi: VulnerabilitiesApi = {
       }
     );
   },
-  books: (at) =>
-    polaris().request("vulnerabilities.books", {
-      hostKey: at.hostKey,
-      workspaceId: at.workspaceId,
-    }),
+  books: (at, cursor) => {
+    const where = { hostKey: at.hostKey, workspaceId: at.workspaceId };
+
+    return polaris().request(
+      "vulnerabilities.books",
+      cursor === null ? where : { ...where, cursor }
+    );
+  },
   dismiss: (at, input) =>
     polaris().request("vulnerabilities.dismiss", {
       hostKey: at.hostKey,

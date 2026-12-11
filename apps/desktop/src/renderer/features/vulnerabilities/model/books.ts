@@ -7,7 +7,6 @@ import {
   openAtOrAbove,
   type SeverityCounts,
   VulnerabilityBookKey,
-  type VulnerabilityBooks,
   type VulnerabilityBookSummary,
   VulnerabilityCheckout,
   type VulnerabilityPlacement,
@@ -131,7 +130,7 @@ const removedGroups = (removed: ReadonlyArray<VulnerabilityBookSummary>): Picker
  * The picker: all checkouts, the Workspace directory, live Worktrees, removed or replaced
  * books under their Constellation, then Loops. Empty groups are left out.
  */
-export const pickerGroups = (listing: VulnerabilityBooks): ReadonlyArray<PickerGroup> => {
+export const pickerGroups = (listing: BookListing): ReadonlyArray<PickerGroup> => {
   const all = listing.books.reduce((n, b) => n + openTotal(b.open), 0);
   const workspace = listing.books.filter((b) => VulnerabilityBookKey.guards.Workspace(b.key));
 
@@ -158,13 +157,13 @@ export const pickerGroups = (listing: VulnerabilityBooks): ReadonlyArray<PickerG
 };
 
 /** The listed book for `key`, when the listing has it. */
-export const findBook = (listing: VulnerabilityBooks | null, key: VulnerabilityBookKey) =>
+export const findBook = (listing: BookListing | null, key: VulnerabilityBookKey) =>
   listing?.books.find((b) => bookId(b.key) === bookId(key)) ?? null;
 
 /** What the picker's button says for the current selection. */
 export const selectionLabel = (
   checkout: VulnerabilityCheckout,
-  listing: VulnerabilityBooks | null
+  listing: BookListing | null
 ): string =>
   Match.valueTags(checkout, {
     All: () => "All checkouts",
@@ -188,7 +187,7 @@ export const selectionLabel = (
 /** The book a selection names, when it is exactly one listed book. */
 export const selectedBook = (
   checkout: VulnerabilityCheckout,
-  listing: VulnerabilityBooks | null
+  listing: BookListing | null
 ): VulnerabilityBookSummary | null =>
   VulnerabilityCheckout.guards.Workspace(checkout) ||
   VulnerabilityCheckout.guards.Worktree(checkout)
@@ -212,7 +211,7 @@ export interface CheckoutName {
 
 export const checkoutName = (
   placement: VulnerabilityPlacement | undefined,
-  listing: VulnerabilityBooks | null
+  listing: BookListing | null
 ): CheckoutName | null => {
   if (placement === undefined) return null;
   const book = findBook(listing, placement.home);
@@ -223,3 +222,43 @@ export const checkoutName = (
     ? { name: "workspace directory", state: null }
     : { name: `worktree ${placement.home.worktreeId}`, state: null };
 };
+
+/**
+ * The listing as this Client holds it: every page and delta put in place by key. Plain, since
+ * it may hold more than one answer's `BOOKS_PAGE_MAX`.
+ */
+export interface BookListing {
+  readonly books: ReadonlyArray<VulnerabilityBookSummary>;
+  readonly loops: ReadonlyArray<LoopBookSummary>;
+  readonly booksTotal?: number | undefined;
+  readonly loopsTotal?: number | undefined;
+}
+
+const loopKey = (loop: Pick<LoopBookSummary, "constellationId" | "taskId">) =>
+  `${loop.constellationId}\u0000${loop.taskId}`;
+
+/**
+ * `page` put in place by key over `held` (ADR 0146): a feed's `Changed.books` is a delta and a
+ * listing comes a page at a time, so neither ever shrinks what is held. New entries go last.
+ */
+export const mergeListing = (held: BookListing | null, page: BookListing): BookListing => {
+  if (held === null) return page;
+  const books = new Map(held.books.map((b) => [bookId(b.key), b]));
+  const loops = new Map(held.loops.map((l) => [loopKey(l), l]));
+
+  for (const b of page.books) books.set(bookId(b.key), b);
+
+  for (const l of page.loops) loops.set(loopKey(l), l);
+
+  return {
+    books: [...books.values()],
+    loops: [...loops.values()],
+    booksTotal: page.booksTotal ?? held.booksTotal,
+    loopsTotal: page.loopsTotal ?? held.loopsTotal,
+  };
+};
+
+/** Books and Loops the Daemon counts that the held listing doesn't have yet. */
+export const unlisted = (listing: BookListing) =>
+  Math.max(0, (listing.booksTotal ?? 0) - listing.books.length) +
+  Math.max(0, (listing.loopsTotal ?? 0) - listing.loops.length);

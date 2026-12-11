@@ -2,8 +2,13 @@
  * A Loop's header in words (DESIGN.md, Constellation → Loops): the Round stepper, the exit
  * condition's chip, its last reading, and the cap-reached, exited and earlier-Round states.
  */
-import { type Severity, SEVERITY_RANK } from "@polaris/protocol";
-import { Match } from "effect";
+import {
+  DISMISSAL_REASON_LABELS,
+  DismissalReason,
+  type Severity,
+  SEVERITY_RANK,
+} from "@polaris/protocol";
+import { Match, Schema } from "effect";
 import { clock } from "../copy.ts";
 import type { TaskGlyphKind, Tone } from "../look.ts";
 import type { AttemptData, LoopData, LoopRoundData } from "../types.ts";
@@ -26,6 +31,23 @@ export type LoopReadingView =
 
 export type LoopAction = "raise-cap" | "recheck" | "end";
 
+/** One record the Loop's Lead dismissed (ADR 0146), as the count reading lists it. */
+export interface LeadDismissedView {
+  readonly id: string;
+  readonly severity: Severity;
+  /** "False positive"; a reason this Client doesn't know reads as sent. */
+  readonly reason: string;
+  /** Cut at 500 characters by the reading; the record's `lastLeadDismissal` has it whole. */
+  readonly note: string;
+  readonly reopened: boolean;
+}
+
+/** The reading's Lead dismissals; `more` counts those the reading left out. */
+export interface LeadDismissedList {
+  readonly entries: ReadonlyArray<LeadDismissedView>;
+  readonly more: number;
+}
+
 export interface LoopView {
   readonly taskId: string;
   readonly status: LoopData["status"];
@@ -41,6 +63,8 @@ export interface LoopView {
   /** "· not met" after the chip: the shown reading did not hold and the Loop is stopped. */
   readonly notMet: boolean;
   readonly reading: LoopReadingView | null;
+  /** Records the Lead dismissed to reach this reading; null when none. */
+  readonly leadDismissed: LeadDismissedList | null;
   /** The reading line's right end: "checked after C1", "rounds 4 and 5 not needed · 16:28". */
   readonly aside: string | null;
   /** The state lane's word in place of the tally; null while running. */
@@ -133,6 +157,31 @@ export const readingView = (reading: Reading, previous?: Reading | null): LoopRe
       },
     })
   );
+
+/** A count reading's Lead dismissals, with how many it left out (`leadDismissedTotal`). */
+export const leadDismissedOf = (reading: Reading | null | undefined): LeadDismissedList | null => {
+  if (reading == null) return null;
+
+  return Match.value(reading).pipe(
+    Match.tag("Count", ({ leadDismissed, leadDismissedTotal }) => {
+      const entries = leadDismissed ?? [];
+      const total = Math.max(leadDismissedTotal ?? entries.length, entries.length);
+
+      if (total === 0) return null;
+
+      return {
+        entries: entries.map((e) => ({
+          ...e,
+          reason: Schema.is(DismissalReason)(e.reason)
+            ? DISMISSAL_REASON_LABELS[e.reason]
+            : e.reason,
+        })),
+        more: total - entries.length,
+      };
+    }),
+    Match.orElse(() => null)
+  );
+};
 
 const roundOf = (loop: LoopData, round: number) => loop.rounds.find((r) => r.round === round);
 
@@ -313,6 +362,7 @@ export const loopView = (
       read?.reading == null
         ? null
         : readingView(read.reading, roundOf(loop, read.round - 1)?.reading),
+    leadDismissed: leadDismissedOf(read?.reading),
     aside: asideOf(loop, shown, read),
     state: stateOf(loop),
     glyph: glyphOf(loop),

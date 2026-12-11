@@ -2,15 +2,10 @@
  * Each Workspace's view, kept while the user moves around: the sidebar's tab, the facets, and
  * the Vulnerability and Sweep open in the detail.
  */
-import type {
-  SweepId,
-  VulnerabilityBooks,
-  VulnerabilityCheckout,
-  VulnerabilityId,
-} from "@polaris/protocol";
+import type { SweepId, VulnerabilityCheckout, VulnerabilityId } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { ALL_CHECKOUTS } from "./books.ts";
+import { ALL_CHECKOUTS, type BookListing, mergeListing } from "./books.ts";
 import { DEFAULT_FACETS, type Facets } from "./facets.ts";
 import { atKey, type VulnerabilitiesAt } from "./feed.ts";
 import type { LinkProblem } from "./intent.ts";
@@ -79,12 +74,13 @@ export const linkProblemStore = createStore<{ readonly problem: LinkProblem | nu
 export const useLinkProblem = () => useStore(linkProblemStore, (s) => s.problem);
 
 /** Each Workspace's last book listing (ADR 0146), kept across selections so the picker stays. */
-const listings = createStore<Readonly<Record<string, VulnerabilityBooks>>>(() => ({}));
+const listings = createStore<Readonly<Record<string, BookListing>>>(() => ({}));
 
-export const setListing = (at: VulnerabilitiesAt, listing: VulnerabilityBooks) =>
-  listings.setState((s) => ({ ...s, [atKey(at)]: listing }));
+/** A page or a delta of the listing, put in place by key over what is held. */
+export const setListing = (at: VulnerabilitiesAt, listing: BookListing) =>
+  listings.setState((s) => ({ ...s, [atKey(at)]: mergeListing(s[atKey(at)] ?? null, listing) }));
 
-export const useListing = (at: VulnerabilitiesAt): VulnerabilityBooks | null =>
+export const useListing = (at: VulnerabilitiesAt): BookListing | null =>
   useStore(listings, (s) => s[atKey(at)] ?? null);
 
 /** Tests and previews start each scene from nothing. */

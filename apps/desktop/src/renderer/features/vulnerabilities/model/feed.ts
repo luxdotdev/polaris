@@ -5,12 +5,12 @@
 import type {
   Sweep,
   Vulnerability,
-  VulnerabilityBooks,
   VulnerabilityFeedItem,
   VulnerabilityId,
   VulnerabilityPlacement,
   WorkspaceId,
 } from "@polaris/protocol";
+import { type BookListing, mergeListing } from "./books.ts";
 import { Match } from "effect";
 
 /** Where the view reads from: one Workspace on one Host. */
@@ -29,7 +29,7 @@ export interface VulnerabilityBook {
   /** Each record's home and other books; empty when the watch gave no selector. */
   readonly placements: ReadonlyMap<VulnerabilityId, VulnerabilityPlacement>;
   /** The Workspace's books as the last part 0 or change listed them. */
-  readonly books: VulnerabilityBooks | null;
+  readonly books: BookListing | null;
   /** Snapshot parts still to come; 0 once the snapshot is whole. */
   readonly partsRemaining: number;
 }
@@ -81,7 +81,13 @@ export const foldFeed = (book: VulnerabilityBook, item: VulnerabilityFeedItem): 
         vulnerabilities: upsert(base.vulnerabilities, list.vulnerabilities, LIVE),
         sweeps: upsert(base.sweeps, list.sweeps, () => true),
         placements: place(base.placements, list.placements),
-        books: books ?? (base === EMPTY_BOOK ? null : book.books),
+        // Part 0's listing is the first page; it replaces nothing a later page or delta added.
+        books:
+          books === undefined
+            ? base === EMPTY_BOOK
+              ? null
+              : book.books
+            : mergeListing(base.books, books),
         partsRemaining: part?.remaining ?? 0,
       };
     },
@@ -89,7 +95,8 @@ export const foldFeed = (book: VulnerabilityBook, item: VulnerabilityFeedItem): 
       vulnerabilities: upsert(book.vulnerabilities, vulnerabilities, LIVE),
       sweeps: upsert(book.sweeps, sweeps, () => true),
       placements: place(book.placements, placements),
-      books: books ?? book.books,
+      // A delta: the books and Loops that changed, put in place by key.
+      books: books === undefined ? book.books : mergeListing(book.books, books),
       partsRemaining: book.partsRemaining,
     }),
   });

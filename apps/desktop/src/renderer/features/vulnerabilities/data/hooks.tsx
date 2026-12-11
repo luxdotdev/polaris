@@ -12,7 +12,6 @@ import {
   feedValue,
   resourceOf,
 } from "@polaris/view-state";
-import { Option } from "effect";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { IpcError } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -55,6 +54,9 @@ const watches = createLatest<string>();
 /** One listing request per Workspace; a listing the feed brings supersedes it. */
 const listingRequests = createLatest<string>();
 
+/** 50 pages of 100: past that the picker says how many it doesn't list. */
+const LISTING_PAGES_MAX = 50;
+
 /** Tests start each scene with no request current. */
 export const resetRequests = () => {
   watches.clear();
@@ -73,12 +75,21 @@ export const useBookListing = (at: VulnerabilitiesAt, supported: boolean, retry 
     if (!supported) return;
     const slot = atKey({ hostKey, workspaceId });
 
-    void listingRequests
-      .run(slot, () => api.books({ hostKey, workspaceId }))
-      .then((answer) => {
-        if (Option.isSome(answer) && answer.value.ok)
-          setListing({ hostKey, workspaceId }, answer.value.value);
-      });
+    const ticket = listingRequests.begin(slot);
+
+    void (async () => {
+      let cursor: string | null = null;
+
+      for (let page = 0; page < LISTING_PAGES_MAX; page += 1) {
+        const answer = await api.books({ hostKey, workspaceId }, cursor);
+
+        if (!listingRequests.isCurrent(ticket) || !answer.ok) return;
+        setListing({ hostKey, workspaceId }, answer.value);
+        cursor = answer.value.next ?? null;
+
+        if (cursor === null) return;
+      }
+    })();
 
     return () => listingRequests.cancel(slot);
   }, [api, hostKey, workspaceId, supported, retry]);
@@ -134,9 +145,8 @@ export const useVulnerabilityBook = (
         if (!watches.isCurrent(ticket)) return;
         book = foldFeed(book, item);
 
-        if (book.books !== null && "books" in item && item.books !== undefined) {
-          listingRequests.cancel(slot);
-          setListing({ hostKey, workspaceId }, book.books);
+        if ("books" in item && item.books !== undefined) {
+          setListing({ hostKey, workspaceId }, item.books);
         }
 
         step((f) => feedValue(f, book));

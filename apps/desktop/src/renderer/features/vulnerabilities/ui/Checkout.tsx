@@ -2,11 +2,7 @@
  * Vulnerability books in the view (ADR 0146): the picker of checkouts in the sidebar, each row's
  * checkout, and the marker on a removed Worktree's book. The marker is a hairline chip, never a colour.
  */
-import {
-  VulnerabilityBookKey,
-  type VulnerabilityBooks,
-  type VulnerabilityCheckout,
-} from "@polaris/protocol";
+import { VulnerabilityBookKey, type VulnerabilityCheckout } from "@polaris/protocol";
 import {
   ChevronDownIcon,
   cn,
@@ -22,6 +18,7 @@ import {
 import { Match } from "effect";
 import { useState } from "react";
 import {
+  type BookListing,
   bookName,
   type CheckoutName,
   checkoutId,
@@ -29,6 +26,7 @@ import {
   pickerGroups,
   selectionLabel,
   stateWord,
+  unlisted,
 } from "../model/books.ts";
 
 export const StateMarker = ({
@@ -104,12 +102,13 @@ export const CheckoutPicker = ({
   onPick,
 }: {
   readonly checkout: VulnerabilityCheckout;
-  readonly listing: VulnerabilityBooks | null;
+  readonly listing: BookListing | null;
   readonly onPick: (checkout: VulnerabilityCheckout) => void;
 }) => {
   const [open, setOpen] = useState(false);
   const groups = listing === null ? [] : pickerGroups(listing);
   const current = checkoutId(checkout);
+  const rest = listing === null ? 0 : unlisted(listing);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -156,6 +155,15 @@ export const CheckoutPicker = ({
                 ))}
               </CommandGroup>
             ))}
+            {rest === 0 ? null : (
+              <p
+                data-testid="checkout-unlisted"
+                className="text-caption text-text-subtle px-3.5 py-2.5"
+              >
+                {rest} more {rest === 1 ? "checkout" : "checkouts"} not listed · pick All checkouts
+                to see their records
+              </p>
+            )}
           </CommandList>
         </Command>
       </PopoverContent>

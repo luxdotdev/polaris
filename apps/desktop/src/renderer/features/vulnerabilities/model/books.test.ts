@@ -5,26 +5,51 @@ import {
   ImportedDismissal,
   SweepId,
   VulnerabilityBookKey,
+  VulnerabilityBookSummary,
   VulnerabilityFeedItem,
   VulnerabilityId,
   VulnerabilityList,
 } from "@polaris/protocol";
 import { expect, test } from "bun:test";
+import { Struct } from "effect";
 import { dismisserOf } from "./copy.ts";
 import { booksFixture, SESSION_COOKIE_KEY, UPLOAD_KEY, WORKSPACE_KEY } from "../preview/books.ts";
 import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
-import { checkoutName, pickerGroups, selectionLabel } from "./books.ts";
+import {
+  bookId,
+  checkoutName,
+  mergeListing,
+  pickerGroups,
+  selectionLabel,
+  unlisted,
+} from "./books.ts";
+import { history } from "./history.ts";
 import { EMPTY_BOOK, foldFeed } from "./feed.ts";
 
 const NOW = 1_700_000_000_000;
 
 const fixture = booksFixture(NOW);
 
+const BOOK_FIELDS = [
+  "key",
+  "handle",
+  "state",
+  "path",
+  "branch",
+  "origin",
+  "removedAt",
+  "records",
+  "sweeps",
+  "lastSweepAt",
+] as const;
+
+const NONE_OPEN = { critical: 0, high: 0, medium: 0, low: 0 };
+
 const listing = async () => {
-  const answer = await fixtureVulnerabilitiesApi(fixture.records, { books: fixture.books }).books({
-    hostKey: "h",
-    workspaceId: fixture.records.vulnerabilities[0]!.workspaceId,
-  });
+  const answer = await fixtureVulnerabilitiesApi(fixture.records, { books: fixture.books }).books(
+    { hostKey: "h", workspaceId: fixture.records.vulnerabilities[0]!.workspaceId },
+    null
+  );
 
   if (!answer.ok) throw new Error("no listing");
 
@@ -38,7 +63,7 @@ test("the picker lists all checkouts, the workspace directory, live worktrees, r
     [
       "Checkouts",
       [
-        ["all", 10],
+        ["all", 11],
         ["workspace", 7],
       ],
     ],
@@ -46,11 +71,11 @@ test("the picker lists all checkouts, the workspace directory, live worktrees, r
     [
       "Removed · Harden sign-in",
       [
-        ["worktree:wt-csrf-origin:1:marker-csrf-origin", 1],
+        ["worktree:wt-csrf-origin:1:marker-csrf-origin", 2],
         ["worktree:wt-session-cookie:1:marker-session-cookie", 1],
       ],
     ],
-    ["Loops", [["loop:c-harden-sign-in:L1", 2]]],
+    ["Loops", [["loop:c-harden-sign-in:L1", 3]]],
   ]);
 });
 
@@ -143,4 +168,55 @@ test("part 0 replaces what is held and brings the listing; later parts add; a ch
   expect(changed.vulnerabilities).toHaveLength(3);
   expect(changed.books).toBe(books);
   expect(changed.placements.size).toBe(2);
+});
+
+test("the listing pages and its deltas merge by key, and what is still unlisted is counted", async () => {
+  const api = fixtureVulnerabilitiesApi(fixture.records, { books: fixture.books, pageSize: 2 });
+  const at = { hostKey: "h", workspaceId: fixture.records.vulnerabilities[0]!.workspaceId };
+  const first = await api.books(at, null);
+
+  if (!first.ok || first.value.next == null) throw new Error("no first page");
+  expect(unlisted(first.value)).toBe(2);
+
+  const second = await api.books(at, first.value.next);
+
+  if (!second.ok) throw new Error("no second page");
+  const whole = mergeListing(first.value, second.value);
+
+  expect(unlisted(whole)).toBe(0);
+  expect(pickerGroups(whole).flatMap((g) => g.entries.map((e) => e.id))).toHaveLength(6);
+
+  const cookie = (l: typeof whole) =>
+    l.books.find((b) => bookId(b.key) === bookId(SESSION_COOKIE_KEY))!.open;
+
+  const held = whole.books.find((b) => bookId(b.key) === bookId(SESSION_COOKIE_KEY))!;
+
+  const delta = {
+    books: [new VulnerabilityBookSummary({ ...Struct.pick(held, BOOK_FIELDS), open: NONE_OPEN })],
+    loops: [],
+  };
+
+  expect(cookie(whole)).not.toEqual(NONE_OPEN);
+  // The delta replaces one book in place and keeps the totals it doesn't carry.
+  const after = mergeListing(whole, delta);
+
+  expect(cookie(after)).toEqual(NONE_OPEN);
+  expect(after.books.map((b) => bookId(b.key))).toEqual(whole.books.map((b) => bookId(b.key)));
+  expect(unlisted(after)).toBe(0);
+});
+
+test("a lead's dismissal the user reopened stays in the history: dismissed by the lead, then reopened by you", () => {
+  const v = fixture.records.vulnerabilities.find((r) => r.id === "V-16")!;
+
+  expect(
+    history(v, fixture.records.sweeps)
+      .filter((e) => e.kind === "dismissed" || e.kind === "reopened")
+      .map((e) => [e.title, e.detail])
+  ).toEqual([
+    [
+      "Dismissed as False positive by the lead",
+      "claude · opus-5.5 · The refresh handler logs only the token's hash; checked against auth/refresh.ts:41.",
+    ],
+    ["Reopened by you", ""],
+  ]);
 });

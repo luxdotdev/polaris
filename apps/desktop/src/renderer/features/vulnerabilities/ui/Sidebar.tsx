@@ -2,7 +2,8 @@
  * The sidebar (Paper V1, V3, V5): the Workspace, the `Vulnerabilities n | Sweeps n` switch, the
  * filter well, then that tab's facets. Facets hide until something is recorded.
  */
-import type { VulnerabilityBooks, VulnerabilityCheckout } from "@polaris/protocol";
+import type { VulnerabilityCheckout } from "@polaris/protocol";
+import type { BookListing } from "../model/books.ts";
 import { SegmentedControl, SEVERITIES, SeverityBadge } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { FilterWell } from "../../requests/ui/sidebar/FilterWell.tsx";
@@ -26,7 +27,7 @@ const Count = ({ n }: { readonly n: number | null }) =>
 /** The picker's selection and the listing it offers (ADR 0146); null on a Daemon without books. */
 export interface PickerProps {
   readonly checkout: VulnerabilityCheckout;
-  readonly listing: VulnerabilityBooks | null;
+  readonly listing: BookListing | null;
   readonly onPick: (checkout: VulnerabilityCheckout) => void;
 }
 

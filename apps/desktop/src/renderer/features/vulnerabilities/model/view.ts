@@ -2,16 +2,11 @@
  * Vulnerabilities' workbench and detail-pane views (15-7, ADR 0145): resolves the feed's
  * `ResourceView` and sidebar tab into one tagged value rendered by one `Match`.
  */
-import type {
-  Vulnerability,
-  VulnerabilityBooks,
-  VulnerabilityCheckout,
-  VulnerabilityId,
-} from "@polaris/protocol";
+import type { Vulnerability, VulnerabilityCheckout, VulnerabilityId } from "@polaris/protocol";
 import { type AwayState, ResourceView } from "@polaris/view-state";
 import { Data, Match, Option } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
-import { selectedBook } from "./books.ts";
+import { type BookListing, selectedBook } from "./books.ts";
 import { EMPTY_BOOK, type VulnerabilityBook } from "./feed.ts";
 import type { SidebarTab } from "./store.ts";
 
@@ -35,7 +30,7 @@ export const BOOK_SCOPES: ReadonlyArray<BookScope> = [
 
 export const scopeOf = (
   checkout: VulnerabilityCheckout | null,
-  listing: VulnerabilityBooks | null
+  listing: BookListing | null
 ): BookScope =>
   checkout === null
     ? "legacy"

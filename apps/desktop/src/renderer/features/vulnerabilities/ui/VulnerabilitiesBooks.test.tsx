@@ -62,7 +62,7 @@ test("the view opens on all checkouts, and every row names its checkout, a remov
   const api = books();
 
   mount(api);
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
 
   expect(api.watched.map((c) => (c === null ? null : checkoutId(c)))).toEqual(["all"]);
   expect(screen.getByTestId("checkout-picker").textContent).toBe("All checkouts");
@@ -83,7 +83,7 @@ test("the picker narrows to one removed worktree, listed under its constellation
   const api = books();
 
   mount(api);
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
 
   fireEvent.click(screen.getByTestId("checkout-picker"));
   const menu = await screen.findByTestId("checkout-picker-menu");
@@ -111,7 +111,7 @@ test("dismiss and reopen go to the record's own book, a removed worktree's inclu
   const api = books();
 
   mount(api);
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
   fireEvent.click(rowOf("Session cookie is sent without SameSite"));
 
   fireEvent.click(await screen.findByTestId("vulnerability-dismiss"));
@@ -122,7 +122,7 @@ test("dismiss and reopen go to the record's own book, a removed worktree's inclu
 
   await waitFor(() => expect(api.dismissed).toHaveLength(1));
   expect(api.dismissed[0]?.book).toEqual(SESSION_COOKIE_KEY);
-  await waitFor(() => expect(rows()).toHaveLength(9));
+  await waitFor(() => expect(rows()).toHaveLength(10));
 
   // Under Dismissed, the record reopens into the same book.
   fireEvent.click(screen.getByRole("button", { name: /Dismissed/ }));
@@ -133,11 +133,54 @@ test("dismiss and reopen go to the record's own book, a removed worktree's inclu
   expect(api.reopened[0]?.book).toEqual(SESSION_COOKIE_KEY);
 });
 
+test("a listing in pages fills the picker, and a change's delta updates its book's open count", async () => {
+  const api = books({ pageSize: 1 });
+
+  mount(api);
+  await waitFor(() => expect(rows()).toHaveLength(11));
+
+  const options = async () => {
+    fireEvent.click(screen.getByTestId("checkout-picker"));
+    const menu = await screen.findByTestId("checkout-picker-menu");
+    const all = within(menu).getAllByTestId("checkout-option");
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+
+    return all;
+  };
+
+  const cookie = async () =>
+    (await options()).find((o) => o.textContent?.includes("fix/session-cookie"))?.textContent;
+
+  // Four books and a Loop, one per page; part 0 alone holds only the first.
+  await waitFor(async () => expect(await options()).toHaveLength(6));
+  expect(await cookie()).toContain("1 open");
+
+  fireEvent.click(rowOf("Session cookie is sent without SameSite"));
+  fireEvent.click(await screen.findByTestId("vulnerability-dismiss"));
+  const menu = await screen.findByTestId("vulnerability-dismiss-menu");
+
+  fireEvent.click(within(menu).getByRole("radio", { name: /Won’t fix|Won't fix/ }));
+  fireEvent.click(within(menu).getByTestId("vulnerability-dismiss-confirm"));
+
+  await waitFor(async () => expect(await cookie()).toContain("none open"));
+  expect(await options()).toHaveLength(6);
+});
+
+test("a lead's dismissal the user reopened shows in the record's history", async () => {
+  mount(books());
+  await waitFor(() => expect(rows()).toHaveLength(11));
+  fireEvent.click(rowOf("Token form is cached by the browser"));
+
+  await waitFor(() => expect(screen.getByText("Reopened by you")).toBeTruthy());
+  expect(screen.getByText("Dismissed as False positive by the lead")).toBeTruthy();
+});
+
 test("a lead's dismissal reads as the lead's, with its reason, note, harness and model, and the user can reopen it", async () => {
   const api = books();
 
   mount(api);
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
   fireEvent.click(screen.getByRole("button", { name: /Dismissed/ }));
   fireEvent.click(rowOf("Refresh token is written to the debug log"));
 
@@ -165,7 +208,7 @@ test("a book that fails to load keeps the picker and offers all checkouts", asyn
       ]),
     })
   );
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
   await pick("fix/session-cookie");
 
   const failed = await screen.findByTestId("vulnerabilities-unavailable");
@@ -174,7 +217,7 @@ test("a book that fails to load keeps the picker and offers all checkouts", asyn
   expect(screen.getByTestId("checkout-picker").textContent).toBe("Worktree fix/session-cookie");
 
   fireEvent.click(within(failed).getByRole("button", { name: "Show all checkouts" }));
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
 });
 
 test("a snapshot in parts fills the list as each part arrives, and says it is still reading", async () => {
@@ -197,12 +240,12 @@ test("a snapshot in parts fills the list as each part arrives, and says it is st
 
   mount(api);
   await waitFor(() => expect(screen.getByText(/· reading more/)).toBeTruthy());
-  expect(rows().length).toBeLessThan(10);
+  expect(rows().length).toBeLessThan(11);
 
   act(() => {
     for (const release of parked) release();
   });
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
   expect(screen.queryByText(/· reading more/)).toBeNull();
 });
 
@@ -220,7 +263,7 @@ test("a late item from a superseded selection's watch is dropped", async () => {
   };
 
   mount(api);
-  await waitFor(() => expect(rows()).toHaveLength(10));
+  await waitFor(() => expect(rows()).toHaveLength(11));
   await pick("fix/session-cookie");
   await waitFor(() => expect(rows()).toHaveLength(1));
 
