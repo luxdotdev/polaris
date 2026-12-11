@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   AnswerAction,
@@ -195,7 +195,9 @@ test("an answer the Daemon took leaves no Answer button while its event is on th
   openAnswer("Yes");
   fireEvent.click(screen.getByRole("button", { name: "Send to B1" }));
   await waitFor(() => expect(replies).toHaveLength(1));
-  replies[0]?.({ ok: true, summary: "Answered" });
+  await act(async () => {
+    replies[0]?.({ ok: true, summary: "Answered" });
+  });
 
   await waitFor(() => expect(screen.queryByLabelText("Answer B1")).toBeNull());
   expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
@@ -212,7 +214,9 @@ test("Escape and Cancel can't close the field while it sends, so a refusal keeps
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByLabelText("Answer B1")).not.toBeNull();
 
-  replies[0]?.({ ok: false, message: "Question closed", fix: null });
+  await act(async () => {
+    replies[0]?.({ ok: false, message: "Question closed", fix: null });
+  });
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Send to B1" }).hasAttribute("disabled")).toBe(false)
   );
