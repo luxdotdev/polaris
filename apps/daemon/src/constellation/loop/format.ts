@@ -111,10 +111,42 @@ const reopenedText = (entry: ListedDismissal) => {
     : `, reopened by the user, now ${NOW[entry.now]}`;
 };
 
-const noteText = (entry: ListedDismissal) =>
-  entry.note.length <= NOTE_SHOWN
-    ? frameInline(entry.note)
-    : `${frameInline(entry.note.slice(0, NOTE_SHOWN))}… (cut at ${NOTE_SHOWN} characters; vulnerabilities { id: "${entry.id}", checkout: "all" } has it whole)`;
+const boundedInline = (text: string, limit: number) => {
+  const whole = frameInline(text);
+
+  if (text.length <= limit && whole.length <= limit + 2) return { text: whole, cut: false };
+  let low = 0;
+  let high = Math.min(text.length, limit);
+
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+
+    if (frameInline(text.slice(0, mid)).length <= limit + 2) low = mid;
+    else high = mid - 1;
+  }
+
+  // Avoid splitting a UTF-16 surrogate pair at the boundary.
+  const end =
+    low > 0 && text.charCodeAt(low - 1) >= 0xd800 && text.charCodeAt(low - 1) <= 0xdbff
+      ? low - 1
+      : low;
+
+  return { text: frameInline(text.slice(0, end)), cut: true };
+};
+
+const noteText = (entry: ListedDismissal) => {
+  const shown = boundedInline(entry.note, NOTE_SHOWN);
+
+  return shown.cut
+    ? `${shown.text}… (cut at ${NOTE_SHOWN} characters; vulnerabilities { id: "${entry.id}", checkout: "all" } has it whole)`
+    : shown.text;
+};
+
+const DISMISSAL_HEADING = /^( *)Dismissed by the lead, not the user \(\d+\):$/;
+
+/** Leading indentation when `line` opens a formatted Lead-dismissal block, else null. */
+export const leadDismissalHeadingIndent = (line: string): string | null =>
+  DISMISSAL_HEADING.exec(line)?.[1] ?? null;
 
 const dismissedRow = (entry: ListedDismissal) =>
   `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${reopenedText(entry)}): ${noteText(entry)}`;

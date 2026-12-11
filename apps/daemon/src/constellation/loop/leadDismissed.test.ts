@@ -214,6 +214,22 @@ test("a list of long notes stays far under the text cap: one line each, notes cu
   );
 });
 
+test("V-377: escaped control characters in 20 dismissal notes still stay well under TEXT_CAP", () => {
+  const escaped = Array.from({ length: DISMISSALS_SHOWN + 5 }, (_, i) => ({
+    id: v(i + 1),
+    severity: "critical" as const,
+    reason: "false-positive",
+    note: "\u2028".repeat(NOTE_SHOWN),
+    reopened: false,
+  }));
+
+  const text = leadDismissalLines(escaped).join("\n");
+
+  expect(text.length).toBeLessThan(10_000);
+  expect(text).toContain(`cut at ${NOTE_SHOWN} characters`);
+  expect(text).toContain("and 5 more left out");
+});
+
 const entries: ReadonlyArray<LeadDismissedEntry> = [
   {
     id: v(4),

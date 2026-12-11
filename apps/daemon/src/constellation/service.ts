@@ -252,12 +252,17 @@ const make = Effect.gen(function* () {
 
     const reader = binding.kind === "session" ? binding.sessionId : undefined;
 
+    const leadDismissed = visibility.hidesLoopReadings(full.graph, true)
+      ? undefined
+      : completedDismissals(model, full.graph);
+
     const view: StatusView =
       withheld.size === 0 && visibility.sides.length === 0
-        ? { ...input, reader }
+        ? { ...input, reader, leadDismissed }
         : {
             ...input,
             reader,
+            leadDismissed,
             held: {
               tasks: withheld,
               agreement: (review) => visibility.hidesAgreement(id, review),
@@ -349,11 +354,9 @@ const make = Effect.gen(function* () {
       );
     });
 
-    const withDismissals = { ...view, leadDismissed: completedDismissals(model, full.graph) };
-
     return new ConstellationResult({
       summary: [
-        statusSince(record, shown, since, model.sessions, host, withDismissals, full),
+        statusSince(record, shown, since, model.sessions, host, view, full),
         ...cleaned,
       ].join("\n"),
       next: projected.next,
@@ -726,6 +729,10 @@ const make = Effect.gen(function* () {
       })
     );
 
+    const leadDismissed = visibility.hidesLoopReadings(record.graph, true)
+      ? undefined
+      : completedDismissals(model, record.graph);
+
     const result = yield* withWorkerText(
       store,
       binding,
@@ -734,6 +741,7 @@ const make = Effect.gen(function* () {
           projectStatus(
             graphResult(visible, commit.sequence, true, projections, model.sessions, undefined, {
               workerText: allow,
+              leadDismissed,
             }),
             record,
             allow

@@ -1,4 +1,7 @@
-import type { ListedDismissal } from "../../constellation/loop/format.ts";
+import {
+  leadDismissalHeadingIndent,
+  type ListedDismissal,
+} from "../../constellation/loop/format.ts";
 import {
   CommandId,
   Constellation,
@@ -212,9 +215,74 @@ export const TEXT_CAP = 16_000;
 
 const NARROW = "narrow it with task, openOnly or since";
 
-/** The first lines of `text` within `chars`, and how many were left out. */
-const headLines = (text: string, chars: number) => {
-  const lines = text.split("\n");
+interface LineBlock {
+  readonly start: number;
+  readonly end: number;
+}
+
+const ROUND_LINE = /^ *Round \d+ read:/;
+
+const LOOP_LINE = /^ *Loop · /;
+
+const EVENT_LINE = /^\d+ · /;
+
+const joinedLength = (lines: ReadonlyArray<string>) =>
+  lines.reduce((sum, line) => sum + line.length, 0) + Math.max(0, lines.length - 1);
+
+/** Include the immediate Loop or event header above an indented Lead-dismissal block. */
+const blockStart = (lines: ReadonlyArray<string>, index: number, indent: string): number => {
+  if (indent.length === 0 || index === 0) return index;
+  const prev = lines[index - 1]!;
+
+  if (EVENT_LINE.test(prev)) return index - 1;
+
+  if (!ROUND_LINE.test(prev)) return index;
+  const loop = index >= 2 && LOOP_LINE.test(lines[index - 2]!) ? index - 2 : index - 1;
+
+  return loop > 1 && lines[loop - 1]!.trim() !== "" ? loop - 1 : loop;
+};
+
+/** Line spans `[start, end)` of every Lead-dismissal block in `lines`. */
+const dismissalBlocks = (lines: ReadonlyArray<string>): ReadonlyArray<LineBlock> => {
+  const blocks: Array<LineBlock> = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const indent = leadDismissalHeadingIndent(lines[i]!);
+
+    if (indent === null) {
+      i += 1;
+      continue;
+    }
+
+    const prefix = `${indent}  `;
+    let end = i + 1;
+
+    while (end < lines.length && lines[end]!.startsWith(prefix)) end += 1;
+    const start = Math.max(blocks.at(-1)?.end ?? 0, blockStart(lines, i, indent));
+
+    blocks.push({ start, end });
+    i = end;
+  }
+
+  return blocks;
+};
+
+const protectedChars = (outline: string) => {
+  const lines = outline.split("\n");
+  const blocks = dismissalBlocks(lines);
+
+  if (blocks.length === 0) return 0;
+
+  return (
+    lines[0]!.length +
+    1 +
+    blocks.reduce((sum, block) => sum + joinedLength(lines.slice(block.start, block.end)) + 1, 0)
+  );
+};
+
+/** The first lines of `lines` within `chars`, and how many were left out. */
+const headLines = (lines: ReadonlyArray<string>, chars: number) => {
   const kept: Array<string> = [];
   let used = 0;
 
@@ -224,14 +292,60 @@ const headLines = (text: string, chars: number) => {
     used += line.length + 1;
   }
 
-  if (kept.length === 0 && lines.length > 0) kept.push(`${lines[0]!.slice(0, chars - 1)}…`);
+  if (kept.length === 0 && lines.length > 0)
+    kept.push(`${lines[0]!.slice(0, Math.max(0, chars - 1))}…`);
 
-  return { text: kept.join("\n"), cut: lines.length - kept.length };
+  return { text: kept.join("\n"), kept: kept.length, cut: lines.length - kept.length };
+};
+
+const packTailBlocks = (
+  lines: ReadonlyArray<string>,
+  blocks: ReadonlyArray<LineBlock>,
+  tailBudget: number
+) => {
+  const kept: Array<string> = [];
+  let used = 0;
+  let count = 0;
+
+  for (const block of blocks) {
+    const slice = lines.slice(block.start, block.end);
+    const chunk = slice.join("\n");
+    const cost = chunk.length + (kept.length === 0 ? 0 : 1);
+
+    if (used + cost > tailBudget) continue;
+    kept.push(chunk);
+    used += cost;
+    count += slice.length;
+  }
+
+  return { text: kept.join("\n"), count };
+};
+
+/** Clip `outline` to `budget`, reserving Lead-dismissal blocks so the cap never drops them. */
+const clipOutline = (outline: string, budget: number) => {
+  const lines = outline.split("\n");
+  const initial = headLines(lines, budget);
+  const blocks = dismissalBlocks(lines);
+  const cutBlocks = blocks.filter((block) => block.end > initial.kept);
+
+  if (cutBlocks.length === 0) return { head: initial.text, cut: initial.cut, tail: "" };
+
+  const firstCut = cutBlocks[0]!.start;
+  const earlier = blocks.filter((block) => block.end <= firstCut);
+  const minHeadEnd = Math.max(1, earlier.at(-1)?.end ?? 1);
+  const minHeadLen = joinedLength(lines.slice(0, minHeadEnd));
+  const tail = packTailBlocks(lines, cutBlocks, Math.max(0, budget - minHeadLen - 1));
+
+  if (tail.text === "") return { head: initial.text, cut: initial.cut, tail: "" };
+
+  const head = headLines(lines.slice(0, firstCut), budget - tail.text.length - 1);
+
+  return { head: head.text, cut: lines.length - head.kept - tail.count, tail: tail.text };
 };
 
 /**
  * The outline, the Revision line and the JSON, within `TEXT_CAP`: the graph goes first, then
- * the JSON, then the outline's last lines, each with a note on how to narrow the read.
+ * the JSON, then the outline's clippable lines, each with a note on how to narrow the read.
  */
 const cappedBody = (
   outline: string,
@@ -248,12 +362,20 @@ const cappedBody = (
   if (view === "graph")
     return `${cappedBody(outline, revisionLine, result, "tasks", room - 120)}The graph (constellation, projections) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}, then pass graph: true.\n`;
 
-  if (view === "tasks" && json.length > room / 2)
+  const outlineRoom = room - revisionLine.length - json.length - 120;
+
+  if (view === "tasks" && (json.length > room / 2 || protectedChars(outline) > outlineRoom))
     return `${cappedBody(outline, revisionLine, result, "none", room - 120)}The JSON (${json.length} characters) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}.\n`;
 
-  const head = headLines(outline, room - revisionLine.length - json.length - 120);
+  const clipped = clipOutline(outline, outlineRoom);
+  const notice = `… ${clipped.cut} more lines left out to stay under ${TEXT_CAP} characters; ${NARROW}.`;
 
-  return `${head.text}\n… ${head.cut} more lines left out to stay under ${TEXT_CAP} characters; ${NARROW}.\n${revisionLine}${json}`;
+  const body =
+    clipped.tail === ""
+      ? `${clipped.head}\n${notice}\n`
+      : `${clipped.head}\n${notice}\n${clipped.tail}\n`;
+
+  return `${body}${revisionLine}${json}`;
 };
 
 const resultText = (

@@ -306,7 +306,7 @@ test("set_state Complete over MCP HTTP lists every Lead dismissal, one per line,
           const since = yield* text("status", { since: before });
 
           expect(since).toContain("Dismissed by the lead, not the user (2):");
-          expect(since).toMatch(/\n {4}V-2 \(High, False positive\): /);
+          expect(since).toMatch(/\n {2}V-2 \(High, False positive\): /);
 
           yield* Effect.promise(() => client.close());
         })

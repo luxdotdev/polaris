@@ -14,12 +14,7 @@ import { graphEvent, type ConstellationRecord } from "../store/constellation.ts"
 import { frameInline as inline, frameText } from "./delivery/framing.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
-import {
-  leadDismissalLines,
-  type ListedDismissal,
-  loopEventLine,
-  loopStatusLines,
-} from "./loop/format.ts";
+import { leadDismissalLines, loopEventLine, loopStatusLines } from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
 import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
@@ -352,6 +347,7 @@ export const statusOutline = (
     `${inline(graph.name)} · ${graph.state} · revision ${graph.revision}`,
     `Lead: ${graph.leadSessionId}`,
     ...navigatorDigestLine(record),
+    ...leadDismissalLines(view.leadDismissed ?? []),
   ];
 
   lines.push(...treeLines(record, scope, sessions, host, view));
@@ -408,8 +404,7 @@ const sentBackBy = (by: "user" | "lead" | "inspector" | null) =>
 const eventLine = (
   record: ConstellationRecord,
   e: ConstellationEvent,
-  allow: WorkerText | undefined,
-  leadDismissed: ReadonlyArray<ListedDismissal> = []
+  allow: WorkerText | undefined
 ): string | null => {
   const lead = () =>
     record.handovers.find((h) => h.revision > e.revision)?.from ?? record.graph.leadSessionId;
@@ -427,11 +422,7 @@ const eventLine = (
 
   return ConstellationEvent.match(e, {
     ConstellationStarted: () => "Constellation started.",
-    ConstellationStateChanged: (x) =>
-      [
-        `Constellation ${x.state}.`,
-        ...(x.state === "completed" ? leadDismissalLines(leadDismissed, "  ") : []),
-      ].join("\n"),
+    ConstellationStateChanged: (x) => `Constellation ${x.state}.`,
     LeadHandoverRequested: (x) => `Handover requested by ${x.from}.`,
     LeadHandoverCancelled: (x) => `Handover cancelled: ${inline(x.reason)}.`,
     LeadChanged: (x) => `Lead changed to ${x.to}.`,
@@ -550,7 +541,7 @@ export const statusSince = (
     const event = graphEvent(envelope.event);
 
     if (event === null || event.revision <= since || !about(eventTask(record, event))) return [];
-    const text = eventLine(provenance, event, view.workerText, view.leadDismissed);
+    const text = eventLine(provenance, event, view.workerText);
 
     return text === null ? [] : [`${event.revision} · ${envelope.occurredAt} · ${text}`];
   });
@@ -579,6 +570,7 @@ export const statusSince = (
   return [
     `${inline(graph.name)} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
     ...navigatorDigestLine(record),
+    ...leadDismissalLines(view.leadDismissed ?? []),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${
       graph.attempts

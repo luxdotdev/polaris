@@ -201,6 +201,7 @@ export const watchPrompt = (
     readonly questionLines?: ReadonlyArray<string>;
     readonly replyLines?: ReadonlyArray<string>;
     readonly signalLines?: ReadonlyArray<string>;
+    readonly leadDismissals?: ReadonlyArray<string>;
     readonly workerText?: WorkerText | undefined;
   }
 ) => {
@@ -245,6 +246,9 @@ export const watchPrompt = (
     ...(input.signalLines ?? []),
     input.status,
     ...(input.replyLines ?? []),
+    ...(input.leadDismissals === undefined || input.leadDismissals.length === 0
+      ? []
+      : ["", ...input.leadDismissals]),
     "",
     input.final === true
       ? "The Constellation ended. Write a short, self-contained outcome summary as your reply. Call notify exactly once with that outcome so the user receives it. You no longer act on the Constellation’s behalf."

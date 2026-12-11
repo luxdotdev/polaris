@@ -109,11 +109,13 @@ const capture = Effect.fnUntraced(function* (
       (recovery === undefined || !redeliveredText(event, recovery))
   );
 
+  const leadDismissed = completedDismissals(model, record.graph);
+
   // Rendered again under the writer's privacy check for the Navigator (ENG-1278).
   const status = (allow?: WorkerText) =>
     statusSince(record, changes, since, model.sessions, undefined, {
       workerText: allow,
-      leadDismissed: completedDismissals(model, record.graph),
+      leadDismissed: final ? undefined : leadDismissed,
     });
 
   return {
@@ -123,6 +125,7 @@ const capture = Effect.fnUntraced(function* (
     since,
     pending,
     final,
+    leadDismissed,
     recovery,
     canSteer,
     now: new Date(currentTime).toISOString(),
