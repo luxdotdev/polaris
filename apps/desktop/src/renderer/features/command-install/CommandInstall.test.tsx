@@ -15,7 +15,7 @@ import { AppProvider } from "../../shell/hooks.ts";
 import { initialState } from "../../store/store.ts";
 import { standInBridge } from "../bridge.ts";
 import { CommandInstallCard, CommandInstallSetup } from "./CommandInstall.tsx";
-import { commandInstallStore } from "./store.ts";
+import { commandInstallStore, resetCommandInstall } from "./store.ts";
 
 let home: string;
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   mkdirSync(join(home, ".polaris/bin/current"), { recursive: true });
   writeFileSync(target, "#!/bin/sh\n");
   chmodSync(target, 0o755);
-  commandInstallStore.setState({ view: null, problem: null, busy: false });
+  resetCommandInstall();
 });
 
 afterEach(() => {

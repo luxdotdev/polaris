@@ -1,68 +1,100 @@
 import {
+  cn,
   SettingsButton,
   SettingsCard,
   SettingsRow,
   SettingsSelect,
   SettingsWell,
 } from "@polaris/ui";
+import { Match } from "effect";
 import { useEffect, useState } from "react";
-import type { CommandInstallView, CommandLocation } from "../../../shared/commandInstall.ts";
+import type { CommandLocation } from "../../../shared/commandInstall.ts";
 import type { ContributedCommand } from "../../routes/commands.ts";
 import { useApp, useCommands, useShellActions } from "../../shell/hooks.ts";
 import {
   changeCommandInstall,
   dismissCommandInstall,
   refreshCommandInstall,
+  retryCommandInstall,
   useCommandInstall,
 } from "./store.ts";
+import { CommandCard, commandCardOf, CommandSetup, commandSetupOf, type Guidance } from "./view.ts";
 
-/** Settings → About, scoped to this Client's machine. */
-export const CommandInstallCard = () => {
-  const { view, problem, busy } = useCommandInstall();
-  useEffect(() => {
-    void refreshCommandInstall();
-  }, []);
+const PATH_DIR: Readonly<Record<CommandLocation, string>> = {
+  user: "~/.local/bin",
+  system: "/usr/local/bin",
+};
 
-  const [selection, setLocation] = useState<CommandLocation | null>(null);
+const PATH_EXPORT: Readonly<Record<CommandLocation, string>> = {
+  user: 'export PATH="$HOME/.local/bin:$PATH"',
+  system: 'export PATH="/usr/local/bin:$PATH"',
+};
 
-  const location =
-    selection ?? view?.links.find((entry) => entry.state === "installed")?.location ?? "user";
+const GuidanceLine = ({
+  guidance,
+  location,
+}: {
+  readonly guidance: Guidance;
+  readonly location: CommandLocation;
+}) =>
+  Match.value(guidance).pipe(
+    Match.when("none", () => null),
+    Match.when("needs-daemon", () => <p>Install the local daemon from Settings → Hosts first.</p>),
+    Match.when("add-to-path", () => (
+      <p>
+        Add <code>{PATH_DIR[location]}</code> to PATH in your shell configuration, then open a new
+        shell. For sh, bash or zsh: <code>{PATH_EXPORT[location]}</code>
+      </p>
+    )),
+    Match.when("open-shell", () => (
+      <p>
+        Open a new shell and run <code>polaris version</code>.
+      </p>
+    )),
+    Match.exhaustive
+  );
 
-  if (view !== null && !view.supported) return null;
+const STATUS = "px-panel text-caption text-text-subtle flex flex-col gap-1 py-2";
 
-  const link = view?.links.find((entry) => entry.location === location);
+const Ready = ({
+  card,
+  location,
+  onLocation,
+}: {
+  readonly card: Extract<CommandCard, { readonly _tag: "Ready" }>;
+  readonly location: CommandLocation;
+  readonly onLocation: (location: CommandLocation) => void;
+}) => {
+  const { view, link, guidance, problem, busy } = card;
   const installed = link?.state === "installed";
 
   const caption =
     link?.state === "conflict"
       ? `${link.path} belongs to another command; it will be kept`
       : installed
-        ? `Installed at ${location === "user" ? "~/.local/bin/polaris" : "/usr/local/bin/polaris"}`
+        ? `Installed at ${PATH_DIR[location]}/polaris`
         : "Run polaris from your terminal";
 
   return (
-    <SettingsCard title="Command line" aside="This machine" data-testid="command-install-card">
+    <>
       <SettingsWell>
         <SettingsRow title="polaris command" caption={caption}>
           <SettingsSelect<CommandLocation>
             label="Command location"
             value={location}
-            disabled={busy || view === null}
-            options={
-              view?.links.map((entry) => ({
-                value: entry.location,
-                label:
-                  entry.location === "user" ? "~/.local/bin" : "/usr/local/bin · administrator",
-              })) ?? []
-            }
-            onChange={setLocation}
+            disabled={busy}
+            options={view.links.map((entry) => ({
+              value: entry.location,
+              label: entry.location === "user" ? "~/.local/bin" : "/usr/local/bin · administrator",
+            }))}
+            onChange={onLocation}
           />
           <SettingsButton
             disabled={
               busy ||
               link === undefined ||
               link.state === "conflict" ||
-              (!installed && !view?.available)
+              (!installed && !view.available)
             }
             onClick={() => void changeCommandInstall(installed ? "uninstall" : "install", location)}
           >
@@ -70,51 +102,55 @@ export const CommandInstallCard = () => {
           </SettingsButton>
         </SettingsRow>
       </SettingsWell>
-      <CommandStatus view={view} location={location} problem={problem} />
-    </SettingsCard>
+      <div className={STATUS} role="status">
+        <GuidanceLine guidance={guidance} location={location} />
+        {problem === null ? null : <p>{problem}</p>}
+      </div>
+    </>
   );
 };
 
-const CommandStatus = ({
-  view,
-  location,
-  problem,
-}: {
-  readonly view: CommandInstallView | null;
-  readonly location: CommandLocation;
-  readonly problem: string | null;
-}) => {
-  const link = view?.links.find((entry) => entry.location === location);
+/** Settings → About, scoped to this Client's machine. */
+export const CommandInstallCard = () => {
+  const state = useCommandInstall();
+  useEffect(() => {
+    void refreshCommandInstall();
+  }, []);
+
+  const [selection, setLocation] = useState<CommandLocation | null>(null);
+
+  const location =
+    selection ?? state.view?.links.find((entry) => entry.state === "installed")?.location ?? "user";
+
+  const card = commandCardOf(state, location);
+
+  if (CommandCard.$is("Unsupported")(card)) return null;
 
   return (
-    <div className="px-panel text-caption text-text-subtle flex flex-col gap-1 py-2" role="status">
-      {view === null ? <p>Reading command installation…</p> : null}
-      {view !== null && !view.available ? (
-        <p>Install the local daemon from Settings → Hosts first.</p>
-      ) : null}
-      {link !== undefined && !link.onPath ? (
-        <p>
-          Add <code>{location === "user" ? "~/.local/bin" : "/usr/local/bin"}</code> to PATH in your
-          shell configuration, then open a new shell. For sh, bash or zsh:{" "}
-          <code>
-            {location === "system"
-              ? 'export PATH="/usr/local/bin:$PATH"'
-              : 'export PATH="$HOME/.local/bin:$PATH"'}
-          </code>
-        </p>
-      ) : link?.state === "installed" ? (
-        <p>
-          Open a new shell and run <code>polaris version</code>.
-        </p>
-      ) : null}
-      {problem === null ? null : <p>{problem}</p>}
-    </div>
+    <SettingsCard title="Command line" aside="This machine" data-testid="command-install-card">
+      {CommandCard.$match(card, {
+        Reading: () => (
+          <p className={STATUS} role="status">
+            Reading command installation…
+          </p>
+        ),
+        ReadFailed: ({ message }) => (
+          <div className={cn(STATUS, "flex-row items-center gap-3")} role="status">
+            <p className="min-w-0 flex-1">{message}</p>
+            <SettingsButton onClick={() => void retryCommandInstall()}>Retry</SettingsButton>
+          </div>
+        ),
+        Unsupported: () => null,
+        Ready: (ready) => <Ready card={ready} location={location} onLocation={setLocation} />,
+      })}
+    </SettingsCard>
   );
 };
 
 /** Quiet, dismissable setup row after Welcome; commands remain available after dismissal. */
 export const CommandInstallSetup = () => {
-  const { view, problem, busy } = useCommandInstall();
+  const state = useCommandInstall();
+  const { view, busy } = state;
   const commands = useCommands();
   const { openSettings } = useShellActions();
 
@@ -183,13 +219,11 @@ export const CommandInstallSetup = () => {
     ]);
   }, [commands, view, busy, openSettings]);
 
-  if (
-    !view?.supported ||
-    !view.available ||
-    view.dismissed ||
-    view.links.some((link) => link.state === "installed")
-  )
-    return null;
+  const setup = commandSetupOf(state);
+
+  if (CommandSetup.$is("Hidden")(setup)) return null;
+  const { problem } = setup;
+  const offerBusy = setup.busy;
 
   return (
     <section
@@ -205,7 +239,7 @@ export const CommandInstallSetup = () => {
         </p>
       </div>
       <SettingsButton
-        disabled={busy}
+        disabled={offerBusy}
         onClick={() => {
           openSettings("about");
           void changeCommandInstall("install", "user");
@@ -213,7 +247,11 @@ export const CommandInstallSetup = () => {
       >
         Install polaris command
       </SettingsButton>
-      <SettingsButton variant="ghost" disabled={busy} onClick={() => void dismissCommandInstall()}>
+      <SettingsButton
+        variant="ghost"
+        disabled={offerBusy}
+        onClick={() => void dismissCommandInstall()}
+      >
         Not now
       </SettingsButton>
     </section>

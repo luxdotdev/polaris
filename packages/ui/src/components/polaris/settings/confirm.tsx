@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../../lib/cn";
 import { SettingsButton } from "./button";
+import { CONFIRM_START, type ConfirmEvent, confirmStep, confirmSynced } from "./confirmMachine";
 import { ROW_PAD } from "./tones";
 
 /** Cancel's Starlight ring on any focus, since a click that opens the confirm isn't keyboard focus. */
@@ -50,20 +51,29 @@ export function SettingsConfirmRow({
   children,
   className,
 }: SettingsConfirmRowProps) {
-  const [asking, setAsking] = useState(false);
+  const [held, setHeld] = useState(CONFIRM_START);
+  // A reason that arrives while it asks closes the confirm in this render, not after an effect.
+  const snapshot = confirmSynced(held, disabledReason !== undefined);
+  const asking = snapshot.value === "asking";
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
+
+  if (snapshot !== held) setHeld(snapshot);
 
   useEffect(() => {
     if (asking) cancel.current?.focus();
-    else if (returnFocus.current) trigger.current?.focus();
-  }, [asking]);
+    else if (snapshot.context.returnFocus) trigger.current?.focus();
+  }, [asking, snapshot.context.returnFocus]);
 
-  const stop = () => {
-    returnFocus.current = true;
-    setAsking(false);
+  const send = (event: ConfirmEvent) => {
+    const step = confirmStep(snapshot, event);
+
+    setHeld(step.snapshot);
+
+    if (step.confirmed) onConfirm();
   };
+
+  const stop = () => send({ type: "cancel" });
 
   if (!asking)
     return (
@@ -86,7 +96,7 @@ export function SettingsConfirmRow({
             ref={trigger}
             variant={actionVariant}
             disabled={disabledReason !== undefined}
-            onClick={() => setAsking(true)}
+            onClick={() => send({ type: "ask" })}
           >
             {action}
           </SettingsButton>
@@ -116,14 +126,7 @@ export function SettingsConfirmRow({
         <SettingsButton ref={cancel} variant="ghost" className={HELD_FOCUS} onClick={stop}>
           Cancel
         </SettingsButton>
-        <SettingsButton
-          variant="danger"
-          onClick={() => {
-            returnFocus.current = false;
-            setAsking(false);
-            onConfirm();
-          }}
-        >
+        <SettingsButton variant="danger" onClick={() => send({ type: "confirm" })}>
           {confirm}
         </SettingsButton>
       </div>

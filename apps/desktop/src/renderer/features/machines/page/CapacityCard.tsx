@@ -3,6 +3,7 @@
  * workers working as one slot cell each, the resources as mono chips, and "Resources…", which
  * opens the resources list and its add form under the grid.
  */
+import { Option } from "effect";
 import { cn, SettingsButton, SettingsCard, SettingsStepper, SettingsWell } from "@polaris/ui";
 import {
   capInForce,
@@ -12,7 +13,7 @@ import {
   isAutomatic,
   validCapacity,
 } from "../../settings/model/resources.ts";
-import { useHostResources } from "../../settings/resources.ts";
+import { shownSnapshot, useHostResources } from "../../settings/resources.ts";
 
 /** "AUTOMATIC WOULD BE 4 · 4 RESOURCES FREE". */
 export const capacityFooter = (snapshot: HostResourcesSnapshot): string => {
@@ -46,10 +47,10 @@ export interface CapacityCardProps {
 }
 
 export const CapacityCard = ({ hostKey, resourcesOpen, onResources }: CapacityCardProps) => {
-  const { state, run } = useHostResources(hostKey);
+  const { view, run } = useHostResources(hostKey);
+  const snapshot = Option.getOrNull(shownSnapshot(view));
 
-  if (state.kind !== "loaded") return null;
-  const { snapshot } = state;
+  if (snapshot === null) return null;
   const cap = capInForce(snapshot.workerCap);
   const open = capNow(snapshot.workerCap);
   const heldBack = heldBackLine(snapshot.workerCap);
