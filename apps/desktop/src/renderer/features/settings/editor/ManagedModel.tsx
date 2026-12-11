@@ -20,6 +20,7 @@ import type { PredictionPreferences } from "../../../../shared/predictionPlaceme
 import {
   managedAction,
   managedKey,
+  predictionStore,
   preferencesOf,
   setHostPreferences,
   usePrediction,
@@ -27,7 +28,9 @@ import {
 } from "../../editor/prediction/store.ts";
 import {
   canConfigure,
+  clearWellFailures,
   lastFailure,
+  type Phase,
   runInWell,
   shownFailure,
   useWellSlot,
@@ -175,6 +178,14 @@ const progressOf = (status: ManagedServerStatus) =>
     Match.orElse(() => null)
   );
 
+const statusOf = (hostKey: string, side: PredictionSide) => {
+  const state = predictionStore.getState();
+
+  return (
+    state.managed[managedKey(hostKey, side)] ?? state.inspections[hostKey]?.managed[side] ?? null
+  );
+};
+
 export const ManagedModel = ({
   hostKey,
   side,
@@ -184,10 +195,7 @@ export const ManagedModel = ({
   ramBytes = null,
   children,
 }: ManagedModelProps) => {
-  const status = usePrediction(
-    (state) =>
-      state.managed[managedKey(hostKey, side)] ?? state.inspections[hostKey]?.managed[side] ?? null
-  );
+  const status = usePrediction(() => statusOf(hostKey, side));
 
   const stored = usePrediction((state) => state.preferences[hostKey]);
   const preferences = stored ?? preferencesOf(hostKey);
@@ -205,6 +213,10 @@ export const ManagedModel = ({
     return watchManaged(polaris(), hostKey, side);
   }, [hostKey, side, connected]);
 
+  useEffect(() => {
+    clearWellFailures(slot);
+  }, [slot, phase]);
+
   const input = {
     connected,
     phase,
@@ -217,33 +229,48 @@ export const ManagedModel = ({
   const view = wellViewOf(input);
   const configurable = canConfigure(input);
 
+  const phaseNow = (): Phase | null => statusOf(hostKey, side)?.phase._tag ?? null;
+
   const act = (action: "setup" | "cancel" | "remove") =>
-    runInWell(wellActions, slot, phase, async () => {
+    runInWell(wellActions, slot, phaseNow, async () => {
       await managedAction(polaris(), hostKey, side, action);
     });
 
+  const save = async (patch: Partial<PredictionPreferences>) => {
+    await setHostPreferences(polaris(), hostKey, patch);
+    await managedAction(polaris(), hostKey, side, null);
+  };
+
   const writeSettings = (patch: Partial<PredictionPreferences>) =>
-    runInWell(wellSettings, slot, phase, async () => {
-      await setHostPreferences(polaris(), hostKey, patch);
-      await managedAction(polaris(), hostKey, side, null);
-    });
+    runInWell(wellSettings, slot, phaseNow, () => save(patch));
 
   const saveFolder = async (value: string) => {
     const modelsDir = value.trim() === "" ? null : value.trim();
 
-    if (modelsDir === preferences.modelsDir) return setDraft(null);
+    if (modelsDir === preferences.modelsDir) {
+      // Back to the stored folder: the failure was about the one typed over it.
+      wellSettings.reset(slot);
+
+      return setDraft(null);
+    }
+
     const outcome = await writeSettings({ modelsDir });
 
     if (Option.isSome(outcome) && outcome.value.ok) setDraft(null);
   };
 
-  const choose = async () => {
-    const result = await polaris().request("prediction.modelsDir.choose", {});
+  // The folder picker holds the settings slot from open to saved, so nothing else writes meanwhile.
+  const choose = () =>
+    runInWell(wellSettings, slot, phaseNow, async () => {
+      const result = await polaris().request("prediction.modelsDir.choose", {});
 
-    if (!result.ok || result.value === null) return;
-    setDraft(result.value);
-    await saveFolder(result.value);
-  };
+      if (!result.ok) throw new Error(result.error.message);
+
+      if (result.value === null || result.value === preferencesOf(hostKey).modelsDir) return;
+      setDraft(result.value);
+      await save({ modelsDir: result.value });
+      setDraft(null);
+    });
 
   const chooseModel = (value: string) => {
     const model = Schema.decodeUnknownOption(ManagedModelId)(value);
@@ -258,7 +285,7 @@ export const ManagedModel = ({
   const progress = live === null || status === null ? null : progressOf(status);
 
   const folderCaption =
-    status === null
+    live === null || status === null
       ? `On ${inSentence(machine)}`
       : `${status.modelsDir}${status.freeBytes === null ? "" : ` · ${gb(status.freeBytes)} free`}`;
 

@@ -1,7 +1,7 @@
 /**
  * Tab completion's model well (12-11, ADR 0145): what the status line, meter and buttons may draw
  * from, and two action slots per machine kept outside the well, so a folder save never blocks a
- * download's Cancel and a failure speaks only for the phase it happened in.
+ * download's Cancel and a failure speaks only for the phase the server was in when it failed.
  */
 import type { ManagedServerStatus } from "@polaris/protocol";
 import { createActionStore } from "@polaris/view-state";
@@ -10,15 +10,19 @@ import { useSyncExternalStore } from "react";
 
 export type Phase = ManagedServerStatus["phase"]["_tag"];
 
-/** An action that failed, and the phase the server was in when it did. */
+/** An action that failed, the phase the server was in when it did, and when (larger is later). */
 export interface WellFailure {
   readonly message: string;
   readonly phase: Phase | null;
+  readonly at: number;
 }
+
+let failures = 0;
 
 const failureOf = (cause: unknown, phase: Phase | null): WellFailure => ({
   message: cause instanceof Error ? cause.message : String(cause),
   phase,
+  at: ++failures,
 });
 
 /** Download, Try again, Cancel and Remove. */
@@ -31,29 +35,42 @@ export const wellSettings = createActionStore<null, WellFailure>({
   defect: (cause) => failureOf(cause, null),
 });
 
-/** Runs `task` in `store`'s slot for the well unless one is out; a failure keeps `phase`. */
+/**
+ * Runs `task` in `store`'s slot for the well unless one is out. Starting one clears the other
+ * slot's failure; a failure keeps the phase the server is in when it lands.
+ */
 export const runInWell = (
   store: typeof wellActions,
   key: string,
-  phase: Phase | null,
+  phaseNow: () => Phase | null,
   task: () => Promise<void>
 ) =>
-  store.run(key, () =>
-    task().then(
+  store.run(key, () => {
+    (store === wellActions ? wellSettings : wellActions).reset(key);
+
+    return task().then(
       () => ({ ok: true as const, value: null }),
-      (cause: unknown) => ({ ok: false as const, error: failureOf(cause, phase) })
-    )
-  );
+      (cause: unknown) => ({ ok: false as const, error: failureOf(cause, phaseNow()) })
+    );
+  });
 
 export const useWellSlot = (store: typeof wellActions, key: string) =>
   useSyncExternalStore(store.subscribe, () => store.get(key));
 
 type Slot = ReturnType<typeof wellActions.get>;
 
-/** The failure on show: an action's, else a setting write's; none while either is retried. */
-export const lastFailure = (acting: Slot, saving: Slot): WellFailure | null =>
-  Option.getOrNull(acting.value === "failed" ? acting.context.error : Option.none()) ??
-  Option.getOrNull(saving.value === "failed" ? saving.context.error : Option.none());
+const failed = (slot: Slot) =>
+  slot.value === "failed" ? Option.getOrNull(slot.context.error) : null;
+
+/** The failure on show: the later of the two slots' failures. */
+export const lastFailure = (acting: Slot, saving: Slot): WellFailure | null => {
+  const action = failed(acting);
+  const setting = failed(saving);
+
+  if (action === null || setting === null) return action ?? setting;
+
+  return action.at > setting.at ? action : setting;
+};
 
 /** The failure the view lets through. */
 export const shownFailure = (view: WellView) =>
@@ -62,6 +79,12 @@ export const shownFailure = (view: WellView) =>
     Checking: ({ failure }) => Option.getOrNull(failure),
     Live: ({ failure }) => Option.getOrNull(failure),
   });
+
+/** The server moved to another phase: what failed in the last one is about a server gone by. */
+export const clearWellFailures = (key: string) => {
+  wellActions.reset(key);
+  wellSettings.reset(key);
+};
 
 /** Tests share the stores. */
 export const resetModelWell = () => {
