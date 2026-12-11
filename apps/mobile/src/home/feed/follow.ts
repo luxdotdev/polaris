@@ -3,7 +3,7 @@
  * host feed, so a Host that is offline at first, or drops, is picked up whenever it connects.
  */
 import { openHostFeed } from "@polaris/client/resume";
-import { Effect, Fiber, Stream } from "effect";
+import { Cause, Effect, Fiber, Predicate, Stream } from "effect";
 import type { DaemonClient } from "@polaris/client/rpc";
 import type { LiveSource } from "@polaris/client/resume";
 import { selfTracer, type SelfSpanHandle } from "../../selfTraces/index.ts";
@@ -17,6 +17,15 @@ export interface FollowedHost {
   /** Set when the Daemon refused the feed itself (not a lost connection). */
   readonly error: string | null;
 }
+
+/** The refusal in words: the failure's own message, never the Cause's wrapping. */
+export const refusalText = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.squash(cause);
+
+  if (error instanceof Error && error.message !== "") return error.message;
+
+  return Predicate.isString(error) ? error : "The host didn't say why";
+};
 
 export const unseenHost: FollowedHost = { state: emptyHostFeed, seen: false, error: null };
 
@@ -75,7 +84,7 @@ export const followHost = (
     Effect.scoped,
     Effect.catchCause((cause) =>
       Effect.sync(() => {
-        publish({ ...followed, error: String(cause) });
+        publish({ ...followed, error: refusalText(cause) });
       })
     )
   );

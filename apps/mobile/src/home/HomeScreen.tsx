@@ -59,6 +59,7 @@ import {
 } from "./model/sections.ts";
 import { useConstellationProgress } from "./ui/constellationProgress.ts";
 import { DevDataToggle } from "./ui/DevDataToggle.tsx";
+import { emptyViewOf } from "./model/empty.ts";
 import { EmptyHome, raisesHorizon } from "./ui/EmptyHome.tsx";
 import { NeedsYouStar } from "./ui/glyphs.tsx";
 import { Header } from "./ui/Header.tsx";
@@ -503,10 +504,7 @@ export const HomeScreen = ({
           ListEmptyComponent={
             home.empty === null ? undefined : (
               <EmptyHome
-                empty={home.empty}
-                unreachable={unreachable}
-                refusal={refusal}
-                workspace={workspace}
+                view={emptyViewOf({ empty: home.empty, unreachable, refusal, workspace })}
                 onLink={actions.link}
                 onHosts={actions.openHosts}
                 onAll={() => setWorkspace(null)}

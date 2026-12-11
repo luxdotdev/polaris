@@ -54,7 +54,7 @@ const refused = (name: string): HomeHost => ({
 });
 
 const REACH = [
-  ...(["connected", "reconnecting", "offline"] as const).flatMap((connection) =>
+  ...(["connected", "reconnecting", "offline", "needs-attention"] as const).flatMap((connection) =>
     [false, true].flatMap((seen) => [false, true].map((refused) => ({ connection, seen, refused })))
   ),
 ];
@@ -254,17 +254,17 @@ describe("empty", () => {
         }
 
         if (shown === 0 && listed === 0 && waiting) expect(empty).toBe("loading");
+
+        if (shown === 0 && listed === 0 && !waiting && refusing) expect(empty).toBe("refused");
       }
     );
   });
 });
 
 describe("a refused feed", () => {
-  test("names its Host and the Daemon's words", () => {
-    expect(refusalOf([host("A", null), refused("B")])).toEqual({
-      host: "B",
-      error: "PermissionDenied: not granted",
-    });
+  test("says the Daemon's words, naming its Host only when there are several", () => {
+    expect(refusalOf([host("A", null), refused("B")])).toBe("B: PermissionDenied: not granted");
+    expect(refusalOf([refused("B")])).toBe("PermissionDenied: not granted");
     expect(refusalOf([host("A", null)])).toBeNull();
   });
 });
