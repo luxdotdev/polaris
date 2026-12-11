@@ -38,33 +38,35 @@ const askHost = async (host: HostView): Promise<HostAnswer> => {
 const asked = (host: HostView) =>
   host.status.state === "connected" && host.status.capabilities.includes(CAPABILITY);
 
+/** One Host's devices from `devices.watch`, with the connection its feed ran on. */
+interface Watched {
+  readonly epoch: number;
+  readonly devices: ReadonlyArray<LinkedDeviceView>;
+}
+
 /** Each Host's devices from `devices.watch`, while its feed runs, by host key. */
 const useWatched = (hosts: ReadonlyArray<HostView>, roster: string) => {
-  const [watched, setWatched] = useState<ReadonlyMap<string, ReadonlyArray<LinkedDeviceView>>>(
-    () => new Map()
-  );
+  const [watched, setWatched] = useState<ReadonlyMap<string, Watched>>(() => new Map());
 
   const latest = useRef(hosts);
   latest.current = hosts;
 
   useEffect(() => {
-    const keys = latest.current
-      .filter(
-        (h) => h.status.state === "connected" && h.status.capabilities.includes(PRESENCE_CAPABILITY)
-      )
-      .map((h) => h.key);
+    const live = latest.current.filter(
+      (h) => h.status.state === "connected" && h.status.capabilities.includes(PRESENCE_CAPABILITY)
+    );
 
-    const set = (hostKey: string, devices: ReadonlyArray<LinkedDeviceView> | null) =>
+    const set = (hostKey: string, entry: Watched | null) =>
       setWatched((current) => {
         const next = new Map(current);
 
-        if (devices === null) next.delete(hostKey);
-        else next.set(hostKey, devices);
+        if (entry === null) next.delete(hostKey);
+        else next.set(hostKey, entry);
 
         return next;
       });
 
-    const stops = keys.map((hostKey) =>
+    const stops = live.map(({ key: hostKey, status: { epoch } }) =>
       polaris().subscribe(
         "devices.watch",
         { hostKey },
@@ -72,14 +74,18 @@ const useWatched = (hosts: ReadonlyArray<HostView>, roster: string) => {
           items: (items) => {
             const last = items.at(-1);
 
-            if (last !== undefined) set(hostKey, last);
+            if (last !== undefined) set(hostKey, { epoch, devices: last });
           },
           end: () => set(hostKey, null),
         }
       )
     );
 
-    return () => stops.forEach((stop) => stop());
+    // A roster change drops what the old feeds said: a reconnect shows its own list.
+    return () => {
+      stops.forEach((stop) => stop());
+      setWatched(new Map());
+    };
   }, [roster]);
 
   return watched;
@@ -137,9 +143,12 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
     () =>
       hosts.map((host) => {
         const relay = hostRelayOf(host, answers.get(host.key));
-        const devices = watched.get(relay.key);
+        const live = watched.get(relay.key);
 
-        return relay.kind === "ready" && devices !== undefined ? { ...relay, devices } : relay;
+        // Only a feed on the connection the roster has now speaks for the host.
+        return relay.kind === "ready" && live !== undefined && live.epoch === host.status.epoch
+          ? { ...relay, devices: live.devices }
+          : relay;
       }),
     [hosts, answers, watched]
   );

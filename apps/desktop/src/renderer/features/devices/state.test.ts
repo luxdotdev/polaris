@@ -4,7 +4,12 @@ import type { HostView } from "../../../shared/api.ts";
 import { host, route } from "./fixture.testing.ts";
 import { type HostAnswer, hostRelayOf, linkedBodyOf } from "./model.ts";
 
-const STATES: ReadonlyArray<HostView["status"]["state"]> = ["connected", "reconnecting", "offline"];
+const STATES: ReadonlyArray<HostView["status"]["state"]> = [
+  "connected",
+  "reconnecting",
+  "offline",
+  "needs-attention",
+];
 
 const ANSWERS: ReadonlyArray<"none" | "failed" | "ready"> = ["none", "failed", "ready"];
 
@@ -46,7 +51,8 @@ test("a host's answer shows exactly when it came on the connection the roster ha
     const { kind } = relayFor(input);
     const current = input.state === "connected" && input.capable && input.sameEpoch;
 
-    expect(kind === "ready" || kind === "failed").toBe(current && input.answer !== "none");
+    expect(kind === "ready").toBe(current && input.answer === "ready");
+    expect(kind === "failed").toBe(current && input.answer === "failed");
     expect(kind === "loading").toBe(
       input.state === "connected" && input.capable && (input.answer === "none" || !input.sameEpoch)
     );
