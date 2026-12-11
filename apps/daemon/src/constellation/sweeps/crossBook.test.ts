@@ -1,0 +1,155 @@
+import { expect, test } from "bun:test";
+import {
+  DomainEvent,
+  SessionId,
+  type Sweep,
+  TurnId,
+  Workspace,
+  AgentSession,
+} from "@polaris/protocol";
+import { Effect, Predicate, Schema } from "effect";
+import { AT as GRAPH_AT, foldDecision, LEAD, WS } from "../../engine/constellation.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { agent, Scenario } from "../../vulnerabilities/decider.testing.ts";
+import { AT, fixtureSession, layerAt } from "../../vulnerabilities/service.testing.ts";
+import { crossBookAccess, CrossBookAccess, visibilitySession } from "./crossBook.ts";
+import { loopedReview } from "./loop.testing.ts";
+import { graphsOf, ONE, TWO } from "./testing.ts";
+
+const SUB = SessionId.make("pair-one-subagent");
+
+const LEAD_SUB = SessionId.make("lead-subagent");
+
+const ORPHAN = SessionId.make("orphan-subagent");
+
+const GHOST = SessionId.make("not-on-this-host");
+
+const subagentOf = (id: SessionId, parent: SessionId) => {
+  const plain = Schema.encodeSync(AgentSession)(fixtureSession(id, WS, "claude", null));
+
+  return Schema.decodeSync(AgentSession)({
+    ...plain,
+    subagent: {
+      parentSessionId: parent,
+      parentTurnId: TurnId.make("t"),
+      name: id,
+      background: false,
+    },
+  });
+};
+
+const modelAt = (events: ReadonlyArray<DomainEvent>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.WorkspaceRegistered.make({
+              workspace: new Workspace({
+                id: WS,
+                path: "/code",
+                name: "Repo",
+                isGitRepo: false,
+                worktreeRoot: "/tmp",
+                hidden: false,
+                registeredAt: AT,
+              }),
+            }),
+            ...[LEAD, ONE, TWO].map((id) =>
+              DomainEvent.cases.SessionCreated.make({
+                session: fixtureSession(id, WS, "codex", null),
+              })
+            ),
+            DomainEvent.cases.SessionCreated.make({ session: subagentOf(SUB, ONE) }),
+            DomainEvent.cases.SessionCreated.make({ session: subagentOf(LEAD_SUB, LEAD) }),
+            DomainEvent.cases.SessionCreated.make({
+              session: subagentOf(ORPHAN, SessionId.make("gone")),
+            }),
+            ...events,
+          ]),
+      });
+
+      return yield* store.model;
+    }).pipe(Effect.provide(layerAt(":memory:")))
+  );
+
+const kinds = (model: Awaited<ReturnType<typeof modelAt>>) =>
+  Object.fromEntries(
+    [ONE, SUB, ORPHAN, GHOST, LEAD, LEAD_SUB].map((id) => [id, crossBookAccess(model, id)._tag])
+  );
+
+test("a pair of a running Round, its Subagents and sessions the Host can't place are confined", async () => {
+  const { events, firstDispatch } = loopedReview(2);
+  const model = await modelAt(events.slice(0, firstDispatch));
+
+  expect(kinds(model)).toEqual({
+    [ONE]: "Confined",
+    [SUB]: "Confined",
+    [ORPHAN]: "Confined",
+    [GHOST]: "Confined",
+    [LEAD]: "Open",
+    [LEAD_SUB]: "Open",
+  });
+  expect([visibilitySession(model, SUB), visibilitySession(model, LEAD_SUB)]).toEqual([
+    ONE,
+    LEAD_SUB,
+  ]);
+});
+
+test("once its Round settles a pair reads across books, and is confined again when the next Round dispatches", async () => {
+  const { events } = loopedReview(2);
+  const advance = events.findIndex(Predicate.isTagged("LoopRoundStarted"));
+  const settled = await modelAt(events.slice(0, advance));
+  const next = await modelAt(events);
+
+  expect([crossBookAccess(settled, ONE)._tag, crossBookAccess(settled, SUB)._tag]).toEqual([
+    "Open",
+    "Open",
+  ]);
+  expect([crossBookAccess(next, ONE)._tag, crossBookAccess(next, SUB)._tag]).toEqual([
+    "Confined",
+    "Confined",
+  ]);
+});
+
+/** A Sweep the pair ONE starts in the graph as `events` leave it. */
+const pairSweep = (events: ReadonlyArray<DomainEvent>): Sweep => {
+  const s = new Scenario();
+
+  s.graphs = graphsOf(foldDecision(undefined, events));
+  s.start(agent(ONE, "codex", "daybreak-blue"));
+
+  return [...s.book.sweeps.values()][0]!;
+};
+
+test("a Lead's read across books holds the running Round's Sweeps and writes, not earlier Rounds'", async () => {
+  const { events, firstDispatch } = loopedReview(2);
+  const roundOne = pairSweep(events.slice(0, firstDispatch));
+  const roundTwo = pairSweep(events);
+  const access = crossBookAccess(await modelAt(events), LEAD);
+
+  if (!CrossBookAccess.$is("Open")(access)) throw new Error("Expected the Lead to read across");
+
+  const at = GRAPH_AT;
+
+  expect({
+    roundOne: access.held(roundOne),
+    roundTwo: access.held(roundTwo),
+    byPairingOne: access.heldContribution({ pairing: roundOne.pairing, sessionId: ONE, at }),
+    byPairingTwo: access.heldContribution({ pairing: roundTwo.pairing, sessionId: ONE, at }),
+    unpaired: access.heldContribution({ pairing: null, sessionId: LEAD, at }),
+    legacyPair: access.heldContribution({ pairing: undefined, sessionId: ONE, at }),
+    legacyOther: access.heldContribution({ pairing: undefined, sessionId: LEAD, at }),
+  }).toEqual({
+    roundOne: false,
+    roundTwo: true,
+    byPairingOne: false,
+    byPairingTwo: true,
+    unpaired: false,
+    legacyPair: true,
+    legacyOther: false,
+  });
+});
