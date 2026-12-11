@@ -176,6 +176,7 @@ describe("The model picker's Models list (06-11)", () => {
     await picker.answer(listed([]));
     await picker.toggle();
     expect(picker.card()).toContain("No models listed");
+    expect(document.querySelector('[role="radiogroup"][aria-label="Model"]')).toBeNull();
   });
 
   test("while a Turn blocks Model changes, only the reason shows: no loading line or error", async () => {

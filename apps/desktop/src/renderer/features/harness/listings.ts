@@ -42,6 +42,9 @@ export const NO_MODELS: ModelsState = {
   loading: true,
 };
 
+/** A listing nobody asked for (off, or read from an empty cache): nothing, and not loading. */
+export const NOT_ASKED: ModelsState = { ...NO_MODELS, loading: false };
+
 export const listingKey = (hostKey: string, harness: HarnessKind) => `${hostKey}\u0000${harness}`;
 
 /** One Host and Harness's listing: its last good answer, the last failure, and whether it's asked. */

@@ -24,7 +24,6 @@ import {
   type ModelChoice,
   type ModelData,
   modelLabel,
-  shortlist,
 } from "../model/models.ts";
 import type { AvailabilityCheck } from "../model/check.ts";
 import { modelsViewOf } from "../model/listing.ts";
@@ -37,7 +36,7 @@ import {
   stagings,
   shownOf,
 } from "../model/staging.ts";
-import { chipBadge, filterModels, offersSecurity, refusal } from "../model/security.ts";
+import { chipBadge, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
@@ -101,7 +100,6 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const filterable = offersSecurity(models.models);
   const remembered = useModelFilter();
   const filter = filterable ? remembered : "all";
-  const { top, more } = shortlist(harness, filterModels(filter, models.models));
   const current = { model, effort, serviceTier: props.serviceTier ?? null };
   const shown = shownOf(stagedOf(staging), current);
   const { model: shownModel, effort: shownEffort, serviceTier: shownTier } = shown;
@@ -239,8 +237,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
           wells={[
             <ModelsWell
               key="models"
-              top={top}
-              more={more}
+              harness={harness}
               shown={selected?.id ?? shownModel}
               access={models.access}
               filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
