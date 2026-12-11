@@ -49,6 +49,60 @@ describe("SettingsConfirmRow: a reason arriving while it asks (21-2)", () => {
   });
 });
 
+describe("SettingsConfirmRow: where focus goes (21-2)", () => {
+  test("asking holds Cancel; Cancel gives focus back to the action", () => {
+    render(row(() => {}));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete" }));
+  });
+
+  test("esc gives focus back to the action too", () => {
+    render(row(() => {}));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete" }));
+  });
+
+  test("Confirm doesn't pull focus back to the action", () => {
+    const onConfirm = mock(() => {});
+    render(row(onConfirm));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete lesson" }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Delete" }));
+  });
+
+  test("a reason that closes an open confirm doesn't pull focus to the action", () => {
+    const { rerender } = render(row(() => {}));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    rerender(row(() => {}, "Read only on this host"));
+    rerender(row(() => {}));
+
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Delete" }));
+  });
+
+  test("a reason after Cancel doesn't pull focus back to the action again", () => {
+    const { rerender } = render(row(() => {}));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    screen.getByRole("button", { name: "Delete" }).blur();
+    rerender(row(() => {}, "Read only on this host"));
+    rerender(row(() => {}));
+
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Delete" }));
+  });
+});
+
 const EVENTS: ReadonlyArray<ConfirmEvent> = [
   { type: "ask" },
   { type: "cancel" },
@@ -60,18 +114,26 @@ const EVENTS: ReadonlyArray<ConfirmEvent> = [
 const walk = walkMachine(confirmMachine, { events: EVENTS });
 
 describe("confirmMachine graph walk (21-2)", () => {
-  test("reaches every intended state: resting, resting disabled, asking, and back with focus", () => {
+  test("reaches exactly resting, resting disabled, asking, and back with focus", () => {
     const seen = walk.states.map(
       (s) => `${String(s.value)}/${s.context.disabled}/${s.context.returnFocus}`
     );
 
-    for (const want of [
-      "resting/false/false",
-      "resting/true/false",
+    expect(seen.toSorted()).toEqual([
       "asking/false/false",
+      "resting/false/false",
       "resting/false/true",
-    ])
-      expect(seen).toContain(want);
+      "resting/true/false",
+    ]);
+  });
+
+  test("a disabled reason from any state rests the row, disabled, with no focus to give back", () => {
+    for (const state of walk.states) {
+      const { snapshot } = confirmStep(state, { type: "reason", disabled: true });
+
+      expect(`${String(snapshot.value)}/${snapshot.context.disabled}`).toBe("resting/true");
+      expect(snapshot.context.returnFocus).toBe(false);
+    }
   });
 
   test("it asks exactly when the row has no disabled reason", () => {
