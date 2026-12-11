@@ -13,12 +13,14 @@ import {
   PopoverTrigger,
   type IconProps,
 } from "@polaris/ui";
+import { createMachineStore } from "@polaris/view-state";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { HostView } from "../../shared/api.ts";
 import { call } from "../features/machines/hooks.tsx";
 import { hostSentence, isSlowLink } from "./hostCopy.ts";
 import { useApp, useShellActions } from "./hooks.ts";
 import { clockLabel, elapsedLabel, type OfflineRow, offlineView } from "./offline.ts";
+import { type CardEvent, cardOpen, cardTakesFocus, offlineCardMachine } from "./offlineCard.ts";
 
 export { clockLabel, elapsedLabel };
 
@@ -213,9 +215,22 @@ const HostRow = ({ row }: { readonly row: OfflineRow }) => {
   );
 };
 
-const HOVER_OPEN_MS = 300;
+/** The title bar's one card, kept outside the component so a remount keeps its state. */
+const cards = createMachineStore(offlineCardMachine);
 
-const HOVER_CLOSE_MS = 150;
+const CARD = "title-bar";
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+const sendCard = (event: CardEvent) => {
+  for (const effect of cards.step(CARD, event).emitted) {
+    clearTimeout(timer);
+
+    if (effect.type === "wait") timer = setTimeout(() => sendCard({ type: "elapsed" }), effect.ms);
+  }
+};
+
+const useCard = () => useSyncExternalStore(cards.subscribe, () => cards.get(CARD)).value;
 
 /**
  * Beside the jump trigger while this Mac is offline or cut off from every remote Host.
@@ -224,35 +239,33 @@ const HOVER_CLOSE_MS = 150;
 export const OfflineIndicator = () => {
   const hosts = useApp((s) => s.hosts);
   const net = useSyncExternalStore(network.subscribe, network.get);
-  const [open, setOpen] = useState(false);
+  const state = useCard();
+  const open = cardOpen(state);
   // Ticks only while the card is open: an offline Host can stay offline for days.
   const now = useTicking(open);
-  const byHover = useRef(false);
   const card = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const view = offlineView({ hosts, online: net.online, offlineSince: net.since, now });
+  const showing = view !== null;
 
-  const later = (next: boolean, ms: number) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setOpen(next), ms);
-  };
-
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    sendCard({ type: showing ? "shown" : "hidden" });
+  }, [showing]);
+  useEffect(() => () => sendCard({ type: "hidden" }), []);
 
   if (view === null) return null;
 
   const hover = {
-    onPointerEnter: () => {
-      if (open) return clearTimeout(timer.current);
-      byHover.current = true;
-      later(true, HOVER_OPEN_MS);
-    },
-    // A card opened by a click or the keyboard stays until Escape or a click outside.
-    onPointerLeave: () => (byHover.current ? later(false, HOVER_CLOSE_MS) : undefined),
+    onPointerEnter: () => sendCard({ type: "enter" }),
+    onPointerLeave: () => sendCard({ type: "leave" }),
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) =>
+        next ? open || sendCard({ type: "press" }) : sendCard({ type: "dismiss" })
+      }
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -261,12 +274,9 @@ export const OfflineIndicator = () => {
           data-reason={view.reason}
           className="app-no-drag rounded-control text-text-subtle hover:bg-fill-hover data-[state=open]:bg-fill-hover flex size-7 shrink-0 cursor-default items-center justify-center"
           onClick={(event) => {
-            clearTimeout(timer.current);
-
-            // Clicking a card hover opened pins it instead of closing it.
-            if (open && byHover.current) event.preventDefault();
-
-            byHover.current = false;
+            // The machine decides: a hover-opened card pins, a pinned one closes.
+            event.preventDefault();
+            sendCard({ type: "press" });
           }}
           {...hover}
         >
@@ -283,7 +293,7 @@ export const OfflineIndicator = () => {
           event.preventDefault();
 
           // Opened by a click or the keyboard: start on the first Retry.
-          if (!byHover.current)
+          if (cardTakesFocus(cards.get(CARD).value))
             requestAnimationFrame(() => card.current?.querySelector("button")?.focus());
         }}
         {...hover}

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import type { ReviewTarget } from "../../../../shared/needsYou.ts";
 import { type ReviewSubject, useReviewSubject } from "../../../routes/review.ts";
+import { Stage, stageOf, viewedOf } from "../../../routes/stage.ts";
 import { useApp, useSelection } from "../../../shell/hooks.ts";
 import { usePulls } from "../../pulls/store.ts";
 import { riskStore } from "../../risk/data/riskStore.ts";
@@ -26,7 +27,7 @@ const targetOf = (subject: ReviewSubject): ReviewTarget =>
 /** Mounted once in the app: keeps the main process's Needs You summary current. */
 export const NeedsYouPublisher = () => {
   const { inbox, current } = useInboxUntimedView();
-  const { pane, mode, settings, hostKey, sessionId } = useSelection();
+  const selection = useSelection();
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
   const constellations = useApp((s) => s.constellations);
@@ -69,9 +70,9 @@ export const NeedsYouPublisher = () => {
 
   const summary = useMemo(() => {
     // Settings, Review and Edit cover the session pane: its session isn't on screen.
-    const shown = pane === "session" && mode === "orchestrate" && settings === null;
-    const focused = shown && hostKey !== null && sessionId !== null ? { hostKey, sessionId } : null;
-    const reviewing = mode === "review" && settings === null && subject !== null;
+    const stage = stageOf(selection);
+    const focused = viewedOf(stage);
+    const reviewing = Stage.$is("Review")(stage) && subject !== null;
 
     return toSummary({
       inbox,
@@ -81,18 +82,7 @@ export const NeedsYouPublisher = () => {
       reviewing: reviewing ? targetOf(subject) : null,
       scheduleAlerts,
     });
-  }, [
-    inbox,
-    pane,
-    mode,
-    settings,
-    hostKey,
-    sessionId,
-    turns,
-    notifications,
-    subject,
-    scheduleAlerts,
-  ]);
+  }, [inbox, selection, turns, notifications, subject, scheduleAlerts]);
 
   useEffect(() => {
     publishSummary(summary);
