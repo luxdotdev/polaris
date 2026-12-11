@@ -41,6 +41,14 @@
 :root {
   --scene-inset-x: 296px;
   --scene-inset-y: 96px;
+}
+/* A scene with no sidebar or bars beside it (Scene cover="window", the Welcome) covers the window. */
+[data-scene-cover="window"] {
+  --scene-inset-x: 0px;
+  --scene-inset-y: 0px;
+}
+:root,
+[data-scene-cover="window"] {
   --scene-art-w: max(100vw - var(--scene-inset-x), (100vh - var(--scene-inset-y)) * 1.6);
   --scene-art-x: calc(
     var(--scene-inset-x) + (100vw - var(--scene-inset-x) - var(--scene-art-w)) / 2
