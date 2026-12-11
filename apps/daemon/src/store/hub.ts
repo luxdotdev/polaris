@@ -36,6 +36,8 @@ export type LiveItem =
       readonly text: string;
       /** Set for a Subagent's own item. */
       readonly subagentId: SubagentId | null;
+      /** Where `text` goes in the message's live text; set by the hub for main-thread text. */
+      readonly offset?: number | null;
     }
   | {
       readonly _tag: "ItemProgress";
@@ -68,13 +70,10 @@ export interface SubscribeOptions {
   readonly includePolarisSubagents?: boolean;
 }
 
-/** Characters of one item's live text kept for an Aside: the newest, older text is dropped. */
-export const LIVE_TEXT_LIMIT = 8_000;
-
 /** A session's Turn in flight as its live output shows it, before any of it is committed. */
 export interface InFlight {
   readonly turnId: TurnId;
-  /** Each unfinished message's text so far (its newest `LIVE_TEXT_LIMIT` characters), by item id. */
+  /** Each unfinished message's whole text so far, by item id. */
   readonly texts: ReadonlyMap<string, string>;
   /** Each unfinished item as last reported: a running command, Tool Call or plan. */
   readonly items: ReadonlyMap<string, TurnItem>;
@@ -88,8 +87,8 @@ interface Flight {
 
 /**
  * What each session's Turn in flight has written and not committed yet, for an Aside asked
- * mid-message (ADR 0125). Fed by what the hub publishes anyway: no timer, and nothing kept
- * once the item completes or the Turn ends.
+ * mid-message (ADR 0125) and a Client that subscribes mid-message (ENG-1508). Fed by what the
+ * hub publishes anyway: no timer, and nothing kept once the item completes or the Turn ends.
  */
 class InFlightOutput {
   readonly #bySession = new Map<SessionId, Flight>();
@@ -109,21 +108,24 @@ class InFlightOutput {
     return fresh;
   }
 
-  note(item: LiveItem): void {
+  /** `item` noted; a main-thread text Delta comes back with its offset in the message. */
+  note(item: LiveItem): LiveItem {
     if (Predicate.isTagged(item, "Delta")) {
-      if (item.field !== "text" || item.subagentId !== null) return;
+      if (item.field !== "text" || item.subagentId !== null) return item;
       const { texts } = this.#flight(item.sessionId, item.turnId);
-      const text = (texts.get(item.itemId) ?? "") + item.text;
+      const before = texts.get(item.itemId) ?? "";
 
-      // Trimmed only once it is twice the limit, so a long message isn't re-sliced per Delta.
-      texts.set(
-        item.itemId,
-        text.length > LIVE_TEXT_LIMIT * 2 ? text.slice(-LIVE_TEXT_LIMIT) : text
-      );
-    } else if (Predicate.isTagged(item, "ItemProgress")) {
+      texts.set(item.itemId, before + item.text);
+
+      return { ...item, offset: before.length };
+    }
+
+    if (Predicate.isTagged(item, "ItemProgress")) {
       if (item.subagentId === null)
         this.#flight(item.sessionId, item.turnId).items.set(item.item.id, item.item);
     } else if (Predicate.isTagged(item, "Event")) this.#settle(item.envelope.event);
+
+    return item;
   }
 
   /** A completed item's live text goes; a Turn starting or ending drops the session's. */
@@ -176,8 +178,10 @@ export class LiveHub {
     return this.#inFlight.get(sessionId);
   }
 
-  publish(item: LiveItem, relatedSessions: ReadonlyArray<SessionId> = NO_RELATED_SESSIONS): void {
-    if (!Predicate.isTagged(item, "AsideDelta")) this.#inFlight.note(item);
+  publish(published: LiveItem, relatedSessions: ReadonlyArray<SessionId> = NO_RELATED_SESSIONS) {
+    const item = Predicate.isTagged(published, "AsideDelta")
+      ? published
+      : this.#inFlight.note(published);
 
     if (this.#everything.size > 0) this.#offer(this.#everything, item);
 

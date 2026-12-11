@@ -6,6 +6,7 @@
  */
 import {
   type AgentSession,
+  applyLiveDelta,
   type Aside,
   type ApprovalDecision,
   ApprovalRequest,
@@ -241,18 +242,17 @@ const foldEvent = (event: DomainEvent): Fold =>
     Match.orElse(() => unchanged)
   );
 
-const appendText = (turnId: string, itemId: string, text: string): Fold =>
+const appendText = (turnId: string, itemId: string, offset: number | null, text: string): Fold =>
   withTurn(turnId, (entry) => {
     const held = entry.streaming.find((live) => live.itemId === itemId);
+    const next = { itemId, text: applyLiveDelta(held?.text ?? "", offset, text) };
 
     return {
       ...entry,
       streaming:
         held === undefined
-          ? [...entry.streaming, { itemId, text }]
-          : entry.streaming.map((live) =>
-              live === held ? { itemId, text: live.text + text } : live
-            ),
+          ? [...entry.streaming, next]
+          : entry.streaming.map((live) => (live === held ? next : live)),
     };
   });
 
@@ -307,10 +307,10 @@ export const applySessionItem = (
 
         return { ...next, comments, queuedTurns, asides, sequence: envelope.sequence };
       },
-      Delta: ({ turnId, itemId, field, text, subagentId }) =>
+      Delta: ({ turnId, itemId, field, text, subagentId, offset }) =>
         state === null || subagentId !== null || field !== "text"
           ? state
-          : appendText(turnId, itemId, text)(state),
+          : appendText(turnId, itemId, offset, text)(state),
       ItemProgress: ({ turnId, item, subagentId }) =>
         state === null || subagentId !== null ? state : progress(turnId, item)(state),
       AsideDelta: (delta) =>

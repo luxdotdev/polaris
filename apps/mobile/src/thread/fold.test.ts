@@ -255,6 +255,34 @@ describe("the user Turn", () => {
   });
 });
 
+describe("a message's live text", () => {
+  test("text resent from offset 0 after a reopen replaces what streamed, so nothing doubles", () => {
+    const working = turn(0, { status: "working" });
+
+    const piece = (offset: number, text: string) =>
+      SessionStreamItem.cases.Delta.make({
+        turnId: working.id,
+        itemId: "m1",
+        field: "text",
+        text,
+        subagentId: null,
+        offset,
+      });
+
+    const state = fold(
+      snapshot([{ turn: working }]),
+      piece(0, "one "),
+      piece(4, "two"),
+      SessionStreamItem.cases.Synchronized.make({ sequence: Sequence.make(1) }),
+      piece(0, "one two thr"),
+      piece(7, " thr"),
+      piece(11, "ee")
+    );
+
+    expect(state?.turns[0]?.streaming).toEqual([{ itemId: "m1", text: "one two three" }]);
+  });
+});
+
 describe("asides", () => {
   const answering = new Aside({
     id: AsideId.make("a-1"),
