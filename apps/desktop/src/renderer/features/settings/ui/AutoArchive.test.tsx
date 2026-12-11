@@ -10,6 +10,8 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
+import { autoArchives } from "./archiveMachine.ts";
 import { ArchiveCard } from "./AutoArchive.tsx";
 
 let fake: FakeBridge;
@@ -20,6 +22,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  standInBridge(null);
+  autoArchives.clear();
 });
 
 const host = (state: HostView["status"]["state"], epoch = 1): HostView => {
@@ -132,5 +136,81 @@ describe("Archive dormant sessions, one Host's row (13-6)", () => {
     await settle();
 
     expect(select().textContent).toBe("After 14 days");
+  });
+});
+
+/** A Host that commits each save when it gets to it, and answers each read with what it holds. */
+const lagging = (start: number | null) => {
+  let held = start;
+
+  const saves: Array<{ readonly afterDays: number | null; readonly reply: (ok: boolean) => void }> =
+    [];
+
+  fake.answer("sessions.autoArchive", () => ({ ok: true, value: { afterDays: held } }));
+  fake.answer(
+    "sessions.setAutoArchive",
+    ({ settings }) =>
+      new Promise<Result<null>>((resolve) =>
+        saves.push({
+          afterDays: settings.afterDays,
+          reply: (ok) => {
+            if (ok) held = settings.afterDays;
+            resolve(
+              ok
+                ? { ok: true, value: null }
+                : { ok: false, error: { code: "Refused", message: "No" } }
+            );
+          },
+        })
+      )
+  );
+
+  return {
+    settle: async (index: number, ok: boolean) => {
+      await act(async () => saves[index]?.reply(ok));
+      await settle();
+    },
+  };
+};
+
+describe("Archive dormant sessions across a reconnect and quick saves (13-6)", () => {
+  test("a Host that drops after its value was read shows Offline, not the stale select", async () => {
+    fake.answerOk("sessions.autoArchive", { afterDays: 7 });
+    const { setHost } = mount(host("connected"));
+    await settle();
+    expect(select().textContent).toBe("After 7 days");
+
+    setHost(host("reconnecting"));
+
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByText("Offline")).not.toBeNull();
+  });
+
+  test("a reconnect while a save is out reads the Host once the save settles, not before", async () => {
+    const daemon = lagging(7);
+    const { setHost } = mount(host("connected"));
+    await settle();
+
+    await choose("After 14 days");
+    setHost(host("reconnecting"));
+    setHost(host("connected", 2));
+    await settle();
+    await daemon.settle(0, true);
+
+    expect(select().textContent).toBe("After 14 days");
+  });
+
+  test("of two quick saves, the first refused, the row ends on the second", async () => {
+    const daemon = lagging(7);
+    mount(host("connected"));
+    await settle();
+
+    await choose("After 14 days");
+    await choose("After 30 days");
+    await daemon.settle(0, false);
+    await daemon.settle(1, true);
+
+    expect(select().textContent).toBe("After 30 days");
+    expect(fake.sent("sessions.autoArchive")).toHaveLength(1);
   });
 });

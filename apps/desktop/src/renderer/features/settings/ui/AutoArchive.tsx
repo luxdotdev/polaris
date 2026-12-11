@@ -96,7 +96,11 @@ const HostAutoArchive = ({ host }: { readonly host: HostView }) => {
   });
 
   return (
-    <SettingsHostRow name={host.label} colour={hostColour(host)} offline={!connected}>
+    <SettingsHostRow
+      name={host.label}
+      colour={hostColour(host)}
+      offline={ArchiveView.$is("Offline")(view)}
+    >
       {control}
     </SettingsHostRow>
   );

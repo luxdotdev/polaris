@@ -1,7 +1,8 @@
 /**
  * Explicit view state (ADR 0145) for one Host's "Archive dormant sessions" value (13-6): a
  * machine per Host, kept outside the card. Every read and save takes a token and only the newest
- * one's answer lands, so a read that started before a save never puts the old value back.
+ * one's answer lands, so a read that started before a save never puts the old value back. A read
+ * asked while a save is out waits for it to settle, so it can't answer from before the save.
  */
 import { createMachineStore, type MachineStore } from "@polaris/view-state";
 import { Data } from "effect";
@@ -21,6 +22,8 @@ export interface ArchiveContext {
   /** What the Host last said it holds; a refused save goes back to it. */
   readonly held: AfterDays | undefined;
   readonly failure: string | null;
+  /** A read was asked while saving: it is sent once the save settles. */
+  readonly reread: boolean;
 }
 
 export type ArchiveEvent =
@@ -31,7 +34,13 @@ export type ArchiveEvent =
   | { readonly type: "saved"; readonly token: number }
   | { readonly type: "refused"; readonly token: number };
 
-const START: ArchiveContext = { token: 0, shown: undefined, held: undefined, failure: null };
+const START: ArchiveContext = {
+  token: 0,
+  shown: undefined,
+  held: undefined,
+  failure: null,
+  reread: false,
+};
 
 const read = ({ context, event }: { context: ArchiveContext; event: { token: number } }) => ({
   target: ".reading" as const,
@@ -92,15 +101,25 @@ export const archiveMachine = createMachine({
     saving: {
       on: {
         save,
-        saved: ({ context, event }) =>
-          event.token === context.token
-            ? { target: "ready" as const, context: { ...context, held: context.shown } }
-            : undefined,
+        read: ({ context }) => ({ context: { ...context, reread: true } }),
+        saved: ({ context, event }, enq) => {
+          if (event.token !== context.token) return undefined;
+
+          if (context.reread) enq.emit({ type: "reload" });
+
+          return {
+            target: "ready" as const,
+            context: { ...context, held: context.shown, reread: false },
+          };
+        },
         refused: ({ context, event }, enq) => {
           if (event.token !== context.token) return undefined;
           enq.emit({ type: "reload" });
 
-          return { target: "ready" as const, context: { ...context, shown: context.held } };
+          return {
+            target: "ready" as const,
+            context: { ...context, shown: context.held, reread: false },
+          };
         },
       },
     },
@@ -116,7 +135,7 @@ export type ArchiveView = Data.TaggedEnum<{
   Offline: Record<never, never>;
   Loading: Record<never, never>;
   Failed: { readonly message: string };
-  Value: { readonly afterDays: AfterDays; readonly saving: boolean };
+  Value: { readonly afterDays: AfterDays };
 }>;
 
 export const ArchiveView = Data.taggedEnum<ArchiveView>();
@@ -130,7 +149,7 @@ export const archiveViewOf = (snapshot: ArchiveSnapshot, connected: boolean): Ar
 
   if (shown === undefined) return ArchiveView.Loading();
 
-  return ArchiveView.Value({ afterDays: shown, saving: snapshot.value === "saving" });
+  return ArchiveView.Value({ afterDays: shown });
 };
 
 export interface ArchiveClient {
@@ -153,7 +172,7 @@ export interface ArchiveStore extends Pick<
   MachineStore<ArchiveSnapshot, ArchiveEvent>,
   "get" | "subscribe" | "clear"
 > {
-  /** Asks the Host for its value; a newer read or save drops this one's answer. */
+  /** Asks the Host for its value, after any save out; a newer read or save drops this answer. */
   readonly read: (hostKey: string) => Promise<void>;
   /** Shows `afterDays` at once and saves it; the refusal, when it is still the newest, else null. */
   readonly save: (hostKey: string, afterDays: AfterDays) => Promise<IpcError | null>;
@@ -166,7 +185,8 @@ export const createArchiveStore = (client: () => ArchiveClient): ArchiveStore =>
   const read = async (hostKey: string) => {
     const token = ++tokens;
 
-    store.send(hostKey, { type: "read", token });
+    // While a save is out the read waits: the save's settling sends it.
+    if (store.step(hostKey, { type: "read", token }).snapshot.value !== "reading") return;
     const result = await client().read(hostKey).catch(rejected);
 
     store.send(
@@ -184,7 +204,9 @@ export const createArchiveStore = (client: () => ArchiveClient): ArchiveStore =>
     const result = await client().save(hostKey, afterDays).catch(rejected);
 
     if (result.ok) {
-      store.send(hostKey, { type: "saved", token });
+      const { emitted } = store.step(hostKey, { type: "saved", token });
+
+      if (emitted.length > 0) void read(hostKey);
 
       return null;
     }
