@@ -575,7 +575,7 @@ export const ThreadScreen = ({
             onWhatsSent={() => navigation.push({ screen: "telemetry" })}
           />
           <Suggestions items={chips} onPick={pick} />
-          <Shared.SendCommentsBar count={shared.sendable.length} onSend={shared.send} />
+          <Shared.SendCommentsBar shared={shared} />
           <Shared.QueuedTurns shared={shared} />
           {Shared.commenting(shared) ? (
             <Shared.SharedCommentComposer shared={shared} />
