@@ -7,15 +7,8 @@ import { Button, harnessHue, EditorIcon } from "@polaris/ui";
 import { useStore } from "zustand";
 import { useShellActions } from "../../../shell/hooks.ts";
 import { modelLabel, useHarnessModels } from "../../harness/index.ts";
-import {
-  emptySurface,
-  type ReviewSlotProps,
-  subjectKey as keyOf,
-  surfaceStore,
-} from "../../review/index.ts";
+import { emptySurface, type ReviewSlotProps, surfaceStore } from "../../review/index.ts";
 import { setTab } from "../../review/overview/index.ts";
-import { useRisk } from "../data/riskStore.ts";
-import { useChatting } from "../data/ui.ts";
 import {
   footerStatus,
   groupFindings,
@@ -25,6 +18,8 @@ import {
   walkthroughLine,
 } from "../model/summary.ts";
 import { AskReviewer } from "./AskReviewer.tsx";
+import { RiskPanel } from "./panelView.ts";
+import { useRiskPanel } from "./useRiskPanel.ts";
 
 const useCostNames = (hostKey: string, summary: Summary) => {
   const harness = summary.reviewer?.harness ?? "codex";
@@ -130,17 +125,22 @@ const FooterBar = ({
 };
 
 export const RiskFooterSlot = (props: ReviewSlotProps) => {
-  const key = keyOf(props.subject);
-  const state = useRisk(key);
-  const chatting = useChatting(key);
+  const { key, view } = useRiskPanel(props);
 
-  if (state.kind !== "ready") return null;
-
-  return (
+  const foot = (hostKey: string, summary: Summary, walkthrough: boolean) => (
     <div className="flex shrink-0 flex-col">
-      <AskReviewer subjectKey={key} hostKey={state.hostKey} summary={state.summary} />
-      {!chatting && <WalkthroughEntry subjectKey={key} summary={state.summary} />}
-      <FooterBar subjectKey={key} hostKey={state.hostKey} summary={state.summary} />
+      <AskReviewer subjectKey={key} hostKey={hostKey} summary={summary} />
+      {walkthrough && <WalkthroughEntry subjectKey={key} summary={summary} />}
+      <FooterBar subjectKey={key} hostKey={hostKey} summary={summary} />
     </div>
   );
+
+  return RiskPanel.$match(view, {
+    Outdated: () => null,
+    Waiting: () => null,
+    Starting: () => null,
+    Failed: () => null,
+    Findings: ({ hostKey, summary }) => foot(hostKey, summary, true),
+    Chatting: ({ hostKey, summary }) => foot(hostKey, summary, false),
+  });
 };
