@@ -145,7 +145,7 @@ test("a running Round reviewing the Lead's own record refuses its dismissal, wit
     })
   ));
 
-test("a running Round's unpublished confirmation of a fix is not overruled by the Lead's dismissal", () =>
+test("V-352 case A: a running Round's unpublished confirmation of a fix is neither overruled nor told to the Lead", () =>
   run(
     Effect.gen(function* () {
       const { setup, rest } = seeded(2, false);
@@ -185,7 +185,10 @@ test("a running Round's unpublished confirmation of a fix is not overruled by th
       const { text, stored } = yield* leadDismisses(1);
 
       expect(stored(1)?.status).toBe("fixed");
+      // V-352 case A: no E-NOT-OPEN "V-1 is Fixed" while the Lead still sees it Open.
       expect(text).toStartWith(UNAVAILABLE);
+      expect(text).not.toContain("E-NOT-OPEN");
+      expect(text).not.toContain("Fixed");
     })
   ));
 
