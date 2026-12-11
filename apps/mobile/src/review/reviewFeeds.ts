@@ -16,8 +16,9 @@ import {
   ResourceView,
   resourceOf,
 } from "@polaris/view-state";
-import { Effect, Fiber, Option, Stream } from "effect";
+import { Cause, Effect, Fiber, Option, Stream } from "effect";
 import type { LiveHost } from "../runtime/hostConnection.ts";
+import { DIFF_BROKE, RISK_BROKE, RISK_ENDED } from "./copy.ts";
 import type { DiffFileInput } from "./diffRows.ts";
 import type { Loaded } from "./followSession.ts";
 
@@ -55,13 +56,15 @@ export interface ReviewFeedsSnapshot {
 
 const LOADING = { kind: "loading" } as const;
 
-/** What a Review shows for a feed: while the Host is away, the last value, never a failure. */
-export const loadedOf = <A>(view: ResourceView<A, string>): Loaded<A> =>
+/**
+ * What a Review shows for a feed: while the Host is away, the last value, never a failure. A feed
+ * that ended cleanly before its first value reads as failed with `ended`, never as loading.
+ */
+export const loadedOf = <A>(view: ResourceView<A, string>, ended: string): Loaded<A> =>
   ResourceView.$match(view, {
     Loading: () => LOADING,
     Ready: ({ value }): Loaded<A> => ({ kind: "ready", value }),
-    // Ended cleanly before its first value: nothing to show yet.
-    Empty: () => LOADING,
+    Empty: (): Loaded<A> => ({ kind: "failed", message: ended }),
     Failed: ({ error }): Loaded<A> => ({ kind: "failed", message: error }),
     Away: ({ last }) =>
       Option.match(last, {
@@ -99,6 +102,12 @@ const retarget = <A>(s: Slot<A>, subject: string | null) => {
   return true;
 };
 
+const messageOf = (cause: Cause.Cause<Failure>, broke: string) =>
+  Option.match(Cause.findErrorOption(cause), {
+    onNone: () => broke,
+    onSome: (error) => error.message,
+  });
+
 const subjectsOf = (session: AgentSession | null, turn: Turn | null) => {
   if (session === null || turn === null || turn.status === "working")
     return { diff: null, risk: null };
@@ -128,8 +137,8 @@ export const createReviewFeeds = (loaders: ReviewLoaders) => {
       return;
     resolved = from;
     snapshot = {
-      diff: loadedOf(resourceOf(diff.feed, connection)),
-      risk: loadedOf(resourceOf(risk.feed, connection)),
+      diff: loadedOf(resourceOf(diff.feed, connection), DIFF_BROKE),
+      risk: loadedOf(resourceOf(risk.feed, connection), RISK_ENDED),
     };
 
     for (const listener of listeners) listener();
@@ -138,10 +147,14 @@ export const createReviewFeeds = (loaders: ReviewLoaders) => {
   const loadDiff = (live: LiveHost, session: AgentSession, turn: Turn) => {
     const ticket = answers.begin("diff");
 
-    const loaded = Effect.match(loaders.diff(live, session, turn), {
-      onSuccess: (files) => feedValue(diff.feed, files),
-      onFailure: (error) => feedEnd(diff.feed, error.message),
-    });
+    // A defect settles the diff as failed too: nothing stays loading once the load is over.
+    const loaded = Effect.matchCause(
+      Effect.suspend(() => loaders.diff(live, session, turn)),
+      {
+        onSuccess: (files) => feedValue(diff.feed, files),
+        onFailure: (cause) => feedEnd(diff.feed, messageOf(cause, DIFF_BROKE)),
+      }
+    );
 
     void Effect.runPromise(loaded).then((feed) => {
       if (!answers.isCurrent(ticket)) return;
@@ -162,9 +175,16 @@ export const createReviewFeeds = (loaders: ReviewLoaders) => {
       });
 
     const fiber = Effect.runFork(
-      loaders.risk(live.client, session, turn.id).pipe(
+      Stream.suspend(() => loaders.risk(live.client, session, turn.id)).pipe(
         Stream.runForEach((summary) => step((feed) => feedValue(feed, summary))),
-        Effect.catch((error) => step((feed) => feedEnd(feed, error.message)))
+        // Ended cleanly (before its first item too) or broke: either way the watch is over.
+        Effect.matchCauseEffect({
+          onSuccess: () => step((feed) => feedEnd(feed, null)),
+          onFailure: (cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : step((feed) => feedEnd(feed, messageOf(cause, RISK_BROKE))),
+        })
       )
     );
 

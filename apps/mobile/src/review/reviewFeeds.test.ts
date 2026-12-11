@@ -6,6 +6,7 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { Effect, Option, Stream } from "effect";
 import { session, turn } from "../thread/daemon.testing.ts";
 import type { LiveHost } from "../runtime/hostConnection.ts";
+import { DIFF_BROKE, RISK_BROKE, RISK_ENDED } from "./copy.ts";
 import { parsePatch } from "./patch.ts";
 import { summary } from "./review.testing.ts";
 import { createReviewFeeds, type Files, loadedOf, type ReviewFeeds } from "./reviewFeeds.ts";
@@ -66,6 +67,7 @@ const fakeLoaders = () => {
 
   const diffReady = (i: number, value: Files) => diffs[i]?.resolve(Effect.succeed(value));
   const diffFails = (i: number, message: string) => diffs[i]?.resolve(Effect.fail({ message }));
+  const diffDies = (i: number) => diffs[i]?.resolve(Effect.die(new Error("patch parser threw")));
 
   // The watch stays open after a summary, as `review.watchRiskSummary` does.
   const riskReady = (i: number, value: RiskSummary) => {
@@ -84,7 +86,11 @@ const fakeLoaders = () => {
     (watch?.opened === true ? watch.end : watch?.first)?.resolve(Stream.fail({ message }));
   };
 
-  return { loaders, diffs, risks, diffReady, diffFails, riskReady, riskEnds };
+  /** The watch closes, cleanly or with a defect, before its first summary. */
+  const riskCloses = (i: number, how: "cleanly" | "defect") =>
+    risks[i]?.first.resolve(how === "cleanly" ? Stream.empty : Stream.die(new Error("decode")));
+
+  return { loaders, diffs, risks, diffReady, diffFails, diffDies, riskReady, riskEnds, riskCloses };
 };
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -216,6 +222,32 @@ test("a diff that answers after its Turn was left is dropped", async () => {
   expect(review.feeds.get().diff).toEqual({ kind: "loading" });
 });
 
+test("a diff load that dies with a defect settles as failed, never loading", async () => {
+  const review = open();
+
+  review.sync(live(1), "connected");
+  review.diffDies(0);
+  await settle();
+
+  expect(review.feeds.get().diff).toEqual({ kind: "failed", message: DIFF_BROKE });
+});
+
+test.each([
+  ["cleanly", RISK_ENDED],
+  ["defect", RISK_BROKE],
+] as const)(
+  "a risk watch that closes (%s) before its first summary settles, never loading",
+  async (how, message) => {
+    const review = open();
+
+    review.sync(live(1), "connected");
+    review.riskCloses(0, how);
+    await settle();
+
+    expect(review.feeds.get().risk).toEqual({ kind: "failed", message });
+  }
+);
+
 test("a Review never reads failed while its Host is away, and keeps any value it had", () => {
   forEveryCombination(
     {
@@ -224,10 +256,11 @@ test("a Review never reads failed while its Host is away, and keeps any value it
       connection: ["connected", "reconnecting", "offline", "needs-attention"],
     },
     ({ value, end, connection }) => {
-      const shown = loadedOf(resourceOf({ value, end }, connection));
+      const shown = loadedOf(resourceOf({ value, end }, connection), "ended");
       const failed = Option.isSome(Option.flatten(end));
+      const endedEmpty = Option.isSome(end) && Option.isNone(value);
 
-      if (connection === "connected" && failed) expect(shown.kind).toBe("failed");
+      if (connection === "connected" && (failed || endedEmpty)) expect(shown.kind).toBe("failed");
       else expect(shown.kind).toBe(Option.isSome(value) ? "ready" : "loading");
     }
   );
