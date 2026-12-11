@@ -190,9 +190,13 @@ export class EventStore extends Context.Service<
     readonly readTurnIds: (
       sessionIds: ReadonlyArray<SessionId>
     ) => Effect.Effect<ReadonlyMap<SessionId, ReadonlyArray<TurnId>>, ServiceError>;
-    /** The last recorded state of a Worktree, even one since removed (from its `WorktreeDetected`). */
+    /**
+     * The last recorded state of a Worktree, even one since removed (from its `WorktreeDetected`);
+     * with `before`, the last one committed before that sequence.
+     */
     readonly lastKnownWorktree: (
-      worktreeId: Worktree["id"]
+      worktreeId: Worktree["id"],
+      before?: number
     ) => Effect.Effect<Worktree | null, ServiceError>;
     /** Completed items of the given Turns (not their Subagents'), as of `upTo`, in completion order. */
     readonly readTurnItems: (options: {
@@ -378,8 +382,8 @@ export class EventStore extends Context.Service<
           return bySession;
         }).pipe(Effect.mapError(storeError("read Turn ids")));
 
-      const lastKnownWorktree = (worktreeId: Worktree["id"]) =>
-        worktreeDetectedRows(sql, worktreeId).pipe(
+      const lastKnownWorktree = (worktreeId: Worktree["id"], before?: number) =>
+        worktreeDetectedRows(sql, worktreeId, before).pipe(
           Effect.map((rows) => {
             const event = rows[0] === undefined ? null : EventJson.decode(rows[0].payload);
 

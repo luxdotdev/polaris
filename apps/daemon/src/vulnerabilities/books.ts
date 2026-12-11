@@ -23,7 +23,6 @@ import {
   VulnerabilityRefused,
   WORKSPACE_HANDLE,
   type WorkspaceId,
-  type Worktree,
   type WorktreeId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -40,7 +39,7 @@ import {
   bookKeyString,
   compareWorktreeBooks,
   type FullBookListing,
-  liveWorktreeOf,
+  type KnownWorktrees,
   pageBooks,
   worktreeMetadata,
   worktreeState,
@@ -61,7 +60,10 @@ export {
   bookKeyString,
   type BooksDiff,
   diffBookListing,
+  endedGenerations,
+  endedKey,
   type FullBookListing,
+  type KnownWorktrees,
   pageBooks,
   sameBooksListing,
 } from "./bookMetadata.ts";
@@ -219,18 +221,15 @@ const oldestSweep = (sweeps: ReadonlyArray<Sweep>) =>
   );
 
 /** Worktree ids referenced by Sweeps that are no longer in `model.worktrees`. */
-export const removedWorktreeIds = (
+/** The Worktrees any Sweep of the Workspace ran in. */
+export const sweptWorktreeIds = (
   model: ReadModel,
   workspaceId: WorkspaceId
 ): ReadonlyArray<WorktreeId> => {
   const ids = new Set<WorktreeId>();
 
   for (const sweep of bookIn(model, workspaceId).sweeps.values())
-    if (
-      sweep.worktreeId !== undefined &&
-      liveWorktreeOf(model, workspaceId, sweep.worktreeId) === undefined
-    )
-      ids.add(sweep.worktreeId);
+    if (sweep.worktreeId !== undefined) ids.add(sweep.worktreeId);
 
   return [...ids];
 };
@@ -345,7 +344,7 @@ const summarizeLoops = (
 export const fullBookListing = (
   model: ReadModel,
   workspaceId: WorkspaceId,
-  knownWorktrees?: ReadonlyMap<WorktreeId, Worktree>,
+  knownWorktrees?: KnownWorktrees,
   sourceBook?: VulnerabilityBook
 ): FullBookListing => {
   const all = sourceBook ?? bookIn(model, workspaceId);
@@ -420,7 +419,7 @@ export const fullBookListing = (
 export const listBooks = (
   model: ReadModel,
   workspaceId: WorkspaceId,
-  knownWorktrees?: ReadonlyMap<WorktreeId, Worktree>,
+  knownWorktrees?: KnownWorktrees,
   sourceBook?: VulnerabilityBook,
   cursor?: string
 ): Refused<VulnerabilityBooks> =>

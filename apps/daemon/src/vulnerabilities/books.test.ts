@@ -392,9 +392,10 @@ test("recreated Worktree generations list separately as replaced and live, and s
     VulnerabilityBookKey.guards.Worktree(b.key)
   );
 
-  expect(worktrees.map((b) => [b.handle, b.state, b.records])).toEqual([
-    ["S-2", "live", 1],
-    ["S-1", "replaced", 1],
+  // R1 finding 7: the replaced book keeps the branch it last had, not the new generation's.
+  expect(worktrees.map((b) => [b.handle, b.state, b.records, b.branch])).toEqual([
+    ["S-2", "live", 1, "branch-two"],
+    ["S-1", "replaced", 1, "branch-one"],
   ]);
 });
 

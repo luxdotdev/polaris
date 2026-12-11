@@ -650,12 +650,17 @@ const navigatorLeadTurnRows = (sql: SqlClient.SqlClient, graph: ReadonlyArray<Ev
 };
 
 /** The latest `WorktreeDetected` of a Worktree, newest first through `events_type`. */
-export const worktreeDetectedRows = (sql: SqlClient.SqlClient, worktreeId: Worktree["id"]) => sql<{
+export const worktreeDetectedRows = (
+  sql: SqlClient.SqlClient,
+  worktreeId: Worktree["id"],
+  before: number = Number.MAX_SAFE_INTEGER
+) => sql<{
   payload: string;
 }>`
   SELECT payload FROM events
   WHERE event_type = 'WorktreeDetected'
     AND json_extract(payload, '$.worktree.id') = ${worktreeId}
+    AND sequence < ${before}
   ORDER BY sequence DESC LIMIT 1`;
 
 export const loadModel = (sql: SqlClient.SqlClient) =>
