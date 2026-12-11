@@ -4,7 +4,7 @@
  */
 import type { HarnessKind } from "@polaris/protocol";
 import { Data } from "effect";
-import type { NotReadyHarness } from "./harness.ts";
+import type { HarnessOption, NotReadyHarness } from "./harness.ts";
 import type { HarnessLoad } from "./useHarnessChoice.ts";
 
 export type StartView = Data.TaggedEnum<{
@@ -55,4 +55,13 @@ export const startViewOf = (input: StartInput): StartView => {
   return harness === null
     ? StartView.NotReady({ hostName: host.hostName, harnesses: load.notReady })
     : StartView.Ready({ harness });
+};
+
+/** The chosen Harness's option, only from this Host's own answer: never the previous Host's. */
+export const chosenOf = (input: Omit<StartInput, "busy">): HarnessOption | null => {
+  const { host, load } = input;
+
+  if (host === null || input.loadedFor !== host.hostId || load.kind !== "loaded") return null;
+
+  return load.options.find((o) => o.kind === input.harness) ?? null;
 };

@@ -1,13 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { Match } from "effect";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import type { NotReadyHarness } from "./harness.ts";
-import { type StartInput, StartView, startViewOf } from "./startView.ts";
+import type { HarnessOption, NotReadyHarness } from "./harness.ts";
+import { chosenOf, type StartInput, StartView, startViewOf } from "./startView.ts";
 import type { HarnessLoad } from "./useHarnessChoice.ts";
 
 const OLD_HOST: ReadonlyArray<NotReadyHarness> = [
   { kind: "codex", reason: "Codex · not installed", remedy: "Install it", docsUrl: null },
 ];
+
+const CLAUDE: HarnessOption = {
+  kind: "claude",
+  name: "Claude Code",
+  status: "ready",
+  startable: true,
+  permissionModes: ["plan", "auto-edits"],
+};
 
 const loadOf = (kind: HarnessLoad["kind"]): HarnessLoad =>
   Match.value(kind).pipe(
@@ -16,7 +24,11 @@ const loadOf = (kind: HarnessLoad["kind"]): HarnessLoad =>
       kind: "failed",
       message: "the Host didn't answer",
     })),
-    Match.when("loaded", (): HarnessLoad => ({ kind: "loaded", options: [], notReady: OLD_HOST })),
+    Match.when("loaded", (): HarnessLoad => ({
+      kind: "loaded",
+      options: [CLAUDE],
+      notReady: OLD_HOST,
+    })),
     Match.exhaustive
   );
 
@@ -47,45 +59,58 @@ const DOMAINS = {
   busy: [false, true],
 } as const;
 
+type Case = Parameters<typeof inputOf>[0];
+
+/** When each view must show: every one is reached, and only from its own inputs. */
+const REACHED: Record<StartView["_tag"], (c: Case) => boolean> = {
+  NoWorkspace: (c) => c.host === "none",
+  Starting: (c) => c.host !== "none" && c.busy,
+  HostAway: (c) => c.host === "away" && !c.busy,
+  Checking: (c) =>
+    c.host === "connected" && !c.busy && (c.loadedFor !== "this" || c.load === "loading"),
+  CheckFailed: (c) =>
+    c.host === "connected" && !c.busy && c.loadedFor === "this" && c.load === "failed",
+  NotReady: (c) =>
+    c.host === "connected" &&
+    !c.busy &&
+    c.loadedFor === "this" &&
+    c.load === "loaded" &&
+    !c.harness,
+  Ready: (c) =>
+    c.host === "connected" && !c.busy && c.loadedFor === "this" && c.load === "loaded" && c.harness,
+};
+
 describe("startViewOf", () => {
-  test("a failed Harness check says so, with its message, whatever Harness was chosen before", () => {
-    forEveryCombination(DOMAINS, (c) => {
-      const view = startViewOf(inputOf(c));
-      const failedHere = c.load === "failed" && c.loadedFor === "this";
+  test.each(Object.entries(REACHED))(
+    "%s shows exactly when its Host, check and start say so",
+    (tag, reached) => {
+      forEveryCombination(DOMAINS, (c) => {
+        expect(startViewOf(inputOf(c))._tag === tag).toBe(reached(c));
+      });
+    }
+  );
 
-      if (c.host === "connected" && failedHere && !c.busy)
-        expect(view).toEqual(
-          StartView.CheckFailed({ hostName: "studio", message: "the Host didn't answer" })
-        );
-    });
+  test("a failed Harness check says so, with its message", () => {
+    expect(
+      startViewOf(
+        inputOf({
+          host: "connected",
+          load: "failed",
+          loadedFor: "this",
+          harness: true,
+          busy: false,
+        })
+      )
+    ).toEqual(StartView.CheckFailed({ hostName: "studio", message: "the Host didn't answer" }));
   });
+});
 
-  test("a Host that isn't connected reads as away, never as checking or another Host's answer", () => {
+describe("chosenOf", () => {
+  test("the chosen Harness, and so its permission note, comes only from this Host's answer", () => {
     forEveryCombination(DOMAINS, (c) => {
-      const tag = startViewOf(inputOf(c))._tag;
+      const mine = c.host !== "none" && c.loadedFor === "this" && c.load === "loaded" && c.harness;
 
-      if (c.host === "away" && !c.busy) expect(tag).toBe("HostAway");
-    });
-  });
-
-  test("only this Host's answer decides the setup panel and Ready", () => {
-    forEveryCombination(DOMAINS, (c) => {
-      const tag = startViewOf(inputOf(c))._tag;
-
-      if (tag === "NotReady" || tag === "Ready" || tag === "CheckFailed") {
-        expect(c.host).toBe("connected");
-        expect(c.loadedFor).toBe("this");
-      }
-
-      if (tag === "Ready") expect([c.load, c.harness, c.busy]).toEqual(["loaded", true, false]);
-    });
-  });
-
-  test("a start in flight is Starting, so nothing that changes it stays live", () => {
-    forEveryCombination(DOMAINS, (c) => {
-      const tag = startViewOf(inputOf(c))._tag;
-
-      if (c.host !== "none") expect(tag === "Starting").toBe(c.busy);
+      expect(chosenOf(inputOf(c))).toEqual(mine ? CLAUDE : null);
     });
   });
 });
