@@ -61,10 +61,10 @@ type Dispatched = Result<RequestOutput<"dispatch">>;
 type Installed = Result<RequestOutput<"traces.installSkill">>;
 
 /** Holds every answer to `method` until the test gives it. */
-const hold = <A,>(answer: (resolve: (a: A) => void) => void) => {
+const hold = <A,>(register: (push: (resolve: (a: A) => void) => void) => void) => {
   const waiting: Array<(a: A) => void> = [];
 
-  answer((resolve) => waiting.push(resolve));
+  register((resolve) => void waiting.push(resolve));
 
   return async (a: A) => {
     await act(async () => {
@@ -127,7 +127,7 @@ const holdInstall = () =>
 const tracingButton = () =>
   screen.getByRole<HTMLButtonElement>("button", { name: "Ask an agent to add tracing" });
 
-const INSTALLED: Installed = { ok: true, value: null };
+const INSTALLED: Installed = { ok: true, value: { paths: [] } };
 
 test("once an agent session is adding tracing, the hand-off isn't offered again", async () => {
   mount(<NoSpans {...SLOT} />);
