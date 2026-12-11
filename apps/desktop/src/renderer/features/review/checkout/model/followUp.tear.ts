@@ -1,202 +1,334 @@
 /**
- * What follows an update under interleavings (08-7): the command's reply, the Host's folds of
- * the checkout and other checkouts' changes (each re-observes this one unchanged) in any order.
+ * What follows an update under interleavings (08-7), through the real `actions.ts`: updates and
+ * discards overlap, their replies arrive in any order, and the Host's folds (fetching, a reported
+ * head that leaves it stale, ready at a new head) land before or after each reply.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import type { ReviewCheckoutState } from "@polaris/protocol";
-import { createMachineStore } from "@polaris/view-state";
-import { followUpMachine, isFollowUpEffect } from "./followUp.ts";
+import { Predicate } from "effect";
+import type { OpenPull, RequestInput, RequestOutput, Result } from "../../../../../shared/api.ts";
+import { standInBridge } from "../../../bridge.ts";
+import { drawers } from "../../../terminal/store.ts";
+import {
+  clearCheckoutFlows,
+  discardAndRemove,
+  type Held,
+  observeCheckout,
+  startRunIn,
+  updateCheckout,
+} from "../actions.ts";
+import { checkoutOf, setUp } from "../harness.testing.tsx";
 
-const KEY = "h1 c1";
-
-type After = "remove" | "restart";
+type Dispatched = Result<RequestOutput<"dispatch">>;
 
 type Act =
-  | { readonly op: "begin"; readonly after: After }
-  | { readonly op: "reply"; readonly ok: boolean }
-  | { readonly op: "fold"; readonly state: ReviewCheckoutState }
+  | { readonly op: "run" }
+  | { readonly op: "update" }
+  | { readonly op: "discard" }
+  | { readonly op: "reply"; readonly index: number; readonly ok: boolean }
+  | { readonly op: "fold"; readonly state: ReviewCheckoutState; readonly newHead: boolean }
   | { readonly op: "other" };
 
-interface Reply {
-  /** The checkout's `updatedAt` when the store was stepped. */
-  readonly at: number;
-  readonly effects: ReadonlyArray<string>;
-}
-
 interface App {
-  readonly store: ReturnType<typeof createMachineStore<typeof followUpMachine>>;
-  state: ReviewCheckoutState;
+  readonly pull: OpenPull;
+  held: Held;
+  /** Updates the Host hasn't answered, in the order they were sent. */
+  readonly replies: Array<(answer: Dispatched) => void>;
+  readonly counts: () => { readonly removes: number; readonly opens: number };
   at: number;
 }
 
-const stamp = (at: number) => `t${at}`;
+interface Snap {
+  readonly removes: number;
+  readonly opens: number;
+  readonly unanswered: number;
+}
 
-const effectsOf = (emitted: ReadonlyArray<unknown>) =>
-  emitted.flatMap((e) => (isFollowUpEffect(e) ? [e.type] : []));
+let trial = 0;
 
-const flows = host<App, Act, Reply, { readonly value: string }>({
-  open: () => ({ store: createMachineStore(followUpMachine), state: "blocked", at: 0 }),
-  act(app, a) {
-    const seen = () =>
-      effectsOf(
-        app.store.step(KEY, { type: "seen", state: app.state, updatedAt: stamp(app.at) }).emitted
-      );
+const REFUSED = { code: "Rejected", message: "closed" } as const;
 
+const SENT: Dispatched = { ok: true, value: { sequence: null } };
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const stamp = (at: number) => new Date(Date.UTC(2026, 9, 1, 0, at)).toISOString();
+
+const flows = host<App, Act, null, Snap>({
+  open() {
+    trial += 1;
+    const { pull, bridge } = setUp();
+    const replies: Array<(answer: Dispatched) => void> = [];
+
+    bridge.answer("dispatch", ({ command }: RequestInput<"dispatch">) =>
+      Predicate.isTagged(command, "UpdateReviewCheckout")
+        ? new Promise<Dispatched>((resolve) => replies.push(resolve))
+        : SENT
+    );
+    // SAFETY: a terminal id is a branded string the Host makes up.
+    bridge.answerOk("terminal.open", { terminalId: "t-run" } as RequestOutput<"terminal.open">);
+
+    return {
+      pull,
+      held: {
+        hostKey: `tear-follow-${trial}`,
+        hostLabel: "Mac Studio",
+        checkout: checkoutOf(pull, {
+          state: "stale",
+          head: "h0",
+          latestHead: "h-latest",
+          updatedAt: stamp(0),
+        }),
+      },
+      replies,
+      counts: () => ({
+        removes: bridge
+          .sent("dispatch")
+          .filter(({ command }) => Predicate.isTagged(command, "RemoveReviewCheckout")).length,
+        opens: bridge.sent("terminal.open").length,
+      }),
+      at: 0,
+    };
+  },
+  async act(app, a) {
     switch (a.op) {
-      case "begin": {
-        const after =
-          a.after === "remove"
-            ? { kind: "remove" as const }
-            : { kind: "restart" as const, command: "bun dev" };
+      case "run":
+        await startRunIn(app.held, "bun dev");
+        break;
+      case "update":
+        void updateCheckout(app.held);
+        break;
+      case "discard":
+        void discardAndRemove(app.held);
+        break;
+      case "reply": {
+        const [resolve] = app.replies.splice(a.index, 1);
 
-        app.store.send(KEY, { type: "begin", after, since: stamp(app.at) });
-
-        return { at: app.at, effects: [] };
+        resolve?.(a.ok ? SENT : { ok: false as const, error: REFUSED });
+        break;
       }
 
-      case "reply":
-        return {
-          at: app.at,
-          effects: effectsOf(app.store.step(KEY, { type: "sent", ok: a.ok }).emitted),
-        };
-
-      case "fold":
+      case "fold": {
         app.at += 1;
-        app.state = a.state;
+        const { checkout } = app.held;
+        const head = a.newHead ? `h${app.at}` : checkout.head;
 
-        return { at: app.at, effects: seen() };
+        app.held = {
+          ...app.held,
+          checkout: checkoutOf(app.pull, {
+            state: a.state,
+            head,
+            latestHead: checkout.latestHead,
+            updatedAt: stamp(app.at),
+          }),
+        };
+        observeCheckout(app.held);
+        break;
+      }
 
       case "other":
-        return { at: app.at, effects: seen() };
+        observeCheckout(app.held);
+        break;
     }
+
+    await flush();
+
+    return null;
   },
-  observe: (app) => ({ value: String(app.store.get(KEY).value) }),
-  close(app) {
-    app.store.clear();
+  observe: (app) => ({ ...app.counts(), unanswered: app.replies.length }),
+  async close(app) {
+    for (const resolve of app.replies.splice(0)) resolve({ ok: false, error: REFUSED });
+    await flush();
+    clearCheckoutFlows();
+    drawers.setState({}, true);
+    standInBridge(null);
   },
 });
 
-type Outcome = "rest" | "cancel" | null;
+interface Fold {
+  readonly state: ReviewCheckoutState;
+  readonly head: number;
+  readonly at: number;
+}
 
-interface Pending {
-  readonly after: After;
-  readonly since: number;
-  /** null until the command's reply. */
-  replied: boolean | null;
-  /** What the latest fold after the command means, while the reply is awaited. */
-  early: Outcome;
+/** The update whose follow-up is pending: the newest one sent with something to follow. */
+interface Follow {
+  readonly after: "remove" | "restart";
+  readonly request: number;
+  readonly since: Fold;
+  fetched: boolean;
+  /** The latest fold before the reply. */
+  seen: Fold | null;
+  replied: boolean;
 }
 
 interface State {
-  pending: Pending | null;
-  /** The act whose reply comes next. */
-  last: Act | null;
+  running: boolean;
+  /** Unanswered updates, by request number, in the order they were sent. */
+  unanswered: Array<number>;
+  requests: number;
+  follow: Follow | null;
+  checkout: Fold;
+  removes: number;
+  opens: number;
 }
 
-const outcomeOf = (state: ReviewCheckoutState): Outcome => {
-  if (state === "fetching") return null;
+/** The update ran: the checkout is ready, or rests at a new head, or the Host was seen fetching. */
+const verdict = (f: Follow, fold: Fold): "settled" | "cancelled" | null => {
+  if (fold.at === f.since.at || fold.state === "fetching") return null;
+  const ran = f.fetched || fold.head !== f.since.head;
 
-  return state === "ready" || state === "stale" ? "rest" : "cancel";
+  if (fold.state === "ready" || (fold.state === "stale" && ran)) return "settled";
+
+  if (fold.state === "stale") return null;
+
+  return ran || fold.state !== f.since.state ? "cancelled" : null;
 };
 
-/** The command's reply: a failed send settles it at once; an ok one acts on an early fold. */
-const onReply = (state: State, p: Pending, ok: boolean, r: Reply) => {
-  p.replied = ok;
+const perform = (state: State, after: Follow["after"]) => {
+  if (after === "remove") {
+    state.removes += 1;
+    state.running = false;
+  } else {
+    state.opens += 1;
+    state.running = true;
+  }
+};
+
+const conclude = (state: State, f: Follow, fold: Fold) => {
+  const v = verdict(f, fold);
+
+  if (v === null) return;
+
+  if (v === "settled") perform(state, f.after);
+  state.follow = null;
+};
+
+const begin = (state: State, after: Follow["after"] | null) => {
+  const request = ++state.requests;
+
+  state.unanswered.push(request);
+  state.running = false;
+
+  if (after === null) return;
+  const merged = state.follow?.after === "remove" ? "remove" : after;
+
+  state.follow = {
+    after: merged,
+    request,
+    since: state.checkout,
+    fetched: false,
+    seen: null,
+    replied: false,
+  };
+};
+
+const reply = (state: State, index: number, ok: boolean) => {
+  const [request] = state.unanswered.splice(index, 1);
+  const f = state.follow;
+
+  // Only the newest update's reply decides; an older one changes nothing.
+  if (f === null || f.replied || request !== f.request) return;
 
   if (!ok) {
-    expect(r.effects, "a-failed-send-restarts-a-stopped-run-only").toEqual(
-      p.after === "restart" ? ["restart"] : []
-    );
-    state.pending = null;
+    if (f.after === "restart") perform(state, "restart");
+    state.follow = null;
 
     return;
   }
 
-  expect(r.effects.length, "a-fold-before-the-reply-is-acted-on-at-the-reply").toEqual(
-    p.early === "rest" ? 1 : 0
-  );
+  f.replied = true;
 
-  if (p.early !== null) state.pending = null;
+  if (f.seen !== null) conclude(state, f, f.seen);
 };
 
-/** A fold after the command: kept until the reply, or acted on after it. */
-const onFold = (state: State, p: Pending, folded: ReviewCheckoutState, r: Reply) => {
-  const outcome = outcomeOf(folded);
+const fold = (state: State, a: Extract<Act, { op: "fold" }>) => {
+  const at = state.checkout.at + 1;
 
-  if (p.replied === null) {
-    expect(r.effects, "nothing-follows-before-the-reply").toEqual([]);
-    p.early = outcome;
+  state.checkout = { state: a.state, head: a.newHead ? at : state.checkout.head, at };
+  const f = state.follow;
 
-    return;
-  }
+  if (f === null) return;
 
-  expect(r.effects.length, "a-fold-at-rest-after-the-command-settles-it").toEqual(
-    outcome === "rest" ? 1 : 0
-  );
+  if (state.checkout.state === "fetching") f.fetched = true;
 
-  if (outcome !== null) state.pending = null;
+  if (f.replied) conclude(state, f, state.checkout);
+  else f.seen = state.checkout;
 };
 
 export default test<Act, State, { flows: typeof flows }>({
   id: "checkout-follow-up",
-  maxSteps: 12,
+  maxSteps: 14,
   hosts: { flows },
-  state: () => ({ pending: null, last: null }),
+  state: () => ({
+    running: false,
+    unanswered: [],
+    requests: 0,
+    follow: null,
+    checkout: { state: "stale", head: 0, at: 0 },
+    removes: 0,
+    opens: 0,
+  }),
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = [
-      choice<Act>({ op: "fold", state: "fetching" }, 2),
-      choice<Act>({ op: "fold", state: "ready" }, 2),
-      choice<Act>({ op: "fold", state: "stale" }),
-      choice<Act>({ op: "fold", state: "blocked" }),
-      choice<Act>({ op: "fold", state: "removing" }),
-      choice<Act>({ op: "other" }, 2),
+      choice<Act>({ op: "fold", state: "fetching", newHead: false }, 2),
+      choice<Act>({ op: "fold", state: "ready", newHead: true }, 2),
+      choice<Act>({ op: "fold", state: "stale", newHead: true }),
+      // A head GitHub reported: still stale at the old head, with a newer `updatedAt`.
+      choice<Act>({ op: "fold", state: "stale", newHead: false }, 2),
+      choice<Act>({ op: "fold", state: "blocked", newHead: false }),
+      choice<Act>({ op: "other" }),
     ];
 
-    if (w.state.pending === null) {
-      out.push(choice<Act>({ op: "begin", after: "remove" }, 3));
-      out.push(choice<Act>({ op: "begin", after: "restart" }, 3));
-    } else if (w.state.pending.replied === null) {
-      out.push(choice<Act>({ op: "reply", ok: true }, 3));
-      out.push(choice<Act>({ op: "reply", ok: false }));
+    if (!w.state.running) out.push(choice<Act>({ op: "run" }, 3));
+
+    if (w.state.unanswered.length < 3) {
+      out.push(choice<Act>({ op: "update" }, 3));
+      out.push(choice<Act>({ op: "discard" }, 2));
+    }
+
+    for (let index = 0; index < w.state.unanswered.length; index++) {
+      out.push(choice<Act>({ op: "reply", index, ok: true }, 3));
+      out.push(choice<Act>({ op: "reply", index, ok: false }));
     }
 
     return out;
   },
   act(w, a) {
-    if (a.op === "begin")
-      w.state.pending = { after: a.after, since: -1, replied: null, early: null };
-    w.state.last = a;
-    w.hosts.flows.send(a);
-  },
-  reply(w, _sent, raw) {
-    // SAFETY: flows.act only returns Reply values.
-    const r = raw as Reply;
-    const a = w.state.last;
-    const p = w.state.pending;
+    const s = w.state;
 
-    if (a === null) return;
-
-    for (const effect of r.effects)
-      expect(effect, "it-does-what-was-asked").toEqual(p?.after ?? "");
-
-    if (p === null || a.op === "begin") {
-      if (p !== null) w.state.pending = { ...p, since: r.at };
-      expect(r.effects, "nothing-follows-without-an-update").toEqual([]);
-
-      return;
+    switch (a.op) {
+      case "run":
+        s.running = true;
+        s.opens += 1;
+        break;
+      case "update":
+        begin(s, s.running ? "restart" : null);
+        break;
+      case "discard":
+        begin(s, "remove");
+        break;
+      case "reply":
+        reply(s, a.index, a.ok);
+        break;
+      case "fold":
+        fold(s, a);
+        break;
+      case "other":
+        break;
     }
 
-    if (a.op === "reply") onReply(w.state, p, a.ok, r);
-    else if (a.op === "other") {
-      // Another checkout changed: this one is observed again, unchanged (08-7's lost removal).
-      expect(r.effects, "an-unchanged-checkout-settles-nothing").toEqual([]);
-    } else onFold(w.state, p, a.state, r);
+    w.hosts.flows.send(a);
   },
   check(w) {
-    const { value } = w.snapshots.flows;
+    const snap = w.snapshots.flows;
 
-    expect(value === "idle", "idle-exactly-when-nothing-is-pending").toEqual(
-      w.state.pending === null
+    expect(snap.unanswered, "every-update-is-sent").toEqual(w.state.unanswered.length);
+    expect(snap.removes, "a-discard-removes-once-the-update-ran-never-before").toEqual(
+      w.state.removes
+    );
+    expect(snap.opens, "a-stopped-run-starts-again-once-the-update-ran-never-before").toEqual(
+      w.state.opens
     );
   },
 });

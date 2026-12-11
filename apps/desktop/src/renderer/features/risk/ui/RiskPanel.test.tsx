@@ -29,7 +29,8 @@ import { type Ask, askStore } from "../data/actions.ts";
 import { type RiskState, riskStore } from "../data/riskStore.ts";
 import { setAskAbout, setChatting, useChatting } from "../data/ui.ts";
 import { pullSummary } from "../preview/fixtures.ts";
-import { AskReviewer, MISSING_ANSWER } from "./AskReviewer.tsx";
+import { MISSING_ANSWER } from "../model/answer.ts";
+import { AskReviewer } from "./AskReviewer.tsx";
 import { RiskColumnSlot } from "./RiskColumn.tsx";
 import { RiskFooterSlot } from "./RiskFooter.tsx";
 
@@ -189,7 +190,7 @@ test("a new summary, or one that left ready, closes the conversation for good", 
   expect(screen.queryByTestId("risk-chat-header")).toBeNull();
 });
 
-const reviewerModel = (state: "idle" | "working") => ({
+const reviewerModel = (state: "idle" | "working" | "needs-you") => ({
   ...emptySessionModel,
   synchronized: true,
   session: new AgentSession({
@@ -218,7 +219,7 @@ const reviewerModel = (state: "idle" | "working") => ({
 test("an answer missing from the reviewer's idle session says so, and the strip goes", () => {
   act(() => askStore.setState({ [first.id]: [sent("a1", "t-gone")] }));
 
-  const sessions = (state: "idle" | "working") => ({
+  const sessions = (state: "idle" | "working" | "needs-you") => ({
     sessions: { [sessionKey(HOST, "s-reviewer")]: reviewerModel(state) },
   });
 
@@ -236,6 +237,13 @@ test("an answer missing from the reviewer's idle session says so, and the strip 
   // While the session still works, the Turn may yet arrive: still answering.
   mount(<AskReviewer subjectKey={KEY} hostKey={HOST} summary={first} />, [capable(true)], {
     ...sessions("working"),
+  });
+  expect(screen.getByTestId("reviewer-answering")).toBeTruthy();
+  cleanup();
+
+  // Paused on the user mid-Turn: the answer may still come, so nothing reads as missing.
+  mount(<AskReviewer subjectKey={KEY} hostKey={HOST} summary={first} />, [capable(true)], {
+    ...sessions("needs-you"),
   });
   expect(screen.getByTestId("reviewer-answering")).toBeTruthy();
 });

@@ -41,8 +41,10 @@ const stateOf = (repo: string): CloneState | null => {
 
   if (snapshot.value === "idle") return null;
   const { hostKey, host, path, message } = snapshot.context;
+  // Looking for a free folder is the first step of cloning.
+  const status = snapshot.value === "locating" ? "cloning" : snapshot.value;
 
-  return { hostKey, host, path, status: snapshot.value, message };
+  return { hostKey, host, path, status, message };
 };
 
 /** The last state read per repository, so a render reads the same object until it changes. */
@@ -93,7 +95,8 @@ const finished = async (
 ) => {
   clones.send(repo, { type: "exited", code });
 
-  if (code !== 0) return;
+  // Failed, or a Workspace came to hold the repository meanwhile: nothing to add.
+  if (clones.get(repo).value !== "registering") return;
 
   const ok = await send(
     target.hostKey,
@@ -107,15 +110,16 @@ const finished = async (
 export const cloneOn = async (target: CloneTarget, pull: OpenPull, codeHost: string) => {
   const repo = repoName(pull.repo);
   const { owner, name } = pull.repo;
+
+  // A clone already under way for the repository is never started twice.
+  if (!clones.send(repo, { type: "start", hostKey: target.hostKey, host: target.label })) return;
   const path = await freePath(target, name);
+
+  // A Workspace came to hold the repository while the folder was looked for.
+  if (!clones.send(repo, { type: "located", path })) return;
   const tabKey = `review-clone:${repo}`;
   const transport = cloneTransport(remotesOnHost(target.hostKey), codeHost);
   const urls = cloneUrls(codeHost, owner, name, transport);
-
-  // A clone already under way for the repository is never started twice.
-  if (!clones.send(repo, { type: "start", hostKey: target.hostKey, host: target.label, path })) {
-    return;
-  }
 
   rememberHost(repo, target.hostKey);
 

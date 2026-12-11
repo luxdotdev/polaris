@@ -14,6 +14,7 @@ import {
   tearDown,
   withPlaces,
 } from "./harness.testing.tsx";
+import { cloneOn } from "./clone.ts";
 import { CheckoutChip } from "./ui/CheckoutChip.tsx";
 
 const Items = Data.taggedEnum<TerminalItem>();
@@ -76,5 +77,41 @@ describe("Clone on… (08-8)", () => {
 
     expect(chipState()).toBe("clone-failed");
     expect(screen.getByTestId("checkout-chip-action").textContent).toBe("Retry");
+  });
+
+  test("a Workspace that holds the repository before git exits isn't added a second time", async () => {
+    act(() => withPlaces(h.pull, "h1"));
+    await settle();
+
+    await exits(0);
+
+    expect(h.bridge.sent("dispatch").map(({ command }) => command._tag)).toEqual([]);
+    expect(chipState()).not.toBe("cloning");
+  });
+
+  test("a Retry pressed twice looks for a free folder once, and reads as cloning while it looks", async () => {
+    await exits(128);
+    const stats: Array<() => void> = [];
+
+    h.bridge.answer(
+      "files.stat",
+      () =>
+        new Promise((resolve) =>
+          stats.push(() => resolve({ ok: false, error: { code: "FileError", message: "missing" } }))
+        )
+    );
+    const target = { hostKey: "h1", label: "Studio", homeDir: "/home/h1" };
+    const before = h.bridge.sent("files.stat").length;
+
+    void cloneOn(target, h.pull, "github.com");
+    void cloneOn(target, h.pull, "github.com");
+    await settle();
+
+    expect(h.bridge.sent("files.stat").length - before).toBe(1);
+    expect(chipState()).toBe("cloning");
+
+    for (const resolve of stats.splice(0)) resolve();
+    await settle();
+    expect(h.bridge.sent("terminal.open")).toHaveLength(2);
   });
 });

@@ -383,22 +383,21 @@ export const PullList = ({ onAddAccount }: PullListProps) => {
         <AccountFilter accounts={model.accounts} value={filter} onChange={setAccountId} />
         <ByUrl onOpen={open} />
       </div>
+      {PullPage.$is("Rows")(page) && page.accountNotice !== null ? (
+        <NoticeRow notice={accountNotice(page.accountNotice)} onAddAccount={onAddAccount} />
+      ) : null}
+      {/* Every page carries the list's notices: an empty list still says what hides rows. */}
+      <Notices notices={notices} onAddAccount={onAddAccount} />
       {PullPage.$match(page, {
         Loading: () => <Empty kind="loading" onAddAccount={onAddAccount} />,
         NoKeychain: () => <Empty kind="no-keychain" onAddAccount={onAddAccount} />,
         SignedOut: () => <Empty kind="signed-out" onAddAccount={onAddAccount} />,
-        // The failed poll's error notice (never dismissed) says why nothing is listed.
-        Unreachable: () => <Notices notices={notices} onAddAccount={onAddAccount} />,
+        // The failed poll's error notice above says why nothing is listed.
+        Unreachable: () => null,
         NoneOpen: () => <Empty kind="none" onAddAccount={onAddAccount} />,
         NoneForAccount: ({ login }) => <NoneForAccount login={login} onShowAll={showAll} />,
-        Rows: ({ accountNotice: signIn }) => (
-          <>
-            {signIn === null ? null : (
-              <NoticeRow notice={accountNotice(signIn)} onAddAccount={onAddAccount} />
-            )}
-            <Notices notices={notices} onAddAccount={onAddAccount} />
-            <Groups model={model} expanded={expanded} onExpand={setExpanded} onOpen={openRow} />
-          </>
+        Rows: () => (
+          <Groups model={model} expanded={expanded} onExpand={setExpanded} onOpen={openRow} />
         ),
       })}
     </section>

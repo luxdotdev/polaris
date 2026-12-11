@@ -26,6 +26,7 @@ import {
   useOverflow,
 } from "../../diffs/index.ts";
 import { draws } from "./drawCheck.ts";
+import { emptySynced, replace, type Synced, sync } from "./paneSync.ts";
 import { FileHeader } from "./FileHeader.tsx";
 import { FindingRow } from "./FindingRow.tsx";
 
@@ -102,52 +103,8 @@ const labelHunks = (element: HTMLElement, context: ItemContext) => {
   }
 };
 
-interface Synced {
-  order: Array<string>;
-  signatures: Map<string, string>;
-  versions: Map<string, number>;
-}
-
-const withVersion = (synced: Synced, pane: PaneItem): DiffItem => {
-  const version = (synced.versions.get(pane.item.id) ?? 0) + 1;
-
-  synced.versions.set(pane.item.id, version);
-  synced.signatures.set(pane.item.id, pane.signature);
-
-  return { ...pane.item, version };
-};
-
-/** Replaces Pierre's items with `items`; without an instance it holds nothing, and neither does `synced`. */
-const replace = (handle: Handle, synced: Synced, items: ReadonlyArray<PaneItem>) => {
-  const instance = handle.getInstance();
-
-  if (instance === undefined) return;
-  synced.order = items.map((p) => p.item.id);
-  instance.setItems(items.map((p) => withVersion(synced, p)));
-};
-
 /** How long Pierre gets to draw synced files before the pane checks it did. */
 export const DRAW_CHECK_MS = 1500;
-
-/** Brings Pierre's items to `items`: appends when they only grew, else replaces them. */
-const sync = (handle: Handle, synced: Synced, items: ReadonlyArray<PaneItem>) => {
-  const grew = synced.order.every((id, i) => items[i]?.item.id === id);
-
-  if (!grew) return replace(handle, synced, items);
-
-  for (const pane of items.slice(0, synced.order.length)) {
-    if (synced.signatures.get(pane.item.id) !== pane.signature) {
-      handle.updateItem(withVersion(synced, pane));
-    }
-  }
-
-  const added = items.slice(synced.order.length);
-
-  if (added.length > 0) {
-    synced.order = items.map((p) => p.item.id);
-    handle.addItems(added.map((p) => withVersion(synced, p)));
-  }
-};
 
 /** Memoised on its metadata, which only changes when the file's annotations do. */
 const Annotation = memo(
@@ -170,7 +127,7 @@ export const DiffPane = ({
   active,
 }: DiffPaneProps) => {
   const handle = useRef<Handle>(null);
-  const synced = useRef<Synced>({ order: [], signatures: new Map(), versions: new Map() });
+  const synced = useRef<Synced>(emptySynced());
   const keys = useRef(itemKeys);
   const revealing = useReveal(subjectKey);
   const reveal = revealing.matches("idle") ? null : revealing.context.request;

@@ -46,23 +46,35 @@ const perform = (held: Held, emitted: ReadonlyArray<unknown>) => {
   }
 };
 
+const seenOf = ({ state, head, blocked, updatedAt }: ReviewCheckout) => ({
+  state,
+  head,
+  during: blocked?.during ?? null,
+  updatedAt,
+});
+
 /** The Host folded the checkout again: an update this window sent may have settled. */
 export const observeCheckout = (held: Held) => {
-  const { state, updatedAt } = held.checkout;
-
   const key = watchKey(held.hostKey, held.checkout);
 
-  perform(held, followUps.step(key, { type: "seen", state, updatedAt }).emitted);
+  perform(held, followUps.step(key, { type: "seen", ...seenOf(held.checkout) }).emitted);
 };
+
+/** Each update's token, so an older update's reply never settles a newer one's follow-up. */
+let updates = 0;
 
 /** Sends the update; what follows it (`after`) waits for the Host's own fold of it. */
 const updateThen = async (held: Held, discardChanges: boolean, after: After | null) => {
   const key = watchKey(held.hostKey, held.checkout);
+  const token = ++updates;
 
-  if (after !== null) followUps.send(key, { type: "begin", after, since: held.checkout.updatedAt });
+  if (after !== null) {
+    followUps.send(key, { type: "begin", after, since: seenOf(held.checkout), token });
+  }
+
   const ok = await sendUpdate(held, discardChanges);
 
-  if (after !== null) perform(held, followUps.step(key, { type: "sent", ok }).emitted);
+  if (after !== null) perform(held, followUps.step(key, { type: "sent", ok, token }).emitted);
 
   return ok;
 };

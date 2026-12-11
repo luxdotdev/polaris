@@ -91,3 +91,14 @@ test("the header's caption shows exactly while GitHub is asked or has answered",
     expect(captionShown(page)).toBe(input.github === "loading" || input.github === "ok");
   });
 });
+
+test("loading, unreachable and 'nothing open' each show exactly in their own empty state", () => {
+  forEveryCombination(DOMAINS, (input) => {
+    const { page, filter } = pageFor(input);
+    const empty = input.total === 0;
+
+    expect(PullPage.$is("Loading")(page)).toBe(empty && input.github === "loading");
+    expect(PullPage.$is("Unreachable")(page)).toBe(empty && input.github === "unreachable");
+    expect(PullPage.$is("NoneOpen")(page)).toBe(empty && input.github === "ok" && filter === null);
+  });
+});

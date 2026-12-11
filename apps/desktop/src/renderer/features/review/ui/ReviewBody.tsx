@@ -400,7 +400,15 @@ const Body = (props: ReviewBodyProps) => {
 
   const waiting = Before.$match(before, {
     Reading: () => <Waiting caption="Reading the diff…" />,
-    NoSource: () => <Waiting caption="Waiting for the agent session…" />,
+    NoSource: () => (
+      <Waiting
+        caption={
+          props.session === null
+            ? "Waiting for the review checkout…"
+            : "Waiting for the agent session…"
+        }
+      />
+    ),
     Placeholder: () => <Waiting placeholder={props.placeholder} />,
     Failed: ({ message }) => (
       <Waiting placeholder={{ title: "Couldn’t read the diff", fact: message }} />

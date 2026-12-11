@@ -149,11 +149,14 @@ test("a checkout whose Host is gone or away reads as offline", () => {
   });
 });
 
-test("another Host is offered only once the pull request's detail is read", () => {
+test("another Host is offered exactly when the checkout's Host is away and the detail is read", () => {
   forEveryCombination(DOMAINS, (c) => {
     const action = chipAction(chipView(inputOf(c)));
+    const away = held(c) && (c.host === "offline" || c.host === "missing");
 
-    if (action?.kind === "move") expect(c.canCheckOut).toBe(true);
+    expect(action?.kind === "move").toBe(away && c.canCheckOut);
+
+    if (action?.kind === "move") expect(action.label).toBe("Check out on Mac Studio");
   });
 });
 
