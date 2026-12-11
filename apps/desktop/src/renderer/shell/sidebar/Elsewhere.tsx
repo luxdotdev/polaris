@@ -1,6 +1,7 @@
 import type { WorkspaceId } from "@polaris/protocol";
 import { SectionHeader } from "@polaris/ui";
 import { useMemo } from "react";
+import { inboxKey } from "../../features/needs-you/index.ts";
 import { needsYou } from "../../routes/topBar.ts";
 import type { SessionEntry } from "../../store/hostModel.ts";
 import { useApp } from "../hooks.ts";
@@ -10,6 +11,8 @@ interface ElsewhereProps {
   readonly hostKey: string;
   /** The Workspace in view (Workspace bar); null lists other machines only (machine bar). */
   readonly workspaceId: WorkspaceId | null;
+  /** Dismissed from Needs You on this Mac: they no longer need you here, so they aren't listed. */
+  readonly dismissed: ReadonlySet<string>;
 }
 
 interface Waiting {
@@ -19,7 +22,7 @@ interface Waiting {
 }
 
 /** Sessions that need you outside what the sidebar shows: the Workspace, or the machine. */
-export const Elsewhere = ({ hostKey, workspaceId }: ElsewhereProps) => {
+export const Elsewhere = ({ hostKey, workspaceId, dismissed }: ElsewhereProps) => {
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
 
@@ -35,7 +38,9 @@ export const Elsewhere = ({ hostKey, workspaceId }: ElsewhereProps) => {
         const here = host.key === hostKey && entry.session.workspaceId === workspaceId;
 
         // A Polaris Subagent's request puts its parent in Needs You; it is never listed itself.
-        if (!needsYou(entry) || here || entry.session.subagent !== undefined) continue;
+        const quiet = dismissed.has(inboxKey(host.key, entry.session.id));
+
+        if (!needsYou(entry) || quiet || here || entry.session.subagent !== undefined) continue;
         const workspace = model.workspaces.get(entry.session.workspaceId);
 
         found.push({
@@ -47,7 +52,7 @@ export const Elsewhere = ({ hostKey, workspaceId }: ElsewhereProps) => {
     }
 
     return found;
-  }, [hosts, models, hostKey, workspaceId]);
+  }, [hosts, models, hostKey, workspaceId, dismissed]);
 
   if (waiting.length === 0) return null;
 

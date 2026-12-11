@@ -40,7 +40,7 @@ describe("the stage (15-11)", () => {
       const mine = own ? { hostKey: input.hostKey, sessionId: input.sessionId } : null;
       const shown = input.shared ?? mine;
 
-      expect(viewed).toEqual(orchestrate ? shown : null);
+      expect<unknown>(viewed).toEqual(orchestrate ? shown : null);
     });
   });
 
@@ -70,7 +70,7 @@ describe("the stage (15-11)", () => {
 
       expect(Stage.$is("View")(stage) || Stage.$is("Review")(stage)).toBe(own);
 
-      if (Stage.$is("View")(stage)) expect(stage.mode).toBe(input.mode);
+      if (Stage.$is("View")(stage)) expect<string>(stage.mode).toBe(input.mode);
     });
   });
 });
