@@ -5,7 +5,8 @@
  */
 import type { ApprovalRequest } from "@polaris/protocol";
 import { Button, CheckIcon, cn, INPUT_BASE, Kbd, PixelKeyIcon, ShieldIcon } from "@polaris/ui";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+import { sensitive } from "../../../../shared/inspectionView.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import {
   askingForSecret,
@@ -16,6 +17,15 @@ import {
   secretPlaceholder,
   secretTimeLeft,
 } from "../model/secret.ts";
+import {
+  declineSecret,
+  editSecret,
+  forgetSecretCard,
+  saveSecret,
+  type SecretCardSnapshot,
+  secretCardKey,
+  useSecretCard,
+} from "./secretFlow.ts";
 
 export interface SecretCardProps {
   readonly request: ApprovalRequest;
@@ -46,24 +56,33 @@ const Countdown = ({ expiresAt }: { readonly expiresAt: string | null | undefine
   );
 };
 
+/** What each phase of the card allows; a Record over the phases, so a new one must be added. */
+const PHASES: Record<
+  SecretCardSnapshot["value"],
+  { readonly editable: boolean; readonly declinable: boolean; readonly save: string }
+> = {
+  editing: { editable: true, declinable: true, save: "Save securely" },
+  saving: { editable: false, declinable: false, save: "Saving…" },
+  failed: { editable: true, declinable: true, save: "Save securely" },
+  saved: { editable: false, declinable: false, save: "Saved" },
+  declined: { editable: false, declinable: false, save: "Save securely" },
+};
+
 export const SecretCard = ({ request, who, onProvide, onDecline }: SecretCardProps) => {
+  const key = secretCardKey(request);
+  const flow = useSecretCard(key);
+  const phase = PHASES[flow.value];
+  // The typed value lives only here, and only until it is sent.
   const [typed, setTyped] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
   const draft = secretDraft(typed);
-  const shownProblem = problem ?? (draft.ok ? null : draft.problem);
+  const shownProblem = flow.context.failure ?? (draft.ok ? null : draft.problem);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
 
-    if (!draft.ok || saving) return;
-    setSaving(true);
-    setProblem(null);
+    if (!draft.ok || !phase.editable) return;
     setTyped("");
-    void onProvide(draft.value).then((failure) => {
-      setSaving(false);
-      setProblem(failure);
-    });
+    void saveSecret(key, draft.value, onProvide);
   };
 
   return (
@@ -96,13 +115,14 @@ export const SecretCard = ({ request, who, onProvide, onDecline }: SecretCardPro
             aria-invalid={shownProblem !== null}
             placeholder={secretPlaceholder(request)}
             value={typed}
-            disabled={saving}
+            disabled={!phase.editable}
             onChange={(event) => {
               setTyped(event.target.value);
-              setProblem(null);
+              editSecret(key);
             }}
             className={cn(INPUT_BASE, "h-8 px-2.5 font-mono [-webkit-text-security:disc]")}
             {...NOT_A_LOGIN}
+            {...sensitive}
           />
           {shownProblem === null ? null : (
             <p role="alert" className="text-caption text-failed">
@@ -111,12 +131,18 @@ export const SecretCard = ({ request, who, onProvide, onDecline }: SecretCardPro
           )}
         </div>
         <div className="flex items-center gap-1.5">
-          <Button type="submit" variant="primary" disabled={!draft.ok || saving}>
-            {saving ? "Saving…" : "Save securely"}
+          <Button type="submit" variant="primary" disabled={!draft.ok || !phase.editable}>
+            {phase.save}
             <Kbd variant="plain">↵</Kbd>
           </Button>
           <span className="flex-1" />
-          <Button type="button" variant="ghost" className="px-2.5" onClick={onDecline}>
+          <Button
+            type="button"
+            variant="ghost"
+            className="px-2.5"
+            disabled={!phase.declinable}
+            onClick={() => declineSecret(key, onDecline)}
+          >
             Decline
           </Button>
         </div>
@@ -136,22 +162,28 @@ export const SettledSecretCard = ({
 }: {
   readonly request: ApprovalRequest;
   readonly outcome: SecretOutcome;
-}) => (
-  <div
-    data-testid="secret-request-settled"
-    data-outcome={outcome}
-    className="rounded-card border-hairline bg-surface-raised flex items-center gap-2.5 border px-3.5 py-2.5"
-  >
-    {outcome === "provided" ? (
-      <ShieldIcon size={14} className="text-text-subtle shrink-0" />
-    ) : (
-      <PixelKeyIcon size={14} className="text-text-faint shrink-0" />
-    )}
-    <span className="text-label text-text-default min-w-0 truncate">{request.title}</span>
-    <span className="flex-1" />
-    <span className="text-caption text-text-subtle flex shrink-0 items-center gap-1">
-      {outcome === "provided" ? <CheckIcon size={12} /> : null}
-      {SECRET_OUTCOME_TEXT[outcome]}
-    </span>
-  </div>
-);
+}) => {
+  useEffect(() => {
+    forgetSecretCard(secretCardKey(request));
+  }, [request]);
+
+  return (
+    <div
+      data-testid="secret-request-settled"
+      data-outcome={outcome}
+      className="rounded-card border-hairline bg-surface-raised flex items-center gap-2.5 border px-3.5 py-2.5"
+    >
+      {outcome === "provided" ? (
+        <ShieldIcon size={14} className="text-text-subtle shrink-0" />
+      ) : (
+        <PixelKeyIcon size={14} className="text-text-faint shrink-0" />
+      )}
+      <span className="text-label text-text-default min-w-0 truncate">{request.title}</span>
+      <span className="flex-1" />
+      <span className="text-caption text-text-subtle flex shrink-0 items-center gap-1">
+        {outcome === "provided" ? <CheckIcon size={12} /> : null}
+        {SECRET_OUTCOME_TEXT[outcome]}
+      </span>
+    </div>
+  );
+};

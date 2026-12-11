@@ -192,3 +192,105 @@ test("Add account closes once the new Account arrives", () => {
   });
   expect(screen.queryByTestId("add-polaris-account")).toBeNull();
 });
+
+const push = (next: PolarisAccountsView) => {
+  act(() => {
+    fake.feeds("accounts")[0]?.listener.items([next]);
+  });
+};
+
+const press = (name: string) => {
+  act(() => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+};
+
+const card = () => screen.queryByTestId("add-polaris-account");
+
+const BROWSER = { kind: "browser", server: "https://auth.polaris.lux.dev" } as const;
+
+const device = (failure: string | null, expiresAt = Date.now() + 5 * 60_000) =>
+  ({
+    kind: "device",
+    server: "https://auth.polaris.lux.dev",
+    userCode: "WDJB-MJHT",
+    verificationUri: "https://auth.polaris.lux.dev/device?user_code=WDJB-MJHT",
+    expiresAt,
+    failure,
+  }) as const;
+
+const WAITING = "Waiting for GitHub in your browser. Come back here when it says you're signed in.";
+
+test("13-4: waiting for the browser on Polaris Cloud is said once, not again under your own server", () => {
+  mount(view());
+  press("Add account");
+  push(view({ signIn: BROWSER }));
+
+  expect(screen.getAllByText(WAITING)).toHaveLength(1);
+});
+
+test("13-4: a failed sign-in says why once", () => {
+  mount(view());
+  press("Add account");
+  push(
+    view({ failure: { server: "https://auth.polaris.lux.dev", message: "The server said no" } })
+  );
+
+  expect(screen.getAllByText("Couldn't sign in: The server said no")).toHaveLength(1);
+});
+
+test("13-4: once a sign-in runs, its server can't be changed under it", () => {
+  mount(view());
+  press("Add account");
+  push(view({ signIn: BROWSER }));
+  act(() => {
+    fireEvent.click(screen.getByRole("radio", { name: /Use your own server/ }));
+  });
+
+  expect(screen.getByRole("radio", { name: /Polaris Cloud/ }).getAttribute("aria-checked")).toBe(
+    "true"
+  );
+  expect(screen.queryByLabelText("Account server URL")).toBeNull();
+});
+
+test("13-4: a code that failed can be tried again without cancelling the card", () => {
+  mount(view({ signIn: device("The code expired") }));
+
+  expect(screen.getByRole("button", { name: "Use a code instead" }).hasAttribute("disabled")).toBe(
+    false
+  );
+  press("Use a code instead");
+  // Main cancels the failed code before it starts the new one: the gap doesn't close the card.
+  push(view());
+  expect(card()).not.toBeNull();
+  push(view({ signIn: device(null, Date.now() + 9 * 60_000) }));
+  expect(card()).not.toBeNull();
+  expect(fake.sent("accounts.signIn.device")).toEqual([{}]);
+});
+
+test("13-4: Sign in again closes Add account once the sign-in finishes, though no Account was added", () => {
+  const signedOut = account("a1", "lucasdoell", { signedOutAt: Date.now() - 2 * DAY });
+
+  mount(view({ accounts: [signedOut] }));
+  press("Sign in again");
+  press("Sign in with GitHub");
+  push(view({ accounts: [signedOut], signIn: BROWSER }));
+  push(view({ accounts: [account("a1", "lucasdoell")] }));
+
+  expect(card()).toBeNull();
+});
+
+test("13-4: a sign-in that finishes closes the card even when another Account went in the same update", () => {
+  mount(view());
+  press("Add account");
+  push(view({ signIn: BROWSER }));
+  push(view({ accounts: [account("a1", "lucasdoell"), account("a3", "hubot")] }));
+
+  expect(card()).toBeNull();
+});
+
+test("13-4: the device code is marked sensitive", () => {
+  mount(view({ signIn: device(null) }));
+
+  expect(screen.getByTestId("polaris-account-code").closest("[data-sensitive]")).not.toBeNull();
+});
