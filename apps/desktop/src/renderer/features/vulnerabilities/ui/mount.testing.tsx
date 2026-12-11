@@ -106,4 +106,6 @@ export const mount = (
       </TooltipProvider>
     </AppProvider>
   );
+
+  return { store, navigation };
 };
