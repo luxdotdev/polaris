@@ -16,7 +16,7 @@ import {
 } from "./forms.ts";
 import { sensitive, vendorToken } from "./keys.ts";
 import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { marker, pemEnd, type Range } from "./scan.ts";
+import { forgetLine, marker, pemEnd, type Range } from "./scan.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
@@ -89,6 +89,14 @@ const secretRange = (text: string, match: RegExpExecArray, tokens: RegExp): Rang
 
 /** Replace every credential in free text with the marker, keeping the text around it. */
 export const redactText = (text: string): string => {
+  try {
+    return redactTokens(text);
+  } finally {
+    forgetLine();
+  }
+};
+
+const redactTokens = (text: string): string => {
   const tokens = tokenPattern;
   tokens.lastIndex = 0;
   let match = tokens.exec(text);
