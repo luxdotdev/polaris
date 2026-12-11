@@ -153,7 +153,9 @@ export const approvalNotice = (request: ApprovalRequest) => {
     asker: approvalAsker(request) ?? (request.subagentId === null ? null : "A subagent"),
     wants:
       dataWants(request) ??
-      (request.grant?.kind === "schedule" ? "wants to make a schedule" : WANTS[request.kind]),
+      (request.grant?.kind === "schedule"
+        ? "wants to make or change a schedule"
+        : WANTS[request.kind]),
     shown: request.kind === "command" ? request.detail : null,
   };
 };

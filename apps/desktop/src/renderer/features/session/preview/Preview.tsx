@@ -58,6 +58,7 @@ import {
 import { fanOut } from "./fanOutScene.ts";
 import { didntStop, stopping } from "./stoppingScene.ts";
 import { suggestedReply } from "./suggestedReplyScene.ts";
+import { scheduled, scheduleGrant, withSchedules } from "./scheduledScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -221,6 +222,8 @@ const SCENES = {
   stopping,
   "didnt-stop": didntStop,
   "suggested-reply": suggestedReply,
+  scheduled,
+  "schedule-grant": scheduleGrant,
   background,
   order,
   polaris: polarisTools,
@@ -262,6 +265,8 @@ const SCENE_NAMES = [
   "stopping",
   "didnt-stop",
   "suggested-reply",
+  "scheduled",
+  "schedule-grant",
   "background",
   "order",
   "polaris",
@@ -670,6 +675,8 @@ const sceneState = (
   );
 
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
+
+  if (scene === "scheduled") return withSchedules(base, HOST);
 
   return scene === "shared-teammate" && shown !== undefined
     ? teammateState(base, shown, host)

@@ -2,6 +2,7 @@
  * The New schedule page on fixtures (`#preview/schedule`, `#preview/schedule-empty`), for
  * `scripts/sessionScreens.ts`: a synthetic Host and Workspace with its Schedules in the Host
  * model (one paused), a session one started, and `schedules.readTime` reading "moon" as unreadable.
+ * Settings → Sessions and the Host's page read its Schedule settings from here too.
  */
 import {
   AgentSession,
@@ -19,6 +20,8 @@ import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
 import { App } from "../../../app/App.tsx";
 import type {
+  ConnectionStatusView,
+  MachineView,
   PolarisApi,
   RequestInput,
   RequestMethod,
@@ -48,6 +51,42 @@ const WORKSPACE = WorkspaceId.make("webapp");
 const HOME = "/Users/dev";
 
 const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+const STATUS: ConnectionStatusView = {
+  state: "connected",
+  failure: null,
+  attempt: 0,
+  since: 0,
+  nextAttemptAt: null,
+  host: {
+    hostId: HostId.make("h-studio"),
+    hostname: "studio",
+    platform: "darwin-arm64",
+    daemonVersion: "0.0.0",
+    homeDir: HOME,
+    startedAt: "2026-12-01T00:00:00.000Z",
+  },
+  capabilities: Capability.literals,
+  epoch: 1,
+  latencyMs: null,
+  lastSeenAt: null,
+};
+
+/** Settings → Hosts lists this Mac, so its page shows the Schedules card. */
+const MACHINE: MachineView = {
+  daemon: null,
+  key: HOST,
+  kind: "local",
+  label: "Mac Studio",
+  colour: null,
+  alias: null,
+  target: null,
+  enabled: true,
+  forwardAgent: false,
+  remoteCommand: null,
+  status: STATUS,
+  install: null,
+};
 
 const workspace = new Workspace({
   id: WORKSPACE,
@@ -135,25 +174,7 @@ const state = (scene: ScheduleScene): AppState => {
         alias: null,
         kind: "local",
         proofHarness: false,
-        status: {
-          state: "connected",
-          failure: null,
-          attempt: 0,
-          since: 0,
-          nextAttemptAt: null,
-          host: {
-            hostId: HostId.make("h-studio"),
-            hostname: "studio",
-            platform: "darwin-arm64",
-            daemonVersion: "0.0.0",
-            homeDir: HOME,
-            startedAt: "2026-12-01T00:00:00.000Z",
-          },
-          capabilities: Capability.literals,
-          epoch: 1,
-          latencyMs: null,
-          lastSeenAt: null,
-        },
+        status: STATUS,
       },
     ],
     hostModels: {
@@ -209,7 +230,11 @@ const readTime = (words: string, zone: string) => {
       });
 };
 
-type Answer = Result<RequestOutput<"harness.availability"> | RequestOutput<"schedules.readTime">>;
+type Answer = Result<
+  | RequestOutput<"harness.availability">
+  | RequestOutput<"schedules.readTime">
+  | RequestOutput<"schedules.hostSettings">
+>;
 
 const answer = (method: RequestMethod, input: RequestInput<RequestMethod>): Answer => {
   if (method === "harness.availability") return { ok: true, value: READY };
@@ -217,10 +242,15 @@ const answer = (method: RequestMethod, input: RequestInput<RequestMethod>): Answ
   if (method === "schedules.readTime" && "words" in input && "zone" in input)
     return { ok: true, value: readTime(input.words, input.zone) };
 
+  if (method === "schedules.hostSettings")
+    return { ok: true, value: { agentLimit: 10, timeReader: null } };
+
   return { ok: false, error: { code: "Unsupported", message: "preview" } };
 };
 
 const feed = (kind: SubscriptionKind): ReadonlyArray<unknown> => {
+  if (kind === "machines") return [[MACHINE]];
+
   return kind === "harness.availability" ? [READY] : [];
 };
 

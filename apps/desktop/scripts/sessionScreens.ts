@@ -97,6 +97,9 @@ const SHOT_SCENES = new Map([
   ["schedule-unreadable", "schedule-empty"],
   ["schedule-list", "schedule"],
   ["schedule-editing", "schedule"],
+  ["schedule-settings", "schedule"],
+  ["schedule-host", "schedule"],
+  ["scheduled-open", "scheduled"],
 ]);
 
 /** The When popover with `words` typed, waiting for `shown` (the reading or the unreadable note). */
@@ -124,6 +127,34 @@ const editRow = async (page: Page) => {
   if ((await page.getByTestId("composer-send").textContent()) !== "Save")
     await page.getByTestId("schedule-row").first().locator("button").first().click();
   await page.getByTestId("composer-send").getByText("Save").waitFor();
+};
+
+/** Settings → Sessions, scrolled to the Schedule times card beside Suggested replies. */
+const timeReaderCard = async (page: Page) => {
+  if ((await page.getByTestId("schedule-time-reader").count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: "Sessions", exact: true }).first().click();
+  }
+
+  await page.getByTestId("schedule-time-reader").scrollIntoViewIfNeeded();
+};
+
+/** Settings → Hosts → this Mac's page, scrolled to its Schedules card. */
+const scheduleLimitCard = async (page: Page) => {
+  if ((await page.getByTestId("schedule-limit-card").count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: "Hosts", exact: true }).first().click();
+    await page.getByTestId("machine-studio").locator("button").first().click();
+  }
+
+  await page.getByTestId("schedule-limit-card").scrollIntoViewIfNeeded();
+};
+
+/** The scheduled row unfolded: one row each, with its cancel. */
+const unfoldScheduled = async (page: Page) => {
+  if ((await page.getByTestId("scheduled-turns").count()) === 0)
+    await page.getByTestId("notice-more").click();
+  await page.getByTestId("scheduled-turns").waitFor();
 };
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -474,6 +505,9 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["schedule-popover", typeWhen("every sunday at noon", "Sundays at 12:00")],
   ["schedule-unreadable", typeWhen("when the moon is full", "couldn't read that")],
   ["schedule-editing", editRow],
+  ["schedule-settings", timeReaderCard],
+  ["schedule-host", scheduleLimitCard],
+  ["scheduled-open", unfoldScheduled],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
@@ -574,7 +608,7 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = base.startsWith("schedule")
+    const ready = ["schedule", "schedule-empty"].includes(base)
       ? "new-schedule"
       : base.startsWith("usage-")
         ? "plan-meter"
