@@ -181,3 +181,21 @@ test("without an override, the Polaris switch follows the Desktop App's watched 
 
   expect(await screen.findByTestId("traces-polaris-switch")).toBeTruthy();
 });
+
+test("switching to Self-Traces never lists the checkout's traces under the self scope (14-17)", async () => {
+  const fake = scopedApi();
+
+  const stalled: TracesApi = {
+    ...fake.api,
+    watch: (at, filter, on) =>
+      at.scope === "self" ? () => undefined : fake.api.watch(at, filter, on),
+  };
+
+  mountWith(mode({ effective: true }), stalled);
+  await waitFor(() => expect(rowRoots()).toEqual([CHECKOUT_TRACE.id]));
+
+  fireEvent.click(within(screen.getByTestId("traces-polaris-switch")).getByRole("switch"));
+
+  expect(screen.queryAllByTestId("traces-row")).toHaveLength(0);
+  expect(screen.getByTestId("traces-sidebar-reading")).toBeTruthy();
+});

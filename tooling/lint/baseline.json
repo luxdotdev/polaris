@@ -1196,7 +1196,7 @@
     },
     "apps/desktop/src/renderer/features/traces/ui/Sidebar.tsx": {
       "jsx-a11y/label-has-associated-control": 1,
-      "react/refs": 13
+      "react/refs": 2
     },
     "apps/desktop/src/renderer/features/traces/ui/sidebar/TraceList.tsx": {
       "jsx-a11y/no-noninteractive-element-interactions": 1
