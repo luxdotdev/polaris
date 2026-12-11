@@ -5,7 +5,7 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import type { DiffTab } from "../diff/index.ts";
 import { editorStore } from "../runtime/store.ts";
 import type { LogTab } from "../status/logTabs.ts";
-import { PaneFrame, paneOf, type PaneView, PaneView as View } from "./paneView.tsx";
+import { type PaneInput, PaneFrame, paneOf, type PaneView, PaneView as View } from "./paneView.tsx";
 
 const HOST = "host-a";
 
@@ -25,17 +25,44 @@ afterEach(() => {
 });
 
 describe("which body the Editor pane shows", () => {
-  test("a log wins over a diff, either over the file, and no file only with nothing else", () => {
+  const every = (check: (input: PaneInput, view: PaneView) => void) =>
     forEveryCombination(
       { log: [undefined, LOG], diff: [undefined, DIFF], file: [null, FILE] },
-      (input) => {
-        const view = paneOf(input);
-
-        if (input.log !== undefined) expect(view._tag).toBe("Log");
-        else if (input.diff !== undefined) expect(view._tag).toBe("Diff");
-        else expect(view._tag).toBe(input.file === null ? "NoFile" : "File");
-      }
+      (input) => check(input, paneOf(input))
     );
+
+  /** What the view shows, as the input it came from. */
+  const shown = (view: PaneView) =>
+    View.$match(view, {
+      Log: ({ tab }) => tab,
+      Diff: ({ tab }) => tab,
+      File: ({ path }) => path,
+      NoFile: () => null,
+    });
+
+  test("the body is one of the open tabs, unchanged; no file only when none is open", () => {
+    every((input, view) => {
+      const open: ReadonlyArray<ReturnType<typeof shown>> = [
+        input.log,
+        input.diff,
+        input.file,
+      ].flatMap((t) => (t === undefined || t === null ? [] : [t]));
+
+      if (open.length === 0) expect(view._tag).toBe("NoFile");
+      else expect(open).toContain(shown(view));
+    });
+  });
+
+  test("a log wins over a diff", () => {
+    every((input, view) => {
+      if (input.log !== undefined) expect(shown(view)).toBe(LOG);
+    });
+  });
+
+  test("the file shows only with no log or diff open", () => {
+    every((input, view) => {
+      if (input.log !== undefined || input.diff !== undefined) expect(view._tag).not.toBe("File");
+    });
   });
 });
 

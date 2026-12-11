@@ -7,7 +7,7 @@ import { createMachineStore } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 import type { LanguageQueries } from "../lsp/queries.ts";
-import { closeRename, type RenameField } from "./store.ts";
+import { closeRename, navigationStore, type RenameField } from "./store.ts";
 
 interface Context {
   /** The current ask; an answer carries the ask it answers. */
@@ -68,21 +68,41 @@ const lookups = new Map<string, AbortController>();
 
 let attempts = 0;
 
-/** One field's key: a field opened again at the same place starts afresh. */
-export const renameKey = (field: RenameField) => JSON.stringify(field);
+/** One field's key: each opening of the field is its own, even at the same place. */
+export const renameKey = (field: RenameField) => `rename:${field.id}`;
 
-const finish = (key: string) => {
+const isOpen = (key: string) => {
+  const field = navigationStore.getState().rename;
+
+  return field !== null && renameKey(field) === key;
+};
+
+/** The field unmounted or was replaced: its ask is aborted and any answer to it is dropped. */
+export const dropRename = (key: string) => {
   lookups.get(key)?.abort();
   lookups.delete(key);
   renames.forget(key);
-  closeRename();
 };
+
+const finish = (key: string) => {
+  dropRename(key);
+
+  if (isOpen(key)) closeRename();
+};
+
+// A field replaced or closed by anyone drops its rename, mounted or not.
+navigationStore.subscribe((state, previous) => {
+  if (previous.rename !== null && state.rename?.id !== previous.rename.id)
+    dropRename(renameKey(previous.rename));
+});
 
 export const useRenamePhase = (key: string): RenamePhase =>
   useSyncExternalStore(renames.subscribe, () => renames.get(key).value);
 
 export const editRename = (key: string) => {
-  if (renames.send(key, { type: "edit" })) lookups.get(key)?.abort();
+  if (!renames.send(key, { type: "edit" })) return;
+  lookups.get(key)?.abort();
+  lookups.delete(key);
 };
 
 /** Esc, a blur outside an ask, or ↵ with nothing to ask: true when the field closed. */
@@ -93,7 +113,7 @@ export const cancelRename = (key: string, how: "cancel" | "blur" = "cancel") => 
   return true;
 };
 
-/** ↵: asks once, and hands on the first runnable answer only if this ask is still current. */
+/** ↵: asks once, and runs the first runnable answer only while this field is open and asking. */
 export const submitRename = async (
   key: string,
   file: string,
@@ -109,6 +129,8 @@ export const submitRename = async (
 
   const rows = await queries.lookup(file, "rename", name, controller.signal).catch(() => []);
 
+  if (controller.signal.aborted || !isOpen(key)) return;
+  lookups.delete(key);
   const runnable = rows.filter((row) => row.run !== undefined);
 
   if (!renames.send(key, { type: "answer", attempt, runnable: runnable.length > 0 })) return;

@@ -9,6 +9,7 @@ const EVENTS = [
   { type: "answer", attempt: 1, runnable: true },
   { type: "answer", attempt: 1, runnable: false },
   { type: "answer", attempt: 2, runnable: true },
+  { type: "answer", attempt: 2, runnable: false },
   { type: "cancel" },
   { type: "blur" },
 ] as const;

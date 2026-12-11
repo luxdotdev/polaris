@@ -3,12 +3,13 @@
  * ↵ asks the language server; a single answer goes straight to edit acceptance.
  */
 import { cn, REVEAL_MOTION } from "@polaris/ui";
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { LanguageQueries } from "../lsp/queries.ts";
 import { editorLanguageQueries } from "../runtime/app.ts";
 import { viewOf } from "../runtime/buffers.ts";
 import {
   cancelRename,
+  dropRename,
   editRename,
   type RenamePhase,
   renameKey,
@@ -32,6 +33,9 @@ const Form = ({ field, queries }: { readonly field: Field; readonly queries: Loo
   const [name, setName] = useState(field.initial);
   const phase = useRenamePhase(key);
   const focusFile = () => viewOf(field.key)?.focus();
+
+  // Unmounted while asking (another tab shows, the file closes): the answer runs nothing.
+  useEffect(() => () => dropRename(key), [key]);
 
   const submit = () => {
     if (queries === null || name.trim() === "" || name === field.initial) {
