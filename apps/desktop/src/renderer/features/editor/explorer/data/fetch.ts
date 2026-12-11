@@ -3,13 +3,15 @@
  * fetched when the tree needs them and again on each burst of file changes
  * (`files.watch`, shared with Output). Nothing here runs on a timer.
  */
+import { createLatest } from "@polaris/view-state";
+import { Option } from "effect";
 import { useEffect, useRef } from "react";
 import { polaris } from "../../../bridge.ts";
 import { useFilesTick } from "../../../session/index.ts";
 import { gitMarks } from "../model/git.ts";
 import { dirname, join } from "../model/paths.ts";
 import { foldersToList, type TreeInput } from "../model/tree.ts";
-import { explorerOf, patchExplorer, setListing } from "./store.ts";
+import { explorerOf, type GitFacts, patchExplorer, setListing } from "./store.ts";
 
 const list = async (key: string, hostKey: string, dir: string) => {
   const result = await polaris().request("files.listDir", { hostKey, path: dir });
@@ -47,6 +49,9 @@ const toplevels = new Map<string, Promise<string | null>>();
 /** Top levels whose `.git` is a file: linked worktrees, which the status bar names. */
 const linked = new Set<string>();
 
+/** A stat that says the path isn't there, rather than that the Host couldn't answer. */
+const ABSENT = /ENOENT|ENOTDIR|no such file|not a directory/i;
+
 const findToplevel = async (hostKey: string, root: string): Promise<string | null> => {
   for (let dir = root; ; dir = dirname(dir)) {
     const found = await polaris().request("files.stat", { hostKey, path: join(dir, ".git") });
@@ -56,6 +61,8 @@ const findToplevel = async (hostKey: string, root: string): Promise<string | nul
 
       return dir;
     }
+
+    if (!ABSENT.test(found.error.message)) throw new Error(found.error.message);
 
     if (dir === "/") return null;
   }
@@ -67,37 +74,62 @@ export const toplevelOf = (hostKey: string, root: string) => {
   const known = toplevels.get(cacheKey) ?? findToplevel(hostKey, root);
 
   toplevels.set(cacheKey, known);
+  // A walk the Host couldn't finish is asked again, not kept as "outside git".
+  known.catch(() => {
+    if (toplevels.get(cacheKey) === known) toplevels.delete(cacheKey);
+  });
 
   return known;
 };
 
-/** Re-reads `git.status`; the Changes tab calls it after each write. */
-export const refreshGit = async (key: string, hostKey: string, root: string) => {
+/** Tests only: forget every top level found. */
+export const forgetToplevels = () => {
+  toplevels.clear();
+  linked.clear();
+};
+
+type GitRead = { readonly git: GitFacts | "none" } | { readonly failure: string };
+
+const readGit = async (hostKey: string, root: string): Promise<GitRead> => {
   const toplevel = await toplevelOf(hostKey, root);
 
-  if (toplevel === null) {
-    patchExplorer(key, () => ({ git: "none" }));
-
-    return;
-  }
-
+  if (toplevel === null) return { git: "none" };
   const result = await polaris().request("git.status", { hostKey, cwd: root, ignored: true });
 
-  patchExplorer(key, () => ({
-    git: result.ok
-      ? {
-          toplevel,
-          worktree: linked.has(`${hostKey}\u0000${toplevel}`),
-          head: result.value.head,
-          branch: result.value.branch,
-          ahead: result.value.ahead,
-          behind: result.value.behind,
-          tracking: result.value.tracking ?? null,
-          marks: gitMarks(toplevel, root, result.value.entries),
-          entries: result.value.entries,
-        }
-      : "none",
-  }));
+  if (!result.ok) return { failure: result.error.message };
+
+  return {
+    git: {
+      toplevel,
+      worktree: linked.has(`${hostKey}\u0000${toplevel}`),
+      head: result.value.head,
+      branch: result.value.branch,
+      ahead: result.value.ahead,
+      behind: result.value.behind,
+      tracking: result.value.tracking ?? null,
+      marks: gitMarks(toplevel, root, result.value.entries),
+      entries: result.value.entries,
+    },
+  };
+};
+
+/** One read of git's facts per explorer counts: the newest asked, so the newest root and index. */
+const reads = createLatest<string>();
+
+/** Re-reads `git.status`; the Changes tab calls it after each write. */
+export const refreshGit = async (key: string, hostKey: string, root: string) => {
+  const read = await reads.run(key, () =>
+    readGit(hostKey, root).catch((cause: unknown): GitRead => ({
+      failure: cause instanceof Error ? cause.message : String(cause),
+    }))
+  );
+
+  if (Option.isNone(read)) return;
+  const value = read.value;
+
+  patchExplorer(key, () =>
+    "git" in value ? { git: value.git, gitFailure: null } : { gitFailure: value.failure }
+  );
 };
 
 /** Re-lists what's on screen and refetches git status on each burst of file changes. */
