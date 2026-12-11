@@ -142,6 +142,8 @@ export const targetWords = (schedule: Schedule, reader: Reader) =>
         : `a Turn in session ${excerpt(sessionId)}`,
   });
 
+const INTERRUPTED = "interrupted · the host restarted while sending it";
+
 const firingWords = (firing: ScheduleFiring, reader: Reader) =>
   Match.valueTags(firing.outcome, {
     Fired: ({ sessionId, turnId }) =>
@@ -154,7 +156,8 @@ const firingWords = (firing: ScheduleFiring, reader: Reader) =>
       reason === "missed"
         ? "skipped: the Host was away past the grace period"
         : "skipped: the last firing's session was still working",
-    Failed: ({ detail }) => `failed: ${excerpt(detail)}`,
+    Failed: ({ reason, detail }) =>
+      reason === "interrupted" ? INTERRUPTED : `failed: ${excerpt(detail)}`,
   });
 
 const PAUSED = {
@@ -326,6 +329,8 @@ const FAILURE_FIX = {
     `Wait for a running session to finish, or ask the user to raise the limit, then call schedule {run: "${id}"} again with a new requestId.`,
   target: (id: string) =>
     `Its session was archived or deleted: call schedule {change: "${id}", target: "new"}, then run it.`,
+  interrupted: (id: string) =>
+    `Check the session before running again: the agent may have the message. If it doesn't, call schedule {run: "${id}"} again with a new requestId.`,
 } as const;
 
 /** What a manual run did, or why it failed; a skip is said plainly, and nothing was sent. */
@@ -337,7 +342,9 @@ export const ran = (schedule: Schedule, reader: Reader): string | RunRefusal => 
     return {
       code: "E-SCHEDULE-RUN",
       message: capped(
-        `Ran ${id} now, but it failed: ${excerpt(firing.outcome.detail)}. Nothing was sent.`
+        firing.outcome.reason === "interrupted"
+          ? `Ran ${id} now, but the host restarted while sending it, so whether the agent got it is unknown.`
+          : `Ran ${id} now, but it failed: ${excerpt(firing.outcome.detail)}. Nothing was sent.`
       ),
       fix: FAILURE_FIX[firing.outcome.reason](id),
     };

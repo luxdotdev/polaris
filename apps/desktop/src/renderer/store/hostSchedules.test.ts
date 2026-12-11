@@ -7,6 +7,7 @@ import {
   ScheduleRule,
   Sequence,
   SessionId,
+  TurnId,
 } from "@polaris/protocol";
 import { fixtureSchedule } from "../features/schedule/preview/fixtures.ts";
 import { applyHostItems, emptyHostModel } from "./hostModel.ts";
@@ -56,6 +57,53 @@ describe("the Host feed folds Schedules", () => {
     expect(fired?.lastFiring?.outcome).toEqual(
       ScheduleFiringOutcome.cases.Fired.make({ sessionId: SessionId.make("ses-7"), turnId: null })
     );
+  });
+
+  test("a handoff waits pending and moves the next firing; its outcome settles it", () => {
+    const daily = fixtureSchedule(1);
+    const scheduledFor = "2026-12-11T14:00:00.000Z";
+
+    const handoff = {
+      scheduledFor,
+      manual: false,
+      missed: 0,
+      sessionId: SessionId.make("ses-7"),
+      turnId: TurnId.make("turn-7"),
+      retried: false,
+    };
+
+    const handedOff = event(
+      2,
+      DomainEvent.cases.ScheduleHandedOff.make({
+        scheduleId: daily.id,
+        handoff,
+        nextFiringAt: "2026-12-12T14:00:00.000Z",
+      })
+    );
+
+    const waiting = folded(snapshot(1, [daily]), handedOff).get(daily.id);
+    expect(waiting?.pending).toEqual([handoff]);
+    expect(waiting?.nextFiringAt).toBe("2026-12-12T14:00:00.000Z");
+
+    const interrupted = folded(
+      snapshot(1, [daily]),
+      handedOff,
+      event(
+        3,
+        DomainEvent.cases.ScheduleFailed.make({
+          scheduleId: daily.id,
+          scheduledFor,
+          manual: false,
+          reason: "interrupted",
+          detail: "The Host restarted while sending it.",
+          consecutiveFailures: 0,
+          nextFiringAt: "2026-12-12T14:00:00.000Z",
+        })
+      )
+    ).get(daily.id);
+
+    expect(interrupted?.pending).toEqual([]);
+    expect(interrupted?.state).toBe("active");
   });
 
   test("pausing clears the next firing, and resuming sets the one the Daemon computed", () => {

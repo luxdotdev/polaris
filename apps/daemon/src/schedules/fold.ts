@@ -44,6 +44,7 @@ export const patchSchedule = (schedule: Schedule, patch: Partial<Fields>): Sched
     lastFiring: schedule.lastFiring,
     consecutiveFailures: schedule.consecutiveFailures,
     createdAt: schedule.createdAt,
+    pending: schedule.pending,
     ...patch,
   });
 
@@ -72,10 +73,16 @@ interface Occurrence {
   readonly nextFiringAt: Timestamp | null;
 }
 
-/** A rule's own firing with nothing after it leaves an active Schedule done; "run now" never does. */
+/**
+ * A rule's own firing with nothing after it leaves an active Schedule done; "run now" never does.
+ * Its outcome settles the occurrence's handoff, if it had one.
+ */
 const occurred =
   (event: Occurrence, at: Timestamp, outcome: ScheduleFiringOutcome, failures?: number) =>
   (before: Schedule): Partial<Fields> => ({
+    pending: before.pending.filter(
+      (h) => h.scheduledFor !== event.scheduledFor || h.manual !== event.manual
+    ),
     lastFiring: {
       scheduledFor: event.scheduledFor,
       at,
@@ -114,6 +121,16 @@ export const foldSchedule = (book: ScheduleBook, event: ScheduleEvent, at: Times
         nextFiringAt,
       })),
     ScheduleCancelled: ({ scheduleId }) => cancelled(book, scheduleId),
+    ScheduleHandedOff: ({ scheduleId, handoff, nextFiringAt }) =>
+      patch(book, scheduleId, (before) => ({
+        pending: [
+          ...before.pending.filter(
+            (h) => h.scheduledFor !== handoff.scheduledFor || h.manual !== handoff.manual
+          ),
+          handoff,
+        ],
+        nextFiringAt,
+      })),
     ScheduleFired: (e) =>
       patch(
         book,
@@ -155,6 +172,7 @@ export const scheduleIdOf = (event: ScheduleEvent): ScheduleId =>
     SchedulePaused: (e) => e.scheduleId,
     ScheduleResumed: (e) => e.scheduleId,
     ScheduleCancelled: (e) => e.scheduleId,
+    ScheduleHandedOff: (e) => e.scheduleId,
     ScheduleFired: (e) => e.scheduleId,
     ScheduleSkipped: (e) => e.scheduleId,
     ScheduleFailed: (e) => e.scheduleId,

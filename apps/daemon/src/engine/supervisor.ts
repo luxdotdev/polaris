@@ -3,6 +3,7 @@
  * the `HarnessEvent`s it (or a followed terminal UI) reports to domain events
  * and session machine inputs.
  */
+import { markDelivery } from "./scheduleDelivery.ts";
 import {
   ApprovalRequest,
   type Attachment,
@@ -678,6 +679,8 @@ const make = (
             })
           );
 
+          yield* markDelivery(rt, turn, "opening");
+
           const entry = yield* timedStart(
             openHarness(sessionId, delivery, input.fresh === true ? turnId : undefined),
             session?.harness ?? "harness",
@@ -723,6 +726,7 @@ const make = (
             delivery,
             wasLive && entry.driver.kind === "codex"
           );
+          yield* markDelivery(rt, turn, "delivered");
 
           return true;
         })

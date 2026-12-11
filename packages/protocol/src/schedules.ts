@@ -3,7 +3,7 @@
  * or on a repeating rule. The Daemon folds them from `Schedule*` events on the Host stream;
  * `schedules.*` reads and changes them. Capability `schedules`.
  */
-import { Cron, DateTime, Option, Result, Schema } from "effect";
+import { Cron, DateTime, Effect, Option, Result, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { PermissionMode } from "./domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
@@ -140,8 +140,15 @@ export type ScheduleSkipReason = typeof ScheduleSkipReason.Type;
 /**
  * `start`: the session or Turn could not start. `revoked`: the frozen authority no longer
  * holds. `limit`: the Starter's limit on running sessions. `target`: its session is gone.
+ * `interrupted`: the Host restarted while sending it, so whether the agent got it is unknown.
  */
-export const ScheduleFailureReason = Schema.Literals(["start", "revoked", "limit", "target"]);
+export const ScheduleFailureReason = Schema.Literals([
+  "start",
+  "revoked",
+  "limit",
+  "target",
+  "interrupted",
+]);
 
 export type ScheduleFailureReason = typeof ScheduleFailureReason.Type;
 
@@ -165,6 +172,21 @@ export const ScheduleFiring = Schema.Struct({
 });
 
 export type ScheduleFiring = typeof ScheduleFiring.Type;
+
+/**
+ * A firing the Engine admitted whose message is not yet known to have reached the agent.
+ * `retried`: the Host restarted before sending it and sent it again once.
+ */
+export const ScheduleHandoff = Schema.Struct({
+  scheduledFor: Timestamp,
+  manual: Schema.Boolean,
+  missed: nonNegativeInt,
+  sessionId: SessionId,
+  turnId: TurnId,
+  retried: Schema.Boolean,
+});
+
+export type ScheduleHandoff = typeof ScheduleHandoff.Type;
 
 export class Schedule extends Schema.Class<Schedule>("Schedule")({
   id: ScheduleId,
@@ -190,6 +212,11 @@ export class Schedule extends Schema.Class<Schedule>("Schedule")({
   lastFiring: Schema.NullOr(ScheduleFiring),
   consecutiveFailures: nonNegativeInt,
   createdAt: Timestamp,
+  /** Firings handed to the Engine and not yet delivered, oldest first; absent from older Hosts. */
+  pending: Schema.Array(ScheduleHandoff).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+    Schema.withConstructorDefault(Effect.succeed([]))
+  ),
 }) {}
 
 /**
@@ -203,6 +230,12 @@ export const scheduleEventFields = {
   SchedulePaused: { scheduleId: ScheduleId, reason: SchedulePauseReason },
   ScheduleResumed: { scheduleId: ScheduleId, nextFiringAt: Schema.NullOr(Timestamp) },
   ScheduleCancelled: { scheduleId: ScheduleId },
+  /** Committed with the Engine's admission of the firing's Turn; an outcome event settles it. */
+  ScheduleHandedOff: {
+    scheduleId: ScheduleId,
+    handoff: ScheduleHandoff,
+    nextFiringAt: Schema.NullOr(Timestamp),
+  },
   ScheduleFired: {
     scheduleId: ScheduleId,
     scheduledFor: Timestamp,
@@ -236,6 +269,7 @@ export const SCHEDULE_EVENT_TAGS = [
   "SchedulePaused",
   "ScheduleResumed",
   "ScheduleCancelled",
+  "ScheduleHandedOff",
   "ScheduleFired",
   "ScheduleSkipped",
   "ScheduleFailed",

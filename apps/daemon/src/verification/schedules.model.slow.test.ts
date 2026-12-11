@@ -16,6 +16,7 @@ import { Effect, Predicate } from "effect";
 import fc from "fast-check";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import type { ReadModel } from "../store/model.ts";
 import { userActor } from "../transport/actor.ts";
 import {
   create,
@@ -90,18 +91,49 @@ const allEvents = Effect.gen(function* () {
   });
 }).pipe(Effect.orDie);
 
-/** No automatic firing while a session the Schedule started still has a Turn in flight. */
+/**
+ * No automatic handoff while a session the Schedule started still has a Turn in flight, or
+ * while an earlier handoff is unsettled.
+ */
 const checkOverlap = (log: ReadonlyArray<EventEnvelope>) => {
   const working = new Set<string>();
+  const pending = new Set<string>();
 
   for (const { event } of log) {
     if (Predicate.isTagged(event, "TurnEnded")) working.delete(event.turn.sessionId);
 
-    if (!Predicate.isTagged(event, "ScheduleFired")) continue;
+    if (
+      Predicate.isTagged(event, "ScheduleFired") ||
+      Predicate.isTagged(event, "ScheduleFailed") ||
+      Predicate.isTagged(event, "ScheduleSkipped")
+    )
+      pending.delete(event.scheduledFor);
 
-    if (!event.manual) expect([...working]).toEqual([]);
-    working.add(event.sessionId);
+    if (!Predicate.isTagged(event, "ScheduleHandedOff")) continue;
+    const { handoff } = event;
+
+    if (!handoff.manual && !handoff.retried) {
+      expect([...working]).toEqual([]);
+      expect([...pending]).toEqual([]);
+    }
+
+    working.add(handoff.sessionId);
+    pending.add(handoff.scheduledFor);
   }
+};
+
+/** An occurrence's message reaches the Harness at most once, across restarts and retries. */
+const checkDelivered = (world: World, model: ReadModel) => {
+  const actors = new Map(
+    [...model.sessions.values()].flatMap((record) => record.turns.map((t) => [t.id, t.actor]))
+  );
+
+  const sent = world.f.driver.sessions
+    .flatMap((session) => session.turns)
+    .map((turn) => actors.get(turn.turnId))
+    .flatMap((actor) => (Predicate.isTagged(actor, "Schedule") ? [actor.scheduledFor] : []));
+
+  expect(sent.length).toBe(new Set(sent).size);
 };
 
 /** The edits a step makes: back to the DST rule, every half hour, or an end a few minutes off. */
@@ -111,35 +143,62 @@ const edits = (now: number) => [
   { endsAt: new Date(now + 3 * MINUTE).toISOString() },
 ];
 
+/** The first automatic attempt at each occurrence: its handoff, or an outcome with none. */
+const attempts = (log: ReadonlyArray<Logged>) => {
+  const handed = new Set<string>();
+
+  return log.flatMap(({ event, occurredAt, sequence }) => {
+    if (Predicate.isTagged(event, "ScheduleHandedOff")) {
+      if (event.handoff.manual || handed.has(event.handoff.scheduledFor)) return [];
+      handed.add(event.handoff.scheduledFor);
+
+      return [{ occurredAt, sequence, scheduledFor: event.handoff.scheduledFor }];
+    }
+
+    const outcome =
+      Predicate.isTagged(event, "ScheduleFired") || Predicate.isTagged(event, "ScheduleFailed");
+
+    return outcome && !event.manual && !handed.has(event.scheduledFor)
+      ? [{ occurredAt, sequence, scheduledFor: event.scheduledFor }]
+      : [];
+  });
+};
+
 /** Automatic firings: never while paused, one per occurrence, 5 elapsed minutes apart, in grace. */
 const checkAutomatic = (log: ReadonlyArray<Logged>) => {
-  let paused = false;
   let last: number | undefined;
   const fired = new Set<string>();
 
-  for (const { event, occurredAt } of log) {
-    if (Predicate.isTagged(event, "SchedulePaused")) paused = true;
+  for (const { event } of log)
+    if (Predicate.isTagged(event, "ScheduleFired") && !event.manual) {
+      expect(fired.has(event.scheduledFor)).toBe(false);
+      fired.add(event.scheduledFor);
+    }
 
-    if (Predicate.isTagged(event, "ScheduleResumed")) paused = false;
+  const pausedAt = (sequence: number) => {
+    let paused = false;
 
-    const attempt =
-      Predicate.isTagged(event, "ScheduleFired") || Predicate.isTagged(event, "ScheduleFailed");
+    for (const { event, sequence: at } of log) {
+      if (at >= sequence) break;
 
-    if (!attempt || event.manual) continue;
-    expect(paused).toBe(false);
-    const at = Date.parse(event.scheduledFor);
+      if (Predicate.isTagged(event, "SchedulePaused")) paused = true;
+
+      if (Predicate.isTagged(event, "ScheduleResumed")) paused = false;
+    }
+
+    return paused;
+  };
+
+  for (const { scheduledFor, occurredAt, sequence } of attempts(log)) {
+    expect(pausedAt(sequence)).toBe(false);
+    const at = Date.parse(scheduledFor);
 
     if (last !== undefined)
       expect(at - last).toBeGreaterThanOrEqual(SCHEDULE_MIN_INTERVAL_MINUTES * MINUTE);
     last = at;
-
-    if (Predicate.isTagged(event, "ScheduleFired")) {
-      expect(fired.has(event.scheduledFor)).toBe(false);
-      fired.add(event.scheduledFor);
-      expect(Date.parse(occurredAt) - at).toBeLessThanOrEqual(
-        SCHEDULE_RECURRING_GRACE_SECONDS * 1000
-      );
-    }
+    expect(Date.parse(occurredAt) - at).toBeLessThanOrEqual(
+      SCHEDULE_RECURRING_GRACE_SECONDS * 1000
+    );
   }
 };
 
@@ -263,6 +322,7 @@ const segment = (world: World, steps: ReadonlyArray<Exclude<Step, { kind: "resta
     const log = yield* scheduleEvents;
     checkAutomatic(log);
     checkOverlap(yield* allEvents);
+    checkDelivered(world, yield* (yield* EventStore).model);
     expect(manualOutcomes(log)).toBe(world.used.length);
   });
 

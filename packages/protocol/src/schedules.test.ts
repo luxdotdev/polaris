@@ -87,7 +87,8 @@ const repeating = wire(`{
     "outcome": { "_tag": "Fired", "sessionId": "fired-session", "turnId": "fired-turn" }
   },
   "consecutiveFailures": 0,
-  "createdAt": "2026-12-01T09:00:00.000Z"
+  "createdAt": "2026-12-01T09:00:00.000Z",
+  "pending": []
 }`);
 
 /** An agent's one-off into its own session, paused after its target was archived. */
@@ -120,7 +121,17 @@ const ownSession = wire(`{
     "outcome": { "_tag": "Failed", "reason": "target", "detail": "The session was archived." }
   },
   "consecutiveFailures": 1,
-  "createdAt": "2026-12-10T19:00:00.000Z"
+  "createdAt": "2026-12-10T19:00:00.000Z",
+  "pending": [
+    {
+      "scheduledFor": "2026-12-10T20:00:00.000Z",
+      "manual": false,
+      "missed": 0,
+      "sessionId": "maker",
+      "turnId": "scheduled-turn",
+      "retried": true
+    }
+  ]
 }`);
 
 const skipped = wire(`{
@@ -149,6 +160,12 @@ describe("the Schedule wire shape", () => {
     ["a Schedule whose last firing was skipped", { ...repeating, lastFiring: skipped }],
   ])("%s survives the wire unchanged", (_, value) => {
     expect(survives(Schedule, value)).toEqual(value);
+  });
+
+  test("a Schedule from a Host before handoffs has none pending", () => {
+    const { pending: _, ...older } = repeating;
+
+    expect(Schema.decodeUnknownSync(Schedule)(older).pending).toEqual([]);
   });
 
   test.each([
@@ -222,11 +239,18 @@ describe("Schedule events", () => {
     wire(`{ "_tag": "ScheduleResumed", "scheduleId": "0d2c7f0e", ${next} }`),
     wire(`{ "_tag": "ScheduleCancelled", "scheduleId": "0d2c7f0e" }`),
     wire(`{
+      "_tag": "ScheduleHandedOff", "scheduleId": "0d2c7f0e", ${next},
+      "handoff": {
+        "scheduledFor": "2026-12-13T17:00:00.000Z", "manual": false, "missed": 0,
+        "sessionId": "s", "turnId": "t", "retried": false
+      }
+    }`),
+    wire(`{
       "_tag": "ScheduleFired", ${firing}, "manual": true, "missed": 0,
       "sessionId": "s", "turnId": null, ${next}
     }`),
     wire(`{ "_tag": "ScheduleSkipped", ${firing}, "missed": 3, "reason": "missed", ${next} }`),
-    failed,
+    { ...failed, reason: "interrupted" },
   ];
 
   test.each(events.map((event) => [event["_tag"], event] as const))(
@@ -247,6 +271,14 @@ describe("Schedule events", () => {
     ],
     ["a failure reason it doesn't know", { ...failed, reason: "asleep" }],
     ["a pause reason it doesn't know", { ...paused, reason: "bored" }],
+    [
+      "a handoff without its Turn",
+      wire(`{
+        "_tag": "ScheduleHandedOff", "scheduleId": "0d2c7f0e", ${next},
+        "handoff": { "scheduledFor": "2026-12-13T17:00:00.000Z", "manual": false, "missed": 0,
+          "sessionId": "s", "retried": false }
+      }`),
+    ],
   ])("refuses %s", (_, event) => {
     expect(refuses(DomainEvent, event)).toBe(true);
   });

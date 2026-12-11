@@ -1,6 +1,6 @@
 /**
  * A Host's Schedules (ADR 0145) as its feed carries them: the Snapshot's list (or, until the
- * Snapshot has one, a `schedules.list` seed), then the eight `Schedule*` events folded in order.
+ * Snapshot has one, a `schedules.list` seed), then the nine `Schedule*` events folded in order.
  */
 import {
   type DomainEvent,
@@ -54,6 +54,14 @@ const firing = (
 const afterFiring = (schedule: ScheduleData, nextFiringAt: Schedule["nextFiringAt"]) =>
   schedule.state === "active" && nextFiringAt === null ? "done" : schedule.state;
 
+/** The handoffs left once the firing for `scheduledFor` has an outcome. */
+const settled = (
+  schedule: ScheduleData,
+  scheduledFor: string,
+  manual: boolean
+): ScheduleData["pending"] =>
+  schedule.pending.filter((h) => h.scheduledFor !== scheduledFor || h.manual !== manual);
+
 const without = (schedules: HostSchedules, id: string): HostSchedules => {
   const next = new Map(schedules);
 
@@ -85,8 +93,14 @@ export const applyScheduleEvent = (
         consecutiveFailures: 0,
       })),
     ScheduleCancelled: ({ scheduleId }) => without(schedules, scheduleId),
+    ScheduleHandedOff: ({ scheduleId, handoff, nextFiringAt }) =>
+      patch(schedules, scheduleId, (schedule) => ({
+        nextFiringAt,
+        pending: [...settled(schedule, handoff.scheduledFor, handoff.manual), handoff],
+      })),
     ScheduleFired: (fired) =>
       patch(schedules, fired.scheduleId, (schedule) => ({
+        pending: settled(schedule, fired.scheduledFor, fired.manual),
         nextFiringAt: fired.nextFiringAt,
         state: afterFiring(schedule, fired.nextFiringAt),
         consecutiveFailures: 0,
@@ -102,6 +116,7 @@ export const applyScheduleEvent = (
       })),
     ScheduleSkipped: (skipped) =>
       patch(schedules, skipped.scheduleId, (schedule) => ({
+        pending: settled(schedule, skipped.scheduledFor, false),
         nextFiringAt: skipped.nextFiringAt,
         state: afterFiring(schedule, skipped.nextFiringAt),
         lastFiring: firing(
@@ -113,6 +128,7 @@ export const applyScheduleEvent = (
       })),
     ScheduleFailed: (failed) =>
       patch(schedules, failed.scheduleId, (schedule) => ({
+        pending: settled(schedule, failed.scheduledFor, failed.manual),
         nextFiringAt: failed.nextFiringAt,
         state: afterFiring(schedule, failed.nextFiringAt),
         consecutiveFailures: failed.consecutiveFailures,

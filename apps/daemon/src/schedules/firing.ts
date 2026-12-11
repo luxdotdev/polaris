@@ -36,6 +36,13 @@ export interface Firing {
 
 export type FiringOutcome =
   | { readonly kind: "fired"; readonly sessionId: SessionId; readonly turnId: TurnId | null }
+  /** Admitted, its handoff committed with it; an outcome follows once delivery settles. */
+  | {
+      readonly kind: "handedOff";
+      readonly sessionId: SessionId;
+      readonly turnId: TurnId;
+      readonly queued: boolean;
+    }
   | { readonly kind: "overlap" }
   /** Past its grace period: never sent. */
   | { readonly kind: "missed" }
@@ -52,10 +59,13 @@ export interface Stale {
 
 export const STALE: Stale = { kind: "stale" };
 
-/** What the commit that starts or queues the Turn finds: an outcome that stops it, stale, or null. */
-export type Recheck = (model: ReadModel) => FiringOutcome | Stale | null;
+/** An outcome the Schedule records; a handoff waits for one. */
+export type Settled = Exclude<FiringOutcome, { readonly kind: "handedOff" }>;
 
-const failed = (reason: ScheduleFailureReason, detail: string): FiringOutcome => ({
+/** What the commit that starts or queues the Turn finds: an outcome that stops it, stale, or null. */
+export type Recheck = (model: ReadModel) => Settled | Stale | null;
+
+export const failed = (reason: ScheduleFailureReason, detail: string): Settled => ({
   kind: "failed",
   reason,
   detail,
@@ -93,6 +103,9 @@ export const sessionIdOf = (firing: Firing): SessionId => {
  * not the last outcome, so a skip in between doesn't hide the session still Working.
  */
 const overlaps = (model: ReadModel, schedule: Schedule): boolean => {
+  // A handoff not yet settled may still become a Working Turn.
+  if (schedule.pending.length > 0) return true;
+
   for (const record of model.sessions.values()) {
     const { starter } = record.session;
 
@@ -121,7 +134,7 @@ const targetGone = (model: ReadModel, schedule: Schedule): string | null =>
   });
 
 /** What stops a firing before anything is sent, or null; a "run now" never overlaps. */
-export const preflight = (model: ReadModel, firing: Firing): FiringOutcome | null => {
+export const preflight = (model: ReadModel, firing: Firing): Settled | null => {
   const { schedule } = firing;
 
   if (
@@ -167,7 +180,7 @@ const startCommand = (firing: Firing, start: ScheduleStartOptions) =>
   });
 
 /** A follow-up in the creator's session: it queues behind a Turn in flight, and wakes a Dormant one. */
-const sendCommand = (firing: Firing, sessionId: SessionId) =>
+export const sendCommand = (firing: Firing, sessionId: SessionId) =>
   Command.cases.SendTurn.make({
     sessionId,
     prompt: firing.schedule.message,
@@ -182,18 +195,31 @@ const turnIds = (model: ReadModel, sessionId: SessionId) =>
 const startedTurn = (before: ReadonlySet<TurnId>, model: ReadModel, sessionId: SessionId) =>
   model.sessions.get(sessionId)?.turns.find((turn) => !before.has(turn.id))?.id ?? null;
 
+/** The Schedule's identity on the Engine command a firing sends. */
+export const firingSender = (firing: Firing) => ({
+  deviceLabel: `Schedule ${firing.schedule.shortId}`,
+  actor: Actor.cases.Schedule.make({
+    scheduleId: firing.schedule.id,
+    scheduledFor: iso(firing.scheduledFor),
+  }),
+  starter: Starter.cases.Schedule.make({ scheduleId: firing.schedule.id }),
+});
+
 /**
  * Sends the firing through the Engine as the Schedule: a new session, or a Turn into the
- * creator's. `recheck` runs inside the Engine's commit, so what it reads can't change before it.
+ * creator's. `recheck` runs inside the Engine's commit, so what it reads can't change before
+ * it, and the handoff `handOff` makes of the Turn it admits commits with it.
  */
 export const dispatchFiring = (
   dispatch: Dispatch,
   readModel: Effect.Effect<ReadModel>,
   firing: Firing,
-  recheck: Recheck
+  recheck: Recheck,
+  handOff: HandOff
 ): Effect.Effect<FiringOutcome | Stale> => {
   const { schedule } = firing;
-  let stopped: FiringOutcome | Stale | null = null;
+  let stopped: Settled | Stale | null = null;
+  let admitted: AdmittedTurn | null = null;
 
   const admit = (model: ReadModel) => {
     stopped = recheck(model);
@@ -206,19 +232,24 @@ export const dispatchFiring = (
     OwnSession: ({ sessionId: own }) => [own, sendCommand(firing, own)] as const,
   });
 
+  const also = (model: ReadModel, events: ReadonlyArray<DomainEvent>) => {
+    admitted = admittedTurn(events, sessionId);
+
+    return admitted === null ? [] : handOff(model, sessionId, admitted);
+  };
+
   return Effect.gen(function* () {
     const before = turnIds(yield* readModel, sessionId);
     yield* dispatch({
       commandId: commandIdOf(firing),
       command,
-      deviceLabel: `Schedule ${schedule.shortId}`,
-      actor: Actor.cases.Schedule.make({
-        scheduleId: schedule.id,
-        scheduledFor: iso(firing.scheduledFor),
-      }),
-      starter: Starter.cases.Schedule.make({ scheduleId: schedule.id }),
+      ...firingSender(firing),
       admit,
+      also,
     });
+    const turn: AdmittedTurn | null = admitted;
+
+    if (turn !== null) return { kind: "handedOff", sessionId, ...turn } satisfies FiringOutcome;
 
     return {
       kind: "fired",
@@ -228,6 +259,34 @@ export const dispatchFiring = (
   }).pipe(Effect.catch((error) => Effect.succeed(stopped ?? failed("start", error.message))));
 };
 
+export interface AdmittedTurn {
+  readonly turnId: TurnId;
+  readonly queued: boolean;
+}
+
+/** The handoff events for the Turn a firing's command admitted, from the model it decided on. */
+export type HandOff = (
+  model: ReadModel,
+  sessionId: SessionId,
+  turn: AdmittedTurn
+) => ReadonlyArray<DomainEvent>;
+
+/** The Turn a command started or queued in `sessionId`. */
+export const admittedTurn = (
+  events: ReadonlyArray<DomainEvent>,
+  sessionId: SessionId
+): AdmittedTurn | null => {
+  for (const event of events) {
+    if (DomainEvent.guards.TurnStarted(event) && event.turn.sessionId === sessionId)
+      return { turnId: event.turn.id, queued: false };
+
+    if (DomainEvent.guards.TurnQueued(event) && event.turn.sessionId === sessionId)
+      return { turnId: event.turn.id, queued: true };
+  }
+
+  return null;
+};
+
 /**
  * The events recording `outcome` on `schedule` as it is now. `next` is the firing after; a
  * third failure in a row, or a target that is gone, also pauses it.
@@ -235,7 +294,7 @@ export const dispatchFiring = (
 export const outcomeEvents = (
   schedule: Schedule,
   firing: Firing,
-  outcome: FiringOutcome,
+  outcome: Settled,
   next: Timestamp | null
 ): ReadonlyArray<DomainEvent> => {
   const base = {
@@ -263,7 +322,9 @@ export const outcomeEvents = (
         reason: outcome.kind,
       }),
     ];
-  const consecutiveFailures = schedule.consecutiveFailures + 1;
+  // An interrupted send may have reached the agent: it neither counts nor resets the failures.
+  const counted = outcome.reason !== "interrupted";
+  const consecutiveFailures = schedule.consecutiveFailures + (counted ? 1 : 0);
 
   const failure = DomainEvent.cases.ScheduleFailed.make({
     ...base,
@@ -276,7 +337,7 @@ export const outcomeEvents = (
   const pause =
     outcome.reason === "target"
       ? "target"
-      : consecutiveFailures >= SCHEDULE_FAILURE_LIMIT
+      : counted && consecutiveFailures >= SCHEDULE_FAILURE_LIMIT
         ? "failures"
         : null;
 

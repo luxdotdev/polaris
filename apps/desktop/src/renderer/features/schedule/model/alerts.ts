@@ -81,6 +81,9 @@ const lastTrouble = (schedule: ScheduleData, now: Date): string | null => {
   if (Predicate.isTagged(outcome, "Failed") && outcome.reason === "limit")
     return `refused ${day} · too many running`;
 
+  if (Predicate.isTagged(outcome, "Failed") && outcome.reason === "interrupted")
+    return "interrupted · the host restarted while sending it";
+
   return null;
 };
 

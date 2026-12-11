@@ -554,6 +554,7 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
       SchedulePaused: onSchedules,
       ScheduleResumed: onSchedules,
       ScheduleCancelled: onSchedules,
+      ScheduleHandedOff: onSchedules,
       ScheduleFired: onSchedules,
       ScheduleSkipped: onSchedules,
       ScheduleFailed: onSchedules,

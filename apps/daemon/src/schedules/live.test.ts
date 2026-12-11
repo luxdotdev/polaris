@@ -26,6 +26,7 @@ import {
   dispatch,
   endTurn,
   firedAt,
+  handedOffAt,
   NEW_SESSION,
   nextTurn,
   permissivePolicy,
@@ -419,19 +420,26 @@ describe("a Turn into the agent's own session", () => {
         yield* create(input, { kind: "agentSession", sessionId: AGENT });
 
         yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        const queued = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        expect(outcomeOf(queued)).toEqual(
-          ScheduleFiringOutcome.cases.Fired.make({ sessionId: AGENT, turnId: null })
-        );
+        // Queued, it is handed off but not yet fired: nothing has reached the agent.
+        const queued = yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(queued.lastFiring).toBeNull();
+        const turnId = queued.pending[0]!.turnId;
         const origin = firedBy(input.scheduleId, "2026-12-10T16:00:00.000Z");
         const waiting = (yield* model).sessions.get(AGENT)?.queue;
-        expect(waiting?.map((t) => [t.prompt, t.actor])).toEqual([[input.message, origin]]);
+        expect(waiting?.map((t) => [t.id, t.prompt, t.actor])).toEqual([
+          [turnId, input.message, origin],
+        ]);
 
         // Its Turn ends and the queued message starts as the next one, still the Schedule's.
         yield* nextTurn(f.driver, AGENT);
         expect(f.driver.latest(AGENT)?.turns.at(-1)?.prompt).toBe(input.message);
         const started = yield* waitFor((m) => (m.sessions.get(AGENT)?.turns.length ?? 0) === 2);
         expect(started.sessions.get(AGENT)?.turns.at(-1)?.actor).toEqual(origin);
+        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(outcomeOf(fired)).toEqual(
+          ScheduleFiringOutcome.cases.Fired.make({ sessionId: AGENT, turnId })
+        );
+        expect(fired.pending).toEqual([]);
         yield* endTurn(f.driver, AGENT);
         yield* dispatch(
           Command.cases.ArchiveSession.make({ sessionId: AGENT, deleteMergedBranch: false })
@@ -519,7 +527,7 @@ describe("an own-session Schedule after its session's permission mode is widened
         yield* create(input, { kind: "agentSession", sessionId: AGENT });
 
         yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
         expect((yield* model).sessions.get(AGENT)?.queue).toHaveLength(1);
 
         yield* setMode("full-access");
@@ -527,6 +535,8 @@ describe("an own-session Schedule after its session's permission mode is widened
         const after = yield* waitFor((m) => m.sessions.get(AGENT)?.queue?.length === 0);
         expect(after.sessions.get(AGENT)?.turns).toHaveLength(1);
         expect(f.driver.latest(AGENT)?.turns).toHaveLength(1);
+        const refused = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(failureOf(refused)).toBe("revoked");
       })
     );
   });
@@ -543,7 +553,7 @@ describe("an own-session Schedule after its session's permission mode is widened
         yield* create(input, { kind: "agentSession", sessionId: AGENT });
 
         yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
         yield* cancel(input.scheduleId, command());
         yield* endTurn(f.driver, AGENT);
         const after = yield* waitFor((m) => m.sessions.get(AGENT)?.queue?.length === 0);

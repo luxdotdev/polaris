@@ -201,6 +201,15 @@ export const firedAt = (id: ScheduleId, scheduledFor: string) =>
     `a firing for ${scheduledFor}`
   ).pipe(Effect.map((m) => m.schedules!.schedules.get(id)!));
 
+/** The Schedule once the firing for `scheduledFor` is handed to the Engine and not yet settled. */
+export const handedOffAt = (id: ScheduleId, scheduledFor: string) =>
+  waitFor(
+    (m) =>
+      m.schedules?.schedules.get(id)?.pending.some((h) => h.scheduledFor === scheduledFor) ?? false,
+    2000,
+    `a handoff for ${scheduledFor}`
+  ).pipe(Effect.map((m) => m.schedules!.schedules.get(id)!));
+
 /** Sessions the Schedule started. */
 export const startedBy = (id: ScheduleId) =>
   Effect.map(

@@ -52,6 +52,15 @@ describe("the Scheduled list's lane says why, without any toast", () => {
       "refused Dec 13 · too many running",
     ],
     [
+      "interrupted by a restart while sending",
+      {
+        lastFiring: fired(
+          ScheduleFiringOutcome.cases.Failed.make({ reason: "interrupted", detail: "" })
+        ),
+      },
+      "interrupted · the host restarted while sending it",
+    ],
+    [
       "skipped for overlap, which stays quiet",
       { lastFiring: fired(ScheduleFiringOutcome.cases.Skipped.make({ reason: "overlap" })) },
       "next Dec 14 at 9:00",

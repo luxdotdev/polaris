@@ -461,6 +461,7 @@ const fold = (event: DomainEvent): Fold =>
       SchedulePaused: () => same,
       ScheduleResumed: () => same,
       ScheduleCancelled: () => same,
+      ScheduleHandedOff: () => same,
       ScheduleFired: () => same,
       ScheduleSkipped: () => same,
       ScheduleFailed: () => same,
