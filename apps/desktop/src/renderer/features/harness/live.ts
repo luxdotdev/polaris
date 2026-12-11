@@ -13,7 +13,7 @@ import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
-import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
+import { fetchModels, listingKey, listings, modelsStateOf, NO_MODELS } from "./listings.ts";
 import { type AvailabilityCheck, availabilityCheckOf } from "./model/check.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
@@ -260,14 +260,16 @@ export const useHarnessModels = (
   enabled: boolean | "cached" = true
 ) => {
   const key = listingKey(hostKey, harness);
-  const value = useStore(listings, (s) => s[key]);
+  const entry = useStore(listings, (s) => s[key]);
 
   useEffect(() => {
     if (enabled === true) void fetchModels(hostKey, harness, false);
   }, [enabled, hostKey, harness]);
 
   return {
-    ...(enabled && value !== undefined ? value : NO_MODELS),
+    ...(enabled === false ? NO_MODELS : modelsStateOf(entry)),
+    /** The listing as the picker's Models list reads it (`model/listing.ts`). */
+    entry: enabled === false ? undefined : entry,
     load: () => void fetchModels(hostKey, harness, false),
     refresh: () => void fetchModels(hostKey, harness, true),
   };

@@ -12,10 +12,10 @@ import {
   Popover,
   PopoverTrigger,
 } from "@polaris/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHost } from "../../session/hooks.ts";
 import { gateModel } from "../granted.ts";
-import { listingOf } from "../listings.ts";
+import { fetchModels, listingOf } from "../listings.ts";
 import { useAvailability, useHarnessModels } from "../live.ts";
 import {
   choose,
@@ -26,6 +26,7 @@ import {
   modelLabel,
   shortlist,
 } from "../model/models.ts";
+import { modelsViewOf } from "../model/listing.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
 import { chipBadge, filterModels, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
@@ -108,6 +109,11 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const version = options.find((o) => o.kind === harness)?.version ?? null;
   const cvp = chipBadge(findModel(models.models, model), models.access);
   const fast = harness === "codex" && props.serviceTier === "priority";
+
+  // Each opening asks again for a listing that failed; an answered one is read from the cache.
+  useEffect(() => {
+    if (open) void fetchModels(hostKey, harness, false);
+  }, [open, hostKey, harness]);
 
   // One send per opening: what was staged, if it differs from what the session has.
   const commit = () => {
@@ -204,9 +210,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
               access={models.access}
               filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
               note={props.modelNote}
-              blocked={props.modelBlocked}
-              loading={models.loading}
-              error={models.error}
+              view={modelsViewOf({ blocked: props.modelBlocked, entry: models.entry })}
               onPick={stageModel}
               onRefresh={models.refresh}
               onOtherHarnesses={() => {

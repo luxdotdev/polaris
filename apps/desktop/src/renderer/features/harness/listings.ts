@@ -40,8 +40,32 @@ export const NO_MODELS: ModelsState = {
 
 export const listingKey = (hostKey: string, harness: HarnessKind) => `${hostKey}\u0000${harness}`;
 
-/** The latest answer per Host and Harness; a refresh replaces it for everyone reading it. */
-export const listings = createStore<Readonly<Record<string, ModelsState>>>(() => ({}));
+/** One Host and Harness's listing: its last good answer, the last failure, and whether it's asked. */
+export interface ListingEntry {
+  /** The last good answer; a failed refresh keeps it. */
+  readonly last: ModelsState | null;
+  /** The newest answer's failure; cleared by a good one. */
+  readonly error: string | null;
+  /** A request is out (the first ask, an ask again after a failure, or a refresh). */
+  readonly asking: boolean;
+}
+
+/** Each listing per Host and Harness; a refresh replaces its answer for everyone reading it. */
+export const listings = createStore<Readonly<Record<string, ListingEntry>>>(() => ({}));
+
+/** The entry as the fields callers have always read: the last good answer, else none yet. */
+export const modelsStateOf = (entry: ListingEntry | undefined): ModelsState => {
+  if (entry?.last != null) return entry.last;
+
+  return entry === undefined || entry.asking || entry.error === null
+    ? NO_MODELS
+    : { ...NO_MODELS, error: entry.error, loading: false };
+};
+
+const setEntry = (key: string, patch: (entry: ListingEntry) => ListingEntry) =>
+  listings.setState((s) => ({
+    [key]: patch(s[key] ?? { last: null, error: null, asking: false }),
+  }));
 
 /** The latest request per Host and Harness, answered or not. */
 const requests = new Map<string, Promise<ModelsState>>();
@@ -71,13 +95,18 @@ export const fetchModels = (hostKey: string, harness: HarnessKind, refresh: bool
   void request.then((state) => {
     // An older request answering after a refresh doesn't overwrite the newer answer.
     if (requests.get(key) !== request) return;
-    listings.setState({ [key]: state });
+    setEntry(key, (entry) =>
+      state.error === null
+        ? { last: state, error: null, asking: false }
+        : { last: entry.last, error: state.error, asking: false }
+    );
 
     // A failure is asked again the next time a picker opens or a Model is sent.
     if (state.error === null) answered.set(key, state);
     else requests.delete(key);
   });
   requests.set(key, request);
+  setEntry(key, (entry) => ({ ...entry, asking: true }));
 
   return request;
 };
