@@ -6,7 +6,7 @@ import type { MessageAuthority } from "@polaris/protocol";
 import { useLayoutEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
+import type { EndConfirm, Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
 
 /** What the Lead's Intent column shows instead of the Lead: a worker, or a handover. */
 export type Focus =
@@ -44,6 +44,8 @@ export interface LeadUi {
   readonly query: string;
   /** The Round each Loop's stepper shows, by its Task id; absent shows the current one. */
   readonly rounds: ReadonlyMap<string, number>;
+  /** A Loop's End confirm, open at the stop it was asked on (02-7). */
+  readonly endConfirm: EndConfirm | null;
   /** The Stats popover is open. */
   readonly stats: boolean;
   /** The row whose ⋯ menu is open (the a / s keys and previews open it too). */
@@ -64,6 +66,7 @@ const EMPTY: LeadUi = {
   filter: "all",
   query: "",
   rounds: new Map(),
+  endConfirm: null,
   stats: false,
   menu: null,
   review: null,
@@ -94,6 +97,7 @@ const VIEW_RESET = {
   selected: null,
   folds: new Map<string, boolean>(),
   rounds: new Map<string, number>(),
+  endConfirm: null,
   filter: "all",
   query: "",
   stats: false,

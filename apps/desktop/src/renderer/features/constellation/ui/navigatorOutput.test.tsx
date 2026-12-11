@@ -318,6 +318,8 @@ const NO_ROW = {
   onHandover: none,
   onRound: none,
   onLoop: none,
+  endConfirm: null,
+  onConfirmEnd: none,
   menu: () => null,
 };
 

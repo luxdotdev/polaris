@@ -410,6 +410,8 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const handlers: RowHandlers = {
     onRound: actions.showRound,
     onLoop: actions.loopAction,
+    endConfirm: ui.endConfirm,
+    onConfirmEnd: (endConfirm) => patchLeadUi(actions.key, () => ({ endConfirm })),
     onToggleGroup: (group) => {
       const header = rows.find(
         (r) =>
