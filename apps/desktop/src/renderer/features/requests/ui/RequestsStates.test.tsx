@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
+import { resetHandoffs } from "./states/handoff.ts";
 import { Decisions } from "../../../commands.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
@@ -35,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetHandoffs();
   clearRequestsView(AT);
   clearSendLogView(AT);
   standInBridge(null);
