@@ -15,7 +15,7 @@ import {
 import type { BlameCommit } from "@polaris/protocol";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { showsDiagnosticAt } from "../cm/inlineDiagnostics.ts";
+import { lineDiagnostics, showsDiagnosticAt } from "../cm/inlineDiagnostics.ts";
 import { editorFile } from "../cm/extensions.ts";
 import { explorerKey, explorerOf, subscribeExplorers } from "../explorer/data/store.ts";
 import { fileKey } from "../model/drafts.ts";
@@ -151,7 +151,13 @@ const originsPlugin = ViewPlugin.fromClass(
 
       if (update.docChanged) this.disk.edit(update.changes);
 
-      if (update.transactions.some((tr) => tr.effects.some((e) => e.is(refresh)))) this.redraw();
+      const diagnosed =
+        update.startState.field(lineDiagnostics, false) !==
+        update.state.field(lineDiagnostics, false);
+
+      // A diagnostic's message on the annotation's line takes its place (05-4).
+      if (diagnosed || update.transactions.some((tr) => tr.effects.some((e) => e.is(refresh))))
+        this.redraw();
 
       if (!update.docChanged && !update.selectionSet) return;
       const line = (state = update.state) => state.doc.lineAt(state.selection.main.head).number;

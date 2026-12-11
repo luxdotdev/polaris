@@ -1,5 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { setDiagnostics } from "@codemirror/lint";
 import { EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { act } from "@testing-library/react";
@@ -7,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, jest, test } from "
 import { hostModel } from "../../../routes/fixtures.testing.ts";
 import { initialState } from "../../../store/store.ts";
 import { editorFile } from "../cm/extensions.ts";
+import { inlineDiagnostics } from "../cm/inlineDiagnostics.ts";
 import { fileKey } from "../model/drafts.ts";
 import { editorStore } from "../runtime/store.ts";
 import { cardField } from "./cardTooltip.tsx";
@@ -59,7 +61,7 @@ beforeEach(() => {
     parent: document.body,
     state: EditorState.create({
       doc: "one\ntwo\nthree",
-      extensions: [editorFile.of(FILE), inlineBlame],
+      extensions: [editorFile.of(FILE), inlineDiagnostics, inlineBlame],
     }),
   });
   // Both lines typed since the disk text: each shows "Not committed" without asking git.
@@ -76,10 +78,25 @@ afterEach(() => {
   view?.destroy();
   view = null;
   setInlineBlame(true);
+  bindOriginsApp(null);
   editorStore.setState({ buffers: {} });
   jest.useRealTimers();
   document.body.replaceChildren();
 });
+
+const annotations = () => editor().dom.querySelectorAll(".cm-originAnnotation").length;
+
+/** A diagnostic of `severity` on the cursor's line, where the annotation sits. */
+const diagnose = (severity: "error" | "hint") =>
+  act(async () => {
+    const line = editor().state.doc.lineAt(editor().state.selection.main.head);
+
+    editor().dispatch(
+      setDiagnostics(editor().state, [
+        { from: line.from, to: line.from + 1, severity, message: "Expected a number." },
+      ])
+    );
+  });
 
 const annotation = () => {
   const found = editor().dom.querySelector(".cm-originAnnotation");
@@ -126,5 +143,20 @@ describe("the Origins card's lifecycle (05-4)", () => {
     act(() => setInlineBlame(false));
 
     expect(card()).toBeNull();
+  });
+
+  test("a diagnostic's message on the line takes its place: the annotation and its card go", async () => {
+    altB();
+    expect(card()).not.toBeNull();
+    await diagnose("error");
+
+    expect(annotations()).toBe(0);
+    expect(card()).toBeNull();
+  });
+
+  test("a hint shows no message, so the annotation stays", async () => {
+    await diagnose("hint");
+
+    expect(annotations()).toBe(1);
   });
 });
