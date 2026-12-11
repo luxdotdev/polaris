@@ -57,8 +57,15 @@ export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionS
   const run = async (key: string, task: () => Promise<Outcome<A, E>>) => {
     const attempt = ++attempts;
 
-    if (!store.send(key, { type: "submit", attempt })) return Option.none();
+    // Home first: a listener that rekeys during the submit's notification moves it too.
     homes.set(attempt, key);
+
+    if (!store.send(key, { type: "submit", attempt })) {
+      homes.delete(attempt);
+
+      return Option.none();
+    }
+
     const outcome = await settle(task);
     const home = homes.get(attempt) ?? key;
 
@@ -77,8 +84,8 @@ export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionS
 
   const reset = (key: string) => store.send(key, { type: "reset" });
 
-  const forgetSettled = (where: (key: string) => boolean = () => true) =>
-    store.forgetWhere((key) => store.get(key).value !== "pending" && where(key));
+  const forgetSettled = (where?: (key: string) => boolean) =>
+    store.forgetSettled(where, (snapshot) => snapshot.value !== "pending");
 
   // A reply for `to`'s own attempt still goes to `to`, where the machine ignores it as stale.
   const rekey = (from: string, to: string) => {

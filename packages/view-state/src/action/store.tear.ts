@@ -1,7 +1,8 @@
 /**
  * The keyed action store under interleavings: two submits in one round, replies in any order,
  * views unmounting between a send and its reply, records forgotten mid-flight, records re-keyed
- * mid-flight (a saved Request), and settled records forgotten in bulk.
+ * mid-flight (a saved Request), re-keyed by a listener as the submit is heard, and settled
+ * records forgotten in bulk.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { Option } from "effect";
@@ -40,10 +41,18 @@ type Act =
   | { readonly op: "reset"; readonly key: Key }
   | { readonly op: "forget"; readonly key: Key }
   | { readonly op: "rekey"; readonly from: Key; readonly to: Key }
+  /** A submit whose own notification re-keys the record (a view saving it as it goes pending). */
+  | { readonly op: "submitMoving"; readonly from: Key; readonly to: Key }
   | { readonly op: "forgetSettled" };
 
 type Reply =
-  | { readonly kind: "submitted"; readonly key: Key; readonly call: number | null }
+  | {
+      readonly kind: "submitted";
+      readonly key: Key;
+      readonly call: number | null;
+      /** Where a listener re-keyed the record while the submit was heard. */
+      readonly movedTo?: Key;
+    }
   | {
       readonly kind: "answered";
       readonly key: Key;
@@ -93,6 +102,28 @@ const submit = (app: App, key: Key): Reply => {
   if (call !== null) app.calls.push({ id: call, key, resolve, done, orphan: false });
 
   return { kind: "submitted", key, call };
+};
+
+/** Submits on `from`; the first notification that finds it pending re-keys it to `to`. */
+const submitMoving = (app: App, from: Key, to: Key): Reply => {
+  let moved = false;
+
+  const stop = app.store.subscribe(() => {
+    if (moved || app.store.get(from).value !== "pending") return;
+    moved = true;
+    rekey(app, from, to);
+  });
+
+  const r = submit(app, from);
+
+  stop();
+
+  if (!moved || r.kind !== "submitted") return r;
+  const call = app.calls.find((c) => c.id === r.call);
+
+  if (call !== undefined) call.key = to;
+
+  return { ...r, movedTo: to };
 };
 
 const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
@@ -174,6 +205,8 @@ const storeHost = host<App, Act, Reply, Snap>({
       case "rekey":
         rekey(app, a.from, a.to);
         break;
+      case "submitMoving":
+        return submitMoving(app, a.from, a.to);
       case "forgetSettled":
         return forgetSettled(app);
       case "forget":
@@ -251,6 +284,8 @@ const applySubmitted = (state: State, r: Extract<Reply, { kind: "submitted" }>) 
   if (r.call === null) return;
   roundOf(state, r.key).ran++;
   state.records[r.key] = { ...state.records[r.key], state: "pending", live: r.call, error: null };
+
+  if (r.movedTo !== undefined) applyRekey(state, r.key, r.movedTo);
 };
 
 /** Whether a forget or rekey this round touched `key`, so it may land on either side of a reply. */
@@ -327,7 +362,14 @@ export default test<Act, State, { store: typeof storeHost }>({
       choice<Act>({ op: "unmount", key }, 2),
       choice<Act>({ op: "reset", key }),
       choice<Act>({ op: "forget", key }),
-      ...KEYS.flatMap((to) => (to === key ? [] : [choice<Act>({ op: "rekey", from: key, to })])),
+      ...KEYS.flatMap((to) =>
+        to === key
+          ? []
+          : [
+              choice<Act>({ op: "rekey", from: key, to }),
+              choice<Act>({ op: "submitMoving", from: key, to }),
+            ]
+      ),
     ]);
 
     out.push(choice<Act>({ op: "forgetSettled" }));
@@ -344,6 +386,11 @@ export default test<Act, State, { store: typeof storeHost }>({
     startRound(w.state, w.step);
 
     if (a.op === "submit") roundOf(w.state, a.key).submits++;
+
+    if (a.op === "submitMoving") {
+      roundOf(w.state, a.from).moved = true;
+      roundOf(w.state, a.to).moved = true;
+    }
 
     if (a.op === "forget") roundOf(w.state, a.key).forgot = true;
 

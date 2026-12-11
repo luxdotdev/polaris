@@ -205,4 +205,14 @@ describe("refusableOf: a refused feed (18-2, 06-7) is told apart from a failed o
       else expect(view).toEqual(resourceOf(feed, c.connection));
     });
   });
+
+  test("an empty value reads Empty under the caller's rule, as in resourceOf", () => {
+    const isEmpty = (value: ReadonlyArray<string>) => value.length === 0;
+    const isRefusal = (e: string) => e === "unsupported";
+
+    expect([
+      refusableOf(feedEnd(feedValue(start, []), null), "connected", { isRefusal, isEmpty })._tag,
+      refusableOf(feedEnd(feedValue(start, []), null), "connected", { isRefusal })._tag,
+    ]).toEqual(["Empty", "Ready"]);
+  });
 });

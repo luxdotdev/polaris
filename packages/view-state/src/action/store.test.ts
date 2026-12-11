@@ -198,6 +198,27 @@ describe("the keyed action store (08-1)", () => {
     ]).toEqual(["pending", Option.some({ ok: true, value: "200" }), "done", "200", "idle"]);
   });
 
+  test("a listener that rekeys as the submit is heard still gets the reply on the new key", async () => {
+    const store = newStore();
+    const reply = deferred();
+    let moved = false;
+
+    store.subscribe(() => {
+      if (moved || store.get("draft:1").value !== "pending") return;
+      moved = true;
+      store.rekey("draft:1", "saved:checkout");
+    });
+    const run = store.run("draft:1", () => reply.promise);
+
+    reply.resolve({ ok: true, value: "200" });
+
+    expect([await run, store.get("saved:checkout").value, store.get("draft:1").value]).toEqual([
+      Option.some({ ok: true, value: "200" }),
+      "done",
+      "idle",
+    ]);
+  });
+
   test("a rekey onto a key with its own send in flight drops that send's reply", async () => {
     const store = newStore();
     const own = deferred();

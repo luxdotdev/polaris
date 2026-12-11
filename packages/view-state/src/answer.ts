@@ -12,10 +12,16 @@ export interface Answered<I, A> {
 
 export const answered = <I, A>(input: I, value: A): Answered<I, A> => ({ input, value });
 
-/** How two inputs compare: structurally by default (`Equal.equals`), so plain records work. */
+/**
+ * How two inputs compare. The default, `Equal.equals`, wants immutable plain records of exactly
+ * the input's shape: an extra key (a subtype's `kind`) or a class instance compares unequal or wrongly.
+ */
 export type SameInput<I> = (a: I, b: I) => boolean;
 
-/** The answer's value when it was asked for `input`; `None` for no answer or another input's. */
+/**
+ * The answer's value when it was asked for `input`; `None` for no answer or another input's. By
+ * default inputs compare by `Equal.equals` (see `SameInput`): pass `same` for anything but a plain record.
+ */
 export const answerFor = <I, A>(
   answer: Answered<I, A> | null | undefined,
   input: I,

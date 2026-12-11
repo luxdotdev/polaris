@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createMachine, types } from "xstate";
-import { createMachineStore } from "./keyed.ts";
+import { createMachine, type EventFromLogic, type SnapshotFrom, types } from "xstate";
+import { createMachineStore, type MachineStore } from "./keyed.ts";
 
 // A custom flow's own machine (as 20-6's queued → sending → sent will be).
 const queue = createMachine({
@@ -123,5 +123,67 @@ describe("a keyed store for any machine", () => {
       "sent",
       2,
     ]);
+  });
+
+  test("rekey onto itself changes nothing and isn't heard", () => {
+    const store = createMachineStore(queue);
+    let heard = 0;
+
+    store.send("a", { type: "go" });
+    const before = store.get("a");
+
+    store.subscribe(() => heard++);
+    store.rekey("a", "a");
+
+    expect([store.get("a") === before, heard]).toEqual([true, 0]);
+  });
+
+  test("rekey from a key never sent to leaves `to` fresh", () => {
+    const store = createMachineStore(queue);
+
+    store.send("saved", { type: "go" });
+    store.rekey("never-sent", "saved");
+
+    expect(store.get("saved").value).toBe("queued");
+  });
+
+  // A reusable machine (acceptRunMachine's `done`, claimReviewMachine's `settled`): never final.
+  const reusable = createMachine({
+    schemas: {
+      events: { go: types<Record<string, never>>(), again: types<Record<string, never>>() },
+    },
+    initial: "idle",
+    states: {
+      idle: { on: { go: () => ({ target: "running" }) } },
+      running: { on: { go: () => ({ target: "settled" }) } },
+      settled: { on: { again: () => ({ target: "running" }) } },
+    },
+  });
+
+  test("forgetSettled takes the machine's own rule for settled, when no state is final", () => {
+    const store = createMachineStore(reusable);
+
+    store.send("done", { type: "go" });
+    store.send("done", { type: "go" });
+    store.send("busy", { type: "go" });
+    store.forgetSettled();
+    const byFinal = [store.get("done").value, store.get("busy").value];
+
+    store.forgetSettled(undefined, (s) => s.value === "settled");
+
+    expect([byFinal, [store.get("done").value, store.get("busy").value]]).toEqual([
+      ["settled", "running"],
+      ["idle", "running"],
+    ]);
+  });
+
+  test("MachineStore<S, E> holds a store for a machine that emits nothing", () => {
+    // Type-level: with `X = never` this assignment fails to typecheck (EmittedFrom is EventObject).
+    const typed: MachineStore<
+      SnapshotFrom<typeof queue>,
+      EventFromLogic<typeof queue>
+    > = createMachineStore(queue);
+
+    expect(typed.step("a", { type: "go" }).emitted).toEqual([]);
   });
 });

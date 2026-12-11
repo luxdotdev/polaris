@@ -122,8 +122,8 @@ describe("a reply counts only for its own ask", () => {
     const back = askFor(askFor(first, Y), X);
 
     expect([
-      isAsking(askAnswer(back, first.ask, ok(["claude"]))),
-      isAsking(answeredWith(back, ["codex"])),
+      isAsking(askAnswer(back, first.ask, ok(["claude"])), X),
+      isAsking(answeredWith(back, ["codex"]), X),
     ]).toEqual([true, false]);
   });
 
@@ -132,7 +132,7 @@ describe("a reply counts only for its own ask", () => {
     const replaced = answeredWith(again, ["claude", "codex"]);
 
     expect([
-      isAsking(again),
+      isAsking(again, X),
       askOf(again, X, "connected"),
       askOf(replaced, X, "connected")._tag,
       replaced.feed.value,
@@ -152,5 +152,60 @@ describe("a reply counts only for its own ask", () => {
     expect([stale, askStep(retried, retried.ask, (f) => feedValue(f, ["new"])).feed.value]).toEqual(
       [retried, Option.some(["new"])]
     );
+  });
+});
+
+describe("an input change or a retry keeps the last answer only when the caller says (06-7, 15-7, 18-3)", () => {
+  // 06-7: the watch's subject is the Host; a new epoch is a reconnect of the same watch.
+  const sameSubject = (a: Check, b: Check) => a.hostId === b.hostId;
+  const reconnected: Check = { hostId: "host-x", epoch: 2 };
+  const ready = answeredWith(asked, ["claude"]);
+
+  test("a reconnect of the same subject keeps the last answer; another subject starts empty", () => {
+    expect([
+      askOf(ready, reconnected, "connected", { sameSubject }),
+      askOf(ready, Y, "connected", { sameSubject })._tag,
+      askOf(ready, reconnected, "connected")._tag,
+      askFor(ready, reconnected, { sameSubject }).ask.attempt,
+    ]).toEqual([RefusableView.Ready({ value: ["claude"] }), "Loading", "Loading", 1]);
+  });
+
+  test("Check again can drop the last answer, so the view goes back to Loading", () => {
+    expect([
+      askOf(askAgain(ready, { keep: "none" }), X, "connected")._tag,
+      askOf(askAgain(ready, { keep: "last" }), X, "connected")._tag,
+    ]).toEqual(["Loading", "Ready"]);
+  });
+
+  test("retries count Check again for this input alone; the fencing attempt keeps rising", () => {
+    const twice = askAgain(askAgain(asked));
+    const moved = askFor(twice, Y);
+
+    expect([twice.retries, moved.retries, moved.ask.attempt]).toEqual([2, 0, 3]);
+  });
+
+  test("isAsking answers for the input asked about: an answer for X is no answer for Y", () => {
+    expect([
+      isAsking(ready, X),
+      isAsking(ready, Y),
+      isAsking(ready, reconnected, { sameSubject }),
+    ]).toEqual([false, true, true]);
+  });
+
+  test("a reply with the current attempt but for another input is dropped", () => {
+    const forY = askStart<Check, Report, string>(Y);
+
+    expect(askAnswer(asked, forY.ask, ok(["codex"]))).toBe(asked);
+  });
+
+  test("a caller's own `same` decides which inputs are one ask, in askFor, askAnswer and askOf", () => {
+    const byHost = (a: Check, b: Check) => a.hostId === b.hostId;
+    const later: Check = { hostId: "host-x", epoch: 9 };
+
+    expect([
+      askOf(ready, later, "connected", { same: byHost }),
+      askFor(ready, later, { same: byHost }),
+      askAnswer(asked, { input: later, attempt: 0 }, ok(["codex"]), { same: byHost }).feed.value,
+    ]).toEqual([RefusableView.Ready({ value: ["claude"] }), ready, Option.some(["codex"])]);
   });
 });

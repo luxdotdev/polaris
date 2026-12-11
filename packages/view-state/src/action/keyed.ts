@@ -19,7 +19,10 @@ import {
 export interface Step<S, X> {
   /** False when the machine ignored the event; nothing else happened then. */
   readonly handled: boolean;
-  /** The snapshot's state, context (structurally) or status changed; only then do listeners hear. */
+  /**
+   * The snapshot's state, context or status changed; only then do listeners hear. Compared by
+   * `Equal.equals`: exact-shape plain records, so keep context immutable and free of class instances.
+   */
   readonly changed: boolean;
   /** The key's snapshot after the step. */
   readonly snapshot: S;
@@ -27,7 +30,8 @@ export interface Step<S, X> {
   readonly emitted: ReadonlyArray<X>;
 }
 
-export interface MachineStore<S, E, X = never> {
+/** `X` defaults to `unknown`, so `MachineStore<S, E>` holds a machine with or without `emitted`. */
+export interface MachineStore<S, E, X = unknown> {
   /** The key's snapshot; one shared initial snapshot for a key never sent to. */
   readonly get: (key: string) => S;
   readonly subscribe: (listener: () => void) => () => void;
@@ -39,8 +43,14 @@ export interface MachineStore<S, E, X = never> {
   readonly forget: (key: string) => void;
   /** Drops every key `drop` accepts (a closed session's records). */
   readonly forgetWhere: (drop: (key: string) => boolean) => void;
-  /** Drops every key whose machine reached a final state, of those `where` accepts (all by default). */
-  readonly forgetSettled: (where?: (key: string) => boolean) => void;
+  /**
+   * Drops every key that has nothing left to do, of those `where` accepts (all by default).
+   * Settled means a final state unless `isSettled` says otherwise (a machine reused per key).
+   */
+  readonly forgetSettled: (
+    where?: (key: string) => boolean,
+    isSettled?: (snapshot: S) => boolean
+  ) => void;
   /**
    * The record behind `from` is now `to` (a saved draft, a renamed file): `to` takes `from`'s
    * snapshot, replacing its own, and `from` starts fresh.
@@ -124,8 +134,10 @@ export const createMachineStore = <M extends AnyStateMachine>(
 
   const forget = (key: string) => forgetWhere((k) => k === key);
 
-  const forgetSettled = (where: (key: string) => boolean = () => true) =>
-    forgetWhere((key) => isSettled(get(key)) && where(key));
+  const forgetSettled = (
+    where: (key: string) => boolean = () => true,
+    settled: (snapshot: S) => boolean = isSettled
+  ) => forgetWhere((key) => settled(get(key)) && where(key));
 
   const rekey = (from: string, to: string) => {
     if (from === to || (!snapshots.has(from) && !snapshots.has(to))) return;
