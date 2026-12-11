@@ -17,7 +17,18 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
-import { Context, Effect, Exit, Fiber, Layer, Match, Schema, Scope, Struct } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Match,
+  Schema,
+  Scope,
+  Struct,
+} from "effect";
 import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { C, draft, report } from "../../engine/constellation.testing.ts";
 import { McpTokens } from "../../mcp/index.ts";
@@ -56,8 +67,34 @@ const CREATED_AT = "2026-01-01T00:00:00.000Z";
 
 const INTERRUPT_YIELDS = [0, 1, 3, 8, 13, 21, 34, 55];
 
-// Dense, since a registration's window is a few yields wide wherever a start reaches it.
-const SHUTDOWN_YIELDS = Array.from({ length: 40 }, (_, i) => i);
+const MAX_STEPS = 16;
+
+interface Worker {
+  readonly cid: ConstellationId;
+  readonly taskId: TaskId;
+  readonly attemptId: AttemptId;
+  readonly sessionId: SessionId;
+}
+
+const FIRST: Worker = {
+  cid: CID,
+  taskId: TASK_ID,
+  attemptId: ATTEMPT_ID,
+  sessionId: WORKER_SESSION,
+};
+
+/** Assigned only as the host shuts down, so its registration is always fresh. */
+const LAST: Worker = {
+  cid: ConstellationId.make("c-remote-tear-shutdown"),
+  taskId: TaskId.make("B1"),
+  attemptId: AttemptId.make("attempt-shutdown"),
+  sessionId: SessionId.make("worker-session-shutdown"),
+};
+
+// Quanta after the last worker's token write, past the end of its registration.
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+const SHUTDOWN_YIELDS = range(32);
 
 interface SnapshotSpec {
   readonly revision: number;
@@ -77,7 +114,7 @@ const SNAPSHOTS: ReadonlyArray<SnapshotSpec> = [
 type Act =
   | { readonly op: "set"; readonly revision: number }
   | { readonly op: "interruptedSet"; readonly revision: number; readonly yields: number }
-  | { readonly op: "shutdownDuringSet"; readonly revision: number; readonly yields: number }
+  | { readonly op: "shutdownDuringStart"; readonly yields: number; readonly pad: number }
   | { readonly op: "resumeWorking" }
   | { readonly op: "claimed" }
   | { readonly op: "restartStartup" };
@@ -93,8 +130,9 @@ const ReplySchema = Schema.Union([
     revision: Schema.Number,
   }),
   Schema.Struct({
-    op: Schema.Literal("shutdownDuringSet"),
-    revision: Schema.Number,
+    op: Schema.Literal("shutdownDuringStart"),
+    yields: Schema.Number,
+    pad: Schema.Number,
   }),
   Schema.Struct({
     op: Schema.Literal("resumeWorking"),
@@ -127,10 +165,12 @@ interface Snap {
   readonly working: { readonly scopeOpen: boolean; readonly workerBegun: boolean } | null;
   readonly resetEligible: boolean | null;
   readonly claimed: boolean;
+  /** The last worker's live admission or working entry is published. */
+  readonly lastPublished: boolean;
 }
 
-const makeAttempt = (spec: SnapshotSpec, repoPath: string) => {
-  const base = Struct.assign(draft(TASK_ID, ATTEMPT_ID, WORKER_SESSION), {
+const makeAttempt = (spec: SnapshotSpec, repoPath: string, worker: Worker) => {
+  const base = Struct.assign(draft(worker.taskId, worker.attemptId, worker.sessionId), {
     hostId: WORKER_HOST,
     worktree: `${repoPath}/wt-a1`,
     branch: "polaris/a1",
@@ -151,10 +191,10 @@ const makeAttempt = (spec: SnapshotSpec, repoPath: string) => {
   return Attempt.make(base);
 };
 
-const makeAssignment = (spec: SnapshotSpec, repoPath: string) =>
+const makeAssignment = (spec: SnapshotSpec, repoPath: string, worker: Worker = FIRST) =>
   RemoteWorkerAssignment.make({
     graph: Constellation.make({
-      id: CID,
+      id: worker.cid,
       hostId: OWNER_HOST,
       workspaceId: WS,
       leadSessionId: LEAD,
@@ -164,7 +204,7 @@ const makeAssignment = (spec: SnapshotSpec, repoPath: string) =>
       settings: ConstellationSettings.make({}),
       tasks: [
         Task.make({
-          id: TASK_ID,
+          id: worker.taskId,
           title: "Remote worker task",
           brief: "Do the work",
           deps: [],
@@ -173,19 +213,19 @@ const makeAssignment = (spec: SnapshotSpec, repoPath: string) =>
           canceled: false,
         }),
       ],
-      attempts: [makeAttempt(spec, repoPath)],
+      attempts: [makeAttempt(spec, repoPath, worker)],
       pendingNotifications: [],
       createdAt: CREATED_AT,
       updatedAt: CREATED_AT,
     }),
-    attemptId: ATTEMPT_ID,
+    attemptId: worker.attemptId,
     repoPath,
   });
 
-const seedWorkerSession = () =>
+const seedWorkerSession = (id: SessionId) =>
   DomainEvent.cases.SessionCreated.make({
     session: AgentSession.make({
-      id: WORKER_SESSION,
+      id,
       workspaceId: WS,
       harness: "codex",
       title: "Remote worker",
@@ -216,8 +256,10 @@ interface App {
   readonly workers: RemoteWorkerHooks;
   readonly getHolds: () => { readonly active: number; readonly peak: number };
   readonly claims: { count: number };
-  /** Set once the host scope closed under a set; later steps only observe. */
+  /** Set once the host scope closed; later steps only observe. */
   readonly shut: { done: boolean };
+  /** Completed once the last worker's token write lands, just before its registration. */
+  readonly lastToken: { reached: Deferred.Deferred<void> | undefined; pad: number };
 }
 
 /** As the outbox queues a Claim: the packet first, so the Attempt reads as claimed, then the stop. */
@@ -243,6 +285,54 @@ const queueClaim = (app: App, n: number) =>
       })
     )
     .pipe(Effect.orDie, Effect.andThen(app.workers.claimed(ATTEMPT_ID)));
+
+/** The real tokens, with the last worker's continueWorker announcing that its registration is next. */
+const signalingTokens = (filename: string, lastToken: App["lastToken"]) =>
+  Layer.effect(
+    McpTokens,
+    Effect.gen(function* () {
+      const real = yield* McpTokens;
+
+      // The pad shifts where the registration's op-budget yields fall.
+      const announce = (reached: Deferred.Deferred<void>) =>
+        Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(Effect.forEach(range(lastToken.pad), () => Effect.void))
+        );
+
+      return McpTokens.of({
+        ...real,
+        continueWorker: (sessionId, constellationId, attemptId) =>
+          real
+            .continueWorker(sessionId, constellationId, attemptId)
+            .pipe(
+              Effect.tap(() =>
+                sessionId === LAST.sessionId && lastToken.reached !== undefined
+                  ? announce(lastToken.reached)
+                  : Effect.void
+              )
+            ),
+      });
+    })
+  ).pipe(Layer.provide(McpTokens.layer(filename)));
+
+/** Starts the last worker and closes the host scope `yields` quanta into its registration. */
+const shutdownDuringStart = (app: App, yields: number, pad: number) =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    app.lastToken.reached = reached;
+    app.lastToken.pad = pad;
+
+    const fiber = yield* Effect.forkChild(
+      app.assignments.set(makeAssignment(SNAPSHOTS[0]!, app.repoPath, LAST))
+    );
+
+    yield* Effect.raceFirst(Deferred.await(reached), Fiber.await(fiber));
+
+    for (let i = 0; i < yields; i++) yield* Effect.yieldNow;
+    app.shut.done = true;
+    yield* Scope.close(app.scope, Exit.void);
+    yield* Fiber.await(fiber);
+  });
 
 /** Carries one action out on the daemon. */
 const actOn = async (app: App, action: Act): Promise<Reply> => {
@@ -271,24 +361,10 @@ const actOn = async (app: App, action: Act): Promise<Reply> => {
     return { op: "interruptedSet", revision: action.revision };
   }
 
-  // The host shuts down mid-start, so the close lands in each step of a registration.
-  if (action.op === "shutdownDuringSet") {
-    const spec = SNAPSHOTS.find((s) => s.revision === action.revision)!;
+  if (action.op === "shutdownDuringStart") {
+    await app.scheduler.run(shutdownDuringStart(app, action.yields, action.pad));
 
-    await app.scheduler.run(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          app.assignments.set(makeAssignment(spec, app.repoPath))
-        );
-
-        for (let i = 0; i < action.yields; i++) yield* Effect.yieldNow;
-        app.shut.done = true;
-        yield* Scope.close(app.scope, Exit.void);
-        yield* Fiber.await(fiber);
-      })
-    );
-
-    return { op: "shutdownDuringSet", revision: action.revision };
+    return { op: "shutdownDuringStart", yields: action.yields, pad: action.pad };
   }
 
   if (action.op === "resumeWorking") {
@@ -313,7 +389,11 @@ const shutReply = (action: Act): Reply =>
     Match.discriminatorsExhaustive("op")({
       set: (a): Reply => ({ op: "set", revision: a.revision, ok: false }),
       interruptedSet: (a): Reply => ({ op: "interruptedSet", revision: a.revision }),
-      shutdownDuringSet: (a): Reply => ({ op: "shutdownDuringSet", revision: a.revision }),
+      shutdownDuringStart: (a): Reply => ({
+        op: "shutdownDuringStart",
+        yields: a.yields,
+        pad: a.pad,
+      }),
       resumeWorking: (): Reply => ({ op: "resumeWorking", ok: false }),
       claimed: (): Reply => ({ op: "claimed", ok: false }),
       restartStartup: (): Reply => ({ op: "restartStartup", ok: false, restarted: false }),
@@ -323,6 +403,7 @@ const shutReply = (action: Act): Reply =>
 const daemon = host<App, Act, Reply, Snap>({
   async open(ctx) {
     const scheduler = new EffectStepScheduler({ epochMs: EPOCH_MS });
+    const lastToken: App["lastToken"] = { reached: undefined, pad: 0 };
     const scope = Scope.makeUnsafe();
     const repoPath = ctx.dataDir;
     let activeHolds = 0;
@@ -352,7 +433,7 @@ const daemon = host<App, Act, Reply, Snap>({
     const baseLayer = Layer.mergeAll(
       EventStore.layerSqlite(":memory:"),
       TransferStorage.layer(":memory:"),
-      McpTokens.layer(join(ctx.dataDir, "tokens.sqlite")),
+      signalingTokens(join(ctx.dataDir, "tokens.sqlite"), lastToken),
       Layer.succeed(HostResources)(resources),
       Layer.succeed(ConstellationOwner)(WORKER_HOST),
       Layer.mock(ConstellationWorktrees)({ cleanup: () => Effect.succeed([]) })
@@ -372,7 +453,8 @@ const daemon = host<App, Act, Reply, Snap>({
     await scheduler.runNow(
       store.commit({
         commandId: null,
-        decide: () => Effect.succeed([seedWorkerSession()]),
+        decide: () =>
+          Effect.succeed([seedWorkerSession(WORKER_SESSION), seedWorkerSession(LAST.sessionId)]),
       })
     );
 
@@ -387,6 +469,7 @@ const daemon = host<App, Act, Reply, Snap>({
       getHolds: () => ({ active: activeHolds, peak: peakHolds }),
       claims: { count: 0 },
       shut: { done: false },
+      lastToken,
     };
   },
   scheduler: (app) => app.scheduler,
@@ -405,6 +488,9 @@ const daemon = host<App, Act, Reply, Snap>({
       hasAdmission: hasWorkerAdmission(app.store, WORKER_SESSION),
       liveAdmission: hasLiveWorkerAdmission(app.store, WORKER_SESSION),
       working: remoteWorkerProbe(app.store, ATTEMPT_ID),
+      lastPublished:
+        hasLiveWorkerAdmission(app.store, LAST.sessionId) ||
+        remoteWorkerProbe(app.store, LAST.attemptId) !== null,
     };
 
     // A closed host's storage is gone; only what it left published still matters.
@@ -461,9 +547,9 @@ interface State {
 
 const checkShutdown = (snap: Snap) => {
   assert(
-    !snap.liveAdmission && snap.working === null,
+    !snap.liveAdmission && snap.working === null && !snap.lastPublished,
     "published-admission-has-live-scope",
-    `the host closed, yet left liveAdmission=${String(snap.liveAdmission)} working=${JSON.stringify(snap.working)}`
+    `the host closed, yet left liveAdmission=${String(snap.liveAdmission)} working=${JSON.stringify(snap.working)} lastPublished=${String(snap.lastPublished)}`
   );
   assert(
     snap.activeHolds === 0,
@@ -534,7 +620,7 @@ const checkWorkerAdmissions = (snap: Snap, unstarted: boolean) => {
 
 export default test<Act, State, { daemon: typeof daemon }>({
   id: "remote-worker-assignments",
-  maxSteps: 16,
+  maxSteps: MAX_STEPS,
   concurrency: 2,
   hosts: { daemon },
   state: () => ({
@@ -559,10 +645,13 @@ export default test<Act, State, { daemon: typeof daemon }>({
       // Up to past the publish of `working`, so an interrupt lands in each step of a start.
       for (const yields of INTERRUPT_YIELDS)
         items.push(choice<Act>({ op: "interruptedSet", revision: spec.revision, yields }));
-
-      for (const yields of SHUTDOWN_YIELDS)
-        items.push(choice<Act>({ op: "shutdownDuringSet", revision: spec.revision, yields }));
     }
+
+    // Only in the last step, so a shutdown never cuts a trial's exploration short.
+    if (w.step >= MAX_STEPS)
+      for (const yields of SHUTDOWN_YIELDS)
+        for (const pad of range(4))
+          items.push(choice<Act>({ op: "shutdownDuringStart", yields, pad }));
 
     return items;
   },
@@ -575,7 +664,7 @@ export default test<Act, State, { daemon: typeof daemon }>({
     if (reply.op === "set" && reply.ok && reply.revision > w.state.maxRevision)
       w.state.maxRevision = reply.revision;
 
-    if (reply.op === "shutdownDuringSet") w.state.shutdown = true;
+    if (reply.op === "shutdownDuringStart") w.state.shutdown = true;
 
     if (reply.op === "interruptedSet") {
       w.state.maxTried = Math.max(w.state.maxTried, reply.revision);
