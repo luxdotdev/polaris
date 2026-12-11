@@ -9,7 +9,7 @@ import { revealInDiff } from "../../review/index.ts";
 import { sendFeedback, setFeedbackMessage } from "../data/actions.ts";
 import { sendBatch, useBatchSend } from "../data/feedbackActions.ts";
 import { feedbackCardOf, FeedbackCardView } from "../model/feedbackCard.ts";
-import { useComments } from "../data/store.ts";
+import { useComments, useComposer } from "../data/store.ts";
 import { useSessionHarness, useWorkerFeedback } from "./hooks.ts";
 import { batchCaption, draftPlace, emptyBatch } from "../model/feedback.ts";
 
@@ -55,7 +55,7 @@ const SendChip = ({
 
 export const FeedbackCard = ({ subjectKey }: { readonly subjectKey: string }) => {
   const batch = useComments((s) => s.batches[subjectKey] ?? emptyBatch);
-  const drafting = useComments((s) => s.composers[subjectKey] !== undefined);
+  const drafting = useComposer(subjectKey) !== undefined;
   const nextTurn = useComments((s) => s.sessions[subjectKey]?.nextTurn ?? null);
   const harness = useSessionHarness(subjectKey);
   const worker = useWorkerFeedback(subjectKey);

@@ -98,7 +98,7 @@ afterEach(async () => {
   cleanup();
   standInBridge(null);
   clearFeedbackActions();
-  commentsStore.setState({ composers: {}, pulls: {}, sessions: {}, batches: {}, summaries: {} });
+  commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
 });
 
 test("a draft row's Comment clicked twice before the Host answers posts one Comment", async () => {

@@ -18,10 +18,9 @@ import {
   commentsStore,
   type ComposerState,
   composerOf,
-  patchComposer,
   type PullComments,
   setBatch,
-  setComposer,
+  stepComposer,
 } from "./store.ts";
 
 export type Done = { readonly ok: true } | { readonly ok: false; readonly message: string };
@@ -45,10 +44,9 @@ const rememberLink = (subjectKey: string, threadId: string, composer: ComposerSt
     linkThread(threadId, { severity: finding.severity, title: finding.title });
 };
 
-/** Closes the composer and the selection it was opened for. */
+/** Closes the composer and the selection it was opened for; not while it sends. */
 export const closeComposer = (subjectKey: string) => {
-  setComposer(subjectKey, null);
-  updateSurface(subjectKey, { selection: null });
+  if (stepComposer(subjectKey, { type: "close" })) updateSurface(subjectKey, { selection: null });
 };
 
 const addThread = (pull: PullComments, composer: ComposerState) => {
@@ -70,34 +68,25 @@ const addThread = (pull: PullComments, composer: ComposerState) => {
   });
 };
 
-/** Still the composer `composer` was: patches keep its anchor, and every open makes a new one. */
-const isOpen = (subjectKey: string, composer: ComposerState) =>
-  composerOf(subjectKey)?.anchor === composer.anchor;
-
-/** Runs `work` with the composer marked busy; a failure stays in the composer, as GitHub said it. */
+/**
+ * Runs `work` with the composer sending: it can't be edited, moved or closed until `work`
+ * answers, so a success closes what was sent and a refusal stays in it, as GitHub said it.
+ */
 const withComposer = async (
   subjectKey: string,
   work: (composer: ComposerState) => Promise<Done>
 ): Promise<Done> => {
   const composer = composerOf(subjectKey);
 
-  if (composer === undefined || composer.busy || composer.text.trim() === "") {
+  if (composer === undefined || !stepComposer(subjectKey, { type: "send" })) {
     return { ok: false, message: "Write a comment first" };
   }
 
-  patchComposer(subjectKey, { busy: true, error: null });
   const done = await work(composer);
 
-  // A composer opened since is another comment: this one's outcome leaves it alone.
-  if (!isOpen(subjectKey, composer)) return done;
+  stepComposer(subjectKey, done.ok ? { type: "succeed" } : { type: "fail", message: done.message });
 
-  // Text typed while it sent is a newer comment: a success keeps it open.
-  const unchanged = composerOf(subjectKey)?.text.trim() === composer.text.trim();
-
-  if (done.ok && unchanged) closeComposer(subjectKey);
-  // The draft it was moving is gone once the send succeeded.
-  else if (done.ok) patchComposer(subjectKey, { busy: false, error: null, moving: null });
-  else patchComposer(subjectKey, { busy: false, error: done.message });
+  if (done.ok) updateSurface(subjectKey, { selection: null });
 
   return done;
 };
@@ -331,10 +320,8 @@ export const sendNow = (
     setBatch(subjectKey, addDraft(batchOf(subjectKey), draft));
     const done = await send(subjectKey);
 
-    // Refused: the comment goes back to its composer if that still holds it, else stays a draft.
-    const held = composerOf(subjectKey)?.text.trim() === draft.note;
-
-    if (!done.ok && held && isOpen(subjectKey, composer)) removeFeedback(subjectKey, draft.id);
+    // Refused: the comment is still in its composer, so it leaves the batch.
+    if (!done.ok) removeFeedback(subjectKey, draft.id);
 
     return done;
   });

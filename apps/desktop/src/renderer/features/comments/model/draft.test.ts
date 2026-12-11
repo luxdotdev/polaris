@@ -18,6 +18,8 @@ const EVENTS = [
   { type: "fail", message: "The Host is offline" },
 ] as const;
 
+const NO_IDS: ReadonlyArray<string> = [];
+
 const walk = walkMachine(machine, { events: [...EVENTS] });
 
 test("every phase of a draft is reachable", () => {
@@ -53,7 +55,11 @@ test("an open without a seed moves the draft and keeps its text; a seed replaces
     if (state.value !== "writing" || event.type !== "open") continue;
 
     expect(nextState.context.anchor).toBe(event.anchor);
-    expect(nextState.context.text).toBe("seed" in event ? event.seed.text : state.context.text);
+    const seed = "seed" in event ? event.seed : undefined;
+
+    expect(nextState.context.text).toBe(
+      seed === undefined ? state.context.text : (seed.text ?? "")
+    );
   }
 });
 
@@ -77,8 +83,8 @@ test("Send as turn's refusal shows exactly while a Comment it tried is still uns
   forEveryCombination(
     {
       send: ["idle", "pending", "done", "failed"] as const,
-      tried: [[], ["c1"]],
-      unsent: [[], ["c1"], ["c2"]],
+      tried: [NO_IDS, ["c1"]],
+      unsent: [NO_IDS, ["c1"], ["c2"]],
       chosen: [0, 1],
     },
     ({ send, tried, unsent, chosen }) => {

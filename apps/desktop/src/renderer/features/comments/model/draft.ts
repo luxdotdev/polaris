@@ -16,8 +16,8 @@ export interface DraftContext<A, F> {
 }
 
 export interface DraftSeed<F> {
-  readonly text?: string;
-  readonly extra?: Partial<F>;
+  readonly text?: string | undefined;
+  readonly extra?: Partial<F> | undefined;
 }
 
 const seeded = <F>(seed: DraftSeed<F> | undefined) =>
@@ -35,7 +35,7 @@ export const draftMachine = <A, F>(blank: F) => {
     event,
   }: {
     readonly context: Context;
-    readonly event: { readonly anchor: A; readonly seed?: DraftSeed<F> };
+    readonly event: { readonly anchor: A; readonly seed?: DraftSeed<F> | undefined };
   }) => {
     const { anchor, seed } = event;
 
@@ -56,8 +56,11 @@ export const draftMachine = <A, F>(blank: F) => {
     schemas: {
       context: types<Context>(),
       events: {
-        open: types<{ readonly anchor: A; readonly seed?: DraftSeed<F> }>(),
-        edit: types<{ readonly text?: string; readonly extra?: Partial<F> }>(),
+        open: types<{ readonly anchor: A; readonly seed?: DraftSeed<F> | undefined }>(),
+        edit: types<{
+          readonly text?: string | undefined;
+          readonly extra?: Partial<F> | undefined;
+        }>(),
         close: types<Record<string, never>>(),
         send: types<Record<string, never>>(),
         succeed: types<Record<string, never>>(),

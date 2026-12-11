@@ -2,6 +2,7 @@ import "../../../test/dom.testing.ts";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { Result } from "../../../../shared/api.ts";
 import type { PullDetailView } from "../../../../shared/github.ts";
 import type { PullSubject } from "../../../routes/review.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
@@ -30,8 +31,8 @@ const show = (detail: PullDetailView | null, settled = true) =>
     setPullComments(KEY, { pull: pullRef, pullId: "PR_7", commitOid: "head1", detail, settled })
   );
 
-/** A request that answers only when the test says so. */
-const held = () => {
+/** A request that answers `value`, or a refusal, only when the test says so. */
+const held = <A,>(value: A) => {
   let answer: (ok: boolean) => void = () => undefined;
 
   const reply = new Promise<boolean>((resolve) => {
@@ -39,10 +40,10 @@ const held = () => {
   });
 
   return {
-    reply: async () =>
+    reply: async (): Promise<Result<A>> =>
       (await reply)
-        ? { ok: true as const, value: null }
-        : { ok: false as const, error: { code: "Unknown" as const, message: "GitHub is offline" } },
+        ? { ok: true, value }
+        : { ok: false, error: { code: "Unknown", message: "GitHub is offline" } },
     answer: (ok: boolean) => act(async () => answer(ok)),
   };
 };
@@ -71,11 +72,11 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   clearSubmitFlows();
-  commentsStore.setState({ composers: {}, pulls: {}, sessions: {}, batches: {}, summaries: {} });
+  commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
 });
 
 test("a refused discard keeps the popover open and says why, with the pending comments still there", async () => {
-  const discard = held();
+  const discard = held(null);
 
   bridge.answer("github.review.discard", discard.reply);
   show(pullDetail({ pendingReview: PENDING }));
@@ -90,7 +91,7 @@ test("a refused discard keeps the popover open and says why, with the pending co
 });
 
 test("while a discard is in flight, Submit and ⌘↵ send nothing", async () => {
-  const discard = held();
+  const discard = held(null);
 
   bridge.answer("github.review.discard", discard.reply);
   show(pullDetail({ pendingReview: PENDING }));
@@ -149,7 +150,7 @@ test("a pull request merged elsewhere while the form is open leaves no form to s
 });
 
 test("a submit outlives its popover: reopened, it still shows the submit in flight", async () => {
-  const submit = held();
+  const submit = held({ commitOid: "head1", at: null });
 
   bridge.answer("github.review.submit", submit.reply);
   show(pullDetail({ pendingReview: PENDING }));
