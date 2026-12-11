@@ -99,7 +99,10 @@ export interface RowContext {
   readonly onOpenFile?: (path: string) => void;
   /** Opens a Subagent in Output's Subagent tab. */
   readonly onOpenSubagent: (subagentId: string, at?: "report") => void;
-  readonly onRespond: (request: ApprovalRequest, decision: ApprovalDecision) => void;
+  readonly onRespond: (
+    request: ApprovalRequest,
+    decision: ApprovalDecision
+  ) => Promise<boolean> | void;
   readonly onContinue: () => void;
   /** The session is Limited: its last Turn ends with the usage-limit card. */
   readonly limit: UsageLimit | null;
@@ -662,7 +665,7 @@ const CommandApproval = ({
           where={ctx.where}
           onApprove={() => respond(Decisions.Allow({ remember: false }))}
           {...(offersRemember(request, theirs)
-            ? { onAlwaysAllow: () => respond(Decisions.Allow({ remember: true })) }
+            ? { onAlwaysAllow: () => void respond(Decisions.Allow({ remember: true })) }
             : {})}
           onDeny={() => respond(Decisions.Deny({ reason: null }))}
         />

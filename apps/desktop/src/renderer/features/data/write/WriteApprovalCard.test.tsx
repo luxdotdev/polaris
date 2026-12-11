@@ -18,6 +18,7 @@ import {
   notPreviewedWrite,
   worstWrite,
 } from "../preview/writeFixtures.ts";
+import { answers } from "./answer.ts";
 import { type DataWrite, writeName } from "./model.ts";
 import { WriteApprovalCard } from "./WriteApprovalCard.tsx";
 
@@ -30,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  answers.clear();
 });
 
 const [APP, BRANCH] = FIXTURE_SOURCES;

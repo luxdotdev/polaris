@@ -32,6 +32,8 @@ export interface QuestionProgress {
   readonly picks: ReadonlyArray<ReadonlyArray<number>>;
   /** An answer typed in place of a pick (in the composer), per question; null where none. */
   readonly typed: ReadonlyArray<string | null>;
+  /** The answer went out and the request is still open: nothing more may be sent. */
+  readonly sent?: boolean;
 }
 
 export const startProgress = (count: number): QuestionProgress => ({
@@ -40,14 +42,73 @@ export const startProgress = (count: number): QuestionProgress => ({
   typed: Array.from({ length: count }, () => null),
 });
 
+export type QuestionEvent =
+  | { readonly type: "pick"; readonly index: number }
+  /** Next, or Send on the last question: multi-select only. */
+  | { readonly type: "confirm" }
+  | { readonly type: "back" }
+  /** The answer didn't reach the Harness: the card asks again. */
+  | { readonly type: "refused" };
+
+export interface QuestionStepped {
+  readonly progress: QuestionProgress;
+  /** True once, when the last question's answer is to be sent. */
+  readonly answer: boolean;
+}
+
+/**
+ * The card's pure decider (21-1): the next progress and, on the last question, the answer to
+ * send. `multi` says, per question, whether several answers may be chosen.
+ */
+export const stepQuestion = (
+  progress: QuestionProgress,
+  event: QuestionEvent,
+  multi: ReadonlyArray<boolean>
+): QuestionStepped => {
+  const step = Math.min(progress.step, multi.length - 1);
+  const at = step === progress.step ? progress : { ...progress, step };
+  const stay = { progress: at, answer: false };
+
+  if (at.sent === true)
+    return event.type === "refused" ? { progress: { ...at, sent: false }, answer: false } : stay;
+  const chosen = progress.picks[step] ?? [];
+
+  const advance = (next: QuestionProgress) =>
+    step >= multi.length - 1
+      ? { progress: { ...next, step, sent: true }, answer: true }
+      : { progress: { ...next, step: step + 1 }, answer: false };
+
+  if (event.type === "back")
+    return step > 0 ? { progress: { ...at, step: step - 1 }, answer: false } : stay;
+
+  if (event.type === "confirm")
+    return multi[step] === true && (chosen.length > 0 || (progress.typed[step] ?? null) !== null)
+      ? advance(at)
+      : stay;
+
+  if (event.type === "refused") return stay;
+  const mine = multi[step] === true ? toggle(chosen, event.index) : [event.index];
+
+  const next = {
+    ...at,
+    picks: progress.picks.map((p, n) => (n === step ? mine : p)),
+    typed: progress.typed.map((t, n) => (n === step ? null : t)),
+  };
+
+  return multi[step] === true ? { progress: next, answer: false } : advance(next);
+};
+
 export interface QuestionCardProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
   readonly harness: Harness;
   readonly questions: readonly QuestionStep[];
-  /** Once every question has an answer: the chosen indexes and typed answers, per question. */
+  /**
+   * Once every question has an answer: the chosen indexes and typed answers, per question. Sent
+   * once; a promise answering false (or rejecting) says it didn't go, and the card asks again.
+   */
   readonly onAnswer?: (
     picks: ReadonlyArray<ReadonlyArray<number>>,
     typed: ReadonlyArray<string | null>
-  ) => void;
+  ) => void | Promise<boolean>;
   /** Set to hold the progress outside the card (a composer answers its current question). */
   readonly progress?: QuestionProgress;
   readonly onProgressChange?: (progress: QuestionProgress) => void;
@@ -71,40 +132,16 @@ export function QuestionCard({
   className,
   ...props
 }: QuestionCardProps) {
-  const [own, setOwn] = useState(() => startProgress(questions.length));
-  const { step, picks, typed } = progress ?? own;
-
-  const set = (next: QuestionProgress) => {
-    setOwn(next);
-    onProgressChange?.(next);
-  };
-
-  const current = questions[Math.min(step, questions.length - 1)];
+  const { held, dispatch } = useQuestion(questions, progress, onProgressChange, onAnswer);
+  const step = Math.min(held.step, questions.length - 1);
+  const { picks, typed } = held;
+  const sent = held.sent === true;
+  const current = questions[step];
 
   if (current === undefined) return null;
   const chosen = picks[step] ?? [];
   const typedHere = typed[step] ?? null;
   const last = step >= questions.length - 1;
-
-  const advance = (next: QuestionProgress) => {
-    if (last) {
-      set(next);
-      onAnswer?.(next.picks, next.typed);
-    } else set({ ...next, step: step + 1 });
-  };
-
-  const pick = (index: number) => {
-    const mine = current.multiSelect === true ? toggle(chosen, index) : [index];
-
-    const next = {
-      step,
-      picks: picks.map((p, n) => (n === step ? mine : p)),
-      typed: typed.map((t, n) => (n === step ? null : t)),
-    };
-
-    if (current.multiSelect === true) set(next);
-    else advance(next);
-  };
 
   return (
     <div
@@ -147,12 +184,13 @@ export function QuestionCard({
                 answer={answer}
                 index={index}
                 multiSelect={current.multiSelect === true}
+                disabled={sent}
                 filled={
                   typedHere === null &&
                   isFilled(answer, index, chosen, current.multiSelect === true)
                 }
-                checked={chosen.includes(index)}
-                onPick={() => pick(index)}
+                checked={typedHere === null && chosen.includes(index)}
+                onPick={() => dispatch({ type: "pick", index })}
               />
             </li>
           ))}
@@ -169,13 +207,14 @@ export function QuestionCard({
           )}
         </ol>
         <StepFooter
-          back={step > 0 ? () => set({ step: step - 1, picks, typed }) : null}
+          sent={sent}
+          back={step > 0 ? () => dispatch({ type: "back" }) : null}
           confirm={
             current.multiSelect === true
               ? {
                   label: last ? "Send" : "Next",
                   ready: chosen.length > 0 || typedHere !== null,
-                  run: () => advance({ step, picks, typed }),
+                  run: () => dispatch({ type: "confirm" }),
                 }
               : null
           }
@@ -184,6 +223,43 @@ export function QuestionCard({
     </div>
   );
 }
+
+/** The progress the card shows, held by the caller or the card, and the events that move it. */
+const useQuestion = (
+  questions: readonly QuestionStep[],
+  progress: QuestionProgress | undefined,
+  onProgressChange: QuestionCardProps["onProgressChange"],
+  onAnswer: QuestionCardProps["onAnswer"]
+) => {
+  const [own, setOwn] = useState(() => progress ?? startProgress(questions.length));
+
+  // Progress the caller stops holding stays where it was, not where the card last moved it.
+  if (progress !== undefined && progress !== own) setOwn(progress);
+  const held = progress ?? own;
+  const multi = questions.map((q) => q.multiSelect === true);
+
+  const set = (next: QuestionProgress) => {
+    setOwn(next);
+    onProgressChange?.(next);
+  };
+
+  const dispatch = (event: QuestionEvent) => {
+    const next = stepQuestion(held, event, multi);
+
+    if (next.progress === held) return;
+    set(next.progress);
+
+    if (!next.answer) return;
+    const went = onAnswer?.(next.progress.picks, next.progress.typed);
+
+    if (went === undefined) return;
+    const refused = () => set(stepQuestion(next.progress, { type: "refused" }, multi).progress);
+
+    went.then((ok) => (ok ? undefined : refused()), refused);
+  };
+
+  return { held, dispatch };
+};
 
 const isAbsent = (node: ReactNode): node is null | undefined => node === null || node === undefined;
 
@@ -208,6 +284,7 @@ const AnswerRow = ({
   answer,
   index,
   multiSelect,
+  disabled,
   filled,
   checked,
   onPick,
@@ -215,12 +292,14 @@ const AnswerRow = ({
   readonly answer: QuestionAnswer;
   readonly index: number;
   readonly multiSelect: boolean;
+  readonly disabled: boolean;
   readonly filled: boolean;
   readonly checked: boolean;
   readonly onPick: () => void;
 }) => (
   <button
     type="button"
+    disabled={disabled}
     onClick={onPick}
     {...(multiSelect ? { role: "checkbox", "aria-checked": checked } : {})}
     className={cn(
@@ -252,17 +331,26 @@ const AnswerRow = ({
 );
 
 const StepFooter = ({
+  sent,
   back,
   confirm,
 }: {
+  readonly sent: boolean;
   readonly back: (() => void) | null;
   readonly confirm: {
     readonly label: string;
     readonly ready: boolean;
     readonly run: () => void;
   } | null;
-}) =>
-  back === null && confirm === null ? null : (
+}) => {
+  if (sent)
+    return (
+      <p className="text-caption text-text-subtle" data-testid="question-sent">
+        Answer sent
+      </p>
+    );
+
+  return back === null && confirm === null ? null : (
     <div className="flex items-center gap-2">
       {back === null ? null : (
         <Button variant="ghost" size="xs" className="text-text-default px-1.5" onClick={back}>
@@ -278,3 +366,4 @@ const StepFooter = ({
       )}
     </div>
   );
+};

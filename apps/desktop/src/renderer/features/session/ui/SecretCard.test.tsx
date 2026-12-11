@@ -54,7 +54,7 @@ const ctx: RowContext = {
   where: "local",
   onSetTurnOpen: none,
   onOpenDiff: none,
-  onRespond: (_request, decision) => decisions.push(decision),
+  onRespond: (_request, decision) => void decisions.push(decision),
   onContinue: none,
   limit: null,
   onLoadOlder: none,
