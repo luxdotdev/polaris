@@ -116,6 +116,7 @@ describe("the Aside sheet's view (17-3)", () => {
       expect(sheet.stop !== null).toBe(answering);
       expect(sheet.pressable).toBe(!c.away && (answering || (editable && c.draft.trim() !== "")));
       expect(sheet.clear === null).toBe(c.entries === "none");
+      expect(sheet.clear?.disabled ?? c.away).toBe(c.away);
     });
   });
 });
@@ -137,6 +138,14 @@ describe("the Aside sheet's latch (17-3)", () => {
 
     for (const edge of walk.edges.filter((e) => e.event.type === "open"))
       if (edge.state.value === "closed") expect(edge.nextState.context.earlier).toBe(false);
+  });
+
+  test("Earlier opens and folds on a tap while the sheet is open", () => {
+    expect(walk.states.some((s) => s.value === "open" && s.context.earlier)).toBe(true);
+
+    for (const edge of walk.edges.filter((e) => e.event.type === "earlier"))
+      if (edge.state.value === "open")
+        expect(edge.nextState.context.earlier).toBe(!edge.state.context.earlier);
   });
 
   test("Clear folds Earlier away and leaves the sheet open", () => {
