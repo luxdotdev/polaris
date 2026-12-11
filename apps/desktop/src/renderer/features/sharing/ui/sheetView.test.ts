@@ -52,6 +52,10 @@ test("14-7: sign-in shows exactly when the feed answered with no signed-in accou
       expect(SheetView.$is("SignedOut")(view)).toBe(answered && signedIn === 0);
       expect(SheetView.$is("Loading")(view)).toBe(!answered);
       expect(SheetView.$is("Form")(view) ? view.accounts.length : 0).toBe(answered ? signedIn : 0);
+      // The form names whoever signed out, so the sheet can say which account left.
+      expect(SheetView.$is("Form")(view) ? view.signedOut.length : 0).toBe(
+        answered && signedIn > 0 ? signedOut : 0
+      );
     }
   );
 });

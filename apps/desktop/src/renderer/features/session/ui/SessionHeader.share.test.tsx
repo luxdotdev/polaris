@@ -16,7 +16,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { forgetSharedView } from "../../sharing/data/feeds.ts";
+import { forgetSharedView, resetSharedSessions } from "../../sharing/data/feeds.ts";
 import { SessionHeader } from "./SessionHeader.tsx";
 
 let bridge: FakeBridge;
@@ -29,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   forgetSharedView();
+  resetSharedSessions();
   standInBridge(null);
 });
 

@@ -57,6 +57,7 @@ const itemOf = (c: Combination): ConstellationItem => {
     entry: c.entry ? worker.entry : null,
     taskId: worker.taskId,
     since: worker.since,
+    context: 0.25,
   };
 
   const asked = REQUESTS[c.request];
@@ -127,5 +128,110 @@ test("07-6: an item nothing here can act on still shows a card that opens the le
       (c.kind === "worker-approval" && c.request === "question");
 
     expect(ConstellationCard.$is("OpenOnly")(card)).toBe(unreachableRequest || missing);
+  });
+});
+
+type Tag = ConstellationCard["_tag"];
+
+/** An own request's card: a Harness question (not a worker's), else what this Client reaches. */
+const ownCard = (c: Combination, none: Tag): Tag => {
+  const reachable = c.hostKnown && c.entry;
+
+  if (c.request === "none") return none;
+
+  if (c.request === "question") return c.kind === "worker-approval" ? "OpenOnly" : "Question";
+
+  if (!reachable) return "OpenOnly";
+
+  return c.request === "secret" ? "Secret" : "Approval";
+};
+
+/** The card each kind shows (07-6): written out per kind, so a card swapped for another shows. */
+const EXPECTED: Record<ConstellationItem["kind"], (c: Combination) => Tag> = {
+  "worker-approval": (c) => ownCard(c, "OpenOnly"),
+  lead: (c) => ownCard(c, "OpenOnly"),
+  navigator: (c) => ownCard(c, "NavigatorDecision"),
+  question: () => "Question",
+  claim: () => "Claim",
+  unclaimed: () => "Unclaimed",
+  setup: (c) => (c.setup ? "SetupFailed" : "OpenOnly"),
+  stale: () => "Stale",
+  stalled: () => "Stalled",
+  "worker-context": () => "WorkerContext",
+  "lead-context": () => "LeadContext",
+};
+
+test("07-6: every kind shows its own card, over every combination of what is known", () => {
+  const shown = new Set<Tag>();
+
+  forEveryCombination(DOMAINS, (c) => {
+    const card = cardOf(itemOf(c));
+
+    shown.add(card._tag);
+    expect(card._tag).toBe(EXPECTED[c.kind](c));
+  });
+
+  // Every card is reachable from some item.
+  const every: ReadonlyArray<Tag> = [
+    "Approval",
+    "Claim",
+    "LeadContext",
+    "NavigatorDecision",
+    "OpenOnly",
+    "Question",
+    "Secret",
+    "SetupFailed",
+    "Stale",
+    "Stalled",
+    "Unclaimed",
+    "WorkerContext",
+  ];
+
+  expect([...shown].toSorted()).toEqual(every.toSorted());
+});
+
+test("07-6: each card carries exactly what its action needs", () => {
+  const attempt = items.worker.worker?.attempt;
+
+  if (attempt === undefined || attempt === null)
+    throw new Error("the worker fixture has an Attempt");
+
+  forEveryCombination(DOMAINS, (c) => {
+    const card = cardOf(itemOf(c));
+    const known = c.hostKnown && c.worker;
+
+    ConstellationCard.$match(card, {
+      Approval: (a) => expect(a.request.id).toBe(REQUESTS.command.id),
+      Secret: (a) => expect(a.request.id).toBe(REQUESTS.secret.id),
+      Question: (q) =>
+        expect(q.text).toBe(
+          c.kind === "question" && c.question
+            ? (items.question.question?.text ?? "")
+            : (REQUESTS[c.request]?.title ?? "")
+        ),
+      NavigatorDecision: () => undefined,
+      Claim: ({ review }) =>
+        expect(Option.getOrNull(review)).toEqual(
+          known ? { hostKey: "local", sessionId: attempt.sessionId } : null
+        ),
+      Unclaimed: ({ restart }) =>
+        expect(Option.getOrNull(Option.map(restart, (a) => a.id))).toBe(
+          c.worker ? attempt.id : null
+        ),
+      SetupFailed: ({ setup }) => expect<unknown>(setup).toEqual(items.setup.setup),
+      Stale: () => undefined,
+      Stalled: ({ start }) =>
+        expect(Option.getOrNull(start)).toEqual(
+          known ? { hostKey: "local", attemptId: attempt.id } : null
+        ),
+      WorkerContext: (w) => {
+        expect(w.share).toBe(0.25);
+        expect(Option.getOrNull(Option.map(w.attempt, (a) => a.id))).toBe(
+          c.worker ? attempt.id : null
+        );
+      },
+      LeadContext: (l) => expect(l.share).toBe(0.25),
+      OpenOnly: () => undefined,
+    });
   });
 });

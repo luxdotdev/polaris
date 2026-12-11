@@ -70,11 +70,11 @@ export const ShareDialog = ({ open, onClose, ...target }: ShareDialogProps) => {
         {SheetView.$match(sheet, {
           Loading: () => <Checking />,
           SignedOut: () => <SignedOut />,
-          Form: ({ accounts }) => (
+          Form: ({ accounts, signedOut }) => (
             <ShareForm
               {...target}
               accounts={accounts}
-              signedOut={(view?.accounts ?? []).filter((a) => a.signedOutAt !== null)}
+              signedOut={signedOut}
               workspaces={view?.workspaces ?? {}}
               onClose={onClose}
             />

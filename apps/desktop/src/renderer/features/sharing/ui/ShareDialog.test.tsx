@@ -20,6 +20,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
+import { resetSharedSessions } from "../data/feeds.ts";
 import { ShareDialog } from "./ShareDialog.tsx";
 import { shareActions } from "./shareActions.ts";
 
@@ -34,6 +35,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   shareActions.clear();
+  resetSharedSessions();
 });
 
 const page = () => within(document.body);
