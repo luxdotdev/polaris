@@ -21,7 +21,8 @@ import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
-import { heldProjection } from "./seenBooks.ts";
+import { pairBook } from "./pairBook.ts";
+import { runningRoundVisibility } from "./seenBooks.ts";
 
 const CLOSED: ReadonlySet<Constellation["state"]> = new Set(["completed", "archived"]);
 
@@ -146,20 +147,24 @@ export const asLead = (
     : Effect.succeed(undefined);
 
 /**
- * The Workspace book as the Lead may see it (ADR 0146): without what a running Round has not
- * published. Undefined when no Round holds anything.
+ * The Workspace book as a Lead may see it (ADR 0146, V-371): without what any running Round has
+ * not published, even when the Lead is also a running pair or has an unfollowable Subagent chain.
  */
-export const leadProjection = (
+export const leadProjection = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   model: ReadModel,
   workspaceId: WorkspaceId,
   sessionId: SessionId | null,
   all: VulnerabilityBook,
   staged: ReadonlyArray<EventEnvelope> = []
-) =>
-  sessionId === null
-    ? Effect.succeed(undefined)
-    : heldProjection(store, model, workspaceId, sessionId, all, all, staged);
+) {
+  if (sessionId === null) return undefined;
+  const visibility = runningRoundVisibility(model, workspaceId, all);
+
+  if (visibility.sides.length === 0) return undefined;
+
+  return yield* pairBook(store, visibility, all, all.sweeps, workspaceId, model.sequence, staged);
+});
 
 /**
  * What a command answers once committed. Only the Lead's own dismissal reaches past the caller's

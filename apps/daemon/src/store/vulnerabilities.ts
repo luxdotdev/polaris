@@ -491,7 +491,8 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     into.mergedInto !== null
   )
     return book;
-  const reopens = e.pairing == null ? e.reopens : pairedReopens(from, into);
+  // V-366: every agent merge (paired or non-pair) validates status rules on fold, never skipping them.
+  const reopens = e.pairing == null && e.sessionId === null ? e.reopens : pairedReopens(from, into);
 
   if (reopens === null) return book;
   const credits = joinCredits(from.credits, into.credits);

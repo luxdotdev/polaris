@@ -102,6 +102,20 @@ export const heldVisibility = (
 };
 
 /**
+ * `book` with every running Round's Sweeps and contributions stripped (ADR 0146), unconditionally
+ * for any caller (including a Lead that is also a running pair, V-371, and unfollowable chains).
+ */
+export const runningRoundVisibility = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  all: VulnerabilityBook
+): PairingVisibility => {
+  const running = runningRounds(model.constellations);
+
+  return heldVisibility(model, workspaceId, all, running.sweep, running.contribution);
+};
+
+/**
  * `book` as a non-pair sees it: without what any running Round has not published (ADR 0146).
  * Undefined for a known running pair (which uses `pairingVisibility`) or when nothing is held;
  * an unfollowable Subagent chain fails closed and hides every running Round.
@@ -123,11 +137,7 @@ export const heldProjection = Effect.fnUntraced(function* (
   )
     return undefined;
 
-  const running = CrossBookAccess.$is("Open")(access)
-    ? { sweep: access.held, contribution: access.heldContribution }
-    : runningRounds(model.constellations);
-
-  const visibility = heldVisibility(model, workspaceId, all, running.sweep, running.contribution);
+  const visibility = runningRoundVisibility(model, workspaceId, all);
 
   if (visibility.sides.length === 0) return undefined;
 
