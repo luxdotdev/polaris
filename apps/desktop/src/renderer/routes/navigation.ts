@@ -125,8 +125,11 @@ export interface ShellActions {
   /** New session on another Host or Workspace: its first Workspace, or its home, when none is given. */
   readonly startNewSessionIn: (hostKey: string, workspaceId?: WorkspaceId | null) => void;
   readonly closeNewSession: () => void;
-  /** The New schedule page of a Workspace (features/schedule), spanning Intent and Output. */
-  readonly openSchedules: (hostKey: string, workspaceId: WorkspaceId) => void;
+  /**
+   * The New schedule page of a Workspace (features/schedule), spanning Intent and Output; with
+   * none given, the Host's first Workspace or its home, as New session.
+   */
+  readonly openSchedules: (hostKey: string, workspaceId?: WorkspaceId | null) => void;
   readonly toggleFolded: (key: string, open: boolean) => void;
   /** Collapses a Host's Workspace chips in the top bar, or expands them again. */
   readonly toggleHostCollapsed: (hostKey: string) => void;
@@ -281,6 +284,30 @@ export const createNavigation = ({
     });
   };
 
+  const openSchedules = (hostKey: string, workspaceId: WorkspaceId | null = null) => {
+    const shown = isRegistered(app.getState().hostModels, hostKey, workspaceId);
+
+    set({
+      pane: "new-schedule",
+      mode: "orchestrate",
+      settings: null,
+      shared: null,
+      hostKey,
+      workspaceId: shown ? workspaceId : null,
+      sessionId: null,
+    });
+
+    if (shown || ensureWorkspace === undefined) return;
+
+    void ensureWorkspace(hostKey).then((id) => {
+      const nav = store.getState();
+
+      if (nav.pane !== "new-schedule" || nav.hostKey !== hostKey) return;
+
+      set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
+    });
+  };
+
   const exists = (hostKey: string, sessionId: SessionId, archived: boolean) => {
     const entry = app.getState().hostModels[hostKey]?.sessions.get(sessionId);
 
@@ -401,16 +428,7 @@ export const createNavigation = ({
     },
     startNewSessionIn,
     closeNewSession: () => set({ pane: "session" }),
-    openSchedules: (hostKey, workspaceId) =>
-      set({
-        pane: "new-schedule",
-        mode: "orchestrate",
-        settings: null,
-        shared: null,
-        hostKey,
-        workspaceId,
-        sessionId: null,
-      }),
+    openSchedules,
     toggleFolded: (key, open) => set({ folded: { ...store.getState().folded, [key]: !open } }),
     toggleHostCollapsed: (hostKey) => {
       const collapsed = store.getState().collapsedHosts;

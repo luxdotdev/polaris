@@ -1,4 +1,4 @@
-/** The sidebar Workspace header's clock, left of "+" (Paper SC2): opens the New schedule page. */
+/** The sidebar header's clock, left of "+" wherever "+" shows (Paper SC2): the New schedule page. */
 import type { WorkspaceId } from "@polaris/protocol";
 import { AlarmClockIcon, IconButton } from "@polaris/ui";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
@@ -8,7 +8,8 @@ import { SCHEDULES } from "../data/feed.ts";
 
 export interface ScheduleButtonProps {
   readonly hostKey: string;
-  readonly workspaceId: WorkspaceId;
+  /** Null outside a Workspace: the page opens in the Host's first Workspace, or its home. */
+  readonly workspaceId: WorkspaceId | null;
 }
 
 /** Shown only where the Host's Daemon has Schedules; pressed while their page is open. */
@@ -36,7 +37,8 @@ export const ScheduleButton = ({ hostKey, workspaceId }: ScheduleButtonProps) =>
       icon={<AlarmClockIcon />}
       onClick={() => {
         if (open) return closeNewSession();
-        setEditing(hostKey, workspaceId, null);
+
+        if (workspaceId !== null) setEditing(hostKey, workspaceId, null);
         openSchedules(hostKey, workspaceId);
       }}
     />

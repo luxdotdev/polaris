@@ -100,6 +100,8 @@ const useInboxHeader = () => {
 const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
   const { startNewSession } = useShellActions();
   const inbox = useInboxHeader();
+  // The clock sits beside "+" wherever "+" shows: a Workspace, its Host, or the empty state.
+  const scheduleHost = workspace?.hostKey ?? host?.key;
 
   const actions =
     inbox?.dismissAll || canStart ? (
@@ -115,8 +117,8 @@ const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
             Dismiss all
           </Button>
         ) : null}
-        {canStart && workspace !== undefined && inbox === null ? (
-          <ScheduleButton hostKey={workspace.hostKey} workspaceId={workspace.workspace.id} />
+        {canStart && scheduleHost !== undefined && inbox === null ? (
+          <ScheduleButton hostKey={scheduleHost} workspaceId={workspace?.workspace.id ?? null} />
         ) : null}
         {canStart ? (
           <IconButton
