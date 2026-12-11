@@ -27,6 +27,8 @@ export interface LinkState {
   readonly panel: LinkPanelState;
   /** The page is gone: nothing shows, and every link still open is cancelled. */
   readonly left: boolean;
+  /** Attempts whose link a cancel closed, each until its wait answers (V-350). */
+  readonly cancelled: ReadonlyArray<number>;
 }
 
 export type LinkEvent =
@@ -52,7 +54,15 @@ export interface LinkStep {
   readonly effects: ReadonlyArray<LinkEffect>;
 }
 
-export const initialLink: LinkState = { attempt: 0, panel: { kind: "closed" }, left: false };
+export const initialLink: LinkState = {
+  attempt: 0,
+  panel: { kind: "closed" },
+  left: false,
+  cancelled: [],
+};
+
+const LINKED_LATE =
+  "Your phone linked before the link was cancelled. Unlink it below if you didn't mean to.";
 
 const linkOf = (offer: LinkOfferView): OpenLink => ({
   hostKey: offer.hostKey,
@@ -89,6 +99,12 @@ const at = (
 
 const unchanged = (state: LinkState): LinkStep => ({ state, effects: [] });
 
+/** The panel closes on a cancelled link: its wait may still answer with a device. */
+const closing = (state: LinkState): LinkState => ({
+  ...state,
+  cancelled: [...state.cancelled, state.attempt],
+});
+
 const offered = (state: LinkState, event: Extract<LinkEvent, { type: "offered" }>): LinkStep => {
   const result = event.result;
   const mine = event.attempt === state.attempt && state.panel.kind === "starting" && !state.left;
@@ -104,10 +120,26 @@ const offered = (state: LinkState, event: Extract<LinkEvent, { type: "offered" }
   ]);
 };
 
+/** A cancelled link's wait answering: the Host closed a link already used, so say so (V-350). */
+const finishedAfterCancel = (state: LinkState, attempt: number, ok: boolean): LinkStep => {
+  const after = { ...state, cancelled: state.cancelled.filter((a) => a !== attempt) };
+
+  if (!ok) return { state: after, effects: [] };
+
+  return state.panel.kind === "closed"
+    ? at(after, { kind: "ended", line: LINKED_LATE }, [{ kind: "linked" }])
+    : { state: after, effects: [{ kind: "linked" }] };
+};
+
 const finished = (state: LinkState, event: Extract<LinkEvent, { type: "finished" }>): LinkStep => {
   const { panel } = state;
 
-  if (event.attempt !== state.attempt || state.left) return unchanged(state);
+  if (state.left) return unchanged(state);
+
+  if (state.cancelled.includes(event.attempt))
+    return finishedAfterCancel(state, event.attempt, event.result.ok);
+
+  if (event.attempt !== state.attempt) return unchanged(state);
 
   // A wait that failed (a lost connection, not only an expiry) may leave the link working: cancel it.
   if (panel.kind === "waiting")
@@ -119,14 +151,7 @@ const finished = (state: LinkState, event: Extract<LinkEvent, { type: "finished"
 
   // The phone linked before the cancel took: say so, never "closed" with a device added unseen.
   if ((panel.kind === "cancelling" || panel.kind === "cancelFailed") && event.result.ok)
-    return at(
-      state,
-      {
-        kind: "ended",
-        line: "Your phone linked before the link was cancelled. Unlink it below if you didn't mean to.",
-      },
-      [{ kind: "linked" }]
-    );
+    return at(state, { kind: "ended", line: LINKED_LATE }, [{ kind: "linked" }]);
 
   return unchanged(state);
 };
@@ -140,7 +165,7 @@ const cancelled = (
   if (panel.kind !== "cancelling" || !same(panel.link, event.link)) return unchanged(state);
 
   return event.result.ok
-    ? at(state, { kind: "closed" })
+    ? at(closing(state), { kind: "closed" })
     : at(state, { kind: "cancelFailed", link: panel.link, message: event.result.error.message });
 };
 
@@ -166,7 +191,7 @@ const dismiss = (state: LinkState, now: number): LinkStep => {
 
   // An unconfirmed cancel closes only once the link can no longer be used.
   if (panel.kind === "cancelFailed" && Date.parse(panel.link.expiresAt) <= now)
-    return at(state, { kind: "closed" });
+    return at(closing(state), { kind: "closed" });
 
   return unchanged(state);
 };

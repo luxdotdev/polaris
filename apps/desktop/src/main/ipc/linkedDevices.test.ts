@@ -236,6 +236,30 @@ describe("cancelling a link (V-339)", () => {
     expect(calls.count).toBe(3);
   });
 
+  test("a link redeemed just before its cancel isn't shared to the other hosts (V-350)", async () => {
+    const added: Array<string> = [];
+    const device = await phone();
+
+    const hosts: ReadonlyArray<FakeHost> = [
+      { key: "studio", label: "Mac Studio", route: await route("on") },
+      { key: "pi", label: "Raspberry Pi 4", route: await route("on") },
+    ];
+
+    const layer = directory(hosts, device, added);
+    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });
+    const offer = await Effect.runPromise(Effect.provide(handlers["devices.startLink"](), layer));
+
+    await run(handlers["devices.cancelLink"]({ hostKey: "studio", linkId: offer.linkId }), layer);
+
+    const exit = await run(
+      handlers["devices.finishLink"]({ hostKey: "studio", linkId: offer.linkId, shareTo: ["pi"] }),
+      layer
+    );
+
+    expect(exit).toEqual(Exit.succeed({ device, shares: [] }));
+    expect(added).toEqual([]);
+  });
+
   test("a link past its expiry isn't cancelled again", async () => {
     const { calls, layer } = await flaky(Number.POSITIVE_INFINITY);
     const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });

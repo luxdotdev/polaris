@@ -97,6 +97,25 @@ test("after Cancel, a phone that links late doesn't reopen the panel", async () 
   expect(lists()).toBe(before);
 });
 
+test("a phone that used the link just before a confirmed Cancel is said and listed, never closed unseen (V-350)", async () => {
+  const finish = await relayOn();
+  const view = page();
+
+  fireEvent.click(await view.findByRole("button", { name: "Link a device" }));
+  await view.findByRole("img", { name: "Link QR code" });
+  fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+  await view.findByRole("button", { name: "Link a device" });
+
+  const before = lists();
+  finish.resolve({
+    ok: true,
+    value: { device: await phone({ noiseKey: noiseKey() }), shares: [] },
+  });
+
+  expect(await view.findByText(/Your phone linked before the link was cancelled/)).toBeTruthy();
+  await waitFor(() => expect(lists()).toBeGreaterThan(before));
+});
+
 test("leaving the page while a link waits ends the link on its Host (RX1-2)", async () => {
   await relayOn();
   const rendered = render(<Devices hosts={hosts} onOpenHosts={() => undefined} />);
