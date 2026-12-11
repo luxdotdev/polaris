@@ -13,6 +13,7 @@ import {
   hueVar,
   Kicker,
 } from "@polaris/ui";
+import { Data } from "effect";
 import { useMemo, useState } from "react";
 import { age } from "../../../shell/copy.ts";
 import { useNow } from "../../../shell/useNow.ts";
@@ -67,6 +68,56 @@ const NONE: ReadonlyArray<QueryLogEntry> = [];
 
 /** "all", "you", or one Agent Session's id. */
 type Filter = string;
+
+/** Each Agent Session with a row here, by id, with its title. */
+const sessionsIn = (rows: ReadonlyArray<LogRow>) => {
+  const sessions = new Map<string, string>();
+
+  for (const row of rows)
+    if (row.author.kind !== "user" && row.entry.author.kind !== "user")
+      sessions.set(row.entry.author.sessionId, row.author.title);
+
+  return sessions;
+};
+
+/** The filter as it applies here: a session with no rows in this scope reads as every session. */
+export const filterIn = (filter: Filter, sessions: ReadonlyMap<string, string>): Filter =>
+  filter === "all" || filter === "you" || sessions.has(filter) ? filter : "all";
+
+/** The drawer's body (03-8, ADR 0145), decided once from whether it's open, the log and its rows. */
+export type DrawerBody = Data.TaggedEnum<{
+  Collapsed: Record<never, never>;
+  Reading: Record<never, never>;
+  Failed: { readonly error: string };
+  Empty: Record<never, never>;
+  Rows: Record<never, never>;
+}>;
+
+export const DrawerBody = Data.taggedEnum<DrawerBody>();
+
+export interface DrawerInput {
+  readonly open: boolean;
+  readonly log: "loading" | "ready" | "failed";
+  readonly error: string;
+  /** Rows in scope that pass the filter. */
+  readonly shown: number;
+}
+
+export const drawerOf = ({ open, log, error, shown }: DrawerInput): DrawerBody => {
+  if (!open) return DrawerBody.Collapsed();
+
+  if (log === "failed") return DrawerBody.Failed({ error });
+
+  if (log === "loading") return DrawerBody.Reading();
+
+  return shown === 0 ? DrawerBody.Empty() : DrawerBody.Rows();
+};
+
+/** The header: a count only of rows read; a log still reading or that failed has none. */
+export const kickerOf = (scope: LogScope | null, log: DrawerInput["log"], shown: number) =>
+  log === "ready"
+    ? drawerKicker(scope, shown)
+    : ["Query log", ...(scope === null ? [] : [scope.table ?? scope.source])].join(" · ");
 
 const sessionOf = (row: LogRow) =>
   row.entry.author.kind === "user" ? null : row.entry.author.sessionId;
@@ -146,28 +197,24 @@ const Row = ({ row, now, onRun }: { row: LogRow; now: number; onRun: () => void 
   </li>
 );
 
+const FIXED = new Map([
+  ["all", "All sessions"],
+  ["you", "You"],
+]);
+
 const FilterMenu = ({
-  rows,
+  sessions,
   filter,
   onFilter,
 }: {
-  rows: ReadonlyArray<LogRow>;
+  sessions: ReadonlyMap<string, string>;
+  /** The filter as it applies here (`filterIn`). */
   filter: Filter;
   onFilter: (filter: Filter) => void;
 }) => {
-  const sessions = new Map<string, string>([
-    ["all", "All sessions"],
-    ["you", "You"],
-  ]);
+  const label = FIXED.get(filter) ?? sessions.get(filter) ?? "";
 
-  for (const row of rows) {
-    const id = sessionOf(row);
-
-    if (id !== null && row.author.kind !== "user") sessions.set(id, row.author.title);
-  }
-
-  const label = sessions.get(filter) ?? "All sessions";
-  const agents = [...sessions].filter(([id]) => id !== "all" && id !== "you");
+  const agents = [...sessions];
 
   return (
     <DropdownMenu>
@@ -199,6 +246,10 @@ const scopeOf = (active: DataTab | null, sqlSource: string | null): LogScope | n
   return source === "" ? null : { source };
 };
 
+const Note = ({ children }: { readonly children: string }) => (
+  <p className="text-caption text-text-subtle px-4 pb-3">{children}</p>
+);
+
 export const QueryLogDrawer = ({ at, hostKey, active }: DataSlotProps) => {
   const log = useQueryLog(at);
   const sources = useDataSources(at);
@@ -211,7 +262,16 @@ export const QueryLogDrawer = ({ at, hostKey, active }: DataSlotProps) => {
   const [open, setOpen] = useState(true);
   const entries = log.status === "ready" ? log.value : NONE;
   const rows = useMemo(() => scopedRows(entries, lookups, scope), [entries, lookups, scope]);
-  const shown = rows.filter((row) => matches(row, filter));
+  const sessions = useMemo(() => sessionsIn(rows), [rows]);
+  const applied = filterIn(filter, sessions);
+  const shown = rows.filter((row) => matches(row, applied));
+
+  const body = drawerOf({
+    open,
+    log: log.status,
+    error: log.status === "failed" ? log.error.message : "",
+    shown: shown.length,
+  });
 
   return (
     <section
@@ -226,28 +286,30 @@ export const QueryLogDrawer = ({ at, hostKey, active }: DataSlotProps) => {
           onClick={() => setOpen((o) => !o)}
           className="flex min-w-0 flex-1 cursor-default items-center gap-1.5 text-left"
         >
-          <Kicker className="truncate">{drawerKicker(scope, shown.length)}</Kicker>
+          <Kicker className="truncate">{kickerOf(scope, log.status, shown.length)}</Kicker>
         </button>
-        {open ? <FilterMenu rows={rows} filter={filter} onFilter={setFilter} /> : null}
+        {DrawerBody.$is("Collapsed")(body) ? null : (
+          <FilterMenu sessions={sessions} filter={applied} onFilter={setFilter} />
+        )}
       </header>
-      {!open ? null : log.status === "failed" ? (
-        <p className="text-caption text-text-subtle px-4 pb-3">{`Couldn't read the query log: ${log.error.message}`}</p>
-      ) : shown.length === 0 ? (
-        <p className="text-caption text-text-subtle px-4 pb-3">
-          {log.status === "loading" ? "Reading the query log…" : "No queries here yet"}
-        </p>
-      ) : (
-        <ul className="flex max-h-[calc(var(--spacing-row)*5+8px)] flex-col overflow-y-auto px-2 pb-2">
-          {shown.map((row) => (
-            <Row
-              key={row.entry.id}
-              row={row}
-              now={now}
-              onRun={() => rerunInSqlTab(at, row.entry, listed)}
-            />
-          ))}
-        </ul>
-      )}
+      {DrawerBody.$match(body, {
+        Collapsed: () => null,
+        Failed: ({ error }) => <Note>{`Couldn't read the query log: ${error}`}</Note>,
+        Reading: () => <Note>Reading the query log…</Note>,
+        Empty: () => <Note>No queries here yet</Note>,
+        Rows: () => (
+          <ul className="flex max-h-[calc(var(--spacing-row)*5+8px)] flex-col overflow-y-auto px-2 pb-2">
+            {shown.map((row) => (
+              <Row
+                key={row.entry.id}
+                row={row}
+                now={now}
+                onRun={() => rerunInSqlTab(at, row.entry, listed)}
+              />
+            ))}
+          </ul>
+        ),
+      })}
     </section>
   );
 };
