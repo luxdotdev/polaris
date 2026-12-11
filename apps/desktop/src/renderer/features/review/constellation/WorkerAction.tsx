@@ -89,7 +89,8 @@ const NoLead = () => (
 
 const APPROVE_LABEL = { approve: "Approve", approved: "Approved", amended: "Approve" } as const;
 
-const ClaimActions = ({
+/** The Attempt's one action view: Working, nothing, NoLead, or Approve and its menu. */
+const WorkerActions = ({
   subject,
   worker,
 }: {
@@ -101,15 +102,18 @@ const ClaimActions = ({
   const snapshot = useClaimReview(attempt.id);
   const id = attempt.taskId;
   const live: SeenClaim = { head: attempt.claim?.head ?? "", revision: attempt.revision };
-  // The Claim as the user read it here; an amendment waits until they review it.
-  const [seen, setSeen] = useState(live);
+  // The Claim as the user first read it here; an amendment waits until they review it.
+  const [read, setSeen] = useState<SeenClaim | null>(live.head === "" ? null : live);
+
+  if (read === null && live.head !== "") setSeen(live);
+  const seen = read ?? live;
   const amended = live.head !== seen.head;
   const head = seen.head.slice(0, 7) || "the claimed head";
-  // A refusal toast's Approve acts on the Claim as it is when clicked, never on an older one.
+  // A refusal toast's Approve acts on the Claim on screen now: none once this unmounts.
   const latestApprove = useRef<(() => void) | null>(null);
 
   const view = workerActionViewOf({
-    kind: "review",
+    kind: workerActionKind(attempt),
     leadKnown: hostKey !== null,
     review: reviewPhase(snapshot.value),
     approved: rowApproveStateOf(snapshot, attempt).approved,
@@ -134,8 +138,22 @@ const ClaimActions = ({
     latestApprove.current = canApprove ? approve : null;
   });
 
+  useEffect(
+    () => () => {
+      latestApprove.current = null;
+    },
+    []
+  );
+
   return WorkerActionView.$match(view, {
-    Working: () => null,
+    Working: () => (
+      <span
+        data-testid="worker-state"
+        className="rounded-control text-label bg-fill-selected text-text-subtle flex h-[30px] items-center px-3"
+      >
+        Working
+      </span>
+    ),
     Settled: () => null,
     NoLead: () => <NoLead />,
     Review: ({ approve: word, locked, amended: held }) => {
@@ -225,37 +243,23 @@ const ClaimActions = ({
   });
 };
 
-const STATE_WORDS = { working: "Working", settled: null } as const;
-
 export const WorkerPrimary = ({
   subject,
   worker,
 }: {
   readonly subject: SessionSubject;
   readonly worker: WorkerAttempt;
-}) => {
-  const kind = workerActionKind(worker.attempt);
-  const word = kind === "review" ? null : STATE_WORDS[kind];
-
-  return (
-    <div className="gap-gap flex items-center">
-      <span
-        data-testid="worker-attempt"
-        className="border-hairline rounded-control text-label text-text-default flex h-[30px] items-center border px-3"
-      >
-        Attempt {attemptNumber(worker)}
-      </span>
-      {kind === "review" ? (
-        <ClaimActions key={worker.attempt.id} subject={subject} worker={worker} />
-      ) : null}
-      {word === null ? null : (
-        <span className="rounded-control text-label bg-fill-selected text-text-subtle flex h-[30px] items-center px-3">
-          {word}
-        </span>
-      )}
-    </div>
-  );
-};
+}) => (
+  <div className="gap-gap flex items-center">
+    <span
+      data-testid="worker-attempt"
+      className="border-hairline rounded-control text-label text-text-default flex h-[30px] items-center border px-3"
+    >
+      Attempt {attemptNumber(worker)}
+    </span>
+    <WorkerActions key={worker.attempt.id} subject={subject} worker={worker} />
+  </div>
+);
 
 const SessionPrimary = ({
   subject,

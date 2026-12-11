@@ -6,7 +6,7 @@ import { createMachineStore } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import type { ReviewEvent } from "../../../../shared/github.ts";
 import { type SubmitEvent, submitMachine, type SubmitSnapshot } from "../model/submitFlow.ts";
-import { type Done, discardReview, submitReview } from "./actions.ts";
+import { answerOf, type Done, discardReview, submitReview } from "./actions.ts";
 import { setSummary } from "./store.ts";
 
 const flows = createMachineStore(submitMachine);
@@ -27,7 +27,7 @@ export const sendSubmit = async (subjectKey: string, body: string) => {
   const event: ReviewEvent = flows.get(subjectKey).context.event;
 
   if (!flows.send(subjectKey, { type: "submit" })) return;
-  const done = await submitReview(subjectKey, event, body);
+  const done = await answerOf(() => submitReview(subjectKey, event, body));
 
   if (done.ok) setSummary(subjectKey, "");
   settle(subjectKey, done);
@@ -36,7 +36,7 @@ export const sendSubmit = async (subjectKey: string, body: string) => {
 /** Throws the pending review away, only from the form; a refusal shows in it. */
 export const sendDiscard = async (subjectKey: string) => {
   if (!flows.send(subjectKey, { type: "discard" })) return;
-  settle(subjectKey, await discardReview(subjectKey));
+  settle(subjectKey, await answerOf(() => discardReview(subjectKey)));
 };
 
 /** A test's teardown. */

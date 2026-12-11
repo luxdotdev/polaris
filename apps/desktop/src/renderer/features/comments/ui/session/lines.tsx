@@ -28,7 +28,9 @@ export const LineThreadCard = ({
     <div className={cn("py-1.5", className)}>
       <CommentCard testId="line-thread">
         <CommentList comments={thread.comments} scope={scope} />
-        {scope.shared ? <ReplyField scope={scope} anchor={replyAnchor(first)} /> : null}
+        {scope.shared ? (
+          <ReplyField scope={scope} anchor={replyAnchor(first)} comments={thread.comments.length} />
+        ) : null}
       </CommentCard>
     </div>
   );

@@ -168,3 +168,37 @@ test("a submit outlives its popover: reopened, it still shows the submit in flig
 
   expect(dialogShown()).toBe(false);
 });
+
+test("a pull request whose detail goes while a discard is out keeps the popover open on that discard", async () => {
+  const discard = held(null);
+
+  bridge.answer("github.review.discard", discard.reply);
+  show(pullDetail({ pendingReview: PENDING }));
+  mount();
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "Discard them" }));
+  show(null, true);
+
+  expect(screen.getByTestId("submit-review-busy").textContent).toBe(
+    "Discarding your pending review…"
+  );
+
+  await discard.answer(false);
+  await settle();
+
+  expect(screen.getByTestId("submit-review-gone").textContent).toBe("The pull request didn’t load");
+});
+
+test("a submit whose request throws gives the form back with why, instead of sending forever", async () => {
+  bridge.answer("github.review.submit", () => Promise.reject(new Error("the bridge closed")));
+  show(pullDetail({ pendingReview: PENDING }));
+  mount();
+  open();
+  fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "Looks right" } });
+  fireEvent.click(sendButton());
+  await settle();
+  await settle();
+
+  expect(screen.getByText("the bridge closed")).not.toBeNull();
+  expect(sendButton().hasAttribute("disabled")).toBe(false);
+});

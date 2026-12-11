@@ -25,7 +25,8 @@ const SEARCHING: SearchState = { kind: "searching" };
 /** GitHub's matches for `query`, once typing pauses; idle for an empty query. */
 export const useReviewerSearch = (pull: PullRef, query: string): SearchState => {
   const trimmed = query.trim();
-  // An answer counts only for the query it was asked for, not for one typed since.
+  // An answer counts only for the pull request and query it was asked for, not ones since.
+  const asked = `${pullKey(pull)}\u0000${trimmed}`;
   const [answer, setAnswer] = useState<Answered<string, SearchState> | null>(null);
   const { owner, name, host } = pull.repo;
   const { number } = pull;
@@ -43,7 +44,7 @@ export const useReviewerSearch = (pull: PullRef, query: string): SearchState => 
           if (!live) return;
           setAnswer(
             answered(
-              trimmed,
+              asked,
               result.ok
                 ? { kind: "ok", results: result.value }
                 : { kind: "failed", message: result.error.message }
@@ -56,11 +57,11 @@ export const useReviewerSearch = (pull: PullRef, query: string): SearchState => 
       live = false;
       clearTimeout(timer);
     };
-  }, [owner, name, host, number, trimmed]);
+  }, [owner, name, host, number, trimmed, asked]);
 
   if (trimmed === "") return IDLE;
 
-  return Option.getOrElse(answerFor(answer, trimmed), () => SEARCHING);
+  return Option.getOrElse(answerFor(answer, asked), () => SEARCHING);
 };
 
 /** One reviewer change at a time per pull request; its refusal stays until the next. */

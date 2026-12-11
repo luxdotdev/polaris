@@ -124,3 +124,33 @@ test("a refused change's message goes when a new search starts", async () => {
 
   expect(panel().textContent).not.toContain("Ken can't review");
 });
+
+test("another pull request opened with the same query searches it, never listing the last one's matches", async () => {
+  const { rerender } = render(<Reviewers pull={PULL} view={VIEW} viewer="lin" />);
+
+  await search("zed");
+  await answerSearch({ ok: true, value: [{ kind: "user", login: "zed", name: "Zed" }] });
+  expect(candidates()).toHaveLength(1);
+
+  rerender(<Reviewers pull={{ ...PULL, number: 89 }} view={VIEW} viewer="lin" />);
+
+  expect(candidates()).toEqual([]);
+  expect(panel().textContent).toContain("Searching…");
+});
+
+test("a search that found no one to ask says so, without the people already asked", async () => {
+  render(<Reviewers pull={PULL} view={VIEW} viewer="lin" />);
+  await search("zed");
+  await answerSearch({ ok: true, value: [] });
+
+  expect(panel().textContent).toContain("No one else to ask");
+  expect(screen.queryAllByTestId("reviewer-asked")).toEqual([]);
+});
+
+test("an account that can't ask lists who is asked, waiting, and offers no one to ask", () => {
+  render(<Reviewers pull={PULL} view={{ ...VIEW, canRequest: false }} viewer="lin" />);
+
+  expect(screen.getByTestId("reviewer-asked").textContent).toContain("waiting");
+  expect(panel().textContent).not.toContain("No one else to ask");
+  expect(candidates()).toEqual([]);
+});

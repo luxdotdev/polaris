@@ -224,6 +224,18 @@ const Gone = ({ reason }: { readonly reason: string }) => (
   </p>
 );
 
+const BUSY = {
+  submitting: "Submitting your review…",
+  discarding: "Discarding your pending review…",
+} as const;
+
+/** A request in flight whose pull request's detail went meanwhile: it stays open until it answers. */
+const Busy = ({ busy }: { readonly busy: keyof typeof BUSY }) => (
+  <p className="text-body text-text-subtle px-3.5 py-3" data-testid="submit-review-busy">
+    {BUSY[busy]}
+  </p>
+);
+
 /** What may stand before the review form (the risk feature's critical pause); renders `children` to go on. */
 export interface SubmitPause {
   readonly subjectKey: string;
@@ -263,12 +275,16 @@ export const SubmitReviewAction = ({
     Unavailable: () => null,
     Ready: () => null,
     Gone: ({ reason }) => <Gone reason={reason} />,
-    Form: (form) =>
-      detail === null ? null : (
-        <Pause subjectKey={key} onClose={close}>
-          <Dialog subjectKey={key} detail={detail} view={form} />
-        </Pause>
-      ),
+    Form: (form) => {
+      if (detail !== null)
+        return (
+          <Pause subjectKey={key} onClose={close}>
+            <Dialog subjectKey={key} detail={detail} view={form} />
+          </Pause>
+        );
+
+      return form.busy === null ? null : <Busy busy={form.busy} />;
+    },
   });
 
   return (

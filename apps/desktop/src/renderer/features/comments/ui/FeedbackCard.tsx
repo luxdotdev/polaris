@@ -7,7 +7,7 @@ import { cn, type CssVars, harnessHue, harnessTextVar, hueVar, Textarea, Tile } 
 import { Option } from "effect";
 import { revealInDiff } from "../../review/index.ts";
 import { sendFeedback, setFeedbackMessage } from "../data/actions.ts";
-import { sendBatch, useBatchSend } from "../data/feedbackActions.ts";
+import { useBatchSend } from "../data/feedbackActions.ts";
 import { feedbackCardOf, FeedbackCardView } from "../model/feedbackCard.ts";
 import { useComments, useComposer } from "../data/store.ts";
 import { useSessionHarness, useWorkerFeedback } from "./hooks.ts";
@@ -70,7 +70,7 @@ export const FeedbackCard = ({ subjectKey }: { readonly subjectKey: string }) =>
   });
 
   if (!FeedbackCardView.$is("Card")(view)) return null;
-  const send = () => void sendBatch(subjectKey, worker?.send ?? sendFeedback);
+  const send = () => void (worker?.send ?? sendFeedback)(subjectKey);
 
   return (
     <section

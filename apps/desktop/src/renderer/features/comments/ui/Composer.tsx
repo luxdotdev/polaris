@@ -26,11 +26,13 @@ import {
   type Done,
   sendNow,
 } from "../data/actions.ts";
+import { useBatchSend } from "../data/sends.ts";
 import { type ComposerState, patchComposer, useComments, useComposer } from "../data/store.ts";
 import { pendingCount } from "../model/threads.ts";
 import {
   anchorLabel,
   ComposerSend,
+  composerButtonsOf,
   composerSendOf,
   sessionPlace,
   suggestionBlock,
@@ -149,7 +151,7 @@ const Actions = ({
 }: Props & { readonly composer: ComposerState; readonly send: ComposerSend }) => {
   const kind = subjectKey.startsWith("pull:") ? "pull" : "session";
   const pending = useComments((s) => pendingCount(s.pulls[subjectKey]?.detail ?? null));
-  const blocked = !ComposerSend.$is("Ready")(send);
+  const buttons = composerButtonsOf(send);
   const run = (action: (key: string) => Promise<Done>) => () => void action(subjectKey);
   const worker = useWorkerFeedback(subjectKey);
 
@@ -184,7 +186,7 @@ const Actions = ({
           <Button
             size="sm"
             variant="secondary"
-            disabled={blocked}
+            disabled={!buttons.now}
             onClick={run((key) => sendNow(key, worker?.send))}
           >
             {worker === null ? "Send now" : `Send to @${worker.taskId} now`}
@@ -194,7 +196,7 @@ const Actions = ({
             <Button
               size="sm"
               variant="secondary"
-              disabled={blocked}
+              disabled={!buttons.now}
               title={
                 pending === 0
                   ? "Publish this comment now"
@@ -209,7 +211,7 @@ const Actions = ({
         <Button
           size="sm"
           variant="primary"
-          disabled={blocked}
+          disabled={!buttons.add}
           data-testid="composer-add"
           onClick={run(kind === "pull" ? addToReview : addToFeedback)}
         >
@@ -226,6 +228,7 @@ export const Composer = ({ subjectKey }: Props) => {
   const kind = subjectKey.startsWith("pull:") ? "pull" : "session";
   const destination = useDestination(subjectKey, kind);
   const pull = usePullPhase(subjectKey);
+  const batchSending = useBatchSend(subjectKey).value === "pending";
 
   if (composer === undefined) return null;
 
@@ -235,10 +238,17 @@ export const Composer = ({ subjectKey }: Props) => {
     kind,
     pull,
     sending: composer.busy,
+    batchSending,
     empty: composer.text.trim() === "",
   });
 
-  const unavailable = ComposerSend.$is("Unavailable")(send) ? send.reason : null;
+  const note = ComposerSend.$match(send, {
+    Ready: () => null,
+    Empty: () => null,
+    Sending: () => "Sending…",
+    Unavailable: ({ reason }) => reason,
+    Held: ({ reason }) => reason,
+  });
 
   return (
     <div
@@ -257,8 +267,10 @@ export const Composer = ({ subjectKey }: Props) => {
             {composer.moving === null ? "" : " · replaces your draft"}
           </span>
           <span className="flex-1" />
-          {unavailable !== null ? (
-            <span className="text-caption text-text-subtle">{unavailable}</span>
+          {note !== null ? (
+            <span data-testid="composer-note" className="text-caption text-text-subtle">
+              {note}
+            </span>
           ) : (
             destination !== null && (
               <span className="text-caption text-text-subtle gap-gap flex items-center">
@@ -287,7 +299,7 @@ export const Composer = ({ subjectKey }: Props) => {
               } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
 
-                if (ComposerSend.$is("Ready")(send)) void primary(subjectKey);
+                if (composerButtonsOf(send).add) void primary(subjectKey);
               }
             }}
           />
