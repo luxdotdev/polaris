@@ -105,13 +105,17 @@ We weighed:
 - **A Schedule is a Starter that keeps its maker's identity.** A firing's `Schedule` Starter
   carries its maker's Starter chain, so the sessions it starts belong to that chain for Grants,
   visibility, the agent limit and the Subagent refusal; a Subagent makes no NewSession Schedule.
-  All the Schedules one chain made share one running-session budget, the Starter limit, apart from
-  the maker's own start budget. A firing is refused once its maker is archived or a Subagent, or
+  All the Schedules one chain made share one running-session budget, the Starter limit (each chain
+  session's own start limit caps it), apart from the maker's own start budget. A session a
+  Schedule started has no start budget of its own: its starts spend its maker's chain's, so a
+  chain runs at most its start budget plus its Schedules' one. A firing is refused once its maker is archived or a Subagent, or
   runs in a mode below the one the Schedule would start in.
 - **Only the maker's chain or the user sends a Schedule's message.** An agent sees only the
   Schedules its Starter chain made, unless it holds the `schedule` Grant at Workspace scope. Even
   then, outside the maker's chain it may only pause or cancel, own-session and new-session
-  Schedules alike; change, resume and run now are refused (`E-NOT-GRANTED`). Pausing and cancelling
+  Schedules alike; change, resume and run now are refused (`E-NOT-GRANTED`). An own-session
+  Schedule sends Turns into one session, so within the chain too only that session changes,
+  resumes or runs it; the others pause or cancel. Pausing and cancelling
   only narrow a Schedule, so they don't need the maker's Grants or mode. A Schedule the user paused
   is resumed or run only by the user. Agents may hold at most 10 Schedules that aren't done
   (active or paused) per Starter chain, a Host Setting (`schedules.agentLimit`); the user's own are
@@ -119,7 +123,8 @@ We weighed:
   but pause and cancel on the Daemon socket too, not just in the MCP catalog.
 - **One bad Schedule never stops the others.** The protocol bounds every input: a grace period of
   at most a year and a day, a message of 20,000 characters, an id of 256 that can't look like a
-  short id (`s12`), and a Worktree path or base of 4,096. The timer's pass evaluates each Schedule
+  short id (`s12`), a Worktree path of 4,096, and a Worktree base that git reads as a ref name,
+  never an option (no leading `-`; it reaches git after `--`). The timer's pass evaluates each Schedule
   on its own: one it can't evaluate (a row from before the bounds) is paused `invalid`, and a pass
   that fails anyway backs off 30 seconds instead of spinning. A ref shaped like a short id names
   only the Schedule numbered with it.

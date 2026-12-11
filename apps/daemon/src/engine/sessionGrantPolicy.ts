@@ -111,7 +111,11 @@ export const sessionActionGrant = ({
   return accessFor(rpc, command?._tag ?? null).access;
 };
 
-const walk = (model: ReadModel, sessionId: SessionId, throughSchedules: boolean) => {
+/**
+ * The session and its Starters. A session an agent's Schedule started continues with the agent
+ * that made it, for Grants, the Schedule limit and the start budget (ADR 0145).
+ */
+export const starterChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> => {
   const chain = new Set<SessionId>();
   let next: SessionId | undefined = sessionId;
 
@@ -120,24 +124,20 @@ const walk = (model: ReadModel, sessionId: SessionId, throughSchedules: boolean)
     const starter: Starter | undefined = model.sessions.get(next)?.session.starter;
 
     if (Predicate.isTagged(starter, "AgentSession")) next = starter.sessionId;
-    else
-      next =
-        throughSchedules && Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
+    else next = Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
   }
 
   return chain;
 };
 
 /**
- * The session and its Starters. A session an agent's Schedule started continues with the agent
- * that made it, for Grants and the Schedule limit (ADR 0145).
+ * The sessions whose start budget `session` spends: its agent Starter's chain. A session a
+ * Schedule started spends the Schedule's budget instead, but its own starts spend its maker's.
  */
-export const starterChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> =>
-  walk(model, sessionId, true);
-
-/** The chain the start budget counts: it stops at a Schedule, whose starts have their own budget. */
-export const startedChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> =>
-  walk(model, sessionId, false);
+const spendsFrom = (model: ReadModel, session: AgentSession): ReadonlySet<SessionId> =>
+  Predicate.isTagged(session.starter, "AgentSession")
+    ? starterChain(model, session.starter.sessionId)
+    : new Set();
 
 export const inStarterChain = (model: ReadModel, caller: SessionId, target: SessionId) =>
   starterChain(model, target).has(caller) || starterChain(model, caller).has(target);
@@ -350,7 +350,7 @@ export const startBudgetRefusal = (
   starter: SessionId,
   waking?: SessionId
 ): string | null => {
-  for (const id of startedChain(model, starter)) {
+  for (const id of starterChain(model, starter)) {
     const limit = model.sessions.get(id)?.session.startLimit ?? model.sessionStartLimit ?? 5;
     const count = runningStartedBy(model, id, waking);
 
@@ -403,7 +403,7 @@ export const runningStartedBy = (
       session.subagent === undefined &&
       !leads.has(session.id) &&
       countsAsRunning(session.state) &&
-      startedChain(model, session.id).has(starter)
+      spendsFrom(model, session).has(starter)
     )
       count++;
   }

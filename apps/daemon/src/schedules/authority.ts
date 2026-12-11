@@ -229,7 +229,13 @@ const SENDS: ReadonlySet<ScheduleAction> = new Set(["change", "resume", "runNow"
 export const FOREIGN_CHAIN_REFUSAL =
   "Another session's Starter chain made this Schedule: only that chain, or the user, can change, resume or run it. Pause or cancel it instead.";
 
-/** Outside the maker's Starter chain, even with the Workspace Grant, a session only pauses or cancels. */
+export const OTHER_SESSION_REFUSAL =
+  "This Schedule sends Turns into another session: only that session, or the user, can change, resume or run it. Pause or cancel it instead.";
+
+/**
+ * Outside the maker's Starter chain, even with the Workspace Grant, a session only pauses or
+ * cancels; an own-session Schedule is its target session's alone, even within the chain.
+ */
 const ownerOnlyRefusal = (
   model: ReadModel,
   schedule: Schedule,
@@ -240,10 +246,25 @@ const ownerOnlyRefusal = (
 
   if (!madeInChainOf(model, schedule, caller.id)) return FOREIGN_CHAIN_REFUSAL;
 
+  if (Predicate.isTagged(schedule.target, "OwnSession") && schedule.target.sessionId !== caller.id)
+    return OTHER_SESSION_REFUSAL;
+
   return action !== "change" && schedule.state === "paused" && schedule.pauseReason === "user"
     ? "The user paused this Schedule: only the user can resume or run it."
     : null;
 };
+
+/** A new own-session target is the caller's session, and the session that made the Schedule. */
+const retargetRefusal = (
+  model: ReadModel,
+  schedule: Schedule,
+  caller: AgentSession,
+  target: ScheduleTarget
+) =>
+  scheduleTargetRefusal(model, caller, schedule.workspaceId, target) ??
+  (Predicate.isTagged(target, "OwnSession") && target.sessionId !== schedule.chain[0]
+    ? "An own-session Schedule sends Turns only into the session that made it; make a new Schedule there instead."
+    : null);
 
 const actionRefusal = (
   model: ReadModel,
@@ -254,9 +275,7 @@ const actionRefusal = (
 ) =>
   ownerOnlyRefusal(model, schedule, caller, action) ??
   exceedsRefusal(model, schedule, caller, action) ??
-  (change?.target === undefined
-    ? null
-    : scheduleTargetRefusal(model, caller, schedule.workspaceId, change.target));
+  (change?.target === undefined ? null : retargetRefusal(model, schedule, caller, change.target));
 
 /** The Schedules `by` may see, for `schedules.list`. */
 export const visibleSchedules = (
@@ -379,10 +398,17 @@ export const scheduleStartRefusal = (model: ReadModel, schedule: Schedule): stri
   if (!Predicate.isTagged(schedule.target, "NewSession")) return null;
   const limit = model.sessionStartLimit ?? 5;
 
-  if (ScheduleAuthority.guards.Agent(schedule.authority))
-    return schedule.chain.some((id) => runningStartedBySchedulesOf(model, id) >= limit)
-      ? `The Schedules this session and its Starters made already have ${limit} running sessions; stop one or ask the user to raise the start limit.`
-      : null;
+  if (ScheduleAuthority.guards.Agent(schedule.authority)) {
+    // Each chain session's own start limit, as the user set it, bounds its Schedules too.
+    for (const id of schedule.chain) {
+      const own = model.sessions.get(id)?.session.startLimit ?? limit;
+
+      if (runningStartedBySchedulesOf(model, id) >= own)
+        return `The Schedules this session and its Starters made already have ${own} running sessions; stop one or ask the user to raise the start limit.`;
+    }
+
+    return null;
+  }
 
   return runningStartedBySchedule(model, schedule.id) >= limit
     ? `This Schedule already has ${limit} running sessions; stop one or ask the user to raise the start limit.`

@@ -2534,7 +2534,7 @@ module schedules {
     once: int, end: int, widened: bool, reopened: int,
     stage: FiringId -> str, boot: Set[FiringId], deliveries: List[FiringId],
     issued: Set[FiringId], outcomes: List[FiringId], cleared: Set[FiringId],
-    pausedBy: str, invalid: bool, sentBy: Set[str], liftedBy: Set[str],
+    pausedBy: str, invalid: bool, sentBy: Set[str], liftedBy: Set[str], ownSession: bool,
   }
   var s: State
 
@@ -2548,10 +2548,13 @@ module schedules {
   val NO_END = 1000
   val ENDS = Set(70, 140, NO_END)
   val ONCES = Set(40, 200)
-  /** Who acts: the user, the maker's Starter chain, or another chain through the Workspace Grant. */
-  val CALLERS = Set("user", "maker", "other")
-  /** Change, resume and run now send the message; pause and cancel only narrow it. */
-  def sends(by: str): bool = by != "other"
+  /**
+   * Who acts: the user, the maker, another session in the maker's Starter chain, or another chain
+   * through the Workspace Grant.
+   */
+  val CALLERS = Set("user", "maker", "chain", "other")
+  /** Change, resume and run now send the message; an own-session one is its session's (V-334). */
+  def sends(by: str): bool = by == "user" or by == "maker" or (by == "chain" and not(s.ownSession))
 
   def maxi(a: int, b: int): int = if (a > b) a else b
   /** The rule's times up to `end`: a one-off's instant, or the repeating occurrences. */
@@ -2566,14 +2569,19 @@ module schedules {
     firstIn(times, maxi(now + 1, if (s.lastAuto < 0 or s.oneOff) 0 else s.lastAuto + FLOOR))
   def nextAfter(now: int): int = nextAfterIn(occ, now)
 
-  action start(oneOff: bool): bool = s' = {
+  action start(oneOff: bool): bool = startAs(oneOff, false)
+  action startAs(oneOff: bool, ownSession: bool): bool = s' = {
     oneOff: oneOff, state: "active", next: if (oneOff) 40 else 10, lastAuto: -1, failures: 0,
     working: Set(), clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
     lateness: 0, once: 40, end: NO_END, widened: false, reopened: 0,
     stage: Map(), boot: Set(), deliveries: [], issued: Set(), outcomes: [], cleared: Set(),
-    pausedBy: "", invalid: false, sentBy: Set(), liftedBy: Set(),
+    pausedBy: "", invalid: false, sentBy: Set(), liftedBy: Set(), ownSession: ownSession,
   }
-  action init = { nondet oneOff = Set(true, false).oneOf(); start(oneOff) }
+  action init = {
+    nondet oneOff = Set(true, false).oneOf()
+    nondet ownSession = Set(true, false).oneOf()
+    startAs(oneOff, ownSession)
+  }
 
   /** Time passes; a sleeping Host may miss several occurrences at once. */
   action tick = all {
@@ -2816,8 +2824,12 @@ module schedules {
     and terminal.intersect(s.cleared) == Set() and pending.union(terminal).union(s.cleared) == s.issued
   val cancellationIsTerminal = s.state == "cancelled" implies pending == Set()
   val trueReceipt = engineTurns.forall(id => proved(id) implies s.deliveries.indices().exists(i => s.deliveries[i] == id))
-  /** Another Starter chain only pauses or cancels: it never changes, resumes or runs (V-321). */
+  /**
+   * Another Starter chain only pauses or cancels: it never changes, resumes or runs (V-321);
+   * nor does the maker's chain an own-session Schedule, which is its session's (V-334).
+   */
   val onlyMakerOrUserSends = not(s.sentBy.contains("other"))
+    and (s.ownSession implies not(s.sentBy.contains("chain")))
   /** Only the user lifts the user's pause (V-328). */
   val userPauseIsTheUsers = s.liftedBy.subseteq(Set("user"))
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
@@ -2891,6 +2903,17 @@ module schedules {
     .expect(s.state == "paused" and s.pausedBy == "requested")
     .then(resume("b", "other")).fail()
   run anotherChainCancelsTest = start(false).then(cancel("a")).expect(s.state == "cancelled")
+
+  /** V-334: the maker's chain sends a new-session Schedule, but only pauses or cancels an own-session one. */
+  run theChainSendsANewSessionOneTest = start(false).then(runNow("a", false, "chain"))
+    .then(change("b", 40, 300, false, "chain")).expect(s.sentBy == Set("chain"))
+  run theChainCantChangeAnOwnSessionOneTest = startAs(false, true)
+    .then(change("a", 40, 300, false, "chain")).fail()
+  run theChainCantRunAnOwnSessionOneTest = startAs(false, true).then(runNow("a", false, "chain")).fail()
+  run theChainPausesButCantResumeAnOwnSessionOneTest = startAs(false, true).then(pause("a", "chain"))
+    .expect(s.state == "paused").then(resume("b", "chain")).fail()
+  run theMakerRunsItsOwnSessionOneTest = startAs(false, true).then(runNow("a", false, "maker"))
+    .expect(s.manual == ["a"])
 
   /** V-328: the user's pause is lifted by the user only; an agent's by its chain too. */
   run theUsersPauseIsTheUsersTest = start(false).then(pause("a", "user"))

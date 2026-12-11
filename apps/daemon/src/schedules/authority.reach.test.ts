@@ -1,14 +1,21 @@
 import { expect, test } from "bun:test";
 import { type Schedule, ScheduleTarget, SessionId, Starter, TurnId } from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
-import { starterChain } from "../engine/sessionGrantPolicy.ts";
+import { startBudgetRefusal, starterChain } from "../engine/sessionGrantPolicy.ts";
 import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
+import type { ReadModel } from "../store/model.ts";
 import { patchSession } from "../store/patch.ts";
 import type { Actor } from "../transport/actor.ts";
-import { FOREIGN_CHAIN_REFUSAL, scheduleAuthorityOf, type ScheduleAction } from "./authority.ts";
+import {
+  FOREIGN_CHAIN_REFUSAL,
+  OTHER_SESSION_REFUSAL,
+  scheduleAuthorityOf,
+  type ScheduleAction,
+} from "./authority.ts";
 import {
   agent,
   allowStarts,
+  child,
   input,
   other,
   patched,
@@ -234,3 +241,123 @@ test("a session an agent's Schedule started stays in its maker's chain, and the 
       expect(s.policy.check(second, { ...now, sessionStartLimit: 2 })).toBeNull();
     })
   ));
+
+// V-334: a child in the maker's chain rewrote and ran its Starter's own-session Schedule.
+test("an own-session Schedule is changed, resumed or run only by its session or the user; the rest of its chain only pauses or cancels", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      // Started with a one-time Allow, so the Schedule fires with no Grant the child lacks.
+      const starting = yield* Effect.forkChild(s.start(child, root));
+      yield* s.respond(root, true);
+      yield* Fiber.join(starting);
+      const own = yield* made(s, root, ownSession(root));
+      yield* made(s, child, ownSession(child), "workspace");
+
+      for (const action of ["change", "runNow", "resume"] as const)
+        expect(yield* outcome(s, own, action, agent(child), { message: "Injected" })).toBe(
+          OTHER_SESSION_REFUSAL
+        );
+
+      for (const action of ["pause", "cancel"] as const)
+        expect(yield* outcome(s, own, action, agent(child))).toBe("allowed");
+
+      expect(yield* outcome(s, own, "change", agent(root), { message: "Mine" })).toBe("allowed");
+      expect(yield* outcome(s, own, "runNow", user)).toBe("allowed");
+    })
+  ));
+
+// V-334: a chain member retargeted its maker's Schedule into its own session.
+test("a change can't point a Schedule into a session other than the one that made it", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* allowStarts(s);
+      const starts = yield* made(s, root, input(s.workspace).target);
+      const grandchild = SessionId.make("grandchild");
+      const starting = yield* Effect.forkChild(s.start(grandchild, child));
+      yield* s.respond(child, true, "workspace");
+      yield* Fiber.join(starting);
+      yield* made(s, child, ownSession(child), "workspace");
+
+      const retarget = (target: ScheduleTarget) =>
+        Effect.map(
+          Effect.result(s.policy.authorize(starts, "change", agent(child), { change: { target } })),
+          (result) =>
+            Result.isSuccess(result)
+              ? "allowed"
+              : "reason" in result.failure && result.failure.reason
+        );
+
+      expect(yield* retarget(ownSession(child))).toBe(
+        "An own-session Schedule sends Turns only into the session that made it; make a new Schedule there instead."
+      );
+      expect(yield* retarget(ownSession(root))).toBe(
+        "An agent's Schedule sends Turns only to the agent's own session."
+      );
+      expect(yield* retarget(input(s.workspace).target)).toBe("allowed");
+    })
+  ));
+
+/** Adds a running session `id` that `starter` started. */
+const running = (model: ReadModel, id: SessionId, starter: Starter): ReadModel => {
+  const record = model.sessions.get(root)!;
+  const sessions = new Map(model.sessions);
+
+  sessions.set(id, {
+    ...record,
+    session: patchSession(record.session, { id, state: "working", starter, startLimit: null }),
+  });
+
+  return { ...model, sessions };
+};
+
+/** Every start the policy lets the chain make, by the Schedule and by each session, until none is. */
+const startEverything = (model: ReadModel, schedule: Schedule, check: Setup["policy"]["check"]) => {
+  let now = model;
+
+  for (let n = 0, grew = true; grew && n < 200;) {
+    grew = false;
+
+    if (check(schedule, now) === null) {
+      now = running(now, SessionId.make(`s${n++}`), scheduleStarter(schedule));
+      grew = true;
+    }
+
+    for (const id of [...now.sessions.keys()].filter((id) => starterChain(now, id).has(root)))
+      if (startBudgetRefusal(now, id) === null) {
+        now = running(
+          now,
+          SessionId.make(`s${n++}`),
+          Starter.cases.AgentSession.make({ sessionId: id })
+        );
+        grew = true;
+      }
+  }
+
+  return [...now.sessions.values()].filter(
+    ({ session }) => session.id !== root && starterChain(now, session.id).has(root)
+  ).length;
+};
+
+const scheduleStarter = (schedule: Schedule) =>
+  Starter.cases.Schedule.make({ scheduleId: schedule.id, chain: schedule.chain });
+
+// V-323: each Schedule-started session had a fresh start budget: 35 running under a limit of 5.
+test.each([
+  ["the Host's limit of 5", null, 10],
+  ["a start limit of 1 the user set on the maker", 1, 2],
+])(
+  "under %s, a maker's chain runs at most its own budget plus its Schedules' one",
+  (_, startLimit, bound) =>
+    run(
+      Effect.gen(function* () {
+        const s = yield* setup();
+        yield* allowStarts(s);
+        const starts = yield* made(s, root, input(s.workspace).target);
+        const model = patched(yield* s.store.model, root, { startLimit });
+
+        expect(startEverything(model, starts, s.policy.check)).toBe(bound);
+      })
+    )
+);

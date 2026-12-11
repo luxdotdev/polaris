@@ -437,6 +437,41 @@ describe("commands", () => {
     expect(refuses(ScheduleCreateInput, { ...create, scheduleId })).toBe(false);
   });
 
+  /** A new-session target whose Worktree starts at `baseRef`. */
+  const basedOn = (baseRef: string) =>
+    wire(`{
+      "_tag": "NewSession",
+      "start": {
+        "harness": "claude",
+        "model": null,
+        "effort": null,
+        "permissionMode": "supervised",
+        "placement": { "_tag": "NewWorktree", "baseRef": ${JSON.stringify(baseRef)} }
+      }
+    }`);
+
+  test.each([
+    ["an option", "--lock"],
+    ["a short option", "-f"],
+    ["a range", "main..evil"],
+    ["a reflog selector", "main@{1}"],
+    ["a control character", "main\nx"],
+    ["a space", "main x"],
+    ["a component starting with a dot", "refs/.hidden"],
+    ["a .lock ref", "main.lock"],
+    ["an empty ref", ""],
+  ])("a Worktree base ref git could misread is refused: %s (V-335)", (_, baseRef) => {
+    expect(refuses(ScheduleCreateInput, { ...create, target: basedOn(baseRef) })).toBe(true);
+    expect(refuses(ScheduleChangeInput, { scheduleId: "s2", target: basedOn(baseRef) })).toBe(true);
+  });
+
+  test.each([["main"], ["origin/main"], ["HEAD"], ["v1.2.0"], ["0123abcd"]])(
+    "a Worktree base ref %s is taken",
+    (baseRef) => {
+      expect(refuses(ScheduleCreateInput, { ...create, target: basedOn(baseRef) })).toBe(false);
+    }
+  );
+
   test("a change is held to the same grace and message bounds", () => {
     expect(refuses(ScheduleChangeInput, { scheduleId: "s2", graceSeconds: 31_622_400 })).toBe(
       false

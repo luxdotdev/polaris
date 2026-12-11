@@ -502,19 +502,35 @@ export const NewScheduleId = ScheduleId.check(
   })
 );
 
+/**
+ * A base ref git reads as a ref name, never an option: `git check-ref-format`'s rules with one
+ * level allowed (`HEAD`, a commit, `origin/main`), and no leading `-`.
+ */
+export const isScheduleBaseRef = (ref: string): boolean =>
+  ref.length > 0 &&
+  ref.length <= SCHEDULE_PATH_MAX &&
+  !ref.startsWith("-") &&
+  ref !== "@" &&
+  // oxlint-disable-next-line no-control-regex -- git refuses control characters in a ref name.
+  !/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|^\/|\/$|\.$/.test(ref) &&
+  ref.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
+
 const placementWithin = (placement: SchedulePlacement) =>
   Match.valueTags(placement, {
     InPlace: () => true,
-    NewWorktree: ({ baseRef }) => (baseRef ?? "").length <= SCHEDULE_PATH_MAX,
+    NewWorktree: ({ baseRef }) => baseRef === null || isScheduleBaseRef(baseRef),
     ExistingWorktree: ({ path }) => path.length <= SCHEDULE_PATH_MAX,
   });
 
-/** A target whose Worktree base ref or path fits `SCHEDULE_PATH_MAX`. */
+/** A target whose Worktree base ref is a ref name and whose path fits `SCHEDULE_PATH_MAX`. */
 const TargetInput = ScheduleTarget.check(
   Schema.makeFilter(
     (target) =>
       !Predicate.isTagged(target, "NewSession") || placementWithin(target.start.placement),
-    { description: "a Worktree base ref or path of at most 4096 characters" }
+    {
+      description:
+        "a Worktree base ref git reads as a ref name (no leading -), or a path of at most 4096 characters",
+    }
   )
 );
 

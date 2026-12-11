@@ -139,7 +139,8 @@ const worktreeAddArgs = async (options: CreateWorktreeOptions): Promise<Array<st
   return exists
     ? // An existing branch is checked out as-is (git refuses if it is checked out elsewhere).
       ["worktree", "add", path, branch]
-    : ["worktree", "add", "-b", branch, path, ...(baseRef === null ? [] : [baseRef])];
+    : // After `--`, git reads the path and base ref as arguments, never as options.
+      ["worktree", "add", "-b", branch, "--", path, ...(baseRef === null ? [] : [baseRef])];
 };
 
 export const createWorktree = async (options: CreateWorktreeOptions): Promise<WorktreeInfo> => {

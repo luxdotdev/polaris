@@ -34,8 +34,11 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 ## Firing
 
 - A NewSession Schedule starts an Agent Session with its saved start options and Starter
-  `Schedule`; it spends the running budget its maker's chain's Schedules share, not the maker's
-  own start budget. If any session the Schedule
+  `Schedule`; it spends the running budget its maker's chain's Schedules share (each chain
+  session's own start limit caps it), not the maker's own start budget. Its own starts spend the
+  maker's chain's start budget, so a chain runs at most that budget plus its Schedules' one. A
+  Worktree base ref is a ref name, never a leading `-`, and reaches `git worktree add` after
+  `--`. If any session the Schedule
   started is still Working, the occurrence is skipped as `overlap`.
 - Before a firing is sent and again inside the Engine commit that starts or queues its Turn, the
   scheduler checks the Schedule is unchanged (and, for the rule's own firing, still due), the
@@ -66,7 +69,9 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   automatic firing (including one still pending), and an edit that reopens a done Schedule is held to the agent limit.
 - `authority.ts` decides who acts. Outside a Schedule's maker's Starter chain, even with the
   `schedule` Grant at Workspace scope, an agent may only pause or cancel it; change, resume and
-  run now are the maker's chain's or the user's (`FOREIGN_CHAIN_REFUSAL`). A Schedule the user
+  run now are the maker's chain's or the user's (`FOREIGN_CHAIN_REFUSAL`). An own-session
+  Schedule is its session's: the rest of the chain may only pause or cancel it
+  (`OTHER_SESSION_REFUSAL`), and no change points a Schedule into another session. A Schedule the user
   paused is resumed or run only by the user, and paused Schedules count against the agent limit.
   A firing's sessions carry the maker's chain (`Starter.Schedule.chain`) and share one running
   budget per chain. `withheld.ts` refuses a pair of running paired Sweeps and an Inspector.
