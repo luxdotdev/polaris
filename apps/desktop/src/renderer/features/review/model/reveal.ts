@@ -4,7 +4,7 @@
  * so a remounted pane or another Review never replays an old request.
  */
 import { createMachineStore } from "@polaris/view-state";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 
 /** Asks the diff to show a place: the file opens and scrolls there. */
@@ -38,6 +38,18 @@ const mine =
       ? { target, context: target === "idle" ? { request: null } : context }
       : undefined;
 
+/** The user picked a file: a pending reveal of another file is dropped, so it never scrolls later. */
+const pickedOther = ({
+  context,
+  event,
+}: {
+  readonly context: RevealContext;
+  readonly event: { readonly path: string };
+}) =>
+  context.request !== null && context.request.path !== event.path
+    ? { target: "idle" as const, context: { request: null } }
+    : undefined;
+
 export const revealMachine = createMachine({
   id: "reveal",
   schemas: {
@@ -46,6 +58,7 @@ export const revealMachine = createMachine({
       reveal: types<{ readonly request: RevealRequest }>(),
       opened: types<{ readonly nonce: number }>(),
       scrolled: types<{ readonly nonce: number }>(),
+      picked: types<{ readonly path: string }>(),
     },
   },
   context: { request: null },
@@ -53,9 +66,11 @@ export const revealMachine = createMachine({
   states: {
     idle: { on: { reveal: ask } },
     /** The file may be closed, folded or (list-only) not shown: the model opens it. */
-    asked: { on: { reveal: ask, opened: mine("opened"), scrolled: mine("idle") } },
+    asked: {
+      on: { reveal: ask, opened: mine("opened"), scrolled: mine("idle"), picked: pickedOther },
+    },
     /** Open: the diff scrolls once the file is drawn and expanded. */
-    opened: { on: { reveal: ask, scrolled: mine("idle") } },
+    opened: { on: { reveal: ask, scrolled: mine("idle"), picked: pickedOther } },
   },
 });
 
@@ -80,6 +95,16 @@ export const openReveals = (subjectKey: string) => {
     if (owner === subjectKey) owner = null;
     reveals.forget(subjectKey);
   };
+};
+
+/**
+ * Takes reveals for the open Review whatever its diff is doing, so one asked while it loads
+ * runs once it's ready; dropped when the Review closes.
+ */
+export const useRevealOwner = (subjectKey: string) => {
+  useEffect(() => {
+    return openReveals(subjectKey);
+  }, [subjectKey]);
 };
 
 /** The request this Review still has to open (`asked`) or scroll to (`opened`); null when none. */

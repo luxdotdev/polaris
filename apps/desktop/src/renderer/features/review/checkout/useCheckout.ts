@@ -10,7 +10,7 @@ import { useApp } from "../../../shell/hooks.ts";
 import { usePulls } from "../../pulls/store.ts";
 import { send } from "../../session/dispatch.ts";
 import { refreshPullDetail, useLoadedPullDetail, usePullDetailState } from "../data/pullDetail.ts";
-import { askedBefore } from "../data/autoCheckout.ts";
+import { useCheckoutAsk } from "../data/autoCheckout.ts";
 import { checkoutInputOf, checkoutViewOf } from "../model/checkoutView.ts";
 import { checkoutsOf } from "../data/source.ts";
 import type { Held } from "./actions.ts";
@@ -107,6 +107,7 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
   const removed = useCheckoutMemory((s) => s.removed[pullName(pull)] ?? null);
   const detail = useLoadedPullDetail(pull);
   const detailState = usePullDetailState(pull);
+  const ask = useCheckoutAsk(pull);
 
   const found = useMemo(() => checkoutsOf(pull, models), [pull, models]);
   const chosen = found.find((f) => f.hostKey === lastHostKey) ?? found[0] ?? null;
@@ -154,7 +155,7 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
         places,
         lastHost: lastHostKey,
         connected,
-        alreadyAsked: askedBefore(pull),
+        ask,
       })
     ),
     labelOf: (key) => labelOf(key) ?? key,

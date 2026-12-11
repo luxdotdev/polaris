@@ -4,7 +4,12 @@ import { expect, test } from "bun:test";
 import { Subjects } from "../../../commands.ts";
 import type { CheckoutWait } from "../data/source.ts";
 import { chipView } from "../checkout/model/chip.ts";
-import { type CheckoutInput, CheckoutView, checkoutViewOf } from "./checkoutView.ts";
+import {
+  type CheckoutAsk,
+  type CheckoutInput,
+  CheckoutView,
+  checkoutViewOf,
+} from "./checkoutView.ts";
 
 const checkout = (state: "fetching" | "blocked") =>
   new ReviewCheckout({
@@ -47,7 +52,12 @@ const domains = {
   detail: ["loading", "open", "closed", "merged", "failed"],
   place: [null, north, south],
   lastHost: [null, "south"],
-  alreadyAsked: [false, true],
+  ask: [
+    { kind: "none" },
+    { kind: "sent", hostKey: "south" },
+    { kind: "seen" },
+    { kind: "refused" },
+  ] satisfies ReadonlyArray<CheckoutAsk>,
 } as const;
 
 test("only an open, unasked pull request with a connected Host checks out on its own", () => {
@@ -59,7 +69,7 @@ test("only an open, unasked pull request with a connected Host checks out on its
       input.wait.hosts.length > 0 &&
       input.detail === "open" &&
       input.place !== null &&
-      !input.alreadyAsked;
+      input.ask.kind === "none";
 
     expect(CheckoutView.$is("AutoCheckout")(view)).toBe(auto);
   });
@@ -73,6 +83,24 @@ test("it waits for a Host only when an open pull request has nowhere connected t
     expect([input.detail, input.place]).toEqual(["open", null]);
     // It names the Host it would check out on first: the last used, else the first listed.
     expect(view.hostKey).toBe(input.lastHost ?? "north");
+  });
+});
+
+test("an ask the Host hasn't answered checks out on the asked Host, never says it was removed", () => {
+  forEveryCombination(domains, (input) => {
+    const view = checkoutViewOf(input);
+    const removed = CheckoutView.$is("NotCheckedOut")(view) && view.reason === "removed";
+
+    // Only a checkout the Host once showed can have been removed.
+    if (removed) expect(input.ask.kind).toBe("seen");
+
+    if (
+      input.ask.kind !== "sent" ||
+      !CheckoutView.$is("AutoCheckout")(checkoutViewOf({ ...input, ask: { kind: "none" } }))
+    )
+      return;
+
+    expect(view).toEqual(CheckoutView.CheckingOut({ hostKey: input.ask.hostKey }));
   });
 });
 
@@ -110,7 +138,9 @@ test("the chip and the placeholder never contradict each other without a checkou
     const chip = chipWithoutCheckout(input);
 
     expect(chip.kind === "waiting").toBe(CheckoutView.$is("WaitingForHost")(view));
-    expect(chip.kind === "checking-out").toBe(CheckoutView.$is("AutoCheckout")(view));
+    expect(chip.kind === "checking-out").toBe(
+      CheckoutView.$is("AutoCheckout")(view) || CheckoutView.$is("CheckingOut")(view)
+    );
     expect(chip.kind === "none").toBe(CheckoutView.$is("NoWorkspace")(view));
 
     if (chip.kind === "waiting" && CheckoutView.$is("WaitingForHost")(view))
