@@ -138,6 +138,27 @@ test("an outcome from elsewhere closes the Deny field and drops its draft", asyn
   await waitFor(() => expect(deny()).toMatchObject({ open: false, draft: "" }));
 });
 
+test("a Deny draft goes when the last view of its card closes, the request still pending (V-386)", async () => {
+  const request = fixtureWriteApproval();
+  const key = hostApprovalKey("local", request);
+
+  openDeny(key);
+  const first = render(card(request));
+  const second = render(card(request));
+
+  fireEvent.change(screen.getAllByRole("textbox")[0] ?? document.body, {
+    target: { value: "sentinel: pasted by mistake" },
+  });
+  first.unmount();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+
+  // Another view still shows it: the draft stays.
+  expect(denyStore.getState()[key]?.draft).toBe("sentinel: pasted by mistake");
+
+  second.unmount();
+  await waitFor(() => expect(key in denyStore.getState()).toBe(false));
+});
+
 test("asking for a Deny reason while Run is in flight never shows Denying", async () => {
   const release = holdDispatch();
   const request = fixtureWriteApproval();

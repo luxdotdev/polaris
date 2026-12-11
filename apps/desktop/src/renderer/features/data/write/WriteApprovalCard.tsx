@@ -33,7 +33,7 @@ import {
   sentOf,
   useAnswer,
 } from "./answer.ts";
-import { closeDeny, forgetDeny, openDeny, setDenyDraft, useDeny } from "./deny.ts";
+import { closeDeny, forgetDeny, openDeny, setDenyDraft, useDeny, useDenyLifetime } from "./deny.ts";
 import {
   DENY_PROMPT,
   type DataWrite,
@@ -280,6 +280,8 @@ export const WriteApprovalCard = ({
 }: WriteApprovalCardProps) => {
   const key = hostApprovalKey(hostKey, request);
   const deny = useDeny(key);
+
+  useDenyLifetime(key);
   const answer = useAnswer(key);
   const shown = useShownApproval(key);
 
