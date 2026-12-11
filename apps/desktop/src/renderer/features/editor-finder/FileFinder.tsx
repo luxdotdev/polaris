@@ -12,6 +12,7 @@ import {
   CommandItem,
   CommandList,
 } from "@polaris/ui";
+import { askAnswer, askFor, askStart } from "@polaris/view-state";
 import { useEffect, useState } from "react";
 import { useCommands } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
@@ -26,36 +27,40 @@ import {
   rowOf,
   type FinderRow,
 } from "./model.ts";
+import { FinderView, finderLine, finderViewOf, type PathAsk, type PathQuery } from "./views.ts";
 import { closeFileFinder, openFileFinder, useFinder, useRecent } from "./store.ts";
 
-type Search =
-  | { readonly kind: "idle" }
-  | { readonly kind: "ready"; readonly query: string; readonly paths: ReadonlyArray<string> }
-  | { readonly kind: "failed"; readonly message: string };
-
-/** The latest query's hits; an answer to an older query is dropped. */
-const useSearch = (scope: Scope, text: string): Search => {
-  const [search, setSearch] = useState<Search>({ kind: "idle" });
+/** The view for what is typed now; an answer to other text never lands (04-3). */
+const useSearch = (scope: Scope, text: string): FinderView => {
+  const query: PathQuery = { hostKey: scope.hostKey, root: scope.root, text };
+  const [ask, setAsk] = useState<PathAsk>(() => askStart(query));
 
   useEffect(() => {
     if (text === "") return undefined;
+    const asked: PathQuery = { hostKey: scope.hostKey, root: scope.root, text };
     let current = true;
 
     void polaris()
       .request("files.searchPaths", {
-        hostKey: scope.hostKey,
-        root: scope.root,
+        hostKey: asked.hostKey,
+        root: asked.root,
         query: text,
         limit: RESULT_LIMIT,
       })
       .then((result) => {
         if (!current) return;
 
-        setSearch(
-          result.ok
-            ? { kind: "ready", query: text, paths: result.value.map((hit) => hit.path) }
-            : { kind: "failed", message: result.error.message }
-        );
+        setAsk((s) => {
+          const mine = askFor(s, asked);
+
+          return askAnswer(
+            mine,
+            mine.ask,
+            result.ok
+              ? { ok: true, value: result.value.map((hit) => hit.path) }
+              : { ok: false, error: result.error.message }
+          );
+        });
       });
 
     return () => {
@@ -63,7 +68,7 @@ const useSearch = (scope: Scope, text: string): Search => {
     };
   }, [scope.hostKey, scope.root, text]);
 
-  return search;
+  return finderViewOf(query, ask);
 };
 
 const Row = ({ row, onPick }: { readonly row: FinderRow; readonly onPick: () => void }) => (
@@ -77,7 +82,7 @@ const Row = ({ row, onPick }: { readonly row: FinderRow; readonly onPick: () => 
   </CommandItem>
 );
 
-const Results = ({
+export const FileFinderResults = ({
   scope,
   initialQuery,
 }: {
@@ -86,7 +91,7 @@ const Results = ({
 }) => {
   const [raw, setRaw] = useState(initialQuery);
   const query = parseQuery(raw);
-  const search = useSearch(scope, query.text);
+  const view = useSearch(scope, query.text);
   const recent = useRecent(scope.hostKey, scope.workspaceId);
   const open = useOpenInEditor();
 
@@ -95,10 +100,9 @@ const Results = ({
 
   const shownRecent = new Set(recentRows.map((r) => r.path));
 
-  const hits =
-    search.kind === "ready" && query.text !== ""
-      ? search.paths.map((p) => rowOf(near(p))).filter((r) => !shownRecent.has(r.path))
-      : [];
+  const hits = FinderView.$is("Hits")(view)
+    ? view.paths.map((p) => rowOf(near(p))).filter((r) => !shownRecent.has(r.path))
+    : [];
 
   const pick = (row: FinderRow) => {
     closeFileFinder();
@@ -122,13 +126,7 @@ const Results = ({
         data-testid="finder-input"
       />
       <CommandList aria-label="Files">
-        <CommandEmpty>
-          {search.kind === "failed"
-            ? search.message
-            : query.text === ""
-              ? "No recent files"
-              : "No files match"}
-        </CommandEmpty>
+        <CommandEmpty>{finderLine(view)}</CommandEmpty>
         {recentRows.length === 0 ? null : (
           <CommandGroup heading="Recent">
             {recentRows.map((row) => (
@@ -179,7 +177,7 @@ export const FileFinder = () => {
       title="Go to file"
       description={`Go to a file in ${scope.name}`}
     >
-      <Results scope={scope} initialQuery={initialQuery} />
+      <FileFinderResults scope={scope} initialQuery={initialQuery} />
     </CommandDialog>
   );
 };

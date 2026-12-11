@@ -5,7 +5,7 @@
  */
 import { EmptyState, PixelFolderIcon } from "@polaris/ui";
 import { BinaryViewer } from "../viewers/BinaryViewer.tsx";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useCommands, useConnection, useShellActions } from "../../../shell/hooks.ts";
 import { bannerFor, type BannerAction } from "../model/banner.ts";
 import { fileKey, workspaceKey } from "../model/drafts.ts";
@@ -36,6 +36,8 @@ import { RefactorPreview } from "./RefactorPreview.tsx";
 import { RefactorRecovery } from "./RefactorRecovery.tsx";
 import { CodeHost } from "./CodeHost.tsx";
 import { Compare } from "./Compare.tsx";
+import { Body, fileBodyOf } from "./fileBody.ts";
+import { useCompare } from "./compare.ts";
 import { FileNotice } from "./FileNotice.tsx";
 import { tabEntries } from "./tabMenu.ts";
 import { Tabs } from "./Tabs.tsx";
@@ -195,8 +197,12 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
   useEffect(() => {
     return bindOriginNavigation(selectSession);
   }, [selectSession]);
-  const [comparing, setComparing] = useState(false);
   const theirs = theirsOf(buffer);
+
+  const { comparing, toggle: toggleCompare } = useCompare(
+    active === null ? null : fileKey(hostKey, active),
+    theirs
+  );
 
   const agent = useEditor((s) =>
     active === null ? null : (s.agentEdits[workspaceKey(hostKey, workspaceId)]?.get(active) ?? null)
@@ -211,10 +217,6 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     if (active !== null && buffer === null) loadTab(hostKey, workspaceId, active);
   }, [hostKey, workspaceId, active, buffer]);
 
-  useEffect(() => {
-    if (theirs === null) setComparing(false);
-  }, [theirs]);
-
   useEditorCommands(hostKey, workspaceId, active, current, extraTabs);
   useOpenChanges(hostKey, workspaceId, active);
   useLanguageNavigationCommands();
@@ -225,7 +227,7 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     if (active === null) return;
 
     const run: Record<BannerAction, () => void> = {
-      compare: () => setComparing((c) => !c),
+      compare: toggleCompare,
       "keep-mine": () => keepMyEdits(hostKey, active),
       "take-theirs": () => takeDiskVersion(hostKey, active),
       close: () => closeActiveTab(hostKey, workspaceId),
@@ -274,12 +276,52 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
 
   const file = (path: string) => {
     const banner = buffer === null ? null : bannerFor(buffer, hostLabel);
-    const ready = buffer?.status.kind === "ready";
+    const key = fileKey(hostKey, path);
+    const close = () => closeActiveTab(hostKey, workspaceId);
 
-    const mine =
-      comparing && theirs !== null
-        ? (viewOf(fileKey(hostKey, path))?.state.sliceDoc() ?? "")
-        : null;
+    const shown = fileBodyOf({
+      status: buffer?.status.kind ?? "none",
+      rendered: rendered ?? false,
+      comparing,
+      agent: agent !== null,
+      banner: banner !== null,
+    });
+
+    const body = Body.$match(shown.body, {
+      Binary: () =>
+        buffer?.status.kind === "binary" ? (
+          <BinaryViewer hostKey={hostKey} path={path} status={buffer.status} onClose={close} />
+        ) : null,
+      Notice: () => <FileNotice buffer={buffer} path={path} onClose={close} />,
+      // Your text as it is when Compare opens; the code area is gone meanwhile, so it can't change.
+      Compare: () =>
+        theirs === null || buffer === null ? null : (
+          <Compare
+            mine={viewOf(key)?.state.sliceDoc() ?? ""}
+            theirs={theirs}
+            language={buffer.language}
+          />
+        ),
+      Markdown: () => (
+        <MarkdownBuffer
+          key={JSON.stringify([hostKey, path, epoch, connectionState])}
+          ready
+          document={document}
+          epoch={epoch}
+          connectionState={connectionState}
+          bufferKey={key}
+          hostLabel={hostLabel}
+        />
+      ),
+      Code: () => (
+        <>
+          <EditorTrust hostKey={hostKey} workspaceId={workspaceId} path={path} />
+          <EditorMenu hostKey={hostKey} workspaceId={workspaceId} root={root} path={path}>
+            <CodeHost bufferKey={key} ready focus />
+          </EditorMenu>
+        </>
+      ),
+    });
 
     return (
       <section aria-label="Editor" className={PANE_CLASS} data-testid="editor-pane">
@@ -294,63 +336,27 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
           connectionState={connectionState}
           locked={tabs.find((t) => t.id === activeId)?.locked ?? false}
         />
-        {agent === null || rendered ? (
+        {shown.strip === "agent" && agent !== null ? (
+          <AgentStrip hostKey={hostKey} edit={agent} />
+        ) : (
           <Breadcrumbs
             hostKey={hostKey}
             path={path}
             root={root}
             outside={fileTabs.find((t) => t.path === path)?.outside ?? false}
           />
-        ) : (
-          <AgentStrip hostKey={hostKey} edit={agent} />
         )}
         <RefactorRecovery hostKey={hostKey} root={root} />
-        {banner === null ? (
+        {shown.decision === "banner" && banner !== null ? (
+          <Banner banner={banner} comparing={comparing} onAction={onAction} />
+        ) : (
           <TrustBanner
             key={`${hostKey}/${workspaceId}`}
             hostKey={hostKey}
             workspaceId={workspaceId}
           />
-        ) : (
-          <Banner banner={banner} comparing={comparing} onAction={onAction} />
         )}
-        {mine !== null && theirs !== null && buffer !== null ? (
-          <Compare mine={mine} theirs={theirs} language={buffer.language} />
-        ) : null}
-        <div className={mine === null ? "relative flex min-h-0 flex-1 flex-col" : "hidden"}>
-          <FileSurface
-            buffer={buffer}
-            hostKey={hostKey}
-            path={path}
-            onClose={() => closeActiveTab(hostKey, workspaceId)}
-          >
-            {rendered ? null : (
-              <EditorTrust hostKey={hostKey} workspaceId={workspaceId} path={path} />
-            )}
-            {ready ? null : (
-              <FileNotice
-                buffer={buffer}
-                path={path}
-                onClose={() => closeActiveTab(hostKey, workspaceId)}
-              />
-            )}
-            {rendered ? (
-              <MarkdownBuffer
-                key={JSON.stringify([hostKey, path, epoch, connectionState])}
-                ready={ready}
-                document={document}
-                epoch={epoch}
-                connectionState={connectionState}
-                bufferKey={fileKey(hostKey, path)}
-                hostLabel={hostLabel}
-              />
-            ) : (
-              <EditorMenu hostKey={hostKey} workspaceId={workspaceId} root={root} path={path}>
-                <CodeHost bufferKey={fileKey(hostKey, path)} ready={ready} focus />
-              </EditorMenu>
-            )}
-          </FileSurface>
-        </div>
+        <div className="relative flex min-h-0 flex-1 flex-col">{body}</div>
         {rendered ? null : <LanguagePanel hostKey={hostKey} path={path} />}
         <RenameField />
         <SymbolSearch />
@@ -372,22 +378,3 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     />
   );
 };
-
-const FileSurface = ({
-  buffer,
-  hostKey,
-  path,
-  onClose,
-  children,
-}: {
-  readonly buffer: BufferView | null;
-  readonly hostKey: string;
-  readonly path: string;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) =>
-  buffer?.status.kind === "binary" ? (
-    <BinaryViewer hostKey={hostKey} path={path} status={buffer.status} onClose={onClose} />
-  ) : (
-    children
-  );
