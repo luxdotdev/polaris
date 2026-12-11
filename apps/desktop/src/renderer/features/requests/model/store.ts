@@ -6,7 +6,7 @@ import type { Send } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Draft } from "./draft.ts";
-import { clearSessionSends } from "./send.ts";
+import { clearSessionSends, moveSends, sendKey } from "./send.ts";
 import { type RequestsSessionKey, sessionString } from "./session.ts";
 
 export type RequestTab = "params" | "headers" | "body" | "auth";
@@ -27,7 +27,7 @@ export interface RequestsView {
   readonly sidebar: SidebarView;
   /** File groups the user closed. */
   readonly closed: Readonly<Record<string, true>>;
-  /** Sends picked from the send log (or seeded by previews), keyed by Request. */
+  /** Sends picked from the send log (or seeded by previews), keyed by the Request's `sendKey`. */
   readonly picked: Readonly<Record<string, Send>>;
 }
 
@@ -74,13 +74,18 @@ export const openRequest = (at: RequestsSessionKey, key: string | null) =>
 export const setDraft = (at: RequestsSessionKey, key: string, draft: Draft) =>
   update(at, (view) => ({ drafts: { ...view.drafts, [key]: draft } }));
 
-/** Forgets a draft; `moveTo` reopens what was open under the key it was saved as. */
-export const dropDraft = (at: RequestsSessionKey, key: string, moveTo?: string) =>
+/**
+ * Forgets a draft; `moveTo` reopens what was open under the key it was saved as, and its sends
+ * (in flight, answered or picked) move with it.
+ */
+export const dropDraft = (at: RequestsSessionKey, key: string, moveTo?: string) => {
+  if (moveTo !== undefined) moveSends(at, key, moveTo);
   update(at, (view) => {
     const { [key]: _gone, ...drafts } = view.drafts;
 
     return { drafts, open: view.open === key && moveTo !== undefined ? moveTo : view.open };
   });
+};
 
 let next = 0;
 
@@ -109,25 +114,28 @@ export const toggleFile = (at: RequestsSessionKey, path: string) =>
     return { closed: wasClosed === true ? rest : { ...rest, [path]: true } };
   });
 
-export const pickedSend = (at: RequestsSessionKey, requestKey: string): Send | null => {
+/** The Send picked for a `sendKey` slot, else the fallback seeded before a Request was open. */
+export const pickedSend = (at: RequestsSessionKey, slot: string): Send | null => {
   const view = read(at);
 
-  return view.picked[requestKey] ?? view.picked[ANY_REQUEST] ?? null;
+  return view.picked[slot] ?? view.picked[ANY_REQUEST] ?? null;
 };
 
 export const setPickedSend = (at: RequestsSessionKey, requestKey: string, latest: Send) =>
-  update(at, (view) => ({ picked: { ...view.picked, [requestKey]: latest } }));
+  update(at, (view) => ({ picked: { ...view.picked, [sendKey(at, requestKey)]: latest } }));
 
-export const clearPickedSend = (at: RequestsSessionKey, requestKey: string) =>
+export const clearPickedSend = (at: RequestsSessionKey, slot: string) =>
   update(at, (view) => {
-    if (view.picked[requestKey] === undefined && view.picked[ANY_REQUEST] === undefined) return {};
-    const { [requestKey]: _gone, [ANY_REQUEST]: _any, ...picked } = view.picked;
+    if (view.picked[slot] === undefined && view.picked[ANY_REQUEST] === undefined) return {};
+    const { [slot]: _gone, [ANY_REQUEST]: _any, ...picked } = view.picked;
 
     return { picked };
   });
 
 /** Seeds a Send for the currently open Request (used by previews and the send log). */
 export const setLatestSend = (at: RequestsSessionKey, latest: Send, requestKey?: string) =>
-  update(at, (view) => ({
-    picked: { ...view.picked, [requestKey ?? view.open ?? ANY_REQUEST]: latest },
-  }));
+  update(at, (view) => {
+    const key = requestKey ?? view.open;
+
+    return { picked: { ...view.picked, [key === null ? ANY_REQUEST : sendKey(at, key)]: latest } };
+  });

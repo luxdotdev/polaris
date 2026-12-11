@@ -296,3 +296,40 @@ test("a send in flight belongs to its Request and survives a remount (08-1)", as
     expect(screen.getByTestId("requests-send-pane").textContent).toContain("200 OK")
   );
 });
+
+test("saving under a new name mid-send keeps the send: Send stays off, then shows its answer (08-1)", async () => {
+  const { api, calls } = recorded();
+  let finish: (() => void) | null = null;
+
+  const delayed: RequestsApi = {
+    ...api,
+    send: (at, input) => {
+      const answer = api.send(at, input);
+
+      return new Promise((resolve) => {
+        finish = () => void answer.then(resolve);
+      });
+    },
+  };
+
+  const { commands } = mount(delayed);
+
+  fireEvent.click(await waitFor(() => row("Mark paid")));
+  act(() => void commands.run("requests.send"));
+  fireEvent.change(screen.getByTestId("requests-name"), { target: { value: "Settle invoice" } });
+  await act(async () => void commands.run("requests.save"));
+  await waitFor(() => expect(row("Settle invoice")).toBeTruthy());
+
+  expect(commands.enabled("requests.send")).toBe(false);
+  act(() => void commands.run("requests.send"));
+  expect(calls.sends).toHaveLength(1);
+
+  await act(async () => {
+    finish?.();
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("requests-send-pane").textContent).toContain("200 OK")
+  );
+  expect(commands.enabled("requests.send")).toBe(true);
+});

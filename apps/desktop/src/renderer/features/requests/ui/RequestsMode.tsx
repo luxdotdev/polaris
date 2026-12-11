@@ -12,6 +12,7 @@ import { useSelection } from "../../../shell/hooks.ts";
 import { useRequestsSnapshot, useVariables } from "../data/hooks.tsx";
 import { useRequestsUnavailable } from "../model/availability.ts";
 import { type Draft, NEW_REQUEST_FILE } from "../model/draft.ts";
+import { sendKey } from "../model/send.ts";
 import { shownSend } from "../model/sendAction.ts";
 import type { RequestsSessionKey } from "../model/session.ts";
 import { openNewDraft, setEnvironment } from "../model/store.ts";
@@ -149,7 +150,7 @@ const Workbench = (slot: RequestsSlotProps) => {
               <SendPane
                 {...slot}
                 requestKey={open.key}
-                latest={shownSend(view, actions.sendSnap, open.key)}
+                latest={shownSend(view, actions.sendSnap, sendKey(at, open.key))}
                 sending={actions.sending}
               />
             </div>
