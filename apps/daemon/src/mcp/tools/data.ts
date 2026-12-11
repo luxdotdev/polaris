@@ -345,7 +345,7 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
                 ...(approvalId === undefined ? undefined : { approvalId }),
               }),
             (value, known) => {
-              const view = queryView(value, known);
+              const view = queryView(value, known, input.sql);
 
               return { ...text([view.text]), structuredContent: view.data };
             },

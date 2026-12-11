@@ -7,7 +7,6 @@ import {
   QueryResult,
   SchemaTree,
   TableDetail,
-  scrubCredentials,
   dataJsonBytes,
   type SessionId,
 } from "@polaris/protocol";
@@ -25,7 +24,7 @@ import { resultChunks } from "./chunks.ts";
 import { isDaemonSource } from "./daemonSources.ts";
 import { resolveReadSource } from "./readSource.ts";
 import { writeQueries } from "./writeQueries.ts";
-import { readParams } from "./writeRedaction.ts";
+import { readParams, scrubLogText } from "./writeRedaction.ts";
 import { type DataAgentContext } from "./approvalRequired.ts";
 import { annotateDescribed, annotateRead, annotateSource } from "./spanAttributes.ts";
 
@@ -114,7 +113,7 @@ export const queries = Effect.gen(function* () {
       id: `q_${crypto.randomUUID()}`,
       checkout: ctx.checkout,
       source: { id: input.source, name: input.source },
-      sql: scrubCredentials(input.sql).slice(0, 32000),
+      sql: scrubLogText(input.sql).slice(0, 32000),
       state: "running",
       author: ctx.author,
       at: new Date().toISOString(),
@@ -131,7 +130,7 @@ export const queries = Effect.gen(function* () {
         ...Schema.decodeUnknownSync(Schema.Struct(QueryLogEntry.fields))(entry),
         source: { id: resolved.source.id, name: resolved.source.name },
         target: sourceKey(resolved.source),
-        sql: scrubCredentials(input.sql, known).slice(0, 32000),
+        sql: scrubLogText(input.sql, known).slice(0, 32000),
       });
 
       if (resolved.source.locality === "local" && dataJsonBytes([...(input.params ?? [])]) < 16000)
@@ -208,7 +207,7 @@ export const queries = Effect.gen(function* () {
               new QueryLogEntry({
                 ...Schema.decodeUnknownSync(Schema.Struct(QueryLogEntry.fields))(entry),
                 state: "failed",
-                error: scrubCredentials(error.message),
+                error: scrubLogText(error.message),
                 elapsedMs: performance.now() - started,
               })
             )
@@ -305,7 +304,7 @@ export const queries = Effect.gen(function* () {
       const ctx = yield* context(input.sessionId);
       const resolved = yield* sources.resolve(input);
 
-      const command = scrubCredentials(input.command, knownCredentials(resolved.connection)).slice(
+      const command = scrubLogText(input.command, knownCredentials(resolved.connection)).slice(
         0,
         32000
       );

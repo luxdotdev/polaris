@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import { compactView, isDumpLine } from "./textViews.ts";
 
 /**
  * Replacing live secrets with a marker: in text, longest secret first in one pass, and in JSON
@@ -203,6 +204,94 @@ const encodedRun = (text: string) => {
   return text.length - start;
 };
 
+const ESC = "\u001b";
+
+/** Length of an escape sequence still open at the end: a lone ESC, or CSI or OSC unfinished. */
+const openEscape = (text: string) => {
+  const at = text.lastIndexOf(ESC);
+
+  if (at < 0 || text.length - at > MAX_HELD_RUN) return 0;
+  const rest = text.slice(at + 1);
+
+  const open =
+    rest === "" ||
+    /^\[[0-?]*[ -/]*$/.test(rest) ||
+    (rest.startsWith("]") && !rest.includes("\u0007"));
+
+  return open ? text.length - at : 0;
+};
+
+/** A complete line of wrapped base64 (`base64`, `openssl base64` wrap at 64 or 76). */
+const BASE64_LINE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
+
+/** A partial last line that may still become a dump or base64 line. */
+const OPEN_LINE = /^[A-Za-z0-9+/=_-]*$/;
+
+/** Length of the trailing block of dump or wrapped base64 lines, which a view reads as one. */
+const lineBlock = (text: string) => {
+  let start = text.length;
+  let lineEnd = text.length;
+  let open = !text.endsWith("\n");
+
+  if (!open) lineEnd--;
+
+  while (lineEnd > 0) {
+    const lineStart = text.lastIndexOf("\n", lineEnd - 1) + 1;
+    const line = text.slice(lineStart, lineEnd).replace(/\r$/, "");
+
+    if (text.length - lineStart > MAX_HELD_RUN) break;
+
+    if (!(isDumpLine(line) || (open ? OPEN_LINE : BASE64_LINE).test(line)) || line === "") break;
+    start = lineStart;
+    open = false;
+    lineEnd = lineStart - 1;
+  }
+
+  return text.length - start;
+};
+
+/** Where the last `wanted` non-whitespace characters start; whitespace doesn't count toward it. */
+const compactWindow = (text: string, wanted: number) => {
+  let from = text.length;
+  let counted = 0;
+
+  while (from > 0 && counted < wanted && text.length - from < MAX_HELD_RUN)
+    if (!/\s/.test(text[--from]!)) counted++;
+
+  return from;
+};
+
+/** Length of a suffix that may begin a secret once whitespace and control sequences are gone. */
+const compactTail = (text: string, forms: ReadonlyArray<string>) => {
+  const longest = Math.max(0, ...forms.map((form) => form.length));
+  const from = compactWindow(text, 16 * longest + 256);
+  const view = compactView(text.slice(from));
+
+  const tail = pendingTail(
+    view.text,
+    forms.map((form) => form.replace(/\s+/g, ""))
+  );
+
+  return tail === 0 ? 0 : text.length - from - view.at[view.text.length - tail]!;
+};
+
+/**
+ * Length of the end of `text` to hold while a secret is live: a suffix that may begin one of
+ * `forms` (also with line breaks and colour codes inside it), an encoded run, an open escape, or
+ * a block of dump or base64 lines that a later line may complete.
+ */
+export const heldTail = (text: string, forms: ReadonlyArray<string>) => {
+  const run = encodedRun(text);
+
+  return Math.max(
+    pendingTail(text, forms),
+    run > MAX_HELD_RUN ? 0 : run,
+    compactTail(text, forms),
+    openEscape(text),
+    lineBlock(text)
+  );
+};
+
 /** The redaction a held tail was checked against, then `next`'s, so a change can't release it. */
 const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedaction | null =>
   held === null || held === next
@@ -227,8 +316,7 @@ export const streamRedactor = (current: () => TextRedaction | null): StreamRedac
 
       if (redaction === null) return combined;
       const redacted = redaction.text(combined);
-      const run = encodedRun(redacted);
-      const tail = Math.max(pendingTail(redacted, redaction.forms), run > MAX_HELD_RUN ? 0 : run);
+      const tail = heldTail(redacted, redaction.forms);
 
       if (tail > 0) held.set(key, { text: redacted.slice(redacted.length - tail), redaction });
 

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { streamRedactor, type TextRedaction } from "./redaction.ts";
+import { masker } from "../requests/record.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
 
 const SECRET = "sk_live_9fQ2xLmT7vB4cZ81";
@@ -98,4 +99,73 @@ test("a held tail stays redacted when the live secrets change before the next de
   live = null;
 
   expect(first + stream.push(["s"], "def1 done\n")).toBe("out: [secret] done\n");
+});
+
+test("a secret with a backslash, quoted or escaped by a shell or repr, is redacted (V-302)", () => {
+  // Real bash 5 and python3 output for each secret, as the commands named print it.
+  const printed: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+    [
+      "P@ss\\w0rd'$x!9",
+      [
+        "P@ss\\\\w0rd\\'\\$x\\!9",
+        `declare -x S="P@ss\\\\w0rd'\\$x!9"`,
+        "+ : 'P@ss\\w0rd'\\''$x!9'",
+        `'P@ss\\w0rd'"'"'$x!9'`,
+        `"P@ss\\\\w0rd'$x!9"`,
+      ],
+    ],
+    ["a\tb'c$d!99", ["$'a\\tb\\'c$d!99'", "+ : $'a\\tb\\'c$d!99'"]],
+  ];
+
+  for (const [secret, outputs] of printed) {
+    const live = sessionRedaction([secret])!;
+    const send = masker([secret]);
+
+    for (const output of outputs) {
+      expect(live.text(output), output).toContain("[secret]");
+      expect(live.text(output), output).not.toContain("w0rd");
+      expect(live.text(output), output).not.toContain("d!99");
+      expect(send.text(output), output).not.toContain("w0rd");
+      expect(send.text(output), output).not.toContain("d!99");
+    }
+  }
+});
+
+test("a secret printed folded, coloured, dumped or in wrapped base64, one line or code per delta, never reaches a Client (V-305, V-297)", () => {
+  const wrapped = Buffer.from(`prefix-padding-${SECRET}-suffix-padding`)
+    .toString("base64")
+    .match(/.{1,16}/g)!
+    .map((line) => `${line}\n`);
+
+  const streams: ReadonlyArray<ReadonlyArray<string>> = [
+    ["sk_live_9f\n", "Q2xLmT7vB4\n", "cZ81\n"],
+    ["sk_\u001b[01;31mli", "ve\u001b[m_9fQ2xLmT7vB4cZ81\n"],
+    ["sk_\u001b[", "31mlive\u001b[m_9fQ2xLmT7vB4cZ81\n"],
+    PRINTED.xxd.split(/(?<=\n)/),
+    PRINTED["hexdump -C"].split(/(?<=\n)/),
+    PRINTED["od -c (GNU)"].split(/(?<=\n)/),
+    wrapped,
+    // Wide gaps: the held window counts characters other than whitespace.
+    ["sk_live_9f".split("").join(" ".repeat(400)), `${" ".repeat(400)}Q2xLmT7vB4cZ81\n`],
+  ];
+
+  for (const chunks of streams) {
+    const stream = streamRedactor(() => redaction);
+    const sent = [...chunks, "done\n"].map((chunk) => stream.push(["s", "item"], chunk)).join("");
+
+    expect(sent, chunks.join("|")).toContain("[secret]");
+    expect(sent, chunks.join("|")).not.toContain("9fQ2");
+    expect(sent, chunks.join("|")).not.toContain("39665132");
+    expect(Buffer.from(sent.replace(/\s/g, ""), "base64").toString()).not.toContain("9fQ2");
+    expect(sent, chunks.join("|")).toEndWith("done\n");
+  }
+});
+
+test("prose streams on while a secret is live: only a word that may begin one waits", () => {
+  const stream = streamRedactor(() => redaction);
+
+  expect(stream.push(["s"], "The build passed on the first try.\nNext we s")).toBe(
+    "The build passed on the first try.\nNext we "
+  );
+  expect(stream.push(["s"], "hip it.\n")).toBe("ship it.\n");
 });

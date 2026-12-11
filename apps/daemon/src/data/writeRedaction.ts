@@ -1,7 +1,8 @@
 /** Credential bindings are scrubbed before the approval is persisted, using the server's lexical mode. */
-import { DataValueTags, scrubDataValue, type DataValue } from "@polaris/protocol";
+import { DataValueTags, scrubCredentials, scrubDataValue, type DataValue } from "@polaris/protocol";
 import { Match, Predicate, type Redacted } from "effect";
-import { credentialName } from "../secrets/credentialNames.ts";
+import { credentialName, credentialStoreName } from "../secrets/credentialNames.ts";
+import { liveRedaction } from "../secrets/liveRedaction.ts";
 import type { LexicalMode } from "./guard.ts";
 import { maskJsonCredentials } from "./jsonCredentials.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
@@ -12,15 +13,64 @@ const credentialWord =
 /** Substring matches keep writes fail-closed for names like `usertoken`; key parts add `pwd`, `pin`, `otp`. */
 export const credentialColumn = (name: string) => credentialWord.test(name) || credentialName(name);
 
-/** A table named like a credential (`api_tokens`, `secrets`): every value written to it is hidden. */
-export const credentialTable = (name: string) => credentialWord.test(name);
+/**
+ * A table, or its schema, named like a credential store (`api_tokens`, `secrets.items`,
+ * `vault.kv`, `user_auth`): every value written to it is hidden.
+ */
+export const credentialTable = (target: { readonly schema?: string; readonly table: string }) =>
+  [target.schema, target.table].some(
+    (name) => name !== undefined && (credentialWord.test(name) || credentialStoreName(name))
+  );
 
-/** A value scrubbed of known credentials, and a Json value of everything under credential keys. */
-export const scrubWriteValue = (
-  value: DataValue,
-  known: ReadonlyArray<Redacted.Redacted<string>>
-): DataValue => {
-  const scrubbed = scrubDataValue(value, known);
+type Known = ReadonlyArray<Redacted.Redacted<string>>;
+
+/** SQL, a reason or an error for the Query Log or an approval: known credentials and live secrets hidden. */
+export const scrubLogText = (text: string, known: Known = []): string => {
+  const scrubbed = scrubCredentials(text, known);
+
+  return liveRedaction()?.text(scrubbed) ?? scrubbed;
+};
+
+/** `value` with every live Secret Request value in its text replaced. */
+const liveDataValue = (value: DataValue): DataValue => {
+  const live = liveRedaction();
+
+  if (live === null || value === null || Predicate.isBoolean(value)) return value;
+
+  if (Predicate.isString(value)) return live.text(value);
+
+  if (Predicate.isNumber(value)) {
+    const safe = live.text(String(value));
+
+    return safe === String(value) ? value : safe;
+  }
+
+  return Match.value(value).pipe(
+    Match.tag("Bytes", (v) => {
+      const text = v.base64 === undefined ? "" : Buffer.from(v.base64, "base64").toString("utf8");
+
+      return DataValueTags.cases.Bytes.make({
+        length: v.length,
+        ...(v.base64 === undefined || live.text(text) !== text ? undefined : { base64: v.base64 }),
+        ...(v.preview === undefined ? undefined : { preview: live.text(v.preview) }),
+      });
+    }),
+    Match.tag("BigInt", "Numeric", (v) => ({ ...v, value: live.text(v.value) })),
+    Match.tag("Json", (v) => DataValueTags.cases.Json.make({ text: live.text(v.text) })),
+    Match.tag("Timestamp", (v) => DataValueTags.cases.Timestamp.make({ iso: live.text(v.iso) })),
+    Match.tag("Truncated", (v) =>
+      DataValueTags.cases.Truncated.make({ ...v, preview: live.text(v.preview) })
+    ),
+    Match.exhaustive
+  );
+};
+
+/**
+ * A value scrubbed of known credentials and live Secret Request values, and a Json value of
+ * everything under credential keys.
+ */
+export const scrubWriteValue = (value: DataValue, known: Known): DataValue => {
+  const scrubbed = liveDataValue(scrubDataValue(value, known));
 
   return Predicate.isTagged(scrubbed, "Json")
     ? DataValueTags.cases.Json.make({ text: maskJsonCredentials(scrubbed.text, credentialColumn) })
@@ -233,12 +283,16 @@ export function writeParams(
   plan: ReturnType<typeof writePlan>,
   mode: LexicalMode,
   params: ReadonlyArray<DataValue>,
-  known: ReadonlyArray<Redacted.Redacted<string>>
+  known: ReadonlyArray<Redacted.Redacted<string>>,
+  resolved?: { readonly schema?: string; readonly table: string }
 ) {
   const tokens = sqlTokens(plan.sql, mode);
   const sensitive = new Set<number>();
-  // A table that names a credential (`api_tokens`, `secrets`) hides every binding.
-  const hidden = plan.target !== undefined && credentialTable(plan.target.table);
+
+  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
+  const hidden = [plan.target, resolved].some(
+    (target) => target !== undefined && credentialTable(target)
+  );
 
   const ranges = hidden
     ? undefined

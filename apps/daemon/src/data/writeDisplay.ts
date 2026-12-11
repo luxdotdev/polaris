@@ -1,9 +1,9 @@
 /** Bound write-card display data without losing redacted change facts. */
-import { dataJsonBytes, scrubCredentials, type DataValue } from "@polaris/protocol";
+import { dataJsonBytes, type DataValue } from "@polaris/protocol";
 import { knownCredentials } from "./execution.ts";
 import type { Column, RawResult } from "./values.ts";
 import type { WriteInput } from "./writeExecution.ts";
-import { credentialColumn, scrubWriteValue } from "./writeRedaction.ts";
+import { credentialColumn, scrubLogText, scrubWriteValue } from "./writeRedaction.ts";
 
 export function cappedPreview(
   before: { columns: ReadonlyArray<Column>; rows: DataValue[][]; raw?: RawResult | undefined },
@@ -18,7 +18,7 @@ export function cappedPreview(
 
   const columns = before.columns
     .slice(0, 256)
-    .map((c) => scrubCredentials(c.name, knownCredentials(input.connection)).slice(0, 256));
+    .map((c) => scrubLogText(c.name, knownCredentials(input.connection)).slice(0, 256));
 
   const previewBefore: DataValue[][] = [];
   const previewAfter: DataValue[][] = [];
