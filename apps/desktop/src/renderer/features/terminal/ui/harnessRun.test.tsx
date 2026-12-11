@@ -89,6 +89,24 @@ test("the exit is reported once, when the live run's own terminal exits", () => 
   }
 });
 
+test("a live run whose own terminal fails moves to failed and lets the terminal go", () => {
+  const failing = walk.edges.filter(
+    ({ state, event }) =>
+      state.value === "live" &&
+      event.type === "status" &&
+      event.terminalId === state.context.terminalId &&
+      event.status.kind === "failed"
+  );
+
+  expect(failing.length).toBeGreaterThan(0);
+
+  for (const { nextState } of failing) {
+    expect(nextState.value).toBe("failed");
+    expect(nextState.context.terminalId).toBeNull();
+    expect(nextState.context.ended).toContain("Lost");
+  }
+});
+
 test("each phase renders its terminal, its waiting line, or its ended line with Run again, never two", () => {
   for (const { snapshot, rendered } of renderEach(walk, (s) =>
     render(

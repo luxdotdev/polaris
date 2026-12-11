@@ -6,6 +6,7 @@
 import type { TerminalId } from "@polaris/protocol";
 import { Button, IconButton, CloseIcon } from "@polaris/ui";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
+import type { HostView } from "../../../../shared/api.ts";
 import { sensitive } from "../../../../shared/inspectionView.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
@@ -176,8 +177,12 @@ const focusStayed = (atClick: Element | null) => {
   return now === null || now === document.body || now === atClick;
 };
 
+/** The client keeps `status.host` across a disconnect: only a connected Host's home counts. */
+const connectedHome = (host: HostView | undefined) =>
+  host?.status.state === "connected" ? host.status.host?.homeDir : undefined;
+
 export const HarnessTerminal = ({ hostKey, argv, onExit, onClose }: HarnessTerminalProps) => {
-  const homeDir = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.homeDir);
+  const homeDir = useApp((s) => connectedHome(s.hosts.find((h) => h.key === hostKey)));
   const command = argv.join("\u0000");
   // Each mount, Host and command is its own run: a new one never inherits an old terminal.
   const key = `${useId()}\u0000${hostKey}\u0000${command}`;
