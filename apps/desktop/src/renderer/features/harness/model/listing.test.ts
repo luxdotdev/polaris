@@ -15,7 +15,7 @@ test("the Models list shows one line for one state (06-11)", () => {
       asking: [false, true],
     },
     ({ blocked, asked, last, error, asking }) => {
-      const entry = asked ? { last, error, asking, latest: null } : undefined;
+      const entry = asked ? { last, error, asking } : undefined;
       const view = modelsViewOf({ blocked, entry });
       const tag = view._tag;
       const free = blocked === undefined;

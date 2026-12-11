@@ -22,7 +22,10 @@ export interface ModelsState {
   readonly steersAttachments: boolean;
   /** The account's gated access (Daybreak, CVP); unknown until the Harness answers. */
   readonly access: AccessData;
+  /** Nothing was ever listed and the last ask failed. */
   readonly error: string | null;
+  /** The newest ask failed, but an earlier answer was kept: its Models and abilities stand. */
+  readonly refreshError: string | null;
   readonly loading: boolean;
 }
 
@@ -35,6 +38,7 @@ export const NO_MODELS: ModelsState = {
   steersAttachments: false,
   access: UNKNOWN_ACCESS,
   error: null,
+  refreshError: null,
   loading: true,
 };
 
@@ -48,20 +52,24 @@ export interface ListingEntry {
   readonly error: string | null;
   /** A request is out (the first ask, an ask again after a failure, or a refresh). */
   readonly asking: boolean;
-  /** The newest answer, good or failed: what readers outside the picker have always seen. */
-  readonly latest: ModelsState | null;
 }
 
 /** Each listing per Host and Harness; a refresh replaces its answer for everyone reading it. */
 export const listings = createStore<Readonly<Record<string, ListingEntry>>>(() => ({}));
 
-/** The entry as the fields callers have always read: the newest answer, else none yet. */
-export const modelsStateOf = (entry: ListingEntry | undefined): ModelsState =>
-  entry?.latest ?? NO_MODELS;
+/** Every reader's one view of an entry: the last good answer, with a newer failure beside it. */
+export const modelsStateOf = (entry: ListingEntry | undefined): ModelsState => {
+  if (entry === undefined) return NO_MODELS;
+  const { last, error } = entry;
+
+  if (last !== null) return { ...last, error: null, refreshError: error, loading: false };
+
+  return error === null ? NO_MODELS : { ...NO_MODELS, error, loading: false };
+};
 
 const setEntry = (key: string, patch: (entry: ListingEntry) => ListingEntry) =>
   listings.setState((s) => ({
-    [key]: patch(s[key] ?? { last: null, error: null, asking: false, latest: null }),
+    [key]: patch(s[key] ?? { last: null, error: null, asking: false }),
   }));
 
 /** The latest request per Host and Harness, answered or not. */
@@ -85,7 +93,7 @@ export const fetchModels = (hostKey: string, harness: HarnessKind, refresh: bool
     .request("harness.models", { hostKey, harness, refresh })
     .then((result): ModelsState =>
       result.ok
-        ? { ...result.value, error: null, loading: false }
+        ? { ...result.value, error: null, refreshError: null, loading: false }
         : { ...NO_MODELS, error: result.error.message, loading: false }
     );
 
@@ -94,8 +102,8 @@ export const fetchModels = (hostKey: string, harness: HarnessKind, refresh: bool
     if (requests.get(key) !== request) return;
     setEntry(key, (entry) =>
       state.error === null
-        ? { last: state, error: null, asking: false, latest: state }
-        : { last: entry.last, error: state.error, asking: false, latest: state }
+        ? { last: state, error: null, asking: false }
+        : { last: entry.last, error: state.error, asking: false }
     );
 
     // A failure is asked again the next time a picker opens or a Model is sent.
@@ -124,10 +132,11 @@ export const currentListing = async (hostKey: string, harness: HarnessKind): Pro
 
   for (;;) {
     const request = fetchModels(hostKey, harness, false);
-    const state = await request;
+    await request;
     const newest = requests.get(key);
 
     // A failed newest request is dropped, so there's nothing newer to wait for.
-    if (newest === request || newest === undefined) return listingOf(state);
+    if (newest === request || newest === undefined)
+      return listingOf(modelsStateOf(listings.getState()[key]));
   }
 };
