@@ -61,6 +61,12 @@ const keysOf = (hosts: ReadonlyArray<HostView>) => {
   return keys.includes("local") ? keys : ["local", ...keys];
 };
 
+/** The Hosts a shared preference can be written to: those whose own preferences arrived. */
+export const writableKeys = (
+  keys: ReadonlyArray<string>,
+  stored: Readonly<Record<string, PredictionPreferences>>
+) => keys.filter((key) => stored[key] !== undefined);
+
 export const EditPredictionRows = ({
   hosts,
   onError,
@@ -70,10 +76,14 @@ export const EditPredictionRows = ({
 }) => {
   const loaded = usePrediction((state) => state.loaded);
   const local = hosts.find((host) => host.kind === "local")?.key ?? "local";
-  const preferences = usePrediction((state) => state.preferences[local]) ?? preferencesOf(local);
+  const stored = usePrediction((state) => state.preferences);
+  const preferences = stored[local] ?? preferencesOf(local);
+  // Until this machine's own preferences arrive the rows show defaults and can't be changed.
+  const ready = stored[local] !== undefined;
 
+  // Only Hosts whose preferences arrived are written: the rest would get the defaults plus the patch.
   const set = (patch: Partial<PredictionPreferences>) =>
-    setPreferencesEverywhere(polaris(), keysOf(hosts), patch).then(
+    setPreferencesEverywhere(polaris(), writableKeys(keysOf(hosts), stored), patch).then(
       () => onError(null),
       (cause: unknown) => onError(cause instanceof Error ? cause.message : String(cause))
     );
@@ -87,7 +97,7 @@ export const EditPredictionRows = ({
         <SegmentedControl
           variant="well"
           aria-label="Display"
-          options={DISPLAY}
+          options={DISPLAY.map((option) => ({ ...option, disabled: !ready }))}
           value={preferences.display}
           onValueChange={(display) => void set({ display })}
         />
@@ -96,7 +106,7 @@ export const EditPredictionRows = ({
         <SegmentedControl
           variant="well"
           aria-label="Aggressiveness"
-          options={AGGRESSIVENESS}
+          options={AGGRESSIVENESS.map((option) => ({ ...option, disabled: !ready }))}
           value={preferences.aggressiveness}
           onValueChange={(aggressiveness) => void set({ aggressiveness })}
         />
@@ -116,6 +126,7 @@ export const EditPredictionRows = ({
                 {LANGUAGES[id].name}
                 <button
                   type="button"
+                  disabled={!ready}
                   aria-label={`Turn tab completion back on for ${LANGUAGES[id].name}`}
                   className="text-text-subtle hover:text-text-default hover:bg-fill-hover flex size-5 cursor-default items-center justify-center rounded-full text-[11px]"
                   onClick={() =>
@@ -130,7 +141,7 @@ export const EditPredictionRows = ({
         )}
         <Select
           value={ADD}
-          disabled={!loaded || offered.length === 0}
+          disabled={!loaded || !ready || offered.length === 0}
           onValueChange={(value) => {
             if (isLanguageId(value)) void set({ disabledLanguages: [...disabled, value] });
           }}

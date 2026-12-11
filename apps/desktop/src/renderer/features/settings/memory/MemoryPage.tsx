@@ -1,9 +1,4 @@
-import {
-  type HostId,
-  SHARED_MEMORY_CAPABILITY,
-  type UserAccessStanding,
-  type WorkspaceId,
-} from "@polaris/protocol";
+import { type HostId, SHARED_MEMORY_CAPABILITY, type WorkspaceId } from "@polaris/protocol";
 import {
   SettingsButton,
   SettingsCard,
@@ -13,7 +8,7 @@ import {
   SettingsToggleRow,
   SettingsWell,
 } from "@polaris/ui";
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { useApp, useConnection, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { stateWords } from "../../../shell/hostCopy.ts";
@@ -22,7 +17,15 @@ import { useUserAccess } from "../../userAccess/store.ts";
 import { HostPicker, pickable } from "../editor/HostPicker.tsx";
 import { sectionInfo } from "../model/sections.ts";
 import { Navigator } from "./Navigator.tsx";
-import { memoryFailure, useMemoryRead } from "./reads.ts";
+import { memoryFailure, type MemoryRead, useMemoryRead } from "./reads.ts";
+import {
+  canWrite,
+  hostMemoryViewOf,
+  HostMemoryView,
+  needsHosts,
+  type SettingRead,
+  showsFiles,
+} from "./view.ts";
 
 const HOST_ONLY = "*host-only";
 
@@ -62,17 +65,22 @@ const HostMemory = ({
     [host.key, hostId, epoch]
   );
 
+  // The last value stays through a re-read, so the files never unmount while it lands.
   const { value, last } = useMemoryRead(allowed ? `${epoch}/${refresh}` : null, setting, {
-    retain: String(refresh),
     onAccessDenied,
   });
 
-  const known = "ok" in value && value.ok;
+  const view = hostMemoryViewOf({
+    connected,
+    supported,
+    denied,
+    access: access === undefined ? "unknown" : access.standing === "held" ? "held" : "other",
+    setting: settingOf(value),
+    last: last === null ? "none" : last ? "on" : "off",
+  });
 
-  const enabled = connected
-    ? known && value.value
-    : !denied && last === true && (access === undefined || access.standing === "held");
-
+  const writable = canWrite(view);
+  const files = showsFiles(view);
   const workspace = workspaces?.get(selected);
   const workspaceId = workspace?.id ?? null;
 
@@ -82,7 +90,7 @@ const HostMemory = ({
   };
 
   const change = async (next: boolean) => {
-    if (!allowed || !known || busy) return;
+    if (!writable || busy) return;
     setBusy(true);
     setFailure(null);
 
@@ -104,6 +112,8 @@ const HostMemory = ({
     }
   };
 
+  const failed = HostMemoryView.$is("On")(view) || HostMemoryView.$is("Off")(view);
+
   return (
     <>
       <SettingsCard
@@ -114,36 +124,28 @@ const HostMemory = ({
             : `${host.label} · ${stateWords(host.status.state) ?? "not connected"}`
         }
         action={
-          connected && !denied ? undefined : (
+          needsHosts(view) ? (
             <SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>
-          )
+          ) : undefined
         }
       >
         <SettingsWell>
           <SettingsToggleRow
             title="Shared memory on this host"
             caption="Eligible private agent sessions on this host can save and recall lessons. Off by default."
-            checked={enabled}
-            disabled={!allowed || !known || busy}
+            checked={files}
+            disabled={!writable || busy}
             onCheckedChange={(next) => void change(next)}
           />
         </SettingsWell>
-        <HostNotice
-          host={host}
-          connected={connected}
-          supported={supported}
-          access={access?.standing}
-          denied={denied}
-          value={value}
-          retry={refetch}
-        />
-        {failure !== null && (
+        <HostNotice host={host} view={view} value={value} retry={refetch} />
+        {failed && failure !== null && (
           <p role="alert" className="px-gap text-caption text-text-subtle">
             {failure}
           </p>
         )}
       </SettingsCard>
-      {enabled && (
+      {files && (
         <SettingsCard
           title="Memory files"
           aside={
@@ -173,7 +175,6 @@ const HostMemory = ({
             workspaceId={workspaceId}
             connected={allowed}
             writable={allowed && !busy}
-            refresh={refetch}
             onAccessDenied={onAccessDenied}
           />
         </SettingsCard>
@@ -182,85 +183,65 @@ const HostMemory = ({
   );
 };
 
-type HostNoticeProps = {
-  readonly host: HostView;
-  readonly connected: boolean;
-  readonly supported: boolean;
-  readonly access: UserAccessStanding | undefined;
-  readonly denied: boolean;
-  readonly value: ReturnType<typeof useMemoryRead<boolean>>["value"];
-  readonly retry: () => void;
+const settingOf = (value: MemoryRead<boolean>): SettingRead => {
+  if (!("ok" in value)) return "loading";
+
+  if (!value.ok) return "failed";
+
+  return value.value ? "on" : "off";
 };
+
+const Notice = ({ children, role }: { readonly children: ReactNode; readonly role?: string }) => (
+  <SettingsEmpty>
+    {role === undefined ? children : <span role={role}>{children}</span>}
+  </SettingsEmpty>
+);
 
 const HostNotice = ({
   host,
-  connected,
-  supported,
-  access,
-  denied,
+  view,
   value,
   retry,
-}: HostNoticeProps) => {
-  if (denied)
-    return (
-      <SettingsEmpty>
-        <span role="alert">
-          Shared memory access was refused on {host.label}. Reconnect to check user access again.
-        </span>
-      </SettingsEmpty>
-    );
-
-  if (!connected)
-    return (
-      <SettingsEmpty>
-        <span role="status">
-          Memory is read-only until {host.label} reconnects. Only the last loaded view is available.
-        </span>
-      </SettingsEmpty>
-    );
-
-  if (!supported)
-    return <SettingsEmpty>Shared memory needs a newer daemon on {host.label}.</SettingsEmpty>;
-
-  if (access === undefined)
-    return (
-      <SettingsEmpty>
-        <span role="status">Checking user access on {host.label}…</span>
-      </SettingsEmpty>
-    );
-
-  if (access !== "held")
-    return (
-      <SettingsEmpty>
+}: {
+  readonly host: HostView;
+  readonly view: HostMemoryView;
+  readonly value: MemoryRead<boolean>;
+  readonly retry: () => void;
+}) =>
+  HostMemoryView.$match(view, {
+    Refused: () => (
+      <Notice role="alert">
+        Shared memory access was refused on {host.label}. Reconnect to check user access again.
+      </Notice>
+    ),
+    Offline: ({ files }) => (
+      <Notice role="status">
+        Memory is read-only until {host.label} reconnects.{" "}
+        {files ? "Only the last loaded view is available." : "No memory view has loaded."}
+      </Notice>
+    ),
+    OlderDaemon: () => <Notice>Shared memory needs a newer daemon on {host.label}.</Notice>,
+    CheckingAccess: () => <Notice role="status">Checking user access on {host.label}…</Notice>,
+    NoAccess: () => (
+      <Notice>
         This desktop app needs user access on {host.label} to view or change shared memory.
-      </SettingsEmpty>
-    );
-
-  if (!("ok" in value))
-    return (
+      </Notice>
+    ),
+    Reading: () => <Notice role="status">Reading shared memory settings…</Notice>,
+    ReadFailed: () => (
       <SettingsEmpty>
-        <span role="status">Reading shared memory settings…</span>
-      </SettingsEmpty>
-    );
-
-  if (!value.ok)
-    return (
-      <SettingsEmpty>
-        <span role="alert">{memoryFailure(value.error)}</span>{" "}
+        <span role="alert">{"ok" in value && !value.ok ? memoryFailure(value.error) : null}</span>{" "}
         <SettingsButton onClick={retry}>Retry</SettingsButton>
       </SettingsEmpty>
-    );
-
-  if (!value.value)
-    return (
-      <SettingsEmpty>
+    ),
+    Off: () => (
+      <Notice>
         Shared memory is off on {host.label}. Agent sessions that receive saved lessons can’t be
         shared, even after you turn the pilot off.
-      </SettingsEmpty>
-    );
-
-  return null;
-};
+      </Notice>
+    ),
+    On: () => null,
+  });
 
 export const MemoryPage = () => {
   const info = sectionInfo("memory");
