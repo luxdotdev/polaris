@@ -1,7 +1,7 @@
 /** The Vulnerabilities view end to end on the fixture api, recording what it asks of it. */
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "bun:test";
 import { updateView } from "../model/store.ts";
 import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
@@ -162,4 +162,118 @@ test("a Sweep's Found list labels its pre-existing record and leaves the others 
 
   expect(label("Sign-in has no rate limit")).toBe("pre-existing");
   expect(label("Reset token still works after it is used")).toBeNull();
+});
+
+test("15-7: opening Vulnerabilities while the Host is offline shows a Host-away state instead of a blank panel", async () => {
+  const base = fixtureVulnerabilitiesApi();
+
+  const silentOfflineApi = {
+    ...base,
+    watch: (_at: Parameters<typeof base.watch>[0], on: Parameters<typeof base.watch>[1]) => {
+      queueMicrotask(() => on.end?.({ code: "Disconnected", message: "The connection closed" }));
+
+      return () => undefined;
+    },
+  };
+
+  mount(silentOfflineApi, null, (s) => ({
+    ...s,
+    hosts: s.hosts.map((h) => ({ ...h, status: { ...h.status, state: "offline" as const } })),
+  }));
+
+  const away = await screen.findByTestId("vulnerabilities-host-away");
+
+  expect(away.textContent).toContain("Mac Studio is offline");
+  expect(within(away).getByRole("button", { name: "Reconnect" })).toBeTruthy();
+  expect(screen.queryByTestId("vulnerabilities-unavailable")).toBeNull();
+});
+
+test("15-7: a watch failure after loading keeps the book with a Retry banner, and Retry recovers", async () => {
+  const base = fixtureVulnerabilitiesApi();
+  let watcher: Parameters<typeof base.watch>[1] | null = null;
+
+  const controlled = {
+    ...base,
+    watch: (at: Parameters<typeof base.watch>[0], on: Parameters<typeof base.watch>[1]) => {
+      watcher = on;
+
+      return base.watch(at, on);
+    },
+  };
+
+  mount(controlled);
+  await waitFor(() => expect(titles()).toHaveLength(7));
+
+  act(() => {
+    watcher?.end?.({ code: "StreamBroken", message: "The watch stream failed" });
+  });
+
+  const banner = await screen.findByTestId("vulnerabilities-feed-error");
+
+  expect(banner.textContent).toContain("The watch stream failed");
+  expect(titles()).toHaveLength(7);
+
+  fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByTestId("vulnerabilities-feed-error")).toBeNull());
+  expect(titles()).toHaveLength(7);
+});
+
+test("15-7: when Host drops after loading (even if end arrives first), HostAwayBanner keeps the book and reconnect recovers", async () => {
+  const base = fixtureVulnerabilitiesApi();
+  let watcher: Parameters<typeof base.watch>[1] | null = null;
+
+  const controlled = {
+    ...base,
+    watch: (at: Parameters<typeof base.watch>[0], on: Parameters<typeof base.watch>[1]) => {
+      watcher = on;
+
+      return base.watch(at, on);
+    },
+  };
+
+  const { store } = mount(controlled);
+
+  await waitFor(() => expect(titles()).toHaveLength(7));
+
+  act(() => {
+    watcher?.end?.({ code: "Disconnected", message: "Connection closed" });
+    store.setState((s) => ({
+      hosts: s.hosts.map((h) => ({
+        ...h,
+        status: { ...h.status, state: "reconnecting" as const },
+      })),
+    }));
+  });
+
+  const away = await screen.findByTestId("vulnerabilities-host-away");
+
+  expect(away.textContent).toContain("Reconnecting to Mac Studio");
+  expect(screen.queryByTestId("vulnerabilities-feed-error")).toBeNull();
+  expect(titles()).toHaveLength(7);
+
+  act(() => {
+    store.setState((s) => ({
+      hosts: s.hosts.map((h) => ({
+        ...h,
+        status: { ...h.status, state: "connected" as const, epoch: h.status.epoch + 1 },
+      })),
+    }));
+  });
+
+  await waitFor(() => expect(screen.queryByTestId("vulnerabilities-host-away")).toBeNull());
+  expect(titles()).toHaveLength(7);
+});
+
+test("15-7: filters that match nothing render an explicit no-match right pane instead of a blank area", async () => {
+  mount(fixtureVulnerabilitiesApi());
+  await waitFor(() => expect(titles()).toHaveLength(7));
+
+  fireEvent.change(screen.getByTestId("vulnerabilities-filter"), {
+    target: { value: "zzzz-no-such-vulnerability" },
+  });
+
+  expect((await screen.findByTestId("vulnerability-no-match")).textContent).toContain(
+    "No matching vulnerability"
+  );
+  expect(screen.queryByTestId("vulnerability-detail")).toBeNull();
 });

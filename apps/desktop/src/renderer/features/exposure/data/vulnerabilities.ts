@@ -7,6 +7,7 @@ import { SEVERITIES } from "@polaris/ui";
 import { Predicate } from "effect";
 import { useMemo } from "react";
 import { useVulnerabilityBook } from "../../vulnerabilities/data/hooks.tsx";
+import { bookOf } from "../../vulnerabilities/model/view.ts";
 import { routeKey } from "../model/routes.ts";
 import type { ExposureAt } from "../model/store.ts";
 
@@ -33,8 +34,8 @@ export const linkRoutes = (
 };
 
 export const useLinkedVulnerabilities = (at: ExposureAt, service: ExposureService) => {
-  const book = useVulnerabilityBook({ hostKey: at.hostKey, workspaceId: at.workspaceId });
-  const records = book.status === "ready" ? book.value.vulnerabilities : null;
+  const resource = useVulnerabilityBook({ hostKey: at.hostKey, workspaceId: at.workspaceId });
+  const records = bookOf(resource)?.vulnerabilities ?? null;
 
   return useMemo(() => {
     const links = linkRoutes(service, records ?? []);

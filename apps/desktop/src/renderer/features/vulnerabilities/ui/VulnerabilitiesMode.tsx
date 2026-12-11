@@ -10,17 +10,21 @@ import type {
   VulnerabilityId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import { Button, cn, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import type { AwayState } from "@polaris/view-state";
+import { Option } from "effect";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { IpcError } from "../../../../shared/api.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useVulnerabilitiesIntent, vulnerabilitiesRoute } from "../../../routes/vulnerabilities.ts";
+import { polaris } from "../../bridge.ts";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
 import { useVulnerabilityBook } from "../data/hooks.tsx";
 import { listHeading, sweepLabel } from "../model/copy.ts";
 import { DEFAULT_FACETS, revealFacets, shown } from "../model/facets.ts";
-import type { VulnerabilitiesAt, VulnerabilityBook } from "../model/feed.ts";
+import { EMPTY_BOOK, type VulnerabilitiesAt, type VulnerabilityBook } from "../model/feed.ts";
 import {
   focusVulnerability,
   linkProblemStore,
@@ -30,6 +34,14 @@ import {
   useVulnerabilitiesView,
 } from "../model/store.ts";
 import { decodeIntent, type LinkProblem, linkProblem } from "../model/intent.ts";
+import {
+  detailPaneOf,
+  DetailPaneView,
+  sidebarOf,
+  vulnerabilitiesErrorFact,
+  vulnerabilitiesViewOf,
+  VulnerabilitiesWorkbenchView,
+} from "../model/view.ts";
 import { Age } from "./bits.tsx";
 import { Detail } from "./detail/Detail.tsx";
 import { useChanges } from "./detail/useChanges.ts";
@@ -37,6 +49,7 @@ import { NoSweepsYet } from "./Empty.tsx";
 import { VulnerabilityList } from "./List.tsx";
 import { VulnerabilitiesSidebar } from "./Sidebar.tsx";
 import { StartSweepButton } from "./StartSweep.tsx";
+import { FeedErrorBanner, HostAwayBanner, HostAwayPanel } from "./States.tsx";
 import { VulnerabilitiesStatusBar } from "./StatusBar.tsx";
 import { sweepMatches } from "./SweepFacets.tsx";
 import { SweepDetail, SweepList } from "./Sweeps.tsx";
@@ -137,6 +150,7 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
 
   const changes = useChanges(at);
   const handlers = useHandlers(at);
+  const detail = detailPaneOf({ missing: view.missing, open });
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -150,24 +164,27 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
           onShowAll={() => updateView(at, { facets: { ...view.facets, status: null } })}
         />
       </div>
-      {view.missing === null ? null : (
-        <Centered
-          testId="vulnerability-missing"
-          icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-          title={`${view.missing} isn’t in this workspace`}
-          fact="It may have been merged into another record, or recorded on another host."
-        />
-      )}
-      {open === undefined ? null : (
-        <Detail
-          key={open.id}
-          at={at}
-          v={open}
-          sweeps={book.sweeps}
-          changes={changes}
-          {...handlers}
-        />
-      )}
+      {DetailPaneView.$match(detail, {
+        Missing: ({ id }) => (
+          <Centered
+            testId="vulnerability-missing"
+            icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+            title={`${id} isn’t in this workspace`}
+            fact="It may have been merged into another record, or recorded on another host."
+          />
+        ),
+        Record: ({ v }) => (
+          <Detail key={v.id} at={at} v={v} sweeps={book.sweeps} changes={changes} {...handlers} />
+        ),
+        NoMatch: () => (
+          <Centered
+            testId="vulnerability-no-match"
+            icon={<PixelHourglassIcon size={24} className="text-text-strong" />}
+            title="No matching vulnerability"
+            fact="Clear or change a filter to see recorded vulnerabilities."
+          />
+        ),
+      })}
     </div>
   );
 };
@@ -211,12 +228,13 @@ const SweepsPanel = ({ at, book }: PanelProps) => {
 const PanelHeader = ({
   at,
   book,
+  empty,
   starting,
 }: PanelProps & {
+  readonly empty: boolean;
   readonly starting: { open: boolean; scope: string; set: (open: boolean, scope?: string) => void };
 }) => {
   const view = useVulnerabilitiesView(at);
-  const empty = book.vulnerabilities.length === 0 && book.sweeps.length === 0;
 
   const heading =
     view.tab === "sweeps"
@@ -247,55 +265,145 @@ const PanelHeader = ({
   );
 };
 
+const FeedBanners = ({
+  away,
+  error,
+  host,
+  onReconnect,
+  onHostsSettings,
+  onRetry,
+}: {
+  readonly away: Option.Option<AwayState>;
+  readonly error: Option.Option<IpcError>;
+  readonly host: string;
+  readonly onReconnect: () => void;
+  readonly onHostsSettings: () => void;
+  readonly onRetry: () => void;
+}) => (
+  <>
+    {Option.isNone(away) ? null : (
+      <HostAwayBanner
+        connection={away.value}
+        host={host}
+        onReconnect={onReconnect}
+        onHostsSettings={onHostsSettings}
+      />
+    )}
+    {Option.isNone(error) ? null : <FeedErrorBanner error={error.value} onRetry={onRetry} />}
+  </>
+);
+
 const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
-  const loaded = useVulnerabilityBook(at);
+  const [retry, setRetry] = useState(0);
+  const resource = useVulnerabilityBook(at, retry);
   const view = useVulnerabilitiesView(at);
+  const { openSettings } = useShellActions();
   const [start, setStart] = useState({ open: false, scope: "" });
-  const book = loaded.status === "ready" ? loaded.value : null;
+  const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "this host");
+
+  const workspace = useApp(
+    (s) => s.hostModels[at.hostKey]?.workspaces.get(at.workspaceId)?.name ?? "this workspace"
+  );
 
   const starting = {
     ...start,
     set: (open: boolean, scope?: string) => setStart((s) => ({ open, scope: scope ?? s.scope })),
   };
 
-  if (loaded.status === "failed")
-    return (
-      <Centered
-        testId="vulnerabilities-unavailable"
-        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-        title={loaded.error.message}
-        fact={
-          loaded.error.fix ??
-          "Update the daemon in Settings → Hosts to see this workspace’s vulnerabilities"
-        }
-      />
-    );
+  const reconnect = () => void polaris().request("host.retryNow", { hostKey: at.hostKey });
+  const hostsSettings = () => openSettings("hosts");
+  const retryWatch = () => setRetry((n) => n + 1);
+  const resolved = vulnerabilitiesViewOf({ resource, tab: view.tab });
+  const sidebar = sidebarOf(resolved);
 
   return (
     <div className="flex min-h-0 flex-1 gap-1.5 pr-1.5 pb-1.5" data-testid="vulnerabilities-mode">
       <div className="relative isolate flex min-h-0 shrink-0 flex-col">
         <VulnerabilitiesSidebar
           at={at}
-          book={book}
+          book={sidebar.book}
+          recorded={sidebar.recorded}
           onSweepUnchecked={(parts) => starting.set(true, parts.join(", "))}
         />
         <Horizon />
       </div>
       <section className="border-hairline bg-panel shadow-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border">
-        {book === null ? (
-          <div className="flex-1" />
-        ) : (
-          <>
-            <PanelHeader at={at} book={book} starting={starting} />
-            {book.vulnerabilities.length === 0 && book.sweeps.length === 0 ? (
+        {VulnerabilitiesWorkbenchView.$match(resolved, {
+          Loading: () => (
+            <div className="grid flex-1 place-items-center" data-testid="vulnerabilities-loading">
+              <p className="text-caption text-text-subtle">
+                Reading this workspace’s vulnerabilities…
+              </p>
+            </div>
+          ),
+          AwayEmpty: ({ connection }) => (
+            <HostAwayPanel
+              connection={connection}
+              host={host}
+              workspace={workspace}
+              onReconnect={reconnect}
+              onHostsSettings={hostsSettings}
+            />
+          ),
+          FailedEmpty: ({ error }) => (
+            <div
+              className="grid flex-1 place-items-center p-6"
+              data-testid="vulnerabilities-unavailable"
+            >
+              <div className="flex flex-col items-center gap-3">
+                <EmptyState
+                  icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+                  title={error.message}
+                  fact={vulnerabilitiesErrorFact(error)}
+                />
+                {error.code === "Unsupported" ? null : (
+                  <Button size="sm" onClick={retryWatch}>
+                    Retry
+                  </Button>
+                )}
+              </div>
+            </div>
+          ),
+          Empty: ({ away, error }) => (
+            <>
+              <FeedBanners
+                away={away}
+                error={error}
+                host={host}
+                onReconnect={reconnect}
+                onHostsSettings={hostsSettings}
+                onRetry={retryWatch}
+              />
+              <PanelHeader at={at} book={EMPTY_BOOK} empty starting={starting} />
               <NoSweepsYet at={at} />
-            ) : view.tab === "vulnerabilities" ? (
-              <VulnerabilitiesPanel at={at} book={book} />
-            ) : (
-              <SweepsPanel at={at} book={book} />
-            )}
-          </>
-        )}
+            </>
+          ),
+          Tab: ({ book, tab, away, error }) => (
+            <>
+              <FeedBanners
+                away={away}
+                error={error}
+                host={host}
+                onReconnect={reconnect}
+                onHostsSettings={hostsSettings}
+                onRetry={retryWatch}
+              />
+              <PanelHeader at={at} book={book} empty={false} starting={starting} />
+              <div
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col",
+                  Option.isSome(away) && "opacity-(--opacity-dimmed)"
+                )}
+              >
+                {tab === "vulnerabilities" ? (
+                  <VulnerabilitiesPanel at={at} book={book} />
+                ) : (
+                  <SweepsPanel at={at} book={book} />
+                )}
+              </div>
+            </>
+          ),
+        })}
         <VulnerabilitiesStatusBar at={at} />
       </section>
     </div>

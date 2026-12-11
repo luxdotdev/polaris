@@ -38,6 +38,8 @@ const SCENES = {
   found: () => updateView(at, { tab: "sweeps", openSweep: SweepId.make("S-1") }),
   scale: () => undefined,
   missing: () => focusVulnerability(at, VulnerabilityId.make("V-404")),
+  away: () => undefined,
+  offline: () => updateView(at, { open: VulnerabilityId.make("V-7") }),
   stale: () =>
     linkProblemStore.setState({
       problem: {
@@ -98,10 +100,23 @@ export const mountVulnerabilitiesPreview = (
   shown: Pick<AppState, "density" | "theme">
 ) => {
   const scene = hash.replace(/^#vulnerabilities\//, "");
-  const store = createStore<AppState>(() => ({ ...vulnerabilitiesAppState(), ...shown }));
+  const base = vulnerabilitiesAppState();
+  const offline = scene === "away" || scene === "offline";
+
+  const store = createStore<AppState>(() => ({
+    ...base,
+    hosts: offline
+      ? base.hosts.map((h) => ({ ...h, status: { ...h.status, state: "offline" as const } }))
+      : base.hosts,
+    ...shown,
+  }));
 
   const api = Match.value(scene).pipe(
     Match.when("v5", () => fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] })),
+    Match.when("away", () => ({
+      ...fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] }),
+      watch: () => () => undefined,
+    })),
     Match.when("scale", () =>
       fixtureVulnerabilitiesApi({
         vulnerabilities: importedVulnerabilities(Date.now(), 5000),
