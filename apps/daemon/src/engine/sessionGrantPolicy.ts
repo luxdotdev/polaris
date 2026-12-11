@@ -373,18 +373,43 @@ export const wakingBudgetRefusal = (
     record.session.worker != null ||
     record.session.subagent !== undefined ||
     navigatedLeads(model.constellations, model.sessions).has(record.session.id) ||
-    !Predicate.isTagged(record.session.starter, "AgentSession")
-  )
-    return null;
-
-  if (
     !events.some(
       (event) => Predicate.isTagged(event, "SessionStateChanged") && countsAsRunning(event.state)
     )
   )
     return null;
+  const { starter, id } = record.session;
 
-  return startBudgetRefusal(model, record.session.starter.sessionId, record.session.id);
+  if (Predicate.isTagged(starter, "AgentSession"))
+    return startBudgetRefusal(model, starter.sessionId, id);
+
+  return Predicate.isTagged(starter, "Schedule") ? scheduleWakeRefusal(model, starter, id) : null;
+};
+
+/** A Schedule-started session wakes into its maker chain's shared Schedule budget (V-336). */
+const scheduleWakeRefusal = (
+  model: ReadModel,
+  starter: Extract<Starter, { _tag: "Schedule" }>,
+  waking: SessionId
+): string | null => {
+  for (const maker of starter.chain) {
+    const limit = model.sessions.get(maker)?.session.startLimit ?? model.sessionStartLimit ?? 5;
+    let count = 0;
+
+    for (const { session } of model.sessions.values())
+      if (
+        session.id !== waking &&
+        Predicate.isTagged(session.starter, "Schedule") &&
+        session.starter.chain.includes(maker) &&
+        countsAsRunning(session.state)
+      )
+        count++;
+
+    if (count >= limit)
+      return `The Schedules session ${maker} and its Starters made already have ${limit} running sessions. Stop a session or ask the user to raise the limit.`;
+  }
+
+  return null;
 };
 
 export const runningStartedBy = (
