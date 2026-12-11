@@ -89,11 +89,7 @@ export const queries = Effect.gen(function* () {
   ) {
     if (input.tool === undefined || !isDaemonSource(source)) return;
 
-    const held = hostRecordsHeld(
-      (yield* store.model).constellations,
-      input.sessionId,
-      "the Daemon's own databases"
-    );
+    const held = hostRecordsHeld(yield* store.model, input.sessionId, "the Daemon's own databases");
 
     if (held !== null) return yield* new DataError({ code: "E-DATA-DENIED", ...held });
   });

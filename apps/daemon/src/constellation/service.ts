@@ -176,9 +176,7 @@ const occupied = (model: ReadModel, id: ConstellationId) =>
 
 /** What `binding` may not see of running paired Sweeps: nothing is kept from the user or the Lead. */
 export const visibilityOf = (model: ReadModel, binding: ConstellationBinding) =>
-  binding.kind === "session"
-    ? pairingVisibility(model.constellations, binding.sessionId)
-    : SEES_EVERYTHING;
+  binding.kind === "session" ? pairingVisibility(model, binding.sessionId) : SEES_EVERYTHING;
 
 const authorize = (model: ReadModel, id: ConstellationId, binding: ConstellationBinding) => {
   const record = model.constellations.get(id);
@@ -367,6 +365,24 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const heldRejection = (
+    binding: ConstellationBinding,
+    id: ConstellationId,
+    error: ConstellationRejected,
+    allow: Parameters<typeof projectRejection>[1],
+    command?: ConstellationCommand
+  ) =>
+    Effect.map(store.model, (model) => {
+      const record = model.constellations.get(id);
+
+      return projectRejection(
+        seenRejection(visibilityOf(model, binding), record, error),
+        allow,
+        record,
+        command
+      );
+    });
+
   const status = (
     binding: ConstellationBinding,
     id: ConstellationId,
@@ -379,10 +395,7 @@ const make = Effect.gen(function* () {
       (allow) =>
         readStatus(binding, id, json, { ...view, workerText: allow }).pipe(
           Effect.matchEffect({
-            onFailure: (error) =>
-              Effect.map(store.model, (model) =>
-                Result.fail(projectRejection(error, allow, model.constellations.get(id)))
-              ),
+            onFailure: (error) => Effect.map(heldRejection(binding, id, error, allow), Result.fail),
             onSuccess: (value) => Effect.succeed(Result.succeed(value)),
           })
         ),
@@ -439,9 +452,7 @@ const make = Effect.gen(function* () {
     resolveReference(...args).pipe(
       Effect.catchTag("ConstellationRejected", (error) =>
         withWorkerText(store, args[0], (allow) =>
-          Effect.map(store.model, (model) =>
-            projectRejection(error, allow, model.constellations.get(args[1]))
-          )
+          heldRejection(args[0], args[1], error, allow)
         ).pipe(Effect.flatMap(Effect.fail))
       )
     );
@@ -771,18 +782,7 @@ const make = Effect.gen(function* () {
           // A refusal's graph slice shows a sibling pair no more than status would.
           Effect.catchTag("ConstellationRejected", (error) =>
             withWorkerText(store, binding, (allow) =>
-              Effect.map(store.model, (model) =>
-                projectRejection(
-                  seenRejection(
-                    visibilityOf(model, binding),
-                    model.constellations.get(input.constellationId),
-                    error
-                  ),
-                  allow,
-                  model.constellations.get(input.constellationId),
-                  input
-                )
-              )
+              heldRejection(binding, input.constellationId, error, allow, input)
             ).pipe(Effect.flatMap(Effect.fail))
           )
         );

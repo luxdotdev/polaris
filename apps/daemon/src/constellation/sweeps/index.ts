@@ -50,4 +50,7 @@ export {
   type RunningRounds,
   runningRounds,
   SEES_EVERYTHING,
+  sessionChain,
+  type SessionRecords,
+  type VisibilitySource,
 } from "./visibility.ts";

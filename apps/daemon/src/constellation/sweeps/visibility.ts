@@ -11,6 +11,7 @@ import type {
   TaskId,
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { ancestors, childTasks } from "../parents.ts";
 import { accepted, activeAttempt, latestAttempt } from "../projections.ts";
 import { pairedOf, pairOf } from "./declare.ts";
@@ -18,6 +19,48 @@ import { pairWorkers } from "./dispatch.ts";
 import { sweepPairingOf } from "./pairing.ts";
 
 export type ConstellationRecords = ReadonlyMap<ConstellationId, ConstellationRecord>;
+
+export type SessionRecords = ReadModel["sessions"];
+
+/** Folded Constellations, or the read model's Constellations and sessions for Subagent resolution. */
+export type VisibilitySource =
+  | ConstellationRecords
+  | Pick<ReadModel, "constellations" | "sessions">;
+
+/** A Subagent's chain of parents ends within this many links; a longer one is treated as unknown. */
+const MAX_SUBAGENT_DEPTH = 8;
+
+const isModelSource = (
+  source: VisibilitySource
+): source is Pick<ReadModel, "constellations" | "sessions"> => "constellations" in source;
+
+const recordsOf = (source: VisibilitySource): ConstellationRecords =>
+  isModelSource(source) ? source.constellations : source;
+
+/**
+ * `sessionId` and its Subagent parents, nearest first; null when a link is not on this Host,
+ * the chain is longer than `MAX_SUBAGENT_DEPTH` links, or it loops.
+ */
+export const sessionChain = (
+  sessions: SessionRecords,
+  sessionId: SessionId
+): ReadonlyArray<SessionId> | null => {
+  const chain: Array<SessionId> = [];
+  let current = sessionId;
+
+  for (let depth = 0; depth <= MAX_SUBAGENT_DEPTH; depth++) {
+    const session = sessions.get(current)?.session;
+
+    if (session === undefined || chain.includes(current)) return null;
+    chain.push(current);
+    const parent = session.subagent?.parentSessionId;
+
+    if (parent === undefined) return chain;
+    current = parent;
+  }
+
+  return null;
+};
 
 /** A running review Task the caller is a pair of. */
 export interface PairedSide {
@@ -127,21 +170,40 @@ const ownSessions = (records: ConstellationRecords, sides: ReadonlyArray<PairedS
     )
   );
 
-/**
- * What `caller` may not see: while a paired Sweeps review Task runs, a session that worked one
- * of its pairs sees nothing only its sibling pairs produced. Null is the user.
- */
-export const pairingVisibility = (
+const sidesOf = (records: ConstellationRecords, session: SessionId): ReadonlyArray<PairedSide> =>
+  [...records.values()].flatMap((record) => sidesIn(record, session));
+
+/** Every running paired review on this Host, with empty `own` and all pair tasks as `siblings`. */
+const allRunningSides = (records: ConstellationRecords): ReadonlyArray<PairedSide> =>
+  [...records.values()].flatMap((record) =>
+    record.graph.tasks.flatMap((t) => {
+      if (pairedOf(t) === null || !reviewRunning(record, t.id)) return [];
+
+      return [
+        {
+          constellationId: record.graph.id,
+          review: t.id,
+          own: new Set<TaskId>(),
+          round: currentRound(record, t.id),
+          siblings: new Set(
+            childTasks(record.graph.tasks, t.id).flatMap((child) =>
+              pairOf(child) !== null ? [child.id] : []
+            )
+          ),
+        },
+      ];
+    })
+  );
+
+const buildVisibility = (
   records: ConstellationRecords,
-  caller: SessionId | null
+  caller: SessionId,
+  sides: ReadonlyArray<PairedSide>,
+  unfollowable: boolean
 ): PairingVisibility => {
-  if (caller === null) return SEES_EVERYTHING;
-
-  const sides = [...records.values()].flatMap((record) => sidesIn(record, caller));
-
   if (sides.length === 0) return SEES_EVERYTHING;
 
-  const mine = ownSessions(records, sides);
+  const mine = unfollowable ? new Set<SessionId>() : ownSessions(records, sides);
 
   const workspaces = new Set(
     sides.map((side) => records.get(side.constellationId)?.graph.workspaceId)
@@ -151,42 +213,50 @@ export const pairingVisibility = (
     sides.find((side) => side.constellationId === constellationId && side.review === review);
 
   const publishedSweep = (sweep: Sweep) => {
-    const { pairing } = sweep;
-
-    if (pairing == null) return false;
-    const side = sideOf(pairing.constellationId, pairing.taskId);
+    if (unfollowable || sweep.pairing == null) return false;
+    const side = sideOf(sweep.pairing.constellationId, sweep.pairing.taskId);
 
     return (
-      side !== undefined && previousRound(records.get(pairing.constellationId), sweep, side.round)
+      side !== undefined &&
+      previousRound(records.get(sweep.pairing.constellationId), sweep, side.round)
     );
   };
 
   const running = runningRounds(records);
 
+  const hidingSweep = (sweep: Sweep) => {
+    const { pairing } = sweep;
+
+    if (pairing == null) return null;
+
+    if (unfollowable) return running.sweep(sweep) ? pairing.taskId : null;
+    const side = sideOf(pairing.constellationId, pairing.taskId);
+
+    if (side !== undefined)
+      return side.own.has(pairing.worker) || publishedSweep(sweep) ? null : side.review;
+
+    return running.sweep(sweep) ? pairing.taskId : null;
+  };
+
+  const hidesContributionBy = (pairing: SweepPairing, at: string) => {
+    if (unfollowable) return running.contribution({ pairing, sessionId: null, at });
+    const side = sideOf(pairing.constellationId, pairing.taskId);
+
+    if (side !== undefined)
+      return !side.own.has(pairing.worker) && !isPublishedRound(pairing.round, side.round);
+
+    return running.contribution({ pairing, sessionId: null, at });
+  };
+
   return {
     sides,
     publishedSweep,
-    hidingSweep: (sweep) => {
-      const { pairing } = sweep;
-
-      if (pairing == null) return null;
-      const side = sideOf(pairing.constellationId, pairing.taskId);
-
-      if (side !== undefined)
-        return side.own.has(pairing.worker) || publishedSweep(sweep) ? null : side.review;
-
-      return running.sweep(sweep) ? pairing.taskId : null;
-    },
-    hidesContributionBy: (pairing, at) => {
-      const side = sideOf(pairing.constellationId, pairing.taskId);
-
-      if (side !== undefined)
-        return !side.own.has(pairing.worker) && !isPublishedRound(pairing.round, side.round);
-
-      return running.contribution({ pairing, sessionId: null, at });
-    },
+    hidingSweep,
+    hidesContributionBy,
     hidesLegacyContribution: (sessionId, at) =>
-      legacyContributionHeld(records, sides, sessionId, at),
+      unfollowable
+        ? running.contribution({ pairing: undefined, sessionId, at })
+        : legacyContributionHeld(records, sides, sessionId, at),
     hidesTask: (constellationId, taskId) =>
       sides.some((side) => side.constellationId === constellationId && side.siblings.has(taskId)),
     hidesAgreement: (constellationId, review) => sideOf(constellationId, review) !== undefined,
@@ -195,6 +265,36 @@ export const pairingVisibility = (
       sides.some((side) => side.constellationId === graph.id) ||
       (counted && workspaces.has(graph.workspaceId)),
   };
+};
+
+/**
+ * What `caller` may not see: while a paired Sweeps review Task runs, a session that worked one
+ * of its pairs — or a Subagent at any link under it — sees nothing only its sibling pairs
+ * produced. When sessions are supplied and a Subagent chain cannot be followed, fails closed by
+ * hiding every running Round's work. Null is the user.
+ */
+export const pairingVisibility = (
+  source: VisibilitySource,
+  caller: SessionId | null
+): PairingVisibility => {
+  if (caller === null) return SEES_EVERYTHING;
+
+  if (!isModelSource(source))
+    return buildVisibility(source, caller, sidesOf(source, caller), false);
+
+  const { constellations, sessions } = source;
+  const chain = sessionChain(sessions, caller);
+
+  if (chain === null)
+    return buildVisibility(constellations, caller, allRunningSides(constellations), true);
+
+  for (const link of chain) {
+    const sides = sidesOf(constellations, link);
+
+    if (sides.length > 0) return buildVisibility(constellations, caller, sides, false);
+  }
+
+  return SEES_EVERYTHING;
 };
 
 const isPublishedRound = (written: number | null | undefined, current: number | null) =>
@@ -360,11 +460,11 @@ export interface HeldRefusal {
  * session's work unfiltered. Null when it may.
  */
 export const hostRecordsHeld = (
-  records: ConstellationRecords,
+  source: VisibilitySource,
   caller: SessionId,
   what: string
 ): HeldRefusal | null => {
-  const reviews = pairingVisibility(records, caller)
+  const reviews = pairingVisibility(source, caller)
     .sides.map((side) => side.review)
     .join(", ");
 
@@ -419,11 +519,9 @@ const writingPair = (
   return { pairing: null, superseded: false };
 };
 
-export const pairedSweeps = (
-  records: ConstellationRecords,
-  caller: SessionId | null
-): PairedSweeps => {
-  const visibility = pairingVisibility(records, caller);
+export const pairedSweeps = (source: VisibilitySource, caller: SessionId | null): PairedSweeps => {
+  const records = recordsOf(source);
+  const visibility = pairingVisibility(source, caller);
 
   return {
     ...writingPair(records, visibility.sides, caller),
