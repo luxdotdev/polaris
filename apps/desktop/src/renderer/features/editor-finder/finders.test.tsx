@@ -91,7 +91,7 @@ const reply = async <A,>(pending: Pending<A>, key: string, result: Result<A>) =>
   await act(async () => pending.get(key)?.(result));
 };
 
-const asked = (pending: Pending<unknown>, key: string) =>
+const asked = (pending: ReadonlyMap<string, unknown>, key: string) =>
   waitFor(() => expect(pending.has(key)).toBe(true));
 
 const failure = (message: string) => ({ ok: false, error: { code: "Unknown", message } }) as const;
