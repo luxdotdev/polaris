@@ -435,3 +435,66 @@ test("15-8: ProposalCard accept ignores double clicks, survives switching record
     expect(screen.getByRole("alert").textContent).toContain("Can’t reopen right now")
   );
 });
+
+test("RVN 3 (ENG-1540): while the Host is away, Dismiss, a proposal's accept, Reopen and Start a sweep are disabled and the banner says so", async () => {
+  const base = fixtureVulnerabilitiesApi();
+  let commands = 0;
+
+  const countingApi = {
+    ...base,
+    dismiss: async (...args: Parameters<typeof base.dismiss>) => {
+      commands++;
+
+      return await base.dismiss(...args);
+    },
+    reopen: async (...args: Parameters<typeof base.reopen>) => {
+      commands++;
+
+      return await base.reopen(...args);
+    },
+  };
+
+  const { store } = mount(countingApi);
+
+  await open("Debug route is mounted outside tests");
+  await screen.findByTestId("vulnerability-proposal");
+
+  act(() => {
+    store.setState((s) => ({
+      hosts: s.hosts.map((h) => ({ ...h, status: { ...h.status, state: "offline" as const } })),
+    }));
+  });
+
+  const away = await screen.findByTestId("vulnerabilities-host-away");
+
+  expect(away.textContent).toContain(
+    "Dismiss, reopen and new sweeps are unavailable until it’s back."
+  );
+
+  const disabled = (id: string) => screen.getByTestId<HTMLButtonElement>(id).disabled;
+
+  expect(disabled("vulnerability-dismiss")).toBe(true);
+  expect(disabled("vulnerability-proposal-accept")).toBe(true);
+  expect(disabled("vulnerabilities-start-sweep")).toBe(true);
+
+  const card = screen.getByTestId("vulnerability-proposal");
+
+  expect(
+    within(card).getByRole<HTMLButtonElement>("button", { name: "Another reason" }).disabled
+  ).toBe(true);
+
+  fireEvent.click(screen.getByTestId("vulnerability-proposal-accept"));
+
+  act(() =>
+    updateView(AT, {
+      facets: { status: "dismissed", evidence: null, severity: null, sweep: null, text: "" },
+    })
+  );
+  await open("Stack traces in error pages");
+
+  const reopen = await screen.findByTestId<HTMLButtonElement>("vulnerability-reopen");
+
+  expect(reopen.disabled).toBe(true);
+  fireEvent.click(reopen);
+  expect(commands).toBe(0);
+});

@@ -22,6 +22,7 @@ import {
 } from "@polaris/ui";
 import { useState } from "react";
 import { useApp } from "../../../../shell/hooks.ts";
+import type { ControlView } from "../../model/changes.ts";
 import { sweepLabel } from "../../model/copy.ts";
 import { Age, Hue } from "../bits.tsx";
 
@@ -99,7 +100,7 @@ export const DismissMenu = ({
   onOpenChange,
   proposal,
   proposer,
-  pending,
+  control,
   error,
   onDismiss,
 }: {
@@ -107,13 +108,14 @@ export const DismissMenu = ({
   readonly onOpenChange: (open: boolean) => void;
   readonly proposal: DismissalProposal | null;
   readonly proposer: string | null;
-  readonly pending: boolean;
+  readonly control: ControlView;
   readonly error: string | null;
   readonly onDismiss: Dismiss;
 }) => {
   const [reason, setReason] = useState<DismissalReason | null>(null);
   const [note, setNote] = useState("");
   const missingNote = reason !== null && needsNote(reason) && note.trim() === "";
+  const pending = control === "pending";
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -125,7 +127,7 @@ export const DismissMenu = ({
   };
 
   const submit = async () => {
-    if (reason === null || missingNote || pending) return;
+    if (reason === null || missingNote || control !== "ready") return;
     const ok = await onDismiss(reason, note.trim() === "" ? null : note.trim());
 
     if (ok) handleOpenChange(false);
@@ -134,7 +136,10 @@ export const DismissMenu = ({
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button data-testid="vulnerability-dismiss" disabled={pending && !open}>
+        <Button
+          data-testid="vulnerability-dismiss"
+          disabled={control === "unavailable" || (pending && !open)}
+        >
           {pending && !open ? "Dismissing…" : "Dismiss"}
           <ChevronDownIcon size={12} />
         </Button>
@@ -186,7 +191,7 @@ export const DismissMenu = ({
           <Button
             variant="primary"
             data-testid="vulnerability-dismiss-confirm"
-            disabled={reason === null || missingNote || pending}
+            disabled={reason === null || missingNote || control !== "ready"}
             onClick={() => void submit()}
           >
             {pending
@@ -206,14 +211,14 @@ export const ProposalCard = ({
   hostKey,
   proposal,
   sweeps,
-  pending,
+  control,
   onAccept,
   onAnotherReason,
 }: {
   readonly hostKey: string;
   readonly proposal: DismissalProposal;
   readonly sweeps: ReadonlyArray<Sweep>;
-  readonly pending: boolean;
+  readonly control: ControlView;
   readonly onAccept: () => void;
   readonly onAnotherReason: () => void;
 }) => {
@@ -241,12 +246,12 @@ export const ProposalCard = ({
           variant="primary"
           size="sm"
           data-testid="vulnerability-proposal-accept"
-          disabled={pending}
+          disabled={control !== "ready"}
           onClick={onAccept}
         >
-          {pending ? "Dismissing…" : `Dismiss as ${label}`}
+          {control === "pending" ? "Dismissing…" : `Dismiss as ${label}`}
         </Button>
-        <Button variant="ghost" size="sm" disabled={pending} onClick={onAnotherReason}>
+        <Button variant="ghost" size="sm" disabled={control !== "ready"} onClick={onAnotherReason}>
           Another reason
         </Button>
       </div>
@@ -257,11 +262,11 @@ export const ProposalCard = ({
 /** A Dismissed record: why, and Reopen. */
 export const DismissedNote = ({
   v,
-  pending,
+  control,
   onReopen,
 }: {
   readonly v: Vulnerability;
-  readonly pending: boolean;
+  readonly control: ControlView;
   readonly onReopen: () => void;
 }) =>
   v.dismissal === null ? null : (
@@ -282,10 +287,10 @@ export const DismissedNote = ({
         size="sm"
         className="self-start"
         data-testid="vulnerability-reopen"
-        disabled={pending}
+        disabled={control !== "ready"}
         onClick={onReopen}
       >
-        {pending ? "Reopening…" : "Reopen"}
+        {control === "pending" ? "Reopening…" : "Reopen"}
       </Button>
     </section>
   );

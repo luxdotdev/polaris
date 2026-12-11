@@ -6,7 +6,13 @@ import { useApp } from "../../../shell/hooks.ts";
 import type { VulnerabilitiesAt } from "../model/feed.ts";
 import { StartSweepForm } from "./StartSweep.tsx";
 
-export const NoSweepsYet = ({ at }: { readonly at: VulnerabilitiesAt }) => {
+export const NoSweepsYet = ({
+  at,
+  canAct,
+}: {
+  readonly at: VulnerabilitiesAt;
+  readonly canAct: boolean;
+}) => {
   const name = useApp((s) => s.hostModels[at.hostKey]?.workspaces.get(at.workspaceId)?.name);
 
   return (
@@ -25,6 +31,7 @@ export const NoSweepsYet = ({ at }: { readonly at: VulnerabilitiesAt }) => {
             at={at}
             sweeps={[]}
             initialScope=""
+            disabled={!canAct}
             testId="vulnerabilities-empty-start"
           />
         </div>

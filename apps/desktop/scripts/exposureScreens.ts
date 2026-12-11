@@ -44,9 +44,10 @@ const READY = {
   worker: "exposure-no-routes",
   offline: "exposure-host-away",
   unlinked: "exposure-route-detail",
+  failed: "exposure-unavailable",
 } as const;
 
-const SCENES = ["e1", "e4", "none", "worker", "offline", "unlinked"] as const;
+const SCENES = ["e1", "e4", "none", "worker", "offline", "unlinked", "failed"] as const;
 
 try {
   const page = await app.firstWindow();

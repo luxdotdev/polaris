@@ -38,7 +38,8 @@ const useHostStatus = (hostKey: string) =>
  */
 export const useExposureSnapshot = (
   at: ExposureAt,
-  environment: string | null
+  environment: string | null,
+  retry = 0
 ): ExposureResource => {
   const api = useExposureApi();
   const host = useHostStatus(at.hostKey);
@@ -48,11 +49,14 @@ export const useExposureSnapshot = (
   const [watch, setWatch] = useState(() => ({
     epoch,
     environment,
+    retry,
     feed: feedStart<TaggedSnapshot, IpcError>(),
   }));
 
-  // A new epoch or environment reopens the feed in this render, keeping the last snapshot.
-  const sameWatch = watch.epoch === epoch && watch.environment === environment;
+  // A new epoch, environment or retry reopens the feed in this render, keeping the last snapshot.
+  const sameWatch =
+    watch.epoch === epoch && watch.environment === environment && watch.retry === retry;
+
   const feed = sameWatch ? watch.feed : feedReopen(watch.feed);
 
   useEffect(() => {
@@ -65,8 +69,11 @@ export const useExposureSnapshot = (
       setWatch((w) => ({
         epoch,
         environment,
+        retry,
         feed: next(
-          w.epoch === epoch && w.environment === environment ? w.feed : feedReopen(w.feed)
+          w.epoch === epoch && w.environment === environment && w.retry === retry
+            ? w.feed
+            : feedReopen(w.feed)
         ),
       }));
     };
@@ -82,7 +89,7 @@ export const useExposureSnapshot = (
       active = false;
       stop();
     };
-  }, [api, hostKey, workspaceId, sessionId, environment, epoch]);
+  }, [api, hostKey, workspaceId, sessionId, environment, epoch, retry]);
 
   return resourceOf(feed, host?.state, {
     isEmpty: (s) => s.value.services.length === 0,
