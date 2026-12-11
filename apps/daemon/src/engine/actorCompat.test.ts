@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   Actor,
+  ScheduleId,
   ApprovalDecision,
   DomainEvent,
   EventEnvelope,
@@ -72,7 +73,12 @@ test("a Client with actor.linked-device sees the device", () => {
   if (rewrite === null) throw new Error("expected a rewrite: Teammates are still unknown to it");
   expect(actorIn(rewrite(resolved))).toEqual(encodeActor(phone));
   expect(
-    actorSessionItemsFor(["actor.linked-device", "actor.teammate", "actor.remote-agent"])
+    actorSessionItemsFor([
+      "actor.linked-device",
+      "actor.teammate",
+      "actor.remote-agent",
+      "schedules",
+    ])
   ).toBeNull();
 });
 
@@ -118,4 +124,31 @@ test("a Client with actor.remote-agent sees who started it", () => {
     starter: "RemoteAgent",
     of: "RemoteAgent",
   });
+});
+
+const firing = {
+  scheduleId: ScheduleId.make("sch-1"),
+  scheduledFor: "2026-12-10T20:00:00.000Z",
+};
+
+const scheduleStarter = Starter.cases.Schedule.make({ scheduleId: firing.scheduleId });
+
+const scheduled = SessionStreamItem.cases.Event.make({
+  envelope: new EventEnvelope({
+    sequence: Sequence.make(5),
+    occurredAt: "2026-12-10T20:00:00.000Z",
+    commandId: null,
+    event: DomainEvent.cases.SessionCreated.make({
+      session: patchSession(session, { starter: scheduleStarter }),
+      actor: Actor.cases.Schedule.make(firing),
+      starter: scheduleStarter,
+    }),
+  }),
+});
+
+test("a Client that knows every other actor but not schedules reads a firing as the user's", () => {
+  const old = actorSessionItemsFor(["actor.linked-device", "actor.teammate", "actor.remote-agent"]);
+
+  if (old === null) throw new Error("expected a rewrite: Schedules are unknown to it");
+  expect(createdIn(old(scheduled))).toEqual({ actor: "Client", starter: "User", of: "User" });
 });

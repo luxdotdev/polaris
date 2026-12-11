@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  Actor,
   Command,
   CommandId,
   type Schedule,
   ScheduleFiringOutcome,
+  type ScheduleId,
   ScheduleRule,
   ScheduleTarget,
   SessionId,
@@ -50,6 +52,10 @@ const settle = Effect.sleep(Duration.millis(50));
 
 const outcomeOf = (schedule: Schedule) => schedule.lastFiring?.outcome;
 
+/** The Actor a firing's Turn carries, so its caption survives reconnect and history. */
+const firedBy = (scheduleId: ScheduleId, scheduledFor: string) =>
+  Actor.cases.Schedule.make({ scheduleId, scheduledFor });
+
 /** The session a firing started, or a placeholder that matches none. */
 const sessionOf = (schedule: Schedule) => {
   const outcome = outcomeOf(schedule);
@@ -94,6 +100,9 @@ describe("firing on time", () => {
         const harness = () => f.driver.latest(sessions[0]!.session.id);
         yield* waitUntil(() => harness()?.turns.length === 1);
         expect(harness()?.turns[0]?.prompt).toBe(input.message);
+        expect((yield* model).sessions.get(sessions[0]!.session.id)?.turns[0]?.actor).toEqual(
+          firedBy(input.scheduleId, "2026-03-08T13:00:00.000Z")
+        );
       })
     );
   });
@@ -370,13 +379,15 @@ describe("a Turn into the agent's own session", () => {
         expect(outcomeOf(queued)).toEqual(
           ScheduleFiringOutcome.cases.Fired.make({ sessionId: AGENT, turnId: null })
         );
-        expect((yield* model).sessions.get(AGENT)?.queue?.map((t) => t.prompt)).toEqual([
-          input.message,
-        ]);
+        const origin = firedBy(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        const waiting = (yield* model).sessions.get(AGENT)?.queue;
+        expect(waiting?.map((t) => [t.prompt, t.actor])).toEqual([[input.message, origin]]);
 
-        // Its Turn ends and the queued message starts as the next one.
+        // Its Turn ends and the queued message starts as the next one, still the Schedule's.
         yield* nextTurn(f.driver, AGENT);
         expect(f.driver.latest(AGENT)?.turns.at(-1)?.prompt).toBe(input.message);
+        const started = yield* waitFor((m) => (m.sessions.get(AGENT)?.turns.length ?? 0) === 2);
+        expect(started.sessions.get(AGENT)?.turns.at(-1)?.actor).toEqual(origin);
         yield* endTurn(f.driver, AGENT);
         yield* dispatch(
           Command.cases.ArchiveSession.make({ sessionId: AGENT, deleteMergedBranch: false })

@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  Actor,
   Command,
   CommandId,
   DomainEvent,
@@ -170,6 +171,10 @@ export const dispatchFiring = (
       commandId: commandIdOf(firing),
       command,
       deviceLabel: `Schedule ${schedule.shortId}`,
+      actor: Actor.cases.Schedule.make({
+        scheduleId: schedule.id,
+        scheduledFor: iso(firing.scheduledFor),
+      }),
       starter: Starter.cases.Schedule.make({ scheduleId: schedule.id }),
     });
 
