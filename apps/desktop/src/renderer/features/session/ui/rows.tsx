@@ -17,7 +17,6 @@ import { useShownApproval } from "../../../shell/approvalInView.ts";
 import {
   ApprovalCard,
   BranchIcon,
-  Button,
   ChevronDownIcon,
   ChevronRightIcon,
   cn,
@@ -25,10 +24,7 @@ import {
   type Harness,
   harnessHue,
   Celestial,
-  PixelFailedIcon,
-  PixelHandIcon,
   QuestionCard,
-  Tile,
 } from "@polaris/ui";
 import { age } from "../../../shell/copy.ts";
 import { SentAttachments } from "../../attachments/index.ts";
@@ -65,7 +61,8 @@ import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
 import { WatchRunRow } from "./watchRun.tsx";
 import { Older } from "./older.tsx";
-import { LimitCard, type UsageLimit } from "./LimitCard.tsx";
+import type { UsageLimit } from "./LimitCard.tsx";
+import { Ending } from "./turnEnding.tsx";
 import { ComputerUseRequestCard } from "./ComputerUseRequestCard.tsx";
 import { SecretCard, SettledSecretCard } from "./SecretCard.tsx";
 import { DataSourceApprovalCard } from "../../data/approval/DataSourceApprovalCard.tsx";
@@ -675,52 +672,6 @@ const CommandApproval = ({
   );
 };
 
-const Ending = ({ row, ctx }: { row: Extract<Row, { kind: "ending" }>; ctx: RowContext }) =>
-  row.canContinue && ctx.limit !== null ? (
-    <LimitCard
-      harness={ctx.harness}
-      number={row.number}
-      limit={ctx.limit}
-      onContinue={ctx.onContinue}
-    />
-  ) : (
-    <InterruptedOrFailed row={row} ctx={ctx} />
-  );
-
-const InterruptedOrFailed = ({
-  row,
-  ctx,
-}: {
-  row: Extract<Row, { kind: "ending" }>;
-  ctx: RowContext;
-}) => (
-  <div className="flex items-center gap-3" data-testid="turn-ending">
-    <div className={cn(AVATAR, "flex justify-center")}>
-      {row.status === "failed" ? <PixelFailedIcon size={14} className="text-failed" /> : null}
-      {row.canContinue ? (
-        <Tile hue="needs-you" size={24}>
-          <PixelHandIcon size={14} className="text-needs-you" />
-        </Tile>
-      ) : null}
-    </div>
-    <p className="text-body text-text-subtle flex-1">
-      {row.status === "failed"
-        ? `Turn ${row.number} failed`
-        : `Turn ${row.number} was interrupted${row.canContinue ? " when Polaris stopped" : ""}`}
-    </p>
-    {row.canContinue ? (
-      <Button variant="secondary" onClick={ctx.onContinue}>
-        Continue
-      </Button>
-    ) : null}
-    {row.canRetry ? (
-      <Button variant="secondary" onClick={ctx.onRetry}>
-        Retry
-      </Button>
-    ) : null}
-  </div>
-);
-
 /** A folded Turn: its summary row, or the Polaris card (a digest, a brief) folded. */
 const FoldedTurn = ({ row, ctx }: { row: Extract<Row, { kind: "summary" }>; ctx: RowContext }) =>
   ctx.chrome.promptCard?.({
@@ -800,6 +751,14 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
         </ShownApproval>
       );
     case "ending":
-      return <Ending row={row} ctx={ctx} />;
+      return (
+        <Ending
+          row={row}
+          harness={ctx.harness}
+          limit={ctx.limit}
+          onContinue={ctx.onContinue}
+          onRetry={ctx.onRetry}
+        />
+      );
   }
 };
