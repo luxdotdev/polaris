@@ -16,7 +16,7 @@ import {
 import { Effect, Predicate } from "effect";
 import { type Actor, userActor } from "../transport/actor.ts";
 import { Schedules } from "./service.ts";
-import { schedulesTest, scheduleTimeReaderTest, TEST_NOW } from "./testing.ts";
+import { command, schedulesTest, scheduleTimeReaderTest, TEST_NOW } from "./testing.ts";
 import { ScheduleTimeReader } from "./timeReader.ts";
 
 const maker: Actor = { kind: "agentSession", sessionId: SessionId.make("maker") };
@@ -40,14 +40,14 @@ const withSchedules = <A, E>(
 test("a cron's next firing is its wall-clock time in the Schedule's zone, across DST", () =>
   withSchedules({}, (schedules) =>
     Effect.gen(function* () {
-      const winter = yield* schedules.create(input("a"), userActor);
+      const winter = yield* schedules.create(input("a"), userActor, command());
 
       expect(TEST_NOW).toBe("2026-12-10T15:00:00.000Z");
       expect(winter.nextFiringAt).toBe("2026-12-13T17:00:00.000Z");
     })
   ).then(() =>
     withSchedules({ now: "2027-06-01T00:00:00.000Z" }, (schedules) =>
-      Effect.map(schedules.create(input("a"), userActor), (summer) =>
+      Effect.map(schedules.create(input("a"), userActor, command()), (summer) =>
         expect(summer.nextFiringAt).toBe("2027-06-06T16:00:00.000Z")
       )
     )
@@ -57,9 +57,15 @@ test("a retried create makes one Schedule; grace follows the kind of rule", () =
   withSchedules({}, (schedules) =>
     Effect.gen(function* () {
       const once = ScheduleRule.cases.Once.make({ at: "2026-12-11T09:00:00.000Z" });
-      const first = yield* schedules.create(input("a"), userActor);
-      const again = yield* schedules.create({ ...input("a"), message: "Different" }, userActor);
-      const oneOff = yield* schedules.create(input("b", once), userActor);
+      const first = yield* schedules.create(input("a"), userActor, command());
+
+      const again = yield* schedules.create(
+        { ...input("a"), message: "Different" },
+        userActor,
+        command()
+      );
+
+      const oneOff = yield* schedules.create(input("b", once), userActor, command());
 
       expect(again).toEqual(first);
       expect([first.shortId, oneOff.shortId]).toEqual(
@@ -74,49 +80,51 @@ test("a retried create makes one Schedule; grace follows the kind of rule", () =
 test("an agent is refused past its limit until one is paused; the user is never counted", () =>
   withSchedules({ agentLimit: 2 }, (schedules) =>
     Effect.gen(function* () {
-      yield* schedules.create(input("a"), maker);
-      const second = yield* schedules.create(input("b"), maker);
+      yield* schedules.create(input("a"), maker, command());
+      const second = yield* schedules.create(input("b"), maker, command());
 
-      expect(yield* Effect.flip(schedules.create(input("c"), maker))).toEqual(
+      expect(yield* Effect.flip(schedules.create(input("c"), maker, command()))).toEqual(
         new ScheduleLimit({ limit: 2 })
       );
-      yield* schedules.create(input("u1"), userActor);
-      yield* schedules.create(input("u2"), userActor);
-      yield* schedules.create(input("u3"), userActor);
+      yield* schedules.create(input("u1"), userActor, command());
+      yield* schedules.create(input("u2"), userActor, command());
+      yield* schedules.create(input("u3"), userActor, command());
 
-      const paused = yield* schedules.pause(second.shortId, maker);
+      const paused = yield* schedules.pause(second.shortId, maker, command());
 
       expect(paused).toMatchObject({
         state: "paused",
         pauseReason: "requested",
         nextFiringAt: null,
       });
-      yield* schedules.create(input("c"), maker);
-      expect(yield* Effect.flip(schedules.resume(second.id, maker))).toBeInstanceOf(ScheduleLimit);
+      yield* schedules.create(input("c"), maker, command());
+      expect(yield* Effect.flip(schedules.resume(second.id, maker, command()))).toBeInstanceOf(
+        ScheduleLimit
+      );
     })
   ));
 
 test("an unknown id and another agent's Schedule are the same refusal", () =>
   withSchedules({}, (schedules) =>
     Effect.gen(function* () {
-      const made = yield* schedules.create(input("a"), maker);
+      const made = yield* schedules.create(input("a"), maker, command());
       const stranger: Actor = { kind: "agentSession", sessionId: SessionId.make("stranger") };
 
-      expect(yield* Effect.flip(schedules.runNow(made.id, stranger))).toEqual(
+      expect(yield* Effect.flip(schedules.runNow(made.id, stranger, command()))).toEqual(
         new ScheduleUnknown({ id: made.id })
       );
-      expect(yield* Effect.flip(schedules.pause(ScheduleShortId.make("s9"), maker))).toEqual(
-        new ScheduleUnknown({ id: "s9" })
-      );
+      expect(
+        yield* Effect.flip(schedules.pause(ScheduleShortId.make("s9"), maker, command()))
+      ).toEqual(new ScheduleUnknown({ id: "s9" }));
     })
   ));
 
 test("run now records a manual firing into the target and leaves the rule's next time alone", () =>
   withSchedules({}, (schedules) =>
     Effect.gen(function* () {
-      const made = yield* schedules.create(input("a"), maker);
+      const made = yield* schedules.create(input("a"), maker, command());
       const before = (yield* schedules.list({}, maker)).sequence;
-      const ran = yield* schedules.runNow(made.shortId, maker);
+      const ran = yield* schedules.runNow(made.shortId, maker, command());
 
       expect(ran.lastFiring).toMatchObject({
         manual: true,
@@ -141,13 +149,13 @@ test("the time check hook refuses a create and a change with its error", () => {
     },
     (schedules) =>
       Effect.gen(function* () {
-        expect(yield* Effect.flip(schedules.create(input("a", everyMinute), userActor))).toEqual(
-          tooOften
-        );
-        const made = yield* schedules.create(input("b"), userActor);
+        expect(
+          yield* Effect.flip(schedules.create(input("a", everyMinute), userActor, command()))
+        ).toEqual(tooOften);
+        const made = yield* schedules.create(input("b"), userActor, command());
 
         expect(
-          yield* Effect.flip(schedules.change(made.id, { rule: everyMinute }, userActor))
+          yield* Effect.flip(schedules.change(made.id, { rule: everyMinute }, userActor, command()))
         ).toEqual(tooOften);
         expect((yield* schedules.list({}, userActor)).schedules).toEqual([made]);
       })

@@ -26,7 +26,7 @@ import {
 import { Effect, Layer, Predicate, Schema, type Scope } from "effect";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { Schedules } from "../../schedules/service.ts";
-import { schedulesTest, TEST_NOW } from "../../schedules/testing.ts";
+import { command, schedulesTest, TEST_NOW } from "../../schedules/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { fixtureSession } from "../../vulnerabilities/service.testing.ts";
 import { McpBinding } from "../binding.ts";
@@ -86,10 +86,10 @@ const schedulesLayer = (agentLimit: number) =>
     Effect.map(Schedules, (inner) =>
       Schedules.of({
         ...inner,
-        create: (input, by) =>
+        create: (input, by, commandId) =>
           by.kind === "agentSession" && by.sessionId === DENIED
             ? Effect.fail(new NotGranted({ what: "schedules.create", needed: "schedule" }))
-            : inner.create(input, by),
+            : inner.create(input, by, commandId),
       })
     )
   ).pipe(
@@ -446,7 +446,8 @@ test("the list and one Schedule in full stay within 16,000 characters and say wh
             zone: "America/New_York",
             target: ScheduleTarget.cases.OwnSession.make({ sessionId: AGENT }),
           },
-          by
+          by,
+          command()
         );
 
       const agent = yield* Effect.promise(() => as(AGENT));

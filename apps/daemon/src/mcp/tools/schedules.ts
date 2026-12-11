@@ -4,6 +4,7 @@
  */
 import {
   type AgentSession,
+  CommandId,
   type ConstellationRejected,
   type NotFound,
   type NotGranted,
@@ -249,25 +250,29 @@ const targetOf = (call: Call, rule: ScheduleRule, chosen: "own" | "new" | undefi
     ? ScheduleTarget.cases.OwnSession.make({ sessionId: call.sessionId })
     : ScheduleTarget.cases.NewSession.make({ start: call.caller.start });
 
+/** The call's id, stable for a retry under the same requestId; the Schedules service replays it. */
+const commandOf = Effect.map(CallCommandId, (id) => id ?? CommandId.make(crypto.randomUUID()));
+
 const create = (call: Call, input: typeof CreateInput.Type) =>
   Effect.gen(function* () {
     const zone = yield* zoneOf(input.timezone, call.tools.zone);
     const rule = yield* ruleOf(input, zone, call.reader.now);
 
     if (rule === undefined) return yield* noTime;
-    const id = yield* CallCommandId;
+    const id = yield* commandOf;
 
     const schedule = yield* call.tools.schedules.create(
       {
         // The call's id: a retry with the same requestId names the Schedule it already made.
-        scheduleId: ScheduleId.make(`sched_${id ?? crypto.randomUUID()}`),
+        scheduleId: ScheduleId.make(`sched_${id}`),
         workspaceId: call.caller.workspaceId,
         message: input.message,
         rule,
         zone,
         target: targetOf(call, rule, input.target),
       },
-      call.by
+      call.by,
+      id
     );
 
     return saved("Scheduled", schedule, call.reader);
@@ -300,7 +305,7 @@ const change = (call: Call, input: typeof ChangeInput.Type) =>
     if (time.timezone !== undefined) edit.zone = zone;
 
     if (target !== undefined) edit.target = targetOf(call, rule ?? before.rule, target);
-    const after = yield* call.tools.schedules.change(ref, edit, call.by);
+    const after = yield* call.tools.schedules.change(ref, edit, call.by, yield* commandOf);
 
     return saved("Changed", after, call.reader);
   });
@@ -308,19 +313,27 @@ const change = (call: Call, input: typeof ChangeInput.Type) =>
 const act = (call: Call, input: ScheduleInput) =>
   Match.value(input).pipe(
     Match.when({ pause: Match.string }, ({ pause }) =>
-      Effect.map(call.tools.schedules.pause(pause, call.by), paused)
+      Effect.map(
+        Effect.flatMap(commandOf, (id) => call.tools.schedules.pause(pause, call.by, id)),
+        paused
+      )
     ),
     Match.when({ resume: Match.string }, ({ resume }) =>
-      Effect.map(call.tools.schedules.resume(resume, call.by), (schedule: Schedule) =>
-        saved("Resumed", schedule, call.reader)
+      Effect.map(
+        Effect.flatMap(commandOf, (id) => call.tools.schedules.resume(resume, call.by, id)),
+        (schedule: Schedule) => saved("Resumed", schedule, call.reader)
       )
     ),
     Match.when({ cancel: Match.string }, ({ cancel }) =>
-      Effect.as(call.tools.schedules.cancel(cancel, call.by), cancelled(cancel))
+      Effect.as(
+        Effect.flatMap(commandOf, (id) => call.tools.schedules.cancel(cancel, call.by, id)),
+        cancelled(cancel)
+      )
     ),
     Match.when({ run: Match.string }, ({ run }) =>
-      Effect.map(call.tools.schedules.runNow(run, call.by), (schedule: Schedule) =>
-        ran(schedule, call.reader)
+      Effect.map(
+        Effect.flatMap(commandOf, (id) => call.tools.schedules.runNow(run, call.by, id)),
+        (schedule: Schedule) => ran(schedule, call.reader)
       )
     ),
     Match.when({ change: Match.string }, (changed) => change(call, changed)),

@@ -1,0 +1,107 @@
+/**
+ * Who may make, see, change and fire a Schedule (ADR 0145): the seam the scheduler asks.
+ * `layer` is the Grant policy of `authority.ts`; the transport lets agents' `schedules.*`
+ * through, so this is their only gate. `layerDefault` serves the user alone.
+ */
+import {
+  type NotFound,
+  NotGranted,
+  type Schedule,
+  ScheduleAuthority,
+  type ScheduleCreateInput,
+  type ScheduleLimit,
+  type ScheduleUnknown,
+  type SessionId,
+  Starter,
+} from "@polaris/protocol";
+import { Context, Effect, Layer } from "effect";
+import { Engine } from "../engine/Engine.ts";
+import { EventStore } from "../store/EventStore.ts";
+import type { ReadModel } from "../store/model.ts";
+import type { Actor } from "../transport/actor.ts";
+import {
+  type FireRefusal,
+  scheduleAuthorityOf,
+  readAgentLimit,
+  type ScheduleAction,
+} from "./authority.ts";
+import type { ScheduleChange } from "./service.ts";
+
+export type { FireRefusal, ScheduleAction } from "./authority.ts";
+
+/** Who a new Schedule says made it, and the authority its firings keep. */
+export interface Admitted {
+  readonly creator: Starter;
+  readonly chain: ReadonlyArray<SessionId>;
+  readonly authority: ScheduleAuthority;
+}
+
+export class ScheduleAuthorityPolicy extends Context.Service<
+  ScheduleAuthorityPolicy,
+  {
+    /** Before a create: may wait on a Grant Approval, so it runs outside the write gate. */
+    readonly admit: (
+      input: ScheduleCreateInput,
+      by: Actor,
+      model: ReadModel
+    ) => Effect.Effect<Admitted, NotGranted | ScheduleLimit | NotFound>;
+    /** Before change, pause, resume, cancel and run now. */
+    readonly authorize: (
+      schedule: Schedule,
+      action: ScheduleAction,
+      by: Actor,
+      options?: { readonly change?: ScheduleChange }
+    ) => Effect.Effect<void, ScheduleUnknown | NotGranted | ScheduleLimit>;
+    /** Whether `by` may see `schedule`; one it may not is `ScheduleUnknown` to it. */
+    readonly sees: (schedule: Schedule, by: Actor, model: ReadModel) => boolean;
+    /** Right before each firing, against the model as it is then. */
+    readonly check: (schedule: Schedule, model: ReadModel) => Effect.Effect<FireRefusal | null>;
+    /** Inside the commit that makes or resumes a Schedule: the agent limit, read again. */
+    readonly limitAtCommit: (
+      model: ReadModel,
+      admitted: Pick<Admitted, "chain" | "authority">,
+      action: "create" | "resume"
+    ) => ScheduleLimit | null;
+  }
+>()("polaris/daemon/schedules/ScheduleAuthorityPolicy") {
+  /** The Daemon's: Grants, Approvals and caps from the Engine and Host Settings. */
+  static readonly layer = Layer.effect(
+    ScheduleAuthorityPolicy,
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const engine = yield* Engine;
+
+      return ScheduleAuthorityPolicy.of(
+        scheduleAuthorityOf({
+          model: store.model,
+          authorizeSessionAction: engine.authorizeSessionAction,
+          agentLimit: readAgentLimit(),
+          schedulesOf: (model) => model.schedules?.schedules.values() ?? [],
+        })
+      );
+    })
+  );
+
+  /** No Grant policy: the user may do anything, and every agent is refused. */
+  static readonly layerDefault = Layer.succeed(
+    ScheduleAuthorityPolicy,
+    ScheduleAuthorityPolicy.of({
+      admit: (_input, by) =>
+        by.kind === "user"
+          ? Effect.succeed({
+              creator: Starter.cases.User.make({}),
+              chain: [],
+              authority: ScheduleAuthority.cases.User.make({}),
+            })
+          : Effect.fail(agentRefused("schedules.create")),
+      authorize: (_schedule, action, by) =>
+        by.kind === "user" ? Effect.void : Effect.fail(agentRefused(`schedules.${action}`)),
+      sees: (_schedule, by) => by.kind === "user",
+      check: () => Effect.succeed(null),
+      limitAtCommit: () => null,
+    })
+  );
+}
+
+const agentRefused = (what: string) =>
+  new NotGranted({ what, needed: "schedule", reason: "Only the user can manage Schedules here." });

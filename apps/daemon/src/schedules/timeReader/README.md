@@ -3,7 +3,7 @@
 The live `ScheduleTimeReader` (ADR 0145, ENG-1512): plain words, an IANA zone and now in; a
 checked rule with its reading, `Unreadable`, `ScheduleTooOften` or
 `ScheduleTimeReaderUnavailable` out. `scheduleTimeReaderLive()` builds it on `Availability`
-(and `UsageIndex` when present). It is not mounted yet: see `../README.md`.
+(and `UsageIndex` when present). `../rpc.ts` mounts it as `scheduleHandlersLive`.
 
 - **Words first** (`words.ts`): the When popover's presets ("In 1 hour", "Tomorrow 9:00",
   "Weekdays 9:00", "Weekly") and simple forms ("in 10 minutes", "today at 17:30", "every

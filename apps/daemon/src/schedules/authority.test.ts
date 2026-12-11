@@ -33,7 +33,7 @@ import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { patchSession, type SessionPatch } from "../store/patch.ts";
 import type { Actor } from "../transport/actor.ts";
-import { makeScheduleAuthority, type ScheduleOwner } from "./authority.ts";
+import { scheduleAuthorityOf, type ScheduleOwner } from "./authority.ts";
 
 const root = SessionId.make("root");
 
@@ -166,7 +166,7 @@ const setup = (agentLimit = 10) =>
 
     const book: Array<Schedule> = [];
 
-    const policy = makeScheduleAuthority({
+    const policy = scheduleAuthorityOf({
       model: store.model,
       authorizeSessionAction: engine.authorizeSessionAction,
       agentLimit: Effect.succeed(agentLimit),

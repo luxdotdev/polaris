@@ -6,6 +6,7 @@ import { type Actor, actorOf } from "../transport/actor.ts";
 import { ConnectionBlobs } from "../transport/rpcs.ts";
 import { Schedules } from "./service.ts";
 import { ScheduleTimeReader } from "./timeReader.ts";
+import { scheduleTimeReaderLive } from "./timeReader/index.ts";
 
 /** Reads the caller when the call runs, so it is the one the connection's middleware has set. */
 const by = <A, E>(client: Rpc.ServerClient, run: (actor: Actor) => Effect.Effect<A, E>) =>
@@ -17,18 +18,18 @@ export const ScheduleRpcHandlers = ScheduleRpcs.middleware(ConnectionBlobs).toLa
     const reader = yield* ScheduleTimeReader;
 
     return {
-      "schedules.create": (input, { client }) =>
-        by(client, (actor) => schedules.create(input, actor)),
-      "schedules.change": ({ scheduleId, ...change }, { client }) =>
-        by(client, (actor) => schedules.change(scheduleId, change, actor)),
-      "schedules.pause": ({ scheduleId }, { client }) =>
-        by(client, (actor) => schedules.pause(scheduleId, actor)),
-      "schedules.resume": ({ scheduleId }, { client }) =>
-        by(client, (actor) => schedules.resume(scheduleId, actor)),
-      "schedules.cancel": ({ scheduleId }, { client }) =>
-        by(client, (actor) => schedules.cancel(scheduleId, actor)),
-      "schedules.runNow": ({ scheduleId }, { client }) =>
-        by(client, (actor) => schedules.runNow(scheduleId, actor)),
+      "schedules.create": ({ commandId, ...input }, { client }) =>
+        by(client, (actor) => schedules.create(input, actor, commandId)),
+      "schedules.change": ({ scheduleId, commandId, ...change }, { client }) =>
+        by(client, (actor) => schedules.change(scheduleId, change, actor, commandId)),
+      "schedules.pause": ({ scheduleId, commandId }, { client }) =>
+        by(client, (actor) => schedules.pause(scheduleId, actor, commandId)),
+      "schedules.resume": ({ scheduleId, commandId }, { client }) =>
+        by(client, (actor) => schedules.resume(scheduleId, actor, commandId)),
+      "schedules.cancel": ({ scheduleId, commandId }, { client }) =>
+        by(client, (actor) => schedules.cancel(scheduleId, actor, commandId)),
+      "schedules.runNow": ({ scheduleId, commandId }, { client }) =>
+        by(client, (actor) => schedules.runNow(scheduleId, actor, commandId)),
       "schedules.list": (filter, { client }) =>
         by(client, (actor) => schedules.list(filter, actor)),
       "schedules.readTime": ({ words, zone }) =>
@@ -42,4 +43,9 @@ export const ScheduleRpcHandlers = ScheduleRpcs.middleware(ConnectionBlobs).toLa
 /** What the Daemon serves until the scheduler and the time reader exist: `Unsupported`. */
 export const scheduleDefaults = ScheduleRpcHandlers.pipe(
   Layer.provide(Layer.merge(Schedules.layerUnavailable, ScheduleTimeReader.layerUnavailable))
+);
+
+/** The Daemon's handlers: N1's live time reader, over the `Schedules` that `transport/serve.ts` gives. */
+export const scheduleHandlersLive = ScheduleRpcHandlers.pipe(
+  Layer.provide(scheduleTimeReaderLive())
 );

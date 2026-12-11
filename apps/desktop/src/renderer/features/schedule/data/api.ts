@@ -9,6 +9,7 @@ import type {
   ScheduleTimeReading,
 } from "@polaris/protocol";
 import type { Result } from "../../../../shared/api.ts";
+import { newCommandId } from "../../../commands.ts";
 import { polaris } from "../../bridge.ts";
 import { showRefusal } from "../../session/dispatch.ts";
 
@@ -24,38 +25,42 @@ export const createSchedule = (hostKey: string, input: ScheduleCreateInput) =>
   toasted(
     "Couldn't make the schedule",
     hostKey,
-    polaris().request("schedules.create", { hostKey, ...input })
+    polaris().request("schedules.create", { hostKey, commandId: newCommandId(), ...input })
   );
 
 export const changeSchedule = (hostKey: string, input: ScheduleChangeInput) =>
   toasted(
     "Couldn't save the schedule",
     hostKey,
-    polaris().request("schedules.change", { hostKey, ...input })
+    polaris().request("schedules.change", { hostKey, commandId: newCommandId(), ...input })
   );
 
 export const pauseSchedule = (hostKey: string, scheduleId: ScheduleId) =>
-  toasted("Couldn't pause", hostKey, polaris().request("schedules.pause", { hostKey, scheduleId }));
+  toasted(
+    "Couldn't pause",
+    hostKey,
+    polaris().request("schedules.pause", { hostKey, scheduleId, commandId: newCommandId() })
+  );
 
 export const resumeSchedule = (hostKey: string, scheduleId: ScheduleId) =>
   toasted(
     "Couldn't resume",
     hostKey,
-    polaris().request("schedules.resume", { hostKey, scheduleId })
+    polaris().request("schedules.resume", { hostKey, scheduleId, commandId: newCommandId() })
   );
 
 export const deleteSchedule = (hostKey: string, scheduleId: ScheduleId) =>
   toasted(
     "Couldn't delete the schedule",
     hostKey,
-    polaris().request("schedules.cancel", { hostKey, scheduleId })
+    polaris().request("schedules.cancel", { hostKey, scheduleId, commandId: newCommandId() })
   );
 
 export const runScheduleNow = (hostKey: string, scheduleId: ScheduleId) =>
   toasted(
     "Couldn't run it now",
     hostKey,
-    polaris().request("schedules.runNow", { hostKey, scheduleId })
+    polaris().request("schedules.runNow", { hostKey, scheduleId, commandId: newCommandId() })
   );
 
 /** What the Daemon's small model made of the words; a refusal comes back for the popover to show. */

@@ -82,5 +82,10 @@ We weighed:
   agents are steered to, because its Schedules are visible, survive the Harness and can be
   cancelled by the user.
 - Capability `schedules` gates the RPCs, the events and the `Schedule` Starter. A Client that did
-  not announce it is sent none of the events and reads the Starter as the user.
+  not announce it is sent none of the events and reads the Starter as the user, or a firing's
+  `Schedule` actor as a Client.
+- The Host stream carries Schedules for the user's own Clients only (the Desktop App, the Mobile
+  App, Linked Devices): its Snapshot's `schedules` holds every Schedule on the Host, and the
+  Schedule events follow. An Extension, a Teammate or an agent is sent neither, whatever its
+  Grant; an agent reads its own through `schedules.list`, which shows only those it may see.
 - Event triggers, the Remote catalog and Mobile App parity are not part of this decision.
