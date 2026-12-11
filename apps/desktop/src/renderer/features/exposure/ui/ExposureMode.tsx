@@ -4,10 +4,11 @@
  * the ground over the horizon, then one panel: header, routes beside the open route, status bar.
  */
 import { type ExposureService, type Vulnerability } from "@polaris/protocol";
-import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
 import type { AwayState } from "@polaris/view-state";
 import { Option } from "effect";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { IpcError } from "../../../../shared/api.ts";
 import { openVulnerabilities } from "../../../routes/vulnerabilities.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
@@ -46,6 +47,39 @@ const Centered = ({
 }) => (
   <div className="grid flex-1 place-items-center" data-testid={testId}>
     <EmptyState icon={icon} title={title} fact={fact} />
+  </div>
+);
+
+/** A failed watch: what went wrong, and a way out even when nothing was kept from before. */
+const FailedPanel = ({
+  error,
+  onRetry,
+  onClearEnvironment,
+}: {
+  readonly error: IpcError;
+  readonly onRetry: (() => void) | null;
+  readonly onClearEnvironment: (() => void) | null;
+}) => (
+  <div className="grid flex-1 place-items-center p-6" data-testid="exposure-unavailable">
+    <div className="flex flex-col items-center gap-3">
+      <EmptyState
+        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+        title={error.message}
+        fact={exposureErrorFact(error)}
+      />
+      <div className="flex items-center gap-2">
+        {onClearEnvironment === null ? null : (
+          <Button size="sm" variant="ghost" onClick={onClearEnvironment}>
+            Use no environment
+          </Button>
+        )}
+        {onRetry === null ? null : (
+          <Button size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </div>
+    </div>
   </div>
 );
 
@@ -225,7 +259,8 @@ const AwayBanner = ({
 
 const Workbench = ({ at }: { readonly at: ExposureAt }) => {
   const view = useExposureView(at);
-  const resource = useExposureSnapshot(at, view.environment);
+  const [retry, setRetry] = useState(0);
+  const resource = useExposureSnapshot(at, view.environment, retry);
   const hostLabel = useHostLabel(at.hostKey);
   const actions = useActions(at);
 
@@ -268,12 +303,13 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
               onHostsSettings={actions.hostsSettings}
             />
           ),
-          Failed: ({ error }) => (
-            <Centered
-              testId="exposure-unavailable"
-              icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-              title={error.message}
-              fact={exposureErrorFact(error)}
+          Failed: ({ error, canRetry, canClearEnvironment }) => (
+            <FailedPanel
+              error={error}
+              onRetry={canRetry ? () => setRetry((n) => n + 1) : null}
+              onClearEnvironment={
+                canClearEnvironment ? () => updateView(at, { environment: null }) : null
+              }
             />
           ),
           NoServices: ({ away, scannedAt }) => (

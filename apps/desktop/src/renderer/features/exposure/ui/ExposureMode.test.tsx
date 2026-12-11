@@ -7,9 +7,10 @@ import { requestsView } from "../../requests/index.ts";
 import { useSendLogView } from "../../requests/model/sendLogView.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { fixtureSend } from "../../requests/preview/sendLogFixtures.ts";
+import { updateView } from "../model/store.ts";
 import { HOST, SESSION } from "../preview/appState.ts";
 import { fixtureExposureApi } from "../preview/fixtureApi.ts";
-import { snapshot } from "../preview/fixtures.ts";
+import { LEDGER, snapshot } from "../preview/fixtures.ts";
 import { mount } from "./mount.testing.tsx";
 
 const groups = () =>
@@ -338,4 +339,59 @@ test("06-7: end(error) arriving before Host flips away still resolves to HostAwa
   });
 
   await screen.findByTestId("exposure-probe-button");
+});
+
+test("RVN 4 (ENG-1540): a remembered environment that fails with nothing kept offers Retry and a way back to no environment", async () => {
+  const base = fixtureExposureApi(snapshot(Date.now()), {
+    origins: { staging: "https://staging.example.test" },
+  });
+
+  let stagingWatches = 0;
+
+  const failingStagingApi = {
+    ...base,
+    watch: (
+      at: Parameters<typeof base.watch>[0],
+      env: string | null,
+      on: Parameters<typeof base.watch>[2]
+    ) => {
+      if (env === "staging") {
+        stagingWatches++;
+        queueMicrotask(() => on.end?.({ code: "Internal", message: "Can’t map the checkout" }));
+
+        return () => undefined;
+      }
+
+      return base.watch(at, env, on);
+    },
+  };
+
+  updateView(
+    { hostKey: HOST, workspaceId: LEDGER, sessionId: SESSION },
+    { environment: "staging" }
+  );
+  mount(failingStagingApi);
+
+  const failed = await screen.findByTestId("exposure-unavailable");
+
+  expect(failed.textContent).toContain("Retry to map them again");
+  expect(failed.textContent).not.toContain("Internal");
+  // Nothing was kept, so the sidebar has no Origins to switch back with.
+  expect(screen.queryByTestId("exposure-origin-pill")).toBeNull();
+
+  const before = stagingWatches;
+
+  fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(stagingWatches).toBe(before + 1));
+  expect(await screen.findByTestId("exposure-unavailable")).toBeTruthy();
+
+  fireEvent.click(
+    within(screen.getByTestId("exposure-unavailable")).getByRole("button", {
+      name: "Use no environment",
+    })
+  );
+  expect((await screen.findByTestId("exposure-origin-pill")).textContent).toContain(
+    "localhost:4000"
+  );
+  expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
 });

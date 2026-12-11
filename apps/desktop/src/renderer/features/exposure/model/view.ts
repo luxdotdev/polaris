@@ -24,7 +24,14 @@ export interface SidebarSnapshot {
 export type ExposureWorkbenchView = Data.TaggedEnum<{
   Loading: Record<never, never>;
   AwayEmpty: { readonly connection: AwayState };
-  Failed: { readonly error: IpcError; readonly sidebar: SidebarSnapshot };
+  Failed: {
+    readonly error: IpcError;
+    readonly sidebar: SidebarSnapshot;
+    /** Retrying reopens the watch; it can't help a daemon that doesn't support Exposure. */
+    readonly canRetry: boolean;
+    /** A Requests environment is chosen, so the user can go back to none. */
+    readonly canClearEnvironment: boolean;
+  };
   NoServices: { readonly away: Option.Option<AwayState>; readonly scannedAt: number | null };
   NoRoutes: {
     readonly snapshot: ExposureSnapshot;
@@ -105,6 +112,8 @@ export const exposureViewOf = ({
       ExposureWorkbenchView.Failed({
         error,
         sidebar: sidebarFromLast(last, environment, selectedServiceId),
+        canRetry: error.code !== "Unsupported",
+        canClearEnvironment: environment !== null,
       }),
     Away: ({ connection, last }) =>
       Option.isNone(last)
@@ -124,9 +133,9 @@ export const sidebarOf = (view: ExposureWorkbenchView): SidebarSnapshot =>
     Routes: ({ snapshot, service, current }) => ({ snapshot, selected: service, current }),
   });
 
-/** Fact copy for a failed watch: only Unsupported tells the user to update the daemon. */
+/** Fact copy for a failed watch: the error's own fix, else a sentence; never a raw code. */
 export const exposureErrorFact = (error: IpcError) =>
   error.fix ??
   (error.code === "Unsupported"
     ? "Update the daemon in Settings → Hosts to map this checkout"
-    : error.code);
+    : "Polaris couldn’t map this checkout’s services. Retry to map them again.");
