@@ -368,6 +368,27 @@ describe("saving", () => {
     expect(model(A).error).toBe("This file was deleted on disk.");
     expect(statusOf(A)?.deleted).toBe(true);
   });
+
+  test("a file restored with the same bytes after a refused save drops the deleted error", async () => {
+    let muted = false;
+    configure(
+      { [A]: "base" },
+      {},
+      {
+        watch: (target, report) => files.watch(target, (version) => muted || report(version)),
+      }
+    );
+    await open(A);
+    type(A, "!");
+    muted = true;
+    files.remove(HOST, A);
+    await saveBuffer(keyOf(A));
+    muted = false;
+    files.agentWrite(HOST, A, "base");
+    await until(() => statusOf(A)?.deleted === false, "the restore");
+
+    expect(model(A).error).toBeNull();
+  });
 });
 
 describe("the disk changing", () => {
@@ -469,6 +490,7 @@ describe("closing and drafts", () => {
 
     expect(statusOf(A)?.status.kind).not.toBe("ready");
     expect(dirtyKeys()).toEqual([]);
+    expect(hasUnsaved(HOST, A)).toBe(false);
   });
 
   test("a draft for a file the Daemon now refuses to read isn't listed as unsaved", async () => {
@@ -488,6 +510,7 @@ describe("closing and drafts", () => {
 
     expect(statusOf(A)?.status.kind).toBe("error");
     expect(dirtyKeys()).toEqual([]);
+    expect(hasUnsaved(HOST, A)).toBe(false);
   });
 
   test("closing a dirty file keeps its edits as a draft, restored on the next open", async () => {

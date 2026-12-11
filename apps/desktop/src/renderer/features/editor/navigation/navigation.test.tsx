@@ -220,6 +220,33 @@ describe("the rename field while the language server answers (05-2)", () => {
     expect(lsp.answers.length).toBe(1);
     expect(lsp.ran).toEqual(["run"]);
   });
+  test("a field unmounted while renaming drops it: the late answer runs nothing", async () => {
+    const lsp = pending();
+    openRename(field);
+    const { unmount } = render(<RenameField queries={lsp.queries} />);
+    await typeAndSubmit(dom().getByLabelText("New name"));
+    const open = navigationStore.getState().rename;
+    unmount();
+    await lsp.answer();
+
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+    expect(navigationStore.getState().rename).toBe(open);
+  });
+
+  test("a field opened again at the same place drops the old rename and starts afresh", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    await typeAndSubmit(dom().getByLabelText("New name"));
+    act(() => openRename(field));
+    await lsp.answer();
+
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+    expect(dom().getByRole("status").textContent).toBe("↵ Rename");
+    expect(navigationStore.getState().rename).not.toBeNull();
+  });
 });
 
 describe("the workspace symbol search", () => {
