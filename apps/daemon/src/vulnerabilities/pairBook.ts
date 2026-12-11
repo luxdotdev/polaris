@@ -1,6 +1,10 @@
 import { type EventEnvelope, type VulnerabilityId, type WorkspaceId } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
-import { type PairingVisibility, seenBook } from "../constellation/sweeps/index.ts";
+import {
+  type PairingVisibility,
+  seenBook,
+  siblingHiddenSweep,
+} from "../constellation/sweeps/index.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import {
   isVulnerabilityEvent,
@@ -26,8 +30,16 @@ export const projectPairBook = (
   for (const { event } of history) {
     if (!Predicate.isTagged(event, "VulnerabilityRecorded")) continue;
     const record = event.vulnerability;
+    const first = record.credits[0]?.sweepId;
+    const author = first === undefined ? undefined : sweeps.get(first);
 
-    if (book.vulnerabilities.has(record.id) && !visible.vulnerabilities.has(record.id))
+    // Only a sibling pair of the same running review matches blind (ENG-1102, V-353, V-354).
+    if (
+      book.vulnerabilities.has(record.id) &&
+      !visible.vulnerabilities.has(record.id) &&
+      author !== undefined &&
+      siblingHiddenSweep(visibility, author)
+    )
       firstFingerprints.set(record.id, record.fingerprints);
   }
 
