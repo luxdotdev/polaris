@@ -12,7 +12,8 @@ const emitted = (actions: ReadonlyArray<unknown>) =>
 describe("Clone on… (08-8)", () => {
   const walk = walkMachine(cloneMachine, {
     events: [
-      { type: "start", hostKey: "h1", host: "Linux VM", path: "/home/h1/code/atlas" },
+      { type: "start", hostKey: "h1", host: "Linux VM" },
+      { type: "located", path: "/home/h1/code/atlas" },
       { type: "unopened" },
       { type: "exited", code: 0 },
       { type: "exited", code: 128 },
@@ -35,15 +36,33 @@ describe("Clone on… (08-8)", () => {
     expect(refused?.nextState.value).toBe("failed");
   });
 
-  test("a clone still running is never forgotten or started twice", () => {
-    for (const edge of walk.edges.filter((e) => e.state.value === "cloning")) {
-      if (edge.event.type === "held" || edge.event.type === "start") {
-        expect(edge.nextState).toBe(edge.state);
+  test("a clone looking for its folder or running is never started twice or forgotten mid-git", () => {
+    const busy = walk.edges.filter(
+      (e) => e.state.value === "locating" || e.state.value === "cloning"
+    );
+
+    for (const edge of busy) {
+      if (edge.event.type === "start") expect(edge.nextState).toBe(edge.state);
+
+      if (edge.event.type === "held" && edge.state.value === "cloning") {
+        expect(edge.nextState.value).toBe("cloning");
       }
     }
   });
 
-  test("once a Workspace holds the repository, a finished or failed clone is forgotten", () => {
+  test("a folder a Workspace already holds is never registered again", () => {
+    const exits = walk.edges.filter(
+      (e) => e.state.value === "cloning" && e.event.type === "exited" && e.event.code === 0
+    );
+
+    expect(exits.some((e) => e.state.context.held)).toBe(true);
+
+    for (const edge of exits) {
+      expect(edge.nextState.value).toBe(edge.state.context.held ? "idle" : "registering");
+    }
+  });
+
+  test("once a Workspace holds the repository, a clone that isn't running git is forgotten", () => {
     for (const edge of walk.edges.filter((e) => e.event.type === "held")) {
       expect(edge.nextState.value).toBe(edge.state.value === "cloning" ? "cloning" : "idle");
     }
