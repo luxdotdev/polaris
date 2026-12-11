@@ -10,7 +10,15 @@ import {
 import { applyHostItem, emptyHostState, hostView } from "../../../../packages/sdk/src/hostView.ts";
 import { describe, expect, test } from "bun:test";
 import type { HostView } from "@polaris/sdk";
-import { type AppState, initialState, type Input, onHosts, onInput, onTranscript } from "./app.ts";
+import {
+  type AppState,
+  initialState,
+  type Input,
+  onHosts,
+  onInput,
+  onTranscript,
+  type Voice,
+} from "./app.ts";
 import { approval, entry, host, session } from "./fixtures.testing.ts";
 import { layout } from "./layout.ts";
 import { menuFor } from "./menu.ts";
@@ -291,6 +299,33 @@ describe("voice", () => {
       voice: { phase: "failed", error: "Didn't catch anything" },
     });
     expect(press(empty, click(0)).acts).toEqual([{ kind: "listen", key }]);
+  });
+
+  test("a transcript after the review neither changes it nor lets Send go out empty", () => {
+    const listening = press(at(), { kind: "long-press" }).state;
+    const heard = onTranscript(listening, { finalText: "hello", interimText: "", finished: true });
+    const late = onTranscript(heard, { finalText: "", interimText: "", finished: false });
+
+    expect(late.screen).toEqual(heard.screen);
+    expect(press(late, click(0)).acts).toEqual([
+      { kind: "send-voice", key, text: "hello", requestId: null },
+    ]);
+  });
+
+  test("Send on a blank review fails instead of sending", () => {
+    const voice: Voice = {
+      requestId: null,
+      phase: "review",
+      finalText: " ",
+      interimText: "",
+      error: null,
+    };
+
+    const blank = { ...at(), screen: { kind: "voice", key, voice } } as const;
+    const sent = press(blank, click(0));
+
+    expect(sent.acts).toEqual([]);
+    expect(sent.state.screen).toMatchObject({ voice: { phase: "failed" } });
   });
 
   test("shows interim text live", () => {

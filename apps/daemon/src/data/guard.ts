@@ -61,13 +61,62 @@ function commentEnd(sql: string, start: number, nested: boolean): number {
   return i;
 }
 
+/** PostgreSQL's ident_cont: any non-ASCII code unit continues an identifier, as in scan.l. */
+const PG_IDENT_CONT = /[a-z0-9_$\u0080-\uffff]/i;
+
+const PG_DOLLAR_TAG = /^\$(?:[a-z_\u0080-\uffff][a-z0-9_\u0080-\uffff]*)?\$/i;
+
+/** ASCII whitespace: both servers lex Unicode spaces such as U+00A0 as identifier characters. */
+const SPACE = /[ \t\n\r\f\v]/;
+
+/** Skips whitespace and comments after a literal, noting a newline and any block comment. */
+function pgGap(sql: string, start: number) {
+  let j = start;
+  let newline = false;
+  let block = false;
+
+  while (j < sql.length) {
+    if (sql.startsWith("--", j)) {
+      j = lineCommentEnd(sql, j, true);
+      newline = true;
+    } else if (sql.startsWith("/*", j)) {
+      j = commentEnd(sql, j, true);
+      block = true;
+    } else if (SPACE.test(sql[j]!)) {
+      newline ||= sql[j] === "\n" || sql[j] === "\r";
+      j++;
+    } else break;
+  }
+
+  return { next: j, continues: newline && !block };
+}
+
+/** A Postgres literal continues across whitespace holding a newline (scan.l quotecontinue). */
+function pgStringEnd(sql: string, i: number, escapes: boolean): number {
+  let end = quoteEnd(sql, i, "'", escapes);
+
+  for (;;) {
+    const { next, continues } = pgGap(sql, end);
+
+    if (sql[next] !== "'") return end;
+
+    if (!continues) {
+      if (escapes) refuse("Join adjacent escape-string literals into one literal.");
+
+      return end;
+    }
+
+    end = quoteEnd(sql, next, "'", escapes);
+  }
+}
+
 function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
   const quote = sql[i]!;
   const pg = mode.engine === "postgres";
 
-  if (["'", '"', "`"].includes(quote)) {
+  if ((pg ? ["'", '"'] : ["'", '"', "`"]).includes(quote)) {
     const modes = new Set((mode.sqlMode ?? "").split(","));
-    const pgEscapes = /[eE]/.test(sql[i - 1] ?? "") && !/[a-z0-9_$]/i.test(sql[i - 2] ?? "");
+    const pgEscapes = /[eE]/.test(sql[i - 1] ?? "") && !PG_IDENT_CONT.test(sql[i - 2] ?? "");
 
     const escapes = pg
       ? quote === "'" && (pgEscapes || mode.standardConformingStrings === false)
@@ -75,11 +124,11 @@ function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
         quote !== "`" &&
         !(quote === '"' && modes.has("ANSI_QUOTES"));
 
-    return quoteEnd(sql, i, quote, escapes);
+    return pg && quote === "'" ? pgStringEnd(sql, i, escapes) : quoteEnd(sql, i, quote, escapes);
   }
 
-  if (!pg || quote !== "$" || /[a-z0-9_$]/i.test(sql[i - 1] ?? "")) return null;
-  const delimiter = sql.slice(i).match(/^\$(?:[a-z_][a-z0-9_]*)?\$/i)?.[0];
+  if (!pg || quote !== "$" || PG_IDENT_CONT.test(sql[i - 1] ?? "")) return null;
+  const delimiter = sql.slice(i).match(PG_DOLLAR_TAG)?.[0];
 
   if (!delimiter) return null;
   const end = sql.indexOf(delimiter, i + delimiter.length);
@@ -89,26 +138,97 @@ function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
   return end + delimiter.length;
 }
 
+/** PostgreSQL ends a line comment at CR or LF; MySQL only at LF. */
+function lineCommentEnd(sql: string, start: number, pg: boolean) {
+  const end = sql.slice(start).search(pg ? /[\r\n]/ : /\n/);
+
+  return end < 0 ? sql.length : start + end + 1;
+}
+
 export interface Token {
   end: number;
   token?: string;
   identifier?: string;
 }
 
+/** MySQL's sql_lex.cc: `--` opens a comment before a space or control character, or at the end. */
+const mysqlDashComment = (next: string | undefined) => {
+  const code = next?.charCodeAt(0) ?? 0;
+
+  return code <= 0x20 || code === 0x7f;
+};
+
+function hasControl(sql: string) {
+  for (let i = 0; i < sql.length; i++) {
+    const code = sql.charCodeAt(i);
+
+    if ((code < 0x20 && !"\t\n\v\f\r".includes(sql[i]!)) || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
+const PG_WORD = /^[a-z_\u{80}-\u{10ffff}][a-z0-9_$\u{80}-\u{10ffff}]*/iu;
+
+/** MySQL identifiers may start with `$` or digits, but not consist of digits alone. */
+const MYSQL_WORD =
+  /^(?:[a-z_$\u{80}-\u{10ffff}]|[0-9]+[a-z_$\u{80}-\u{10ffff}])[a-z0-9_$\u{80}-\u{10ffff}]*/iu;
+
+const DIGIT = /[0-9]/;
+
+const MYSQL_IDENT_CHAR = /[a-z0-9_$\u0080-￿]/i;
+
+/** Length of an exponent (`e5`, `E+5`) at i, or 0 when there is none. */
+function exponentLength(sql: string, i: number) {
+  if (sql[i] !== "e" && sql[i] !== "E") return 0;
+  const sign = sql[i + 1] === "+" || sql[i + 1] === "-" ? 1 : 0;
+  let j = i + 1 + sign;
+
+  if (!DIGIT.test(sql[j] ?? "")) return 0;
+
+  while (DIGIT.test(sql[j] ?? "")) j++;
+
+  return j - i;
+}
+
+/**
+ * End of a MySQL number at i, as sql_lex.cc ends it: an identifier after it starts a new token.
+ * Right after a `.` separator MySQL reads an identifier, so `db.5e1` stays a name.
+ */
+function mysqlNumberEnd(sql: string, i: number): number | null {
+  let j = i;
+  const point = sql[i] === "." && DIGIT.test(sql[i + 1] ?? "");
+
+  if (sql[i - 1] === "." || (point && MYSQL_IDENT_CHAR.test(sql[i - 1] ?? ""))) return null;
+
+  if (!point && !DIGIT.test(sql[i] ?? "")) return null;
+
+  while (DIGIT.test(sql[j] ?? "")) j++;
+  const exponent = exponentLength(sql, j);
+
+  if (!point && exponent) return j + exponent;
+
+  if (!point && MYSQL_IDENT_CHAR.test(sql[j] ?? "")) return null;
+
+  if (!point && sql[j] !== ".") return j;
+
+  j++;
+
+  while (DIGIT.test(sql[j] ?? "")) j++;
+
+  return j + exponentLength(sql, j);
+}
+
 export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
   const pg = mode.engine === "postgres";
 
-  if (/\s/.test(sql[i]!)) return { end: i + 1 };
+  if (SPACE.test(sql[i]!)) return { end: i + 1 };
   const pair = sql.slice(i, i + 2);
 
   if (pair === "/*") return { end: commentEnd(sql, i, pg) };
-  const line = pair === "--" && (pg || /\s/.test(sql[i + 2] ?? " "));
+  const line = pair === "--" && (pg || mysqlDashComment(sql[i + 2]));
 
-  if (line || (!pg && sql[i] === "#")) {
-    const end = sql.indexOf("\n", i);
-
-    return { end: end < 0 ? sql.length : end + 1 };
-  }
+  if (line || (!pg && sql[i] === "#")) return { end: lineCommentEnd(sql, i, pg) };
 
   const literal = literalEnd(sql, i, mode);
 
@@ -127,7 +247,11 @@ export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
     return result;
   }
 
-  const word = sql.slice(i).match(/^[a-z_\u{80}-\u{10ffff}][a-z0-9_$\u{80}-\u{10ffff}]*/iu)?.[0];
+  const number = pg ? null : mysqlNumberEnd(sql, i);
+
+  if (number !== null) return { end: number, token: sql.slice(i, number) };
+
+  const word = sql.slice(i).match(pg ? PG_WORD : MYSQL_WORD)?.[0];
 
   const result: Token = { end: i + (word?.length ?? 1), token: word?.toUpperCase() ?? sql[i]! };
 
@@ -170,21 +294,45 @@ function singleStatement(sql: string, mode: LexicalMode) {
   return { terminator, keyword };
 }
 
+/** MySQL's recorded matrix lets FOR UPDATE reach the server, which refuses it in a read. */
+const ROW_LOCKS = {
+  postgres: [
+    ["FOR", "SHARE"],
+    ["FOR", "UPDATE"],
+    ["FOR", "KEY", "SHARE"],
+    ["FOR", "NO", "KEY", "UPDATE"],
+  ],
+  mysql: [
+    ["FOR", "SHARE"],
+    ["IN", "SHARE", "MODE"],
+  ],
+};
+
+/** Matches the clause on whole tokens; a token that only ends in FOR counts too, failing closed. */
+function hasRowLock(sql: string, mode: LexicalMode) {
+  const tokens = sqlTokens(sql, mode).map((t) => t.token ?? "");
+
+  return tokens.some((_, i) =>
+    ROW_LOCKS[mode.engine].some((clause) =>
+      clause.every((word, k) => {
+        const token = tokens[i + k] ?? "";
+
+        return k === 0 && word === "FOR" ? token.endsWith("FOR") : token === word;
+      })
+    )
+  );
+}
+
 export function guardSql(sql: string, mode: LexicalMode, write = false) {
+  if (hasControl(sql))
+    refuse("Remove control characters other than tab, newline and carriage return.");
+
   if (mode.engine === "mysql") mysqlRawGuard(sql, mode);
   const { terminator, keyword } = singleStatement(sql, mode);
   guardFunctionCalls(sql, mode);
 
-  if (
-    !write &&
-    mode.engine === "mysql" &&
-    /\b(?:FOR SHARE|LOCK IN SHARE MODE)\b/.test(
-      sqlTokens(sql, mode)
-        .map((t) => t.token)
-        .join(" ")
-    )
-  )
-    refuse("Remove shared locking clauses from read-only Queries.");
+  if (!write && hasRowLock(sql, mode))
+    refuse("Remove row-locking clauses (FOR SHARE, FOR UPDATE) from read-only Queries.");
 
   if (!keyword) refuse("Supply one SQL statement.");
 
@@ -228,6 +376,38 @@ export function functionCalls(sql: string, mode: LexicalMode) {
   return calls;
 }
 
+/**
+ * Postgres `(expr).name` and `alias.name` call name(expr) when no field matches (ParseFuncOrColumn),
+ * so every identifier after a dot that isn't itself followed by `(` may be a call.
+ */
+export function attributeNames(sql: string, mode: LexicalMode) {
+  if (mode.engine !== "postgres") return [];
+  const tokens = sqlTokens(sql, mode);
+  const names = new Set<string>();
+
+  for (let i = 1; i < tokens.length; i++) {
+    const name = tokens[i]?.identifier;
+
+    if (name !== undefined && tokens[i - 1]?.token === "." && tokens[i + 1]?.token !== "(")
+      names.add(name);
+  }
+
+  return [...names];
+}
+
+const DENIED = {
+  postgres:
+    /^(?:dblink|postgres_fdw|lo_|pg_file_|pg_read_.*file|pg_ls_|pg_stat_file$|pg_terminate_backend$|pg_cancel_backend$|pg_reload_conf$|pg_rotate_logfile$|pg_notify$|pg_(?:try_)?advisory_|set_config$|txid_current|pg_current_xact_id|pg_sleep(?:$|_)|.*_to_xml|ts_stat$|ts_rewrite$|xpath_table$|crosstab|connectby$|pg_logical_emit_message$|setval$|pg_switch_wal$|pg_backup_|pg_start_backup$|pg_stop_backup$|pg_create_restore_point$|pg_promote$|pg_wal_replay_|pg_stat_reset|pg_.*replication_slot|pg_replication_origin_|pg_export_snapshot$|pg_log_backend_memory_contexts$)/i,
+  mysql:
+    /^(?:get_lock$|release_.*lock(?:s)?$|is_.*_lock$|benchmark$|sleep$|.*_pos_wait$|wait_for_executed_gtid_set$|wait_until_sql_thread_after_gtids$)/i,
+};
+
+/** MySQL folds accents in function names (utf8mb3_general_ci), so a JS name check can't see them. */
+const nonAscii = (name: string) =>
+  Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).some((code) => code > 0x7f);
+
+export const deniedFunction = (name: string, mode: LexicalMode) => DENIED[mode.engine].test(name);
+
 /** Also used by execute: a write approval cannot authorize out-of-transaction effects. */
 export function guardFunctionCalls(sql: string, mode: LexicalMode) {
   const tokens = sqlTokens(sql, mode);
@@ -241,12 +421,12 @@ export function guardFunctionCalls(sql: string, mode: LexicalMode) {
   )
     refuse("Remove user-variable assignments from Data statements.");
 
-  const denied =
-    mode.engine === "postgres"
-      ? /^(?:dblink|postgres_fdw|lo_|pg_file_|pg_read_.*file|pg_ls_|pg_stat_file$|pg_terminate_backend$|pg_cancel_backend$|pg_reload_conf$|pg_rotate_logfile$|pg_notify$|pg_(?:try_)?advisory_|set_config$|txid_current|pg_current_xact_id|pg_sleep_|.*_to_xml)/i
-      : /^(?:get_lock$|release_.*lock(?:s)?$|is_.*_lock$|benchmark$|sleep$)/i;
+  const calls = functionCalls(sql, mode);
 
-  if (functionCalls(sql, mode).some((call) => denied.test(call.name)))
+  if (mode.engine === "mysql" && calls.some((call) => nonAscii(call.name)))
+    refuse("Spell MySQL function names in ASCII.");
+
+  if (calls.some((call) => deniedFunction(call.name, mode)))
     refuse(
       "Use a SELECT-only database user and remove functions with external or session effects."
     );

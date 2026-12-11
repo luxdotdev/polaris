@@ -10,6 +10,7 @@ import { createStore } from "zustand/vanilla";
 import type { SuggestedRepliesPref } from "../../../shared/contract.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
+import { hostPublisher } from "./hostPublisher.ts";
 import { useSettings } from "./store.ts";
 
 export const SUGGESTED_REPLIES_CAPABILITY = "sessions.suggested-replies";
@@ -20,9 +21,6 @@ export const resolvedFallbacks = createStore<
 >(() => ({}));
 
 export const useResolvedFallbacks = () => useStore(resolvedFallbacks, (s) => s);
-
-/** What was last written per Host and connection, so a re-render doesn't write again. */
-const written = new Map<string, string>();
 
 const sameFallback = (
   host: SuggestedRepliesPref["fallback"],
@@ -56,6 +54,8 @@ export const syncHostSuggestedReplies = async (
   return set.ok;
 };
 
+const publisher = hostPublisher(syncHostSuggestedReplies);
+
 /** Mounted once in the app; idle unless the user's setting or the connected Hosts change. */
 export const SuggestedRepliesPublisher = () => {
   const hosts = useApp((s) => s.hosts);
@@ -65,18 +65,12 @@ export const SuggestedRepliesPublisher = () => {
 
   useEffect(() => {
     if (!loaded) return;
-    const wanted = JSON.stringify(user);
 
     for (const host of hosts) {
       if (host.status.state !== "connected") continue;
 
       if (!host.status.capabilities.includes(SUGGESTED_REPLIES_CAPABILITY)) continue;
-      const key = `${host.key}\u0000${host.status.epoch}`;
-
-      if (written.get(key) === wanted) continue;
-      written.set(key, wanted);
-      // Tried again on the next change or connection.
-      void syncHostSuggestedReplies(host.key, user).then((ok) => ok || written.delete(key));
+      publisher.publish(host.key, host.status.epoch, user);
     }
   }, [hosts, user, loaded]);
 
@@ -85,6 +79,6 @@ export const SuggestedRepliesPublisher = () => {
 
 /** Forgets what was written, so a test starts from no Host. */
 export const resetSuggestedRepliesSync = () => {
-  written.clear();
+  publisher.reset();
   resolvedFallbacks.setState({}, true);
 };

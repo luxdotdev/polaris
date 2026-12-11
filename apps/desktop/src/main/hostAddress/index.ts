@@ -75,10 +75,22 @@ export const createHostAddresses = <R>({
 }: HostAddressesInput<R>): HostAddresses => {
   /** Each remote Host's hosts-file loopback names, as of its latest partition setup. */
   const hostNames = new Map<string, ReadonlySet<string>>();
+  /** Orders `names` answers: one older than the last applied, or than a `forget`, is dropped. */
+  let namesAsked = 0;
+  const namesApplied = new Map<string, number>();
 
+  const canonical = (hostname: string) => hostname.toLowerCase().replace(/\.$/, "");
+
+  /** The proxy's rule: the Host's names as of its latest setup. */
   const isHostAddressOn = (hostKey: string) => (hostname: string) =>
-    isHostAddress(hostname) ||
-    (hostNames.get(hostKey)?.has(hostname.toLowerCase().replace(/\.$/, "")) ?? false);
+    isHostAddress(hostname) || (hostNames.get(hostKey)?.has(canonical(hostname)) ?? false);
+
+  /** A partition's certificate rule: exactly the names its proxy rules send to the Host. */
+  const isHostAddressFor = (route: PartitionRoute) => {
+    const routed = new Set(route.kind === "remote" ? route.names.map(canonical) : []);
+
+    return (hostname: string) => isHostAddress(hostname) || routed.has(canonical(hostname));
+  };
 
   const servers = new Map<string, Promise<ProxyServer>>();
   const started = new Map<string, ProxyServer>();
@@ -124,7 +136,7 @@ export const createHostAddresses = <R>({
       server = starting;
       servers.set(hostKey, starting);
       starting.then(
-        (value) => started.set(hostKey, value),
+        (value) => servers.get(hostKey) === starting && started.set(hostKey, value),
         () => servers.get(hostKey) === starting && servers.delete(hostKey)
       );
     }
@@ -132,21 +144,33 @@ export const createHostAddresses = <R>({
     return server;
   };
 
-  const remoteRoute = async (hostKey: string): Promise<PartitionRoute> => {
+  /**
+   * A setup superseded or forgotten while it asked leaves the names alone; an answer older
+   * than the one applied takes the applied names instead.
+   */
+  const remoteRoute = async (hostKey: string, current: () => boolean): Promise<PartitionRoute> => {
     const server = await serverFor(hostKey);
-    const known = await names(hostKey).catch((): ReadonlyArray<string> => []);
+    const asked = ++namesAsked;
+    const answer = await names(hostKey).catch((): ReadonlyArray<string> => []);
+    const outdated = asked < (namesApplied.get(hostKey) ?? 0);
 
-    hostNames.set(hostKey, new Set(known));
+    if (current() && !outdated) {
+      namesApplied.set(hostKey, asked);
+      hostNames.set(hostKey, new Set(answer));
+    }
+
+    const known = outdated ? [...(hostNames.get(hostKey) ?? answer)] : answer;
 
     return { kind: "remote", proxyPort: server.port, names: known };
   };
 
-  const setUp = async (hostKey: string, session: Session) =>
-    configure(
-      session,
-      isLocal(hostKey) ? { kind: "local" } : await remoteRoute(hostKey),
-      isHostAddressOn(hostKey)
-    );
+  const setUp = async (hostKey: string, session: Session, current: () => boolean) => {
+    const route: PartitionRoute = isLocal(hostKey)
+      ? { kind: "local" }
+      : await remoteRoute(hostKey, current);
+
+    await configure(session, route, isHostAddressFor(route));
+  };
 
   const forget = async (hostKey: string) => {
     const starting = servers.get(hostKey);
@@ -159,6 +183,7 @@ export const createHostAddresses = <R>({
     servers.delete(hostKey);
     started.delete(hostKey);
     hostNames.delete(hostKey);
+    namesApplied.set(hostKey, ++namesAsked);
     sessions.forEach((session) => setups.delete(session));
 
     const registered = (async () => {
@@ -196,7 +221,7 @@ export const createHostAddresses = <R>({
 
       const ready = queued(session, async () => {
         if (!stillCurrent()) throw removedWhileSettingUp(hostKey);
-        await setUp(hostKey, session);
+        await setUp(hostKey, session, stillCurrent);
 
         // Removed meanwhile: its retirement runs next, and the retired port stays held.
         if (!stillCurrent()) throw removedWhileSettingUp(hostKey);

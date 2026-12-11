@@ -1,31 +1,229 @@
 /** Credential bindings are scrubbed before the approval is persisted, using the server's lexical mode. */
-import { scrubDataValue, type DataValue } from "@polaris/protocol";
-import { Match, type Redacted } from "effect";
+import { DataValueTags, scrubCredentials, scrubDataValue, type DataValue } from "@polaris/protocol";
+import { Match, Predicate, type Redacted } from "effect";
+import { credentialName, credentialStoreName } from "../secrets/credentialNames.ts";
+import { liveRedaction } from "../secrets/liveRedaction.ts";
 import type { LexicalMode } from "./guard.ts";
+import { maskJsonCredentials } from "./jsonCredentials.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
 
-export const credentialColumn = (name: string) =>
-  /password|passwd|secret|token|api[_-]?key|private[_-]?key|credential/i.test(name);
+const credentialWord =
+  /password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential/i;
+
+/** Substring matches keep writes fail-closed for names like `usertoken`; key parts add `pwd`, `pin`, `otp`. */
+export const credentialColumn = (name: string) => credentialWord.test(name) || credentialName(name);
+
+/**
+ * A table, or its schema, named like a credential store (`api_tokens`, `secrets.items`,
+ * `vault.kv`, `user_auth`): every value written to it is hidden.
+ */
+export const credentialTable = (target: { readonly schema?: string; readonly table: string }) =>
+  [target.schema, target.table].some(
+    (name) => name !== undefined && (credentialWord.test(name) || credentialStoreName(name))
+  );
+
+type Known = ReadonlyArray<Redacted.Redacted<string>>;
+
+/** SQL, a reason or an error for the Query Log or an approval: known credentials and live secrets hidden. */
+export const scrubLogText = (text: string, known: Known = []): string => {
+  const scrubbed = scrubCredentials(text, known);
+
+  return liveRedaction()?.text(scrubbed) ?? scrubbed;
+};
+
+/** `value` with every live Secret Request value in its text replaced. */
+const liveDataValue = (value: DataValue): DataValue => {
+  const live = liveRedaction();
+
+  if (live === null || value === null || Predicate.isBoolean(value)) return value;
+
+  if (Predicate.isString(value)) return live.text(value);
+
+  if (Predicate.isNumber(value)) {
+    const safe = live.text(String(value));
+
+    return safe === String(value) ? value : safe;
+  }
+
+  return Match.value(value).pipe(
+    Match.tag("Bytes", (v) => {
+      const text = v.base64 === undefined ? "" : Buffer.from(v.base64, "base64").toString("utf8");
+
+      return DataValueTags.cases.Bytes.make({
+        length: v.length,
+        ...(v.base64 === undefined || live.text(text) !== text ? undefined : { base64: v.base64 }),
+        ...(v.preview === undefined ? undefined : { preview: live.text(v.preview) }),
+      });
+    }),
+    Match.tag("BigInt", "Numeric", (v) => ({ ...v, value: live.text(v.value) })),
+    Match.tag("Json", (v) => DataValueTags.cases.Json.make({ text: live.text(v.text) })),
+    Match.tag("Timestamp", (v) => DataValueTags.cases.Timestamp.make({ iso: live.text(v.iso) })),
+    Match.tag("Truncated", (v) =>
+      DataValueTags.cases.Truncated.make({ ...v, preview: live.text(v.preview) })
+    ),
+    Match.exhaustive
+  );
+};
+
+/**
+ * A value scrubbed of known credentials and live Secret Request values, and a Json value of
+ * everything under credential keys.
+ */
+export const scrubWriteValue = (value: DataValue, known: Known): DataValue => {
+  const scrubbed = liveDataValue(scrubDataValue(value, known));
+
+  return Predicate.isTagged(scrubbed, "Json")
+    ? DataValueTags.cases.Json.make({ text: maskJsonCredentials(scrubbed.text, credentialColumn) })
+    : scrubbed;
+};
 
 type Tokens = ReturnType<typeof sqlTokens>;
 
-function assignmentRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
-  const top = topLevel(sqlTokens(plan.sql, mode));
-  const set = top.findIndex((token) => token.word === "SET");
-  const end = top.findIndex((token) => token.word === "WHERE");
-  const assignments = top.slice(set + 1, end < 0 ? undefined : end);
-  const ranges: Array<{ start: number; end: number }> = [];
-  let beginning = true;
+type Range = { start: number; end: number };
 
-  for (let i = 0; i < assignments.length; i++) {
-    const token = assignments[i]!;
+const opens = (token: Tokens[number]) => token.word === "(" || token.word === "[";
 
-    if (beginning && credentialColumn(token.raw)) {
-      const next = assignments.slice(i + 1).find((value) => value.word === ",");
-      ranges.push({ start: token.start, end: next?.start ?? plan.whereOffset });
+const closes = (token: Tokens[number]) => token.word === ")" || token.word === "]";
+
+/** Index of the bracket closing the one at `open`, or -1 when it never closes. */
+function closing(tokens: Tokens, open: number) {
+  let depth = 0;
+
+  for (let i = open; i < tokens.length; i++) {
+    if (opens(tokens[i]!)) depth++;
+    else if (closes(tokens[i]!) && --depth === 0) return i;
+  }
+
+  return -1;
+}
+
+/** Splits at commas outside any parentheses or brackets. */
+function commaList(tokens: Tokens) {
+  const items: Array<Tokens> = [[]];
+  let depth = 0;
+
+  for (const token of tokens) {
+    if (opens(token)) depth++;
+    else if (closes(token)) depth--;
+
+    if (depth === 0 && token.word === ",") items.push([]);
+    else items.at(-1)!.push(token);
+  }
+
+  return items;
+}
+
+const span = (tokens: Tokens): Range => ({ start: tokens[0]!.start, end: tokens.at(-1)!.end });
+
+const namesCredential = (tokens: Tokens) => tokens.some((token) => credentialColumn(token.raw));
+
+/** `(a, b) = (x, y)` maps each value to its column; any other right side is redacted whole. */
+function tupleRanges(assignment: Tokens): Array<Range> | undefined {
+  const close = closing(assignment, 0);
+
+  if (close < 0 || assignment[close + 1]?.word !== "=") return undefined;
+  const columns = commaList(assignment.slice(1, close));
+  const value = assignment.slice(close + 2);
+
+  if (!columns.some(namesCredential)) return namesCredential(assignment) ? [span(assignment)] : [];
+  const open = value[0]?.word === "ROW" ? 1 : 0;
+  const values = value[open]?.word === "(" ? commaList(value.slice(open + 1, -1)) : [];
+
+  if (
+    closing(value, open) !== value.length - 1 ||
+    values.length !== columns.length ||
+    values.some((item) => item.length === 0 || ["SELECT", "WITH", "VALUES"].includes(item[0]!.word))
+  )
+    return value.length ? [span(value)] : undefined;
+
+  return values
+    .filter((item, i) => namesCredential(columns[i]!) || namesCredential(item))
+    .map(span);
+}
+
+/** Tracks bracket and CASE nesting; AND and OR split a WHERE clause only outside both. */
+function nesting() {
+  let depth = 0;
+  let cases = 0;
+
+  return (token: Tokens[number]) => {
+    if (opens(token)) depth++;
+    else if (closes(token)) depth--;
+    else if (depth === 0 && token.word === "CASE") cases++;
+    else if (depth === 0 && token.word === "END") cases--;
+
+    return depth === 0 && cases === 0;
+  };
+}
+
+/** Splits a WHERE clause at top-level AND and OR, keeping BETWEEN's AND and CASE bodies whole. */
+function predicates(clause: Tokens) {
+  const items: Array<Tokens> = [[]];
+  const atTop = nesting();
+  let between = false;
+
+  for (const token of clause) {
+    const top = atTop(token);
+    const joins = top && (token.word === "AND" || token.word === "OR");
+
+    if (top && token.word === "BETWEEN") between = true;
+
+    if (joins && token.word === "AND" && between) between = false;
+    else if (joins) {
+      items.push([]);
+      continue;
     }
 
-    beginning = token.word === ",";
+    items.at(-1)!.push(token);
+  }
+
+  return items.filter((item) => item.length > 0);
+}
+
+/** A predicate naming a credential anywhere, `WHERE token = $1` included, keeps its params hidden. */
+function whereRanges(tokens: Tokens, where: Tokens[number] | undefined): Array<Range> {
+  if (where === undefined) return [];
+
+  return predicates(tokens.filter((t) => t.start > where.start))
+    .filter(namesCredential)
+    .map(span);
+}
+
+function deleteRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
+  const tokens = sqlTokens(plan.sql, mode);
+
+  return whereRanges(
+    tokens,
+    topLevel(tokens).find((token) => token.word === "WHERE")
+  );
+}
+
+function assignmentRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
+  const tokens = sqlTokens(plan.sql, mode);
+  const top = topLevel(tokens);
+  const set = top.find((token) => token.word === "SET");
+
+  if (set === undefined) return undefined;
+  const where = top.find((token) => token.word === "WHERE" && token.start > set.start);
+  const clause = tokens.filter((t) => t.start > set.start && (!where || t.start < where.start));
+  const ranges = whereRanges(tokens, where);
+
+  for (const assignment of commaList(clause)) {
+    if (assignment.length === 0) return undefined;
+
+    if (assignment[0]!.word === "(") {
+      const tuple = tupleRanges(assignment);
+
+      if (tuple === undefined) return undefined;
+      ranges.push(...tuple);
+      continue;
+    }
+
+    const equals = assignment.findIndex((token) => token.word === "=");
+
+    if (equals < 0) return undefined;
+
+    if (namesCredential(assignment)) ranges.push(span(assignment));
   }
 
   return ranges;
@@ -37,44 +235,45 @@ function parameterIndexes(tokens: Tokens, engine: LexicalMode["engine"]) {
   return tokens.flatMap((token, i) => {
     if (engine === "mysql" && token.word === "?") return [{ ...token, index: position++ }];
 
-    if (engine === "postgres" && token.raw === "$" && /^\d+$/.test(tokens[i + 1]?.raw ?? ""))
-      return [{ ...token, index: Number(tokens[i + 1]!.raw) - 1 }];
+    if (engine !== "postgres" || token.raw !== "$") return [];
+    let digits = "";
 
-    return [];
+    for (let next = tokens[i + 1]; next?.start === token.end + digits.length;) {
+      if (!/^\d$/.test(next.raw)) break;
+      digits += next.raw;
+      next = tokens[i + 1 + digits.length];
+    }
+
+    return digits ? [{ ...token, index: Number(digits) - 1 }] : [];
   });
 }
 
 function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
   const tokens = sqlTokens(plan.sql.slice(plan.targetEnd), mode);
+  const end = tokens[0]?.word === "(" ? closing(tokens, 0) : -1;
 
-  if (tokens[0]?.word !== "(") return undefined;
-  const end = tokens.findIndex((token) => token.word === ")");
-  const columns = tokens.slice(1, end).filter((token) => token.word !== ",");
+  if (end < 0 || tokens[end + 1]?.word !== "VALUES") return undefined;
+  const columns = commaList(tokens.slice(1, end));
+  const ranges: Array<Range> = [];
 
-  if (tokens[end + 1]?.word !== "VALUES") return undefined;
-  let depth = 0;
-  let column = 0;
-  let start = 0;
-  const ranges: Array<{ start: number; end: number }> = [];
+  for (let i = end + 2; i < tokens.length; i++) {
+    const word = tokens[i]!.word;
 
-  const addRange = (end: number) => {
-    if (credentialColumn(columns[column]?.raw ?? ""))
-      ranges.push({ start: start + plan.targetEnd, end: end + plan.targetEnd });
-  };
+    if (word === "," || word === "ROW") continue;
 
-  for (const token of tokens.slice(end + 2)) {
-    if (token.word === "(" && depth++ === 0) {
-      column = 0;
-      start = token.end;
-    } else if (token.word === ")") {
-      depth--;
+    if (word !== "(") return undefined;
+    const close = closing(tokens, i);
+    const values = commaList(tokens.slice(i + 1, close));
 
-      if (depth === 0) addRange(token.start);
-    } else if (token.word === "," && depth === 1) {
-      addRange(token.start);
-      column++;
-      start = token.end;
-    }
+    if (close < 0 || values.length !== columns.length) return undefined;
+
+    for (const [column, value] of values.entries())
+      if (value.length && (namesCredential(columns[column]!) || namesCredential(value))) {
+        const range = span(value);
+        ranges.push({ start: range.start + plan.targetEnd, end: range.end + plan.targetEnd });
+      }
+
+    i = close;
   }
 
   return ranges;
@@ -84,16 +283,25 @@ export function writeParams(
   plan: ReturnType<typeof writePlan>,
   mode: LexicalMode,
   params: ReadonlyArray<DataValue>,
-  known: ReadonlyArray<Redacted.Redacted<string>>
+  known: ReadonlyArray<Redacted.Redacted<string>>,
+  resolved?: { readonly schema?: string; readonly table: string }
 ) {
   const tokens = sqlTokens(plan.sql, mode);
   const sensitive = new Set<number>();
 
-  const ranges = Match.value(plan.keyword).pipe(
-    Match.when("UPDATE", () => assignmentRanges(plan, mode)),
-    Match.when("INSERT", () => insertRanges(plan, mode)),
-    Match.orElse(() => [])
+  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
+  const hidden = [plan.target, resolved].some(
+    (target) => target !== undefined && credentialTable(target)
   );
+
+  const ranges = hidden
+    ? undefined
+    : Match.value(plan.keyword).pipe(
+        Match.when("UPDATE", () => assignmentRanges(plan, mode)),
+        Match.when("INSERT", () => insertRanges(plan, mode)),
+        Match.when("DELETE", () => deleteRanges(plan, mode)),
+        Match.orElse(() => (namesCredential(tokens) ? undefined : []))
+      );
 
   for (const token of parameterIndexes(tokens, mode.engine))
     if (
@@ -102,5 +310,18 @@ export function writeParams(
     )
       sensitive.add(token.index);
 
-  return params.map((value, i) => (sensitive.has(i) ? "[redacted]" : scrubDataValue(value, known)));
+  return params.map((value, i) =>
+    sensitive.has(i) ? "[redacted]" : scrubWriteValue(value, known)
+  );
+}
+
+/** A read's params for the Query Log: all hidden when any word of the SQL names a credential. */
+export function readParams(
+  sql: string,
+  params: ReadonlyArray<DataValue>,
+  known: ReadonlyArray<Redacted.Redacted<string>>
+) {
+  const named = sql.split(/[^\p{L}\p{N}_]+/u).some((word) => word !== "" && credentialColumn(word));
+
+  return params.map((value) => (named ? "[redacted]" : scrubWriteValue(value, known)));
 }

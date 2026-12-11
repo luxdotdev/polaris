@@ -191,7 +191,13 @@ const menuPage = (row: SessionRow, items: ReadonlyArray<MenuItem>): Page =>
 
 const heard = (voice: Voice) => `${voice.finalText}${voice.interimText}`.trim();
 
-const voicePage = (voice: Voice): Page => {
+const reviewBody = (voice: Voice, notice: string | null) => {
+  const text = tail(voice.finalText.trim(), 300);
+
+  return notice === null ? text : `${clip(notice, 200)}\n\n${text}`;
+};
+
+const voicePage = (voice: Voice, notice: string | null): Page => {
   const text = tail(heard(voice), 600);
 
   switch (voice.phase) {
@@ -201,8 +207,7 @@ const voicePage = (voice: Voice): Page => {
       return full(`Finishing…\n\n${text}`.trim());
     case "review":
     case "failed": {
-      const body =
-        voice.phase === "review" ? tail(voice.finalText.trim(), 300) : (voice.error ?? "");
+      const body = voice.phase === "review" ? reviewBody(voice, notice) : (voice.error ?? "");
 
       const y = HEIGHT - VOICE_LIST_HEIGHT;
 
@@ -237,6 +242,6 @@ export const layout = (state: AppState): Page => {
     case "menu":
       return menuPage(row, screen.items);
     case "voice":
-      return voicePage(screen.voice);
+      return voicePage(screen.voice, state.notice);
   }
 };

@@ -8,7 +8,7 @@ import type { SgNode } from "@ast-grep/napi";
 import type { AstGrep } from "../../rules/patterns/native.ts";
 import { exportsOf, hasKeyword, kindOf, named } from "./ast.ts";
 import { clerkCovers } from "./clerk.ts";
-import { configCovers } from "./config.ts";
+import { configCovers, nextConfigWidens } from "./config.ts";
 import { unknown, yes, type Covers } from "./coverage.ts";
 import { parse, stringValue, type Guard, type SourceFile } from "./source.ts";
 
@@ -123,7 +123,12 @@ export const middlewareOf = (
   if (candidates.length > 1 || inSrc === undefined || (dir === "src/") !== inSrc)
     return ambiguous(source.path);
   const root = parse(napi, source);
-  const runs = configCovers(root);
+
+  // basePath and locales rewrite every matcher: where it runs is then unclear.
+  const runs = nextConfigWidens(sources, relative)
+    ? { covers: unknown, line: 1 }
+    : configCovers(root);
+
   const enforced = enforcedCovers(root, name);
 
   return {

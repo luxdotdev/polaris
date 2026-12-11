@@ -66,7 +66,7 @@ await polaris.close();
 | | |
 |---|---|
 | `connect(hostId)` | connect now (calls connect on first use anyway); resolves with the Host's info |
-| `sendTurn(hostId, sessionId, prompt)` | send a Turn |
+| `sendTurn(hostId, sessionId, prompt, { commandId? })` | send a Turn; to resend after a failure that may have reached the Host, pass the same `commandId` (any unique string) and the Host applies it once |
 | `respondToApproval(hostId, sessionId, requestId, response)` | `{ kind: "allow", remember? }`, `{ kind: "deny", reason? }` or `{ kind: "answer", text }` |
 | `interrupt(hostId, sessionId)` | stop the Turn in flight |
 | `continue(hostId, sessionId)` | continue a Turn the Daemon interrupted when it restarted |

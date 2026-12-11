@@ -112,7 +112,7 @@ for (const engine of ["postgres", "mysql"] as const) {
 
         const slow =
           engine === "postgres"
-            ? "SELECT pg_sleep(2)"
+            ? `SELECT count(*) AS n FROM ${million} a CROSS JOIN ${million} b`
             : `SELECT SUM(a.id + b.id + RAND()) AS n FROM ${million} a CROSS JOIN ${million} b`;
 
         await Promise.resolve(

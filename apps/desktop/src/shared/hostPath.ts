@@ -49,12 +49,13 @@ const comparable = (path: string) => (isWindowsPath(path) ? path.toLowerCase() :
 
 /** What follows `dir` in `path` (no leading separator), "" for `dir` itself; null outside it. */
 export const pathWithin = (path: string, dir: string): string | null => {
-  const base = trimSeparators(dir);
+  const sep = separatorOf(dir);
+  const spell = (p: string) => (sep === "\\" ? p.replaceAll("/", "\\") : p);
+  const base = spell(trimSeparators(dir));
+  const spelled = spell(path);
 
-  if (comparable(path) === comparable(base)) return "";
-  const sep = separatorOf(base);
+  if (comparable(spelled) === comparable(base)) return "";
   const prefix = base.endsWith(sep) ? base : `${base}${sep}`;
-  const spelled = sep === "\\" ? path.replaceAll("/", "\\") : path;
 
   return comparable(spelled).startsWith(comparable(prefix)) ? spelled.slice(prefix.length) : null;
 };

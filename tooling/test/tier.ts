@@ -1,7 +1,8 @@
 /**
- * Test tiers. A file named `*.slow.test.ts` (or `.tsx`) is slow-tier: a real Daemon process,
- * real network or SSH, heavy real git, model-based or property runs, Quint, or over 2 s.
- * Every other test file is fast-tier and has a 2 s budget. pre-push runs fast; CI runs all.
+ * Test tiers. `*.slow.test.ts` (or `.tsx`) and Tear model tests (`*.tear.ts`, ADR 0143) are
+ * slow-tier: a real Daemon process, real network or SSH, heavy real git, model-based or property
+ * runs, Quint, or over 2 s. Every other test file is fast-tier and has a 2 s budget. pre-push runs
+ * fast; CI runs all.
  */
 
 export type Tier = "fast" | "slow" | "all";

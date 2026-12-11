@@ -4,16 +4,18 @@
  * and session machine inputs.
  */
 import {
+  ApprovalQuestion,
   ApprovalRequest,
   type Attachment,
+  BackgroundTask,
   Compaction,
   DomainEvent,
   NotFound,
+  QuestionOption,
   type SessionId,
   Subagent,
   type TurnId,
   TurnItem,
-  Worktree,
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
@@ -34,13 +36,13 @@ import {
   isWatchOutput,
 } from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
+import { shownSoFar } from "../secrets/liveRedaction.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
 import { Availability } from "../harness/availability/Availability.ts";
 import { namesUsageLimit, usageLimitOf, usableLimitHint } from "./limits.ts";
-import { worktreeIdFor } from "./decider.ts";
 import { contextChanged, contextUsageOf } from "./context.ts";
 import { withForkContext } from "./fork.ts";
 import { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
@@ -70,6 +72,7 @@ import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
 import { attachmentLost } from "./supervisor.exit.ts";
+import { worktreeCreated } from "./supervisor.worktrees.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
@@ -114,7 +117,23 @@ const make = (
   // A live secret printed by a command never reaches the log or a Client (ADR 0089).
   const redact = secrets.files.redact;
   const redactText = secrets.files.redactText;
+  const deltas = secrets.files.deltas;
   const redactNullable = (text: string | null) => (text === null ? null : redactText(text));
+
+  const onExited = (sessionId: SessionId, entry: EventSource, error: string | null, at: string) =>
+    attachmentLost(rt, sessionId, entry, redactNullable(error), at, () => deltas.end([sessionId]));
+
+  // Option labels stay as given: an answer names the label the Harness offered.
+  const redactQuestion = (question: ApprovalQuestion) =>
+    new ApprovalQuestion({
+      header: redactText(question.header),
+      question: redactText(question.question),
+      options: question.options.map(
+        ({ label, description }) =>
+          new QuestionOption({ label, description: redactNullable(description) })
+      ),
+      multiSelect: question.multiSelect,
+    });
 
   /** True when the policy answered the request itself, on the session's live Harness. */
   const answeredByPolicy = (
@@ -255,9 +274,9 @@ const make = (
         Effect.suspend(() =>
           entry.stopping
             ? Effect.void
-            : recorded(sessionId, entry, (at) =>
-                attachmentLost(rt, sessionId, entry, null, at)
-              ).pipe(Effect.catchCause((cause) => Effect.logError("handling exit failed", cause)))
+            : recorded(sessionId, entry, (at) => onExited(sessionId, entry, null, at)).pipe(
+                Effect.catchCause((cause) => Effect.logError("handling exit failed", cause))
+              )
         )
       )
     );
@@ -283,13 +302,18 @@ const make = (
         return;
     }
 
+    const stream = [sessionId, event.turnId, event.itemId, event.field, event.subagentId ?? ""];
+    const text = deltas.push(stream, event.text);
+
+    if (text === "") return;
+
     yield* store.publishEphemeral(
       LiveItem.Delta({
         sessionId,
         turnId: event.turnId,
         itemId: event.itemId,
         field: event.field,
-        text: redactText(event.text),
+        text,
         subagentId: event.subagentId ?? null,
       })
     );
@@ -370,7 +394,7 @@ const make = (
                     title: redactText(e.title),
                     detail: redactNullable(e.detail),
                     options: [...e.options],
-                    questions: [...(e.questions ?? [])],
+                    questions: (e.questions ?? []).map(redactQuestion),
                     openedAt: at,
                   }),
                 })
@@ -382,7 +406,10 @@ const make = (
       BackgroundTasksChanged: (e) =>
         rt.signal(sessionId, {
           type: "harness.backgroundTasksChanged",
-          tasks: e.tasks,
+          tasks: e.tasks.map(
+            ({ id, kind, description }) =>
+              new BackgroundTask({ id, kind, description: redactText(description) })
+          ),
           reportsPending: e.reportsPending ?? false,
         }),
       SubagentStarted: (e) =>
@@ -393,7 +420,7 @@ const make = (
             sessionId,
             turnId: e.turnId,
             parentItemId: e.parentItemId,
-            title: e.title,
+            title: redactText(e.title),
             agent: e.agent,
             model: e.model,
             background: e.background ?? null,
@@ -407,19 +434,24 @@ const make = (
           type: "harness.subagentEnded",
           subagentId: e.subagentId,
           status: e.status,
-          report: e.report ?? null,
+          report: redactNullable(e.report ?? null),
           at,
         }),
-      TitleSuggested: (e) =>
-        rt.recordFor(sessionId, (record) =>
+      TitleSuggested: (e) => {
+        const title = redactText(e.title);
+
+        return rt.recordFor(sessionId, (record) =>
           record.titleLocked ||
           record.session.subagent !== undefined ||
-          record.session.title === e.title
+          record.session.title === title
             ? []
-            : [DomainEvent.cases.SessionRenamed.make({ sessionId, title: e.title })]
-        ),
+            : [DomainEvent.cases.SessionRenamed.make({ sessionId, title })]
+        );
+      },
       ReplySuggested: (e) =>
-        rt.recordFor(sessionId, (record) => suggestReply(record, e.turnId, e.text, "harness")),
+        rt.recordFor(sessionId, (record) =>
+          suggestReply(record, e.turnId, redactText(e.text), "harness")
+        ),
       ContextUsed: (e) =>
         rt.recordFor(sessionId, (record) => {
           const usage = contextUsageOf(e, record.session.contextUsage);
@@ -444,9 +476,15 @@ const make = (
             ? [...compacted, DomainEvent.cases.SessionContextUsed.make({ sessionId, usage })]
             : [];
         }),
-      WorktreeCreated: (e) => onWorktreeCreated(sessionId, e.path),
-      Exited: (e) => attachmentLost(rt, sessionId, entry, e.error, at),
+      WorktreeCreated: (e) => worktreeCreated(rt, sessionId, e.path),
+      Exited: (e) => onExited(sessionId, entry, e.error, at),
     }).pipe(Effect.asVoid);
+
+  // A running command's output may end inside a live secret; that tail waits for the next update.
+  const heldOutput = (item: TurnItem) =>
+    TurnItem.guards.CommandExecution(item)
+      ? TurnItem.cases.CommandExecution.make({ ...item, output: shownSoFar(item.output) })
+      : item;
 
   const onItemUpdated = Effect.fnUntraced(function* (
     sessionId: SessionId,
@@ -460,7 +498,7 @@ const make = (
       TurnItem.guards.AssistantMessage(event.item) &&
       (yield* isWatchOutput(store, model, sessionId, event.turnId));
 
-    const item = foldNavigatorReply(redact(event.item), model, sessionId, fromWatch);
+    const item = heldOutput(foldNavigatorReply(redact(event.item), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
 
@@ -474,6 +512,8 @@ const make = (
     event: HarnessEventOf<"ItemCompleted">
   ) {
     progress.get(sessionId)?.delete(event.item.id);
+    // Its held delta tail is dropped: the completed item carries the full, redacted text.
+    deltas.end([sessionId, event.turnId, event.item.id]);
 
     const fromWatch =
       TurnItem.guards.AssistantMessage(event.item) &&
@@ -556,6 +596,7 @@ const make = (
     Effect.gen(function* () {
       rt.dropProgress(sessionId, event.turnId);
       patchBudgets.end(`${sessionId}:${event.turnId}`);
+      deltas.end([sessionId, event.turnId]);
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
       const limit = yield* limitOf(sessionId, event, at);
@@ -587,34 +628,6 @@ const make = (
       });
 
       yield* runQueued(sessionId, ended);
-    });
-
-  const onWorktreeCreated = (sessionId: SessionId, path: string) =>
-    Effect.gen(function* () {
-      const model = yield* store.model;
-      const record = model.sessions.get(sessionId);
-      const workspace = record && model.workspaces.get(record.session.workspaceId);
-
-      if (workspace === undefined) return;
-
-      const listed = yield* rt.worktrees
-        .list(workspace.path)
-        .pipe(Effect.catch(() => Effect.succeed([])));
-
-      const info = listed.find((w) => w.path === path);
-      yield* rt.recordFor(sessionId, () => [
-        DomainEvent.cases.WorktreeDetected.make({
-          worktree: new Worktree({
-            id: worktreeIdFor(path),
-            workspaceId: workspace.id,
-            path,
-            branch: info?.branch ?? null,
-            head: info?.head ?? "",
-            createdBySessionId: sessionId,
-            isMain: info?.isMain ?? false,
-          }),
-        }),
-      ]);
     });
 
   const deliverTurn = (input: TurnToRun): Effect.Effect<boolean, ServiceError> =>

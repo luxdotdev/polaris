@@ -99,3 +99,26 @@ for (const cleanup of ["input", "finalizer", "cancel"] as const)
       }).pipe(Effect.scoped, Effect.provide(EventStore.layerSqlite(":memory:")))
     );
   });
+
+test("an admission on a closed scope fails and is never published", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const parent = yield* Scope.Scope;
+      const scope = yield* Scope.fork(parent);
+      const sid = SessionId.make("closed-scope-admission");
+      yield* Scope.close(scope, Exit.void);
+
+      const exit = yield* registerWorkerAdmission(
+        store,
+        sid,
+        scope,
+        Effect.void,
+        Effect.succeed(false)
+      ).pipe(Effect.exit);
+
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(hasWorkerAdmission(store, sid)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
+});

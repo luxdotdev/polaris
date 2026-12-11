@@ -12,18 +12,24 @@ import {
   writePrivateFile,
 } from "../platform/windowsNative.ts";
 import { SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
-import { Duration, Effect, Redacted, Schema } from "effect";
+import { Duration, Effect, Exit, Redacted, Schema, Semaphore } from "effect";
+import {
+  type Json,
+  REDACTED,
+  redactValid,
+  type StreamRedactor,
+  streamRedactor,
+  type TextRedaction,
+} from "./redaction.ts";
+import { registerLiveRedaction } from "./liveRedaction.ts";
+import { sessionRedaction } from "./sessionRedaction.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
   "SessionSecretError",
   { message: Schema.String }
 ) {}
 
-/** What stands in for a live secret in anything Polaris records. */
-export const REDACTED = "[secret]";
-
-/** Shorter values would match ordinary text, so they aren't redacted. */
-const MIN_REDACTED_LENGTH = 6;
+export { REDACTED };
 
 export interface SessionSecretFiles {
   /** A fresh path for a secret of this session; nothing is written yet. */
@@ -33,9 +39,9 @@ export interface SessionSecretFiles {
     path: string,
     value: Redacted.Redacted<string>
   ) => Effect.Effect<void, SessionSecretError>;
-  /** Deletes one secret, written or not. */
+  /** Deletes one secret, written or not; on failure it stays redacted, logged and retried. */
   readonly discard: (path: string) => Effect.Effect<void>;
-  /** Deletes every secret of the session (it was archived or removed). */
+  /** Deletes every secret of the session (it was archived or removed); failures as in discard. */
   readonly forget: (sessionId: SessionId) => Effect.Effect<void>;
   /**
    * `item` with every live secret on the Host replaced by `[secret]`, in every field. Any agent
@@ -43,16 +49,14 @@ export interface SessionSecretFiles {
    */
   readonly redact: (item: TurnItem) => TurnItem;
   readonly redactText: (text: string) => string;
+  /** Redaction for streamed deltas, keyed by stream, so a secret split across chunks is caught. */
+  readonly deltas: StreamRedactor;
 }
 
-/** `text` with each secret, as JSON escapes it, replaced by `[secret]`. */
-const replaceAll = (json: string, secrets: ReadonlyArray<string>) =>
-  secrets.reduce(
-    (acc, secret) => acc.split(JSON.stringify(secret).slice(1, -1)).join(REDACTED),
-    json
-  );
+const decodeItem = Schema.decodeUnknownSync(TurnItem);
 
-const decodeItem = Schema.decodeUnknownSync(Schema.fromJsonString(TurnItem));
+const decodesAsItem = (candidate: Json) =>
+  Exit.isSuccess(Schema.decodeUnknownExit(TurnItem)(candidate));
 
 const failed = (message: string) => (cause: unknown) =>
   new SessionSecretError({
@@ -67,19 +71,39 @@ const sessionOf = (segment: string): SessionId | null =>
     ? SessionId.make(Buffer.from(segment, "hex").toString("utf8"))
     : null;
 
+const remove = (path: string) =>
+  Effect.tryPromise({
+    try: () => rm(path, { force: true, recursive: true, maxRetries: 3 }),
+    catch: failed("could not delete the secret"),
+  });
+
+/** The longest wait between retries of a failed delete. */
+const MAX_RETRY_MS = 10 * 60 * 1000;
+
 const removeQuietly = (path: string) =>
-  Effect.promise(() => rm(path, { force: true, recursive: true }).catch(() => undefined));
+  Effect.promise(() =>
+    rm(path, { force: true, recursive: true, maxRetries: 3 }).catch(() => undefined)
+  );
 
 /** The store, swept and with its timers armed; timers end with the scope. */
 export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   root: string,
-  options: { readonly ttlMs?: number; readonly now?: () => number } = {}
+  options: {
+    readonly ttlMs?: number;
+    readonly now?: () => number;
+    /** The first wait before a failed delete is tried again; it doubles each time. */
+    readonly retryMs?: number;
+  } = {}
 ) {
   const ttlMs = options.ttlMs ?? SECRET_TTL_MS;
+  const retryMs = options.retryMs ?? 1000;
   const now = options.now ?? Date.now;
   const scope = yield* Effect.scope;
   /** Live values by session, then by path. */
   const live = new Map<SessionId, Map<string, string>>();
+  /** Writes, discards and forgets run one at a time, so none removes what another is writing. */
+  const lock = Semaphore.makeUnsafe(1);
+  const serial = lock.withPermits(1);
 
   const drop = (sessionId: SessionId, path: string) => {
     const paths = live.get(sessionId);
@@ -88,24 +112,98 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     if (paths?.size === 0) live.delete(sessionId);
   };
 
-  const discard = (path: string) =>
-    Effect.suspend(() => {
-      for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
+  /**
+   * Deletes `path`, then `forget`s its values. A failed delete is logged and retried with backoff,
+   * and its values stay live, so they are still redacted while the plaintext remains on disk.
+   */
+  const removeThen = (
+    path: string,
+    forget: () => void,
+    again: (attempt: number) => Effect.Effect<void>,
+    attempt: number
+  ): Effect.Effect<void> =>
+    remove(path).pipe(
+      Effect.andThen(Effect.sync(forget)),
+      Effect.catchTag("SessionSecretError", (error) =>
+        Effect.logError("A secret file couldn't be deleted; it stays redacted until it is", {
+          path,
+          error: error.message,
+        }).pipe(
+          Effect.andThen(
+            Effect.sleep(Duration.millis(Math.min(retryMs * 2 ** attempt, MAX_RETRY_MS))).pipe(
+              Effect.andThen(again(attempt + 1)),
+              Effect.forkIn(scope)
+            )
+          ),
+          Effect.asVoid
+        )
+      )
+    );
 
-      return removeQuietly(path);
-    });
+  const discardAttempt = (path: string, attempt: number): Effect.Effect<void> =>
+    serial(
+      Effect.suspend(() =>
+        removeThen(
+          path,
+          () => {
+            for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
+          },
+          (next) => discardAttempt(path, next),
+          attempt
+        )
+      )
+    );
+
+  const discard = (path: string) => discardAttempt(path, 0);
+
+  const forgetAttempt = (sessionId: SessionId, attempt: number): Effect.Effect<void> =>
+    serial(
+      Effect.suspend(() =>
+        removeThen(
+          join(root, segmentOf(sessionId)),
+          () => live.delete(sessionId),
+          (next) => forgetAttempt(sessionId, next),
+          attempt
+        )
+      )
+    );
+
+  const track = (sessionId: SessionId, path: string, value: string) => {
+    const paths = live.get(sessionId) ?? new Map<string, string>();
+    paths.set(path, value);
+    live.set(sessionId, paths);
+  };
 
   const arm = (sessionId: SessionId, path: string, value: string, remainingMs: number) =>
     Effect.suspend(() => {
-      const paths = live.get(sessionId) ?? new Map<string, string>();
-      paths.set(path, value);
-      live.set(sessionId, paths);
+      track(sessionId, path, value);
 
       return Effect.sleep(Duration.millis(Math.max(0, remainingMs))).pipe(
         Effect.andThen(discard(path)),
         Effect.forkIn(scope),
         Effect.asVoid
       );
+    });
+
+  /**
+   * One file found on start. An expired or partly written one is deleted before start-up returns;
+   * if that fails it stays redacted and is retried. A live one is re-armed.
+   */
+  const sweepFile = (sessionId: SessionId, dir: string, file: string) =>
+    Effect.gen(function* () {
+      const path = join(dir, file);
+      const info = yield* Effect.promise(() => stat(path).catch(() => null));
+
+      if (info === null || !info.isFile()) return yield* removeQuietly(path);
+
+      const remaining = file.endsWith(".tmp") ? 0 : info.mtimeMs + ttlMs - now();
+      const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
+
+      if (value === null) return yield* removeQuietly(path);
+
+      if (remaining > 0) return yield* arm(sessionId, path, value, remaining);
+      track(sessionId, path, value);
+      yield* discard(path);
     });
 
   // Sweep: delete what expired while the Daemon was down; re-arm the rest.
@@ -122,27 +220,27 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
 
     const files = yield* Effect.promise(() => readdir(dir).catch(() => []));
 
-    for (const file of files) {
-      const path = join(dir, file);
-      const info = yield* Effect.promise(() => stat(path).catch(() => null));
-      const remaining = info === null ? 0 : info.mtimeMs + ttlMs - now();
-
-      if (info === null || !info.isFile() || remaining <= 0 || file.endsWith(".tmp")) {
-        yield* removeQuietly(path);
-        continue;
-      }
-
-      const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
-
-      if (value === null) yield* removeQuietly(path);
-      else yield* arm(sessionId, path, value, remaining);
-    }
+    for (const file of files) yield* sweepFile(sessionId, dir, file);
   }
 
-  const redactable = () =>
-    [...live.values()]
-      .flatMap((paths) => [...paths.values()])
-      .filter((secret) => secret.length >= MIN_REDACTED_LENGTH);
+  /** The redaction for the live secrets, rebuilt only when they change. */
+  let cachedKey = "[]";
+  let cached: TextRedaction | null = null;
+
+  const redaction = () => {
+    const secrets = [...live.values()].flatMap((paths) => [...paths.values()]);
+
+    const key = JSON.stringify(secrets);
+
+    if (key !== cachedKey) {
+      cachedKey = key;
+      cached = sessionRedaction(secrets);
+    }
+
+    return cached;
+  };
+
+  yield* registerLiveRedaction(redaction);
 
   const files: SessionSecretFiles = {
     reserve: (sessionId) => join(root, segmentOf(sessionId), randomBytes(16).toString("hex")),
@@ -173,30 +271,21 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
           await rename(temporary, path);
         },
         catch: failed("could not save the secret"),
-      }).pipe(Effect.andThen(arm(sessionId, path, Redacted.value(value), ttlMs))),
+      }).pipe(Effect.andThen(arm(sessionId, path, Redacted.value(value), ttlMs)), serial),
     discard,
-    forget: (sessionId) =>
-      Effect.suspend(() => {
-        live.delete(sessionId);
-
-        return removeQuietly(join(root, segmentOf(sessionId)));
-      }),
+    forget: (sessionId) => forgetAttempt(sessionId, 0),
     redact: (item) => {
-      const secrets = redactable();
+      const text = redaction()?.text;
 
-      if (secrets.length === 0) return item;
-      const json = JSON.stringify(item);
-      const redacted = replaceAll(json, secrets);
+      if (text === undefined) return item;
+      // SAFETY: a TurnItem is plain JSON data, so JSON.parse of it yields Json.
+      const plain = JSON.parse(JSON.stringify(item)) as Json;
+      const redacted = redactValid(plain, text, decodesAsItem);
 
-      return redacted === json ? item : decodeItem(redacted);
+      return JSON.stringify(redacted) === JSON.stringify(plain) ? item : decodeItem(redacted);
     },
-    redactText: (text) => {
-      const secrets = redactable();
-
-      return secrets.length === 0
-        ? text
-        : secrets.reduce((acc, secret) => acc.split(secret).join(REDACTED), text);
-    },
+    redactText: (text) => redaction()?.text(text) ?? text,
+    deltas: streamRedactor(redaction),
   };
 
   return files;

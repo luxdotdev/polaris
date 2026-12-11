@@ -28,6 +28,7 @@ import {
   Effect,
   Exit,
   Layer,
+  Predicate,
   Queue,
   type Scope,
   Schema,
@@ -279,64 +280,68 @@ export class BrowserHosting extends Context.Service<
       connectionId: number,
       blobs: BlobChannel["Service"]
     ) {
-      // A second `browser.host` on one connection replaces the first, which ends.
-      const previous = registrations.get(connectionId);
+      const items = yield* Queue.unbounded<BrowserHostItem, Cause.Done>();
 
-      if (previous !== undefined) unregister(previous);
+      // From the lookup to the finalizer nothing yields, so a concurrent register can't slip in.
+      const registration = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          // A second `browser.host` on one connection replaces the first, which ends.
+          const previous = registrations.get(connectionId);
 
-      const registration: Registration = {
-        connectionId,
-        blobs,
-        items: yield* Queue.unbounded<BrowserHostItem, Cause.Done>(),
-        streams: new Map(),
-        order: ++registrationCounter,
-        closed: false,
-      };
+          if (previous !== undefined) unregister(previous);
 
-      registrations.set(connectionId, registration);
-      const waiters = awaitingRegistration.get(connectionId);
+          const made: Registration = {
+            connectionId,
+            blobs,
+            items,
+            streams: new Map(),
+            order: ++registrationCounter,
+            closed: false,
+          };
 
-      if (waiters !== undefined) {
-        awaitingRegistration.delete(connectionId);
+          registrations.set(connectionId, made);
+          const waiters = awaitingRegistration.get(connectionId);
 
-        for (const waiter of waiters) Deferred.doneUnsafe(waiter, Effect.succeed(registration));
-      }
+          if (waiters !== undefined) {
+            awaitingRegistration.delete(connectionId);
 
-      // A new registration can become the fallback host, so reroute existing streams.
-      reconcile();
-      yield* Effect.addFinalizer(() => Effect.sync(() => unregister(registration)));
+            for (const waiter of waiters) Deferred.doneUnsafe(waiter, Effect.succeed(made));
+          }
+
+          // A new registration can become the fallback host, so reroute existing streams.
+          reconcile();
+
+          return made;
+        }),
+        (made) => Effect.sync(() => unregister(made))
+      );
 
       return Stream.fromQueue(registration.items);
     });
 
-    const open = Effect.fn("BrowserHosting.open")(function* (
+    /**
+     * Adds a pending stream to `host` and sends its `Open`, unless `host` stopped hosting the
+     * session while its blob was offered: then null. Synchronous, so no claim or unregister lands between.
+     */
+    const offerStream = (
+      host: Registration,
       sessionId: SessionId,
-      purpose: BrowserStreamPurpose
-    ) {
-      const host = hostOf(sessionId);
-
-      if (host === null) return yield* new NoDesktopApp({ sessionId });
+      purpose: BrowserStreamPurpose,
+      downstream: BlobId,
+      outgoing: Deferred.Deferred<Stream.Stream<Uint8Array, TransportError>>
+    ) => {
+      if (host.closed || hostOf(sessionId) !== host) return null;
 
       if (!quota.acquire(host.connectionId))
-        return yield* new BrowserStreamRefused({
+        return new BrowserStreamRefused({
           sessionId,
           reason: "the hosting Desktop App has too many byte streams open",
         });
 
       const streamId = allocateStreamId();
-      const accepted = yield* Deferred.make<Accepted, BrowserStreamRefused>();
-      const outgoing = yield* Deferred.make<Stream.Stream<Uint8Array, TransportError>>();
+      const accepted = Deferred.makeUnsafe<Accepted, BrowserStreamRefused>();
       host.streams.set(streamId, { kind: "pending", sessionId, accepted, outgoing });
-      // Ending our side (the scope closed, or `close`) tells the Desktop App; a refusal already has.
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => endStream(host, streamId, "closed", true))
-      );
-
-      const downstream = yield* host.blobs.offer(
-        asBlobSource(Stream.unwrap(Deferred.await(outgoing)))
-      );
-
-      yield* Queue.offer(
+      Queue.offerUnsafe(
         host.items,
         BrowserHostItem.cases.Open.make({
           streamId,
@@ -346,6 +351,52 @@ export class BrowserHosting extends Context.Service<
           window: BYTE_STREAM_WINDOW_BYTES,
         })
       );
+
+      return { host, streamId, accepted, outgoing };
+    };
+
+    /** One try at `offerStream` on the session's host now; its blob carries nothing if abandoned. */
+    const tryOffer = (sessionId: SessionId, purpose: BrowserStreamPurpose) =>
+      Effect.gen(function* () {
+        const host = hostOf(sessionId);
+
+        if (host === null) return yield* new NoDesktopApp({ sessionId });
+        const outgoing = Deferred.makeUnsafe<Stream.Stream<Uint8Array, TransportError>>();
+
+        const empty = Effect.sync(() =>
+          Deferred.doneUnsafe(outgoing, Effect.succeed(Stream.empty))
+        );
+
+        // A no-op once the stream completed it.
+        yield* Effect.addFinalizer(() => empty);
+
+        const downstream = yield* host.blobs.offer(
+          asBlobSource(Stream.unwrap(Deferred.await(outgoing)))
+        );
+
+        // Ending our side (the scope closed, or `close`) tells the Desktop App; a refusal already has.
+        const added = yield* Effect.acquireRelease(
+          Effect.sync(() => offerStream(host, sessionId, purpose, downstream, outgoing)),
+          (result) =>
+            result === null || Predicate.isTagged(result, "BrowserStreamRefused")
+              ? Effect.void
+              : Effect.sync(() => endStream(host, result.streamId, "closed", true))
+        );
+
+        if (added === null) yield* empty;
+
+        return Predicate.isTagged(added, "BrowserStreamRefused") ? yield* added : added;
+      });
+
+    const open = Effect.fn("BrowserHosting.open")(function* (
+      sessionId: SessionId,
+      purpose: BrowserStreamPurpose
+    ) {
+      let offered = yield* tryOffer(sessionId, purpose);
+
+      // Hosting moved while the blob was offered: the open starts over on the new host.
+      while (offered === null) offered = yield* tryOffer(sessionId, purpose);
+      const { host, streamId, accepted, outgoing } = offered;
 
       // A failed or interrupted open frees its quota, entry and downstream blob at once, rather
       // than holding them until the caller's scope closes.
@@ -412,11 +463,21 @@ export class BrowserHosting extends Context.Service<
           : Effect.succeed({ registration, state });
       });
 
-    /** Waits out the gap between a connection's `browser.host` arriving and its handler registering. */
-    const awaitRegistered = Effect.fn("BrowserHosting.awaitRegistered")(function* (
-      connectionId: number
-    ) {
-      const waiter = yield* Deferred.make<Registration>();
+    /**
+     * Waits out the gap between a connection's `browser.host` arriving and its handler registering.
+     * The check and the waiter happen in one step, so a register between them can't be missed.
+     */
+    const awaitRegistered = (connectionId: number): Effect.Effect<Registration, Unsupported> =>
+      Effect.suspend(() => {
+        const registration = registrations.get(connectionId);
+
+        return registration === undefined
+          ? waitForRegistration(connectionId)
+          : Effect.succeed(registration);
+      });
+
+    const waitForRegistration = (connectionId: number) => {
+      const waiter = Deferred.makeUnsafe<Registration>();
       const waiters = awaitingRegistration.get(connectionId) ?? new Set();
       waiters.add(waiter);
       awaitingRegistration.set(connectionId, waiters);
@@ -431,15 +492,16 @@ export class BrowserHosting extends Context.Service<
         if (set.size === 0) awaitingRegistration.delete(connectionId);
       });
 
-      return yield* Deferred.await(waiter).pipe(
+      return Deferred.await(waiter).pipe(
         Effect.timeoutOrElse({
           duration: acceptTimeout,
           orElse: () => Effect.andThen(forget, new Unsupported({ capability: "browser.host" })),
         }),
         // A Client that claimed without registering, then cancelled or dropped, must not leak its waiter.
-        Effect.onInterrupt(() => forget)
+        Effect.onInterrupt(() => forget),
+        Effect.withSpan("BrowserHosting.awaitRegistered")
       );
-    });
+    };
 
     return BrowserHosting.of({
       register,
@@ -448,24 +510,30 @@ export class BrowserHosting extends Context.Service<
         if (!(yield* isHostable(sessionId)))
           return yield* new NotFound({ what: "session", id: sessionId });
 
-        yield* registrations.get(connectionId) === undefined
-          ? awaitRegistered(connectionId)
-          : Effect.void;
+        const registration = yield* awaitRegistered(connectionId);
 
         // The session can be archived while the registration wait is in flight; re-check it.
         if (!(yield* isHostable(sessionId)))
           return yield* new NotFound({ what: "session", id: sessionId });
 
-        // Bound a connection's claims so a Client cannot grow `claims` without limit.
-        if (
-          claims.get(sessionId) !== connectionId &&
-          claimCount(connectionId) >= MAX_CLAIMS_PER_CONNECTION
-        )
-          return yield* new NotFound({ what: "browser claim slot", id: sessionId });
+        // The commit point: synchronous, and the registration must still be the live one.
+        yield* Effect.suspend((): Effect.Effect<void, NotFound | Unsupported> => {
+          if (registration.closed || registrations.get(connectionId) !== registration)
+            return Effect.fail(new Unsupported({ capability: "browser.host" }));
 
-        claims.set(sessionId, connectionId);
-        // The claim changes effective hosting: whoever held it before loses its streams.
-        reconcile();
+          // Bound a connection's claims so a Client cannot grow `claims` without limit.
+          if (
+            claims.get(sessionId) !== connectionId &&
+            claimCount(connectionId) >= MAX_CLAIMS_PER_CONNECTION
+          )
+            return Effect.fail(new NotFound({ what: "browser claim slot", id: sessionId }));
+
+          claims.set(sessionId, connectionId);
+          // The claim changes effective hosting: whoever held it before loses its streams.
+          reconcile();
+
+          return Effect.void;
+        });
       }),
       awaitingClaims: (connectionId) => awaitingRegistration.get(connectionId)?.size ?? 0,
       release: (connectionId, sessionId) =>

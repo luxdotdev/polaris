@@ -1,0 +1,331 @@
+import { Predicate } from "effect";
+import { compactView, isDumpLine } from "./textViews.ts";
+
+/**
+ * Replacing live secrets with a marker: in text, longest secret first in one pass, and in JSON
+ * data by walking its strings, so JSON escapes and schema literals are never rewritten.
+ */
+
+/** What stands in for a live secret in anything Polaris records. */
+export const REDACTED = "[secret]";
+
+export type Json = null | boolean | number | string | ReadonlyArray<Json> | JsonObject;
+
+export interface JsonObject {
+  readonly [key: string]: Json;
+}
+
+type Path = ReadonlyArray<string | number>;
+
+/** What replaces a whole string whose schema rejects the marker inside it. */
+const FALLBACKS: ReadonlyArray<string> = [REDACTED, "redacted", ""];
+
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Passes until the text stops changing; a secret overlapping the marker could otherwise reappear. */
+export const MAX_PASSES = 4;
+
+const jsonEscaped = (text: string) => JSON.stringify(text).slice(1, -1);
+
+const asciiEscaped = (text: string) =>
+  text.replace(
+    /[\u0080-\uffff]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+
+/** Each secret as text may carry it: raw, and JSON-escaped once (also as ASCII) or twice. */
+export const textForms = (secrets: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...new Set(
+    secrets.flatMap((secret) => {
+      const once = jsonEscaped(secret);
+
+      return [secret, once, asciiEscaped(once), jsonEscaped(once)];
+    })
+  ),
+];
+
+/** A text redactor for `secrets`, or null when there are none. */
+export const textRedactor = (secrets: ReadonlyArray<string>): ((text: string) => string) | null => {
+  if (secrets.length === 0) return null;
+
+  const longestFirst = [...textForms(secrets)].sort((a, b) => b.length - a.length);
+  // The marker comes first so a secret inside an earlier marker is left alone.
+  const pattern = new RegExp([REDACTED, ...longestFirst].map(escapeRegExp).join("|"), "g");
+  const once = (text: string) => text.replace(pattern, REDACTED);
+
+  return (text) => {
+    let current = text;
+
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      const next = once(current);
+
+      if (next === current) return current;
+      current = next;
+    }
+
+    return current;
+  };
+};
+
+const isObject = (value: Json): value is JsonObject =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(value);
+
+/** `value` with `text` applied to every string and object key, deeply. */
+export const redactDeep = (value: Json, text: (s: string) => string): Json => {
+  if (Predicate.isString(value)) return text(value);
+
+  if (isArray(value)) return value.map((child) => redactDeep(child, text));
+
+  if (!isObject(value)) return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [text(key), redactDeep(child, text)])
+  );
+};
+
+/** `root` with the node at `path` replaced by `change(node)`. */
+const updateAt = (root: Json, path: Path, change: (node: Json) => Json): Json => {
+  if (path.length === 0) return change(root);
+
+  const [head, ...rest] = path;
+
+  if (isArray(root))
+    return root.map((child, index) => (index === head ? updateAt(child, rest, change) : child));
+
+  if (!isObject(root) || !Predicate.isString(head) || !(head in root)) return root;
+
+  return { ...root, [head]: updateAt(root[head]!, rest, change) };
+};
+
+const renameKey = (node: Json, from: string, to: string): Json =>
+  isObject(node)
+    ? Object.fromEntries(Object.entries(node).map(([k, v]) => [k === from ? to : k, v]))
+    : node;
+
+/**
+ * `value` with every secret redacted that `valid` still accepts. Where redacting a whole node
+ * breaks `valid` (a schema literal or tag holds the secret), its children are tried one by one.
+ */
+export const redactValid = (
+  value: Json,
+  text: (s: string) => string,
+  valid: (candidate: Json) => boolean
+): Json => {
+  let current = value;
+
+  const accept = (candidate: Json) => {
+    if (!valid(candidate)) return false;
+
+    current = candidate;
+
+    return true;
+  };
+
+  const visitKeys = (node: JsonObject, path: Path) => {
+    for (const key of Object.keys(node)) {
+      const renamed = text(key);
+
+      if (renamed !== key) accept(updateAt(current, path, (at) => renameKey(at, key, renamed)));
+    }
+  };
+
+  const visit = (node: Json, path: Path): void => {
+    const redacted = redactDeep(node, text);
+
+    if (JSON.stringify(redacted) === JSON.stringify(node)) return;
+
+    if (accept(updateAt(current, path, () => redacted))) return;
+
+    // Fail closed: a string that rejects the marker is replaced whole, unless only its own value fits.
+    if (Predicate.isString(node)) {
+      FALLBACKS.some((fallback) => accept(updateAt(current, path, () => fallback)));
+
+      return;
+    }
+
+    if (isArray(node)) node.forEach((child, index) => visit(child, [...path, index]));
+    else if (isObject(node)) {
+      for (const [key, child] of Object.entries(node)) visit(child, [...path, key]);
+
+      visitKeys(node, path);
+    }
+  };
+
+  visit(value, []);
+
+  return current;
+};
+
+/** Length of the longest suffix of `text` that could still grow into one of `forms`. */
+export const pendingTail = (text: string, forms: ReadonlyArray<string>) => {
+  const longest = Math.max(0, ...forms.map((form) => form.length - 1));
+
+  for (let start = Math.max(0, text.length - longest); start < text.length; start++) {
+    const suffix = text.slice(start);
+
+    if (forms.some((form) => form.length > suffix.length && form.startsWith(suffix)))
+      return text.length - start;
+  }
+
+  return 0;
+};
+
+/** Redacts text that arrives in chunks per stream key, so a secret split across chunks is caught. */
+export interface StreamRedactor {
+  /** The part of `text` safe to send now; a tail that may begin a secret is held for the next chunk. */
+  readonly push: (key: ReadonlyArray<string>, text: string) => string;
+  /** Drops what is held for every key that starts with `prefix` (its stream ended). */
+  readonly end: (prefix: ReadonlyArray<string>) => void;
+}
+
+const keyOf = (parts: ReadonlyArray<string>) => parts.map((part) => `${part}\u0000`).join("");
+
+/** A text redactor with the literal forms a secret may take, for holding a streamed tail. */
+export interface TextRedaction {
+  readonly text: (text: string) => string;
+  readonly forms: ReadonlyArray<string>;
+}
+
+/** A held run longer than this is released, so one endless run can't stall a stream. */
+const MAX_HELD_RUN = 16 * 1024;
+
+/** Characters of an encoded run (base64, percent, JSON or HTML escapes) a secret may be inside. */
+const ENCODED = /[A-Za-z0-9+/=_%\\&#;.-]/;
+
+/** Length of the encoded run ending `text`, scanned backwards so the cost is the run's length. */
+const encodedRun = (text: string) => {
+  let start = text.length;
+
+  while (start > 0 && text.length - start <= MAX_HELD_RUN && ENCODED.test(text[start - 1]!))
+    start--;
+
+  return text.length - start;
+};
+
+const ESC = "\u001b";
+
+/** Length of an escape sequence still open at the end: a lone ESC, or CSI or OSC unfinished. */
+const openEscape = (text: string) => {
+  const at = text.lastIndexOf(ESC);
+
+  if (at < 0 || text.length - at > MAX_HELD_RUN) return 0;
+  const rest = text.slice(at + 1);
+
+  const open =
+    rest === "" ||
+    /^\[[0-?]*[ -/]*$/.test(rest) ||
+    (rest.startsWith("]") && !rest.includes("\u0007"));
+
+  return open ? text.length - at : 0;
+};
+
+/** A complete line of wrapped base64 (`base64`, `openssl base64` wrap at 64 or 76). */
+const BASE64_LINE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
+
+/** A partial last line that may still become a dump or base64 line. */
+const OPEN_LINE = /^[A-Za-z0-9+/=_-]*$/;
+
+/** Length of the trailing block of dump or wrapped base64 lines, which a view reads as one. */
+const lineBlock = (text: string) => {
+  let start = text.length;
+  let lineEnd = text.length;
+  let open = !text.endsWith("\n");
+
+  if (!open) lineEnd--;
+
+  while (lineEnd > 0) {
+    const lineStart = text.lastIndexOf("\n", lineEnd - 1) + 1;
+    const line = text.slice(lineStart, lineEnd).replace(/\r$/, "");
+
+    if (text.length - lineStart > MAX_HELD_RUN) break;
+
+    if (!(isDumpLine(line) || (open ? OPEN_LINE : BASE64_LINE).test(line)) || line === "") break;
+    start = lineStart;
+    open = false;
+    lineEnd = lineStart - 1;
+  }
+
+  return text.length - start;
+};
+
+/** Where the last `wanted` non-whitespace characters start; whitespace doesn't count toward it. */
+const compactWindow = (text: string, wanted: number) => {
+  let from = text.length;
+  let counted = 0;
+
+  while (from > 0 && counted < wanted && text.length - from < MAX_HELD_RUN)
+    if (!/\s/.test(text[--from]!)) counted++;
+
+  return from;
+};
+
+/** Length of a suffix that may begin a secret once whitespace and control sequences are gone. */
+const compactTail = (text: string, forms: ReadonlyArray<string>) => {
+  const longest = Math.max(0, ...forms.map((form) => form.length));
+  const from = compactWindow(text, 16 * longest + 256);
+  const view = compactView(text.slice(from));
+
+  const tail = pendingTail(
+    view.text,
+    forms.map((form) => form.replace(/\s+/g, ""))
+  );
+
+  return tail === 0 ? 0 : text.length - from - view.at[view.text.length - tail]!;
+};
+
+/**
+ * Length of the end of `text` to hold while a secret is live: a suffix that may begin one of
+ * `forms` (also with line breaks and colour codes inside it), an encoded run, an open escape, or
+ * a block of dump or base64 lines that a later line may complete.
+ */
+export const heldTail = (text: string, forms: ReadonlyArray<string>) => {
+  const run = encodedRun(text);
+
+  return Math.max(
+    pendingTail(text, forms),
+    run > MAX_HELD_RUN ? 0 : run,
+    compactTail(text, forms),
+    openEscape(text),
+    lineBlock(text)
+  );
+};
+
+/** The redaction a held tail was checked against, then `next`'s, so a change can't release it. */
+const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedaction | null =>
+  held === null || held === next
+    ? next
+    : next === null
+      ? held
+      : {
+          text: (text) => next.text(held.text(text)),
+          forms: [...new Set([...held.forms, ...next.forms])],
+        };
+
+export const streamRedactor = (current: () => TextRedaction | null): StreamRedactor => {
+  const held = new Map<string, { text: string; redaction: TextRedaction }>();
+
+  return {
+    push: (parts, text) => {
+      const key = keyOf(parts);
+      const before = held.get(key);
+      const redaction = both(before?.redaction ?? null, current());
+      const combined = (before?.text ?? "") + text;
+      held.delete(key);
+
+      if (redaction === null) return combined;
+      const redacted = redaction.text(combined);
+      const tail = heldTail(redacted, redaction.forms);
+
+      if (tail > 0) held.set(key, { text: redacted.slice(redacted.length - tail), redaction });
+
+      return redacted.slice(0, redacted.length - tail);
+    },
+    end: (parts) => {
+      const prefix = keyOf(parts);
+
+      for (const key of held.keys()) if (key.startsWith(prefix)) held.delete(key);
+    },
+  };
+};

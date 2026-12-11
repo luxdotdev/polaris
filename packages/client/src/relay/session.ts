@@ -87,8 +87,13 @@ const handshake = (
     const initiator = new RelayInitiator(noise, host.noiseKey, payload);
     const pending: Pending = { resolve, reject };
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let settled = false;
 
+    // A reply, a loss, the timer and a failed send can all race: only the first one counts.
     const settle = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+
       if (timer !== null) clearTimeout(timer);
       unlisten();
       outcome();

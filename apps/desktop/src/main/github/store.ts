@@ -2,7 +2,7 @@
  * What the GitHub client keeps: `<userData>/github/accounts.json` (logins, order,
  * routing; nothing secret) and each account's tokens in `SecureStorage` as `github/tokens/<id>`.
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Option, Schema } from "effect";
 import { GITHUB_HOST } from "../../shared/github.ts";
@@ -50,11 +50,19 @@ export const AccountsFile = Schema.Struct({
   accounts: Schema.Array(AccountRecord),
   owners: Schema.Record(Schema.String, Schema.Number),
   workspaces: Schema.Record(Schema.String, Schema.Number),
+  /** The lowest negative id ever given out, so a removed account's id is never reused. */
+  lowestId: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 
 export type AccountsFile = typeof AccountsFile.Type;
 
-export const EMPTY_ACCOUNTS: AccountsFile = { hosts: [], accounts: [], owners: {}, workspaces: {} };
+export const EMPTY_ACCOUNTS: AccountsFile = {
+  hosts: [],
+  accounts: [],
+  owners: {},
+  workspaces: {},
+  lowestId: 0,
+};
 
 /** The account's id on its own host. */
 export const userIdOf = (account: AccountRecord) => account.userId ?? account.id;
@@ -83,8 +91,12 @@ const failed = (error: { readonly message: string }) =>
 const writeAtomically = (path: string, data: string) =>
   Effect.tryPromise({
     try: async () => {
-      await writeFile(`${path}.part`, data, { mode: 0o600 });
-      await rename(`${path}.part`, path);
+      try {
+        await writeFile(`${path}.part`, data, { mode: 0o600 });
+        await rename(`${path}.part`, path);
+      } finally {
+        await rm(`${path}.part`, { force: true });
+      }
     },
     catch: storageError,
   });
@@ -124,7 +136,8 @@ export const openStore = ({ dir, storage }: StoreInput) => {
       Effect.mapError(failed)
     );
 
-  const removeTokens = (id: number) => Effect.ignore(storage.delete(tokenKey(id)));
+  /** Fails when the sealed record may still be on disk. */
+  const removeTokens = (id: number) => storage.delete(tokenKey(id)).pipe(Effect.mapError(failed));
 
   return {
     available: storage.available,

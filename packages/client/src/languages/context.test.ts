@@ -241,20 +241,144 @@ test("superseded completion is rejected even while the latest transition is pend
 });
 
 test("concurrent acquisition of the same current context retains both interests", async () => {
-  const released: string[] = [];
+  const broker = fakeBroker();
+  const access = broker.access();
 
-  const access = fixture(async (method, input) => {
-    if (method === "languages.context.release")
-      released.push(decodeLanguage(P.ReleaseLanguageContext.payloadSchema, input).interestId);
-  });
-
-  await Promise.all([
+  const both = Promise.all([
     access.request("languages.context.acquire", acquire),
     access.request("languages.context.acquire", { ...acquire, interestId: "second-editor" }),
   ]);
+
+  await Bun.sleep(0);
+  broker.settleAll();
+  await both;
+  expect(broker.interests.size).toBe(2);
   access.dispose();
   await Bun.sleep(0);
-  expect(released.sort()).toEqual(["editor", "second-editor"]);
+  expect(broker.interests.size).toBe(0);
+});
+
+/** Like the Daemon's broker: one identity per context, interests a set; acquires settle on demand. */
+const fakeBroker = (ignoresAbort = false) => {
+  const interests = new Set<string>();
+  const pending: Array<() => void> = [];
+  const releases: Array<() => void> = [];
+  let holdReleases = false;
+
+  const invoke: LanguageTransport["invoke"] = (method, input, signal) => {
+    if (method === "languages.context.release") {
+      const { interestId } = decodeLanguage(P.ReleaseLanguageContext.payloadSchema, input);
+      const reply = Promise.withResolvers<void>();
+
+      releases.push(() => {
+        interests.delete(interestId);
+        reply.resolve();
+      });
+
+      if (!holdReleases) releases.shift()?.();
+
+      return reply.promise;
+    }
+
+    if (method !== "languages.context.acquire") return Promise.reject(new Error(method));
+    const { interestId } = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
+    const reply = Promise.withResolvers<unknown>();
+
+    pending.push(() => {
+      interests.add(interestId);
+      reply.resolve(snapshot(identity, initialAck));
+    });
+
+    // The production adapter rejects on abort even when the Host goes on to succeed.
+    if (!ignoresAbort)
+      signal.addEventListener("abort", () => reply.reject(new Error("aborted")), { once: true });
+
+    return reply.promise;
+  };
+
+  return {
+    interests,
+    holdReleases: () => {
+      holdReleases = true;
+    },
+    settleReleases: () => {
+      for (const next of releases.splice(0)) next();
+    },
+    settle: (index: number) => pending.splice(index, 1)[0]?.(),
+    settleAll: () => {
+      for (const next of pending.splice(0)) next();
+    },
+    access: () =>
+      new LanguageAccess({
+        hostId,
+        clientId: identity.clientId,
+        capabilities: ["languages"],
+        signal: new AbortController().signal,
+        invoke,
+        watch: async function* () {},
+        takeBlob: async () => new Uint8Array(),
+      }),
+  };
+};
+
+test("a cancelled acquire that later succeeds on the Host leaves no interest behind", async () => {
+  const broker = fakeBroker();
+  const access = broker.access();
+  const cancel = new AbortController();
+  const pending = access.request("languages.context.acquire", acquire, cancel.signal);
+  await Bun.sleep(0);
+  cancel.abort();
+  expect(await pending.catch((error: Error) => error)).toMatchObject({ reason: "cancelled" });
+  broker.settle(0);
+  await Bun.sleep(0);
+  expect([...broker.interests]).toEqual([]);
+});
+
+test("a late release of a cancelled acquire keeps the newer acquire of the same interest", async () => {
+  const broker = fakeBroker(true);
+  const access = broker.access();
+  const cancel = new AbortController();
+  const older = access.request("languages.context.acquire", acquire, cancel.signal);
+  await Bun.sleep(0);
+  cancel.abort();
+  await older.catch(() => undefined);
+  const newer = access.request("languages.context.acquire", acquire);
+  await Bun.sleep(0);
+  broker.settle(1);
+  await newer;
+  broker.settle(0);
+  await Bun.sleep(0);
+  expect(broker.interests.size).toBe(1);
+  await access.request("languages.context.release", { context: identity, interestId: "editor" });
+  expect(broker.interests.size).toBe(0);
+});
+
+test("a release that completes after a reacquire keeps the reacquired interest", async () => {
+  const broker = fakeBroker();
+  const access = broker.access();
+  const first = access.request("languages.context.acquire", acquire);
+  await Bun.sleep(0);
+  broker.settle(0);
+  await first;
+  broker.holdReleases();
+
+  const release = access.request("languages.context.release", {
+    context: identity,
+    interestId: "editor",
+  });
+
+  const again = access.request("languages.context.acquire", acquire);
+  await Bun.sleep(0);
+  broker.settle(0);
+  await again;
+  broker.settleReleases();
+  await release;
+  expect(broker.interests.size).toBe(1);
+  // Disposal releases only what the access still tracks.
+  access.dispose();
+  await Bun.sleep(0);
+  broker.settleReleases();
+  expect(broker.interests.size).toBe(0);
 });
 
 test("a lower generation cannot replace the currently owned restarted context", async () => {

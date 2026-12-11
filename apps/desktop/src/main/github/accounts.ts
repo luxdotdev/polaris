@@ -177,24 +177,33 @@ export const openAccounts = Effect.fn("openAccounts")(function* (input: Accounts
       if (user.status !== "ok")
         return yield* Effect.fail(new GitHubRequestError({ status: 0, message: "no user" }));
 
-      const id = idFor(yield* Ref.get(file), host.host, user.value.id);
+      const before = yield* Ref.get(file);
+      const id = idFor(before, host.host, user.value.id);
+      const isNew = !before.accounts.some((a) => a.id === id);
       const now = yield* Clock.currentTimeMillis;
 
-      yield* credentials.put(id, tokens);
-      yield* change((current) =>
-        withAccount(current, {
-          id,
-          host: host.host,
-          userId: id === user.value.id && host.host === GITHUB_HOST ? null : user.value.id,
-          login: user.value.login,
-          name: user.value.name,
-          avatarUrl: user.value.avatar_url,
-          scopes,
-          signedOut: false,
-          signedInAt: now,
-          signedOutAt: null,
-        })
+      // A new account whose record can't be written leaves no pair behind.
+      const orphaned = isNew ? Effect.ignore(credentials.forget(id)) : Effect.void;
+
+      const stored = Effect.andThen(
+        credentials.put(id, tokens),
+        change((current) =>
+          withAccount(current, {
+            id,
+            host: host.host,
+            userId: id === user.value.id && host.host === GITHUB_HOST ? null : user.value.id,
+            login: user.value.login,
+            name: user.value.name,
+            avatarUrl: user.value.avatar_url,
+            scopes,
+            signedOut: false,
+            signedInAt: now,
+            signedOutAt: null,
+          })
+        )
       );
+
+      yield* stored.pipe(Effect.tapError(() => orphaned));
     });
 
   const finish = (
@@ -315,11 +324,21 @@ export const openAccounts = Effect.fn("openAccounts")(function* (input: Accounts
       return started;
     });
 
+  /** Removes only the accounts whose tokens are gone; fails if any account's tokens stay. */
   const removeAll = (ids: ReadonlyArray<number>, credentials: Credentials) =>
-    Effect.andThen(
-      Effect.forEach(ids, credentials.forget, { discard: true }),
-      change((current) => withoutAccounts(current, ids))
-    );
+    Effect.gen(function* () {
+      const outcomes = yield* Effect.forEach(ids, (id) =>
+        Effect.result(Effect.as(credentials.forget(id), id))
+      );
+
+      const removed = outcomes.flatMap((o) => (Result.isSuccess(o) ? [o.success] : []));
+
+      yield* change((current) => withoutAccounts(current, removed));
+
+      const failure = outcomes.find(Result.isFailure);
+
+      if (failure !== undefined) return yield* Effect.fail(failure.failure);
+    });
 
   /** Adds (or updates the client id of) a GitHub Enterprise host. */
   const addHost = (added: NewHost) =>

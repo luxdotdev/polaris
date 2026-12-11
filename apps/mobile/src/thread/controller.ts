@@ -44,7 +44,7 @@ import {
   settleSends,
 } from "./sends.ts";
 import { secretValue } from "./secret.ts";
-import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts";
+import { newCommandId, ThreadFailure, type ThreadSource } from "./source.ts";
 import type { TurnDetail } from "@polaris/protocol";
 import { type AsideController, askFromComposer, openAsides } from "../aside/controller.ts";
 import { asideView } from "../aside/model.ts";
@@ -218,10 +218,13 @@ export const openThread = (
           },
         })
       )
-    ).finally(() => {
-      inFlight.delete(slot);
-      listeners.forEach((listener) => listener());
-    });
+    )
+      // Interrupted (the thread or its Host closing): whether the Host has it is unknown.
+      .catch(() => new ThreadFailure({ message: "interrupted", ambiguous: true }))
+      .finally(() => {
+        inFlight.delete(slot);
+        listeners.forEach((listener) => listener());
+      });
 
     inFlight.set(slot, sent);
 
@@ -272,7 +275,8 @@ export const openThread = (
   const sendFollowUp = (fold: SessionFold) => {
     const next = state.queued[0];
 
-    if (next === undefined || !readyForFollowUp(fold)) return;
+    // One follow-up at a time: a second would share the slot and resolve with the first's answer.
+    if (next === undefined || followingUp || !readyForFollowUp(fold)) return;
 
     if (followUpTurns !== null && fold.session.turnCount <= followUpTurns) return;
     followUpTurns = fold.session.turnCount;
@@ -281,7 +285,12 @@ export const openThread = (
     void send("follow-up", followUpCommand(sessionId, next)).then((error) => {
       followingUp = false;
 
-      if (error === null) return set({});
+      if (error === null) {
+        set({});
+
+        return state.fold === null ? undefined : sendFollowUp(state.fold);
+      }
+
       followUpTurns = null;
       // One publication: the registry never sees this follow-up neither queued nor sending.
       set({ queued: [next, ...state.queued], error });
@@ -504,11 +513,13 @@ export const openThread = (
   const respond = async (request: RequestTarget, decision: ApprovalDecision) => {
     const key = requestKey(request);
     const slot = `request:${key}`;
-    const first = !inFlight.has(slot);
-    const sending = send(slot, approvalCommand(request, decision));
+    const held = inFlight.get(slot);
 
-    if (!first) return void (await sending);
-    await answering(key, sending);
+    if (held !== undefined) return void (await held);
+
+    // A secret on its way answers this request too: one answer per request at a time.
+    if (state.answering.includes(key)) return;
+    await answering(key, send(slot, approvalCommand(request, decision)));
   };
 
   const provideSecret = async (request: RequestTarget, typed: string) => {
@@ -528,7 +539,7 @@ export const openThread = (
             error.ambiguous === true ? lostAnswer(options.hostName) : error.message,
         })
       )
-    );
+    ).catch(() => lostAnswer(options.hostName));
 
     await answering(key, sending);
   };

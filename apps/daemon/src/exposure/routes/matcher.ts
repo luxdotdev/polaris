@@ -20,8 +20,8 @@ const MAX_PIECES = 16;
 /** Longer paths are `unknown`. */
 export const MAX_MATCHED_PATH = 2_048;
 
-/** `segment`: `[^/]+`; `digits`: `\d+`; `any`: `.*`; `some`: `.+`. */
-type Pattern = "segment" | "digits" | "any" | "some";
+/** `segment`: `[^/]+`; `dotless`: a segment without `.` (`.:ext`); `digits`: `\d+`; `any`: `.*`; `some`: `.+`. */
+type Pattern = "segment" | "dotless" | "digits" | "any" | "some";
 
 type Modifier = "" | "?" | "*" | "+";
 
@@ -104,16 +104,21 @@ const param = (cursor: Cursor) => {
 
   if (name === undefined) throw new Unsupported();
   cursor.at += 1 + name.length;
-  const custom = cursor.matcher[cursor.at] === "(" ? PATTERNS.get(groupAt(cursor)) : "segment";
+  const named = cursor.matcher[cursor.at] !== "(";
+  const custom = named ? "segment" : PATTERNS.get(groupAt(cursor));
 
   if (custom === undefined) throw new Unsupported();
   const modifier = modifierAt(cursor);
   const prefix = /[/.]$/.test(cursor.literal) ? cursor.literal.slice(-1) : "";
+
+  // path-to-regexp refuses adjacent params; after text without `/`, a default param can't hold that text.
+  if (named && prefix === "" && !cursor.literal.includes("/")) throw new Unsupported();
   cursor.literal = cursor.literal.slice(0, cursor.literal.length - prefix.length);
 
   if (prefix === "" && (modifier === "*" || modifier === "+")) throw new Unsupported();
+  const pattern = named && prefix === "." ? "dotless" : custom;
   flush(cursor);
-  cursor.pieces.push({ kind: "param", prefix, pattern: custom, modifier });
+  cursor.pieces.push({ kind: "param", prefix, pattern, modifier });
 };
 
 const group = (cursor: Cursor) => {
@@ -170,6 +175,19 @@ const isDigit = (char: string) => char >= "0" && char <= "9";
 
 const notSlash = (char: string) => char !== "/" && char !== ANY_SEGMENTS;
 
+/** A route's `[id]` may hold a dot, so it never surely matches `dotless`. */
+const dotless = (char: string) => notSlash(char) && char !== "." && char !== ANY_SEGMENT;
+
+const unitTest = (piece: Param, repeat: boolean) => {
+  if (piece.pattern === "digits") return isDigit;
+
+  if (piece.pattern === "dotless") return dotless;
+
+  // Only `/:p*` and `/:p+` cover any number of segments.
+  return (char: string) =>
+    notSlash(char) || (char === ANY_SEGMENTS && repeat && piece.prefix === "/");
+};
+
 /** `.*` or `.+` after its prefix: repeating it reaches nothing more. */
 const wideStep = (piece: Param, path: string, reached: Reached, next: Array<boolean>) => {
   const start = reached.findIndex((on, at) => on && path.startsWith(piece.prefix, at));
@@ -185,12 +203,7 @@ const wideStep = (piece: Param, path: string, reached: Reached, next: Array<bool
 const runStep = (piece: Param, path: string, reached: Reached, next: Array<boolean>) => {
   const repeat = piece.modifier === "*" || piece.modifier === "+";
 
-  // Only `/:p*` and `/:p+` cover any number of segments.
-  const ok =
-    piece.pattern === "digits"
-      ? isDigit
-      : (char: string) =>
-          notSlash(char) || (char === ANY_SEGMENTS && repeat && piece.prefix === "/");
+  const ok = unitTest(piece, repeat);
 
   const starts = Array.from({ length: path.length + 2 }, () => false);
   let body = Number.POSITIVE_INFINITY;
@@ -227,6 +240,13 @@ const step = (piece: Piece, path: string, reached: Reached) => {
   return next;
 };
 
+/** Characters path-to-regexp's delimiters or `.` treat specially; a path holding one is `unknown`. */
+const UNSURE_PATH = /[#?\n\r\u2028\u2029]/;
+
+/** Whether a path is too long, or holds a character this grammar doesn't model. */
+export const unsurePath = (path: string) =>
+  path.length > MAX_MATCHED_PATH || UNSURE_PATH.test(path);
+
 /** Whether an exclusion alternative is a prefix of `rest`: surely, maybe (a route's segment), or not. */
 const excludes = (alternative: string, rest: string): Coverage => {
   const tokens = alternative.match(/\\\.|./g) ?? [];
@@ -248,6 +268,7 @@ const exclusionMatcher = (alternatives: ReadonlyArray<string>) => {
   if (!alternatives.every((alternative) => EXCLUSION.test(alternative))) return unknown;
 
   return (path: string): Coverage => {
+    if (!path.startsWith("/")) return "no";
     const found = alternatives.map((alternative) => excludes(alternative, path.slice(1)));
 
     if (found.includes("yes")) return "no";
@@ -277,13 +298,13 @@ export const compile = (matcher: string): Compiled | undefined => {
   return pieces === undefined ? undefined : { kind: "pieces", pieces };
 };
 
-/** Whether the pieces match all of `path`, one pass per piece. */
+/** Whether the pieces match all of `path`, one pass per piece; as Next.js, one trailing `/` is optional. */
 export const matches = (pieces: ReadonlyArray<Piece>, path: string) => {
   let reached = Array.from({ length: path.length + 1 }, (_, at) => at === 0);
 
   for (const piece of pieces) reached = step(piece, path, reached);
 
-  return reached[path.length] === true;
+  return reached[path.length] === true || (path.endsWith("/") && reached[path.length - 1] === true);
 };
 
 const MAX_PREFIXES = 32;
@@ -313,7 +334,7 @@ export const pathMatcher = (matcher: string): ((path: string) => Coverage) => {
   if (compiled === undefined) return unknown;
 
   return (path) => {
-    if (path.length > MAX_MATCHED_PATH) return "unknown";
+    if (unsurePath(path)) return "unknown";
 
     if (compiled.kind === "excluding") return compiled.test(path);
 

@@ -26,7 +26,7 @@ import { ApprovalPolicy } from "../../services.ts";
 
 import { ownProcessGroup } from "../../platform/processes.ts";
 import { repositoryEnv } from "../../service/childEnv.ts";
-import { redactText } from "../redact.ts";
+import { redactArgv, redactText } from "../redact.ts";
 import { programIn } from "../../terminal/shell.ts";
 import { TraceSessions } from "../sessions.ts";
 import { TraceRuntime } from "../runtime.ts";
@@ -398,7 +398,7 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
         const profile = Profile.make({
           id,
           cwd: launchCwd,
-          command: redactText(argv.join(" ")).slice(0, 4096),
+          command: redactArgv(argv).slice(0, 4096),
           runtime: runtimeName,
           pid: child.pid,
           turn,

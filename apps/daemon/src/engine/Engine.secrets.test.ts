@@ -5,9 +5,12 @@ import { Database } from "bun:sqlite";
 import {
   Actor,
   ApprovalDecision,
+  ApprovalQuestion,
+  BackgroundTask,
   Command,
   PersonId,
-  type RequestId,
+  QuestionOption,
+  RequestId,
   SessionId,
   SessionPlacement,
   SubagentId,
@@ -28,6 +31,7 @@ import {
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { SHELL_OUTPUT_LIMIT } from "./shellRun.ts";
 import { Engine, SecretOutcome, type SecretRequestInput } from "./Engine.ts";
 import {
   cid,
@@ -44,13 +48,15 @@ type Env = Engine | EventStore;
 
 const VALUE = "tskey-auth-k3y-never-logged";
 
+/** A path as one shell word: unquoted, bash would eat a Windows path's backslashes. */
+const shellPath = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+
 const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
     engine.dispatch({ commandId: cid(), command, deviceLabel: "test" })
   );
 
-const setup = () => {
-  const driver = makeFakeDriver("codex");
+const setup = (driver = makeFakeDriver("codex")) => {
   const filename = join(tempDir(), "state.sqlite");
 
   return {
@@ -63,7 +69,7 @@ const setup = () => {
 const run = <A, E>(layer: Layer.Layer<Env>, program: Effect.Effect<A, E, Env | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layer)));
 
-const startWorking = (sessionId: SessionId) =>
+const startWorking = (sessionId: SessionId, harness: "codex" | "claude" = "codex") =>
   Effect.gen(function* () {
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
     const model = yield* waitFor((m) => m.workspaces.size > 0);
@@ -71,7 +77,7 @@ const startWorking = (sessionId: SessionId) =>
       Command.cases.StartSession.make({
         sessionId,
         workspaceId: [...model.workspaces.values()][0]!.id,
-        harness: "codex",
+        harness,
         placement: SessionPlacement.cases.InPlace.make({}),
         permissionMode: "supervised",
         model: null,
@@ -189,6 +195,211 @@ describe("Secret Requests", () => {
     const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
     expect(readFileSync(file, "utf8")).toBe(VALUE);
     expect(loggedPayloads(filename)).not.toContain(VALUE);
+  });
+
+  test("a Harness's Subagent, task, title, reply and question text never log a live secret (V-289)", async () => {
+    const { layer, filename, driver } = setup();
+    const S = SessionId.make("secret-harness-text");
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking(S);
+        const { fiber, requestId } = yield* ask(driver, S);
+        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
+        yield* Fiber.join(fiber);
+
+        const harness = driver.latest(S)!;
+        const turnId = harness.turns[0]!.turnId;
+        const subagentId = SubagentId.make("sub-1");
+        const said = `the key is ${VALUE}`;
+
+        harness.emit(
+          HarnessEvent.SubagentStarted({
+            turnId,
+            subagentId,
+            parentItemId: null,
+            title: said,
+            agent: null,
+            model: null,
+          })
+        );
+        harness.emit(HarnessEvent.SubagentEnded({ subagentId, status: "completed", report: said }));
+        harness.emit(
+          HarnessEvent.BackgroundTasksChanged({
+            tasks: [new BackgroundTask({ id: "b1", kind: "command", description: said })],
+          })
+        );
+        harness.emit(HarnessEvent.TitleSuggested({ title: said }));
+        harness.emit(
+          HarnessEvent.ApprovalRequested({
+            turnId,
+            requestId: RequestId.make("q-1"),
+            kind: "question",
+            title: "Pick",
+            detail: null,
+            options: [],
+            questions: [
+              new ApprovalQuestion({
+                header: said,
+                question: said,
+                options: [new QuestionOption({ label: "Yes", description: said })],
+                multiSelect: false,
+              }),
+            ],
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.pending.size === 1);
+        harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+        harness.emit(HarnessEvent.ReplySuggested({ turnId, text: said }));
+        yield* waitFor((m) => m.sessions.get(S)?.session.title === "the key is [secret]");
+      })
+    );
+
+    expect(loggedPayloads(filename)).toContain("the key is [secret]");
+    expect(loggedPayloads(filename)).not.toContain(VALUE);
+  });
+
+  test("a Harness that exits with a live secret in its error never logs it", async () => {
+    const { layer, filename, driver } = setup();
+    const S = SessionId.make("secret-harness-exit");
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking(S);
+        const { fiber, requestId } = yield* ask(driver, S);
+        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
+        yield* Fiber.join(fiber);
+
+        driver.latest(S)!.emit(HarnessEvent.Exited({ error: `crashed with ${VALUE}` }));
+        yield* waitFor((m) => m.sessions.get(S)?.session.state !== "working");
+      })
+    );
+
+    expect(loggedPayloads(filename)).toContain("crashed with [secret]");
+    expect(loggedPayloads(filename)).not.toContain(VALUE);
+  });
+
+  test("a user's shell command Turn never logs a live secret it prints (V-292)", async () => {
+    const { layer, filename, driver } = setup(makeFakeDriver("claude", { shellCommand: true }));
+    const S = SessionId.make("secret-shell-turn");
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking(S, "claude");
+        const { fiber, requestId } = yield* ask(driver, S);
+        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
+        const outcome = yield* Fiber.join(fiber);
+        const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
+        const harness = driver.latest(S)!;
+        const turnId = harness.turns[0]!.turnId;
+        harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({ sessionId: S, command: `cat ${shellPath(file)}` })
+        );
+        yield* waitUntil(() => loggedPayloads(filename).includes('"origin":"user"'), 10_000);
+      })
+    );
+
+    expect(loggedPayloads(filename)).toContain("[secret]");
+    expect(loggedPayloads(filename)).not.toContain(VALUE);
+  });
+
+  test("a user's shell command never streams part of a live secret, also when the cap cuts inside it (V-304)", async () => {
+    const { layer, filename, driver } = setup(makeFakeDriver("claude", { shellCommand: true }));
+    const S = SessionId.make("secret-shell-progress");
+    const shown: string[] = [];
+    const prefix = VALUE.slice(0, 12);
+    const printed = join(tempDir(), "printed");
+
+    const userItems = () => loggedPayloads(filename).split('"origin":"user"').length - 1;
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking(S, "claude");
+        const { fiber, requestId } = yield* ask(driver, S);
+        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
+        const outcome = yield* Fiber.join(fiber);
+        const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
+        const harness = driver.latest(S)!;
+        harness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: harness.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        const live = yield* (yield* EventStore).subscribe({ sessionId: S });
+        yield* Stream.runForEach(live, (item) =>
+          Effect.sync(() => {
+            if (
+              Predicate.isTagged(item, "ItemProgress") &&
+              TurnItem.guards.CommandExecution(item.item)
+            )
+              shown.push(item.item.output);
+          })
+        ).pipe(Effect.forkScoped);
+
+        // Two writes 300 ms apart, so a progress update falls between them.
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({
+            sessionId: S,
+            command: `printf %s ${prefix}; sleep 0.3; printf %s ${VALUE.slice(12)}`,
+          })
+        );
+        yield* waitUntil(() => userItems() === 1 && harness.turns.length === 2, 10_000);
+        harness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: harness.turns[1]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        // Output cut at the cap 10 characters into the secret.
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({
+            sessionId: S,
+            command: `head -c ${SHELL_OUTPUT_LIMIT * 2 - 10} /dev/zero | tr '\\0' B; cat ${shellPath(file)}`,
+          })
+        );
+        yield* waitUntil(() => userItems() === 2 && harness.turns.length === 3, 10_000);
+        harness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: harness.turns[2]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        // Interrupted after printing part of the secret.
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({
+            sessionId: S,
+            command: `head -c 12 ${shellPath(file)}; touch ${shellPath(printed)}; sleep 30`,
+          })
+        );
+        yield* waitUntil(() => existsSync(printed), 10_000);
+        yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
+        yield* waitUntil(() => userItems() === 3, 10_000);
+      })
+    );
+
+    expect(shown.length).toBeGreaterThan(0);
+
+    for (const output of shown) expect(output).not.toContain(prefix);
+
+    expect(loggedPayloads(filename)).toMatch(/"output":"B+\[secret\]\\n… \d+ more characters"/);
+    expect(loggedPayloads(filename)).not.toMatch(/"output":"[^"]*tskey-auth/);
   });
 
   test("a decline tells the agent", async () => {
