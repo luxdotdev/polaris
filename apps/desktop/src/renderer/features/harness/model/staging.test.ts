@@ -1,6 +1,6 @@
 import { walkMachine } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
-import { type StagingEvent, stagingMachine } from "./staging.ts";
+import { type StagingEvent, stagedOf, stagingMachine, shownOf } from "./staging.ts";
 
 const EVENTS: ReadonlyArray<StagingEvent> = [
   { type: "open", harness: "codex" },
@@ -70,5 +70,52 @@ describe("stagingMachine graph walk (06-12)", () => {
 
       expect(nextState.context.staged).toEqual({ ...state.context.staged, ...event.patch });
     }
+  });
+
+  test("both states are reached, and open is reached from closed by opening", () => {
+    expect(new Set(walk.states.map((state) => state.value))).toEqual(new Set(["closed", "open"]));
+
+    for (const { state, event, nextState } of walk.edges)
+      if (state.value === "closed" && event.type === "open")
+        expect([nextState.value, nextState.context.harness, staged(nextState)]).toEqual([
+          "open",
+          event.harness,
+          false,
+        ]);
+  });
+
+  test("a closed card takes only an open, and an open one ignores an open or a same-Harness switch", () => {
+    for (const { state, event, nextState } of walk.edges) {
+      const ignored =
+        state.value === "closed"
+          ? event.type !== "open"
+          : event.type === "open" ||
+            (event.type === "switch" && event.harness === state.context.harness);
+
+      if (ignored) expect(nextState).toEqual(state);
+      else if (event.type === "stage")
+        expect(staged(nextState) || Object.keys(event.patch).length === 0).toBe(true);
+      else expect(nextState).not.toEqual(state);
+    }
+  });
+});
+
+describe("what the card shows (06-12)", () => {
+  const current = { model: "gpt-6.2-sol", effort: "medium", serviceTier: "default" } as const;
+
+  test("each staged field shows over the session's own, a null one included", () => {
+    expect(shownOf({ effort: "high" }, current)).toEqual({ ...current, effort: "high" });
+    expect(shownOf({ model: null, serviceTier: "priority" }, current)).toEqual({
+      model: null,
+      effort: "medium",
+      serviceTier: "priority",
+    });
+  });
+
+  test("an open card's picks are staged; a closed card has none", () => {
+    for (const state of walk.states)
+      expect(stagedOf(state)).toEqual(state.value === "open" ? state.context.staged : {});
+
+    expect(walk.states.some((state) => state.value === "open" && staged(state))).toBe(true);
   });
 });
