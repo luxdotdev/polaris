@@ -3,7 +3,7 @@
  * live, exited, failed to open, or cut off by the Host going away. Only the current run's
  * terminal counts, and Run again drops the old one before the new one opens.
  */
-import { createMachineStore, type MachineStore } from "@polaris/view-state";
+import { createMachineStore } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import { createMachine, type EventFromLogic, types } from "xstate";
 import type { TerminalId } from "@polaris/protocol";
@@ -115,13 +115,7 @@ export type HarnessRunPhase = HarnessRunSnapshot["value"];
 
 export type HarnessRunEvent = EventFromLogic<typeof harnessRunMachine>;
 
-interface Exited {
-  readonly type: "exited";
-  readonly code: number | null;
-}
-
-const runs: MachineStore<HarnessRunSnapshot, HarnessRunEvent, Exited> =
-  createMachineStore(harnessRunMachine);
+const runs = createMachineStore(harnessRunMachine);
 
 export const harnessRun = (key: string): HarnessRunSnapshot => runs.get(key);
 
@@ -136,9 +130,12 @@ export interface HarnessRunStep {
 
 export const stepHarnessRun = (key: string, event: HarnessRunEvent): HarnessRunStep => {
   const { handled, emitted } = runs.step(key, event);
-  const exit = emitted.find((e) => e.type === "exited");
 
-  return { handled, exited: exit === undefined ? undefined : exit.code };
+  // The machine emits `exited` only for the live terminal's own exit status, this event.
+  const exit =
+    emitted.some((e) => e.type === "exited") && event.type === "status" ? event.status : null;
+
+  return { handled, exited: exit?.kind === "exited" ? exit.code : undefined };
 };
 
 /** The terminal unmounted: its run goes. */
