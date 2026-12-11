@@ -14,7 +14,8 @@ import {
   showToast,
 } from "@polaris/ui";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { useDataSources, useDescribe } from "../data/hooks.tsx";
+import { SourceLookup, sourceLookupOf, useDataSourcesView, useDescribe } from "../data/hooks.tsx";
+import { hostAwayLine } from "./hostAway.ts";
 import type { GridColumn } from "../grid/columns.ts";
 import { emptySelection } from "../grid/selection.ts";
 import type { DataValue } from "../grid/value.ts";
@@ -100,23 +101,39 @@ export const describeName = (engine: Engine, ref: TableRef) =>
 
 /**
  * The source and its engine once the sources are read, so the table is described once, in its
- * own quoting. The engine defaults to Postgres when the source isn't listed.
+ * own quoting. The engine defaults to Postgres when the source isn't listed. `unread` says why
+ * no list could be read (it failed, or the Host is away), so the tab says so, not Reading.
  */
 interface ShownSource {
   readonly engine: Engine | null;
   readonly source: DataSource | null;
+  readonly unread: string | null;
 }
 
-const useSource = (at: DataTabProps<TableTab>["at"], name: string): ShownSource => {
-  const sources = useDataSources(at);
+/** Not listed: the table is still read, in Postgres's quoting. */
+const UNLISTED: ShownSource = { engine: "postgres", source: null, unread: null };
 
-  if (sources.status !== "ready") return { engine: null, source: null };
+/** No list to look in yet, or `unread` says why there won't be one. */
+const notRead = (unread: string | null): ShownSource => ({ engine: null, source: null, unread });
 
-  const source =
-    sources.status === "ready" ? sources.value.find((s) => s.name === name) : undefined;
+const listed = (source: DataSource): ShownSource => ({
+  engine: source.engine,
+  source,
+  unread: null,
+});
 
-  return { engine: source?.engine ?? "postgres", source: source ?? null };
-};
+const sourceOf = (lookup: SourceLookup): ShownSource =>
+  SourceLookup.$match(lookup, {
+    Looking: () => notRead(null),
+    Unlisted: ({ error }) => notRead(`Couldn't load data sources: ${error.message}`),
+    Away: ({ connection }) => notRead(hostAwayLine(connection)),
+    Unchosen: () => UNLISTED,
+    Listed: ({ source }) => listed(source),
+    Gone: () => UNLISTED,
+  });
+
+const useSource = (at: DataTabProps<TableTab>["at"], name: string): ShownSource =>
+  sourceOf(sourceLookupOf(useDataSourcesView(at).view, name));
 
 /** Why a foreign key wasn't followed, said where the user is looking. */
 const cantFollow = (reason: string) =>
@@ -129,7 +146,7 @@ const cantFollow = (reason: string) =>
 
 export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
   const { filter, view, back } = useTableView(at, tab.id);
-  const { engine: known, source } = useSource(at, tab.sourceId);
+  const { engine: known, source, unread } = useSource(at, tab.sourceId);
   const engine = known ?? "postgres";
 
   const load = useLoadSpan(
@@ -166,12 +183,14 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
 
   const { pages, more, retry } = usePages(at, request, load.trace);
 
-  const describeError = described.status === "failed" ? described.error.message : null;
+  const describeError = unread ?? (described.status === "failed" ? described.error.message : null);
+
+  const describedStatus = unread === null ? described.status : "failed";
 
   const shown = useMemo(
     () =>
       tableBodyOf({
-        described: described.status,
+        described: describedStatus,
         describeError,
         detail: detail !== null,
         view,
@@ -181,7 +200,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
         rows: pages.rows.length > 0,
         done: pages.done,
       }),
-    [described.status, describeError, detail, view, problem, pages]
+    [describedStatus, describeError, detail, view, problem, pages]
   );
 
   useLoadTrace(load, {

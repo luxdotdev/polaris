@@ -19,36 +19,48 @@ interface Case {
   readonly view: SourcesView;
   readonly list: ReadonlyArray<{ readonly name: string }> | null;
   readonly failed: boolean;
+  /** The Host's state when it's away. */
+  readonly away: "offline" | "reconnecting" | null;
 }
 
 const VIEWS: ReadonlyArray<Case> = [
-  { name: "loading", view: ResourceView.Loading(), list: null, failed: false },
-  { name: "ready", view: ResourceView.Ready({ value: APP }), list: APP, failed: false },
-  { name: "ready, none", view: ResourceView.Ready({ value: [] }), list: [], failed: false },
-  { name: "ended clean", view: ResourceView.Empty(), list: [], failed: false },
+  { name: "loading", view: ResourceView.Loading(), list: null, failed: false, away: null },
+  { name: "ready", view: ResourceView.Ready({ value: APP }), list: APP, failed: false, away: null },
+  {
+    name: "ready, none",
+    view: ResourceView.Ready({ value: [] }),
+    list: [],
+    failed: false,
+    away: null,
+  },
+  { name: "ended clean", view: ResourceView.Empty(), list: [], failed: false, away: null },
   {
     name: "failed first",
     view: ResourceView.Failed({ error: ERROR, last: Option.none() }),
     list: null,
     failed: true,
+    away: null,
   },
   {
     name: "failed after a list",
     view: ResourceView.Failed({ error: ERROR, last: Option.some(APP) }),
     list: APP,
     failed: true,
+    away: null,
   },
   {
     name: "away, nothing read",
     view: ResourceView.Away({ connection: "offline", last: Option.none() }),
     list: null,
     failed: false,
+    away: "offline",
   },
   {
     name: "away with a list",
     view: ResourceView.Away({ connection: "reconnecting", last: Option.some(APP) }),
     list: APP,
     failed: false,
+    away: "reconnecting",
   },
 ];
 
@@ -79,6 +91,22 @@ const domains = {
 const wanted = (c: Case, active: DataTab | null, sqlSource: string | null) =>
   active === null ? (c.list?.[0]?.name ?? "") : (sqlSource ?? active.sourceId);
 
+/** The lookup the test expects, built from what it knows of the view, not from `sourceLookupOf`. */
+const expectedLookup = (c: Case, name: string): SourceLookup => {
+  if (c.list === null && c.failed) return SourceLookup.Unlisted({ error: ERROR });
+
+  if (c.list === null && c.away !== null) return SourceLookup.Away({ connection: c.away });
+
+  if (name === "") return SourceLookup.Unchosen();
+
+  if (c.list === null) return SourceLookup.Looking();
+  const source = APP.find((s) => s.name === name);
+
+  return c.list.length > 0 && source !== undefined
+    ? SourceLookup.Listed({ source })
+    : SourceLookup.Gone({ name });
+};
+
 describe("sourceLookupOf (03-5)", () => {
   test("Listed exactly when a list was read and has the name; Unlisted exactly when none could be", () => {
     forEveryCombination({ view: VIEWS, name: ["app", "gone", ""] }, ({ view: c, name }) => {
@@ -93,14 +121,22 @@ describe("sourceLookupOf (03-5)", () => {
       );
     });
   });
+
+  test("every variant and its payload, both ways: a Host away with nothing read is never Looking", () => {
+    forEveryCombination({ view: VIEWS, name: ["app", "gone", ""] }, ({ view: c, name }) => {
+      expect(sourceLookupOf(c.view, name)).toEqual(expectedLookup(c, name));
+    });
+  });
 });
 
 describe("barOf (03-5)", () => {
   test("it says the list couldn't be read exactly when none was and the watch failed", () => {
     forEveryCombination(domains, ({ view: c, active, sqlSource }) => {
-      expect(BarView.$is("Failed")(barOf(c.view, active, sqlSource))).toBe(
-        c.list === null && c.failed
-      );
+      const bar = barOf(c.view, active, sqlSource);
+
+      expect(BarView.$is("Failed")(bar)).toBe(c.list === null && c.failed);
+
+      if (BarView.$is("Failed")(bar)) expect(bar.error).toEqual(ERROR);
     });
   });
 
@@ -119,9 +155,14 @@ describe("barOf (03-5)", () => {
     forEveryCombination(domains, ({ view: c, active, sqlSource }) => {
       const name = wanted(c, active, sqlSource);
 
-      expect(BarView.$is("Gone")(barOf(c.view, active, sqlSource))).toBe(
+      const bar = barOf(c.view, active, sqlSource);
+
+      expect(BarView.$is("Gone")(bar)).toBe(
         active !== null && c.list !== null && !c.list.some((s) => s.name === name)
       );
+
+      if (BarView.$is("Gone")(bar))
+        expect(bar).toEqual(BarView.Gone({ name, kind: active?.kind ?? "sql" }));
     });
   });
 });
@@ -133,6 +174,10 @@ describe("noTabOf (03-5)", () => {
 
       expect(NoTabView.$is("Offer")(shown)).toBe((c.list?.length ?? 0) > 0);
       expect(NoTabView.$is("Failed")(shown)).toBe(c.list === null && c.failed);
+
+      if (NoTabView.$is("Offer")(shown)) expect(shown.source).toBe(c.list?.[0]?.name ?? "");
+
+      if (NoTabView.$is("Failed")(shown)) expect(shown.message).toBe(ERROR.message);
     });
   });
 });

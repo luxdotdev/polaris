@@ -54,11 +54,15 @@ const drivenSources = () => {
 
 const bar = () => page().queryByTestId("data-connection-bar");
 
-/** `children` on a connected Host, over `api`. */
-const mountWith = (api: DataApi, children: ReactNode) => {
+/** `children` on a Host in `state`, connected unless said, over `api`. */
+const mountWith = (
+  api: DataApi,
+  children: ReactNode,
+  state: Parameters<typeof dataHost>[0] = "connected"
+) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [dataHost("connected")],
+    hosts: [dataHost(state)],
     hostModels: { [DATA_AT.hostKey]: dataHostModel() },
   }));
 
@@ -127,6 +131,45 @@ describe("the sources watch fails before any list (03-5)", () => {
       expect(page().getByTestId("data-no-tab").textContent).toContain("Couldn't load data sources")
     );
   });
+});
+
+const INVOICES_TAB: Extract<DataTab, { kind: "table" }> = {
+  kind: "table",
+  id: tableTabId("app", { schema: "public", name: "invoices" }),
+  sourceId: "app",
+  table: "invoices",
+  ref: { schema: "public", name: "invoices" },
+};
+
+describe("a Table tab with no list to find its source in (03-5)", () => {
+  test("when the list couldn't be read, it says so instead of loading rows forever", async () => {
+    const sources = drivenSources();
+
+    mountWith(sources.api, <TableTabBody at={DATA_AT} tab={INVOICES_TAB} />);
+    sources.end(FAILURE);
+
+    await waitFor(() =>
+      expect(page().getByTestId("data-table-failed").textContent).toContain(FAILURE.message)
+    );
+    expect(page().queryByText("Loading rows…")).toBeNull();
+  });
+
+  test("with its Host offline, it says the Host is offline", async () => {
+    mountWith(drivenSources().api, <TableTabBody at={DATA_AT} tab={INVOICES_TAB} />, "offline");
+
+    await waitFor(() =>
+      expect(page().getByTestId("data-table-failed").textContent).toContain("Host offline")
+    );
+  });
+});
+
+test("with its Host offline and no list read, the SQL tab's picker says so, never Looking (03-5)", async () => {
+  mountWith(drivenSources().api, <SqlTabBody at={DATA_AT} tab={SQL_TAB} />, "offline");
+
+  await waitFor(() =>
+    expect(page().getByTestId("data-sql-source").textContent).toContain("Host offline")
+  );
+  expect(page().getByTestId("data-sql-source").textContent).not.toContain("Looking");
 });
 
 describe("the sources watch fails after a list (03-5)", () => {

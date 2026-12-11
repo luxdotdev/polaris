@@ -8,12 +8,12 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef } from "react";
 import { age } from "../../../../shell/copy.ts";
 import { useNow } from "../../../../shell/useNow.ts";
-import type { Loaded } from "../../data/hooks.tsx";
+import type { Loaded, SourcesView } from "../../data/hooks.tsx";
 import { type LogLookups, type LogRow, logRows } from "../../model/queryLog.ts";
 import { type LogTurn, showLogTurn, useSidebar } from "../../model/sidebar.ts";
 import type { DataSessionKey } from "../../model/store.ts";
 import { rerunInSqlTab } from "../QueryLogDrawer.tsx";
-import type { DataSource, QueryLogEntry } from "@polaris/protocol";
+import type { QueryLogEntry } from "@polaris/protocol";
 
 /** The sidebar's list before it is measured: its width and a window's height. */
 const INITIAL_RECT = { width: 246, height: 800 };
@@ -133,7 +133,7 @@ export interface QueryLogViewProps {
   readonly log: Loaded<ReadonlyArray<QueryLogEntry>>;
   readonly lookups: LogLookups;
   /** The listed Data Sources a re-run looks its source up in; null until listed. */
-  readonly sources: ReadonlyArray<DataSource> | null;
+  readonly sources: SourcesView;
 }
 
 /** The Turn chip: what the list is narrowed to, and Clear to show every query. */

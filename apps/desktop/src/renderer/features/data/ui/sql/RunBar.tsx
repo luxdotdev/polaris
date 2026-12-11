@@ -15,6 +15,7 @@ import {
 } from "@polaris/ui";
 import { shortcutLabel } from "../../../../../shared/chord.ts";
 import { SourceLookup } from "../../data/hooks.tsx";
+import { hostAwayLine } from "../hostAway.ts";
 import { useNow } from "../../../../shell/useNow.ts";
 import { cellOf, displayOf } from "../../grid/value.ts";
 import { cmShortcut } from "../../../editor/cm/keys.ts";
@@ -48,6 +49,7 @@ const Picked = ({ source }: { readonly source: SourceLookup }) => {
   const [name, detail] = SourceLookup.$match(source, {
     Looking: () => ["Looking for data sources…", null],
     Unlisted: () => ["Couldn't load data sources", null],
+    Away: ({ connection }) => [hostAwayLine(connection), null],
     Unchosen: () => ["Choose a data source", null],
     Listed: ({ source: s }) => [s.name, where(s)],
     Gone: ({ name: gone }) => [gone, "not in this checkout"],

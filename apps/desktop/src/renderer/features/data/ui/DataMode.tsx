@@ -53,6 +53,7 @@ export const NoTabView = Data.taggedEnum<NoTabView>();
 export const noTabOf = (view: SourcesView): NoTabView =>
   SourceLookup.$match(sourceLookupOf(view, sourcesIn(view)?.[0]?.name ?? ""), {
     Looking: () => NoTabView.Plain(),
+    Away: () => NoTabView.Plain(),
     Unlisted: ({ error }) => NoTabView.Failed({ message: error.message }),
     Unchosen: () => NoTabView.Plain(),
     Listed: ({ source }) => NoTabView.Offer({ source: source.name }),

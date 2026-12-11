@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import {
+  type AwayState,
   type FeedState,
   feedEnd,
   feedReopen,
@@ -167,6 +168,8 @@ export type SourceLookup = Data.TaggedEnum<{
   Looking: Record<never, never>;
   /** The list couldn't be read, and none was before. */
   Unlisted: { readonly error: IpcError };
+  /** The Host is away and no list was read: nothing is being looked for until it's back. */
+  Away: { readonly connection: AwayState };
   /** No source chosen (a SQL tab's empty pick). */
   Unchosen: Record<never, never>;
   Listed: { readonly source: DataSource };
@@ -182,6 +185,9 @@ export const sourceLookupOf = (view: SourcesView, name: string): SourceLookup =>
 
   if (list === null && ResourceView.$is("Failed")(view))
     return SourceLookup.Unlisted({ error: view.error });
+
+  if (list === null && ResourceView.$is("Away")(view))
+    return SourceLookup.Away({ connection: view.connection });
 
   if (name === "") return SourceLookup.Unchosen();
 

@@ -2,7 +2,8 @@
  * The Query Log drawer under the grid (DESIGN.md, Data → Query Log; Paper D1): one row per Query,
  * scoped to the open table or source, the needs-you row marked, and any row re-runs in a SQL tab.
  */
-import type { DataSource, QueryLogEntry } from "@polaris/protocol";
+import type { QueryLogEntry } from "@polaris/protocol";
+import { ResourceView } from "@polaris/view-state";
 import {
   ChevronDownIcon,
   cn,
@@ -17,7 +18,7 @@ import { Data } from "effect";
 import { useMemo, useState } from "react";
 import { age } from "../../../shell/copy.ts";
 import { useNow } from "../../../shell/useNow.ts";
-import { useDataSources, useQueryLog } from "../data/hooks.tsx";
+import { sourcesIn, type SourcesView, useDataSourcesView, useQueryLog } from "../data/hooks.tsx";
 import {
   authorText,
   drawerKicker,
@@ -30,6 +31,7 @@ import {
 import { type DataSessionKey, dataSessionKey, dataTabsStore, openSqlTab } from "../model/store.ts";
 import type { DataTab } from "../model/tabs.ts";
 import { queueRun, useSqlSource } from "../sql/state.ts";
+import { hostAwayLine } from "./hostAway.ts";
 import { useLogLookups } from "./sidebar/useLogLookups.ts";
 import type { DataSlotProps } from "./slots.ts";
 
@@ -37,21 +39,30 @@ import type { DataSlotProps } from "./slots.ts";
 export const goneSourceNotice = (name: string) =>
   `This ran on ${name}, which is gone or renamed. Choose a data source to run it.`;
 
+/** Why a re-run opened with no source when no list could be looked in. */
+const unreadNotice = (view: SourcesView) =>
+  ResourceView.$match(view, {
+    Failed: ({ error }) =>
+      `Couldn't load data sources: ${error.message}. Choose a data source to run it.`,
+    Away: ({ connection }) =>
+      `${hostAwayLine(connection)}. Choose a data source to run it once it's back.`,
+    Loading: () => "The data sources aren't read yet. Choose a data source to run it.",
+    Ready: () => undefined,
+    Empty: () => undefined,
+  });
+
 /**
  * Opens the query in a new SQL tab on the source it ran on, found by id, with its params, running
- * it when it's a plain read. A gone or renamed source opens with no source, not running, and says why.
+ * it when it's a plain read. With no such source, or no list to look in, it opens with none chosen,
+ * not running, and says why.
  */
-export const rerunInSqlTab = (
-  at: DataSessionKey,
-  entry: QueryLogEntry,
-  sources: ReadonlyArray<DataSource> | null
-) => {
+export const rerunInSqlTab = (at: DataSessionKey, entry: QueryLogEntry, view: SourcesView) => {
+  const sources = sourcesIn(view);
   const source = sources?.find((s) => s.id === entry.source.id);
   const params = entry.params ?? [];
 
-  // Before the sources are listed, it opens with none chosen and says nothing yet.
   if (source === undefined) {
-    const notice = sources === null ? undefined : goneSourceNotice(entry.source.name);
+    const notice = sources === null ? unreadNotice(view) : goneSourceNotice(entry.source.name);
 
     openSqlTab(entry.sql, "", at, params, notice);
 
@@ -252,8 +263,7 @@ const Note = ({ children }: { readonly children: string }) => (
 
 export const QueryLogDrawer = ({ at, hostKey, active }: DataSlotProps) => {
   const log = useQueryLog(at);
-  const sources = useDataSources(at);
-  const listed = sources.status === "ready" ? sources.value : null;
+  const { view: sources } = useDataSourcesView(at);
   const lookups = useLogLookups(hostKey);
   const sqlSource = useSqlSource(at, active);
   const scope = useMemo(() => scopeOf(active, sqlSource), [active, sqlSource]);
@@ -304,7 +314,7 @@ export const QueryLogDrawer = ({ at, hostKey, active }: DataSlotProps) => {
                 key={row.entry.id}
                 row={row}
                 now={now}
-                onRun={() => rerunInSqlTab(at, row.entry, listed)}
+                onRun={() => rerunInSqlTab(at, row.entry, sources)}
               />
             ))}
           </ul>

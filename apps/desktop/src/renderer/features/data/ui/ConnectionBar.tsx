@@ -57,6 +57,7 @@ export const barOf = (
 
   return SourceLookup.$match(sourceLookupOf(view, name), {
     Looking: () => BarView.Hidden(),
+    Away: () => BarView.Hidden(),
     Unlisted: ({ error }) => BarView.Failed({ error }),
     Unchosen: gone,
     Listed: ({ source }) => BarView.Shown({ source }),

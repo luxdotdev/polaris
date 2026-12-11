@@ -13,6 +13,8 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
+import { dataHost } from "../preview/scene.ts";
+import { formats } from "./sql/format.ts";
 import type { DataApi } from "../data/api.ts";
 import { DataLayer } from "../data/hooks.tsx";
 import type { DataTab } from "../model/tabs.ts";
@@ -20,7 +22,10 @@ import { fixtureDataApi } from "../preview/fixtureApi.ts";
 import { queueRun, readSqlTab } from "../sql/state.ts";
 import { SqlTabBody } from "./SqlTab.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  formats.clear();
+});
 
 const at = { hostKey: "local", sessionId: SessionId.make("s-sql-tabs") };
 
@@ -39,7 +44,11 @@ const sqlTab = (sql: string, sourceId = "app"): SqlTab => ({
 
 /** Mounts one tab's body; `show` switches the same body to another tab, as Data's panel does. */
 const mount = (first: SqlTab, api: DataApi = fixtureDataApi()) => {
-  const store = createStore<AppState>(() => ({ ...initialState, density: "calm" }));
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    density: "calm",
+    hosts: [dataHost("connected")],
+  }));
 
   const body = (tab: SqlTab) => (
     <AppProvider
@@ -65,8 +74,12 @@ const mount = (first: SqlTab, api: DataApi = fixtureDataApi()) => {
   const view = render(body(first));
 
   return {
+    // The switched-to tab reads its schema: let that land inside act.
     show: async (tab: SqlTab) => {
-      await act(async () => view.rerender(body(tab)));
+      await act(async () => {
+        view.rerender(body(tab));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
     },
   };
 };
@@ -104,10 +117,12 @@ test("Format's problem stays with the tab it was for", async () => {
   const { show } = mount(a);
 
   await listed();
-  fireEvent.click(screen.getByTestId("data-sql-format"));
-  await waitFor(() =>
-    expect(screen.getByTestId("data-sql-run-bar").textContent).toContain("Couldn't format")
-  );
+  // The formatter answers on its own time: let its answer land inside act.
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("data-sql-format"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(screen.getByTestId("data-sql-run-bar").textContent).toContain("Couldn't format");
   // The problem holds the schema's place, so the schema's Reload goes with it.
   expect(screen.queryByTestId("data-sql-reload-schema")).toBeNull();
   await show(b);
