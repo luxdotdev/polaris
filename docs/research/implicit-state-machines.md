@@ -95,8 +95,10 @@ Sliced by feature directory so workers don't share files: Session (10-1, 10-11, 
 
 136 findings, most of them size S or M once Wave 0's pieces exist. Low findings are fixed when their file is next touched.
 
-## Open questions
+## Decisions (2026-12-11)
 
-- Whether Wave 1 should wait for the `@anomaly/tear-browser` spike or start on `xstate/graph` and plain enumeration alone.
-- Whether the Mobile App's 41 findings go in the same waves or follow the Desktop App.
-- XState in the renderer is `6.0.0-alpha.61`. Wave 0's action machine would put an alpha on many surfaces; the Daemon and the Client already depend on it.
+- **Pure views use `viewOf`**, not a store library. A store owns where state lives; these views have no state of their own, and the mapping would be hand-written inside a derived atom anyway. Moving the Desktop App's stores from zustand to XState Store is a separate question, tracked in ENG-1526.
+- **Order-dependent flows use XState** as a pure decider, as Output's front tab does.
+- **Scope of the first migration (ENG-1527):** Wave 0 and the 35 high findings, in the Desktop App and the Mobile App together. Wave 2 goes ahead only if the pattern scales: the final task of ENG-1527 reports changed lines per finding, which traced bugs reproduced, and what the shared pieces did not cover.
+- **Integration:** the work lands on this document's branch (PR #165), by a Constellation of Opus and Neon workers.
+- **Still open:** whether later waves use `@anomaly/tear-browser`, decided by the Wave 0 spike (ENG-1529).
