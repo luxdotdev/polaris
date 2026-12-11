@@ -6,7 +6,7 @@
 
 macos
 
-The Desktop App ships for macOS on Apple silicon; a Windows build is experimental and connects only to remote Hosts. The Mobile App (iPhone, including iPhone Duo) is in TestFlight by invitation; its design is DESIGN.md's Mobile App section (ENG-458).
+The Desktop App ships for macOS on Apple silicon; a Windows build is experimental. On x64 the PC is a local Host (This PC) with its own Daemon; Windows on Arm has no Daemon build and connects to WSL 2 and remote Hosts. The Mobile App (iPhone, including iPhone Duo) is in TestFlight by invitation; its design is DESIGN.md's Mobile App section (ENG-458).
 
 ## Stack
 
