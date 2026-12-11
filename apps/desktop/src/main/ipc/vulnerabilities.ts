@@ -3,7 +3,13 @@
  * capability. This app's connection is the user's, so a dismiss sent here is the user's own.
  */
 import type { LiveSession } from "@polaris/client";
-import { Unsupported, VULNERABILITIES_CAPABILITY, VulnerabilityRefused } from "@polaris/protocol";
+import {
+  type Capability,
+  Unsupported,
+  VULNERABILITIES_CAPABILITY,
+  VULNERABILITY_BOOKS_CAPABILITY,
+  VulnerabilityRefused,
+} from "@polaris/protocol";
 import { Effect, Schema, Stream } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import type { RequestInput, SubscriptionInput } from "../../shared/contract.ts";
@@ -25,17 +31,16 @@ export const toVulnerabilitiesIpcError = (error: Tagged): IpcError => {
   return toIpcError(error);
 };
 
-const unsupported = () => new Unsupported({ capability: VULNERABILITIES_CAPABILITY });
-
-const supported = (session: LiveSession) =>
-  session.capabilities.includes(VULNERABILITIES_CAPABILITY);
+const unsupported = (capability: Capability) => new Unsupported({ capability });
 
 /** The Host's live session, refused as Unsupported when its Daemon predates Vulnerabilities. */
-const live = (hostKey: string) =>
+const live = (hostKey: string, capability: Capability = VULNERABILITIES_CAPABILITY) =>
   HostDirectory.use((dir) => dir.connection(hostKey)).pipe(
     Effect.flatMap((connection) => connection.session),
     Effect.flatMap((session): Effect.Effect<LiveSession, Unsupported> =>
-      supported(session) ? Effect.succeed(session) : Effect.fail(unsupported())
+      session.capabilities.includes(capability)
+        ? Effect.succeed(session)
+        : Effect.fail(unsupported(capability))
     )
   );
 
@@ -49,6 +54,12 @@ export const vulnerabilitiesHandlers = {
     onHost(hostKey, (session) => session.client["vulnerabilities.dismiss"](input)),
   "vulnerabilities.reopen": ({ hostKey, ...input }: RequestInput<"vulnerabilities.reopen">) =>
     onHost(hostKey, (session) => session.client["vulnerabilities.reopen"](input)),
+  // Books (ADR 0146) need their own capability: an older Daemon answers Unsupported.
+  "vulnerabilities.books": ({ hostKey, ...input }: RequestInput<"vulnerabilities.books">) =>
+    live(hostKey, VULNERABILITY_BOOKS_CAPABILITY).pipe(
+      Effect.flatMap((session) => session.client["vulnerabilities.books"](input)),
+      Effect.mapError(toVulnerabilitiesIpcError)
+    ),
 };
 
 /** The feed ends with its connection; the renderer opens it again on the next epoch. */

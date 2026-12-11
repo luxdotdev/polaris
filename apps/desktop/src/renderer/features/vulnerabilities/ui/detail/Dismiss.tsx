@@ -5,6 +5,7 @@
  */
 import {
   DISMISSAL_REASON_LABELS,
+  type Dismissal,
   type DismissalProposal,
   type DismissalReason,
   type SessionId,
@@ -23,8 +24,8 @@ import {
 import { useState } from "react";
 import { useApp } from "../../../../shell/hooks.ts";
 import type { ControlView } from "../../model/changes.ts";
-import { sweepLabel } from "../../model/copy.ts";
-import { Age, Hue } from "../bits.tsx";
+import { dismisserOf, sweepLabel } from "../../model/copy.ts";
+import { Age, Hue, Runner } from "../bits.tsx";
 
 const REASONS: ReadonlyArray<{ readonly value: DismissalReason; readonly hint: string }> = [
   { value: "false-positive", hint: "The code doesn’t do what the sweep says." },
@@ -259,30 +260,64 @@ export const ProposalCard = ({
   );
 };
 
-/** A Dismissed record: why, and Reopen. */
+/** A Lead's own dismissal (ADR 0146): its runner, and whose proposal it acted on. */
+const LeadStamp = ({
+  hostKey,
+  dismissal,
+  sweeps,
+}: {
+  readonly hostKey: string;
+  readonly dismissal: Dismissal;
+  readonly sweeps: ReadonlyArray<Sweep>;
+}) => {
+  const lead = dismissal.lead;
+  const proposer = useProposer(hostKey, lead?.proposedBy ?? null, sweeps).name;
+
+  if (lead === null) return null;
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="vulnerability-lead-dismissal">
+      <Runner harness={lead.lead.harness} model={lead.lead.model} />
+      <p className="text-caption text-text-subtle">
+        {lead.proposedBy === null
+          ? "The constellation’s lead dismissed it on its own."
+          : `The constellation’s lead dismissed it on ${proposer}’s proposal.`}{" "}
+        Reopen it and only you can dismiss it again.
+      </p>
+    </div>
+  );
+};
+
+/** A Dismissed record: why, by whom, and Reopen. */
 export const DismissedNote = ({
+  hostKey,
   v,
+  sweeps,
   control,
   onReopen,
 }: {
+  readonly hostKey: string;
   readonly v: Vulnerability;
+  readonly sweeps: ReadonlyArray<Sweep>;
   readonly control: ControlView;
   readonly onReopen: () => void;
 }) =>
   v.dismissal === null ? null : (
     <section
       aria-label="Dismissed"
+      data-testid="vulnerability-dismissed"
       className="rounded-card border-hairline bg-surface-sunken flex flex-col gap-1.5 border px-3.5 py-3"
     >
       <div className="flex items-center gap-2">
         <p className="text-body text-text-strong min-w-0 flex-1">
-          Dismissed as {DISMISSAL_REASON_LABELS[v.dismissal.reason]} by you
+          Dismissed as {DISMISSAL_REASON_LABELS[v.dismissal.reason]} {dismisserOf(v.dismissal)}
         </p>
         <Age at={v.dismissal.at} />
       </div>
       {v.dismissal.note === null ? null : (
         <p className="text-caption text-text-subtle">{v.dismissal.note}</p>
       )}
+      <LeadStamp hostKey={hostKey} dismissal={v.dismissal} sweeps={sweeps} />
       <Button
         size="sm"
         className="self-start"

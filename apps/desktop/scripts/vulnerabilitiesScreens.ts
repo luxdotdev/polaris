@@ -2,7 +2,8 @@
 /**
  * Vulnerabilities on fixtures (`#vulnerabilities/<scene>`, DESIGN.md Vulnerabilities) in Moonlit
  * and light, each in Calm, Balanced and Compact: Paper V1–V5, with V2's dismiss menu open on
- * Mitigated, and a link's missing record and stale Workspace. Needs a built app.
+ * Mitigated, a link's missing record and stale Workspace, and books (ADR 0146): all checkouts,
+ * the picker open, a removed Worktree selected, a Lead's dismissal. Needs a built app.
  *
  *   node scripts/vulnerabilitiesScreens.ts <out dir> [--scenes found,v1]
  */
@@ -44,9 +45,30 @@ const READY = {
   missing: "vulnerability-missing",
   stale: "vulnerabilities-link-problem",
   offline: "vulnerability-proposal",
+  books: "row-checkout",
+  picker: "row-checkout",
+  removed: "checkout-state",
+  lead: "vulnerability-lead-dismissal",
 } as const;
 
-const ALL = ["v1", "v2", "v3", "v4", "v5", "found", "missing", "stale", "offline"] as const;
+const ALL = [
+  "v1",
+  "v2",
+  "v3",
+  "v4",
+  "v5",
+  "found",
+  "missing",
+  "stale",
+  "offline",
+  "books",
+  "picker",
+  "removed",
+  "lead",
+] as const;
+
+/** Scenes shot on another scene's hash, then driven. */
+const HASH: Partial<Record<(typeof ALL)[number], string>> = { picker: "books" };
 
 /** `--scenes found,v1` shoots only those. */
 const only = process.argv.indexOf("--scenes");
@@ -68,9 +90,16 @@ try {
       );
 
       for (const scene of SCENES) {
-        await page.evaluate(`location.hash = "#vulnerabilities/${scene}"; location.reload()`);
-        await page.getByTestId(READY[scene]).waitFor({ timeout: 20_000 });
+        await page.evaluate(
+          `location.hash = "#vulnerabilities/${HASH[scene] ?? scene}"; location.reload()`
+        );
+        await page.getByTestId(READY[scene]).first().waitFor({ timeout: 20_000 });
         await page.locator(`html[data-theme="${theme}"]`).waitFor();
+
+        if (scene === "picker") {
+          await page.getByTestId("checkout-picker").click();
+          await page.getByTestId("checkout-picker-menu").waitFor();
+        }
 
         if (scene === "v2") {
           await page.getByTestId("vulnerability-dismiss").click();

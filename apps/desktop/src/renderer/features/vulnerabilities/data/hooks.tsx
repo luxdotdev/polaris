@@ -2,7 +2,9 @@
  * The hooks the view reads through, over whichever `VulnerabilitiesApi` the nearest
  * `VulnerabilitiesLayer` provides: the live IPC one by default, fixtures in previews and tests.
  */
+import { VULNERABILITY_BOOKS_CAPABILITY, type VulnerabilityCheckout } from "@polaris/protocol";
 import {
+  createLatest,
   type FeedState,
   feedEnd,
   feedReopen,
@@ -10,15 +12,19 @@ import {
   feedValue,
   resourceOf,
 } from "@polaris/view-state";
+import { Option } from "effect";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { IpcError } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
+import { checkoutId } from "../model/books.ts";
 import {
+  atKey,
   EMPTY_BOOK,
   foldFeed,
   type VulnerabilitiesAt,
   type VulnerabilityBook,
 } from "../model/feed.ts";
+import { setListing } from "../model/store.ts";
 import { isBookEmpty, type VulnerabilitiesResource } from "../model/view.ts";
 import { liveVulnerabilitiesApi, type VulnerabilitiesApi } from "./api.ts";
 
@@ -34,60 +40,116 @@ export const VulnerabilitiesLayer = ({
 
 export const useVulnerabilitiesApi = () => useContext(ApiContext);
 
+/** True when the Host's Daemon serves books, the selector and placements (ADR 0146). */
+export const useBooksSupported = (hostKey: string) =>
+  useApp(
+    (s) =>
+      s.hosts
+        .find((h) => h.key === hostKey)
+        ?.status.capabilities.includes(VULNERABILITY_BOOKS_CAPABILITY) ?? false
+  );
+
+/** One watch per Workspace: a new selection supersedes the last, whose late items are dropped. */
+const watches = createLatest<string>();
+
+/** One listing request per Workspace; a listing the feed brings supersedes it. */
+const listingRequests = createLatest<string>();
+
+/** Tests start each scene with no request current. */
+export const resetRequests = () => {
+  watches.clear();
+  listingRequests.clear();
+};
+
 /**
- * The Workspace's Vulnerabilities and Sweeps, live as a `ResourceView` (15-7, ADR 0145). The
- * watch folds into a `FeedState` and resolves with Connection State at render, so Host away
- * always wins over loading or a failure, and a new epoch or retry reopens keeping the last book.
+ * The Workspace's listing, asked for once per Workspace and retry so the picker shows even when
+ * the selected book fails to load; the feed's own listings replace it as they come.
  */
-export const useVulnerabilityBook = (at: VulnerabilitiesAt, retry = 0): VulnerabilitiesResource => {
+export const useBookListing = (at: VulnerabilitiesAt, supported: boolean, retry = 0) => {
+  const api = useVulnerabilitiesApi();
+  const { hostKey, workspaceId } = at;
+
+  useEffect(() => {
+    if (!supported) return;
+    const slot = atKey({ hostKey, workspaceId });
+
+    void listingRequests
+      .run(slot, () => api.books({ hostKey, workspaceId }))
+      .then((answer) => {
+        if (Option.isSome(answer) && answer.value.ok)
+          setListing({ hostKey, workspaceId }, answer.value.value);
+      });
+
+    return () => listingRequests.cancel(slot);
+  }, [api, hostKey, workspaceId, supported, retry]);
+};
+
+/**
+ * The selected books' Vulnerabilities and Sweeps, live as a `ResourceView` (15-7, ADR 0145). A
+ * new selection starts a new feed (Loading); a new epoch or retry reopens it keeping the last
+ * book, and Host away always wins over loading or a failure.
+ */
+export const useVulnerabilityBook = (
+  at: VulnerabilitiesAt,
+  checkout: VulnerabilityCheckout | null,
+  retry = 0
+): VulnerabilitiesResource => {
   const api = useVulnerabilitiesApi();
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.status);
   const epoch = host?.epoch ?? 0;
   const { hostKey, workspaceId } = at;
+  const selection = checkout === null ? "legacy" : checkoutId(checkout);
 
   const [watch, setWatch] = useState(() => ({
+    selection,
     epoch,
     retry,
     feed: feedStart<VulnerabilityBook, IpcError>(),
   }));
 
-  // A new epoch or manual retry reopens the feed in this render, keeping the last book.
-  const sameWatch = watch.epoch === epoch && watch.retry === retry;
-  const feed = sameWatch ? watch.feed : feedReopen(watch.feed);
+  const feedFor = (w: typeof watch) => {
+    if (w.selection !== selection) return feedStart<VulnerabilityBook, IpcError>();
+
+    return w.epoch === epoch && w.retry === retry ? w.feed : feedReopen(w.feed);
+  };
+
+  const feed = feedFor(watch);
 
   useEffect(() => {
-    let active = true;
+    const slot = atKey({ hostKey, workspaceId });
+    const ticket = watches.begin(slot);
     let book = EMPTY_BOOK;
 
     const step = (
       next: (f: FeedState<VulnerabilityBook, IpcError>) => FeedState<VulnerabilityBook, IpcError>
     ) => {
-      if (!active) return;
-      setWatch((w) => ({
-        epoch,
-        retry,
-        feed: next(w.epoch === epoch && w.retry === retry ? w.feed : feedReopen(w.feed)),
-      }));
+      if (!watches.isCurrent(ticket)) return;
+      setWatch((w) => ({ selection, epoch, retry, feed: next(feedFor(w)) }));
     };
 
     step((f) => f);
 
-    const stop = api.watch(
-      { hostKey, workspaceId },
-      {
-        next: (item) => {
-          book = foldFeed(book, item);
-          step((f) => feedValue(f, book));
-        },
-        end: (error) => step((f) => feedEnd(f, error)),
-      }
-    );
+    const stop = api.watch({ hostKey, workspaceId }, checkout, {
+      next: (item) => {
+        if (!watches.isCurrent(ticket)) return;
+        book = foldFeed(book, item);
+
+        if (book.books !== null && "books" in item && item.books !== undefined) {
+          listingRequests.cancel(slot);
+          setListing({ hostKey, workspaceId }, book.books);
+        }
+
+        step((f) => feedValue(f, book));
+      },
+      end: (error) => step((f) => feedEnd(f, error)),
+    });
 
     return () => {
-      active = false;
+      if (watches.isCurrent(ticket)) watches.cancel(slot);
       stop();
     };
-  }, [api, hostKey, workspaceId, epoch, retry]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the selector's identity is its id
+  }, [api, hostKey, workspaceId, selection, epoch, retry]);
 
   return resourceOf(feed, host?.state, { isEmpty: isBookEmpty });
 };

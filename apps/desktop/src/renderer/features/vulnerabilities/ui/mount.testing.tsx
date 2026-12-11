@@ -13,7 +13,7 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import type { AppState, Connection } from "../../../store/store.ts";
-import { VulnerabilitiesLayer } from "../data/hooks.tsx";
+import { resetRequests, VulnerabilitiesLayer } from "../data/hooks.tsx";
 import { resetViews } from "../model/store.ts";
 import { HOST, vulnerabilitiesAppState } from "../preview/appState.ts";
 import type { FixtureApi } from "../preview/fixtureApi.ts";
@@ -56,6 +56,7 @@ export const installVulnerabilitiesLayout = () => {
   afterEach(() => {
     cleanup();
     resetViews();
+    resetRequests();
     standInBridge(null);
   });
 };

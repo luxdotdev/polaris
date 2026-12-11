@@ -21,8 +21,9 @@ import { TopBar } from "../../../shell/TopBar.tsx";
 import { useVulnerabilitiesIntent, vulnerabilitiesRoute } from "../../../routes/vulnerabilities.ts";
 import { polaris } from "../../bridge.ts";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
-import { useVulnerabilityBook } from "../data/hooks.tsx";
-import { listHeading, sweepLabel } from "../model/copy.ts";
+import { useBookListing, useBooksSupported, useVulnerabilityBook } from "../data/hooks.tsx";
+import { ALL_CHECKOUTS, checkoutName } from "../model/books.ts";
+import { emptyBookCopy, listHeading, sweepLabel } from "../model/copy.ts";
 import { DEFAULT_FACETS, revealFacets, shown } from "../model/facets.ts";
 import { EMPTY_BOOK, type VulnerabilitiesAt, type VulnerabilityBook } from "../model/feed.ts";
 import {
@@ -31,12 +32,16 @@ import {
   readView,
   updateView,
   useLinkProblem,
+  useListing,
   useVulnerabilitiesView,
 } from "../model/store.ts";
 import { decodeIntent, type LinkProblem, linkProblem } from "../model/intent.ts";
 import {
+  type BookScope,
   detailPaneOf,
   DetailPaneView,
+  isNarrowed,
+  scopeOf,
   sidebarOf,
   vulnerabilitiesErrorFact,
   vulnerabilitiesViewOf,
@@ -91,6 +96,11 @@ interface PanelProps {
   readonly book: VulnerabilityBook;
 }
 
+/** Books are served (ADR 0146): rows and the detail name each record's checkout. */
+interface BooksProps {
+  readonly books: boolean;
+}
+
 interface ActProps {
   /** False while the Host is away (`canAct` from the workbench view). */
   readonly canAct: boolean;
@@ -141,9 +151,16 @@ const useReveal = (at: VulnerabilitiesAt, book: VulnerabilityBook) => {
   }, [at, book, focus]);
 };
 
-const VulnerabilitiesPanel = ({ at, book, canAct }: PanelProps & ActProps) => {
+const VulnerabilitiesPanel = ({ at, book, canAct, books }: PanelProps & ActProps & BooksProps) => {
   const view = useVulnerabilitiesView(at);
   const list = useMemo(() => shown(book.vulnerabilities, view.facets), [book, view.facets]);
+  const listing = useListing(at) ?? book.books;
+
+  const checkoutOf = useMemo(
+    () =>
+      books ? (v: Vulnerability) => checkoutName(book.placements.get(v.id), listing) : () => null,
+    [books, book.placements, listing]
+  );
 
   useReveal(at, book);
 
@@ -165,6 +182,7 @@ const VulnerabilitiesPanel = ({ at, book, canAct }: PanelProps & ActProps) => {
           openId={open?.id ?? null}
           onOpen={(id: VulnerabilityId) => updateView(at, { open: id, missing: null })}
           onShowAll={() => updateView(at, { facets: { ...view.facets, status: null } })}
+          checkoutOf={checkoutOf}
         />
       </div>
       {DetailPaneView.$match(detail, {
@@ -177,7 +195,16 @@ const VulnerabilitiesPanel = ({ at, book, canAct }: PanelProps & ActProps) => {
           />
         ),
         Record: ({ v }) => (
-          <Detail key={v.id} at={at} v={v} sweeps={book.sweeps} hostAway={!canAct} {...handlers} />
+          <Detail
+            key={v.id}
+            at={at}
+            v={v}
+            sweeps={book.sweeps}
+            hostAway={!canAct}
+            home={books ? (book.placements.get(v.id)?.home ?? null) : null}
+            checkout={checkoutOf(v)}
+            {...handlers}
+          />
         ),
         NoMatch: () => (
           <Centered
@@ -250,13 +277,15 @@ const PanelHeader = ({
       ? { title: "Sweeps", note: `${book.sweeps.length} · newest first` }
       : listHeading(view.facets.status, shown(book.vulnerabilities, view.facets).length);
 
+  const note = book.partsRemaining > 0 ? `${heading.note} · reading more` : heading.note;
+
   return (
     <header className="border-hairline flex h-[52px] shrink-0 items-center gap-3 border-b px-4">
       <h2 className="text-body text-text-strong font-medium">
         {empty ? "Vulnerabilities" : heading.title}
       </h2>
       <span className="text-caption text-text-subtle min-w-0 truncate">
-        {empty ? "none recorded yet" : heading.note}
+        {empty ? "none recorded yet" : note}
       </span>
       {empty ? null : (
         <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -303,10 +332,80 @@ const FeedBanners = ({
   </>
 );
 
+/** A selected book or Loop that holds nothing, with the way back to all checkouts. */
+const EmptyBookNotice = ({
+  scope,
+  onShowAll,
+}: {
+  readonly scope: Exclude<BookScope, "legacy" | "all">;
+  readonly onShowAll: () => void;
+}) => {
+  const copy = emptyBookCopy(scope);
+
+  return (
+    <div className="grid flex-1 place-items-center p-6" data-testid="vulnerabilities-empty-book">
+      <div className="flex flex-col items-center gap-3">
+        <EmptyState
+          icon={<PixelHourglassIcon size={24} className="text-text-strong" />}
+          title={copy.title}
+          fact={copy.fact}
+        />
+        <Button size="sm" onClick={onShowAll}>
+          Show all checkouts
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+/** The watch failed before anything arrived: Retry, and for one book, all checkouts. */
+const Unavailable = ({
+  error,
+  scope,
+  onRetry,
+  onShowAll,
+}: {
+  readonly error: IpcError;
+  readonly scope: BookScope;
+  readonly onRetry: () => void;
+  readonly onShowAll: () => void;
+}) => (
+  <div className="grid flex-1 place-items-center p-6" data-testid="vulnerabilities-unavailable">
+    <div className="flex flex-col items-center gap-3">
+      <EmptyState
+        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+        title={error.message}
+        fact={vulnerabilitiesErrorFact(error)}
+      />
+      <div className="flex gap-2">
+        {error.code === "Unsupported" ? null : (
+          <Button size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+        {isNarrowed(scope) ? (
+          <Button size="sm" variant="ghost" onClick={onShowAll}>
+            Show all checkouts
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  </div>
+);
+
+const narrowedScope = (scope: BookScope) =>
+  scope === "legacy" || scope === "all" ? "workspace" : scope;
+
 const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
   const [retry, setRetry] = useState(0);
-  const resource = useVulnerabilityBook(at, retry);
   const view = useVulnerabilitiesView(at);
+  const books = useBooksSupported(at.hostKey);
+  const checkout = books ? view.checkout : null;
+  const listing = useListing(at);
+
+  useBookListing(at, books, retry);
+  const resource = useVulnerabilityBook(at, checkout, retry);
+  const scope = scopeOf(checkout, listing);
   const { openSettings } = useShellActions();
   const [start, setStart] = useState({ open: false, scope: "" });
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "this host");
@@ -323,7 +422,11 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
   const reconnect = () => void polaris().request("host.retryNow", { hostKey: at.hostKey });
   const hostsSettings = () => openSettings("hosts");
   const retryWatch = () => setRetry((n) => n + 1);
-  const resolved = vulnerabilitiesViewOf({ resource, tab: view.tab });
+  const resolved = vulnerabilitiesViewOf({ resource, tab: view.tab, scope });
+
+  const showAll = () =>
+    updateView(at, { checkout: ALL_CHECKOUTS, open: null, openSweep: null, missing: null });
+
   const sidebar = sidebarOf(resolved);
 
   return (
@@ -334,6 +437,16 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
           book={sidebar.book}
           recorded={sidebar.recorded}
           onSweepUnchecked={sidebar.canAct ? (parts) => starting.set(true, parts.join(", ")) : null}
+          picker={
+            books
+              ? {
+                  checkout: view.checkout,
+                  listing: listing ?? sidebar.book?.books ?? null,
+                  onPick: (next) =>
+                    updateView(at, { checkout: next, open: null, openSweep: null, missing: null }),
+                }
+              : null
+          }
         />
         <Horizon />
       </div>
@@ -355,24 +468,21 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
               onHostsSettings={hostsSettings}
             />
           ),
-          FailedEmpty: ({ error }) => (
-            <div
-              className="grid flex-1 place-items-center p-6"
-              data-testid="vulnerabilities-unavailable"
-            >
-              <div className="flex flex-col items-center gap-3">
-                <EmptyState
-                  icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-                  title={error.message}
-                  fact={vulnerabilitiesErrorFact(error)}
-                />
-                {error.code === "Unsupported" ? null : (
-                  <Button size="sm" onClick={retryWatch}>
-                    Retry
-                  </Button>
-                )}
-              </div>
-            </div>
+          FailedEmpty: ({ error, scope: failed }) => (
+            <Unavailable error={error} scope={failed} onRetry={retryWatch} onShowAll={showAll} />
+          ),
+          EmptyBook: ({ scope: selected, away, error }) => (
+            <>
+              <FeedBanners
+                away={away}
+                error={error}
+                host={host}
+                onReconnect={reconnect}
+                onHostsSettings={hostsSettings}
+                onRetry={retryWatch}
+              />
+              <EmptyBookNotice scope={narrowedScope(selected)} onShowAll={showAll} />
+            </>
           ),
           Empty: ({ away, error, canAct }) => (
             <>
@@ -406,7 +516,7 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
                 )}
               >
                 {tab === "vulnerabilities" ? (
-                  <VulnerabilitiesPanel at={at} book={book} canAct={canAct} />
+                  <VulnerabilitiesPanel at={at} book={book} canAct={canAct} books={books} />
                 ) : (
                   <SweepsPanel at={at} book={book} />
                 )}

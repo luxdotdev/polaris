@@ -183,8 +183,8 @@ const startCall = (app: App, slot: Slot, action: ChangeAction, control: ControlV
 
   const task =
     action === "dismiss"
-      ? app.store.dismiss({ dismiss: pendingCall(app, out) }, at, id, "false-positive", null)
-      : app.store.reopen({ reopen: pendingCall(app, out) }, at, id);
+      ? app.store.dismiss({ dismiss: pendingCall(app, out) }, at, id, "false-positive", null, null)
+      : app.store.reopen({ reopen: pendingCall(app, out) }, at, id, null);
 
   if (out.call !== null)
     app.calls.push({ id: out.call, slot, action, awayAtStart, resolve: out.resolve, done: task });

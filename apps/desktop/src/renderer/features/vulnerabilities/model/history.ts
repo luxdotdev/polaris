@@ -11,7 +11,7 @@ import {
   type VulnerabilityFix,
 } from "@polaris/protocol";
 import { Match } from "effect";
-import { runnerLabel, sweepLabel } from "./copy.ts";
+import { dismisserOf, runnerLabel, sweepLabel } from "./copy.ts";
 
 export interface HistoryEntry {
   readonly key: string;
@@ -104,7 +104,7 @@ export const history = (
           {
             key: "dismissed",
             at: v.dismissal.at,
-            title: `Dismissed as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}`,
+            title: `Dismissed as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]} ${dismisserOf(v.dismissal)}`,
             detail: v.dismissal.note ?? "",
             kind: "dismissed",
           },

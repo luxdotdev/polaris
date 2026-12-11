@@ -1,0 +1,252 @@
+/** Books in the view (ADR 0146): the all-checkouts default, the picker, removed books, and the Lead's dismissal. */
+import "../../../test/dom.testing.ts";
+import "../../../app/slots.tsx";
+import {
+  VULNERABILITY_BOOKS_CAPABILITY,
+  VulnerabilityFeedItem,
+  VulnerabilityList,
+} from "@polaris/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "bun:test";
+import type { AppState } from "../../../store/store.ts";
+import { checkoutId, checkoutOf } from "../model/books.ts";
+import { booksFixture, SESSION_COOKIE_KEY } from "../preview/books.ts";
+import { type FixtureOptions, fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
+import { fixtureVulnerabilities } from "../preview/records.ts";
+import { mount, installVulnerabilitiesLayout } from "./mount.testing.tsx";
+
+installVulnerabilitiesLayout();
+
+const NOW = Date.now();
+
+const books = (options: Omit<FixtureOptions, "books"> = {}) => {
+  const fixture = booksFixture(NOW);
+
+  return fixtureVulnerabilitiesApi(fixture.records, { books: fixture.books, ...options });
+};
+
+const rows = () => screen.queryAllByTestId("vulnerability-row");
+
+const rowOf = (title: string) => {
+  const row = rows().find((r) => r.textContent?.includes(title));
+
+  if (row === undefined) throw new Error(`No row for ${title}`);
+
+  return row;
+};
+
+const pick = async (name: string) => {
+  fireEvent.click(await screen.findByTestId("checkout-picker"));
+  const menu = await screen.findByTestId("checkout-picker-menu");
+
+  const option = within(menu)
+    .getAllByTestId("checkout-option")
+    .find((o) => o.textContent?.includes(name));
+
+  if (option === undefined) throw new Error(`No checkout ${name}`);
+  fireEvent.click(option);
+};
+
+const withoutBooks = (s: AppState): AppState => ({
+  ...s,
+  hosts: s.hosts.map((h) => ({
+    ...h,
+    status: {
+      ...h.status,
+      capabilities: h.status.capabilities.filter((c) => c !== VULNERABILITY_BOOKS_CAPABILITY),
+    },
+  })),
+});
+
+test("the view opens on all checkouts, and every row names its checkout, a removed one marked removed", async () => {
+  const api = books();
+
+  mount(api);
+  await waitFor(() => expect(rows()).toHaveLength(10));
+
+  expect(api.watched.map((c) => (c === null ? null : checkoutId(c)))).toEqual(["all"]);
+  expect(screen.getByTestId("checkout-picker").textContent).toBe("All checkouts");
+
+  const cookie = within(rowOf("Session cookie is sent without SameSite"));
+
+  expect(cookie.getByTestId("row-checkout").textContent).toBe("fix/session-cookie");
+  expect(cookie.getByTestId("checkout-state").textContent).toBe("removed");
+  expect(
+    within(rowOf("Upload response lacks nosniff")).getByTestId("row-checkout").textContent
+  ).toBe("fix/upload-disposition");
+  expect(
+    within(rowOf("Shared links use ids anyone can guess")).getByTestId("row-checkout").textContent
+  ).toBe("workspace directory");
+});
+
+test("the picker narrows to one removed worktree, listed under its constellation with its open count", async () => {
+  const api = books();
+
+  mount(api);
+  await waitFor(() => expect(rows()).toHaveLength(10));
+
+  fireEvent.click(screen.getByTestId("checkout-picker"));
+  const menu = await screen.findByTestId("checkout-picker-menu");
+
+  expect(within(menu).getByText("Removed · Harden sign-in")).toBeTruthy();
+
+  const removed = within(menu)
+    .getAllByTestId("checkout-option")
+    .find((o) => o.textContent?.includes("fix/session-cookie"));
+
+  expect(removed?.textContent).toContain("removed");
+  expect(removed?.textContent).toContain("1 open");
+  fireEvent.click(removed!);
+
+  await waitFor(() =>
+    expect(rows().map((r) => r.querySelector(".text-body")?.textContent)).toEqual([
+      "Session cookie is sent without SameSite",
+    ])
+  );
+  expect(checkoutId(api.watched.at(-1)!)).toBe(checkoutId(checkoutOf(SESSION_COOKIE_KEY)));
+  expect(screen.getByTestId("checkout-picker").textContent).toBe("Worktree fix/session-cookie");
+});
+
+test("dismiss and reopen go to the record's own book, a removed worktree's included", async () => {
+  const api = books();
+
+  mount(api);
+  await waitFor(() => expect(rows()).toHaveLength(10));
+  fireEvent.click(rowOf("Session cookie is sent without SameSite"));
+
+  fireEvent.click(await screen.findByTestId("vulnerability-dismiss"));
+  const menu = await screen.findByTestId("vulnerability-dismiss-menu");
+
+  fireEvent.click(within(menu).getByRole("radio", { name: /Won’t fix|Won't fix/ }));
+  fireEvent.click(within(menu).getByTestId("vulnerability-dismiss-confirm"));
+
+  await waitFor(() => expect(api.dismissed).toHaveLength(1));
+  expect(api.dismissed[0]?.book).toEqual(SESSION_COOKIE_KEY);
+  await waitFor(() => expect(rows()).toHaveLength(9));
+
+  // Under Dismissed, the record reopens into the same book.
+  fireEvent.click(screen.getByRole("button", { name: /Dismissed/ }));
+  fireEvent.click(rowOf("Session cookie is sent without SameSite"));
+  fireEvent.click(await screen.findByTestId("vulnerability-reopen"));
+
+  await waitFor(() => expect(api.reopened).toHaveLength(1));
+  expect(api.reopened[0]?.book).toEqual(SESSION_COOKIE_KEY);
+});
+
+test("a lead's dismissal reads as the lead's, with its reason, note, harness and model, and the user can reopen it", async () => {
+  const api = books();
+
+  mount(api);
+  await waitFor(() => expect(rows()).toHaveLength(10));
+  fireEvent.click(screen.getByRole("button", { name: /Dismissed/ }));
+  fireEvent.click(rowOf("Refresh token is written to the debug log"));
+
+  const note = await screen.findByTestId("vulnerability-dismissed");
+
+  expect(within(note).getByText("Dismissed as False positive by the lead")).toBeTruthy();
+  expect(note.textContent).toContain("logs only the token's hash");
+  expect(within(note).getByTestId("vulnerability-lead-dismissal").textContent).toContain(
+    "claude · opus-5.5"
+  );
+  expect(note.textContent).toContain("on S9’s proposal");
+
+  fireEvent.click(within(note).getByTestId("vulnerability-reopen"));
+  await waitFor(() => expect(api.reopened[0]?.book).toEqual(SESSION_COOKIE_KEY));
+});
+
+test("a book that fails to load keeps the picker and offers all checkouts", async () => {
+  mount(
+    books({
+      failing: new Map([
+        [
+          checkoutId(checkoutOf(SESSION_COOKIE_KEY)),
+          { code: "E-CHECKOUT-UNKNOWN", message: "That checkout isn’t in this workspace" },
+        ],
+      ]),
+    })
+  );
+  await waitFor(() => expect(rows()).toHaveLength(10));
+  await pick("fix/session-cookie");
+
+  const failed = await screen.findByTestId("vulnerabilities-unavailable");
+
+  expect(failed.textContent).toContain("That checkout isn’t in this workspace");
+  expect(screen.getByTestId("checkout-picker").textContent).toBe("Worktree fix/session-cookie");
+
+  fireEvent.click(within(failed).getByRole("button", { name: "Show all checkouts" }));
+  await waitFor(() => expect(rows()).toHaveLength(10));
+});
+
+test("a snapshot in parts fills the list as each part arrives, and says it is still reading", async () => {
+  const base = books({ partSize: 4 });
+  const parked: Array<() => void> = [];
+
+  // Hold parts after the first until released, as a slow Host sends them.
+  const api = {
+    ...base,
+    watch: (...[at, checkout, on]: Parameters<typeof base.watch>) =>
+      base.watch(at, checkout, {
+        ...on,
+        next: (item) => {
+          if ("part" in item && item.part !== undefined && item.part.index > 0)
+            parked.push(() => on.next(item));
+          else on.next(item);
+        },
+      }),
+  };
+
+  mount(api);
+  await waitFor(() => expect(screen.getByText(/· reading more/)).toBeTruthy());
+  expect(rows().length).toBeLessThan(10);
+
+  act(() => {
+    for (const release of parked) release();
+  });
+  await waitFor(() => expect(rows()).toHaveLength(10));
+  expect(screen.queryByText(/· reading more/)).toBeNull();
+});
+
+test("a late item from a superseded selection's watch is dropped", async () => {
+  const base = books();
+  const opened: Array<Parameters<typeof base.watch>[2]> = [];
+
+  const api = {
+    ...base,
+    watch: (...[at, checkout, on]: Parameters<typeof base.watch>) => {
+      opened.push(on);
+
+      return base.watch(at, checkout, on);
+    },
+  };
+
+  mount(api);
+  await waitFor(() => expect(rows()).toHaveLength(10));
+  await pick("fix/session-cookie");
+  await waitFor(() => expect(rows()).toHaveLength(1));
+
+  // The all-checkouts watch answers after the user moved on: the view keeps the one book.
+  act(() =>
+    opened[0]?.next(
+      VulnerabilityFeedItem.cases.Snapshot.make({
+        list: new VulnerabilityList({ vulnerabilities: fixtureVulnerabilities(NOW), sweeps: [] }),
+        part: { index: 0, remaining: 0 },
+      })
+    )
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(rows()).toHaveLength(1);
+});
+
+test("a daemon without books watches the workspace directory as before, with no picker and no checkout on rows", async () => {
+  const api = books();
+
+  mount(api, null, withoutBooks);
+  await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+
+  expect(api.watched).toEqual([null]);
+  expect(screen.queryByTestId("checkout-picker")).toBeNull();
+  expect(screen.queryAllByTestId("row-checkout")).toHaveLength(0);
+  expect(screen.getByTestId("vulnerabilities-status").textContent).toContain(
+    "Only you can dismiss"
+  );
+});
