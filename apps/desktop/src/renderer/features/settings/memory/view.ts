@@ -1,11 +1,19 @@
 /**
  * Settings → Memory's Host card (12-15, ADR 0145): one view decides the switch, the notice, the
- * write failure, Open hosts and whether the Memory files card is mounted.
+ * status line, the write failure, Open hosts, whether the Memory files card is mounted and
+ * whether it may read and write.
  */
 import { Data } from "effect";
 
-/** What the Daemon last answered for `memory.enabled` on this connection. */
-export type SettingRead = "loading" | "failed" | "off" | "on";
+/** What the Daemon last answered for `memory.enabled` on this connection; a failure says why. */
+export type SettingRead = Data.TaggedEnum<{
+  Loading: Record<never, never>;
+  Off: Record<never, never>;
+  On: Record<never, never>;
+  Failed: { readonly message: string };
+}>;
+
+export const SettingRead = Data.taggedEnum<SettingRead>();
 
 export interface HostMemoryInput {
   readonly connected: boolean;
@@ -26,7 +34,7 @@ export type HostMemoryView = Data.TaggedEnum<{
   CheckingAccess: Record<never, never>;
   NoAccess: Record<never, never>;
   Reading: Record<never, never>;
-  ReadFailed: Record<never, never>;
+  ReadFailed: { readonly message: string };
   /** `rereading`: the last value shows while the setting is read again. */
   Off: { readonly rereading: boolean };
   On: { readonly rereading: boolean };
@@ -34,20 +42,19 @@ export type HostMemoryView = Data.TaggedEnum<{
 
 export const HostMemoryView = Data.taggedEnum<HostMemoryView>();
 
-const known = ({ setting, last }: HostMemoryInput): HostMemoryView => {
-  if (setting === "failed") return HostMemoryView.ReadFailed();
+const known = ({ setting, last }: HostMemoryInput): HostMemoryView =>
+  SettingRead.$match(setting, {
+    Failed: ({ message }) => HostMemoryView.ReadFailed({ message }),
+    On: () => HostMemoryView.On({ rereading: false }),
+    Off: () => HostMemoryView.Off({ rereading: false }),
+    Loading: () => {
+      if (last === "none") return HostMemoryView.Reading();
 
-  if (setting !== "loading")
-    return setting === "on"
-      ? HostMemoryView.On({ rereading: false })
-      : HostMemoryView.Off({ rereading: false });
-
-  if (last === "none") return HostMemoryView.Reading();
-
-  return last === "on"
-    ? HostMemoryView.On({ rereading: true })
-    : HostMemoryView.Off({ rereading: true });
-};
+      return last === "on"
+        ? HostMemoryView.On({ rereading: true })
+        : HostMemoryView.Off({ rereading: true });
+    },
+  });
 
 export const hostMemoryViewOf = (input: HostMemoryInput): HostMemoryView => {
   if (input.denied) return HostMemoryView.Refused();
@@ -82,6 +89,26 @@ export const showsFiles = (view: HostMemoryView) =>
 export const canWrite = (view: HostMemoryView) =>
   (HostMemoryView.$is("On")(view) || HostMemoryView.$is("Off")(view)) && !view.rereading;
 
-/** Open hosts is the way out: the Host is gone or refused this app. */
+/** The files may be read live (lists, brief, lessons, Retry): the pilot is on and allowed here. */
+export const canRead = (view: HostMemoryView) => HostMemoryView.$is("On")(view);
+
+/** A failed write of the switch shows beside a value it was about: On or Off, read or re-read. */
+export const showsWriteFailure = (view: HostMemoryView) =>
+  HostMemoryView.$is("On")(view) || HostMemoryView.$is("Off")(view);
+
+/**
+ * Open hosts is the way out: the Host is gone or refused this app. An older Daemon and missing
+ * user access are fixed on the Host itself, not in Hosts, so they don't offer it.
+ */
 export const needsHosts = (view: HostMemoryView) =>
-  HostMemoryView.$is("Refused")(view) || HostMemoryView.$is("Offline")(view);
+  HostMemoryView.$match(view, {
+    Refused: () => true,
+    Offline: () => true,
+    OlderDaemon: () => false,
+    CheckingAccess: () => false,
+    NoAccess: () => false,
+    Reading: () => false,
+    ReadFailed: () => false,
+    Off: () => false,
+    On: () => false,
+  });

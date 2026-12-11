@@ -19,12 +19,14 @@ import { sectionInfo } from "../model/sections.ts";
 import { Navigator } from "./Navigator.tsx";
 import { memoryFailure, type MemoryRead, useMemoryRead } from "./reads.ts";
 import {
+  canRead,
   canWrite,
   hostMemoryViewOf,
   HostMemoryView,
   needsHosts,
-  type SettingRead,
+  SettingRead,
   showsFiles,
+  showsWriteFailure,
 } from "./view.ts";
 
 const HOST_ONLY = "*host-only";
@@ -46,13 +48,21 @@ const HostMemory = ({
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [deniedEpoch, setDeniedEpoch] = useState<number | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+
+  // A write's failure is about the connection it was made on; a reconnect starts without it.
+  const [failure, setFailure] = useState<{
+    readonly epoch: number;
+    readonly message: string;
+  } | null>(null);
+
   const { epoch } = host.status;
   const connected = pickable(host);
   const supported = host.status.capabilities.includes(SHARED_MEMORY_CAPABILITY);
   // Treat a live refusal as authoritative even while the access feed still says held.
   const denied = deniedEpoch === epoch;
-  const allowed = connected && supported && !denied && access?.standing === "held";
+  const standing = access === undefined ? "unknown" : access.standing === "held" ? "held" : "other";
+  // Only the read gate, before the view: a refused or unsupported Host is never asked.
+  const allowed = connected && supported && !denied && standing === "held";
 
   const onAccessDenied = useCallback(() => {
     const current = store.getState().hosts.find((h) => h.key === host.key)?.status;
@@ -74,12 +84,14 @@ const HostMemory = ({
     connected,
     supported,
     denied,
-    access: access === undefined ? "unknown" : access.standing === "held" ? "held" : "other",
+    access: standing,
     setting: settingOf(value),
     last: last === null ? "none" : last ? "on" : "off",
   });
 
-  const writable = canWrite(view);
+  const writable = canWrite(view) && !busy;
+  // While the switch saves, the files neither read nor write, nor change Workspace.
+  const readable = canRead(view) && !busy;
   const files = showsFiles(view);
   const workspace = workspaces?.get(selected);
   const workspaceId = workspace?.id ?? null;
@@ -90,7 +102,7 @@ const HostMemory = ({
   };
 
   const change = async (next: boolean) => {
-    if (!writable || busy) return;
+    if (!writable) return;
     setBusy(true);
     setFailure(null);
 
@@ -104,24 +116,24 @@ const HostMemory = ({
 
       if (saved.ok) refetch();
       else if (saved.error.code === "UserAccessRequired") onAccessDenied();
-      else setFailure(memoryFailure(saved.error));
+      else setFailure({ epoch, message: memoryFailure(saved.error) });
     } catch {
-      setFailure("Couldn’t reach the host. Refresh before trying again.");
+      setFailure({ epoch, message: "Couldn’t reach the host. Refresh before trying again." });
     } finally {
       setBusy(false);
     }
   };
 
-  const failed = HostMemoryView.$is("On")(view) || HostMemoryView.$is("Off")(view);
+  const shownFailure = showsWriteFailure(view) && failure?.epoch === epoch ? failure.message : null;
 
   return (
     <>
       <SettingsCard
         title="Experimental pilot"
         status={
-          connected
-            ? undefined
-            : `${host.label} · ${stateWords(host.status.state) ?? "not connected"}`
+          HostMemoryView.$is("Offline")(view)
+            ? `${host.label} · ${stateWords(host.status.state) ?? "not connected"}`
+            : undefined
         }
         action={
           needsHosts(view) ? (
@@ -134,14 +146,14 @@ const HostMemory = ({
             title="Shared memory on this host"
             caption="Eligible private agent sessions on this host can save and recall lessons. Off by default."
             checked={files}
-            disabled={!writable || busy}
+            disabled={!writable}
             onCheckedChange={(next) => void change(next)}
           />
         </SettingsWell>
-        <HostNotice host={host} view={view} value={value} retry={refetch} />
-        {failed && failure !== null && (
+        <HostNotice host={host} view={view} retry={refetch} />
+        {shownFailure !== null && (
           <p role="alert" className="px-gap text-caption text-text-subtle">
-            {failure}
+            {shownFailure}
           </p>
         )}
       </SettingsCard>
@@ -151,7 +163,7 @@ const HostMemory = ({
           aside={
             <SettingsSelect
               label="Workspace"
-              disabled={!connected}
+              disabled={!readable}
               value={workspace?.id ?? HOST_ONLY}
               options={[
                 { value: HOST_ONLY, label: "Host only" },
@@ -173,8 +185,8 @@ const HostMemory = ({
             host={host}
             hostId={hostId}
             workspaceId={workspaceId}
-            connected={allowed}
-            writable={allowed && !busy}
+            connected={readable}
+            writable={writable}
             onAccessDenied={onAccessDenied}
           />
         </SettingsCard>
@@ -184,11 +196,11 @@ const HostMemory = ({
 };
 
 const settingOf = (value: MemoryRead<boolean>): SettingRead => {
-  if (!("ok" in value)) return "loading";
+  if (!("ok" in value)) return SettingRead.Loading();
 
-  if (!value.ok) return "failed";
+  if (!value.ok) return SettingRead.Failed({ message: memoryFailure(value.error) });
 
-  return value.value ? "on" : "off";
+  return value.value ? SettingRead.On() : SettingRead.Off();
 };
 
 const Notice = ({ children, role }: { readonly children: ReactNode; readonly role?: string }) => (
@@ -200,12 +212,10 @@ const Notice = ({ children, role }: { readonly children: ReactNode; readonly rol
 const HostNotice = ({
   host,
   view,
-  value,
   retry,
 }: {
   readonly host: HostView;
   readonly view: HostMemoryView;
-  readonly value: MemoryRead<boolean>;
   readonly retry: () => void;
 }) =>
   HostMemoryView.$match(view, {
@@ -228,10 +238,9 @@ const HostNotice = ({
       </Notice>
     ),
     Reading: () => <Notice role="status">Reading shared memory settings…</Notice>,
-    ReadFailed: () => (
+    ReadFailed: ({ message }) => (
       <SettingsEmpty>
-        <span role="alert">{"ok" in value && !value.ok ? memoryFailure(value.error) : null}</span>{" "}
-        <SettingsButton onClick={retry}>Retry</SettingsButton>
+        <span role="alert">{message}</span> <SettingsButton onClick={retry}>Retry</SettingsButton>
       </SettingsEmpty>
     ),
     Off: () => (

@@ -521,3 +521,64 @@ test("offline with no last view says nothing loaded, never 'the last loaded view
   expect(screen.queryByText(/Only the last loaded view is available/)).toBeNull();
   expect(screen.getByText(/read-only until mac reconnects/)).not.toBeNull();
 });
+
+test("while the switch saves, the files neither read nor change Workspace", async () => {
+  const saving = Promise.withResolvers<Result<boolean>>();
+
+  fake.answer("memory.setEnabled", () => saving.promise);
+  await mount();
+  await act(async () =>
+    fireEvent.click(screen.getByRole("switch", { name: "Shared memory on this host" }))
+  );
+
+  expect(screen.getByRole("combobox", { name: "Workspace" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("searchbox", { name: "Find lessons" }).hasAttribute("disabled")).toBe(
+    true
+  );
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await act(async () => saving.resolve({ ok: true, value: false }));
+});
+
+test("a failed write doesn't come back after a reconnect, and never shows beside a failed read", async () => {
+  fake.refuse("memory.setEnabled", { code: "Internal", message: "synthetic failure" });
+  const { store } = await mount();
+
+  await act(async () =>
+    fireEvent.click(screen.getByRole("switch", { name: "Shared memory on this host" }))
+  );
+  expect(screen.getByRole("alert").textContent).toContain("couldn’t complete");
+  fake.refuse("memory.enabled", { code: "NotConnected", message: "gone" });
+  await act(async () => store.setState({ hosts: [fixtureHost("mac", 2)] }));
+
+  expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+    "Couldn’t reach the host. Refresh before trying again.",
+  ]);
+  fake.answerOk("memory.enabled", true);
+  await click("Retry");
+
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a Host that refused this app says so, not that it is offline", async () => {
+  fake.refuse("memory.preview", { code: "UserAccessRequired", message: "Denied" });
+  const { store } = await mount();
+
+  await act(async () => store.setState({ hosts: [fixtureHost("mac", 1, "reconnecting")] }));
+
+  expect(screen.getByRole("alert").textContent).toContain("Reconnect");
+  expect(screen.queryByText(/^mac · /)).toBeNull();
+});
+
+test("a failed write is about its connection: a reconnect reads the setting without it", async () => {
+  fake.refuse("memory.setEnabled", { code: "Internal", message: "synthetic failure" });
+  const { store } = await mount();
+
+  await act(async () =>
+    fireEvent.click(screen.getByRole("switch", { name: "Shared memory on this host" }))
+  );
+  expect(screen.getByRole("alert").textContent).toContain("couldn’t complete");
+  await act(async () => store.setState({ hosts: [fixtureHost("mac", 1, "reconnecting")] }));
+  await act(async () => store.setState({ hosts: [fixtureHost("mac", 2)] }));
+
+  expect(screen.queryByText(/couldn’t complete/)).toBeNull();
+});
