@@ -25,7 +25,7 @@ import {
   SettingsWell,
   Tile,
 } from "@polaris/ui";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { harnessGroups, type RowAction } from "../model/harnesses.ts";
@@ -207,14 +207,11 @@ const HostLine = ({
   host,
   signingIn,
   onSignIn,
-  children,
 }: {
   readonly row: ReviewerHostRow;
   readonly host: HostView | undefined;
   readonly signingIn: boolean;
   readonly onSignIn: (signIn: SignIn) => void;
-  /** This Host's open sign-in terminals, kept whatever the row says now. */
-  readonly children: ReactNode;
 }) => {
   const action = row.row?.ready === true ? null : (row.row?.action ?? null);
 
@@ -247,7 +244,6 @@ const HostLine = ({
           />
         )}
       </SettingsHostRow>
-      {children}
     </div>
   );
 };
@@ -444,18 +440,7 @@ const ReviewerCard = ({
               (s) => s.hostKey === row.hostKey && s.harness === row.harness
             )}
             onSignIn={(signIn) => change({ type: "open", signIn })}
-          >
-            {signingIn
-              .filter((s) => s.hostKey === row.hostKey)
-              .map((signIn) => (
-                <SignInTerminal
-                  key={signInKey(signIn)}
-                  signIn={signIn}
-                  refresh={refresh}
-                  onClose={() => change({ type: "close", key: signInKey(signIn) })}
-                />
-              ))}
-          </HostLine>
+          />
         ))}
         {walkthrough.enabled ? (
           <WalkthroughRows
@@ -466,6 +451,15 @@ const ReviewerCard = ({
           />
         ) : null}
       </SettingsWell>
+      {/* Beside the rows, not in them: a Host leaving the rows for a moment keeps its run. */}
+      {signingIn.map((signIn) => (
+        <SignInTerminal
+          key={signInKey(signIn)}
+          signIn={signIn}
+          refresh={refresh}
+          onClose={() => change({ type: "close", key: signInKey(signIn) })}
+        />
+      ))}
       {editing ? <OverridesWell reviewers={reviewers} save={save} /> : null}
     </SettingsCard>
   );
