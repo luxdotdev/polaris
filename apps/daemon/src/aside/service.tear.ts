@@ -590,7 +590,9 @@ const asideHost = host<App, Act, Reply, Snap>({
       if (!r.done) Queue.offerUnsafe(r.cmds, { kind: "finish" });
     }
 
-    await app.sched.runNow(Scope.close(app.scope, Exit.void)).catch(() => {});
+    await app.sched
+      .runNow(Scope.close(app.scope, Exit.void))
+      .catch(function ignoreCloseFailure() {});
     app.sched.teardown();
   },
 });

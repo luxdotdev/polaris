@@ -64,7 +64,7 @@ interface App {
 
 const tempDirs = new Set<string>();
 
-process.on("exit", () => {
+process.on("exit", function removeTempDirs() {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 

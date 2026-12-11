@@ -384,7 +384,9 @@ const codex = host<CodexApp, Act, string, Snap>({
   observe: (app) => snapshotOf(app),
   close: async (app) => {
     app.server.close();
-    await app.sched.runNow(Scope.close(app.scope, Exit.void)).catch(() => {});
+    await app.sched
+      .runNow(Scope.close(app.scope, Exit.void))
+      .catch(function ignoreCloseFailure() {});
   },
 });
 

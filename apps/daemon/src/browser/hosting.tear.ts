@@ -480,7 +480,7 @@ const hostingHost = host<App, Act, Reply, Snap>({
           }
         })
       )
-      .catch(() => {});
+      .catch(function ignoreCloseFailure() {});
     app.sched.teardown();
   },
 });

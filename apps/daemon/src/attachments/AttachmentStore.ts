@@ -335,7 +335,7 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
     /** Runs `f` alone among creating attachment directories and pruning their empty owners. */
     const withDirLock = <A>(f: () => Promise<A>): Promise<A> => {
       const next = dirLock.then(f);
-      dirLock = next.catch(() => {});
+      dirLock = next.catch(function ignoreDirLockFailure() {});
 
       return next;
     };
@@ -387,7 +387,10 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
 
       if (pending !== undefined) return pending;
 
-      const removal = removeAndPrune(dir).finally(() => removing.delete(dir));
+      const removal = removeAndPrune(dir).finally(function forgetRemoval() {
+        removing.delete(dir);
+      });
+
       removing.set(dir, removal);
 
       return removal;
@@ -401,8 +404,12 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
       await withDirLock(async () => {
         for (let parent = join(dir, ".."); parent.startsWith(root) && parent !== root;) {
           const removed = await rmdir(parent).then(
-            () => true,
-            () => false
+            function removedEmptyOwner() {
+              return true;
+            },
+            function ownerNotEmpty() {
+              return false;
+            }
           );
 
           if (!removed) return;

@@ -98,7 +98,10 @@ interface Snap {
 const runIn = <A, E>(app: App, effect: Effect.Effect<A, E, Env>): Promise<A> =>
   Effect.runPromise(Effect.provide(effect, app.services));
 
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const tick = () =>
+  new Promise<void>(function nextTick(resolve) {
+    setTimeout(resolve, 0);
+  });
 
 const settleApp = async (app: App): Promise<void> => {
   const deadline = Date.now() + 2000;
