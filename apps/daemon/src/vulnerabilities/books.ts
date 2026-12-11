@@ -11,6 +11,7 @@ import {
   sameBook,
   type SeverityCounts,
   type Sweep,
+  type SweepId,
   type TaskId,
   type Vulnerability,
   VulnerabilityBookHandle,
@@ -109,6 +110,19 @@ const bookKeyOf = (
   return live !== undefined && sweepInCheckout(sweep, live)
     ? bookKeyOfScope(live)
     : bookKeyOfSweep(sweep);
+};
+
+/** Each Sweep of `book` and the book the listing files it in (ADR 0129 continuity included). */
+export const sweepHomesOf = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  book: VulnerabilityBook
+): ReadonlyMap<SweepId, VulnerabilityBookKey> => {
+  const liveScopes = liveScopesFor(model, workspaceId);
+
+  return new Map(
+    [...book.sweeps.values()].map((sweep) => [sweep.id, bookKeyOf(liveScopes, sweep)])
+  );
 };
 
 const countOpenBySeverity = (records: ReadonlyArray<Vulnerability>): SeverityCounts => {

@@ -102,6 +102,8 @@ test("R1 finding 4: past the wire's page of books, an agent finds the oldest boo
       const seen = yield* service.seenIn(FINDER, HOME, VulnerabilityCheckout.cases.All.make({}));
       const named = yield* checkoutNamed(seen, "S-1");
 
+      expect(seen.books.books).toHaveLength(BOOKS + 1);
+      expect(seen.books).toMatchObject({ booksTotal: BOOKS + 1, next: null });
       expect(homeOf(seen, v(1))?.handle).toBe("S-1");
       expect(named).toEqual(
         VulnerabilityCheckout.cases.Worktree.make({

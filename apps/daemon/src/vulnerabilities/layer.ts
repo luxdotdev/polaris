@@ -35,7 +35,7 @@ import {
   workspaceOf,
 } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
-import { fullBookListing, listBooks, selectBooks } from "./books.ts";
+import { fullBookListing, listBooks, selectBooks, sweepHomesOf } from "./books.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
@@ -549,8 +549,18 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const picked = yield* selectBooks(model, workspaceId, checkout, visibleAll);
       const known = yield* loadKnownWorktrees(store, model, workspaceId);
+      const listing = fullBookListing(model, workspaceId, known, visibleAll);
 
-      return { ...picked, books: fullBookListing(model, workspaceId, known, visibleAll) };
+      return {
+        ...picked,
+        books: {
+          ...listing,
+          booksTotal: listing.books.length,
+          loopsTotal: listing.loops.length,
+          next: null,
+        },
+        sweepHomes: sweepHomesOf(model, workspaceId, visibleAll),
+      };
     });
 
     return Vulnerabilities.of({
