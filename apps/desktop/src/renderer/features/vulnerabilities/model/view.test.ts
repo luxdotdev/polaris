@@ -27,17 +27,22 @@ const RECORDED_BOOK: VulnerabilityBook = {
   sweeps: fixtureSweeps(1_700_000_000_000).slice(0, 1),
 };
 
+/** Part 0 of a parted snapshot that held nothing; more parts are coming. */
+const WAITING_BOOK: VulnerabilityBook = { ...EMPTY_BOOK, partsRemaining: 2 };
+
 const SAMPLE_RECORD = RECORDED_BOOK.vulnerabilities[0]!;
 
 const ERROR: IpcError = { code: "Internal", message: "Watch failed" };
 
+type BookKind = "none" | "waiting" | "empty" | "recorded";
+
 const checkAway = (
   view: VulnerabilitiesWorkbenchView,
   connection: AwayState,
-  bookKind: "none" | "empty" | "recorded",
+  bookKind: BookKind,
   scope: BookScope
 ) => {
-  if (bookKind === "none") {
+  if (bookKind === "none" || bookKind === "waiting") {
     expect(view).toEqual(VulnerabilitiesWorkbenchView.AwayEmpty({ connection }));
     expect(sidebarOf(view)).toEqual({ book: null, recorded: false, canAct: false });
 
@@ -77,7 +82,7 @@ const checkAway = (
 const checkConnected = (
   view: VulnerabilitiesWorkbenchView,
   input: {
-    readonly bookKind: "none" | "empty" | "recorded";
+    readonly bookKind: BookKind;
     readonly end: "open" | "clean" | "error";
     readonly tab: "vulnerabilities" | "sweeps";
     readonly scope: BookScope;
@@ -85,6 +90,17 @@ const checkConnected = (
 ) => {
   // A selected book or Loop that holds nothing never offers the Workspace's first sweep.
   const empty = isNarrowed(input.scope) ? "EmptyBook" : "Empty";
+
+  // An empty first part with more to come reads as loading, never as an empty book.
+  if (input.bookKind === "waiting") {
+    if (input.end === "error")
+      expect(view).toEqual(
+        VulnerabilitiesWorkbenchView.FailedEmpty({ error: ERROR, scope: input.scope })
+      );
+    else expect(VulnerabilitiesWorkbenchView.$is("Loading")(view)).toBe(true);
+
+    return;
+  }
 
   if (input.bookKind === "none") {
     if (input.end === "error")
@@ -126,7 +142,7 @@ test("vulnerabilitiesViewOf covers every combination of Host, feed, book, tab an
   const checked = forEveryCombination(
     {
       connection: ["connected", "reconnecting", "needs-attention", "offline", undefined],
-      bookKind: ["none", "empty", "recorded"],
+      bookKind: ["none", "waiting", "empty", "recorded"],
       end: ["open", "clean", "error"],
       tab: ["vulnerabilities", "sweeps"],
       scope: BOOK_SCOPES,
@@ -135,6 +151,7 @@ test("vulnerabilitiesViewOf covers every combination of Host, feed, book, tab an
       let feed = feedStart<VulnerabilityBook, IpcError>();
 
       if (input.bookKind === "empty") feed = feedValue(feed, EMPTY_BOOK);
+      else if (input.bookKind === "waiting") feed = feedValue(feed, WAITING_BOOK);
       else if (input.bookKind === "recorded") feed = feedValue(feed, RECORDED_BOOK);
 
       if (input.end === "clean") feed = feedEnd(feed, null);
@@ -151,7 +168,7 @@ test("vulnerabilitiesViewOf covers every combination of Host, feed, book, tab an
     }
   );
 
-  expect(checked).toBe(540);
+  expect(checked).toBe(720);
 });
 
 test("detailPaneOf covers every combination of missing id and open record", () => {

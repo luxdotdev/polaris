@@ -2,7 +2,13 @@
  * The hooks the view reads through, over whichever `VulnerabilitiesApi` the nearest
  * `VulnerabilitiesLayer` provides: the live IPC one by default, fixtures in previews and tests.
  */
-import { VULNERABILITY_BOOKS_CAPABILITY, type VulnerabilityCheckout } from "@polaris/protocol";
+import {
+  VULNERABILITY_BOOKS_CAPABILITY,
+  type VulnerabilityBooks,
+  type VulnerabilityCheckout,
+  type VulnerabilityFeedItem,
+} from "@polaris/protocol";
+import { Match } from "effect";
 import {
   createLatest,
   type FeedState,
@@ -23,7 +29,8 @@ import {
   type VulnerabilitiesAt,
   type VulnerabilityBook,
 } from "../model/feed.ts";
-import { setListing } from "../model/store.ts";
+import { createListingPager, listingRunKey } from "../model/listing.ts";
+import { listingStore } from "../model/store.ts";
 import { isBookEmpty, type VulnerabilitiesResource } from "../model/view.ts";
 import { liveVulnerabilitiesApi, type VulnerabilitiesApi } from "./api.ts";
 
@@ -51,48 +58,56 @@ export const useBooksSupported = (hostKey: string) =>
 /** One watch per Workspace: a new selection supersedes the last, whose late items are dropped. */
 const watches = createLatest<string>();
 
-/** One listing request per Workspace; a listing the feed brings supersedes it. */
-const listingRequests = createLatest<string>();
+/** A part 0's listing replaces the held one; a change's is a delta (ADR 0146). */
+const listingOf = (
+  item: VulnerabilityFeedItem,
+  on: {
+    readonly reset: (first: VulnerabilityBooks) => void;
+    readonly delta: (page: VulnerabilityBooks) => void;
+  }
+) =>
+  Match.valueTags(item, {
+    Snapshot: ({ books, part }) => {
+      if (books !== undefined && (part?.index ?? 0) === 0) on.reset(books);
+    },
+    Changed: ({ books }) => {
+      if (books !== undefined) on.delta(books);
+    },
+  });
 
-/** 50 pages of 100: past that the picker says how many it doesn't list. */
-const LISTING_PAGES_MAX = 50;
+/** The Workspace listings the picker shows, read and kept by one pager. */
+const listings = createListingPager(listingStore);
 
 /** Tests start each scene with no request current. */
 export const resetRequests = () => {
   watches.clear();
-  listingRequests.clear();
+  listings.clear();
 };
 
 /**
- * The Workspace's listing, asked for once per Workspace and retry so the picker shows even when
- * the selected book fails to load; the feed's own listings replace it as they come.
+ * The Workspace's listing, read on each connection and retry so the picker shows even when the
+ * selected book fails to load; a snapshot's own listing supersedes it.
  */
 export const useBookListing = (at: VulnerabilitiesAt, supported: boolean, retry = 0) => {
   const api = useVulnerabilitiesApi();
+  const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.status);
   const { hostKey, workspaceId } = at;
 
+  const run = listingRunKey({
+    supported,
+    connected: host?.state === "connected",
+    epoch: host?.epoch ?? 0,
+    retry,
+  });
+
   useEffect(() => {
-    if (!supported) return;
-    const slot = atKey({ hostKey, workspaceId });
+    if (run === null) return;
+    const where = { hostKey, workspaceId };
 
-    const ticket = listingRequests.begin(slot);
+    void listings.refresh(api.books, where);
 
-    void (async () => {
-      let cursor: string | null = null;
-
-      for (let page = 0; page < LISTING_PAGES_MAX; page += 1) {
-        const answer = await api.books({ hostKey, workspaceId }, cursor);
-
-        if (!listingRequests.isCurrent(ticket) || !answer.ok) return;
-        setListing({ hostKey, workspaceId }, answer.value);
-        cursor = answer.value.next ?? null;
-
-        if (cursor === null) return;
-      }
-    })();
-
-    return () => listingRequests.cancel(slot);
-  }, [api, hostKey, workspaceId, supported, retry]);
+    return () => listings.cancel(where);
+  }, [api, hostKey, workspaceId, run]);
 };
 
 /**
@@ -145,9 +160,10 @@ export const useVulnerabilityBook = (
         if (!watches.isCurrent(ticket)) return;
         book = foldFeed(book, item);
 
-        if ("books" in item && item.books !== undefined) {
-          setListing({ hostKey, workspaceId }, item.books);
-        }
+        listingOf(item, {
+          reset: (first) => void listings.reset(api.books, { hostKey, workspaceId }, first),
+          delta: (page) => listings.delta({ hostKey, workspaceId }, page),
+        });
 
         step((f) => feedValue(f, book));
       },

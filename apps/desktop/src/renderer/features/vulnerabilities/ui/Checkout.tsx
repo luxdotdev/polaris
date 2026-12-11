@@ -16,12 +16,13 @@ import {
   PopoverTrigger,
 } from "@polaris/ui";
 import { Match } from "effect";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   type BookListing,
   bookName,
   type CheckoutName,
   checkoutId,
+  filterPicker,
   type PickerEntry,
   pickerGroups,
   selectionLabel,
@@ -55,7 +56,9 @@ export const StateMarker = ({
 /** A record's checkout in its detail: "workspace directory", or the Worktree's branch and state. */
 export const CheckoutLabel = ({ checkout }: { readonly checkout: CheckoutName }) => (
   <span className="flex min-w-0 shrink items-center gap-1.5" data-testid="record-checkout">
-    <span className="min-w-0 truncate">{checkout.name}</span>
+    <span className="min-w-0 truncate" title={checkout.name}>
+      {checkout.name}
+    </span>
     {checkout.state === null ? null : <StateMarker state={checkout.state} />}
   </span>
 );
@@ -79,20 +82,10 @@ const entryDetail = (entry: PickerEntry) =>
 
         return state === null ? null : <StateMarker state={state} />;
       },
-      loop: ({ loop }) => `round ${loop.round}`,
-    })
-  );
-
-/** Each entry's words for the filter: its name, branch, path, Constellation and handle. */
-const entryValue = (entry: PickerEntry) =>
-  Match.value(entry).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      all: () => "all checkouts",
-      book: ({ book, id }) =>
-        [id, bookName(book), book.path, book.origin?.constellation, book.handle, book.state]
-          .filter((x) => x != null)
-          .join(" "),
-      loop: ({ loop, id }) => `${id} loop ${loop.title} ${loop.constellation}`,
+      loop: ({ loop }) =>
+        loop.leadDismissed > 0
+          ? `round ${loop.round} · ${loop.leadDismissed} dismissed by the lead`
+          : `round ${loop.round}`,
     })
   );
 
@@ -106,7 +99,9 @@ export const CheckoutPicker = ({
   readonly onPick: (checkout: VulnerabilityCheckout) => void;
 }) => {
   const [open, setOpen] = useState(false);
-  const groups = listing === null ? [] : pickerGroups(listing);
+  const [query, setQuery] = useState("");
+  const all = useMemo(() => (listing === null ? [] : pickerGroups(listing)), [listing]);
+  const { groups, hidden } = useMemo(() => filterPicker(all, query), [all, query]);
   const current = checkoutId(checkout);
   const rest = listing === null ? 0 : unlisted(listing);
 
@@ -119,14 +114,18 @@ export const CheckoutPicker = ({
           aria-label={`Checkout: ${selectionLabel(checkout, listing)}`}
           className="border-hairline hover:bg-fill-hover focus-visible:ring-starlight text-body text-text-strong h-row flex w-full cursor-default items-center gap-2 rounded-full border px-2.5 text-left outline-none focus-visible:ring-2"
         >
-          <span className="min-w-0 flex-1 truncate">{selectionLabel(checkout, listing)}</span>
+          <span className="min-w-0 flex-1 truncate" title={selectionLabel(checkout, listing)}>
+            {selectionLabel(checkout, listing)}
+          </span>
           <ChevronDownIcon size={12} className="text-text-subtle shrink-0" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[340px] overflow-clip p-0">
-        <Command loop data-testid="checkout-picker-menu">
+        <Command loop shouldFilter={false} data-testid="checkout-picker-menu">
           <CommandInput
             autoFocus
+            value={query}
+            onValueChange={setQuery}
             placeholder="Filter checkouts"
             aria-label="Filter checkouts"
             className="text-body"
@@ -135,12 +134,20 @@ export const CheckoutPicker = ({
             {listing === null ? (
               <p className="text-caption text-text-subtle px-3.5 py-2.5">Reading checkouts…</p>
             ) : null}
+            {listing !== null && groups.length === 0 ? (
+              <p
+                data-testid="checkout-none"
+                className="text-caption text-text-subtle px-3.5 py-2.5"
+              >
+                No checkout matches “{query.trim()}”
+              </p>
+            ) : null}
             {groups.map((group) => (
-              <CommandGroup key={group.heading} heading={group.heading}>
+              <CommandGroup key={group.key} heading={group.heading}>
                 {group.entries.map((entry) => (
                   <CommandItem
                     key={entry.id}
-                    value={entryValue(entry)}
+                    value={entry.id}
                     data-testid="checkout-option"
                     data-current={entry.id === current ? "true" : undefined}
                     detail={entryDetail(entry) ?? undefined}
@@ -150,11 +157,22 @@ export const CheckoutPicker = ({
                       onPick(entry.checkout);
                     }}
                   >
-                    {entryName(entry)}
+                    <span className="min-w-0 truncate" title={entryName(entry)}>
+                      {entryName(entry)}
+                    </span>
                   </CommandItem>
                 ))}
               </CommandGroup>
             ))}
+            {hidden === 0 ? null : (
+              <p
+                data-testid="checkout-hidden"
+                className="text-caption text-text-subtle px-3.5 py-2.5"
+              >
+                {hidden} more {hidden === 1 ? "checkout matches" : "checkouts match"} · refine the
+                filter to see {hidden === 1 ? "it" : "them"}
+              </p>
+            )}
             {rest === 0 ? null : (
               <p
                 data-testid="checkout-unlisted"

@@ -188,7 +188,7 @@ test("15-7: opening Vulnerabilities while the Host is offline shows a Host-away 
 
   const away = await screen.findByTestId("vulnerabilities-host-away");
 
-  expect(away.textContent).toContain("Mac Studio is offline");
+  expect(away.textContent).toContain("Orchard is offline");
   expect(within(away).getByRole("button", { name: "Reconnect" })).toBeTruthy();
   expect(screen.queryByTestId("vulnerabilities-unavailable")).toBeNull();
 });
@@ -260,7 +260,7 @@ test("15-7: when Host drops after loading (even if end arrives first), HostAwayB
 
   const away = await screen.findByTestId("vulnerabilities-host-away");
 
-  expect(away.textContent).toContain("Reconnecting to Mac Studio");
+  expect(away.textContent).toContain("Reconnecting to Orchard");
   expect(screen.queryByTestId("vulnerabilities-feed-error")).toBeNull();
   expect(titles()).toHaveLength(7);
 

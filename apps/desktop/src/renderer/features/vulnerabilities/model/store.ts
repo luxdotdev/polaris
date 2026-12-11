@@ -5,7 +5,8 @@
 import type { SweepId, VulnerabilityCheckout, VulnerabilityId } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { ALL_CHECKOUTS, type BookListing, mergeListing } from "./books.ts";
+import { ALL_CHECKOUTS, type BookListing } from "./books.ts";
+import type { ListingStore } from "./listing.ts";
 import { DEFAULT_FACETS, type Facets } from "./facets.ts";
 import { atKey, type VulnerabilitiesAt } from "./feed.ts";
 import type { LinkProblem } from "./intent.ts";
@@ -76,9 +77,11 @@ export const useLinkProblem = () => useStore(linkProblemStore, (s) => s.problem)
 /** Each Workspace's last book listing (ADR 0146), kept across selections so the picker stays. */
 const listings = createStore<Readonly<Record<string, BookListing>>>(() => ({}));
 
-/** A page or a delta of the listing, put in place by key over what is held. */
-export const setListing = (at: VulnerabilitiesAt, listing: BookListing) =>
-  listings.setState((s) => ({ ...s, [atKey(at)]: mergeListing(s[atKey(at)] ?? null, listing) }));
+/** The held listings, for the pager that keeps them (model/listing.ts). */
+export const listingStore: ListingStore = {
+  get: (at) => listings.getState()[atKey(at)] ?? null,
+  set: (at, listing) => listings.setState((s) => ({ ...s, [atKey(at)]: listing })),
+};
 
 export const useListing = (at: VulnerabilitiesAt): BookListing | null =>
   useStore(listings, (s) => s[atKey(at)] ?? null);

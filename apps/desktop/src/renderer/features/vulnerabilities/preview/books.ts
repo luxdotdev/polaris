@@ -18,6 +18,7 @@ import {
   type Vulnerability,
   VulnerabilityBookKey,
   VulnerabilityId,
+  VulnerabilityLocation,
   WorktreeId,
 } from "@polaris/protocol";
 import {
@@ -32,7 +33,7 @@ const HOUR = 3_600_000;
 
 const before = (now: number, hours: number) => new Date(now - hours * HOUR).toISOString();
 
-const ROOT = "/Users/lucas/code/parcelbox.worktrees";
+const ROOT = "/home/dev/code/parcelbox.worktrees";
 
 export const HARDEN = ConstellationId.make("c-harden-sign-in");
 
@@ -144,12 +145,21 @@ export const bookVulnerabilities = (now: number): ReadonlyArray<Vulnerability> =
     title: string,
     severity: Vulnerability["severity"],
     sweeps: ReadonlyArray<number>,
+    found: readonly [path: string, line: number, description: string, attack: string],
     patch: Partial<typeof Vulnerability.Type> = {}
   ) =>
     patchVulnerability(template, {
       id: VulnerabilityId.make(`V-${n}`),
       title,
       severity,
+      locations: [
+        VulnerabilityLocation.cases.Code.make({
+          path: found[0],
+          lines: { start: found[1], end: found[1] },
+        }),
+      ],
+      description: found[2],
+      attackScenario: found[3],
       status: "open",
       fixes: [],
       fixedBy: null,
@@ -162,18 +172,75 @@ export const bookVulnerabilities = (now: number): ReadonlyArray<Vulnerability> =
     });
 
   return [
-    make(12, "Session cookie is sent without SameSite", "high", [8, 9]),
-    make(13, "Refresh token is written to the debug log", "medium", [8, 9], {
-      status: "dismissed",
-      dismissal: leadDismissal(now),
-      lastLeadDismissal: leadRecord(leadDismissal(now), null),
-    }),
-    make(14, "Origin check accepts any subdomain", "medium", [10]),
-    make(16, "Token form is cached by the browser", "low", [10], {
-      reopenedByUser: true,
-      lastLeadDismissal: leadRecord(leadDismissal(now, 20), before(now, 6)),
-    }),
-    make(15, "Upload response lacks nosniff", "low", [11]),
+    make(
+      12,
+      "Session cookie is sent without SameSite",
+      "high",
+      [8, 9],
+      [
+        "auth/session.ts",
+        24,
+        "The session cookie is set without SameSite, so other sites' forms send it along.",
+        "A page on another site posts to /account/email and changes the signed-in user's address.",
+      ]
+    ),
+    make(
+      13,
+      "Refresh token is written to the debug log",
+      "medium",
+      [8, 9],
+      [
+        "auth/refresh.ts",
+        41,
+        "The refresh handler logs the request body, refresh token included, at debug level.",
+        "Anyone who can read the debug log replays the token and stays signed in.",
+      ],
+      {
+        status: "dismissed",
+        dismissal: leadDismissal(now),
+        lastLeadDismissal: leadRecord(leadDismissal(now), null),
+      }
+    ),
+    make(
+      14,
+      "Origin check accepts any subdomain",
+      "medium",
+      [10],
+      [
+        "api/csrf.ts",
+        17,
+        "The origin check matches any host ending in the app's domain, a look-alike domain too.",
+        "A page on a look-alike domain passes the check and submits forms as the user.",
+      ]
+    ),
+    make(
+      16,
+      "Token form is cached by the browser",
+      "low",
+      [10],
+      [
+        "web/token.tsx",
+        58,
+        "The API token page is served without Cache-Control: no-store.",
+        "Someone at a shared computer opens the page from the browser's history and reads the token.",
+      ],
+      {
+        reopenedByUser: true,
+        lastLeadDismissal: leadRecord(leadDismissal(now, 20), before(now, 6)),
+      }
+    ),
+    make(
+      15,
+      "Upload response lacks nosniff",
+      "low",
+      [11],
+      [
+        "api/uploads/serve.ts",
+        33,
+        "Uploaded files are served without X-Content-Type-Options: nosniff.",
+        "A browser sniffs an uploaded text file as HTML and runs its script on the app's origin.",
+      ]
+    ),
   ];
 };
 

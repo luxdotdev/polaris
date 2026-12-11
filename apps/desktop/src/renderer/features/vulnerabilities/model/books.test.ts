@@ -1,6 +1,7 @@
 /** The picker's groups, a row's checkout, who a dismissal reads as, and a parted snapshot (ADR 0146). */
 import {
   Actor,
+  ConstellationId,
   Dismissal,
   ImportedDismissal,
   SweepId,
@@ -9,6 +10,8 @@ import {
   VulnerabilityFeedItem,
   VulnerabilityId,
   VulnerabilityList,
+  TaskId,
+  WorktreeId,
 } from "@polaris/protocol";
 import { expect, test } from "bun:test";
 import { Struct } from "effect";
@@ -18,6 +21,7 @@ import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
 import {
   bookId,
   checkoutName,
+  filterPicker,
   mergeListing,
   pickerGroups,
   selectionLabel,
@@ -219,4 +223,65 @@ test("a lead's dismissal the user reopened stays in the history: dismissed by th
     ],
     ["Reopened by you", ""],
   ]);
+});
+
+const removedBook = (n: number, constellationId: string, constellation: string) =>
+  new VulnerabilityBookSummary({
+    key: VulnerabilityBookKey.cases.Worktree.make({
+      worktreeId: WorktreeId.make(`wt-${n}`),
+      generation: 1,
+      identity: null,
+    }),
+    handle: "S-1",
+    state: "removed",
+    path: null,
+    branch: `fix/branch-${n}`,
+    origin: {
+      constellationId: ConstellationId.make(constellationId),
+      constellation,
+      taskId: TaskId.make("F1"),
+    },
+    removedAt: null,
+    open: { critical: 0, high: 1, medium: 0, low: 0 },
+    records: 1,
+    sweeps: 1,
+    lastSweepAt: null,
+  });
+
+test("two constellations with one name keep separate removed groups, each keyed apart", () => {
+  const groups = pickerGroups({
+    books: [removedBook(1, "c-a", "Harden sign-in"), removedBook(2, "c-b", "Harden sign-in")],
+    loops: [],
+  });
+
+  const removed = groups.filter((g) => g.heading === "Removed · Harden sign-in");
+
+  expect(removed.map((g) => g.entries.length)).toEqual([1, 1]);
+  expect(new Set(groups.map((g) => g.key)).size).toBe(groups.length);
+});
+
+test("the picker filters by every word, renders at most its cap, and counts the matches it left out", () => {
+  const books = Array.from({ length: 250 }, (_, n) => removedBook(n, "c-a", "Harden sign-in"));
+  const groups = pickerGroups({ books, loops: [] });
+
+  const capped = filterPicker(groups, "", 200);
+
+  expect(capped.groups.flatMap((g) => g.entries)).toHaveLength(200);
+  expect(capped.hidden).toBe(51);
+
+  const narrowed = filterPicker(groups, "branch-24 harden", 200);
+
+  expect(narrowed.groups.flatMap((g) => g.entries).map((e) => e.id)).toHaveLength(11);
+  expect(narrowed.hidden).toBe(0);
+  expect(filterPicker(groups, "nothing-like-this", 200).groups).toEqual([]);
+});
+
+test("the books fixture is synthetic: no home directory of a real user, and each record its own finding", () => {
+  const paths = fixture.books.books.map((b) => b.path ?? "");
+
+  expect(paths.filter((p) => p.startsWith("/Users/"))).toEqual([]);
+
+  const own = fixture.records.vulnerabilities.filter((v) => /^V-1[2-6]$/.test(v.id));
+
+  expect(new Set(own.map((v) => v.description)).size).toBe(own.length);
 });

@@ -47,8 +47,15 @@ export const scopeOf = (
 /** One book or Loop, not the whole Workspace: its empty and failed states offer all checkouts. */
 export const isNarrowed = (scope: BookScope) => scope !== "legacy" && scope !== "all";
 
-export const isBookEmpty = (book: VulnerabilityBook) =>
+const holdsNothing = (book: VulnerabilityBook) =>
   book.vulnerabilities.length === 0 && book.sweeps.length === 0;
+
+/** A parted snapshot whose parts so far hold nothing: nothing is known yet (ADR 0146). */
+const isWaiting = (book: VulnerabilityBook) => holdsNothing(book) && book.partsRemaining > 0;
+
+/** Nothing recorded, and no snapshot part still to come. */
+export const isBookEmpty = (book: VulnerabilityBook) =>
+  holdsNothing(book) && book.partsRemaining === 0;
 
 /** The last book known to `resource`, kept while Away or Failed so the user doesn't lose context. */
 export const bookOf = (resource: VulnerabilitiesResource): VulnerabilityBook | null =>
@@ -121,13 +128,16 @@ export const vulnerabilitiesViewOf = ({
   ResourceView.$match(resource, {
     Loading: () => VulnerabilitiesWorkbenchView.Loading(),
     Empty: () => emptyOf(scope, Option.none(), Option.none()),
-    Ready: ({ value }) => fromBook(value, tab, scope, Option.none(), Option.none()),
+    Ready: ({ value }) =>
+      isWaiting(value)
+        ? VulnerabilitiesWorkbenchView.Loading()
+        : fromBook(value, tab, scope, Option.none(), Option.none()),
     Failed: ({ error, last }) =>
-      Option.isNone(last)
+      Option.isNone(last) || isWaiting(last.value)
         ? VulnerabilitiesWorkbenchView.FailedEmpty({ error, scope })
         : fromBook(last.value, tab, scope, Option.none(), Option.some(error)),
     Away: ({ connection, last }) =>
-      Option.isNone(last)
+      Option.isNone(last) || isWaiting(last.value)
         ? VulnerabilitiesWorkbenchView.AwayEmpty({ connection })
         : fromBook(last.value, tab, scope, Option.some(connection), Option.none()),
   });

@@ -282,28 +282,39 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
   </div>
 );
 
-/** What the Lead dismissed to reach the count (ADR 0146): each record, its reason and note. */
+/** What the Lead dismissed to reach the count (ADR 0146), in the lane under the reading. */
 const LeadDismissed = ({ list }: { readonly list: LeadDismissedList }) => (
-  <div className="flex min-w-0 flex-col gap-0.5 py-0.5" data-testid="loop-lead-dismissed">
-    <span className="text-caption text-text-subtle">
-      Dismissed by the lead · {list.entries.length + list.more}
-    </span>
-    {list.entries.map((e) => (
-      <span key={e.id} className="text-caption text-text-default flex min-w-0 items-center gap-1.5">
-        <SeverityBadge severity={e.severity} />
-        <span className="text-text-subtle shrink-0 font-mono">{e.id}</span>
-        <span className="shrink-0">{e.reason}</span>
-        <span className="text-text-subtle min-w-0 truncate" title={e.note}>
-          {e.note}
-        </span>
-        {e.reopened ? <span className="text-text-subtle shrink-0">· reopened by you</span> : null}
-      </span>
-    ))}
-    {list.more > 0 ? (
+  <div className="flex min-w-0 gap-3">
+    <LaneSpacer />
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5" data-testid="loop-lead-dismissed">
       <span className="text-caption text-text-subtle">
-        and {list.more} more · the full list is in Vulnerabilities
+        Dismissed by the lead ·{" "}
+        <span className="tabular" data-testid="loop-lead-dismissed-count">
+          {list.entries.length + list.more}
+        </span>
       </span>
-    ) : null}
+      {list.entries.map((e) => (
+        <span
+          key={e.id}
+          className="text-caption text-text-default flex min-w-0 items-center gap-1.5"
+        >
+          <SeverityBadge severity={e.severity} />
+          <span className="text-text-subtle shrink-0 font-mono">{e.id}</span>
+          <span className="shrink-0">{e.reason}</span>
+          <span className="text-text-subtle min-w-0 truncate" title={e.note}>
+            {e.note}
+          </span>
+          {e.reopened ? <span className="text-text-subtle shrink-0">· reopened by you</span> : null}
+        </span>
+      ))}
+      {list.more > 0 ? (
+        <span className="text-caption text-text-subtle">
+          and <span className="tabular">{list.more}</span> more · the full list is in
+          Vulnerabilities
+        </span>
+      ) : null}
+    </div>
+    <span className="w-6 shrink-0" />
   </div>
 );
 
