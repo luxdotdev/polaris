@@ -29,46 +29,48 @@ const pairing = (model: ReadModel, sessionId: SessionId) =>
 /** A Subagent's chain of parents ends within this many links; a longer one is treated as unknown. */
 const MAX_DEPTH = 8;
 
-/** The top of a session's Subagent chain; null when a link is not on this Host, or it loops. */
-const rootOf = (model: ReadModel, sessionId: SessionId): SessionId | null => {
+/**
+ * A session and its Subagent parents, nearest first; null when a link is not on this Host, the
+ * chain is longer than `MAX_DEPTH` links, or it loops.
+ */
+const chainOf = (model: ReadModel, sessionId: SessionId): ReadonlyArray<SessionId> | null => {
+  const chain: Array<SessionId> = [];
   let current = sessionId;
 
   for (let depth = 0; depth <= MAX_DEPTH; depth++) {
     const session = model.sessions.get(current)?.session;
 
-    if (session === undefined) return null;
+    if (session === undefined || chain.includes(current)) return null;
+    chain.push(current);
     const parent = session.subagent?.parentSessionId;
 
-    if (parent === undefined) return current;
+    if (parent === undefined) return chain;
     current = parent;
   }
 
   return null;
 };
 
+/** Confined when any link of the chain is a running pair, or the chain can't be followed. */
 export const crossBookAccess = (model: ReadModel, sessionId: SessionId): CrossBookAccess => {
-  const root = rootOf(model, sessionId);
+  const chain = chainOf(model, sessionId);
 
-  if (root === null || pairing(model, root)) return CrossBookAccess.Confined();
+  if (chain === null || chain.some((link) => pairing(model, link)))
+    return CrossBookAccess.Confined();
   const running = runningRounds(model.constellations);
 
   return CrossBookAccess.Open({ held: running.sweep, heldContribution: running.contribution });
 };
 
 /**
- * The session whose paired-Sweep visibility `sessionId` reads and writes with: the top of its
- * Subagent chain, so a Subagent under a pair is the pair. A chain that leaves this Host stops at
- * its last known link; a session the Host doesn't hold is itself (callers refuse it as NotFound).
+ * The session whose paired-Sweep visibility `sessionId` reads and writes with: the nearest
+ * running pair in its Subagent chain, else the chain's top. A chain this Host can't follow
+ * (a parent it doesn't hold, too long, a loop) gives the session itself, and is confined.
  */
 export const visibilitySession = (model: ReadModel, sessionId: SessionId): SessionId => {
-  let current = sessionId;
+  const chain = chainOf(model, sessionId);
 
-  for (let depth = 0; depth < MAX_DEPTH; depth++) {
-    const parent = model.sessions.get(current)?.session.subagent?.parentSessionId;
+  if (chain === null) return sessionId;
 
-    if (parent === undefined) return current;
-    current = parent;
-  }
-
-  return current;
+  return chain.find((link) => pairing(model, link)) ?? chain.at(-1) ?? sessionId;
 };

@@ -215,3 +215,42 @@ test("a legacy write a pair made in a published Round stays readable once the pa
     roundTwo: legacy(minute(25)),
   }).toEqual({ roundOne: false, between: true, roundTwo: true });
 });
+
+type Model = Awaited<ReturnType<typeof modelAt>>;
+
+/** `model` with these sessions added or replaced, each a Subagent of the parent given. */
+const withSubagents = (model: Model, links: ReadonlyArray<readonly [SessionId, SessionId]>) => {
+  const sessions = new Map(model.sessions);
+  const entry = model.sessions.get(LEAD)!;
+
+  for (const [id, parent] of links) sessions.set(id, { ...entry, session: subagentOf(id, parent) });
+
+  return { ...model, sessions };
+};
+
+test("a running pair anywhere in a Subagent chain confines it, and a chain the Host can't follow fails closed", async () => {
+  const running = await modelAt(loopedReview(2).events);
+  const loopA = SessionId.make("loop-a");
+  const loopB = SessionId.make("loop-b");
+  const deep = Array.from({ length: 10 }, (_, i) => SessionId.make(`deep-${i}`));
+
+  const model = withSubagents(running, [
+    [ONE, LEAD],
+    [loopA, loopB],
+    [loopB, loopA],
+    ...deep.map((id, i) => [id, deep[i + 1] ?? LEAD] as const),
+  ]);
+
+  const cases = [ONE, SUB, ORPHAN, loopA, deep[0]!, LEAD_SUB];
+
+  expect(
+    cases.map((id) => [crossBookAccess(model, id)._tag, visibilitySession(model, id)])
+  ).toEqual([
+    ["Confined", ONE],
+    ["Confined", ONE],
+    ["Confined", ORPHAN],
+    ["Confined", loopA],
+    ["Confined", deep[0]],
+    ["Open", LEAD],
+  ]);
+});
