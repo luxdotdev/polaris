@@ -1,6 +1,7 @@
 /**
  * The Profile's states before it has a flame chart (DESIGN.md, Traces → Profile; Paper P3):
- * recording, reading over skeleton rows that hold the layout, and failed with its cause and fix.
+ * recording, reading over skeleton rows that hold the layout, the Host away, and failed with its
+ * cause and fix.
  */
 import type { ReactNode } from "react";
 
@@ -113,4 +114,12 @@ export const Reading = ({
       ))}
     </div>
   </div>
+);
+
+/** A read that waits for the Host: nothing failed, so no failed glyph. */
+export const Away = ({ host }: { readonly host: string }) => (
+  <Centered testId="profile-away">
+    <p className="text-text-default text-[13px] leading-[18px]">{`${host} isn’t connected`}</p>
+    <p className="text-caption text-text-subtle">The profile is read once it reconnects.</p>
+  </Centered>
 );

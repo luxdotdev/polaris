@@ -4,12 +4,13 @@
  */
 import type { AgentSession, DetectedTraceExporter, SessionPlacement } from "@polaris/protocol";
 import { Button } from "@polaris/ui";
-import { useState } from "react";
 import { useShellActions } from "../../../../shell/hooks.ts";
 import { fixedExporterPrompt } from "../../model/agentSetup.ts";
 import { FIXED_EXPORTER_CHANGE } from "../../model/setup.ts";
 import { exporterLocation, fixedExporterLead, fixedExporterTitle } from "../../settings/model.ts";
 import { type Asked, askAgent } from "./actions.ts";
+import { runAsk, useSetupAgentView } from "./agentActions.ts";
+import { AskLine } from "./agentView.ts";
 import { Copyable, Lead } from "./parts.tsx";
 
 const ASKED: Readonly<Record<Asked["kind"], string>> = {
@@ -59,16 +60,14 @@ export const FixedExporterCard = ({
   readonly onDismiss: () => void;
 }) => {
   const { selectSession } = useShellActions();
-  const [asked, setAsked] = useState<Asked | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { key, view } = useSetupAgentView(hostKey, session);
+  const asked = AskLine.$is("Outcome")(view.ask) ? view.ask.outcome : null;
 
-  const ask = async () => {
+  const ask = () => {
     if (session === null || placement === null) return;
-    setBusy(true);
-    setAsked(
-      await askAgent({ hostKey, workspaceId, session, placement }, fixedExporterPrompt(exporters))
-    );
-    setBusy(false);
+    const place = { hostKey, workspaceId, session, placement };
+
+    void runAsk(key, () => askAgent(place, fixedExporterPrompt(exporters)));
   };
 
   return (
@@ -81,8 +80,8 @@ export const FixedExporterCard = ({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          disabled={busy || session === null || placement === null}
-          onClick={() => void ask()}
+          disabled={view.busy || session === null || placement === null}
+          onClick={ask}
         >
           Ask an agent to make this change
         </Button>
@@ -95,7 +94,11 @@ export const FixedExporterCard = ({
       </Button>
       {asked === null ? null : (
         <div className="flex items-center gap-2" role="status" data-testid="traces-fixed-asked">
-          <p className="text-caption text-text-subtle min-w-0 flex-1">{ASKED[asked.kind]}</p>
+          <p className="text-caption text-text-subtle min-w-0 flex-1">
+            {asked.kind === "failed"
+              ? `Couldn’t hand the change to the agent: ${asked.message}`
+              : ASKED[asked.kind]}
+          </p>
           {asked.kind === "started" ? (
             <Button
               variant="ghost"

@@ -11,6 +11,7 @@ import type { SetupState } from "../../model/setup.ts";
 import { mountApp } from "../../settings/app.testing.tsx";
 import { FRESH_SETTINGS, SIGHTLINE_SETTINGS } from "../../settings/fixtures.ts";
 import { tracesSettingsTarget } from "../../settings/focus.ts";
+import { clearSetupAgents } from "./agentActions.ts";
 import { TracesSetup } from "./TracesSetup.tsx";
 import { dismissedFixedCards, useSetupPlace } from "./useSetupPlace.ts";
 
@@ -20,6 +21,7 @@ beforeEach(() => {
   fake = installFakeBridge();
   tracesSettingsTarget.setState(null, true);
   dismissedFixedCards.setState(new Set(), true);
+  clearSetupAgents();
 });
 
 afterEach(() => {

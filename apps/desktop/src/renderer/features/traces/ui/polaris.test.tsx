@@ -181,3 +181,48 @@ test("without an override, the Polaris switch follows the Desktop App's watched 
 
   expect(await screen.findByTestId("traces-polaris-switch")).toBeTruthy();
 });
+
+test("switching to Self-Traces never lists the checkout's traces under the self scope (14-17)", async () => {
+  const fake = scopedApi();
+
+  const stalled: TracesApi = {
+    ...fake.api,
+    watch: (at, filter, on) =>
+      at.scope === "self" ? () => undefined : fake.api.watch(at, filter, on),
+  };
+
+  mountWith(mode({ effective: true }), stalled);
+  await waitFor(() => expect(rowRoots()).toEqual([CHECKOUT_TRACE.id]));
+
+  fireEvent.click(within(screen.getByTestId("traces-polaris-switch")).getByRole("switch"));
+
+  expect(screen.queryAllByTestId("traces-row")).toHaveLength(0);
+  expect(screen.getByTestId("traces-sidebar-reading")).toBeTruthy();
+});
+
+test("with no Self-Traces yet, the main area says so in Polaris's words, not the checkout's", async () => {
+  mountWith(mode({ effective: true }), scopedApi([CHECKOUT_TRACE], []).api);
+  await screen.findAllByTestId("traces-row");
+  fireEvent.click(within(screen.getByTestId("traces-polaris-switch")).getByRole("switch"));
+
+  await waitFor(() =>
+    expect(screen.getByTestId("traces-main").textContent).toContain("No self-traces yet")
+  );
+  expect(screen.getByTestId("traces-main").textContent).not.toContain("checkout");
+});
+
+test("while the Self-Traces are read, the main area says it is reading, not 'choose a trace'", async () => {
+  const fake = scopedApi();
+
+  const stalled: TracesApi = {
+    ...fake.api,
+    watch: (at, filter, on) =>
+      at.scope === "self" ? () => undefined : fake.api.watch(at, filter, on),
+  };
+
+  mountWith(mode({ effective: true }), stalled);
+  await screen.findAllByTestId("traces-row");
+  fireEvent.click(within(screen.getByTestId("traces-polaris-switch")).getByRole("switch"));
+
+  expect(screen.getByTestId("traces-main").textContent).toContain("Reading traces…");
+});

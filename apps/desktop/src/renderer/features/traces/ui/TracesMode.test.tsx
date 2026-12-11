@@ -25,7 +25,11 @@ import { useTurnTraces } from "../output/useTurnTraces.ts";
 import { TraceList } from "./sidebar/TraceList.tsx";
 import { afterEach, expect, test } from "bun:test";
 import type { TracesSessionKey } from "../model/session.ts";
-import { selectProfile } from "../model/profile/store.ts";
+import { selectProfile, setProfileMaximized } from "../model/profile/store.ts";
+import { setMainView } from "../model/mainView.ts";
+import { onDraftChange, updateDraft } from "../../session/state.ts";
+import type { TracesApi } from "../data/api.ts";
+import { LEDGER_PROFILE } from "../preview/profiles.ts";
 import { selectSpan, selectTrace } from "../model/store.ts";
 import { fixtureTracesApi } from "../preview/fixtureApi.ts";
 import { BIG_TRACE, ERROR_TRACE, FIXTURE_DETAILS } from "../preview/fixtures.ts";
@@ -38,6 +42,8 @@ afterEach(() => {
   act(() => {
     selectTrace(AT, null);
     selectProfile(AT, null);
+    setProfileMaximized(AT, false);
+    setMainView(AT, "waterfall");
   });
 });
 
@@ -407,4 +413,98 @@ test("a Profile listed in a checkout with no traces takes the setup page's place
   expect(screen.queryByTestId("traces-setup-empty")).toBeNull();
   fireEvent.click(within(panel).getByRole("button", { name: "Close profile" }));
   expect(await screen.findByTestId("traces-setup-empty")).not.toBeNull();
+});
+
+// 14-16: which of setup, trace and Profile the main panel shows, and what ⌘L adds.
+
+/** A span of the big trace, selected for the span panel. */
+const RECALCULATE = "b30e4d1a7c2f9e05";
+
+const mountMode = (api: TracesApi) => {
+  const mounted = mountTraces(api);
+
+  mounted.commands.provide(() => ({ keys: ["mode.traces"] }));
+
+  return mounted;
+};
+
+/** Runs ⌘L and returns the draft it left. */
+const addToSession = (commands: ReturnType<typeof mountMode>["commands"]) => {
+  const drafts: Array<string> = [];
+
+  updateDraft(AT.hostKey, AT.sessionId, () => "");
+  const stop = onDraftChange((_key, draft) => drafts.push(draft));
+
+  act(() => {
+    commands.run("traces.addToSession");
+  });
+  stop();
+
+  return drafts.at(-1) ?? "";
+};
+
+test("a failed probe gives way to a trace opened from the sidebar's own list (14-16)", async () => {
+  const fake = scripted(() => FIXTURE_DETAILS);
+
+  fake.publish(() => listening(FIXTURE_DETAILS));
+
+  const probeFails: TracesApi = {
+    ...fake.api,
+    watch: (at, filter, on) => {
+      if (filter?.limit !== 1) return fake.api.watch(at, filter, on);
+      on.end?.({ code: "E-TRACES", message: "The probe broke" });
+
+      return () => undefined;
+    },
+  };
+
+  mountMode(probeFails);
+  await screen.findByTestId("traces-setup-failed");
+  fireEvent.click((await screen.findAllByTestId("traces-row"))[0] ?? document.body);
+
+  expect(await screen.findByTestId("waterfall")).toBeTruthy();
+  expect(screen.queryByTestId("traces-setup-failed")).toBeNull();
+});
+
+test("under a Profile in the main area, ⌘L adds the Profile, not the hidden trace", async () => {
+  const { commands } = mountMode(fixtureTracesApi("traces"));
+
+  act(() => selectTrace(AT, BIG_TRACE.id));
+  await screen.findByTestId("trace-bar");
+  act(() => {
+    selectProfile(AT, LEDGER_PROFILE);
+    setProfileMaximized(AT, true);
+  });
+  await screen.findByTestId("profile-add-to-session");
+
+  expect(addToSession(commands)).toStartWith("Profile `prof-ledger-api-12`");
+});
+
+test("on the service map, ⌘L adds the trace without the span the map doesn't show", async () => {
+  const { commands } = mountMode(fixtureTracesApi("traces"));
+
+  act(() => {
+    selectTrace(AT, BIG_TRACE.id);
+    selectSpan(AT, RECALCULATE);
+  });
+  await screen.findByTestId("span-panel");
+  act(() => setMainView(AT, "map"));
+
+  const draft = addToSession(commands);
+
+  expect(draft).toContain(BIG_TRACE.id.slice(0, 8));
+  expect(draft).not.toContain(RECALCULATE);
+});
+
+test("a Profile opened over setup shows, whatever trace was selected before", async () => {
+  mountMode(scripted(() => []).api);
+  await screen.findByTestId("traces-setup-empty");
+
+  act(() => {
+    selectTrace(AT, BIG_TRACE.id);
+    selectProfile(AT, LEDGER_PROFILE);
+  });
+
+  expect((await screen.findByTestId("profile-panel")).dataset["place"]).toBe("main");
+  expect(screen.queryByTestId("traces-setup-empty")).toBeNull();
 });
