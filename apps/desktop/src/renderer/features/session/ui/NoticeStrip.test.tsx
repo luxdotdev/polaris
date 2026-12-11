@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ApprovalRequest, SubagentId } from "@polaris/protocol";
+import { ApprovalRequest, ScheduleId, SubagentId } from "@polaris/protocol";
 import { subagentMoon } from "@polaris/ui";
 import { afterEach, describe, expect, test } from "bun:test";
 import { approval } from "../../../store/fixtures.testing.ts";
@@ -332,5 +332,54 @@ describe("usage running low in the notice strip", () => {
 
     expect(within(usageRow()).getByText("Switch model")).not.toBeNull();
     expect(within(usageRow()).queryByLabelText("Close")).toBeNull();
+  });
+});
+
+describe("the scheduled row", () => {
+  const entries = [
+    {
+      id: ScheduleId.make("sch-1"),
+      label: "Today 15:00",
+      message: "Check the deploy finished",
+      nextFiringAt: "2026-12-10T20:00:00.000Z",
+      zone: "America/New_York",
+    },
+    {
+      id: ScheduleId.make("sch-2"),
+      label: "Weekdays 9:00",
+      message: "Summarize overnight failures",
+      nextFiringAt: "2026-12-11T14:00:00.000Z",
+      zone: "America/New_York",
+    },
+  ];
+
+  test("reads the count and the next time, and unfolds one row each whose cancel names it", () => {
+    const cancelled: Array<string> = [];
+
+    render(
+      <NoticeStrip
+        harness="claude"
+        notices={notices({ ...quiet, scheduled: { entries, next: "next today at 15:00" } })}
+        onUnqueue={() => undefined}
+        working={undefined}
+        onCancelSchedule={(id) => cancelled.push(id)}
+        onCompact={null}
+        onDismissContext={() => undefined}
+        onSwitchModel={() => undefined}
+      />
+    );
+
+    expect(screen.getByTestId("notice-scheduled").textContent).toContain(
+      "2 scheduled· next today at 15:00"
+    );
+    expect(screen.queryByTestId("scheduled-turns")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("notice-more"));
+    fireEvent.click(screen.getByLabelText("Cancel the schedule “Weekdays 9:00”"));
+
+    expect(screen.getByTestId("scheduled-turns").textContent).toContain(
+      "Check the deploy finished"
+    );
+    expect(cancelled).toEqual(["sch-2"]);
   });
 });
