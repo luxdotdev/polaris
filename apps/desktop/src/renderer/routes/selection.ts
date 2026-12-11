@@ -21,7 +21,8 @@ export type SidebarView = "sessions" | "needs-you";
 /** The Sessions section's order: by Session State tier (Active) or newest first. */
 export type SessionSort = "active" | "newest";
 
-export type Pane = "session" | "new-session";
+/** "new-schedule" is the New schedule page (features/schedule), a sibling of New session. */
+export type Pane = "session" | "new-session" | "new-schedule";
 
 /** The Settings pages (DESIGN.md, Settings); features/machines fills "hosts". */
 export type SettingsSection =
@@ -251,7 +252,7 @@ export const resolveSelection = (raw: ResolveInput): Selection => {
   const shared = nav.pane === "session" ? nav.shared : null;
 
   const sessionId =
-    hostKey === null || nav.pane === "new-session" || shared !== null
+    hostKey === null || nav.pane !== "session" || shared !== null
       ? null
       : pickSession(input, hostKey, workspaceId);
 

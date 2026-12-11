@@ -72,6 +72,7 @@ import {
   VulnerabilitiesRequestInputs,
   VulnerabilitiesSubscriptionInputs,
 } from "./vulnerabilitiesContract.ts";
+import { SchedulesRequestInputs, SchedulesSubscriptionInputs } from "./schedulesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
 import { SessionRequestInputs } from "./sessionContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
@@ -701,6 +702,7 @@ export const RequestInputs = {
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
   ...VulnerabilitiesRequestInputs,
+  ...SchedulesRequestInputs,
   ...ExposureRequestInputs,
 } as const;
 
@@ -774,6 +776,7 @@ export const SubscriptionInputs = {
   ...RequestsSubscriptionInputs,
   ...ComputerUseSubscriptionInputs,
   ...VulnerabilitiesSubscriptionInputs,
+  ...SchedulesSubscriptionInputs,
   ...ExposureSubscriptionInputs,
   /** One Constellation's stream (`constellation.subscribe`): Snapshot, Synchronized, then events. */
   constellation: Schema.Struct({

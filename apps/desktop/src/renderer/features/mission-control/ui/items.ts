@@ -2,13 +2,14 @@
  * Mission Control's rows, built from the store across every Host: sessions (workers left out,
  * ENG-586), each Constellation's Lead, Workspaces, Hosts and the registry's places.
  */
-import { isWorkerSession, type SessionState } from "@polaris/protocol";
+import { isWorkerSession, type Schedule, type SessionState } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import type { ViewId } from "../../../../shared/views.ts";
 import { recentKey } from "../../../routes/selection.ts";
 import { activeSessions, needsYou } from "../../../routes/topBar.ts";
 import type { HostModel, SessionEntry } from "../../../store/hostModel.ts";
 import type { ConstellationView } from "../../constellation/model/index.ts";
+import { ruleWords } from "../../schedule/index.ts";
 import { leadItem, workerSessionIds } from "../model/lead.ts";
 import type {
   LeadItem,
@@ -26,12 +27,21 @@ export interface ItemSources {
   readonly visibleViews: ReadonlyArray<ViewId>;
   readonly hostKey: string | null;
   readonly registry?: PlaceRegistry;
+  /** Each Host's Schedules (features/schedule), found by message and rule. */
+  readonly schedules?: Readonly<Record<string, ReadonlyArray<Schedule>>>;
+  readonly now?: Date;
 }
 
 /** A Workspace or a Host is a place on one Host; its id says which, for `open.ts`. */
 export const WORKSPACE_PLACE = "workspace";
 
 export const HOST_PLACE = "host";
+
+/** `schedule:<workspaceId>:<scheduleId>`: opens the New schedule page with it loaded. */
+export const SCHEDULE_PLACE = "schedule";
+
+/** A paused Schedule's alias and its meta lane's word. */
+export const PAUSED_ALIAS = "paused";
 
 /** A hidden Workspace's alias and its meta lane's word (DESIGN.md, Workspaces: hidden). */
 export const HIDDEN_ALIAS = "hidden";
@@ -108,6 +118,33 @@ const hostItem = (host: HostView): PlaceItem => ({
   hostKey: host.key,
 });
 
+/** Aliases: the Workspace, the rule's label and reading, "schedule", and "paused" when it is. */
+const scheduleItems = (
+  host: HostView,
+  model: HostModel,
+  schedules: ReadonlyArray<Schedule>,
+  now: Date
+): ReadonlyArray<PlaceItem> =>
+  schedules.map((schedule) => {
+    const words = ruleWords(schedule.rule, schedule.zone, now);
+    const workspace = model.workspaces.get(schedule.workspaceId)?.name ?? "";
+
+    return {
+      kind: "place",
+      id: `schedule\u0000${host.key}\u0000${schedule.id}`,
+      placeId: `${SCHEDULE_PLACE}:${schedule.workspaceId}:${schedule.id}`,
+      title: schedule.message.split("\n")[0]?.trim() || "Schedule",
+      aliases: [
+        workspace,
+        words.label,
+        words.reading,
+        "schedule",
+        ...(schedule.state === "paused" ? [PAUSED_ALIAS] : []),
+      ],
+      hostKey: host.key,
+    };
+  });
+
 /** A worker, or a Task's session whose worktree setup ran before any Attempt held it (ENG-586). */
 const isTaskSession = (entry: SessionEntry) =>
   isWorkerSession(entry.session) || entry.session.worktreeSetup != null;
@@ -116,7 +153,8 @@ const hostRows = (
   host: HostView,
   model: HostModel,
   views: ReadonlyArray<ConstellationView>,
-  workers: ReadonlySet<string>
+  workers: ReadonlySet<string>,
+  schedules: ReadonlyArray<PlaceItem>
 ): ReadonlyArray<MissionItem> => {
   const leads = views.flatMap((view) => leadItem(host.key, view, model.sessions) ?? []);
   const leading = new Set(leads.map((lead: LeadItem) => String(lead.sessionId)));
@@ -129,7 +167,7 @@ const hostRows = (
     })
     .map((entry) => sessionItem(host, model, entry));
 
-  return [...leads, ...sessions, ...workspaceItems(host, model), hostItem(host)];
+  return [...leads, ...sessions, ...workspaceItems(host, model), ...schedules, hostItem(host)];
 };
 
 /** Every row Mission Control can show, before sections or ranking pick and order them. */
@@ -144,7 +182,14 @@ export const missionItems = (sources: ItemSources): ReadonlyArray<MissionItem> =
     // Offline or not yet loaded: no sessions to list, but the Host stays reachable.
     if (model === undefined) return [hostItem(host)];
 
-    return hostRows(host, model, sources.constellations[host.key] ?? [], workers);
+    const schedules = scheduleItems(
+      host,
+      model,
+      sources.schedules?.[host.key] ?? [],
+      sources.now ?? new Date()
+    );
+
+    return hostRows(host, model, sources.constellations[host.key] ?? [], workers, schedules);
   });
 
   const places = visiblePlaces(registry, {

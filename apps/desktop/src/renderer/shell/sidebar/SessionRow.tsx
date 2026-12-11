@@ -22,6 +22,7 @@ import { SharedTitle } from "../../features/sharing/index.ts";
 import { RenameField, SessionMenu, useRenaming } from "../../features/sessions/ui/SessionMenu.tsx";
 import type { SessionEntry } from "../../store/hostModel.ts";
 import { needsYou, shownState } from "../../routes/topBar.ts";
+import { ScheduleLine } from "../../features/schedule/index.ts";
 import { activityOf, age, sessionLine, sessionStateLabel } from "../copy.ts";
 import { SessionGlyph, SessionTile } from "../glyphs.tsx";
 import { sessionKey } from "../../store/store.ts";
@@ -220,7 +221,11 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
                 </SharedTitle>
               )
             }
-            description={sessionLine(entry, activity, waiting)}
+            description={
+              <ScheduleLine hostKey={hostKey} starter={session.starter}>
+                {sessionLine(entry, activity, waiting)}
+              </ScheduleLine>
+            }
             meta={
               <span
                 data-testid="row-state"
