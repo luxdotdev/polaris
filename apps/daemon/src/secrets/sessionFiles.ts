@@ -168,17 +168,42 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       )
     );
 
+  const track = (sessionId: SessionId, path: string, value: string) => {
+    const paths = live.get(sessionId) ?? new Map<string, string>();
+    paths.set(path, value);
+    live.set(sessionId, paths);
+  };
+
   const arm = (sessionId: SessionId, path: string, value: string, remainingMs: number) =>
     Effect.suspend(() => {
-      const paths = live.get(sessionId) ?? new Map<string, string>();
-      paths.set(path, value);
-      live.set(sessionId, paths);
+      track(sessionId, path, value);
 
       return Effect.sleep(Duration.millis(Math.max(0, remainingMs))).pipe(
         Effect.andThen(discard(path)),
         Effect.forkIn(scope),
         Effect.asVoid
       );
+    });
+
+  /**
+   * One file found on start. An expired or partly written one is deleted before start-up returns;
+   * if that fails it stays redacted and is retried. A live one is re-armed.
+   */
+  const sweepFile = (sessionId: SessionId, dir: string, file: string) =>
+    Effect.gen(function* () {
+      const path = join(dir, file);
+      const info = yield* Effect.promise(() => stat(path).catch(() => null));
+
+      if (info === null || !info.isFile()) return yield* removeQuietly(path);
+
+      const remaining = file.endsWith(".tmp") ? 0 : info.mtimeMs + ttlMs - now();
+      const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
+
+      if (value === null) return yield* removeQuietly(path);
+
+      if (remaining > 0) return yield* arm(sessionId, path, value, remaining);
+      track(sessionId, path, value);
+      yield* discard(path);
     });
 
   // Sweep: delete what expired while the Daemon was down; re-arm the rest.
@@ -195,22 +220,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
 
     const files = yield* Effect.promise(() => readdir(dir).catch(() => []));
 
-    for (const file of files) {
-      const path = join(dir, file);
-      const info = yield* Effect.promise(() => stat(path).catch(() => null));
-
-      if (info === null || !info.isFile()) {
-        yield* removeQuietly(path);
-        continue;
-      }
-
-      // An expired or partly written file is still armed, so it stays redacted until it is gone.
-      const remaining = file.endsWith(".tmp") ? 0 : info.mtimeMs + ttlMs - now();
-      const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
-
-      if (value === null) yield* removeQuietly(path);
-      else yield* arm(sessionId, path, value, remaining);
-    }
+    for (const file of files) yield* sweepFile(sessionId, dir, file);
   }
 
   /** The redaction for the live secrets, rebuilt only when they change. */

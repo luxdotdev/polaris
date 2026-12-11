@@ -342,17 +342,17 @@ test.skipIf(!posixWritable)(
     utimesSync(join(segment, "old"), dayAgo, dayAgo);
     chmodSync(segment, 0o500);
 
-    const held = await run(
+    // Start-up returns after the first delete failed, with the retry armed.
+    const [stuck, held] = await run(
       Effect.gen(function* () {
         const files = yield* sessionSecretFiles(dir, { retryMs: 60_000 });
-        yield* Effect.sleep("30 millis");
 
-        return files.redactText(VALUE);
+        return [existsSync(join(segment, "old")), files.redactText(VALUE)] as const;
       })
     );
 
     chmodSync(segment, 0o700);
-    expect(held).toBe("[secret]");
+    expect([stuck, held]).toEqual([true, "[secret]"]);
   }
 );
 
