@@ -89,7 +89,7 @@ afterEach(() => {
 
 const A_BYTES = new Uint8Array([0xa]);
 
-const frameOf = (bytes: Uint8Array) =>
+const frameOf = (bytes: Uint8Array<ArrayBuffer>) =>
   PreviewFeedItem.Frame({ image: image("2026-12-11T10:00:00.000Z", bytes) });
 
 test("another session in the same view never paints the last one's frame", async () => {

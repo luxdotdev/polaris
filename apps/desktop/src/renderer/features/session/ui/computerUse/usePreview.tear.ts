@@ -31,7 +31,7 @@ interface App {
   readonly painters: Array<Painter>;
   readonly held: Array<(result: Still | Promise<Still>) => void>;
   readonly bridge: ReturnType<typeof installFakeBridge>;
-  readonly show: (s: Session, refresh: number) => void;
+  show: (s: Session, refresh: number) => void;
   shown: SessionPreview | null;
   frames: number;
 }
