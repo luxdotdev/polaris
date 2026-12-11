@@ -37,12 +37,21 @@ export const pictureOf = ({ state, status, painted, host }: PictureInput): Pictu
   return PictureView.NoFrame({ note: idle ?? "No frame yet", locked });
 };
 
-/** The kicker: WAITING until the first frame, else the state's own words; Starlight only while live. */
+/** The kicker: LIVE in Starlight only over a frame of a live run; never a frame's words without one. */
 export const kickerOf = (
   state: LiveState,
   picture: PictureView,
   age: string | null
 ): { readonly live: boolean; readonly text: string } =>
-  PictureView.$is("Waiting")(picture)
-    ? { live: false, text: "WAITING" }
-    : { live: state.kind === "live", text: stateKicker(state, age) };
+  PictureView.$match(picture, {
+    InUse: () => ({ live: false, text: stateKicker(state, age) }),
+    Waiting: () => ({ live: false, text: "WAITING" }),
+    Frame: () => ({ live: state.kind === "live", text: stateKicker(state, age) }),
+    NoFrame: () => ({ live: false, text: "NO FRAME" }),
+  });
+
+/** The window's title in the header: only over a frame of it. */
+export const windowTitleOf = (picture: PictureView, status: PreviewStatus): string | null =>
+  PictureView.$is("Frame")(picture) && status.kind === "frames"
+    ? (status.window?.title ?? null)
+    : null;
