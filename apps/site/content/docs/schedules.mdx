@@ -1,0 +1,98 @@
+Some work should start while you are away: look at last night's failing tests at 7:00, or check a deploy in two hours. A **schedule** is a saved message that a host's daemon sends at a set time, once or on a repeating rule. It runs with no desktop app open, and it survives a daemon restart.
+
+A schedule is one message, one time rule and one target. It is time-based only: nothing starts a schedule when a file changes or a pull request opens.
+
+<Callout kind="note" title="Desktop App and agents only, for now">
+  You make schedules in the Desktop App, and your agents make them through the Polaris MCP. The Mobile App does not make or list schedules yet.
+</Callout>
+
+## What a schedule is
+
+<Terms>
+  <Term name="Schedule">A saved message that a host's daemon sends at a set time, once or on a repeating rule. The host whose daemon fires it keeps it.</Term>
+  <Term name="Rule">When it fires: one moment, or a repeating rule such as "every Sunday at 12:00". A repeating rule runs until you cancel it, or until its optional end date.</Term>
+  <Term name="Target">What a firing does. From the app it always starts a new agent session in a workspace. An agent may also schedule a turn into its own agent session.</Term>
+  <Term name="Grace period">How late a missed time may still fire. One hour for a repeating rule, and unlimited for a one-off.</Term>
+</Terms>
+
+A firing is an ordinary turn. It gets checkpoints, review and notifications, and it stops at a plan limit like any other turn. A session that a schedule started has the starter "a schedule", and it counts against the schedule's own limit on running sessions.
+
+Every schedule can be paused, resumed, edited, cancelled, and run now.
+
+## Make a schedule in the Desktop App
+
+1. Open the workspace and click the alarm clock left of **+** in the workspace header. The **New schedule** page opens. It looks like the New session page.
+2. Pick the harness, model, permission mode and placement as you would for a new session. The schedule saves these start options.
+3. Write the message in the composer.
+4. Click the time phrase in the "Runs…" sentence. Before you set a time, it reads "Runs at a time you pick on…". The When popover opens.
+5. Type the time in plain words, such as "every sunday at noon", or pick a preset: In 1 hour, Tomorrow 9:00, Weekdays 9:00, Weekly.
+6. Check the reading Polaris shows back, such as "Sundays at 12:00 · next Dec 13 · New York time", and click **Schedule**.
+
+A small model turns your words into a rule once, and Polaris stores only the rule. No model reads anything when the schedule fires. If Polaris cannot read your words as a time, it says so, offers examples such as "tomorrow at 9", and keeps the button disabled. The model has its own host setting, `schedules.timeReader`, with the same automatic fallbacks as suggested replies. Read [Settings](/docs/settings).
+
+Under the harness cards, the "Scheduled in" list lists that workspace's schedules, with the rule, the message, and the next firing or "paused". Click a row to load it into the composer. The button then reads **Save**.
+
+Sessions that a schedule started are ordinary rows in the sidebar, with a small clock and the rule on the second line, such as "Sundays 12:00 · Ready".
+
+## Time rules and time zones
+
+- A rule is one moment, or a 5-field cron expression: minute, hour, day, month and weekday.
+- Each schedule stores a time zone. From the app it is your computer's zone, and for an agent it is the host's. "Sunday at noon" then follows daylight saving time. The daemon records every event in UTC.
+- A repeating rule fires at most every 5 minutes. A faster rule is refused with `E-SCHEDULE-TOO-OFTEN`.
+- A bad time, zone, end date or grace period is refused with `E-SCHEDULE-TIME`.
+
+## Missed and skipped firings
+
+Nothing wakes a sleeping computer. When a host is asleep or its daemon is down at the set time, the daemon notices when it next runs.
+
+- **Missed, within the grace period.** The schedule fires once, late. If several times were missed, they collapse into one firing, and the schedule's last firing says how many.
+- **Missed, past the grace period.** The firing is skipped and reported. It is never replayed.
+- **Overlap.** If the previous firing's session is still working when the next time comes, that occurrence is skipped and recorded.
+- **Three failures in a row.** Firings that fail to start, or that are refused, pause the schedule and notify you.
+- **A target that is gone.** If an agent scheduled a turn into its own session and that session is archived or deleted, the schedule pauses and notifies you. If that session is working, the message queues as a follow-up. If it is dormant, the message wakes it.
+
+## Agents and the `schedule` Grant
+
+An agent can make a schedule only with the `schedule` grant, which sits beside `start`, `turn` and `settings`. You allow it once, for the session, or for the workspace, as with any [approval](/docs/approvals).
+
+A firing may need an approval, but nobody is in a turn to answer it. So Polaris settles what a schedule may do when it is made:
+
+- An agent's schedule fires with the grants and permission mode its creator held at that moment, and never more.
+- If you revoked a grant since then, the firing is refused. A refused firing counts toward the three failures that pause the schedule.
+- A firing gets no pre-approved rules. An approval it runs into pends and notifies you, as in any turn.
+- An agent sees and changes only the schedules that it and the sessions that started it made, unless it holds the grant at workspace scope.
+- An agent's chain may hold at most 10 active schedules, set by the host setting `schedules.agentLimit`. Past that, the tool fails with `E-SCHEDULE-LIMIT`. Your own schedules are not counted.
+
+Agents also have their own scheduling tools, such as Claude Code's `CronCreate` and `ScheduleWakeup`. Polaris leaves them alone, but it steers agents to the Polaris tools, because those schedules are visible to you, outlive the harness, and you can cancel them.
+
+## The two MCP tools
+
+Agents on a local host get both tools. The remote catalog does not have them. Read [the MCP reference](/docs/mcp-reference) for every tool.
+
+### `schedules`
+
+Read-only. It lists the schedules the caller may see, with a short id such as `s3`, the rule, the target, and the next and last firing. It takes no input.
+
+### `schedule`
+
+Makes and manages schedules: create, change, pause, resume, cancel and run. It takes a `requestId`, so a retry makes one schedule. To make one, give a `message` and either `at` (an ISO time, or a relative time such as `in 2h`) or `cron`. `target` and `timezone` are optional. The workspace, harness, model and permission mode come from the calling session. A one-off targets the caller's own session by default, and a repeating rule starts a new session each time.
+
+A one-off, two hours from now, into the agent's own session:
+
+```json
+{ "message": "Check whether the deploy finished and report the result.", "at": "in 2h" }
+```
+
+A repeating rule, in a new session each Sunday at noon New York time:
+
+```json
+{
+  "message": "Summarize last week's merged pull requests.",
+  "cron": "0 12 * * 0",
+  "timezone": "America/New_York"
+}
+```
+
+The result repeats the time it resolved, so the agent can check it: "Scheduled s3: Sundays at 12:00 America/New_York, a new session in webapp. Next: Dec 13 12:00." It ends with how to cancel, `schedule {cancel: "s3"}`.
+
+A refusal comes with a fix. The codes are `E-NOT-GRANTED` (the agent lacks the grant), `E-SCHEDULE-TIME`, `E-SCHEDULE-TOO-OFTEN`, `E-SCHEDULE-LIMIT` and `E-SCHEDULE-UNKNOWN` (no schedule with that id that the caller may see).
