@@ -65,3 +65,13 @@ test("a change starts only from a view a read of this visit answered (V-341)", (
     walk.edges.some((e) => e.event.type === "change" && e.nextState.value === "changing")
   ).toBe(true);
 });
+
+test("a read in flight is never shown as the last read's failure: Retry shows Checking", () => {
+  for (const snapshot of walk.states) {
+    if (snapshot.value === "reading") expect(snapshot.context.readFailure).toBeNull();
+  }
+
+  expect(
+    walk.edges.some((e) => e.state.context.readFailure !== null && e.event.type === "read")
+  ).toBe(true);
+});

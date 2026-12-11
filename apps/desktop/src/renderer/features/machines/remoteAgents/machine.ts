@@ -103,7 +103,8 @@ export const remoteAgentsMachine = createMachine({
   states: {
     idle: {
       on: {
-        read: (args) => ({ target: "reading", context: begin(args) }),
+        // A read in flight shows Checking, not the last one's failure.
+        read: (args) => ({ target: "reading", context: { ...begin(args), readFailure: null } }),
         turnOn,
         change: (args) =>
           args.context.confirmed ? { target: "changing", context: begin(args) } : undefined,
