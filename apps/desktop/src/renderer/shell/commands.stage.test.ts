@@ -1,7 +1,7 @@
 import "../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../app/slots.tsx";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -18,7 +18,7 @@ globalThis.requestAnimationFrame ??= () => 0;
 
 /** A Host whose one session waits on an approval, so every session command has a target. */
 const asking = (id: string): HostModel => {
-  const model = hostModel([{ id: "w", sessions: [{ id, state: "working" }] }]);
+  const model = hostModel([{ id: "w", sessions: [{ id, state: "working" }] }, { id: "empty" }]);
   const entry = model.sessions.get(SessionId.make(id));
 
   if (entry === undefined) throw new Error("fixture has no session");
@@ -29,10 +29,11 @@ const asking = (id: string): HostModel => {
   };
 };
 
-const mount = () => {
+/** `hosts: false` mounts with no Host at all, the Setup stage's own case. */
+const mount = (hosts = true) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [hostView("local")],
+    hosts: hosts ? [hostView("local")] : [],
     sharedHosts: [{ ...hostView("shared:friend"), shared: true }],
     hostModels: { local: asking("mine"), "shared:friend": asking("theirs") },
   }));
@@ -68,20 +69,42 @@ const DOMAINS = {
   settings: [null, { section: "hosts", adding: false }],
   pane: ["session", "new-session", "new-schedule"],
   shared: [null, { hostKey: "shared:friend", sessionId: SessionId.make("theirs") }],
+  workspaceId: [WorkspaceId.make("w"), WorkspaceId.make("empty")],
+  sessionId: [SessionId.make("mine"), null],
 } as const;
 
 describe("shell commands reach only the session on stage (LA-H1)", () => {
   test("a session or approval command is enabled exactly when your own session is on stage", () => {
-    const { navigation, commands } = mount();
+    const reached = new Set<string>();
 
-    forEveryCombination(DOMAINS, (choice) => {
+    forEveryCombination({ ...DOMAINS, hosts: [true, false] }, ({ hosts, ...choice }) => {
+      const { navigation, commands } = mount(hosts);
+
       navigation.store.setState(choice);
-      const own = Stage.$is("Session")(stageOf(navigation.current()));
+      const stage = stageOf(navigation.current());
+      const own = Stage.$is("Session")(stage);
+
+      reached.add(stage._tag);
 
       for (const id of SESSION_COMMANDS) {
         expect([id, commands[id]?.enabled?.() ?? true]).toEqual([id, own]);
       }
+
+      navigation.dispose();
     });
+
+    // Every Stage is reached, so "exactly on Session" is checked against each of the others.
+    expect([...reached].toSorted()).toEqual([
+      "NewSchedule",
+      "NewSession",
+      "NoSession",
+      "Review",
+      "Session",
+      "Settings",
+      "Setup",
+      "Shared",
+      "View",
+    ]);
   });
 
   test("a mode's commands are on exactly while that mode's view is the stage", () => {
