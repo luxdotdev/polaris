@@ -14,10 +14,21 @@ const ids = (hosts: ReadonlyArray<Host>) => hosts.map((host) => host.hostId);
 /** A Keychain that records each write, and Hosts that revoke when the test says so. */
 const setup = (...linkedIds: ReadonlyArray<string>) => {
   const writes: Array<ReadonlyArray<string> | "forgotten"> = [];
+  const refusing = { writes: 0 };
+
+  // A locked Keychain refuses the next `refusing.writes` writes.
+  const write = async (entry: ReadonlyArray<string> | "forgotten") => {
+    if (refusing.writes > 0) {
+      refusing.writes -= 1;
+      throw new Error("errSecInteractionNotAllowed");
+    }
+
+    writes.push(entry);
+  };
 
   const linked = createLinkedHosts<Host>({
-    keep: async (hosts) => void writes.push(ids(hosts)),
-    forget: async () => void writes.push("forgotten"),
+    keep: (hosts) => write(ids(hosts)),
+    forget: () => write("forgotten"),
   });
 
   linked.loaded(hostsOf(...linkedIds));
@@ -43,10 +54,12 @@ const setup = (...linkedIds: ReadonlyArray<string>) => {
     };
   };
 
-  const unlink = (id: string) => unlinkLinked(linked, [], new Set([id]), revoke);
+  const unlink = (...targets: ReadonlyArray<string>) =>
+    unlinkLinked(linked, [], new Set(targets), revoke);
+
   const answer = (id: string, revoked: boolean) => answers.get(id)?.resolve(revoked);
 
-  return { linked, writes, unlink, answer };
+  return { linked, writes, refusing, answers, unlink, answer };
 };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -121,4 +134,88 @@ test("a link whose save fails puts back the entries it replaced", async () => {
 
   expect(failed).toBe("refused");
   expect(ids(linked.current())).toEqual(["a"]);
+});
+
+test("a Host linked again while its unlink waits keeps the new link and the keys", async () => {
+  const { linked, writes, unlink, answer } = setup("a");
+  const first = unlink("a");
+
+  await tick();
+  const fresh = { hostId: "a" };
+
+  await linked.add([fresh], async () => void writes.push(["a"]));
+  answer("a", true);
+  const { none } = await first;
+
+  expect(none).toBe(false);
+  expect(linked.current()).toEqual([fresh]);
+  expect(linked.current()[0]).toBe(fresh);
+  expect(writes).toEqual([["a"]]);
+});
+
+test("unlinking several Hosts drops only the links made before it, not one made since", async () => {
+  const { linked, writes, unlink, answer } = setup("a", "b", "c");
+  const pending = unlink("a", "b");
+
+  await tick();
+  const fresh = { hostId: "a" };
+
+  await linked.add([fresh], async () => void writes.push(["a", "b", "c"]));
+  answer("a", true);
+  answer("b", true);
+  const { none, revoked } = await pending;
+
+  expect(none).toBe(false);
+  expect([...revoked].sort()).toEqual(["a", "b"]);
+  expect(linked.current()).toEqual([{ hostId: "c" }, fresh]);
+  expect(writes.at(-1)).toEqual(["c", "a"]);
+});
+
+test("a refused Keychain write at the end of an unlink keeps the Host, and Unlink writes again", async () => {
+  const { linked, writes, refusing, answers, unlink, answer } = setup("a");
+
+  refusing.writes = 1;
+  const first = unlink("a");
+
+  await tick();
+  answer("a", true);
+
+  const failed = await first.then(
+    () => "unlinked",
+    () => "refused"
+  );
+
+  expect(failed).toBe("refused");
+  expect(ids(linked.current())).toEqual(["a"]);
+  expect(writes).toEqual([]);
+
+  answers.clear();
+  const again = await unlink("a");
+
+  // The Host revoked this iPhone already and isn't asked again; only the write is retried.
+  expect(answers.size).toBe(0);
+  expect(again.none).toBe(true);
+  expect([...again.revoked]).toEqual(["a"]);
+  expect(ids(linked.current())).toEqual([]);
+  expect(writes).toEqual(["forgotten"]);
+});
+
+test("a refused write that kept other Hosts puts the dropped one back for a retry", async () => {
+  const { linked, writes, refusing, answers, unlink, answer } = setup("a", "b");
+
+  refusing.writes = 1;
+  const first = unlink("a");
+
+  await tick();
+  answer("a", true);
+  await first.catch(() => undefined);
+
+  expect(ids(linked.current()).sort()).toEqual(["a", "b"]);
+
+  answers.clear();
+  const again = await unlink("a");
+
+  expect(answers.size).toBe(0);
+  expect(again.none).toBe(false);
+  expect(writes).toEqual([["b"]]);
 });
