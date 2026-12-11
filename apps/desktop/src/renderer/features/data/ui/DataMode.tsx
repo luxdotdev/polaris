@@ -5,10 +5,17 @@
  */
 import type { SessionId } from "@polaris/protocol";
 import { Button, EmptyState, Horizon, PixelServerIcon } from "@polaris/ui";
+import { Data } from "effect";
 import { useEffect } from "react";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useSelection } from "../../../shell/hooks.ts";
-import { useDataSources } from "../data/hooks.tsx";
+import {
+  SourceLookup,
+  sourceLookupOf,
+  type SourcesView,
+  sourcesIn,
+  useDataSourcesView,
+} from "../data/hooks.tsx";
 import { type DataSessionKey, openSqlTab, showDataSession, useDataTabs } from "../model/store.ts";
 import { ConnectionBar } from "./ConnectionBar.tsx";
 import { QueryLogDrawer } from "./QueryLogDrawer.tsx";
@@ -31,22 +38,43 @@ const NoSession = () => (
   </div>
 );
 
-const NoTab = ({ at }: { at: DataSessionKey }) => {
-  const sources = useDataSources(at);
-  const first = sources.status === "ready" ? sources.value[0] : undefined;
+export type NoTabView = Data.TaggedEnum<{
+  /** Nothing to offer yet, or no source to write a query on. */
+  Plain: Record<never, never>;
+  /** New SQL tab, on the first listed source. */
+  Offer: { readonly source: string };
+  /** The list couldn't be read: say why there's nothing to open. */
+  Failed: { readonly message: string };
+}>;
+
+export const NoTabView = Data.taggedEnum<NoTabView>();
+
+/** With no tab open, what the empty panel offers, from the one Data Sources lookup. */
+export const noTabOf = (view: SourcesView): NoTabView =>
+  SourceLookup.$match(sourceLookupOf(view, sourcesIn(view)?.[0]?.name ?? ""), {
+    Looking: () => NoTabView.Plain(),
+    Unlisted: ({ error }) => NoTabView.Failed({ message: error.message }),
+    Unchosen: () => NoTabView.Plain(),
+    Listed: ({ source }) => NoTabView.Offer({ source: source.name }),
+    Gone: () => NoTabView.Plain(),
+  });
+
+export const NoTab = ({ at }: { at: DataSessionKey }) => {
+  const shown = noTabOf(useDataSourcesView(at).view);
+  const failed = NoTabView.$is("Failed")(shown);
 
   return (
     <div className="grid flex-1 place-items-center" data-testid="data-no-tab">
       <EmptyState
         icon={<PixelServerIcon size={24} className="text-text-strong" />}
-        title="No table open"
-        fact="Choose a table in the sidebar, or write a query"
+        title={failed ? "Couldn't load data sources" : "No table open"}
+        fact={failed ? shown.message : "Choose a table in the sidebar, or write a query"}
         action={
-          first === undefined ? undefined : (
-            <Button variant="secondary" onClick={() => openSqlTab("", first.name, at)}>
+          NoTabView.$is("Offer")(shown) ? (
+            <Button variant="secondary" onClick={() => openSqlTab("", shown.source, at)}>
               New SQL tab
             </Button>
-          )
+          ) : undefined
         }
       />
     </div>
