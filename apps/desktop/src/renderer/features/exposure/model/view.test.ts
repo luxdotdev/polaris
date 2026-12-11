@@ -27,11 +27,12 @@ const makeService = (routes: boolean, origin: boolean): ExposureService => ({
   name: "api",
   kind: "api",
   frameworks: ["hono"],
+  dockerfile: null,
   origin: origin ? "http://localhost:4000" : null,
   originSource: origin ? "inferred" : null,
   originVariable: "API_ORIGIN",
   probedAt: null,
-  incomplete: null,
+  incomplete: [],
   routes: routes ? [ROUTE] : [],
 });
 
@@ -40,6 +41,7 @@ const makeSnapshot = (
   origin: boolean
 ): ExposureSnapshot => ({
   scannedAt: 1_700_000_000_000,
+  listingTruncated: false,
   services: services === "none" ? [] : [makeService(services === "with-routes", origin)],
 });
 
