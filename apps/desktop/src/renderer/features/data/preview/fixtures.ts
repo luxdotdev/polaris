@@ -97,6 +97,7 @@ export const FIXTURE_SOURCES: ReadonlyArray<DataSource> = [
     version: "8.0.36",
     locality: "remote",
     // Where the fixture's Data Source Approval points: a request matches its source by target.
+    branch: { provider: "planetscale", name: "backfill-currency" },
     host: "aws.connect.psdb.cloud",
     port: 3306,
     database: "analytics",

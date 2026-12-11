@@ -122,7 +122,7 @@ export const offersAlwaysAllow = (request: ApprovalRequest, theirs: boolean) =>
   request.dataWrite === undefined &&
   request.kind !== "headed-input";
 
-/** The same server, database and user, as the Daemon keys an approval. */
+/** The same server, database, user and provider branch, as the Daemon keys an approval (V-390). */
 export const sameTarget = (
   a: DataSourceTarget,
   b: Omit<DataSourceTarget, "sourceId" | "sourceName">
@@ -131,7 +131,9 @@ export const sameTarget = (
   a.host === b.host &&
   a.port === b.port &&
   a.database === b.database &&
-  (a.user ?? "") === (b.user ?? "");
+  (a.user ?? "") === (b.user ?? "") &&
+  a.branch?.provider === b.branch?.provider &&
+  a.branch?.name === b.branch?.name;
 
 /** Whether approving `granted` at `scope` lets agents read `asked`; a server grant is per user. */
 export const covers = (granted: DataSourceTarget, scope: DataScope, asked: DataSourceTarget) =>
