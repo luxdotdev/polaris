@@ -74,14 +74,23 @@ type Fetch<A> = (
   throughTurnId: TurnId
 ) => Promise<{ ok: true; value: A } | { ok: false; error: { message: string } }>;
 
-/** One request per (session, Turn); a stale answer is never shown for a newer choice. */
+interface Fetched<A> {
+  readonly loaded: Loaded<A>;
+  readonly retry: () => void;
+}
+
+/**
+ * One request per (session, Turn) and attempt; a stale answer is never shown for a newer
+ * choice, and `retry` asks again (the answer before it no longer counts).
+ */
 const useFetched = <A>(
   fetch: Fetch<A>,
   hostKey: string,
   sessionId: SessionId,
   throughTurnId: TurnId
-): Loaded<A> => {
-  const key = `${hostKey}/${sessionId}/${throughTurnId}`;
+): Fetched<A> => {
+  const [attempt, setAttempt] = useState(0);
+  const key = `${hostKey}/${sessionId}/${throughTurnId}/${attempt}`;
   const [state, setState] = useState<{ key: string; loaded: Loaded<A> }>({ key, loaded: LOADING });
 
   useEffect(() => {
@@ -90,7 +99,7 @@ const useFetched = <A>(
     void fetch(hostKey, sessionId, throughTurnId).then((result) => {
       if (!live) return;
       setState({
-        key: `${hostKey}/${sessionId}/${throughTurnId}`,
+        key: `${hostKey}/${sessionId}/${throughTurnId}/${attempt}`,
         loaded: result.ok
           ? { kind: "ready", value: result.value }
           : { kind: "failed", message: result.error.message },
@@ -100,9 +109,12 @@ const useFetched = <A>(
     return () => {
       live = false;
     };
-  }, [fetch, hostKey, sessionId, throughTurnId]);
+  }, [fetch, hostKey, sessionId, throughTurnId, attempt]);
 
-  return state.key === key ? state.loaded : LOADING;
+  return {
+    loaded: state.key === key ? state.loaded : LOADING,
+    retry: () => setAttempt((n) => n + 1),
+  };
 };
 
 const fieldsOf = (draft: Plain<AcceptDraft>): Fields => ({
@@ -116,8 +128,9 @@ const fieldsOf = (draft: Plain<AcceptDraft>): Fields => ({
 export const useAcceptPanel = (session: PanelSession, throughTurnId: TurnId) => {
   const { hostKey, sessionId } = session;
   const key = `${hostKey}/${sessionId}/${throughTurnId}`;
-  const plan = useFetched(fetchPlan, hostKey, sessionId, throughTurnId);
-  const draft = useFetched(fetchDraft, hostKey, sessionId, throughTurnId);
+  const plan = useFetched(fetchPlan, hostKey, sessionId, throughTurnId).loaded;
+  const drafting = useFetched(fetchDraft, hostKey, sessionId, throughTurnId);
+  const draft = drafting.loaded;
   const prefs = useSettings((s) => s.sessions);
   const repos = usePulls((s) => s.list?.repos);
   const [edits, setEdits] = useState<{ key: string; fields: Fields } | null>(null);
@@ -212,6 +225,8 @@ export const useAcceptPanel = (session: PanelSession, throughTurnId: TurnId) => 
   return {
     plan,
     draft,
+    /** Asks the Harness to draft the message again after a refused draft. */
+    redraft: drafting.retry,
     fields,
     setFields: (patch: Partial<Fields>) =>
       fields !== null && setEdits({ key, fields: { ...fields, ...patch } }),

@@ -1,7 +1,16 @@
 import "../../../test/dom.testing.ts";
 import type { AcceptDraft, AcceptPlan, SessionId, TurnId } from "@polaris/protocol";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createElement } from "react";
 import type { Result } from "../../../../shared/api.ts";
 import type { RepoAccessView } from "../../../../shared/github.ts";
 import { Commands } from "../../../commands.ts";
@@ -12,6 +21,7 @@ import { standInBridge } from "../../bridge.ts";
 import { pullsStore } from "../../pulls/store.ts";
 import { branchFromPrompt } from "../../session/model/newSession.ts";
 import { settingsStore } from "../../settings/store.ts";
+import { AcceptPanel } from "./AcceptPanel.tsx";
 import { type PanelSession, useAcceptPanel } from "./useAcceptPanel.ts";
 
 // SAFETY: Turn ids are branded strings the Host chose; these name the plan's Turns.
@@ -192,6 +202,36 @@ describe("loading", () => {
 
     hook.rerender({ id: turn("t2") });
     await waitFor(() => expect(hook.result.current.fields?.title).toBe("Serve on one port"));
+  });
+});
+
+describe("a refused draft", () => {
+  const Panel = ({ session }: { readonly session: PanelSession }) =>
+    createElement(AcceptPanel, {
+      state: useAcceptPanel(session, turn("t1")),
+      harness: "Claude Code",
+      turns: [{ number: 1 }],
+      later: 0,
+      newBranchName: "polaris/serve",
+    });
+
+  test("offers to draft the message again, and accepting works once it is drafted", async () => {
+    bridge.refuse("session.draftAccept", { code: "HarnessError", message: "The Harness quit" });
+    render(createElement(Panel, { session: newSession() }));
+
+    const again = await screen.findByRole("button", { name: "Draft again" });
+
+    expect(screen.getByRole("alert").textContent).toContain("The Harness quit");
+    expect(screen.getByTestId<HTMLButtonElement>("accept-submit").disabled).toBe(true);
+
+    bridge.answerOk("session.draftAccept", draft);
+    fireEvent.click(again);
+
+    await waitFor(() =>
+      expect(screen.getByTestId<HTMLButtonElement>("accept-submit").disabled).toBe(false)
+    );
+    expect(bridge.sent("session.draftAccept")).toHaveLength(2);
+    expect(screen.getByDisplayValue("Serve on one port")).not.toBeNull();
   });
 });
 

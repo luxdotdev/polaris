@@ -135,6 +135,27 @@ const draftCaption = (state: AcceptPanelState, harness: string) => {
     : `From the turns' prompts${state.draft.value.note === null ? "" : ` · ${state.draft.value.note}`}`;
 };
 
+const DraftFailed = ({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}) => (
+  <div className="bg-well border-hairline text-caption gap-gap flex items-center rounded-[12px] border px-3 py-2">
+    <span role="alert" className="text-failed-text min-w-0 flex-1">
+      {message}
+    </span>
+    <button
+      type="button"
+      onClick={onRetry}
+      className="text-text-default shrink-0 font-medium underline-offset-2 hover:underline"
+    >
+      Draft again
+    </button>
+  </div>
+);
+
 const BranchChoices = ({
   plan,
   choice,
@@ -269,7 +290,9 @@ const PlanBody = ({
 }) => (
   <>
     <div className="flex flex-col gap-1 px-[14px] pb-3">
-      {fields === null ? (
+      {state.draft.kind === "failed" ? (
+        <DraftFailed message={state.draft.message} onRetry={state.redraft} />
+      ) : fields === null ? (
         <div className="bg-well border-hairline text-caption text-text-subtle rounded-[12px] border px-3 py-2">
           {draftCaption(state, harness)}
         </div>
