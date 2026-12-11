@@ -34,6 +34,11 @@ globalThis.requestIdleCallback ??= () => 0;
 
 const SIZES = ["clientHeight", "offsetHeight", "clientWidth", "offsetWidth"] as const;
 
+// What another file put on the prototype comes back after each test.
+const originals = SIZES.map(
+  (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const
+);
+
 beforeEach(() => {
   // The conversation is virtualized: with no layout in happy-dom it would show no rows.
   for (const name of SIZES)
@@ -55,7 +60,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const name of SIZES) Reflect.deleteProperty(HTMLElement.prototype, name);
+  for (const [name, descriptor] of originals)
+    if (descriptor === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
+    else Object.defineProperty(HTMLElement.prototype, name, descriptor);
   cleanup();
   // Every test asks the fixture's session: its card's progress and draft start over.
   patchSessionUi(key, () => ({ question: null, draft: "" }));

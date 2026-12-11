@@ -90,6 +90,7 @@ beforeEach(() => {
   bridge = installFakeBridge();
   bridge.answerOk("github.pull.detail", pullDetail({ id: pull.pullId ?? "", number: pull.number }));
   bridge.refuse("github.pull.compare", { code: "GitHubError", message: "not now" });
+  bridge.refuse("github.pull.actions", { code: "GitHubError", message: "not now" });
   pullsStore.setState({
     list: pullList([
       pullRow({ number: pull.number, workspaces: [{ hostKey: "h1", workspaceId: "w1" }] }),

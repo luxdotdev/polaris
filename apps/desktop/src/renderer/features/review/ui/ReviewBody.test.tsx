@@ -59,7 +59,11 @@ const mount = () => {
 };
 
 beforeEach(() => {
-  installFakeBridge();
+  const bridge = installFakeBridge();
+
+  // An unanswered request is ok with null, which no pull request store can hold.
+  bridge.refuse("github.pull.detail", { code: "GitHubError", message: "not now" });
+  bridge.refuse("github.pull.actions", { code: "GitHubError", message: "not now" });
 });
 
 afterEach(() => {
