@@ -113,7 +113,7 @@ describe("the monitor", () => {
 });
 
 describe("below the fold (17-11)", () => {
-  test("Nothing needs you shows exactly when nothing does and something is working", () => {
+  test("approval cards show exactly when some are answerable here, On Home when none are, and Nothing needs you when nothing does", () => {
     forEveryCombination(
       { targets: [0, 1, 4], needsYou: [0, 1, 4, 6], working: [0, 2] },
       ({ targets, needsYou, working }) => {
@@ -125,6 +125,8 @@ describe("below the fold (17-11)", () => {
           working,
         });
 
+        expect(Below.$is("Cards")(below)).toBe(targets > 0);
+        expect(Below.$is("OnHome")(below)).toBe(targets === 0 && needsYou > 0);
         expect(Below.$is("Calm")(below)).toBe(needsYou === 0 && working > 0);
         expect(Below.$is("Blank")(below)).toBe(needsYou === 0 && working === 0);
       }
