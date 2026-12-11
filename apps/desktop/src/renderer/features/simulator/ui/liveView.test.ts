@@ -19,10 +19,11 @@ const attaches: ReadonlyArray<Attach> = [
 const status = (
   phase: SimulatorStatus["phase"],
   painted: boolean,
-  detail: string | null = null
+  detail: string | null = null,
+  stalled = false
 ): SimulatorStatus => ({
   phase,
-  stalled: false,
+  stalled,
   screen: painted ? { width: 1080, height: 2424 } : null,
   format: "annexb",
   orientation: null,
@@ -34,6 +35,7 @@ const statuses: ReadonlyArray<SimulatorStatus | null> = [
   status("connecting", false),
   status("live", true),
   status("live", false),
+  status("live", true, null, true),
   status("reconnecting", true, "The hub went away."),
   status("reconnecting", false, "The hub went away."),
   status("failed", false, "The hub went away."),
@@ -91,9 +93,10 @@ test("a streaming pane has one overlay: Connecting before a frame, then the stri
       if (!LiveView.$is("Streaming")(view)) return;
       const painted = input.status?.screen != null;
       const comingBack = input.restarting || input.status?.phase === "reconnecting";
+      const stalled = input.status?.stalled === true;
 
       expect(view.overlay._tag).toBe(
-        !painted ? "Connecting" : comingBack ? "Reconnecting" : "None"
+        !painted ? "Connecting" : comingBack ? "Reconnecting" : stalled ? "Stalled" : "None"
       );
     }
   );
@@ -106,6 +109,32 @@ test("a streaming pane has one overlay: Connecting before a frame, then the stri
   });
 
   expect(live).toEqual(LiveView.Streaming({ hub: current, overlay: Overlay.None() }));
+});
+
+test("the input strip shows exactly when a painted stream is live, its input stalled, and no restart is under way (14-10)", () => {
+  forEveryCombination(
+    {
+      attach: attaches,
+      phase: ["connecting", "live", "reconnecting", "failed"] as const,
+      painted: [false, true],
+      stalled: [false, true],
+      restarting: [false, true],
+    },
+    ({ attach, phase, painted, stalled, restarting }) => {
+      const view = liveViewOf({
+        attach,
+        epoch: EPOCH,
+        status: status(phase, painted, null, stalled),
+        restarting,
+      });
+
+      const shown = LiveView.$is("Streaming")(view) && Overlay.$is("Stalled")(view.overlay);
+
+      expect(shown).toBe(
+        attach.kind === "attached" && phase === "live" && painted && stalled && !restarting
+      );
+    }
+  );
 });
 
 test("a status belongs to the hub it was reported on: epoch, port and token", () => {

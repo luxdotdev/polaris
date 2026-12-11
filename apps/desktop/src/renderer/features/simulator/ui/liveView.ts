@@ -25,6 +25,8 @@ export type Overlay = Data.TaggedEnum<{
   Connecting: Record<never, never>;
   /** The last frame, dimmed under a strip, while the stream comes back. */
   Reconnecting: Record<never, never>;
+  /** Live, but input isn't reaching the Simulator: a strip over the undimmed frame. */
+  Stalled: Record<never, never>;
 }>;
 
 export const Overlay = Data.taggedEnum<Overlay>();
@@ -52,7 +54,9 @@ export interface LiveInput {
 const overlayOf = (status: SimulatorStatus | null, restarting: boolean): Overlay => {
   if (status?.screen == null) return Overlay.Connecting();
 
-  return restarting || status.phase === "reconnecting" ? Overlay.Reconnecting() : Overlay.None();
+  if (restarting || status.phase === "reconnecting") return Overlay.Reconnecting();
+
+  return status.phase === "live" && status.stalled ? Overlay.Stalled() : Overlay.None();
 };
 
 export const liveViewOf = ({ attach, epoch, status, restarting }: LiveInput): LiveView => {

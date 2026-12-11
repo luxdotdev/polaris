@@ -7,7 +7,8 @@ import { useRef, useState } from "react";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { SimulatorStreamHandle } from "../SimulatorStream.tsx";
-import { LiveSimulator } from "./LiveSimulator.tsx";
+import { LiveSimulator, Streaming } from "./LiveSimulator.tsx";
+import { Overlay } from "./liveView.ts";
 
 const device = new Simulator({
   id: "pixel-9",
@@ -153,4 +154,41 @@ test("a failed stream leaves Failed when the attach comes back on a new hub by i
 
   expect([shown("simulator-failed"), shown("simulator-live")]).toEqual([false, true]);
   expect(sockets().at(-1)).toBe(41_002);
+});
+
+const iphone = new Simulator({
+  id: "iphone-17",
+  platform: "ios",
+  name: "iPhone 17",
+  osVersion: "iOS 27.0",
+  state: "Booted",
+  bootedByPolaris: false,
+});
+
+test("a live stream whose input stalls says so over the frame, without dimming it (14-10)", () => {
+  const frameOf = (overlay: Overlay) => {
+    cleanup();
+    render(
+      <Streaming overlay={overlay} device={iphone} hostLabel="Studio">
+        <canvas data-testid="frame" />
+      </Streaming>
+    );
+
+    return screen.getByTestId("frame").parentElement!.className.includes("opacity-45");
+  };
+
+  expect(frameOf(Overlay.Stalled())).toBe(false);
+  expect(screen.getByTestId("simulator-input-stalled").textContent).toBe(
+    "Input isn't reaching iPhone 17Taps and keys may not land"
+  );
+  expect(shown("simulator-reconnecting")).toBe(false);
+
+  expect(frameOf(Overlay.Reconnecting())).toBe(true);
+  expect(shown("simulator-input-stalled")).toBe(false);
+
+  expect(frameOf(Overlay.None())).toBe(false);
+  expect([shown("simulator-input-stalled"), shown("simulator-reconnecting")]).toEqual([
+    false,
+    false,
+  ]);
 });

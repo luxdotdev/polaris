@@ -15,11 +15,11 @@ export interface Painter {
   readonly reset: () => void;
 }
 
+/** What the painter needs of a canvas. */
+export type CanvasSurface = Pick<HTMLCanvasElement, "getContext" | "width" | "height">;
+
 /** Paints onto `canvas`, resizing its bitmap to each frame's; `resized` hears every change. */
-export const canvasPainter = (
-  canvas: HTMLCanvasElement,
-  resized: (size: Size) => void
-): Painter => {
+export const canvasPainter = (canvas: CanvasSurface, resized: (size: Size) => void): Painter => {
   const context = canvas.getContext("2d", { alpha: false });
   let videoPainted = false;
 
@@ -99,7 +99,9 @@ const liveDecoder = ({ painter, failed }: DecoderInput) => {
           error: (error) => fail("error", error.message),
         });
 
-  if (decoder === null) fail("unsupported", "This app can't decode video (no WebCodecs).");
+  // Later, never inside the open that made it: the connection steps its machine once per event.
+  if (decoder === null)
+    queueMicrotask(() => fail("unsupported", "This app can't decode video (no WebCodecs)."));
 
   let clock = 0;
 
