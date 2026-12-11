@@ -8,7 +8,7 @@ import { useEffect } from "react";
 import type { SessionModel } from "../../store/sessionModel.ts";
 import { queuedOutgoing, settleOutbox, steerOutgoing } from "./model/outbox.ts";
 import { deliver, type Outbound } from "./outboxDeliver.ts";
-import { holdOutbox, kickOutbox, type OutboxConnection } from "./outboxRunner.ts";
+import { holdOutbox, kickOutbox, type OutboxConnection, sendSteer } from "./outboxRunner.ts";
 import { patchOutgoing, patchSessionUi, type StagedAttachment, useSessionUi } from "./state.ts";
 
 export { deliver, type Outbound };
@@ -70,10 +70,13 @@ export const useOutbox = (input: OutboxInput): OutboxActions => {
 
   const steer = (text: string, attachments: ReadonlyArray<StagedAttachment> = []) => {
     if (live === undefined) return;
-    const entry = steerOutgoing(model.turns, live.turn.id, text, attachments);
-
-    add(entry);
-    deliver(hostKey, uiKey, entry, sessionId);
+    sendSteer(
+      connection,
+      hostKey,
+      uiKey,
+      sessionId,
+      steerOutgoing(model.turns, live.turn.id, text, attachments)
+    );
   };
 
   const retry = (id: string) => {
@@ -84,8 +87,7 @@ export const useOutbox = (input: OutboxInput): OutboxActions => {
     if (entry.kind === "steer" && canSteer && live !== undefined) {
       const again = steerOutgoing(model.turns, live.turn.id, entry.text, entry.attachments);
 
-      patchOutgoing(uiKey, entry.id, () => ({ ...again, id: entry.id }));
-      deliver(hostKey, uiKey, { ...again, id: entry.id }, sessionId);
+      sendSteer(connection, hostKey, uiKey, sessionId, { ...again, id: entry.id });
 
       return;
     }
