@@ -4,12 +4,18 @@
  * merges them into the store's model (`withOlderTurns`). A page that begins inside a
  * Turn (with a Turn the Harness started) fetches the page before it at once. A Snapshot after a
  * reconnect replaces the model, so paged Turns are fetched again when needed.
+ *
+ * Each session's paging is its own machine (10-2, ADR 0145), outside the Transcript, so a
+ * session shown in its place never inherits another's loading or failed row.
  */
 import type { SessionId } from "@polaris/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { createMachineStore } from "@polaris/view-state";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { createMachine, types } from "xstate";
+import type { StoreApi } from "zustand/vanilla";
 import { useConnection } from "../../shell/hooks.ts";
 import { withOlderTurns } from "../../store/sessionModel.ts";
-import { sessionKey } from "../../store/store.ts";
+import { type AppState, sessionKey } from "../../store/store.ts";
 import type { TurnView } from "../../store/sessionModel.ts";
 import { polaris } from "../bridge.ts";
 import type { OlderState } from "./model/conversation.ts";
@@ -24,6 +30,101 @@ export interface OlderTurns {
   readonly load: () => void;
 }
 
+interface OlderContext {
+  /** The first index a page was asked before; its reply counts only while it is the one asked. */
+  readonly asked: number | null;
+  /** The first index at which the Host said nothing older remains. */
+  readonly exhausted: number | null;
+}
+
+type Reply = { readonly asked: number };
+
+const settle =
+  (target: "idle" | "failed") =>
+  ({
+    context,
+    event,
+  }: {
+    readonly context: OlderContext;
+    readonly event: Reply & { readonly exhausted?: number | null };
+  }) =>
+    context.asked === event.asked
+      ? {
+          target,
+          context: { asked: null, exhausted: event.exhausted ?? context.exhausted },
+        }
+      : undefined;
+
+const ask = ({ context, event }: { readonly context: OlderContext; readonly event: Reply }) => ({
+  target: "loading" as const,
+  context: { ...context, asked: event.asked },
+});
+
+/** idle ⇄ loading → idle | failed, per session; `exhausted` records where history ends. */
+export const olderMachine = createMachine({
+  id: "olderTurns",
+  schemas: {
+    context: types<OlderContext>(),
+    events: {
+      load: types<Reply>(),
+      loaded: types<Reply & { readonly exhausted: number | null }>(),
+      failed: types<Reply>(),
+    },
+  },
+  context: { asked: null, exhausted: null },
+  initial: "idle",
+  states: {
+    idle: { on: { load: ask } },
+    /** One page at a time per session; a second load waits for this reply. */
+    loading: { on: { loaded: settle("idle"), failed: settle("failed") } },
+    /** Retry is the user's: the auto-load at a split Turn runs only from idle. */
+    failed: { on: { load: ask } },
+  },
+});
+
+export const olderPages = createMachineStore(olderMachine);
+
+const firstIndex = (turns: ReadonlyArray<TurnView>) => turns[0]?.turn.index ?? 0;
+
+/** Asks for the page before `first`; the reply merges into the model only while it still starts there. */
+export const loadOlder = (
+  store: StoreApi<AppState>,
+  at: { readonly hostKey: string; readonly sessionId: SessionId; readonly first: number }
+) => {
+  const { hostKey, sessionId, first } = at;
+  const key = sessionKey(hostKey, sessionId);
+
+  if (!olderPages.send(key, { type: "load", asked: first })) return;
+  void polaris()
+    .request("session.turns", { hostKey, sessionId, beforeIndex: first, limit: OLDER_PAGE })
+    .then((result) => {
+      if (!result.ok) {
+        olderPages.send(key, { type: "failed", asked: first });
+
+        return;
+      }
+
+      const page = result.value;
+      const model = store.getState().sessions[key];
+
+      // A Snapshot replaced the model meanwhile: this page no longer joins it.
+      if (model === undefined || firstIndex(model.turns) !== first) {
+        olderPages.send(key, { type: "loaded", asked: first, exhausted: null });
+
+        return;
+      }
+
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: withOlderTurns(model, page) },
+      }));
+      olderPages.send(key, {
+        type: "loaded",
+        asked: first,
+        exhausted: page.hasMore ? null : (page.turns[0]?.turn.index ?? first),
+      });
+    });
+};
+
 export const useOlderTurns = (input: {
   readonly hostKey: string;
   readonly sessionId: SessionId;
@@ -33,42 +134,15 @@ export const useOlderTurns = (input: {
 }): OlderTurns => {
   const { hostKey, sessionId, turns, enabled } = input;
   const { store } = useConnection();
-  const [state, setState] = useState<OlderState>("idle");
-
-  const [exhausted, setExhausted] = useState<{
-    readonly key: string;
-    readonly index: number;
-  } | null>(null);
-
   const key = sessionKey(hostKey, sessionId);
-  const first = turns[0]?.turn.index ?? 0;
-  const more = enabled && first > 0 && (exhausted?.key !== key || exhausted.index !== first);
+  const snapshot = useSyncExternalStore(olderPages.subscribe, () => olderPages.get(key));
+  const first = firstIndex(turns);
+  const more = enabled && first > 0 && snapshot.context.exhausted !== first;
+  const state: OlderState = snapshot.value;
 
   const load = useCallback(() => {
-    if (!more || state === "loading") return;
-    setState("loading");
-    void polaris()
-      .request("session.turns", { hostKey, sessionId, beforeIndex: first, limit: OLDER_PAGE })
-      .then((result) => {
-        if (!result.ok) {
-          setState("failed");
-
-          return;
-        }
-
-        const page = result.value;
-
-        if (!page.hasMore) setExhausted({ key, index: page.turns[0]?.turn.index ?? first });
-        store.setState((s) => {
-          const model = s.sessions[key];
-
-          return model === undefined
-            ? s
-            : { sessions: { ...s.sessions, [key]: withOlderTurns(model, page) } };
-        });
-        setState("idle");
-      });
-  }, [more, state, hostKey, sessionId, first, key, store]);
+    if (more) loadOlder(store, { hostKey, sessionId, first });
+  }, [more, store, hostKey, sessionId, first]);
 
   const partial = more && continuesOlder(turns);
 

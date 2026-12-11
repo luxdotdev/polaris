@@ -1079,9 +1079,6 @@
     "apps/desktop/src/renderer/features/session/hooks.ts": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/session/older.ts": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/session/output/OutputRail.tsx": {
       "react/refs": 3
     },
