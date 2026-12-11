@@ -16,7 +16,7 @@ import {
   PlusIcon,
   SegmentedControl,
 } from "@polaris/ui";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { HostView } from "../../../../../shared/api.ts";
 import { homePath, plural } from "../../../../shell/copy.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
@@ -26,9 +26,11 @@ import { type ExplorerView, patchExplorer } from "../data/store.ts";
 import { useExplorer } from "../data/useExplorer.ts";
 import { openFile, setAgentEdits, setAgentFiles, useEditorTabs } from "../../index.ts";
 import { selectedPath, useChangeOpener, useShownDiff } from "../../diff/index.ts";
+import { ChangesView, changesViewOf } from "../model/changesView.ts";
 import { basename } from "../model/paths.ts";
+import { stageLists } from "../model/stage.ts";
 import { AgentsIn } from "./AgentsIn.tsx";
-import { ChangesList } from "./ChangesList.tsx";
+import { ChangesList, ChangesNote } from "./ChangesList.tsx";
 import { GitPanel } from "./GitPanel.tsx";
 import { SyncBar } from "./SyncBar.tsx";
 import { useSync } from "./useSync.ts";
@@ -39,9 +41,6 @@ export interface ExplorerProps {
   readonly host: HostView;
   readonly workspace: Workspace;
 }
-
-const canWriteGit = (host: HostView) =>
-  host.status.state === "connected" && host.status.capabilities.includes("git.write");
 
 const canManage = (host: HostView) =>
   host.status.state === "connected" && host.status.capabilities.includes("files.manage");
@@ -136,12 +135,6 @@ const Footer = ({ host, workspace }: ExplorerProps) => {
   );
 };
 
-const gitState = (git: ReturnType<typeof useExplorer>["state"]["git"]) => {
-  if (git === null) return "loading";
-
-  return git === "none" ? "none" : "ready";
-};
-
 export const Explorer = ({ host, workspace }: ExplorerProps) => {
   const data = useExplorer(host.key, workspace.id, workspace.path);
   const tabs = useEditorTabs(host.key, workspace.id);
@@ -153,7 +146,30 @@ export const Explorer = ({ host, workspace }: ExplorerProps) => {
     root: data.root,
   };
 
-  const changed = data.changes.length;
+  const input = {
+    view: data.state.view,
+    gitWrite: host.status.capabilities.includes("git.write"),
+    git: data.state.git,
+    gitFailure: data.state.gitFailure,
+    changed: data.changes.length,
+  };
+
+  const view = changesViewOf(input);
+
+  const facts = data.state.git === null || data.state.git === "none" ? null : data.state.git;
+
+  // The commit panel's Staged and Changes; its paths are what the badge counts.
+  const lists = useMemo(
+    () =>
+      facts === null ? null : stageLists(facts.toplevel, data.root, facts.entries, data.agents),
+    [facts, data.root, data.agents]
+  );
+
+  // The badge counts the rows the Changes tab shows, whichever tab is open.
+  const changed =
+    ChangesView.$is("Commit")(changesViewOf({ ...input, view: "changes" })) && lists !== null
+      ? new Set([...lists.staged, ...lists.unstaged].map((row) => row.path)).size
+      : data.changes.length;
 
   // The tabs' dither and the Working strip (E3) both follow the agents' file changes.
   useEffect(() => {
@@ -210,39 +226,50 @@ export const Explorer = ({ host, workspace }: ExplorerProps) => {
         )}
       >
         {data.state.view === "changes" && sync !== null ? <SyncBar controls={sync} /> : null}
-        {data.state.view === "files" ? (
-          <Tree
-            place={place}
-            rows={data.rows}
-            draft={data.state.draft}
-            focused={data.state.focused}
-            tabs={tabs}
-            hostLabel={host.label}
-            canManage={canManage(host)}
-            onOpen={open}
-          />
-        ) : canWriteGit(host) && data.state.git !== null && data.state.git !== "none" ? (
-          <GitPanel
-            place={place}
-            git={data.state.git}
-            agents={data.agents}
-            tabs={tabs}
-            hostLabel={host.label}
-            onOpen={open}
-            onOpenChanges={openChanges}
-            shownDiff={shownDiff}
-          />
-        ) : (
-          <ChangesList
-            rows={data.changes}
-            active={selectedPath("head", shownDiff, tabs.active)}
-            git={gitState(data.state.git)}
-            onOpen={open}
-            onOpenChanges={
-              openChanges === null ? null : (path, pin) => openChanges("head", path, pin)
-            }
-          />
-        )}
+        {ChangesView.$match(view, {
+          Files: () => (
+            <Tree
+              place={place}
+              rows={data.rows}
+              draft={data.state.draft}
+              focused={data.state.focused}
+              tabs={tabs}
+              hostLabel={host.label}
+              canManage={canManage(host)}
+              onOpen={open}
+            />
+          ),
+          Reading: () => <ChangesNote text="Reading changes…" />,
+          Unreadable: ({ message }) => (
+            <ChangesNote text={`Couldn't read git status: ${message}`} />
+          ),
+          NotRepository: () => <ChangesNote text="This folder isn't a git repository." />,
+          ReadOnly: ({ empty }) =>
+            empty ? (
+              <ChangesNote text="No changes since the last commit." />
+            ) : (
+              <ChangesList
+                rows={data.changes}
+                active={selectedPath("head", shownDiff, tabs.active)}
+                onOpen={open}
+                onOpenChanges={
+                  openChanges === null ? null : (path, pin) => openChanges("head", path, pin)
+                }
+              />
+            ),
+          Commit: ({ git }) => (
+            <GitPanel
+              place={place}
+              git={git}
+              lists={lists ?? { staged: [], unstaged: [] }}
+              tabs={tabs}
+              hostLabel={host.label}
+              onOpen={open}
+              onOpenChanges={openChanges}
+              shownDiff={shownDiff}
+            />
+          ),
+        })}
       </div>
       <AgentsIn hostKey={host.key} workspaceId={workspace.id} name={workspace.name} />
       <Footer host={host} workspace={workspace} />

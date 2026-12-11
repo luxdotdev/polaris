@@ -5,30 +5,42 @@
  * the last diff stays, and an unchanged reread changes nothing.
  */
 import { useWorkerPool } from "@pierre/diffs/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useApp } from "../../../../shell/hooks.ts";
 import { explorerKey, useExplorerState } from "../../explorer/data/store.ts";
 import { pairOf } from "../model/content.ts";
+import { type DiffState, diffViewOf, type ReadDiff, type ReadEvent } from "../model/read.ts";
 import type { DiffTarget } from "../model/target.ts";
 import { type ComposedDiff, composeDiff } from "./compose.ts";
 import { loadSides } from "./load.ts";
 import { liveTarget } from "./openChanges.ts";
-import { syntaxPatch } from "./syntax.ts";
+import { readKey, reads } from "./reads.ts";
+import { type SyntaxResult, syntaxPatch } from "./syntax.ts";
 
-export type DiffState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "error"; readonly message: string }
-  | { readonly kind: "binary" }
-  | { readonly kind: "too-large"; readonly size: number }
-  | { readonly kind: "same" }
-  | { readonly kind: "ready"; readonly key: string; readonly composed: ComposedDiff };
+export type { DiffState } from "../model/read.ts";
 
-const LOADING: DiffState = { kind: "loading" };
+export { forgetDiffReads } from "./reads.ts";
 
 /** A syntax-aware diff slower than this (a big file's highlight) shows the line diff first. */
 const EARLY_MS = 300;
 
-const ready = (composed: ComposedDiff): DiffState => ({
+/** A token match that hasn't answered by now is given up: the line diff stays. */
+export const SYNTAX_DEADLINE_MS = 20_000;
+
+const GAVE_UP: SyntaxResult = { kind: "line", reason: "failed" };
+
+/** `work`'s answer, or `fallback` once `ms` pass without one. */
+export const withDeadline = <A>(work: Promise<A>, ms: number, fallback: A): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const late = new Promise<A>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+};
+
+const ready = (composed: ComposedDiff): ReadDiff => ({
   kind: "ready",
   key: composed.diff.cacheKey ?? "",
   composed,
@@ -38,8 +50,8 @@ const load = async (
   target: DiffTarget,
   syntax: boolean,
   pool: ReturnType<typeof useWorkerPool>,
-  early: (diff: DiffState) => void
-): Promise<DiffState> => {
+  early: (diff: ReadDiff) => void
+): Promise<ReadDiff> => {
   const sides = await loadSides(target);
   const pair = pairOf(sides.old, sides.new);
 
@@ -54,23 +66,17 @@ const load = async (
   }, EARLY_MS);
 
   try {
-    const patch = await syntaxPatch(pool, target.path, pair.old, pair.new);
+    const patch = await withDeadline(
+      syntaxPatch(pool, target.path, pair.old, pair.new),
+      SYNTAX_DEADLINE_MS,
+      GAVE_UP
+    );
 
     return ready(composeDiff(target, pair.old, pair.new, patch));
   } finally {
     clearTimeout(timer);
   }
 };
-
-/** The same content read again keeps the state it had, so Pierre doesn't redraw. */
-const settle = (before: DiffState, after: DiffState) =>
-  before.kind === "ready" &&
-  after.kind === "ready" &&
-  before.key === after.key &&
-  before.composed.mode === after.composed.mode &&
-  before.composed.fallback === after.composed.fallback
-    ? before
-    : after;
 
 export const useDiff = (target: DiffTarget, syntax: boolean): DiffState => {
   const pool = useWorkerPool();
@@ -81,43 +87,25 @@ export const useDiff = (target: DiffTarget, syntax: boolean): DiffState => {
     (s) => s.hosts.find((h) => h.key === target.hostKey)?.status.state === "connected"
   );
 
-  const [state, setState] = useState<{ readonly file: string; readonly diff: DiffState }>({
-    file: "",
-    diff: LOADING,
-  });
-
-  // Switching syntax-aware on or off keeps the diff shown until the new one is ready.
-  const file = JSON.stringify([target.hostKey, target.path, target.side, target.git, target.sha]);
+  const key = readKey(target);
+  const snapshot = useSyncExternalStore(reads.subscribe, () => reads.get(key));
 
   useEffect(() => {
     // `now` changes with each new status: the files may have moved.
     if (!connected) return undefined;
     let live = true;
+    const send = (event: ReadEvent) => live && reads.send(key, event);
 
-    // Only a tab with nothing to show yet takes the early line diff; a shown diff stays.
-    const early = (diff: DiffState) => {
-      if (live) setState((s) => (s.file === file && s.diff.kind === "ready" ? s : { file, diff }));
-    };
-
-    load(now, syntax, pool, early)
-      .then((diff) => {
-        if (live) setState((s) => ({ file, diff: s.file === file ? settle(s.diff, diff) : diff }));
-      })
-      .catch((cause: unknown) => {
-        if (live)
-          setState({
-            file,
-            diff: {
-              kind: "error",
-              message: cause instanceof Error ? cause.message : String(cause),
-            },
-          });
-      });
+    load(now, syntax, pool, (diff) => send({ type: "early", diff }))
+      .then((diff) => send({ type: "loaded", diff }))
+      .catch((cause: unknown) =>
+        send({ type: "failed", message: cause instanceof Error ? cause.message : String(cause) })
+      );
 
     return () => {
       live = false;
     };
-  }, [now, file, syntax, connected, pool]);
+  }, [now, key, syntax, connected, pool]);
 
-  return state.file === file ? state.diff : LOADING;
+  return diffViewOf(snapshot, connected);
 };
