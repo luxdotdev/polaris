@@ -51,13 +51,12 @@ const tokensOf = (sql: string): ReadonlyArray<Token> => {
 
     const lower = raw.toLowerCase();
 
-    // A word wrapped in its own quotes (`"on"`) is a name and never starts a clause.
     const wrapped =
       /["`]/u.test(sql[index - 1] ?? "") && sql[index + raw.length] === sql[index - 1];
 
     if (raw === "(") clauses.push("other");
     else if (raw === ")" && clauses.length > 1) clauses.pop();
-    else if (!wrapped) clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
+    else clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
 
     tokens.push({ lower, clause: clauses.at(-1)!, quoted: quoted || wrapped });
   }
@@ -128,12 +127,16 @@ const aliasList = (tokens: ReadonlyArray<Token>, i: number) =>
     (isName(tokens[i - 2]) || ["as", ")"].includes(tokens[i - 2]?.lower ?? ""))) ||
     tokens[closing(tokens, i) + 1]?.lower === "as");
 
+/** A clause word between quotes: a quoted name (`"on"`) or a real clause between two names. */
+const QUOTED_CLAUSE = new RegExp(`["\`](?:${[...CLAUSE.keys()].join("|")})["\`]`, "iu");
+
 /** SQL whose column names the tokens can't follow: a column alias list, also behind a comment. */
 const unreadable = (sql: string, tokens: ReadonlyArray<Token>) => {
   const uncommented = tokensOf(sql.replace(COMMENT, " "));
 
   return (
     /""|``|\bu&/iu.test(sql) ||
+    QUOTED_CLAUSE.test(sql) ||
     tokens.some((_, i) => aliasList(tokens, i)) ||
     uncommented.some((_, i) => aliasList(uncommented, i))
   );
