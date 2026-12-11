@@ -9,10 +9,11 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { PreviewFeedItem } from "../../../../../shared/computerUseContract.ts";
 import { polaris } from "../../../bridge.ts";
 import { canvasPainter, decodeJpeg, type FramePainter, framePainter } from "./frames.ts";
+import { previews } from "./preview.ts";
 
 export type PreviewStatus =
   | { readonly kind: "waiting" }
@@ -81,12 +82,6 @@ const usePainter = () => {
   return { canvas, push };
 };
 
-const sameStatus = (a: PreviewStatus, b: PreviewStatus) =>
-  a.kind === b.kind &&
-  (a.kind !== "frames" ||
-    (b.kind === "frames" && a.window?.id === b.window?.id && a.capturedAt === b.capturedAt)) &&
-  (a.kind !== "idle" || (b.kind === "idle" && a.reason === b.reason));
-
 /** Only the batch's newest frame is decoded; the rest are dropped. */
 const isFrame = (item: PreviewFeedItem) => Predicate.isTagged(item, "Frame");
 
@@ -96,35 +91,35 @@ const newestFrame = (items: ReadonlyArray<PreviewFeedItem>) =>
 const idleOf = (item: PreviewFeedItem | undefined) =>
   item !== undefined && Predicate.isTagged(item, "Idle") ? item.reason : null;
 
+const statusOf = (snapshot: ReturnType<typeof previews.get>): PreviewStatus => {
+  const { context } = snapshot;
+
+  if (snapshot.matches("frames"))
+    return { kind: "frames", window: context.window, capturedAt: context.stillAt };
+
+  if (snapshot.matches("idle") && context.reason !== null)
+    return { kind: "idle", reason: context.reason };
+
+  return snapshot.matches("empty") ? { kind: "empty" } : WAITING;
+};
+
 /**
  * While `open`: subscribes to the session's live frames, or on a Host without live capture
- * fetches its last frame (again on each `refresh`). Closing unsubscribes.
+ * fetches its last frame (again on each `refresh`). Closing unsubscribes. Its state is kept per
+ * view and target (`previews`), so a new target starts from waiting with nothing painted.
  */
 export const useSessionPreview = (target: PreviewTarget, open: boolean): SessionPreview => {
-  const { canvas, push: paint } = usePainter();
-  const [painted, setPainted] = useState(false);
+  const { canvas, push } = usePainter();
   const capturedAt = useRef<string | null>(null);
-  const [status, setStatusState] = useState<PreviewStatus>(WAITING);
-
-  const push = useCallback(
-    (bytes: Uint8Array) => {
-      paint(bytes);
-      setPainted(true);
-    },
-    [paint]
-  );
-
-  const [live, setLive] = useState<boolean | null>(null);
   const { hostKey, sessionId, maxEdgePx, refresh } = target;
+  const key = `${useId()}/${hostKey}/${sessionId}/${maxEdgePx}`;
+  const snapshot = useSyncExternalStore(previews.subscribe, () => previews.get(key));
+  const { live, painted } = snapshot.context;
 
-  const setStatus = useCallback(
-    (next: PreviewStatus) => setStatusState((was) => (sameStatus(was, next) ? was : next)),
-    []
-  );
+  useEffect(() => () => previews.forget(key), [key]);
 
   useEffect(() => {
     if (!open || live === false) return undefined;
-    setStatus(WAITING);
 
     return polaris().subscribe(
       "computerUse.preview.watch",
@@ -132,14 +127,12 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
       {
         items: (items) => {
           if (items.some((item) => Predicate.isTagged(item, "NoLive"))) {
-            setLive(false);
+            previews.send(key, { type: "noLive" });
 
             return;
           }
 
-          setLive(true);
           const image = newestFrame(items);
-          const idle = idleOf(items.at(-1));
 
           // A frame before an idle reason still paints: a locked screen shows its last frame.
           if (image !== null) {
@@ -147,17 +140,19 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
             capturedAt.current = image.capturedAt;
           }
 
-          if (idle !== null) setStatus({ kind: "idle", reason: idle });
-          else if (image !== null)
-            setStatus({ kind: "frames", window: image.window, capturedAt: null });
+          previews.send(key, {
+            type: "watched",
+            frame: image === null ? null : { window: image.window },
+            idle: idleOf(items.at(-1)),
+          });
         },
         // An older Daemon refuses the feed; its last frame is still worth showing.
         end: (error) => {
-          if (error !== null) setLive(false);
+          if (error !== null) previews.send(key, { type: "noLive" });
         },
       }
     );
-  }, [open, live, hostKey, sessionId, maxEdgePx, push, setStatus]);
+  }, [open, live, key, hostKey, sessionId, maxEdgePx, push]);
 
   useEffect(() => {
     if (!open || live !== false) return undefined;
@@ -169,15 +164,15 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
         if (!current) return;
 
         if (!result.ok || result.value === null) {
-          setStatus({ kind: "empty" });
+          previews.send(key, { type: "stillNone" });
 
           return;
         }
 
         push(result.value.bytes);
         capturedAt.current = result.value.capturedAt;
-        setStatus({
-          kind: "frames",
+        previews.send(key, {
+          type: "still",
           window: result.value.window,
           capturedAt: result.value.capturedAt,
         });
@@ -186,9 +181,15 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
     return () => {
       current = false;
     };
-  }, [open, live, hostKey, sessionId, maxEdgePx, refresh, push, setStatus]);
+  }, [open, live, key, hostKey, sessionId, maxEdgePx, refresh, push]);
 
-  return { canvas, status, live, painted, capturedAt: capturedAt.current };
+  return {
+    canvas,
+    status: statusOf(snapshot),
+    live,
+    painted,
+    capturedAt: painted ? capturedAt.current : null,
+  };
 };
 
 /** The thumbnail's image: the session's latest frame, small, as an object URL; null without one. */

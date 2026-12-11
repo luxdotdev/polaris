@@ -4,12 +4,13 @@
  */
 import type { SessionId, TurnId, WorkspaceId } from "@polaris/protocol";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@polaris/ui";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { emptyHostModel, sessionsOf } from "../../../store/hostModel.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import { useApp } from "../../../shell/hooks.ts";
-import { useSession } from "../hooks.ts";
+import { useHostAway, useSession } from "../hooks.ts";
 import { groupTurns } from "../model/turnGroups.ts";
+import { forkPicks, pickTurn, TurnSourceView, turnSourceOf } from "./forkSourceView.ts";
 
 export interface ForkSourceValue {
   readonly session: SessionData;
@@ -24,16 +25,25 @@ export interface ForkSourceProps {
   readonly onChange: (value: ForkSourceValue | null) => void;
 }
 
+const Caption = ({ children }: { readonly children: string }) => (
+  <span className="text-caption text-text-subtle">{children}</span>
+);
+
 const TurnSelect = ({
   hostKey,
+  workspaceId,
   sessionId,
   onChange,
 }: {
   readonly hostKey: string;
+  readonly workspaceId: WorkspaceId;
   readonly sessionId: SessionId;
   readonly onChange: (value: ForkSourceValue | null) => void;
 }) => {
   const model = useSession(hostKey, sessionId);
+  const { away } = useHostAway(hostKey);
+  const page = `${hostKey}/${workspaceId}`;
+  const pick = useSyncExternalStore(forkPicks.subscribe, () => forkPicks.get(page));
 
   // One entry per shown Turn: it forks after the last of its Turns that finished.
   const done = groupTurns(model.turns)
@@ -44,39 +54,41 @@ const TurnSelect = ({
     })
     .toReversed();
 
-  const first = done[0]?.turnId ?? null;
   const { session } = model;
 
-  // Default to the latest finished Turn once the feed has it.
+  const view = turnSourceOf({
+    loaded: session !== null,
+    away,
+    done: done.map((t) => t.turnId),
+    picked: pick.context.sessionId === sessionId ? pick.context.turnId : null,
+  });
+
+  const turnId = TurnSourceView.$is("Ready")(view) ? view.turnId : null;
+
+  // What the page forks is what the select shows: both read `view`.
   useEffect(() => {
-    onChange(session === null || first === null ? null : { session, turnId: first });
-  }, [session, first, onChange]);
+    onChange(session === null || turnId === null ? null : { session, turnId });
+  }, [session, turnId, onChange]);
 
-  if (session === null)
-    return <span className="text-caption text-text-subtle">Loading turns…</span>;
-
-  return (
-    <Select
-      defaultValue={first ?? ""}
-      key={first ?? "none"}
-      onValueChange={(turnId) => {
-        const turn = done.find((t) => t.turnId === turnId);
-
-        if (turn !== undefined) onChange({ session, turnId: turn.turnId });
-      }}
-    >
-      <SelectTrigger className="w-40" aria-label="Turn">
-        <SelectValue placeholder="No finished turns" />
-      </SelectTrigger>
-      <SelectContent>
-        {done.map((t) => (
-          <SelectItem key={t.turnId} value={t.turnId}>
-            Turn {t.number}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
+  return TurnSourceView.$match(view, {
+    Loading: () => <Caption>Loading turns…</Caption>,
+    Away: ({ text }) => <Caption>{text}</Caption>,
+    NoTurns: () => <Caption>No finished turns</Caption>,
+    Ready: ({ turnId: shown }) => (
+      <Select value={shown} onValueChange={(id) => pickTurn(page, sessionId, done, id)}>
+        <SelectTrigger className="w-40" aria-label="Turn">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {done.map((t) => (
+            <SelectItem key={t.turnId} value={t.turnId}>
+              Turn {t.number}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ),
+  });
 };
 
 export const ForkSource = ({
@@ -114,7 +126,12 @@ export const ForkSource = ({
         </SelectContent>
       </Select>
       {sessionId === null ? null : (
-        <TurnSelect hostKey={hostKey} sessionId={sessionId} onChange={onChange} />
+        <TurnSelect
+          hostKey={hostKey}
+          workspaceId={workspaceId}
+          sessionId={sessionId}
+          onChange={onChange}
+        />
       )}
     </div>
   );

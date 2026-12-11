@@ -1079,9 +1079,6 @@
     "apps/desktop/src/renderer/features/session/hooks.ts": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/session/older.ts": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/session/output/OutputRail.tsx": {
       "react/refs": 3
     },
@@ -1092,8 +1089,7 @@
       "react/refs": 1
     },
     "apps/desktop/src/renderer/features/session/ui/computerUse/usePreview.ts": {
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
+      "react/refs": 1
     },
     "apps/desktop/src/renderer/features/session/ui/Conversation.tsx": {
       "react/incompatible-library": 1
