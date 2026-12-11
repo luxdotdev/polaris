@@ -178,6 +178,8 @@ export * from "./vulnerabilities.ts";
 
 export * from "./vulnerabilityBooks.ts";
 
+export * from "./leadDismissals.ts";
+
 export * from "./sweepAgreement.ts";
 
 export * from "./vulnerabilityToolView.ts";

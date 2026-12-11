@@ -162,6 +162,11 @@ export const LoopDefinition = Schema.Struct({
 
 export type LoopDefinition = typeof LoopDefinition.Type;
 
+/** The most Lead dismissals one count reading lists, and the longest note it carries. */
+export const LEAD_DISMISSED_MAX = 50;
+
+export const LEAD_DISMISSED_NOTE_MAX = 500;
+
 /** What the Daemon read when it checked an exit condition; whether it held is `LoopRound.met`. */
 export const LoopReading = Schema.TaggedUnion({
   /**
@@ -185,18 +190,21 @@ export const LoopReading = Schema.TaggedUnion({
     ),
     remainingTotal: Schema.optionalKey(Revision),
     /**
-     * Every record of this Loop its Lead dismissed (ADR 0146), for the exit report: a Lead's
-     * dismissal lowers its own count. `reopened`: the user reopened it, so it counts again.
+     * Records of this Loop its Lead dismissed (ADR 0146), for the exit report: a Lead's
+     * dismissal lowers its own count. Standing ones first, newest first, at most
+     * `LEAD_DISMISSED_MAX`, each `note` cut to `LEAD_DISMISSED_NOTE_MAX`; `leadDismissedTotal`
+     * counts them all. `reopened`: the user reopened it, so it counts again.
      */
     leadDismissed: optionalArray(
       Schema.Struct({
         id: VulnerabilityId,
         severity: Severity,
         reason: Schema.String,
-        note: Schema.String,
+        note: Schema.String.check(Schema.isMaxLength(LEAD_DISMISSED_NOTE_MAX)),
         reopened: Schema.Boolean,
       })
-    ),
+    ).check(Schema.isMaxLength(LEAD_DISMISSED_MAX)),
+    leadDismissedTotal: Schema.optionalKey(Revision),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */
