@@ -113,7 +113,7 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
           harness={session.harness}
           age={age(request.openedAt, now)}
           questions={questionSteps(views)}
-          onAnswer={(picks) => void decide(target, answerDecision(views, picks))}
+          onAnswer={(picks) => decide(target, answerDecision(views, picks))}
         />
         {typed ? (
           <div className="border-hairline flex justify-end border-t px-3.5 py-2.5">

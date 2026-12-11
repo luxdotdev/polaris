@@ -209,7 +209,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     onOpenSubagent: (id, at) =>
       openSubagent({ hostKey, workspaceId: session.workspaceId }, sessionId, id, at),
     onRespond: (request: ApprovalRequest, decision: ApprovalDecision) =>
-      void send(
+      send(
         hostKey,
         Commands.RespondToApproval({
           sessionId: approvalSession(request, sessionId),
