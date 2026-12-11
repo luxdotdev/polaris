@@ -95,16 +95,23 @@ export const HostPairings = ({
   readonly connected?: boolean;
   readonly epoch?: number;
 }) => {
-  const { state, pair, revoke } = useExtensions(hostKey, connected, epoch);
+  const { state, pair, revoke, reload } = useExtensions(hostKey, connected, epoch);
   const [panel, setPanel] = useState<Panel>({ kind: "closed" });
   const now = useNow();
 
-  if (state.kind !== "ready")
+  // A failed reload hides the reveal, so its pairing string is dropped, never held unshown (V-332).
+  if (state.kind === "failed" && panel.kind === "paired") setPanel({ kind: "closed" });
+
+  if (state.kind === "loading")
+    return <LineCard label={label} colour={colour} line={`Asking ${label}…`} />;
+
+  if (state.kind === "failed")
     return (
       <LineCard
         label={label}
         colour={colour}
-        line={state.kind === "loading" ? `Asking ${label}…` : state.message}
+        line={state.message}
+        action={connected ? <SettingsButton onClick={reload}>Try again</SettingsButton> : undefined}
       />
     );
 

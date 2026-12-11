@@ -2,6 +2,7 @@ import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { HostId, HostInfo, Pairing, PairingId, Timestamp } from "@polaris/protocol";
+import { Schema } from "effect";
 import { createStore } from "zustand/vanilla";
 import type { ConnectionState } from "@polaris/protocol";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
@@ -11,6 +12,7 @@ import { hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
+import { inspectionView } from "../../../../shared/inspectionView.ts";
 import { ExtensionsPage } from "./ExtensionsPage.tsx";
 
 let fake: FakeBridge;
@@ -276,4 +278,38 @@ test("a list reply from an earlier connection is dropped", async () => {
 
   expect(view.queryByText("Stale tablet")).toBeNull();
   expect(view.getByText("No extensions paired with Mac Studio")).toBeTruthy();
+});
+
+/** The desktop_view outline of the page as it is now. */
+const outline = () =>
+  Schema.decodeUnknownSync(Schema.String)(
+    window.eval(`(${inspectionView.toString()}).call(globalThis)`)
+  );
+
+test("a failed reload drops the reveal's pairing string, offers Try again, and the string never returns", async () => {
+  fake.answerOk("extensions.list", []);
+  answerPair();
+  const { view, move } = mount("connected");
+  await pairAndReveal(view);
+
+  fake.refuse("extensions.list", { code: "Timeout", message: "Mac Studio didn't answer" });
+  move("reconnecting", 1);
+  move("connected", 2);
+
+  await view.findByText("Mac Studio didn't answer");
+  expect(view.queryByText(SECRET)).toBeNull();
+  expect(outline()).not.toContain(SECRET);
+
+  fake.answerOk("extensions.list", [pairing("pair_new", "Phone shortcuts")]);
+  fireEvent.click(view.getByRole("button", { name: "Try again" }));
+  await view.findByText("Phone shortcuts");
+  expect(fake.sent("extensions.list")).toHaveLength(3);
+  expect(view.queryByTestId("pairing-reveal")).toBeNull();
+
+  move("reconnecting", 2);
+  move("connected", 3);
+  await view.findByText("Phone shortcuts");
+  expect(view.queryByTestId("pairing-reveal")).toBeNull();
+  expect(view.queryByText(SECRET)).toBeNull();
+  expect(outline()).not.toContain(SECRET);
 });
