@@ -188,3 +188,15 @@ test("a pull request GitHub couldn't load says so in the composer and offers not
   expect(screen.getByTestId("composer-add").hasAttribute("disabled")).toBe(true);
   expect(screen.getByText("The pull request didn’t load")).not.toBeNull();
 });
+
+test("while its comment is on its way the composer says so, and nothing in it can be pressed again", async () => {
+  showPull(true);
+  openComposer(PULL, at(12));
+  mount(<Composer subjectKey={PULL} />);
+  type("Why a second listener?");
+  fireEvent.click(screen.getByTestId("composer-add"));
+  await settle();
+
+  expect(screen.getByTestId("composer-note").textContent).toBe("Sending…");
+  expect(screen.getByTestId("composer-add").hasAttribute("disabled")).toBe(true);
+});

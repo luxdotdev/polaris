@@ -11,8 +11,9 @@ import { Commands } from "../../../commands.ts";
 import { polaris } from "../../bridge.ts";
 import { pullReviewed, refreshPullDetail, surfaceOf, updateSurface } from "../../review/index.ts";
 import { linkThread } from "./links.ts";
+import { SEND_IN_FLIGHT, sendInFlight, sendUnsent } from "./sends.ts";
 import { dispatch, refusalText } from "../../session/dispatch.ts";
-import { addDraft, type DraftBatch, removeDraft, toFeedback } from "../model/feedback.ts";
+import { addDraft, removeDraft, toFeedback } from "../model/feedback.ts";
 import {
   batchOf,
   commentsStore,
@@ -28,6 +29,8 @@ export type Done = { readonly ok: true } | { readonly ok: false; readonly messag
 const failed = (error: IpcError): Done => ({ ok: false, message: refusalText(error) });
 
 const ok: Done = { ok: true };
+
+export { sendUnsent };
 
 const notLoaded: Done = { ok: false, message: "The pull request hasn’t loaded" };
 
@@ -240,53 +243,6 @@ export const removeFeedback = (subjectKey: string, id: string) =>
 export const setFeedbackMessage = (subjectKey: string, message: string) =>
   setBatch(subjectKey, { ...batchOf(subjectKey), message });
 
-/** What a send has in flight, per subject (draft ids, and the message): a second send skips it. */
-const sending = new Set<string>();
-
-const MESSAGE = "\u0000message";
-
-const heldKey = (subjectKey: string, id: string) => `${subjectKey}\u0000${id}`;
-
-/** The part of the batch no other send has in flight. */
-const unsent = (subjectKey: string, batch: DraftBatch): DraftBatch => ({
-  message: sending.has(heldKey(subjectKey, MESSAGE)) ? "" : batch.message,
-  comments: batch.comments.filter((c) => !sending.has(heldKey(subjectKey, c.id))),
-});
-
-/** Once the Host has them, the sent drafts leave the batch; drafts added since stay. */
-const clearSent = (subjectKey: string, sent: DraftBatch) => {
-  const ids = new Set(sent.comments.map((c) => c.id));
-  const now = batchOf(subjectKey);
-
-  setBatch(subjectKey, {
-    message: sent.message.trim() !== "" && now.message === sent.message ? "" : now.message,
-    comments: now.comments.filter((c) => !ids.has(c.id)),
-  });
-};
-
-/** Sends the part of the batch no other send has in flight; once it lands, only that part clears. */
-export const sendUnsent = async (
-  subjectKey: string,
-  deliver: (batch: DraftBatch) => Promise<Done>
-): Promise<Done> => {
-  const batch = unsent(subjectKey, batchOf(subjectKey));
-  const held = batch.comments.map((c) => heldKey(subjectKey, c.id));
-
-  if (batch.message.trim() !== "") held.push(heldKey(subjectKey, MESSAGE));
-
-  for (const key of held) sending.add(key);
-
-  try {
-    const done = await deliver(batch);
-
-    if (done.ok) clearSent(subjectKey, batch);
-
-    return done;
-  } finally {
-    for (const key of held) sending.delete(key);
-  }
-};
-
 /** Sends the batch as one Turn; it clears only once the Host has it. */
 export const sendFeedback = (subjectKey: string): Promise<Done> =>
   sendUnsent(subjectKey, async (batch) => {
@@ -313,15 +269,17 @@ export const sendFeedback = (subjectKey: string): Promise<Done> =>
 export const sendNow = (
   subjectKey: string,
   send: (subjectKey: string) => Promise<Done> = sendFeedback
-) =>
-  withComposer(subjectKey, async (composer) => {
-    const draft = draftFrom(composer);
+): Promise<Done> =>
+  sendInFlight(subjectKey)
+    ? Promise.resolve({ ok: false, message: SEND_IN_FLIGHT })
+    : withComposer(subjectKey, async (composer) => {
+        const draft = draftFrom(composer);
 
-    setBatch(subjectKey, addDraft(batchOf(subjectKey), draft));
-    const done = await send(subjectKey);
+        setBatch(subjectKey, addDraft(batchOf(subjectKey), draft));
+        const done = await send(subjectKey);
 
-    // Refused: the comment is still in its composer, so it leaves the batch.
-    if (!done.ok) removeFeedback(subjectKey, draft.id);
+        // Refused: the comment is still in its composer, so it leaves the batch.
+        if (!done.ok) removeFeedback(subjectKey, draft.id);
 
-    return done;
-  });
+        return done;
+      });

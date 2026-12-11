@@ -13,9 +13,18 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { clearFeedbackActions } from "../data/feedbackActions.ts";
-import { batchOf, commentsStore, setBatch, setSessionComments } from "../data/store.ts";
+import { sendNow } from "../data/actions.ts";
+import {
+  batchOf,
+  clearComposers,
+  commentsStore,
+  openComposer,
+  setBatch,
+  setSessionComments,
+} from "../data/store.ts";
 import type { Draft } from "../model/feedback.ts";
 import { FeedbackCard } from "./FeedbackCard.tsx";
+import { Composer } from "./Composer.tsx";
 import { DraftRow } from "./FeedbackRows.tsx";
 
 const KEY = "session:h1:s1";
@@ -98,6 +107,7 @@ afterEach(async () => {
   cleanup();
   standInBridge(null);
   clearFeedbackActions();
+  clearComposers();
   commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
 });
 
@@ -152,4 +162,54 @@ test("a send in flight outlives the card: remounted, it still can't send the bat
   mount(<FeedbackCard subjectKey={KEY} />);
 
   expect(screen.getByTestId("feedback-send").hasAttribute("disabled")).toBe(true);
+});
+
+test("while Send now is on its way the card can't send, so nothing goes twice or fails as empty", async () => {
+  setBatch(KEY, { message: "", comments: [draft("d1")] });
+  openComposer(
+    KEY,
+    { path: "src/serve.ts", side: "new", start: 9, end: 9, code: "go()" },
+    { text: "and log it" }
+  );
+  mount(<FeedbackCard subjectKey={KEY} />);
+
+  await act(async () => {
+    void sendNow(KEY);
+    await Promise.resolve();
+  });
+
+  expect(screen.getByTestId("feedback-send").hasAttribute("disabled")).toBe(true);
+
+  fireEvent.click(screen.getByTestId("feedback-send"));
+  await settle();
+
+  expect(screen.queryByText("Nothing to send")).toBeNull();
+  expect(bridge.sent("dispatch")).toHaveLength(1);
+});
+
+test("while the card's send is on its way a comment can still join the batch, but Send now waits", async () => {
+  setBatch(KEY, { message: "", comments: [draft("d1")] });
+  mount(
+    <>
+      <FeedbackCard subjectKey={KEY} />
+      <Composer subjectKey={KEY} />
+    </>
+  );
+  fireEvent.click(screen.getByTestId("feedback-send"));
+  await settle();
+  act(() =>
+    openComposer(
+      KEY,
+      { path: "src/serve.ts", side: "new", start: 9, end: 9, code: "go()" },
+      { text: "and log it" }
+    )
+  );
+
+  expect(screen.getByTestId("composer-note").textContent).toBe("Your feedback is on its way");
+  expect(screen.getByRole("button", { name: "Send now" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByTestId("composer-add").hasAttribute("disabled")).toBe(false);
+
+  await answerNext(true);
+
+  expect(screen.getByRole("button", { name: "Send now" }).hasAttribute("disabled")).toBe(false);
 });

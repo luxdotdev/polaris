@@ -291,6 +291,8 @@ interface Tracked {
 interface State {
   expectedDrafts: string[];
   composer: Tracked | null;
+  /** The dispatches started and not yet answered: one owner means at most one. */
+  outstanding: number[];
 }
 
 const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
@@ -320,6 +322,8 @@ const applyEdited = (state: State, r: Extract<Reply, { kind: "edited" }>) => {
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
   const current = state.composer;
   const mine = current !== null && current.sending === r.id;
+
+  state.outstanding = state.outstanding.filter((id) => id !== r.id);
 
   if (r.ok) {
     const sent = new Set(r.notes);
@@ -362,6 +366,7 @@ export default test<Act, State, { comments: typeof commentsHost }>({
   state: () => ({
     expectedDrafts: [],
     composer: null,
+    outstanding: [],
   }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.comments;
@@ -419,7 +424,14 @@ export default test<Act, State, { comments: typeof commentsHost }>({
           w.state.expectedDrafts = w.state.expectedDrafts.filter((n) => n !== r.note);
 
         return;
+      case "startedSendFeedback":
+        if (r.id !== null) w.state.outstanding.push(r.id);
+
+        return;
       case "startedSendNow":
+        if (r.id !== null) w.state.outstanding.push(r.id);
+
+        // Another send is out: Send now leaves the composer as it was.
         if (r.id !== null && w.state.composer !== null)
           w.state.composer = { ...w.state.composer, sending: r.id, refused: false };
 
@@ -439,5 +451,6 @@ export default test<Act, State, { comments: typeof commentsHost }>({
     checkComposer(w.state, snap);
 
     expect(snap.duplicateNotes.length, "comment-sent-at-most-once").toEqual(0);
+    expect(snap.inFlightCount <= 1, "one-send-in-flight-per-subject").toEqual(true);
   },
 });

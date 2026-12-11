@@ -1,5 +1,5 @@
 /**
- * "Feedback for turn N" (01-8) as one view: hidden, or the card with its send in flight and
+ * "Feedback for turn N" (01-8) as one view: hidden, or the card with whether it can send and
  * the refusal of a send whose batch is still here.
  */
 import { Data } from "effect";
@@ -17,7 +17,6 @@ export interface BatchRefusal {
 export type FeedbackCardView = Data.TaggedEnum<{
   Hidden: Record<never, never>;
   Card: {
-    readonly sending: boolean;
     /** The refusal, while some of what it tried is still in the batch. */
     readonly error: string | null;
     readonly canSend: boolean;
@@ -54,5 +53,5 @@ export const feedbackCardOf = ({
   const error =
     send === "failed" && refusal !== null && stillHere(refusal, batch) ? refusal.message : null;
 
-  return FeedbackCardView.Card({ sending, error, canSend: !empty && !sending });
+  return FeedbackCardView.Card({ error, canSend: !empty && !sending });
 };

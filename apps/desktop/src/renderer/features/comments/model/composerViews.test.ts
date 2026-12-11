@@ -1,6 +1,12 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
-import { ComposerSend, composerSendOf, SelectionStep, selectionStepOf } from "./composer.ts";
+import {
+  ComposerSend,
+  composerButtonsOf,
+  composerSendOf,
+  SelectionStep,
+  selectionStepOf,
+} from "./composer.ts";
 
 const SELECTION = {
   phase: ["closed", "writing", "sending"] as const,
@@ -37,23 +43,42 @@ test("an open composer whose lines the diff let go or moved off always gets them
   });
 });
 
-test("a comment can go exactly when it has text, isn't sending, and a pull request's detail is in", () => {
-  forEveryCombination(
-    {
-      kind: ["pull", "session"] as const,
-      pull: ["loading", "failed", "ready"] as const,
-      sending: [false, true],
-      empty: [false, true],
-    },
-    (input) => {
-      const send = composerSendOf(input);
+const SENDS = {
+  kind: ["pull", "session"] as const,
+  pull: ["loading", "failed", "ready"] as const,
+  sending: [false, true],
+  batchSending: [false, true],
+  empty: [false, true],
+};
 
-      expect(ComposerSend.$is("Ready")(send)).toBe(
-        !input.empty && !input.sending && (input.kind === "session" || input.pull === "ready")
-      );
-      expect(ComposerSend.$is("Unavailable")(send)).toBe(
-        !input.sending && input.kind === "pull" && input.pull !== "ready"
-      );
-    }
-  );
+const canGo = (input: { readonly kind: "pull" | "session"; readonly pull: string }) =>
+  input.kind === "session" || input.pull === "ready";
+
+test("a comment can join the batch or review exactly when it has text, isn't sending, and a pull request's detail is in", () => {
+  forEveryCombination(SENDS, (input) => {
+    const send = composerSendOf(input);
+
+    expect(composerButtonsOf(send).add).toBe(!input.empty && !input.sending && canGo(input));
+    expect(ComposerSend.$is("Unavailable")(send)).toBe(
+      !input.sending && input.kind === "pull" && input.pull !== "ready"
+    );
+  });
+});
+
+test("a comment can go at once exactly when it could join, and no feedback of the session is on its way", () => {
+  forEveryCombination(SENDS, (input) => {
+    const send = composerSendOf(input);
+    const held = input.kind === "session" && input.batchSending;
+
+    expect(composerButtonsOf(send).now).toBe(
+      !input.empty && !input.sending && canGo(input) && !held
+    );
+    expect(ComposerSend.$is("Held")(send)).toBe(!input.empty && !input.sending && held);
+  });
+});
+
+test("the composer reads Sending exactly while its own text is on its way", () => {
+  forEveryCombination(SENDS, (input) => {
+    expect(ComposerSend.$is("Sending")(composerSendOf(input))).toBe(input.sending);
+  });
 });

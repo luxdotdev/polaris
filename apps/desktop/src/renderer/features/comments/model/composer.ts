@@ -76,10 +76,13 @@ export const selectionStepOf = ({ phase, empty, selection }: SelectionInput): Se
 /** Whether the composer's text can go, and why not (01-6). */
 export type ComposerSend = Data.TaggedEnum<{
   Ready: Record<never, never>;
+  /** This composer's text is on its way: nothing in it can be pressed. */
   Sending: Record<never, never>;
   Empty: Record<never, never>;
   /** A pull request's comment can't go before GitHub answered with its detail. */
   Unavailable: { readonly reason: string };
+  /** The session's feedback is on its way: it can join the batch, Send now waits for that send. */
+  Held: { readonly reason: string };
 }>;
 
 export const ComposerSend = Data.taggedEnum<ComposerSend>();
@@ -88,10 +91,18 @@ export interface ComposerSendInput {
   readonly kind: "pull" | "session";
   readonly pull: "loading" | "failed" | "ready";
   readonly sending: boolean;
+  /** A send of this session's feedback is out (the card's, a worker's, or another Send now). */
+  readonly batchSending: boolean;
   readonly empty: boolean;
 }
 
-export const composerSendOf = ({ kind, pull, sending, empty }: ComposerSendInput): ComposerSend => {
+export const composerSendOf = ({
+  kind,
+  pull,
+  sending,
+  batchSending,
+  empty,
+}: ComposerSendInput): ComposerSend => {
   if (sending) return ComposerSend.Sending();
 
   if (kind === "pull" && pull !== "ready")
@@ -99,5 +110,15 @@ export const composerSendOf = ({ kind, pull, sending, empty }: ComposerSendInput
       reason: pull === "loading" ? "Loading the pull request" : "The pull request didn’t load",
     });
 
-  return empty ? ComposerSend.Empty() : ComposerSend.Ready();
+  if (empty) return ComposerSend.Empty();
+
+  return kind === "session" && batchSending
+    ? ComposerSend.Held({ reason: "Your feedback is on its way" })
+    : ComposerSend.Ready();
 };
+
+/** The composer's buttons: adding to the batch or review, and sending or commenting at once. */
+export const composerButtonsOf = (send: ComposerSend) => ({
+  add: ComposerSend.$is("Ready")(send) || ComposerSend.$is("Held")(send),
+  now: ComposerSend.$is("Ready")(send),
+});
