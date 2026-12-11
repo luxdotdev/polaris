@@ -16,7 +16,7 @@ import { emptyHostModel } from "../../../store/hostModel.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { isWindowsHost } from "../../../shell/hostPlatform.ts";
-import { useApp, useShellActions } from "../../../shell/hooks.ts";
+import { useApp, useConnection, useShellActions } from "../../../shell/hooks.ts";
 import { modelLabel, useHarnessModels } from "../../harness/index.ts";
 import { InTerminalBar } from "../../terminal/index.ts";
 import { send } from "../dispatch.ts";
@@ -110,6 +110,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const { where, branch } = useWhere(hostKey, model.session);
   const [forking, setForking] = useState<ForkTarget | null>(null);
   const chrome = useSessionChrome();
+  const connection = useConnection();
   const models = useHarnessModels(hostKey, model.session?.harness ?? "", model.session !== null);
   const { session } = model;
   const latestId = model.turns.at(-1)?.turn.id;
@@ -131,11 +132,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
         });
 
   const outbox = useOutbox({
+    connection,
     hostKey,
     uiKey: key,
     sessionId,
     model,
-    ready: mode?.kind === "send",
     canSteer: mode?.kind === "steer",
   });
 
