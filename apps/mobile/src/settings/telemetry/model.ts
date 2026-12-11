@@ -117,9 +117,33 @@ export const noticeShows = (access: SettingAccess, hostId: string): boolean => {
   return host !== undefined && host.setting.noticeDismissedAt === null && anyTier(host.tiers);
 };
 
-/** Opening the page releases held Reports wherever they are held. */
-export const anyHeld = (access: SettingAccess): boolean =>
-  access.kind === "ready" && access.hosts.some((h) => h.setting.noticeDismissedAt === null);
+/** The Hosts holding Reports that this open page hasn't released yet, a Host that joined later too. */
+export const toRelease = (
+  access: SettingAccess,
+  released: ReadonlySet<string>
+): ReadonlyArray<string> =>
+  access.kind === "ready"
+    ? access.hosts.flatMap((h) =>
+        h.setting.noticeDismissedAt === null && !released.has(h.hostId) ? [h.hostId] : []
+      )
+    : [];
+
+/** An open page's release: true when `access` holds a Host it hasn't released, which it now has. */
+export const pageRelease = () => {
+  const released = new Set<string>();
+
+  return (access: SettingAccess): boolean => {
+    const hosts = toRelease(access, released);
+
+    for (const hostId of hosts) released.add(hostId);
+
+    return hosts.length > 0;
+  };
+};
+
+/** Under the switches once the writes end, when a choice didn't reach every Host. */
+export const SAVE_FAILED =
+  "Couldn't save that on all your hosts. The switches show what they have now.";
 
 export const EVERY_METRIC = {
   label: "Every metric",
