@@ -10,6 +10,7 @@ import { chooseDevHomeData } from "../../home/feed/useHomeHosts.ts";
 import { useTheme } from "../../theme/index.ts";
 import { CriticalConfirmation, openCriticals } from "../accept/index.ts";
 import { ReviewTab } from "../ReviewTab/index.ts";
+import { ReplyView } from "../reply.ts";
 import { ReviewView } from "../ReviewView.tsx";
 import { type GalleryData, reviewDataset } from "./datasets.testing.ts";
 
@@ -141,7 +142,8 @@ const Review = ({ data }: { readonly data: GalleryData }) => {
       askBlocked={null}
       onBack={noop}
       onAccept={noop}
-      onSendBack={noop}
+      reply={ReplyView.Closed({ canOpen: true })}
+      onReply={noop}
       onAskToFix={noop}
       onVerdict={noop}
       onAskReviewer={noop}

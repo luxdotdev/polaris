@@ -1,6 +1,7 @@
 /** Review's words on iPhone (Paper M5), kept in one place so the model tests can read them. */
 import type { RiskFinding, RiskSummary, VerdictReason } from "@polaris/protocol";
 import type { AcceptState } from "./model.ts";
+import { ReplyView } from "./reply.ts";
 
 const SOURCE: Readonly<Record<RiskFinding["source"], string>> = {
   rule: "Rule",
@@ -63,12 +64,20 @@ export interface ActionBarBanner {
   readonly tone: "error" | "status";
 }
 
-/** What shows above the pill: a submission failure takes priority over Accept's disabled status. */
+/**
+ * What shows above the pill: Send back's own failure, then another action's, then Send back in
+ * flight, then why Accept is disabled.
+ */
 export const actionBarBanner = (
   notice: string | null,
-  accept: AcceptState
+  accept: AcceptState,
+  reply: ReplyView = ReplyView.Closed({ canOpen: true })
 ): ActionBarBanner | null => {
+  if (ReplyView.$is("Failed")(reply)) return { text: reply.message, tone: "error" };
+
   if (notice !== null) return { text: notice, tone: "error" };
+
+  if (ReplyView.$is("Sending")(reply)) return { text: "Sending back…", tone: "status" };
 
   const status = acceptStatus(accept);
 

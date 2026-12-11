@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { askToFixCommand, ReviewRefused } from "./actions.ts";
 import { finding } from "./review.testing.ts";
 import {
+  firstFailure,
   hostSubmissions,
   reviewSubmissions,
   type ReviewDispatch,
@@ -144,5 +145,24 @@ describe("slots shared across Review and the context pane", () => {
     expect(after?.id).toBe(before?.id);
     expect(commentIdOf(after!.command)).toBe(commentIdOf(before!.command));
     expect(slotsFor("other").state(slot)).toBeNull();
+  });
+});
+
+describe("Review's notice (18-6)", () => {
+  const fails: ReviewDispatch = () => Effect.fail({ message: "accept failed" });
+  const lands: ReviewDispatch = () => Effect.void;
+  const build = (id: string) => askToFixCommand("s-1", finding("f-1", "high"), "", id);
+
+  test("a later action's submit leaves an earlier failure on show until its own slot goes again", async () => {
+    const slots = reviewSubmissions();
+    const accept = reviewSlot.accept("s-1", "t-1");
+    const fix = reviewSlot.fix("s-1", "f-1");
+
+    await slots.submit(accept, "", build, fails);
+    await slots.submit(fix, "code", build, lands);
+    expect(firstFailure(slots.state, [accept, fix])).toBe("accept failed");
+
+    await slots.submit(accept, "", build, lands);
+    expect(firstFailure(slots.state, [accept, fix])).toBeNull();
   });
 });

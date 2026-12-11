@@ -26,6 +26,7 @@ import { type DiffFileInput, fileLines, type LineRow } from "./diffRows.ts";
 import type { WellActions } from "./FindingCard/Well.tsx";
 import { type AcceptState, listedFindings, tally } from "./model.ts";
 import { diffPalette } from "./palette.ts";
+import type { ReplyAction, ReplyView } from "./reply.ts";
 import type { AskEntry } from "./ReviewScreen/useAsks.ts";
 import { AskSheet } from "./ReviewView/AskSheet.tsx";
 import { BackButton } from "./ReviewView/Back.tsx";
@@ -59,7 +60,9 @@ export interface ReviewViewProps {
   readonly askBlocked: string | null;
   readonly onBack?: (() => void) | undefined;
   readonly onAccept: () => void;
-  readonly onSendBack: (reply: string) => void;
+  /** Send back's reply in the action bar. */
+  readonly reply: ReplyView;
+  readonly onReply: (action: ReplyAction) => void;
   readonly onAskToFix: (finding: RiskFinding, lines: ReadonlyArray<LineRow>) => void;
   readonly onVerdict: (finding: RiskFinding, reason: VerdictReason | null) => void;
   readonly onAskReviewer: (finding: RiskFinding, question: string) => void;
@@ -215,7 +218,8 @@ export const ReviewView = (props: ReviewViewProps) => {
         bottomInset={insets.bottom}
         notice={props.notice}
         onAccept={accept.accept}
-        onSendBack={props.onSendBack}
+        reply={props.reply}
+        onReply={props.onReply}
       />
       {overlays.file === null ? null : (
         <View style={StyleSheet.absoluteFill}>

@@ -22,6 +22,7 @@ import type { DiffFileInput } from "../diffRows.ts";
 import { parsePatch } from "../patch.ts";
 import { summary as testSummary } from "../review.testing.ts";
 import type { AskEntry } from "../ReviewScreen/useAsks.ts";
+import { ReplyView } from "../reply.ts";
 import { ReviewView } from "../ReviewView.tsx";
 
 const PATCH = [
@@ -269,7 +270,8 @@ const Preview = () => {
       askBlocked={null}
       onBack={noop}
       onAccept={noop}
-      onSendBack={noop}
+      reply={ReplyView.Closed({ canOpen: true })}
+      onReply={noop}
       onAskToFix={(f) => setSent((s) => new Set([...s, f.id]))}
       onVerdict={noop}
       onAskReviewer={(f, question) => {
