@@ -34,7 +34,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const mount = () => {
+const mount = (refuseChange = false) => {
   let dismissed = false;
 
   const installer = createCommandInstaller({
@@ -53,6 +53,8 @@ const mount = () => {
         if (method === "commandInstall.get") return installer.get();
 
         if (method === "commandInstall.dismiss") return installer.dismiss();
+
+        if (refuseChange) throw new Error("Couldn't link the command");
 
         const { action, location } = Schema.decodeUnknownSync(
           RequestInputs["commandInstall.change"]
@@ -135,4 +137,34 @@ test("Not now dismisses the first-run offer while Settings and command menu keep
   });
   expect(navigation.store.getState().settings?.section).toBe("about");
   expect(screen.getByRole("button", { name: "Uninstall" })).not.toBeNull();
+});
+
+test("a change that fails in Settings says so on the card, not on the setup row (01-5)", async () => {
+  mount(true);
+  const install = await screen.findByRole("button", { name: "Install" });
+
+  await act(async () => {
+    fireEvent.click(install);
+  });
+
+  const row = screen.getByRole("region", { name: "Command line setup" });
+
+  expect(screen.getByTestId("command-install-card").textContent).toContain(
+    "Couldn't link the command"
+  );
+  expect(row.textContent).not.toContain("Couldn't link the command");
+  expect(row.textContent).toContain("Run polaris from your terminal");
+});
+
+test("an install that fails from the setup row says so there", async () => {
+  mount(true);
+  const install = await screen.findByRole("button", { name: "Install polaris command" });
+
+  await act(async () => {
+    fireEvent.click(install);
+  });
+
+  expect(screen.getByRole("region", { name: "Command line setup" }).textContent).toContain(
+    "Couldn't link the command"
+  );
 });

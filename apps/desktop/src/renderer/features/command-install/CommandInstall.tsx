@@ -7,7 +7,7 @@ import {
   SettingsWell,
 } from "@polaris/ui";
 import { Match } from "effect";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CommandLocation } from "../../../shared/commandInstall.ts";
 import type { ContributedCommand } from "../../routes/commands.ts";
 import { useApp, useCommands, useShellActions } from "../../shell/hooks.ts";
@@ -18,12 +18,17 @@ import {
   retryCommandInstall,
   useCommandInstall,
 } from "./store.ts";
-import { CommandCard, commandCardOf, CommandSetup, commandSetupOf, type Guidance } from "./view.ts";
-
-const PATH_DIR: Readonly<Record<CommandLocation, string>> = {
-  user: "~/.local/bin",
-  system: "/usr/local/bin",
-};
+import {
+  CommandCard,
+  commandCardOf,
+  CommandPalette,
+  commandPaletteOf,
+  CommandSetup,
+  commandSetupOf,
+  type Guidance,
+  locationOf,
+  PATH_DIR,
+} from "./view.ts";
 
 const PATH_EXPORT: Readonly<Record<CommandLocation, string>> = {
   user: 'export PATH="$HOME/.local/bin:$PATH"',
@@ -65,15 +70,7 @@ const Ready = ({
   readonly location: CommandLocation;
   readonly onLocation: (location: CommandLocation) => void;
 }) => {
-  const { view, link, guidance, problem, busy } = card;
-  const installed = link?.state === "installed";
-
-  const caption =
-    link?.state === "conflict"
-      ? `${link.path} belongs to another command; it will be kept`
-      : installed
-        ? `Installed at ${PATH_DIR[location]}/polaris`
-        : "Run polaris from your terminal";
+  const { view, guidance, problem, busy, installed, canChange, caption } = card;
 
   return (
     <>
@@ -90,12 +87,7 @@ const Ready = ({
             onChange={onLocation}
           />
           <SettingsButton
-            disabled={
-              busy ||
-              link === undefined ||
-              link.state === "conflict" ||
-              (!installed && !view.available)
-            }
+            disabled={!canChange}
             onClick={() => void changeCommandInstall(installed ? "uninstall" : "install", location)}
           >
             {busy ? "Changing command…" : installed ? "Uninstall" : "Install"}
@@ -119,9 +111,7 @@ export const CommandInstallCard = () => {
 
   const [selection, setLocation] = useState<CommandLocation | null>(null);
 
-  const location =
-    selection ?? state.view?.links.find((entry) => entry.state === "installed")?.location ?? "user";
-
+  const location = locationOf(state, selection);
   const card = commandCardOf(state, location);
 
   if (CommandCard.$is("Unsupported")(card)) return null;
@@ -151,6 +141,7 @@ export const CommandInstallCard = () => {
 export const CommandInstallSetup = () => {
   const state = useCommandInstall();
   const { view, busy } = state;
+  const palette = useMemo(() => commandPaletteOf({ view, busy }), [view, busy]);
   const commands = useCommands();
   const { openSettings } = useShellActions();
 
@@ -163,8 +154,8 @@ export const CommandInstallSetup = () => {
   }, [connected]);
 
   useEffect(() => {
-    if (!view?.supported) return;
-    const installed = view.links.filter((link) => link.state === "installed");
+    if (CommandPalette.$is("None")(palette)) return;
+    const { choices, uninstall, enabled } = palette;
 
     return commands.contribute([
       {
@@ -179,28 +170,21 @@ export const CommandInstallSetup = () => {
           followUp: () => ({
             title: "Install polaris command",
             note: "Choose a location on this machine",
-            choices: view.links.map((link) => ({
-              id: link.location,
-              title: link.location === "user" ? "~/.local/bin" : "/usr/local/bin",
-              detail:
-                link.state === "installed"
-                  ? "Already installed"
-                  : link.state === "conflict"
-                    ? "An existing command will be kept"
-                    : link.location === "system"
-                      ? "Requires administrator authorization"
-                      : "For your user",
-              disabled: !view.available || link.state !== "absent",
+            choices: choices.map((choice) => ({
+              id: choice.location,
+              title: choice.title,
+              detail: choice.detail,
+              disabled: choice.disabled,
               run: () => {
                 openSettings("about");
-                void changeCommandInstall("install", link.location);
+                void changeCommandInstall("install", choice.location);
               },
             })),
           }),
-          enabled: () => !busy,
+          enabled: () => enabled,
         },
       },
-      ...installed.map((link): ContributedCommand => ({
+      ...uninstall.map((link): ContributedCommand => ({
         id: `command.uninstall.${link.location}`,
         title: "Uninstall polaris command",
         palette: {
@@ -213,11 +197,11 @@ export const CommandInstallSetup = () => {
             void changeCommandInstall("uninstall", link.location);
             openSettings("about");
           },
-          enabled: () => !busy,
+          enabled: () => enabled,
         },
       })),
     ]);
-  }, [commands, view, busy, openSettings]);
+  }, [commands, palette, openSettings]);
 
   const setup = commandSetupOf(state);
 
@@ -242,7 +226,7 @@ export const CommandInstallSetup = () => {
         disabled={offerBusy}
         onClick={() => {
           openSettings("about");
-          void changeCommandInstall("install", "user");
+          void changeCommandInstall("install", "user", "setup");
         }}
       >
         Install polaris command
