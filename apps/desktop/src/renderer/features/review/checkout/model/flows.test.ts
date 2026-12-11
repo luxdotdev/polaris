@@ -51,53 +51,100 @@ describe("Clone on… (08-8)", () => {
 });
 
 describe("what follows an update (08-7)", () => {
+  const SINCE = { state: "stale", head: "h0", during: null, updatedAt: "t0" } as const;
+
   const SEEN = (["fetching", "ready", "stale", "blocked", "removing"] as const).flatMap((state) =>
-    ["t0", "t1"].map((updatedAt) => ({ type: "seen" as const, state, updatedAt }))
+    (["t0", "t1"] as const).flatMap((updatedAt) =>
+      ["h0", "h1"].map((head) => ({
+        type: "seen" as const,
+        state,
+        head,
+        during: state === "blocked" ? "update" : null,
+        updatedAt,
+      }))
+    )
   );
 
   const walk = walkMachine(followUpMachine, {
     events: [
-      { type: "begin", after: { kind: "remove" }, since: "t0" },
-      { type: "begin", after: { kind: "restart", command: "bun dev" }, since: "t0" },
-      { type: "sent", ok: true },
-      { type: "sent", ok: false },
+      { type: "begin", after: { kind: "remove" }, since: SINCE, token: 1 },
+      { type: "begin", after: { kind: "restart", command: "bun dev" }, since: SINCE, token: 2 },
+      { type: "sent", ok: true, token: 1 },
+      { type: "sent", ok: false, token: 1 },
+      { type: "sent", ok: true, token: 2 },
+      { type: "sent", ok: false, token: 2 },
       ...SEEN,
     ],
   });
 
-  test("it acts only on a fold the Host made after the command, at rest", () => {
+  /** A fold that shows the update ran: ready, or stale at a new head or after fetching. */
+  const ran = (seen: (typeof SEEN)[number] | null, fetched: boolean) =>
+    seen !== null &&
+    seen.updatedAt === "t1" &&
+    (seen.state === "ready" || (seen.state === "stale" && (seen.head === "h1" || fetched)));
+
+  test("it acts only on a fold showing the Host ran the update, never a bumped stale one", () => {
+    const bumped = walk.edges.filter(
+      (e) =>
+        e.state.value === "waiting" &&
+        !e.state.context.fetched &&
+        e.event.type === "seen" &&
+        e.event.state === "stale" &&
+        e.event.head === "h0" &&
+        e.event.updatedAt === "t1"
+    );
+
+    expect(bumped.length).toBeGreaterThan(0);
+
     for (const edge of walk.edges) {
-      const effects = emitted(edge.actions);
+      if (edge.event.type !== "seen") continue;
+      const acted = emitted(edge.actions).length > 0;
 
-      if (effects.length === 0 || edge.event.type === "sent") continue;
-
-      expect(edge.event).toMatchObject({ type: "seen", updatedAt: "t1" });
-      expect(["ready", "stale"]).toContain(edge.event.type === "seen" ? edge.event.state : "");
+      expect(acted).toBe(
+        edge.state.value === "waiting" && ran(edge.event, edge.state.context.fetched)
+      );
     }
   });
 
   test("a fold that arrives before the command's reply is acted on once the reply is ok", () => {
     const replies = walk.edges.filter(
-      (e) => e.state.value === "sending" && e.event.type === "sent"
+      (e) =>
+        e.state.value === "sending" &&
+        e.event.type === "sent" &&
+        e.event.ok &&
+        e.event.token === e.state.context.token
     );
 
     expect(replies.some((e) => e.state.context.seen !== null)).toBe(true);
 
     for (const edge of replies) {
-      const early = edge.state.context.seen;
-      const effects = emitted(edge.actions);
-      const ok = edge.event.type === "sent" && edge.event.ok;
+      const { seen, fetched } = edge.state.context;
 
-      const settled =
-        early !== null && early.updatedAt !== "t0" && ["ready", "stale"].includes(early.state);
+      expect(emitted(edge.actions).length > 0).toBe(ran(seen, fetched));
+    }
+  });
 
-      if (ok) expect(effects.length > 0).toBe(settled);
+  test("an older update's reply changes nothing, whatever it says", () => {
+    const older = walk.edges.filter(
+      (e) => e.event.type === "sent" && e.event.token !== e.state.context.token
+    );
+
+    expect(older.some((e) => e.state.value === "sending")).toBe(true);
+
+    for (const edge of older) {
+      expect(emitted(edge.actions)).toEqual([]);
+      expect(edge.nextState.value).toBe(edge.state.value);
+      expect(edge.nextState.context).toEqual(edge.state.context);
     }
   });
 
   test("a removal never runs on a failed send; a stopped run starts again", () => {
     const failed = walk.edges.filter(
-      (e) => e.state.value === "sending" && e.event.type === "sent" && !e.event.ok
+      (e) =>
+        e.state.value === "sending" &&
+        e.event.type === "sent" &&
+        !e.event.ok &&
+        e.event.token === e.state.context.token
     );
 
     expect(failed.length).toBeGreaterThan(0);
