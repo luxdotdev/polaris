@@ -6,9 +6,12 @@
 import {
   DomainEvent,
   Sweep,
+  type SweepCoverage,
   VULNERABILITY_ITEM_BUDGET_BYTES,
+  VULNERABILITY_LIMITS,
   Vulnerability,
   VulnerabilityBooks,
+  type VulnerabilityId,
   VulnerabilityPlacement,
   VulnerabilityRefused,
 } from "@polaris/protocol";
@@ -19,6 +22,71 @@ import {
   listed,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
+
+/** Per-field caps on Sweep start and finish, keeping each Sweep well below the 8 MiB book cap. */
+export const SWEEP_LIMITS = {
+  scope: VULNERABILITY_LIMITS.line,
+  coverageEntries: VULNERABILITY_LIMITS.coverage,
+  coverageEntry: VULNERABILITY_LIMITS.line,
+  coverageChars: VULNERABILITY_LIMITS.text,
+  noLongerFinds: VULNERABILITY_LIMITS.coverage,
+} as const;
+
+const tooLarge = (message: string, fix: string) =>
+  new VulnerabilityRefused({ code: "E-TOO-LARGE", message, fix });
+
+/** Refuse a `sweep_start` scope past its character cap. */
+export const scopeCapError = (scope: string): VulnerabilityRefused | null =>
+  scope.length > SWEEP_LIMITS.scope
+    ? tooLarge(
+        `Sweep scope is ${scope.length} characters; the limit is ${SWEEP_LIMITS.scope}`,
+        `Shorten scope to at most ${SWEEP_LIMITS.scope} characters and call sweep_start again.`
+      )
+    : null;
+
+const coverageCapError = (
+  field: "clean" | "notChecked",
+  entries: ReadonlyArray<string>
+): VulnerabilityRefused | null => {
+  if (entries.length > SWEEP_LIMITS.coverageEntries)
+    return tooLarge(
+      `Sweep ${field} coverage has ${entries.length} entries; the limit is ${SWEEP_LIMITS.coverageEntries}`,
+      `The Sweep is still running. Group paths into fewer entries in ${field} (at most ${SWEEP_LIMITS.coverageEntries}) and call sweep_finish again.`
+    );
+
+  let total = 0;
+
+  for (const entry of entries) {
+    if (entry.length > SWEEP_LIMITS.coverageEntry)
+      return tooLarge(
+        `A Sweep ${field} coverage entry is ${entry.length} characters; the limit is ${SWEEP_LIMITS.coverageEntry}`,
+        `The Sweep is still running. Shorten entries in ${field} to at most ${SWEEP_LIMITS.coverageEntry} characters and call sweep_finish again.`
+      );
+
+    total += entry.length;
+  }
+
+  return total > SWEEP_LIMITS.coverageChars
+    ? tooLarge(
+        `Sweep ${field} coverage totals ${total} characters; the limit is ${SWEEP_LIMITS.coverageChars}`,
+        `The Sweep is still running. Shorten ${field} to at most ${SWEEP_LIMITS.coverageChars} characters (group paths by directory or area) and call sweep_finish again.`
+      )
+    : null;
+};
+
+/** Refuse a `sweep_finish` whose coverage or `noLongerFinds` passes its per-field caps. */
+export const finishCapError = (
+  coverage: SweepCoverage,
+  noLongerFinds: ReadonlyArray<VulnerabilityId>
+): VulnerabilityRefused | null =>
+  coverageCapError("clean", coverage.clean) ??
+  coverageCapError("notChecked", coverage.notChecked) ??
+  (noLongerFinds.length > SWEEP_LIMITS.noLongerFinds
+    ? tooLarge(
+        `noLongerFinds has ${noLongerFinds.length} entries; the limit is ${SWEEP_LIMITS.noLongerFinds}`,
+        `The Sweep is still running. Pass at most ${SWEEP_LIMITS.noLongerFinds} ids in noLongerFinds and call sweep_finish again.`
+      )
+    : null);
 
 /** The most a Workspace's list or feed item may take, as UTF-8 JSON. */
 export const LIST_BUDGET_BYTES = VULNERABILITY_ITEM_BUDGET_BYTES;
@@ -174,13 +242,24 @@ const after = (
     book
   );
 
-const limitRefusal = (code: string, counted?: number) => {
+const DEFAULT_LIMIT_FIX =
+  "Nothing was recorded. Record or import fewer results with shorter texts, or merge duplicates first.";
+
+/** Fix text for an over-budget `sweep_start`. */
+export const START_OVER_BUDGET_FIX =
+  "No Sweep was started. Shorten scope, or merge duplicate Vulnerabilities to free room in this checkout's book before starting another Sweep.";
+
+/** Fix text for an over-budget `sweep_finish`; a bare finish still ends the Sweep. */
+export const FINISH_OVER_BUDGET_FIX =
+  "The Sweep is still running. Shorten clean, notChecked or noLongerFinds and call sweep_finish again, or pass empty clean and notChecked with no noLongerFinds to end the Sweep in a full book.";
+
+const limitRefusal = (code: string, counted?: number, fix: string = DEFAULT_LIMIT_FIX) => {
   const detail = counted === undefined ? "" : ` (counted past ${(counted / MiB).toFixed(1)} MiB)`;
 
   return new VulnerabilityRefused({
     code,
     message: `This would make the Workspace's Vulnerabilities more than ${LIST_BUDGET_BYTES / MiB} MiB as Clients receive them${detail}; they stay under ${LIST_BUDGET_BYTES / MiB} MiB`,
-    fix: "Nothing was recorded. Record or import fewer results with shorter texts, or merge duplicates first.",
+    fix,
   });
 };
 
@@ -188,12 +267,16 @@ const limitRefusal = (code: string, counted?: number) => {
 export const writeBudget = (
   stored: () => VulnerabilityBook,
   code: string,
-  visible?: () => VulnerabilityBook
+  visible?: () => VulnerabilityBook,
+  fix?: string
 ): VulnerabilityRefused | null => {
-  if (visible !== undefined && !measureList(visible()).within) return limitRefusal(code);
+  if (visible !== undefined && !measureList(visible()).within)
+    return limitRefusal(code, undefined, fix);
   const size = measureList(stored());
 
-  return size.within ? null : limitRefusal(code, visible === undefined ? size.bytes : undefined);
+  return size.within
+    ? null
+    : limitRefusal(code, visible === undefined ? size.bytes : undefined, fix);
 };
 
 /** The refusal of `events` when either list after them would pass the budget. */
@@ -202,12 +285,14 @@ export const overBudget = (
   events: ReadonlyArray<DomainEvent>,
   at: string,
   code: string,
-  visible?: VulnerabilityBook
+  visible?: VulnerabilityBook,
+  fix?: string
 ) =>
   writeBudget(
     () => after(book, events, at),
     code,
-    visible === undefined ? undefined : () => after(visible, events, at, true)
+    visible === undefined ? undefined : () => after(visible, events, at, true),
+    fix
   );
 
 /** `overBudget` for a pair: the refusal never says how far the list went (ADR 0129). */
@@ -215,5 +300,9 @@ export const overBudgetUncounted = (
   book: VulnerabilityBook,
   events: ReadonlyArray<DomainEvent>,
   at: string,
-  code: string
-) => (overBudget(book, events, at, code) === null ? null : limitRefusal(code));
+  code: string,
+  fix?: string
+) =>
+  overBudget(book, events, at, code, undefined, fix) === null
+    ? null
+    : limitRefusal(code, undefined, fix);

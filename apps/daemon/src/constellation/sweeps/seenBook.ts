@@ -71,7 +71,6 @@ interface Projection {
   readonly published: ReadonlySet<SweepId>;
   readonly ids: ReadonlySet<VulnerabilityId>;
   readonly sweeps: ReadonlySet<SweepId>;
-  readonly ownCurrent: ReadonlySet<SweepId>;
 }
 
 const hidesWrite = (
@@ -107,8 +106,7 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
 
   return Match.valueTags(event, {
     SweepStarted: (e) => (view.sweeps.has(e.sweep.id) ? apply(e) : book),
-    SweepFinished: (e) =>
-      foldVulnerabilityEvent(book, e, occurredAt, view.ownCurrent.has(e.sweepId)),
+    SweepFinished: (e) => foldVulnerabilityEvent(book, e, occurredAt, view.sweeps.has(e.sweepId)),
     VulnerabilityRecorded: ({ vulnerability: v }) => {
       if (!view.ids.has(v.id)) return book;
       const first = v.credits[0];
@@ -176,21 +174,6 @@ export const siblingHiddenSweep = (visibility: PairingVisibility, sweep: Sweep):
   );
 };
 
-const ownCurrentSweep = (visibility: PairingVisibility, sweep: Sweep) => {
-  const { pairing } = sweep;
-
-  return (
-    pairing != null &&
-    !visibility.publishedSweep(sweep) &&
-    visibility.sides.some(
-      (side) =>
-        side.constellationId === pairing.constellationId &&
-        side.review === pairing.taskId &&
-        side.own.has(pairing.worker)
-    )
-  );
-};
-
 const recordIds = (book: VulnerabilityBook) =>
   new Set([...book.vulnerabilities.values()].flatMap((v) => [v.id, ...v.merged]));
 
@@ -219,11 +202,6 @@ export const seenBook = (
     ),
     ids: recordIds(book),
     sweeps: new Set([...book.sweeps.keys()].filter((id) => !hidden.has(id))),
-    ownCurrent: new Set(
-      [...book.sweeps.values()].flatMap((sweep) =>
-        ownCurrentSweep(visibility, sweep) ? [sweep.id] : []
-      )
-    ),
   };
 
   const projected = events.reduce((next, e) => readEvent(view, next, e), emptyBook);

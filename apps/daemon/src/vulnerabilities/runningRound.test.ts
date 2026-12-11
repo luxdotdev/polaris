@@ -6,23 +6,26 @@ import { expect, test } from "bun:test";
 import {
   CommandId,
   DomainEvent,
-  type SessionId,
+  SessionId,
+  SweepId,
   SweepPairing,
   VulnerabilityBookKey,
   VulnerabilityCheckout,
   type VulnerabilityId,
+  Workspace,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
+import { loopedReview } from "../constellation/sweeps/loop.testing.ts";
 import { unavailableSessions } from "../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../mcp/sessions/vulnerabilities.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
 import { vulnerabilityTools } from "../mcp/tools/vulnerabilities.ts";
 import { ONE, SR, SR1, TWO } from "../constellation/sweeps/testing.ts";
-import { CID, LEAD, WS } from "../engine/constellation.testing.ts";
+import { AT as LOOP_AT, CID, LEAD, WS } from "../engine/constellation.testing.ts";
 import { VulnerabilityCommand } from "./commands.ts";
 import { v } from "./decider.testing.ts";
-import { commit, refusal, run, seeded } from "./runningRound.testing.ts";
-import { finish, record, start } from "./service.testing.ts";
+import { commit, pairSession, refusal, run, seeded } from "./runningRound.testing.ts";
+import { AT, finish, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
 const updateOn = (id: VulnerabilityId, patch: { fix?: string; suggestedFix?: string }) =>
@@ -273,3 +276,195 @@ test("R1 finding 8: a fix and a dismissal proposal written from another checkout
       expect(stored.get(v(2))?.proposedDismissal?.writtenFrom).toEqual(workspace);
     })
   ));
+
+const OUTSIDER = SessionId.make("outsider");
+
+/** A tool of the Polaris MCP as `sessionId` calls it, returning the full MCP result. */
+const rawToolOf = (sessionId: SessionId) =>
+  Effect.map(Vulnerabilities.use(Effect.succeed), (service) => {
+    const tools = vulnerabilityTools(
+      { sessionId, ids: idempotency() },
+      { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+    );
+
+    return (name: string, input: Readonly<Record<string, Schema.Json>>) =>
+      Effect.promise(() => tools.find((tool) => tool.name === name)!.call(input));
+  });
+
+const finishBesideRoundTwo = (roundTwoAction: "none" | "confirm" | "refind") =>
+  run(
+    Effect.gen(function* () {
+      const { setup, rest } = seeded(2, true);
+      const fixer = SessionId.make("claude-fixer");
+
+      yield* setup;
+      yield* commit([
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(OUTSIDER, WS, "codex", "gpt-6.2-sol", {
+            cwd: "/code",
+            worktreeId: null,
+          }),
+        }),
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(fixer, WS, "claude", "claude-opus-5-5", {
+            cwd: "/code",
+            worktreeId: null,
+          }),
+        }),
+      ]);
+      // Round 1: ONE records V-1 in /code and finishes.
+      yield* start(ONE);
+      yield* record(ONE, "First flaw", "src/one.ts");
+      yield* finish(ONE);
+      // Round 2 starts (still running); fixer records a visible claude fix on V-1 before S-2/S-3.
+      yield* rest;
+      expect(refusal(yield* homeWrite(fixer, updateOn(v(1), { fix: "Patched" }), v(1)))).toBeNull();
+
+      // Round 2 pair TWO runs S-2 in /code (unpublished while Round 2 runs).
+      yield* start(TWO);
+
+      if (roundTwoAction === "refind") yield* record(TWO, "First flaw", "src/one.ts");
+      yield* finish(TWO, roundTwoAction === "confirm" ? [v(1)] : []);
+
+      // Unconfined OUTSIDER (codex) starts S-3 and finishes with noLongerFinds: [V-1].
+      const outsider = yield* rawToolOf(OUTSIDER);
+      const startResult = yield* outsider("sweep_start", { scope: "src" });
+
+      const finishResult = yield* outsider("sweep_finish", {
+        clean: ["src"],
+        notChecked: [],
+        noLongerFinds: ["V-1"],
+      });
+
+      const readAfter = yield* outsider("vulnerabilities", { id: "V-1" });
+      const stored = yield* (yield* Vulnerabilities).book(WS);
+
+      return { startResult, finishResult, readAfter, stored };
+    })
+  );
+
+test("V-362: sweep_finish noLongerFinds answers identically with and without a running Round's hidden confirmation", async () => {
+  const control = await finishBesideRoundTwo("none");
+  const confirmed = await finishBesideRoundTwo("confirm");
+  const refound = await finishBesideRoundTwo("refind");
+
+  const text = (result: typeof control.finishResult) =>
+    result.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+
+  expect(text(control.finishResult)).toContain("made 1 Fixed");
+  expect(text(control.finishResult)).toContain("V-1: Fixed, confirmed by this Sweep");
+  // Hidden confirmation and hidden re-find produce the exact same MCP result (text and _meta).
+  expect(JSON.stringify(confirmed.finishResult)).toBe(JSON.stringify(control.finishResult));
+  expect(JSON.stringify(refound.finishResult)).toBe(JSON.stringify(control.finishResult));
+  expect(JSON.stringify(confirmed.readAfter)).toBe(JSON.stringify(control.readAfter));
+  expect(JSON.stringify(refound.readAfter)).toBe(JSON.stringify(control.readAfter));
+
+  // Authoritative stored state still reflects Pair TWO's confirmation / re-find.
+  expect(confirmed.stored.vulnerabilities.get(v(1))).toMatchObject({
+    status: "fixed",
+    fixedBy: SweepId.make("S-2"),
+  });
+  expect(confirmed.stored.sweeps.get(SweepId.make("S-3"))?.fixed).toEqual([]);
+  expect(refound.stored.vulnerabilities.get(v(1))?.status).toBe("open");
+  expect(refound.stored.sweeps.get(SweepId.make("S-3"))?.fixed).toEqual([]);
+});
+
+test.each(["confirm", "refind"] as const)(
+  "V-362: once Round 2 (%s) settles and Round 3 runs, S-3's viewConfirmations never override Round 2's published outcome",
+  (roundTwoAction) =>
+    run(
+      Effect.gen(function* () {
+        const { events, firstDispatch } = loopedReview(3);
+
+        const atRound = (list: ReadonlyArray<DomainEvent>, timestamp: string) =>
+          list.map((event) =>
+            Schema.decodeUnknownSync(DomainEvent)(
+              JSON.parse(
+                JSON.stringify(Schema.encodeSync(DomainEvent)(event)).replaceAll(LOOP_AT, timestamp)
+              )
+            )
+          );
+
+        // Split after Round 2's second AttemptStarted (w4), before Round 2 settles into Round 3.
+        const roundTwoEnd =
+          events.findIndex(
+            (event) =>
+              DomainEvent.guards.AttemptStarted(event) && event.attempt.worktree.endsWith("/w4")
+          ) + 1;
+
+        const fixer = SessionId.make("claude-fixer");
+
+        yield* commit([
+          DomainEvent.cases.WorkspaceRegistered.make({
+            workspace: new Workspace({
+              id: WS,
+              path: "/code",
+              name: "Repo",
+              isGitRepo: false,
+              worktreeRoot: "/tmp",
+              hidden: false,
+              registeredAt: AT,
+            }),
+          }),
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(LEAD, WS, "codex", null, { cwd: "/code", worktreeId: null }),
+          }),
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(OUTSIDER, WS, "codex", "gpt-6.2-sol", {
+              cwd: "/code",
+              worktreeId: null,
+            }),
+          }),
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(fixer, WS, "claude", "claude-opus-5-5", {
+              cwd: "/code",
+              worktreeId: null,
+            }),
+          }),
+          ...pairSession(ONE, null),
+          ...pairSession(TWO, null),
+          ...events.slice(0, firstDispatch),
+        ]);
+
+        // Round 1: ONE records V-1 and finishes.
+        yield* start(ONE);
+        yield* record(ONE, "First flaw", "src/one.ts");
+        yield* finish(ONE);
+        // Settle Round 1 and dispatch Round 2.
+        yield* commit(
+          atRound(events.slice(firstDispatch, roundTwoEnd), "2098-01-01T00:00:00.000Z")
+        );
+        expect(
+          refusal(yield* homeWrite(fixer, updateOn(v(1), { fix: "Patched" }), v(1)))
+        ).toBeNull();
+        // Round 2: TWO confirms or re-finds V-1; OUTSIDER finishes S-3 with viewConfirmations: [V-1].
+        yield* start(TWO);
+
+        if (roundTwoAction === "refind") yield* record(TWO, "First flaw", "src/one.ts");
+        yield* finish(TWO, roundTwoAction === "confirm" ? [v(1)] : []);
+
+        const outsider = yield* rawToolOf(OUTSIDER);
+
+        yield* outsider("sweep_start", { scope: "src" });
+        yield* outsider("sweep_finish", {
+          clean: ["src"],
+          notChecked: [],
+          noLongerFinds: ["V-1"],
+        });
+
+        // Settle Round 2 and dispatch Round 3: seenBook now replays S-2 and S-3 under Round 3.
+        yield* commit(atRound(events.slice(roundTwoEnd), "2099-01-01T00:00:00.000Z"));
+
+        const seen = yield* (yield* Vulnerabilities).seenBy(OUTSIDER, WS);
+
+        if (roundTwoAction === "confirm")
+          expect(seen.vulnerabilities.get(v(1))).toMatchObject({
+            status: "fixed",
+            fixedBy: SweepId.make("S-2"),
+          });
+        else expect(seen.vulnerabilities.get(v(1))?.status).toBe("open");
+
+        expect(seen.sweeps.get(SweepId.make("S-3"))?.fixed).toEqual([]);
+      })
+    )
+);

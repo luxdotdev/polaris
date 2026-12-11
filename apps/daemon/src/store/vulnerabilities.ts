@@ -3,6 +3,7 @@
  * from its Vulnerability events. The decider in `../vulnerabilities/` validates against it.
  */
 import {
+  checkFix,
   type Dismissal,
   type DomainEvent,
   type EvidenceAttachment,
@@ -589,12 +590,20 @@ const finished = (
     endedAt: at,
   }));
 
-  return includeViewOnly
-    ? (e.viewConfirmations ?? []).reduce(
-        (visible, id) => confirmedBy(visible, id, e.sweepId, at),
-        next
-      )
-    : next;
+  const sweep = includeViewOnly ? next.sweeps.get(e.sweepId) : undefined;
+
+  if (sweep === undefined) return next;
+
+  return (e.viewConfirmations ?? []).reduce((visible, id) => {
+    const record = resolveVulnerability(visible, id);
+
+    return record !== undefined &&
+      !sweep.found.includes(record.id) &&
+      record.status === "open" &&
+      checkFix(record, sweep) === "verified"
+      ? confirmedBy(visible, id, e.sweepId, at)
+      : visible;
+  }, next);
 };
 
 /** Fold one Vulnerability event, recorded `at`, into its Workspace's book. */

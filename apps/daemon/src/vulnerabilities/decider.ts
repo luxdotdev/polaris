@@ -37,7 +37,13 @@ import {
 } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decideImport } from "./import/decide.ts";
-import { overBudget } from "./listSize.ts";
+import {
+  FINISH_OVER_BUDGET_FIX,
+  finishCapError,
+  overBudget,
+  scopeCapError,
+  START_OVER_BUDGET_FIX,
+} from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
 import { writeUnavailable } from "./refusals.ts";
 
@@ -244,6 +250,10 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
         "Call sweep_finish with its coverage, then start the next Sweep."
       );
 
+    const capped = scopeCapError(scope);
+
+    if (capped !== null) return yield* Effect.fail(capped);
+
     const sweep = new Sweep({
       id: SweepId.make(`S-${d.numbers?.sweep ?? d.book.sweeps.size + 1}`),
       workspaceId: d.workspaceId,
@@ -302,10 +312,18 @@ const confirmsStored = (book: VulnerabilityBook, id: VulnerabilityId, sweep: Swe
   );
 };
 
+const isBareFinish = (command: Of<"FinishSweep">) =>
+  command.coverage.clean.length === 0 &&
+  command.coverage.notChecked.length === 0 &&
+  command.noLongerFinds.length === 0;
+
 const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "finish a Sweep");
     const sweep = yield* sweepOf(d, agent);
+    const capped = finishCapError(command.coverage, command.noLongerFinds);
+
+    if (capped !== null) return yield* Effect.fail(capped);
     const missing = yield* noLongerFound(d, sweep, command.noLongerFinds);
     const on = { workspaceId: d.workspaceId, sweepId: sweep.id };
     const viewConfirmations = missing.filter((v) => confirms(v, sweep)).map((v) => v.id);
@@ -318,7 +336,9 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
 
     return [
       events.SweepFinished.make(
-        d.projection === undefined ? observation : { ...observation, viewConfirmations }
+        d.projection === undefined || viewConfirmations.length === 0
+          ? observation
+          : { ...observation, viewConfirmations }
       ),
       ...viewConfirmations
         .filter((id) => confirmsStored(d.book, id, sweep))
@@ -751,19 +771,21 @@ const linkFinding = (d: Deciding, command: Of<"LinkFinding">): Decision =>
   });
 
 /** `decision`, refused when the list after it would pass what a feed's snapshot carries. */
-const bounded = (d: Deciding, decision: Decision): Decision =>
+const bounded = (d: Deciding, decision: Decision, fix?: string): Decision =>
   Effect.flatMap(decision, (decided) => {
-    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE", d.projection?.book);
+    const refused = overBudget(d.book, decided, d.at, "E-TOO-LARGE", d.projection?.book, fix);
 
     return refused === null ? Effect.succeed(decided) : Effect.fail(refused);
   });
 
 const decideAny = (d: Deciding, command: VulnerabilityCommand): Decision =>
   VulnerabilityCommand.$match(command, {
-    StartSweep: (c) => startSweep(d, c),
+    StartSweep: (c) => bounded(d, startSweep(d, c), START_OVER_BUDGET_FIX),
     Record: (c) => bounded(d, record(d, c)),
     Update: (c) => bounded(d, update(d, c)),
-    FinishSweep: (c) => finishSweep(d, c),
+    // A bare finish (no coverage text or noLongerFinds) closes a running Sweep even in a full book.
+    FinishSweep: (c) =>
+      isBareFinish(c) ? finishSweep(d, c) : bounded(d, finishSweep(d, c), FINISH_OVER_BUDGET_FIX),
     Dismiss: (c) => dismiss(d, c),
     Reopen: (c) => reopen(d, c),
     Merge: (c) =>

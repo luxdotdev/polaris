@@ -132,14 +132,17 @@ const CoverageInput = Schema.Array(Line).check(Schema.isMaxLength(LIMIT.coverage
 
 export const FinishInput = Schema.Struct({
   clean: CoverageInput.annotate({
-    description: "What you checked and found nothing in: paths, Services or areas, one per entry.",
+    description:
+      "What you checked and found nothing in: paths, Services or areas, one per entry (up to 200 entries, 8,000 characters total).",
   }),
   notChecked: CoverageInput.annotate({
-    description: "What in the Sweep's scope you did not check.",
+    description:
+      "What in the Sweep's scope you did not check (up to 200 entries, 8,000 characters total).",
   }),
   noLongerFinds: Schema.optionalKey(
     Schema.Array(VulnerabilityId).check(Schema.isMaxLength(LIMIT.coverage)).annotate({
-      description: "Earlier Open Vulnerabilities in your scope you looked for and no longer find.",
+      description:
+        "Earlier Open Vulnerabilities in your scope you looked for and no longer find (up to 200 ids).",
     })
   ),
 });

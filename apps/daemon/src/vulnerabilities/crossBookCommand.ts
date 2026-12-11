@@ -21,7 +21,12 @@ import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { emptyBook, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { bookKeyOfScope, crossBookWrite, holdingBooks, homeOf, selectBooks } from "./books.ts";
-import { overBudget, overBudgetUncounted } from "./listSize.ts";
+import {
+  FINISH_OVER_BUDGET_FIX,
+  overBudget,
+  overBudgetUncounted,
+  START_OVER_BUDGET_FIX,
+} from "./listSize.ts";
 import { pairBook } from "./pairBook.ts";
 import { checkoutBook, type CheckoutScope, relatedSweeps, sessionCheckout } from "./scope.ts";
 import { VulnerabilityCommand } from "./commands.ts";
@@ -116,9 +121,18 @@ const touchedVulnerabilityIds = (
 
 /** The commands the decider already bounds on the book it decided against (`bounded`). */
 const boundedByDecider = (command: VulnerabilityCommand) =>
+  VulnerabilityCommand.$is("StartSweep")(command) ||
+  VulnerabilityCommand.$is("FinishSweep")(command) ||
   VulnerabilityCommand.$is("Record")(command) ||
   VulnerabilityCommand.$is("Update")(command) ||
   VulnerabilityCommand.$is("Import")(command);
+
+const budgetFix = (command: VulnerabilityCommand) =>
+  VulnerabilityCommand.$is("FinishSweep")(command)
+    ? FINISH_OVER_BUDGET_FIX
+    : VulnerabilityCommand.$is("StartSweep")(command)
+      ? START_OVER_BUDGET_FIX
+      : undefined;
 
 export interface BudgetCheck {
   /** Written from another checkout: the target book was not bounded by the decider. */
@@ -140,8 +154,12 @@ export const checkHoldingBookBudgets = (
   code: string,
   { crossBook, command, paired }: BudgetCheck
 ): VulnerabilityRefused | null => {
+  const fix = budgetFix(command);
+
   const over = (book: VulnerabilityBook) =>
-    paired ? overBudgetUncounted(book, events, at, code) : overBudget(book, events, at, code);
+    paired
+      ? overBudgetUncounted(book, events, at, code, fix)
+      : overBudget(book, events, at, code, undefined, fix);
 
   if (crossBook) {
     const refused = over(scoped);

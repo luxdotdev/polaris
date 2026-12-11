@@ -263,21 +263,19 @@ export const VulnerabilitiesLive = Layer.effect(
             const projection =
               lead !== undefined
                 ? yield* leadProjection(store, model, workspaceId, sessionId, all, staged)
-                : VulnerabilityCommand.$is("StartSweep")(request.command)
-                  ? undefined
-                  : paired.visibility.sides.length === 0
-                    ? "projection" in aimed
-                      ? aimed.projection
-                      : undefined
-                    : yield* pairBook(
-                        store,
-                        paired.visibility,
-                        scoped,
-                        all.sweeps,
-                        workspaceId,
-                        model.sequence,
-                        staged
-                      );
+                : paired.visibility.sides.length === 0
+                  ? "projection" in aimed
+                    ? aimed.projection
+                    : undefined
+                  : yield* pairBook(
+                      store,
+                      paired.visibility,
+                      scoped,
+                      all.sweeps,
+                      workspaceId,
+                      model.sequence,
+                      staged
+                    );
 
             const decided = yield* decide(
               {
@@ -316,7 +314,7 @@ export const VulnerabilitiesLive = Layer.effect(
               {
                 crossBook: writtenFrom !== undefined,
                 command: request.command,
-                paired: paired.visibility.sides.length > 0,
+                paired: paired.visibility.sides.length > 0 || projection !== undefined,
               }
             );
 
