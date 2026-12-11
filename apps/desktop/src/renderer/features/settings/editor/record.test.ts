@@ -197,5 +197,7 @@ test("the form edits exactly a server the Host still has", () => {
     const form = serverFormOf(editing, ids);
 
     expect(ServerForm.$is("Editing")(form)).toBe(editing !== null && ids.includes(editing));
+
+    if (ServerForm.$is("Editing")(form)) expect(form.id).toBe(editing ?? "");
   });
 });

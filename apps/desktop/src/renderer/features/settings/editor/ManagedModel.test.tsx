@@ -136,6 +136,10 @@ test("the model and folder can't be changed before this machine's preferences ar
   well();
 
   expect(page().getByPlaceholderText("~/.polaris/models").hasAttribute("disabled")).toBe(true);
+  expect(page().getByRole("combobox", { name: "Model on this Mac" }).hasAttribute("disabled")).toBe(
+    true
+  );
+  expect(page().getByRole("button", { name: "Choose…" }).hasAttribute("disabled")).toBe(true);
 });
 
 test("offline, a kept Serving status draws no meter, no Remove and no stale folder caption", () => {

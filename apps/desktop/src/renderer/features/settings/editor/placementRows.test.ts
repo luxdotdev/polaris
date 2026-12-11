@@ -189,7 +189,7 @@ describe("before a Host's preferences arrive (12-12)", () => {
     forEveryCombination(
       {
         stored: [undefined, { ...DEFAULT_PREDICTION_PREFERENCES, placement: "client" as const }],
-        state: ["connected", "reconnecting", "offline"] as const,
+        state: ["connected", "reconnecting", "offline", "needs-attention"] as const,
       },
       ({ stored, state }) => {
         const row = placementRow(
