@@ -4,6 +4,9 @@
  */
 import {
   DISMISSAL_REASON_LABELS,
+  type Dismissal,
+  dismissedBy,
+  DismissedBy,
   type Severity,
   type Sweep,
   type SweepCredit,
@@ -97,3 +100,33 @@ export const disagreement = (v: Vulnerability): string | null => {
 
   return `The sweeps disagree: ${each.join(", ")}. It shows the highest, ${lower(v.severity)}.`;
 };
+
+/** "by you", "by an import", "by the lead": who a record reads as dismissed by (ADR 0146). */
+export const dismisserOf = (dismissal: Dismissal): string =>
+  DismissedBy.$match(dismissedBy(dismissal), {
+    Lead: () => "by the lead",
+    Import: () => "by an import",
+    User: () => "by you",
+  });
+
+/** A selected book or Loop that holds nothing (ADR 0146); the Workspace may hold records elsewhere. */
+export const emptyBookCopy = (scope: "workspace" | "worktree" | "removed" | "loop") =>
+  Match.value(scope).pipe(
+    Match.when("workspace", () => ({
+      title: "Nothing recorded in the workspace directory",
+      fact: "Sweeps run in worktrees file what they find there. All checkouts lists every book.",
+    })),
+    Match.when("worktree", () => ({
+      title: "Nothing recorded in this worktree",
+      fact: "A sweep run in this worktree files what it finds here.",
+    })),
+    Match.when("removed", () => ({
+      title: "Nothing left in this removed worktree",
+      fact: "Its records were merged into others. Nothing more can be filed here.",
+    })),
+    Match.when("loop", () => ({
+      title: "This loop hasn’t recorded anything yet",
+      fact: "Its sweeps file what they find here once each round settles.",
+    })),
+    Match.exhaustive
+  );

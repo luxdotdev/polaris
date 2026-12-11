@@ -2,16 +2,51 @@
  * Vulnerabilities' workbench and detail-pane views (15-7, ADR 0145): resolves the feed's
  * `ResourceView` and sidebar tab into one tagged value rendered by one `Match`.
  */
-import type { Vulnerability, VulnerabilityId } from "@polaris/protocol";
+import type { Vulnerability, VulnerabilityCheckout, VulnerabilityId } from "@polaris/protocol";
 import { type AwayState, ResourceView } from "@polaris/view-state";
-import { Data, Option } from "effect";
+import { Data, Match, Option } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
+import { type BookListing, selectedBook } from "./books.ts";
 import { EMPTY_BOOK, type VulnerabilityBook } from "./feed.ts";
 import type { SidebarTab } from "./store.ts";
 
 export type VulnerabilitiesResource = ResourceView<VulnerabilityBook, IpcError>;
 
 /** True when neither Vulnerabilities nor Sweeps have been recorded yet. */
+/**
+ * What the selection reads (ADR 0146): `legacy` is a Daemon without books, `all` every
+ * checkout, then one book (`removed` covers a replaced one) or a Loop's library.
+ */
+export type BookScope = "legacy" | "all" | "workspace" | "worktree" | "removed" | "loop";
+
+export const BOOK_SCOPES: ReadonlyArray<BookScope> = [
+  "legacy",
+  "all",
+  "workspace",
+  "worktree",
+  "removed",
+  "loop",
+];
+
+export const scopeOf = (
+  checkout: VulnerabilityCheckout | null,
+  listing: BookListing | null
+): BookScope =>
+  checkout === null
+    ? "legacy"
+    : Match.valueTags(checkout, {
+        All: () => "all" as const,
+        Workspace: () => "workspace" as const,
+        Worktree: () =>
+          (selectedBook(checkout, listing)?.state ?? "live") === "live"
+            ? ("worktree" as const)
+            : ("removed" as const),
+        Loop: () => "loop" as const,
+      });
+
+/** One book or Loop, not the whole Workspace: its empty and failed states offer all checkouts. */
+export const isNarrowed = (scope: BookScope) => scope !== "legacy" && scope !== "all";
+
 export const isBookEmpty = (book: VulnerabilityBook) =>
   book.vulnerabilities.length === 0 && book.sweeps.length === 0;
 
@@ -28,7 +63,13 @@ export const bookOf = (resource: VulnerabilitiesResource): VulnerabilityBook | n
 export type VulnerabilitiesWorkbenchView = Data.TaggedEnum<{
   Loading: Record<never, never>;
   AwayEmpty: { readonly connection: AwayState };
-  FailedEmpty: { readonly error: IpcError };
+  FailedEmpty: { readonly error: IpcError; readonly scope: BookScope };
+  /** The selected book or Loop holds nothing; the Workspace may hold records elsewhere. */
+  EmptyBook: {
+    readonly scope: BookScope;
+    readonly away: Option.Option<AwayState>;
+    readonly error: Option.Option<IpcError>;
+  };
   Empty: {
     readonly away: Option.Option<AwayState>;
     readonly error: Option.Option<IpcError>;
@@ -49,42 +90,46 @@ export const VulnerabilitiesWorkbenchView = Data.taggedEnum<VulnerabilitiesWorkb
 export interface VulnerabilitiesViewInput {
   readonly resource: VulnerabilitiesResource;
   readonly tab: SidebarTab;
+  readonly scope: BookScope;
 }
+
+const emptyOf = (
+  scope: BookScope,
+  away: Option.Option<AwayState>,
+  error: Option.Option<IpcError>
+): VulnerabilitiesWorkbenchView =>
+  isNarrowed(scope)
+    ? VulnerabilitiesWorkbenchView.EmptyBook({ scope, away, error })
+    : VulnerabilitiesWorkbenchView.Empty({ away, error, canAct: Option.isNone(away) });
 
 const fromBook = (
   book: VulnerabilityBook,
   tab: SidebarTab,
+  scope: BookScope,
   away: Option.Option<AwayState>,
   error: Option.Option<IpcError>
-): VulnerabilitiesWorkbenchView => {
-  const canAct = Option.isNone(away);
-
-  return isBookEmpty(book)
-    ? VulnerabilitiesWorkbenchView.Empty({ away, error, canAct })
-    : VulnerabilitiesWorkbenchView.Tab({ book, tab, away, error, canAct });
-};
+): VulnerabilitiesWorkbenchView =>
+  isBookEmpty(book)
+    ? emptyOf(scope, away, error)
+    : VulnerabilitiesWorkbenchView.Tab({ book, tab, away, error, canAct: Option.isNone(away) });
 
 export const vulnerabilitiesViewOf = ({
   resource,
   tab,
+  scope,
 }: VulnerabilitiesViewInput): VulnerabilitiesWorkbenchView =>
   ResourceView.$match(resource, {
     Loading: () => VulnerabilitiesWorkbenchView.Loading(),
-    Empty: () =>
-      VulnerabilitiesWorkbenchView.Empty({
-        away: Option.none(),
-        error: Option.none(),
-        canAct: true,
-      }),
-    Ready: ({ value }) => fromBook(value, tab, Option.none(), Option.none()),
+    Empty: () => emptyOf(scope, Option.none(), Option.none()),
+    Ready: ({ value }) => fromBook(value, tab, scope, Option.none(), Option.none()),
     Failed: ({ error, last }) =>
       Option.isNone(last)
-        ? VulnerabilitiesWorkbenchView.FailedEmpty({ error })
-        : fromBook(last.value, tab, Option.none(), Option.some(error)),
+        ? VulnerabilitiesWorkbenchView.FailedEmpty({ error, scope })
+        : fromBook(last.value, tab, scope, Option.none(), Option.some(error)),
     Away: ({ connection, last }) =>
       Option.isNone(last)
         ? VulnerabilitiesWorkbenchView.AwayEmpty({ connection })
-        : fromBook(last.value, tab, Option.some(connection), Option.none()),
+        : fromBook(last.value, tab, scope, Option.some(connection), Option.none()),
   });
 
 export interface SidebarState {
@@ -99,6 +144,7 @@ export const sidebarOf = (view: VulnerabilitiesWorkbenchView): SidebarState =>
     Loading: () => ({ book: null, recorded: false, canAct: false }),
     AwayEmpty: () => ({ book: null, recorded: false, canAct: false }),
     FailedEmpty: () => ({ book: null, recorded: false, canAct: false }),
+    EmptyBook: ({ away }) => ({ book: EMPTY_BOOK, recorded: false, canAct: Option.isNone(away) }),
     Empty: ({ canAct }) => ({ book: EMPTY_BOOK, recorded: false, canAct }),
     Tab: ({ book, canAct }) => ({ book, recorded: true, canAct }),
   });

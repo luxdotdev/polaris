@@ -111,3 +111,17 @@ for (const { name, list, row, far, next, title, setup } of LISTS)
     fireEvent.keyDown(selected, { key: "ArrowDown" });
     await waitFor(() => expect(title()).toBe(next));
   });
+
+test("all checkouts in parts: a few thousand records across parts still mount only a screenful", async () => {
+  mount(
+    fixtureVulnerabilitiesApi(
+      { vulnerabilities: imported, sweeps: fixtureSweeps(NOW) },
+      { partSize: 1000 }
+    )
+  );
+
+  await waitFor(() => expect(detailTitle()).toBe("Imported finding 0"));
+  await waitFor(() => expect(screen.getByText(/^3000 ·/)).toBeTruthy());
+  expect(screen.getAllByTestId("vulnerability-row").length).toBeLessThan(60);
+  expect(screen.getAllByTestId("row-checkout")[0]?.textContent).toBe("workspace directory");
+});

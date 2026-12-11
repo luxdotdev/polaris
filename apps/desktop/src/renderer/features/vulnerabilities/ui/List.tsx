@@ -6,9 +6,11 @@ import { standingFixes, type Vulnerability, type VulnerabilityId } from "@polari
 import { cn, SeverityBadge } from "@polaris/ui";
 import { Match } from "effect";
 import { type ReactNode, useMemo } from "react";
+import type { CheckoutName } from "../model/books.ts";
 import { locationLabel, rowStatus, runnerLabel } from "../model/copy.ts";
 import { type Facets, hiddenByStatus } from "../model/facets.ts";
 import { Age, Kicker } from "./bits.tsx";
+import { StateMarker } from "./Checkout.tsx";
 import { PreExistingLabel } from "./PreExistingLabel.tsx";
 import { VirtualRows } from "./VirtualRows.tsx";
 
@@ -18,8 +20,11 @@ const Row = ({
   onOpen,
   detail,
   withLocation = true,
+  checkout,
 }: {
   readonly v: Vulnerability;
+  /** Its book's state word ("removed") goes beside the title, as the pre-existing label does. */
+  readonly checkout: CheckoutName | null;
   readonly selected: boolean;
   readonly onOpen: () => void;
   readonly detail: ReactNode;
@@ -46,8 +51,9 @@ const Row = ({
         <span className="flex min-w-0 items-center gap-2">
           <span className="text-body text-text-strong truncate">{v.title}</span>
           {v.preExisting === true ? <PreExistingLabel /> : null}
+          {checkout?.state == null ? null : <StateMarker state={checkout.state} />}
         </span>
-        <span className="text-caption text-text-subtle flex min-w-0 items-center gap-1.5">
+        <span className="text-caption text-text-subtle flex min-w-0 items-center gap-1.5 overflow-hidden">
           {first === undefined ? null : (
             <span className="text-code-inline min-w-0 shrink truncate font-mono">
               {locationLabel(first)}
@@ -63,8 +69,26 @@ const Row = ({
 
 const Dot = () => <span aria-hidden="true">·</span>;
 
-const ShownDetail = ({ v }: { readonly v: Vulnerability }) => (
+/** The record's own book, when the Daemon places records (ADR 0146). */
+const Placed = ({ checkout }: { readonly checkout: CheckoutName | null }) =>
+  checkout === null ? null : (
+    <>
+      <Dot />
+      <span className="min-w-[8ch] shrink truncate" data-testid="row-checkout">
+        {checkout.name}
+      </span>
+    </>
+  );
+
+const ShownDetail = ({
+  v,
+  checkout,
+}: {
+  readonly v: Vulnerability;
+  readonly checkout: CheckoutName | null;
+}) => (
   <>
+    <Placed checkout={checkout} />
     <Dot />
     <span className="shrink-0">{v.evidence._tag}</span>
     <Dot />
@@ -78,14 +102,23 @@ const ShownDetail = ({ v }: { readonly v: Vulnerability }) => (
   </>
 );
 
-const WaitingDetail = ({ v }: { readonly v: Vulnerability }) => {
+const WaitingDetail = ({
+  v,
+  checkout,
+}: {
+  readonly v: Vulnerability;
+  readonly checkout: CheckoutName | null;
+}) => {
   const fix = standingFixes(v).at(-1);
 
   return (
-    <span className="min-w-0 truncate">
-      Still open · fixed on {fix === undefined ? "" : runnerLabel(fix.harness, fix.model)} ·
-      awaiting confirmation
-    </span>
+    <>
+      <span className="min-w-0 truncate">
+        Still open · fixed on {fix === undefined ? "" : runnerLabel(fix.harness, fix.model)} ·
+        awaiting confirmation
+      </span>
+      <Placed checkout={checkout} />
+    </>
   );
 };
 
@@ -96,7 +129,11 @@ export interface VulnerabilityListProps {
   readonly openId: VulnerabilityId | null;
   readonly onOpen: (id: VulnerabilityId) => void;
   readonly onShowAll: () => void;
+  /** Each record's checkout; null without books (an older Daemon). */
+  readonly checkoutOf?: (v: Vulnerability) => CheckoutName | null;
 }
+
+const NO_CHECKOUT = () => null;
 
 type ListRow =
   | { readonly kind: "record"; readonly v: Vulnerability; readonly waiting: boolean }
@@ -154,6 +191,7 @@ export const VulnerabilityList = ({
   openId,
   onOpen,
   onShowAll,
+  checkoutOf = NO_CHECKOUT,
 }: VulnerabilityListProps) => {
   const rows = useMemo(() => listRows(shown, all, facets), [shown, all, facets]);
 
@@ -165,8 +203,15 @@ export const VulnerabilityList = ({
             v={v}
             selected={v.id === openId}
             onOpen={() => onOpen(v.id)}
-            detail={waiting ? <WaitingDetail v={v} /> : <ShownDetail v={v} />}
+            detail={
+              waiting ? (
+                <WaitingDetail v={v} checkout={checkoutOf(v)} />
+              ) : (
+                <ShownDetail v={v} checkout={checkoutOf(v)} />
+              )
+            }
             withLocation={!waiting}
+            checkout={checkoutOf(v)}
           />
         ),
         none: () => (
