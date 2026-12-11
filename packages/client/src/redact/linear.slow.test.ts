@@ -9,6 +9,10 @@ const repeated =
 
 // V-241: each shape rescanned the rest of the text per match, so 1 MiB took minutes. A ratio, not a
 // budget: CI runners ran linear shapes past 1 s (ENG-1443).
+
+/** Six timed runs per shape; a 2-core CI runner needs far more than bun's 5 s default. */
+const LINEAR_TIMEOUT_MS = 120_000;
+
 test.each([
   ["attached -u words without a colon", repeated(",-ua")],
   ["escaped quotes after a sensitive key", (n: number) => `password=\\"${repeated('\\\\"')(n)}`],
@@ -36,11 +40,19 @@ test.each([
   ["unterminated PEM blocks", repeated("-----BEGIN PRIVATE KEY-----\n")],
   ["scheme-relative userinfo", repeated("//a:")],
   ["URL matrix parameters", (n: number) => `https://x/${repeated(";a")(n)}`],
-])("redactText stays linear on %s", (_label, make) => {
-  expectLinear(make, redactText);
-});
+])(
+  "redactText stays linear on %s",
+  (_label, make) => {
+    expectLinear(make, redactText);
+  },
+  LINEAR_TIMEOUT_MS
+);
 
 // Past ~128 KiB of these, tokenPattern drops out of the regex JIT: linear, but 10× slower per char.
-test("redactText stays linear on a run of unicode escapes", () => {
-  expectLinear(repeated("\\u0070"), redactText, 128 * 1024);
-});
+test(
+  "redactText stays linear on a run of unicode escapes",
+  () => {
+    expectLinear(repeated("\\u0070"), redactText, 128 * 1024);
+  },
+  LINEAR_TIMEOUT_MS
+);
