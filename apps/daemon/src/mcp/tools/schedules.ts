@@ -134,7 +134,7 @@ export const sessionScheduleTools = (
         workspaceNames: new Map(
           [...model.workspaces.values()].map((workspace) => [workspace.id, workspace.name])
         ),
-        pairedIn: pairingVisibility(model.constellations, caller).sides.map((side) => side.review),
+        pairedIn: pairingVisibility(model, caller).sides.map((side) => side.review),
       };
     }),
 });

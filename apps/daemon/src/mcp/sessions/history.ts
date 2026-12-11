@@ -500,7 +500,7 @@ const asCaller =
       if (session === undefined) return HistoryOutcome.NoCaller();
 
       // A pair's worker of running paired Sweeps reads its own pair's sessions only (ENG-1102).
-      const visibility = pairingVisibility(model.constellations, callerId);
+      const visibility = pairingVisibility(model, callerId);
 
       return yield* readWithSessionPrivacy(store, callerId, (privacy) =>
         run(store, { session, visibility, privacy }, options).pipe(

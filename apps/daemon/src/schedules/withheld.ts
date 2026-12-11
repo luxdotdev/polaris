@@ -15,7 +15,7 @@ const inspects = (model: ReadModel, sessionId: SessionId) =>
 
 /** Why `sessionId` may make, change, resume or run no Schedule now; null when it may. */
 export const scheduleWithheld = (model: ReadModel, sessionId: SessionId): string | null => {
-  const reviews = pairingVisibility(model.constellations, sessionId).sides.map((s) => s.review);
+  const reviews = pairingVisibility(model, sessionId).sides.map((s) => s.review);
 
   if (reviews.length > 0)
     return `This session is a pair of ${reviews.join(", ")}'s paired Sweeps and works alone until they settle: it can't schedule work.`;

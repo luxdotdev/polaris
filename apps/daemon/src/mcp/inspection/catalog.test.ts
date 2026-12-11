@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { WorkspaceId } from "@polaris/protocol";
+import { DomainEvent, WorkspaceId } from "@polaris/protocol";
 import { McpBinding } from "../binding.ts";
 import { Deferred, Effect } from "effect";
 import type { DesktopSnapshot } from "@polaris/protocol";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { availableConstellationTools } from "../tools/index.ts";
 import { fakeCommands, leadBinding, workerBinding } from "../testing.ts";
+import { session as fixtureSession } from "../../constellation/delivery/testing.ts";
 import { sweepingEvents } from "../../constellation/sweeps/testing.ts";
 import { LEAD } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -138,7 +139,14 @@ test("a pair's worker of running paired Sweeps reads neither the Desktop App's v
       // The session becomes the worker of SR-1 while SR's pairs sweep.
       yield* store.commit({
         commandId: null,
-        decide: () => Effect.succeed([...sweepingEvents(workerBinding.sessionId)]),
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionCreated.make({
+              session: fixtureSession(workerBinding.sessionId),
+            }),
+            DomainEvent.cases.SessionCreated.make({ session: fixtureSession(LEAD) }),
+            ...sweepingEvents(workerBinding.sessionId),
+          ]),
       });
 
       for (const [name, what] of [

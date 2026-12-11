@@ -3,6 +3,7 @@ import {
   CommandId,
   ConstellationStreamItem,
   ConstellationSettings,
+  DomainEvent,
   PlanOperation,
   Sequence,
   SessionId,
@@ -23,6 +24,7 @@ import {
 import { decideConstellation } from "../engine/constellation.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { session as fixtureSession } from "./delivery/testing.ts";
 import { ConstellationLiveness } from "./liveness.ts";
 import { projectTasks, enrichProjections } from "./projections.ts";
 import { subscribeConstellation } from "./streams.ts";
@@ -268,7 +270,13 @@ test("a pair's worker is sent its own liveness and never its sibling pair's, on 
 
         yield* store.commit({
           commandId: null,
-          decide: () => Effect.succeed([...sweepingEvents()]),
+          decide: () =>
+            Effect.succeed([
+              ...[LEAD, ONE, TWO].map((id) =>
+                DomainEvent.cases.SessionCreated.make({ session: fixtureSession(id) })
+              ),
+              ...sweepingEvents(),
+            ]),
         });
         yield* feed.queued(ONE, 3);
         yield* feed.queued(TWO, 1);
