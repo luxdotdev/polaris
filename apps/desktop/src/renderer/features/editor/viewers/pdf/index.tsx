@@ -1,96 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { Button } from "@polaris/ui";
 import type { ViewerProps } from "../index.ts";
-import { baseName } from "../../model/language.ts";
 import { openPdf } from "./document.ts";
 import { Page } from "./Page.tsx";
 import { fitScale, matches, pdfError, zoomStep, type Zoom } from "./model.ts";
+import { type OpenPdf, OpeningNotice, usePdfOpening } from "./opening.tsx";
 import "./pdf.css";
 
+const openWithPdfJs: OpenPdf = (file, failed) => {
+  const { task, close } = openPdf(file, failed);
+
+  return {
+    promise: task.promise,
+    onPassword: (ask) => {
+      task.onPassword = ask;
+    },
+    close,
+  };
+};
+
 export default function Viewer({ file, onClose }: ViewerProps) {
-  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [error, setError] = useState("");
-
-  const [password, setPassword] = useState<{
-    submit: (value: string) => void;
-    incorrect: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    let active = true;
-
-    // oxlint-disable-next-line react/set-state-in-effect -- Replacing the BinaryFile destroys the previous document; never keep rendering its proxy.
-    setPdf(null);
-    setError("");
-    setPassword(null);
-
-    const opened = openPdf(file, (reason) => {
-      if (active) setError(reason);
-    });
-
-    opened.task.onPassword = (submit: (value: string) => void, reason: number) => {
-      if (active)
-        setPassword({
-          submit: (value) => {
-            submit(value);
-            setPassword(null);
-          },
-          incorrect: reason === 2,
-        });
-    };
-
-    void opened.task.promise
-      .then((doc) => {
-        if (active) setPdf(doc);
-      })
-      .catch((reason) => {
-        if (active) setError(pdfError(reason));
-      });
-
-    return () => {
-      active = false;
-      opened.close();
-    };
-  }, [file]);
+  const { pdf, error, password } = usePdfOpening(file, openWithPdfJs);
 
   if (error || password || !pdf)
-    return (
-      <div className="pdf-viewer">
-        <div role="status" className="pdf-notice">
-          <p className="text-body">
-            {error
-              ? `Couldn't read ${baseName(file.path)}`
-              : password
-                ? `${baseName(file.path)} is password-protected`
-                : `Opening ${baseName(file.path)}…`}
-          </p>
-          {error && <p className="text-caption text-text-subtle">{error}</p>}
-          {password && (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                const input = event.currentTarget.querySelector("input");
-
-                password.submit(input?.value ?? "");
-              }}
-            >
-              <label className="text-caption">
-                {password.incorrect ? "Incorrect password. Try again." : "Password"}
-                <input autoFocus name="password" type="password" required />
-              </label>
-              <Button size="sm" type="submit">
-                Open PDF
-              </Button>
-            </form>
-          )}
-          <Button size="sm" onClick={onClose}>
-            Close tab
-          </Button>
-        </div>
-      </div>
-    );
+    return <OpeningNotice file={file} error={error} password={password} onClose={onClose} />;
 
   return <Document key={file.path} pdf={pdf} />;
 }
