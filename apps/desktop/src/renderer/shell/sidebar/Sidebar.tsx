@@ -39,6 +39,7 @@ import { HostStateNote } from "../HostState.tsx";
 import { useApp, useNav, useSelection, useShellActions } from "../hooks.ts";
 import { useNow } from "../useNow.ts";
 import { Elsewhere } from "./Elsewhere.tsx";
+import { ScheduleButton } from "../../features/schedule/index.ts";
 import { SidebarTop, WorkspaceHeader } from "./WorkspaceHeader.tsx";
 import { SharedWithYou } from "../../features/sharing/index.ts";
 import { CompactSessionRow } from "./SessionRow.tsx";
@@ -113,6 +114,9 @@ const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
           >
             Dismiss all
           </Button>
+        ) : null}
+        {canStart && workspace !== undefined && inbox === null ? (
+          <ScheduleButton hostKey={workspace.hostKey} workspaceId={workspace.workspace.id} />
         ) : null}
         {canStart ? (
           <IconButton

@@ -4,7 +4,14 @@
  * to it outside React and components read slices with `useSyncExternalStore`
  * selectors; updates land once per frame (see frameQueue.ts).
  */
-import type { HostStreamItem, SessionId, SessionStreamItem } from "@polaris/protocol";
+import {
+  type HostStreamItem,
+  SCHEDULES_CAPABILITY,
+  type ScheduleList,
+  type SessionId,
+  type SessionStreamItem,
+} from "@polaris/protocol";
+import { Data, Match, Predicate } from "effect";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type {
   Appearance,
@@ -16,7 +23,9 @@ import type {
 } from "../../shared/api.ts";
 import { frameQueue } from "./frameQueue.ts";
 import { noteHostKinds } from "./hostKinds.ts";
-import { applyHostItems, emptyHostModel, type HostModel, modelFromSnapshot } from "./hostModel.ts";
+import { applyHostItem, emptyHostModel, type HostModel, modelFromSnapshot } from "./hostModel.ts";
+import { seededSchedules } from "./hostSchedules.ts";
+import type { Plain } from "./plain.ts";
 import {
   applySessionItem,
   emptySessionModel,
@@ -66,10 +75,28 @@ export const hostKeyOf = (hosts: ReadonlyArray<HostView>, hostId: string): strin
 
 type Update =
   | { readonly kind: "hosts"; readonly hosts: ReadonlyArray<HostView> }
-  | { readonly kind: "host"; readonly hostKey: string; readonly item: HostStreamItem }
+  | { readonly kind: "host"; readonly hostKey: string; readonly item: HostItem }
   | { readonly kind: "session"; readonly key: string; readonly item: SessionStreamItem }
   /** A session's feed (re)opened: a new epoch, not current until its own `Synchronized`. */
   | { readonly kind: "session-open"; readonly key: string };
+
+/** A `schedules.list` answer, queued in order with the Host feed (`seedSchedules`). */
+class ScheduleSeed extends Data.TaggedClass("ScheduleSeed")<{
+  readonly list: Plain<ScheduleList>;
+}> {}
+
+type HostItem = HostStreamItem | ScheduleSeed;
+
+const applyHostUpdate = (
+  model: HostModel,
+  item: HostItem,
+  capabilities: ReturnType<typeof capabilitiesOf>
+): HostModel => {
+  if (!Predicate.isTagged(item, "ScheduleSeed")) return applyHostItem(model, item, capabilities);
+  const schedules = seededSchedules(model, item.list);
+
+  return schedules === null ? model : { ...model, schedules };
+};
 
 /** A session feed's item, or the start of a new epoch of it. */
 type SessionFold = SessionStreamItem | "epoch";
@@ -135,7 +162,7 @@ export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): 
   let hosts = state.hosts;
   let sharedHosts = state.sharedHosts;
   let hostsListed = state.hostsListed;
-  const hostItems: Array<{ hostKey: string; item: HostStreamItem }> = [];
+  const hostItems: Array<{ hostKey: string; item: HostItem }> = [];
   const sessionItems: Array<{ key: string; item: SessionFold }> = [];
 
   for (const u of updates) {
@@ -156,12 +183,14 @@ export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): 
   const hostModels = foldGroups({
     current: state.hostModels,
     groups: groupBy(hostItems, (h) => h.hostKey),
-    apply: (model, group, hostKey) =>
-      applyHostItems(
-        model ?? emptyHostModel,
-        group.map((g) => g.item),
-        capabilitiesOf([...hosts, ...sharedHosts], hostKey)
-      ),
+    apply: (model, group, hostKey) => {
+      const capabilities = capabilitiesOf([...hosts, ...sharedHosts], hostKey);
+
+      return group.reduce(
+        (next, { item }) => applyHostUpdate(next, item, capabilities),
+        model ?? emptyHostModel
+      );
+    },
   });
 
   const constellations = foldGroups({
@@ -170,7 +199,7 @@ export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): 
     apply: (model, group) =>
       applyConstellationHostItems(
         model ?? emptyConstellations,
-        group.map((g) => g.item)
+        group.flatMap((g) => (Predicate.isTagged(g.item, "ScheduleSeed") ? [] : [g.item]))
       ),
   });
 
@@ -314,6 +343,44 @@ export const connect = (api: PolarisApi): Connection => {
     });
   });
 
+  // The newest sequence queued from each Host's feed, so a seed lands after it and no earlier.
+  const queuedSequence = new Map<string, number>();
+
+  /**
+   * Until a Daemon's Snapshot carries its Schedules (D1), one `schedules.list` seeds them. It is
+   * queued only when nothing newer has come from the feed since; otherwise asked again.
+   */
+  const seedSchedules = (hostKey: string, tries = 3) => {
+    void api.request("schedules.list", { hostKey }).then((result) => {
+      if (!result.ok) return;
+
+      if ((queuedSequence.get(hostKey) ?? 0) <= result.value.sequence)
+        queue.push({ kind: "host", hostKey, item: new ScheduleSeed({ list: result.value }) });
+      else if (tries > 1) seedSchedules(hostKey, tries - 1);
+    });
+  };
+
+  const noteHostItem = (hostKey: string, item: HostStreamItem) => {
+    const sequence = Match.value(item).pipe(
+      Match.tagsExhaustive({
+        Snapshot: (snapshot) => snapshot.sequence,
+        Event: ({ envelope }) => envelope.sequence,
+        SessionAttention: ({ sequence }) => sequence,
+        Synchronized: ({ sequence }) => sequence,
+      })
+    );
+
+    queuedSequence.set(hostKey, Math.max(queuedSequence.get(hostKey) ?? 0, sequence));
+
+    const announced = capabilitiesOf(store.getState().hosts, hostKey).includes(
+      SCHEDULES_CAPABILITY
+    );
+
+    // D1 adds `schedules` to the Snapshot; a Snapshot that has it needs no seed.
+    if (Predicate.isTagged(item, "Snapshot") && !("schedules" in item) && announced)
+      seedSchedules(hostKey);
+  };
+
   const openHost = (hostKey: string) => {
     if (hostFeeds.has(hostKey)) return;
     hostFeeds.add(hostKey);
@@ -322,7 +389,11 @@ export const connect = (api: PolarisApi): Connection => {
       { hostKey },
       {
         items: (items) => {
-          for (const item of items) queue.push({ kind: "host", hostKey, item });
+          for (const item of items) {
+            if (Predicate.isTagged(item, "Snapshot")) queuedSequence.set(hostKey, 0);
+            noteHostItem(hostKey, item);
+            queue.push({ kind: "host", hostKey, item });
+          }
         },
         end: () => hostFeeds.delete(hostKey),
       }

@@ -62,6 +62,7 @@ import { userAccessHandlers } from "./userAccess.ts";
 import { clientTelemetryHandlers, telemetryHandlers } from "./telemetry.ts";
 import type { ClientTelemetry } from "../telemetry/index.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
+import { schedulesHandlers } from "./schedules.ts";
 import { exposureHandlers } from "./exposure.ts";
 import { voiceHandlers } from "./voice.ts";
 import { asideHandlers } from "./aside.ts";
@@ -339,6 +340,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...clientTelemetryHandlers(ctx.clientTelemetry),
   ...memoryHandlers,
   ...vulnerabilitiesHandlers,
+  ...schedulesHandlers,
   ...exposureHandlers,
   ...voiceHandlers,
   ...asideHandlers,

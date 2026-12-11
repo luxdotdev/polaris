@@ -5,7 +5,7 @@
  * and `@` picks a file or folder to mention.
  */
 import type { PolarisAction } from "@polaris/protocol";
-import { Composer, type Harness, harnessHue } from "@polaris/ui";
+import { Composer, type ComposerProps, type Harness, harnessHue } from "@polaris/ui";
 import { type CSSProperties, type ReactNode, type RefObject, useRef, useState } from "react";
 import {
   AttachmentDrop,
@@ -80,6 +80,8 @@ export interface DraftComposerProps {
   readonly branch?: string | undefined;
   readonly tools?: ReactNode;
   readonly prominentSend?: boolean;
+  /** A labelled send in place of the arrow (the New schedule page's "Schedule"). */
+  readonly sendAs?: ComposerProps["sendAs"];
   readonly disabled?: boolean;
   readonly autoFocus?: boolean;
   /** Each new value focuses the prompt again (another ⌘N on an open new-session page). */
@@ -158,6 +160,7 @@ export const DraftComposer = ({
   branch,
   tools,
   prominentSend = false,
+  sendAs,
   disabled = false,
   autoFocus = false,
   focusKey,
@@ -227,6 +230,7 @@ export const DraftComposer = ({
                   }
             }
             prominentSend={prominentSend}
+            sendAs={sendAs}
             sendDisabled={!canSubmit}
             onSend={onSubmit}
             attachments={

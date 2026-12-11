@@ -72,6 +72,7 @@ import {
   VulnerabilitiesRequestInputs,
   VulnerabilitiesSubscriptionInputs,
 } from "./vulnerabilitiesContract.ts";
+import { SchedulesRequestInputs } from "./schedulesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
 import { SessionRequestInputs } from "./sessionContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
@@ -701,6 +702,7 @@ export const RequestInputs = {
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
   ...VulnerabilitiesRequestInputs,
+  ...SchedulesRequestInputs,
   ...ExposureRequestInputs,
 } as const;
 

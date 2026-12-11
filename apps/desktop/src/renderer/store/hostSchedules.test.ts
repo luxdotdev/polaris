@@ -1,0 +1,117 @@
+import { describe, expect, test } from "bun:test";
+import {
+  DomainEvent,
+  HostStreamItem,
+  type Schedule,
+  ScheduleFiringOutcome,
+  ScheduleRule,
+  Sequence,
+  SessionId,
+} from "@polaris/protocol";
+import { fixtureSchedule } from "../features/schedule/preview/fixtures.ts";
+import { applyHostItems, emptyHostModel } from "./hostModel.ts";
+import { envelope } from "./fixtures.testing.ts";
+
+/** A Snapshot, with D1's `schedules` field when given (the schema on this branch has none yet). */
+const snapshot = (sequence: number, schedules?: ReadonlyArray<Schedule>) => {
+  const item = HostStreamItem.cases.Snapshot.make({
+    sequence: Sequence.make(sequence),
+    workspaces: [],
+    worktrees: [],
+    sessions: [],
+  });
+
+  return schedules === undefined ? item : Object.assign(item, { schedules });
+};
+
+const event = (sequence: number, e: DomainEvent) =>
+  HostStreamItem.cases.Event.make({ envelope: envelope(sequence, e) });
+
+const folded = (...items: ReadonlyArray<HostStreamItem>) =>
+  applyHostItems(emptyHostModel, items).schedules;
+
+describe("the Host feed folds Schedules", () => {
+  test("a one-off's firing records the session and leaves it done", () => {
+    const once = fixtureSchedule(1, {
+      rule: ScheduleRule.cases.Once.make({ at: "2026-12-11T14:00:00.000Z" }),
+    });
+
+    const fired = folded(
+      snapshot(1, [once]),
+      event(
+        2,
+        DomainEvent.cases.ScheduleFired.make({
+          scheduleId: once.id,
+          scheduledFor: "2026-12-11T14:00:00.000Z",
+          manual: false,
+          missed: 0,
+          sessionId: SessionId.make("ses-7"),
+          turnId: null,
+          nextFiringAt: null,
+        })
+      )
+    ).get(once.id);
+
+    expect(fired?.state).toBe("done");
+    expect(fired?.lastFiring?.outcome).toEqual(
+      ScheduleFiringOutcome.cases.Fired.make({ sessionId: SessionId.make("ses-7"), turnId: null })
+    );
+  });
+
+  test("pausing clears the next firing, and resuming sets the one the Daemon computed", () => {
+    const { id } = fixtureSchedule(1);
+
+    const paused = folded(
+      snapshot(1, [fixtureSchedule(1)]),
+      event(2, DomainEvent.cases.SchedulePaused.make({ scheduleId: id, reason: "requested" }))
+    ).get(id);
+
+    expect(paused?.state).toBe("paused");
+    expect(paused?.nextFiringAt).toBeNull();
+
+    const resumed = folded(
+      snapshot(1, [fixtureSchedule(1)]),
+      event(2, DomainEvent.cases.SchedulePaused.make({ scheduleId: id, reason: "requested" })),
+      event(
+        3,
+        DomainEvent.cases.ScheduleResumed.make({
+          scheduleId: id,
+          nextFiringAt: "2026-12-14T14:00:00.000Z",
+        })
+      )
+    ).get(id);
+
+    expect(resumed?.state).toBe("active");
+    expect(resumed?.nextFiringAt).toBe("2026-12-14T14:00:00.000Z");
+  });
+
+  test("a failure keeps the count the Daemon sent, and cancelling removes the Schedule", () => {
+    const { id } = fixtureSchedule(1);
+
+    const failed = DomainEvent.cases.ScheduleFailed.make({
+      scheduleId: id,
+      scheduledFor: "2026-12-10T14:00:00.000Z",
+      manual: true,
+      reason: "start",
+      detail: "Claude Code isn't signed in",
+      consecutiveFailures: 3,
+      nextFiringAt: "2026-12-14T14:00:00.000Z",
+    });
+
+    expect(
+      folded(snapshot(1, [fixtureSchedule(1)]), event(2, failed)).get(id)?.consecutiveFailures
+    ).toBe(3);
+    expect(
+      folded(
+        snapshot(1, [fixtureSchedule(1)]),
+        event(2, DomainEvent.cases.ScheduleCancelled.make({ scheduleId: id }))
+      ).has(id)
+    ).toBe(false);
+  });
+
+  test("a new Snapshot replaces the Schedules, as a reconnect does", () => {
+    const schedules = folded(snapshot(1, [fixtureSchedule(1)]), snapshot(9, [fixtureSchedule(2)]));
+
+    expect([...schedules.keys()]).toEqual([fixtureSchedule(2).id]);
+  });
+});

@@ -125,6 +125,8 @@ export interface ShellActions {
   /** New session on another Host or Workspace: its first Workspace, or its home, when none is given. */
   readonly startNewSessionIn: (hostKey: string, workspaceId?: WorkspaceId | null) => void;
   readonly closeNewSession: () => void;
+  /** The New schedule page of a Workspace (features/schedule), spanning Intent and Output. */
+  readonly openSchedules: (hostKey: string, workspaceId: WorkspaceId) => void;
   readonly toggleFolded: (key: string, open: boolean) => void;
   /** Collapses a Host's Workspace chips in the top bar, or expands them again. */
   readonly toggleHostCollapsed: (hostKey: string) => void;
@@ -399,6 +401,16 @@ export const createNavigation = ({
     },
     startNewSessionIn,
     closeNewSession: () => set({ pane: "session" }),
+    openSchedules: (hostKey, workspaceId) =>
+      set({
+        pane: "new-schedule",
+        mode: "orchestrate",
+        settings: null,
+        shared: null,
+        hostKey,
+        workspaceId,
+        sessionId: null,
+      }),
     toggleFolded: (key, open) => set({ folded: { ...store.getState().folded, [key]: !open } }),
     toggleHostCollapsed: (hostKey) => {
       const collapsed = store.getState().collapsedHosts;

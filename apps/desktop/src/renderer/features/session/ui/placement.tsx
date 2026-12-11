@@ -31,6 +31,10 @@ export interface WhereLineProps {
   /** Other open sessions already working in the chosen directory. */
   readonly others: number;
   readonly onChange: (placement: PlacementChoice) => void;
+  /** Before "on": when it runs, the New schedule page's time phrase. */
+  readonly when?: ReactNode;
+  /** After the sentence: "A new session each time; next Dec 13." */
+  readonly tail?: ReactNode;
 }
 
 /** "Runs on Mac Studio in ~/code/polaris, on a new worktree from main.", placement as a menu. */
@@ -43,9 +47,11 @@ export const WhereLine = ({
   head,
   others,
   onChange,
+  when,
+  tail,
 }: WhereLineProps) => (
   <p className="text-body text-text-default" data-testid="where-line">
-    Runs on {hostLabel} in {path},{" "}
+    Runs {when === undefined ? null : <>{when} </>}on {hostLabel} in {path},{" "}
     <DropdownMenu>
       <DropdownMenuTrigger
         className="decoration-text-faint cursor-default underline decoration-dotted underline-offset-4"
@@ -79,7 +85,7 @@ export const WhereLine = ({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
-    {sharingPhrase(others)}.
+    {sharingPhrase(others)}.{tail === undefined ? null : <> {tail}</>}
   </p>
 );
 

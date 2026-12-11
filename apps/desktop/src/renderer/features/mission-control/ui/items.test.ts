@@ -14,6 +14,9 @@ import { rankQuery } from "../model/ranking.ts";
 import { rowMeta } from "./copy.ts";
 import { missionItems } from "./items.ts";
 import { type OpenActions, openItem } from "./open.ts";
+import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
+import { editingStore } from "../../schedule/data/editing.ts";
+import { fixtureSchedule } from "../../schedule/preview/fixtures.ts";
 
 const hosts = [hostView("local"), hostView("studio")];
 
@@ -123,6 +126,8 @@ const recorder = () => {
     openSettings: record("openSettings"),
     setPaletteOpen: record("setPaletteOpen"),
     startNewSession: record("startNewSession"),
+    openSchedules: (hostKey, workspaceId) =>
+      void calls.push(["openSchedules", { hostKey, workspaceId }]),
   };
 
   return { calls, context: { actions, hosts } };
@@ -241,5 +246,60 @@ describe("opening a row", () => {
       { hostKey: "local", sessionId: SessionId.make("s1") },
     ]);
     expect(calls.some(([name, arg]) => name === "setMode" && arg === "review")).toBe(true);
+  });
+});
+
+describe("Schedules", () => {
+  const paused = fixtureSchedule(2, {
+    message: "Rotate the staging certificates\nand open a pull request",
+    state: "paused",
+    pauseReason: "requested",
+    nextFiringAt: null,
+  });
+
+  const scheduled = missionItems({
+    hosts: [hostView("studio")],
+    models: {
+      studio: {
+        ...models.studio,
+        schedules: schedulesFromSnapshot([
+          fixtureSchedule(1, { message: "Triage new issues" }),
+          paused,
+        ]),
+      },
+    },
+    constellations: {},
+    visibleViews: [],
+    hostKey: "studio",
+    registry: { places: [] },
+    now: new Date("2026-12-10T15:00:00Z"),
+  });
+
+  test.each([
+    ["its message", "triage"],
+    ["its rule's reading", "weekdays at 9"],
+  ])("a Schedule is found by %s", (_, query) => {
+    expect(rankQuery(scheduled, query, new Set()).map((i) => i.title)).toContain(
+      "Triage new issues"
+    );
+  });
+
+  test("a paused Schedule's row says paused, titled by its message's first line", () => {
+    const row = scheduled.find((i) => i.title === "Rotate the staging certificates");
+
+    expect(row === undefined ? null : rowMeta(row, 0)).toBe("paused");
+  });
+
+  test("opening a Schedule opens its Workspace's schedule page with it loaded", () => {
+    const { calls, context } = recorder();
+    const row = scheduled.find((i) => i.title === "Triage new issues");
+
+    if (row === undefined) throw new Error("no Schedule row");
+    openItem(row, false, context);
+
+    expect(calls).toEqual([["openSchedules", { hostKey: "studio", workspaceId: "webapp" }]]);
+    expect(editingStore.getState().byWorkspace).toMatchObject({
+      [`studio\u0000webapp`]: fixtureSchedule(1).id,
+    });
   });
 });
