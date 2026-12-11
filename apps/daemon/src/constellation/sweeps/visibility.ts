@@ -236,9 +236,19 @@ const previousRound = (
         attempt.sessionId === sweep.sessionId &&
         attempt.startedAt <= sweep.startedAt &&
         (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
-    )?.round;
+    )?.round ??
+    roundAt(record, sweep);
 
   return isPublishedRound(recorded, round);
+};
+
+/** ENG-1349: an unstamped Sweep belongs to the Round its review's Loop was in when it started. */
+const roundAt = (record: ConstellationRecord | undefined, sweep: Sweep) => {
+  if (record === undefined || sweep.pairing == null) return null;
+  const lineage = ancestors(record.graph.tasks, sweep.pairing.taskId);
+  const loop = record.graph.loops.find((one) => lineage.has(one.taskId));
+
+  return loop?.rounds.findLast((one) => one.startedAt <= sweep.startedAt)?.round ?? null;
 };
 
 /** A refusal's two lines, in whichever error the surface answers with. */
