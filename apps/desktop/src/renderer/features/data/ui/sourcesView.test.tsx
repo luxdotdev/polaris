@@ -200,6 +200,21 @@ test("a queued re-run waits while the list is read, then runs on its source (03-
 });
 
 describe("the sources watch fails after a list (03-5)", () => {
+  test("the sidebar keeps the last list and says it couldn't be read again", async () => {
+    const sources = drivenSources();
+
+    mountData(sources.api);
+    sources.next(FIXTURE_SOURCES);
+    await waitFor(() => expect(page().getByText(`Data sources · ${FIXTURE_SOURCES.length}`)));
+
+    sources.end(FAILURE);
+
+    await waitFor(() =>
+      expect(page().getByTestId("data-sources-failed").textContent).toContain(FAILURE.message)
+    );
+    expect(page().getByText(`Data sources · ${FIXTURE_SOURCES.length}`)).not.toBeNull();
+  });
+
   test("the tab keeps its source from the last list", async () => {
     const sources = drivenSources();
 

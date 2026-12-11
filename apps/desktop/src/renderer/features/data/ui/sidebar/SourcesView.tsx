@@ -14,6 +14,8 @@ import { type DataSessionKey, openTable } from "../../model/store.ts";
 import { type DataTab, type TableRef, tableTabId } from "../../model/tabs.ts";
 import { openSources, treeRows } from "../../model/tree.ts";
 import { tracedAction } from "../../../selfTraces/actions.ts";
+import { hostAwayLine } from "../hostAway.ts";
+import { SourcesBody, sourcesBodyOf } from "./sourcesBody.ts";
 import { TreeRow } from "./TreeRow.tsx";
 import { useSchemaTrees } from "./useSchemaTrees.ts";
 import { useTreeFocus } from "./useTreeFocus.ts";
@@ -205,52 +207,57 @@ const Tree = ({
   );
 };
 
-export const SourcesView = (props: SourcesViewProps) => {
-  const view = useDataSourcesView(props.at);
-  const switchRow = view.polaris === undefined ? null : <PolarisSwitch polaris={view.polaris} />;
+const Failure = ({ title, message }: { readonly title: string; readonly message: string }) => (
+  <div className="px-panel flex flex-col gap-1 py-2" role="alert" data-testid="data-sources-failed">
+    <p className="text-label text-text-default">{title}</p>
+    <p className="text-caption text-text-subtle">{message}</p>
+  </div>
+);
 
-  return (
-    <>
-      {switchRow}
-      <SourcesBody {...props} sources={view.sources} />
-    </>
-  );
-};
-
-const SourcesBody = (
-  props: SourcesViewProps & { readonly sources: DataSourcesView["sources"] }
+const Listed = (
+  props: SourcesViewProps & {
+    readonly sources: ReadonlyArray<DataSource>;
+    readonly problem: string | null;
+  }
 ) => {
-  const { sources } = props;
-
-  if (sources.status === "loading")
-    return <p className="text-caption text-text-subtle px-panel py-2">Looking for data sources…</p>;
-
-  if (sources.status === "failed")
-    return (
-      <div
-        className="px-panel flex flex-col gap-1 py-2"
-        role="alert"
-        data-testid="data-sources-failed"
-      >
-        <p className="text-label text-text-default">Couldn't load data sources</p>
-        <p className="text-caption text-text-subtle">{sources.error.message}</p>
-      </div>
-    );
-
-  if (sources.value.length === 0) return <NoSources at={props.at} canAdd={props.canAdd} />;
-  const file = sharedFile(sources.value);
+  const file = sharedFile(props.sources);
 
   return (
     <>
+      {props.problem === null ? null : (
+        <Failure title="Couldn't refresh data sources" message={props.problem} />
+      )}
       <div className="flex h-6 shrink-0 items-center justify-between gap-2 pr-5 pl-4.5">
         <span className="text-micro text-text-subtle font-mono font-medium tracking-[0.06em] uppercase">
-          Data sources · {sources.value.length}
+          Data sources · {props.sources.length}
         </span>
         {file === null ? null : (
           <span className="text-micro text-text-faint min-w-0 truncate font-mono">{file}</span>
         )}
       </div>
-      <Tree {...props} sources={sources.value} />
+      <Tree {...props} sources={props.sources} />
+    </>
+  );
+};
+
+const Line = ({ children }: { readonly children: string }) => (
+  <p className="text-caption text-text-subtle px-panel py-2">{children}</p>
+);
+
+export const SourcesView = (props: SourcesViewProps) => {
+  const { view, polaris } = useDataSourcesView(props.at);
+  const switchRow = polaris === undefined ? null : <PolarisSwitch polaris={polaris} />;
+
+  return (
+    <>
+      {switchRow}
+      {SourcesBody.$match(sourcesBodyOf(view), {
+        Looking: () => <Line>Looking for data sources…</Line>,
+        Away: ({ connection }) => <Line>{hostAwayLine(connection)}</Line>,
+        Failed: ({ message }) => <Failure title="Couldn't load data sources" message={message} />,
+        None: () => <NoSources at={props.at} canAdd={props.canAdd} />,
+        Listed: ({ sources, problem }) => <Listed {...props} sources={sources} problem={problem} />,
+      })}
     </>
   );
 };

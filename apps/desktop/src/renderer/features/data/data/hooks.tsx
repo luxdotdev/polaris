@@ -197,10 +197,6 @@ export const sourceLookupOf = (view: SourcesView, name: string): SourceLookup =>
   return source === undefined ? SourceLookup.Gone({ name }) : SourceLookup.Listed({ source });
 };
 
-/** As the sidebar reports it: a failure says so even over the last list, which other views keep. */
-const reportedOf = (view: SourcesView): Loaded<ReadonlyArray<DataSource>> =>
-  ResourceView.$is("Failed")(view) ? { status: "failed", error: view.error } : listedOf(view);
-
 /** As a list: the last one read stays through a failure or the Host going away. */
 const listedOf = (view: SourcesView): Loaded<ReadonlyArray<DataSource>> => {
   const list = sourcesIn(view);
@@ -211,8 +207,6 @@ const listedOf = (view: SourcesView): Loaded<ReadonlyArray<DataSource>> => {
 };
 
 export interface DataSourcesView {
-  /** As the sidebar shows them: loading, the list, or why it couldn't be read. */
-  readonly sources: Loaded<ReadonlyArray<DataSource>>;
   readonly view: SourcesView;
   /** The Polaris switch for Daemon Sources, where it shows. */
   readonly polaris?: { readonly on: boolean; readonly set: (on: boolean) => void };
@@ -234,7 +228,7 @@ export const useDataSourcesView = (at: DataSessionKey): DataSourcesView => {
 
     const value = Option.map(feed.value, (listed) => shownSources(listed, shown, on));
     const view = resourceOf({ ...feed, value }, connection);
-    const read = { sources: reportedOf(view), view };
+    const read = { view };
 
     if (!shown) return read;
 
