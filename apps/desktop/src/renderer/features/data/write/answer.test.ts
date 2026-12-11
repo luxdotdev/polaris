@@ -1,30 +1,42 @@
 import { expect, test } from "bun:test";
 import { ACTION_STATES } from "@polaris/view-state";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { cardViewOf } from "./answer.ts";
+import { CardView, cardViewOf } from "./answer.ts";
 
 const ALLOWED = { kind: "allowed" } as const;
 
 const DENIED = { kind: "denied", reason: "Use EUR" } as const;
 
-test("the Daemon's outcome wins; an answer settles the card only once accepted, and nothing sends twice", () => {
+test("the Daemon's outcome wins; an accepted answer settles; in flight the card names which answer it sends", () => {
   forEveryCombination(
     {
       outcome: [null, ALLOWED, DENIED],
       answer: ACTION_STATES,
       sent: [null, ALLOWED, DENIED],
+      sending: ["run", "deny", null],
       denyOpen: [false, true],
     },
     (input) => {
       const view = cardViewOf(input);
+      const open = input.outcome === null;
 
       // The Daemon's word always shows.
-      if (input.outcome !== null) expect(view).toMatchObject({ outcome: input.outcome });
-      // An answer in flight or refused never reads as settled, and in flight nothing more is sent.
-      else if (input.answer !== "done") expect(view._tag).toBe("Asking");
+      if (!open) {
+        expect(view._tag).toBe("Settled");
 
-      if (input.outcome === null && input.answer === "pending")
-        expect(view).toMatchObject({ sending: true });
+        return expect(view).toMatchObject({ outcome: input.outcome });
+      }
+
+      // Accepted here and not yet decided by the Daemon: the card shows what was sent.
+      if (input.answer === "done" && input.sent !== null)
+        return expect(view).toEqual(CardView.Settled({ outcome: input.sent }));
+
+      // Idle, refused, or done without a value: Run and Deny are offered again.
+      if (input.answer !== "pending")
+        return expect(view).toEqual(CardView.Asking({ denyOpen: input.denyOpen }));
+
+      // In flight: Denying only for a Deny, whatever asks for the reason meanwhile.
+      expect(view).toEqual(CardView.Sending({ answer: input.sending === "deny" ? "deny" : "run" }));
     }
   );
 });

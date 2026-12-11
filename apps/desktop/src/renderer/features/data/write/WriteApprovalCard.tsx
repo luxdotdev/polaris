@@ -19,12 +19,20 @@ import {
   PixelFailedIcon,
   Textarea,
 } from "@polaris/ui";
-import { type KeyboardEvent, useCallback, useEffect, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef } from "react";
 import { revealApproval, useShownApproval, writeInView } from "../../../shell/approvalInView.ts";
 import type { WriteOutcome } from "../../../store/sessionModel.ts";
 import { kickerText, LABEL_TONES } from "../model/source.ts";
 import { BeforeAfter } from "./BeforeAfter.tsx";
-import { answerWrite, CardView, cardViewOf, sentOf, useAnswer } from "./answer.ts";
+import {
+  answerWrite,
+  CardView,
+  cardViewOf,
+  forgetAnswer,
+  sendingOf,
+  sentOf,
+  useAnswer,
+} from "./answer.ts";
 import { closeDeny, forgetDeny, openDeny, setDenyDraft, useDeny } from "./deny.ts";
 import {
   DENY_PROMPT,
@@ -197,6 +205,7 @@ const DenyField = ({
         onKeyDown={keys}
         placeholder="Tell the agent why, so it can try another way"
         aria-label={DENY_PROMPT}
+        disabled={sending}
         className="max-h-32"
       />
       <div className="flex items-center justify-end gap-2">
@@ -225,6 +234,40 @@ const DenyField = ({
   );
 };
 
+const RunButtons = ({
+  write,
+  sending,
+  onDenyOpen,
+  onRun,
+}: {
+  readonly write: DataWrite;
+  readonly sending: boolean;
+  readonly onDenyOpen: () => void;
+  readonly onRun: () => void;
+}) => (
+  <div className="flex items-center justify-end gap-2">
+    <Button
+      variant="ghost"
+      className="rounded-full"
+      disabled={sending}
+      onClick={onDenyOpen}
+      data-testid="data-write-deny-open"
+    >
+      {DENY_PROMPT}
+    </Button>
+    <Button
+      variant={notPreviewed(write) ? "secondary" : "primary"}
+      className="rounded-full"
+      disabled={sending}
+      onClick={onRun}
+      data-testid="data-write-run"
+    >
+      {sending ? "Running…" : runLabel(write)}
+      <Kbd variant="plain">{cmShortcut("Mod-Enter")}</Kbd>
+    </Button>
+  </div>
+);
+
 export const WriteApprovalCard = ({
   hostKey,
   request,
@@ -244,10 +287,12 @@ export const WriteApprovalCard = ({
     outcome,
     answer: answer.value,
     sent: sentOf(answer),
+    sending: sendingOf(key, answer.value),
     denyOpen: deny.open,
   });
 
   const settled = CardView.$is("Settled")(view);
+  const decided = outcome !== null;
 
   const card = useRef<HTMLElement | null>(null);
 
@@ -274,24 +319,74 @@ export const WriteApprovalCard = ({
     if (settled) forgetDeny(key);
   }, [settled, key]);
 
-  if (CardView.$is("Settled")(view))
-    return (
-      <SettledWrite settled={settledLine(write, view.outcome, entry)} onOpenTable={onOpenTable} />
-    );
-  const { sending, denyOpen } = view;
+  // The Daemon's outcome stands for the answer from now on, so the answer's entry goes.
+  useEffect(() => {
+    if (decided) forgetAnswer(key);
+  }, [decided, key]);
 
   const send = (decision: ApprovalDecision, as: WriteOutcome) =>
     void answerWrite(key, { hostKey, request }, decision, as);
 
   const run = () => send(runDecision(), { kind: "allowed" });
 
+  const denyField = (sending: boolean) => (
+    <DenyField
+      approval={key}
+      sending={sending}
+      onDeny={(decision, reason) => send(decision, { kind: "denied", reason })}
+    />
+  );
+
+  const buttons = (sending: boolean) => (
+    <RunButtons write={write} sending={sending} onDenyOpen={() => openDeny(key)} onRun={run} />
+  );
+
+  const body = (footer: ReactNode, ready: boolean) => (
+    <WriteBody
+      write={write}
+      who={who}
+      source={source}
+      cardRef={cardRef}
+      onRun={ready ? run : null}
+      onReveal={() => revealApproval(key)}
+    >
+      {footer}
+    </WriteBody>
+  );
+
+  return CardView.$match(view, {
+    Settled: ({ outcome: ended }) => (
+      <SettledWrite settled={settledLine(write, ended, entry)} onOpenTable={onOpenTable} />
+    ),
+    Asking: ({ denyOpen }) =>
+      denyOpen ? body(denyField(false), false) : body(buttons(false), true),
+    Sending: ({ answer: inFlight }) =>
+      body(inFlight === "deny" ? denyField(true) : buttons(true), false),
+  });
+};
+
+/** The write itself, with the run or deny controls below; `onRun` null while ⌘↵ may not run it. */
+const WriteBody = ({
+  write,
+  who,
+  source,
+  cardRef,
+  onRun,
+  onReveal,
+  children,
+}: Pick<WriteApprovalCardProps, "write" | "who" | "source"> & {
+  readonly cardRef: (element: HTMLElement | null) => void;
+  readonly onRun: (() => void) | null;
+  readonly onReveal: () => void;
+  readonly children: ReactNode;
+}) => {
   // ⌘↵ runs only what is in front of the user, as Approve from elsewhere does.
   const keys = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || denyOpen || sending) return;
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || onRun === null) return;
     event.preventDefault();
 
-    if (writeInView(event.currentTarget)) run();
-    else revealApproval(key);
+    if (writeInView(event.currentTarget)) onRun();
+    else onReveal();
   };
 
   const bar = topBarColour(source);
@@ -355,35 +450,7 @@ export const WriteApprovalCard = ({
         </div>
       </div>
       <div className="border-hairline border-t px-[18px] py-3" data-approval-part="run">
-        {denyOpen ? (
-          <DenyField
-            approval={key}
-            sending={sending}
-            onDeny={(decision, reason) => send(decision, { kind: "denied", reason })}
-          />
-        ) : (
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              className="rounded-full"
-              disabled={sending}
-              onClick={() => openDeny(key)}
-              data-testid="data-write-deny-open"
-            >
-              {DENY_PROMPT}
-            </Button>
-            <Button
-              variant={unpreviewed ? "secondary" : "primary"}
-              className="rounded-full"
-              disabled={sending}
-              onClick={run}
-              data-testid="data-write-run"
-            >
-              {sending ? "Running…" : runLabel(write)}
-              <Kbd variant="plain">{cmShortcut("Mod-Enter")}</Kbd>
-            </Button>
-          </div>
-        )}
+        {children}
       </div>
     </section>
   );

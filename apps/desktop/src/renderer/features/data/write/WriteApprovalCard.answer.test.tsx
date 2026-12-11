@@ -12,7 +12,7 @@ import type { WriteOutcome } from "../../../store/sessionModel.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
 import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
 import { answers } from "./answer.ts";
-import { denyStore, openDeny } from "./deny.ts";
+import { askDenyReason, denyStore, openDeny } from "./deny.ts";
 import type { DataWrite } from "./model.ts";
 import { WriteApprovalCard } from "./WriteApprovalCard.tsx";
 
@@ -136,4 +136,55 @@ test("an outcome from elsewhere closes the Deny field and drops its draft", asyn
   view.rerender(card(request, { kind: "denied", reason: "answered in the inbox" }));
 
   await waitFor(() => expect(deny()).toMatchObject({ open: false, draft: "" }));
+});
+
+test("asking for a Deny reason while Run is in flight never shows Denying", async () => {
+  const release = holdDispatch();
+  const request = fixtureWriteApproval();
+
+  render(card(request));
+  fireEvent.click(screen.getByTestId("data-write-run"));
+  await waitFor(() => expect(decisions()).toHaveLength(1));
+
+  // The inbox, a notification or ⌘⇧D asks for the reason meanwhile.
+  act(() => askDenyReason(hostApprovalKey("local", request)));
+
+  expect(screen.getByTestId("data-write").textContent).not.toContain("Denying");
+  expect(screen.getByTestId("data-write-run").textContent).toContain("Running");
+  expect(screen.queryByRole("textbox")).toBeNull();
+
+  // Refused, Run and Deny reopen, and the reason it asked for shows.
+  await release(false);
+  expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(false);
+});
+
+test("a Deny in flight shows Denying with its reason locked", async () => {
+  holdDispatch();
+  const request = fixtureWriteApproval();
+
+  openDeny(hostApprovalKey("local", request));
+  render(card(request));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use EUR" } });
+  fireEvent.click(screen.getByTestId("data-write-deny-send"));
+  await waitFor(() => expect(decisions()).toHaveLength(1));
+
+  expect(screen.getByTestId("data-write-deny-send").textContent).toBe("Denying…");
+  expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(true);
+});
+
+test("once the Daemon's outcome lands, the answer's entry is forgotten", async () => {
+  const release = holdDispatch();
+  const request = fixtureWriteApproval();
+  const key = hostApprovalKey("local", request);
+  const view = render(card(request));
+
+  fireEvent.click(screen.getByTestId("data-write-run"));
+  await waitFor(() => expect(decisions()).toHaveLength(1));
+  await release(true);
+  expect(answers.get(key).value).toBe("done");
+
+  view.rerender(card(request, { kind: "allowed" }));
+
+  await waitFor(() => expect(answers.get(key).value).toBe("idle"));
+  expect(screen.getByTestId("data-write-settled").textContent).toBe("Allowed 214-row update");
 });
