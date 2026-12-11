@@ -132,11 +132,26 @@ for (const event of settled) {
   });
 }
 
+const APPROVAL_KEYS = 17;
+
+/** Deletes the receipts of the Approval key migration and every later one; returns its name if present. */
+const rewind = (file: string): ReadonlyArray<string> => {
+  using db = new Database(file);
+
+  const rewound = db
+    .query<{ name: string }, [number]>(
+      "DELETE FROM effect_sql_migrations WHERE migration_id >= ? RETURNING name"
+    )
+    .all(APPROVAL_KEYS);
+
+  return rewound.map(({ name }) => name).filter((name) => name === "pending_approvals_by_session");
+};
+
 test("the Approval key migration preserves legacy data and can be run again", async () => {
   const file = join(tempDir("polaris-pending-approvals-migration-"), "state.sqlite");
 
   const legacyMigrations = SqliteMigrator.layer({
-    loader: Effect.map(migrations, (entries) => entries.filter(([id]) => id < 17)),
+    loader: Effect.map(migrations, (entries) => entries.filter(([id]) => id !== APPROVAL_KEYS)),
   });
 
   const legacyStore = EventStore.layer.pipe(
@@ -145,20 +160,14 @@ test("the Approval key migration preserves legacy data and can be run again", as
   );
 
   await Effect.runPromise(commit("legacy", first.events).pipe(Effect.provide(legacyStore)));
+  // The Migrator runs only ids above the latest receipt; the later migrations are idempotent.
+  expect(rewind(file)).toEqual([]);
 
   expect(await run(file, pending)).toEqual([first.request, undefined]);
   await run(file, commit("new", second.events));
 
-  {
-    using db = new Database(file);
-
-    // Rewind the migration receipt to exercise the migration on an already upgraded table.
-    const { changes } = db.run(
-      "DELETE FROM effect_sql_migrations WHERE name = 'pending_approvals_by_session'"
-    );
-
-    expect(changes).toBe(1);
-  }
+  // Rewind the migration receipt to exercise the migration on an already upgraded table.
+  expect(rewind(file)).toEqual(["pending_approvals_by_session"]);
 
   expect(await run(file, pending)).toEqual([first.request, second.request]);
 });
