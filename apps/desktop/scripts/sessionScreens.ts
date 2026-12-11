@@ -100,6 +100,7 @@ const SHOT_SCENES = new Map([
   ["schedule-settings", "schedule"],
   ["schedule-host", "schedule"],
   ["scheduled-open", "scheduled"],
+  ["scheduled-confirm", "scheduled"],
 ]);
 
 /** The When popover with `words` typed, waiting for `shown` (the reading or the unreadable note). */
@@ -125,7 +126,12 @@ const setWeekdays = async (page: Page) => {
 /** A row clicked: it loads for editing, and the button reads Save. */
 const editRow = async (page: Page) => {
   if ((await page.getByTestId("composer-send").textContent()) !== "Save")
-    await page.getByTestId("schedule-row").first().locator("button").first().click();
+    await page
+      .getByTestId("schedule-row")
+      .filter({ hasText: "Triage new issues" })
+      .locator("button")
+      .first()
+      .click();
   await page.getByTestId("composer-send").getByText("Save").waitFor();
 };
 
@@ -155,6 +161,15 @@ const unfoldScheduled = async (page: Page) => {
   if ((await page.getByTestId("scheduled-turns").count()) === 0)
     await page.getByTestId("notice-more").click();
   await page.getByTestId("scheduled-turns").waitFor();
+};
+
+/** A repeating scheduled Turn's ×: it asks in place before deleting. */
+const confirmScheduled = async (page: Page) => {
+  await unfoldScheduled(page);
+
+  if ((await page.getByTestId("schedule-delete-confirm").count()) === 0)
+    await page.getByLabel(/Cancel the schedule “Weekdays/).click();
+  await page.getByTestId("schedule-delete-confirm").waitFor();
 };
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -508,6 +523,7 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["schedule-settings", timeReaderCard],
   ["schedule-host", scheduleLimitCard],
   ["scheduled-open", unfoldScheduled],
+  ["scheduled-confirm", confirmScheduled],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
@@ -608,7 +624,7 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = ["schedule", "schedule-empty"].includes(base)
+    const ready = ["schedule", "schedule-empty", "schedule-offline"].includes(base)
       ? "new-schedule"
       : base.startsWith("usage-")
         ? "plan-meter"

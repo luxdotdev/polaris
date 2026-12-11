@@ -1,14 +1,17 @@
 /**
  * The New schedule page on fixtures (`#preview/schedule`, `#preview/schedule-empty`), for
  * `scripts/sessionScreens.ts`: a synthetic Host and Workspace with its Schedules in the Host
- * model (one paused), a session one started, and `schedules.readTime` reading "moon" as unreadable.
+ * model (one paused, one refused, one an agent's into its own session), a session one started, and
+ * `schedules.readTime` reading "moon" as unreadable; `#preview/schedule-offline` has the Host offline.
  * Settings → Sessions and the Host's page read its Schedule settings from here too.
  */
 import {
   AgentSession,
   Capability,
   HostId,
+  ScheduleFiringOutcome,
   ScheduleRule,
+  ScheduleTarget,
   ScheduleTimeReading,
   Sequence,
   SessionId,
@@ -37,7 +40,7 @@ import { standInBridge } from "../../bridge.ts";
 import { fixtureSchedule } from "./fixtures.ts";
 import { cronNext, localZone, readingLine } from "../model/when.ts";
 
-export const SCHEDULE_SCENES = ["schedule", "schedule-empty"] as const;
+export const SCHEDULE_SCENES = ["schedule", "schedule-empty", "schedule-offline"] as const;
 
 export type ScheduleScene = (typeof SCHEDULE_SCENES)[number];
 
@@ -126,6 +129,26 @@ const schedules = () => {
       consecutiveFailures: 3,
       nextFiringAt: null,
     }),
+    // The longest lane there is, beside a long message: the lane keeps to 220px and truncates.
+    fixtureSchedule(4, {
+      message:
+        "Back up the analytics warehouse to cold storage and post the manifest to the channel",
+      ...cron("30 2 * * *", zone),
+      lastFiring: {
+        scheduledFor: at(-20),
+        at: at(-20),
+        manual: false,
+        missed: 0,
+        outcome: ScheduleFiringOutcome.cases.Failed.make({ reason: "revoked", detail: "" }),
+      },
+    }),
+    fixtureSchedule(5, {
+      message: "Check the deploy finished and report back",
+      rule: ScheduleRule.cases.Once.make({ at: at(30) }),
+      zone,
+      nextFiringAt: at(30),
+      target: ScheduleTarget.cases.OwnSession.make({ sessionId: SessionId.make("s-header") }),
+    }),
   ];
 };
 
@@ -153,7 +176,7 @@ const session = (id: string, title: string, starter: AgentSession["starter"]) =>
   });
 
 const state = (scene: ScheduleScene): AppState => {
-  const rows = scene === "schedule" ? schedules() : [];
+  const rows = scene === "schedule-empty" ? [] : schedules();
 
   const sessions = [
     session(
@@ -174,7 +197,10 @@ const state = (scene: ScheduleScene): AppState => {
         alias: null,
         kind: "local",
         proofHarness: false,
-        status: STATUS,
+        status:
+          scene === "schedule-offline"
+            ? { ...STATUS, state: "offline", since: Date.now() - 12 * 60_000 }
+            : STATUS,
       },
     ],
     hostModels: {
@@ -184,7 +210,7 @@ const state = (scene: ScheduleScene): AppState => {
           workspaces: [workspace],
           worktrees: [],
           schedules: rows,
-          sessions: (scene === "schedule" ? sessions : sessions.slice(1)).map((s) => ({
+          sessions: (scene === "schedule-empty" ? sessions.slice(1) : sessions).map((s) => ({
             session: s,
             pendingApprovals: [],
             lastTurnPreview: null,
