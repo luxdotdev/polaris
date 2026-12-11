@@ -1,0 +1,271 @@
+/**
+ * Cross-book write targeting, origin stamping and multi-book budget checks (ADR 0146).
+ */
+import {
+  BOOK_REFUSALS,
+  checkoutOfBook,
+  DismissalProposal,
+  DomainEvent,
+  type EventEnvelope,
+  sameBook,
+  type Sweep,
+  type SessionId,
+  type Vulnerability,
+  VulnerabilityBookKey,
+  VulnerabilityFix,
+  type VulnerabilityId,
+  VulnerabilityRefused,
+  type WorkspaceId,
+} from "@polaris/protocol";
+import { Effect } from "effect";
+import { CrossBookAccess, crossBookAccess } from "../constellation/sweeps/index.ts";
+import type { EventStore } from "../store/EventStore.ts";
+import type { ReadModel } from "../store/model.ts";
+import {
+  emptyBook,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../store/vulnerabilities.ts";
+import { bookKeyOfScope, crossBookWrite, holdingBooks, homeOf, selectBooks } from "./books.ts";
+import { overBudget } from "./listSize.ts";
+import { pairBook } from "./pairBook.ts";
+import { checkoutBook, type CheckoutScope, relatedSweeps, sessionCheckout } from "./scope.ts";
+import { heldVisibility } from "./seenBooks.ts";
+import type { VulnerabilityRequest } from "./service.ts";
+
+export const scopeOfBookKey = (key: VulnerabilityBookKey): CheckoutScope =>
+  VulnerabilityBookKey.match(key, {
+    Workspace: () => ({}),
+    Worktree: ({ worktreeId, generation, identity }) =>
+      identity === null
+        ? { worktreeId, checkoutGeneration: generation }
+        : { worktreeId, checkoutGeneration: generation, checkoutIdentity: identity },
+  });
+
+const exclusivelyHeld = (
+  all: VulnerabilityBook,
+  id: Vulnerability["id"],
+  held: (sweep: Sweep) => boolean
+): boolean => {
+  const record = resolveVulnerability(all, id);
+
+  if (record === undefined || record.credits.length === 0) return false;
+
+  return record.credits.every((credit) => {
+    const sweep = all.sweeps.get(credit.sweepId);
+
+    return sweep !== undefined && held(sweep);
+  });
+};
+
+const withFixOrigin = (
+  fix: VulnerabilityFix,
+  writtenFrom: VulnerabilityBookKey
+): VulnerabilityFix =>
+  new VulnerabilityFix({
+    sessionId: fix.sessionId,
+    harness: fix.harness,
+    model: fix.model,
+    commit: fix.commit,
+    note: fix.note,
+    afterSweep: fix.afterSweep,
+    pairing: fix.pairing,
+    writtenFrom,
+    at: fix.at,
+  });
+
+const withProposalOrigin = (
+  proposal: DismissalProposal,
+  writtenFrom: VulnerabilityBookKey
+): DismissalProposal =>
+  new DismissalProposal({
+    reason: proposal.reason,
+    note: proposal.note,
+    sessionId: proposal.sessionId,
+    writtenFrom,
+    at: proposal.at,
+  });
+
+/** Stamp `writtenFrom` onto fixes and dismissal proposals written from another checkout. */
+export const stampWrittenFrom = (
+  events: ReadonlyArray<DomainEvent>,
+  writtenFrom: VulnerabilityBookKey | undefined
+): ReadonlyArray<DomainEvent> => {
+  if (writtenFrom === undefined) return events;
+
+  return events.map((event) => {
+    if (DomainEvent.guards.VulnerabilityUpdated(event) && event.fix !== null)
+      return DomainEvent.cases.VulnerabilityUpdated.make({
+        ...event,
+        fix: withFixOrigin(event.fix, writtenFrom),
+      });
+
+    if (DomainEvent.guards.VulnerabilityDismissalProposed(event))
+      return DomainEvent.cases.VulnerabilityDismissalProposed.make({
+        ...event,
+        proposal: withProposalOrigin(event.proposal, writtenFrom),
+      });
+
+    return event;
+  });
+};
+
+const touchedVulnerabilityIds = (
+  events: ReadonlyArray<DomainEvent>
+): ReadonlyArray<VulnerabilityId> => {
+  const ids = new Set<VulnerabilityId>();
+
+  for (const event of events) {
+    if (DomainEvent.guards.VulnerabilityRecorded(event)) ids.add(event.vulnerability.id);
+    else if (
+      DomainEvent.guards.VulnerabilityFound(event) ||
+      DomainEvent.guards.VulnerabilityUpdated(event) ||
+      DomainEvent.guards.VulnerabilityDismissalProposed(event) ||
+      DomainEvent.guards.VulnerabilityDismissed(event) ||
+      DomainEvent.guards.VulnerabilityReopened(event) ||
+      DomainEvent.guards.VulnerabilityFixed(event)
+    )
+      ids.add(event.vulnerabilityId);
+    else if (DomainEvent.guards.VulnerabilitiesMerged(event)) {
+      ids.add(event.from);
+      ids.add(event.into);
+    }
+  }
+
+  return [...ids];
+};
+
+/** Refuse a write if it would push `home` or any `alsoIn` book past the 8 MiB single-book budget. */
+export const checkHoldingBookBudgets = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  all: VulnerabilityBook,
+  scoped: VulnerabilityBook,
+  checkout: CheckoutScope,
+  events: ReadonlyArray<DomainEvent>,
+  at: string,
+  code: string,
+  recheckScoped: boolean
+): VulnerabilityRefused | null => {
+  if (recheckScoped) {
+    const refused = overBudget(scoped, events, at, code);
+
+    if (refused !== null) return refused;
+  }
+
+  const touched = touchedVulnerabilityIds(events);
+
+  if (touched.length === 0) return null;
+  const scopedKey = bookKeyOfScope(checkout);
+
+  for (const { key, book } of holdingBooks(model, workspaceId, all, touched)) {
+    if (sameBook(key, scopedKey)) continue;
+    const refused = overBudget(book, events, at, code);
+
+    if (refused !== null) return refused;
+  }
+
+  return null;
+};
+
+export const confinedCrossBook = () =>
+  new VulnerabilityRefused({
+    code: BOOK_REFUSALS.confined,
+    message:
+      "This session is a pair of running paired Sweeps and cannot read other checkouts until the Round settles",
+    fix: "Call vulnerabilities without checkout to read your own checkout's view.",
+  });
+
+const ownScopedBook = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  checkout: CheckoutScope,
+  sessionId: SessionId,
+  all: VulnerabilityBook
+) => checkoutBook(all, checkout, relatedSweeps(model, workspaceId, sessionId, checkout));
+
+/** Resolve `VulnerabilityRequest.home` on visible rows, enforcing confinement and `crossBookWrite`. */
+export const resolveHomeTarget = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  model: ReadModel,
+  request: VulnerabilityRequest,
+  sessionId: SessionId | null,
+  all: VulnerabilityBook,
+  staged: ReadonlyArray<EventEnvelope> = []
+) {
+  const homeId = request.home!;
+
+  if (sessionId === null) {
+    const recordHome = yield* homeOf(model, request.workspaceId, homeId);
+
+    if (recordHome === null)
+      return { checkout: {}, all, scoped: emptyBook, writtenFrom: undefined };
+
+    const picked = yield* selectBooks(model, request.workspaceId, checkoutOfBook(recordHome));
+
+    return {
+      checkout: scopeOfBookKey(recordHome),
+      all,
+      scoped: picked.book,
+      writtenFrom: undefined,
+    };
+  }
+
+  const ownCheckout = yield* sessionCheckout(model, request.workspaceId, sessionId);
+  const ownKey = bookKeyOfScope(ownCheckout);
+  const access = crossBookAccess(model, sessionId);
+
+  if (CrossBookAccess.$is("Confined")(access))
+    return {
+      checkout: ownCheckout,
+      all,
+      scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+      writtenFrom: undefined,
+    };
+
+  // Resolve an agent's cross-book write on visible rows, never on unfiltered stored rows.
+  const visibility = heldVisibility(
+    model,
+    request.workspaceId,
+    all,
+    access.held,
+    access.heldContribution
+  );
+
+  const visibleAll =
+    visibility.sides.length === 0
+      ? all
+      : (yield* pairBook(
+          store,
+          visibility,
+          all,
+          all.sweeps,
+          request.workspaceId,
+          model.sequence,
+          staged
+        )).book;
+
+  const recordHome = yield* homeOf(model, request.workspaceId, homeId, visibleAll);
+
+  if (
+    recordHome === null ||
+    sameBook(recordHome, ownKey) ||
+    exclusivelyHeld(all, homeId, access.held)
+  )
+    return {
+      checkout: ownCheckout,
+      all,
+      scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+      writtenFrom: undefined,
+    };
+
+  yield* crossBookWrite(request.command);
+  const picked = yield* selectBooks(model, request.workspaceId, checkoutOfBook(recordHome));
+
+  return {
+    checkout: scopeOfBookKey(recordHome),
+    all,
+    scoped: picked.book,
+    writtenFrom: ownKey,
+  };
+});

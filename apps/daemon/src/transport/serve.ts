@@ -471,6 +471,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "git.log",
   "origins",
   "vulnerabilities",
+  "vulnerabilities.books",
   "session.feedback",
   "session.accept",
   "review.checkouts",

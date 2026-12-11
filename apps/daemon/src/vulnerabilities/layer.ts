@@ -1,13 +1,16 @@
 /** The Vulnerabilities implementation (`service.ts`), loaded when the service is first built. */
 import {
   canonicalModel,
+  checkoutOfBook,
   CommandId,
   DomainEvent,
+  type EventEnvelope,
   NotFound,
   RiskSummaryRef,
   type Sweep,
   type SessionId,
   type Vulnerability,
+  type VulnerabilityCheckout,
   VulnerabilityFeedItem,
   type VulnerabilityRefused,
   type WorkspaceId,
@@ -15,7 +18,13 @@ import {
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Option, Result, Stream } from "effect";
 import { enclosingLoop } from "../constellation/loop/model.ts";
-import { pairedSweeps, pairingVisibility } from "../constellation/sweeps/index.ts";
+import {
+  CrossBookAccess,
+  crossBookAccess,
+  pairedSweeps,
+  pairingVisibility,
+  visibilitySession,
+} from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -26,29 +35,38 @@ import {
   workspaceOf,
 } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
-import { notYetAvailable } from "./refusals.ts";
+import { listBooks, selectBooks } from "./books.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import {
+  checkHoldingBookBudgets,
+  confinedCrossBook,
+  resolveHomeTarget,
+  scopeOfBookKey,
+  stampWrittenFrom,
+} from "./crossBookCommand.ts";
 import { decide } from "./decider.ts";
 import { answerOf, asLead, leadOutsideCommit } from "./leadDismissal.ts";
+import { importOutcome, loadImport } from "./import/index.ts";
 import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
   checkoutBook,
   checkoutOf,
   type CheckoutScope,
+  checkoutWorker,
   loopOriginOf,
   relatedSweeps,
   sameCheckout,
   sessionCheckout,
-  checkoutWorker,
 } from "./scope.ts";
-import { importOutcome, loadImport } from "./import/index.ts";
+import { heldVisibility } from "./seenBooks.ts";
 import {
   type ImportRequest,
   listOf,
   Vulnerabilities,
   type VulnerabilityRequest,
 } from "./service.ts";
+import { loadKnownWorktrees, watchSelectedBooks } from "./watchSelected.ts";
 
 const bookIn = (model: ReadModel, workspaceId: WorkspaceId): VulnerabilityBook =>
   model.vulnerabilities?.get(workspaceId) ?? emptyBook;
@@ -180,20 +198,30 @@ export const VulnerabilitiesLive = Layer.effect(
 
       // ADR 0146: a Lead caller exists only inside the commit (`asLead`), never as a request's.
       if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
-
-      // ENG-1416: `book` and `home` choose the book the command is decided against (`books.ts`).
-      if (request.book !== undefined || request.home !== undefined)
-        return yield* notYetAvailable("Changing a Vulnerability in another checkout");
-
       const sessionId = callerSession(request.caller);
       const snapshot = yield* store.model;
       const preExisting = yield* classification(snapshot, request, sessionId);
       const at = new Date(yield* Clock.currentTimeMillis).toISOString();
       const importing = VulnerabilityCommand.$is("Import")(request.command);
 
-      const target = (model: ReadModel) =>
+      const target = (model: ReadModel, staged: ReadonlyArray<EventEnvelope> = []) =>
         Effect.gen(function* () {
           if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+          const all = bookIn(model, workspaceId);
+
+          if (request.book !== undefined) {
+            const picked = yield* selectBooks(model, workspaceId, checkoutOfBook(request.book));
+
+            return {
+              checkout: scopeOfBookKey(request.book),
+              all,
+              scoped: picked.book,
+              writtenFrom: undefined,
+            };
+          }
+
+          if (request.home !== undefined)
+            return yield* resolveHomeTarget(store, model, request, sessionId, all, staged);
 
           const checkout =
             sessionId === null
@@ -204,21 +232,24 @@ export const VulnerabilitiesLive = Layer.effect(
                 )
               : yield* sessionCheckout(model, workspaceId, sessionId);
 
-          const all = bookIn(model, workspaceId);
-
           const scoped = importing
             ? checkoutBook(all, checkout)
             : scopedBook(model, workspaceId, checkout, sessionId);
 
-          return { checkout, all, scoped };
+          return { checkout, all, scoped, writtenFrom: undefined };
         });
 
       const result = yield* store.commit<VulnerabilityRefused | NotFound>({
         commandId: request.commandId,
         decide: (model, _protect, staged) =>
           Effect.gen(function* () {
-            const { checkout, all, scoped } = yield* target(model);
-            const paired = pairedSweeps(model.constellations, sessionId);
+            const { checkout, all, scoped, writtenFrom } = yield* target(model, staged);
+
+            const paired = pairedSweeps(
+              model.constellations,
+              sessionId === null ? null : visibilitySession(model, sessionId)
+            );
+
             // ADR 0146: an agent's Dismiss is a Lead's, bound to its seats here, under the lock.
             const lead = yield* asLead(model, workspaceId, request.caller, request.command, all);
 
@@ -237,7 +268,7 @@ export const VulnerabilitiesLive = Layer.effect(
                     staged
                   );
 
-            return yield* decide(
+            const decided = yield* decide(
               {
                 book: lead?.book ?? scoped,
                 projection,
@@ -259,6 +290,24 @@ export const VulnerabilitiesLive = Layer.effect(
               },
               request.command
             );
+
+            const stamped = stampWrittenFrom(decided, writtenFrom);
+
+            const budgetError = checkHoldingBookBudgets(
+              model,
+              workspaceId,
+              all,
+              scoped,
+              checkout,
+              stamped,
+              at,
+              importing ? "E-IMPORT" : "E-TOO-LARGE",
+              writtenFrom !== undefined
+            );
+
+            if (budgetError !== null) return yield* budgetError;
+
+            return stamped;
           }),
       });
 
@@ -297,7 +346,11 @@ export const VulnerabilitiesLive = Layer.effect(
       const model = yield* store.model;
 
       const shown = yield* agentBookAt(model, workspaceId, sessionId);
-      const visibility = pairingVisibility(model.constellations, sessionId);
+
+      const visibility = pairingVisibility(
+        model.constellations,
+        visibilitySession(model, sessionId)
+      );
 
       if (visibility.sides.length === 0) return shown;
 
@@ -440,14 +493,69 @@ export const VulnerabilitiesLive = Layer.effect(
       return outcome ?? (yield* Effect.die(new Error("The import's Sweep is not in the book")));
     });
 
-    // ENG-1416 serves these from `books.ts`; `seenIn` also asks `crossBookAccess`.
-    const unavailable = (what: string) => Effect.fail(notYetAvailable(what));
+    const books = Effect.fnUntraced(function* (workspaceId: WorkspaceId, cursor?: string) {
+      const model = yield* store.model;
+
+      if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+      const known = yield* loadKnownWorktrees(store, model, workspaceId);
+
+      return yield* listBooks(model, workspaceId, known, undefined, cursor);
+    });
+
+    const selected = Effect.fnUntraced(function* (
+      workspaceId: WorkspaceId,
+      checkout: VulnerabilityCheckout
+    ) {
+      const model = yield* store.model;
+
+      if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+
+      return yield* selectBooks(model, workspaceId, checkout);
+    });
+
+    const watchSelected = (workspaceId: WorkspaceId, checkout: VulnerabilityCheckout) =>
+      watchSelectedBooks(store, workspaceId, checkout);
+
+    const seenIn = Effect.fnUntraced(function* (
+      sessionId: SessionId,
+      workspaceId: WorkspaceId,
+      checkout: VulnerabilityCheckout
+    ) {
+      const model = yield* store.model;
+
+      if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+      yield* sessionCheckout(model, workspaceId, sessionId);
+      const access = crossBookAccess(model, sessionId);
+
+      if (CrossBookAccess.$is("Confined")(access)) return yield* confinedCrossBook();
+
+      const all = bookIn(model, workspaceId);
+
+      const visibility = heldVisibility(
+        model,
+        workspaceId,
+        all,
+        access.held,
+        access.heldContribution
+      );
+
+      const visibleAll =
+        visibility.sides.length === 0
+          ? all
+          : (yield* pairBook(store, visibility, all, all.sweeps, workspaceId, model.sequence)).book;
+
+      const picked = yield* selectBooks(model, workspaceId, checkout, visibleAll);
+      const known = yield* loadKnownWorktrees(store, model, workspaceId);
+      const listing = yield* listBooks(model, workspaceId, known, visibleAll);
+
+      return { ...picked, books: listing };
+    });
 
     return Vulnerabilities.of({
-      books: () => unavailable("Listing a Workspace's Vulnerability books"),
-      selected: () => unavailable("Choosing a checkout's Vulnerabilities"),
-      watchSelected: () => Stream.fail(notYetAvailable("Watching a chosen checkout")),
-      seenIn: () => unavailable("Reading another checkout's Vulnerabilities"),
+      books,
+      selected,
+      watchSelected,
+      seenIn,
       command,
       importReport,
       agent,

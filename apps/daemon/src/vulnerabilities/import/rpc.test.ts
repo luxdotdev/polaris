@@ -2,7 +2,15 @@
 import { expect, test } from "bun:test";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
-import { CommandId, DomainEvent, VulnerabilityRpcs, Worktree, WorktreeId } from "@polaris/protocol";
+import {
+  CommandId,
+  DomainEvent,
+  VulnerabilityBookKey,
+  VulnerabilityCheckout,
+  VulnerabilityRpcs,
+  Worktree,
+  WorktreeId,
+} from "@polaris/protocol";
 import { Effect, Layer, Result } from "effect";
 import { RpcTest } from "effect/rpc";
 import { tempDir } from "../../platform/tempDir.testing.ts";
@@ -68,7 +76,7 @@ test("a user import writes the selected Worktree's book, not the Workspace root"
   const worktreeId = WorktreeId.make("wt-feature");
   cpSync(join(FIXTURES, "semgrep.sarif"), path);
 
-  const { imported, worktree, root } = await Effect.runPromise(
+  const { imported, worktree, root, books, all } = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* seed;
@@ -101,8 +109,14 @@ test("a user import writes the selected Worktree's book, not the Workspace root"
 
         const worktree = yield* rpc["vulnerabilities.list"]({ workspaceId: HOME, worktreeId });
         const root = yield* rpc["vulnerabilities.list"]({ workspaceId: HOME });
+        const books = yield* rpc["vulnerabilities.books"]({ workspaceId: HOME });
 
-        return { imported, worktree, root };
+        const all = yield* rpc["vulnerabilities.list"]({
+          workspaceId: HOME,
+          checkout: VulnerabilityCheckout.cases.All.make({}),
+        });
+
+        return { imported, worktree, root, books, all };
       })
     ).pipe(Effect.provide(served()))
   );
@@ -111,4 +125,13 @@ test("a user import writes the selected Worktree's book, not the Workspace root"
   expect(worktree.sweeps.map(({ id }) => String(id))).toEqual(["S-1"]);
   expect(worktree.vulnerabilities.map(({ id }) => String(id))).toEqual(["V-1", "V-2", "V-3"]);
   expect(root).toMatchObject({ sweeps: [], vulnerabilities: [] });
+  expect(books.books.map((b) => [b.handle, b.state, b.records])).toEqual([
+    ["workspace", "live", 0],
+    ["S-1", "live", 3],
+  ]);
+  expect(
+    all.placements?.every(
+      (p) => VulnerabilityBookKey.guards.Worktree(p.home) && p.home.worktreeId === worktreeId
+    )
+  ).toBe(true);
 });
