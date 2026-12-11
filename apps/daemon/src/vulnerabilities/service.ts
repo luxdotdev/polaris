@@ -23,7 +23,7 @@ import {
 import { Context, Effect, Layer, type Stream } from "effect";
 import type { ServiceError } from "../services.ts";
 import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
-import type { SelectedBooks } from "./books.ts";
+import type { FullBookListing, SelectedBooks } from "./books.ts";
 import type { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
 export interface VulnerabilityRequest {
@@ -44,8 +44,8 @@ export interface VulnerabilityRequest {
 
 /** What an agent's read of another book answers: published rows only, with placements. */
 export interface SeenBooks extends SelectedBooks {
-  /** The listing, for naming each record's book. */
-  readonly books: VulnerabilityBooks;
+  /** Every book, unpaged, for naming each record's book: the page cap is a wire rule. */
+  readonly books: FullBookListing;
 }
 
 /** An Agent Session as a caller: its Workspace, and the Harness and Model it runs on now. */

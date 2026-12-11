@@ -35,7 +35,7 @@ import {
   workspaceOf,
 } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
-import { listBooks, selectBooks } from "./books.ts";
+import { fullBookListing, listBooks, selectBooks } from "./books.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
@@ -239,17 +239,20 @@ export const VulnerabilitiesLive = Layer.effect(
         commandId: request.commandId,
         decide: (model, _protect, staged) =>
           Effect.gen(function* () {
-            const { checkout, all, scoped, writtenFrom } = yield* target(model, staged);
+            const aimed = yield* target(model, staged);
+            const { checkout, all, scoped, writtenFrom } = aimed;
 
             const paired = pairedSweeps(
               model.constellations,
               sessionId === null ? null : visibilitySession(model, sessionId)
             );
 
-            const projection =
-              paired.visibility.sides.length === 0 ||
-              VulnerabilityCommand.$is("StartSweep")(request.command)
-                ? undefined
+            const projection = VulnerabilityCommand.$is("StartSweep")(request.command)
+              ? undefined
+              : paired.visibility.sides.length === 0
+                ? "projection" in aimed
+                  ? aimed.projection
+                  : undefined
                 : yield* pairBook(
                     store,
                     paired.visibility,
@@ -535,9 +538,8 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const picked = yield* selectBooks(model, workspaceId, checkout, visibleAll);
       const known = yield* loadKnownWorktrees(store, model, workspaceId);
-      const listing = yield* listBooks(model, workspaceId, known, visibleAll);
 
-      return { ...picked, books: listing };
+      return { ...picked, books: fullBookListing(model, workspaceId, known, visibleAll) };
     });
 
     return Vulnerabilities.of({

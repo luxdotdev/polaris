@@ -74,8 +74,9 @@ export const heldVisibility = (
   return {
     sides,
     hidingSweep: (sweep) => (held(sweep) ? (sweep.pairing?.taskId ?? sides[0]!.review) : null),
-    publishedSweep: (sweep) => sweep.pairing != null && !held(sweep),
-    hidesContributionBy: (pairing) => heldContribution({ pairing, sessionId: null, at: "" }),
+    // No Sweep counts as published here: a held Sweep's confirmation never shows (R1 finding 1).
+    publishedSweep: () => false,
+    hidesContributionBy: (pairing, at) => heldContribution({ pairing, sessionId: null, at }),
     hidesLegacyContribution: (sessionId, at) =>
       heldContribution({ pairing: undefined, sessionId, at }),
     hidesTask: () => false,

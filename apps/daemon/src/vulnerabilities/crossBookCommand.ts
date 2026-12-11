@@ -8,9 +8,7 @@ import {
   DomainEvent,
   type EventEnvelope,
   sameBook,
-  type Sweep,
   type SessionId,
-  type Vulnerability,
   VulnerabilityBookKey,
   VulnerabilityFix,
   type VulnerabilityId,
@@ -21,11 +19,7 @@ import { Effect } from "effect";
 import { CrossBookAccess, crossBookAccess } from "../constellation/sweeps/index.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import {
-  emptyBook,
-  resolveVulnerability,
-  type VulnerabilityBook,
-} from "../store/vulnerabilities.ts";
+import { emptyBook, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { bookKeyOfScope, crossBookWrite, holdingBooks, homeOf, selectBooks } from "./books.ts";
 import { overBudget } from "./listSize.ts";
 import { pairBook } from "./pairBook.ts";
@@ -41,22 +35,6 @@ export const scopeOfBookKey = (key: VulnerabilityBookKey): CheckoutScope =>
         ? { worktreeId, checkoutGeneration: generation }
         : { worktreeId, checkoutGeneration: generation, checkoutIdentity: identity },
   });
-
-const exclusivelyHeld = (
-  all: VulnerabilityBook,
-  id: Vulnerability["id"],
-  held: (sweep: Sweep) => boolean
-): boolean => {
-  const record = resolveVulnerability(all, id);
-
-  if (record === undefined || record.credits.length === 0) return false;
-
-  return record.credits.every((credit) => {
-    const sweep = all.sweeps.get(credit.sweepId);
-
-    return sweep !== undefined && held(sweep);
-  });
-};
 
 const withFixOrigin = (
   fix: VulnerabilityFix,
@@ -232,32 +210,41 @@ export const resolveHomeTarget = Effect.fnUntraced(function* (
     access.heldContribution
   );
 
-  const visibleAll =
-    visibility.sides.length === 0
-      ? all
-      : (yield* pairBook(
-          store,
-          visibility,
-          all,
-          all.sweeps,
-          request.workspaceId,
-          model.sequence,
-          staged
-        )).book;
+  if (visibility.sides.length === 0) {
+    const recordHome = yield* homeOf(model, request.workspaceId, homeId);
 
+    if (recordHome === null || sameBook(recordHome, ownKey))
+      return {
+        checkout: ownCheckout,
+        all,
+        scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+        writtenFrom: undefined,
+      };
+
+    yield* crossBookWrite(request.command);
+    const picked = yield* selectBooks(model, request.workspaceId, checkoutOfBook(recordHome));
+
+    return { checkout: scopeOfBookKey(recordHome), all, scoped: picked.book, writtenFrom: ownKey };
+  }
+
+  const seen = (book: VulnerabilityBook) =>
+    pairBook(store, visibility, book, all.sweeps, request.workspaceId, model.sequence, staged);
+
+  const visibleAll = (yield* seen(all)).book;
   const recordHome = yield* homeOf(model, request.workspaceId, homeId, visibleAll);
 
-  if (
-    recordHome === null ||
-    sameBook(recordHome, ownKey) ||
-    exclusivelyHeld(all, homeId, access.held)
-  )
+  // A record only a running Round holds is decided as absent: E-UNKNOWN, naming no holder.
+  if (recordHome === null || sameBook(recordHome, ownKey)) {
+    const scoped = ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all);
+
     return {
       checkout: ownCheckout,
       all,
-      scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+      scoped,
+      projection: yield* seen(scoped),
       writtenFrom: undefined,
     };
+  }
 
   yield* crossBookWrite(request.command);
   const picked = yield* selectBooks(model, request.workspaceId, checkoutOfBook(recordHome));
@@ -266,6 +253,7 @@ export const resolveHomeTarget = Effect.fnUntraced(function* (
     checkout: scopeOfBookKey(recordHome),
     all,
     scoped: picked.book,
+    projection: yield* seen(picked.book),
     writtenFrom: ownKey,
   };
 });
