@@ -55,6 +55,20 @@ test("a credential column read under another name, in an aggregate, expression o
   for (const [sql, name] of reads) expect(shownAs(sql, name), sql).toBe("[redacted]");
 });
 
+test("a read the column check can't follow hides every column, even with no credential word", () => {
+  const reads: ReadonlyArray<readonly [string, string]> = [
+    ["SELECT b FROM accounts AS t(a, b)", "b"],
+    ["SELECT b FROM accounts t(a, b)", "b"],
+    ['SELECT U&"p\\0061ss" AS note FROM accounts', "note"],
+    ['SELECT "pa""ss" AS note FROM accounts', "note"],
+  ];
+
+  for (const [sql, name] of reads) expect(shownAs(sql, name), sql).toBe("[redacted]");
+  expect(shownAs("SELECT note FROM accounts a WHERE a.id IN (1, 2)", "note")).toBe(
+    "hunter2-S3CRET"
+  );
+});
+
 test("plain columns of a read that names a credential stay visible", () => {
   const reads: ReadonlyArray<readonly [string, string]> = [
     ["SELECT id, email FROM users WHERE password IS NOT NULL", "email"],

@@ -45,3 +45,15 @@ test("the Data Query Log and write approvals mask a live Secret Request value (V
   expect(shown.log).toBe("UPDATE orders SET note = $1 WHERE note = '[secret]'");
   expect(shown.write[1]).toBe(7);
 });
+
+test("a write to a credential table hides its params when only the resolved name shows it", () => {
+  const plan = writePlan("UPDATE items SET note = $1 WHERE id = $2", SOURCE, MODE);
+
+  expect(writeParams(plan, MODE, ["hunter2", 7], [], { schema: "vault", table: "items" })).toEqual([
+    "[redacted]",
+    "[redacted]",
+  ]);
+  expect(writeParams(plan, MODE, ["hunter2", 7], [], { schema: "public", table: "items" })).toEqual(
+    ["hunter2", 7]
+  );
+});

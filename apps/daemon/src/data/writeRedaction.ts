@@ -283,12 +283,16 @@ export function writeParams(
   plan: ReturnType<typeof writePlan>,
   mode: LexicalMode,
   params: ReadonlyArray<DataValue>,
-  known: ReadonlyArray<Redacted.Redacted<string>>
+  known: ReadonlyArray<Redacted.Redacted<string>>,
+  resolved?: { readonly schema?: string; readonly table: string }
 ) {
   const tokens = sqlTokens(plan.sql, mode);
   const sensitive = new Set<number>();
-  // A table that names a credential (`api_tokens`, `secrets`) hides every binding.
-  const hidden = plan.target !== undefined && credentialTable(plan.target);
+
+  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
+  const hidden = [plan.target, resolved].some(
+    (target) => target !== undefined && credentialTable(target)
+  );
 
   const ranges = hidden
     ? undefined

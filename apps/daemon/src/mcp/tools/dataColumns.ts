@@ -89,6 +89,17 @@ const wholeRow = (tokens: ReadonlyArray<Token>, tables: ReadonlySet<string>) =>
       (tokens[i + 1]?.lower !== "." || tokens[i + 2]?.lower === "*")
   );
 
+/** SQL whose column names the tokens can't follow: a column alias list, `U&` or doubled quotes. */
+const unreadable = (sql: string, tokens: ReadonlyArray<Token>) =>
+  /""|``|\bu&/iu.test(sql) ||
+  tokens.some(
+    (token, i) =>
+      token.lower === "(" &&
+      tokens[i - 1]?.clause === "from" &&
+      isName(tokens[i - 1]) &&
+      (isName(tokens[i - 2]) || ["as", ")"].includes(tokens[i - 2]?.lower ?? ""))
+  );
+
 /**
  * For each result column, whether to hide it: one named like a table of the FROM clause (a whole
  * row), and, when the SQL names a credential or uses a whole row, every one the SQL doesn't select
@@ -103,6 +114,8 @@ export const hiddenColumns = (
   const tables = new Set(
     tokens.filter((token) => token.clause === "from" && isName(token)).map((token) => token.lower)
   );
+
+  if (unreadable(sql, tokens)) return names.map(() => true);
 
   const sensitive =
     tokens.some(
