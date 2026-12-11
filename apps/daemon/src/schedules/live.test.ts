@@ -530,6 +530,28 @@ describe("an own-session Schedule after its session's permission mode is widened
       })
     );
   });
+
+  test("cancelled while its Turn waits queued: the Turn never starts", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon({ ...f, policy: modePolicy }),
+      Effect.gen(function* () {
+        const workspaceId = yield* registerWorkspace;
+        yield* startSession(workspaceId, AGENT);
+        const input = ownSchedule(workspaceId);
+        yield* create(input, { kind: "agentSession", sessionId: AGENT });
+
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* cancel(input.scheduleId, command());
+        yield* endTurn(f.driver, AGENT);
+        const after = yield* waitFor((m) => m.sessions.get(AGENT)?.queue?.length === 0);
+        expect(after.sessions.get(AGENT)?.turns).toHaveLength(1);
+        expect(f.driver.latest(AGENT)?.turns).toHaveLength(1);
+      })
+    );
+  });
 });
 
 describe("the default policy", () => {

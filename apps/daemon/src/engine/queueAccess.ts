@@ -120,12 +120,14 @@ export const teammateApproves = (
   return liveShare(shares, now, touch, actor.shareId)?.grant.includes("approve") ?? false;
 };
 
-/** A Schedule's queued Turn, when its session's permission mode was widened since it was made. */
+/** A Schedule's queued Turn, when its Schedule is gone or its session's mode was widened since. */
 const scheduleBarred = (model: ReadModel, queued: QueuedTurn): string | null => {
   if (!Predicate.isTagged(queued.actor, "Schedule")) return null;
   const authority = model.schedules?.schedules.get(queued.actor.scheduleId)?.authority;
 
-  return authority !== undefined && ScheduleAuthority.guards.Agent(authority)
+  if (authority === undefined) return "Its Schedule was cancelled before it could start.";
+
+  return ScheduleAuthority.guards.Agent(authority)
     ? widenedModeRefusal(model, queued.sessionId, authority.permissionMode)
     : null;
 };
