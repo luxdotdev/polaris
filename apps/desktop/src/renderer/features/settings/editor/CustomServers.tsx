@@ -120,6 +120,13 @@ export const CustomServers = ({
 
   const editing = ServerForm.$is("Editing")(form) ? form.id : null;
 
+  // The server being edited left the Host's record: its fields go with it.
+  if (chosen !== null && editing === null) {
+    setDraft(EMPTY);
+    setEditing(null);
+    setError("");
+  }
+
   const reset = () => {
     setDraft(EMPTY);
     setEditing(null);
@@ -165,10 +172,7 @@ export const CustomServers = ({
               action="Remove"
               consequence={`Removing it stops ${host} starting ${server.id}; its settings go too.`}
               confirm={`Remove ${server.id}`}
-              onConfirm={() => {
-                if (server.id === editing) reset();
-                onChange(servers.filter((s) => s.id !== server.id));
-              }}
+              onConfirm={() => onChange(servers.filter((s) => s.id !== server.id))}
               {...(disabled === null ? {} : { disabledReason: disabled })}
             >
               <SettingsButton

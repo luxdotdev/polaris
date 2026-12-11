@@ -9,6 +9,7 @@ import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { EditorSettings, type EditorSettingsProps } from "./EditorSettings.tsx";
 import { HOST_ID, catalog, hostState } from "./fixture.testing.ts";
+import { resetRecords } from "./record.ts";
 
 const host = (
   key: string,
@@ -90,6 +91,7 @@ const fakeApi = () => {
   const calls: Call[] = [];
   let conflictOnce = false;
   let refuseGets = 0;
+  let refuseSets = 0;
 
   const get = (scope: SettingsScope) =>
     records.get(JSON.stringify(scope)) ??
@@ -123,6 +125,12 @@ const fakeApi = () => {
   };
 
   const answer = (method: string, input: Input): Reply => {
+    if (method === "languages.settings.set" && refuseSets > 0) {
+      refuseSets--;
+
+      return { ok: false, error: { code: "language", message: "unwritable" } };
+    }
+
     if (method === "languages.settings.set") return set(input);
 
     if (method === "languages.settings.get" && refuseGets > 0 && input.scope?._tag === "Host") {
@@ -165,6 +173,9 @@ const fakeApi = () => {
     refuseHostReads: (n: number) => {
       refuseGets = n;
     },
+    refuseWrites: (n: number) => {
+      refuseSets = n;
+    },
   };
 };
 
@@ -205,7 +216,10 @@ const appRecord = (fake: ReturnType<typeof fakeApi>) =>
 /** Bound per call: `screen` binds at import, before the DOM registers. */
 const page = () => within(document.body);
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetRecords();
+});
 
 describe("preferences", () => {
   test("format on save writes the App record with its revision and refreshes every editor", async () => {
@@ -483,7 +497,23 @@ describe("record (12-8)", () => {
       formatOnSave: false,
       downloadLanguageToolsAutomatically: false,
     });
-    expect(page().queryByText(/Couldn't read or save/)).toBeNull();
+    expect(page().queryByText(/Couldn't save the last change/)).toBeNull();
+  });
+
+  test("a failed save says so and keeps the last saved value; the next change writes again", async () => {
+    const { fake } = renderPage();
+    const format = page().getByRole("switch", { name: "Format on save" });
+
+    await waitFor(() => expect(format.hasAttribute("disabled")).toBe(false));
+    fake.refuseWrites(1);
+    await act(async () => fireEvent.click(format));
+
+    await page().findByText(/Couldn't save the last change/);
+    expect(format.getAttribute("aria-checked")).toBe("true");
+    await act(async () => fireEvent.click(format));
+
+    await waitFor(() => expect(appRecord(fake)?.settings.formatOnSave).toBe(false));
+    expect(page().queryByText(/Couldn't save the last change/)).toBeNull();
   });
 
   test("a failed read offers Try again, which reads the record again", async () => {
@@ -558,5 +588,113 @@ describe("custom servers (12-9)", () => {
     expect(servers.getByRole("alert")).toBeTruthy();
     fireEvent.change(servers.getByLabelText("Server ID"), { target: { value: "zls" } });
     expect(servers.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("custom servers removed elsewhere (12-9)", () => {
+  test("a server removed from the Host while it is being edited takes its fields with it", async () => {
+    const fake = fakeApi();
+    const scope = hostScope(HOST_ID);
+
+    fake.records.set(
+      JSON.stringify(scope),
+      P.LanguageSettingsRecord.make({
+        scope,
+        revision: 1,
+        settings: Schema.decodeUnknownSync(P.LanguageSettingsPatch)({
+          customServers: [ZLS, { ...ZLS, id: "other" }],
+        }),
+      })
+    );
+    renderPage(undefined, fake);
+    const servers = await openAdvanced();
+
+    await waitFor(() =>
+      expect(servers.getByRole("button", { name: "Edit zls" }).hasAttribute("disabled")).toBe(false)
+    );
+    fireEvent.click(servers.getByRole("button", { name: "Edit zls" }));
+    // Another client removes zls; this page's next write re-reads and lands over that.
+    fake.records.set(
+      JSON.stringify(scope),
+      P.LanguageSettingsRecord.make({
+        scope,
+        revision: 2,
+        settings: Schema.decodeUnknownSync(P.LanguageSettingsPatch)({
+          customServers: [{ ...ZLS, id: "other" }],
+        }),
+      })
+    );
+    const overrides = within(page().getByRole("region", { name: "Executable overrides" }));
+
+    fireEvent.change(overrides.getByLabelText("Provider ID"), { target: { value: "zls" } });
+    fireEvent.change(overrides.getByLabelText("Executable on the host"), {
+      target: { value: "/opt/zls" },
+    });
+    await act(async () => fireEvent.click(overrides.getByRole("button", { name: "Add override" })));
+
+    await waitFor(() => expect(servers.queryByText("zls")).toBeNull());
+    expect(servers.getByRole("button", { name: "Add server" })).toBeTruthy();
+    expect(servers.getByLabelText("Server ID")).toHaveProperty("value", "");
+    expect(servers.getByLabelText("Executable on the host")).toHaveProperty("value", "");
+  });
+});
+
+describe("executable overrides (12-9)", () => {
+  const openOverrides = async () => {
+    await openAdvanced();
+    const overrides = within(await page().findByRole("region", { name: "Executable overrides" }));
+
+    await waitFor(() =>
+      expect(overrides.getByRole("button", { name: "Add override" }).hasAttribute("disabled")).toBe(
+        false
+      )
+    );
+
+    return overrides;
+  };
+
+  test("an error goes once a field changes", async () => {
+    renderPage();
+    const overrides = await openOverrides();
+
+    fireEvent.click(overrides.getByRole("button", { name: "Add override" }));
+    expect(overrides.getByRole("alert")).toBeTruthy();
+    fireEvent.change(overrides.getByLabelText("Provider ID"), { target: { value: "zls" } });
+    expect(overrides.queryByRole("alert")).toBeNull();
+  });
+
+  test("a draft started on one Host doesn't follow the picker to another", async () => {
+    renderPage([host("local", "this Mac"), host("studio", "Studio")]);
+    const overrides = await openOverrides();
+
+    fireEvent.change(overrides.getByLabelText("Executable on the host"), {
+      target: { value: "/opt/zls" },
+    });
+    await pickHost("Studio", "this Mac");
+    const now = within(await page().findByRole("region", { name: "Executable overrides" }));
+
+    await waitFor(() => expect(now.getByText("No overrides on Studio")).toBeTruthy());
+    expect(now.getByLabelText("Executable on the host")).toHaveProperty("value", "");
+  });
+
+  test("an override added is written to the Host's record", async () => {
+    const fake = fakeApi();
+
+    renderPage(undefined, fake);
+    const overrides = await openOverrides();
+
+    fireEvent.change(overrides.getByLabelText("Provider ID"), { target: { value: "zls" } });
+    fireEvent.change(overrides.getByLabelText("Executable on the host"), {
+      target: { value: "/opt/zls" },
+    });
+    await act(async () => fireEvent.click(overrides.getByRole("button", { name: "Add override" })));
+
+    await waitFor(() =>
+      expect(
+        fake.records.get(JSON.stringify(hostScope(HOST_ID)))?.settings.executableOverrides?.["zls"]
+          ?.executable
+      ).toBe("/opt/zls")
+    );
+    expect(overrides.getByLabelText("Provider ID")).toHaveProperty("value", "");
   });
 });

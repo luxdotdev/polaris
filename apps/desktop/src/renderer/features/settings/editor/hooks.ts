@@ -7,7 +7,7 @@ import { languageIpcError } from "../../../../shared/languageError.ts";
 import { LanguageSubscriptionItems } from "../../../../shared/languages.ts";
 import {
   type Change,
-  forgetSettledRecord,
+  openRecord,
   readInto,
   recordKey,
   recordStore,
@@ -31,10 +31,7 @@ export const useRecord = (
   useEffect(() => {
     if (!api || hostKey === null || scope === null || key === null) return;
 
-    readInto(api, hostKey, scope);
-
-    // A settled record goes with the page, so the next visit reads it fresh.
-    return () => forgetSettledRecord(key);
+    return openRecord(api, hostKey, scope);
   }, [api, hostKey, scope, key]);
 
   const update = useCallback(

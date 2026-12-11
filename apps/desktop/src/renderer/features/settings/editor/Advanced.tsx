@@ -16,12 +16,15 @@ export interface AdvancedHost {
   readonly label: string;
 }
 
-/** Why the forms can't be used yet; only a read still out says "Reading". */
-const disabledReason = (view: RecordView, host: string) => {
-  if (RecordView.$is("Reading")(view)) return `Reading ${host}'s language settings…`;
-
-  return shownRecord(view) === null ? `Couldn't read ${host}'s language settings` : null;
-};
+/** Why the forms can't be used yet; null once a record shows. */
+export const disabledReason = (view: RecordView, host: string) =>
+  RecordView.$match(view, {
+    Unavailable: () => `${host}'s language settings need a newer Polaris`,
+    Reading: () => `Reading ${host}'s language settings…`,
+    ReadFailed: () => `Couldn't read ${host}'s language settings`,
+    Ready: () => null,
+    SaveFailed: () => null,
+  });
 
 const Sections = ({
   api,

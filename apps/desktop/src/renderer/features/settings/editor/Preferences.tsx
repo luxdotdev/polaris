@@ -33,7 +33,7 @@ const statusOf = (view: RecordView) =>
   RecordView.$match(view, {
     Unavailable: () => "Format on save needs a newer Polaris",
     Reading: () => undefined,
-    ReadFailed: () => "Couldn't read these preferences",
+    ReadFailed: () => "Couldn't read these settings",
     Ready: () => undefined,
     SaveFailed: () => "Couldn't save the last change · try again",
   });

@@ -123,6 +123,15 @@ export const recordKey = (hostKey: string, scope: SettingsScope) =>
 
 let attempts = 0;
 
+/** Pages showing each key; a record settled with none goes, so the next visit reads it fresh. */
+const watchers = new Map<string, number>();
+
+const settledUnwatched = (s: RecordSnapshot) => s.value !== "reading" && s.value !== "saving";
+
+const dropIfUnwatched = (key: string) => {
+  if ((watchers.get(key) ?? 0) === 0) recordStore.forgetSettled((k) => k === key, settledUnwatched);
+};
+
 /** Reads the key's record unless a read is out or it has one; a reply lands only on its own try. */
 export const readInto = (api: LanguageApi, hostKey: string, scope: SettingsScope) => {
   const key = recordKey(hostKey, scope);
@@ -131,8 +140,14 @@ export const readInto = (api: LanguageApi, hostKey: string, scope: SettingsScope
   if (!recordStore.send(key, { type: "read", attempt })) return;
 
   readRecord(api, hostKey, scope).then(
-    (record) => recordStore.send(key, { type: "readOk", attempt, record }),
-    () => recordStore.send(key, { type: "readFailed", attempt })
+    (record) => {
+      recordStore.send(key, { type: "readOk", attempt, record });
+      dropIfUnwatched(key);
+    },
+    () => {
+      recordStore.send(key, { type: "readFailed", attempt });
+      dropIfUnwatched(key);
+    }
   );
 };
 
@@ -149,17 +164,39 @@ export const stepRecord = (
       (next) => {
         stepRecord(api, hostKey, key, { type: "saved", record: next }, committed);
         committed(next.scope);
+        dropIfUnwatched(key);
       },
-      () => stepRecord(api, hostKey, key, { type: "saveFailed" }, committed)
+      () => {
+        stepRecord(api, hostKey, key, { type: "saveFailed" }, committed);
+        dropIfUnwatched(key);
+      }
     );
 };
 
-/** The page closed: a settled record goes, so the next visit reads it fresh; one out stays. */
-export const forgetSettledRecord = (key: string) =>
-  recordStore.forgetSettled(
-    (k) => k === key,
-    (s) => s.value !== "reading" && s.value !== "saving"
-  );
+/**
+ * A page shows the record: it is read unless one is out or held. The returned close lets a
+ * settled record go once no page shows it, and one still out goes when it settles.
+ */
+export const openRecord = (api: LanguageApi, hostKey: string, scope: SettingsScope) => {
+  const key = recordKey(hostKey, scope);
+
+  watchers.set(key, (watchers.get(key) ?? 0) + 1);
+  readInto(api, hostKey, scope);
+
+  return () => {
+    const left = (watchers.get(key) ?? 1) - 1;
+
+    if (left === 0) watchers.delete(key);
+    else watchers.set(key, left);
+    dropIfUnwatched(key);
+  };
+};
+
+/** Tests share the store: no record and no page showing one. */
+export const resetRecords = () => {
+  watchers.clear();
+  recordStore.clear();
+};
 
 export type RecordView = Data.TaggedEnum<{
   /** No Daemon or no scope to read (an older Polaris, no Host picked). */
