@@ -89,6 +89,23 @@ describe("the Product telemetry setting (19-7)", () => {
     }
   });
 
+  test("once settled, Try again and a change of Hosts each ask for a read, and nothing else does", () => {
+    const settled = walk.edges.filter((e) => e.state.value === "settled" && e.event.type !== "act");
+
+    expect(settled.some((e) => e.event.type === "retry")).toBe(true);
+
+    for (const e of settled) {
+      const asks =
+        e.event.type === "retry" ||
+        (e.event.type === "follow" && e.event.key !== e.state.context.key);
+
+      expect({ event: e.event, read: emits(e.actions, "read") }).toEqual({
+        event: e.event,
+        read: asks,
+      });
+    }
+  });
+
   test("a failed save shows exactly once the writes end, until the next choice or Try again", () => {
     for (const e of walk.edges) {
       const view = settingViewOf(e.nextState);
