@@ -107,10 +107,10 @@ const NO_TURNS: Placeholder = {
   fact: "This session hasn’t changed anything to review",
 };
 
-test("with no diff to read yet it doesn't say the diff is being read", () => {
+test("with no diff to read yet it doesn't say the diff is being read, nor speak of an agent session on a pull request", () => {
   mount({ diff: { kind: "idle" } });
 
-  expect(waiting()).toBe("Waiting for the agent session…");
+  expect(waiting()).toBe("Waiting for the review checkout…");
 });
 
 test("a read failure shows even when the parent has a sentence of its own", () => {
