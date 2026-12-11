@@ -2,9 +2,9 @@
  * Desktop Schedules calls (ENG-1512): only on a Host whose Daemon has `schedules`. This app's
  * connection is the user's, so a Schedule made here is the user's own (`Starter.User`).
  */
-import { type LiveSession, watchSchedules } from "@polaris/client";
+import type { LiveSession } from "@polaris/client";
 import { SCHEDULE_ERROR_CODES, SCHEDULES_CAPABILITY, Unsupported } from "@polaris/protocol";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import type { RequestInput } from "../../shared/contract.ts";
 import { HostDirectory, toIpcError } from "../hosts.ts";
@@ -55,14 +55,6 @@ export const schedulesHandlers = {
     onHost(hostKey, (session) => session.client["schedules.runNow"](input)),
   "schedules.readTime": ({ hostKey, ...input }: RequestInput<"schedules.readTime">) =>
     onHost(hostKey, (session) => session.client["schedules.readTime"](input)),
-};
-
-/** Ends with its connection, and at once on a Daemon without Schedules; the renderer reopens it. */
-export const schedulesOpeners = {
-  "schedules.watch": ({ hostKey }: { readonly hostKey: string }) =>
-    Stream.unwrap(
-      HostDirectory.use((dir) =>
-        Effect.map(dir.connection(hostKey), (connection) => watchSchedules(connection))
-      )
-    ).pipe(Stream.mapError(toSchedulesIpcError)),
+  "schedules.list": ({ hostKey, ...input }: RequestInput<"schedules.list">) =>
+    onHost(hostKey, (session) => session.client["schedules.list"](input)),
 };

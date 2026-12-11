@@ -1,17 +1,19 @@
 /**
- * Schedules over IPC (ENG-1512, ADR 0145): every Schedule on a Host as `@polaris/client`'s
- * `watchSchedules` keeps it, and the user's own changes, each forwarding the `schedules.*` RPC
- * of the same name (capability `schedules`).
+ * Schedules over IPC (ENG-1512, ADR 0145): each request forwards the `schedules.*` RPC of the
+ * same name (capability `schedules`). The renderer reads Schedules from the Host feed; `list` only
+ * seeds them until the Host's Snapshot carries them.
  */
 import {
   CancelSchedule,
   ChangeSchedule,
   CreateSchedule,
+  ListSchedules,
   PauseSchedule,
   ReadScheduleTime,
   ResumeSchedule,
   RunScheduleNow,
   type Schedule,
+  type ScheduleList,
   type ScheduleTimeReading,
 } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -29,6 +31,7 @@ export const SchedulesRequestInputs = {
   "schedules.cancel": onHost(CancelSchedule.payloadSchema.fields),
   "schedules.runNow": onHost(RunScheduleNow.payloadSchema.fields),
   "schedules.readTime": onHost(ReadScheduleTime.payloadSchema.fields),
+  "schedules.list": onHost(ListSchedules.payloadSchema.fields),
 } as const;
 
 export interface SchedulesRequestOutputs {
@@ -39,13 +42,5 @@ export interface SchedulesRequestOutputs {
   readonly "schedules.cancel": null;
   readonly "schedules.runNow": Schedule;
   readonly "schedules.readTime": ScheduleTimeReading;
-}
-
-export const SchedulesSubscriptionInputs = {
-  /** Every Schedule on the Host the user may see, then the whole list on each change. */
-  "schedules.watch": Schema.Struct(OnHost),
-} as const;
-
-export interface SchedulesSubscriptionItems {
-  readonly "schedules.watch": ReadonlyArray<Schedule>;
+  readonly "schedules.list": ScheduleList;
 }

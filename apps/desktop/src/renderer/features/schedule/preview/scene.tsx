@@ -1,7 +1,7 @@
 /**
  * The New schedule page on fixtures (`#preview/schedule`, `#preview/schedule-empty`), for
- * `scripts/sessionScreens.ts`: a synthetic Host and Workspace, its Schedules (one paused), a
- * session one of them started, and `schedules.readTime` answering "moon" as unreadable.
+ * `scripts/sessionScreens.ts`: a synthetic Host and Workspace with its Schedules in the Host
+ * model (one paused), a session one started, and `schedules.readTime` reading "moon" as unreadable.
  */
 import {
   AgentSession,
@@ -157,6 +157,7 @@ const state = (scene: ScheduleScene): AppState => {
           sequence: Sequence.make(10),
           workspaces: [workspace],
           worktrees: [],
+          schedules: rows,
           sessions: (scene === "schedule" ? sessions : sessions.slice(1)).map((s) => ({
             session: s,
             pendingApprovals: [],
@@ -209,20 +210,18 @@ const answer = (method: RequestMethod, input: RequestInput<RequestMethod>): Answ
   return { ok: false, error: { code: "Unsupported", message: "preview" } };
 };
 
-const feed = (scene: ScheduleScene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
-  if (kind === "harness.availability") return [READY];
-
-  return kind === "schedules.watch" ? [scene === "schedule" ? schedules() : []] : [];
+const feed = (kind: SubscriptionKind): ReadonlyArray<unknown> => {
+  return kind === "harness.availability" ? [READY] : [];
 };
 
-const bridge = (scene: ScheduleScene): PolarisApi => ({
+const bridge = (): PolarisApi => ({
   // SAFETY: the fixture answers match RequestOutputs for the methods these scenes call.
   request: (method, input) => Promise.resolve(answer(method, input)) as never,
   subscribe: (kind, _input, listener) => {
     // SAFETY: each fixture feed's items match SubscriptionItems for its kind.
-    const items = feed(scene, kind) as never;
+    const items = feed(kind) as never;
 
-    if (feed(scene, kind).length > 0) queueMicrotask(() => listener.items(items));
+    if (feed(kind).length > 0) queueMicrotask(() => listener.items(items));
 
     return () => undefined;
   },
@@ -242,7 +241,7 @@ export const mountSchedulePreview = (root: HTMLElement, scene: ScheduleScene) =>
 
   const navigation = createNavigation({ app: store, storage: null });
 
-  standInBridge(bridge(scene));
+  standInBridge(bridge());
   navigation.actions.openSchedules(HOST, WORKSPACE);
 
   const commands = createCommandRegistry({ platform: "mac" });

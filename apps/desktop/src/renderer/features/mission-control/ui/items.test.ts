@@ -14,6 +14,7 @@ import { rankQuery } from "../model/ranking.ts";
 import { rowMeta } from "./copy.ts";
 import { missionItems } from "./items.ts";
 import { type OpenActions, openItem } from "./open.ts";
+import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
 import { editingStore } from "../../schedule/data/editing.ts";
 import { fixtureSchedule } from "../../schedule/preview/fixtures.ts";
 
@@ -258,12 +259,19 @@ describe("Schedules", () => {
 
   const scheduled = missionItems({
     hosts: [hostView("studio")],
-    models: { studio: models.studio },
+    models: {
+      studio: {
+        ...models.studio,
+        schedules: schedulesFromSnapshot([
+          fixtureSchedule(1, { message: "Triage new issues" }),
+          paused,
+        ]),
+      },
+    },
     constellations: {},
     visibleViews: [],
     hostKey: "studio",
     registry: { places: [] },
-    schedules: { studio: [fixtureSchedule(1, { message: "Triage new issues" }), paused] },
     now: new Date("2026-12-10T15:00:00Z"),
   });
 

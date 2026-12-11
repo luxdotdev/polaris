@@ -35,7 +35,6 @@ import type { PredictionBridge } from "../prediction/bridge.ts";
 import { browserOpeners } from "../browser/ipc.ts";
 import { simulatorOpeners } from "../simulator/ipc.ts";
 import { vulnerabilitiesOpeners } from "./vulnerabilities.ts";
-import { schedulesOpeners } from "./schedules.ts";
 import { exposureOpeners } from "./exposure.ts";
 import type { Registry as Browsers } from "../browser/registry.ts";
 
@@ -99,7 +98,6 @@ const openers: Openers = {
   ...gitOpeners,
   ...computerUseOpeners,
   ...vulnerabilitiesOpeners,
-  ...schedulesOpeners,
   ...exposureOpeners,
   ...simulatorOpeners,
   ...browserOpeners(undefined),

@@ -2,12 +2,13 @@
  * Mission Control's rows, built from the store across every Host: sessions (workers left out,
  * ENG-586), each Constellation's Lead, Workspaces, Hosts and the registry's places.
  */
-import { isWorkerSession, type Schedule, type SessionState } from "@polaris/protocol";
+import { isWorkerSession, type SessionState } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import type { ViewId } from "../../../../shared/views.ts";
 import { recentKey } from "../../../routes/selection.ts";
 import { activeSessions, needsYou } from "../../../routes/topBar.ts";
 import type { HostModel, SessionEntry } from "../../../store/hostModel.ts";
+import { scheduleOrder } from "../../../store/hostSchedules.ts";
 import type { ConstellationView } from "../../constellation/model/index.ts";
 import { ruleWords } from "../../schedule/index.ts";
 import { leadItem, workerSessionIds } from "../model/lead.ts";
@@ -27,8 +28,6 @@ export interface ItemSources {
   readonly visibleViews: ReadonlyArray<ViewId>;
   readonly hostKey: string | null;
   readonly registry?: PlaceRegistry;
-  /** Each Host's Schedules (features/schedule), found by message and rule. */
-  readonly schedules?: Readonly<Record<string, ReadonlyArray<Schedule>>>;
   readonly now?: Date;
 }
 
@@ -119,13 +118,8 @@ const hostItem = (host: HostView): PlaceItem => ({
 });
 
 /** Aliases: the Workspace, the rule's label and reading, "schedule", and "paused" when it is. */
-const scheduleItems = (
-  host: HostView,
-  model: HostModel,
-  schedules: ReadonlyArray<Schedule>,
-  now: Date
-): ReadonlyArray<PlaceItem> =>
-  schedules.map((schedule) => {
+const scheduleItems = (host: HostView, model: HostModel, now: Date): ReadonlyArray<PlaceItem> =>
+  scheduleOrder(model.schedules).map((schedule) => {
     const words = ruleWords(schedule.rule, schedule.zone, now);
     const workspace = model.workspaces.get(schedule.workspaceId)?.name ?? "";
 
@@ -182,12 +176,7 @@ export const missionItems = (sources: ItemSources): ReadonlyArray<MissionItem> =
     // Offline or not yet loaded: no sessions to list, but the Host stays reachable.
     if (model === undefined) return [hostItem(host)];
 
-    const schedules = scheduleItems(
-      host,
-      model,
-      sources.schedules?.[host.key] ?? [],
-      sources.now ?? new Date()
-    );
+    const schedules = scheduleItems(host, model, sources.now ?? new Date());
 
     return hostRows(host, model, sources.constellations[host.key] ?? [], workers, schedules);
   });

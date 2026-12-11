@@ -3,13 +3,7 @@ export { NewSchedulePage, type NewSchedulePageProps } from "./ui/NewSchedulePage
 
 export { setEditing, useEditing } from "./data/editing.ts";
 
-export {
-  schedulesStore,
-  startedBySchedule,
-  useScheduleWatch,
-  useSchedules,
-  workspaceSchedules,
-} from "./data/feed.ts";
+export { startedBySchedule, useSchedules, workspaceSchedules } from "./data/feed.ts";
 
 export { ruleWords } from "./model/rule.ts";
 

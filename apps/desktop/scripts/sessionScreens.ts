@@ -91,7 +91,40 @@ const SHOT_SCENES = new Map([
   ["todos-antigravity-open", "todos-antigravity"],
   ["todos-long-keys", "todos-long"],
   ["todos-long-escaped", "todos-long"],
+  ["schedule-unset", "schedule-empty"],
+  ["schedule-set", "schedule-empty"],
+  ["schedule-popover", "schedule-empty"],
+  ["schedule-unreadable", "schedule-empty"],
+  ["schedule-list", "schedule"],
+  ["schedule-editing", "schedule"],
 ]);
+
+/** The When popover with `words` typed, waiting for `shown` (the reading or the unreadable note). */
+const typeWhen = (words: string, shown: string) => async (page: Page) => {
+  if ((await page.getByTestId("when-popover").count()) === 0) {
+    await page.getByTestId("when").click();
+    await page.locator("#schedule-when").fill(words);
+  }
+
+  await page.getByTestId("when-popover").getByText(shown, { exact: false }).waitFor();
+};
+
+/** A preset set: the "Runs…" sentence reads "every weekday at 9:00". */
+const setWeekdays = async (page: Page) => {
+  if ((await page.getByTestId("when").textContent()) !== "every weekday at 9:00") {
+    await page.getByTestId("when").click();
+    await page.getByRole("button", { name: "Weekdays 9:00" }).click();
+  }
+
+  await page.getByTestId("when").getByText("every weekday at 9:00").waitFor();
+};
+
+/** A row clicked: it loads for editing, and the button reads Save. */
+const editRow = async (page: Page) => {
+  if ((await page.getByTestId("composer-send").textContent()) !== "Save")
+    await page.getByTestId("schedule-row").first().locator("button").first().click();
+  await page.getByTestId("composer-send").getByText("Save").waitFor();
+};
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
 const recallQueued = async (page: Page) => {
@@ -437,6 +470,10 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["recall-steer-gone", recallSteer],
   ["fan-out-plan", planFromFanOut],
   ["constellation-menu", constellationMenu],
+  ["schedule-set", setWeekdays],
+  ["schedule-popover", typeWhen("every sunday at noon", "Sundays at 12:00")],
+  ["schedule-unreadable", typeWhen("when the moon is full", "couldn't read that")],
+  ["schedule-editing", editRow],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
@@ -537,13 +574,15 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = base.startsWith("usage-")
-      ? "plan-meter"
-      : base === "no-host"
-        ? "no-host-stage"
-        : isNew
-          ? "new-session"
-          : "session-panel";
+    const ready = base.startsWith("schedule")
+      ? "new-schedule"
+      : base.startsWith("usage-")
+        ? "plan-meter"
+        : base === "no-host"
+          ? "no-host-stage"
+          : isNew
+            ? "new-session"
+            : "session-panel";
 
     await page.getByTestId(ready).first().waitFor();
 

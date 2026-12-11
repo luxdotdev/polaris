@@ -35,6 +35,13 @@ import type {
 import type { UserTurn } from "../../shared/needsYou.ts";
 import { Match, Predicate } from "effect";
 import { applyResourceEvent, type HostResources, resourcesFromSnapshot } from "./hostResources.ts";
+import {
+  applyScheduleEvent,
+  type HostSchedules,
+  type ScheduleData,
+  type ScheduleEvent,
+  schedulesFromSnapshot,
+} from "./hostSchedules.ts";
 import type { SessionData } from "./plain.ts";
 
 /** An approval a Client answered: who, when, and what it was (for "Answered on <device>"). */
@@ -104,6 +111,8 @@ export interface HostModel {
   readonly reviewCheckouts: ReadonlyMap<string, ReviewCheckout>;
   /** Resources, leases and the queue on this Host (C1-R). */
   readonly resources: HostResources;
+  /** The Schedules this Client may see (ADR 0145), by id. */
+  readonly schedules: HostSchedules;
 }
 
 export const emptyHostModel: HostModel = {
@@ -117,6 +126,7 @@ export const emptyHostModel: HostModel = {
   listings: constellationListings(),
   reviewCheckouts: new Map(),
   resources: resourcesFromSnapshot(),
+  schedules: schedulesFromSnapshot(),
 };
 
 const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
@@ -302,6 +312,10 @@ const onResources =
     ...model,
     resources: applyResourceEvent(model.resources, event, at),
   });
+
+const onSchedules =
+  (event: ScheduleEvent): Fold =>
+  (model, at) => ({ ...model, schedules: applyScheduleEvent(model.schedules, event, at) });
 
 const withCheckout =
   (checkoutId: string, checkout: ReviewCheckout | undefined): Fold =>
@@ -516,15 +530,14 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
       VulnerabilityReopened: () => unchanged,
       VulnerabilityFixed: () => unchanged,
       VulnerabilitiesMerged: () => unchanged,
-      // Schedules are not folded here yet: the Daemon sends none until it fires them (ENG-1512).
-      ScheduleCreated: () => unchanged,
-      ScheduleChanged: () => unchanged,
-      SchedulePaused: () => unchanged,
-      ScheduleResumed: () => unchanged,
-      ScheduleCancelled: () => unchanged,
-      ScheduleFired: () => unchanged,
-      ScheduleSkipped: () => unchanged,
-      ScheduleFailed: () => unchanged,
+      ScheduleCreated: onSchedules,
+      ScheduleChanged: onSchedules,
+      SchedulePaused: onSchedules,
+      ScheduleResumed: onSchedules,
+      ScheduleCancelled: onSchedules,
+      ScheduleFired: onSchedules,
+      ScheduleSkipped: onSchedules,
+      ScheduleFailed: onSchedules,
       // Comments (ADR 0113) are folded once the Desktop App announces `session.comments`.
       // Asides reach only the session's feed, not the Host stream.
       AsideAsked: () => unchanged,
@@ -629,6 +642,8 @@ export interface HostSnapshot {
   readonly reviewCheckouts?: ReadonlyArray<ReviewCheckout>;
   readonly resources?: ReadonlyArray<HostResource>;
   readonly resourceLeases?: ReadonlyArray<ResourceLease>;
+  /** Absent from a Daemon that doesn't send them; `seededSchedules` fills them meanwhile. */
+  readonly schedules?: ReadonlyArray<ScheduleData>;
 }
 
 const withSnapshotListings = (snapshot: HostSnapshot, model: HostModel) =>
@@ -662,6 +677,7 @@ export const modelFromSnapshot = (snapshot: HostSnapshot): HostModel =>
     sessions: new Map(snapshot.sessions.map((s) => [s.session.id, entryOf(s)])),
     reviewCheckouts: new Map((snapshot.reviewCheckouts ?? []).map((c) => [c.id, c])),
     resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
+    schedules: schedulesFromSnapshot(snapshot.schedules),
     listings: constellationListings(),
   });
 

@@ -104,7 +104,7 @@ import type {
   VulnerabilitiesRequestOutputs,
   VulnerabilitiesSubscriptionItems,
 } from "./vulnerabilitiesContract.ts";
-import type { SchedulesRequestOutputs, SchedulesSubscriptionItems } from "./schedulesContract.ts";
+import type { SchedulesRequestOutputs } from "./schedulesContract.ts";
 import type { GitHubRequestOutputs, GitHubSubscriptionItems } from "./githubContract.ts";
 import type { AccountsRequestOutputs, AccountsSubscriptionItems } from "./accountsContract.ts";
 import type { SharingRequestOutputs, SharingSubscriptionItems } from "./sharingContract.ts";
@@ -603,7 +603,6 @@ export interface SubscriptionItems
     RequestsSubscriptionItems,
     ComputerUseSubscriptionItems,
     VulnerabilitiesSubscriptionItems,
-    SchedulesSubscriptionItems,
     ExposureSubscriptionItems {
   "prediction.complete": PredictionFeedItem;
   "prediction.edit": EditPredictionFeedItem;

@@ -5,12 +5,10 @@
  */
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@polaris/ui";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useStore } from "zustand";
 import type { MissionControlProps } from "../../../app/slots.tsx";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { visibleViews } from "../../../../shared/views.ts";
 import { useAllConstellations } from "../../constellation/hooks.ts";
-import { schedulesStore, useScheduleWatch } from "../../schedule/index.ts";
 import { useSettings } from "../../settings/index.ts";
 import { frecencyScores } from "../model/frecency.ts";
 import { INITIAL_FOCUS, nextFocus } from "../model/focus.ts";
@@ -62,9 +60,6 @@ const useItems = () => {
   const constellations = useAllConstellations();
   const views = useSettings((s) => s.views);
   const { hostKey } = useSelection();
-  const schedules = useStore(schedulesStore, (s) => s.byHost);
-
-  useScheduleWatch(useMemo(() => hosts.map((h) => h.key), [hosts]));
 
   return useMemo(() => {
     const workers = workerSessionIds(Object.values(constellations).flat());
@@ -75,11 +70,10 @@ const useItems = () => {
       constellations,
       visibleViews: visibleViews(views),
       hostKey,
-      schedules,
     });
 
     return { items, workers };
-  }, [hosts, models, constellations, views, hostKey, schedules]);
+  }, [hosts, models, constellations, views, hostKey]);
 };
 
 /** What is shown keeps its place as late results arrive (DESIGN.md, Stable rows). */

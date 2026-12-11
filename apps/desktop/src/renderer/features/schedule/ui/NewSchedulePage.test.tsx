@@ -10,24 +10,23 @@ import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
+import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../../session/state.ts";
-import { schedulesStore } from "../data/feed.ts";
 import { fixtureSchedule } from "../preview/fixtures.ts";
 import { NewSchedulePage } from "./NewSchedulePage.tsx";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
-  schedulesStore.setState({ byHost: {} });
 });
 
 let hosts = 0;
 
 const NOW = new Date("2026-12-10T15:00:00Z");
 
-/** The page on a Host with a ready Claude Code and Schedules; `rows` arrive on its watch. */
+/** The page on a Host with a ready Claude Code and Schedules; `rows` are in its Host model. */
 const mount = async (rows: ReadonlyArray<Schedule>, draft = "Triage new issues") => {
   hosts += 1;
   const hostKey = `sched-${hosts}`;
@@ -64,7 +63,9 @@ const mount = async (rows: ReadonlyArray<Schedule>, draft = "Triage new issues")
     hosts: [
       { ...view, status: { ...view.status, capabilities: ["harness.availability", "schedules"] } },
     ],
-    hostModels: { [hostKey]: hostModel([{ id: "webapp" }]) },
+    hostModels: {
+      [hostKey]: { ...hostModel([{ id: "webapp" }]), schedules: schedulesFromSnapshot(rows) },
+    },
   }));
 
   const connection: Connection = {
@@ -93,7 +94,6 @@ const mount = async (rows: ReadonlyArray<Schedule>, draft = "Triage new issues")
   );
 
   await act(async () => {
-    for (const feed of bridge.feeds("schedules.watch")) feed.listener.items([rows]);
     await Bun.sleep(20);
   });
 
