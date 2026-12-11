@@ -159,9 +159,13 @@ export const sourceForTarget = (
   target: DataSourceTarget
 ): DataSource | undefined => sources.find((s) => sameTarget(target, s));
 
+/** One answer at a time, from every path: a Data Source Approval's and a Data write's (V-389). */
+const answeredOnce = (request: ApprovalRequest) =>
+  dataSourceTarget(request) !== null || request.dataWrite !== undefined;
+
 /**
  * Records a decision being sent, so every view of the request shows it at once. False for a Data
- * Source Approval whose answer is in flight, taken, or refused when sent for the user: send nothing.
+ * Source Approval or write whose answer is in flight, taken, or refused when sent for the user.
  */
 export const noteDecision = (
   key: string,
@@ -169,16 +173,15 @@ export const noteDecision = (
   decision: ApprovalDecision,
   auto = false
 ) => {
-  if (!hasCard(request)) return true;
   const answer: Answer = Predicate.isTagged(decision, "Allow") ? "approved" : "denied";
 
-  if (
-    dataSourceTarget(request) !== null &&
-    !approvalAnswers.send(key, { type: "send", answer, auto })
-  )
+  if (answeredOnce(request) && !approvalAnswers.send(key, { type: "send", answer, auto }))
     return false;
 
-  if (answer === "approved" && !auto) pendingAtSend.set(key, seenPending);
+  if (!hasCard(request)) return true;
+
+  if (answer === "approved" && !auto && dataSourceTarget(request) !== null)
+    pendingAtSend.set(key, seenPending);
   decisionStore.setState((s) => ({ ...s, decided: { ...s.decided, [key]: answer } }));
 
   return true;
@@ -191,13 +194,14 @@ export const noteGrant = (
   decision: ApprovalDecision
 ) => {
   const target = dataSourceTarget(request);
+  const key = hostApprovalKey(hostKey, request);
+
+  if (answeredOnce(request)) approvalAnswers.send(key, { type: "accept" });
 
   if (target === null) return;
-  const key = hostApprovalKey(hostKey, request);
   const atSend = pendingAtSend.get(key)?.get(hostKey) ?? new Set<string>();
 
   pendingAtSend.delete(key);
-  approvalAnswers.send(key, { type: "accept" });
 
   if (!Predicate.isTagged(decision, "Allow") || !decision.remember) return;
   const covering = new Set([...atSend].filter((k) => k !== key));

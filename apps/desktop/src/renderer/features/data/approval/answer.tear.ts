@@ -85,7 +85,8 @@ type Act =
   | { readonly op: "list" }
   | { readonly op: "feed"; readonly to: "fail" | "reopen" | "away" | "back" }
   | { readonly op: "window"; readonly part: Window; readonly on: boolean }
-  | { readonly op: "run-write" };
+  | { readonly op: "run-write" }
+  | { readonly op: "deny-write" };
 
 /** A RespondToApproval the fake bridge holds until a reply answers it. */
 interface Call {
@@ -149,7 +150,14 @@ type Reply =
       readonly pass: SettlePass;
     }
   | { readonly kind: "changed"; readonly act: Act; readonly pass: SettlePass }
-  | { readonly kind: "ran"; readonly sent: boolean; readonly seen: boolean }
+  | {
+      readonly kind: "ran";
+      readonly sent: boolean;
+      readonly seen: boolean;
+      /** The write had an answer already: no path may send another (V-389). */
+      readonly taken: boolean;
+    }
+  | { readonly kind: "denied-write"; readonly sent: boolean; readonly taken: boolean }
   | { readonly kind: "other" };
 
 type Replied = Reply & { readonly listed: ReadonlyArray<ListedSent> };
@@ -157,6 +165,8 @@ type Replied = Reply & { readonly listed: ReadonlyArray<ListedSent> };
 interface Snap {
   readonly inFlightPer: Readonly<Record<Name, number>>;
   readonly inFlight: number;
+  /** Answers the Host was sent for the write. */
+  readonly writes: number;
   readonly states: Readonly<Record<Name, { readonly state: string; readonly line: string | null }>>;
 }
 
@@ -204,12 +214,15 @@ const holdDispatches = (app: App) => {
   });
 };
 
-const pendingOf = (app: App) =>
-  NAMES.flatMap((n) =>
+/** The write stays pending: the Host's resolution of it is never folded here. */
+const pendingOf = (app: App) => [
+  ...NAMES.flatMap((n) =>
     app.raised.has(n) && !app.resolved.has(n)
       ? [{ sessionId: REQUESTS[n].sessionId, request: REQUESTS[n] }]
       : []
-  );
+  ),
+  { sessionId: WRITE.sessionId, request: WRITE },
+];
 
 /** What the settler does on every change of the Host's pending requests or the grants. */
 const settlePass = (app: App): SettlePass => {
@@ -305,13 +318,23 @@ const showWrite = () => {
     part.getBoundingClientRect = () => new DOMRect(0, 100, 600, 200);
 };
 
+/** The write card's Deny with its reason, sent like the card does. */
+const denyWrite = (app: App): Reply => {
+  const before = app.writes;
+  const target = { hostKey: HOST, sessionId: WRITE.sessionId, request: WRITE };
+
+  app.decided.push(decide(target, Decisions.Deny({ reason: "do not run" })));
+
+  return { kind: "denied-write", sent: app.writes > before, taken: before > 0 };
+};
+
 const runWrite = (app: App): Reply => {
   const before = app.writes;
   const seen = app.seen.visible && app.seen.focused && app.seen.uncovered;
 
   app.decided.push(approve({ hostKey: HOST, sessionId: WRITE.sessionId, request: WRITE }));
 
-  return { kind: "ran", sent: app.writes > before, seen };
+  return { kind: "ran", sent: app.writes > before, seen, taken: before > 0 };
 };
 
 const FEED_FAILURE: IpcError = { code: "Unavailable", message: "the sources can't be read" };
@@ -399,6 +422,8 @@ const actOn = async (app: App, a: Act): Promise<Reply> => {
 
   if (a.op === "run-write") return runWrite(app);
 
+  if (a.op === "deny-write") return denyWrite(app);
+
   return change(app, a);
 };
 
@@ -434,6 +459,7 @@ const approvalsHost = host<App, Act, Replied, Snap>({
   },
   observe: (app) => ({
     inFlight: app.calls.length,
+    writes: app.writes,
     // SAFETY: the entries are built from NAMES, one per name.
     inFlightPer: Object.fromEntries(
       NAMES.map((name) => [name, app.calls.filter((c) => c.name === name).length])
@@ -580,7 +606,9 @@ const applyListed = (state: State, listed: ReadonlyArray<ListedSent>) => {
 
 const applyReply = (state: State, r: Replied) => {
   if (r.kind === "ran")
-    expect(r.sent, "a-write-runs-from-elsewhere-only-while-seen").toEqual(r.seen);
+    expect(r.sent, "a-write-runs-from-elsewhere-only-while-seen").toEqual(r.seen && !r.taken);
+  else if (r.kind === "denied-write")
+    expect(r.sent, "a-write-takes-one-answer-from-any-path").toEqual(!r.taken);
   else if (r.kind === "answered") applyAnswered(state, r);
   else if (r.kind === "replied") applyReplied(state, r);
   else if (r.kind === "changed") {
@@ -617,6 +645,7 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
     ]);
 
     out.push(choice<Act>({ op: "revoke" }, 2), choice<Act>({ op: "run-write" }, 2));
+    out.push(choice<Act>({ op: "deny-write" }, 1));
     out.push(choice<Act>({ op: "approve-elsewhere" }, 2), choice<Act>({ op: "list" }, 3));
     out.push(
       ...(["fail", "reopen", "away", "back"] as const).map((to) =>
@@ -642,6 +671,8 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
   },
   check(w) {
     const snap = w.snapshots.approvals;
+
+    expect(snap.writes <= 1, "a-write-takes-one-answer-from-any-path").toEqual(true);
 
     for (const name of NAMES) {
       const expected = w.state.records[name];
