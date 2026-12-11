@@ -10,6 +10,7 @@ import { age } from "../../../../shell/copy.ts";
 import { useNow } from "../../../../shell/useNow.ts";
 import {
   discardCommentDraft,
+  dismissReplyRefusal,
   type DraftAnchor,
   editCommentDraft,
   postCommentDraft,
@@ -23,6 +24,7 @@ import {
   actorName,
   commentMarks,
   OWN_SESSION,
+  replyErrorOf,
   type SessionComment,
 } from "../../model/session.ts";
 import type { SessionComments } from "./hooks.ts";
@@ -194,17 +196,33 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
 };
 
 /** "Reply…": a Comment on the same anchor, posted at once; fields on one thread share it. */
-export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: DraftAnchor }) => {
+export const ReplyField = ({
+  scope,
+  anchor,
+  comments,
+}: {
+  scope: SessionComments;
+  anchor: DraftAnchor;
+  /** The thread's length: a refusal goes once a reply lands on it from anywhere. */
+  comments: number;
+}) => {
   const [text, setText] = useState("");
   const reply = useReply(scope.hostKey, scope.sessionId, anchor);
   const busy = reply.value === "pending";
-  const error = reply.value === "failed" ? Option.getOrNull(reply.context.error) : null;
+
+  const error =
+    reply.value === "failed" ? replyErrorOf(Option.getOrNull(reply.context.error), comments) : null;
 
   const send = async () => {
     if (text.trim() === "" || busy) return;
-    const done = await sendReply(scope.hostKey, scope.sessionId, anchor, text);
+    const done = await sendReply(scope.hostKey, scope.sessionId, anchor, text, comments);
 
     if (Option.isSome(done) && done.value.ok) setText("");
+  };
+
+  const edit = (next: string) => {
+    if (reply.value === "failed") dismissReplyRefusal(scope.hostKey, scope.sessionId, anchor);
+    setText(next);
   };
 
   return (
@@ -216,7 +234,7 @@ export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: 
         className="min-h-8"
         value={text}
         disabled={busy}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => edit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();

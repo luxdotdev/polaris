@@ -11,7 +11,15 @@ import {
   ShareId,
   TurnId,
 } from "@polaris/protocol";
-import { actorName, lineThreads, OWN_SESSION, quoteRange, turnAuthorLabel } from "./session.ts";
+import { forEveryCombination } from "@polaris/view-state/testing";
+import {
+  actorName,
+  lineThreads,
+  OWN_SESSION,
+  quoteRange,
+  replyErrorOf,
+  turnAuthorLabel,
+} from "./session.ts";
 
 const lines = (id: string, path: string, end: number, side: "new" | "old" = "new") =>
   new Comment({
@@ -97,4 +105,15 @@ describe("session Comments", () => {
       expect(actorName(firing, viewer)).toBe("a schedule");
     }
   });
+});
+
+test("a refused reply's error shows exactly while its thread is as long as when it was sent, or it threw", () => {
+  forEveryCombination(
+    { seen: [null, 1, 2], comments: [1, 2, 3], refused: [false, true] },
+    ({ seen, comments, refused }) => {
+      const error = replyErrorOf(refused ? { message: "offline", seen } : null, comments);
+
+      expect(error === "offline").toBe(refused && (seen === null || seen === comments));
+    }
+  );
 });

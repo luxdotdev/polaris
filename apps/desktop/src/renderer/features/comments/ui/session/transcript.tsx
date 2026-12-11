@@ -81,7 +81,9 @@ export const MessageComments = ({
           {shown ? (
             <div className="border-hairline flex flex-col gap-3 border-t p-3">
               <CommentList comments={comments} scope={scope} />
-              {scope.shared ? <ReplyField scope={scope} anchor={replyAnchor(first)} /> : null}
+              {scope.shared ? (
+                <ReplyField scope={scope} anchor={replyAnchor(first)} comments={comments.length} />
+              ) : null}
             </div>
           ) : null}
         </div>

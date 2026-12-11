@@ -10,6 +10,7 @@ import { sessionKey } from "../../../store/store.ts";
 import { dispatch, refusalText } from "../../session/dispatch.ts";
 import { draftMachine } from "../model/draft.ts";
 import { answerOf, type Done } from "./actions.ts";
+import type { ReplyRefusal } from "../model/session.ts";
 
 /** Where the owner's draft is: a message's text or a file's lines. */
 export type DraftAnchor =
@@ -186,11 +187,13 @@ const turnSends = createActionStore<null, SendRefusal>({
   defect: (cause) => ({ message: String(cause), ids: [] }),
 });
 
-const replies = createActionStore<null, string>({ defect: (cause) => String(cause) });
+const replies = createActionStore<null, ReplyRefusal>({
+  defect: (cause) => ({ message: String(cause), seen: null }),
+});
 
 export type TurnSendSnapshot = ActionSnapshot<null, SendRefusal>;
 
-export type ReplySnapshot = ActionSnapshot<null, string>;
+export type ReplySnapshot = ActionSnapshot<null, ReplyRefusal>;
 
 export const useTurnSend = (hostKey: string, sessionId: string): TurnSendSnapshot => {
   const key = sessionKey(hostKey, sessionId);
@@ -222,13 +225,25 @@ export const useReply = (
   return useSyncExternalStore(replies.subscribe, () => replies.get(key));
 };
 
-/** Replies on the thread at `anchor`; `None` while another reply there is in flight. */
-export const sendReply = (hostKey: string, sessionId: string, anchor: DraftAnchor, body: string) =>
+/** Replies on the thread at `anchor`, `seen` Comments long; `None` while another reply is out. */
+export const sendReply = (
+  hostKey: string,
+  sessionId: string,
+  anchor: DraftAnchor,
+  body: string,
+  seen: number
+) =>
   replies.run(replyKey(hostKey, sessionId, anchor), async () => {
-    const done = await addComment(hostKey, sessionId, anchor, body);
+    const done = await answerOf(() => addComment(hostKey, sessionId, anchor, body));
 
-    return done.ok ? { ok: true, value: null } : { ok: false, error: done.message };
+    return done.ok
+      ? { ok: true, value: null }
+      : { ok: false, error: { message: done.message, seen } };
   });
+
+/** The reply's refusal is dismissed (its text was edited). */
+export const dismissReplyRefusal = (hostKey: string, sessionId: string, anchor: DraftAnchor) =>
+  replies.reset(replyKey(hostKey, sessionId, anchor));
 
 /** A test's teardown. */
 export const clearCommentDrafts = () => {

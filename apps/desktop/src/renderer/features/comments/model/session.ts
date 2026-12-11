@@ -193,3 +193,16 @@ export const sendCommentsOf = (input: {
     canSend: !busy && input.chosen > 0,
   };
 };
+
+/** A refused reply, with the thread's length when it was sent. `seen: null` for one that threw. */
+export interface ReplyRefusal {
+  readonly message: string;
+  readonly seen: number | null;
+}
+
+/** A reply's refusal shows until a reply lands on the thread from anywhere (01-9). */
+export const replyErrorOf = (refusal: ReplyRefusal | null, comments: number): string | null => {
+  if (refusal === null) return null;
+
+  return refusal.seen === null || refusal.seen === comments ? refusal.message : null;
+};

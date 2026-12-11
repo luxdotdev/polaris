@@ -313,3 +313,35 @@ test("a Comment whose request throws gives the draft back with why, instead of p
   expect(screen.getByText("the bridge closed")).not.toBeNull();
   expect(screen.getByTestId("comment-post").hasAttribute("disabled")).toBe(false);
 });
+
+test("a refused reply's error goes once someone else's reply to that thread arrives in the session's feed", async () => {
+  const thread = lineThreads([onLines("c1")])[0]!;
+
+  mount([onLines("c1")], <LineThreadCard {...where} thread={thread} />);
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Agreed" } });
+  fireEvent.keyDown(screen.getByLabelText("Reply"), { key: "Enter" });
+  await answerNext(false);
+  await settle();
+
+  expect(screen.getByText(/The Host is offline/)).not.toBeNull();
+
+  const replied = lineThreads([onLines("c1"), onLines("c2")])[0]!;
+
+  cleanup();
+  mount([onLines("c1"), onLines("c2")], <LineThreadCard {...where} thread={replied} />);
+
+  expect(screen.queryByText(/The Host is offline/)).toBeNull();
+});
+
+test("editing a refused reply takes its error away", async () => {
+  const thread = lineThreads([onLines("c1")])[0]!;
+
+  mount([onLines("c1")], <LineThreadCard {...where} thread={thread} />);
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Agreed" } });
+  fireEvent.keyDown(screen.getByLabelText("Reply"), { key: "Enter" });
+  await answerNext(false);
+  await settle();
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Agreed, mostly" } });
+
+  expect(screen.queryByText(/The Host is offline/)).toBeNull();
+});
