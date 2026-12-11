@@ -1,12 +1,4 @@
-import { BOOK_REFUSALS, VulnerabilityRefused } from "@polaris/protocol";
-
-/** A part of ADR 0146 whose owner has not landed it: `what` finishes "… is not available yet". */
-export const notYetAvailable = (what: string) =>
-  new VulnerabilityRefused({
-    code: BOOK_REFUSALS.notAvailable,
-    message: `${what} is not available yet on this Host`,
-    fix: "Nothing was read or changed. Use this checkout's own Vulnerabilities for now.",
-  });
+import { VulnerabilityRefused } from "@polaris/protocol";
 
 /** An authoritative guard refused a change the caller's view did not rule out. */
 export const writeUnavailable = () =>

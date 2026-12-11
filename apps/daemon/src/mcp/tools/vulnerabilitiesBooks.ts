@@ -41,8 +41,8 @@ export const ALL = VulnerabilityCheckout.cases.All.make({});
 export const acrossBooks = (tools: Tools, sessionId: Parameters<Tools["bookIn"]>[0]) =>
   tools.bookIn(sessionId, ALL).pipe(
     Effect.catchTag("VulnerabilityRefused", (error) =>
-      // A Host that cannot read across books answers from the session's own view.
-      error.code === BOOK_REFUSALS.confined || error.code === BOOK_REFUSALS.notAvailable
+      // A confined session answers from its own view.
+      error.code === BOOK_REFUSALS.confined
         ? Effect.succeed(null)
         : Effect.fail<VulnerabilityRefused>(error)
     )
