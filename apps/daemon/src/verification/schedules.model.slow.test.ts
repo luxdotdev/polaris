@@ -1,6 +1,6 @@
 /**
- * Random time jumps, refusals, Turn ends, pause/resume, run-now retries and restarts drive the
- * real scheduler; its log must keep `safety` of the `schedules` module in `polaris.qnt`.
+ * Random time jumps, refusals, Turn ends, pause/resume, edits, run-now retries and restarts drive
+ * the real scheduler; its log must keep `safety` of the `schedules` module in `polaris.qnt`.
  */
 import { expect, test } from "bun:test";
 import {
@@ -38,6 +38,7 @@ import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 type Step =
   | { readonly kind: "advance"; readonly minutes: number }
   | { readonly kind: "finish" | "refuse" | "allow" | "pause" | "resume" | "runNow" | "replay" }
+  | { readonly kind: "edit"; readonly variant: number }
   | { readonly kind: "restart" };
 
 const step: fc.Arbitrary<Step> = fc.oneof(
@@ -47,6 +48,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
       .integer({ min: 1, max: 150 })
       .map((minutes) => ({ kind: "advance" as const, minutes })),
   },
+  fc.integer({ min: 0, max: 2 }).map((variant) => ({ kind: "edit" as const, variant })),
   fc.constantFrom<Step>(
     { kind: "finish" },
     { kind: "refuse" },
@@ -77,6 +79,37 @@ const scheduleEvents = Effect.gen(function* () {
 }).pipe(Effect.orDie);
 
 type Logged = EventEnvelope & { readonly event: ScheduleEvent };
+
+const allEvents = Effect.gen(function* () {
+  const store = yield* EventStore;
+
+  return yield* store.readEvents({
+    after: 0,
+    upTo: (yield* store.model).sequence,
+    sessionId: null,
+  });
+}).pipe(Effect.orDie);
+
+/** No automatic firing while a session the Schedule started still has a Turn in flight. */
+const checkOverlap = (log: ReadonlyArray<EventEnvelope>) => {
+  const working = new Set<string>();
+
+  for (const { event } of log) {
+    if (Predicate.isTagged(event, "TurnEnded")) working.delete(event.turn.sessionId);
+
+    if (!Predicate.isTagged(event, "ScheduleFired")) continue;
+
+    if (!event.manual) expect([...working]).toEqual([]);
+    working.add(event.sessionId);
+  }
+};
+
+/** The edits a step makes: back to the DST rule, every half hour, or an end a few minutes off. */
+const edits = (now: number) => [
+  { rule: cron("0,59 1,3 * * *") },
+  { rule: cron("*/30 * * * *") },
+  { endsAt: new Date(now + 3 * MINUTE).toISOString() },
+];
 
 /** Automatic firings: never while paused, one per occurrence, 5 elapsed minutes apart, in grace. */
 const checkAutomatic = (log: ReadonlyArray<Logged>) => {
@@ -194,6 +227,14 @@ const perform = (world: World, id: ScheduleId, s: Exclude<Step, { kind: "restart
 
       case "replay":
         if (world.used.length > 0) yield* runNow(id, world.used.at(-1)!);
+
+        return;
+      case "edit":
+        yield* Effect.exit(
+          schedules.change(id, edits(world.now)[s.variant]!, userActor, command())
+        );
+
+        return yield* settle(world, id);
     }
   });
 
@@ -214,10 +255,14 @@ const segment = (world: World, steps: ReadonlyArray<Exclude<Step, { kind: "resta
     for (const s of steps) yield* perform(world, id, s);
     const schedule = (yield* (yield* EventStore).model).schedules!.schedules.get(id)!;
 
-    if (schedule.state === "active")
+    if (schedule.state === "active") {
       expect(schedule.consecutiveFailures).toBeLessThan(SCHEDULE_FAILURE_LIMIT);
+      expect(schedule.nextFiringAt).not.toBeNull();
+    }
+
     const log = yield* scheduleEvents;
     checkAutomatic(log);
+    checkOverlap(yield* allEvents);
     expect(manualOutcomes(log)).toBe(world.used.length);
   });
 
