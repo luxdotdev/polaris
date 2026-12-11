@@ -59,6 +59,36 @@ describe("the Commit box (04-8)", () => {
     expect(explorer.view.getByTestId("changes-empty").textContent).toContain("No changes");
   });
 
+  test("a failed commit gives way when only ignored files are left (one rule for 'has changes')", async () => {
+    const { bridge, explorer, commit } = await changesTab();
+    const feed = commit();
+
+    answer(bridge, [entry("dist/", "!", "!")]);
+    act(() => feed?.listener.items([GitCommitItem.cases.Failed.make({ exitCode: 1 })]));
+    await waitFor(() => expect(explorer.view.queryByTestId("changes-empty")).not.toBeNull());
+
+    answer(bridge, [entry("dist/", "!", "!"), entry("loose.ts", " ", "M")]);
+    const { refreshGit } = await import("../data/fetch.ts");
+    await act(() => refreshGit(KEY, "explorer-host", "/code/repo"));
+
+    expect(explorer.view.queryByTestId("commit-box")).not.toBeNull();
+    expect(explorer.view.queryByTestId("commit-failed")).toBeNull();
+  });
+
+  test("a settled commit's late end never fails the commit after it", async () => {
+    const { explorer, commit } = await changesTab();
+    const first = commit();
+    act(() => first?.listener.items([GitCommitItem.cases.Failed.make({ exitCode: 1 })]));
+    await waitFor(() => expect(explorer.view.queryByTestId("commit-failed")).not.toBeNull());
+
+    const second = commit();
+    act(() => first?.listener.end?.(null));
+
+    expect(second).not.toBe(first);
+    expect(explorer.view.getByTestId("commit-button").textContent).toContain("Committing");
+    expect(explorer.view.queryByTestId("commit-running")).not.toBeNull();
+  });
+
   test("a commit feed that ends with no answer stops 'Committing…' and says so", async () => {
     const { explorer, commit } = await changesTab();
     const feed = commit();

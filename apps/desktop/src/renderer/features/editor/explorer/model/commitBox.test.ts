@@ -28,9 +28,13 @@ test("the Commit box's parts agree, and one note shows at a time (04-8)", () => 
       expect(view.clean).toBe(input.staged === 0 && input.unstaged === 0 && !running);
       expect(view.canCommit).toBe(input.staged > 0 && input.message !== "" && !running && !writing);
 
-      // Write a message waits on the same run the Commit button does.
-      if (running) expect(view.writeBlocked).not.toBeNull();
+      expect(view.committing).toBe(running);
+      expect(view.writing).toBe(writing);
+      // Write a message waits on the same run the Commit button does, and on nothing else but
+      // having nothing staged or a message already being written.
+      expect(view.writeBlocked !== null).toBe(input.staged === 0 || running || writing);
 
+      expect(CommitNote.$is("Running")(view.note)).toBe(running);
       expect(CommitNote.$is("CommitFailed")(view.note)).toBe(input.run === "failed");
       expect(CommitNote.$is("WriteFailed")(view.note)).toBe(
         input.run === "idle" && input.suggestion.kind === "failed"

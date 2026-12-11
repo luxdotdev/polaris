@@ -3,6 +3,7 @@ import { FileEntry, GitStatusEntry } from "@polaris/protocol";
 import type { RequestOutput } from "../../../../../shared/api.ts";
 import { type FakeBridge, installFakeBridge } from "../../../../test/bridge.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
+import { forgetCommitRuns, runOf, sendRun } from "./commitRun.ts";
 import { forgetToplevels, refreshGit } from "./fetch.ts";
 import { explorerOf, resetExplorers } from "./store.ts";
 
@@ -33,6 +34,9 @@ const status = (
   ),
 });
 
+const entry = (path: string, index: string, worktree: string) =>
+  new GitStatusEntry({ path, origPath: null, index, worktree });
+
 const facts = () => {
   const { git } = explorerOf(KEY);
 
@@ -57,6 +61,7 @@ const heldStatus = (bridge: FakeBridge) => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 afterEach(() => {
+  forgetCommitRuns();
   standInBridge(null);
   resetExplorers();
   forgetToplevels();
@@ -145,5 +150,61 @@ describe("the explorer's git facts (04-7)", () => {
     await old;
 
     expect(facts()).toBe("feature");
+  });
+
+  test("a failed read for a new root forgets the old root's facts; one for the same root keeps them", async () => {
+    const bridge = installFakeBridge();
+    bridge.answerOk("files.stat", dotGit);
+    bridge.answerOk("git.status", status("main"));
+    await refreshGit(KEY, HOST, ROOT);
+
+    bridge.refuse("git.status", { code: "GitError", message: "index.lock exists" });
+    await refreshGit(KEY, HOST, ROOT);
+    expect(facts()).toBe("main");
+
+    await refreshGit(KEY, HOST, `${ROOT}.worktrees/feature`);
+
+    expect(facts()).toBeNull();
+    expect(explorerOf(KEY).gitFailure).toBe("index.lock exists");
+  });
+});
+
+describe("a failed commit gives way when nothing is left to commit (04-8)", () => {
+  const failedRun = () => {
+    sendRun(KEY, { type: "start", attempt: 1, at: 0 });
+    sendRun(KEY, { type: "failed", attempt: 1, exitCode: 1 });
+  };
+
+  test("entries git ignores, or outside the root, leave nothing to commit", async () => {
+    const bridge = installFakeBridge();
+    // The explorer shows `app/`, a folder inside the repository.
+    bridge.answer("files.stat", async ({ path }) =>
+      path === `${ROOT}/.git`
+        ? { ok: true, value: dotGit }
+        : {
+            ok: false,
+            error: { code: "FileError", message: `ENOENT: no such file, stat '${path}'` },
+          }
+    );
+    failedRun();
+    bridge.answerOk("git.status", {
+      ...status("main"),
+      entries: [entry("app/dist/", "!", "!"), entry("other/x.ts", " ", "M")],
+    });
+
+    await refreshGit(KEY, HOST, `${ROOT}/app`);
+
+    expect(runOf(KEY).value).toBe("idle");
+  });
+
+  test("a change under the root keeps the failure", async () => {
+    const bridge = installFakeBridge();
+    bridge.answerOk("files.stat", dotGit);
+    failedRun();
+    bridge.answerOk("git.status", status("main", ["a.ts"]));
+
+    await refreshGit(KEY, HOST, ROOT);
+
+    expect(runOf(KEY).value).toBe("failed");
   });
 });

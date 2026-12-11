@@ -96,6 +96,8 @@ export const useDiff = (target: DiffTarget, syntax: boolean): DiffState => {
     let live = true;
     const send = (event: ReadEvent) => live && reads.send(key, event);
 
+    send({ type: "start" });
+
     load(now, syntax, pool, (diff) => send({ type: "early", diff }))
       .then((diff) => send({ type: "loaded", diff }))
       .catch((cause: unknown) =>
