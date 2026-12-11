@@ -29,7 +29,10 @@ const roundTwoAfter = (record: ConstellationRecord, at: string): ConstellationRe
 /** A Sweep a Daemon before ENG-1292 recorded: its pairing carries no Round. */
 const unstamped = (sweep: Sweep) => {
   const encoded = Schema.encodeSync(Sweep)(sweep);
-  const { round: _round, ...pairing } = encoded.pairing ?? {};
+
+  if (encoded.pairing == null) throw new Error("Expected a paired Sweep");
+
+  const { round: _round, ...pairing } = encoded.pairing;
 
   return Schema.decodeSync(Sweep)({ ...encoded, pairing });
 };
