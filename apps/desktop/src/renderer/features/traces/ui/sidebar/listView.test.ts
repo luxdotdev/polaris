@@ -53,11 +53,13 @@ test("a failure is named under rows, or alone, exactly when the watch failed", (
   });
 });
 
-test("the list reads as Reading exactly before any list for this scope", () => {
+test("the list reads as Reading exactly while it reads with no rows from before to keep", () => {
   forEveryCombination(DOMAINS, ({ answer, last }) => {
     const view = traceListOf({ answer, last });
 
-    expect(TraceListView.$is("Reading")(view)).toBe(answer.status === "loading" && last === null);
+    // A filter that matched nothing says nothing of the next one's rows: no "No traces yet" flash.
+    expect(TraceListView.$is("Reading")(view)).toBe(answer.status === "loading" && !some(last));
+    expect(TraceListView.$is("Empty")(view)).toBe(answer.status === "ready" && !some(answer.value));
     expect(listedOf(view) === null).toBe(
       TraceListView.$is("Reading")(view) || TraceListView.$is("Failed")(view)
     );

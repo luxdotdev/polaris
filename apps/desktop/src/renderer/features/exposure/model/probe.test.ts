@@ -11,6 +11,7 @@ const DOMAINS = {
   away: [false, true],
   current: [false, true],
   hasOrigin: [false, true],
+  hasRoutes: [false, true],
 };
 
 const viewOf = (input: {
@@ -18,6 +19,7 @@ const viewOf = (input: {
   readonly away: boolean;
   readonly current: boolean;
   readonly hasOrigin: boolean;
+  readonly hasRoutes: boolean;
 }) =>
   probeViewOf({
     ...input,
@@ -30,7 +32,7 @@ const viewOf = (input: {
 
 test("probing shows exactly when a probe is out where the panel stands and it can be probed", () => {
   forEveryCombination(DOMAINS, (input) => {
-    const can = !input.away && input.current && input.hasOrigin;
+    const can = input.hasRoutes && !input.away && input.current && input.hasOrigin;
 
     expect(ProbeView.$is("Probing")(viewOf(input))).toBe(input.probe === "probing" && can);
   });
@@ -40,17 +42,9 @@ test("a refusal shows exactly when the last probe here was refused and a probe c
   forEveryCombination(DOMAINS, (input) => {
     const view = viewOf(input);
     const refusal = ProbeView.$is("Ready")(view) ? Option.getOrNull(view.refusal) : null;
-    const can = !input.away && input.current && input.hasOrigin;
+    const can = input.hasRoutes && !input.away && input.current && input.hasOrigin;
 
     expect(refusal !== null).toBe(input.probe === "refused" && can);
-  });
-});
-
-test("the Host away wins over every other reason probing is off", () => {
-  forEveryCombination(DOMAINS, (input) => {
-    const view = viewOf(input);
-
-    if (input.away) expect(ProbeView.$is("Off")(view) && view.reason).toBe("away");
   });
 });
 
@@ -111,4 +105,41 @@ test("only the probe out answers it, and a second probe never starts while one i
 
     if (nextState.value === "probing") expect(nextState.context.error).toBeNull();
   }
+});
+
+/** The reasons in the order the header gives them. */
+const firstOff = (input: {
+  readonly away: boolean;
+  readonly current: boolean;
+  readonly hasOrigin: boolean;
+  readonly hasRoutes: boolean;
+}) => {
+  if (!input.hasRoutes) return "no-routes";
+
+  if (input.away) return "away";
+
+  if (!input.current) return "switching";
+
+  return input.hasOrigin ? null : "no-origin";
+};
+
+test("probing off says the first reason that holds: no routes, away, switching, no origin", () => {
+  forEveryCombination(DOMAINS, (input) => {
+    const view = viewOf(input);
+    const reason = ProbeView.$is("Off")(view) ? view.reason : null;
+
+    expect(reason).toBe(firstOff(input));
+  });
+});
+
+test("a probe that settles clears what the rows were waiting on", () => {
+  const before = { "GET /invoices": 1 };
+
+  const walk = walkMachine(probeMachine, {
+    events: EVENTS.map((e) => (e.type === "probe" ? { ...e, before } : e)),
+  });
+
+  for (const { state, event, nextState } of walk.edges)
+    if (state.value === "probing" && event.type !== "probe" && nextState !== state)
+      expect(nextState.context.before).toEqual({});
 });

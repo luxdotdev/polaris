@@ -293,7 +293,13 @@ export const StartSweepButton = ({
       </Button>
     </PopoverTrigger>
     <PopoverContent align="end" className="w-[380px] p-3.5">
-      <StartSweepForm key={scope} at={at} sweeps={sweeps} initialScope={scope} />
+      <StartSweepForm
+        key={scope}
+        at={at}
+        sweeps={sweeps}
+        initialScope={scope}
+        disabled={disabled}
+      />
     </PopoverContent>
   </Popover>
 );

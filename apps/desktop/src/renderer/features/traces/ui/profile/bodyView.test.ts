@@ -19,7 +19,7 @@ const LOADED: ReadonlyArray<Loaded<ProfileDetail>> = [
 const DOMAINS = {
   status: ["recording", "completed", "failed"],
   loaded: LOADED,
-  connected: [true, false],
+  connection: ["connected", "reconnecting", "offline", "needs-attention"],
 } as const;
 
 test("the chart shows exactly when a completed recording's read answered", () => {
@@ -44,13 +44,16 @@ test("a failed recording always reads as failed, never as reading or a chart", (
   });
 });
 
-test("a read still in flight is Reading while connected and Away while the Host is not", () => {
+test("a read still in flight is Reading while connected, else Away in the Host's own state", () => {
   forEveryCombination(DOMAINS, (input) => {
-    const tag = profileBodyOf(input)._tag;
+    const view = profileBodyOf(input);
     const waiting = input.status === "completed" && input.loaded.status === "loading";
+    const connected = input.connection === "connected";
 
-    expect(tag === "Reading").toBe(waiting && input.connected);
-    expect(tag === "Away").toBe(waiting && !input.connected);
-    expect(tag === "Recording").toBe(input.status === "recording");
+    expect(ProfileBodyView.$is("Reading")(view)).toBe(waiting && connected);
+    expect(ProfileBodyView.$is("Away")(view)).toBe(waiting && !connected);
+    expect(ProfileBodyView.$is("Recording")(view)).toBe(input.status === "recording");
+
+    if (ProfileBodyView.$is("Away")(view)) expect<string>(view.state).toBe(input.connection);
   });
 });

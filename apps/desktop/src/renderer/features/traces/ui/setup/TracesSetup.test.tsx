@@ -27,6 +27,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  // The stores outlive this file in the one-process run; the next file starts from empty.
+  tracesSettingsTarget.setState(null, true);
+  dismissedFixedCards.setState(new Set(), true);
+  clearSetupAgents();
 });
 
 const AT = { hostKey: "mac", sessionId: SessionId.make("s1") };

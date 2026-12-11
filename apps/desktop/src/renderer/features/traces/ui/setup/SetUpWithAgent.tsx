@@ -74,7 +74,7 @@ export const SetUpWithAgent = ({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          disabled={view.busy || session === null || placement === null}
+          disabled={!view.canSetUp || session === null || placement === null}
           onClick={() => {
             if (session !== null && placement !== null)
               void runSetUp(key, setUpSteps({ hostKey, workspaceId, session, placement }));

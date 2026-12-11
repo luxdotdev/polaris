@@ -1,6 +1,6 @@
 /**
  * Setup's agent actions under interleavings (15-5, ADR 0143): asks and set-ups for two sessions
- * clicked in any order, each step answering, refusing or throwing in any order.
+ * clicked in any order, each step answering, refusing, rejecting or throwing before it returns.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { SessionId } from "@polaris/protocol";
@@ -37,21 +37,29 @@ interface App {
 }
 
 type Act =
-  | { readonly op: "ask" | "setUp"; readonly key: Key }
+  | { readonly op: "ask" | "setUp"; readonly key: Key; readonly throwNow: boolean }
   | { readonly op: "settle"; readonly index: number; readonly how: How };
 
 interface Shown {
   readonly phase: string;
   readonly last: LastAction | null;
+  readonly tracing: SessionId | null;
 }
 
 interface Snap {
   /** As the store holds it; compared to the model's `Shown` by value. */
-  readonly sessions: Readonly<Record<Key, { readonly phase: string; readonly last: unknown }>>;
+  readonly sessions: Readonly<
+    Record<Key, { readonly phase: string; readonly last: unknown; readonly tracing: unknown }>
+  >;
   readonly pending: ReadonlyArray<{ readonly key: Key; readonly step: Step }>;
 }
 
 const BOOM = new Error("boom");
+
+/** A step that throws before it returns a promise. */
+const throwNow = (): never => {
+  throw BOOM;
+};
 
 /** A step's promise, settled by the model as `how` says. */
 const held = <A>(app: App, key: Key, step: Step, answers: Record<"ok" | "no", A>) =>
@@ -78,6 +86,12 @@ const INSTALLED: Record<"ok" | "no", Installed> = {
   no: { ok: false, message: "denied", fix: null },
 };
 
+const shownOf = (snapshot: ReturnType<typeof setupAgent>) => ({
+  phase: String(snapshot.value),
+  last: snapshot.context.last,
+  tracing: snapshot.context.tracing,
+});
+
 const actions = host<App, Act, null, Snap>({
   open() {
     clearSetupAgents();
@@ -86,10 +100,11 @@ const actions = host<App, Act, null, Snap>({
   },
   async act(app, a) {
     if (a.op === "settle") app.pending.splice(a.index, 1)[0]?.settle(a.how);
-    else if (a.op === "ask") void runAsk(a.key, () => held(app, a.key, "ask", ASKED));
+    else if (a.op === "ask")
+      void runAsk(a.key, () => (a.throwNow ? throwNow() : held(app, a.key, "ask", ASKED)));
     else
       void runSetUp(a.key, {
-        install: () => held(app, a.key, "install", INSTALLED),
+        install: () => (a.throwNow ? throwNow() : held(app, a.key, "install", INSTALLED)),
         start: () => held(app, a.key, "start", { ok: STARTED, no: null }),
       });
 
@@ -99,8 +114,8 @@ const actions = host<App, Act, null, Snap>({
   },
   observe: (app) => ({
     sessions: {
-      s1: { phase: String(setupAgent("s1").value), last: setupAgent("s1").context.last },
-      s2: { phase: String(setupAgent("s2").value), last: setupAgent("s2").context.last },
+      s1: shownOf(setupAgent("s1")),
+      s2: shownOf(setupAgent("s2")),
     },
     pending: app.pending.map(({ key, step }) => ({ key, step })),
   }),
@@ -123,8 +138,12 @@ const failed = (how: How, no: string): LastAction => ({
 
 /** What settling `step` the way `how` says leaves the session showing. */
 const after = (state: State, key: Key, step: Step, how: How) => {
+  const { tracing } = state.sessions[key];
+
   const idle = (last: LastAction) => {
-    state.sessions[key] = { phase: "idle", last };
+    const started = last.outcome.kind === "started" ? last.outcome.sessionId : null;
+
+    state.sessions[key] = { phase: "idle", last, tracing: started ?? tracing };
   };
 
   if (step === "ask")
@@ -134,7 +153,7 @@ const after = (state: State, key: Key, step: Step, how: How) => {
     });
 
   if (step === "install" && how === "ok") {
-    state.sessions[key] = { phase: "starting", last: null };
+    state.sessions[key] = { phase: "starting", last: null, tracing };
     state.pending.push({ key, step: "start" });
 
     return undefined;
@@ -154,13 +173,18 @@ export default test<Act, State, { actions: typeof actions }>({
   maxSteps: 12,
   hosts: { actions },
   state: () => ({
-    sessions: { s1: { phase: "idle", last: null }, s2: { phase: "idle", last: null } },
+    sessions: {
+      s1: { phase: "idle", last: null, tracing: null },
+      s2: { phase: "idle", last: null, tracing: null },
+    },
     pending: [],
   }),
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = KEYS.flatMap((key) => [
-      choice<Act>({ op: "ask", key }, 3),
-      choice<Act>({ op: "setUp", key }, 3),
+      choice<Act>({ op: "ask", key, throwNow: false }, 3),
+      choice<Act>({ op: "setUp", key, throwNow: false }, 3),
+      choice<Act>({ op: "ask", key, throwNow: true }, 1),
+      choice<Act>({ op: "setUp", key, throwNow: true }, 1),
     ]);
 
     for (let index = 0; index < w.snapshots.actions.pending.length; index++)
@@ -174,11 +198,23 @@ export default test<Act, State, { actions: typeof actions }>({
       const [settled] = w.state.pending.splice(a.index, 1);
 
       if (settled !== undefined) after(w.state, settled.key, settled.step, a.how);
-    } else if (w.state.sessions[a.key].phase === "idle") {
-      const phase = a.op === "ask" ? "asking" : "installing";
+    } else {
+      const shown = w.state.sessions[a.key];
+      // A started setup is final: only an ask runs after it.
+      const runs = shown.phase === "idle" && (a.op === "ask" || shown.tracing === null);
+      const step = a.op === "ask" ? "ask" : "install";
 
-      w.state.sessions[a.key] = { phase, last: null };
-      w.state.pending.push({ key: a.key, step: a.op === "ask" ? "ask" : "install" });
+      if (runs && a.throwNow) {
+        w.state.sessions[a.key] = { ...shown, phase: "idle", last: null };
+        after(w.state, a.key, step, "throw");
+      } else if (runs) {
+        w.state.sessions[a.key] = {
+          phase: a.op === "ask" ? "asking" : "installing",
+          last: null,
+          tracing: shown.tracing,
+        };
+        w.state.pending.push({ key: a.key, step });
+      }
     }
 
     w.hosts.actions.send(a);

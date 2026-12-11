@@ -3,6 +3,7 @@
  * provides: the live IPC one by default, fixtures in previews and tests.
  */
 import type {
+  ConnectionState,
   LogRecord,
   SpanDetail,
   TraceDetail,
@@ -45,8 +46,8 @@ type Load<A, Api = TracesApi> = (api: Api, set: (next: Loaded<A>) => void) => ()
 /**
  * Reads again when `api`, `key` or `generation` changes (`key` names everything `load` reads);
  * an answer counts only for the key it was read for, so a new key reads as loading from its first
- * render, and a new api or generation keeps the last answer until the fresh one arrives. A null
- * `key` reads nothing.
+ * render, even one read before, and a new api or generation keeps the last answer until the fresh
+ * one arrives. A null `key` reads nothing.
  */
 export const useLoadedWith = <Api, A>(
   api: Api,
@@ -55,7 +56,14 @@ export const useLoadedWith = <Api, A>(
   generation: number | string = 0
 ): Loaded<A> => {
   const [state, setState] = useState<Answered<string, Loaded<A>> | null>(null);
+  const [readFor, setReadFor] = useState(key);
   const latest = useRef(load);
+
+  // A key change, to null too, drops the last answer, so coming back to a key reads it afresh.
+  if (readFor !== key) {
+    setReadFor(key);
+    setState(null);
+  }
 
   latest.current = load;
 
@@ -113,11 +121,11 @@ const useGrowth = (traceId: string | null, version: string | null) => {
 export const useConnectionOf = (hostKey: string) => {
   const epoch = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.epoch ?? 0);
 
-  const connected = useApp(
-    (s) => s.hosts.find((h) => h.key === hostKey)?.status.state === "connected"
+  const state = useApp(
+    (s): ConnectionState => s.hosts.find((h) => h.key === hostKey)?.status.state ?? "offline"
   );
 
-  return { epoch, connected };
+  return { epoch, state, connected: state === "connected" };
 };
 
 /**

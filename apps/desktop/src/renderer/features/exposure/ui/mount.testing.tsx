@@ -21,11 +21,16 @@ import { type RequestsApi, RequestsLayer } from "../../requests/index.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { ExposureMode } from "./ExposureMode.tsx";
 
-afterEach(() => {
-  cleanup();
-  resetViews();
-  resetProbes();
-});
+/**
+ * Unmounts and clears Exposure's app-wide stores after each test; call it at each test file's top,
+ * since a module's top-level hook binds only to the first file that imports it in one process.
+ */
+export const installExposureTeardown = () =>
+  afterEach(() => {
+    cleanup();
+    resetViews();
+    resetProbes();
+  });
 
 /** Ledger selected with no session chosen, as after picking the Workspace in its bar. */
 export const mount = (

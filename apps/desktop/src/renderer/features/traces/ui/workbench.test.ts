@@ -25,6 +25,8 @@ const SETUPS: ReadonlyArray<SetupState | null> = [
   { kind: "failed", error: ERROR },
   { kind: "empty", endpoint: null },
   { kind: "reconnecting", host: "Mac Studio" },
+  { kind: "offline", host: "Mac Studio" },
+  { kind: "needsAttention", host: "Mac Studio" },
   { kind: "unavailable", code: "E-PORT", message: "in use", owner: null },
 ];
 
@@ -38,11 +40,14 @@ const DOMAINS = {
   view: ["waterfall", "table", "map"],
 } satisfies { readonly [K in keyof WorkbenchInput]: ReadonlyArray<WorkbenchInput[K]> };
 
+/** States that say nothing of the checkout's traces: an open trace outranks them. */
+const UNKNOWN = ["failed", "loading", "reconnecting", "offline", "needsAttention"];
+
 /** Setup has the main panel: the checkout scope, and no open trace to give way to. */
 const setupHolds = (input: WorkbenchInput) =>
   !input.self &&
   input.setup !== null &&
-  !(input.traceId !== null && ["failed", "loading"].includes(input.setup.kind));
+  !(input.traceId !== null && UNKNOWN.includes(input.setup.kind));
 
 const traceOf = (input: WorkbenchInput) => {
   const view = workbenchOf(input);
@@ -92,6 +97,10 @@ test("with no trace open, 'none yet' shows exactly when the probe found none, in
 
     expect(NoTraceView.$is("NoneYet")(trace.none)).toBe(empty);
     expect(NoTraceView.$is("Reading")(trace.none)).toBe(input.probe.status === "loading");
+    expect(NoTraceView.$is("Failed")(trace.none)).toBe(input.probe.status === "failed");
+    expect(NoTraceView.$is("NotOpen")(trace.none)).toBe(
+      input.probe.status === "ready" && input.probe.value.traces.length > 0
+    );
 
     if (NoTraceView.$is("NoneYet")(trace.none)) expect(trace.none.self).toBe(input.self);
   });

@@ -43,13 +43,6 @@ export const startAgent = async (place: SetupPlace, prompt: string): Promise<Ses
   return started ? sessionId : null;
 };
 
-export type SetupProgress =
-  | { readonly kind: "idle" }
-  | { readonly kind: "installing" }
-  | { readonly kind: "starting" }
-  | { readonly kind: "started"; readonly sessionId: SessionId }
-  | { readonly kind: "failed"; readonly message: string; readonly fix: string | null };
-
 /** Set up tracing's steps: install the Daemon's bundled skill for the session's Harness, then start. */
 export const setUpSteps = (place: SetupPlace): SetUpSteps => ({
   install: async () => {
@@ -64,33 +57,6 @@ export const setUpSteps = (place: SetupPlace): SetUpSteps => ({
   },
   start: () => startAgent(place, SETUP_PROMPT),
 });
-
-/** The steps in order, each reported; Requests' no-spans state runs it outside setup's machine. */
-export const setUpTracing = async (
-  place: SetupPlace,
-  report: (progress: SetupProgress) => void
-): Promise<void> => {
-  const steps = setUpSteps(place);
-
-  report({ kind: "installing" });
-  const installed = await steps.install();
-
-  if (!installed.ok)
-    return report({ kind: "failed", message: installed.message, fix: installed.fix });
-
-  report({ kind: "starting" });
-  const sessionId = await steps.start();
-
-  report(
-    sessionId === null
-      ? {
-          kind: "failed",
-          message: "The skill is installed, but the agent session didn't start",
-          fix: null,
-        }
-      : { kind: "started", sessionId }
-  );
-};
 
 export type Asked =
   | { readonly kind: "steered" | "sent" | "started"; readonly sessionId: SessionId }

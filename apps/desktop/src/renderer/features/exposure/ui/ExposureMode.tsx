@@ -223,7 +223,7 @@ const ServicePanel = ({
   const actions = useActions(at);
   const probe = useProbeView(scene, service);
   const run = useRunProbe(scene, service);
-  const onProbe = hasRoutes && ProbeView.$is("Ready")(probe) ? run : null;
+  const onProbe = ProbeView.$is("Ready")(probe) ? run : null;
 
   useProbeKey(onProbe);
 
@@ -232,7 +232,7 @@ const ServicePanel = ({
       <PanelHeader
         at={at}
         service={service}
-        probe={hasRoutes ? probe : ProbeView.Off({ reason: "no-origin" })}
+        probe={probe}
         onProbe={onProbe}
         switching={!scene.current}
       />

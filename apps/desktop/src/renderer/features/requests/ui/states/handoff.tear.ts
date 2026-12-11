@@ -1,23 +1,23 @@
 /**
  * Tear model for Requests' agent hand-offs (08-3, ADR 0143): the ask and the tracing setup clicked
- * twice in one round, the cards unmounted and shown again, and replies landing in any order.
+ * twice in one round, from Requests or Traces, the cards unmounted and shown again, and replies
+ * landing, refused or thrown in any order.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { SessionId } from "@polaris/protocol";
 import { placementOf } from "../../../traces/model/agentSetup.ts";
 import { fixtureAppState, HOST } from "../../../traces/preview/appState.ts";
 import { FIXTURE_SESSION } from "../../../traces/preview/fixtures.ts";
-import type { Asked, SetupPlace, SetupProgress } from "../../../traces/ui/setup/actions.ts";
+import type { Asked, SetupPlace } from "../../../traces/ui/setup/actions.ts";
 import {
-  askFacts,
-  askViewOf,
-  AskLine,
-  canSetUpTracing,
-  resetHandoffs,
-  runAsk,
-  runTracingSetup,
-  tracingSetup,
-} from "./handoff.ts";
+  type Installed,
+  runSetUp,
+  setupAgent,
+  setupAgentKey,
+  setupInputOf,
+} from "../../../traces/ui/setup/agentActions.ts";
+import { noSpansLineOf, SetUpLine, setupAgentViewOf } from "../../../traces/ui/setup/agentView.ts";
+import { askFacts, askViewOf, AskLine, resetHandoffs, runAsk } from "./handoff.ts";
 
 const AT = { hostKey: HOST, sessionId: FIXTURE_SESSION };
 
@@ -42,10 +42,13 @@ interface AskCall {
   done: Promise<unknown>;
 }
 
+type How = "ok" | "no" | "throw";
+
+/** A setup step out: install, then start, each settled by the model. */
 interface SetupCall {
-  readonly report: (progress: SetupProgress) => void;
-  readonly finish: () => void;
-  readonly done: Promise<void>;
+  step: "install" | "installed" | "start";
+  settle: (how: How) => void;
+  done: Promise<void>;
 }
 
 interface App {
@@ -70,9 +73,9 @@ const handedOff = (kind: Asked["kind"] | null) =>
 type Act =
   | { readonly op: "ask"; readonly stale: boolean }
   | { readonly op: "answerAsk"; readonly kind: Asked["kind"] }
-  | { readonly op: "setUp"; readonly stale: boolean }
-  | { readonly op: "install"; readonly ok: boolean }
-  | { readonly op: "start"; readonly ok: boolean }
+  | { readonly op: "setUp"; readonly stale: boolean; readonly from: "requests" | "traces" }
+  | { readonly op: "install"; readonly how: How }
+  | { readonly op: "start"; readonly how: How }
   | { readonly op: "hide" }
   | { readonly op: "show" };
 
@@ -122,54 +125,65 @@ const answerAsk = async (app: App, kind: Asked["kind"]) => {
   app.lastAsked = kind;
 };
 
-const setUp = (app: App, stale: boolean) => {
-  if (!app.shown || (!stale && !canSetUpTracing(tracingSetup(AT).value, true))) return;
-  let report: SetupCall["report"] = () => undefined;
-  let finish: () => void = () => undefined;
-  let ran = false;
+/** Requests' no-spans card and Traces' setup card read one store on one key (08-3, 15-5). */
+const KEY = setupAgentKey(AT.hostKey, AT.sessionId);
 
-  const done = runTracingSetup(AT, app.place, (_place, r) => {
-    ran = true;
-    app.setupCalls++;
-    report = r;
-    r({ kind: "installing" });
+const setupView = () => setupAgentViewOf(setupInputOf(setupAgent(KEY), "start"));
 
-    return new Promise<void>((f) => (finish = f));
+const BOOM = new Error("boom");
+
+const held = <A>(call: SetupCall, step: "install" | "start", answers: Record<"ok" | "no", A>) =>
+  new Promise<A>((resolve, reject) => {
+    call.step = step;
+    call.settle = (how) => (how === "throw" ? reject(BOOM) : resolve(answers[how]));
   });
 
-  if (ran) app.setups.push({ report: (p) => report(p), finish: () => finish(), done });
+const INSTALLED: Record<"ok" | "no", Installed> = {
+  ok: { ok: true },
+  no: { ok: false, message: "No skill", fix: null },
 };
 
-const settle = async (app: App, progress: SetupProgress) => {
-  const call = app.setups.shift();
-
-  if (call === undefined) return;
-  call.report(progress);
-  call.finish();
-  await call.done;
+/** Lets the runner reach its next await. */
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
 };
 
-const install = async (app: App, ok: boolean) => {
+/** Either card's button; `from` only names which, since both run the same setup. */
+const setUp = (app: App, stale: boolean) => {
+  if (!app.shown || (!stale && !setupView().canSetUp)) return;
+  const call: SetupCall = { step: "install", settle: () => undefined, done: Promise.resolve() };
+  let ran = false;
+
+  call.done = runSetUp(KEY, {
+    install: () => {
+      ran = true;
+      app.setupCalls++;
+
+      return held(call, "install", INSTALLED);
+    },
+    start: () => held(call, "start", { ok: STARTED, no: null }),
+  });
+
+  if (ran) app.setups.push(call);
+};
+
+const settle = async (app: App, step: "install" | "start", how: How) => {
   const call = app.setups[0];
 
-  if (call === undefined || app.installed >= app.setupCalls) return;
+  if (call === undefined || call.step !== step) return;
+  // Taken at once, so a second settle in the same round finds nothing to settle.
+  const ends = step === "start" || how !== "ok";
 
-  if (!ok) return settle(app, { kind: "failed", message: "No skill", fix: null });
-  app.installed++;
-  call.report({ kind: "starting" });
-};
+  if (ends) app.setups.shift();
+  else call.step = "installed";
 
-const start = async (app: App, ok: boolean) => {
-  if (app.setups[0] === undefined || app.installed < app.setupCalls) return;
+  if (step === "start" && how === "ok") app.started++;
 
-  if (ok) app.started++;
+  if (step === "install" && how === "ok") app.installed++;
 
-  await settle(
-    app,
-    ok
-      ? { kind: "started", sessionId: STARTED }
-      : { kind: "failed", message: "No session", fix: null }
-  );
+  call.settle(how);
+  await flush();
+  await (ends ? call.done : undefined);
 };
 
 const handoffHost = host<App, Act, null, Snap>({
@@ -201,10 +215,8 @@ const handoffHost = host<App, Act, null, Snap>({
         setUp(app, a.stale);
         break;
       case "install":
-        await install(app, a.ok);
-        break;
       case "start":
-        await start(app, a.ok);
+        await settle(app, a.op, a.how);
         break;
       case "hide":
         app.shown = false;
@@ -218,7 +230,9 @@ const handoffHost = host<App, Act, null, Snap>({
   },
   observe: (app) => {
     const view = askViewOf(askFacts(AT), true);
-    const setup = tracingSetup(AT);
+    const snapshot = setupAgent(KEY);
+    const line = noSpansLineOf(setupInputOf(snapshot, "start"));
+    const ended = SetUpLine.$is("Ended")(line) ? line.outcome : null;
 
     return {
       asksOut: app.asks.length,
@@ -226,9 +240,9 @@ const handoffHost = host<App, Act, null, Snap>({
       askLine: view.line._tag,
       canAsk: view.canAsk,
       lastAsked: app.lastAsked,
-      setup: setup.value,
-      session: setup.context.sessionId,
-      canSetUp: canSetUpTracing(setup.value, true),
+      setup: String(snapshot.value),
+      session: ended?.kind === "started" ? ended.sessionId : null,
+      canSetUp: setupView().canSetUp,
       setupCalls: app.setupCalls,
       started: app.started,
       askedAgain: app.askedAgain,
@@ -241,7 +255,9 @@ const handoffHost = host<App, Act, null, Snap>({
     }
 
     for (const call of app.setups.splice(0)) {
-      call.finish();
+      call.settle("no");
+      await flush();
+      call.settle("no");
       await call.done;
     }
 
@@ -263,8 +279,10 @@ export default test<Act, Record<never, never>, { handoff: typeof handoffHost }>(
     const out: Choice<Act>[] = [
       choice<Act>({ op: "ask", stale: false }, 3),
       choice<Act>({ op: "ask", stale: true }, 1),
-      choice<Act>({ op: "setUp", stale: false }, 3),
-      choice<Act>({ op: "setUp", stale: true }, 1),
+      choice<Act>({ op: "setUp", stale: false, from: "requests" }, 2),
+      choice<Act>({ op: "setUp", stale: false, from: "traces" }, 2),
+      choice<Act>({ op: "setUp", stale: true, from: "requests" }, 1),
+      choice<Act>({ op: "setUp", stale: true, from: "traces" }, 1),
       choice<Act>({ op: "hide" }, 1),
       choice<Act>({ op: "show" }, 2),
     ];
@@ -273,9 +291,9 @@ export default test<Act, Record<never, never>, { handoff: typeof handoffHost }>(
       for (const kind of ASKED) out.push(choice<Act>({ op: "answerAsk", kind }, 1));
 
     if (s.setupsOut > 0)
-      for (const ok of [true, false]) {
-        out.push(choice<Act>({ op: "install", ok }, 2));
-        out.push(choice<Act>({ op: "start", ok }, 2));
+      for (const how of ["ok", "no", "throw"] as const) {
+        out.push(choice<Act>({ op: "install", how }, how === "ok" ? 2 : 1));
+        out.push(choice<Act>({ op: "start", how }, how === "ok" ? 2 : 1));
       }
 
     return out;
@@ -298,5 +316,7 @@ export default test<Act, Record<never, never>, { handoff: typeof handoffHost }>(
     expect(s.started <= 1, "one-tracing-session").toEqual(true);
     expect(s.session, "link-to-the-started-session").toEqual(s.started === 1 ? STARTED : null);
     expect(s.canSetUp, "setup-offered-until-started").toEqual(s.setupsOut === 0 && s.started === 0);
+    // A step that refuses or throws ends the setup; it never stays installing or starting.
+    expect(s.setup !== "idle", "running-only-while-a-step-is-out").toEqual(s.setupsOut === 1);
   },
 });

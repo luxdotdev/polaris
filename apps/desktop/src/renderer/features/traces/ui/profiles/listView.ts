@@ -95,7 +95,9 @@ const actionsOf = (input: ProfileListInput, recorded: boolean): ProfileActions =
   TargetRead.$match(input.target, {
     Found: ({ target }) => ProfileActions.Buttons({ target }),
     Failed: ({ error }) =>
-      recorded ? ProfileActions.Nothing() : ProfileActions.TargetFailed({ error }),
+      input.snapshot.status !== "ready" || recorded
+        ? ProfileActions.Nothing()
+        : ProfileActions.TargetFailed({ error }),
     Reading: () => ProfileActions.Nothing(),
     None: () => ProfileActions.Nothing(),
   });

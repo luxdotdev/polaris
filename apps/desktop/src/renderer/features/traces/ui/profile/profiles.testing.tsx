@@ -2,10 +2,11 @@
  * Traces' Profile slots (sidebar, trace bar, waterfall, span panel, profile panel) as TracesMode
  * lays them out, for one Agent Session, on a ProfilesApi the test can watch, end and stall.
  */
+import type { ConnectionState } from "@polaris/protocol";
 import "../../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../../app/slots.tsx";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@polaris/ui";
 import { createStore } from "zustand/vanilla";
 import type { HostView, IpcError } from "../../../../../shared/api.ts";
@@ -17,11 +18,15 @@ import { DataLayer } from "../../../data/data/hooks.tsx";
 import { fixtureDataApi } from "../../../data/preview/fixtureApi.ts";
 import type { TracesApi } from "../../data/api.ts";
 import { TracesLayer, useTraces } from "../../data/hooks.tsx";
-import { useMainView } from "../../model/mainView.ts";
+import { setMainView, useMainView } from "../../model/mainView.ts";
 import { ProfilesLayer } from "../../data/profiles.tsx";
 import type { ProfileSnapshots, ProfilesApi } from "../../data/profilesApi.ts";
 import { resetRestarts } from "../../model/profile/restarts.ts";
-import { selectProfile } from "../../model/profile/store.ts";
+import {
+  selectProfile,
+  setProfileFocused,
+  setProfileMaximized,
+} from "../../model/profile/store.ts";
 import type { TracesSessionKey } from "../../model/session.ts";
 import { selectTrace, useTracesSelection } from "../../model/store.ts";
 import { fixtureAppState, HOST, host } from "../../preview/appState.ts";
@@ -42,7 +47,7 @@ export const AT: TracesSessionKey = { hostKey: HOST, sessionId: FIXTURE_SESSION 
 export const LEDGER_PID = Number(fixturePid("ledger-api"));
 
 /** The fixture Host in another Connection State or epoch. */
-export const hostIn = (state: "connected" | "reconnecting", epoch: number): HostView => {
+export const hostIn = (state: ConnectionState, epoch: number): HostView => {
   if (host.status.state !== "connected") throw new Error("the fixture Host is connected");
   const status = { ...host.status, epoch };
 
@@ -180,6 +185,19 @@ export const mountProfiles = ({
   );
 
   return { at: AT, store, navigation, commands };
+};
+
+/** A test's teardown: unmounts, then clears the session's stores, which outlive this file. */
+export const resetProfilesTest = () => {
+  cleanup();
+  act(() => {
+    resetRestarts();
+    selectTrace(AT, null);
+    selectProfile(AT, null);
+    setProfileMaximized(AT, false);
+    setProfileFocused(AT, false);
+    setMainView(AT, "waterfall");
+  });
 };
 
 export const openProfilesTab = async () => {

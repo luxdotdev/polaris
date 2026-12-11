@@ -41,7 +41,8 @@ export const traceListOf = ({ answer, last }: TraceListInput): TraceListView => 
       ? listOf(last, answer.error)
       : TraceListView.Failed({ error: answer.error });
 
-  return last === null ? TraceListView.Reading() : listOf(last, null);
+  // An empty last list says nothing of the filter being read; only rows are worth keeping.
+  return last !== null && last.traces.length > 0 ? listOf(last, null) : TraceListView.Reading();
 };
 
 const NONE_LISTED: ReadonlyArray<TraceSummary> = [];

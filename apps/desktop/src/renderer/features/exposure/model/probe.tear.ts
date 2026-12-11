@@ -1,7 +1,8 @@
 /**
  * Tear model for probing a Service (06-8, ADR 0143): ⌘↵ twice in one round, replies out of order,
  * the environment switched and the Host dropped or back on a new epoch between a probe and its
- * reply. The model, not the store, says which call each view may speak for.
+ * reply, a stale click past the panel's gate, and a call that throws before it returns. The model,
+ * not the store, says which call each view may speak for.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { type ExposureService, SessionId, WorkspaceId } from "@polaris/protocol";
@@ -56,7 +57,7 @@ interface App {
 }
 
 type Act =
-  | { readonly op: "probe" }
+  | { readonly op: "probe"; readonly stale: boolean; readonly throwNow: boolean }
   | { readonly op: "switch"; readonly env: Env }
   | { readonly op: "away" }
   | { readonly op: "back" }
@@ -92,18 +93,33 @@ const viewOf = (app: App) => {
     away: scene.away,
     current: scene.current,
     hasOrigin: true,
+    hasRoutes: true,
   });
 };
 
-const probe = (app: App) => {
+/** `stale`: a click from a render before the last change, so the panel's gate is skipped. */
+const probe = async (app: App, stale: boolean, throwNow: boolean) => {
   // The panel offers the probe only when its view is Ready, as ⌘↵ and the button do.
-  if (!ProbeView.$is("Ready")(viewOf(app))) return;
+  if (!stale && !ProbeView.$is("Ready")(viewOf(app))) return;
   const target = targetOf(sceneOf(app), SERVICE.id);
+  const key = hereOf(app);
   let resolve: Call["resolve"] = () => undefined;
+  let ran = false;
 
-  const done = runProbe(target, SERVICE, () => new Promise((r) => (resolve = r)));
+  const done = runProbe(target, SERVICE, () => {
+    ran = true;
 
-  app.calls.push({ key: hereOf(app), resolve: (r) => resolve(r), done });
+    if (throwNow) throw new Error("bridge gone");
+
+    return new Promise((r) => (resolve = r));
+  });
+
+  if (!ran) return;
+
+  if (throwNow) {
+    await done;
+    app.refused.set(key, true);
+  } else app.calls.push({ key, resolve: (r) => resolve(r), done });
 };
 
 const answer = async (app: App, index: number, ok: boolean) => {
@@ -124,7 +140,7 @@ const probeHost = host<App, Act, null, Snap>({
   async act(app, a) {
     switch (a.op) {
       case "probe":
-        probe(app);
+        await probe(app, a.stale, a.throwNow);
         break;
       case "switch":
         app.env = a.env;
@@ -174,7 +190,9 @@ export default test<Act, Record<never, never>, { probe: typeof probeHost }>({
   state: () => ({}),
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = [
-      choice<Act>({ op: "probe" }, 4),
+      choice<Act>({ op: "probe", stale: false, throwNow: false }, 4),
+      choice<Act>({ op: "probe", stale: true, throwNow: false }, 1),
+      choice<Act>({ op: "probe", stale: false, throwNow: true }, 1),
       choice<Act>({ op: "switch", env: "none" }, 1),
       choice<Act>({ op: "switch", env: "staging" }, 1),
       choice<Act>({ op: "away" }, 1),
