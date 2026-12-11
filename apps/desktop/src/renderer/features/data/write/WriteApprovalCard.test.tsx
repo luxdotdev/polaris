@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type ApprovalRequest, SessionId } from "@polaris/protocol";
 import { Toaster } from "@polaris/ui";
 import { Predicate } from "effect";
@@ -20,6 +20,7 @@ import {
 } from "../preview/writeFixtures.ts";
 import { answers } from "./answer.ts";
 import { type DataWrite, writeName } from "./model.ts";
+import { seeWrites } from "./seen.testing.tsx";
 import { WriteApprovalCard } from "./WriteApprovalCard.tsx";
 
 let bridge: FakeBridge;
@@ -57,6 +58,8 @@ const decisions = () =>
     );
 
 test("Run sends one Allow, never remembered, and the card collapses to what ran", async () => {
+  const unsee = seeWrites();
+
   render(card(fixtureWriteApproval()));
 
   expect(screen.getByTestId("data-write-kicker").textContent).toBe(
@@ -66,6 +69,7 @@ test("Run sends one Allow, never remembered, and the card collapses to what ran"
 
   await waitFor(() => expect(decisions()).toEqual([Decisions.Allow({ remember: false })]));
   expect(screen.getByTestId("data-write-settled").textContent).toBe("Allowed 214-row update");
+  unsee();
 });
 
 test("Deny needs a reason, and the reason is what the agent gets", async () => {
@@ -297,15 +301,69 @@ test("another owner's visible write cannot authorize a write with the same reque
   expect(decisions()).toEqual([]);
 });
 
-test("⌘↵ in a card in view runs it", async () => {
+/** The card's own Run: its button, or ⌘↵ in it. */
+const PRESSES = [
+  ["Run", () => fireEvent.click(screen.getByTestId("data-write-run"))],
+  [
+    "⌘↵",
+    () => fireEvent.keyDown(screen.getByTestId("data-write-run"), { key: "Enter", metaKey: true }),
+  ],
+] as const;
+
+test.each(PRESSES)("%s in a card in view runs it", async (_press, press) => {
+  const unsee = seeWrites();
   const request = fixtureWriteApproval();
 
   inConversation(request);
   layOut({ statement: [40, 260], run: [500, 548] });
-  fireEvent.keyDown(screen.getByTestId("data-write-run"), { key: "Enter", metaKey: true });
+  press();
 
   await waitFor(() => expect(decisions()).toEqual([Decisions.Allow({ remember: false })]));
+  unsee();
 });
+
+const COVER = document.createElement("div");
+
+describe.each(PRESSES)(
+  "the card's own %s sends nothing unseen, and shows the card (V-392)",
+  (_p, press) => {
+    test.each([
+      ["the SQL and dry run scrolled above, the Run row in view", "scrolled"],
+      ["a popover over the card, all of it in view", "covered"],
+    ] as const)("%s", async (_case, how) => {
+      const unsee = seeWrites();
+      const request = fixtureWriteApproval();
+      let scrolled = false;
+
+      inConversation(request);
+      layOut(
+        how === "scrolled"
+          ? { statement: [-400, -100], run: [540, 590] }
+          : { statement: [40, 260], run: [500, 548] }
+      );
+
+      if (how === "covered")
+        Object.defineProperty(document, "elementFromPoint", {
+          configurable: true,
+          value: () => COVER,
+        });
+      screen.getByTestId("data-write").scrollIntoView = () => {
+        scrolled = true;
+      };
+
+      try {
+        press();
+        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+        expect(decisions()).toEqual([]);
+        expect(scrolled).toBe(true);
+        expect(screen.getByTestId("data-write-run").hasAttribute("disabled")).toBe(false);
+      } finally {
+        unsee();
+      }
+    });
+  }
+);
 
 test("⌘↵ in a card scrolled out of view runs nothing and brings its top into view", async () => {
   const request = fixtureWriteApproval();

@@ -14,15 +14,21 @@ import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
 import { answers } from "./answer.ts";
 import { askDenyReason, denyStore, openDeny } from "./deny.ts";
 import type { DataWrite } from "./model.ts";
+import { seeWrites } from "./seen.testing.tsx";
 import { WriteApprovalCard } from "./WriteApprovalCard.tsx";
 
 let bridge: FakeBridge;
 
+let unsee: () => void;
+
 beforeEach(() => {
   bridge = installFakeBridge();
+  // Every card here is in front of the user, so Run may send (V-392).
+  unsee = seeWrites();
 });
 
 afterEach(() => {
+  unsee();
   cleanup();
   standInBridge(null);
   answers.clear();

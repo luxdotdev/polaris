@@ -80,10 +80,16 @@ const forOnce = (decision: ApprovalDecision): ApprovalDecision =>
     ? Decisions.Allow({ ...decision, remember: false })
     : decision;
 
+const unseenWrite = (key: string, request: ApprovalRequest, decision: ApprovalDecision) =>
+  request.dataWrite !== undefined &&
+  Predicate.isTagged(decision, "Allow") &&
+  !isApprovalOnScreen(key);
+
 /**
  * Answers `request` on its own session (a Polaris Subagent's, when its parent shows it),
  * recording a Data Source Approval's decision for every view of it. Sends nothing, and is false,
- * while that request's answer is in flight or taken; `auto` is an answer sent for the user, once.
+ * while that request's answer is in flight or taken, or for a write's Allow while its card isn't
+ * seen; `auto` is an answer sent for the user, once.
  */
 export const decide = async (
   { hostKey, request }: ApprovalTarget,
@@ -92,6 +98,13 @@ export const decide = async (
 ) => {
   const key = hostApprovalKey(hostKey, request);
   const decision = auto ? forOnce(asked) : asked;
+
+  // A write runs only while its card is seen, from any path (V-392); else the card shows.
+  if (unseenWrite(key, request, decision)) {
+    revealApproval(key);
+
+    return false;
+  }
 
   if (!noteDecision(key, request, decision, auto)) return false;
 

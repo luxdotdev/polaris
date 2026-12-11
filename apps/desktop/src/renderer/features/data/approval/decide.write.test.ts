@@ -10,14 +10,20 @@ import { standInBridge } from "../../bridge.ts";
 import { decide } from "../../needs-you/respond.ts";
 import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
 import { answerWrite, forgetAnswer } from "../write/answer.ts";
+import { mountWrite, seeWrites } from "../write/seen.testing.tsx";
+import { cleanup } from "@testing-library/react";
 import { clearDecisions } from "./decide.ts";
 
 let bridge: FakeBridge;
 
 let replies: Array<(ok: boolean) => void>;
 
+let unsee: () => void;
+
 beforeEach(() => {
   bridge = installFakeBridge();
+  // The write's card is in front of the user, so its Allow may send from any path (V-392).
+  unsee = seeWrites();
   replies = [];
   bridge.answer(
     "dispatch",
@@ -35,6 +41,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  unsee();
+  cleanup();
   standInBridge(null);
   clearDecisions();
 });
@@ -73,6 +81,8 @@ test.each([
   ["a hover card's Approve, then a shortcut's", fromElsewhere, ALLOW, fromElsewhere, ALLOW],
 ] as const)("%s: only the first is sent", async (_case, first, a, second, b) => {
   const request = fixtureWriteApproval(undefined, { id: `race-${a._tag}-${b._tag}` });
+
+  mountWrite("local", request);
   const one = first(request, a);
   const two = second(request, b);
 
@@ -87,6 +97,8 @@ test.each([
 
 test("once the first answer is refused, the user's next one is sent", async () => {
   const request = fixtureWriteApproval(undefined, { id: "race-refused" });
+
+  mountWrite("local", request);
   const one = fromElsewhere(request, ALLOW);
 
   await tick();
