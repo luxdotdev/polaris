@@ -14,6 +14,7 @@ import { standInBridge } from "../bridge.ts";
 import { bars } from "./bar.ts";
 import { BrowserPane } from "./BrowserPane.tsx";
 import { useBrowserFeed } from "./feed.ts";
+import { clearBrowserUi } from "./state.ts";
 
 // SAFETY: test ids.
 const A = "tab-a" as BrowserTabId;
@@ -53,6 +54,7 @@ afterEach(async () => {
   });
   cleanup();
   bars.clear();
+  clearBrowserUi();
   standInBridge(null);
 });
 
