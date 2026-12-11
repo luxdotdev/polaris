@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import type { Capability } from "@polaris/protocol";
+import { type Capability, HARNESS_CATALOGUE } from "@polaris/protocol";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -37,7 +37,21 @@ const CLAUDE: Availability = {
   ],
 };
 
-const NONE: Availability = { harnesses: [], checkedAt: "2026-12-11T00:00:00.000Z" };
+/** What a real Daemon answers with nothing installed: every catalogue Harness, not installed. */
+const NONE: Availability = {
+  checkedAt: "2026-12-11T00:00:00.000Z",
+  harnesses: HARNESS_CATALOGUE.map((entry) => ({
+    harness: entry.kind,
+    status: "not-installed" as const,
+    version: null,
+    minVersion: entry.minVersion,
+    olderThanTested: null,
+    detail: null,
+    signInArgv: null,
+    signInKind: null,
+    permissionModes: [],
+  })),
+};
 
 const local = (
   state: HostView["status"]["state"],
@@ -75,6 +89,7 @@ const mount = async (hosts: ReadonlyArray<HostView>, sshHosts: ReadonlyArray<str
   const store: StoreApi<AppState> = createStore<AppState>(() => ({
     ...initialState,
     hosts: [...hosts],
+    hostsListed: true,
   }));
 
   const connection: Connection = {
@@ -183,5 +198,11 @@ describe("The Welcome's 'Found on this Mac' (07-7)", () => {
 
     await answer({ ok: true, value: NONE });
     expect(found(screen)).toContain("Looking");
+  });
+
+  test("with no local Host (a Windows PC) it says it couldn't look instead of looking forever", async () => {
+    const { screen } = await mount([hostView("studio", "connected")], []);
+
+    expect(found(screen)).toContain("Couldn't check");
   });
 });

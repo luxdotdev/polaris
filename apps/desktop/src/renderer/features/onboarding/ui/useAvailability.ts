@@ -19,6 +19,7 @@ const OPTIONS = { sameSubject };
 
 export const useHarnessCheck = (hostKey: string): HarnessCheck => {
   const host = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status);
+  const listed = useApp((s) => s.hostsListed);
   const connected = host?.state === "connected";
   const canAsk = host?.capabilities.includes("harness.availability") ?? false;
   const epoch = host?.epoch ?? 0;
@@ -49,6 +50,8 @@ export const useHarnessCheck = (hostKey: string): HarnessCheck => {
       live = false;
     };
   }, [connected, canAsk, asking, attempt, hostKey, epoch]);
+
+  if (listed && host === undefined) return "no-host";
 
   if (connected && !canAsk) return "unsupported";
 

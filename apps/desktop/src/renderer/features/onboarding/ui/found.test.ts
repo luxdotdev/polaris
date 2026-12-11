@@ -1,3 +1,4 @@
+import { HARNESS_CATALOGUE } from "@polaris/protocol";
 import { RefusableView } from "@polaris/view-state";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
@@ -22,7 +23,21 @@ const SOME: Availability = {
   ],
 };
 
-const NONE: Availability = { harnesses: [], checkedAt: "2026-12-11T00:00:00.000Z" };
+/** What a real Daemon answers with nothing installed: every catalogue Harness, not installed. */
+const NONE: Availability = {
+  checkedAt: "2026-12-11T00:00:00.000Z",
+  harnesses: HARNESS_CATALOGUE.map((entry) => ({
+    harness: entry.kind,
+    status: "not-installed" as const,
+    version: null,
+    minVersion: entry.minVersion,
+    olderThanTested: null,
+    detail: null,
+    signInArgv: null,
+    signInKind: null,
+    permissionModes: [],
+  })),
+};
 
 const ANSWERS = {
   none: Option.none<Availability>(),
@@ -91,4 +106,30 @@ test("a found answer carries the ssh hosts it was read with", () => {
   const view = foundOf({ check: RefusableView.Ready({ value: SOME }), sshHosts: 3 });
 
   expect(view).toEqual(Found.Found({ availability: SOME, sshHosts: 3 }));
+});
+
+test("an away check keeps the last answer and the ssh hosts it was read with", () => {
+  forEveryCombination(
+    { connection: ["reconnecting", "offline"] as const, sshHosts: [null, 0, 3] },
+    ({ connection, sshHosts }) => {
+      const check = RefusableView.Away({ connection, last: Option.some(SOME) });
+
+      expect(foundOf({ check, sshHosts })).toEqual(Found.Found({ availability: SOME, sshHosts }));
+    }
+  );
+});
+
+test("a check that couldn't look keeps the ssh hosts for the footer", () => {
+  forEveryCombination(
+    {
+      kind: ["empty", "failed", "refused", "unsupported", "no-host"] as const,
+      sshHosts: [null, 4],
+    },
+    ({ kind, sshHosts }) => {
+      const check: HarnessCheck =
+        kind === "no-host" ? "no-host" : (checkOf(kind, "offline", "none") ?? "unsupported");
+
+      expect(foundOf({ check, sshHosts })).toEqual(Found.CouldNotLook({ sshHosts }));
+    }
+  );
 });
