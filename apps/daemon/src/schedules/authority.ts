@@ -164,12 +164,19 @@ export const scheduleVisible = (model: ReadModel, schedule: Schedule, by: Actor)
   );
 };
 
-/** A Schedule an agent changes may not fire with more than that agent holds now. */
-const exceedsRefusal = (model: ReadModel, schedule: Schedule, caller: AgentSession) => {
+/** A Schedule an agent sends may not fire with more than that agent holds now; pausing only narrows it. */
+const exceedsRefusal = (
+  model: ReadModel,
+  schedule: Schedule,
+  caller: AgentSession,
+  action: ScheduleAction
+) => {
   const { authority } = schedule;
 
   if (!ScheduleAuthority.guards.Agent(authority))
     return "Only the user can change the user's own Schedules.";
+
+  if (!SENDS.has(action)) return null;
 
   if (modeRank(authority.permissionMode) > modeRank(caller.permissionMode))
     return `This Schedule fires in ${authority.permissionMode}, above this session's ${caller.permissionMode}.`;
@@ -219,11 +226,10 @@ const ownerOf = (model: ReadModel, session: AgentSession): ScheduleOwner => {
 /** Change, resume and run now send a Schedule's message; pause and cancel only narrow it. */
 const SENDS: ReadonlySet<ScheduleAction> = new Set(["change", "resume", "runNow"]);
 
-/** Seen through the Workspace Grant: another Starter chain's Turn into its own session. */
-const foreignOwnSession = (model: ReadModel, schedule: Schedule, caller: AgentSession) =>
-  Predicate.isTagged(schedule.target, "OwnSession") && !madeInChainOf(model, schedule, caller.id);
+export const FOREIGN_CHAIN_REFUSAL =
+  "Another session's Starter chain made this Schedule: only that chain, or the user, can change, resume or run it. Pause or cancel it instead.";
 
-/** What only the session that made it, or the user, may do to a Schedule. */
+/** Outside the maker's Starter chain, even with the Workspace Grant, a session only pauses or cancels. */
 const ownerOnlyRefusal = (
   model: ReadModel,
   schedule: Schedule,
@@ -232,8 +238,7 @@ const ownerOnlyRefusal = (
 ) => {
   if (!SENDS.has(action)) return null;
 
-  if (foreignOwnSession(model, schedule, caller))
-    return "This Schedule sends Turns into another session: only the session that made it, or the user, can change, resume or run it. Pause or cancel it instead.";
+  if (!madeInChainOf(model, schedule, caller.id)) return FOREIGN_CHAIN_REFUSAL;
 
   return action !== "change" && schedule.state === "paused" && schedule.pauseReason === "user"
     ? "The user paused this Schedule: only the user can resume or run it."
@@ -248,7 +253,7 @@ const actionRefusal = (
   change: ScheduleChange | undefined
 ) =>
   ownerOnlyRefusal(model, schedule, caller, action) ??
-  exceedsRefusal(model, schedule, caller) ??
+  exceedsRefusal(model, schedule, caller, action) ??
   (change?.target === undefined
     ? null
     : scheduleTargetRefusal(model, caller, schedule.workspaceId, change.target));

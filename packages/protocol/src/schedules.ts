@@ -316,12 +316,12 @@ export class ScheduleTooOften extends Schema.TaggedError<ScheduleTooOften>()("Sc
   }
 }
 
-/** `E-SCHEDULE-LIMIT`: the caller's Starter chain already holds `limit` active Schedules. */
+/** `E-SCHEDULE-LIMIT`: the caller's Starter chain already holds `limit` active or paused Schedules. */
 export class ScheduleLimit extends Schema.TaggedError<ScheduleLimit>()("ScheduleLimit", {
   limit: Schema.Int,
 }) {
   override get message(): string {
-    return `This session and its Starters already have ${this.limit} active Schedules.`;
+    return `This session and its Starters already have ${this.limit} active or paused Schedules.`;
   }
 }
 
@@ -353,7 +353,7 @@ export const SCHEDULE_AGENT_LIMIT_KEY = "schedules.agentLimit";
 
 export const ScheduleAgentLimit = setting(nonNegativeInt, {
   description:
-    "Most active Schedules the agents of one Starter chain may hold; the user's own are not counted. Only the user can change it.",
+    "Most active or paused Schedules the agents of one Starter chain may hold; the user's own are not counted. Only the user can change it.",
   default: DEFAULT_SCHEDULE_AGENT_LIMIT,
   userOnly: true,
 });

@@ -34,7 +34,8 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 ## Firing
 
 - A NewSession Schedule starts an Agent Session with its saved start options and Starter
-  `Schedule`; it spends only the Schedule's own running limit. If any session the Schedule
+  `Schedule`; it spends the running budget its maker's chain's Schedules share, not the maker's
+  own start budget. If any session the Schedule
   started is still Working, the occurrence is skipped as `overlap`.
 - Before a firing is sent and again inside the Engine commit that starts or queues its Turn, the
   scheduler checks the Schedule is unchanged (and, for the rule's own firing, still due), the
@@ -57,6 +58,14 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   with `ScheduleTimeInvalid`, so an active Schedule always has a next firing. An edit of an active
   Schedule is refused the same way when nothing is left past the 5-minute floor after its last
   firing, and an edit that reopens a done Schedule is held to the agent limit.
+- `authority.ts` decides who acts. Outside a Schedule's maker's Starter chain, even with the
+  `schedule` Grant at Workspace scope, an agent may only pause or cancel it; change, resume and
+  run now are the maker's chain's or the user's (`FOREIGN_CHAIN_REFUSAL`). A Schedule the user
+  paused is resumed or run only by the user, and paused Schedules count against the agent limit.
+  A firing's sessions carry the maker's chain (`Starter.Schedule.chain`) and share one running
+  budget per chain. `withheld.ts` refuses a pair of running paired Sweeps and an Inspector.
+- One Schedule the pass can't evaluate is paused `invalid` (`live.ts`); a pass that fails anyway
+  backs off 30 seconds (`timer.ts`). An edit that reopens a done Schedule starts its failures over.
 - A caller's command id is kept as a `schedules:` receipt: a repeat, even after a restart,
   replays it, so a create, change, pause, resume, cancel or run now happens once.
 

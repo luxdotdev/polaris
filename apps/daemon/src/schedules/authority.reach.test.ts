@@ -5,7 +5,7 @@ import { starterChain } from "../engine/sessionGrantPolicy.ts";
 import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
 import { patchSession } from "../store/patch.ts";
 import type { Actor } from "../transport/actor.ts";
-import { scheduleAuthorityOf, type ScheduleAction } from "./authority.ts";
+import { FOREIGN_CHAIN_REFUSAL, scheduleAuthorityOf, type ScheduleAction } from "./authority.ts";
 import {
   agent,
   allowStarts,
@@ -61,31 +61,33 @@ const made = (
 
 const ownSession = (sessionId: SessionId) => ScheduleTarget.cases.OwnSession.make({ sessionId });
 
-// V-321: with the schedule Grant at Workspace scope, another chain rewrote and ran a session's own Schedule.
-test("at Workspace scope another chain's own-session Schedule may be paused or cancelled, never changed, resumed or run", () =>
+// V-321: with the schedule Grant at Workspace scope, another chain rewrote and ran a session's Schedule.
+test("at Workspace scope another chain's Schedule, own-session or new-session, may be paused or cancelled, never changed, resumed or run", () =>
   run(
     Effect.gen(function* () {
       const s = yield* setup();
       yield* s.start(other);
       yield* waitFor((m) => m.sessions.get(other)?.session.state === "working");
+      yield* allowStarts(s);
 
-      const roots = yield* made(s, root, ownSession(root));
+      const own = yield* made(s, root, ownSession(root));
+      const roots = [own, patchSchedule(own, { target: input(s.workspace).target })];
       yield* made(s, other, ownSession(other), "workspace");
 
-      for (const action of ["change", "runNow", "resume"] as const)
-        expect(yield* outcome(s, roots, action, agent(other), { message: "Injected" })).toContain(
-          "only the session that made it, or the user, can change, resume or run it"
+      for (const schedule of roots) {
+        for (const action of ["change", "runNow", "resume"] as const)
+          expect(yield* outcome(s, schedule, action, agent(other), { message: "Injected" })).toBe(
+            FOREIGN_CHAIN_REFUSAL
+          );
+
+        for (const action of ["pause", "cancel"] as const)
+          expect(yield* outcome(s, schedule, action, agent(other))).toBe("allowed");
+
+        expect(yield* outcome(s, schedule, "change", agent(root), { message: "Mine" })).toBe(
+          "allowed"
         );
-
-      for (const action of ["pause", "cancel"] as const)
-        expect(yield* outcome(s, roots, action, agent(other))).toBe("allowed");
-
-      expect(yield* outcome(s, roots, "change", agent(root), { message: "Mine" })).toBe("allowed");
-      expect(yield* outcome(s, roots, "runNow", user)).toBe("allowed");
-
-      // Another chain's NewSession Schedule stays manageable at Workspace scope.
-      const fake = patchSchedule(roots, { target: input(s.workspace).target });
-      expect(yield* outcome(s, fake, "change", agent(other), { message: "Later" })).toBe("allowed");
+        expect(yield* outcome(s, schedule, "runNow", user)).toBe("allowed");
+      }
     })
   ));
 

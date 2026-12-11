@@ -402,7 +402,7 @@ describe("refusals", () => {
   });
 
   test("the limit and the interval say their numbers", () => {
-    expect(new ScheduleLimit({ limit: 10 }).message).toContain("10 active Schedules");
+    expect(new ScheduleLimit({ limit: 10 }).message).toContain("10 active or paused Schedules");
     expect(new ScheduleTooOften({ minimumMinutes: 5 }).message).toContain("every 5 minutes");
   });
 });
