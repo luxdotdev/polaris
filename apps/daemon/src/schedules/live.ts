@@ -509,6 +509,7 @@ const make = Effect.gen(function* () {
               ...edit,
               ...fields,
               state,
+              consecutiveFailures: reopened ? 0 : current.consecutiveFailures,
               nextFiringAt:
                 timed && state === "active"
                   ? next === null
