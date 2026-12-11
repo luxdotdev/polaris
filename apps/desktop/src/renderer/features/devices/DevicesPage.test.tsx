@@ -2,7 +2,11 @@ import "../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Result } from "../../../shared/api.ts";
-import type { LinkResultView } from "../../../shared/linkedDevicesContract.ts";
+import type {
+  LinkedDeviceView,
+  LinkOfferView,
+  LinkResultView,
+} from "../../../shared/linkedDevicesContract.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { Devices } from "./DevicesPage.tsx";
 import { host, noiseKey, phone, route } from "./fixture.testing.ts";
@@ -236,5 +240,119 @@ describe("the reach map's packets", () => {
     await waitFor(() => expect(packets(view)).toBe(6));
     document.documentElement.dataset.reduceMotion = "true";
     await waitFor(() => expect(packets(view)).toBe(0));
+  });
+});
+
+describe("a link's cancel (V-339)", () => {
+  test("a refused Cancel keeps the link with Retry and never reads as closed", async () => {
+    await relayOn();
+    fake.refuse("devices.cancelLink", { code: "Unavailable", message: "host not connected" });
+    const view = page();
+
+    fireEvent.click(await view.findByRole("button", { name: "Link a device" }));
+    await view.findByRole("img", { name: "Link QR code" });
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+
+    expect(
+      await view.findByText(/Couldn't cancel the link on Mac Studio: host not connected/)
+    ).toBeTruthy();
+    expect(view.queryByRole("img", { name: "Link QR code" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Link a device" })).toBeNull();
+
+    fake.answerOk("devices.cancelLink", undefined);
+    fireEvent.click(view.getByRole("button", { name: "Retry" }));
+
+    await view.findByRole("button", { name: "Link a device" });
+    expect(fake.sent("devices.cancelLink")).toEqual([
+      { hostKey: "studio", linkId: "link-1" },
+      { hostKey: "studio", linkId: "link-1" },
+    ]);
+    expect(view.queryByText(/Couldn't cancel/)).toBeNull();
+  });
+
+  test("leaving the page while the link is opening cancels it once its id arrives", async () => {
+    await relayOn();
+    const offered = Promise.withResolvers<Result<LinkOfferView>>();
+    fake.answer("devices.startLink", () => offered.promise);
+    const rendered = render(<Devices hosts={hosts} onOpenHosts={() => undefined} />);
+
+    fireEvent.click(
+      await within(rendered.container).findByRole("button", { name: "Link a device" })
+    );
+    await within(rendered.container).findByText("Opening a link…");
+    rendered.unmount();
+
+    offered.resolve({
+      ok: true,
+      value: {
+        hostKey: "studio",
+        linkId: "link-late",
+        linkString: LINK,
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        shareTo: [],
+      },
+    });
+
+    await waitFor(() =>
+      expect(fake.sent("devices.cancelLink")).toEqual([{ hostKey: "studio", linkId: "link-late" }])
+    );
+    expect(fake.sent("devices.finishLink")).toEqual([]);
+  });
+});
+
+describe("Unlink's reach (V-340)", () => {
+  test("Unlink waits while a connected host is still checking, and then reaches it too", async () => {
+    const iphone = noiseKey();
+    const onStudio = await phone({ noiseKey: iphone });
+    const onPi = await phone({ noiseKey: iphone });
+    const piList = Promise.withResolvers<Result<ReadonlyArray<LinkedDeviceView>>>();
+    fake.answerOk("relayRoute.status", await route("on"));
+    fake.answer("devices.list", ({ hostKey }) =>
+      hostKey === "studio" ? { ok: true, value: [onStudio] } : piList.promise
+    );
+    const view = page();
+
+    const row = within(await view.findByTestId("device-row"));
+    expect(row.getByText("Checking Raspberry Pi 4…")).toBeTruthy();
+    expect(row.getByRole("button", { name: "Unlink" }).hasAttribute("disabled")).toBe(true);
+
+    piList.resolve({ ok: true, value: [onPi] });
+    await waitFor(() =>
+      expect(row.getByRole("button", { name: "Unlink" }).hasAttribute("disabled")).toBe(false)
+    );
+    fireEvent.click(row.getByRole("button", { name: "Unlink" }));
+    fireEvent.click(row.getByRole("button", { name: "Unlink Lucas's iPhone" }));
+
+    await waitFor(() =>
+      expect(fake.sent("devices.unlink")).toEqual([
+        { hostKey: "studio", id: onStudio.id },
+        { hostKey: "pi", id: onPi.id },
+      ])
+    );
+  });
+
+  test("a host this app isn't connected to is named in the confirmation, never claimed", async () => {
+    const onStudio = await phone({ noiseKey: noiseKey() });
+    fake.answerOk("relayRoute.status", await route("on"));
+    fake.answerOk("devices.list", [onStudio]);
+
+    const view = within(
+      render(
+        <Devices
+          hosts={[host("studio", "Mac Studio"), host("pi", "Raspberry Pi 4", "offline")]}
+          onOpenHosts={() => undefined}
+        />
+      ).container
+    );
+
+    const row = within(await view.findByTestId("device-row"));
+    fireEvent.click(row.getByRole("button", { name: "Unlink" }));
+
+    expect(
+      row.getByText(
+        "Unlinking cuts it off from Mac Studio now. Raspberry Pi 4 isn't connected to this app: if it's linked there, it stays linked until you unlink it again."
+      )
+    ).toBeTruthy();
+    expect(row.queryByText(/every host/)).toBeNull();
   });
 });

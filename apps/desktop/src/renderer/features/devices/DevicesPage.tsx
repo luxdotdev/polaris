@@ -14,6 +14,7 @@ import { useApp, useShellActions } from "../../shell/hooks.ts";
 import { useNow } from "../../shell/useNow.ts";
 import { sectionInfo } from "../settings/model/sections.ts";
 import { DeviceRow } from "./DeviceRow.tsx";
+import { linking as linkingPanel } from "./link.ts";
 import { LinkPanel, useLink } from "./LinkPanel.tsx";
 import { Match } from "effect";
 import {
@@ -22,6 +23,8 @@ import {
   type LinkedBody,
   linkedBodyOf,
   takesDevices,
+  type UnlinkReach,
+  unlinkReachOf,
 } from "./model.ts";
 import { ReachMap } from "./ReachMap.tsx";
 import { reachLine } from "./reach.ts";
@@ -38,12 +41,14 @@ const ScreenGlyph = () => (
 const Row = ({
   device,
   now,
+  reach,
   actions,
   onUnlink,
   onRetry,
 }: {
   readonly device: DeviceSummary;
   readonly now: number;
+  readonly reach: UnlinkReach;
   readonly actions: ReturnType<typeof useDevices>["actions"];
   readonly onUnlink: () => void;
   readonly onRetry: () => void;
@@ -52,6 +57,7 @@ const Row = ({
     device={device}
     now={now}
     busy={useDeviceBusy(actions, device)}
+    reach={reach}
     onUnlink={onUnlink}
     onRetry={onRetry}
   />
@@ -76,7 +82,7 @@ export const Devices = ({
     hosts.find((h) => h.key === key)?.colour ?? "var(--color-text-subtle)";
 
   const canLink = relays.some((h) => takesDevices(h) && h.route.connected);
-  const linking = link.panel.kind === "starting" || link.panel.kind === "waiting";
+  const linking = linkingPanel(link.panel);
   const body = linkedBodyOf({ devices: devices.length, canLink, linking });
 
   return (
@@ -120,8 +126,9 @@ export const Devices = ({
                   key={device.noiseKey}
                   device={device}
                   now={now}
+                  reach={unlinkReachOf(relays, device)}
                   actions={actions}
-                  onUnlink={() => unlink(device)}
+                  onUnlink={() => unlink(device, unlinkReachOf(relays, device))}
                   onRetry={() => share(device)}
                 />
               ))}
@@ -138,7 +145,13 @@ export const Devices = ({
           Match.when("none", () => null),
           Match.exhaustive
         )}
-        <LinkPanel panel={link.panel} labelOf={labelOf} onCancel={link.close} />
+        <LinkPanel
+          panel={link.panel}
+          labelOf={labelOf}
+          onCancel={link.close}
+          onRetry={link.retry}
+          onDismiss={link.dismiss}
+        />
         <p className="pl-gap text-caption text-text-subtle flex min-h-10 items-center">
           Each one can do anything you can do here.
         </p>

@@ -14,7 +14,7 @@ import { relayAddress } from "@polaris/protocol/relay";
 import { Effect, Exit, Layer, Option, SubscriptionRef } from "effect";
 import type { HostView } from "../../shared/api.ts";
 import { HostDirectory, UnknownHost } from "../hosts.ts";
-import { linkedDevicesHandlers } from "./linkedDevices.ts";
+import { linkedDevicesHandlers, linkedDevicesHandlersWith } from "./linkedDevices.ts";
 
 const key = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
@@ -27,6 +27,8 @@ interface FakeHost {
   readonly capabilities?: ReadonlyArray<Capability>;
   /** `devices.add` fails on this Host. */
   readonly refusesAdd?: boolean;
+  /** Answers each `devices.cancelLink`; succeeds when absent. */
+  readonly cancel?: () => Effect.Effect<void, RelayRouteError>;
 }
 
 const route = async (state: "on" | "off", connected = state === "on") =>
@@ -68,6 +70,7 @@ const directory = (hosts: ReadonlyArray<FakeHost>, device: LinkedDevice, added: 
         }),
       }),
     "devices.awaitLink": () => Effect.succeed(device),
+    "devices.cancelLink": () => host.cancel?.() ?? Effect.void,
     "devices.add": () => {
       if (host.refusesAdd === true)
         return Effect.fail(new RelayRouteError({ reason: "failed", message: "no" }));
@@ -192,5 +195,55 @@ describe("linking a device", () => {
       })
     );
     expect(added).toEqual(["pi"]);
+  });
+});
+
+describe("cancelling a link (V-339)", () => {
+  /** A Host whose first `refusals` cancels fail; `calls` counts every cancel it was sent. */
+  const flaky = async (refusals: number) => {
+    const calls = { count: 0 };
+
+    const host: FakeHost = {
+      key: "studio",
+      label: "Mac Studio",
+      route: await route("on"),
+      cancel: () => {
+        calls.count += 1;
+
+        return calls.count <= refusals
+          ? Effect.fail(new RelayRouteError({ reason: "failed", message: "host not connected" }))
+          : Effect.void;
+      },
+    };
+
+    return { calls, layer: directory([host], await phone(), []) };
+  };
+
+  test("a refused cancel says so, and the main process keeps cancelling until the host takes it", async () => {
+    const { calls, layer } = await flaky(2);
+    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });
+
+    const exit = await run(
+      handlers["devices.cancelLink"]({ hostKey: "studio", linkId: "link-1" }),
+      layer
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+
+    for (let waited = 0; calls.count < 3 && waited < 2_000; waited += 5)
+      await new Promise((settle) => setTimeout(settle, 5));
+    await new Promise((settle) => setTimeout(settle, 30));
+    expect(calls.count).toBe(3);
+  });
+
+  test("a link past its expiry isn't cancelled again", async () => {
+    const { calls, layer } = await flaky(Number.POSITIVE_INFINITY);
+    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });
+    const offer = await Effect.runPromise(Effect.provide(handlers["devices.startLink"](), layer));
+
+    await run(handlers["devices.cancelLink"]({ hostKey: "studio", linkId: offer.linkId }), layer);
+    await new Promise((settle) => setTimeout(settle, 40));
+
+    expect(calls.count).toBe(1);
   });
 });

@@ -8,13 +8,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { HostView, IpcError } from "../../../shared/api.ts";
 import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
 import { polaris } from "../bridge.ts";
-import { showRefusal } from "../session/dispatch.ts";
+import { showFailure, showRefusal } from "../session/dispatch.ts";
 import {
   CAPABILITY,
   type DeviceSummary,
   type HostAnswer,
   hostRelayOf,
+  names,
   PRESENCE_CAPABILITY,
+  type UnlinkReach,
 } from "./model.ts";
 
 /** Asks one connected Host for its route and devices, on the connection it is on now. */
@@ -146,7 +148,9 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
   const act = (
     key: string,
     title: string,
-    requests: () => Promise<ReadonlyArray<{ readonly ok: boolean; readonly error?: IpcError }>>
+    requests: () => Promise<
+      ReadonlyArray<{ readonly ok: boolean; readonly error?: IpcError; readonly title?: string }>
+    >
   ) =>
     void actions.run(key, async () => {
       const results = await requests();
@@ -154,7 +158,7 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
 
       for (const result of results)
         if (!result.ok && result.error !== undefined) {
-          showRefusal(title, result.error);
+          showRefusal(result.title ?? title, result.error);
           refused = result.error;
         }
 
@@ -163,13 +167,29 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
       return refused === null ? { ok: true, value: null } : { ok: false, error: refused };
     });
 
-  /** Unlinks the device on every Host it is on; each refusal toasts. */
-  const unlink = (device: DeviceSummary) =>
-    act(`unlink:${device.noiseKey}`, `Couldn't unlink ${device.name}`, () =>
-      Promise.all(
-        device.on.map(({ hostKey, id }) => polaris().request("devices.unlink", { hostKey, id }))
-      )
-    );
+  const labelOf = (key: string) => current.current.find((h) => h.key === key)?.label ?? key;
+
+  /**
+   * Unlinks the device on each Host it is on that answered; each refusal toasts with its Host,
+   * and a Host this app can't see is named as one it may still be linked on (V-340).
+   */
+  const unlink = (device: DeviceSummary, reach: UnlinkReach) =>
+    act(`unlink:${device.noiseKey}`, `Couldn't unlink ${device.name}`, async () => {
+      const results = await Promise.all(
+        device.on.map(async ({ hostKey, id }) => ({
+          ...(await polaris().request("devices.unlink", { hostKey, id })),
+          title: `Couldn't unlink ${device.name} on ${labelOf(hostKey)}`,
+        }))
+      );
+
+      if (reach.unseen.length > 0)
+        showFailure(
+          `${device.name} may still be linked on ${names(reach.unseen)}`,
+          "Not connected to this app. Unlink it again once connected."
+        );
+
+      return results;
+    });
 
   /** "Retry": shares the device with each Host it didn't reach. */
   const share = (device: DeviceSummary) =>
