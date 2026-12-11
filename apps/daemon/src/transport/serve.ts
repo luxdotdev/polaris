@@ -132,7 +132,7 @@ import { CommitIdentitiesLive } from "../shares/identities.ts";
 import { ShareTargetsLive } from "../shares/targets.ts";
 import { PairingBookLive } from "../extensions/book.ts";
 import { PairingBook } from "../engine/queueAccess.ts";
-import { ScheduleRpcHandlers, ScheduleTimeReader } from "../schedules/index.ts";
+import { scheduleHandlersLive } from "../schedules/index.ts";
 import { SchedulesLive } from "../schedules/live.ts";
 import { ScheduleAuthorityPolicy } from "../schedules/policy.ts";
 
@@ -328,8 +328,8 @@ export const daemonHandlers = Layer.mergeAll(
   GitRpcsLive,
   OriginRpcsLive,
   lazyVulnerabilityHandlers,
-  // The time reader answers Unsupported until N1's layer replaces it.
-  ScheduleRpcHandlers.pipe(Layer.provide(ScheduleTimeReader.layerUnavailable)),
+  // Words read in code first, then one small model (schedules/timeReader).
+  scheduleHandlersLive,
   AttachmentRpcsLive,
   HarnessRpcsLive,
   AvailabilityRpcsLive,

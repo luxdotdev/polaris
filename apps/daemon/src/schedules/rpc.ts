@@ -6,6 +6,7 @@ import { type Actor, actorOf } from "../transport/actor.ts";
 import { ConnectionBlobs } from "../transport/rpcs.ts";
 import { Schedules } from "./service.ts";
 import { ScheduleTimeReader } from "./timeReader.ts";
+import { scheduleTimeReaderLive } from "./timeReader/index.ts";
 
 /** Reads the caller when the call runs, so it is the one the connection's middleware has set. */
 const by = <A, E>(client: Rpc.ServerClient, run: (actor: Actor) => Effect.Effect<A, E>) =>
@@ -42,4 +43,9 @@ export const ScheduleRpcHandlers = ScheduleRpcs.middleware(ConnectionBlobs).toLa
 /** What the Daemon serves until the scheduler and the time reader exist: `Unsupported`. */
 export const scheduleDefaults = ScheduleRpcHandlers.pipe(
   Layer.provide(Layer.merge(Schedules.layerUnavailable, ScheduleTimeReader.layerUnavailable))
+);
+
+/** The Daemon's handlers: N1's live time reader, over the `Schedules` that `transport/serve.ts` gives. */
+export const scheduleHandlersLive = ScheduleRpcHandlers.pipe(
+  Layer.provide(scheduleTimeReaderLive())
 );

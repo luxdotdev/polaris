@@ -12,10 +12,11 @@ import {
   Unsupported,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Layer, type Scope } from "effect";
+import { Effect, Layer, Predicate, type Scope, Stream } from "effect";
 import { RpcMiddleware, RpcTest } from "effect/rpc";
+import { Availability } from "../harness/availability/Availability.ts";
 import { type Actor, ConnectionActor, userActor } from "../transport/actor.ts";
-import { scheduleDefaults, ScheduleRpcHandlers } from "./rpc.ts";
+import { scheduleDefaults, scheduleHandlersLive, ScheduleRpcHandlers } from "./rpc.ts";
 import { command, schedulesTest, scheduleTimeReaderTest } from "./testing.ts";
 import { ScheduleTimeReader, type ScheduleWords } from "./timeReader.ts";
 
@@ -171,6 +172,31 @@ test("reading words hands the reader the words, the zone and the Daemon's clock"
     }),
     Layer.merge(
       ScheduleRpcHandlers.pipe(Layer.provide(Layer.merge(schedulesTest(), reader))),
+      as(() => userActor)
+    )
+  );
+});
+
+test("the Daemon's handlers read common words in code, with no Harness asked", () => {
+  // Asking which Harness is ready fails the test: words like these never reach a model.
+  const noHarness = Layer.succeed(Availability)(
+    Availability.of({ get: () => Effect.die("a model was asked"), changes: Stream.empty })
+  );
+
+  return run(
+    Effect.gen(function* () {
+      const call = yield* client;
+
+      const reading = yield* call["schedules.readTime"]({
+        words: "every sunday at noon",
+        zone: "America/New_York",
+      });
+
+      expect(Predicate.isTagged(reading, "Read")).toBe(true);
+      expect(reading).toMatchObject({ rule: sundays, zone: "America/New_York" });
+    }),
+    Layer.merge(
+      scheduleHandlersLive.pipe(Layer.provide(Layer.merge(schedulesTest(), noHarness))),
       as(() => userActor)
     )
   );

@@ -24,7 +24,7 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 | `policy.ts` | `ScheduleAuthorityPolicy`, the seam the scheduler asks: `layer` is D2's Grant policy (`authority.ts`); `layerDefault` serves the user alone and refuses every agent. |
 | `authority.ts` | D2's Grant policy: admit, authorize, visibility, the fire-time check and the agent limit. |
 | `timeReader.ts` | `ScheduleTimeReader`: words, a zone and now in; a rule with its reading, or `Unreadable`, out. |
-| `timeReader/` | The live reader, `scheduleTimeReaderLive()`: common words in code, the rest by one small model with Suggested Reply's fallbacks (see its README). `transport/serve.ts` mounts it. |
+| `timeReader/` | The live reader, `scheduleTimeReaderLive()`: common words in code, the rest by one small model with Suggested Reply's fallbacks (see its README). `scheduleHandlersLive` in `rpc.ts` serves it; `transport/serve.ts` mounts that. |
 | `rpc.ts` | `ScheduleRpcHandlers` serves `schedules.*` from the two services; `transport/serve.ts` mounts it over `SchedulesLive`. |
 | `eventTags.ts` | The Schedule event tags, for the store's exhaustive maps. |
 | `testing.ts` | `schedulesTest(options)` and `scheduleTimeReaderTest(readings)`: in-memory layers for other modules' tests; `command()` mints a caller command id. |
