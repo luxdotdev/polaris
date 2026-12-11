@@ -46,6 +46,7 @@ export const actorName = (actor: Actor, viewer: ActorViewer): string =>
     LinkedDevice: (a) => a.name,
     Teammate: (a) => teammateName(a, viewer),
     RemoteAgent: (a) => a.name,
+    Schedule: () => viewer.owner ?? "You",
   });
 
 /** The prompt's author slot: a Teammate or the owner by name, an Extension or device as "from …". */
@@ -56,6 +57,8 @@ export const turnAuthorLabel = (actor: Actor, viewer: ActorViewer): string =>
     LinkedDevice: (a) => `from ${a.name}`,
     Teammate: (a) => teammateName(a, viewer),
     RemoteAgent: (a) => `from ${a.name}`,
+    // A firing sends the owner's saved message; its caption says it was scheduled.
+    Schedule: () => viewer.owner ?? "You",
   });
 
 /** The UI's Turn number for a Turn id ("turn 25"), or null for one not loaded. */
