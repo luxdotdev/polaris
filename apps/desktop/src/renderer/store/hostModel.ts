@@ -116,7 +116,7 @@ export interface HostModel {
   readonly resources: HostResources;
   /** The Schedules this Client may see (ADR 0145), by id. */
   readonly schedules: HostSchedules;
-  /** Schedule trouble from events folded live, newest last; a Snapshot or seed adds none. */
+  /** Schedule trouble from events folded live, newest last; a Snapshot adds none. */
   readonly scheduleAlerts: ReadonlyArray<ScheduleAlert>;
 }
 
@@ -662,7 +662,7 @@ export interface HostSnapshot {
   readonly reviewCheckouts?: ReadonlyArray<ReviewCheckout>;
   readonly resources?: ReadonlyArray<HostResource>;
   readonly resourceLeases?: ReadonlyArray<ResourceLease>;
-  /** Absent from a Daemon that doesn't send them; `seededSchedules` fills them meanwhile. */
+  /** Absent for a Client that didn't announce `schedules`. */
   readonly schedules?: ReadonlyArray<ScheduleData>;
 }
 

@@ -1,6 +1,6 @@
 /**
- * A Host's Schedules (ADR 0145) as its feed carries them: the Snapshot's list (or, until the
- * Snapshot has one, a `schedules.list` seed), then the nine `Schedule*` events folded in order.
+ * A Host's Schedules (ADR 0145) as its feed carries them: the Snapshot's list, then the
+ * `Schedule*` events folded in order.
  */
 import {
   type DomainEvent,
@@ -8,8 +8,6 @@ import {
   type Schedule,
   type ScheduleFiring,
   ScheduleFiringOutcome,
-  type ScheduleList,
-  type Sequence,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { Plain } from "./plain.ts";
@@ -140,16 +138,6 @@ export const applyScheduleEvent = (
         ),
       })),
   });
-
-/**
- * A `schedules.list` seed, for a Snapshot that carries no Schedules (a Daemon before D1's
- * snapshot field). It holds only when the model has folded nothing past the list; null otherwise.
- */
-export const seededSchedules = (
-  model: { readonly sequence: Sequence },
-  list: Plain<ScheduleList>
-): HostSchedules | null =>
-  list.sequence >= model.sequence ? schedulesFromSnapshot(list.schedules) : null;
 
 /**
  * Trouble worth telling the user about (ADR 0145): a pause Polaris made, a time missed past its
