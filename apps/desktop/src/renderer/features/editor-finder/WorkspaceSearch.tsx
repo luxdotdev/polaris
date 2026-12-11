@@ -13,6 +13,7 @@ import {
   CommandList,
   cn,
 } from "@polaris/ui";
+import { askAnswer, askFor, askStart, type Outcome } from "@polaris/view-state";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -23,13 +24,20 @@ import { useOpenInEditor } from "../editor-links/index.ts";
 import { relativeTo } from "./model.ts";
 import { type Scope, useFinderScope } from "./scope.ts";
 import {
-  type FileMatches,
   groupHits,
   type MatchRow,
   resultsLabel,
   ROW_CHARS,
   type SearchOptions,
 } from "./searchModel.ts";
+import {
+  type GrepAnswer,
+  type GrepAsk,
+  type GrepQuery,
+  SearchView,
+  searchLine,
+  searchViewOf,
+} from "./views.ts";
 import { shortcutLabel } from "../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../shared/keymap.ts";
 
@@ -48,28 +56,37 @@ export const openWorkspaceSearch = (initial = "") => searchStore.setState({ open
 
 const close = () => searchStore.setState({ open: false, initial: "" });
 
-type Results =
-  | { readonly kind: "idle" }
-  | {
-      readonly kind: "ready";
-      readonly files: ReadonlyArray<FileMatches>;
-      readonly limited: boolean;
-    }
-  | { readonly kind: "failed"; readonly message: string };
-
-const useGrep = (scope: Scope, options: SearchOptions): Results => {
-  const [results, setResults] = useState<Results>({ kind: "idle" });
+/** The view for the pattern and toggles set now; an answer to any other never lands (04-4). */
+const useGrep = (scope: Scope, options: SearchOptions): SearchView => {
   const { pattern, regex, caseSensitive } = options;
+  const query: GrepQuery = { hostKey: scope.hostKey, root: scope.root, ...options };
+  const [ask, setAsk] = useState<GrepAsk>(() => askStart(query));
 
   useEffect(() => {
     if (pattern.trim() === "") return undefined;
+
+    const asked: GrepQuery = {
+      hostKey: scope.hostKey,
+      root: scope.root,
+      pattern,
+      regex,
+      caseSensitive,
+    };
+
     let current = true;
+
+    const land = (outcome: Outcome<GrepAnswer, string>) =>
+      setAsk((s) => {
+        const mine = askFor(s, asked);
+
+        return askAnswer(mine, mine.ask, outcome);
+      });
 
     const timer = setTimeout(() => {
       void polaris()
         .request("files.grep", {
-          hostKey: scope.hostKey,
-          root: scope.root,
+          hostKey: asked.hostKey,
+          root: asked.root,
           pattern,
           regex,
           caseSensitive,
@@ -79,17 +96,19 @@ const useGrep = (scope: Scope, options: SearchOptions): Results => {
           if (!current) return;
 
           if (!result.ok) {
-            setResults({ kind: "failed", message: result.error.message });
+            land({ ok: false, error: result.error.message });
 
             return;
           }
 
           const relative = (path: string) => relativeTo(scope.root, spelledAs(scope.root, path));
 
-          setResults({
-            kind: "ready",
-            files: groupHits(result.value, { pattern, regex, caseSensitive }, relative),
-            limited: result.value.length >= LIMIT,
+          land({
+            ok: true,
+            value: {
+              files: groupHits(result.value, { pattern, regex, caseSensitive }, relative),
+              limited: result.value.length >= LIMIT,
+            },
           });
         });
     }, SETTLE_MS);
@@ -100,7 +119,7 @@ const useGrep = (scope: Scope, options: SearchOptions): Results => {
     };
   }, [scope.hostKey, scope.root, pattern, regex, caseSensitive]);
 
-  return pattern.trim() === "" ? { kind: "idle" } : results;
+  return searchViewOf(query, ask);
 };
 
 /** The line around its match, the match lit (Starlight is never used for this; text-strong is). */
@@ -149,11 +168,17 @@ const Toggle = ({
   </button>
 );
 
-const Results = ({ scope, initial }: { readonly scope: Scope; readonly initial: string }) => {
+export const WorkspaceSearchResults = ({
+  scope,
+  initial,
+}: {
+  readonly scope: Scope;
+  readonly initial: string;
+}) => {
   const [pattern, setPattern] = useState(initial);
   const [regex, setRegex] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
-  const results = useGrep(scope, { pattern, regex, caseSensitive });
+  const view = useGrep(scope, { pattern, regex, caseSensitive });
   const open = useOpenInEditor();
 
   const pick = (path: string, row: MatchRow) => {
@@ -178,7 +203,7 @@ const Results = ({ scope, initial }: { readonly scope: Scope; readonly initial: 
     event.preventDefault();
   };
 
-  const files = results.kind === "ready" ? results.files : [];
+  const files = SearchView.$is("Matches")(view) ? view.files : [];
 
   return (
     <div onKeyDownCapture={onKeyDown} className="contents">
@@ -208,13 +233,7 @@ const Results = ({ scope, initial }: { readonly scope: Scope; readonly initial: 
         }
       />
       <CommandList aria-label="Matches">
-        <CommandEmpty>
-          {results.kind === "failed"
-            ? results.message
-            : pattern.trim() === ""
-              ? `Text in ${scope.name}`
-              : "No matches"}
-        </CommandEmpty>
+        <CommandEmpty>{searchLine(view, scope.name)}</CommandEmpty>
         {files.map((file) => (
           <CommandGroup key={file.path} heading={file.path}>
             {file.rows.map((row) => (
@@ -241,8 +260,8 @@ const Results = ({ scope, initial }: { readonly scope: Scope; readonly initial: 
         <span>↑↓ Move</span>
         <span>↵ Open</span>
         <span className="flex-1" />
-        {results.kind === "ready" ? (
-          <span data-testid="search-count">{resultsLabel(results.files, results.limited)}</span>
+        {SearchView.$is("Matches")(view) ? (
+          <span data-testid="search-count">{resultsLabel(view.files, view.limited)}</span>
         ) : null}
         <span>esc</span>
       </CommandFooter>
@@ -277,7 +296,7 @@ export const WorkspaceSearch = () => {
       title="Find in workspace"
       description={`Find text in ${scope.name}`}
     >
-      <Results scope={scope} initial={initial} />
+      <WorkspaceSearchResults scope={scope} initial={initial} />
     </CommandDialog>
   );
 };
