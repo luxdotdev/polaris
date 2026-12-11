@@ -4,12 +4,12 @@ import {
   checkoutOfBook,
   CommandId,
   DomainEvent,
-  type EventEnvelope,
   NotFound,
   RiskSummaryRef,
   type Sweep,
   type SessionId,
   type Vulnerability,
+  type VulnerabilityBookKey,
   type VulnerabilityCheckout,
   VulnerabilityFeedItem,
   type VulnerabilityRefused,
@@ -18,13 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Option, Result, Stream } from "effect";
 import { enclosingLoop } from "../constellation/loop/model.ts";
-import {
-  CrossBookAccess,
-  crossBookAccess,
-  pairedSweeps,
-  pairingVisibility,
-  visibilitySession,
-} from "../constellation/sweeps/index.ts";
+import { CrossBookAccess, NO_PAIRED_SWEEPS } from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -34,20 +28,28 @@ import {
   type VulnerabilityBook,
   workspaceOf,
 } from "../store/vulnerabilities.ts";
+import {
+  advanceAgentView,
+  type AgentView,
+  type AgentViewMode,
+  createAgentViewCache,
+  projectAgentView,
+  scopedProjection,
+} from "./agentView.ts";
 import { loopBaseline } from "./baseline.ts";
 import { fullBookListing, listBooks, selectBooks, sweepHomesOf } from "./books.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
   confinedCrossBook,
-  resolveHomeTarget,
+  resolveAgentHomeTarget,
+  resolveUserHomeTarget,
   scopeOfBookKey,
   stampWrittenFrom,
 } from "./crossBookCommand.ts";
 import { decide } from "./decider.ts";
-import { answerOf, asLead, leadOutsideCommit, leadProjection } from "./leadDismissal.ts";
+import { answerOf, asLead, leadOutsideCommit } from "./leadDismissal.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
-import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
   checkoutBook,
@@ -59,7 +61,6 @@ import {
   sameCheckout,
   sessionCheckout,
 } from "./scope.ts";
-import { heldProjection, heldVisibility } from "./seenBooks.ts";
 import {
   type ImportRequest,
   listOf,
@@ -169,6 +170,7 @@ export const VulnerabilitiesLive = Layer.effect(
   Vulnerabilities,
   Effect.gen(function* () {
     const store = yield* EventStore;
+    const viewCache = createAgentViewCache();
 
     const book = Effect.fnUntraced(function* (workspaceId: WorkspaceId, worktreeId?: WorktreeId) {
       const model = yield* store.model;
@@ -193,114 +195,162 @@ export const VulnerabilitiesLive = Layer.effect(
     const agentBook = (workspaceId: WorkspaceId, sessionId: SessionId) =>
       Effect.flatMap(store.model, (model) => agentBookAt(model, workspaceId, sessionId));
 
-    const command = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
+    const userTarget = (model: ReadModel, request: VulnerabilityRequest) =>
+      Effect.gen(function* () {
+        const { workspaceId } = request;
+
+        if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+        const all = bookIn(model, workspaceId);
+
+        if (request.book !== undefined) {
+          const picked = yield* selectBooks(model, workspaceId, checkoutOfBook(request.book));
+
+          return { checkout: scopeOfBookKey(request.book), all, scoped: picked.book };
+        }
+
+        if (request.home !== undefined) return yield* resolveUserHomeTarget(model, request, all);
+
+        const checkout = checkoutOf(
+          model,
+          workspaceId,
+          (yield* worktreeOf(model, workspaceId, request.worktreeId))?.id
+        );
+
+        return { checkout, all, scoped: checkoutBook(all, checkout) };
+      });
+
+    const resolveAgentTarget = (
+      model: ReadModel,
+      request: VulnerabilityRequest,
+      sessionId: SessionId,
+      storedAll: VulnerabilityBook,
+      view: AgentView,
+      bindLead: boolean
+    ): Effect.Effect<
+      {
+        readonly checkout: CheckoutScope;
+        readonly scopedStored: VulnerabilityBook;
+        readonly scopedVisible: VulnerabilityBook;
+        readonly writtenFrom: VulnerabilityBookKey | undefined;
+        readonly recordHome: VulnerabilityBookKey | null;
+        readonly related: ((sweep: Sweep) => boolean) | undefined;
+        readonly lead:
+          | { readonly caller: VulnerabilityCaller; readonly book: VulnerabilityBook }
+          | undefined;
+      },
+      VulnerabilityRefused | NotFound
+    > =>
+      Effect.gen(function* () {
+        const { workspaceId } = request;
+        const importing = VulnerabilityCommand.$is("Import")(request.command);
+        const isLeadDismiss = VulnerabilityCommand.$is("Dismiss")(request.command);
+
+        if (isLeadDismiss) {
+          yield* sessionCheckout(model, workspaceId, sessionId);
+
+          // Bind Lead seats from visible Sweeps only, never unfiltered stored rows (ADR 0146).
+          const lead = bindLead
+            ? yield* asLead(model, workspaceId, request.caller, request.command, view.all)
+            : undefined;
+
+          return {
+            checkout: {},
+            scopedStored: storedAll,
+            scopedVisible: view.all,
+            writtenFrom: undefined,
+            recordHome: null,
+            related: undefined,
+            lead,
+          };
+        }
+
+        if (request.home !== undefined) {
+          const home = yield* resolveAgentHomeTarget(model, request, sessionId, storedAll, view);
+
+          return {
+            ...home,
+            related: relatedSweeps(model, workspaceId, sessionId, home.checkout),
+            lead: undefined,
+          };
+        }
+
+        const checkout = yield* sessionCheckout(model, workspaceId, sessionId);
+
+        const related = importing
+          ? undefined
+          : relatedSweeps(model, workspaceId, sessionId, checkout);
+
+        return {
+          checkout,
+          scopedStored: checkoutBook(storedAll, checkout, related),
+          scopedVisible: checkoutBook(view.all, checkout, related),
+          writtenFrom: undefined,
+          recordHome: null,
+          related,
+          lead: undefined,
+        };
+      });
+
+    const answerForAgent = (
+      model: ReadModel,
+      request: VulnerabilityRequest,
+      postView: AgentView,
+      resolved: {
+        readonly checkout: CheckoutScope;
+        readonly recordHome: VulnerabilityBookKey | null;
+        readonly related: ((sweep: Sweep) => boolean) | undefined;
+      }
+    ) =>
+      Effect.gen(function* () {
+        if (VulnerabilityCommand.$is("Dismiss")(request.command))
+          return answerOf(request.caller, request.command, postView.all, emptyBook);
+
+        if (resolved.recordHome !== null) {
+          const picked = yield* selectBooks(
+            model,
+            request.workspaceId,
+            checkoutOfBook(resolved.recordHome),
+            postView.all
+          );
+
+          return picked.book;
+        }
+
+        return checkoutBook(postView.all, resolved.checkout, resolved.related);
+      });
+
+    const commitUserCommand = Effect.fnUntraced(function* (
+      request: VulnerabilityRequest,
+      at: string
+    ) {
       const { workspaceId } = request;
-
-      // ADR 0146: a Lead caller exists only inside the commit (`asLead`), never as a request's.
-      if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
-      const sessionId = callerSession(request.caller);
-      const snapshot = yield* store.model;
-      const preExisting = yield* classification(snapshot, request, sessionId);
-      const at = new Date(yield* Clock.currentTimeMillis).toISOString();
       const importing = VulnerabilityCommand.$is("Import")(request.command);
-
-      const target = (model: ReadModel, staged: ReadonlyArray<EventEnvelope> = []) =>
-        Effect.gen(function* () {
-          if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
-          const all = bookIn(model, workspaceId);
-
-          if (request.book !== undefined) {
-            const picked = yield* selectBooks(model, workspaceId, checkoutOfBook(request.book));
-
-            return {
-              checkout: scopeOfBookKey(request.book),
-              all,
-              scoped: picked.book,
-              writtenFrom: undefined,
-            };
-          }
-
-          if (request.home !== undefined)
-            return yield* resolveHomeTarget(store, model, request, sessionId, all, staged);
-
-          const checkout =
-            sessionId === null
-              ? checkoutOf(
-                  model,
-                  workspaceId,
-                  (yield* worktreeOf(model, workspaceId, request.worktreeId))?.id
-                )
-              : yield* sessionCheckout(model, workspaceId, sessionId);
-
-          const scoped = importing
-            ? checkoutBook(all, checkout)
-            : scopedBook(model, workspaceId, checkout, sessionId);
-
-          // ADR 0146: an agent that is no pair writes without what running Rounds hold.
-          const projection =
-            sessionId === null
-              ? undefined
-              : yield* heldProjection(store, model, workspaceId, sessionId, all, scoped, staged);
-
-          return { checkout, all, scoped, projection, writtenFrom: undefined };
-        });
+      let beforeBook: VulnerabilityBook | undefined;
 
       const result = yield* store.commit<VulnerabilityRefused | NotFound>({
         commandId: request.commandId,
-        decide: (model, _protect, staged) =>
+        decide: (model) =>
           Effect.gen(function* () {
-            const aimed = yield* target(model, staged);
-            const { checkout, all, scoped, writtenFrom } = aimed;
+            const { checkout, all, scoped } = yield* userTarget(model, request);
 
-            const paired = pairedSweeps(
-              model.constellations,
-              sessionId === null ? null : visibilitySession(model, sessionId)
-            );
-
-            // ADR 0146: an agent's Dismiss is a Lead's, bound to its seats here, under the lock.
-            const lead = yield* asLead(model, workspaceId, request.caller, request.command, all);
-
-            const projection =
-              lead !== undefined
-                ? yield* leadProjection(store, model, workspaceId, sessionId, all, staged)
-                : paired.visibility.sides.length === 0
-                  ? "projection" in aimed
-                    ? aimed.projection
-                    : undefined
-                  : yield* pairBook(
-                      store,
-                      paired.visibility,
-                      scoped,
-                      all.sweeps,
-                      workspaceId,
-                      model.sequence,
-                      staged
-                    );
+            beforeBook = scoped;
 
             const decided = yield* decide(
               {
-                book: lead?.book ?? scoped,
-                projection,
+                book: scoped,
                 workspaceId,
                 ...checkout,
-                loopOrigin:
-                  paired.pairing === null &&
-                  (VulnerabilityCommand.$is("StartSweep")(request.command) || importing)
-                    ? loopOriginOf(model, workspaceId, sessionId, checkout)
-                    : null,
+                loopOrigin: null,
                 numbers: {
                   sweep: all.sweeps.size + 1,
                   vulnerability: all.vulnerabilities.size + 1,
                 },
-                preExisting,
-                caller: lead?.caller ?? request.caller,
+                caller: request.caller,
                 at,
-                paired,
+                paired: NO_PAIRED_SWEEPS,
               },
               request.command
             );
-
-            const stamped = stampWrittenFrom(decided, writtenFrom);
 
             const budgetError = checkHoldingBookBudgets(
               model,
@@ -308,19 +358,15 @@ export const VulnerabilitiesLive = Layer.effect(
               all,
               scoped,
               checkout,
-              stamped,
+              decided,
               at,
               importing ? "E-IMPORT" : "E-TOO-LARGE",
-              {
-                crossBook: writtenFrom !== undefined,
-                command: request.command,
-                paired: paired.visibility.sides.length > 0 || projection !== undefined,
-              }
+              { crossBook: false, command: request.command, paired: false }
             );
 
             if (budgetError !== null) return yield* budgetError;
 
-            return stamped;
+            return decided;
           }),
       });
 
@@ -329,10 +375,190 @@ export const VulnerabilitiesLive = Layer.effect(
         Duplicate: () => store.model,
       });
 
-      const after = yield* target(current);
+      const after = (yield* userTarget(current, request)).scoped;
 
-      return answerOf(request.caller, request.command, after.all, after.scoped);
+      return { before: beforeBook ?? after, after };
     });
+
+    const commitAgentCommand = Effect.fnUntraced(function* (
+      request: VulnerabilityRequest,
+      sessionId: SessionId,
+      at: string
+    ) {
+      const { workspaceId } = request;
+      const snapshot = yield* store.model;
+      const preExisting = yield* classification(snapshot, request, sessionId);
+      const importing = VulnerabilityCommand.$is("Import")(request.command);
+
+      const mode: AgentViewMode = VulnerabilityCommand.$is("Dismiss")(request.command)
+        ? "lead"
+        : "agent";
+
+      let committed:
+        | {
+            readonly preModel: ReadModel;
+            readonly preView: AgentView;
+            readonly checkout: CheckoutScope;
+            readonly scopedVisible: VulnerabilityBook;
+            readonly recordHome: VulnerabilityBookKey | null;
+            readonly related: ((sweep: Sweep) => boolean) | undefined;
+          }
+        | undefined;
+
+      const result = yield* store.commit<VulnerabilityRefused | NotFound>({
+        commandId: request.commandId,
+        decide: (model, _protect, staged) =>
+          Effect.gen(function* () {
+            if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+            const storedAll = bookIn(model, workspaceId);
+
+            // Single choke point: every agent command is decided on one visible projection.
+            const view = yield* projectAgentView(
+              store,
+              viewCache,
+              model,
+              workspaceId,
+              sessionId,
+              mode,
+              staged
+            );
+
+            const resolved = yield* resolveAgentTarget(
+              model,
+              request,
+              sessionId,
+              storedAll,
+              view,
+              true
+            );
+
+            const projection = scopedProjection(
+              view,
+              resolved.scopedStored,
+              resolved.scopedVisible
+            );
+
+            const decided = yield* decide(
+              {
+                book: resolved.scopedStored,
+                projection,
+                workspaceId,
+                ...resolved.checkout,
+                loopOrigin:
+                  view.paired.pairing === null &&
+                  (VulnerabilityCommand.$is("StartSweep")(request.command) || importing)
+                    ? loopOriginOf(model, workspaceId, sessionId, resolved.checkout)
+                    : null,
+                numbers: {
+                  sweep: storedAll.sweeps.size + 1,
+                  vulnerability: storedAll.vulnerabilities.size + 1,
+                },
+                preExisting,
+                caller: resolved.lead?.caller ?? request.caller,
+                at,
+                paired: view.paired,
+              },
+              request.command
+            );
+
+            const stamped = stampWrittenFrom(decided, resolved.writtenFrom);
+
+            const budgetError = checkHoldingBookBudgets(
+              model,
+              workspaceId,
+              storedAll,
+              resolved.scopedStored,
+              resolved.checkout,
+              stamped,
+              at,
+              importing ? "E-IMPORT" : "E-TOO-LARGE",
+              {
+                crossBook: resolved.writtenFrom !== undefined,
+                command: request.command,
+                paired: view.active || view.paired.visibility.sides.length > 0,
+                visibleAll: view.active ? view.all : undefined,
+                visibleScoped: view.active ? resolved.scopedVisible : undefined,
+              }
+            );
+
+            if (budgetError !== null) return yield* budgetError;
+
+            committed = {
+              preModel: model,
+              preView: view,
+              checkout: resolved.checkout,
+              scopedVisible: resolved.scopedVisible,
+              recordHome: resolved.recordHome,
+              related: resolved.related,
+            };
+
+            return stamped;
+          }),
+      });
+
+      return yield* CommitResult.$match(result, {
+        Committed: ({ envelopes, model: current }) =>
+          Effect.gen(function* () {
+            const state = committed!;
+
+            const postView = advanceAgentView(
+              viewCache,
+              state.preModel,
+              state.preView,
+              current,
+              envelopes,
+              workspaceId
+            );
+
+            const after = yield* answerForAgent(current, request, postView, state);
+
+            return { before: state.scopedVisible, after };
+          }),
+        Duplicate: () =>
+          Effect.gen(function* () {
+            const current = yield* store.model;
+
+            if (!current.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+            const storedAll = bookIn(current, workspaceId);
+
+            const postView = yield* projectAgentView(
+              store,
+              viewCache,
+              current,
+              workspaceId,
+              sessionId,
+              mode
+            );
+
+            const resolved = yield* resolveAgentTarget(
+              current,
+              request,
+              sessionId,
+              storedAll,
+              postView,
+              false
+            );
+
+            const after = yield* answerForAgent(current, request, postView, resolved);
+
+            return { before: after, after };
+          }),
+      });
+    });
+
+    const commitCommand = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
+      // ADR 0146: a Lead caller exists only inside the commit (`asLead`), never as a request's.
+      if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
+      const sessionId = callerSession(request.caller);
+      const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+
+      return sessionId === null
+        ? yield* commitUserCommand(request, at)
+        : yield* commitAgentCommand(request, sessionId, at);
+    });
+
+    const command = (request: VulnerabilityRequest) =>
+      Effect.map(commitCommand(request), ({ after }) => after);
 
     const agent = Effect.fnUntraced(function* (sessionId: SessionId) {
       const model = yield* store.model;
@@ -358,32 +584,23 @@ export const VulnerabilitiesLive = Layer.effect(
     const seenBy = Effect.fnUntraced(function* (sessionId: SessionId, workspaceId: WorkspaceId) {
       const model = yield* store.model;
 
-      const shown = yield* agentBookAt(model, workspaceId, sessionId);
+      if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
+      const checkout = yield* sessionCheckout(model, workspaceId, sessionId);
 
-      const visibility = pairingVisibility(
-        model.constellations,
-        visibilitySession(model, sessionId)
-      );
-
-      // ADR 0146: no agent reads what a running Round has not published, its own checkout included.
-      if (visibility.sides.length === 0) {
-        const all = bookIn(model, workspaceId);
-
-        return (
-          (yield* heldProjection(store, model, workspaceId, sessionId, all, shown))?.book ?? shown
-        );
-      }
-
-      const visible = yield* pairBook(
+      const view = yield* projectAgentView(
         store,
-        visibility,
-        shown,
-        bookIn(model, workspaceId).sweeps,
+        viewCache,
+        model,
         workspaceId,
-        model.sequence
+        sessionId,
+        "agent"
       );
 
-      return visible.book;
+      return checkoutBook(
+        view.all,
+        checkout,
+        relatedSweeps(model, workspaceId, sessionId, checkout)
+      );
     });
 
     const watch = (workspaceId: WorkspaceId, worktreeId?: WorktreeId) =>
@@ -476,10 +693,7 @@ export const VulnerabilitiesLive = Layer.effect(
           ? yield* worktreeOf(model, request.workspaceId, request.worktreeId)
           : undefined;
 
-      const checkout =
-        session === null
-          ? checkoutOf(model, request.workspaceId, selected?.id)
-          : yield* sessionCheckout(model, request.workspaceId, session);
+      if (session !== null) yield* sessionCheckout(model, request.workspaceId, session);
 
       const root =
         selected?.path ??
@@ -493,9 +707,7 @@ export const VulnerabilitiesLive = Layer.effect(
         root,
       });
 
-      const before = checkoutBook(bookIn(model, request.workspaceId), checkout);
-
-      const after = yield* command({
+      const { before, after } = yield* commitCommand({
         workspaceId: request.workspaceId,
         caller: request.caller,
         worktreeId: request.worktreeId,
@@ -545,28 +757,21 @@ export const VulnerabilitiesLive = Layer.effect(
 
       if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
       yield* sessionCheckout(model, workspaceId, sessionId);
-      const access = crossBookAccess(model, sessionId);
 
-      if (CrossBookAccess.$is("Confined")(access)) return yield* confinedCrossBook();
-
-      const all = bookIn(model, workspaceId);
-
-      const visibility = heldVisibility(
+      const view = yield* projectAgentView(
+        store,
+        viewCache,
         model,
         workspaceId,
-        all,
-        access.held,
-        access.heldContribution
+        sessionId,
+        "agent"
       );
 
-      const visibleAll =
-        visibility.sides.length === 0
-          ? all
-          : (yield* pairBook(store, visibility, all, all.sweeps, workspaceId, model.sequence)).book;
+      if (CrossBookAccess.$is("Confined")(view.access)) return yield* confinedCrossBook();
 
-      const picked = yield* selectBooks(model, workspaceId, checkout, visibleAll);
+      const picked = yield* selectBooks(model, workspaceId, checkout, view.all);
       const known = yield* loadKnownWorktrees(store, model, workspaceId);
-      const listing = fullBookListing(model, workspaceId, known, visibleAll);
+      const listing = fullBookListing(model, workspaceId, known, view.all);
 
       return {
         ...picked,
@@ -576,7 +781,7 @@ export const VulnerabilitiesLive = Layer.effect(
           loopsTotal: listing.loops.length,
           next: null,
         },
-        sweepHomes: sweepHomesOf(model, workspaceId, visibleAll),
+        sweepHomes: sweepHomesOf(model, workspaceId, view.all),
       };
     });
 

@@ -197,17 +197,25 @@ test("a sibling's confirmation updates a shared record without replacing the oth
       const visible = yield* reading(ONE);
       const observed = yield* finish(ONE, [v(1)]);
 
+      const stored = yield* EventStore.use((store) =>
+        Effect.map(store.model, (model) =>
+          model.vulnerabilities?.get(WS)?.vulnerabilities.get(v(1))
+        )
+      );
+
       expect({
         status: visible.book.vulnerabilities.get(v(1))?.status,
         heldConfirmation: visible.book.vulnerabilities.get(v(1))?.fixedBy,
+        observedHeldConfirmation: observed.vulnerabilities.get(v(1))?.fixedBy,
         confirmingSweepVisible: visible.book.sweeps.has(SweepId.make("S-4")),
         noLongerFound: observed.sweeps.get(SweepId.make("S-3"))?.noLongerFound.map(String),
         ownConfirmations: observed.sweeps.get(SweepId.make("S-3"))?.fixed,
-        storedConfirmation: String(observed.vulnerabilities.get(v(1))?.fixedBy),
+        storedConfirmation: String(stored?.fixedBy),
       }).toEqual({
         status: "fixed",
         confirmingSweepVisible: false,
         heldConfirmation: null,
+        observedHeldConfirmation: null,
         storedConfirmation: "S-4",
         noLongerFound: ["V-1"],
         ownConfirmations: [],

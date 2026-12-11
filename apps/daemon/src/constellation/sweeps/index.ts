@@ -20,7 +20,13 @@ export { pairSelection, sameSweep } from "./pairing.ts";
 
 export { agreementLines, constellationAgreements } from "./status.ts";
 
-export { seenBook, siblingHiddenSweep, textHeld } from "./seenBook.ts";
+export {
+  applySeenEvents,
+  seenBook,
+  type SeenEventEntry,
+  siblingHiddenSweep,
+  textHeld,
+} from "./seenBook.ts";
 
 export { loopReadingsHeld, seenLoopEvent, seenLoops } from "./seenLoops.ts";
 

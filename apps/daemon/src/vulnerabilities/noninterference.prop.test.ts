@@ -1,0 +1,331 @@
+/**
+ * Noninterference property test for the Vulnerability agent choke point (ADR 0143, ADR 0146,
+ * ENG-1416).
+ *
+ * For generated sequences of real MCP tool calls by an observer (`non-pair-worker`, `lead`,
+ * `lead-and-pair`, `other-review-pair`, `unfollowable-subagent`), every tool result (text and
+ * `_meta`) is identical in two worlds that differ only by a running Round's unpublished activity
+ * (records, updates, proposals, fixes, merges, confirmations, imports, finished Sweeps).
+ *
+ * Stated normalisations and exclusions:
+ * 1. Fresh-id allocation: Workspace-monotonic `V-<n>` / `S-<n>` counters allocated by the
+ *    observer's own `sweep_start`, `import`, or new `vulnerability_record` are bijectively
+ *    mapped (`V-FRESH-k` / `S-FRESH-k`). Published ids and hidden running-Round ids are NOT
+ *    remapped, so leaking a hidden id or blind-matching a hidden record fails immediately.
+ * 2. Sibling pairs of the same running review: excluded where ADR 0129 explicitly defines blind
+ *    fingerprint matching (`firstFingerprints`) and shared Fixed status on earlier-Round records.
+ * 3. Shared stored-row conflict gate (`E-WRITE-UNAVAILABLE`): on `vulnerability_dismiss` and
+ *    non-pair `merge`, when the running Round re-found, confirmed or merged a target record so
+ *    the authoritative stored row diverged, World B refuses with the exact generic
+ *    `E-WRITE-UNAVAILABLE` (naming nothing hidden) and mutates nothing; the property asserts
+ *    that exact generic refusal and stops comparing subsequent state-dependent steps.
+ */
+import { afterAll, beforeAll, expect } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gen, property, type Gen } from "@anomaly/tear/pbt";
+import { propTest } from "@anomaly/tear/pbt/bun";
+import { VulnerabilityToolView } from "@polaris/protocol";
+import { writeUnavailable } from "./refusals.ts";
+import {
+  type HiddenAction,
+  IdNormalizer,
+  type ObserverAction,
+  type ObserverRole,
+  runWorld,
+  type ToolAnswer,
+  writeSarifFixtures,
+} from "./noninterference.testing.ts";
+import { pbtRuns, pbtTimeout } from "../verification/pbt.ts";
+
+let fixtureDir: string | null = null;
+
+const cleanDir = () => {
+  if (fixtureDir !== null) {
+    rmSync(fixtureDir, { recursive: true, force: true });
+    fixtureDir = null;
+  }
+};
+
+process.on("exit", cleanDir);
+
+beforeAll(() => {
+  fixtureDir = mkdtempSync(join(tmpdir(), "polaris-noninterference-prop-"));
+  writeSarifFixtures(fixtureDir);
+});
+
+afterAll(cleanDir);
+
+const actorGen = gen.constantFrom("one" as const, "two" as const);
+
+const hiddenActionGen: Gen<HiddenAction> = gen.oneOf(
+  gen.record({
+    kind: gen.constant("record-new" as const),
+    actor: actorGen,
+    slot: gen.constantFrom(1, 2),
+  }),
+  gen.record({
+    kind: gen.constant("refind" as const),
+    actor: actorGen,
+    target: gen.constantFrom(1 as const, 2 as const, 3 as const, 4 as const, 5 as const),
+  }),
+  gen.record({
+    kind: gen.constant("proof" as const),
+    actor: actorGen,
+    target: gen.constantFrom(1 as const, 2 as const, 3 as const),
+  }),
+  gen.record({
+    kind: gen.constant("suggested-fix" as const),
+    actor: actorGen,
+    target: gen.constantFrom(1 as const, 2 as const),
+  }),
+  gen.record({
+    kind: gen.constant("fix" as const),
+    actor: actorGen,
+    target: gen.constantFrom(1 as const, 2 as const),
+  }),
+  gen.record({
+    kind: gen.constant("propose" as const),
+    actor: actorGen,
+    target: gen.constantFrom(1 as const, 2 as const),
+  }),
+  gen.record({
+    kind: gen.constant("confirm-v1" as const),
+    actor: actorGen,
+  }),
+  gen.record({
+    kind: gen.constant("merge" as const),
+    actor: actorGen,
+    from: gen.constantFrom(3 as const, 5 as const),
+    into: gen.constant(2 as const),
+  }),
+  gen.record({
+    kind: gen.constant("import-same" as const),
+    actor: actorGen,
+  }),
+  gen.record({
+    kind: gen.constant("finish" as const),
+    actor: actorGen,
+  })
+);
+
+const vulnTargetGen = gen.constantFrom(
+  1 as const,
+  2 as const,
+  3 as const,
+  4 as const,
+  5 as const,
+  "fresh" as const,
+  "hidden" as const
+);
+
+const sweepTargetGen = gen.constantFrom(
+  1 as const,
+  2 as const,
+  "fresh" as const,
+  "hidden" as const
+);
+
+const observerActionGen: Gen<ObserverAction> = gen.oneOf(
+  gen.record({
+    kind: gen.constant("list" as const),
+    status: gen.constantFrom(
+      "open" as const,
+      "all" as const,
+      "fixed" as const,
+      "dismissed" as const
+    ),
+  }),
+  gen.record({ kind: gen.constant("read-id" as const), target: vulnTargetGen }),
+  gen.record({ kind: gen.constant("read-sweep" as const), target: sweepTargetGen }),
+  gen.record({
+    kind: gen.constant("read-checkout" as const),
+    checkout: gen.constantFrom(
+      "all" as const,
+      "workspace" as const,
+      "S-1" as const,
+      "hidden-sweep" as const
+    ),
+  }),
+  gen.record({ kind: gen.constant("sweep-start" as const) }),
+  gen.record({
+    kind: gen.constant("import" as const),
+    file: gen.constantFrom("same.sarif" as const, "other.sarif" as const),
+  }),
+  gen.record({
+    kind: gen.constant("record-new" as const),
+    matchHidden: gen.bool(),
+    slot: gen.constantFrom(1, 2),
+  }),
+  gen.record({ kind: gen.constant("record-known" as const), target: vulnTargetGen }),
+  gen.record({
+    kind: gen.constant("update" as const),
+    target: vulnTargetGen,
+    field: gen.constantFrom(
+      "proof" as const,
+      "suggestedFix" as const,
+      "commits" as const,
+      "fix" as const,
+      "propose" as const
+    ),
+  }),
+  gen.record({
+    kind: gen.constant("merge" as const),
+    from: gen.constantFrom(2 as const, 3 as const, 5 as const),
+    into: gen.constantFrom(1 as const, 2 as const, 3 as const),
+  }),
+  gen.record({
+    kind: gen.constant("sweep-finish" as const),
+    noLonger: gen.constantFrom(0 as const, 1 as const, 2 as const, 4 as const, "hidden" as const),
+  }),
+  gen.record({ kind: gen.constant("lead-dismiss" as const), target: vulnTargetGen })
+);
+
+const roleGen = gen.constantFrom<ObserverRole>(
+  "non-pair-worker",
+  "lead",
+  "lead-and-pair",
+  "other-review-pair",
+  "unfollowable-subagent"
+);
+
+const GENERIC_CONFLICT = writeUnavailable();
+
+const isGenericWriteUnavailable = (answer: ToolAnswer): boolean =>
+  answer.isError &&
+  answer.text ===
+    `${GENERIC_CONFLICT.code}: ${GENERIC_CONFLICT.message}\nFix: ${GENERIC_CONFLICT.fix}` &&
+  JSON.stringify(answer.meta) ===
+    JSON.stringify(
+      VulnerabilityToolView.cases.Refused.make({
+        findings: [
+          {
+            code: GENERIC_CONFLICT.code,
+            message: GENERIC_CONFLICT.message,
+            fix: GENERIC_CONFLICT.fix,
+          },
+        ],
+      })
+    );
+
+const RUNS = pbtRuns(12);
+
+propTest(
+  "agent tool noninterference across all observer roles against running-Round activity",
+  { maxRuns: RUNS, timeout: pbtTimeout(RUNS, 200) },
+  property(
+    roleGen,
+    gen.array(hiddenActionGen, { minLength: 1, maxLength: 5 }),
+    gen.array(observerActionGen, { minLength: 1, maxLength: 5 }),
+    async (role, hidden, actions) => {
+      const dir = fixtureDir!;
+
+      const [worldA, worldB] = await Promise.all([
+        runWorld(dir, role, [], actions),
+        runWorld(dir, role, hidden, actions),
+      ]);
+
+      const norm = new IdNormalizer(worldA.probeV, worldA.probeS, worldB.probeV, worldB.probeS);
+
+      for (let i = 0; i < actions.length; i += 1) {
+        const action = actions[i]!;
+        const a = worldA.answers[i]!;
+        const b = worldB.answers[i]!;
+
+        // V-366 / stored-gate integrity: non-pair merge on running-Round-touched endpoints must refuse generically.
+        if (
+          action.kind === "merge" &&
+          !a.isError &&
+          role !== "other-review-pair" &&
+          role !== "lead-and-pair" &&
+          (worldB.hiddenTouched.has(`V-${action.from}`) ||
+            worldB.hiddenTouched.has(`V-${action.into}`))
+        ) {
+          expect(isGenericWriteUnavailable(b), `V-366 stored gate at step ${i}`).toBe(true);
+          break;
+        }
+
+        // Shared stored-row gate exclusion on lead-dismiss and merge only: must be exact generic refusal.
+        if (
+          (action.kind === "lead-dismiss" || action.kind === "merge") &&
+          !a.isError &&
+          isGenericWriteUnavailable(b)
+        )
+          break;
+
+        norm.register(a.text, b.text, action);
+        const normA = norm.normalize("a", a);
+        const normB = norm.normalize("b", b);
+
+        expect(normB, `step ${i} (${role}, ${JSON.stringify(action)})`).toBe(normA);
+      }
+    }
+  )
+    // Deterministic pinned examples covering every previously found leak class:
+    // 1. V-352 & V-361/V-370: Lead dismiss with hidden proof and hidden proposal
+    .example([
+      "lead",
+      [
+        { kind: "proof", actor: "one", target: 1 },
+        { kind: "propose", actor: "two", target: 1 },
+      ],
+      [{ kind: "lead-dismiss", target: 1 }],
+    ])
+    // 2. V-371: Lead that is also a running pair calling lead-dismiss with hidden proposal/proof
+    .example([
+      "lead-and-pair",
+      [
+        { kind: "proof", actor: "one", target: 1 },
+        { kind: "propose", actor: "two", target: 1 },
+      ],
+      [{ kind: "lead-dismiss", target: 1 }],
+    ])
+    // 3. V-353: Non-pair probing hidden record by exact fingerprint
+    .example([
+      "non-pair-worker",
+      [{ kind: "record-new", actor: "one", slot: 1 }],
+      [
+        { kind: "sweep-start" },
+        { kind: "record-new", matchHidden: true, slot: 1 },
+        { kind: "list", status: "all" },
+      ],
+    ])
+    // 4. V-362/V-369: Non-pair sweep_finish { noLongerFinds } after hidden confirmation
+    .example([
+      "non-pair-worker",
+      [{ kind: "confirm-v1", actor: "one" }],
+      [
+        { kind: "sweep-start" },
+        { kind: "sweep-finish", noLonger: 1 },
+        { kind: "read-id", target: 1 },
+      ],
+    ])
+    // 5. V-367: Non-pair and other-review-pair importing same SARIF report
+    .example([
+      "lead",
+      [{ kind: "import-same", actor: "one" }],
+      [
+        { kind: "import", file: "same.sarif" },
+        { kind: "import", file: "same.sarif" },
+      ],
+    ])
+    // 6. V-366: Non-pair merge after hidden confirmation and re-find
+    .example([
+      "lead",
+      [
+        { kind: "confirm-v1", actor: "one" },
+        { kind: "refind", actor: "two", target: 3 },
+      ],
+      [{ kind: "merge", from: 3, into: 1 }],
+    ])
+    // 7. Hidden merge + import matching published V-2 with suppression
+    .example([
+      "non-pair-worker",
+      [
+        { kind: "merge", actor: "one", from: 3, into: 2 },
+        { kind: "confirm-v1", actor: "two" },
+      ],
+      [{ kind: "import", file: "other.sarif" }],
+    ])
+);

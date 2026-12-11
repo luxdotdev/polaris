@@ -16,7 +16,6 @@ import {
   SweepCoverage,
   SweepCredit,
   SweepId,
-  type SweepPairing,
   Vulnerability,
   VulnerabilityFix,
   VulnerabilityId,
@@ -28,7 +27,6 @@ import { Effect } from "effect";
 import type { PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
-  firstSweepOf,
   listed,
   originField,
   checkoutFields,
@@ -46,7 +44,7 @@ import {
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
-import { writeUnavailable } from "./refusals.ts";
+import { anotherPairsAlone, runningReviews, samePair, seatFor, storedGate } from "./storedGate.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding extends SweepCheckout {
@@ -102,15 +100,6 @@ export const runningSweep = (book: VulnerabilityBook, sessionId: Agent["sessionI
     (sweep) => sweep.sessionId === sessionId && sweep.endedAt === null
   );
 
-/** Two pairings name one pair's worker Task; two Sweeps of no pair are the same too. */
-const samePair = (a: SweepPairing | null | undefined, b: SweepPairing | null) =>
-  a == null || b === null
-    ? (a ?? null) === b
-    : a.constellationId === b.constellationId &&
-      a.taskId === b.taskId &&
-      a.worker === b.worker &&
-      a.round === b.round;
-
 const abandonedPair = (d: Deciding) =>
   refuse(
     "E-SWEEP-ABANDONED",
@@ -118,9 +107,12 @@ const abandonedPair = (d: Deciding) =>
     "Use the session currently assigned to the pair."
   );
 
+/** The book the caller may see: its projection when a running Round hides anything, else `d.book`. */
+const visibleBook = (d: Deciding) => d.projection?.book ?? d.book;
+
 /** The session's running Sweep, unless it was started for a pair the session no longer works. */
 const sweepOf = (d: Deciding, agent: Agent) => {
-  const sweep = runningSweep(d.book, agent.sessionId);
+  const sweep = runningSweep(visibleBook(d), agent.sessionId);
 
   if (sweep === undefined)
     return refuse(
@@ -132,7 +124,7 @@ const sweepOf = (d: Deciding, agent: Agent) => {
   if (d.paired.superseded) return abandonedPair(d);
 
   return samePair(sweep.pairing, d.paired.pairing)
-    ? Effect.succeed(d.projection?.book.sweeps.get(sweep.id) ?? sweep)
+    ? Effect.succeed(sweep)
     : refuse(
         "E-SWEEP-ABANDONED",
         sweep.pairing == null
@@ -162,41 +154,10 @@ const leadUnknown = (id: VulnerabilityId) =>
  * the caller's sibling pairs found is not there for it either.
  */
 const existing = (d: Deciding, id: VulnerabilityId) => {
-  const book = d.projection?.book ?? d.book;
-  const found = resolveVulnerability(book, id);
+  const found = resolveVulnerability(visibleBook(d), id);
 
   return found === undefined ? unknown(id) : Effect.succeed(found);
 };
-
-const writeConflict = () => Effect.fail(writeUnavailable());
-
-const current = (d: Deciding, v: Vulnerability) => {
-  const stored = resolveVulnerability(d.book, v.id);
-
-  return stored === undefined ? writeConflict() : Effect.succeed(stored);
-};
-
-/** The running review Tasks whose paired Sweeps found `v`. */
-const runningReviews = (d: Deciding, v: Vulnerability) => [
-  ...new Set(
-    v.credits.flatMap((credit) => {
-      const sweep = d.book.sweeps.get(credit.sweepId);
-
-      return sweep?.pairing != null && d.paired.running(sweep) ? [sweep.pairing.taskId] : [];
-    })
-  ),
-];
-
-/** Every Sweep that found `v` is a side of a running review Task, and none is the caller's pair. */
-const anotherPairsAlone = (d: Deciding, v: Vulnerability) =>
-  v.credits.length > 0 &&
-  v.credits.every((credit) => {
-    const sweep = d.book.sweeps.get(credit.sweepId);
-
-    return (
-      sweep !== undefined && d.paired.running(sweep) && !samePair(sweep.pairing, d.paired.pairing)
-    );
-  });
 
 const statusName = (v: Vulnerability) => v.status[0]?.toUpperCase() + v.status.slice(1);
 
@@ -218,7 +179,7 @@ const mustBeOpen = (v: Vulnerability, doing: string) =>
  * and any other session's for the pair's worker Task this session works now.
  */
 const abandoned = (d: Deciding, agent: Agent) =>
-  [...d.book.sweeps.values()].filter(
+  [...visibleBook(d).sweeps.values()].filter(
     (sweep) =>
       sweep.endedAt === null &&
       (sweep.sessionId === agent.sessionId ||
@@ -242,7 +203,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
     const agent = yield* agentOnly(d.caller, "run a Sweep");
 
     if (d.paired.superseded) return yield* abandonedPair(d);
-    const running = runningSweep(d.book, agent.sessionId);
+    const running = runningSweep(visibleBook(d), agent.sessionId);
 
     if (running !== undefined && samePair(running.pairing, d.paired.pairing))
       return yield* refuse(
@@ -371,7 +332,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     const observationVerified = d.preExisting?.(draft.locations) === true;
 
     if (target !== undefined) {
-      const stored = yield* current(d, target);
+      const [stored] = yield* storedGate(d, [{ seen: target }]);
 
       return [
         events.VulnerabilityFound.make({
@@ -379,7 +340,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
           vulnerabilityId: target.id,
           sweepId: sweep.id,
           // The log reopens the authoritative record; the caller's replay has its own standing.
-          reopens: reopensFixed(stored, sweep.id),
+          reopens: reopensFixed(stored!, sweep.id),
           clearsPreExisting: !observationVerified,
           observationVerified,
           severity: draft.severity,
@@ -421,8 +382,8 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
   });
 
 /** What an agent may not do to a record a running review Task's pairs are still finding. */
-const stillSweeping = (d: Deciding, v: Vulnerability, rule: string) => {
-  const reviews = runningReviews(d, v).join(", ");
+const stillSweeping = (d: Deciding, v: Vulnerability, rule: string, book: VulnerabilityBook) => {
+  const reviews = runningReviews(d, v, book).join(", ");
 
   return refuse(
     "E-SWEEP-INDEPENDENT",
@@ -437,20 +398,24 @@ const addsSomething = (c: Of<"Update">) =>
 const update = (d: Deciding, command: Of<"Update">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "update a Vulnerability");
+    const visible = visibleBook(d);
     const target = yield* existing(d, command.vulnerabilityId);
     const on = { workspaceId: d.workspaceId, vulnerabilityId: target.id };
     const decided: Array<DomainEvent> = [];
 
-    if (anotherPairsAlone(d, target))
-      return yield* stillSweeping(d, target, `only the pair that found ${target.id} adds to it`);
+    if (anotherPairsAlone(d, target, visible))
+      return yield* stillSweeping(
+        d,
+        target,
+        `only the pair that found ${target.id} adds to it`,
+        visible
+      );
 
     if (command.fix !== null) yield* mustBeOpen(target, "recording a fix");
 
     if (command.proposeDismissal !== null) yield* mustBeOpen(target, "proposing a dismissal");
 
-    const stored = yield* current(d, target);
-
-    if (stored !== target && anotherPairsAlone(d, stored)) return yield* writeConflict();
+    yield* storedGate(d, [{ seen: target, requireNotAnotherPairsAlone: true }]);
 
     // Replay checks Open standing independently in the stored book and in each pair's view.
     if (addsSomething(command))
@@ -515,35 +480,6 @@ const dismissed = (d: Deciding, target: Vulnerability, dismissal: Dismissal) => 
   }),
 ];
 
-/** Whether `seat`'s Constellation first recorded `v` and every record merged into it (ADR 0146). */
-const firstFoundBy = (seat: LeadSeat, v: Vulnerability, book: VulnerabilityBook): boolean => {
-  const first = firstSweepOf(v);
-
-  if (first === undefined || !seat.sweeps.has(first)) return false;
-
-  return v.merged.every((id) => {
-    const member = book.vulnerabilities.get(id);
-    const memberFirst = member === undefined ? undefined : firstSweepOf(member);
-
-    return memberFirst !== undefined && seat.sweeps.has(memberFirst);
-  });
-};
-
-/** The seat whose Constellation's Sweeps first recorded `v` and everything merged into it. */
-const seatFor = (seats: ReadonlyArray<LeadSeat>, v: Vulnerability, book: VulnerabilityBook) =>
-  seats.find((seat) => firstFoundBy(seat, v, book));
-
-const leadStoredConflict = (
-  d: Deciding,
-  seat: LeadSeat,
-  seen: Vulnerability,
-  stored: Vulnerability
-) =>
-  stored.id !== seen.id ||
-  stored.status !== "open" ||
-  !firstFoundBy(seat, stored, d.book) ||
-  runningReviews(d, stored).length > 0;
-
 const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dismissed.";
 
 /**
@@ -553,12 +489,11 @@ const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dis
 const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"Dismiss">) =>
   Effect.gen(function* () {
     // Decided on what the Lead may see: a running Round's finds, proposals and merges are not there.
-    const visible = d.projection?.book ?? d.book;
+    const visible = visibleBook(d);
     const seen = resolveVulnerability(visible, command.vulnerabilityId);
 
-    if (seen === undefined || anotherPairsAlone(d, seen))
+    if (seen === undefined || anotherPairsAlone(d, seen, visible))
       return yield* leadUnknown(command.vulnerabilityId);
-    const stored = yield* current(d, seen);
     const seat = seatFor(seats, seen, visible);
 
     if (seat === undefined)
@@ -568,7 +503,7 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
         `A Lead dismisses only records its own Constellation's Sweeps first found; ${seen.id} is the user's. ${LEAVE_OPEN}`
       );
 
-    if (stored.reopenedByUser === true)
+    if (seen.reopenedByUser === true)
       return yield* refuse(
         BOOK_REFUSALS.userReopened,
         `The user reopened ${seen.id}; only the user dismisses it now`,
@@ -577,8 +512,8 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
 
     yield* mustBeOpen(seen, "dismissing");
 
-    if (runningReviews(d, seen).length > 0)
-      return yield* stillSweeping(d, seen, "a Lead does not dismiss it");
+    if (runningReviews(d, seen, visible).length > 0)
+      return yield* stillSweeping(d, seen, "a Lead does not dismiss it", visible);
     const note = command.note?.trim() ?? "";
 
     if (note === "")
@@ -588,8 +523,18 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
         "Say what you checked in the record and the code, then call it again."
       );
 
-    // The stored row too: a running Round's review, confirmation or merge refuses, saying nothing of it.
-    if (leadStoredConflict(d, seat, seen, stored)) return yield* writeConflict();
+    // Consult stored rows only through the shared gate, naming nothing hidden on conflict.
+    yield* storedGate(d, [
+      {
+        seen,
+        requireSameId: true,
+        requireSameStatus: true,
+        requireNoHiddenMerge: true,
+        requireNoRunningReviews: true,
+        requireNotUserReopened: true,
+        requireSeat: seat,
+      },
+    ]);
 
     // Every book holding it is measured in the commit (`checkHoldingBookBudgets`), the Lead's own too.
     return dismissed(
@@ -709,13 +654,26 @@ const mergeReopens = (d: Deciding, from: Vulnerability, into: Vulnerability) => 
   return Effect.succeed(into.status !== "open");
 };
 
-const admitsMerge = (d: Deciding, from: Vulnerability, into: Vulnerability, agent: boolean) =>
+const admitsMerge = (
+  d: Deciding,
+  from: Vulnerability,
+  into: Vulnerability,
+  agent: boolean,
+  visible: VulnerabilityBook
+) =>
   Effect.gen(function* () {
     // Merged by an agent, two pairs' different finds would read as one both found.
-    const sweeping = agent ? [from, into].find((v) => runningReviews(d, v).length > 0) : undefined;
+    const sweeping = agent
+      ? [from, into].find((v) => runningReviews(d, v, visible).length > 0)
+      : undefined;
 
     if (sweeping !== undefined)
-      return yield* stillSweeping(d, sweeping, "only the user merges what its pairs found");
+      return yield* stillSweeping(
+        d,
+        sweeping,
+        "only the user merges what its pairs found",
+        visible
+      );
 
     if (from.mergedInto !== null)
       return yield* refuse(
@@ -737,13 +695,29 @@ const admitsMerge = (d: Deciding, from: Vulnerability, into: Vulnerability, agen
 const merge = (d: Deciding, command: Of<"Merge">): Decision =>
   Effect.gen(function* () {
     const sessionId = VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null;
-    const book = d.projection?.book ?? d.book;
-    const from = book.vulnerabilities.get(command.from);
+    const visible = visibleBook(d);
+    const from = visible.vulnerabilities.get(command.from);
     const into = yield* existing(d, command.into);
 
     if (from === undefined) return yield* unknown(command.from);
 
-    const reopens = yield* admitsMerge(d, from, into, sessionId !== null);
+    const reopens = yield* admitsMerge(d, from, into, sessionId !== null, visible);
+
+    if (sessionId !== null && d.projection !== undefined)
+      yield* storedGate(
+        d,
+        [from, into].map((seen) =>
+          d.paired.pairing === null
+            ? {
+                seen,
+                requireSameId: true,
+                requireSameStatus: true,
+                requireNoHiddenMerge: true,
+                requireNoRunningReviews: true,
+              }
+            : { seen, requireNoRunningReviews: true, allowOwnReview: true }
+        )
+      );
 
     return [
       events.VulnerabilitiesMerged.make({
