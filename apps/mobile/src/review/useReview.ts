@@ -10,91 +10,21 @@ import {
   ReviewSubject,
   type RiskSummary,
   SessionId,
-  SessionStreamItem,
   type Turn,
-  TurnId,
+  type TurnId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Option, Stream } from "effect";
-import { useEffect, useMemo, useState } from "react";
+import { Effect, Stream } from "effect";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { HostConnection, LiveHost } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { DiffFileInput } from "./diffRows.ts";
+import { followSession, type Loaded, type SessionView } from "./followSession.ts";
 import { parsePatch } from "./patch.ts";
+import { createReviewFeeds, type ReviewLoaders } from "./reviewFeeds.ts";
 
-export interface SessionView {
-  readonly session: AgentSession;
-  readonly turns: ReadonlyArray<Turn>;
-}
-
-export type Loaded<A> =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly value: A }
-  | { readonly kind: "failed"; readonly message: string };
+export type { Loaded, SessionView } from "./followSession.ts";
 
 const LOADING = { kind: "loading" } as const;
-
-/** Events arrive in bursts (a Turn's items, then its end): one re-read per burst. */
-const REFRESH_MS = 150;
-
-/** Enough Turns to number the reviewed one and know what was accepted. */
-const TURN_LIMIT = 30;
-
-const readSession = (client: DaemonClient, sessionId: SessionId) =>
-  client
-    .subscribeSession({ sessionId, afterSequence: null, turnLimit: TURN_LIMIT })
-    .pipe(
-      Stream.runHead,
-      Effect.map(Option.filter(SessionStreamItem.guards.Snapshot)),
-      Effect.map(
-        Option.map((s): SessionView => ({ session: s.session, turns: s.turns.map((t) => t.turn) }))
-      ),
-      Effect.map(Option.getOrNull)
-    );
-
-const followSession = (
-  client: DaemonClient,
-  sessionId: SessionId,
-  set: (view: Loaded<SessionView>) => void
-) => {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const refresh = () => {
-    if (timer !== null) return;
-    timer = setTimeout(() => {
-      timer = null;
-      void Effect.runPromise(Effect.orElseSucceed(readSession(client, sessionId), () => null)).then(
-        (view) => {
-          if (view !== null) set({ kind: "ready", value: view });
-        }
-      );
-    }, REFRESH_MS);
-  };
-
-  const fiber = Effect.runFork(
-    client.subscribeSession({ sessionId, afterSequence: null, turnLimit: TURN_LIMIT }).pipe(
-      Stream.runForEach((item) =>
-        Effect.sync(() => {
-          if (SessionStreamItem.guards.Snapshot(item))
-            set({
-              kind: "ready",
-              value: { session: item.session, turns: item.turns.map((t) => t.turn) },
-            });
-          else if (SessionStreamItem.guards.Event(item)) refresh();
-        })
-      ),
-      Effect.catchTag("NotFound", () =>
-        Effect.sync(() => set({ kind: "failed", message: "This agent session isn't on the host" }))
-      ),
-      // A lost connection ends the stream; the next one resubscribes.
-      Effect.ignore
-    )
-  );
-
-  return () => {
-    if (timer !== null) clearTimeout(timer);
-    void Effect.runPromise(Fiber.interrupt(fiber));
-  };
-};
 
 /** The Turn to review: the one asked for, else the latest that ended, else the latest. */
 export const reviewedTurn = (turns: ReadonlyArray<Turn>, turnId: string | null): Turn | null => {
@@ -133,15 +63,11 @@ const countLines = (hunks: DiffFileInput["diff"]["hunks"]) => ({
   removed: hunks.reduce((n, h) => n + h.deletionLines, 0),
 });
 
-const followRisk = (
-  client: DaemonClient,
-  session: AgentSession,
-  turnId: TurnId,
-  set: (summary: Loaded<RiskSummary>) => void
-) => {
-  const fiber = Effect.runFork(
-    Effect.gen(function* () {
-      const first = yield* client["review.runRiskSummary"]({
+/** Run, then followed even when finished: verdicts and follow-ups still change it. */
+const riskSummary = (client: DaemonClient, session: AgentSession, turnId: TurnId) =>
+  Stream.unwrap(
+    Effect.map(
+      client["review.runRiskSummary"]({
         workspaceId: session.workspaceId,
         subject: ReviewSubject.cases.SessionTurns.make({
           sessionId: session.id,
@@ -152,20 +78,18 @@ const followRisk = (
         since: null,
         refresh: false,
         context: null,
-      });
-
-      set({ kind: "ready", value: first });
-      // Followed even when finished: verdicts and follow-ups still change it.
-      yield* client["review.watchRiskSummary"]({ summaryId: first.id }).pipe(
-        Stream.runForEach((summary) => Effect.sync(() => set({ kind: "ready", value: summary })))
-      );
-    }).pipe(
-      Effect.catch((error) => Effect.sync(() => set({ kind: "failed", message: error.message })))
+      }),
+      (first) =>
+        Stream.concat(
+          Stream.make(first),
+          client["review.watchRiskSummary"]({ summaryId: first.id })
+        )
     )
   );
 
-  return () => void Effect.runPromise(Fiber.interrupt(fiber));
-};
+const LOADERS: ReviewLoaders = { diff: loadDiff, risk: riskSummary };
+
+const noSubscribe = () => () => undefined;
 
 export interface ReviewData {
   readonly live: LiveHost | null;
@@ -182,14 +106,17 @@ export const useReview = (
 ): ReviewData => {
   const live = useLiveHost(connection);
   const [session, setSession] = useState<Loaded<SessionView>>(LOADING);
-  const [diff, setDiff] = useState<Loaded<ReadonlyArray<DiffFileInput>>>(LOADING);
-  const [risk, setRisk] = useState<Loaded<RiskSummary>>(LOADING);
+  const [feeds] = useState(() => createReviewFeeds(LOADERS));
+  const subscribe = connection?.subscribe ?? noSubscribe;
+  const state = useSyncExternalStore(subscribe, () => connection?.status().state);
+  // A Teammate's statement refresh replaces `live` but keeps its client: no resubscribe.
+  const client = live?.client ?? null;
 
   useEffect(() => {
-    if (live === null) return;
+    if (client === null) return;
 
-    return followSession(live.client, SessionId.make(sessionId), setSession);
-  }, [live, sessionId]);
+    return followSession(client, SessionId.make(sessionId), setSession);
+  }, [client, sessionId]);
 
   const view = session.kind === "ready" ? session.value : null;
 
@@ -198,46 +125,13 @@ export const useReview = (
     [view, turnId]
   );
 
-  const ended = turn !== null && turn.status !== "working";
-
-  const diffKey = turn === null ? null : `${turn.id}:${turn.checkpointAfter ?? ""}`;
-
   useEffect(() => {
-    if (live === null || view === null || turn === null || !ended) return;
+    feeds.sync({ live, connection: state, session: view?.session ?? null, turn });
+  }, [feeds, live, state, view, turn]);
 
-    let current = true;
+  useEffect(() => () => feeds.dispose(), [feeds]);
 
-    setDiff(LOADING);
-
-    const loaded = loadDiff(live, view.session, turn).pipe(
-      Effect.match({
-        onSuccess: (value): Loaded<ReadonlyArray<DiffFileInput>> => ({ kind: "ready", value }),
-        onFailure: (error): Loaded<ReadonlyArray<DiffFileInput>> => ({
-          kind: "failed",
-          message: error.message,
-        }),
-      })
-    );
-
-    void Effect.runPromise(loaded).then((next) => {
-      if (current) setDiff(next);
-    });
-
-    return () => {
-      current = false;
-    };
-    // Keyed by the Turn's after-checkpoint, not by every session re-read.
-  }, [live, diffKey, ended]);
-
-  const sessionKey = view === null ? null : `${view.session.id}:${view.session.workspaceId}`;
-
-  useEffect(() => {
-    if (live === null || view === null || turn === null || !ended) return;
-
-    setRisk(LOADING);
-
-    return followRisk(live.client, view.session, turn.id, setRisk);
-  }, [live, sessionKey, diffKey, ended]);
+  const { diff, risk } = useSyncExternalStore(feeds.subscribe, feeds.get);
 
   return { live, session, turn, diff, risk };
 };
