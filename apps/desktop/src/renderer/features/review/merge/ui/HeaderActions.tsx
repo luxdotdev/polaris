@@ -3,13 +3,14 @@
  * slot (Submit review), with the palette's "Merge #88…" and "Request reviewers on #88…".
  */
 import { type ReactNode, useEffect } from "react";
-import type { OpenPull } from "../../../../../shared/api.ts";
+import { Button } from "@polaris/ui";
+import type { IpcError, OpenPull } from "../../../../../shared/api.ts";
 import type { PullDetailView } from "../../../../../shared/github.ts";
 import { useApp, useCommands } from "../../../../shell/hooks.ts";
 import type { Held } from "../../checkout/actions.ts";
 import { openPanel } from "../data/panels.ts";
-import { usePullActions } from "../data/store.ts";
-import { mergeButton } from "../model/merge.ts";
+import { refreshActions, usePullActions } from "../data/store.ts";
+import { HeaderView, headerViewOf } from "../model/header.ts";
 import { linkedSessionOf } from "../model/local.ts";
 import { MergeAction } from "./MergeAction.tsx";
 import { Reviewers } from "./Reviewers.tsx";
@@ -72,34 +73,72 @@ export interface HeaderActionsProps {
   readonly primary: ReactNode;
 }
 
+/** Retry for a merge state that couldn't load, or whose last refresh failed. */
+const MergeRetry = ({
+  pull,
+  error,
+  stale,
+}: {
+  readonly pull: OpenPull;
+  readonly error: IpcError;
+  readonly stale: boolean;
+}) => (
+  <Button
+    variant="ghost"
+    size="sm"
+    data-testid="merge-retry"
+    title={error.message}
+    className="font-normal"
+    onClick={() => void refreshActions(pull)}
+  >
+    <span className="text-text-subtle">{stale ? "Not refreshed" : "Couldn’t load merge"} ·</span>
+    Retry
+  </Button>
+);
+
 export const HeaderActions = ({ pull, detail, checkout, chip, primary }: HeaderActionsProps) => {
-  const state = usePullActions(pull, signatureOf(detail));
-  const actions = state.kind === "ok" ? state.view : null;
+  const view = headerViewOf(usePullActions(pull, signatureOf(detail)));
   const models = useApp((s) => s.hostModels);
   const hosts = useApp((s) => s.hosts);
   const labelOf = (key: string) => hosts.find((h) => h.key === key)?.label ?? key;
   const session = linkedSessionOf(models, labelOf, pull);
-  const open = actions?.merge.state === "open";
+  const ready = HeaderView.$is("Ready")(view) ? view : null;
 
   usePaletteCommands(
     pull.number,
-    mergeButton(actions?.merge ?? null).kind !== "hidden",
-    open && actions?.reviewers.canRequest === true
+    ready !== null && ready.merge.kind !== "hidden",
+    ready?.request === true
   );
+
+  const merge = HeaderView.$match(view, {
+    Loading: () => null,
+    Unavailable: ({ error }) => <MergeRetry pull={pull} error={error} stale={false} />,
+    Ready: ({ actions, merge: button, stale }) => (
+      <>
+        {stale === null ? null : <MergeRetry pull={pull} error={stale} stale />}
+        <MergeAction
+          pull={pull}
+          actions={actions}
+          button={button}
+          commits={detail?.commits ?? 0}
+          checkout={checkout}
+          session={session}
+        />
+      </>
+    ),
+  });
 
   return (
     <>
-      {open && (
-        <Reviewers pull={pull} view={actions.reviewers} viewer={actions.merge.viewerLogin} />
+      {ready?.reviewers === true && (
+        <Reviewers
+          pull={pull}
+          view={ready.actions.reviewers}
+          viewer={ready.actions.merge.viewerLogin}
+        />
       )}
       {chip}
-      <MergeAction
-        pull={pull}
-        actions={actions}
-        commits={detail?.commits ?? 0}
-        checkout={checkout}
-        session={session}
-      />
+      {merge}
       {primary}
     </>
   );
