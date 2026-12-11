@@ -21,9 +21,10 @@ import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { emptyBook, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { bookKeyOfScope, crossBookWrite, holdingBooks, homeOf, selectBooks } from "./books.ts";
-import { overBudget } from "./listSize.ts";
+import { overBudget, overBudgetUncounted } from "./listSize.ts";
 import { pairBook } from "./pairBook.ts";
 import { checkoutBook, type CheckoutScope, relatedSweeps, sessionCheckout } from "./scope.ts";
+import { VulnerabilityCommand } from "./commands.ts";
 import { heldVisibility } from "./seenBooks.ts";
 import type { VulnerabilityRequest } from "./service.ts";
 
@@ -113,7 +114,21 @@ const touchedVulnerabilityIds = (
   return [...ids];
 };
 
-/** Refuse a write if it would push `home` or any `alsoIn` book past the 8 MiB single-book budget. */
+/** The commands the decider already bounds on the book it decided against (`bounded`). */
+const boundedByDecider = (command: VulnerabilityCommand) =>
+  VulnerabilityCommand.$is("Record")(command) ||
+  VulnerabilityCommand.$is("Update")(command) ||
+  VulnerabilityCommand.$is("Import")(command);
+
+export interface BudgetCheck {
+  /** Written from another checkout: the target book was not bounded by the decider. */
+  readonly crossBook: boolean;
+  readonly command: VulnerabilityCommand;
+  /** A pair's refusal never says how far a book went over (ADR 0129). */
+  readonly paired: boolean;
+}
+
+/** Refuse a write that would push any book holding a touched record past the 8 MiB budget. */
 export const checkHoldingBookBudgets = (
   model: ReadModel,
   workspaceId: WorkspaceId,
@@ -123,10 +138,13 @@ export const checkHoldingBookBudgets = (
   events: ReadonlyArray<DomainEvent>,
   at: string,
   code: string,
-  recheckScoped: boolean
+  { crossBook, command, paired }: BudgetCheck
 ): VulnerabilityRefused | null => {
-  if (recheckScoped) {
-    const refused = overBudget(scoped, events, at, code);
+  const over = (book: VulnerabilityBook) =>
+    paired ? overBudgetUncounted(book, events, at, code) : overBudget(book, events, at, code);
+
+  if (crossBook) {
+    const refused = over(scoped);
 
     if (refused !== null) return refused;
   }
@@ -134,11 +152,11 @@ export const checkHoldingBookBudgets = (
   const touched = touchedVulnerabilityIds(events);
 
   if (touched.length === 0) return null;
-  const scopedKey = bookKeyOfScope(checkout);
+  const checked = crossBook || boundedByDecider(command) ? bookKeyOfScope(checkout) : undefined;
 
   for (const { key, book } of holdingBooks(model, workspaceId, all, touched)) {
-    if (sameBook(key, scopedKey)) continue;
-    const refused = overBudget(book, events, at, code);
+    if (checked !== undefined && sameBook(key, checked)) continue;
+    const refused = over(book);
 
     if (refused !== null) return refused;
   }

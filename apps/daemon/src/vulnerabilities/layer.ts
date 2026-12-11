@@ -311,7 +311,11 @@ export const VulnerabilitiesLive = Layer.effect(
               stamped,
               at,
               importing ? "E-IMPORT" : "E-TOO-LARGE",
-              writtenFrom !== undefined
+              {
+                crossBook: writtenFrom !== undefined,
+                command: request.command,
+                paired: paired.visibility.sides.length > 0,
+              }
             );
 
             if (budgetError !== null) return yield* budgetError;
