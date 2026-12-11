@@ -3,6 +3,7 @@
  * shapes and refusals with no timer, no event log and no Grant policy (see the README).
  */
 import {
+  CommandId,
   Schedule,
   ScheduleAuthority,
   type ScheduleCreateInput,
@@ -24,6 +25,9 @@ import { Cron, Effect, Layer, Predicate } from "effect";
 import type { Actor } from "../transport/actor.ts";
 import { type ScheduleRef, Schedules } from "./service.ts";
 import { ScheduleTimeReader } from "./timeReader.ts";
+
+/** A fresh caller command id, as a Client mints one per change. */
+export const command = (): CommandId => CommandId.make(crypto.randomUUID());
 
 export const TEST_NOW: Timestamp = "2026-12-10T15:00:00.000Z";
 

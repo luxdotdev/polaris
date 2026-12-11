@@ -350,7 +350,7 @@ export const readAgentLimit = (path?: string) =>
  * The live Schedule policy (ADR 0145) in the shape of D1's `ScheduleAuthorityPolicy`:
  * `admit` a create, `authorize` an action, `sees` for lookups and lists, `check` before a firing.
  */
-export const makeScheduleAuthority = (deps: ScheduleAuthorityDeps) => {
+export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
   const agentCaller = Effect.fnUntraced(function* (by: Actor, rpc: string, model?: ReadModel) {
     if (by.kind === "agentUnattributed") return yield* refuse(rpc, unattributedReason);
 

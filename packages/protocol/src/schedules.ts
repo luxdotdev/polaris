@@ -10,6 +10,7 @@ import { NotFound, Unsupported } from "./errors.ts";
 import { Grant, NotGranted } from "./extensions.ts";
 import { HarnessKind } from "./harnesses.ts";
 import {
+  CommandId,
   ScheduleId,
   ScheduleShortId,
   Sequence,
@@ -366,10 +367,13 @@ export const ScheduleTimeReading = Schema.TaggedUnion({
 
 export type ScheduleTimeReading = typeof ScheduleTimeReading.Type;
 
-const one = { scheduleId: ScheduleId };
+/** The caller's id for one change: a retry with it, even after a Daemon restart, replays the outcome. */
+const request = { commandId: CommandId };
+
+const one = { scheduleId: ScheduleId, ...request };
 
 export const CreateSchedule = Rpc.make("schedules.create", {
-  payload: ScheduleCreateInput,
+  payload: { ...ScheduleCreateInput.fields, ...request },
   success: Schedule,
   error: Schema.Union([
     ScheduleTimeInvalid,
@@ -382,7 +386,7 @@ export const CreateSchedule = Rpc.make("schedules.create", {
 });
 
 export const ChangeSchedule = Rpc.make("schedules.change", {
-  payload: ScheduleChangeInput,
+  payload: { ...ScheduleChangeInput.fields, ...request },
   success: Schedule,
   error: Schema.Union([
     ScheduleUnknown,

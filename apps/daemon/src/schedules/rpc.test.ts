@@ -16,7 +16,7 @@ import { Effect, Layer, type Scope } from "effect";
 import { RpcMiddleware, RpcTest } from "effect/rpc";
 import { type Actor, ConnectionActor, userActor } from "../transport/actor.ts";
 import { scheduleDefaults, ScheduleRpcHandlers } from "./rpc.ts";
-import { schedulesTest, scheduleTimeReaderTest } from "./testing.ts";
+import { command, schedulesTest, scheduleTimeReaderTest } from "./testing.ts";
 import { ScheduleTimeReader, type ScheduleWords } from "./timeReader.ts";
 
 class Caller extends RpcMiddleware.Service<Caller>()("test/ScheduleCaller") {}
@@ -45,6 +45,7 @@ const input = (id: string, session = "maker") => ({
   rule: sundays,
   zone: "America/New_York",
   target: ScheduleTarget.cases.OwnSession.make({ sessionId: SessionId.make(session) }),
+  commandId: command(),
 });
 
 const agent = (id: string): Actor => ({ kind: "agentSession", sessionId: SessionId.make(id) });
@@ -59,7 +60,7 @@ test("until the scheduler exists every command is Unsupported, and reading words
   run(
     Effect.gen(function* () {
       const call = yield* client;
-      const one = { scheduleId: ScheduleId.make("a") };
+      const one = { scheduleId: ScheduleId.make("a"), commandId: command() };
       const unsupported = new Unsupported({ capability: "schedules" });
 
       const calls: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
@@ -98,13 +99,13 @@ test("a Schedule belongs to the connection that made it: another agent can't see
 
       actor = agent("stranger");
       expect((yield* call["schedules.list"]({})).schedules).toEqual([]);
-      expect(yield* Effect.flip(call["schedules.cancel"]({ scheduleId: made.id }))).toBeInstanceOf(
-        ScheduleUnknown
-      );
+      expect(
+        yield* Effect.flip(call["schedules.cancel"]({ scheduleId: made.id, commandId: command() }))
+      ).toBeInstanceOf(ScheduleUnknown);
 
       actor = userActor;
       expect((yield* call["schedules.list"]({ workspaceId })).schedules).toEqual([made]);
-      yield* call["schedules.cancel"]({ scheduleId: made.id });
+      yield* call["schedules.cancel"]({ scheduleId: made.id, commandId: command() });
       expect((yield* call["schedules.list"]({})).schedules).toEqual([]);
     }),
     Layer.merge(
@@ -123,6 +124,7 @@ test("a change reaches the Schedule named and alters only what it names", () =>
 
       const changed = yield* call["schedules.change"]({
         scheduleId: second.id,
+        commandId: command(),
         message: "Check the deploy",
       });
 

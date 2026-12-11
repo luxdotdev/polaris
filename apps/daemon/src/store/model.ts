@@ -50,7 +50,8 @@ import {
   type VulnerabilityBooks,
   type VulnerabilityEvent,
 } from "./vulnerabilities.ts";
-import { unfoldedSchedules } from "../schedules/unfolded.ts";
+import { eachScheduleEvent } from "../schedules/eventTags.ts";
+import { type ScheduleBook, scheduleReducer } from "../schedules/fold.ts";
 import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { markSeen, unseenAfter } from "./unseen.ts";
@@ -118,6 +119,8 @@ export interface ReadModel {
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
   /** Each Workspace's Vulnerabilities and Sweeps (`vulnerabilities.ts`); absent when none has any. */
   readonly vulnerabilities?: VulnerabilityBooks;
+  /** The Host's Schedules (ADR 0145, `schedules/fold.ts`); absent before the first. */
+  readonly schedules?: ScheduleBook;
 }
 
 const NO_BOOKS: VulnerabilityBooks = new Map();
@@ -743,11 +746,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   VulnerabilityReopened: foldVulnerabilityEvent,
   VulnerabilityFixed: foldVulnerabilityEvent,
   VulnerabilitiesMerged: foldVulnerabilityEvent,
-  ...unfoldedSchedules<() => Reducer>(
-    () =>
-      ({ model }) =>
-        model
-  ),
+  ...eachScheduleEvent(scheduleReducer),
 });
 
 type WatchTurnEvent = Extract<DomainEvent, { _tag: "TurnEnded" | "TurnStarted" }>;

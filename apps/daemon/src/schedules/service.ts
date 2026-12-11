@@ -1,5 +1,6 @@
 /** Schedules as the rest of the Daemon calls them (ADR 0145): the RPCs and the MCP tools go through here. */
 import {
+  type CommandId,
   type NotFound,
   type NotGranted,
   type Schedule,
@@ -29,14 +30,16 @@ type Refused = ScheduleUnknown | NotGranted | Unsupported;
 
 /**
  * `by` is who asks, from the connection or the calling tool; it becomes a new Schedule's
- * creator and decides which Schedules the caller may see and change.
+ * creator and decides which Schedules the caller may see and change. `commandId` is the
+ * caller's stable id for a change: a repeat replays its durable receipt, so nothing happens twice.
  */
 export class Schedules extends Context.Service<
   Schedules,
   {
     readonly create: (
       input: ScheduleCreateInput,
-      by: Actor
+      by: Actor,
+      commandId: CommandId
     ) => Effect.Effect<
       Schedule,
       ScheduleTimeInvalid | ScheduleTooOften | ScheduleLimit | NotFound | NotGranted | Unsupported
@@ -44,16 +47,30 @@ export class Schedules extends Context.Service<
     readonly change: (
       schedule: ScheduleRef,
       change: ScheduleChange,
-      by: Actor
+      by: Actor,
+      commandId: CommandId
     ) => Effect.Effect<Schedule, Refused | ScheduleTimeInvalid | ScheduleTooOften | NotFound>;
-    readonly pause: (schedule: ScheduleRef, by: Actor) => Effect.Effect<Schedule, Refused>;
+    readonly pause: (
+      schedule: ScheduleRef,
+      by: Actor,
+      commandId: CommandId
+    ) => Effect.Effect<Schedule, Refused>;
     readonly resume: (
       schedule: ScheduleRef,
-      by: Actor
+      by: Actor,
+      commandId: CommandId
     ) => Effect.Effect<Schedule, Refused | ScheduleLimit>;
-    readonly cancel: (schedule: ScheduleRef, by: Actor) => Effect.Effect<void, Refused>;
-    /** Fires now; how it went is the returned Schedule's `lastFiring`. */
-    readonly runNow: (schedule: ScheduleRef, by: Actor) => Effect.Effect<Schedule, Refused>;
+    readonly cancel: (
+      schedule: ScheduleRef,
+      by: Actor,
+      commandId: CommandId
+    ) => Effect.Effect<void, Refused>;
+    /** Fires now; how it went is the returned Schedule's `lastFiring`. A repeat never fires again. */
+    readonly runNow: (
+      schedule: ScheduleRef,
+      by: Actor,
+      commandId: CommandId
+    ) => Effect.Effect<Schedule, Refused>;
     readonly list: (
       filter: { readonly workspaceId?: WorkspaceId | undefined },
       by: Actor

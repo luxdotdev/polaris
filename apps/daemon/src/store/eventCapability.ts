@@ -4,7 +4,7 @@
  */
 import { type ApprovalKind, type Capability, DomainEvent } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
-import { unfoldedSchedules } from "../schedules/unfolded.ts";
+import { eachScheduleEvent } from "../schedules/eventTags.ts";
 
 /** The capability a Client needs to decode an approval of `kind`, or null for the kinds all decode. */
 export const approvalCapability = (kind: ApprovalKind): Capability | null =>
@@ -156,7 +156,7 @@ export const eventCapability = (event: DomainEvent): Capability | null =>
       TurnQueued: needs("session.queued-turns"),
       QueuedTurnEdited: needs("session.queued-turns"),
       QueuedTurnCancelled: needs("session.queued-turns"),
-      ...unfoldedSchedules(needs("schedules")),
+      ...eachScheduleEvent(needs("schedules")),
       ApprovalRequested: ({ request }) => approvalCapability(request.kind),
       ApprovalResolved: ({ decision }) =>
         Predicate.isTagged(decision, "Provided") ? "approval.secret" : null,

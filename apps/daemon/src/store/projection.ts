@@ -44,7 +44,8 @@ import { storeError } from "./errors.ts";
 import { projectReviewEvent } from "./review.ts";
 import { json } from "./json.ts";
 import type { VulnerabilityBooks, VulnerabilityEvent } from "./vulnerabilities.ts";
-import { unfoldedSchedules } from "../schedules/unfolded.ts";
+import { eachScheduleEvent, type ScheduleEvent } from "../schedules/eventTags.ts";
+import { loadScheduleBook, writeScheduleRow } from "../schedules/rows.ts";
 import {
   loadVulnerabilityBooks,
   loadWorktreeGenerations,
@@ -558,7 +559,11 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   VulnerabilityReopened: vulnerabilityRows,
   VulnerabilityFixed: vulnerabilityRows,
   VulnerabilitiesMerged: vulnerabilityRows,
-  ...unfoldedSchedules<() => Projection>(() => () => Effect.void),
+  ...eachScheduleEvent<(event: ScheduleEvent) => Projection>(
+    (event) =>
+      ({ sql, after }) =>
+        writeScheduleRow(sql, event, after.schedules)
+  ),
 });
 
 /** Persist what `envelope` changed between the read model `before` it and `after` it. */
@@ -776,6 +781,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       sessions: new Map(records.map((record) => [record.session.id, record])),
       reviewCheckouts: byId(checkouts.map((row) => ReviewCheckoutJson.decode(row.data))),
       vulnerabilities: yield* loadVulnerabilityBooks(sql),
+      schedules: yield* loadScheduleBook(sql),
       worktreeGenerations: yield* loadWorktreeGenerations(sql),
     };
 
