@@ -10,11 +10,8 @@ import type { CommandNotice } from "../model/notice.ts";
 import { describe, sourceLabel } from "../model/labels.ts";
 
 export interface CommandMenuProps {
-  /** Said instead of the list when the Host can't list commands. */
-  readonly notice: CommandNotice | null;
-  /** Null while the list is still being read from the Host. */
+  /** Null while the list is still being read from the Host (`menuView.ts` decides). */
   readonly menu: Menu | null;
-  readonly loading: boolean;
   readonly active: number;
   readonly onPick: (index: number) => void;
   readonly onHover: (index: number) => void;
@@ -105,37 +102,27 @@ const NoticeRow = ({ notice }: { readonly notice: CommandNotice }) => (
   </div>
 );
 
-export const CommandMenu = ({
-  notice,
-  menu,
-  loading,
-  active,
-  onPick,
-  onHover,
-}: CommandMenuProps) => {
+/** Said instead of the list when the Host can't list commands, or where a `/` belongs. */
+export const CommandNoticeCard = ({ notice }: { readonly notice: CommandNotice }) => (
+  <div
+    role="status"
+    aria-live="polite"
+    className={cn(
+      REVEAL_MOTION,
+      "rounded-card border-hairline bg-surface-raised shadow-float max-w-[560px] border p-1.5"
+    )}
+  >
+    <NoticeRow notice={notice} />
+  </div>
+);
+
+export const CommandMenu = ({ menu, active, onPick, onHover }: CommandMenuProps) => {
   const list = useRef<HTMLDivElement>(null);
 
   // Keeps the highlighted row in view as ↑ ↓ move it.
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [active]);
-
-  if (notice !== null) {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        className={cn(
-          REVEAL_MOTION,
-          "rounded-card border-hairline bg-surface-raised shadow-float max-w-[560px] border p-1.5"
-        )}
-      >
-        <NoticeRow notice={notice} />
-      </div>
-    );
-  }
-
-  if (menu === null && !loading) return null;
 
   const options = menu?.options ?? [];
   const recent = menu?.recent ?? 0;

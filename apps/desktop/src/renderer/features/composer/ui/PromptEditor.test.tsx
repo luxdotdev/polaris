@@ -52,8 +52,12 @@ const Composer = ({
   mono,
   pending,
   down,
+  listed = OPTIONS,
+  loading = false,
 }: {
   search: MentionSearch;
+  listed?: ReadonlyArray<CommandOption> | undefined;
+  loading?: boolean | undefined;
   sent: Array<string>;
   history?: (() => ReadonlyArray<string>) | undefined;
   mono?: boolean | undefined;
@@ -76,8 +80,8 @@ const Composer = ({
         placeholder="Message"
         disabled={false}
         autoFocus
-        options={OPTIONS}
-        loading={false}
+        options={listed}
+        loading={loading}
         onSubmit={() => sent.push(draft.current)}
         onEscape={() => false}
         takesFiles={false}
@@ -356,5 +360,76 @@ describe("↓ in the empty prompt opens the Subagent list (ENG-1137)", () => {
     await press("ArrowDown");
     expect(opened).toEqual([""]);
     expect(input().textContent).toBe("");
+  });
+});
+
+describe("one view decides the / menu and the @ picker (01-11)", () => {
+  const slot = () => document.querySelector('[data-testid="slot"]')?.textContent ?? "";
+
+  test("esc on a / word closes the loading card, and ↵ then sends", async () => {
+    const sent: Array<string> = [];
+
+    render(<Composer search={fakeIndex()} sent={sent} listed={[]} loading />);
+    await act(async () => undefined);
+
+    await type("/");
+    expect(slot()).toContain("Reading skills and commands…");
+
+    await press("Escape");
+    expect(slot()).not.toContain("Reading skills and commands…");
+
+    await press("Enter");
+    expect(sent).toEqual(["/"]);
+  });
+
+  /** Answers the first query at once and holds every later one, as a slow Host would. */
+  const slowAfterFirst = () => {
+    let calls = 0;
+
+    return jest.fn<MentionSearch>((query) =>
+      ++calls === 1 ? fakeIndex()(query) : new Promise<never>(() => undefined)
+    );
+  };
+
+  test("a new @ word doesn't show the rows of the last one while it's searched", async () => {
+    await mount(slowAfterFirst());
+
+    await type("@app");
+    expect(mentionRows()).toEqual(["src/app.ts"]);
+
+    await type(" and @r");
+    expect(mentionRows()).toEqual([]);
+    expect(slot()).toContain("Searching files…");
+  });
+
+  test("a click on a row of an older query picks nothing, as ↵ doesn't", async () => {
+    await mount(slowAfterFirst());
+
+    await type("@app");
+    await type("x");
+    expect(mentionRows()).toEqual(["src/app.ts"]);
+
+    const row = document.querySelector('[data-testid="mention-row"]');
+
+    await act(async () => {
+      row?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(input().querySelector('[data-sigil="@"]')).toBeNull();
+  });
+
+  test("the @ picker's highlight starts at its first row, wherever the / menu's was", async () => {
+    await mount();
+
+    await type("/");
+    await press("ArrowDown");
+    expect(options("command-menu").map((row) => row.getAttribute("aria-selected"))).toEqual([
+      "false",
+      "true",
+    ]);
+
+    await type(" @");
+    expect(
+      options("mention-menu").findIndex((row) => row.getAttribute("aria-selected") === "true")
+    ).toBe(0);
   });
 });
