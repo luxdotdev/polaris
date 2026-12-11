@@ -275,6 +275,7 @@ export const USER_RPCS = {
   "terminal.completionGenerate": "user",
   "terminal.resize": "user",
   "terminal.close": "user",
+  "terminal.list": "user",
   "constellation.answer": "user",
   "constellation.assignment.list": "any",
   "constellation.assignment.set": "user",

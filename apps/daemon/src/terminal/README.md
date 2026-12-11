@@ -1,6 +1,6 @@
 # terminal/
 
-The `Terminals` service and the `terminal.open/attach/attachBinary/input/completionGenerate/resize/close` handlers, built on `Bun.Terminal` (never node-pty).
+The `Terminals` service and the `terminal.open/attach/attachBinary/input/completionGenerate/resize/close/list` handlers, built on `Bun.Terminal` (never node-pty).
 
 ## Design
 
@@ -67,6 +67,6 @@ Output read by the old image after the hand-off file is written (a few ms before
 - Each attacher's queue is unbounded, so a stalled Client buffers output in the Daemon until it detaches (for `attachBinary` too: the blob pulls from that queue).
 - `terminal.input` is still base64 in JSON: keystrokes are tiny and pastes are one message, so it isn't worth a binary path yet.
 - Exited terminals stay until `close`. There is no TTL yet.
-- Terminals are not tied to a Workspace id. `open` takes only a `cwd`, as the protocol does.
+- Terminals are not tied to a Workspace id. `open` takes only a `cwd`, as the protocol does, and `terminal.list` (capability `terminal.list`, ENG-1509) reports each one's `cwd` and `argv` for a Client to group.
 - Terminals don't survive a crash or a service restart (see above). A shell that ignores SIGHUP is left running, orphaned; nothing kills it.
 - Terminals ended by a restart stay listed until `close`.

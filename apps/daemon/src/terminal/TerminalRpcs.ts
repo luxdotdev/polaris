@@ -120,6 +120,16 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
       "terminal.completionGenerate": completion.generate,
       "terminal.resize": ({ terminalId, cols, rows }) => terminals.resize(terminalId, cols, rows),
       "terminal.close": ({ terminalId }) => terminals.close(terminalId),
+      "terminal.list": () =>
+        Effect.map(terminals.list, (listed) =>
+          listed.map(({ id, cwd, argv, exit, endedBy }) => ({
+            terminalId: id,
+            cwd,
+            argv,
+            exit,
+            endedBy,
+          }))
+        ),
     });
   })
 );

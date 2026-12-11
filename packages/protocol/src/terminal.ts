@@ -1,4 +1,4 @@
-/** The Workspace terminal RPCs (one terminal per Workspace, via Bun.Terminal). */
+/** The Host's terminal RPCs (via Bun.Terminal); the Desktop App groups them per Workspace. */
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { NotFound, Unsupported } from "./errors.ts";
@@ -73,6 +73,30 @@ export const TerminalClose = Rpc.make("terminal.close", {
   error: NotFound,
 });
 
+/** A terminal on the Host as `terminal.list` reports it. */
+export const TerminalSummary = Schema.Struct({
+  terminalId: TerminalId,
+  cwd: Schema.String,
+  /** What it runs; the login shell's argv when it was opened with none. */
+  argv: Schema.Array(Schema.String),
+  /** Null while it runs. */
+  exit: Schema.NullOr(Schema.Struct({ code: Schema.NullOr(Schema.Int) })),
+  /** Why it ended: its process exited, or the Daemon restarted. Null while it runs. */
+  endedBy: Schema.NullOr(Schema.Literals(["exit", "daemon-restart"])),
+});
+
+export type TerminalSummary = typeof TerminalSummary.Type;
+
+/**
+ * Every terminal on the Host, running or ended, until it is closed (capability `terminal.list`).
+ * Terminals belong to the Host, not a Workspace: group them by `cwd`.
+ */
+export const TerminalList = Rpc.make("terminal.list", {
+  payload: {},
+  success: Schema.Array(TerminalSummary),
+  error: Unsupported,
+});
+
 export class TerminalCompletionError extends Schema.TaggedError<TerminalCompletionError>()(
   "TerminalCompletionError",
   { message: Schema.String }
@@ -104,5 +128,6 @@ export class TerminalRpcs extends RpcGroup.make(
   TerminalInput,
   TerminalResize,
   TerminalClose,
+  TerminalList,
   TerminalCompletionGenerate
 ) {}
