@@ -158,6 +158,8 @@ export const names = (labels: ReadonlyArray<string>) =>
 export interface UnlinkReach {
   /** Each Host it is linked on that answered on this connection: the Hosts Unlink reaches. */
   readonly reaches: ReadonlyArray<string>;
+  /** What Unlink sends, one per Host named in `reaches`, so it never reaches another. */
+  readonly targets: DeviceSummary["on"];
   /** Connected Hosts still answering: Unlink waits for them. */
   readonly checking: ReadonlyArray<string>;
   /** Hosts this app can't read now (offline, or a failed answer): it may stay linked there. */
@@ -171,12 +173,24 @@ export const unlinkReachOf = (
   const labels = (keep: (h: HostRelay) => boolean) =>
     hosts.flatMap((h) => (keep(h) ? [h.label] : []));
 
+  const targets = device.on.filter((o) => hosts.some((h) => h.key === o.hostKey));
+
   return {
-    reaches: labels((h) => device.on.some((o) => o.hostKey === h.key)),
+    reaches: labels((h) => targets.some((o) => o.hostKey === h.key)),
+    targets,
     checking: labels((h) => h.kind === "loading"),
     unseen: labels((h) => h.kind === "offline" || h.kind === "failed"),
   };
 };
+
+/** Who it reaches, waits for and can't see: the confirmation closes when this changes (V-340). */
+export const reachKey = (reach: UnlinkReach): string =>
+  JSON.stringify([
+    reach.targets.map((o) => [o.hostKey, o.id]),
+    reach.reaches,
+    reach.checking,
+    reach.unseen,
+  ]);
 
 /** Why Unlink waits, or null when it can go: "Checking Raspberry Pi 4…". */
 export const unlinkHeld = (reach: UnlinkReach): string | null =>

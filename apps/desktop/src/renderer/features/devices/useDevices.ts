@@ -179,13 +179,13 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
   const labelOf = (key: string) => current.current.find((h) => h.key === key)?.label ?? key;
 
   /**
-   * Unlinks the device on each Host it is on that answered; each refusal toasts with its Host,
+   * Unlinks the device on each Host the confirmation named; each refusal toasts with its Host,
    * and a Host this app can't see is named as one it may still be linked on (V-340).
    */
   const unlink = (device: DeviceSummary, reach: UnlinkReach) =>
     act(`unlink:${device.noiseKey}`, `Couldn't unlink ${device.name}`, async () => {
       const results = await Promise.all(
-        device.on.map(async ({ hostKey, id }) => ({
+        reach.targets.map(async ({ hostKey, id }) => ({
           ...(await polaris().request("devices.unlink", { hostKey, id })),
           title: `Couldn't unlink ${device.name} on ${labelOf(hostKey)}`,
         }))

@@ -331,6 +331,52 @@ describe("Unlink's reach (V-340)", () => {
     );
   });
 
+  test("a host that reconnects while Unlink asks closes the ask, and nothing is sent until it answers", async () => {
+    const iphone = noiseKey();
+    const onStudio = await phone({ noiseKey: iphone });
+    const onPi = await phone({ noiseKey: iphone });
+    const piAgain = Promise.withResolvers<Result<ReadonlyArray<LinkedDeviceView>>>();
+    let piAsks = 0;
+    fake.answerOk("relayRoute.status", await route("on"));
+    fake.answer("devices.list", ({ hostKey }) => {
+      if (hostKey === "studio") return { ok: true, value: [onStudio] };
+      piAsks += 1;
+
+      return piAsks === 1 ? { ok: true, value: [onPi] } : piAgain.promise;
+    });
+    const reconnected = host("pi", "Raspberry Pi 4");
+    const after = [hosts[0]!, { ...reconnected, status: { ...reconnected.status, epoch: 2 } }];
+    const shown = render(<Devices hosts={hosts} onOpenHosts={() => undefined} />);
+    const row = within(await within(shown.container).findByTestId("device-row"));
+    await waitFor(() =>
+      expect(row.getByRole("button", { name: "Unlink" }).hasAttribute("disabled")).toBe(false)
+    );
+    fireEvent.click(row.getByRole("button", { name: "Unlink" }));
+    expect(row.getByText(/cuts it off from Mac Studio and Raspberry Pi 4 now/)).toBeTruthy();
+
+    shown.rerender(<Devices hosts={after} onOpenHosts={() => undefined} />);
+
+    await waitFor(() => expect(row.getByText("Checking Raspberry Pi 4…")).toBeTruthy());
+    const confirm = row.queryByRole("button", { name: "Unlink Lucas's iPhone" });
+
+    if (confirm !== null) fireEvent.click(confirm);
+    expect(confirm).toBeNull();
+    expect(fake.sent("devices.unlink")).toEqual([]);
+
+    piAgain.resolve({ ok: true, value: [onPi] });
+    await waitFor(() =>
+      expect(row.getByRole("button", { name: "Unlink" }).hasAttribute("disabled")).toBe(false)
+    );
+    fireEvent.click(row.getByRole("button", { name: "Unlink" }));
+    fireEvent.click(row.getByRole("button", { name: "Unlink Lucas's iPhone" }));
+    await waitFor(() =>
+      expect(fake.sent("devices.unlink")).toEqual([
+        { hostKey: "studio", id: onStudio.id },
+        { hostKey: "pi", id: onPi.id },
+      ])
+    );
+  });
+
   test("a host this app isn't connected to is named in the confirmation, never claimed", async () => {
     const onStudio = await phone({ noiseKey: noiseKey() });
     fake.answerOk("relayRoute.status", await route("on"));
