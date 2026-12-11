@@ -344,9 +344,12 @@ const mount = (buffer: OpenBuffer, disk: DiskText, readOnly: boolean, draft: Dra
 };
 
 const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => {
+  // The watch alone says whether the file is there, so a restore with the same bytes clears it too.
+  if (editorStore.getState().buffers[buffer.key]?.deleted !== (version === null))
+    patchBuffer(buffer.key, { deleted: version === null });
+
   if (version === null) {
     buffer.save?.invalidate();
-    patchBuffer(buffer.key, { deleted: true });
 
     return;
   }
@@ -360,7 +363,6 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
   const result = await need().files.read(buffer.target);
 
   if (result.kind !== "text" || buffer.view === null) return;
-  patchBuffer(buffer.key, { deleted: false });
   send(buffer, {
     kind: "disk",
     disk: result,
@@ -369,8 +371,8 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
   });
 };
 
-const watchUnreadable = (buffer: OpenBuffer, binary: boolean) => {
-  if (binary) patchBuffer(buffer.key, { draft: false });
+const watchUnreadable = (buffer: OpenBuffer) => {
+  patchBuffer(buffer.key, { draft: false });
 
   if (buffer.unwatch !== null) return;
   buffer.unwatch = need().files.watch(buffer.target, () => void load(buffer));
@@ -397,7 +399,7 @@ const load = async (buffer: OpenBuffer) => {
 
     if (result.kind !== "text") {
       patchBuffer(buffer.key, { status: result, deleted: false });
-      watchUnreadable(buffer, result.kind === "binary");
+      watchUnreadable(buffer);
 
       return;
     }
@@ -429,7 +431,7 @@ const load = async (buffer: OpenBuffer) => {
     }
 
     if (buffer.onUnreadable === null)
-      patchBuffer(buffer.key, { status: { kind: "error", message } });
+      patchBuffer(buffer.key, { status: { kind: "error", message }, draft: false });
     else buffer.onUnreadable({ kind: "error", message });
   }
 };
@@ -565,7 +567,7 @@ const savingNow = async (buffer: OpenBuffer, view: EditorView, model: BufferMode
     if (result.kind === "unsupported") {
       // The banner says the Daemon can't save; the edits stay, unsaved.
       send(buffer, { kind: "save-failed", message: "" });
-      patchBuffer(buffer.key, { readOnly: true });
+      setReadOnly(buffer.key, true);
 
       return false;
     }
