@@ -29,7 +29,7 @@ import { selectProfile, setProfileMaximized } from "../model/profile/store.ts";
 import { setMainView } from "../model/mainView.ts";
 import { onDraftChange, updateDraft } from "../../session/state.ts";
 import type { TracesApi } from "../data/api.ts";
-import { LEDGER_PROFILE } from "../preview/profiles.ts";
+import { LEDGER_PROFILE, RECORDING_PROFILE } from "../preview/profiles.ts";
 import { selectSpan, selectTrace } from "../model/store.ts";
 import { fixtureTracesApi } from "../preview/fixtureApi.ts";
 import { BIG_TRACE, ERROR_TRACE, FIXTURE_DETAILS } from "../preview/fixtures.ts";
@@ -480,6 +480,20 @@ test("under a Profile in the main area, ⌘L adds the Profile, not the hidden tr
   expect(addToSession(commands)).toStartWith("Profile `prof-ledger-api-12`");
 });
 
+test("under a Profile in the main area that has no chart yet, ⌘L adds nothing, not the hidden trace", async () => {
+  const { commands } = mountMode(fixtureTracesApi("traces"));
+
+  act(() => selectTrace(AT, BIG_TRACE.id));
+  await screen.findByTestId("trace-bar");
+  act(() => {
+    selectProfile(AT, RECORDING_PROFILE);
+    setProfileMaximized(AT, true);
+  });
+  await screen.findByTestId("profile-panel");
+
+  expect(addToSession(commands)).not.toContain(BIG_TRACE.id.slice(0, 8));
+});
+
 test("on the service map, ⌘L adds the trace without the span the map doesn't show", async () => {
   const { commands } = mountMode(fixtureTracesApi("traces"));
 
@@ -490,6 +504,7 @@ test("on the service map, ⌘L adds the trace without the span the map doesn't s
   await screen.findByTestId("span-panel");
   act(() => setMainView(AT, "map"));
 
+  expect(screen.queryByTestId("span-panel")).toBeNull();
   const draft = addToSession(commands);
 
   expect(draft).toContain(BIG_TRACE.id.slice(0, 8));

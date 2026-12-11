@@ -59,13 +59,22 @@ export const noTraceOf = (probe: Loaded<TracesSnapshot>, self: boolean): NoTrace
   return probe.value.traces.length === 0 ? NoTraceView.NoneYet({ self }) : NoTraceView.NotOpen();
 };
 
-/** A trace the sidebar opened outranks a probe still reading or one that failed. */
+/** States that say nothing of the checkout's traces: reading, a failed read, the Host away. */
+const UNKNOWN: ReadonlySet<SetupState["kind"]> = new Set([
+  "loading",
+  "failed",
+  "reconnecting",
+  "offline",
+  "needsAttention",
+]);
+
+/** A trace the sidebar opened outranks a probe that can't say whether the checkout has any. */
 const setupShown = (input: WorkbenchInput): SetupState | null => {
   const { setup, traceId } = input;
 
   if (input.self || setup === null) return null;
 
-  return traceId !== null && (setup.kind === "failed" || setup.kind === "loading") ? null : setup;
+  return traceId !== null && UNKNOWN.has(setup.kind) ? null : setup;
 };
 
 export const workbenchOf = (input: WorkbenchInput): WorkbenchView => {

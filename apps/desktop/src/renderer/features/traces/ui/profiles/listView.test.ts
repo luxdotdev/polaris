@@ -76,7 +76,7 @@ test("'needs a trace' shows exactly when the list settled empty, nothing is open
   });
 });
 
-test("a failed target read is named only while nothing is recorded, and never as 'no trace'", () => {
+test("a failed target read is named only once the list settled with nothing recorded", () => {
   forEveryCombination(DOMAINS, (input) => {
     const shown = shownOf(input);
     const named = shown !== null && ProfileActions.$is("TargetFailed")(shown.actions);
@@ -84,6 +84,7 @@ test("a failed target read is named only while nothing is recorded, and never as
     expect(named).toBe(
       input.unavailable === null &&
         TargetRead.$is("Failed")(input.target) &&
+        input.snapshot.status === "ready" &&
         !listed(input) &&
         !input.open
     );
@@ -143,6 +144,10 @@ test("the target reads as Reading exactly while a read it depends on is in fligh
       expect(TargetRead.$is("Reading")(read)).toBe(waiting);
       expect(TargetRead.$is("Found")(read)).toBe(
         open !== null || (newest === READY_NEWEST && loaded.status === "ready")
+      );
+      expect(TargetRead.$is("Failed")(read)).toBe(
+        open === null &&
+          (newest.status === "failed" || (newest === READY_NEWEST && loaded.status === "failed"))
       );
     }
   );

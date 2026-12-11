@@ -53,9 +53,9 @@ const sendFor = (detail: TraceDetail, ref: Send["requestRef"]) =>
   });
 
 /** The bar over `detail`, with the Requests calls counted; `capable` is the Host's `requests`. */
-const mount = (detail: TraceDetail, sends: ReadonlyArray<Send>, capable = true) => {
+const mount = (detail: TraceDetail, sends: ReadonlyArray<Send>, capable = true, active = true) => {
   const fake = scripted(() => [detail]);
-  const { store, navigation, wrapper: Wrapper } = providers(fake.api);
+  const { store, navigation, commands, wrapper: Wrapper } = providers(fake.api);
   const base = fixtureRequestsApi({ sends });
   const lookups: Array<string> = [];
 
@@ -88,12 +88,13 @@ const mount = (detail: TraceDetail, sends: ReadonlyArray<Send>, capable = true) 
           workspaceId="w"
           traceId={detail.summary.id}
           spanId={null}
+          active={active}
         />
       </RequestsLayer>
     </Wrapper>
   );
 
-  return { navigation, lookups };
+  return { navigation, lookups, commands };
 };
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
@@ -160,3 +161,21 @@ test("Resend of an ad-hoc Send opens what was sent, without its traceparent", as
     line: null,
   });
 });
+
+test.each([true, false])(
+  "a Send's trace bar takes ⌘L and ⌘6 exactly while it isn't hidden (active: %p)",
+  async (active) => {
+    const detail = traceOf("polaris");
+    const { commands, lookups } = mount(detail, [sendFor(detail, null)], true, active);
+
+    // ⌘L is Traces' own key; the mode provides it.
+    commands.provide(() => ({ keys: ["mode.traces"] }));
+
+    await screen.findByTestId("trace-resend");
+    await settle();
+
+    expect(lookups.length).toBe(1);
+    expect(commands.enabled("traces.addToSession")).toBe(active);
+    expect(commands.enabled("view.requests")).toBe(active);
+  }
+);
