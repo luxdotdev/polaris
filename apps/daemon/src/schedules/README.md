@@ -39,6 +39,10 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
   waking a Dormant session. An archived or deleted session fails the firing and pauses it.
 - Three consecutive failed or refused firings pause an active Schedule (`failures`). A one-off is
   done after it fires. "Run now" skips the overlap check and never moves the next firing.
+- Removing a Workspace cancels its Schedules: the scheduler commits `ScheduleCancelled` for each
+  after `WorkspaceRemoved`, and again at start for any a crash left behind.
+- Resuming a rule with no time left (past its end, or a cron that never matches again) is refused
+  with `ScheduleTimeInvalid`, so an active Schedule always has a next firing.
 - A caller's command id is kept as a `schedules:` receipt: a repeat, even after a restart,
   replays it, so a create, change, pause, resume, cancel or run now happens once.
 

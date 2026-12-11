@@ -2603,9 +2603,14 @@ module schedules {
     s.state == "active",
     request(cmd, { ...s, state: "paused", next: -1 }),
   }
-  action resume(cmd: str): bool = all {
-    s.state == "paused",
-    request(cmd, { ...s, state: "active", failures: 0, next: if (s.oneOff) 40 else nextAfter(s.clock) }),
+  /** A rule with no time left is refused (ScheduleTimeInvalid): an active Schedule always has a next. */
+  action resume(cmd: str): bool = {
+    val following = if (s.oneOff) 40 else nextAfter(s.clock)
+    all {
+      s.state == "paused",
+      following >= 0,
+      request(cmd, { ...s, state: "active", failures: 0, next: following }),
+    }
   }
   action cancel(cmd: str): bool = all {
     s.state != "cancelled",
@@ -2645,8 +2650,9 @@ module schedules {
   val pausedAtLimit = s.state == "active" implies s.failures < LIMIT
   val oneOffOnce = s.oneOff implies s.fired.length() <= 1
   val stoppedHasNoNext = s.state != "active" implies s.next == -1
+  val activeHasNext = s.state == "active" implies s.next >= 0
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
-    and oneOffOnce and stoppedHasNoNext
+    and oneOffOnce and stoppedHasNoNext and activeHasNext
 
   run dstMorningKeepsTheFloorTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
     .then(finishTurn).then(s' = { ...s, clock: 69 }).then(wake(false))
@@ -2676,4 +2682,6 @@ module schedules {
 
   run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
     .expect(s.state == "cancelled" and s.next == -1)
+  run resumeWithNoTimeLeftIsRefusedTest = start(false).then(pause("a"))
+    .then(s' = { ...s, clock: 350 }).then(resume("b")).fail()
 }

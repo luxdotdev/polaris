@@ -146,6 +146,13 @@ const cronRefusal = (expression: string, { zone, endsAt }: RuleInput, now: numbe
     : null;
 };
 
+/** A paused Schedule whose rule names no time left: resuming it would leave it with no next firing. */
+export const noTimeLeft = ({ rule, endsAt }: Pick<RuleInput, "rule" | "endsAt">) =>
+  invalid(
+    endsAt !== null ? "end" : Predicate.isTagged(rule, "Once") ? "at" : "cron",
+    "It has no time left to fire. Change its time, then resume it."
+  );
+
 /** Why a rule can't be saved at `now`, or null: the time, the end, and the 5-minute floor. */
 export const ruleRefusal = (
   input: RuleInput,

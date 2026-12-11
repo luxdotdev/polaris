@@ -14,6 +14,7 @@ import {
   type ScheduleId,
   ScheduleLimit,
   ScheduleShortId,
+  type ScheduleTimeInvalid,
   ScheduleUnknown,
   SCHEDULE_RECURRING_GRACE_SECONDS,
   Sequence,
@@ -29,7 +30,7 @@ import { dispatchFiring, type Firing, outcomeEvents, preflight, requestReceipt }
 import { emptySchedules, patchSchedule } from "./fold.ts";
 import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
-import { iso, ruleRefusal } from "./time.ts";
+import { iso, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
 
 const bookOf = (model: ReadModel) => model.schedules ?? emptySchedules;
@@ -264,8 +265,11 @@ const make = Effect.gen(function* () {
     if (target !== null) return yield* target;
     const admitted: Admitted = yield* policy.admit(input, by, model);
 
-    const written = yield* write<ScheduleLimit>(request, (current, refuse) => {
+    const written = yield* write<ScheduleLimit | NotFound>(request, (current, refuse) => {
       if (bookOf(current).schedules.has(input.scheduleId)) return [];
+
+      if (!current.workspaces.has(input.workspaceId))
+        return refuse(new NotFound({ what: "workspace", id: input.workspaceId }));
       const limit = policy.limitAtCommit(current, admitted, "create");
 
       if (limit !== null) return refuse(limit);
@@ -384,20 +388,19 @@ const make = Effect.gen(function* () {
     yield* policy.authorize(before, "resume", by);
     const at = yield* now;
 
-    const written = yield* write<ScheduleLimit>(request, (model, refuse) => {
+    const written = yield* write<ScheduleLimit | ScheduleTimeInvalid>(request, (model, refuse) => {
       const current = bookOf(model).schedules.get(before.id);
 
       if (current === undefined || current.state !== "paused") return [];
+      const next = nextAfter(current, at);
+
+      if (next === null) return refuse(noTimeLeft(current));
       const limit = policy.limitAtCommit(model, current, "resume");
 
       if (limit !== null) return refuse(limit);
-      const next = nextAfter(current, at);
 
       return [
-        DomainEvent.cases.ScheduleResumed.make({
-          scheduleId: before.id,
-          nextFiringAt: next === null ? null : iso(next),
-        }),
+        DomainEvent.cases.ScheduleResumed.make({ scheduleId: before.id, nextFiringAt: iso(next) }),
       ];
     });
 
@@ -438,17 +441,34 @@ const make = Effect.gen(function* () {
       sequence: Sequence.make(model.sequence),
     }));
 
+  /** A removed Workspace's Schedules are cancelled: at start, and after each WorkspaceRemoved. */
+  const cancelOrphans = write(null, (model) =>
+    [...bookOf(model).schedules.values()].flatMap((schedule) =>
+      model.workspaces.has(schedule.workspaceId)
+        ? []
+        : [DomainEvent.cases.ScheduleCancelled.make({ scheduleId: schedule.id })]
+    )
+  );
+
   // Subscribed before the first arming, so no Schedule event in between is missed.
   yield* Effect.forkScoped(
     Effect.scoped(
       Effect.gen(function* () {
         const live = yield* store.subscribe({
           filter: (item) =>
-            Predicate.isTagged(item, "Event") && isScheduleEvent(item.envelope.event),
+            Predicate.isTagged(item, "Event") &&
+            (isScheduleEvent(item.envelope.event) ||
+              Predicate.isTagged(item.envelope.event, "WorkspaceRemoved")),
         });
 
+        yield* cancelOrphans;
         yield* timer.arm;
-        yield* Stream.runForEach(live, () => timer.arm);
+        yield* Stream.runForEach(live, (item) =>
+          Predicate.isTagged(item, "Event") &&
+          Predicate.isTagged(item.envelope.event, "WorkspaceRemoved")
+            ? cancelOrphans
+            : timer.arm
+        );
       })
     ).pipe(Effect.forever)
   );

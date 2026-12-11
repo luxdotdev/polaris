@@ -408,7 +408,13 @@ export const PauseSchedule = Rpc.make("schedules.pause", {
 export const ResumeSchedule = Rpc.make("schedules.resume", {
   payload: one,
   success: Schedule,
-  error: Schema.Union([ScheduleUnknown, ScheduleLimit, NotGranted, Unsupported]),
+  error: Schema.Union([
+    ScheduleUnknown,
+    ScheduleTimeInvalid,
+    ScheduleLimit,
+    NotGranted,
+    Unsupported,
+  ]),
 });
 
 export const CancelSchedule = Rpc.make("schedules.cancel", {

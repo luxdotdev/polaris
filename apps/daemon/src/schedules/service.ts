@@ -59,7 +59,7 @@ export class Schedules extends Context.Service<
       schedule: ScheduleRef,
       by: Actor,
       commandId: CommandId
-    ) => Effect.Effect<Schedule, Refused | ScheduleLimit>;
+    ) => Effect.Effect<Schedule, Refused | ScheduleLimit | ScheduleTimeInvalid>;
     readonly cancel: (
       schedule: ScheduleRef,
       by: Actor,

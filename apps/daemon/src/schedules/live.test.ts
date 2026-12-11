@@ -32,6 +32,7 @@ import {
   stateFile,
   testClock,
 } from "./live.testing.ts";
+import { userActor } from "../transport/actor.ts";
 import { ScheduleAuthorityPolicy } from "./policy.ts";
 import { Schedules } from "./service.ts";
 import { command } from "./testing.ts";
@@ -505,6 +506,61 @@ describe("a caller's command id", () => {
       Effect.gen(function* () {
         yield* cancel(id, once);
         expect(yield* Effect.flip(cancel(id, command()))).toMatchObject({ id });
+      })
+    );
+  });
+});
+
+describe("Schedules with nothing left to fire", () => {
+  test("removing a Workspace cancels its Schedules and leaves the others", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const removed = yield* registerWorkspace;
+        const kept = yield* registerWorkspace;
+        const gone = scheduleInput(removed, { rule: cron("0 * * * *") });
+        const stays = scheduleInput(kept, { rule: cron("0 * * * *") });
+        yield* create(gone);
+        yield* create(stays);
+
+        yield* dispatch(Command.cases.RemoveWorkspace.make({ workspaceId: removed }));
+        const after = yield* waitFor((m) => !m.schedules!.schedules.has(gone.scheduleId));
+        expect([...after.schedules!.schedules.keys()]).toEqual([stays.scheduleId]);
+
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        yield* firedAt(stays.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(yield* startedBy(gone.scheduleId)).toEqual([]);
+      })
+    );
+  });
+
+  test("resuming a rule past its end is refused and the Schedule stays paused", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const schedules = yield* Schedules;
+
+        const input = scheduleInput(yield* registerWorkspace, {
+          rule: cron("0 * * * *"),
+          endsAt: "2026-12-10T18:00:00.000Z",
+        });
+
+        yield* create(input);
+        yield* schedules.pause(input.scheduleId, userActor, command());
+
+        yield* f.clock.setTime(at("2026-12-10T19:00:00Z"));
+
+        const refused = yield* Effect.flip(
+          schedules.resume(input.scheduleId, userActor, command())
+        );
+
+        expect(refused).toMatchObject({ field: "end" });
+        expect(Predicate.isTagged(refused, "ScheduleTimeInvalid")).toBe(true);
+        expect((yield* model).schedules?.schedules.get(input.scheduleId)?.state).toBe("paused");
       })
     );
   });
