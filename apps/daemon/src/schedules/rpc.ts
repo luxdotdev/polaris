@@ -1,0 +1,45 @@
+/** `schedules.*` over the wire: each handler names the caller and hands on to the services. */
+import { ScheduleRpcs } from "@polaris/protocol";
+import { DateTime, Effect, Layer } from "effect";
+import type { Rpc } from "effect/rpc";
+import { type Actor, actorOf } from "../transport/actor.ts";
+import { ConnectionBlobs } from "../transport/rpcs.ts";
+import { Schedules } from "./service.ts";
+import { ScheduleTimeReader } from "./timeReader.ts";
+
+/** Reads the caller when the call runs, so it is the one the connection's middleware has set. */
+const by = <A, E>(client: Rpc.ServerClient, run: (actor: Actor) => Effect.Effect<A, E>) =>
+  Effect.suspend(() => run(actorOf(client)));
+
+export const ScheduleRpcHandlers = ScheduleRpcs.middleware(ConnectionBlobs).toLayer(
+  Effect.gen(function* () {
+    const schedules = yield* Schedules;
+    const reader = yield* ScheduleTimeReader;
+
+    return {
+      "schedules.create": (input, { client }) =>
+        by(client, (actor) => schedules.create(input, actor)),
+      "schedules.change": ({ scheduleId, ...change }, { client }) =>
+        by(client, (actor) => schedules.change(scheduleId, change, actor)),
+      "schedules.pause": ({ scheduleId }, { client }) =>
+        by(client, (actor) => schedules.pause(scheduleId, actor)),
+      "schedules.resume": ({ scheduleId }, { client }) =>
+        by(client, (actor) => schedules.resume(scheduleId, actor)),
+      "schedules.cancel": ({ scheduleId }, { client }) =>
+        by(client, (actor) => schedules.cancel(scheduleId, actor)),
+      "schedules.runNow": ({ scheduleId }, { client }) =>
+        by(client, (actor) => schedules.runNow(scheduleId, actor)),
+      "schedules.list": (filter, { client }) =>
+        by(client, (actor) => schedules.list(filter, actor)),
+      "schedules.readTime": ({ words, zone }) =>
+        Effect.flatMap(DateTime.now, (now) =>
+          reader.read({ words, zone, now: DateTime.formatIso(now) })
+        ),
+    };
+  })
+);
+
+/** What the Daemon serves until the scheduler and the time reader exist: `Unsupported`. */
+export const scheduleDefaults = ScheduleRpcHandlers.pipe(
+  Layer.provide(Layer.merge(Schedules.layerUnavailable, ScheduleTimeReader.layerUnavailable))
+);

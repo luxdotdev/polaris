@@ -1,0 +1,175 @@
+import { expect, test } from "bun:test";
+import {
+  ScheduleId,
+  ScheduleRpcs,
+  ScheduleRule,
+  ScheduleTarget,
+  ScheduleTimeReaderUnavailable,
+  ScheduleTimeReading,
+  ScheduleUnknown,
+  SessionId,
+  Starter,
+  Unsupported,
+  WorkspaceId,
+} from "@polaris/protocol";
+import { Effect, Layer, type Scope } from "effect";
+import { RpcMiddleware, RpcTest } from "effect/rpc";
+import { type Actor, ConnectionActor, userActor } from "../transport/actor.ts";
+import { scheduleDefaults, ScheduleRpcHandlers } from "./rpc.ts";
+import { schedulesTest, scheduleTimeReaderTest } from "./testing.ts";
+import { ScheduleTimeReader, type ScheduleWords } from "./timeReader.ts";
+
+class Caller extends RpcMiddleware.Service<Caller>()("test/ScheduleCaller") {}
+
+/** A client whose connection is `actor`'s, as the transport marks it from peer credentials. */
+const client = RpcTest.makeClient(ScheduleRpcs.middleware(Caller));
+
+const as = (actor: () => Actor) =>
+  Layer.succeed(
+    Caller,
+    Caller.of((effect, { client: connection }) => {
+      connection.annotate(ConnectionActor, actor());
+
+      return effect;
+    })
+  );
+
+const workspaceId = WorkspaceId.make("w-webapp");
+
+const sundays = ScheduleRule.cases.Cron.make({ expression: "0 12 * * 0" });
+
+const input = (id: string, session = "maker") => ({
+  scheduleId: ScheduleId.make(id),
+  workspaceId,
+  message: "Triage the new issues",
+  rule: sundays,
+  zone: "America/New_York",
+  target: ScheduleTarget.cases.OwnSession.make({ sessionId: SessionId.make(session) }),
+});
+
+const agent = (id: string): Actor => ({ kind: "agentSession", sessionId: SessionId.make(id) });
+
+const run = <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>, layer: Layer.Layer<R>) =>
+  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(layer)));
+
+const inMemory = () =>
+  ScheduleRpcHandlers.pipe(Layer.provide(Layer.merge(schedulesTest(), scheduleTimeReaderTest({}))));
+
+test("until the scheduler exists every command is Unsupported, and reading words says why", () =>
+  run(
+    Effect.gen(function* () {
+      const call = yield* client;
+      const one = { scheduleId: ScheduleId.make("a") };
+      const unsupported = new Unsupported({ capability: "schedules" });
+
+      const calls: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+        call["schedules.create"](input("a")),
+        call["schedules.change"]({ ...one, message: "Later" }),
+        call["schedules.pause"](one),
+        call["schedules.resume"](one),
+        call["schedules.cancel"](one),
+        call["schedules.runNow"](one),
+        call["schedules.list"]({}),
+      ];
+
+      for (const each of calls) expect(yield* Effect.flip(each)).toEqual(unsupported);
+
+      expect(
+        yield* Effect.flip(call["schedules.readTime"]({ words: "tomorrow at 9", zone: "UTC" }))
+      ).toBeInstanceOf(ScheduleTimeReaderUnavailable);
+    }),
+    Layer.merge(
+      scheduleDefaults,
+      as(() => userActor)
+    )
+  ));
+
+test("a Schedule belongs to the connection that made it: another agent can't see or cancel it", () => {
+  let actor: Actor = agent("maker");
+
+  return run(
+    Effect.gen(function* () {
+      const call = yield* client;
+      const made = yield* call["schedules.create"](input("a"));
+
+      expect(made.creator).toEqual(
+        Starter.cases.AgentSession.make({ sessionId: SessionId.make("maker") })
+      );
+
+      actor = agent("stranger");
+      expect((yield* call["schedules.list"]({})).schedules).toEqual([]);
+      expect(yield* Effect.flip(call["schedules.cancel"]({ scheduleId: made.id }))).toBeInstanceOf(
+        ScheduleUnknown
+      );
+
+      actor = userActor;
+      expect((yield* call["schedules.list"]({ workspaceId })).schedules).toEqual([made]);
+      yield* call["schedules.cancel"]({ scheduleId: made.id });
+      expect((yield* call["schedules.list"]({})).schedules).toEqual([]);
+    }),
+    Layer.merge(
+      inMemory(),
+      as(() => actor)
+    )
+  );
+});
+
+test("a change reaches the Schedule named and alters only what it names", () =>
+  run(
+    Effect.gen(function* () {
+      const call = yield* client;
+      const first = yield* call["schedules.create"](input("a"));
+      const second = yield* call["schedules.create"](input("b"));
+
+      const changed = yield* call["schedules.change"]({
+        scheduleId: second.id,
+        message: "Check the deploy",
+      });
+
+      expect(changed).toMatchObject({ id: second.id, shortId: "s2", message: "Check the deploy" });
+      expect(changed.rule).toEqual(sundays);
+      expect((yield* call["schedules.list"]({})).schedules[0]).toEqual(first);
+    }),
+    Layer.merge(
+      inMemory(),
+      as(() => userActor)
+    )
+  ));
+
+test("reading words hands the reader the words, the zone and the Daemon's clock", () => {
+  const asked: Array<ScheduleWords> = [];
+
+  const reader = Layer.succeed(
+    ScheduleTimeReader,
+    ScheduleTimeReader.of({
+      read: (words) => {
+        asked.push(words);
+
+        return Effect.succeed(ScheduleTimeReading.cases.Unreadable.make({}));
+      },
+    })
+  );
+
+  const before = Date.now();
+
+  return run(
+    Effect.gen(function* () {
+      const call = yield* client;
+
+      const reading = yield* call["schedules.readTime"]({
+        words: "soonish",
+        zone: "Europe/Berlin",
+      });
+
+      expect(reading).toEqual(ScheduleTimeReading.cases.Unreadable.make({}));
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ words: "soonish", zone: "Europe/Berlin" });
+      expect(Date.parse(asked[0]!.now)).toBeGreaterThanOrEqual(before);
+      expect(Date.parse(asked[0]!.now)).toBeLessThanOrEqual(Date.now());
+    }),
+    Layer.merge(
+      ScheduleRpcHandlers.pipe(Layer.provide(Layer.merge(schedulesTest(), reader))),
+      as(() => userActor)
+    )
+  );
+});

@@ -50,8 +50,14 @@ const previewServed = new Set<string>(
 /** What `hello` announces: the transport's own capabilities with `serve.ts`'s. */
 const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
+/** `schedules.*` answers Unsupported and isn't announced until the scheduler exists (ENG-1512). */
+const scheduleServed = (tag: string) => tag.startsWith("schedules.");
+
 const conditional = (tag: string) =>
-  languageServed.has(tag) || simulatorServed.has(tag) || previewServed.has(tag);
+  languageServed.has(tag) ||
+  simulatorServed.has(tag) ||
+  previewServed.has(tag) ||
+  scheduleServed(tag);
 
 test("this Daemon announces the capability of every RPC it serves, so no Client guard refuses it", () => {
   const refused = [...DaemonRpcs.requests.values()].flatMap(({ _tag: tag }) =>

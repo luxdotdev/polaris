@@ -198,6 +198,8 @@ export * from "./commandAnnotations.ts";
 
 export * from "./sessionGrants.ts";
 
+export * from "./schedules.ts";
+
 export * from "./clientSettings.ts";
 
 export * from "./sessionStart.ts";

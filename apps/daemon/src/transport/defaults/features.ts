@@ -24,6 +24,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer, Stream } from "effect";
 import { browserDefaults } from "../../browser/index.ts";
+import { scheduleDefaults } from "../../schedules/index.ts";
 import { languageDefaults } from "../languageDefaults.ts";
 import { unsupported, unsupportedFeed } from "./shared.ts";
 
@@ -172,5 +173,7 @@ export const featureDefaults = Layer.mergeAll(
     "telemetry.lastReport": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
     "telemetry.installationIds": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
     "telemetry.resetInstallationIds": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
-  })
+  }),
+  // Unsupported until D1's scheduler and N1's time reader are layered over it in `serve.ts`.
+  scheduleDefaults
 );

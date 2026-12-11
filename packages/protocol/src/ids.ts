@@ -116,6 +116,18 @@ export const AsideEntryId = Schema.String.pipe(Schema.brand("AsideEntryId"));
 
 export type AsideEntryId = typeof AsideEntryId.Type;
 
+/** A Schedule on its Host (CONTEXT.md: Schedule), chosen by whoever makes it. */
+export const ScheduleId = Schema.String.pipe(Schema.brand("ScheduleId"));
+
+export type ScheduleId = typeof ScheduleId.Type;
+
+/** A Schedule as agents and lists name it: `s<n>`, numbered by the Daemon in the order made. */
+export const ScheduleShortId = Schema.String.check(Schema.isPattern(/^s[1-9]\d*$/)).pipe(
+  Schema.brand("ScheduleShortId")
+);
+
+export type ScheduleShortId = typeof ScheduleShortId.Type;
+
 /** A Vulnerability within its Workspace: `V-<n>`, numbered by the Daemon in the order recorded. */
 export const VulnerabilityId = Schema.String.check(Schema.isPattern(/^V-[1-9]\d*$/)).pipe(
   Schema.brand("VulnerabilityId")

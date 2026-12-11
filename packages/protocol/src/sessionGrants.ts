@@ -1,6 +1,6 @@
 /** Session authority and immutable Starter identity (ADR 0119). */
-import { Effect, Predicate, Schema } from "effect";
-import { PairingId, SessionId } from "./ids.ts";
+import { Effect, Schema } from "effect";
+import { PairingId, ScheduleId, SessionId } from "./ids.ts";
 import { Grant } from "./extensions.ts";
 
 export const Starter = Schema.TaggedUnion({
@@ -10,6 +10,8 @@ export const Starter = Schema.TaggedUnion({
   Cli: {},
   /** A Remote Agent through a Polaris Gateway (ADR 0124); read as `User` without `actor.remote-agent`. */
   RemoteAgent: { clientId: Schema.String, name: Schema.String },
+  /** A Schedule's firing (ADR 0145); read as `User` without `schedules`. */
+  Schedule: { scheduleId: ScheduleId },
 });
 
 export type Starter = typeof Starter.Type;
@@ -24,7 +26,7 @@ export const defaultSessionGrant = Grant.pipe(
   Schema.withConstructorDefault(Effect.succeed(Grant.make(["read", "comment"])))
 );
 
-export const SessionGrantKind = Schema.Literals(["start", "turn", "settings"]);
+export const SessionGrantKind = Schema.Literals(["start", "turn", "settings", "schedule"]);
 
 export type SessionGrantKind = typeof SessionGrantKind.Type;
 
@@ -41,8 +43,14 @@ export const GrantScope = Schema.Literals(["session", "workspace"]);
 
 const USER_STARTER = Starter.cases.User.make({});
 
-/** The Starter as a Client with `capabilities` decodes it: a Remote Agent is `User` without `actor.remote-agent`. */
-export const starterFor = (starter: Starter, capabilities: ReadonlyArray<string>): Starter =>
-  Predicate.isTagged(starter, "RemoteAgent") && !capabilities.includes("actor.remote-agent")
-    ? USER_STARTER
-    : starter;
+const STARTER_CAPABILITIES: Partial<Record<Starter["_tag"], string>> = {
+  RemoteAgent: "actor.remote-agent",
+  Schedule: "schedules",
+};
+
+/** The Starter as a Client with `capabilities` decodes it: a variant it did not announce is `User`. */
+export const starterFor = (starter: Starter, capabilities: ReadonlyArray<string>): Starter => {
+  const needed = STARTER_CAPABILITIES[starter._tag];
+
+  return needed !== undefined && !capabilities.includes(needed) ? USER_STARTER : starter;
+};

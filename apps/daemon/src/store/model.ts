@@ -50,6 +50,7 @@ import {
   type VulnerabilityBooks,
   type VulnerabilityEvent,
 } from "./vulnerabilities.ts";
+import { unfoldedSchedules } from "../schedules/unfolded.ts";
 import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { markSeen, unseenAfter } from "./unseen.ts";
@@ -742,6 +743,11 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   VulnerabilityReopened: foldVulnerabilityEvent,
   VulnerabilityFixed: foldVulnerabilityEvent,
   VulnerabilitiesMerged: foldVulnerabilityEvent,
+  ...unfoldedSchedules<() => Reducer>(
+    () =>
+      ({ model }) =>
+        model
+  ),
 });
 
 type WatchTurnEvent = Extract<DomainEvent, { _tag: "TurnEnded" | "TurnStarted" }>;

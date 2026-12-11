@@ -18,6 +18,11 @@ export const Capability = Schema.Literals([
   "shared-memory",
   /** Product Telemetry RPCs (`telemetry.*`, ADR 0142); advertised only when implemented. */
   "product-telemetry",
+  /**
+   * Schedules (ADR 0145): `schedules.*`, the `Schedule*` events and the `Schedule` Starter.
+   * A Daemon advertises it once it fires them; a Client announces it to be sent the events.
+   */
+  "schedules",
   "constellation",
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */

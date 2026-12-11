@@ -516,6 +516,15 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
       VulnerabilityReopened: () => unchanged,
       VulnerabilityFixed: () => unchanged,
       VulnerabilitiesMerged: () => unchanged,
+      // Schedules are not folded here yet: the Daemon sends none until it fires them (ENG-1512).
+      ScheduleCreated: () => unchanged,
+      ScheduleChanged: () => unchanged,
+      SchedulePaused: () => unchanged,
+      ScheduleResumed: () => unchanged,
+      ScheduleCancelled: () => unchanged,
+      ScheduleFired: () => unchanged,
+      ScheduleSkipped: () => unchanged,
+      ScheduleFailed: () => unchanged,
       // Comments (ADR 0113) are folded once the Desktop App announces `session.comments`.
       // Asides reach only the session's feed, not the Host stream.
       AsideAsked: () => unchanged,

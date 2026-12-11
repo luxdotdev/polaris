@@ -381,6 +381,14 @@ export const DEVICE_RPCS = {
   "shares.watchPresence": "device",
   "shares.mute": "device",
   "account.refreshStatement": "local",
+  "schedules.create": "local",
+  "schedules.change": "local",
+  "schedules.pause": "local",
+  "schedules.resume": "local",
+  "schedules.cancel": "local",
+  "schedules.runNow": "local",
+  "schedules.list": "local",
+  "schedules.readTime": "local",
 } as const satisfies Record<DaemonRpcTag, DeviceAccess>;
 
 export const DEVICE_COMMANDS = {

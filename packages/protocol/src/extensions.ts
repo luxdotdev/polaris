@@ -22,6 +22,8 @@ export const GrantKind = Schema.Literals([
   "start",
   "voice",
   "settings",
+  /** Make and change Schedules (ADR 0145): an Agent Session's Grant, never a Pairing's or a Share's. */
+  "schedule",
 ]);
 
 export type GrantKind = typeof GrantKind.Type;

@@ -1,0 +1,448 @@
+/**
+ * Schedules (ENG-1512, ADR 0145): a saved message a Host's Daemon sends at a set time, once
+ * or on a repeating rule. The Daemon folds them from `Schedule*` events on the Host stream;
+ * `schedules.*` reads and changes them. Capability `schedules`.
+ */
+import { Cron, DateTime, Option, Result, Schema } from "effect";
+import { Rpc, RpcGroup } from "effect/rpc";
+import { PermissionMode } from "./domain.ts";
+import { NotFound, Unsupported } from "./errors.ts";
+import { Grant, NotGranted } from "./extensions.ts";
+import { HarnessKind } from "./harnesses.ts";
+import {
+  ScheduleId,
+  ScheduleShortId,
+  Sequence,
+  SessionId,
+  Timestamp,
+  TurnId,
+  WorkspaceId,
+} from "./ids.ts";
+import { ModelId, ReasoningEffort } from "./models.ts";
+import { Starter } from "./sessionGrants.ts";
+import { setting } from "./settings.ts";
+import { AUTO_SUGGESTED_REPLY_FALLBACKS } from "./suggestedReply.ts";
+
+export const SCHEDULES_CAPABILITY = "schedules";
+
+/** A repeating rule may not fire more often than this (`ScheduleTooOften`). */
+export const SCHEDULE_MIN_INTERVAL_MINUTES = 5;
+
+/** A repeating rule's grace period when none is given; a one-off's is unlimited (null). */
+export const SCHEDULE_RECURRING_GRACE_SECONDS = 3600;
+
+/** This many firings in a row that fail to start or are refused pause the Schedule. */
+export const SCHEDULE_FAILURE_LIMIT = 3;
+
+export const DEFAULT_SCHEDULE_AGENT_LIMIT = 10;
+
+const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Five fields (minute hour day month weekday), single spaces between; no seconds field. */
+export const CronExpression = Schema.String.check(
+  Schema.makeFilter(
+    (expression) => /^\S+( \S+){4}$/.test(expression) && Result.isSuccess(Cron.parse(expression)),
+    { description: "a 5-field cron expression" }
+  )
+);
+
+export type CronExpression = typeof CronExpression.Type;
+
+/** An IANA zone name ("America/New_York"), which the rule's wall-clock fields are read in. */
+export const ScheduleTimeZone = Schema.String.check(
+  Schema.makeFilter(
+    (zone) => /^[A-Za-z]/.test(zone) && Option.isSome(DateTime.zoneMakeNamed(zone)),
+    { description: "an IANA time zone name" }
+  )
+);
+
+export type ScheduleTimeZone = typeof ScheduleTimeZone.Type;
+
+/** When it fires: one instant (UTC), or a 5-field cron read in the Schedule's zone. */
+export const ScheduleRule = Schema.TaggedUnion({
+  Once: { at: Timestamp },
+  Cron: { expression: CronExpression },
+});
+
+export type ScheduleRule = typeof ScheduleRule.Type;
+
+/**
+ * Where a firing's new Agent Session works. A new Worktree's branch is named at each firing,
+ * so a repeating Schedule never reuses one; a Review Checkout is never a target.
+ */
+export const SchedulePlacement = Schema.TaggedUnion({
+  InPlace: {},
+  NewWorktree: { baseRef: Schema.NullOr(Schema.String) },
+  ExistingWorktree: { path: Schema.String },
+});
+
+export type SchedulePlacement = typeof SchedulePlacement.Type;
+
+/** The saved start options of New Agent Session; the Workspace is the Schedule's own. */
+export const ScheduleStartOptions = Schema.Struct({
+  harness: HarnessKind,
+  model: Schema.NullOr(ModelId),
+  effort: Schema.NullOr(ReasoningEffort),
+  permissionMode: PermissionMode,
+  placement: SchedulePlacement,
+});
+
+export type ScheduleStartOptions = typeof ScheduleStartOptions.Type;
+
+/** A new Agent Session each firing, or a Turn into the session whose agent made the Schedule. */
+export const ScheduleTarget = Schema.TaggedUnion({
+  NewSession: { start: ScheduleStartOptions },
+  OwnSession: { sessionId: SessionId },
+});
+
+export type ScheduleTarget = typeof ScheduleTarget.Type;
+
+/**
+ * What a firing may do, settled when the Schedule is made and never widened (ADR 0145).
+ * An agent's is its Grants and permission mode as they stood; `held` says how it had `schedule`.
+ */
+export const ScheduleAuthority = Schema.TaggedUnion({
+  User: {},
+  Agent: {
+    grant: Grant,
+    held: Schema.Literals(["once", "session", "workspace"]),
+    permissionMode: PermissionMode,
+  },
+});
+
+export type ScheduleAuthority = typeof ScheduleAuthority.Type;
+
+/** `done`: a one-off that fired, or a repeat past its end. A cancelled Schedule is gone. */
+export const ScheduleState = Schema.Literals(["active", "paused", "done"]);
+
+export type ScheduleState = typeof ScheduleState.Type;
+
+/** Asked for, three failures in a row, or its target session was archived or deleted. */
+export const SchedulePauseReason = Schema.Literals(["requested", "failures", "target"]);
+
+export type SchedulePauseReason = typeof SchedulePauseReason.Type;
+
+/** `missed`: past the grace period. `overlap`: the previous firing's session is still Working. */
+export const ScheduleSkipReason = Schema.Literals(["missed", "overlap"]);
+
+export type ScheduleSkipReason = typeof ScheduleSkipReason.Type;
+
+/**
+ * `start`: the session or Turn could not start. `revoked`: the frozen authority no longer
+ * holds. `limit`: the Starter's limit on running sessions. `target`: its session is gone.
+ */
+export const ScheduleFailureReason = Schema.Literals(["start", "revoked", "limit", "target"]);
+
+export type ScheduleFailureReason = typeof ScheduleFailureReason.Type;
+
+export const ScheduleFiringOutcome = Schema.TaggedUnion({
+  /** `turnId` is null while the message waits as a Queued Turn in a Working session. */
+  Fired: { sessionId: SessionId, turnId: Schema.NullOr(TurnId) },
+  Skipped: { reason: ScheduleSkipReason },
+  Failed: { reason: ScheduleFailureReason, detail: Schema.String },
+});
+
+export type ScheduleFiringOutcome = typeof ScheduleFiringOutcome.Type;
+
+/** One occurrence as it went. `missed` counts the earlier occurrences collapsed into it. */
+export const ScheduleFiring = Schema.Struct({
+  /** The time the rule named; for "run now", when it was asked. */
+  scheduledFor: Timestamp,
+  at: Timestamp,
+  manual: Schema.Boolean,
+  missed: nonNegativeInt,
+  outcome: ScheduleFiringOutcome,
+});
+
+export type ScheduleFiring = typeof ScheduleFiring.Type;
+
+export class Schedule extends Schema.Class<Schedule>("Schedule")({
+  id: ScheduleId,
+  shortId: ScheduleShortId,
+  workspaceId: WorkspaceId,
+  message: Schema.NonEmptyString,
+  rule: ScheduleRule,
+  zone: ScheduleTimeZone,
+  /** How late a missed time may still fire; null is unlimited. */
+  graceSeconds: Schema.NullOr(nonNegativeInt),
+  /** A repeating rule stops after this; null runs until cancelled. */
+  endsAt: Schema.NullOr(Timestamp),
+  target: ScheduleTarget,
+  /** Who made it. Its firings' sessions have the Starter `Schedule`. */
+  creator: Starter,
+  /** The creating session and its Starters when made, nearest first; empty for the user's. */
+  chain: Schema.Array(SessionId),
+  authority: ScheduleAuthority,
+  state: ScheduleState,
+  pauseReason: Schema.NullOr(SchedulePauseReason),
+  /** Null when nothing is due: paused, done, or a repeat with no later time before its end. */
+  nextFiringAt: Schema.NullOr(Timestamp),
+  lastFiring: Schema.NullOr(ScheduleFiring),
+  consecutiveFailures: nonNegativeInt,
+  createdAt: Timestamp,
+}) {}
+
+/**
+ * Host-stream events. Each carries the next firing time, so the fold never evaluates a rule.
+ * A null `nextFiringAt` after a firing means nothing further is due.
+ */
+export const scheduleEventFields = {
+  ScheduleCreated: { schedule: Schedule },
+  /** The whole Schedule as edited; its firing history is unchanged. */
+  ScheduleChanged: { schedule: Schedule },
+  SchedulePaused: { scheduleId: ScheduleId, reason: SchedulePauseReason },
+  ScheduleResumed: { scheduleId: ScheduleId, nextFiringAt: Schema.NullOr(Timestamp) },
+  ScheduleCancelled: { scheduleId: ScheduleId },
+  ScheduleFired: {
+    scheduleId: ScheduleId,
+    scheduledFor: Timestamp,
+    manual: Schema.Boolean,
+    missed: nonNegativeInt,
+    sessionId: SessionId,
+    turnId: Schema.NullOr(TurnId),
+    nextFiringAt: Schema.NullOr(Timestamp),
+  },
+  ScheduleSkipped: {
+    scheduleId: ScheduleId,
+    scheduledFor: Timestamp,
+    missed: nonNegativeInt,
+    reason: ScheduleSkipReason,
+    nextFiringAt: Schema.NullOr(Timestamp),
+  },
+  ScheduleFailed: {
+    scheduleId: ScheduleId,
+    scheduledFor: Timestamp,
+    manual: Schema.Boolean,
+    reason: ScheduleFailureReason,
+    detail: Schema.String,
+    consecutiveFailures: nonNegativeInt,
+    nextFiringAt: Schema.NullOr(Timestamp),
+  },
+} as const;
+
+export const SCHEDULE_EVENT_TAGS = [
+  "ScheduleCreated",
+  "ScheduleChanged",
+  "SchedulePaused",
+  "ScheduleResumed",
+  "ScheduleCancelled",
+  "ScheduleFired",
+  "ScheduleSkipped",
+  "ScheduleFailed",
+] as const satisfies ReadonlyArray<keyof typeof scheduleEventFields>;
+
+// ── Refusals ────────────────────────────────────────────────────────────────
+
+/** `E-SCHEDULE-TIME`: the time, cron, zone, end or grace can't be used; `message` says why. */
+export class ScheduleTimeInvalid extends Schema.TaggedError<ScheduleTimeInvalid>()(
+  "ScheduleTimeInvalid",
+  { field: Schema.Literals(["at", "cron", "timezone", "end", "grace"]), message: Schema.String }
+) {}
+
+/** `E-SCHEDULE-TOO-OFTEN`: the rule repeats more often than `minimumMinutes`. */
+export class ScheduleTooOften extends Schema.TaggedError<ScheduleTooOften>()("ScheduleTooOften", {
+  minimumMinutes: Schema.Int,
+}) {
+  override get message(): string {
+    return `A Schedule can repeat every ${this.minimumMinutes} minutes at most.`;
+  }
+}
+
+/** `E-SCHEDULE-LIMIT`: the caller's Starter chain already holds `limit` active Schedules. */
+export class ScheduleLimit extends Schema.TaggedError<ScheduleLimit>()("ScheduleLimit", {
+  limit: Schema.Int,
+}) {
+  override get message(): string {
+    return `This session and its Starters already have ${this.limit} active Schedules.`;
+  }
+}
+
+/** `E-SCHEDULE-UNKNOWN`: no Schedule with this id or short id that the caller may see. */
+export class ScheduleUnknown extends Schema.TaggedError<ScheduleUnknown>()("ScheduleUnknown", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return `There is no Schedule ${this.id}.`;
+  }
+}
+
+/** No Harness is ready to read a time from words; presets and exact rules still work. */
+export class ScheduleTimeReaderUnavailable extends Schema.TaggedError<ScheduleTimeReaderUnavailable>()(
+  "ScheduleTimeReaderUnavailable",
+  { message: Schema.String }
+) {}
+
+export const SCHEDULE_ERROR_CODES = {
+  ScheduleTimeInvalid: "E-SCHEDULE-TIME",
+  ScheduleTooOften: "E-SCHEDULE-TOO-OFTEN",
+  ScheduleLimit: "E-SCHEDULE-LIMIT",
+  ScheduleUnknown: "E-SCHEDULE-UNKNOWN",
+} as const;
+
+// ── Host Settings ───────────────────────────────────────────────────────────
+
+export const SCHEDULE_AGENT_LIMIT_KEY = "schedules.agentLimit";
+
+export const ScheduleAgentLimit = setting(nonNegativeInt, {
+  description:
+    "Most active Schedules the agents of one Starter chain may hold; the user's own are not counted. Only the user can change it.",
+  default: DEFAULT_SCHEDULE_AGENT_LIMIT,
+  userOnly: true,
+});
+
+/** The Harness, Model and effort that read a time from words. */
+export const ScheduleTimeReaderChoice = Schema.Struct({
+  harness: HarnessKind,
+  model: Schema.NullOr(ModelId),
+  effort: Schema.NullOr(ReasoningEffort),
+});
+
+export type ScheduleTimeReaderChoice = typeof ScheduleTimeReaderChoice.Type;
+
+export const SCHEDULE_TIME_READER_KEY = "schedules.timeReader";
+
+/** Null picks the first ready of `AUTO_SCHEDULE_TIME_READERS` on the Daemon. */
+export const ScheduleTimeReaderSetting = setting(Schema.NullOr(ScheduleTimeReaderChoice), {
+  description:
+    "Harness, model and effort that read a Schedule's time from plain words; null picks an available harness.",
+  default: null,
+});
+
+/** The automatic choices, first ready wins: the same as Suggested Reply's, kept in step. */
+export const AUTO_SCHEDULE_TIME_READERS: ReadonlyArray<ScheduleTimeReaderChoice> =
+  AUTO_SUGGESTED_REPLY_FALLBACKS.map(({ harness, model, effort }) => ({ harness, model, effort }));
+
+// ── RPCs ────────────────────────────────────────────────────────────────────
+
+/** `scheduleId` is the caller's choice, so a retried create makes one Schedule. */
+export const ScheduleCreateInput = Schema.Struct({
+  scheduleId: ScheduleId,
+  workspaceId: WorkspaceId,
+  message: Schema.NonEmptyString,
+  rule: ScheduleRule,
+  zone: ScheduleTimeZone,
+  /** Left out: an hour for a repeating rule, unlimited for a one-off. */
+  graceSeconds: Schema.optionalKey(Schema.NullOr(nonNegativeInt)),
+  endsAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
+  target: ScheduleTarget,
+});
+
+export type ScheduleCreateInput = typeof ScheduleCreateInput.Type;
+
+/** Only the fields given change. */
+export const ScheduleChangeInput = Schema.Struct({
+  scheduleId: ScheduleId,
+  message: Schema.optionalKey(Schema.NonEmptyString),
+  rule: Schema.optionalKey(ScheduleRule),
+  zone: Schema.optionalKey(ScheduleTimeZone),
+  graceSeconds: Schema.optionalKey(Schema.NullOr(nonNegativeInt)),
+  endsAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
+  target: Schema.optionalKey(ScheduleTarget),
+});
+
+export type ScheduleChangeInput = typeof ScheduleChangeInput.Type;
+
+/** `sequence` is the Host sequence the list is current to; later `Schedule*` events follow it. */
+export const ScheduleList = Schema.Struct({
+  schedules: Schema.Array(Schedule),
+  sequence: Sequence,
+});
+
+export type ScheduleList = typeof ScheduleList.Type;
+
+export const SCHEDULE_WORDS_MAX = 200;
+
+/** What the small model made of the words: a rule with its reading, or nothing usable. */
+export const ScheduleTimeReading = Schema.TaggedUnion({
+  Read: {
+    rule: ScheduleRule,
+    zone: ScheduleTimeZone,
+    /** The rule in words, shown back before saving: "Sundays at 12:00". */
+    reading: Schema.NonEmptyString,
+    nextFiringAt: Timestamp,
+  },
+  Unreadable: {},
+});
+
+export type ScheduleTimeReading = typeof ScheduleTimeReading.Type;
+
+const one = { scheduleId: ScheduleId };
+
+export const CreateSchedule = Rpc.make("schedules.create", {
+  payload: ScheduleCreateInput,
+  success: Schedule,
+  error: Schema.Union([
+    ScheduleTimeInvalid,
+    ScheduleTooOften,
+    ScheduleLimit,
+    NotFound,
+    NotGranted,
+    Unsupported,
+  ]),
+});
+
+export const ChangeSchedule = Rpc.make("schedules.change", {
+  payload: ScheduleChangeInput,
+  success: Schedule,
+  error: Schema.Union([
+    ScheduleUnknown,
+    ScheduleTimeInvalid,
+    ScheduleTooOften,
+    NotFound,
+    NotGranted,
+    Unsupported,
+  ]),
+});
+
+export const PauseSchedule = Rpc.make("schedules.pause", {
+  payload: one,
+  success: Schedule,
+  error: Schema.Union([ScheduleUnknown, NotGranted, Unsupported]),
+});
+
+/** Active again, so an agent's counts against its limit again. */
+export const ResumeSchedule = Rpc.make("schedules.resume", {
+  payload: one,
+  success: Schedule,
+  error: Schema.Union([ScheduleUnknown, ScheduleLimit, NotGranted, Unsupported]),
+});
+
+export const CancelSchedule = Rpc.make("schedules.cancel", {
+  payload: one,
+  error: Schema.Union([ScheduleUnknown, NotGranted, Unsupported]),
+});
+
+/** Fires now, whatever its state; how it went is the returned Schedule's `lastFiring`. */
+export const RunScheduleNow = Rpc.make("schedules.runNow", {
+  payload: one,
+  success: Schedule,
+  error: Schema.Union([ScheduleUnknown, NotGranted, Unsupported]),
+});
+
+/** The Schedules the caller may see, in one Workspace or all of them. */
+export const ListSchedules = Rpc.make("schedules.list", {
+  payload: { workspaceId: Schema.optionalKey(WorkspaceId) },
+  success: ScheduleList,
+  error: Schema.Union([NotGranted, Unsupported]),
+});
+
+/** Reads plain words as a rule once; nothing is saved and no model is asked at fire time. */
+export const ReadScheduleTime = Rpc.make("schedules.readTime", {
+  payload: {
+    words: Schema.NonEmptyString.check(Schema.isMaxLength(SCHEDULE_WORDS_MAX)),
+    zone: ScheduleTimeZone,
+  },
+  success: ScheduleTimeReading,
+  error: Schema.Union([ScheduleTooOften, ScheduleTimeReaderUnavailable, Unsupported]),
+});
+
+export class ScheduleRpcs extends RpcGroup.make(
+  CreateSchedule,
+  ChangeSchedule,
+  PauseSchedule,
+  ResumeSchedule,
+  CancelSchedule,
+  RunScheduleNow,
+  ListSchedules,
+  ReadScheduleTime
+) {}

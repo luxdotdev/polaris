@@ -42,6 +42,7 @@ import { InspectionRpcs } from "./inspection.ts";
 import { DeveloperModeRpcs } from "./developerMode.ts";
 import { SharedMemoryRpcs } from "./sharedMemoryRpcs.ts";
 import { TelemetryRpcs } from "./telemetryRpcs.ts";
+import { ScheduleRpcs } from "./schedules.ts";
 import { SelfTraceRpcs } from "./selfTraces.ts";
 import { ContinuityRpcs } from "./continuity.ts";
 import { ClientSettingsRpcs } from "./clientSettings.ts";
@@ -792,7 +793,8 @@ export const DaemonRpcDefinitions = RpcGroup.make(
     ExposureRpcs,
     VulnerabilityRpcs,
     SharedMemoryRpcs,
-    TelemetryRpcs
+    TelemetryRpcs,
+    ScheduleRpcs
   );
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is

@@ -53,6 +53,7 @@ export const startedBy = (starter: SessionData["starter"]) =>
     AgentSession: (s) => `Started by session ${s.sessionId}`,
     Extension: (s) => `Started by extension ${s.pairingId}`,
     RemoteAgent: (s) => `Started by remote agent ${s.name} (${clientHost(s.clientId)})`,
+    Schedule: () => "Started by a schedule",
   });
 
 /** Where a Remote Agent's metadata lives: its name is self-asserted, this host is not. */

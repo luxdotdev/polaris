@@ -19,6 +19,7 @@ const GRANT_LABEL: Readonly<Record<GrantKind, string>> = {
   start: "start agent sessions",
   voice: "voice",
   settings: "change settings",
+  schedule: "make schedules",
 };
 
 export const describeError = (cause: unknown, hostName: string): string => {

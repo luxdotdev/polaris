@@ -44,6 +44,7 @@ import { storeError } from "./errors.ts";
 import { projectReviewEvent } from "./review.ts";
 import { json } from "./json.ts";
 import type { VulnerabilityBooks, VulnerabilityEvent } from "./vulnerabilities.ts";
+import { unfoldedSchedules } from "../schedules/unfolded.ts";
 import {
   loadVulnerabilityBooks,
   loadWorktreeGenerations,
@@ -557,6 +558,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   VulnerabilityReopened: vulnerabilityRows,
   VulnerabilityFixed: vulnerabilityRows,
   VulnerabilitiesMerged: vulnerabilityRows,
+  ...unfoldedSchedules<() => Projection>(() => () => Effect.void),
 });
 
 /** Persist what `envelope` changed between the read model `before` it and `after` it. */
