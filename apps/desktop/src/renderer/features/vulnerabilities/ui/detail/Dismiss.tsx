@@ -50,7 +50,7 @@ export const useProposer = (
   return { name: sweep === undefined ? (title ?? "An agent") : sweepLabel(sweep.id), sweep };
 };
 
-export type Dismiss = (reason: DismissalReason, note: string | null) => Promise<string | null>;
+export type Dismiss = (reason: DismissalReason, note: string | null) => Promise<boolean>;
 
 const ReasonOption = ({
   reason,
@@ -99,36 +99,43 @@ export const DismissMenu = ({
   onOpenChange,
   proposal,
   proposer,
+  pending,
+  error,
   onDismiss,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly proposal: DismissalProposal | null;
   readonly proposer: string | null;
+  readonly pending: boolean;
+  readonly error: string | null;
   readonly onDismiss: Dismiss;
 }) => {
   const [reason, setReason] = useState<DismissalReason | null>(null);
   const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const missingNote = reason !== null && needsNote(reason) && note.trim() === "";
 
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setReason(null);
+      setNote("");
+    }
+
+    onOpenChange(next);
+  };
+
   const submit = async () => {
-    if (reason === null || missingNote) return;
-    setBusy(true);
-    const failed = await onDismiss(reason, note.trim() === "" ? null : note.trim());
+    if (reason === null || missingNote || pending) return;
+    const ok = await onDismiss(reason, note.trim() === "" ? null : note.trim());
 
-    setBusy(false);
-    setError(failed);
-
-    if (failed === null) onOpenChange(false);
+    if (ok) handleOpenChange(false);
   };
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button data-testid="vulnerability-dismiss">
-          Dismiss
+        <Button data-testid="vulnerability-dismiss" disabled={pending && !open}>
+          {pending && !open ? "Dismissing…" : "Dismiss"}
           <ChevronDownIcon size={12} />
         </Button>
       </PopoverTrigger>
@@ -173,16 +180,20 @@ export const DismissMenu = ({
           </p>
         )}
         <div className="flex justify-end gap-2 px-2.5 pt-2.5 pb-1.5">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button
             variant="primary"
             data-testid="vulnerability-dismiss-confirm"
-            disabled={reason === null || missingNote || busy}
+            disabled={reason === null || missingNote || pending}
             onClick={() => void submit()}
           >
-            {reason === null ? "Dismiss" : `Dismiss as ${DISMISSAL_REASON_LABELS[reason]}`}
+            {pending
+              ? "Dismissing…"
+              : reason === null
+                ? "Dismiss"
+                : `Dismiss as ${DISMISSAL_REASON_LABELS[reason]}`}
           </Button>
         </div>
       </PopoverContent>
@@ -195,12 +206,14 @@ export const ProposalCard = ({
   hostKey,
   proposal,
   sweeps,
+  pending,
   onAccept,
   onAnotherReason,
 }: {
   readonly hostKey: string;
   readonly proposal: DismissalProposal;
   readonly sweeps: ReadonlyArray<Sweep>;
+  readonly pending: boolean;
   readonly onAccept: () => void;
   readonly onAnotherReason: () => void;
 }) => {
@@ -228,11 +241,12 @@ export const ProposalCard = ({
           variant="primary"
           size="sm"
           data-testid="vulnerability-proposal-accept"
+          disabled={pending}
           onClick={onAccept}
         >
-          Dismiss as {label}
+          {pending ? "Dismissing…" : `Dismiss as ${label}`}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onAnotherReason}>
+        <Button variant="ghost" size="sm" disabled={pending} onClick={onAnotherReason}>
           Another reason
         </Button>
       </div>
@@ -243,9 +257,11 @@ export const ProposalCard = ({
 /** A Dismissed record: why, and Reopen. */
 export const DismissedNote = ({
   v,
+  pending,
   onReopen,
 }: {
   readonly v: Vulnerability;
+  readonly pending: boolean;
   readonly onReopen: () => void;
 }) =>
   v.dismissal === null ? null : (
@@ -266,9 +282,10 @@ export const DismissedNote = ({
         size="sm"
         className="self-start"
         data-testid="vulnerability-reopen"
+        disabled={pending}
         onClick={onReopen}
       >
-        Reopen
+        {pending ? "Reopening…" : "Reopen"}
       </Button>
     </section>
   );

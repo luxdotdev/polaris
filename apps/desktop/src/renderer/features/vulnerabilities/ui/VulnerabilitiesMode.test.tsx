@@ -1,6 +1,7 @@
 /** The Vulnerabilities view end to end on the fixture api, recording what it asks of it. */
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
+import { CommandId, VulnerabilityId } from "@polaris/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "bun:test";
 import { updateView } from "../model/store.ts";
@@ -276,4 +277,161 @@ test("15-7: filters that match nothing render an explicit no-match right pane in
     "No matching vulnerability"
   );
   expect(screen.queryByTestId("vulnerability-detail")).toBeNull();
+});
+
+test("15-8 (ENG-1524): a refused dismiss shows once and never leaks onto the next record opened", async () => {
+  const base = fixtureVulnerabilitiesApi();
+
+  const refusingApi = {
+    ...base,
+    dismiss: async () => ({
+      ok: false as const,
+      error: { code: "Conflict", message: "Refused on V-1" },
+    }),
+  };
+
+  mount(refusingApi);
+  await open("Shared links use ids anyone can guess");
+
+  fireEvent.click(await screen.findByTestId("vulnerability-dismiss"));
+  const menu = await screen.findByTestId("vulnerability-dismiss-menu");
+
+  fireEvent.click(within(menu).getByRole("radio", { name: /False positive/ }));
+  fireEvent.click(within(menu).getByTestId("vulnerability-dismiss-confirm"));
+
+  // While the menu is open, the refusal renders once (not duplicated in both menu and detail).
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
+  expect(screen.getByRole("alert").textContent).toContain("Refused on V-1");
+
+  // Close menu and open another record: V-1's refusal must not follow to V-7.
+  fireEvent.click(within(menu).getByRole("button", { name: "Cancel" }));
+  await open("Uploaded HTML is served inline on the app's origin");
+
+  const detail = await screen.findByTestId("vulnerability-detail");
+
+  expect(detail.getAttribute("aria-label")).toBe(
+    "Uploaded HTML is served inline on the app's origin"
+  );
+  expect(within(detail).queryByRole("alert")).toBeNull();
+
+  // Returning to V-1 still shows V-1's refusal once, and reopening the menu starts fresh.
+  await open("Shared links use ids anyone can guess");
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Refused on V-1"));
+
+  fireEvent.click(screen.getByTestId("vulnerability-dismiss"));
+  const reopenedMenu = await screen.findByTestId("vulnerability-dismiss-menu");
+
+  expect(within(reopenedMenu).queryByRole("alert")).toBeNull();
+  expect(within(reopenedMenu).queryByTestId("vulnerability-dismiss-note")).toBeNull();
+});
+
+test("15-8 (ENG-1524): a refusal on record A does not render on record B after selection changes", async () => {
+  const base = fixtureVulnerabilitiesApi();
+
+  const refusingApi = {
+    ...base,
+    dismiss: async () => ({
+      ok: false as const,
+      error: { code: "Conflict", message: "Refused on V-9" },
+    }),
+  };
+
+  mount(refusingApi);
+  await open("Debug route is mounted outside tests");
+
+  const card = await screen.findByTestId("vulnerability-proposal");
+
+  fireEvent.click(within(card).getByTestId("vulnerability-proposal-accept"));
+
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Refused on V-9"));
+
+  await open("Uploaded HTML is served inline on the app's origin");
+
+  const detail = await screen.findByTestId("vulnerability-detail");
+
+  expect(detail.getAttribute("aria-label")).toBe(
+    "Uploaded HTML is served inline on the app's origin"
+  );
+  expect(within(detail).queryByRole("alert")).toBeNull();
+});
+
+test("15-8: ProposalCard accept ignores double clicks, survives switching records, and Reopen has pending state", async () => {
+  const base = fixtureVulnerabilitiesApi();
+  let dismissCalls = 0;
+  let resolveDismiss: ((r: Awaited<ReturnType<typeof base.dismiss>>) => void) | null = null;
+  let reopenCalls = 0;
+  let resolveReopen: ((r: Awaited<ReturnType<typeof base.reopen>>) => void) | null = null;
+
+  const heldApi = {
+    ...base,
+    dismiss: async () => {
+      dismissCalls++;
+
+      return await new Promise<Awaited<ReturnType<typeof base.dismiss>>>((resolve) => {
+        resolveDismiss = resolve;
+      });
+    },
+    reopen: async () => {
+      reopenCalls++;
+
+      return await new Promise<Awaited<ReturnType<typeof base.reopen>>>((resolve) => {
+        resolveReopen = resolve;
+      });
+    },
+  };
+
+  mount(heldApi);
+  await open("Debug route is mounted outside tests");
+
+  const card = await screen.findByTestId("vulnerability-proposal");
+  const accept = within(card).getByTestId<HTMLButtonElement>("vulnerability-proposal-accept");
+
+  fireEvent.click(accept);
+  fireEvent.click(accept);
+  expect(dismissCalls).toBe(1);
+  expect(accept.disabled).toBe(true);
+
+  // Switch away and back while in flight: pending state survives the unmount of Detail.
+  await open("Uploaded HTML is served inline on the app's origin");
+  await open("Debug route is mounted outside tests");
+
+  const returnedAccept = within(
+    await screen.findByTestId("vulnerability-proposal")
+  ).getByTestId<HTMLButtonElement>("vulnerability-proposal-accept");
+
+  expect(returnedAccept.disabled).toBe(true);
+
+  const dismissed = await base.dismiss(AT, {
+    commandId: CommandId.make("cmd-test-1"),
+    vulnerabilityId: VulnerabilityId.make("V-9"),
+    reason: "used-in-tests",
+    note: null,
+  });
+
+  await act(async () => {
+    resolveDismiss?.(dismissed);
+  });
+
+  // Switch to Dismissed tab and verify Reopen prevents double submits while pending.
+  act(() =>
+    updateView(AT, {
+      facets: { status: "dismissed", evidence: null, severity: null, sweep: null, text: "" },
+    })
+  );
+  await open("Debug route is mounted outside tests");
+
+  const reopen = await screen.findByTestId<HTMLButtonElement>("vulnerability-reopen");
+
+  fireEvent.click(reopen);
+  fireEvent.click(reopen);
+  expect(reopenCalls).toBe(1);
+  expect(reopen.disabled).toBe(true);
+
+  await act(async () => {
+    resolveReopen?.({ ok: false, error: { code: "Conflict", message: "Can’t reopen right now" } });
+  });
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("Can’t reopen right now")
+  );
 });

@@ -8,6 +8,7 @@ import { createStore } from "zustand/vanilla";
 import { DEFAULT_FACETS, type Facets } from "./facets.ts";
 import { atKey, type VulnerabilitiesAt } from "./feed.ts";
 import type { LinkProblem } from "./intent.ts";
+import { resetChanges } from "./changes.ts";
 
 export type SidebarTab = "vulnerabilities" | "sweeps";
 
@@ -66,4 +67,5 @@ export const useLinkProblem = () => useStore(linkProblemStore, (s) => s.problem)
 export const resetViews = () => {
   store.setState({}, true);
   linkProblemStore.setState({ problem: null });
+  resetChanges();
 };

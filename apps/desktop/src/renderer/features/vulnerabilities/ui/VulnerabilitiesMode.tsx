@@ -44,7 +44,6 @@ import {
 } from "../model/view.ts";
 import { Age } from "./bits.tsx";
 import { Detail } from "./detail/Detail.tsx";
-import { useChanges } from "./detail/useChanges.ts";
 import { NoSweepsYet } from "./Empty.tsx";
 import { VulnerabilityList } from "./List.tsx";
 import { VulnerabilitiesSidebar } from "./Sidebar.tsx";
@@ -148,7 +147,6 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
       ? (book.vulnerabilities.find((v) => v.id === view.open) ?? list[0])
       : undefined;
 
-  const changes = useChanges(at);
   const handlers = useHandlers(at);
   const detail = detailPaneOf({ missing: view.missing, open });
 
@@ -173,9 +171,7 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
             fact="It may have been merged into another record, or recorded on another host."
           />
         ),
-        Record: ({ v }) => (
-          <Detail key={v.id} at={at} v={v} sweeps={book.sweeps} changes={changes} {...handlers} />
-        ),
+        Record: ({ v }) => <Detail key={v.id} at={at} v={v} sweeps={book.sweeps} {...handlers} />,
         NoMatch: () => (
           <Centered
             testId="vulnerability-no-match"
