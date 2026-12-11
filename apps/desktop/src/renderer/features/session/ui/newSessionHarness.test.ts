@@ -1,4 +1,4 @@
-import type { PermissionMode } from "@polaris/protocol";
+import type { HarnessStatus, PermissionMode } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { harnessOptions } from "../../harness/model/options.ts";
@@ -6,10 +6,10 @@ import { HarnessView, harnessViewOf } from "./newSessionHarness.ts";
 
 const MODES: ReadonlyArray<PermissionMode> = ["supervised", "auto-edits", "auto"];
 
-const probe = (harness: string, status: "ready" | "needs-sign-in") => ({
+const probe = (harness: string, status: HarnessStatus) => ({
   harness,
   status,
-  version: "2.1.300",
+  version: status === "not-installed" ? null : "2.1.300",
   minVersion: "2.0.0",
   signInKind: null,
   olderThanTested: null,
@@ -35,7 +35,19 @@ const DOMAINS = {
     report(probe("codex", "ready")),
     report(probe("codex", "ready"), probe("claude", "needs-sign-in")),
     report(probe("claude", "needs-sign-in")),
+    report(probe("codex", "unknown")),
+    report(probe("codex", "not-installed"), probe("claude", "ready")),
+    report(probe("claude", "outdated"), probe("codex", "ready")),
   ],
+};
+
+/** The Host's word on whether a session may start: ready, or it couldn't say. */
+const MAY_START: Readonly<Record<HarnessStatus, boolean>> = {
+  ready: true,
+  unknown: true,
+  "needs-sign-in": false,
+  "not-installed": false,
+  outdated: false,
 };
 
 describe("harnessViewOf", () => {
@@ -51,19 +63,33 @@ describe("harnessViewOf", () => {
     });
   });
 
-  test("a chosen or forked Harness the report says can't start is never startable, and says why unless none is ready", () => {
+  test("a Harness the report lists starts as its status says, and only one that can't says what to set up", () => {
     forEveryCombination(DOMAINS, (input) => {
       const view = harnessViewOf(input);
 
       if (!HarnessView.$is("Chosen")(view)) return;
-      const option = input.options.find((o) => o.kind === view.harness);
-      const anyReady = input.options.some((o) => o.status === "ready");
+      const listed = input.options.find((o) => o.kind === view.harness);
 
-      if (option !== undefined) expect(view.startable).toBe(option.startable);
+      if (listed !== undefined) expect(view.startable).toBe(MAY_START[listed.status]);
 
-      expect(view.setup).toBe(
-        option !== undefined && !option.startable && anyReady ? option : null
-      );
+      // Setup is about the chosen Harness, never another.
+      if (view.setup !== null) expect(view.setup.kind).toBe(view.harness);
+
+      if (view.startable) expect(view.setup).toBeNull();
+    });
+  });
+
+  test("with none ready the choice row explains every Harness; with one ready, a blocked choice says why", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      const view = harnessViewOf(input);
+
+      if (!HarnessView.$is("Chosen")(view)) return;
+      const listed = input.options.find((o) => o.kind === view.harness);
+      const someReady = input.options.some((o) => o.status === "ready");
+
+      if (!someReady) expect(view.setup).toBeNull();
+      else if (listed !== undefined && !MAY_START[listed.status])
+        expect(view.setup?.kind).toBe(view.harness);
     });
   });
 
