@@ -8,6 +8,7 @@ import { createStore } from "zustand/vanilla";
 import { workspaceKey } from "../../model/drafts.ts";
 import { editorStore } from "../../runtime/store.ts";
 import { activateLogTab, logTabStore } from "../../status/logTabs.ts";
+import { showsFile } from "../model/shown.ts";
 import { type DiffTarget, diffTabId } from "../model/target.ts";
 
 export interface DiffTab {
@@ -64,10 +65,16 @@ export const openDiff = (target: DiffTarget, pin = false) => {
   activateLogTab(target.hostKey, target.workspaceId, null);
 };
 
+/** Shows the diff `id` (an open one only), or none. */
 export const activateDiffTab = (hostKey: string, workspaceId: string, id: string | null) => {
-  update(workspaceKey(hostKey, workspaceId), (diffs) =>
-    diffs.active === id ? diffs : { ...diffs, active: id }
-  );
+  const key = workspaceKey(hostKey, workspaceId);
+
+  if (
+    id !== null &&
+    !(diffTabStore.getState().workspaces[key]?.tabs ?? []).some((t) => t.id === id)
+  )
+    return;
+  update(key, (diffs) => (diffs.active === id ? diffs : { ...diffs, active: id }));
 
   if (id !== null) activateLogTab(hostKey, workspaceId, null);
 };
@@ -90,14 +97,30 @@ export const withClosed = (diffs: WorkspaceDiffs, id: string, fileTabs: boolean)
   return { tabs, active: fileTabs ? null : (tabs[Math.max(0, at - 1)]?.id ?? null) };
 };
 
-export const closeDiffTab = (hostKey: string, workspaceId: string, id: string) => {
-  const key = workspaceKey(hostKey, workspaceId);
-  const fileTabs = (editorStore.getState().tabs[key]?.tabs.length ?? 0) > 0;
+const fileTabsIn = (key: string) => (editorStore.getState().tabs[key]?.tabs.length ?? 0) > 0;
 
-  update(key, (diffs) => withClosed(diffs, id, fileTabs));
+/** With no file tab left and nothing shown: the last diff, else the last log. */
+const showLeft = (key: string) => {
+  const diffs = diffTabStore.getState().workspaces[key];
+  const logs = logTabStore.getState().workspaces[key];
+
+  if (fileTabsIn(key) || diffs?.active != null || logs?.active != null) return;
+  const diff = diffs?.tabs.at(-1)?.id;
+  const log = logs?.tabs.at(-1)?.id;
+  const [hostKey = "", workspaceId = ""] = key.split("\u0000");
+
+  if (diff !== undefined) update(key, (d) => ({ ...d, active: diff }));
+  else if (log !== undefined) activateLogTab(hostKey, workspaceId, log);
 };
 
-/** A file tab or a log shown in the Workspace hides its diff. */
+export const closeDiffTab = (hostKey: string, workspaceId: string, id: string) => {
+  const key = workspaceKey(hostKey, workspaceId);
+
+  update(key, (diffs) => withClosed(diffs, id, fileTabsIn(key)));
+  showLeft(key);
+};
+
+/** A file or a log shown in the Workspace hides its diff. */
 const hideDiff = (key: string) => {
   if (diffTabStore.getState().workspaces[key]?.active != null)
     update(key, (diffs) => ({ ...diffs, active: null }));
@@ -107,12 +130,18 @@ editorStore.subscribe((state, previous) => {
   if (state.tabs === previous.tabs) return;
 
   for (const [key, set] of Object.entries(state.tabs))
-    if (set !== previous.tabs[key]) hideDiff(key);
+    if (showsFile(previous.tabs[key], set)) hideDiff(key);
+    else if (set.tabs.length === 0) showLeft(key);
 });
 
+/** A log shown hides the diff; the last log closed shows what's left (`showLeft`). */
 logTabStore.subscribe((state, previous) => {
-  for (const [key, logs] of Object.entries(state.workspaces))
-    if (logs.active !== null && logs.active !== previous.workspaces[key]?.active) hideDiff(key);
+  for (const [key, logs] of Object.entries(state.workspaces)) {
+    const before = previous.workspaces[key];
+
+    if (logs.active !== null && logs.active !== before?.active) hideDiff(key);
+    else if (logs.active === null && before?.active != null) showLeft(key);
+  }
 });
 
 export const useDiffTabs = (hostKey: string, workspaceId: string) =>
