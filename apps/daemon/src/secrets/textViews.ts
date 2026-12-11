@@ -3,7 +3,7 @@
  * base64 at 76 columns), in a hex dump (`xxd`, `hexdump -C`, `od -c`), or quoted and escaped
  * (shell, repr, JSON `\uXXXX`, HTML). Each is found in a view of the text and its span replaced.
  */
-import { decodedRanges } from "../requests/scrub.ts";
+import { decodedRanges } from "../requests/decodedRuns.ts";
 
 export interface Range {
   readonly start: number;

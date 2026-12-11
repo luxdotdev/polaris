@@ -2,8 +2,8 @@
  * Redaction of live Secret Request values in Turn text: each secret raw, JSON-escaped, and in
  * every encoded form the Send Log masker covers (percent, JSON, HTML, base64), then decoded runs.
  */
-import { base64Forms, enumeratedForms, secretPatterns } from "../requests/record.ts";
-import { maskDecoded } from "../requests/scrub.ts";
+import { base64Forms, enumeratedForms, secretPatterns } from "../requests/secretForms.ts";
+import { maskDecoded } from "../requests/decodedRuns.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 import { redactViews } from "./textViews.ts";
 
