@@ -9,9 +9,10 @@ import type { RemoteAgentsView } from "../../../../shared/remoteAgentsContract.t
 import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { useUserAccess } from "../../userAccess/store.ts";
+import { showFailure } from "../../session/dispatch.ts";
 import { call, useNow } from "../hooks.tsx";
 import { remoteAgentRoutes } from "./machine.ts";
-import { phaseOf, routeAccount } from "./model.ts";
+import { phaseOf, routeAccount, sameGrant } from "./model.ts";
 import { type Choice, RemoteAgentsRow } from "./RemoteAgentsRow.tsx";
 
 /** Whether this host answered with a route in this run of the app. */
@@ -47,6 +48,27 @@ const change = (hostKey: string, work: () => Promise<RemoteAgentsView | null>) =
   const attempt = attemptOf(hostKey);
 
   void work().then((view) => remoteAgentRoutes.send(hostKey, { type: "changed", attempt, view }));
+};
+
+/**
+ * A Grant change, written only over the Grant the Host holds now: it reads first and refuses when
+ * that differs from the one the user changed, showing the Host's instead (V-341).
+ */
+const setGrantOver = async (hostKey: string, shown: Choice, next: Choice) => {
+  const held = await call("remoteAgents.status", { hostKey });
+
+  if (held === null) return null;
+
+  if (held.state !== "on" || !sameGrant(held, shown)) {
+    showFailure(
+      "That didn't work",
+      "The Grant changed on this host since this page read it. Check it and choose again."
+    );
+
+    return held;
+  }
+
+  return call("remoteAgents.setGrant", { hostKey, ...next });
 };
 
 export const useRemoteAgents = (hostKey: string, online: boolean, pollMs = connectingPollMs) => {
@@ -121,7 +143,7 @@ export const useRemoteAgents = (hostKey: string, online: boolean, pollMs = conne
       next ? turnOn() : change(hostKey, () => call("remoteAgents.disable", { hostKey })),
     onChoice: (next: Choice) => {
       if (!on) return setDraft(next);
-      change(hostKey, () => call("remoteAgents.setGrant", { hostKey, ...next }));
+      change(hostKey, () => setGrantOver(hostKey, choice, next));
     },
     onSignIn: () => void polaris().request("accounts.signIn.start", {}),
     onRevoke: (agentId: string) =>

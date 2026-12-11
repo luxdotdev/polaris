@@ -109,6 +109,8 @@ test("a Grant change waits for this visit's read: it never writes back the view 
 
     if (reads === 1) return { ok: true, value: ON };
 
+    if (reads > 2) return { ok: true, value: tightened };
+
     return new Promise((resolve) => {
       release = () => resolve({ ok: true, value: tightened });
     });
@@ -137,6 +139,42 @@ test("a Grant change waits for this visit's read: it never writes back the view 
   await waitFor(() => expect(turns().hasAttribute("disabled")).toBe(false));
   fireEvent.click(turns());
 
+  await waitFor(() =>
+    expect(fake.sent("remoteAgents.setGrant")).toEqual([
+      { hostKey: "studio", grant: ["read", "turn"], permissionMode: "plan" },
+    ])
+  );
+});
+
+test("a page left open writes a Grant only over the one the host holds now, and shows a change made elsewhere (V-341)", async () => {
+  const tightened: RemoteAgentsView = { ...ON, grant: ["read"], permissionMode: "plan" };
+  let held: RemoteAgentsView = ON;
+  fake.answer("remoteAgents.status", () => ({ ok: true, value: held }));
+  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => {
+    held = { ...held, grant, permissionMode };
+
+    return { ok: true, value: held };
+  });
+  render(<RemoteAgents hostKey="studio" online />);
+  await signedIn();
+  await waitFor(() => expect(line()).toContain("On · 2 agents"));
+  const turns = () => screen.getByRole("switch", { name: "Send turns" });
+  await waitFor(() => expect(turns().hasAttribute("disabled")).toBe(false));
+
+  // Another Desktop App tightens the Grant while this page stays open on the old read.
+  held = tightened;
+  fireEvent.click(turns());
+
+  await waitFor(() => expect(turns().getAttribute("aria-checked")).toBe("false"));
+  expect(fake.sent("remoteAgents.setGrant")).toEqual([]);
+  expect(held).toEqual(tightened);
+  expect(
+    screen.getByRole("switch", { name: "Start agent sessions" }).getAttribute("aria-checked")
+  ).toBe("false");
+
+  // Chosen again over what the host holds now, it is written.
+  await waitFor(() => expect(turns().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(turns());
   await waitFor(() =>
     expect(fake.sent("remoteAgents.setGrant")).toEqual([
       { hostKey: "studio", grant: ["read", "turn"], permissionMode: "plan" },
