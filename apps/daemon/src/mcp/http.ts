@@ -46,6 +46,8 @@ import { type EndpointPort, McpTokens, leadStarted } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
 import type { HeldRefusal } from "../constellation/sweeps/index.ts";
 import { heldFromPairs } from "./sessions/pairs.ts";
+import { Schedules } from "../schedules/service.ts";
+import { ScheduleHostTime, sessionScheduleTools } from "./tools/schedules.ts";
 import { attachInspectionTools, type InspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
 import { recentDaemonLogs } from "./inspection/logs.ts";
@@ -276,6 +278,17 @@ const exposureToolsFromContext = (store: EventStore["Service"]) =>
       : {};
   });
 
+/** `schedules` and `schedule`, when the Daemon runs `Schedules` (ADR 0145). */
+const scheduleToolsFromContext = (store: EventStore["Service"]) =>
+  Effect.gen(function* () {
+    const schedules = yield* Effect.serviceOption(Schedules);
+    const time = yield* ScheduleHostTime;
+
+    return Option.isSome(schedules)
+      ? { schedules: sessionScheduleTools(store, schedules.value, time) }
+      : {};
+  });
+
 /** The Vulnerability tools, when the Daemon runs `Vulnerabilities` (ADR 0123). */
 const vulnerabilityToolsFromContext = Effect.map(
   Effect.serviceOption(Vulnerabilities),
@@ -447,6 +460,7 @@ export const mcpHttp = (
       Object.assign(sessions, yield* originToolsFromContext(store.value));
       Object.assign(sessions, yield* exposureToolsFromContext(store.value));
       Object.assign(sessions, yield* vulnerabilityToolsFromContext);
+      Object.assign(sessions, yield* scheduleToolsFromContext(store.value));
 
       attachSessionTools(
         commands,
