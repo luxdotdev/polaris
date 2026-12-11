@@ -51,10 +51,23 @@ describe("archiveMachine graph walk (13-6)", () => {
   test("a refused save shows what the Host holds again, and asks it to be read", () => {
     for (const { state, event, nextState, actions } of walk.edges) {
       const refusedNow = event.type === "refused" && nextState !== state;
+      const savedNow = event.type === "saved" && nextState !== state;
 
       if (refusedNow) expect(nextState.context.shown).toBe(state.context.held);
-      expect(actions.length > 0).toBe(refusedNow);
+      expect(actions.length > 0).toBe(refusedNow || (savedNow && state.context.reread));
     }
+  });
+
+  test("a read asked while saving waits for the save, then is asked for exactly once", () => {
+    for (const { state, event, nextState } of walk.edges) {
+      if (state.value !== "saving" || event.type !== "read") continue;
+
+      expect(nextState.value).toBe("saving");
+      expect(nextState.context.token).toBe(state.context.token);
+      expect(nextState.context.reread).toBe(true);
+    }
+
+    for (const s of walk.states) if (s.value !== "saving") expect(s.context.reread).toBe(false);
   });
 });
 
@@ -64,7 +77,13 @@ const snapshot = (
 ): ArchiveSnapshot =>
   archiveMachine.resolveState({
     value,
-    context: { token: 1, shown, held: shown, failure: value === "failed" ? "Timed out" : null },
+    context: {
+      token: 1,
+      shown,
+      held: shown,
+      failure: value === "failed" ? "Timed out" : null,
+      reread: false,
+    },
   });
 
 describe("archiveViewOf (13-6)", () => {

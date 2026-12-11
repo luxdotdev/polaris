@@ -1,6 +1,22 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
-import { HostQuery, ScopeQuery, scopeQueryOf, TokensBody, tokensBodyOf } from "./usageQueries.ts";
+import type { Bucket } from "../model/usage.ts";
+import {
+  HostQuery,
+  hostQueryOf,
+  NO_QUERIES,
+  pendingAsk,
+  PlanLimitsBody,
+  planLimitsBodyOf,
+  type QueryInput,
+  queryAnswered,
+  queryFor,
+  ScopeQuery,
+  scopeQueryOf,
+  TokensBody,
+  tokensBodyOf,
+  type UsageQueries,
+} from "./usageQueries.ts";
 
 const HOST = {
   loading: HostQuery.Loading(),
@@ -62,5 +78,76 @@ describe("tokensBodyOf (13-1)", () => {
         expect(TokensBody.$is("Figures")(body)).toBe(answered && !empty);
       }
     );
+  });
+});
+
+const IN: QueryInput = { hostKey: "mac", epoch: 1, days: 30, change: 0 };
+
+// SAFETY: these tests read only how many buckets an answer holds.
+const BUCKETS: ReadonlyArray<Bucket> = [{} as Bucket, {} as Bucket];
+
+/** Asks `input` and lands `outcome` for it, as the page does. */
+const land = (queries: UsageQueries, input: QueryInput, ok: boolean): UsageQueries => {
+  const asked = queryFor(queries, input);
+
+  return queryAnswered(
+    asked,
+    pendingAsk(asked, input),
+    ok
+      ? {
+          ok: true,
+          value: { buckets: BUCKETS, indexing: false, codexbarFound: false, feedSeen: 0 },
+        }
+      : { ok: false, error: "Timed out" }
+  );
+};
+
+const shown = (queries: UsageQueries, input: QueryInput) => {
+  const view = hostQueryOf(queries, input);
+
+  return HostQuery.$is("Answered")(view) ? `Answered ${view.buckets.length}` : view._tag;
+};
+
+describe("hostQueryOf (13-1, 14-4)", () => {
+  test("a first query that fails is Failed; one that answers is Answered", () => {
+    expect(shown(land(NO_QUERIES, IN, false), IN)).toBe("Failed");
+    expect(shown(land(NO_QUERIES, IN, true), IN)).toBe("Answered 2");
+  });
+
+  test("a re-query or a reconnect keeps the last answer while out and after it fails", () => {
+    const answered = land(NO_QUERIES, IN, true);
+
+    for (const next of [
+      { ...IN, change: 1 },
+      { ...IN, epoch: 2 },
+    ]) {
+      expect(shown(queryFor(answered, next), next)).toBe("Answered 2");
+      expect(shown(land(answered, next, false), next)).toBe("Answered 2");
+    }
+  });
+
+  test("another range drops the last answer: Loading, then Failed if it fails", () => {
+    const answered = land(NO_QUERIES, IN, true);
+    const ninety = { ...IN, days: 90 as const };
+
+    expect(shown(queryFor(answered, ninety), ninety)).toBe("Loading");
+    expect(shown(land(answered, ninety, false), ninety)).toBe("Failed");
+  });
+});
+
+describe("planLimitsBodyOf (13-1)", () => {
+  test("rows whenever there are limits; 'none reported' only once a Host was heard from", () => {
+    forEveryCombination({ heard: [false, true], rows: [0, 2] }, ({ heard, rows }) => {
+      const body = planLimitsBodyOf(heard, rows);
+
+      expect(PlanLimitsBody.$is("Limits")(body)).toBe(rows > 0);
+      expect(PlanLimitsBody.$is("Empty")(body)).toBe(rows === 0 && heard);
+      expect(PlanLimitsBody.$is("Reading")(body)).toBe(rows === 0 && !heard);
+    });
+  });
+
+  test("a Host is heard from by an answer or its feed, never by a failure", () => {
+    expect(land(NO_QUERIES, IN, false).heard["mac"]).toBeUndefined();
+    expect(land(NO_QUERIES, IN, true).heard["mac"]).toBe(true);
   });
 });

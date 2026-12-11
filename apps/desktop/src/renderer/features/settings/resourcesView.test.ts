@@ -1,10 +1,10 @@
-import { feedEnd, feedStart, feedValue, refusableOf } from "@polaris/view-state";
+import { feedEnd, feedStart, feedValue } from "@polaris/view-state";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import type { IpcError } from "../../../shared/api.ts";
 import type { HostResourcesSnapshot } from "./model/resources.ts";
-import { shownSnapshot, workersFactOf } from "./resources.ts";
+import { resourcesViewOf, shownSnapshot, workersFactOf } from "./resources.ts";
 
 const SNAPSHOT: HostResourcesSnapshot = {
   resources: [],
@@ -28,9 +28,7 @@ const viewOf = (input: {
   const seen = input.read ? feedEnd(feedValue(opened, SNAPSHOT), null) : opened;
   const feed = input.end === "open" ? seen : feedEnd(seen, ERRORS[input.end]);
 
-  return refusableOf(feed, input.connection, {
-    isRefusal: (error: IpcError) => error.code === "Unsupported",
-  });
+  return resourcesViewOf(feed, input.connection);
 };
 
 const DOMAINS = {
@@ -49,7 +47,7 @@ describe("A Host's resources view (13-9)", () => {
     });
   });
 
-  test("'doesn't run workers' exactly for a refusal with nothing read; a failure says why", () => {
+  test("'doesn't run workers' exactly for a refusal; a failure says why; away is away", () => {
     forEveryCombination(DOMAINS, (input) => {
       const tag = workersFactOf(viewOf(input))._tag;
       const connected = input.connection === "connected";
@@ -57,7 +55,9 @@ describe("A Host's resources view (13-9)", () => {
       expect(tag === "NoWorkers").toBe(connected && input.end === "Unsupported");
       expect(tag === "Failed").toBe(connected && !input.read && input.end === "Timeout");
       expect(tag === "Reading").toBe(connected && !input.read && input.end === "open");
-      expect(tag === "Away").toBe(!connected && !input.read);
+      expect(tag === "Slots").toBe(connected && input.read && input.end !== "Unsupported");
+      // A Host away never counts its last slots: they may be gone (13-9 row 5).
+      expect(tag === "Away").toBe(!connected);
     });
   });
 });

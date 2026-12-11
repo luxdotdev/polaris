@@ -344,6 +344,7 @@ const HostSlots = ({
       name={host.label}
       colour={host.colour ?? "var(--color-text-faint)"}
       fact={fact}
+      offline={WorkersFact.$is("Away")(workers)}
     >
       <span className={COUNT} data-testid="worker-count">
         {cap === null ? "" : `${cap.working} / ${cap.cap}`}
@@ -377,8 +378,9 @@ const WorkersAtOnce = () => {
     []
   );
 
+  // A Host away reports no cap (`workersFactOf`), so its slots leave the totals.
   const answered = hosts.flatMap((h) => {
-    const cap = h.status.state === "connected" ? caps[h.key] : undefined;
+    const cap = caps[h.key];
 
     return cap == null ? [] : [cap];
   });
@@ -392,18 +394,9 @@ const WorkersAtOnce = () => {
       data-testid="workers-at-once"
     >
       <SettingsWell>
-        {hosts.map((host) =>
-          host.status.state === "connected" ? (
-            <HostSlots key={host.key} host={host} onCap={onCap} />
-          ) : (
-            <SettingsHostRow
-              key={host.key}
-              name={host.label}
-              colour={host.colour ?? "var(--color-text-faint)"}
-              offline
-            />
-          )
-        )}
+        {hosts.map((host) => (
+          <HostSlots key={host.key} host={host} onCap={onCap} />
+        ))}
       </SettingsWell>
     </SettingsCard>
   );

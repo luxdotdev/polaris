@@ -12,6 +12,7 @@ import {
   SettingsToggleRow,
   SettingsWell,
   ServerIcon,
+  useSettingsConfirm,
 } from "@polaris/ui";
 import { useEffect, useRef, useState } from "react";
 import { polaris } from "../../bridge.ts";
@@ -172,19 +173,18 @@ const resetScope = (targets: ReadonlyArray<TelemetryHost>) => {
 const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
   const rows = idRows(hosts);
   const targets = resettable(hosts);
-  const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (asking) cancel.current?.focus();
-  }, [asking]);
 
   const reset = async () => {
-    setAsking(false);
     const failed = await resetInstallationIds(targets);
     setProblem(failed.length === 0 ? null : `Couldn’t reset ${failed.join("; ")}`);
   };
+
+  // No Host left to reset closes an open confirm, as a row's disabled reason does (21-2).
+  const { asking, trigger, cancel, ask, stop, confirm } = useSettingsConfirm(
+    targets.length === 0,
+    () => void reset()
+  );
 
   const status = asking
     ? `New IDs on ${resetScope(targets)}; earlier reports can’t be linked to them.`
@@ -198,21 +198,21 @@ const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHos
       onKeyDown={(event) => {
         if (asking && event.key === "Escape") {
           event.stopPropagation();
-          setAsking(false);
+          stop();
         }
       }}
       action={
         asking ? (
           <span className="flex items-center gap-2" data-slot="settings-confirm-row" data-asking="">
-            <SettingsButton ref={cancel} variant="ghost" onClick={() => setAsking(false)}>
+            <SettingsButton ref={cancel} variant="ghost" onClick={stop}>
               Cancel
             </SettingsButton>
-            <SettingsButton variant="danger" onClick={() => void reset()}>
+            <SettingsButton variant="danger" onClick={confirm}>
               Reset IDs
             </SettingsButton>
           </span>
         ) : (
-          <SettingsButton disabled={targets.length === 0} onClick={() => setAsking(true)}>
+          <SettingsButton ref={trigger} disabled={targets.length === 0} onClick={ask}>
             Reset IDs
           </SettingsButton>
         )

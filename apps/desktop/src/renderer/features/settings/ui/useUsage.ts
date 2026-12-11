@@ -35,6 +35,7 @@ import type { Limit } from "../model/planLimits.ts";
 import { type Bucket, type RangeDays, rangeWindow } from "../model/usage.ts";
 import {
   feedChanged,
+  feedHeard,
   feedSeen,
   HostQuery,
   hostQueryOf,
@@ -69,6 +70,8 @@ export interface UsageData extends UsageScope {
   readonly hosts: ReadonlyArray<HostUsage>;
   /** Each Host's query for the range on show: loading, failed, or answered. */
   readonly queries: Readonly<Record<string, HostQuery>>;
+  /** Hosts heard from since the page opened, for any range: their Plan Limits are in. */
+  readonly heard: Readonly<Record<string, true>>;
   /** "Read limits from CodexBar", one per Host where CodexBar is found. */
   readonly codexbar: ReadonlyArray<CodexBarSwitch>;
   readonly setCodexbar: (hostKey: string, enabled: boolean) => void;
@@ -81,9 +84,18 @@ const connectedWith = (hosts: ReadonlyArray<HostView>, capability: Capability) =
     )
   );
 
+/** Each connected Host's key and connection epoch, joined so a reconnect changes it. */
+const epochsOf = (hosts: ReadonlyArray<HostView>, keys: string) =>
+  joinKeys(
+    splitKeys(keys).map((key) => String(hosts.find((h) => h.key === key)?.status.epoch ?? 0))
+  );
+
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 export const useUsage = (days: RangeDays): UsageData => {
   const appHosts = useApp((s) => s.hosts);
   const hostKeys = connectedWith(appHosts, "usage");
+  const epochs = epochsOf(appHosts, hostKeys);
   const sourceKeys = connectedWith(appHosts, "usage.plan-limit-sources");
   const [limits, setLimits] = useState<PerHost<ReadonlyArray<Limit>>>({});
   const [changes, setChanges] = useState(0);
@@ -93,9 +105,10 @@ export const useUsage = (days: RangeDays): UsageData => {
 
   useEffect(() => {
     const range = rangeWindow(days, Date.now());
+    const epochOf = splitKeys(epochs);
 
-    for (const hostKey of splitKeys(hostKeys)) {
-      const input = { hostKey, days, change: changes };
+    for (const [i, hostKey] of splitKeys(hostKeys).entries()) {
+      const input = { hostKey, epoch: Number(epochOf[i] ?? 0), days, change: changes };
       const before = store.getState();
       const after = queryFor(before, input);
 
@@ -107,6 +120,7 @@ export const useUsage = (days: RangeDays): UsageData => {
 
       void polaris()
         .request("usage.query", { hostKey, ...range, harness: null, sessionId: null })
+        .catch((cause: unknown) => ({ ok: false as const, error: { message: messageOf(cause) } }))
         .then((result) =>
           store.setState(
             (q) =>
@@ -129,7 +143,7 @@ export const useUsage = (days: RangeDays): UsageData => {
           )
         );
     }
-  }, [days, hostKeys, changes, store]);
+  }, [days, hostKeys, epochs, changes, store]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -176,6 +190,8 @@ export const useUsage = (days: RangeDays): UsageData => {
         { hostKey },
         {
           items: (items) => {
+            store.setState((q) => feedHeard(q, hostKey), true);
+
             for (const item of items) {
               Match.value(item).pipe(
                 Match.tagsExhaustive({
@@ -198,16 +214,21 @@ export const useUsage = (days: RangeDays): UsageData => {
     };
   }, [hostKeys, store]);
 
-  const perHost = useMemo(
-    () =>
-      Object.fromEntries(
-        splitKeys(hostKeys).map((key) => [
-          key,
-          hostQueryOf(queries, { hostKey: key, days, change: changes }),
-        ])
-      ),
-    [hostKeys, queries, days, changes]
-  );
+  const perHost = useMemo(() => {
+    const epochOf = splitKeys(epochs);
+
+    return Object.fromEntries(
+      splitKeys(hostKeys).map((key, i) => [
+        key,
+        hostQueryOf(queries, {
+          hostKey: key,
+          epoch: Number(epochOf[i] ?? 0),
+          days,
+          change: changes,
+        }),
+      ])
+    );
+  }, [hostKeys, epochs, queries, days, changes]);
 
   const hosts = useMemo(
     () =>
@@ -237,6 +258,7 @@ export const useUsage = (days: RangeDays): UsageData => {
     ...scopeOf(hosts, null),
     hosts,
     queries: perHost,
+    heard: queries.heard,
     codexbar: codexBarSwitches(hosts, settings),
     setCodexbar: flipCodexBar,
   };

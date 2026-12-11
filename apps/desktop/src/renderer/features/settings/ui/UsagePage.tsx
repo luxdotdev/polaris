@@ -39,7 +39,7 @@ import { pricedEstimate, type RangeDays, usageSummary } from "../model/usage.ts"
 import { UsageByConstellation } from "./UsageByConstellation.tsx";
 import { HostFilter, UsageByHost, useHostLabels } from "./UsageByHost.tsx";
 import { CARD_CAPTION, TokensCard } from "./UsageTokens.tsx";
-import { HostQuery, ScopeQuery, scopeQueryOf } from "./usageQueries.ts";
+import { HostQuery, PlanLimitsBody, planLimitsBodyOf, scopeQueryOf } from "./usageQueries.ts";
 import { useUsage } from "./useUsage.ts";
 
 /** Paper S2's meter: 40 cells of 4×10px with 1px gaps. */
@@ -164,11 +164,11 @@ const OPENCODE_ASIDE = "OpenCode reports a limit only once you reach it";
 const PlanLimits = ({
   rows,
   harnesses,
-  reading,
+  heard,
 }: {
   readonly rows: ReadonlyArray<LimitRow>;
-  /** No Host in the scope has answered yet: an empty list says nothing. */
-  readonly reading: boolean;
+  /** A Host in the scope was heard from, for any range: an empty list then means none. */
+  readonly heard: boolean;
   /** Harnesses with Usage in the range. */
   readonly harnesses: ReadonlyArray<string>;
 }) => {
@@ -177,8 +177,12 @@ const PlanLimits = ({
 
   const scrolls = providerCount(rows) > VISIBLE_PROVIDERS;
 
-  if (rows.length === 0) {
-    return reading ? null : (
+  const body = planLimitsBodyOf(heard, rows.length);
+
+  if (PlanLimitsBody.$is("Reading")(body)) return null;
+
+  if (PlanLimitsBody.$is("Empty")(body)) {
+    return (
       <p className={CARD_CAPTION}>
         No plan limits reported yet. A harness reports its limits as it runs.
       </p>
@@ -280,11 +284,8 @@ export const UsagePage = () => {
   const scope = chosen === null ? data : scopeOf(data.hosts, chosen);
   const summary = usageSummary({ buckets: scope.buckets, days, now, estimate: pricedEstimate });
 
-  const query = scopeQueryOf(
-    (chosen === null ? data.hosts.map((h) => h.key) : [chosen]).map(
-      (key) => data.queries[key] ?? HostQuery.Loading()
-    )
-  );
+  const scopeKeys = chosen === null ? data.hosts.map((h) => h.key) : [chosen];
+  const query = scopeQueryOf(scopeKeys.map((key) => data.queries[key] ?? HostQuery.Loading()));
 
   const several = data.hosts.length > 1;
   const labelOf = useHostLabels();
@@ -316,7 +317,7 @@ export const UsagePage = () => {
           <PlanLimits
             rows={limitRows(limitHosts, now, running)}
             harnesses={summary.harnesses}
-            reading={ScopeQuery.$is("Loading")(query)}
+            heard={scopeKeys.some((key) => data.heard[key] === true)}
           />
           <CodexBarCard
             switches={data.codexbar.filter((s) => chosen === null || s.key === chosen)}
@@ -332,7 +333,13 @@ export const UsagePage = () => {
             onDays={setDays}
           />
           {several ? (
-            <UsageByHost rows={hostRows} days={days} chosen={chosen} onChoose={setHost} />
+            <UsageByHost
+              rows={hostRows}
+              queries={data.queries}
+              days={days}
+              chosen={chosen}
+              onChoose={setHost}
+            />
           ) : null}
           {summary.tokens === 0 ? null : (
             <UsageByConstellation

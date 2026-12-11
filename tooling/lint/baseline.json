@@ -1127,9 +1127,6 @@
     "apps/desktop/src/renderer/features/settings/editor/TabCompletion.tsx": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/settings/ui/AutoArchive.tsx": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/settings/ui/GitHubEnterprise.tsx": {
       "jsx-a11y/label-has-associated-control": 2
     },

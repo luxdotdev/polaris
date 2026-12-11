@@ -18,9 +18,11 @@ import type { Bucket, RangeDays } from "../model/usage.ts";
 
 type PerHost<A> = Readonly<Record<string, A>>;
 
-/** One query: the Host, the range, and the re-query it is (a feed change bumps it). */
+/** One query: the Host on its connection, the range, and the re-query it is (a feed change bumps it). */
 export interface QueryInput {
   readonly hostKey: string;
+  /** The Host's connection epoch: a reconnect asks again. */
+  readonly epoch: number;
   readonly days: RangeDays;
   readonly change: number;
 }
@@ -37,9 +39,16 @@ export interface UsageQueries {
   readonly asks: PerHost<AskState<QueryInput, QueryAnswer, string>>;
   /** Each Host's usage feed: how many UsageChanged it sent, and whether the last said indexing. */
   readonly feed: PerHost<{ readonly changes: number; readonly indexing: boolean }>;
+  /** Hosts heard from since the page opened, by a query answer or the usage feed: any range. */
+  readonly heard: PerHost<true>;
 }
 
-export const NO_QUERIES: UsageQueries = { asks: {}, feed: {} };
+export const NO_QUERIES: UsageQueries = { asks: {}, feed: {}, heard: {} };
+
+const heardFrom = (queries: UsageQueries, hostKey: string): UsageQueries =>
+  queries.heard[hostKey] === true
+    ? queries
+    : { ...queries, heard: { ...queries.heard, [hostKey]: true } };
 
 /** A re-query of the same Host and range keeps the last answer on show. */
 const sameSubject = (a: QueryInput, b: QueryInput) => a.hostKey === b.hostKey && a.days === b.days;
@@ -76,12 +85,17 @@ export const queryAnswered = (
   const state = queries.asks[ask.input.hostKey];
 
   if (state === undefined) return queries;
+  const heard = outcome.ok ? heardFrom(queries, ask.input.hostKey) : queries;
 
   return {
-    ...queries,
+    ...heard,
     asks: { ...queries.asks, [ask.input.hostKey]: askAnswer(state, ask, outcome) },
   };
 };
+
+/** A batch from the Host's usage feed: its Plan Limits, every known one first, have arrived. */
+export const feedHeard = (queries: UsageQueries, hostKey: string): UsageQueries =>
+  heardFrom(queries, hostKey);
 
 /** A UsageChanged from the Host's feed. */
 export const feedChanged = (
@@ -89,7 +103,7 @@ export const feedChanged = (
   hostKey: string,
   indexing: boolean
 ): UsageQueries => ({
-  ...queries,
+  ...heardFrom(queries, hostKey),
   feed: { ...queries.feed, [hostKey]: { changes: feedSeen(queries, hostKey) + 1, indexing } },
 });
 
@@ -184,3 +198,20 @@ export const tokensBodyOf = (query: ScopeQuery, indexing: boolean, empty: boolea
       return indexing ? TokensBody.Indexing() : TokensBody.Empty();
     },
   });
+
+/** The Plan limits card's body: from the usage feed, whatever the range's query is doing. */
+export type PlanLimitsBody = Data.TaggedEnum<{
+  /** No Host in the scope heard from yet: an empty list says nothing. */
+  Reading: Record<never, never>;
+  /** "No plan limits reported yet." */
+  Empty: Record<never, never>;
+  Limits: Record<never, never>;
+}>;
+
+export const PlanLimitsBody = Data.taggedEnum<PlanLimitsBody>();
+
+export const planLimitsBodyOf = (heard: boolean, rows: number): PlanLimitsBody => {
+  if (rows > 0) return PlanLimitsBody.Limits();
+
+  return heard ? PlanLimitsBody.Empty() : PlanLimitsBody.Reading();
+};

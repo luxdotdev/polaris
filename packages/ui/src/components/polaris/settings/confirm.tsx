@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type RefObject, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../../lib/cn";
 import { SettingsButton } from "./button";
@@ -34,26 +34,25 @@ export interface SettingsConfirmRowProps {
   readonly className?: string | undefined;
 }
 
+export interface SettingsConfirm {
+  readonly asking: boolean;
+  /** The button that asks: focus goes back to it after Cancel or esc. */
+  readonly trigger: RefObject<HTMLButtonElement | null>;
+  /** Cancel: holds focus while it asks. */
+  readonly cancel: RefObject<HTMLButtonElement | null>;
+  readonly ask: () => void;
+  readonly stop: () => void;
+  readonly confirm: () => void;
+}
+
 /**
- * A destructive action confirmed in place, never a modal (SR-Kit 05): the row takes a faint
- * failed tint, its caption becomes the consequence, Cancel holds focus, esc cancels.
+ * The confirm's state for a row or card that lays out its own buttons (21-2): one `confirmMachine`
+ * per caller, closed by a disabled reason, with focus held and given back as the row does.
  */
-export function SettingsConfirmRow({
-  title,
-  leading,
-  caption,
-  action,
-  actionVariant = "danger",
-  consequence,
-  confirm,
-  onConfirm,
-  disabledReason,
-  children,
-  className,
-}: SettingsConfirmRowProps) {
-  const [held, setHeld] = useState(CONFIRM_START);
+export function useSettingsConfirm(disabled: boolean, onConfirm: () => void): SettingsConfirm {
+  const [held, setHeld] = useState(() => confirmSynced(CONFIRM_START, disabled));
   // A reason that arrives while it asks closes the confirm in this render, not after an effect.
-  const snapshot = confirmSynced(held, disabledReason !== undefined);
+  const snapshot = confirmSynced(held, disabled);
   const asking = snapshot.value === "asking";
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -73,7 +72,41 @@ export function SettingsConfirmRow({
     if (step.confirmed) onConfirm();
   };
 
-  const stop = () => send({ type: "cancel" });
+  return {
+    asking,
+    trigger,
+    cancel,
+    ask: () => send({ type: "ask" }),
+    stop: () => send({ type: "cancel" }),
+    confirm: () => send({ type: "confirm" }),
+  };
+}
+
+/**
+ * A destructive action confirmed in place, never a modal (SR-Kit 05): the row takes a faint
+ * failed tint, its caption becomes the consequence, Cancel holds focus, esc cancels.
+ */
+export function SettingsConfirmRow({
+  title,
+  leading,
+  caption,
+  action,
+  actionVariant = "danger",
+  consequence,
+  confirm,
+  onConfirm,
+  disabledReason,
+  children,
+  className,
+}: SettingsConfirmRowProps) {
+  const {
+    asking,
+    trigger,
+    cancel,
+    ask,
+    stop,
+    confirm: confirmNow,
+  } = useSettingsConfirm(disabledReason !== undefined, onConfirm);
 
   if (!asking)
     return (
@@ -96,7 +129,7 @@ export function SettingsConfirmRow({
             ref={trigger}
             variant={actionVariant}
             disabled={disabledReason !== undefined}
-            onClick={() => send({ type: "ask" })}
+            onClick={ask}
           >
             {action}
           </SettingsButton>
@@ -126,7 +159,7 @@ export function SettingsConfirmRow({
         <SettingsButton ref={cancel} variant="ghost" className={HELD_FOCUS} onClick={stop}>
           Cancel
         </SettingsButton>
-        <SettingsButton variant="danger" onClick={() => send({ type: "confirm" })}>
+        <SettingsButton variant="danger" onClick={confirmNow}>
           {confirm}
         </SettingsButton>
       </div>

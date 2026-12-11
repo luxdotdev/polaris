@@ -15,13 +15,13 @@ import { DEFAULT_DEVELOPER_MODE, DeveloperMode, WorkspaceId } from "@polaris/pro
 import { DEFAULT_SESSION_PREFS } from "../../../../shared/sessionPrefs.ts";
 import { developerModes } from "../developerModeSync.ts";
 import { settingsStore } from "../store.ts";
-import { commandInstallStore } from "../../command-install/store.ts";
+import { resetCommandInstall } from "../../command-install/store.ts";
 import { AboutPage } from "./AboutPage.tsx";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
-  commandInstallStore.setState({ view: null, problem: null, busy: false });
+  resetCommandInstall();
   updatesStore.setState({ view: null, problem: null, changing: false });
   developerModes.setState({}, true);
   settingsStore.setState({ sessions: DEFAULT_SESSION_PREFS, developmentBuild: false });
@@ -141,7 +141,7 @@ test("a download shows its amount and a bar at its share; a failed one has neith
   expect(row.queryByRole("button")).toBeNull();
   cleanup();
   standInBridge(null);
-  commandInstallStore.setState({ view: null, problem: null, busy: false });
+  resetCommandInstall();
 
   mount(
     view({

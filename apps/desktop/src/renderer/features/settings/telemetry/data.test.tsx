@@ -1,11 +1,18 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Result } from "../../../../shared/api.ts";
+import type { HostView, Result } from "../../../../shared/api.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { loadHostTelemetry, resetTelemetry, useTelemetryHosts } from "./data.ts";
+import {
+  loadHostTelemetry,
+  resetInstallationIds,
+  resetTelemetry,
+  telemetryRow,
+  useTelemetryHosts,
+} from "./data.ts";
 import { fakeApp, host, mountWith, status } from "./fixtures.testing.tsx";
+import type { TelemetryHost } from "./model.ts";
 
 let fake: FakeBridge;
 
@@ -27,10 +34,31 @@ afterEach(() => {
   resetTelemetry();
 });
 
+/** Every kind the row rendered, first frame included. */
+let frames: Array<string | undefined>;
+
+beforeEach(() => {
+  frames = [];
+});
+
 const Kind = () => {
   const [first] = useTelemetryHosts();
 
+  frames.push(first?.telemetry.kind);
+
   return <p data-testid="kind">{first?.telemetry.kind}</p>;
+};
+
+const onEpoch = (view: HostView, epoch: number): HostView => ({
+  ...view,
+  status: { ...view.status, epoch },
+});
+
+const MAC: TelemetryHost = {
+  key: "mac",
+  name: "Mac Studio",
+  colour: "#8FB0E8",
+  telemetry: { kind: "loading" },
 };
 
 const kind = () => screen.getByTestId("kind").textContent;
@@ -71,6 +99,72 @@ describe("Product telemetry, each Host's row (13-2)", () => {
       await act(async () => answer({ ok: true, value: status() }));
     await act(async () => late);
 
+    expect(kind()).toBe("reconnecting");
+  });
+});
+
+describe("Product telemetry, a reset racing a reconnect (13-2)", () => {
+  test("a reset that lands after the Host reconnected leaves the new connection's read to answer", async () => {
+    let answerReset: (r: Result<{ ids: [] }>) => void = () => undefined;
+    fake.answer("telemetry.resetInstallationIds", () => new Promise((r) => (answerReset = r)));
+    const { store } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+
+    await act(async () => held.shift()?.({ ok: true, value: status() }));
+    expect(kind()).toBe("ready");
+    const reset = resetInstallationIds([MAC]);
+
+    await act(async () => store.setState({ hosts: [host("mac", "Mac Studio", "reconnecting")] }));
+    await act(async () => store.setState({ hosts: [onEpoch(host("mac", "Mac Studio"), 2)] }));
+    expect(kind()).toBe("loading");
+
+    await act(async () => answerReset({ ok: true, value: { ids: [] } }));
+    await act(async () => reset);
+
+    for (const answer of held.splice(0))
+      await act(async () => answer({ ok: true, value: status() }));
+
+    expect(kind()).toBe("ready");
+  });
+
+  test("a reset whose request fails outright names the Host instead of throwing", async () => {
+    fake.answer("telemetry.resetInstallationIds", () => Promise.reject(new Error("bridge gone")));
+    await mountWith([host("mac", "Mac Studio")], <Kind />);
+
+    expect(await resetInstallationIds([MAC])).toEqual(["Mac Studio: bridge gone"]);
+  });
+});
+
+describe("Product telemetry, reads that fail or outlive the page (13-2)", () => {
+  test("a read whose request fails outright says so instead of loading forever", async () => {
+    fake.answer("telemetry.status", () => Promise.reject(new Error("bridge gone")));
+    await mountWith([host("mac", "Mac Studio")], <Kind />);
+
+    expect(kind()).toBe("failed");
+  });
+
+  test("a read that answers after the page closed writes nothing", async () => {
+    const { unmount } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+
+    unmount();
+    await act(async () => held.shift()?.({ ok: true, value: status() }));
+
+    expect(telemetryRow("mac")?.kind).not.toBe("ready");
+  });
+
+  test("with the page closed, a reload asks no Host", async () => {
+    const { unmount } = await mountWith([host("mac", "Mac Studio")], <Kind />);
+
+    unmount();
+    const before = fake.sent("telemetry.status").length;
+    await act(async () => loadHostTelemetry("mac"));
+
+    expect(fake.sent("telemetry.status").length).toBe(before);
+  });
+
+  test("a Host that is away when the page opens never shows as loading", async () => {
+    await mountWith([host("mac", "Mac Studio", "reconnecting")], <Kind />);
+
+    expect(frames).not.toContain("loading");
     expect(kind()).toBe("reconnecting");
   });
 });

@@ -48,11 +48,14 @@ const Resource = ({
   row,
   run,
   now,
+  away,
 }: {
   readonly hostKey: string;
   readonly row: ResourceRow;
   readonly run: Run;
   readonly now: number;
+  /** The Host is away: its last list shows, and nothing changes it. */
+  readonly away: boolean;
 }) => (
   <li className="flex flex-col gap-1 py-2" data-testid="host-resource" data-resource={row.name}>
     <div className="flex items-center gap-3">
@@ -64,7 +67,7 @@ const Resource = ({
       <Button
         variant="ghost"
         size="xs"
-        disabled={row.holders.length > 0 || row.waiting > 0}
+        disabled={away || row.holders.length > 0 || row.waiting > 0}
         title={
           row.holders.length > 0 || row.waiting > 0
             ? "It's held or has a queue; remove it once it's free"
@@ -84,6 +87,7 @@ const Resource = ({
         {h.overdue ? (
           <Button
             size="xs"
+            disabled={away}
             onClick={() =>
               void run(`Couldn't release ${row.name}`, (c) => c.release(hostKey, h.leaseId))
             }
@@ -96,11 +100,19 @@ const Resource = ({
   </li>
 );
 
-const AddResource = ({ hostKey, run }: { readonly hostKey: string; readonly run: Run }) => {
+const AddResource = ({
+  hostKey,
+  run,
+  away,
+}: {
+  readonly hostKey: string;
+  readonly run: Run;
+  readonly away: boolean;
+}) => {
   const [name, setName] = useState("");
   const [capacity, setCapacity] = useState("1");
   const n = Number(capacity);
-  const ok = RESOURCE_NAME.test(name) && validCapacity(n);
+  const ok = !away && RESOURCE_NAME.test(name) && validCapacity(n);
 
   const add = async () => {
     if (!ok) return;
@@ -147,10 +159,12 @@ const ResourceList = ({
   hostKey,
   snapshot,
   run,
+  away = false,
 }: {
   readonly hostKey: string;
   readonly snapshot: HostResourcesSnapshot;
   readonly run: Run;
+  readonly away?: boolean;
 }) => {
   const nameOf = useHolderName(hostKey);
   const now = useNow(60_000);
@@ -163,11 +177,11 @@ const ResourceList = ({
       ) : (
         <ul className="divide-hairline flex flex-col divide-y">
           {rows.map((row) => (
-            <Resource key={row.name} hostKey={hostKey} row={row} run={run} now={now} />
+            <Resource key={row.name} hostKey={hostKey} row={row} run={run} now={now} away={away} />
           ))}
         </ul>
       )}
-      <AddResource hostKey={hostKey} run={run} />
+      <AddResource hostKey={hostKey} run={run} away={away} />
     </>
   );
 };
@@ -206,7 +220,13 @@ export const HostResources = ({ hostKey }: { readonly hostKey: string }) => {
             {error.message}
           </p>
         ),
-        Away: ({ last: kept }) => last(kept),
+        Away: ({ last: kept }) =>
+          Option.match(kept, {
+            onNone: () => null,
+            onSome: (snapshot) => (
+              <ResourceList hostKey={hostKey} snapshot={snapshot} run={run} away />
+            ),
+          }),
       })}
     </div>
   );

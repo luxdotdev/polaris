@@ -39,7 +39,7 @@ export const confirmMachine = createMachine({
           context.disabled
             ? undefined
             : { target: "asking" as const, context: { ...context, returnFocus: false } },
-        reason: ({ context, event }) => ({ context: { ...context, disabled: event.disabled } }),
+        reason: ({ event }) => ({ context: { disabled: event.disabled, returnFocus: false } }),
       },
     },
     asking: {
