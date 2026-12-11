@@ -25,6 +25,7 @@ import {
   shortDuration,
   windowName,
 } from "../model/limits.ts";
+import { ModelsView } from "../model/listing.ts";
 import { effortFor, effortNote, type ModelData } from "../model/models.ts";
 import {
   accessBadge,
@@ -131,9 +132,8 @@ export interface ModelsWellProps {
     | { readonly value: ModelFilter; readonly onChange: (next: ModelFilter) => void }
     | undefined;
   readonly note?: string | undefined;
-  readonly blocked?: string | undefined;
-  readonly loading: boolean;
-  readonly error: string | null;
+  /** Blocked, loading, failed or listed: one line at most, and the list only when listed. */
+  readonly view: ModelsView;
   readonly onPick: (model: ModelData) => void;
   readonly onRefresh: () => void;
   readonly onOtherHarnesses: () => void;
@@ -143,15 +143,32 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
   <p className="text-caption text-text-subtle px-2.5 py-1.5">{children}</p>
 );
 
+/** The view's one line above the list, if any. */
+const statusLine = (view: ModelsView): string | null =>
+  ModelsView.$match(view, {
+    Blocked: ({ reason }) => reason,
+    Loading: () => "Loading…",
+    Failed: ({ error }) => error,
+    Listed: ({ models, refreshing, error }) => {
+      if (refreshing) return "Refreshing…";
+
+      if (error !== null) return `Couldn't refresh: ${error}`;
+
+      return models.length === 0 ? "No models listed" : null;
+    },
+  });
+
 /** The Models: the newest four, the rest behind "More models", then refresh and setup. */
 export const ModelsWell = (props: ModelsWellProps) => {
   const { top, more, shown, access, filter, onPick } = props;
   // A pick from the longer list keeps it open.
   const [expanded, setExpanded] = useState(() => more.some((m) => m.id === shown));
+  const line = statusLine(props.view);
+  const listed = ModelsView.$is("Listed")(props.view);
 
   return (
     <div className="flex flex-col p-1" onKeyDown={roveRows}>
-      {filter === undefined || props.blocked !== undefined ? null : (
+      {filter === undefined || !listed ? null : (
         <div className="flex px-1.5 pt-1 pb-1.5">
           <SegmentedControl
             variant="well"
@@ -163,10 +180,8 @@ export const ModelsWell = (props: ModelsWellProps) => {
         </div>
       )}
       {props.note === undefined ? null : <Line>{props.note}</Line>}
-      {props.blocked === undefined ? null : <Line>{props.blocked}</Line>}
-      {props.loading ? <Line>Loading…</Line> : null}
-      {props.error === null ? null : <Line>{props.error}</Line>}
-      {props.blocked === undefined ? (
+      {line === null ? null : <Line>{line}</Line>}
+      {listed ? (
         <div role="radiogroup" aria-label="Model" className="flex flex-col gap-px">
           {top.map((m) => (
             <ModelRow
