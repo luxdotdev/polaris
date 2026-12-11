@@ -45,3 +45,16 @@ test("a saved or declined card takes nothing more until the Host settles it", ()
   for (const { state, nextState } of walk.edges)
     if (state.status === "done") expect(nextState).toBe(state);
 });
+
+test("typing after a failure goes back to editing and clears the failure", () => {
+  const edits = walk.edges.filter(
+    ({ state, event }) => state.value === "failed" && event.type === "edit"
+  );
+
+  expect(edits.length).toBeGreaterThan(0);
+
+  for (const { nextState } of edits) {
+    expect(nextState.value).toBe("editing");
+    expect(nextState.context.failure).toBeNull();
+  }
+});
