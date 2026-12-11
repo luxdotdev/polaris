@@ -6,8 +6,7 @@ import { DisclosureChevron } from "@polaris/ui";
 import type { ReactNode } from "react";
 import { useNav, useShellActions } from "../../../shell/hooks.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
-import { needsYou } from "../../../routes/topBar.ts";
-import { reviewsOpen } from "../model/sections.ts";
+import { reviewsHeld, reviewsOpen } from "../model/sections.ts";
 
 /** The fold key for a Workspace's (or, in machine mode, a Host's) Reviews group. */
 export const reviewsKey = (scope: string) => `reviews\u0000${scope}`;
@@ -15,14 +14,16 @@ export const reviewsKey = (scope: string) => `reviews\u0000${scope}`;
 export interface ReviewsGroupProps {
   readonly foldKey: string;
   readonly entries: ReadonlyArray<SessionEntry>;
+  /** Dismissed from Needs You on this Mac: its row reads calm, so it doesn't hold the group open. */
+  readonly quiet?: (entry: SessionEntry) => boolean;
   readonly children: ReactNode;
 }
 
-export const ReviewsGroup = ({ foldKey, entries, children }: ReviewsGroupProps) => {
+export const ReviewsGroup = ({ foldKey, entries, quiet, children }: ReviewsGroupProps) => {
   const { toggleFolded } = useShellActions();
   const folded = useNav((s) => s.folded[foldKey]);
-  const held = entries.some(needsYou);
-  const open = reviewsOpen(entries, folded);
+  const held = reviewsHeld(entries, quiet);
+  const open = reviewsOpen(entries, folded, quiet);
 
   if (entries.length === 0) return null;
 

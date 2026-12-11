@@ -563,7 +563,11 @@ const MachineReviews = ({ model, ...at }: MachineSectionProps) => {
 
   return (
     <div className="flex flex-col px-2">
-      <ReviewsGroup foldKey={reviewsKey(at.hostKey)} entries={reviews}>
+      <ReviewsGroup
+        foldKey={reviewsKey(at.hostKey)}
+        entries={reviews}
+        quiet={(e) => isDismissed(at.dismissed, at.hostKey, e)}
+      >
         {compactRows(at, reviews)}
       </ReviewsGroup>
     </div>

@@ -19,7 +19,8 @@ import { preloadReview } from "../features/review/index.ts";
 import { SettingsPage } from "../features/settings/index.ts";
 import { useTerminalKey } from "../features/terminal/index.ts";
 import { closeReviewSubject, useReviewSubject } from "../routes/review.ts";
-import { Overlay, Stage, stageOf } from "../routes/stage.ts";
+import { Overlay, Stage, stageOf, viewedOf } from "../routes/stage.ts";
+import { sessionKey } from "../store/store.ts";
 import { Columns } from "../shell/Columns.tsx";
 import { ShortcutHelp } from "../shell/ShortcutHelp.tsx";
 import { useNav, useSelection, useShellActions } from "../shell/hooks.ts";
@@ -59,6 +60,13 @@ const Review = () => {
   );
 };
 
+/** The session on stage, a shared one included, so moving to another resets a crashed pane. */
+export const shownSessionKey = (stage: Stage): string | null => {
+  const viewed = viewedOf(stage);
+
+  return viewed === null ? null : sessionKey(viewed.hostKey, viewed.sessionId);
+};
+
 /**
  * Settings replaces the three zones (DESIGN.md, Settings); otherwise the mode's view. Each pane
  * has its own keyed boundary, so a crash stays in it (ENG-757).
@@ -87,7 +95,7 @@ const Body = () => {
     );
   }
 
-  const { sessionId } = selection;
+  const shown = shownSessionKey(stage);
 
   // Panels on a ground, the horizon behind them along the window's foot (DESIGN.md, Chrome redesign).
   return (
@@ -95,7 +103,7 @@ const Body = () => {
       <TopBar />
       <main className="flex min-h-0 flex-1 gap-2 pr-2">
         <Sidebar />
-        <PaneBoundary pane="session" resetOn={sessionId}>
+        <PaneBoundary pane="session" resetOn={shown}>
           <Columns />
         </PaneBoundary>
       </main>
@@ -105,8 +113,15 @@ const Body = () => {
 };
 
 /** In Edit, toasts also clear the status bar under the Terminal strip (DESIGN.md, Toasts). */
-const useEditToastInset = () => {
-  const edit = useSelection().mode === "edit";
+/** Edit is on stage: its view, not Settings over it. */
+export const useInEdit = () => {
+  const stage = stageOf(useSelection());
+
+  return Stage.$is("View")(stage) && stage.mode === "edit";
+};
+
+export const useEditToastInset = () => {
+  const edit = useInEdit();
 
   useEffect(() => {
     if (!edit) return;
@@ -128,7 +143,7 @@ const WarmModes = () => {
 };
 
 /** The selection bar, ⌘I and ⌘L live with the editor: mounted, and loaded, only in Edit. */
-const InlineInEdit = () => (useSelection().mode === "edit" ? <LazyInline /> : null);
+const InlineInEdit = () => (useInEdit() ? <LazyInline /> : null);
 
 export const Shell = () => {
   const jumpOpen = useNav((s) => Overlay.$is("Jump")(s.overlay));

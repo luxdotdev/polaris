@@ -173,10 +173,10 @@ const useLivePeekRow = (hostKey: string, entry: SessionEntry, lead: boolean) => 
 };
 
 /** The row's session is the one on stage (`viewedOf`), not merely the one chosen. */
-const useSelectedSession = (hostKey: string, entry: SessionEntry) => {
+export const useOnStage = (hostKey: string, sessionId: string) => {
   const viewed = viewedOf(stageOf(useSelection()));
 
-  return viewed?.hostKey === hostKey && viewed.sessionId === entry.session.id;
+  return viewed?.hostKey === hostKey && viewed.sessionId === sessionId;
 };
 
 /** DESIGN.md, Session rows: Harness tile with the state inside, title, what it's doing, age. */
@@ -184,7 +184,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
   const entry = rowEntry(live);
   const { selectSession } = useShellActions();
   const density = useApp((s) => s.density);
-  const selected = useSelectedSession(hostKey, entry);
+  const selected = useOnStage(hostKey, entry.session.id);
   const { session } = entry;
   const waiting = useWaiting(hostKey, entry, dismissed);
 
@@ -262,7 +262,7 @@ export const CompactSessionRow = ({
 }: SessionRowProps & { readonly meta: string }) => {
   const entry = rowEntry(live);
   const { selectSession } = useShellActions();
-  const selected = useSelectedSession(hostKey, entry);
+  const selected = useOnStage(hostKey, entry.session.id);
 
   const view = sessionRowOf({
     entry,
