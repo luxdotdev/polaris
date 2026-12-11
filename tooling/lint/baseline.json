@@ -1179,10 +1179,6 @@
     "apps/desktop/src/renderer/features/terminal/toggleKey.ts": {
       "react/refs": 1
     },
-    "apps/desktop/src/renderer/features/terminal/ui/HarnessTerminal.tsx": {
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/traces/data/hooks.tsx": {
       "react/refs": 3
     },

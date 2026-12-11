@@ -1,0 +1,146 @@
+import "../../../test/dom.testing.ts";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import * as P from "@polaris/protocol";
+import { TooltipProvider } from "@polaris/ui";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createStore, type StoreApi } from "zustand/vanilla";
+import type { HostView } from "../../../../shared/api.ts";
+import { createCommandRegistry } from "../../../routes/commands.ts";
+import { hostView } from "../../../routes/fixtures.testing.ts";
+import { createNavigation } from "../../../routes/navigation.ts";
+import { AppProvider } from "../../../shell/hooks.ts";
+import { type AppState, type Connection, initialState } from "../../../store/store.ts";
+import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
+import { applyStatus } from "../store.ts";
+import { HarnessTerminal } from "./HarnessTerminal.tsx";
+
+let fake: FakeBridge;
+
+let opened = 0;
+
+beforeEach(() => {
+  fake = installFakeBridge();
+  opened = 0;
+  fake.answer("terminal.open", () => {
+    opened++;
+
+    return opened === 1
+      ? { ok: true, value: { terminalId: P.TerminalId.make("t1") } }
+      : { ok: false, error: { code: "TerminalError", message: "No shell on this Host" } };
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
+
+const withHome = (home: boolean): HostView => {
+  const base = hostView("vm");
+
+  return {
+    ...base,
+    label: "Linux VM",
+    status: {
+      ...base.status,
+      host: home
+        ? new P.HostInfo({
+            hostId: P.HostId.make("host-vm"),
+            hostname: "vm",
+            platform: "linux-x64",
+            daemonVersion: "fixture",
+            homeDir: "/home/vm",
+            startedAt: "2026-10-30T00:00:00Z",
+          })
+        : null,
+    },
+  };
+};
+
+const mount = async (home: boolean) => {
+  const store = createStore<AppState>(() => ({ ...initialState, hosts: [withHome(home)] }));
+  const exits: Array<number | null> = [];
+
+  const connection: Connection = {
+    store,
+    openSession: () => () => undefined,
+    setDensity: () => undefined,
+    setAppearance: () => undefined,
+  };
+
+  render(
+    <AppProvider
+      value={{
+        connection,
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <HarnessTerminal
+          hostKey="vm"
+          argv={["/opt/claude", "login"]}
+          onExit={(code) => void exits.push(code)}
+          onClose={() => undefined}
+        />
+      </TooltipProvider>
+    </AppProvider>
+  );
+  await act(async () => undefined);
+
+  return { store, exits };
+};
+
+const setHome = async (store: StoreApi<AppState>, home: boolean) => {
+  await act(async () => store.setState({ hosts: [withHome(home)] }));
+};
+
+const frame = () => screen.getByTestId("harness-terminal");
+
+const surface = () => frame().querySelector("[data-testid=terminal-surface]");
+
+test("14-12: before the Host's home is known, the terminal says it is waiting, and opens once it is", async () => {
+  const { store } = await mount(false);
+
+  expect(frame().textContent).toContain("Waiting for the Host to connect");
+  expect(fake.sent("terminal.open")).toEqual([]);
+
+  await setHome(store, true);
+
+  expect(fake.sent("terminal.open").map((o) => o.cwd)).toEqual(["/home/vm"]);
+  expect(frame().textContent).not.toContain("Waiting for the Host");
+});
+
+test("14-12: Run again drops the old terminal at once, and a failed reopen shows only its failure", async () => {
+  const { exits } = await mount(true);
+
+  expect(surface()).not.toBeNull();
+  await act(async () => applyStatus(P.TerminalId.make("t1"), { kind: "exited", code: 0 }));
+  expect(exits).toEqual([0]);
+  expect(surface()).not.toBeNull();
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Run again" })));
+
+  expect(fake.sent("terminal.close").map((c) => String(c.terminalId))).toEqual(["t1"]);
+  expect(frame().dataset["phase"]).toBe("failed");
+  expect(surface()).toBeNull();
+  expect(frame().textContent).toContain("No shell on this Host");
+});
+
+test("14-12: a Host that goes away mid-run stops it, and coming back never runs it again unasked", async () => {
+  const { store } = await mount(true);
+
+  await setHome(store, false);
+  expect(surface()).toBeNull();
+  await setHome(store, true);
+
+  expect(fake.sent("terminal.open")).toHaveLength(1);
+  expect(frame().textContent).toContain("The Host disconnected");
+});
+
+test("14-12: the terminal's output is marked sensitive", async () => {
+  await mount(true);
+
+  expect(surface()?.closest("[data-sensitive]")).not.toBeNull();
+});

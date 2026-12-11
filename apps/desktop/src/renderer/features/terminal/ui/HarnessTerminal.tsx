@@ -1,17 +1,24 @@
 /**
- * A terminal inline in a page rather than in the drawer: Settings → Harnesses
- * runs a Harness's sign-in (`signInArgv`) under its host row. It opens on the
- * Host's home, reports the exit, and closes the Daemon terminal on unmount.
+ * A terminal inline in a page rather than in the drawer: Settings → Harnesses and Settings →
+ * Reviewer run a Harness's sign-in (`signInArgv`) under its host row. It opens on the Host's
+ * home, reports the exit, and closes the Daemon terminal on unmount. Its run is `harnessRun.ts`.
  */
 import type { TerminalId } from "@polaris/protocol";
 import { Button, IconButton, CloseIcon } from "@polaris/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { sensitive } from "../../../../shared/inspectionView.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import { loaded } from "../loaded.ts";
-import { endedLine } from "../model/launch.ts";
-import type { TabStatus } from "../model/tabs.ts";
 import { onTerminalStatus } from "../store.ts";
+import {
+  forgetHarnessRun,
+  harnessRun,
+  type HarnessRunPhase,
+  type HarnessRunSnapshot,
+  stepHarnessRun,
+  useHarnessRun,
+} from "./harnessRun.ts";
 import { TerminalSurface } from "./TerminalSurface.tsx";
 
 export interface HarnessTerminalProps {
@@ -23,55 +30,129 @@ export interface HarnessTerminalProps {
 
 const INITIAL = { cols: 100, rows: 16 };
 
-export const HarnessTerminal = ({ hostKey, argv, onExit, onClose }: HarnessTerminalProps) => {
-  const homeDir = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.homeDir);
-  const [terminalId, setTerminalId] = useState<TerminalId | null>(null);
-  const [status, setStatus] = useState<TabStatus>({ kind: "opening" });
-  const exited = useRef(onExit);
-  const [run, setRun] = useState(0);
-  const command = argv.join("\u0000");
+export const WAITING_FOR_HOST = "Waiting for the Host to connect…";
 
-  exited.current = onExit;
+export const HOST_LOST = "The Host disconnected, so the command stopped.";
+
+/** What each phase shows; a Record over the phases, so a new one must be added here. */
+const SHOWS: Record<
+  HarnessRunPhase,
+  (run: HarnessRunSnapshot) => { readonly surface: boolean; readonly line: string | null }
+> = {
+  waiting: () => ({ surface: false, line: null }),
+  opening: () => ({ surface: false, line: null }),
+  live: () => ({ surface: true, line: null }),
+  exited: (run) => ({ surface: true, line: run.context.ended }),
+  failed: (run) => ({ surface: false, line: run.context.ended }),
+  lost: () => ({ surface: false, line: HOST_LOST }),
+};
+
+/** The frame, from the run alone: `surface` renders the run's terminal. */
+export const HarnessTerminalView = ({
+  run,
+  argv,
+  surface,
+  onRunAgain,
+  onClose,
+}: {
+  readonly run: HarnessRunSnapshot;
+  readonly argv: ReadonlyArray<string>;
+  readonly surface: (terminalId: TerminalId) => ReactNode;
+  readonly onRunAgain: () => void;
+  readonly onClose: () => void;
+}) => {
+  const shows = SHOWS[run.value](run);
+  const { terminalId } = run.context;
+
+  return (
+    <div
+      className="border-hairline bg-panel rounded-row flex h-72 flex-col overflow-hidden border"
+      data-testid="harness-terminal"
+      data-phase={run.value}
+    >
+      <div className="border-hairline flex h-8 shrink-0 items-center gap-2 border-b pr-1 pl-3">
+        <span className="text-code-inline text-text-subtle min-w-0 flex-1 truncate font-mono">
+          {argv.join(" ")}
+        </span>
+        <IconButton size="sm" label="Close" icon={<CloseIcon size={12} />} onClick={onClose} />
+      </div>
+      {/* A sign-in prints codes and links: the output is never read into an outline. */}
+      <div className="flex min-h-0 flex-1 flex-col" {...sensitive}>
+        {shows.surface && terminalId !== null ? surface(terminalId) : null}
+      </div>
+      {run.value === "waiting" ? (
+        <p className="text-caption text-text-subtle border-hairline border-t px-3 py-2.5">
+          {WAITING_FOR_HOST}
+        </p>
+      ) : null}
+      {shows.line === null ? null : (
+        <div className="border-hairline bg-surface-sunken flex h-9 shrink-0 items-center gap-3 border-t px-3">
+          <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
+            {shows.line}
+          </span>
+          <Button size="sm" onClick={onRunAgain}>
+            Run again
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const close = (hostKey: string, terminalId: TerminalId) =>
+  void polaris().request("terminal.close", { hostKey, terminalId });
+
+/** Opens the run's terminal while it is opening; the cleanup closes whatever this run opened. */
+const useOpen = (
+  key: string,
+  hostKey: string,
+  homeDir: string | undefined,
+  argv: string,
+  onExit: (code: number | null) => void
+) => {
+  const exited = useRef(onExit);
+  const home = useRef(homeDir);
+  const run = useHarnessRun(key).context.run;
+  const connected = homeDir !== undefined;
+
+  useLayoutEffect(() => {
+    home.current = homeDir;
+    exited.current = onExit;
+  });
 
   useEffect(() => {
-    if (homeDir === undefined) return undefined;
+    const cwd = home.current;
+    const now = harnessRun(key);
+
+    // Opens only for the run this render saw: a run started since gets its own pass.
+    if (cwd === undefined || now.value !== "opening" || now.context.run !== run) return undefined;
     let id: TerminalId | null = null;
     let off: () => void = () => undefined;
     let live = true;
 
-    setStatus({ kind: "opening" });
     void polaris()
-      .request("terminal.open", {
-        hostKey,
-        cwd: homeDir,
-        argv: command.split("\u0000"),
-        ...INITIAL,
-      })
+      .request("terminal.open", { hostKey, cwd, argv: argv.split("\u0000"), ...INITIAL })
       .then((result) => {
-        if (!live) {
-          if (result.ok)
-            void polaris().request("terminal.close", {
-              hostKey,
-              terminalId: result.value.terminalId,
-            });
-
-          return;
-        }
-
         if (!result.ok) {
-          setStatus({ kind: "failed", message: result.error.message });
+          if (live) stepHarnessRun(key, { type: "openFailed", run, message: result.error.message });
 
           return;
         }
 
-        id = result.value.terminalId;
-        off = onTerminalStatus(id, (next) => {
-          setStatus(next);
+        const opened = result.value.terminalId;
 
-          if (next.kind === "exited") exited.current(next.code);
+        if (!live || !stepHarnessRun(key, { type: "opened", run, terminalId: opened }).handled) {
+          close(hostKey, opened);
+
+          return;
+        }
+
+        id = opened;
+        off = onTerminalStatus(opened, (status) => {
+          const step = stepHarnessRun(key, { type: "status", terminalId: opened, status });
+
+          if (step.exited !== undefined) exited.current(step.exited);
         });
-        setTerminalId(id);
-        setStatus({ kind: "live" });
       });
 
     return () => {
@@ -80,37 +161,38 @@ export const HarnessTerminal = ({ hostKey, argv, onExit, onClose }: HarnessTermi
 
       if (id !== null) {
         loaded.runtime?.disposeTerminal(hostKey, id);
-        void polaris().request("terminal.close", { hostKey, terminalId: id });
+        close(hostKey, id);
       }
     };
-  }, [hostKey, homeDir, command, run]);
+  }, [key, hostKey, connected, argv, run]);
+};
 
-  const line = endedLine(status);
+export const HarnessTerminal = ({ hostKey, argv, onExit, onClose }: HarnessTerminalProps) => {
+  const homeDir = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.homeDir);
+  const command = argv.join("\u0000");
+  // Each mount, Host and command is its own run: a new one never inherits an old terminal.
+  const key = `${useId()}\u0000${hostKey}\u0000${command}`;
+  const run = useHarnessRun(key);
+
+  useOpen(key, hostKey, homeDir, command, onExit);
+
+  useLayoutEffect(() => {
+    stepHarnessRun(key, { type: homeDir === undefined ? "away" : "home" });
+  }, [key, homeDir]);
+
+  useEffect(() => {
+    return () => forgetHarnessRun(key);
+  }, [key]);
 
   return (
-    <div
-      className="border-hairline bg-panel rounded-row flex h-72 flex-col overflow-hidden border"
-      data-testid="harness-terminal"
-    >
-      <div className="border-hairline flex h-8 shrink-0 items-center gap-2 border-b pr-1 pl-3">
-        <span className="text-code-inline text-text-subtle min-w-0 flex-1 truncate font-mono">
-          {argv.join(" ")}
-        </span>
-        <IconButton size="sm" label="Close" icon={<CloseIcon size={12} />} onClick={onClose} />
-      </div>
-      {terminalId === null ? (
-        <div className="flex-1" />
-      ) : (
+    <HarnessTerminalView
+      run={run}
+      argv={argv}
+      surface={(terminalId) => (
         <TerminalSurface key={terminalId} hostKey={hostKey} terminalId={terminalId} autoFocus />
       )}
-      {line === null ? null : (
-        <div className="border-hairline bg-surface-sunken flex h-9 shrink-0 items-center gap-3 border-t px-3">
-          <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{line}</span>
-          <Button size="sm" onClick={() => setRun((n) => n + 1)}>
-            Run again
-          </Button>
-        </div>
-      )}
-    </div>
+      onRunAgain={() => stepHarnessRun(key, { type: "runAgain" })}
+      onClose={onClose}
+    />
   );
 };
