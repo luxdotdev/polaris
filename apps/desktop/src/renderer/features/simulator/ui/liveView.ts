@@ -3,68 +3,87 @@
  * stream's status and the pane's restart.
  */
 import { Data } from "effect";
-import type { SimulatorStatus, StreamPhase } from "../connection.ts";
+import type { SimulatorStatus } from "../connection.ts";
+
+/** A hub as one `Attached` gave it, with the epoch whose attach delivered it. */
+export interface Hub {
+  readonly epoch: number;
+  readonly port: number;
+  readonly token: string;
+}
 
 /** `simulator.attach`, folded: the hub's port and token once it's up. */
 export type Attach =
   | { readonly kind: "starting" }
-  | { readonly kind: "attached"; readonly port: number; readonly token: string }
+  | ({ readonly kind: "attached" } & Hub)
   | { readonly kind: "failed"; readonly detail: string };
+
+/** What sits over the stream: at most one thing. */
+export type Overlay = Data.TaggedEnum<{
+  None: Record<never, never>;
+  /** No frame yet: the bezel says it's connecting. */
+  Connecting: Record<never, never>;
+  /** The last frame, dimmed under a strip, while the stream comes back. */
+  Reconnecting: Record<never, never>;
+}>;
+
+export const Overlay = Data.taggedEnum<Overlay>();
 
 export type LiveView = Data.TaggedEnum<{
   /** The attach or the stream failed; Restart is the way back. */
   Failed: { readonly detail: string };
   /** The hub isn't up yet: no port to stream from. */
   Starting: Record<never, never>;
-  /** The stream is mounted; a banner over the dimmed frame while it comes back. */
-  Streaming: {
-    readonly port: number;
-    readonly token: string;
-    readonly reconnecting: boolean;
-    readonly painted: boolean;
-  };
+  /** The stream is mounted on `hub`. */
+  Streaming: { readonly hub: Hub; readonly overlay: Overlay };
 }>;
 
 export const LiveView = Data.taggedEnum<LiveView>();
 
 export interface LiveInput {
   readonly attach: Attach;
-  /** The stream's phase this epoch; null before it reports. */
-  readonly phase: StreamPhase | null;
-  /** Why the stream failed or is reconnecting. */
-  readonly detail: string | null;
-  readonly painted: boolean;
+  /** The pane's epoch; Restart bumps it. */
+  readonly epoch: number;
+  /** The status of the stream on the attach's hub (see `statusFor`); null before it reports. */
+  readonly status: SimulatorStatus | null;
   readonly restarting: boolean;
 }
 
-export const liveViewOf = (input: LiveInput): LiveView => {
-  const { attach, phase, painted, restarting } = input;
+const overlayOf = (status: SimulatorStatus | null, restarting: boolean): Overlay => {
+  if (status?.screen == null) return Overlay.Connecting();
 
+  return restarting || status.phase === "reconnecting" ? Overlay.Reconnecting() : Overlay.None();
+};
+
+export const liveViewOf = ({ attach, epoch, status, restarting }: LiveInput): LiveView => {
   if (attach.kind === "failed") return LiveView.Failed({ detail: attach.detail });
-
-  if (phase === "failed") return LiveView.Failed({ detail: input.detail ?? "" });
 
   if (attach.kind === "starting") return LiveView.Starting();
 
-  return LiveView.Streaming({
-    port: attach.port,
-    token: attach.token,
-    reconnecting: restarting || (painted && phase === "reconnecting"),
-    painted,
-  });
+  const hub: Hub = { epoch: attach.epoch, port: attach.port, token: attach.token };
+  // A hub from before the restart: its failure is the restart's, and only a mounted stream stays.
+  const stale = hub.epoch !== epoch;
+  const failed = status?.phase === "failed";
+
+  if (failed && !stale && !restarting) return LiveView.Failed({ detail: status.detail ?? "" });
+
+  if (failed || (stale && status === null)) return LiveView.Starting();
+
+  return LiveView.Streaming({ hub, overlay: overlayOf(status, restarting) });
 };
 
-/** A stream's last status, with the epoch it was reported in. */
+/** A stream's last status, with the hub it streamed from. */
 export interface Reported {
-  readonly epoch: number;
+  readonly hub: Hub;
   readonly status: SimulatorStatus;
 }
 
-/**
- * The status to show at `epoch`. A failed stream is unmounted and reports nothing more, so a
- * new epoch (Restart) drops its status; any other status belongs to a stream still mounted.
- */
-export const statusAt = (reported: Reported | null, epoch: number): SimulatorStatus | null =>
-  reported === null || (reported.epoch !== epoch && reported.status.phase === "failed")
-    ? null
-    : reported.status;
+/** The status of the stream on `attach`'s hub: another hub's status says nothing about it. */
+export const statusFor = (reported: Reported | null, attach: Attach): SimulatorStatus | null =>
+  reported !== null &&
+  attach.kind === "attached" &&
+  reported.hub.epoch === attach.epoch &&
+  reported.hub.port === attach.port &&
+  reported.hub.token === attach.token
+    ? reported.status
+    : null;
