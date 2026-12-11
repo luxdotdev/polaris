@@ -37,6 +37,13 @@ describe("the '+n' list (20-2)", () => {
         expect(edge.nextState.value).toBe("one");
   });
 
+  test("a tap flips it both ways, and the open list is reachable", () => {
+    expect(walk.states.some((snapshot) => snapshot.value === "all")).toBe(true);
+
+    for (const edge of walk.edges.filter((e) => e.event.type === "toggle"))
+      expect(edge.nextState.value).toBe(edge.state.value === "one" ? "all" : "one");
+  });
+
   test("only a tap opens it", () => {
     for (const edge of walk.edges)
       if (edge.state.value === "one" && edge.nextState.value === "all")
@@ -51,12 +58,17 @@ describe("the '+n' list (20-2)", () => {
       { type: "requests", more: 1 },
     ];
 
-    const list = steps.reduce(
-      (s, e) => transition(listMachine, s, e)[0],
-      initialTransition(listMachine)[0]
-    );
+    const lists = [initialTransition(listMachine)[0]];
 
-    expect(viewOf(2, list.value)?.opened).toBe(false);
+    for (const e of steps) lists.push(transition(listMachine, lists.at(-1) ?? lists[0], e)[0]);
+
+    expect(lists.map((list) => viewOf(2, list.value)?.opened)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
   });
 
   test("the list is open exactly when opened with more than one request", () => {
