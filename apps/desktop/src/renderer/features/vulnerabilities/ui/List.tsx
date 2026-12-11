@@ -74,7 +74,11 @@ const Placed = ({ checkout }: { readonly checkout: CheckoutName | null }) =>
   checkout === null ? null : (
     <>
       <Dot />
-      <span className="min-w-[8ch] shrink truncate" data-testid="row-checkout">
+      <span
+        className="min-w-[8ch] shrink truncate"
+        data-testid="row-checkout"
+        title={checkout.name}
+      >
         {checkout.name}
       </span>
     </>

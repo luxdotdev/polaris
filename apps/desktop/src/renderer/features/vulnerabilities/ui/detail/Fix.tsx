@@ -156,7 +156,7 @@ export const HistorySection = ({
                   <Age at={entry.at} />
                 </div>
                 {entry.detail === "" ? null : (
-                  <span className="text-caption text-text-subtle truncate">{entry.detail}</span>
+                  <span className="text-caption text-text-subtle break-words">{entry.detail}</span>
                 )}
               </div>
             </li>

@@ -2,6 +2,9 @@
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
 import {
+  Dismissal,
+  LeadDismissal,
+  SessionId,
   VULNERABILITY_BOOKS_CAPABILITY,
   VulnerabilityFeedItem,
   VulnerabilityId,
@@ -13,7 +16,7 @@ import type { AppState } from "../../../store/store.ts";
 import { checkoutId, checkoutOf } from "../model/books.ts";
 import { booksFixture, SESSION_COOKIE_KEY } from "../preview/books.ts";
 import { type FixtureOptions, fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
-import { fixtureVulnerabilities } from "../preview/records.ts";
+import { fixtureVulnerabilities, patchVulnerability } from "../preview/records.ts";
 import { AT, mount, installVulnerabilitiesLayout } from "./mount.testing.tsx";
 import { updateView } from "../model/store.ts";
 
@@ -236,6 +239,44 @@ test("the listing is read again on reconnect when the first read failed while th
   await waitFor(async () => expect(await pickerOptions()).toHaveLength(6));
 });
 
+test("a loop's entry says how many the lead dismissed; a filter that matches nothing says so", async () => {
+  mount(books());
+  await waitFor(() => expect(rows()).toHaveLength(11));
+
+  expect((await pickerOptions()).find((o) => o.includes("Sign-in security loop"))).toContain(
+    "1 dismissed by the lead"
+  );
+
+  fireEvent.click(screen.getByTestId("checkout-picker"));
+  const menu = await screen.findByTestId("checkout-picker-menu");
+
+  fireEvent.change(within(menu).getByLabelText("Filter checkouts"), {
+    target: { value: "no-such-branch" },
+  });
+  expect((await within(menu).findByTestId("checkout-none")).textContent).toBe(
+    "No checkout matches “no-such-branch”"
+  );
+});
+
+test("a truncated checkout carries its full name, and a reopened lead dismissal's note wraps", async () => {
+  mount(books());
+  await waitFor(() => expect(rows()).toHaveLength(11));
+
+  const cookie = within(rowOf("Session cookie is sent without SameSite")).getByTestId(
+    "row-checkout"
+  );
+
+  expect(cookie.getAttribute("title")).toBe("fix/session-cookie");
+  expect(
+    screen.getByTestId("checkout-picker").querySelector("[title]")?.getAttribute("title")
+  ).toBe("All checkouts");
+
+  fireEvent.click(rowOf("Token form is cached by the browser"));
+  const note = await screen.findByText(/^claude · opus-5\.5 · The refresh handler/);
+
+  expect(note.classList.contains("truncate")).toBe(false);
+});
+
 test("a lead's dismissal the user reopened shows in the record's history", async () => {
   mount(books());
   await waitFor(() => expect(rows()).toHaveLength(11));
@@ -260,10 +301,44 @@ test("a lead's dismissal reads as the lead's, with its reason, note, harness and
   expect(within(note).getByTestId("vulnerability-lead-dismissal").textContent).toContain(
     "claude · opus-5.5"
   );
-  expect(note.textContent).toContain("on S9’s proposal");
+  expect(note.textContent).toContain(
+    "The lead of Harden sign-in dismissed it on S9’s proposal. Reopen it and only you can dismiss it again."
+  );
 
   fireEvent.click(within(note).getByTestId("vulnerability-reopen"));
   await waitFor(() => expect(api.reopened[0]?.book).toEqual(SESSION_COOKIE_KEY));
+});
+
+test("a lead acting on a proposal from a session no longer known names it mid-sentence in lowercase", async () => {
+  const fixture = booksFixture(NOW);
+
+  const vulnerabilities = fixture.records.vulnerabilities.map((v) => {
+    const d = v.dismissal;
+
+    if (v.id !== "V-13" || d?.lead == null) return v;
+
+    return patchVulnerability(v, {
+      dismissal: new Dismissal({
+        reason: d.reason,
+        note: d.note,
+        by: d.by,
+        at: d.at,
+        imported: d.imported,
+        lead: new LeadDismissal({ lead: d.lead.lead, proposedBy: SessionId.make("s-gone") }),
+      }),
+    });
+  });
+
+  mount(
+    fixtureVulnerabilitiesApi({ ...fixture.records, vulnerabilities }, { books: fixture.books })
+  );
+  await waitFor(() => expect(rows()).toHaveLength(11));
+  fireEvent.click(screen.getByRole("button", { name: /Dismissed/ }));
+  fireEvent.click(rowOf("Refresh token is written to the debug log"));
+
+  expect((await screen.findByTestId("vulnerability-lead-dismissal")).textContent).toContain(
+    "The lead of Harden sign-in dismissed it on an agent’s proposal."
+  );
 });
 
 test("a book that fails to load keeps the picker and offers all checkouts", async () => {

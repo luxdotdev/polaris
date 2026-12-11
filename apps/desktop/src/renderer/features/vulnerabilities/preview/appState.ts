@@ -1,9 +1,10 @@
 /**
- * The app state the previews and tests start from: Mac Studio connected with every capability,
+ * The app state the previews and tests start from: Orchard connected with every capability,
  * the parcelbox Workspace, each Sweep's agent session and the fixing sessions.
  */
 import {
   AgentSession,
+  HostInfo,
   Sequence,
   type SessionId,
   type SessionState,
@@ -25,7 +26,7 @@ import {
 
 export { HOST };
 
-const ROOT = "/Users/lucas/code/parcelbox";
+const ROOT = "/home/dev/code/parcelbox";
 
 const FIX_WORKTREE = WorktreeId.make("wt-upload-disposition");
 
@@ -99,13 +100,33 @@ const SESSIONS: ReadonlyArray<SessionSpec> = [
   },
 ];
 
+/** The fixture Host under a synthetic name, with a synthetic home directory. */
+const PREVIEW_HOST = {
+  ...host,
+  label: "Orchard",
+  status: {
+    ...host.status,
+    host:
+      host.status.host === null
+        ? null
+        : new HostInfo({
+            hostId: host.status.host.hostId,
+            hostname: "orchard",
+            platform: host.status.host.platform,
+            daemonVersion: host.status.host.daemonVersion,
+            homeDir: "/home/dev",
+            startedAt: host.status.host.startedAt,
+          }),
+  },
+};
+
 /** `withSessions: false` is a Workspace no agent has worked in yet. */
 export const vulnerabilitiesAppState = (withSessions = true): AppState => {
   const now = new Date().toISOString();
 
   return {
     ...initialState,
-    hosts: [host],
+    hosts: [PREVIEW_HOST],
     hostsListed: true,
     hostModels: {
       [HOST]: modelFromSnapshot({

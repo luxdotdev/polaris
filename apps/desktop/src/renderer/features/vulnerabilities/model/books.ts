@@ -86,6 +86,8 @@ export type PickerEntry =
     };
 
 export interface PickerGroup {
+  /** Stable across renders and unique, unlike a heading two Constellations can share. */
+  readonly key: string;
   readonly heading: string;
   readonly entries: ReadonlyArray<PickerEntry>;
 }
@@ -107,7 +109,7 @@ const loopEntry = (loop: LoopBookSummary): PickerEntry => {
 
 /** Removed books under their Constellation, in the listing's order; a book no Constellation made last. */
 const removedGroups = (removed: ReadonlyArray<VulnerabilityBookSummary>): PickerGroup[] => {
-  const groups = new Map<string, { heading: string; entries: PickerEntry[] }>();
+  const groups = new Map<string, { key: string; heading: string; entries: PickerEntry[] }>();
 
   for (const book of removed) {
     const key = book.origin?.constellationId ?? "";
@@ -115,7 +117,7 @@ const removedGroups = (removed: ReadonlyArray<VulnerabilityBookSummary>): Picker
     const heading =
       book.origin === null ? "Removed worktrees" : `Removed · ${book.origin.constellation}`;
 
-    const group = groups.get(key) ?? { heading, entries: [] };
+    const group = groups.get(key) ?? { key: `removed:${key}`, heading, entries: [] };
 
     group.entries.push(bookEntry(book));
     groups.set(key, group);
@@ -144,17 +146,84 @@ export const pickerGroups = (listing: BookListing): ReadonlyArray<PickerGroup> =
 
   return [
     {
+      key: "checkouts",
       heading: "Checkouts",
       entries: [
         { kind: "all", id: "all", checkout: ALL_CHECKOUTS, open: all } as const,
         ...workspace.map(bookEntry),
       ],
     },
-    { heading: "Worktrees", entries: live.map(bookEntry) },
+    { key: "worktrees", heading: "Worktrees", entries: live.map(bookEntry) },
     ...removedGroups(gone),
-    { heading: "Loops", entries: listing.loops.map(loopEntry) },
+    { key: "loops", heading: "Loops", entries: listing.loops.map(loopEntry) },
   ].filter((g) => g.entries.length > 0);
 };
+
+/** The most entries the picker renders at once; a narrower filter shows the rest. */
+export const PICKER_SHOWN_MAX = 200;
+
+/** Each entry's words for the filter: its name, branch, path, Constellation and handle. */
+export const entryWords = (entry: PickerEntry) =>
+  Match.value(entry).pipe(
+    Match.discriminatorsExhaustive("kind")({
+      all: () => "all checkouts",
+      book: ({ book }) =>
+        [
+          VulnerabilityBookKey.guards.Workspace(book.key) ? "workspace directory" : bookName(book),
+          book.path,
+          book.origin?.constellation,
+          book.handle,
+          book.state,
+        ]
+          .filter((x) => x != null)
+          .join(" "),
+      loop: ({ loop }) => `loop ${loop.title} ${loop.constellation}`,
+    })
+  );
+
+/**
+ * The groups whose entries hold every word of `query`, at most `max` entries in all (the list
+ * isn't virtualized); `hidden` counts the matches left out.
+ */
+export const filterPicker = (
+  groups: ReadonlyArray<PickerGroup>,
+  query: string,
+  max = PICKER_SHOWN_MAX
+) => {
+  const words = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w !== "");
+
+  const matches = (e: PickerEntry) => {
+    const text = entryWords(e).toLowerCase();
+
+    return words.every((w) => text.includes(w));
+  };
+
+  let room = max;
+  let hidden = 0;
+  const shown: PickerGroup[] = [];
+
+  for (const group of groups) {
+    const found = group.entries.filter(matches);
+    const kept = found.slice(0, room);
+
+    room -= kept.length;
+    hidden += found.length - kept.length;
+
+    if (kept.length > 0) shown.push({ ...group, entries: kept });
+  }
+
+  return { groups: shown, hidden };
+};
+
+/** A Constellation's name as the listing knows it, from its Loops or its Worktrees' books. */
+export const constellationNameIn = (listing: BookListing | null, constellationId: string) =>
+  listing?.loops.find((l) => l.constellationId === constellationId)?.constellation ??
+  listing?.books.find((b) => b.origin?.constellationId === constellationId)?.origin
+    ?.constellation ??
+  null;
 
 /** The listed book for `key`, when the listing has it. */
 export const findBook = (listing: BookListing | null, key: VulnerabilityBookKey) =>

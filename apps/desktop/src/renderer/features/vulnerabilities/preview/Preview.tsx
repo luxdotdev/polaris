@@ -59,7 +59,7 @@ const SCENES = {
     linkProblemStore.setState({
       problem: {
         title: "That workspace isn’t connected",
-        fact: "Mac Studio isn’t connected. Open the link again once it is.",
+        fact: "Orchard isn’t connected. Open the link again once it is.",
       },
     }),
 };
