@@ -85,6 +85,8 @@ export type HomeEmpty =
   | "no-hosts"
   /** A Host is connected and its first snapshot hasn't arrived yet. */
   | "loading"
+  /** A connected Host's Daemon refused its feed, and nothing else is on its way. */
+  | "refused"
   /** Hosts are known but none has been reached this launch. */
   | "unreachable"
   /** Reached, with no agent sessions at all. */
@@ -261,8 +263,36 @@ const chipsOf = (hosts: ReadonlyArray<HomeHost>, placed: ReadonlyArray<Placed>) 
   return names;
 };
 
-const emptyOf = (
-  hosts: ReadonlyArray<HomeHost>,
+export interface HostReach {
+  readonly connection: ConnectionState;
+  readonly seen: boolean;
+  readonly refused: boolean;
+}
+
+export const reachOf = (host: HomeHost): HostReach => ({
+  connection: host.connection,
+  seen: host.followed.seen,
+  refused: host.followed.error !== null,
+});
+
+/** The first connected Host whose Daemon refused its feed, with the Daemon's words. */
+export interface Refusal {
+  readonly host: string;
+  readonly error: string;
+}
+
+export const refusalOf = (hosts: ReadonlyArray<HomeHost>): Refusal | null => {
+  const host = hosts.find((h) => h.connection === "connected" && h.followed.error !== null);
+
+  return host === undefined
+    ? null
+    : { host: shortHostName(host.name), error: host.followed.error ?? "" };
+};
+
+const waiting = (host: HostReach) => host.connection === "connected" && !host.seen && !host.refused;
+
+export const emptyOf = (
+  hosts: ReadonlyArray<HostReach>,
   listed: number,
   shown: number
 ): HomeEmpty | null => {
@@ -272,10 +302,12 @@ const emptyOf = (
 
   if (listed > 0) return "filtered";
 
-  if (!hosts.some((host) => host.followed.seen))
-    return hosts.some((host) => host.connection === "connected") ? "loading" : "unreachable";
+  // A Host still on its way keeps Home loading; a refusal is said, never left loading (18-2).
+  if (hosts.some(waiting)) return "loading";
 
-  return "no-sessions";
+  if (hosts.some((host) => host.connection === "connected" && host.refused)) return "refused";
+
+  return hosts.some((host) => host.seen) ? "no-sessions" : "unreachable";
 };
 
 export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | null): Home => {
@@ -335,7 +367,11 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
       working,
       recent,
     },
-    empty: emptyOf(hosts, placed.length, needing.length + working.length + recent.length),
+    empty: emptyOf(
+      hosts.map(reachOf),
+      placed.length,
+      needing.length + working.length + recent.length
+    ),
   };
 };
 
