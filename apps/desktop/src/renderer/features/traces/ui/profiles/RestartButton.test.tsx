@@ -209,6 +209,23 @@ test("Restart pending disables Profile for 5 s for the same target (15-2)", asyn
   ).toBe(true);
 });
 
+test("a restart whose call rejects shows why and frees both buttons, never staying pending (15-2)", async () => {
+  const base = fixtureProfilesApi({ owned: [LEDGER_PID] });
+
+  mountProfiles({
+    profiles: { ...base, restart: () => Promise.reject(new Error("the bridge closed")) },
+  });
+  fireEvent.click(await restartButton());
+
+  expect((await screen.findByTestId("profiles-refused")).textContent).toContain(
+    "the bridge closed"
+  );
+  expect(screen.getByTestId("profiles-restart").hasAttribute("disabled")).toBe(false);
+  expect(
+    screen.getByRole("button", { name: "Profile ledger-api for 5 s" }).hasAttribute("disabled")
+  ).toBe(false);
+});
+
 test("profileActionsViewOf never enables either action while busy or away and never shows two alerts (15-2)", () => {
   forEveryCombination(
     {
@@ -229,6 +246,18 @@ test("profileActionsViewOf never enables either action while busy or away and ne
       if (!input.canAttach) expect(Predicate.isTagged(view.alert, "Attach")).toBe(false);
 
       if (busy) expect(Predicate.isTagged(view.alert, "None")).toBe(true);
+
+      if (busy) return;
+
+      // Each refusal shows when nothing is in flight; with none, no alert.
+      if (input.canAttach && input.attach === "failed")
+        expect(Predicate.isTagged(view.alert, "Attach")).toBe(true);
+
+      if (input.restart === "refused" && input.attach === "idle")
+        expect(Predicate.isTagged(view.alert, "Restart")).toBe(true);
+
+      if (input.restart !== "refused" && input.attach !== "failed")
+        expect(Predicate.isTagged(view.alert, "None")).toBe(true);
     }
   );
 });

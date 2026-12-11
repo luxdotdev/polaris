@@ -3,8 +3,8 @@
  * idle → previewing → confirm | restarting → back | failed.
  *
  * Snapshots live outside HostPage in `createMachineStore`, keyed by `hostKey`, so leaving and
- * returning while previewing or restarting never drops the in-flight request, and a second press
- * or header-menu click is ignored while busy.
+ * returning while restarting never drops the in-flight restart, and a second press or header-menu
+ * click is ignored while busy. Leaving while previewing or confirming goes back to idle.
  */
 import { createMachineStore } from "@polaris/view-state";
 import { Match } from "effect";
@@ -60,7 +60,8 @@ export type RestartEvent =
   | { readonly type: "fail"; readonly attempt: number; readonly result: Failed }
   | { readonly type: "abort"; readonly attempt: number }
   | { readonly type: "dismiss" }
-  | { readonly type: "dismissBack" };
+  | { readonly type: "dismissBack" }
+  | { readonly type: "leave" };
 
 const cleared = (attempt: number): RestartContext => ({
   attempt,
@@ -109,6 +110,7 @@ export const restartMachine = createMachine({
       abort: types<{ readonly attempt: number }>(),
       dismiss: types<Record<string, never>>(),
       dismissBack: types<Record<string, never>>(),
+      leave: types<Record<string, never>>(),
     },
   },
   context: cleared(0),
@@ -139,6 +141,8 @@ export const restartMachine = createMachine({
           event.attempt !== context.attempt
             ? undefined
             : { target: "idle", context: cleared(context.attempt) },
+        // A preview reply after this carries an attempt idle doesn't wait on, so it's dropped.
+        leave: toIdle,
       },
     },
     confirm: {
@@ -152,6 +156,7 @@ export const restartMachine = createMachine({
           },
         }),
         cancel: toIdle,
+        leave: toIdle,
       },
     },
     restarting: {
@@ -176,7 +181,7 @@ export const restartMachine = createMachine({
             : { target: "idle", context: cleared(context.attempt) },
       },
     },
-    back: { on: { begin, dismiss: toIdle, dismissBack: toIdle } },
+    back: { on: { begin, dismiss: toIdle, dismissBack: toIdle, leave: toIdle } },
     failed: { on: { begin, dismiss: toIdle } },
   },
 });

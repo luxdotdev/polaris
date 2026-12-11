@@ -6,7 +6,7 @@ import type { Send } from "@polaris/protocol";
 import type { ActionSnapshot, Outcome } from "@polaris/view-state";
 import { Option } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
-import { runSend } from "./send.ts";
+import { runSend, sendKey } from "./send.ts";
 import { clearSendLogSelection } from "./sendLogView.ts";
 import type { RequestsSessionKey } from "./session.ts";
 import { clearPickedSend, pickedSend, type RequestsView } from "./store.ts";
@@ -17,29 +17,31 @@ export const dispatchSend = async (
   requestKey: string,
   task: () => Promise<Outcome<Send, IpcError>>
 ): Promise<Option.Option<Outcome<Send, IpcError>>> => {
-  const pickedBefore = pickedSend(at, requestKey);
+  // The slot, not the key: a save or rename mid-flight re-keys the Request but keeps its slot.
+  const slot = sendKey(at, requestKey);
+  const pickedBefore = pickedSend(at, slot);
   const outcome = await runSend(at, requestKey, task);
 
   if (Option.isNone(outcome)) return outcome;
 
-  if (outcome.value.ok && pickedSend(at, requestKey) === pickedBefore) {
-    clearPickedSend(at, requestKey);
+  if (outcome.value.ok && pickedSend(at, slot) === pickedBefore) {
+    clearPickedSend(at, slot);
     clearSendLogSelection(at);
   }
 
   return outcome;
 };
 
-/** The Send shown in the send pane for `requestKey`: a send-log pick, else this Request's last Send. */
+/** The Send shown in the send pane for a `sendKey` slot: a send-log pick, else its last Send. */
 export const shownSend = (
   view: RequestsView,
   snap: ActionSnapshot<Send, IpcError> | null,
-  requestKey: string | null
+  slot: string | null
 ): Send | null => {
-  if (requestKey === null) return null;
+  if (slot === null) return null;
 
   return (
-    view.picked[requestKey] ??
+    view.picked[slot] ??
     (snap === null ? null : Option.getOrNull(snap.context.value)) ??
     view.picked["*"] ??
     null

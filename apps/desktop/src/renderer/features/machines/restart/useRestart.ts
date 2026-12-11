@@ -1,8 +1,9 @@
 /**
  * Restart daemon on one host page (HS-D4): Confirm only when something would be interrupted,
  * then Restarting until `machines.restartDaemon` answers Back or Failed. Snapshots live in
- * `restartStore` keyed by `hostKey` so an in-flight preview or restart survives leaving the page;
- * leaving drops only the Back note, which also clears on its own after an hour (ADR 0145, 07-1).
+ * `restartStore` keyed by `hostKey` so an in-flight restart survives leaving the page. Leaving
+ * drops a preview, Confirm or the Back note; Back also clears on its own after an hour
+ * (ADR 0145, 07-1).
  */
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement, useCallback, useEffect, useSyncExternalStore } from "react";
@@ -134,10 +135,10 @@ export const useRestart = (hostKey: string): Restart => {
   const snapshot = useSyncExternalStore(restartStore.subscribe, () => restartStore.get(hostKey));
   const state = restartStateOf(snapshot);
 
-  // Leaving the page drops only the Back note; an in-flight preview or restart survives.
+  // Leaving the page drops a preview, Confirm or the Back note; an in-flight restart survives.
   useEffect(
     () => () => {
-      restartStore.send(hostKey, { type: "dismissBack" });
+      restartStore.send(hostKey, { type: "leave" });
     },
     [hostKey]
   );

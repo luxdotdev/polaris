@@ -1,7 +1,7 @@
 /**
  * Requests' send store under interleavings (08-1, ENG-1522): two sends on one Request in one
- * round (⌘↵ twice), replies in any order, picking a Send from the send log mid-flight, views
- * unmounting and remounting, and clearing the session while a send is out.
+ * round (⌘↵ twice), replies in any order, picking a Send from the send log mid-flight, saving a
+ * Request under a new name mid-flight, views unmounting and remounting, and clearing the session.
  */
 import { Send, SessionId, TraceId } from "@polaris/protocol";
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
@@ -9,12 +9,17 @@ import type { Outcome } from "@polaris/view-state";
 import { Option } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
 import { refString } from "./draft.ts";
-import { sends, sendSnapshot } from "./send.ts";
+import { sendKey, sends, sendSnapshot } from "./send.ts";
 import { dispatchSend, shownSend } from "./sendAction.ts";
 import { clearSendLogView, openSend } from "./sendLogView.ts";
-import { clearRequestsView, requestsView } from "./store.ts";
+import { clearRequestsView, dropDraft, openRequest, requestsView } from "./store.ts";
 
 const AT = { hostKey: "host-a", sessionId: SessionId.make("s-tear-requests") };
+
+interface Ref {
+  readonly file: string;
+  readonly name: string;
+}
 
 const REFS = {
   "req:a": { file: "http/invoices.http", name: "Void invoice" },
@@ -25,13 +30,11 @@ const KEYS = ["req:a", "req:b"] as const;
 
 type Key = (typeof KEYS)[number];
 
-const requestKeyOf = (key: Key) => refString(REFS[key]);
-
-const makeSend = (id: string, key: Key) =>
+const makeSend = (id: string, key: Key, ref: Ref) =>
   new Send({
     id,
     checkout: "/tmp/checkout",
-    requestRef: REFS[key],
+    requestRef: ref,
     environment: "dev",
     method: "POST",
     url: `http://localhost:4000/${key}`,
@@ -64,14 +67,20 @@ interface View {
 interface App {
   readonly calls: Call[];
   readonly views: Map<Key, View>;
+  /** Each Request's current name: a save under a new name re-keys it. */
+  readonly refs: Record<Key, Ref>;
   nextCall: number;
   nextPick: number;
+  nextName: number;
 }
+
+const requestKeyOf = (app: App, key: Key) => refString(app.refs[key]);
 
 type Act =
   | { readonly op: "send"; readonly key: Key }
   | { readonly op: "answer"; readonly index: number; readonly ok: boolean }
   | { readonly op: "pickLog"; readonly key: Key }
+  | { readonly op: "rename"; readonly key: Key }
   | { readonly op: "mount"; readonly key: Key }
   | { readonly op: "unmount"; readonly key: Key }
   | { readonly op: "clearSession" };
@@ -100,10 +109,10 @@ interface Snap {
   readonly views: ReadonlyArray<{ readonly key: Key; readonly sending: boolean }>;
 }
 
-const snapOf = (key: Key) => {
-  const rk = requestKeyOf(key);
+const snapOf = (app: App, key: Key) => {
+  const rk = requestKeyOf(app, key);
   const snap = sendSnapshot(AT, rk);
-  const shown = shownSend(requestsView(AT), snap, rk);
+  const shown = shownSend(requestsView(AT), snap, sendKey(AT, rk));
 
   return { sending: snap.value === "pending", shownId: shown?.id ?? null };
 };
@@ -112,7 +121,7 @@ const submit = (app: App, key: Key): Reply => {
   let call: number | null = null;
   let resolve: (outcome: Outcome<Send, IpcError>) => void = () => undefined;
 
-  const done = dispatchSend(AT, requestKeyOf(key), () => {
+  const done = dispatchSend(AT, requestKeyOf(app, key), () => {
     call = ++app.nextCall;
 
     return new Promise((r) => {
@@ -132,7 +141,7 @@ const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
 
   call.resolve(
     ok
-      ? { ok: true, value: makeSend(`live-${call.id}`, call.key) }
+      ? { ok: true, value: makeSend(`live-${call.id}`, call.key, app.refs[call.key]) }
       : { ok: false, error: { code: "Unavailable", message: `failed-${call.id}` } }
   );
   const result = await call.done;
@@ -148,12 +157,12 @@ const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
 
 const mount = (app: App, key: Key) => {
   if (app.views.has(key)) return;
-  const rk = requestKeyOf(key);
+  const pending = () => sendSnapshot(AT, requestKeyOf(app, key)).value === "pending";
 
   const view: View = {
-    sending: sendSnapshot(AT, rk).value === "pending",
+    sending: pending(),
     stop: sends.subscribe(() => {
-      view.sending = sendSnapshot(AT, rk).value === "pending";
+      view.sending = pending();
     }),
   };
 
@@ -165,12 +174,28 @@ const unmount = (app: App, key: Key) => {
   app.views.delete(key);
 };
 
+/** Saves the Request under a new name, as ⌘S does after a rename or a `new:` draft's first save. */
+const rename = (app: App, key: Key) => {
+  const from = requestKeyOf(app, key);
+
+  app.refs[key] = { file: REFS[key].file, name: `${REFS[key].name} ${++app.nextName}` };
+  openRequest(AT, from);
+  dropDraft(AT, from, requestKeyOf(app, key));
+};
+
 const sendHost = host<App, Act, Reply, Snap>({
   open: () => {
     clearRequestsView(AT);
     clearSendLogView(AT);
 
-    return { calls: [], views: new Map(), nextCall: 0, nextPick: 0 };
+    return {
+      calls: [],
+      views: new Map(),
+      refs: { ...REFS },
+      nextCall: 0,
+      nextPick: 0,
+      nextName: 0,
+    };
   },
   async act(app, a) {
     switch (a.op) {
@@ -181,11 +206,14 @@ const sendHost = host<App, Act, Reply, Snap>({
       case "pickLog": {
         const id = `log-${++app.nextPick}`;
 
-        openSend(AT, makeSend(id, a.key), new Set());
+        openSend(AT, makeSend(id, a.key, app.refs[a.key]), new Set());
 
         return { kind: "picked", key: a.key, id };
       }
 
+      case "rename":
+        rename(app, a.key);
+        break;
       case "mount":
         mount(app, a.key);
         break;
@@ -203,7 +231,7 @@ const sendHost = host<App, Act, Reply, Snap>({
     return { kind: "other", act: a };
   },
   observe: (app) => ({
-    states: { "req:a": snapOf("req:a"), "req:b": snapOf("req:b") },
+    states: { "req:a": snapOf(app, "req:a"), "req:b": snapOf(app, "req:b") },
     inFlight: app.calls.map((c) => ({ id: c.id, key: c.key, orphan: c.orphan })),
     views: [...app.views].map(([key, v]) => ({ key, sending: v.sending })),
   }),
@@ -319,6 +347,7 @@ export default test<Act, State, { sends: typeof sendHost }>({
       ...KEYS.flatMap((key) => [
         choice<Act>({ op: "send", key }, 5),
         choice<Act>({ op: "pickLog", key }, 2),
+        choice<Act>({ op: "rename", key }, 2),
         choice<Act>({ op: "mount", key }, 2),
         choice<Act>({ op: "unmount", key }, 2),
       ]),
