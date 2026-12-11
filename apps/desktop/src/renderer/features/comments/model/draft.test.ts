@@ -20,6 +20,10 @@ const EVENTS = [
 
 const NO_IDS: ReadonlyArray<string> = [];
 
+const C1: ReadonlyArray<string> = ["c1"];
+
+const C2: ReadonlyArray<string> = ["c2"];
+
 const walk = walkMachine(machine, { events: [...EVENTS] });
 
 test("every phase of a draft is reachable", () => {
@@ -83,8 +87,8 @@ test("Send as turn's refusal shows exactly while a Comment it tried is still uns
   forEveryCombination(
     {
       send: ["idle", "pending", "done", "failed"] as const,
-      tried: [NO_IDS, ["c1"]],
-      unsent: [NO_IDS, ["c1"], ["c2"]],
+      tried: [NO_IDS, C1],
+      unsent: [NO_IDS, C1, C2],
       chosen: [0, 1],
     },
     ({ send, tried, unsent, chosen }) => {
