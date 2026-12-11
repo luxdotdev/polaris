@@ -65,6 +65,8 @@ const SETTLE_MS = 300;
 /** "Autosave after a short pause" (spec §3). */
 export const AUTOSAVE_MS = 1000;
 
+const DELETED = "This file was deleted on disk.";
+
 export interface OpenBuffer {
   languageLifetime: EditorLanguageLifetime | null;
   revision: number;
@@ -358,6 +360,9 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
 
   if (model === null || buffer.view === null) return;
 
+  // The file is there again, so a save refused for its deletion no longer stands.
+  if (model.error === DELETED) setBufferModel(buffer.key, { ...model, error: null });
+
   if (model.version !== null && sameVersion(model.version, version)) return;
   buffer.save?.invalidate();
   const result = await need().files.read(buffer.target);
@@ -372,8 +377,6 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
 };
 
 const watchUnreadable = (buffer: OpenBuffer) => {
-  patchBuffer(buffer.key, { draft: false });
-
   if (buffer.unwatch !== null) return;
   buffer.unwatch = need().files.watch(buffer.target, () => void load(buffer));
 };
@@ -398,7 +401,7 @@ const load = async (buffer: OpenBuffer) => {
     }
 
     if (result.kind !== "text") {
-      patchBuffer(buffer.key, { status: result, deleted: false });
+      patchBuffer(buffer.key, { status: result, deleted: false, draft: false });
       watchUnreadable(buffer);
 
       return;
@@ -573,7 +576,7 @@ const savingNow = async (buffer: OpenBuffer, view: EditorView, model: BufferMode
     }
 
     if (result.current === null) {
-      send(buffer, { kind: "save-failed", message: "This file was deleted on disk." });
+      send(buffer, { kind: "save-failed", message: DELETED });
       patchBuffer(buffer.key, { deleted: true });
 
       return false;
@@ -896,14 +899,11 @@ export const moveBuffer = async (hostKey: string, from: string, to: string) => {
 
 /** Unsaved edits a close would lose: a dirty buffer, or a kept draft for a file not loaded yet. */
 export const hasUnsaved = (hostKey: string, path: string): boolean => {
-  const key = fileKey(hostKey, path);
-  const status = editorStore.getState().buffers[key]?.status;
+  const buffer = editorStore.getState().buffers[fileKey(hostKey, path)];
 
-  if (status?.kind === "ready") return status.model.dirty;
+  if (buffer === undefined) return drafts().has(hostKey, path);
 
-  if (status?.kind === "binary") return false;
-
-  return drafts().has(hostKey, path);
+  return buffer.status.kind === "ready" ? buffer.status.model.dirty : buffer.draft;
 };
 
 /** Closes a file's editor and forgets its unsaved edits ("Don't save"). */
