@@ -1,6 +1,6 @@
 /**
  * This iPhone's linked Hosts (18-4) under interleavings: unlinks that overlap and answer in any
- * order, a link while an unlink waits, and Keychain writes that finish late.
+ * order, a link while an unlink waits (of the same Host too), and Keychain writes that finish late.
  */
 import { assert, choice, type Choice, host, test } from "@anomaly/tear/mbt";
 import { createLinkedHosts, type LinkedHosts, unlinkLinked } from "./linked.ts";
@@ -14,6 +14,8 @@ const HOSTS = ["a", "b", "c"];
 
 interface Revoke {
   readonly hostId: string;
+  /** How many times the Host was linked when this revocation was issued. */
+  readonly issued: number;
   readonly answer: PromiseWithResolvers<boolean>;
 }
 
@@ -30,6 +32,10 @@ interface App {
   keychain: ReadonlyArray<string> | null;
   /** Hosts that revoked this iPhone and were not linked again since. */
   readonly revoked: Set<string>;
+  /** Times each Host was linked during the run. */
+  readonly links: Map<string, number>;
+  /** Hosts linked again after a revocation was issued for them, which it must not drop. */
+  readonly fresh: Set<string>;
   overlapping: boolean;
   linkedAgain: number;
 }
@@ -46,6 +52,7 @@ interface Snap {
   readonly revokes: ReadonlyArray<string>;
   readonly writes: number;
   readonly revoked: ReadonlyArray<string>;
+  readonly fresh: ReadonlyArray<string>;
   readonly overlapping: boolean;
   readonly linkedAgain: number;
 }
@@ -73,6 +80,8 @@ const open = (): App => {
     writes: [],
     keychain: HOSTS,
     revoked: new Set(),
+    links: new Map(),
+    fresh: new Set(),
     overlapping: false,
     linkedAgain: 0,
   };
@@ -89,7 +98,7 @@ const revokeWith =
       [...targets].map(async (hostId) => {
         const answer = Promise.withResolvers<boolean>();
 
-        app.revokes.push({ hostId, answer });
+        app.revokes.push({ hostId, issued: app.links.get(hostId) ?? 0, answer });
 
         return (await answer.promise) ? [hostId] : [];
       })
@@ -110,6 +119,7 @@ const settle = async () => {
 
 const run = (app: App, a: Act) => {
   if (a.op === "unlink") {
+    app.fresh.delete(a.hostId);
     void unlinkLinked(app.linked, [], new Set([a.hostId]), revokeWith(app));
 
     return;
@@ -120,7 +130,9 @@ const run = (app: App, a: Act) => {
 
     if (revoke === undefined) return;
 
-    if (a.revoked) app.revoked.add(revoke.hostId);
+    // The Host revoked the link this was issued for; one made since is a new link it trusts.
+    if (a.revoked && revoke.issued === (app.links.get(revoke.hostId) ?? 0))
+      app.revoked.add(revoke.hostId);
     revoke.answer.resolve(a.revoked);
 
     return;
@@ -138,6 +150,9 @@ const run = (app: App, a: Act) => {
 
   app.revoked.delete(a.hostId);
   app.linkedAgain += 1;
+  app.links.set(a.hostId, (app.links.get(a.hostId) ?? 0) + 1);
+
+  if (app.revokes.some((r) => r.hostId === a.hostId)) app.fresh.add(a.hostId);
   // As saveLink does: it reads the Keychain when its turn comes and adds the Host.
   void app.linked.add([{ hostId: a.hostId }], () =>
     write(app, [...(app.keychain ?? []).filter((id) => id !== a.hostId), a.hostId])
@@ -150,6 +165,7 @@ const observe = (app: App): Snap => ({
   revokes: app.revokes.map((r) => r.hostId),
   writes: app.writes.length,
   revoked: [...app.revoked],
+  fresh: [...app.fresh],
   overlapping: app.overlapping,
   linkedAgain: app.linkedAgain,
 });
@@ -188,7 +204,8 @@ export default test<Act, undefined, { linked: typeof linkedHost }>({
 
     if (s.linkedAgain < 2)
       for (const hostId of HOSTS)
-        if (!s.linked.includes(hostId)) list.push(choice<Act>({ op: "link", hostId }));
+        if (!s.linked.includes(hostId) || s.revokes.includes(hostId))
+          list.push(choice<Act>({ op: "link", hostId }));
 
     return list;
   },
@@ -200,6 +217,9 @@ export default test<Act, undefined, { linked: typeof linkedHost }>({
     const back = s.revoked.filter((id) => s.linked.includes(id));
 
     assert(back.length === 0, "revoked-host-stays-unlinked", `linked again: ${back.join()}`);
+    const lost = s.fresh.filter((id) => !s.linked.includes(id));
+
+    assert(lost.length === 0, "a-later-link-outlives-the-revoke", `dropped: ${lost.join()}`);
     assert(!s.overlapping, "keychain-writes-in-order", "a write started before the last landed");
 
     if (s.writes === 0)
