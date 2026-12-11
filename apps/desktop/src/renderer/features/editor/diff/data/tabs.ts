@@ -9,6 +9,7 @@ import { workspaceKey } from "../../model/drafts.ts";
 import { editorStore } from "../../runtime/store.ts";
 import { activateLogTab, logTabStore } from "../../status/logTabs.ts";
 import { showsFile } from "../model/shown.ts";
+import { forgetDiffRead } from "./reads.ts";
 import { type DiffTarget, diffTabId } from "../model/target.ts";
 
 export interface DiffTab {
@@ -28,13 +29,17 @@ export const diffTabStore = createStore<{
   readonly workspaces: Readonly<Record<string, WorkspaceDiffs>>;
 }>(() => ({ workspaces: {} }));
 
-const update = (key: string, change: (diffs: WorkspaceDiffs) => WorkspaceDiffs) =>
-  diffTabStore.setState((state) => {
-    const before = state.workspaces[key] ?? NONE;
-    const after = change(before);
+const update = (key: string, change: (diffs: WorkspaceDiffs) => WorkspaceDiffs) => {
+  const before = diffTabStore.getState().workspaces[key] ?? NONE;
+  const after = change(before);
 
-    return after === before ? state : { workspaces: { ...state.workspaces, [key]: after } };
-  });
+  if (after === before) return;
+  diffTabStore.setState((state) => ({ workspaces: { ...state.workspaces, [key]: after } }));
+  const [hostKey = "", workspaceId = ""] = key.split("\u0000");
+
+  for (const tab of before.tabs)
+    if (!after.tabs.some((t) => t.id === tab.id)) forgetDiffRead(hostKey, workspaceId, tab.id);
+};
 
 /** The tabs after opening `tab`: shown again, kept, or put in the preview's place. */
 export const withOpened = (diffs: WorkspaceDiffs, tab: DiffTab): WorkspaceDiffs => {
