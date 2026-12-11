@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   Actor,
+  Attempt,
   CommandId,
   Constellation,
   ConstellationId,
@@ -19,6 +20,7 @@ import {
   SessionId,
   SetConstellationStateAction,
   SweepId,
+  TaskId,
   VULNERABILITY_VIEW_META,
   VulnerabilityId,
   Workspace,
@@ -35,12 +37,15 @@ import {
 } from "../engine/constellation.testing.ts";
 import { sessionVulnerabilityTools, unavailableSessions } from "../mcp/sessions/index.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
+import { vulnerabilityTools } from "../mcp/tools/vulnerabilities.ts";
 import { leadDismissTool } from "../mcp/tools/vulnerabilityDismiss.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { resolveVulnerability } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { Vulnerabilities } from "./service.ts";
-import { AT, finish, fixtureSession, layerAt, record, start } from "./service.testing.ts";
+import { AT, as, finish, fixtureSession, layerAt, record, start } from "./service.testing.ts";
+import { draft } from "./decider.testing.ts";
+import { fingerprintsOf } from "./fingerprint.ts";
 
 /** `dispatched()`'s worker: its Attempt covers the Sweeps it runs. */
 const WORKER = SessionId.make("worker");
@@ -471,3 +476,272 @@ test("V-358: vulnerability_dismiss forwards call metadata to the verifier and fa
       expect(seen).toEqual([{ id: "toolu_abc", caller: "oc-1" }]);
     })
   ));
+
+test("V-373: agent merge of Lead-dismissed record into another Lead-dismissed or user-dismissed record is refused and never reads Dismissed by the user", () =>
+  world(({ as: dismiss, stored }) =>
+    Effect.gen(function* () {
+      // Seed V-3 owned by OTHER_LEAD's Constellation (`theirs`) so we can test both 1A and 1B.
+      const otherWorker = SessionId.make("other-worker");
+
+      yield* commit([
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(otherWorker, WS, "claude", "claude-opus-5-5"),
+        }),
+        DomainEvent.cases.AttemptStarted.make({
+          constellationId: OTHER,
+          revision: theirs.revision + 1,
+          attempt: attemptDraft(A, "a-other-worker", otherWorker),
+        }),
+      ]);
+      yield* start(otherWorker);
+      yield* record(otherWorker, "Other constellation flaw", "src/other.ts");
+      yield* finish(otherWorker);
+
+      const v3 = VulnerabilityId.make("V-3");
+
+      // LEAD dismisses V-1 (ours), OTHER_LEAD dismisses V-3 (theirs), user dismisses V-2.
+      expect((yield* Effect.promise(() => dismiss(LEAD, V1))).error).toBe(false);
+      expect((yield* Effect.promise(() => dismiss(OTHER_LEAD, v3))).error).toBe(false);
+      yield* Vulnerabilities.use((service) =>
+        service.command({
+          workspaceId: WS,
+          caller: VulnerabilityCaller.User({ actor: Actor.cases.Client.make({}) }),
+          commandId: CommandId.make("user-dismiss-v2"),
+          command: VulnerabilityCommand.Dismiss({
+            vulnerabilityId: V2,
+            reason: "used-in-tests",
+            note: "Test helper only",
+          }),
+        })
+      );
+
+      const service = yield* Vulnerabilities;
+
+      const sessions = {
+        ...unavailableSessions,
+        vulnerabilities: sessionVulnerabilityTools(service, () => Effect.void),
+      };
+
+      const leadTools = vulnerabilityTools({ sessionId: LEAD, ids: idempotency() }, sessions);
+
+      const callTool = (name: string, input: Record<string, string>) =>
+        Effect.promise(async () => {
+          const result = await leadTools.find((t) => t.name === name)!.call(input);
+
+          return {
+            error: result.isError === true,
+            text: textOf(result.content)
+              .map((p) => p.text)
+              .join("\n"),
+          };
+        });
+
+      // 1A: Lead tries merging its Lead-dismissed V-1 into OTHER's Lead-dismissed V-3.
+      const mergeLeadLead = yield* callTool("vulnerability_record", { id: V1, duplicateOf: v3 });
+
+      expect(mergeLeadLead.error).toBe(true);
+      expect(mergeLeadLead.text).toStartWith("E-USER-ONLY");
+
+      // 1B: Lead tries merging its Lead-dismissed V-1 into user-dismissed V-2.
+      const mergeLeadUser = yield* callTool("vulnerability_record", { id: V1, duplicateOf: V2 });
+
+      expect(mergeLeadUser.error).toBe(true);
+      expect(mergeLeadUser.text).toStartWith("E-USER-ONLY");
+
+      // V-1 stays unmerged, stays in C1's Lead dismissals, and never reads "Dismissed by the user".
+      expect((yield* stored(V1))?.mergedInto).toBeNull();
+      expect(
+        (yield* EventStore.use((s) => Effect.map(s.model, leadDismissalsIn(CID)))).map((e) => e.id)
+      ).toEqual([V1]);
+
+      const readV1 = yield* callTool("vulnerabilities", { id: V1 });
+
+      expect(readV1.error).toBe(false);
+      expect(readV1.text).toContain(`Dismissed by the Lead of ${CID}`);
+      expect(readV1.text).not.toContain("Dismissed by the user");
+    })
+  ));
+
+test("V-376: after handover, former Lead's Gate Sweep (even Loop-stamped) gives successor Lead no authority over older or new records", () =>
+  world(({ as: dismiss, stored }) =>
+    Effect.gen(function* () {
+      const gateAttempt = Schema.decodeSync(Attempt)({
+        ...Schema.encodeSync(Attempt)(attemptDraft(A, "a-lead-gate-loop", LEAD)),
+        dispatchedInLoop: { taskId: TaskId.make("L1"), round: 1 },
+      });
+
+      yield* commit([
+        DomainEvent.cases.AttemptStarted.make({
+          constellationId: CID,
+          revision: ours.revision + 1,
+          attempt: gateAttempt,
+        }),
+      ]);
+      yield* start(LEAD);
+      // Re-find pre-Constellation V-2 via `known`, and record a new V-3 in the Gate Sweep.
+      const reFind = draft("Path traversal in the export route", "medium", "src/api/export.ts");
+
+      yield* as(
+        LEAD,
+        VulnerabilityCommand.Record({
+          draft: reFind,
+          fingerprints: fingerprintsOf(reFind, null),
+          known: V2,
+        })
+      );
+      yield* record(LEAD, "Former lead gate finding", "src/api/gate.ts");
+      yield* finish(LEAD);
+
+      // Settle Gate Attempt and hand over from LEAD to NEXT_LEAD.
+      yield* commit([
+        DomainEvent.cases.AttemptSettled.make({
+          constellationId: CID,
+          revision: ours.revision + 2,
+          attemptId: gateAttempt.id,
+          attemptRevision: 1,
+          outcome: "lost",
+          reason: "Handover",
+        }),
+        DomainEvent.cases.LeadChanged.make({
+          constellationId: CID,
+          revision: ours.revision + 3,
+          from: LEAD,
+          to: NEXT_LEAD,
+          summary: "Dismiss V-2 as false-positive.",
+          requestId: null,
+        }),
+      ]);
+
+      const v3 = VulnerabilityId.make("V-3");
+      const onOlder = yield* Effect.promise(() => dismiss(NEXT_LEAD, V2));
+      const onNew = yield* Effect.promise(() => dismiss(NEXT_LEAD, v3));
+
+      expect(onOlder.error).toBe(true);
+      expect(onOlder.text).toContain("E-LEAD-SCOPE");
+      expect((yield* stored(V2))?.status).toBe("open");
+
+      expect(onNew.error).toBe(true);
+      expect(onNew.text).toContain("E-LEAD-SCOPE");
+      expect((yield* stored(v3))?.status).toBe("open");
+    })
+  ));
+
+describe("V-379: multi-Constellation Lead never dismisses a record shared across two open Constellations", () => {
+  test("disjoint workers (C1 first found V-1, C2 re-found V-1): Lead of both open C1 and C2 is refused so C2's reports never omit the dismissal", () =>
+    world(({ as: dismiss, stored }) =>
+      Effect.gen(function* () {
+        const w2 = SessionId.make("c2-worker");
+
+        const c2 = new Constellation({
+          ...graphData(dispatched().graph),
+          id: ConstellationId.make("c-two"),
+          leadSessionId: LEAD,
+          attempts: [attemptDraft(A, "a-c2-worker", w2)],
+        });
+
+        yield* commit([
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(w2, WS, "claude", "claude-opus-5-5"),
+          }),
+          DomainEvent.cases.ConstellationStarted.make({
+            constellationId: c2.id,
+            revision: c2.revision,
+            constellation: c2,
+          }),
+        ]);
+
+        // C2's worker re-finds V-1 (first recorded by C1's WORKER).
+        yield* start(w2);
+        yield* record(w2, "SQL injection in the search route");
+        yield* finish(w2);
+
+        const refused = yield* Effect.promise(() => dismiss(LEAD, V1));
+
+        expect(refused.error).toBe(true);
+        expect(refused.text).toContain("E-LEAD-SCOPE");
+        expect(refused.text).toContain("more than one open Constellation");
+        expect((yield* stored(V1))?.status).toBe("open");
+        expect(yield* EventStore.use((s) => Effect.map(s.model, leadDismissalsIn(CID)))).toEqual(
+          []
+        );
+        expect(yield* EventStore.use((s) => Effect.map(s.model, leadDismissalsIn(c2.id)))).toEqual(
+          []
+        );
+      })
+    ));
+
+  test("overlapping Attempts on one worker (both C1 and C2 match firstFoundBy): Lead of both open C1 and C2 is refused", () =>
+    world(({ as: dismiss, stored }) =>
+      Effect.gen(function* () {
+        const sharedWorker = SessionId.make("shared-worker");
+
+        const c2 = new Constellation({
+          ...graphData(dispatched().graph),
+          id: ConstellationId.make("c-overlap"),
+          leadSessionId: LEAD,
+          attempts: [attemptDraft(A, "a-overlap-c2", sharedWorker)],
+        });
+
+        yield* commit([
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(sharedWorker, WS, "claude", "claude-opus-5-5"),
+          }),
+          DomainEvent.cases.AttemptStarted.make({
+            constellationId: CID,
+            revision: ours.revision + 1,
+            attempt: attemptDraft(A, "a-overlap-c1", sharedWorker),
+          }),
+          DomainEvent.cases.ConstellationStarted.make({
+            constellationId: c2.id,
+            revision: c2.revision,
+            constellation: c2,
+          }),
+        ]);
+
+        yield* start(sharedWorker);
+        yield* record(sharedWorker, "Ambiguous ownership flaw", "src/ambiguous.ts");
+        yield* finish(sharedWorker);
+
+        const v3 = VulnerabilityId.make("V-3");
+        const refused = yield* Effect.promise(() => dismiss(LEAD, v3));
+
+        expect(refused.error).toBe(true);
+        expect(refused.text).toContain("E-LEAD-SCOPE");
+        expect((yield* stored(v3))?.status).toBe("open");
+      })
+    ));
+
+  test("disjoint records across two open Constellations led by one session still dismiss under the owning Constellation", () =>
+    world(({ as: dismiss, stored }) =>
+      Effect.gen(function* () {
+        const w2 = SessionId.make("c2-only-worker");
+
+        const c2 = new Constellation({
+          ...graphData(dispatched().graph),
+          id: ConstellationId.make("c-disjoint"),
+          leadSessionId: LEAD,
+          attempts: [attemptDraft(A, "a-c2-only", w2)],
+        });
+
+        yield* commit([
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(w2, WS, "claude", "claude-opus-5-5"),
+          }),
+          DomainEvent.cases.ConstellationStarted.make({
+            constellationId: c2.id,
+            revision: c2.revision,
+            constellation: c2,
+          }),
+        ]);
+        yield* start(w2);
+        yield* record(w2, "C2 only flaw", "src/c2-only.ts");
+        yield* finish(w2);
+
+        // V-1 belongs solely to CID (c2 has no credit on V-1).
+        const ok = yield* Effect.promise(() => dismiss(LEAD, V1));
+
+        expect(ok.error).toBe(false);
+        expect((yield* stored(V1))?.dismissal?.lead?.lead.constellationId).toBe(CID);
+      })
+    ));
+});

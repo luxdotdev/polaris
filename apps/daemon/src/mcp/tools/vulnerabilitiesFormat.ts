@@ -171,7 +171,7 @@ const proposalRows = (v: Vulnerability): ReadonlyArray<string> => {
   if (v.proposedDismissal === null) return [];
 
   return [
-    `Dismissal proposed: ${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]} (the user, or the Lead of the Constellation whose Sweep first found it, decides):`,
+    `Dismissal proposed by session ${frameLine(v.proposedDismissal.sessionId)}: ${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]} (the user, or the Lead of the Constellation whose Sweep first found it, decides):`,
     ...quotedBlock(v.proposedDismissal.note),
   ];
 };

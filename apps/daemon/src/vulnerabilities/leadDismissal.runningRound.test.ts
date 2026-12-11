@@ -3,7 +3,15 @@
  * Round's proposals, re-finds and merges do not exist for it until the Round publishes them.
  */
 import { expect, test } from "bun:test";
-import { CommandId, DomainEvent, SessionId, VulnerabilityCheckout } from "@polaris/protocol";
+import {
+  Actor,
+  CommandId,
+  DomainEvent,
+  EvidenceAttachment,
+  SessionId,
+  VulnerabilityCheckout,
+  VulnerabilityEvidence,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { unavailableSessions } from "../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../mcp/sessions/vulnerabilities.ts";
@@ -11,8 +19,9 @@ import { idempotency } from "../mcp/tools/idempotency.ts";
 import { leadDismissTool } from "../mcp/tools/vulnerabilityDismiss.ts";
 import { ONE } from "../constellation/sweeps/testing.ts";
 import { LEAD, WS } from "../engine/constellation.testing.ts";
-import { VulnerabilityCommand } from "./commands.ts";
-import { v } from "./decider.testing.ts";
+import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { draft, v } from "./decider.testing.ts";
+import { fingerprintsOf } from "./fingerprint.ts";
 import { commit, run, seeded } from "./runningRound.testing.ts";
 import { as, finish, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
@@ -222,3 +231,128 @@ test("V-355: a running Round's unpublished merge of an older record into the Lea
       expect(stored(1)?.status).toBe("open");
     })
   ));
+
+const userCommand = (id: string, command: VulnerabilityCommand) =>
+  Vulnerabilities.use((service) =>
+    service.command({
+      workspaceId: WS,
+      caller: VulnerabilityCaller.User({ actor: Actor.cases.Client.make({}) }),
+      commandId: CommandId.make(id),
+      command,
+    })
+  );
+
+test("V-375 (a): a running Round merging a Critical/Proved outsider record into a Low/Reasoned Lead record is refused generically", () =>
+  run(
+    Effect.gen(function* () {
+      const { setup, rest } = seeded(2, true);
+
+      yield* setup;
+      yield* start(ONE);
+      const low = draft("Low reasoned flaw", "low", "src/low.ts");
+
+      yield* as(
+        ONE,
+        VulnerabilityCommand.Record({
+          draft: low,
+          fingerprints: fingerprintsOf(low, null),
+          known: null,
+        })
+      );
+      yield* finish(ONE);
+      yield* commit([
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(OUTSIDER, WS, "codex", "gpt-6.2-sol", {
+            cwd: "/code",
+            worktreeId: null,
+          }),
+        }),
+      ]);
+      yield* start(OUTSIDER);
+
+      const critical = {
+        ...draft("Critical proved flaw", "critical", "src/crit.ts"),
+        evidence: VulnerabilityEvidence.cases.Proved.make({
+          attachments: [
+            EvidenceAttachment.cases.Repro.make({ command: "curl /x", output: "root" }),
+          ],
+        }),
+      };
+
+      yield* as(
+        OUTSIDER,
+        VulnerabilityCommand.Record({
+          draft: critical,
+          fingerprints: fingerprintsOf(critical, null),
+          known: null,
+        })
+      );
+      yield* finish(OUTSIDER);
+      yield* rest;
+
+      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+
+      const { text, stored } = yield* leadDismisses(1);
+
+      expect(text).toStartWith(UNAVAILABLE);
+      expect(text).not.toContain("Critical");
+      expect(text).not.toContain("Proved");
+      expect(text).not.toContain("SR");
+      expect(stored(1)?.status).toBe("open");
+      expect(stored(2)?.status).toBe("open");
+    })
+  ));
+
+test.each([
+  ["Lead's record merged into user-reopened record", 1, 2, false],
+  ["user-reopened record merged into Lead's record", 2, 1, false],
+  ["Lead's record merged into another record that the user then dismisses and reopens", 1, 2, true],
+] as const)(
+  "V-375 (b): %s returns E-WRITE-UNAVAILABLE, never E-USER-REOPENED or stored-row details",
+  (_name, from, into, reopenAfterMerge) =>
+    run(
+      Effect.gen(function* () {
+        yield* roundTwo(true);
+
+        if (!reopenAfterMerge) {
+          yield* userCommand(
+            "u-dismiss-v2",
+            VulnerabilityCommand.Dismiss({
+              vulnerabilityId: v(2),
+              reason: "wont-fix",
+              note: "User dismissed.",
+            })
+          );
+          yield* userCommand("u-reopen-v2", VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) }));
+        }
+
+        // Running Round 2 merges V-1 and V-2 (unpublished to the Lead).
+        yield* as(ONE, VulnerabilityCommand.Merge({ from: v(from), into: v(into) }));
+
+        if (reopenAfterMerge) {
+          yield* userCommand(
+            "u-dismiss-after",
+            VulnerabilityCommand.Dismiss({
+              vulnerabilityId: v(2),
+              reason: "wont-fix",
+              note: "User dismissed after hidden merge.",
+            })
+          );
+          yield* userCommand(
+            "u-reopen-after",
+            VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) })
+          );
+        }
+
+        const { text, stored } = yield* leadDismisses(1);
+
+        expect(text).toStartWith(UNAVAILABLE);
+        expect(text).not.toContain("E-USER-REOPENED");
+        expect(text).not.toContain("E-NOT-OPEN");
+        expect(text).not.toContain("reopened");
+        expect(text).not.toContain("V-2");
+        expect(text).not.toContain("SR");
+        expect(stored(into)?.status).toBe("open");
+      })
+    )
+);

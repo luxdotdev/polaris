@@ -84,12 +84,49 @@ export const firstFoundBy = (
   });
 };
 
-/** The seat whose Constellation's Sweeps first recorded `v` and everything merged into it. */
+/** Whether `seat`'s Constellation has any Sweep credit on `v` or a record merged into it. */
+const creditedBy = (seat: LeadSeat, v: Vulnerability, book: VulnerabilityBook): boolean =>
+  v.credits.some((credit) => seat.sweeps.has(credit.sweepId)) ||
+  v.merged.some(
+    (id) =>
+      book.vulnerabilities.get(id)?.credits.some((credit) => seat.sweeps.has(credit.sweepId)) ===
+      true
+  );
+
+/**
+ * Whether `v` is credited to more than one open Constellation in `seats` (V-379): either two seats
+ * both match `firstFoundBy`, or another open seat also holds a credit on `v` or a merged record.
+ */
+export const sharedAcrossSeats = (
+  seats: ReadonlyArray<LeadSeat>,
+  v: Vulnerability,
+  book: VulnerabilityBook
+): boolean => {
+  const owners = seats.filter((seat) => firstFoundBy(seat, v, book));
+
+  return (
+    owners.length > 1 ||
+    (owners.length === 1 &&
+      seats.some((other) => other !== owners[0] && creditedBy(other, v, book)))
+  );
+};
+
+/**
+ * The unique seat whose Constellation's Sweeps first recorded `v` and everything merged into it,
+ * with no other open seat held by the same Lead also credited on `v` (ADR 0146, V-379).
+ */
 export const seatFor = (
   seats: ReadonlyArray<LeadSeat>,
   v: Vulnerability,
   book: VulnerabilityBook
-) => seats.find((seat) => firstFoundBy(seat, v, book));
+): LeadSeat | undefined => {
+  const owners = seats.filter((seat) => firstFoundBy(seat, v, book));
+
+  if (owners.length !== 1) return undefined;
+  const owner = owners[0]!;
+
+  return seats.some((other) => other !== owner && creditedBy(other, v, book)) ? undefined : owner;
+};
 
 export interface StoredGateCheck {
   readonly seen: Vulnerability;

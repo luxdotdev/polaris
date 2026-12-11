@@ -456,6 +456,63 @@ describe("V-361 / V-370 and V-371: Lead dismiss projects both decision and answe
         expect(stored?.dismissal?.lead?.proposedBy).toBeNull();
       })
     ));
+
+  test("V-374 (repro 2B): a Lead that is also a running pair gets E-WRITE-UNAVAILABLE, not E-NOT-OPEN Fixed, when its sibling confirms V-1 Fixed", () =>
+    run(
+      Effect.gen(function* () {
+        const { setup, rest } = seeded(2, true);
+
+        yield* setup;
+        yield* commit([
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(OUTSIDER, WS, "codex", "gpt-6.2-sol", {
+              cwd: "/code",
+              worktreeId: null,
+            }),
+          }),
+        ]);
+        yield* start(TWO);
+        yield* record(TWO, "Shared flaw", "src/s.ts");
+        yield* finish(TWO);
+        yield* rest;
+        yield* fix(OUTSIDER, v(1));
+
+        // Hand over the Lead seat to ONE while ONE is still a running pair of SR.
+        const rev = (yield* EventStore.use((s) => s.model)).constellations.get(CID)!.graph.revision;
+
+        yield* commit([
+          DomainEvent.cases.LeadChanged.make({
+            constellationId: CID,
+            revision: rev + 1,
+            from: LEAD,
+            to: ONE,
+            summary: "Handover to pair one.",
+            requestId: null,
+          }),
+        ]);
+
+        // Sibling TWO confirms V-1 Fixed in running Round 2.
+        yield* start(TWO);
+        yield* finish(TWO, [v(1)]);
+
+        const one = yield* toolsFor(ONE);
+
+        const refused = yield* one("vulnerability_dismiss", {
+          id: "V-1",
+          reason: "wont-fix",
+          note: "Dismissing as lead and pair.",
+        });
+
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toStartWith("E-WRITE-UNAVAILABLE");
+        expect(refused.text).not.toContain("E-NOT-OPEN");
+        expect(refused.text).not.toContain("Fixed");
+
+        const stored = (yield* (yield* Vulnerabilities).book(WS)).vulnerabilities.get(v(1));
+
+        expect(stored?.status).toBe("fixed");
+      })
+    ));
 });
 
 describe("Performance: at most one Vulnerability history replay per agent tool call", () => {

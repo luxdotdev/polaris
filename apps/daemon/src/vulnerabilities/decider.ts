@@ -44,7 +44,14 @@ import {
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
-import { anotherPairsAlone, runningReviews, samePair, seatFor, storedGate } from "./storedGate.ts";
+import {
+  anotherPairsAlone,
+  runningReviews,
+  samePair,
+  seatFor,
+  sharedAcrossSeats,
+  storedGate,
+} from "./storedGate.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding extends SweepCheckout {
@@ -497,11 +504,17 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
     const seat = seatFor(seats, seen, visible);
 
     if (seat === undefined)
-      return yield* refuse(
-        BOOK_REFUSALS.leadScope,
-        `${seen.id} was not first found by a Sweep of the Constellation you lead`,
-        `A Lead dismisses only records its own Constellation's Sweeps first found; ${seen.id} is the user's. ${LEAVE_OPEN}`
-      );
+      return yield* sharedAcrossSeats(seats, seen, visible)
+        ? refuse(
+            BOOK_REFUSALS.leadScope,
+            `${seen.id} is credited to more than one open Constellation you lead; a dismissal can only be stamped with one`,
+            `Only the user can dismiss a record shared across multiple open Constellations you lead. ${LEAVE_OPEN}`
+          )
+        : refuse(
+            BOOK_REFUSALS.leadScope,
+            `${seen.id} was not first found by a Sweep of the Constellation you lead`,
+            `A Lead dismisses only records its own Constellation's Sweeps first found; ${seen.id} is the user's. ${LEAVE_OPEN}`
+          );
 
     if (seen.reopenedByUser === true)
       return yield* refuse(
