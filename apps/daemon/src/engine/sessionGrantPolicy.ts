@@ -44,6 +44,19 @@ const SETTING_GROUPS = [
   "traces",
 ];
 
+/** Each asks for the `schedule` Grant; pause, cancel and list only narrow or read (ADR 0145). */
+const SCHEDULE_RPCS = new Set([
+  "schedules.create",
+  "schedules.change",
+  "schedules.resume",
+  "schedules.runNow",
+]);
+
+const SCHEDULE_READ_RPCS = new Set(["schedules.pause", "schedules.cancel", "schedules.list"]);
+
+/** Checked by the Schedules service itself, which can show the Schedule in the Approval. */
+export const isScheduleRpc = (rpc: string) => SCHEDULE_RPCS.has(rpc) || SCHEDULE_READ_RPCS.has(rpc);
+
 const hostSettingGrant = (settingKey: string | undefined): GrantKind | "client" => {
   if (settingKey === undefined || settingKey === "sessions.defaults") return "client";
 
@@ -58,6 +71,8 @@ export interface SessionAction {
   readonly rpc: string;
   readonly command?: Command;
   readonly settingKey?: string | undefined;
+  /** What the Grant Approval shows when the action isn't a Command, such as a Schedule. */
+  readonly detail?: string;
 }
 
 export const sessionActionGrant = ({
@@ -68,6 +83,10 @@ export const sessionActionGrant = ({
   if (rpc === "settings.set") return hostSettingGrant(settingKey);
 
   if (rpc === "clientSettings.set") return "settings";
+
+  if (SCHEDULE_RPCS.has(rpc)) return "schedule";
+
+  if (SCHEDULE_READ_RPCS.has(rpc)) return "read";
 
   if (rpc === "dispatch" && command !== undefined) {
     if (

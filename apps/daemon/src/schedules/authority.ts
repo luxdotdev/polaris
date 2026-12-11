@@ -1,0 +1,464 @@
+/**
+ * Who may make, see and change a Schedule, and what its firing may do (ADR 0145, ADR 0119).
+ * The live `Schedules` layer calls these; nothing here commits or keeps state.
+ */
+import {
+  type AgentSession,
+  DEFAULT_SCHEDULE_AGENT_LIMIT,
+  GRANT_KINDS,
+  type GrantKind,
+  NotFound,
+  NotGranted,
+  PermissionMode,
+  type Schedule,
+  ScheduleAuthority,
+  SCHEDULE_AGENT_LIMIT_KEY,
+  ScheduleAgentLimit,
+  type ScheduleCreateInput,
+  type ScheduleFailureReason,
+  type ScheduleId,
+  ScheduleLimit,
+  type ScheduleRule,
+  type ScheduleTarget,
+  ScheduleUnknown,
+  type SessionId,
+  Starter,
+  type WorkspaceId,
+} from "@polaris/protocol";
+import { Effect, Option, Predicate, Schema } from "effect";
+import { countsAsRunning, type SessionAction, starterChain } from "../engine/sessionGrantPolicy.ts";
+import { hostSettings } from "../settings/index.ts";
+import type { ReadModel } from "../store/model.ts";
+import { type Actor, unattributedReason } from "../transport/actor.ts";
+import type { ScheduleChange } from "./service.ts";
+
+/** The fields a create settles for good: who made it and what its firings may do. */
+export type ScheduleOwner = Pick<Schedule, "creator" | "chain" | "authority">;
+
+export type ScheduleAction = "change" | "pause" | "resume" | "cancel" | "runNow";
+
+/** Why a firing can't run: D1 records it as `ScheduleFailed` with this reason. */
+export interface FireRefusal {
+  readonly reason: Extract<ScheduleFailureReason, "revoked" | "limit">;
+  readonly detail: string;
+}
+
+const USER_OWNER: ScheduleOwner = {
+  creator: Starter.cases.User.make({}),
+  chain: [],
+  authority: ScheduleAuthority.cases.User.make({}),
+};
+
+const modeRank = (mode: PermissionMode) => PermissionMode.literals.indexOf(mode);
+
+/** The Grant a session acts under now: its own remembered kinds and its Workspace's. */
+export const heldGrant = (model: ReadModel, sessionId: SessionId): ReadonlySet<GrantKind> => {
+  const session = model.sessions.get(sessionId)?.session;
+
+  if (session === undefined) return new Set();
+
+  return new Set([
+    ...session.grant,
+    ...(model.workspaces.get(session.workspaceId)?.sessionGrant ?? []),
+  ]);
+};
+
+const workspaceHolds = (model: ReadModel, workspaceId: WorkspaceId, kind: GrantKind) =>
+  model.workspaces.get(workspaceId)?.sessionGrant.includes(kind) === true;
+
+const scheduleHeld = (model: ReadModel, session: AgentSession) => {
+  if (session.grant.includes("schedule")) return "session" as const;
+
+  return workspaceHolds(model, session.workspaceId, "schedule")
+    ? ("workspace" as const)
+    : ("once" as const);
+};
+
+const newSessionRefusal = (
+  model: ReadModel,
+  creator: AgentSession,
+  start: Extract<ScheduleTarget, { _tag: "NewSession" }>["start"]
+): string | null => {
+  if (start.harness !== creator.harness)
+    return `This session runs ${creator.harness}; its Schedules can start only ${creator.harness}.`;
+
+  if (start.model !== creator.model)
+    return `This session runs ${creator.model ?? "the Harness default model"}; its Schedules start sessions on the same model.`;
+
+  if (modeRank(start.permissionMode) > modeRank(creator.permissionMode))
+    return `This session runs in ${creator.permissionMode}; only the user can schedule a session in ${start.permissionMode}.`;
+
+  return heldGrant(model, creator.id).has("start")
+    ? null
+    : "A Schedule that starts sessions needs this session to hold the start Grant always (for this session or Workspace).";
+};
+
+/** Why an agent's Schedule would reach past its creator: Workspace, target, Harness, Model, mode. */
+export const scheduleTargetRefusal = (
+  model: ReadModel,
+  creator: AgentSession,
+  workspaceId: WorkspaceId,
+  target: ScheduleTarget
+): string | null => {
+  if (workspaceId !== creator.workspaceId)
+    return "An agent makes and changes Schedules only in its own Workspace.";
+
+  if (Predicate.isTagged(target, "OwnSession"))
+    return target.sessionId === creator.id
+      ? null
+      : "An agent's Schedule sends Turns only to the agent's own session.";
+
+  return newSessionRefusal(model, creator, target.start);
+};
+
+/**
+ * `ScheduleLimit` when any session in `chain` already has `limit` active agent Schedules made
+ * by it or the sessions it started. Recheck inside the commit: an Approval may wait in between.
+ */
+export const scheduleLimitRefusal = (
+  schedules: Iterable<Schedule>,
+  chain: ReadonlyArray<SessionId>,
+  limit: number
+): ScheduleLimit | null => {
+  const active = [...schedules].filter(
+    (s) => s.state === "active" && Predicate.isTagged(s.authority, "Agent")
+  );
+
+  return chain.some((id) => active.filter((s) => s.chain.includes(id)).length >= limit)
+    ? new ScheduleLimit({ limit })
+    : null;
+};
+
+/** Made by the caller, a session that started it, or a session it started. */
+const madeInChainOf = (model: ReadModel, schedule: Schedule, caller: SessionId) => {
+  const maker = schedule.chain[0];
+
+  return (
+    (maker !== undefined && starterChain(model, caller).has(maker)) ||
+    schedule.chain.includes(caller)
+  );
+};
+
+/** The user sees every Schedule; an agent its Starter chain's, or its Workspace's with the Grant there. */
+export const scheduleVisible = (model: ReadModel, schedule: Schedule, by: Actor): boolean => {
+  if (by.kind === "user") return true;
+
+  if (by.kind !== "agentSession") return false;
+  const session = model.sessions.get(by.sessionId)?.session;
+
+  if (session === undefined) return false;
+
+  if (madeInChainOf(model, schedule, session.id)) return true;
+
+  return (
+    schedule.workspaceId === session.workspaceId &&
+    workspaceHolds(model, session.workspaceId, "schedule")
+  );
+};
+
+/** A Schedule an agent changes may not fire with more than that agent holds now. */
+const exceedsRefusal = (model: ReadModel, schedule: Schedule, caller: AgentSession) => {
+  const { authority } = schedule;
+
+  if (!ScheduleAuthority.guards.Agent(authority))
+    return "Only the user can change the user's own Schedules.";
+
+  if (modeRank(authority.permissionMode) > modeRank(caller.permissionMode))
+    return `This Schedule fires in ${authority.permissionMode}, above this session's ${caller.permissionMode}.`;
+  const held = heldGrant(model, caller.id);
+  const missing = authority.grant.find((kind) => kind !== "schedule" && !held.has(kind));
+
+  return missing === undefined
+    ? null
+    : `This Schedule fires with the ${missing} Grant, which this session doesn't hold.`;
+};
+
+const ruleText = (rule: ScheduleRule, zone: string) =>
+  Predicate.isTagged(rule, "Once") ? `Once at ${rule.at}` : `${rule.expression} (${zone})`;
+
+const targetText = (target: ScheduleTarget) =>
+  Predicate.isTagged(target, "OwnSession")
+    ? "Sends a Turn to this session"
+    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}`;
+
+/** What the Grant Approval shows: when, in which Workspace, what it starts, and the message. */
+export const scheduleDescription = (
+  model: ReadModel,
+  fields: Pick<Schedule, "workspaceId" | "message" | "rule" | "zone" | "target">
+) => {
+  const message = fields.message.length > 600 ? `${fields.message.slice(0, 600)}…` : fields.message;
+  const workspace = model.workspaces.get(fields.workspaceId)?.name ?? fields.workspaceId;
+
+  return `${ruleText(fields.rule, fields.zone)} in ${workspace}\n${targetText(fields.target)}\n${message}`;
+};
+
+const refuse = (rpc: string, reason: string) => new NotGranted({ what: rpc, needed: null, reason });
+
+const ownerOf = (model: ReadModel, session: AgentSession): ScheduleOwner => {
+  const held = heldGrant(model, session.id);
+
+  return {
+    creator: Starter.cases.AgentSession.make({ sessionId: session.id }),
+    chain: [...starterChain(model, session.id)],
+    authority: ScheduleAuthority.cases.Agent.make({
+      grant: GRANT_KINDS.filter((kind) => kind === "schedule" || held.has(kind)),
+      held: scheduleHeld(model, session),
+      permissionMode: session.permissionMode,
+    }),
+  };
+};
+
+const actionRefusal = (
+  model: ReadModel,
+  schedule: Schedule,
+  caller: AgentSession,
+  change: ScheduleChange | undefined
+) =>
+  exceedsRefusal(model, schedule, caller) ??
+  (change?.target === undefined
+    ? null
+    : scheduleTargetRefusal(model, caller, schedule.workspaceId, change.target));
+
+/** The Schedules `by` may see, for `schedules.list`. */
+export const visibleSchedules = (
+  model: ReadModel,
+  schedules: Iterable<Schedule>,
+  by: Actor
+): ReadonlyArray<Schedule> => [...schedules].filter((s) => scheduleVisible(model, s, by));
+
+const scheduleGrantRevoked = (model: ReadModel, creator: AgentSession, held: string) => {
+  if (held === "session") return !creator.grant.includes("schedule");
+
+  return held === "workspace" && !workspaceHolds(model, creator.workspaceId, "schedule");
+};
+
+const creatorOf = (model: ReadModel, schedule: Schedule) => {
+  const id = schedule.chain[0];
+
+  if (
+    id === undefined ||
+    !Predicate.isTagged(schedule.creator, "AgentSession") ||
+    schedule.creator.sessionId !== id ||
+    schedule.chain.some((link) => !model.sessions.has(link))
+  )
+    return undefined;
+
+  return model.sessions.get(id)?.session;
+};
+
+const targetBeyondRefusal = (
+  schedule: Schedule,
+  authority: Extract<ScheduleAuthority, { _tag: "Agent" }>
+) => {
+  const { target } = schedule;
+
+  if (Predicate.isTagged(target, "OwnSession"))
+    return target.sessionId === schedule.chain[0]
+      ? null
+      : "This Schedule's target is not the session that made it.";
+
+  if (!authority.grant.includes("start"))
+    return "This Schedule was made without the start Grant, so it can't start a session.";
+
+  return modeRank(target.start.permissionMode) > modeRank(authority.permissionMode)
+    ? `This Schedule would start a session in ${target.start.permissionMode}, above the ${authority.permissionMode} it was made with.`
+    : null;
+};
+
+/**
+ * Why an agent's Schedule may no longer fire: the sessions that made it are gone, or a Grant it
+ * was made under was revoked, or its target reaches past what it was made with.
+ */
+export const scheduleAuthorityRefusal = (model: ReadModel, schedule: Schedule): string | null => {
+  const { authority } = schedule;
+
+  if (!ScheduleAuthority.guards.Agent(authority)) return null;
+  const creator = creatorOf(model, schedule);
+
+  if (creator === undefined)
+    return "The session that made this Schedule, or one of its Starters, is gone.";
+
+  if (creator.workspaceId !== schedule.workspaceId)
+    return "The session that made this Schedule is in another Workspace.";
+
+  if (scheduleGrantRevoked(model, creator, authority.held))
+    return "The schedule Grant this Schedule was made under was revoked.";
+  const held = heldGrant(model, creator.id);
+  const revoked = authority.grant.find((kind) => kind !== "schedule" && !held.has(kind));
+
+  if (revoked !== undefined)
+    return `The ${revoked} Grant this Schedule was made under was revoked.`;
+
+  return targetBeyondRefusal(schedule, authority);
+};
+
+/** A Schedule is a Starter: the sessions it started that are still running, against the start limit. */
+export const scheduleStartRefusal = (model: ReadModel, schedule: Schedule): string | null => {
+  if (!Predicate.isTagged(schedule.target, "NewSession")) return null;
+  const limit = model.sessionStartLimit ?? 5;
+  const running = runningStartedBySchedule(model, schedule.id);
+
+  return running >= limit
+    ? `This Schedule already has ${limit} running sessions; stop one or ask the user to raise the start limit.`
+    : null;
+};
+
+export const runningStartedBySchedule = (model: ReadModel, scheduleId: ScheduleId) =>
+  [...model.sessions.values()].filter(
+    ({ session: { starter, state } }) =>
+      Predicate.isTagged(starter, "Schedule") &&
+      starter.scheduleId === scheduleId &&
+      countsAsRunning(state)
+  ).length;
+
+/** The check D1 runs before each firing, manual or not; null lets it fire. */
+export const fireRefusal = (model: ReadModel, schedule: Schedule): FireRefusal | null => {
+  const revoked = scheduleAuthorityRefusal(model, schedule);
+
+  if (revoked !== null) return { reason: "revoked", detail: revoked };
+  const limit = scheduleStartRefusal(model, schedule);
+
+  return limit === null ? null : { reason: "limit", detail: limit };
+};
+
+/** What the policy reads from the rest of the Daemon; the integration supplies the live ones. */
+export interface ScheduleAuthorityDeps {
+  /** The committed model as it is now, read again after an Approval waits. */
+  readonly model: Effect.Effect<ReadModel>;
+  /** `Engine.authorizeSessionAction`: a remembered Grant passes, else a Grant Approval. */
+  readonly authorizeSessionAction: (
+    sessionId: SessionId,
+    action: SessionAction
+  ) => Effect.Effect<void, NotGranted | NotFound>;
+  /** `schedules.agentLimit` as it stands (`readAgentLimit`). */
+  readonly agentLimit: Effect.Effect<number>;
+  /** The folded Schedules: active, paused and done (D1's `model.schedules`). */
+  readonly schedulesOf: (model: ReadModel) => Iterable<Schedule>;
+}
+
+/** `schedules.agentLimit` from Host Settings, its default when unset or unreadable. */
+export const readAgentLimit = (path?: string) =>
+  Effect.sync(() => {
+    const value = Schema.decodeUnknownOption(ScheduleAgentLimit)(
+      hostSettings(path).get(SCHEDULE_AGENT_LIMIT_KEY).value
+    );
+
+    return Option.getOrElse(value, () => DEFAULT_SCHEDULE_AGENT_LIMIT);
+  });
+
+/**
+ * The live Schedule policy (ADR 0145) in the shape of D1's `ScheduleAuthorityPolicy`:
+ * `admit` a create, `authorize` an action, `sees` for lookups and lists, `check` before a firing.
+ */
+export const makeScheduleAuthority = (deps: ScheduleAuthorityDeps) => {
+  const agentCaller = Effect.fnUntraced(function* (by: Actor, rpc: string, model?: ReadModel) {
+    if (by.kind === "agentUnattributed") return yield* refuse(rpc, unattributedReason);
+
+    if (by.kind !== "agentSession") return yield* refuse(rpc, "Only the user can do this.");
+    const now = model ?? (yield* deps.model);
+    const session = now.sessions.get(by.sessionId)?.session;
+
+    if (session === undefined) return yield* new NotFound({ what: "session", id: by.sessionId });
+
+    return { model: now, session };
+  });
+
+  const limitFor = (model: ReadModel, chain: ReadonlyArray<SessionId>) =>
+    Effect.map(deps.agentLimit, (limit) =>
+      scheduleLimitRefusal(deps.schedulesOf(model), chain, limit)
+    );
+
+  /** A create: an agent's needs the `schedule` Grant and may not exceed the agent. */
+  const admit = Effect.fnUntraced(function* (
+    input: Pick<ScheduleCreateInput, "workspaceId" | "target" | "message" | "rule" | "zone">,
+    by: Actor,
+    model: ReadModel
+  ) {
+    const rpc = "schedules.create";
+
+    if (by.kind === "user") return USER_OWNER;
+    const before = yield* agentCaller(by, rpc, model);
+    const refusal = scheduleTargetRefusal(model, before.session, input.workspaceId, input.target);
+
+    if (refusal !== null) return yield* refuse(rpc, refusal);
+    const limited = yield* limitFor(model, [...starterChain(model, before.session.id)]);
+
+    if (limited !== null) return yield* limited;
+    yield* deps.authorizeSessionAction(before.session.id, {
+      rpc,
+      detail: scheduleDescription(model, input),
+    });
+
+    // The Approval may have waited: settle the owner on the session as it is now.
+    const after = yield* agentCaller(by, rpc);
+
+    const again = scheduleTargetRefusal(
+      after.model,
+      after.session,
+      input.workspaceId,
+      input.target
+    );
+
+    if (again !== null) return yield* refuse(rpc, again);
+
+    return ownerOf(after.model, after.session);
+  });
+
+  /** change, pause, resume, cancel, run now; one the caller may not see is `ScheduleUnknown`. */
+  const authorize = Effect.fnUntraced(function* (
+    schedule: Schedule,
+    action: ScheduleAction,
+    by: Actor,
+    options: { readonly change?: ScheduleChange } = {}
+  ) {
+    const rpc = `schedules.${action}`;
+
+    if (by.kind === "user") return;
+    const unknown = new ScheduleUnknown({ id: schedule.id });
+
+    const { model, session } = yield* agentCaller(by, rpc).pipe(
+      Effect.catchTag("NotFound", () => Effect.fail(unknown))
+    );
+
+    if (!scheduleVisible(model, schedule, by)) return yield* unknown;
+    const refusal = actionRefusal(model, schedule, session, options.change);
+
+    if (refusal !== null) return yield* refuse(rpc, refusal);
+
+    if (action === "resume" && schedule.state !== "active") {
+      const limited = yield* limitFor(model, schedule.chain);
+
+      if (limited !== null) return yield* limited;
+    }
+
+    if (action === "pause" || action === "cancel") return;
+    yield* deps
+      .authorizeSessionAction(session.id, {
+        rpc,
+        detail: scheduleDescription(model, {
+          workspaceId: schedule.workspaceId,
+          message: options.change?.message ?? schedule.message,
+          rule: options.change?.rule ?? schedule.rule,
+          zone: options.change?.zone ?? schedule.zone,
+          target: options.change?.target ?? schedule.target,
+        }),
+      })
+      .pipe(Effect.catchTag("NotFound", () => Effect.fail(unknown)));
+  });
+
+  return {
+    admit,
+    authorize,
+    sees: (schedule: Schedule, by: Actor, model: ReadModel) => scheduleVisible(model, schedule, by),
+    check: (schedule: Schedule, model: ReadModel) => Effect.succeed(fireRefusal(model, schedule)),
+    /** Inside the commit: a create or resume that would pass the limit writes nothing. */
+    limitAtCommit: (
+      model: ReadModel,
+      admitted: Pick<ScheduleOwner, "chain" | "authority">,
+      _action: "create" | "resume"
+    ) =>
+      ScheduleAuthority.guards.Agent(admitted.authority)
+        ? Effect.runSync(limitFor(model, admitted.chain))
+        : null,
+  };
+};

@@ -3,6 +3,7 @@ import { NotGranted } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { Actor, ActorRequest } from "../transport/actor.ts";
 import { Engine } from "./Engine.ts";
+import { isScheduleRpc } from "./sessionGrantPolicy.ts";
 
 export const authorizeSessionActor = (
   actor: Extract<Actor, { kind: "agentSession" }>,
@@ -20,7 +21,8 @@ export const authorizeSessionActor = (
   if (
     request.rpc === "settings.set" ||
     request.rpc === "clientSettings.set" ||
-    request.rpc === "session.start"
+    request.rpc === "session.start" ||
+    isScheduleRpc(request.rpc)
   )
     return Effect.void;
 
