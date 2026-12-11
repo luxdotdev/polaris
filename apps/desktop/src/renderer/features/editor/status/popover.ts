@@ -163,5 +163,17 @@ export const sendPopover = (key: string, event: Parameters<typeof popovers.send>
 export const useLanguagePopover = (key: string) =>
   useSyncExternalStore(popovers.subscribe, () => popovers.get(key));
 
+/**
+ * The pill went away (another tab, its tab closed): the popover closes, a running action carries
+ * on closed, and a file with nothing left to do is forgotten, so coming back never reopens it.
+ */
+export const leaveLanguagePopover = (key: string) => {
+  popovers.send(key, { type: "close" });
+  popovers.forgetSettled(
+    (k) => k === key,
+    (s) => s.value === "closed"
+  );
+};
+
 /** Test teardown. */
 export const clearLanguagePopovers = () => popovers.clear();

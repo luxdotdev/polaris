@@ -17,7 +17,13 @@ import { runCardAction } from "./card/actions.ts";
 import { CompletionCard } from "./card/CompletionCard.tsx";
 import { useMemoryLine, useMetrics, useServerReport } from "./card/hooks.ts";
 import { gb } from "./card/managed.ts";
-import { type CardRunId, isCardOpen, sendCard, useCompletionCard } from "./card/machine.ts";
+import {
+  type CardRunId,
+  isCardOpen,
+  leaveCompletionCard,
+  sendCard,
+  useCompletionCard,
+} from "./card/machine.ts";
 import { completionCard, type CardAction } from "./card/model.ts";
 import { setHostPreferences, usePrediction, watchManaged } from "./store.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
@@ -51,6 +57,9 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
 
   const offer =
     host?.status.state === "connected" && !state.configured && inspection?.offer === true;
+
+  // Coming back to this Host's editor never finds the card still open.
+  useEffect(() => () => leaveCompletionCard(hostKey), [hostKey]);
 
   useEffect(() => {
     if (!offer || acknowledged.current) return;

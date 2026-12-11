@@ -123,4 +123,19 @@ describe("the language pill's popover across an action (05-8)", () => {
     expect(screen().getByTestId("language-popover").dataset.kind).not.toBe("crashed");
     expect(screen().queryByRole("alert")).toBeNull();
   });
+
+  test("a pill that went away while open comes back closed, its running Restart still landing", async () => {
+    mount();
+    fireEvent.click(pill());
+    fireEvent.click(screen().getByText("Restart TypeScript server"));
+    cleanup();
+    mount();
+
+    expect(screen().queryByTestId("language-popover")).toBeNull();
+    await act(async () => restart()?.answer(refused));
+    fireEvent.click(pill());
+
+    expect(screen().getByTestId("language-popover")).toBeTruthy();
+    expect(screen().queryByRole("alert")).toBeNull();
+  });
 });

@@ -113,4 +113,15 @@ describe("the Tab completion item and its card (05-5)", () => {
     expect(document.activeElement).toBe(editor);
     editor.remove();
   });
+
+  test("an item that went away while its card was open comes back closed", async () => {
+    ready();
+    mount();
+    fireEvent.click(item());
+    await waitFor(() => expect(card()).not.toBeNull());
+    cleanup();
+    mount();
+
+    expect(card()).toBeNull();
+  });
 });
