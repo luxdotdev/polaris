@@ -111,8 +111,12 @@ interface Write {
 
 type RecordEvent = EventFromLogic<typeof recordMachine>;
 
-export const recordStore: MachineStore<RecordSnapshot, RecordEvent, Write> =
-  createMachineStore(recordMachine);
+// SAFETY: the machine emits only `write` (its `schemas.emitted`); xstate types it as any event.
+export const recordStore = createMachineStore(recordMachine) as MachineStore<
+  RecordSnapshot,
+  RecordEvent,
+  Write
+>;
 
 export const recordKey = (hostKey: string, scope: SettingsScope) =>
   `${hostKey}\u0000${JSON.stringify(scope)}`;
