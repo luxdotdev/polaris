@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Attachment, AttachmentId } from "@polaris/protocol";
 import { combinations, forEveryCombination } from "@polaris/view-state/testing";
 import { type AttachmentStore, attachmentStore, type Picked, stagedIds } from "./attach.ts";
-import { AttachmentsView, attachmentsOf, attachmentsViewOf } from "./attachmentsView.ts";
+import { attachmentsOf, attachmentsViewOf } from "./attachmentsView.ts";
 
 const attachment = (name: string) =>
   Attachment.make({
@@ -82,25 +82,22 @@ describe("a composer's attachments, by place, Host and chips", () => {
     });
   });
 
-  test("Attach shows on a live Host that stages, and while away only beside chips it staged", () => {
-    forEveryCombination(
-      { place: DOMAINS.place, host: DOMAINS.host, stages: DOMAINS.stages },
-      (combination) => {
-        const tag = attachmentsViewOf(combination)._tag;
+  test("Attach is offered on a live Host that stages, and while away only beside chips", async () => {
+    for (const combination of combinations(DOMAINS)) {
+      const store = await storeHolding(combination.held);
+      const chips = store.chips();
+      const shown = attachmentsOf(attachmentsViewOf(combination), store, chips, () => undefined);
 
-        if (combination.place === "none") expect(tag).toBe("Off");
-        else if (combination.host === "away") expect(tag).toBe("Away");
-        else expect(tag).toBe(combination.stages ? "Ready" : "Off");
-      }
-    );
-  });
+      const offered =
+        combination.place === "set" &&
+        (combination.host === "away" ? chips.length > 0 : combination.stages);
 
-  test("a Host that goes away keeps the chips on screen; with none there is no Attach", async () => {
-    const held = await storeHolding("staged");
-    const empty = await storeHolding("none");
-    const away = AttachmentsView.Away();
+      expect({ ...combination, attach: shown.input !== null }).toEqual({
+        ...combination,
+        attach: offered,
+      });
 
-    expect(attachmentsOf(away, held, held.chips(), () => undefined).input?.chips).toHaveLength(1);
-    expect(attachmentsOf(away, empty, empty.chips(), () => undefined).input).toBeNull();
+      if (shown.input !== null) expect(shown.input.chips).toEqual(chips);
+    }
   });
 });

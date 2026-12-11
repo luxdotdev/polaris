@@ -275,18 +275,17 @@ export const reachOf = (host: HomeHost): HostReach => ({
   refused: host.followed.error !== null,
 });
 
-/** The first connected Host whose Daemon refused its feed, with the Daemon's words. */
-export interface Refusal {
-  readonly host: string;
-  readonly error: string;
-}
-
-export const refusalOf = (hosts: ReadonlyArray<HomeHost>): Refusal | null => {
+/**
+ * The first connected Host's refusal in the Daemon's words, named by its Host only when there are
+ * several, as `unreachableOf` does; null when no Host refused.
+ */
+export const refusalOf = (hosts: ReadonlyArray<HomeHost>): string | null => {
   const host = hosts.find((h) => h.connection === "connected" && h.followed.error !== null);
+  const error = host?.followed.error ?? null;
 
-  return host === undefined
-    ? null
-    : { host: shortHostName(host.name), error: host.followed.error ?? "" };
+  if (host === undefined || error === null) return null;
+
+  return hosts.length === 1 ? error : `${shortHostName(host.name)}: ${error}`;
 };
 
 const waiting = (host: HostReach) => host.connection === "connected" && !host.seen && !host.refused;

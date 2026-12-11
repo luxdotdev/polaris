@@ -28,7 +28,7 @@ import {
   type PermissionModeStore,
   usePermissionChoice,
 } from "./permissionModes.ts";
-import { StartView, startViewOf } from "./startView.ts";
+import { chosenOf, StartView, startViewOf } from "./startView.ts";
 import { type HarnessChoice, useHarnessChoice } from "./useHarnessChoice.ts";
 
 export interface NewSessionInput {
@@ -90,10 +90,12 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const draft = useDraft(target, input.draftStore);
   const choice = useHarnessChoice(api, host);
 
-  const chosen =
-    choice.load.kind === "loaded"
-      ? (choice.load.options.find((o) => o.kind === choice.harness) ?? null)
-      : null;
+  const chosen = chosenOf({
+    host,
+    load: choice.load,
+    loadedFor: choice.loadedFor,
+    harness: choice.harness,
+  });
 
   const permission = usePermissionChoice(host, chosen, input.permissionModeStore);
   const [newWorktree, setNewWorktree] = useState(false);

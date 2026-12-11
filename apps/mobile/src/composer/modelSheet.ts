@@ -14,12 +14,21 @@ import {
   type SessionId,
   type TurnId,
 } from "@polaris/protocol";
+import { Data } from "effect";
 import { PERMISSION_MODES, type PermissionOption } from "../newSession/model.ts";
 
-export type ModelChange =
-  | { readonly kind: "set" }
-  | { readonly kind: "fork" }
-  | { readonly kind: "blocked"; readonly reason: string };
+export type ModelChange = Data.TaggedEnum<{
+  /** `SetModel` between Turns. */
+  Set: Record<never, never>;
+  /** The Harness can't switch: a pick forks a new session. */
+  Fork: Record<never, never>;
+  /** The Host said how, and it can't happen now. */
+  Blocked: { readonly reason: string };
+  /** The Host hasn't said yet whether the Harness switches: asking, or the ask failed. */
+  Unchecked: { readonly reason: string };
+}>;
+
+export const ModelChange = Data.taggedEnum<ModelChange>();
 
 export interface ChangeContext {
   /** The Harness can switch Model mid-session (`HarnessModels.switchesModel`). */
@@ -33,18 +42,79 @@ export interface ChangeContext {
 export const modelChange = (ctx: ChangeContext): ModelChange => {
   if (ctx.switchesModel && ctx.capabilities.includes("session.set-model"))
     return ctx.turnInFlight
-      ? { kind: "blocked", reason: "Switch model once this turn ends" }
-      : { kind: "set" };
+      ? ModelChange.Blocked({ reason: "Switch model once this turn ends" })
+      : ModelChange.Set();
 
-  if (ctx.capabilities.includes("session.fork") && ctx.hasFinishedTurn) return { kind: "fork" };
+  if (ctx.capabilities.includes("session.fork") && ctx.hasFinishedTurn) return ModelChange.Fork();
 
-  return { kind: "blocked", reason: "This harness can't switch model in a session yet" };
+  return ModelChange.Blocked({ reason: "This harness can't switch model in a session yet" });
 };
 
-export const CHANGE_NOTES: Readonly<Record<ModelChange["kind"], string | null>> = {
-  set: "Applies from the next turn",
-  fork: "This harness can't switch model in a session; picking one forks a new session",
-  blocked: null,
+export const SET_NOTE = "Applies from the next turn";
+
+/** What a pick will do, for the note under the Models; null when no pick goes through. */
+export const changeNote = (change: ModelChange): string | null =>
+  ModelChange.$match(change, {
+    Set: () => SET_NOTE,
+    Fork: () => "This harness can't switch model in a session; picking one forks a new session",
+    Blocked: () => null,
+    Unchecked: () => null,
+  });
+
+/** Whether a Model or effort pick goes through: only a set or a fork does. */
+export const picks = (change: ModelChange): boolean =>
+  ModelChange.$match(change, {
+    Set: () => true,
+    Fork: () => true,
+    Blocked: () => false,
+    Unchecked: () => false,
+  });
+
+export type ModelSection = Data.TaggedEnum<{
+  /** The Models to pick from, and the one line under them. */
+  Models: {
+    readonly models: ReadonlyArray<Model>;
+    readonly locked: boolean;
+    readonly line: string | null;
+  };
+  /** The Host answered with no Models: the chip's words and that the Harness doesn't list them. */
+  Unlisted: { readonly line: string };
+  /** No Models yet and the Host hasn't answered: only that, never that it lists none. */
+  Unchecked: { readonly line: string };
+}>;
+
+export const ModelSection = Data.taggedEnum<ModelSection>();
+
+/** The sheet's Model section says one thing: its Models, that there are none, or that it's checking. */
+export const modelSectionOf = (input: {
+  readonly models: ReadonlyArray<Model>;
+  readonly change: ModelChange;
+  readonly note: string | null;
+  readonly label: string;
+}): ModelSection => {
+  const { models, change } = input;
+
+  const unlisted = () =>
+    ModelSection.Unlisted({ line: `${input.label} · this harness doesn't list its models` });
+
+  if (models.length > 0)
+    return ModelSection.Models({
+      models,
+      locked: !picks(change),
+      line: ModelChange.$match(change, {
+        Set: () => input.note,
+        Fork: () => input.note,
+        Blocked: ({ reason }) => reason,
+        Unchecked: ({ reason }) => reason,
+      }),
+    });
+
+  return ModelChange.$match(change, {
+    Set: unlisted,
+    Fork: unlisted,
+    Blocked: unlisted,
+    Unchecked: ({ reason }) => ModelSection.Unchecked({ line: reason }),
+  });
 };
 
 /** What Polaris sends when a Harness doesn't say a Model's default effort. */

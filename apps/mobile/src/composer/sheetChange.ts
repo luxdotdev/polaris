@@ -2,10 +2,10 @@
  * How a Model pick takes effect in the sheet, from what the Host has said of the Harness so far,
  * and the sheet's changes (SetModel, SetPermissionMode, ForkSession) sent at most one at a time.
  */
-import type { Capability, Command } from "@polaris/protocol";
+import type { Capability, Command, HarnessKind, Model } from "@polaris/protocol";
 import { createActionStore } from "@polaris/view-state";
 import { Option } from "effect";
-import { type ModelChange, modelChange } from "./modelSheet.ts";
+import { ModelChange, modelChange } from "./modelSheet.ts";
 
 /** Where the thread's `harness.models` ask is: only a reply says whether the Harness switches. */
 export type ModelsListing = "asking" | "failed" | "listed";
@@ -28,7 +28,39 @@ const UNKNOWN: Record<Exclude<ModelsListing, "listed">, string> = {
 export const sheetChangeOf = (input: SheetChangeInput): ModelChange =>
   input.listing === "listed"
     ? modelChange(input)
-    : { kind: "blocked", reason: UNKNOWN[input.listing] };
+    : ModelChange.Unchecked({ reason: UNKNOWN[input.listing] });
+
+/** One `harness.models` ask: a new Host, Harness, connection or reopen after a failure is another. */
+export interface ModelsAsk {
+  readonly hostId: string;
+  readonly harness: HarnessKind;
+  /** The connection's epoch: a reconnect asks again. */
+  readonly epoch: number;
+  /** Reopens after a failure, each asking again. */
+  readonly asks: number;
+}
+
+export interface ModelsAnswer {
+  readonly ask: ModelsAsk;
+  readonly listing: Exclude<ModelsListing, "asking">;
+  readonly models: ReadonlyArray<Model>;
+  readonly switchesModel: boolean;
+}
+
+export interface ModelsShown {
+  readonly listing: ModelsListing;
+  readonly models: ReadonlyArray<Model>;
+  readonly switchesModel: boolean;
+}
+
+const ASKING: ModelsShown = { listing: "asking", models: [], switchesModel: false };
+
+const sameAsk = (a: ModelsAsk, b: ModelsAsk) =>
+  a.hostId === b.hostId && a.harness === b.harness && a.epoch === b.epoch && a.asks === b.asks;
+
+/** An answer holds only for the ask it answers; any other ask reads as asking until it lands. */
+export const listingOf = (answer: ModelsAnswer | null, ask: ModelsAsk): ModelsShown =>
+  answer !== null && sameAsk(answer.ask, ask) ? answer : ASKING;
 
 export const CHANGE_FAILED = "Couldn't change it. Try again.";
 

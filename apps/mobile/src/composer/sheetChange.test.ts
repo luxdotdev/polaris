@@ -1,26 +1,50 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Command, SessionId, TurnId } from "@polaris/protocol";
+import {
+  type Capability,
+  type Command,
+  Model,
+  ModelId,
+  SessionId,
+  TurnId,
+} from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { forkCommand } from "./modelSheet.ts";
-import { runChange, sheetChangeOf, sheetChanges } from "./sheetChange.ts";
+import { forkCommand, ModelChange } from "./modelSheet.ts";
+import {
+  listingOf,
+  type ModelsAnswer,
+  type ModelsAsk,
+  runChange,
+  sheetChangeOf,
+  sheetChanges,
+} from "./sheetChange.ts";
+
+const CAPABILITIES: ReadonlyArray<ReadonlyArray<Capability>> = [
+  ["session.set-model", "session.fork"],
+  ["session.fork"],
+  ["session.set-model"],
+  [],
+];
 
 describe("how a Model pick takes effect", () => {
-  test("it forks only once the Host has said this Harness can't switch", () => {
+  test("each change is reached exactly when the Host's answer and the session allow it", () => {
     forEveryCombination(
       {
         listing: ["asking", "failed", "listed"],
         switchesModel: [false, true],
-        capabilities: [["session.set-model", "session.fork"], ["session.fork"], []],
+        capabilities: CAPABILITIES,
         turnInFlight: [false, true],
         hasFinishedTurn: [false, true],
       },
       (input) => {
-        const change = sheetChangeOf(input);
+        const tag = sheetChangeOf(input)._tag;
+        const listed = input.listing === "listed";
+        const switches = input.switchesModel && input.capabilities.includes("session.set-model");
+        const forks = input.capabilities.includes("session.fork") && input.hasFinishedTurn;
 
-        if (change.kind === "fork") expect(input.listing).toBe("listed");
-
-        if (change.kind === "set")
-          expect([input.listing, input.switchesModel]).toEqual(["listed", true]);
+        expect(tag === "Unchecked").toBe(!listed);
+        expect(tag === "Set").toBe(listed && switches && !input.turnInFlight);
+        expect(tag === "Fork").toBe(listed && !switches && forks);
+        expect(tag === "Blocked").toBe(listed && (switches ? input.turnInFlight : !forks));
       }
     );
   });
@@ -35,11 +59,57 @@ describe("how a Model pick takes effect", () => {
         hasFinishedTurn: true,
       });
 
-    expect(shown("asking")).toEqual({ kind: "blocked", reason: "Checking this harness's models…" });
-    expect(shown("failed")).toEqual({
-      kind: "blocked",
-      reason: "Couldn't check this harness's models. Reopen to try again.",
-    });
+    expect(shown("asking")).toEqual(
+      ModelChange.Unchecked({ reason: "Checking this harness's models…" })
+    );
+    expect(shown("failed")).toEqual(
+      ModelChange.Unchecked({
+        reason: "Couldn't check this harness's models. Reopen to try again.",
+      })
+    );
+  });
+});
+
+describe("which ask the Models answer", () => {
+  const ASK: ModelsAsk = { hostId: "h-1", harness: "claude", epoch: 3, asks: 0 };
+
+  const OPUS = new Model({
+    id: ModelId.make("opus"),
+    name: "Opus 5.5",
+    description: null,
+    efforts: [],
+    defaultEffort: null,
+    isDefault: true,
+  });
+
+  test("an answer shows only for its own ask: another Host, Harness, connection or reopen asks again", () => {
+    forEveryCombination(
+      {
+        listing: ["listed", "failed"],
+        hostId: ["h-1", "h-2"],
+        harness: ["claude", "codex"],
+        epoch: [3, 4],
+        asks: [0, 1],
+      },
+      ({ listing, ...now }) => {
+        const answer: ModelsAnswer = { ask: ASK, listing, models: [OPUS], switchesModel: true };
+        const { listing: shownListing, models, switchesModel } = listingOf(answer, now);
+        const shown = { listing: shownListing, models, switchesModel };
+
+        const same =
+          now.hostId === "h-1" && now.harness === "claude" && now.epoch === 3 && now.asks === 0;
+
+        expect(shown).toEqual(
+          same
+            ? { listing, models: [OPUS], switchesModel: true }
+            : { listing: "asking", models: [], switchesModel: false }
+        );
+      }
+    );
+  });
+
+  test("before any answer, the sheet is asking", () => {
+    expect(listingOf(null, ASK).listing).toBe("asking");
   });
 });
 
