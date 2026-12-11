@@ -132,6 +132,22 @@ export const Question = (props: QuestionProps) => {
   );
 };
 
+/**
+ * A question that closed takes its answer with it, sent or not: wherever a Constellation's
+ * questions show (the Lead's dock, Mission Control's Task preview).
+ */
+export const useForgetClosedQuestions = (hostKey: string, record: ConstellationRecord) => {
+  const constellationId = record.constellation.id;
+
+  const open = leadQuestions(record.constellation)
+    .map((q) => questionKey(hostKey, constellationId, q.attemptId, q.question.id))
+    .join("\n");
+
+  useEffect(() => {
+    forgetClosedQuestions(hostKey, constellationId, new Set(open.split("\n")));
+  }, [hostKey, constellationId, open]);
+};
+
 /** The dock: nothing while no question to the user is open. */
 export const LeadQuestions = ({
   hostKey,
@@ -141,16 +157,8 @@ export const LeadQuestions = ({
   readonly record: ConstellationRecord;
 }) => {
   const asked = leadQuestions(record.constellation);
-  const constellationId = record.constellation.id;
 
-  const open = asked
-    .map((q) => questionKey(hostKey, constellationId, q.attemptId, q.question.id))
-    .join("\n");
-
-  // A question that closed takes its answer with it, sent or not.
-  useEffect(() => {
-    forgetClosedQuestions(hostKey, constellationId, new Set(open.split("\n")));
-  }, [hostKey, constellationId, open]);
+  useForgetClosedQuestions(hostKey, record);
 
   if (asked.length === 0) return null;
 

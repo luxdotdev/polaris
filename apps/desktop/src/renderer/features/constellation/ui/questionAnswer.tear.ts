@@ -33,6 +33,8 @@ type Act =
   | { readonly op: "type"; readonly key: Key; readonly text: string }
   | { readonly op: "cancel"; readonly key: Key }
   | { readonly op: "submit"; readonly key: Key }
+  /** A send whose task throws before its Promise (`throw`) or rejects (`reject`). */
+  | { readonly op: "broken"; readonly key: Key; readonly how: "throw" | "reject" }
   | { readonly op: "answer"; readonly index: number; readonly ok: boolean }
   | { readonly op: "close"; readonly key: Key };
 
@@ -45,6 +47,7 @@ type Reply =
       readonly ok: boolean;
       readonly kept: boolean;
     }
+  | { readonly kind: "broke"; readonly key: Key; readonly ran: boolean }
   | { readonly kind: "other"; readonly act: Act };
 
 interface SnapEntry {
@@ -80,6 +83,21 @@ const submit = (app: App, key: Key): Reply => {
   return { kind: "submitted", key, call };
 };
 
+/** A send whose task breaks: it throws before returning its Promise, or its Promise rejects. */
+const broken = (app: App, key: Key, how: "throw" | "reject"): Reply => {
+  let ran = false;
+
+  void app.store.submit(key, () => {
+    ran = true;
+
+    if (how === "throw") throw new Error("bridge gone");
+
+    return Promise.reject(new Error("refused"));
+  });
+
+  return { kind: "broke", key, ran };
+};
+
 const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
   const [call] = app.calls.splice(index, 1);
 
@@ -98,6 +116,8 @@ const questionHost = host<App, Act, Reply, Snap>({
         return submit(app, a.key);
       case "answer":
         return answer(app, a.index, a.ok);
+      case "broken":
+        return broken(app, a.key, a.how);
       case "open":
         app.store.open(a.key);
         break;
@@ -139,6 +159,8 @@ interface Expected {
   state: "asked" | "answering" | "sending" | "sent";
   text: string;
   live: number | null;
+  /** A broken send in flight: it settles as a refusal before the round's check. */
+  broken?: true;
 }
 
 interface State {
@@ -149,8 +171,12 @@ interface State {
 
 const asked = (): Expected => ({ state: "asked", text: "", live: null });
 
+/** A broken send never stays sending: by the round's end it is back to answering, text kept. */
+const settled = (r: Expected): Expected =>
+  r.broken === true ? { state: "answering", text: r.text, live: null } : r;
+
 const applyAct = (records: Record<Key, Expected>, a: Act) => {
-  if (a.op === "answer" || a.op === "submit") return;
+  if (a.op === "answer" || a.op === "submit" || a.op === "broken") return;
   const r = records[a.key];
 
   if (a.op === "close") records[a.key] = asked();
@@ -169,6 +195,16 @@ const applyReply = (state: State, r: Reply) => {
     expect(r.call !== null, `submit-runs-iff-text-and-answering:${r.key}`).toEqual(may);
 
     if (r.call !== null) state.records[r.key] = { ...prev, state: "sending", live: r.call };
+
+    return;
+  }
+
+  if (r.kind === "broke") {
+    const may = prev.state === "answering" && prev.text.trim() !== "";
+
+    expect(r.ran, `broken-send-runs-iff-text-and-answering:${r.key}`).toEqual(may);
+
+    if (r.ran) state.records[r.key] = { ...prev, state: "sending", live: null, broken: true };
 
     return;
   }
@@ -197,6 +233,8 @@ export default test<Act, State, { questions: typeof questionHost }>({
       ...TEXTS.map((text) => choice<Act>({ op: "type", key, text }, 2)),
       choice<Act>({ op: "cancel", key }, 2),
       choice<Act>({ op: "submit", key }, 3),
+      choice<Act>({ op: "broken", key, how: "throw" }),
+      choice<Act>({ op: "broken", key, how: "reject" }),
       choice<Act>({ op: "close", key }),
     ]);
 
@@ -211,6 +249,8 @@ export default test<Act, State, { questions: typeof questionHost }>({
     if (w.state.roundStep !== w.step) {
       w.state.roundStep = w.step;
       w.state.closedThisRound = {};
+
+      for (const key of KEYS) w.state.records[key] = settled(w.state.records[key]);
     }
 
     if (a.op === "close") w.state.closedThisRound[a.key] = true;
@@ -224,7 +264,7 @@ export default test<Act, State, { questions: typeof questionHost }>({
     const snap = w.snapshots.questions;
 
     for (const key of KEYS) {
-      const { live: _live, ...expected } = w.state.records[key];
+      const { live: _live, broken: _broken, ...expected } = settled(w.state.records[key]);
 
       expect(snap.states[key], `store-matches-model:${key}`).toEqual(expected);
 

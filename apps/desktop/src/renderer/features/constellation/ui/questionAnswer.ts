@@ -83,6 +83,15 @@ export interface QuestionAnswerStore extends Pick<
   ) => Promise<Option.Option<boolean>>;
 }
 
+/** The task's answer; a throw, before or after its Promise, is a refusal, never a stuck send. */
+const settle = async (task: () => Promise<boolean>) => {
+  try {
+    return await task();
+  } catch {
+    return false;
+  }
+};
+
 export const createQuestionAnswerStore = (): QuestionAnswerStore => {
   const store = createMachineStore(questionAnswerMachine);
   let tokens = 0;
@@ -91,7 +100,7 @@ export const createQuestionAnswerStore = (): QuestionAnswerStore => {
     const token = ++tokens;
 
     if (!store.send(key, { type: "submit", token })) return Option.none();
-    const sent = await task(store.get(key).context.text.trim()).catch(() => false);
+    const sent = await settle(() => task(store.get(key).context.text.trim()));
     const kept = store.send(key, { type: sent ? "succeed" : "fail", token });
 
     return kept ? Option.some(sent) : Option.none();

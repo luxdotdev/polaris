@@ -8,7 +8,12 @@ import {
   LEAD_QUESTION_ATTEMPT_ID,
   OpenQuestion,
 } from "@polaris/protocol";
-import { type AnswerInput, installConstellationClient, type Outcome } from "../client.ts";
+import {
+  type AnswerInput,
+  installConstellationClient,
+  ipcConstellationClient,
+  type Outcome,
+} from "../client.ts";
 import { B1_QUESTION, C1 } from "../../sessions/preview/fixtures.ts";
 import { startedRecord } from "../model/fold.ts";
 import { questionAnswers } from "./questionAnswer.ts";
@@ -44,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   questionAnswers.clear();
+  installConstellationClient(ipcConstellationClient);
 });
 
 const B2_TO_LEAD = new OpenQuestion({

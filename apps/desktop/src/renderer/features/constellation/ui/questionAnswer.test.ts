@@ -1,7 +1,9 @@
 import { walkMachine } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import { isUnhandled, transition } from "xstate";
+import { Option } from "effect";
 import {
+  createQuestionAnswerStore,
   QUESTION_ANSWER_STATES,
   type QuestionAnswerEvent,
   questionAnswerMachine,
@@ -71,5 +73,29 @@ describe("questionAnswerMachine graph walk (02-8)", () => {
     for (const edge of walk.edges)
       if (edge.nextState.value === "sending" && edge.state.value !== "sending")
         expect(edge.state.context.text.trim()).not.toBe("");
+  });
+});
+
+describe("a send whose task breaks (02-8)", () => {
+  test.each([
+    [
+      "throws before its Promise",
+      () => {
+        throw new Error("bridge gone");
+      },
+    ],
+    ["rejects", () => Promise.reject(new Error("refused"))],
+  ] as const)("one that %s is a refusal: back to answering with the text", async (_, task) => {
+    const store = createQuestionAnswerStore();
+
+    store.open("q");
+    store.type("q", "Yes");
+    const result = await store.submit("q", task);
+
+    expect([result, store.get("q").value, store.get("q").context.text]).toEqual([
+      Option.some(false),
+      "answering",
+      "Yes",
+    ]);
   });
 });

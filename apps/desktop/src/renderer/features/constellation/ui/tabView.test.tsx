@@ -4,7 +4,7 @@ import "../../../app/slots.tsx";
 import { AgentSession, type SessionId, SessionStreamItem } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
@@ -56,7 +56,7 @@ const FocusedTask = ({ hostKey }: { readonly hostKey: string }) => (
 );
 
 /** A Lead's Output on its Constellation tab, and the sidebar's read of its focused Task. */
-const mount = () => {
+const mount = (shown: ConstellationRecord = record) => {
   hosts += 1;
   const hostKey = `focus-host-${hosts}`;
   key = leadKey(hostKey, sessionId);
@@ -76,7 +76,7 @@ const mount = () => {
     ...initialState,
     hosts: [view],
     constellations: {
-      [hostKey]: { ...emptyConstellations, byId: new Map([[record.constellation.id, record]]) },
+      [hostKey]: { ...emptyConstellations, byId: new Map([[shown.constellation.id, shown]]) },
     },
     sessions: { [sessionKey(hostKey, sessionId)]: applySessionItem(emptySessionModel, snapshot) },
   }));
@@ -108,15 +108,20 @@ const mount = () => {
     sidebar: screen.getByTestId("focused-task").textContent,
   });
 
-  return { hostKey, focus, read };
+  return { hostKey, focus, read, screen };
 };
 
-const OURS = { message: true, sidebar: TASK };
+interface Read {
+  readonly message: boolean;
+  readonly sidebar: string;
+}
 
-const NONE = { message: false, sidebar: "none" };
+const OURS: Read = { message: true, sidebar: TASK };
+
+const NONE: Read = { message: false, sidebar: "none" };
 
 describe("a focus reaches only the Constellation it was set on (02-5)", () => {
-  test.each<[string, Focus | null, typeof OURS]>([
+  test.each<[string, Focus | null, Read]>([
     ["on the one shown", { kind: "task", taskId: TASK, constellationId: SHOWN }, OURS],
     ["on whichever shows", { kind: "task", taskId: TASK }, OURS],
     ["on another of the Lead's", { kind: "task", taskId: TASK, constellationId: "c-other" }, NONE],
@@ -152,5 +157,70 @@ describe("a focus reaches only the Constellation it was set on (02-5)", () => {
       })
     );
     expect(leadUi(key).selected).toBe(`task:${TASK}`);
+  });
+});
+
+const SIZES = { offsetWidth: 640, offsetHeight: 720, clientHeight: 720 } as const;
+
+const originals = Object.keys(SIZES).map(
+  (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const
+);
+
+describe("the rail's marks (02-6)", () => {
+  // happy-dom has no layout: give the rail the pane its virtualizer measures.
+  beforeAll(() => {
+    for (const [name, size] of Object.entries(SIZES))
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => size });
+  });
+
+  afterAll(() => {
+    for (const [name, descriptor] of originals)
+      if (descriptor === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
+      else Object.defineProperty(HTMLElement.prototype, name, descriptor);
+  });
+
+  test("one row is current, the selection; a focus on another keeps only its lighter fill", () => {
+    const lead = mount();
+
+    act(() => patchLeadUi(key, () => ({ selected: "task:A1" })));
+    lead.focus({ kind: "task", taskId: "B1", constellationId: SHOWN });
+
+    const current = lead.screen.container.querySelectorAll(
+      '[role="listitem"][aria-current="true"]'
+    );
+
+    expect([...current].map((row) => row.textContent?.includes("A1"))).toEqual([true]);
+  });
+
+  test.each([
+    ["on the one shown marks its row", SHOWN, [true]],
+    ["on another of the Lead's marks none", "c-other", []],
+  ])("with nothing selected, a focus %s", (_, constellationId, marked) => {
+    const lead = mount();
+
+    lead.focus({ kind: "task", taskId: "B1", constellationId });
+
+    const current = lead.screen.container.querySelectorAll(
+      '[role="listitem"][aria-current="true"]'
+    );
+
+    expect([...current].map((row) => row.textContent?.includes("B1"))).toEqual(marked);
+  });
+});
+
+describe("the header's progress and Stats (02-6)", () => {
+  const shown = (tasks: ConstellationRecord["constellation"]["tasks"]) =>
+    mount({ ...record, constellation: { ...record.constellation, tasks } }).screen;
+
+  test.each([
+    ["with Tasks", record.constellation.tasks, true],
+    ["with nothing mapped yet", [], false],
+  ] as const)("a Constellation %s", (_, tasks, progress) => {
+    const screen = shown(tasks);
+
+    expect([
+      screen.queryByTestId("progress-strip") !== null,
+      screen.queryByTestId("constellation-stats") !== null,
+    ]).toEqual([progress, progress]);
   });
 });

@@ -333,18 +333,21 @@ const RailHead = ({
   readonly hostKey: string;
   readonly record: ConstellationRecord;
 }) =>
-  TabBody.$is("Rail")(body) ? (
-    <>
-      {body.card ? (
-        <div ref={cardRef} className="pt-0.5 pb-2">
-          <CompletionCard hostKey={hostKey} record={record} />
-        </div>
-      ) : null}
-      {body.nothingMatches ? (
-        <p className="text-body text-text-subtle px-3 py-6 text-center">No tasks match</p>
-      ) : null}
-    </>
-  ) : null;
+  TabBody.$match(body, {
+    NoTasks: () => null,
+    Rail: ({ card, nothingMatches }) => (
+      <>
+        {card ? (
+          <div ref={cardRef} className="pt-0.5 pb-2">
+            <CompletionCard hostKey={hostKey} record={record} />
+          </div>
+        ) : null}
+        {nothingMatches ? (
+          <p className="text-body text-text-subtle px-3 py-6 text-center">No tasks match</p>
+        ) : null}
+      </>
+    ),
+  });
 
 export const ConstellationTab = (props: ConstellationTabProps) => {
   const { hostKey, record } = props;
@@ -381,7 +384,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const marks = railMarks(ui.selected, focusedRowKey(ui.focus, c.id));
 
   const body = bodyOf(record, ui, rows.length);
-  const card = TabBody.$is("Rail")(body) && body.card;
+  const card = TabBody.$match(body, { NoTasks: () => false, Rail: ({ card: shown }) => shown });
   const above = card ? cardHeight : 0;
 
   const virtualizer = useVirtualizer({
@@ -513,81 +516,85 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
           inputRef={filterRef}
         />
       ) : null}
-      {TabBody.$is("NoTasks")(body) ? (
-        <Empty
-          onAdd={
-            allowed.message
-              ? () => setDraft(newDraft("Add a task", "conversation", "Add a task: "))
-              : null
-          }
-        />
-      ) : (
-        <div
-          ref={scrollRef}
-          role="list"
-          aria-label="Tasks"
-          tabIndex={0}
-          onKeyDown={onKeyDown}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-1"
-          style={laneStyle(laneWidth(rail.ids, LANE_MAX.tab))}
-          data-testid="constellation-rail"
-        >
-          <RailHead body={body} cardRef={cardRef} hostKey={hostKey} record={record} />
-          <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((item) => {
-              const row = rows[item.index];
+      {TabBody.$match(body, {
+        NoTasks: () => (
+          <Empty
+            onAdd={
+              allowed.message
+                ? () => setDraft(newDraft("Add a task", "conversation", "Add a task: "))
+                : null
+            }
+          />
+        ),
+        Rail: () => (
+          <div
+            ref={scrollRef}
+            role="list"
+            aria-label="Tasks"
+            tabIndex={0}
+            onKeyDown={onKeyDown}
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-1"
+            style={laneStyle(laneWidth(rail.ids, LANE_MAX.tab))}
+            data-testid="constellation-rail"
+          >
+            <RailHead body={body} cardRef={cardRef} hostKey={hostKey} record={record} />
+            <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+              {virtualizer.getVirtualItems().map((item) => {
+                const row = rows[item.index];
 
-              if (row === undefined) return null;
-              const selected = row.key === marks.current;
-              const focused = row.key === marks.focused;
-              const well = rail.wells.get(row.key);
+                if (row === undefined) return null;
+                const selected = row.key === marks.current;
+                const focused = row.key === marks.focused;
+                const well = rail.wells.get(row.key);
 
-              const body = (
-                <div
-                  role="listitem"
-                  aria-current={selected ? "true" : undefined}
-                  data-selected={selected ? "" : undefined}
-                  className={cn(
-                    "group/row rounded-row relative",
-                    selected && "bg-fill-selected/60",
-                    focused && "bg-fill-selected/30",
-                    row.kind === "task" && "hover:bg-fill-hover/60"
-                  )}
-                  onClick={(e) => {
-                    if (e.target instanceof Element && e.target.closest("button") !== null) return;
-                    patchLeadUi(actions.key, () => ({ selected: row.key }));
+                const body = (
+                  <div
+                    role="listitem"
+                    aria-current={selected ? "true" : undefined}
+                    data-selected={selected ? "" : undefined}
+                    className={cn(
+                      "group/row rounded-row relative",
+                      selected && "bg-fill-selected/60",
+                      focused && "bg-fill-selected/30",
+                      row.kind === "task" && "hover:bg-fill-hover/60"
+                    )}
+                    onClick={(e) => {
+                      if (e.target instanceof Element && e.target.closest("button") !== null)
+                        return;
+                      patchLeadUi(actions.key, () => ({ selected: row.key }));
 
-                    // A Navigator's click only selects: its Logbook tab follows the selection.
-                    if (row.kind === "task" && allowed.lead) actions.focus(row);
-                  }}
-                >
-                  {well === undefined ? null : <LoopWell part={well} step={step} />}
-                  <RowView row={row} on={handlers} large={rail.large} step={step} />
-                </div>
-              );
+                      // A Navigator's click only selects: its Logbook tab follows the selection.
+                      if (row.kind === "task" && allowed.lead) actions.focus(row);
+                    }}
+                  >
+                    {well === undefined ? null : <LoopWell part={well} step={step} />}
+                    <RowView row={row} on={handlers} large={rail.large} step={step} />
+                  </div>
+                );
 
-              return (
-                <div
-                  key={item.key}
-                  ref={virtualizer.measureElement}
-                  data-index={item.index}
-                  className="absolute top-0 left-0 w-full"
-                  style={{ transform: `translateY(${item.start - above}px)` }}
-                >
-                  {row.kind === "task" && row.attempt !== null ? (
-                    <ContextMenu>
-                      <ContextMenuTrigger asChild>{body}</ContextMenuTrigger>
-                      <RowContextMenu row={row} on={actions.menu} allowed={allowed} />
-                    </ContextMenu>
-                  ) : (
-                    body
-                  )}
-                </div>
-              );
-            })}
+                return (
+                  <div
+                    key={item.key}
+                    ref={virtualizer.measureElement}
+                    data-index={item.index}
+                    className="absolute top-0 left-0 w-full"
+                    style={{ transform: `translateY(${item.start - above}px)` }}
+                  >
+                    {row.kind === "task" && row.attempt !== null ? (
+                      <ContextMenu>
+                        <ContextMenuTrigger asChild>{body}</ContextMenuTrigger>
+                        <RowContextMenu row={row} on={actions.menu} allowed={allowed} />
+                      </ContextMenu>
+                    ) : (
+                      body
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        ),
+      })}
       <KeyHints
         loops={(c.loops ?? []).length > 0}
         enter={allowed.lead ? "focus" : "logbook"}

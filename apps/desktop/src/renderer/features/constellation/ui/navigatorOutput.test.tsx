@@ -35,11 +35,17 @@ import { WorkerFocus } from "./focus.tsx";
 import { ConstellationMessage, ConstellationOutput } from "./slots.tsx";
 import { draftAbout, draftKey, leadKey, leadUi, patchLeadUi } from "../state.ts";
 import { showLeadTab } from "../leadTab.ts";
-import { installConstellationClient, type MessageInput, type Outcome } from "../client.ts";
+import {
+  installConstellationClient,
+  ipcConstellationClient,
+  type MessageInput,
+  type Outcome,
+} from "../client.ts";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  installConstellationClient(ipcConstellationClient);
 });
 
 const NAVIGATOR = SessionId.make("navigator");
@@ -79,6 +85,9 @@ const mount = (viewer: SessionId, record: ConstellationRecord, extra: ReactNode 
   hosts += 1;
   const hostKey = `navigator-host-${hosts}`;
   const bridge = installFakeBridge();
+
+  // The completion card's stats stay Reading: an answer landing after the test is outside act.
+  bridge.answer("constellation.stats", () => new Promise(() => undefined));
   const lead = agentSession(LEAD, Starter.cases.AgentSession.make({ sessionId: NAVIGATOR }));
 
   const snapshot = SessionStreamItem.cases.Snapshot.make({
