@@ -9,6 +9,7 @@ import {
   DomainEvent,
   SessionId,
   TurnId,
+  VulnerabilityCheckout,
   Workspace,
   Worktree,
 } from "@polaris/protocol";
@@ -131,9 +132,12 @@ const toolsOf = (service: typeof Vulnerabilities.Service) => (sessionId: Session
     });
 };
 
-const stored = Effect.flatMap(EventStore, (store) => store.model).pipe(
-  Effect.map((model) => model.vulnerabilities.get(WS)?.vulnerabilities)
-);
+const stored = Effect.gen(function* () {
+  const service = yield* Vulnerabilities;
+  const all = yield* service.selected(WS, VulnerabilityCheckout.cases.All.make({}));
+
+  return all.book.vulnerabilities;
+});
 
 const run = <A, E>(program: Effect.Effect<A, E, EventStore | Vulnerabilities>) =>
   Effect.runPromise(program.pipe(Effect.provide(layerAt(":memory:"))));
@@ -228,7 +232,7 @@ test("the Lead reads a settled Round's record in its pair's Worktree and fixes i
       expect(read.text).toContain("V-1 is in Worktree");
       expect(all.text).toContain("Published finding");
       expect(fixed).toMatchObject({ error: false });
-      expect((yield* stored)?.get(v(1))?.fixes.at(-1)?.note).toBe(FIX.note);
+      expect((yield* stored).get(v(1))?.fixes.at(-1)?.note).toBe(FIX.note);
     })
   ));
 
@@ -241,6 +245,6 @@ test("ENG-1349: a fix worker records a fix on a settled Round's record while the
 
       expect(fixed.text).not.toContain("E-SWEEP-INDEPENDENT");
       expect(fixed).toMatchObject({ error: false });
-      expect((yield* stored)?.get(v(1))?.fixes.at(-1)?.note).toBe(FIX.note);
+      expect((yield* stored).get(v(1))?.fixes.at(-1)?.note).toBe(FIX.note);
     })
   ));
