@@ -218,3 +218,10 @@ test("an endpoint saved stays saved when checking the Host again fails", async (
   await waitFor(() => expect(url).toHaveProperty("value", ""));
   expect(fake.sent("prediction.clientEndpoints.set")).toHaveLength(1);
 });
+
+test("each time the card opens it reads this machine's settings, whatever opened it before", async () => {
+  render(<TabCompletion hosts={hosts} />);
+
+  await waitFor(() => expect(fake.sent("prediction.enabled.get")).toHaveLength(1));
+  expect(fake.sent("prediction.clientEndpoints.get")).toHaveLength(1);
+});

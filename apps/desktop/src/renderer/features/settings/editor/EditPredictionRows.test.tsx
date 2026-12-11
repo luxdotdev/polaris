@@ -7,6 +7,7 @@ import {
   predictionPreferenceView,
 } from "../../../../shared/predictionPlacement.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
 import { predictionStore, resetPredictionStore } from "../../editor/prediction/store.ts";
 import { ClearHistoryRow, EditPredictionRows } from "./EditPredictionRows.tsx";
@@ -43,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  standInBridge(null);
   resetPredictionStore();
 });
 
