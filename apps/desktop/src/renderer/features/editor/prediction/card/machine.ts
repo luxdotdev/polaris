@@ -102,5 +102,17 @@ export const sendCard = (hostKey: string, event: Parameters<typeof cards.send>[1
 export const useCompletionCard = (hostKey: string) =>
   useSyncExternalStore(cards.subscribe, () => cards.get(hostKey));
 
+/**
+ * The item went away (another Host, the editor closed): the card closes, a running action carries
+ * on closed, and a Host with nothing left to do is forgotten, so coming back never reopens it.
+ */
+export const leaveCompletionCard = (hostKey: string) => {
+  cards.send(hostKey, { type: "close" });
+  cards.forgetSettled(
+    (k) => k === hostKey,
+    (s) => s.value === "closed"
+  );
+};
+
 /** Test teardown. */
 export const clearCompletionCards = () => cards.clear();

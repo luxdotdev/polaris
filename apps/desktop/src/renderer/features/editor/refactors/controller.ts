@@ -15,6 +15,8 @@ export interface RefactorState {
   readonly error: string | null;
   /** The Host was unreachable when `error` happened, so trying again may work. */
   readonly errorWhileAway: boolean;
+  /** Loading recovery failed: the strip says so, never the preview, whose Accept it doesn't touch. */
+  readonly restoreError: string | null;
 }
 
 export { needsUser } from "./lifetime.ts";
@@ -38,6 +40,7 @@ export class RefactorController {
       phase: IDLE,
       error: null,
       errorWhileAway: false,
+      restoreError: null,
     }));
   }
 
@@ -162,7 +165,7 @@ export class RefactorController {
   /** Clears a failure the recovery strip shows; nothing on the Host changes. */
   dismissError() {
     if (!isBusy(this.state.getState().phase))
-      this.state.setState({ error: null, errorWhileAway: false });
+      this.state.setState({ error: null, errorWhileAway: false, restoreError: null });
   }
 
   status() {
@@ -181,14 +184,14 @@ export class RefactorController {
 
   /** Loads what still needs the user; anything the user starts meanwhile wins over its answer. */
   async restore() {
-    const attempt = this.begin("restore", { group: null });
+    const attempt = this.begin("restore", { group: null, restoreError: null });
 
     if (attempt === null) return;
 
     try {
       this.settle(attempt, { group: await this.restored() });
     } catch (cause) {
-      this.failed(attempt, cause);
+      this.settle(attempt, { restoreError: message(cause) });
       throw cause;
     }
   }

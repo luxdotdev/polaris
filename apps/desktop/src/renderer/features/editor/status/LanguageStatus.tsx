@@ -24,7 +24,13 @@ import { openLanguageLog } from "../intents/languageLog.ts";
 import "./intent.ts";
 import type { InstallCommand, Mark, StatusAction, StatusView } from "./model.ts";
 import { ActionRows, FactRow, Section } from "./cardParts.tsx";
-import { noteOf, PopoverNoteView, sendPopover, useLanguagePopover } from "./popover.ts";
+import {
+  leaveLanguagePopover,
+  noteOf,
+  PopoverNoteView,
+  sendPopover,
+  useLanguagePopover,
+} from "./popover.ts";
 
 export const PillMark = ({ mark }: { readonly mark: Mark }) =>
   mark === "none" ? null : (
@@ -248,6 +254,10 @@ export const LanguageStatus = ({
     popover.context.running === null ? null : { id: popover.context.running.id };
 
   const titleId = useId();
+
+  // Coming back to this file (or its tab reopened) never finds the popover still open.
+  useEffect(() => () => leaveLanguagePopover(key), [key]);
+
   const view = useLanguageStatus(hostKey, workspaceId, path, language);
   const trust = useTrustStatus(key);
   const { openSettings } = useShellActions();

@@ -1,6 +1,6 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { Predicate } from "effect";
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { PanelView, panelViewOf } from "./panelView.ts";
 import {
   LanguagePanelState,
@@ -80,52 +80,62 @@ test("the tooling's reason is the line a waiting query shows", () => {
 
 const ACTIONS = ["edited", "tooling", "same providers", "answer"] as const;
 
-const apply = (action: (typeof ACTIONS)[number], tooling: LanguageTooling) => {
+type Action = (typeof ACTIONS)[number];
+
+const apply = (action: Action, tooling: LanguageTooling) => {
   if (action === "edited") panelEdited("a");
   else if (action === "tooling") setTooling("a", tooling);
   else if (action === "same providers") setTooling("a", tooling, true);
   else panelRows("a", ROWS);
 };
 
-test("each writer leaves the panel in a state it can leave", () => {
+const QUERY = new Set(["loading", "waiting", "answered", "stale"]);
+
+/** What each writer should leave, from what was there before. */
+const expectedPanel = (panel: string, rows: boolean, action: Action): LanguagePanelState => {
+  const before = panelOf(panel, rows);
+
+  const query = (phase: "waiting" | "answered" | "stale", list: readonly LanguageRow[]) =>
+    LanguagePanelState.Query({ title: "References", phase, rows: list });
+
+  if (action === "same providers" || panel === "closed") return before;
+
+  if (action === "edited") return QUERY.has(panel) ? query("stale", []) : panelOf("closed", false);
+
+  if (action === "tooling") return QUERY.has(panel) ? query("waiting", []) : before;
+
+  // An answer lists its rows under the open query or notice.
+  return QUERY.has(panel) ? query("answered", ROWS) : panelOf("notice", true);
+};
+
+afterEach(() => languageStore.setState({ files: {} }));
+
+test("each writer leaves the panel where it should, and only a waiting query under ready tooling asks again", () => {
   forEveryCombination(
     { ...DOMAIN, next: DOMAIN.tooling, action: ACTIONS },
     ({ tooling, panel, rows, next, action }) => {
-      const before = panelOf(panel, rows);
-
       const file: LanguageViewState = {
         language: "typescript",
         manual: null,
         tooling: TOOLING[tooling],
-        panel: before,
+        panel: panelOf(panel, rows),
       };
 
       languageStore.setState({ files: { a: file } });
       apply(action, TOOLING[next]);
       const after = languageStore.getState().files.a;
+      const toolingAfter = action === "tooling" || action === "same providers" ? next : tooling;
+      const expected = expectedPanel(panel, rows, action);
 
-      if (after === undefined) throw new Error("the file went");
-      const tag = after.panel._tag;
-      const phase = Predicate.isTagged(after.panel, "Query") ? after.panel.phase : null;
+      expect(after?.panel).toEqual(expected);
+      expect(after?.tooling).toEqual(TOOLING[toolingAfter]);
 
-      // A notice never outlives an edit, and an edit never leaves a query's old answer up.
-      expect(action === "edited" && tag === "Notice").toBe(false);
-      expect(action === "edited" && panel !== "closed" && panel !== "notice").toBe(
-        phase === "stale" && action === "edited"
-      );
-      // New tooling leaves an open query waiting, so it asks again once ready; the same keeps it.
-      expect(action === "tooling" && panel !== "closed" && panel !== "notice").toBe(
-        phase === "waiting" && action === "tooling"
-      );
-      expect(action === "same providers" ? after.panel : before).toEqual(before);
-      // Only waiting under ready tooling asks the query again.
-      expect(waitsOnReady(after)).toBe(
-        phase === "waiting" && Predicate.isTagged(after.tooling, "Ready")
-      );
-      expect(tag === "Closed").toBe(
-        panel === "closed" || (action === "edited" && panel === "notice")
-      );
+      // New tooling leaves any query waiting; the same providers leave a waiting one waiting.
+      const waiting =
+        (action === "tooling" && QUERY.has(panel)) ||
+        (action === "same providers" && panel === "waiting");
+
+      expect(waitsOnReady(after)).toBe(waiting && toolingAfter === "Ready");
     }
   );
-  languageStore.setState({ files: {} });
 });

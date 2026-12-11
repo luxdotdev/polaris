@@ -39,10 +39,14 @@ export interface RefactorView {
   readonly strip: StripRegion;
 }
 
-type Input = Pick<RefactorState, "preview" | "group" | "phase" | "error" | "errorWhileAway">;
+export type RefactorInput = Pick<
+  RefactorState,
+  "preview" | "group" | "phase" | "error" | "errorWhileAway" | "restoreError"
+>;
 
-const stripOf = ({ preview, group, phase, error }: Input): StripRegion => {
+const stripOf = ({ preview, group, phase, ...state }: RefactorInput): StripRegion => {
   const busy = isBusy(phase);
+  const error = state.error ?? state.restoreError;
 
   // The preview is a dialog over the editor and words its own failures; the strip waits under it.
   if (preview !== null) return StripRegion.None();
@@ -54,13 +58,14 @@ const stripOf = ({ preview, group, phase, error }: Input): StripRegion => {
   return error === null ? StripRegion.None() : StripRegion.Failure({ error, busy });
 };
 
-export const refactorViewOf = (state: Input): RefactorView => ({
+export const refactorViewOf = (state: RefactorInput): RefactorView => ({
   preview:
     state.preview === null
       ? PreviewRegion.None()
       : PreviewRegion.Shown({
           preview: state.preview,
           busy: isBusy(state.phase),
+          // Only an accept's own failure words the preview; a failed restore is the strip's.
           failure: state.error === null ? "none" : state.errorWhileAway ? "away" : "changed",
         }),
   strip: stripOf(state),

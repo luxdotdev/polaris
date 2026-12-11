@@ -1,7 +1,8 @@
 /**
  * The refactor controller (05-6) under interleavings: an offer, Accept, Check again and a restore
  * started in any order, the Host's answers in any order, a Cancel between. Only the current try's
- * answer lands, a restore never writes over what the user started, and nothing runs twice.
+ * answer lands, a restore never writes over what the user started, and nothing runs twice. A failed
+ * restore is the strip's alone: the preview's Accept never reads it.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { RefactorController } from "./controller.ts";
@@ -9,6 +10,7 @@ import { type Preview, RefactorCoordinator } from "./coordinator.ts";
 import type { DraftGroup } from "./group.ts";
 import { memoryGroups } from "./storage.ts";
 import { doc, fixture, proposal } from "./testing.ts";
+import { PreviewRegion, refactorViewOf } from "./view.ts";
 
 type Kind = "preview" | "accept" | "status" | "restore";
 
@@ -37,6 +39,9 @@ interface Snap {
   readonly preview: boolean;
   readonly group: string | null;
   readonly error: boolean;
+  readonly restoreError: boolean;
+  /** The preview's failure words, or null with no preview. */
+  readonly previewFailure: boolean | null;
   readonly calls: ReadonlyArray<Kind>;
 }
 
@@ -153,12 +158,15 @@ const refactors = host<App, Act, null, Snap>({
   },
   observe: (app) => {
     const s = app.controller.state.getState();
+    const { preview } = refactorViewOf(s);
 
     return {
       phase: s.phase.value,
       preview: s.preview !== null,
       group: s.group?.id ?? null,
       error: s.error !== null,
+      restoreError: s.restoreError !== null,
+      previewFailure: PreviewRegion.$is("Shown")(preview) ? preview.failure !== "none" : null,
       calls: app.calls.map((call) => call.kind),
     };
   },
@@ -178,6 +186,7 @@ interface State {
   /** The group shown: "accepted", "checked" or null; the fake's ids are matched by prefix. */
   group: "accepted" | "checked" | "recovered" | null;
   error: boolean;
+  restoreError: boolean;
   /** Each call in flight, and the one whose answer lands. */
   calls: Array<{ readonly kind: Kind; readonly token: number }>;
   live: number | null;
@@ -197,7 +206,8 @@ const answered = (s: State, kind: Kind, ok: boolean) => {
   s.live = null;
 
   if (!ok) {
-    s.error = true;
+    if (kind === "restore") s.restoreError = true;
+    else s.error = true;
 
     return;
   }
@@ -219,6 +229,7 @@ export default test<Act, State, { refactors: typeof refactors }>({
     preview: false,
     group: null,
     error: false,
+    restoreError: false,
     calls: [],
     live: null,
     next: 0,
@@ -253,6 +264,7 @@ export default test<Act, State, { refactors: typeof refactors }>({
       begin(s, "working", "status");
     } else if (a.op === "restore" && free(s)) {
       s.group = null;
+      s.restoreError = false;
       begin(s, "restoring", "restore");
     } else if (a.op === "cancel" && s.preview && free(s)) {
       s.preview = false;
@@ -276,5 +288,9 @@ export default test<Act, State, { refactors: typeof refactors }>({
       s.group
     );
     expect(snap.error, "only-the-current-try-fails").toEqual(s.error);
+    expect(snap.restoreError, "a-failed-restore-stays-the-restores").toEqual(s.restoreError);
+    expect(snap.previewFailure, "only-an-accept-failure-words-the-preview").toEqual(
+      s.preview ? s.error : null
+    );
   },
 });

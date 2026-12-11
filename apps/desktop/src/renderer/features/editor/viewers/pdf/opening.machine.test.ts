@@ -1,9 +1,8 @@
 import { walkMachine } from "@polaris/view-state/testing";
-import { Predicate } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { EventFromLogic } from "xstate";
-import { openingViewOf, pdfOpenMachine } from "./opening.tsx";
+import { OpeningView, openingViewOf, pdfOpenMachine } from "./opening.tsx";
 
 type OpenEvent = EventFromLogic<typeof pdfOpenMachine>;
 
@@ -43,11 +42,16 @@ describe("opening a PDF, over every reachable state", () => {
   test("the document shows exactly when this try opened it, and a failure never shows a form", () => {
     for (const state of walk.states)
       for (const pdf of [null, PDF]) {
-        const view = openingViewOf(state, pdf);
+        const shown = OpeningView.$match(openingViewOf(state, pdf), {
+          Opening: () => "opening",
+          Password: () => "password",
+          Checking: () => "checking",
+          Open: () => "open",
+          Failed: () => "failed",
+        });
 
-        expect(Predicate.isTagged(view, "Open")).toBe(state.value === "open" && pdf !== null);
-        expect(Predicate.isTagged(view, "Password")).toBe(state.value === "password");
-        expect(Predicate.isTagged(view, "Failed")).toBe(state.value === "failed");
+        // Opened but not yet handed this try's document still reads Opening.
+        expect(shown).toBe(state.value === "open" && pdf === null ? "opening" : state.value);
       }
   });
 });

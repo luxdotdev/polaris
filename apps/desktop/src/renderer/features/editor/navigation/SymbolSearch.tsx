@@ -32,6 +32,9 @@ const useSymbols = (queries: Symbols | null, key: string, typed: string): Symbol
   const query = typed.trim();
   const [ask, setAsk] = useState<SymbolAsk>(() => askStart(query));
 
+  // Every input is its own try, the cleared field too, so retyping a name never shows its last answer.
+  if (ask.ask.input !== query) setAsk(askFor(ask, query));
+
   useEffect(() => {
     if (query === "" || queries === null) return;
     const controller = new AbortController();

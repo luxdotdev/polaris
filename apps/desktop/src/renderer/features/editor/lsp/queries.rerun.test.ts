@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { EditorLanguageCoordinator } from "./integration.ts";
 import { LanguageQueries } from "./queries.ts";
 import {
@@ -9,6 +9,8 @@ import {
   setTooling,
   type LanguageViewState,
 } from "./state.ts";
+
+afterEach(() => languageStore.setState({ files: {} }));
 
 const ready = LanguageTooling.Ready({ providers: ["typescript-language-server"], methods: [] });
 

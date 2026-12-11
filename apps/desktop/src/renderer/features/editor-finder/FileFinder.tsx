@@ -12,6 +12,7 @@ import {
   CommandItem,
   CommandList,
 } from "@polaris/ui";
+import { Equal } from "effect";
 import { askAnswer, askFor, askStart } from "@polaris/view-state";
 import { useEffect, useState } from "react";
 import { useCommands } from "../../shell/hooks.ts";
@@ -34,6 +35,9 @@ import { closeFileFinder, openFileFinder, useFinder, useRecent } from "./store.t
 const useSearch = (scope: Scope, text: string): FinderView => {
   const query: PathQuery = { hostKey: scope.hostKey, root: scope.root, text };
   const [ask, setAsk] = useState<PathAsk>(() => askStart(query));
+
+  // Every input is its own try, the cleared field too, so retyping text never shows its last answer.
+  if (!Equal.equals(ask.ask.input, query)) setAsk(askFor(ask, query));
 
   useEffect(() => {
     if (text === "") return undefined;

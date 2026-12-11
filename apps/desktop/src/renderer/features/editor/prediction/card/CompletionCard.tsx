@@ -67,17 +67,20 @@ const Check = ({ on }: { readonly on: boolean }) => (
 const ModelRow = ({
   choice,
   selected,
+  busy,
   onModel,
 }: {
   readonly choice: ModelChoice;
   readonly selected: boolean;
+  /** An action runs: no model can be picked until it ends. */
+  readonly busy: boolean;
   readonly onModel: (model: string | null) => void;
 }) => (
   <button
     type="button"
     role="radio"
     aria-checked={selected}
-    disabled={!choice.enabled}
+    disabled={busy || !choice.enabled}
     title={choice.note ?? choice.label}
     data-model={choice.id ?? "recommended"}
     onClick={() => {
@@ -85,7 +88,7 @@ const ModelRow = ({
     }}
     className={cn(
       "text-label hover:bg-fill-selected focus-visible:bg-fill-selected aria-checked:bg-fill-selected flex h-[30px] shrink-0 items-center gap-2 rounded-full px-3 text-left outline-none disabled:hover:bg-transparent",
-      choice.enabled ? "text-text-default" : "text-text-faint"
+      choice.enabled && !busy ? "text-text-default" : "text-text-faint"
     )}
   >
     {/* The name never truncates; the note (a model's name, a reason) gives way first. */}
@@ -94,7 +97,7 @@ const ModelRow = ({
       <span
         className={cn(
           "min-w-0 truncate font-mono text-[11px]",
-          choice.enabled && "text-text-subtle"
+          choice.enabled && !busy && "text-text-subtle"
         )}
       >
         {choice.note}
@@ -109,9 +112,11 @@ const Models = ({
   models,
   selected,
   placement,
+  busy,
   onModel,
 }: {
   readonly models: ReadonlyArray<ModelChoice>;
+  readonly busy: boolean;
   /** "On Mac Studio · auto": where the models run. */
   readonly placement: string | null;
   readonly selected: string | null;
@@ -136,6 +141,7 @@ const Models = ({
             key={choice.id ?? "recommended"}
             choice={choice}
             selected={choice.id === selected}
+            busy={busy}
             onModel={onModel}
           />
         ))}
@@ -388,6 +394,7 @@ export const CompletionCard = ({
                 models={view.models}
                 selected={view.selectedModel}
                 placement={placement}
+                busy={running !== null}
                 onModel={onModel}
               />,
             ]

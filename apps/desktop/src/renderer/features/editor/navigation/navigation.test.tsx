@@ -353,6 +353,23 @@ describe("the workspace symbol search while it asks (05-3)", () => {
     expect(dom().getByText("Couldn't search symbols. Type again to retry.")).toBeTruthy();
   });
 
+  test("retrying the exact name that failed reads Searching, then its new answer", async () => {
+    const { asks, lookup } = pending();
+    mount(lookup);
+    type("Que");
+    await asked(asks, "Que");
+    await act(async () => asks.get("Que")?.reject(new Error("server gone")));
+    asks.delete("Que");
+    type("");
+    type("Que");
+
+    expect(dom().queryByText("Couldn't search symbols. Type again to retry.")).toBeNull();
+    expect(dom().getByText("Searching…")).toBeTruthy();
+    await asked(asks, "Que");
+    await act(async () => asks.get("Que")?.resolve([row("LanguageQueries")]));
+    expect(dom().getAllByTestId("symbol-item")).toHaveLength(1);
+  });
+
   test("a changed name drops the last name's rows, so Enter can't open one", async () => {
     const { asks, lookup } = pending();
     mount(lookup);

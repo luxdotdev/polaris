@@ -136,6 +136,20 @@ describe("Go to file while it asks (04-3)", () => {
     expect(page().getByText("Searching…")).toBeTruthy();
   });
 
+  test("retrying the exact text that failed reads Searching, then its new answer", async () => {
+    mount("files");
+    type("finder-input", "ap");
+    await reply(paths, "ap", failure("Can't search studio"));
+    paths.delete("ap");
+    type("finder-input", "");
+    type("finder-input", "ap");
+
+    expect(page().queryByText("Can't search studio")).toBeNull();
+    expect(page().getByText("Searching…")).toBeTruthy();
+    await reply(paths, "ap", hits("src/app.ts"));
+    expect(page().getAllByTestId("finder-item")).toHaveLength(1);
+  });
+
   test("an answer for text no longer typed is dropped", async () => {
     mount("files");
     type("finder-input", "ap");
@@ -192,6 +206,20 @@ describe("Find in workspace while it asks (04-4)", () => {
     expect(page().getByText("Searching…")).toBeTruthy();
     await reply(greps, "foo|true|false", matches("const foo = 1", "foo()"));
     expect(page().getAllByTestId("search-match")).toHaveLength(2);
+  });
+
+  test("retrying the exact pattern that failed reads Searching, then its new matches", async () => {
+    mount("text");
+    type("search-input", "foo");
+    await reply(greps, "foo|false|false", failure("Can't search studio"));
+    greps.delete("foo|false|false");
+    type("search-input", "");
+    type("search-input", "foo");
+
+    expect(page().queryByText("Can't search studio")).toBeNull();
+    expect(page().getByText("Searching…")).toBeTruthy();
+    await reply(greps, "foo|false|false", matches("const foo = 1"));
+    expect(page().getAllByTestId("search-match")).toHaveLength(1);
   });
 
   test("a bad regex's error goes when the pattern is fixed", async () => {

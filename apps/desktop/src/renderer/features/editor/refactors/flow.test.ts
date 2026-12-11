@@ -5,6 +5,7 @@ import { type DraftGroup, previewFingerprint } from "./group.ts";
 import { needsUser } from "./lifetime.ts";
 import { memoryGroups } from "./storage.ts";
 import { doc, fixture, proposal } from "./testing.ts";
+import { PreviewRegion, refactorViewOf, StripRegion } from "./view.ts";
 
 const MANY = ["/checkout/a", "/checkout/b", "/checkout/c"];
 
@@ -123,5 +124,34 @@ describe("the refactor controller's flow (05-6)", () => {
 
     expect(controller.state.getState().group?.id).toBe(accepted?.id);
     expect(needsUser(stuck)).toBe(true);
+  });
+
+  test("a restore that fails while a preview shows leaves Accept alone and tells the strip", async () => {
+    const f = fixture();
+    const store = memoryGroups();
+
+    const controller = new RefactorController(
+      "host",
+      new RefactorCoordinator(
+        { ...store, list: () => Promise.reject(new Error("Couldn't read recovery.")) },
+        f.port,
+        "utf-16"
+      )
+    );
+
+    await controller.offer(f.proposal);
+    expect(await settle(controller.restore())).toContain("Couldn't read recovery.");
+
+    const { preview } = refactorViewOf(controller.state.getState());
+
+    expect(PreviewRegion.$is("Shown")(preview) && [preview.busy, preview.failure]).toEqual([
+      false,
+      "none",
+    ]);
+    await controller.accept();
+    expect(controller.state.getState().group?.state).toBe("applied");
+    expect(refactorViewOf(controller.state.getState()).strip).toEqual(
+      StripRegion.Failure({ error: "Couldn't read recovery.", busy: false })
+    );
   });
 });
