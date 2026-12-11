@@ -1,0 +1,86 @@
+/**
+ * Cross-book visibility for agents (`seenIn`, ADR 0146): strips any Sweep and contribution of a
+ * paired-Sweep Round still running, reusing `seenBook`'s replay (V-70).
+ */
+import { ConstellationId, type Sweep, TaskId, type WorkspaceId } from "@polaris/protocol";
+import { ancestors } from "../constellation/parents.ts";
+import {
+  type Contribution,
+  pairedOf,
+  type PairedSide,
+  type PairingVisibility,
+  pairWorkers,
+  reviewRunning,
+  SEES_EVERYTHING,
+} from "../constellation/sweeps/index.ts";
+import type { ReadModel } from "../store/model.ts";
+import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
+
+const runningReviewSides = (
+  model: ReadModel,
+  workspaceId: WorkspaceId
+): ReadonlyArray<PairedSide> => {
+  const sides: Array<PairedSide> = [];
+
+  for (const record of model.constellations.values()) {
+    const { graph } = record;
+
+    if (graph.workspaceId !== workspaceId) continue;
+
+    for (const task of graph.tasks) {
+      if (pairedOf(task) === null || !reviewRunning(record, task.id)) continue;
+
+      const round =
+        graph.loops.find((loop) => ancestors(graph.tasks, task.id).has(loop.taskId))?.round ?? null;
+
+      sides.push({
+        constellationId: graph.id,
+        review: task.id,
+        own: new Set<TaskId>(),
+        round,
+        siblings: new Set(pairWorkers(graph.tasks, task.id).map((worker) => worker.id)),
+      });
+    }
+  }
+
+  return sides;
+};
+
+const syntheticSide = (): PairedSide => ({
+  constellationId: ConstellationId.make("running"),
+  review: TaskId.make("running"),
+  own: new Set<TaskId>(),
+  round: null,
+  siblings: new Set<TaskId>(),
+});
+
+/**
+ * A `PairingVisibility` that hides every Sweep matching `held` and every contribution matching
+ * `heldContribution`. Returns `SEES_EVERYTHING` when no paired review is running and none is held.
+ */
+export const heldVisibility = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  all: VulnerabilityBook,
+  held: (sweep: Sweep) => boolean,
+  heldContribution: (by: Contribution) => boolean
+): PairingVisibility => {
+  const running = runningReviewSides(model, workspaceId);
+  const anyHeld = [...all.sweeps.values()].some(held);
+
+  if (running.length === 0 && !anyHeld) return SEES_EVERYTHING;
+  const sides = running.length > 0 ? running : [syntheticSide()];
+
+  return {
+    sides,
+    hidingSweep: (sweep) => (held(sweep) ? (sweep.pairing?.taskId ?? sides[0]!.review) : null),
+    publishedSweep: (sweep) => sweep.pairing != null && !held(sweep),
+    hidesContributionBy: (pairing) => heldContribution({ pairing, sessionId: null, at: "" }),
+    hidesLegacyContribution: (sessionId, at) =>
+      heldContribution({ pairing: undefined, sessionId, at }),
+    hidesTask: () => false,
+    hidesAgreement: () => false,
+    hidesSession: () => false,
+    hidesLoopReadings: () => false,
+  };
+};
