@@ -15,6 +15,7 @@ import { useRequestedCount } from "../features/pulls/store.ts";
 import { NeedsYouPopover, useNeedsYouCount } from "../features/needs-you/index.ts";
 import { useTracesUnavailable } from "../features/traces/index.ts";
 import { MISSION_CONTROL_COPY } from "../features/mission-control/index.ts";
+import { Stage, stageOf } from "../routes/stage.ts";
 import { useSelection, useShellActions } from "./hooks.ts";
 import { preloadEditor } from "../features/editor/preload.ts";
 import { modeWarmup } from "../app/warmModes.ts";
@@ -36,7 +37,9 @@ const reachForModes = () => {
  */
 export const TitleBar = () => {
   const windows = isWindows();
-  const { mode, hostKey, settings } = useSelection();
+  const selection = useSelection();
+  const { mode, hostKey } = selection;
+  const inSettings = Stage.$is("Settings")(stageOf(selection));
   const { setMode, openJump, startNewSession } = useShellActions();
   const waiting = useNeedsYouCount();
   const requested = useRequestedCount();
@@ -89,7 +92,7 @@ export const TitleBar = () => {
   };
 
   const shown = visibleViews(views);
-  const visiting = settings === null && !shown.includes(mode);
+  const visiting = !inSettings && !shown.includes(mode);
   const modes = shown.map((id) => all[id]);
 
   if (visiting) modes.push({ ...all[mode], dashed: true });
@@ -113,7 +116,7 @@ export const TitleBar = () => {
           aria-label="Mode"
           pill
           options={modes}
-          value={settings === null ? mode : null}
+          value={inSettings ? null : mode}
           onValueChange={setMode}
         />
       </div>

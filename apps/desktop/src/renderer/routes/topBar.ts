@@ -11,6 +11,7 @@ import {
   type Workspace,
   type WorkspaceId,
 } from "@polaris/protocol";
+import { Data } from "effect";
 import type { HostView } from "../../shared/api.ts";
 import { acceleratorLabel, currentKeyPlatform, type KeyPlatform } from "../../shared/chord.ts";
 import { digitChord } from "../../shared/keymap.ts";
@@ -157,11 +158,37 @@ export interface BarWorkspace {
   readonly hidden: boolean;
 }
 
+/** A Host's label in the Workspace bar (16-2); its chips fold only under a collapsed Toggle. */
+export type HostLabel = Data.TaggedEnum<{
+  /** The attention chip, which opens the Host; its chips stay out until it reconnects. */
+  Attention: Record<never, never>;
+  /** Collapses or expands the Host's chips. */
+  Toggle: { readonly expanded: boolean };
+  /** No chips: selects the Host, whose stage adds a Workspace. */
+  Select: Record<never, never>;
+}>;
+
+export const HostLabel = Data.taggedEnum<HostLabel>();
+
+export interface HostLabelInput {
+  readonly connection: HostView["status"]["state"];
+  /** The user collapsed this Host on this Mac (`collapsedHosts`). */
+  readonly collapsedByUser: boolean;
+  readonly chips: boolean;
+}
+
+export const hostLabelOf = ({ connection, collapsedByUser, chips }: HostLabelInput): HostLabel => {
+  if (connection === "needs-attention") return HostLabel.Attention();
+
+  return chips ? HostLabel.Toggle({ expanded: !collapsedByUser }) : HostLabel.Select();
+};
+
 export interface BarHost {
   readonly host: HostView;
   readonly workspaces: ReadonlyArray<BarWorkspace>;
   readonly summary: Summary;
-  /** Collapsed in the Workspace bar on this Mac: its chips are folded away and take no ⌃N. */
+  readonly label: HostLabel;
+  /** Folded in the Workspace bar (a collapsed Toggle): only the open chip shows, and none takes ⌃N. */
   readonly collapsed: boolean;
 }
 
@@ -237,12 +264,21 @@ export const barHosts = ({
     const isQuiet = (entry: SessionEntry) =>
       quiet?.has(`${host.key}\u0000${entry.session.id}`) ?? false;
 
+    const workspaces =
+      model === undefined ? [] : listedWorkspaces({ hostKey: host.key, model, open, isQuiet });
+
+    const label = hostLabelOf({
+      connection: host.status.state,
+      collapsedByUser: collapsed.includes(host.key),
+      chips: workspaces.length > 0,
+    });
+
     return {
       host,
-      workspaces:
-        model === undefined ? [] : listedWorkspaces({ hostKey: host.key, model, open, isQuiet }),
+      workspaces,
       summary: summarize(model === undefined ? [] : activeSessions(model), isQuiet),
-      collapsed: collapsed.includes(host.key),
+      label,
+      collapsed: HostLabel.$is("Toggle")(label) && !label.expanded,
     };
   });
 
