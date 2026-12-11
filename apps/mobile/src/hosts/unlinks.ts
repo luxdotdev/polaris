@@ -58,6 +58,15 @@ export const closeUnlinks = () => {
   for (const hostId of asked) if (unlinks.get(hostId).value !== "pending") asked.delete(hostId);
 };
 
+/** Hosts linked again: their earlier unlink's note goes; an unlink still on its way keeps going. */
+export const relinked = (hostIds: ReadonlyArray<string>) => {
+  const linked = new Set(hostIds);
+
+  unlinks.forgetSettled((hostId) => linked.has(hostId));
+
+  for (const hostId of linked) if (unlinks.get(hostId).value !== "pending") asked.delete(hostId);
+};
+
 export type UnlinkView = Data.TaggedEnum<{
   Idle: Record<never, never>;
   Unlinking: Record<never, never>;
@@ -100,17 +109,22 @@ export const noteOf = (view: UnlinkView): string | null =>
 export const useUnlinking = (hostId: string | null) =>
   useSyncExternalStore(
     unlinks.subscribe,
-    () => hostId !== null && unlinks.get(hostId).value === "pending"
+    () => hostId !== null && UnlinkView.$is("Unlinking")(unlinkViewOf(unlinks.get(hostId)))
   );
 
+export interface UnlinkNote {
+  readonly hostId: string;
+  readonly text: string;
+}
+
 /** The notes of every Host unlinked from on this screen, in the order they were asked. */
-export const useUnlinkNotes = (): ReadonlyArray<string> => {
+export const useUnlinkNotes = (): ReadonlyArray<UnlinkNote> => {
   useSyncExternalStore(unlinks.subscribe, () => version);
 
   return [...asked].flatMap((hostId) => {
-    const note = noteOf(unlinkViewOf(unlinks.get(hostId)));
+    const text = noteOf(unlinkViewOf(unlinks.get(hostId)));
 
-    return note === null ? [] : [note];
+    return text === null ? [] : [{ hostId, text }];
   });
 };
 

@@ -6,6 +6,7 @@ import {
   clearUnlinks,
   closeUnlinks,
   noteOf,
+  relinked,
   startUnlink,
   UnlinkView,
   unlinkOf,
@@ -103,4 +104,22 @@ test("closing the screen drops outcomes, but an unlink on its way still lands", 
   calls[0]?.resolve([{ hostId: "pi" }]);
   await pi;
   expect(unlinkViewOf(unlinkOf("pi"))._tag).toBe("StillTrusting");
+});
+
+test("linking a Host again drops its earlier failure or still-trusting note, and only its own", async () => {
+  const { calls, unlinkHost } = deferred();
+
+  await startUnlink("pi", "Pi 4", () => Promise.reject(new Error("offline")));
+  await startUnlink("studio", "Studio", () => Promise.resolve([{ hostId: "studio" }]));
+  await startUnlink("mini", "Mini", () => Promise.resolve([{ hostId: "mini" }]));
+  const rpi = startUnlink("rpi", "RPi", unlinkHost);
+
+  relinked(["pi", "studio", "rpi"]);
+
+  expect(unlinkViewOf(unlinkOf("pi"))._tag).toBe("Idle");
+  expect(unlinkViewOf(unlinkOf("studio"))._tag).toBe("Idle");
+  expect(unlinkViewOf(unlinkOf("mini"))._tag).toBe("StillTrusting");
+  expect(unlinkViewOf(unlinkOf("rpi"))._tag).toBe("Unlinking");
+  calls[0]?.resolve([]);
+  await rpi;
 });

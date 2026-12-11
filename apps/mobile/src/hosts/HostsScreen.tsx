@@ -35,7 +35,7 @@ import {
   type HostSection,
 } from "./model.ts";
 import { StateDot, stateLineColour } from "./StateDot.tsx";
-import { closeUnlinks, startUnlink, useUnlinking, useUnlinkNotes } from "./unlinks.ts";
+import { closeUnlinks, relinked, startUnlink, useUnlinking, useUnlinkNotes } from "./unlinks.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** Re-renders each second while a Host reconnects, so "42s" counts. */
@@ -298,8 +298,8 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
               ))}
               <LinkAnotherRow onLink={linkAnother.open} />
               {notes.map((note) => (
-                <Text key={note} style={styles.note}>
-                  {note}
+                <Text key={note.hostId} style={styles.note}>
+                  {note.text}
                 </Text>
               ))}
             </View>
@@ -319,7 +319,10 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
         {...LINK_ANOTHER_COPY}
         onClose={linkAnother.close}
         onLink={relay.link}
-        onLinked={linkAnother.close}
+        onLinked={(hosts) => {
+          relinked(hosts.map((host) => host.hostId));
+          linkAnother.close();
+        }}
       />
       <DevHostsToggle bottom={HORIZON_CLEAR + 4} />
     </HorizonScreen>
