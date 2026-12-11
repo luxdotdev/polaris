@@ -99,6 +99,18 @@ const Reconnecting = ({ device }: { readonly device: string }) => (
   </div>
 );
 
+/** Over the live frame while input doesn't land (barriers unanswered, or no frames on Android). */
+const InputStalled = ({ device }: { readonly device: string }) => (
+  <div
+    className="border-hairline bg-surface-sunken text-caption absolute inset-x-0 top-0 z-10 flex h-7 items-center gap-2 border-b px-3"
+    role="status"
+    data-testid="simulator-input-stalled"
+  >
+    <span className="text-text-default truncate">Input isn't reaching {device}</span>
+    <span className="text-text-subtle shrink-0">Taps and keys may not land</span>
+  </div>
+);
+
 export const LiveSimulator = ({
   hostKey,
   sessionId,
@@ -175,10 +187,11 @@ const Streaming = ({
   readonly hostLabel: string;
   readonly children: ReactNode;
 }) => {
-  const { strip, cover } = Overlay.$match(overlay, {
-    None: () => ({ strip: null, cover: null }),
+  const { strip, cover, dim } = Overlay.$match(overlay, {
+    None: () => ({ strip: null, cover: null, dim: false }),
     Connecting: () => ({
       strip: null,
+      dim: false,
       cover: (
         <div className="absolute inset-0 flex">
           <EmptyBezel
@@ -189,16 +202,15 @@ const Streaming = ({
         </div>
       ),
     }),
-    Reconnecting: () => ({ strip: <Reconnecting device={device.name} />, cover: null }),
+    Reconnecting: () => ({ strip: <Reconnecting device={device.name} />, cover: null, dim: true }),
+    Stalled: () => ({ strip: <InputStalled device={device.name} />, cover: null, dim: false }),
   });
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid="simulator-live">
       {strip}
       <div className="relative min-h-0 flex-1 p-4">
-        <div className={strip === null ? "h-full w-full" : "h-full w-full opacity-45"}>
-          {children}
-        </div>
+        <div className={dim ? "h-full w-full opacity-45" : "h-full w-full"}>{children}</div>
         {cover}
       </div>
     </div>

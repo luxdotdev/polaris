@@ -6,6 +6,7 @@ import { Option, Schema } from "effect";
 import type { IpcError } from "../../../shared/api.ts";
 import type { SimulatorSocketMessage } from "../../../shared/simulatorContract.ts";
 import { AVCC_TAG } from "./avcc.ts";
+import type { Clock } from "./connection.ts";
 import { IOS_TAG } from "./protocol.ts";
 import type { SimulatorTransport, SocketSink, VideoSink } from "./transport.ts";
 import type { CanvasSurface } from "./video.ts";
@@ -182,3 +183,58 @@ export const installVideoDecoder = (supported = true) => {
 
 /** A canvas the painter holds; the fakes never paint a frame. */
 export const fakeCanvas = (): CanvasSurface => ({ getContext: () => null, width: 0, height: 0 });
+
+interface Timer {
+  readonly at: number;
+  readonly every: number | null;
+  readonly run: () => void;
+  cancelled: boolean;
+}
+
+export interface FakeClock extends Clock {
+  /** Moves time on, running every timer due on the way in order. */
+  readonly advance: (ms: number) => void;
+  /** One-shot timers set and not yet run or cancelled (the connection's retries and sends). */
+  readonly pending: () => number;
+}
+
+export const fakeClock = (): FakeClock => {
+  let now = 0;
+  const timers: Array<Timer> = [];
+
+  const add = (ms: number, every: number | null, run: () => void) => {
+    const timer: Timer = { at: now + ms, every, run, cancelled: false };
+
+    timers.push(timer);
+
+    return () => {
+      timer.cancelled = true;
+    };
+  };
+
+  const next = (until: number) =>
+    timers
+      .filter((t) => !t.cancelled && t.at <= until)
+      .toSorted((a, b) => a.at - b.at)
+      .at(0);
+
+  return {
+    now: () => now,
+    after: (ms, run) => add(ms, null, run),
+    every: (ms, run) => add(ms, ms, run),
+    pending: () => timers.filter((t) => !t.cancelled && t.every === null).length,
+    advance: (ms) => {
+      const until = now + ms;
+
+      for (let timer = next(until); timer !== undefined; timer = next(until)) {
+        now = timer.at;
+        timer.cancelled = true;
+
+        if (timer.every !== null) add(timer.every, timer.every, timer.run);
+        timer.run();
+      }
+
+      now = until;
+    },
+  };
+};

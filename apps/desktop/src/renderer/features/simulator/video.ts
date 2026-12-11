@@ -99,7 +99,9 @@ const liveDecoder = ({ painter, failed }: DecoderInput) => {
           error: (error) => fail("error", error.message),
         });
 
-  if (decoder === null) fail("unsupported", "This app can't decode video (no WebCodecs).");
+  // Later, never inside the open that made it: the connection steps its machine once per event.
+  if (decoder === null)
+    queueMicrotask(() => fail("unsupported", "This app can't decode video (no WebCodecs)."));
 
   let clock = 0;
 
