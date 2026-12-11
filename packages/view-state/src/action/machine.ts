@@ -9,7 +9,9 @@ import { createMachine, types } from "xstate";
 export interface ActionContext<A, E> {
   /** The submit's attempt, unique in its store; a reply carries the attempt it answers. */
   readonly attempt: number;
+  /** The last answer: set by `done`, kept through a resubmit and a failure, cleared by `reset`. */
   readonly value: Option.Option<A>;
+  /** Set only in `failed`. */
   readonly error: Option.Option<E>;
 }
 
@@ -32,9 +34,15 @@ const cleared = (attempt: number) => ({
 
 /** The action machine for a value `A` and an error `E`; build it once per kind of action. */
 export const actionMachine = <A, E>() => {
-  const submit = ({ event }: { readonly event: { readonly attempt: number } }) => ({
+  const submit = ({
+    context,
+    event,
+  }: {
+    readonly context: ActionContext<A, E>;
+    readonly event: { readonly attempt: number };
+  }) => ({
     target: "pending" as const,
-    context: cleared(event.attempt),
+    context: { attempt: event.attempt, value: context.value, error: Option.none<E>() },
   });
 
   const reset = ({ context }: { readonly context: ActionContext<A, E> }) => ({

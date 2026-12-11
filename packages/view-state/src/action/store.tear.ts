@@ -41,7 +41,14 @@ type Act =
 
 type Reply =
   | { readonly kind: "submitted"; readonly key: Key; readonly call: number | null }
-  | { readonly kind: "answered"; readonly key: Key; readonly call: number; readonly ok: boolean }
+  | {
+      readonly kind: "answered";
+      readonly key: Key;
+      readonly call: number;
+      readonly ok: boolean;
+      /** What `run` resolved to: `Some` (the store kept the reply) or `None`. */
+      readonly kept: boolean;
+    }
   | { readonly kind: "other"; readonly act: Act };
 
 interface Snap {
@@ -88,9 +95,15 @@ const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
 
   if (call === undefined) return { kind: "other", act: { op: "answer", index, ok } };
   call.resolve(ok ? { ok, value: `sent ${call.id}` } : { ok, error: `refused ${call.id}` });
-  await call.done;
+  const result = await call.done;
 
-  return { kind: "answered", key: call.key, call: call.id, ok };
+  return {
+    kind: "answered",
+    key: call.key,
+    call: call.id,
+    ok,
+    kept: Option.isOption(result) && Option.isSome(result),
+  };
 };
 
 const mount = (app: App, key: Key) => {
@@ -131,7 +144,7 @@ const storeHost = host<App, Act, Reply, Snap>({
         unmount(app, a.key);
         break;
       case "reset":
-        app.store.send(a.key, { type: "reset" });
+        app.store.reset(a.key);
         break;
       case "forget":
         app.store.forget(a.key);
@@ -166,26 +179,62 @@ interface Expected {
   error: string | null;
 }
 
-type State = Record<Key, Expected>;
+/** This round's submits on a key: whether it was free when the round began, and how many ran. */
+interface Round {
+  free: boolean;
+  submits: number;
+  ran: number;
+  forgot: boolean;
+}
+
+interface State {
+  records: Record<Key, Expected>;
+  /** The step `round` belongs to; a new step starts an empty one. */
+  roundStep: number;
+  round: Partial<Record<Key, Round>>;
+}
 
 const idle = (): Expected => ({ state: "idle", live: null, value: null, error: null });
 
-/** Replies in one round can arrive in either order: only a submit that ran its task counts. */
+const startRound = (state: State, step: number) => {
+  if (state.roundStep === step) return;
+  state.roundStep = step;
+  state.round = {};
+};
+
+const roundOf = (state: State, key: Key): Round =>
+  (state.round[key] ??= {
+    free: state.records[key].state !== "pending",
+    submits: 0,
+    ran: 0,
+    forgot: false,
+  });
+
+/** A submit keeps the last answer and waits on its own call. */
 const applySubmitted = (state: State, r: Extract<Reply, { kind: "submitted" }>) => {
-  if (r.call !== null) state[r.key] = { state: "pending", live: r.call, value: null, error: null };
+  if (r.call === null) return;
+  roundOf(state, r.key).ran++;
+  state.records[r.key] = { ...state.records[r.key], state: "pending", live: r.call, error: null };
 };
 
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
-  if (state[r.key].live !== r.call) return;
-  state[r.key] = r.ok
+  const record = state.records[r.key];
+  const counts = record.live === r.call;
+
+  // A forget racing this reply in the round may land on either side of it.
+  if (state.round[r.key]?.forgot !== true)
+    expect(r.kept, `run-answers-only-a-kept-reply:${r.key}`).toEqual(counts);
+
+  if (!counts) return;
+  state.records[r.key] = r.ok
     ? { state: "done", live: null, value: `sent ${r.call}`, error: null }
-    : { state: "failed", live: null, value: null, error: `refused ${r.call}` };
+    : { state: "failed", live: null, value: record.value, error: `refused ${r.call}` };
 };
 
 const applyOther = (state: State, a: Act) => {
-  if (a.op === "forget") state[a.key] = idle();
+  if (a.op === "forget") state.records[a.key] = idle();
 
-  if (a.op === "reset" && state[a.key].state !== "pending") state[a.key] = idle();
+  if (a.op === "reset" && state.records[a.key].state !== "pending") state.records[a.key] = idle();
 };
 
 export default test<Act, State, { store: typeof storeHost }>({
@@ -193,7 +242,7 @@ export default test<Act, State, { store: typeof storeHost }>({
   maxSteps: 14,
   concurrency: 2,
   hosts: { store: storeHost },
-  state: () => ({ "request:a": idle(), "request:b": idle() }),
+  state: () => ({ records: { "request:a": idle(), "request:b": idle() }, roundStep: 0, round: {} }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.store;
 
@@ -213,6 +262,12 @@ export default test<Act, State, { store: typeof storeHost }>({
     return out;
   },
   act(w, a) {
+    // The model, not the store, decides whether a submit had to run: one on a free record must.
+    startRound(w.state, w.step);
+
+    if (a.op === "submit") roundOf(w.state, a.key).submits++;
+
+    if (a.op === "forget") roundOf(w.state, a.key).forgot = true;
     w.hosts.store.send(a);
   },
   reply(w, _sent, raw) {
@@ -227,7 +282,14 @@ export default test<Act, State, { store: typeof storeHost }>({
     const snap = w.snapshots.store;
 
     for (const key of KEYS) {
-      const { live: _live, ...expected } = w.state[key];
+      const round = w.state.roundStep === w.step ? w.state.round[key] : undefined;
+
+      if (round !== undefined && round.free && round.submits > 0)
+        expect(round.ran, `a-submit-on-a-free-record-runs:${key}`).toEqual(1);
+    }
+
+    for (const key of KEYS) {
+      const { live: _live, ...expected } = w.state.records[key];
 
       expect(snap.states[key], `outcome-on-its-own-record:${key}`).toEqual(expected);
     }

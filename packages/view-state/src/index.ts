@@ -1,4 +1,6 @@
 /** Explicit view state for the Desktop App and the Mobile App (ADR 0145). */
+export * from "./action/keyed.ts";
+
 export * from "./action/machine.ts";
 
 export * from "./action/store.ts";

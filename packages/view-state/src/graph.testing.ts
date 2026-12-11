@@ -6,6 +6,7 @@ import {
   type ActorLogic,
   type AnyStateMachine,
   type EventFromLogic,
+  type ExecutableActionObjectFromLogic,
   initialTransition,
   type InputFrom,
   type SnapshotFrom,
@@ -13,23 +14,32 @@ import {
 } from "xstate";
 import { adjacencyMapToArray, getAdjacencyMap } from "xstate/graph";
 
-export interface Edge<S, E> {
+export interface Edge<S, E, X = unknown> {
   readonly state: S;
   readonly event: E;
   readonly nextState: S;
+  /** The actions (effects) the step emitted, for a machine that is a pure decider of effects. */
+  readonly actions: ReadonlyArray<X>;
 }
 
-export interface Walk<S, E> {
+export interface Walk<S, E, X = unknown> {
   /** Each reachable snapshot once, the initial one first. */
   readonly states: ReadonlyArray<S>;
-  readonly edges: ReadonlyArray<Edge<S, E>>;
+  readonly edges: ReadonlyArray<Edge<S, E, X>>;
 }
 
 export interface WalkOptions<S, E> {
   /** The events tried in every state; include each payload variant that changes the outcome. */
   readonly events: ReadonlyArray<E>;
+  /**
+   * The events tried in one state, instead of `events`. For unbounded context, offer none past a
+   * bound: `(s) => (s.context.n >= 3 ? [] : EVENTS)`.
+   */
+  readonly eventsIn?: (snapshot: S) => ReadonlyArray<E>;
   /** What makes two snapshots the same state; by default the value and the context as JSON. */
   readonly serialize?: (snapshot: S) => string;
+  /** The most traversal steps before the walk throws instead of running forever. */
+  readonly limit?: number;
 }
 
 const byValueAndContext = (snapshot: { readonly value: unknown; readonly context: unknown }) =>
@@ -39,7 +49,7 @@ export const walkMachine = <M extends AnyStateMachine>(
   machine: M,
   options: WalkOptions<SnapshotFrom<M>, EventFromLogic<M>>,
   ...input: undefined extends InputFrom<M> ? [input?: InputFrom<M>] : [input: InputFrom<M>]
-): Walk<SnapshotFrom<M>, EventFromLogic<M>> => {
+): Walk<SnapshotFrom<M>, EventFromLogic<M>, ExecutableActionObjectFromLogic<M>> => {
   type S = SnapshotFrom<M>;
 
   type E = EventFromLogic<M>;
@@ -55,8 +65,19 @@ export const walkMachine = <M extends AnyStateMachine>(
     getPersistedSnapshot: (snapshot) => snapshot,
   };
 
-  const map = getAdjacencyMap(logic, { events: [...options.events], serializeState: serialize });
-  const edges = adjacencyMapToArray(map);
+  const { events, eventsIn } = options;
+
+  const map = getAdjacencyMap(logic, {
+    events: (snapshot: S) => eventsIn?.(snapshot) ?? events,
+    serializeState: serialize,
+    limit: options.limit ?? Infinity,
+  });
+
+  const edges = adjacencyMapToArray(map).map((edge) => ({
+    ...edge,
+    actions: transition(machine, edge.state, edge.event)[1],
+  }));
+
   const states = new Map<string, S>([[serialize(initial), initial]]);
 
   for (const { nextState } of edges) {
@@ -69,5 +90,5 @@ export const walkMachine = <M extends AnyStateMachine>(
 };
 
 /** Renders each reachable state, paired with it, for a test to check what shows. */
-export const renderEach = <S, R>(walk: Walk<S, unknown>, render: (snapshot: S) => R) =>
+export const renderEach = <S, R>(walk: Walk<S, unknown, unknown>, render: (snapshot: S) => R) =>
   walk.states.map((snapshot) => ({ snapshot, rendered: render(snapshot) }));

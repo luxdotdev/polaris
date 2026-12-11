@@ -4,8 +4,8 @@
  * never shows on another. Subscribe with `useSyncExternalStore(store.subscribe, () => store.get(key))`.
  */
 import { Option } from "effect";
-import { initialTransition, isUnhandled, transition } from "xstate";
-import { type ActionEvent, type ActionSnapshot, actionMachine } from "./machine.ts";
+import { createMachineStore, type MachineStore } from "./keyed.ts";
+import { type ActionSnapshot, actionMachine } from "./machine.ts";
 
 /** What a task answers: the shape of the Desktop App's IPC `Result`. */
 export type Outcome<A, E> =
@@ -17,44 +17,25 @@ export interface ActionStoreOptions<E> {
   readonly defect: (cause: unknown) => E;
 }
 
-export interface ActionStore<A, E> {
-  /** The key's snapshot; one shared idle snapshot for a key never sent to. */
-  readonly get: (key: string) => ActionSnapshot<A, E>;
-  readonly subscribe: (listener: () => void) => () => void;
-  /** Sends `event` to the key's machine; false when the machine ignored it. */
-  readonly send: (key: string, event: ActionEvent<A, E>) => boolean;
+export interface ActionStore<A, E> extends Pick<
+  MachineStore<ActionSnapshot<A, E>, never>,
+  "get" | "subscribe" | "forget" | "forgetWhere" | "clear"
+> {
   /**
-   * Submits, runs `task` and records its answer. While the key is pending the task is not run
-   * and the result is `None`; otherwise it is the task's outcome.
+   * Submits, runs `task` and records its answer. `None` when the key was pending (the task is
+   * not run) or when the answer was dropped (the key was forgotten meanwhile); else the outcome.
    */
   readonly run: (
     key: string,
     task: () => Promise<Outcome<A, E>>
   ) => Promise<Option.Option<Outcome<A, E>>>;
-  /** Drops the key's snapshot once its record is gone; a pending reply is then ignored. */
-  readonly forget: (key: string) => void;
+  /** Back to idle from done or failed (a dismissed error); false while pending or idle. */
+  readonly reset: (key: string) => boolean;
 }
 
 export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionStore<A, E> => {
-  const machine = actionMachine<A, E>();
-  const initial = initialTransition(machine)[0];
-  const snapshots = new Map<string, ActionSnapshot<A, E>>();
-  const listeners = new Set<() => void>();
+  const store = createMachineStore(actionMachine<A, E>());
   let attempts = 0;
-
-  const get = (key: string) => snapshots.get(key) ?? initial;
-
-  const send = (key: string, event: ActionEvent<A, E>) => {
-    const before = get(key);
-    const result = transition(machine, before, event);
-
-    if (isUnhandled(before, result)) return false;
-    snapshots.set(key, result[0]);
-
-    for (const listener of listeners) listener();
-
-    return true;
-  };
 
   const settle = async (task: () => Promise<Outcome<A, E>>): Promise<Outcome<A, E>> => {
     try {
@@ -67,31 +48,23 @@ export const createActionStore = <A, E>(options: ActionStoreOptions<E>): ActionS
   const run = async (key: string, task: () => Promise<Outcome<A, E>>) => {
     const attempt = ++attempts;
 
-    if (!send(key, { type: "submit", attempt })) return Option.none();
+    if (!store.send(key, { type: "submit", attempt })) return Option.none();
     const outcome = await settle(task);
 
     // The machine drops a reply for an attempt the key no longer waits on (forgotten, resubmitted).
-    send(
+    const kept = store.send(
       key,
       outcome.ok
         ? { type: "succeed", attempt, value: outcome.value }
         : { type: "fail", attempt, error: outcome.error }
     );
 
-    return Option.some(outcome);
+    return kept ? Option.some(outcome) : Option.none();
   };
 
-  const subscribe = (listener: () => void) => {
-    listeners.add(listener);
+  const reset = (key: string) => store.send(key, { type: "reset" });
 
-    return () => void listeners.delete(listener);
-  };
+  const { get, subscribe, forget, forgetWhere, clear } = store;
 
-  const forget = (key: string) => {
-    if (!snapshots.delete(key)) return;
-
-    for (const listener of listeners) listener();
-  };
-
-  return { get, subscribe, send, run, forget };
+  return { get, subscribe, run, reset, forget, forgetWhere, clear };
 };

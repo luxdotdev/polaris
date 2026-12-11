@@ -6,19 +6,30 @@
 /** Each input's every value, by input name; `D` is one combination. */
 export type Domains<D> = { readonly [K in keyof D]: ReadonlyArray<D[K]> };
 
-/** Every combination of the domains' values, the first domain varying slowest. */
-export const combinations = <D extends object>(domains: Domains<D>): ReadonlyArray<D> => {
-  let rows: ReadonlyArray<Partial<D>> = [{}];
+/** One combination of `T`'s domains: each input takes one of its values. */
+export type CombinationOf<T extends Record<string, ReadonlyArray<unknown>>> = {
+  -readonly [K in keyof T]: T[K][number];
+};
 
-  // SAFETY: `domains` is keyed by exactly D's keys (Domains<D> is homomorphic over D).
-  for (const name of Object.keys(domains) as Array<keyof D>) {
-    const values = domains[name];
+/**
+ * Every combination of the domains' values, the first domain varying slowest. Inline arrays keep
+ * their literals (`["none", "open"]` is `"none" | "open"`); an empty domain throws.
+ */
+export const combinations = <const T extends Record<string, ReadonlyArray<unknown>>>(
+  domains: T
+): ReadonlyArray<CombinationOf<T>> => {
+  let rows: ReadonlyArray<Partial<CombinationOf<T>>> = [{}];
 
+  // SAFETY: Object.keys of `domains` lists exactly T's (string) keys.
+  for (const name of Object.keys(domains) as Array<keyof T & string>) {
+    const values: ReadonlyArray<unknown> = domains[name] ?? [];
+
+    if (values.length === 0) throw new Error(`The domain "${name}" is empty: nothing to check.`);
     rows = rows.flatMap((row) => values.map((value) => ({ ...row, [name]: value })));
   }
 
-  // SAFETY: after the loop each row holds one value for every key of D.
-  return rows as ReadonlyArray<D>;
+  // SAFETY: after the loop each row holds one value of its domain for every key of T.
+  return rows as ReadonlyArray<CombinationOf<T>>;
 };
 
 const describe = <D extends object>(combination: D) =>
@@ -32,9 +43,9 @@ const MAX_NAMED = 5;
  * Runs `check` on every combination and throws one error naming the failed ones (the first
  * five, and how many in all). Throw or `expect` inside `check` to fail a combination.
  */
-export const forEveryCombination = <D extends object>(
-  domains: Domains<D>,
-  check: (combination: D) => void
+export const forEveryCombination = <const T extends Record<string, ReadonlyArray<unknown>>>(
+  domains: T,
+  check: (combination: CombinationOf<T>) => void
 ): number => {
   const all = combinations(domains);
   const failed: Array<string> = [];

@@ -40,6 +40,15 @@ export const feedStart = <A, E>(): FeedState<A, E> => ({
   end: Option.none(),
 });
 
+/**
+ * The same watch opened again (a new epoch after a reconnect): what it had stays, its end is
+ * cleared, so it resolves to Ready on the last value (or Loading) and never to the old Failed.
+ */
+export const feedReopen = <A, E>(state: FeedState<A, E>): FeedState<A, E> => ({
+  value: state.value,
+  end: Option.none(),
+});
+
 /** A value arrived; one after an end opens the feed again. */
 export const feedValue = <A, E>(_state: FeedState<A, E>, value: A): FeedState<A, E> => ({
   value: Option.some(value),

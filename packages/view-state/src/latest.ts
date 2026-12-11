@@ -16,7 +16,12 @@ export interface Latest<S> {
   readonly isCurrent: (ticket: Ticket<S>) => boolean;
   /** No request for `slot` is current any more (its view closed); late answers are dropped. */
   readonly cancel: (slot: S) => void;
-  /** Begins, awaits `task` and answers `Some` only while still current. */
+  /** Cancels every slot (a test's teardown, a sign-out). */
+  readonly clear: () => void;
+  /**
+   * Begins, awaits `task` and answers `Some` only while still current. A rejection rejects only
+   * while current; a superseded or cancelled task's rejection answers `None`.
+   */
   readonly run: <A>(slot: S, task: () => Promise<A>) => Promise<Option.Option<A>>;
 }
 
@@ -36,12 +41,21 @@ export const createLatest = <S>(): Latest<S> => {
 
   const cancel = (slot: S) => void current.delete(slot);
 
-  const run = async <A>(slot: S, task: () => Promise<A>) => {
-    const ticket = begin(slot);
-    const answer = await task();
+  const clear = () => current.clear();
 
-    return isCurrent(ticket) ? Option.some(answer) : Option.none();
+  const run = async <A>(slot: S, task: () => Promise<A>): Promise<Option.Option<A>> => {
+    const ticket = begin(slot);
+
+    try {
+      const answer = await task();
+
+      return isCurrent(ticket) ? Option.some(answer) : Option.none();
+    } catch (cause) {
+      if (isCurrent(ticket)) throw cause;
+
+      return Option.none();
+    }
   };
 
-  return { begin, isCurrent, cancel, run };
+  return { begin, isCurrent, cancel, clear, run };
 };

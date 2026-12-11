@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
-import { createActionStore, type Outcome } from "./store.ts";
+import { type ActionStore, createActionStore, type Outcome } from "./store.ts";
 
 type Answer = Outcome<string, string>;
 
@@ -18,6 +18,15 @@ const deferred = () => {
 
 const newStore = () =>
   createActionStore<string, string>({ defect: (cause) => `defect: ${String(cause)}` });
+
+const answered = async (store: ActionStore<string, string>, key: string, outcome: Answer) => {
+  const reply = deferred();
+  const run = store.run(key, () => reply.promise);
+
+  reply.resolve(outcome);
+
+  return run;
+};
 
 describe("the keyed action store (08-1)", () => {
   test("⌘↵ twice while sending runs the task once", async () => {
@@ -43,33 +52,38 @@ describe("the keyed action store (08-1)", () => {
     ]);
   });
 
-  test("pending survives the view going away: the store, not a component, holds it", async () => {
+  test("a view that unmounts mid-send and mounts again shows the store, not its own copy", async () => {
     const store = newStore();
     const reply = deferred();
+    const shown: Array<string> = [];
+    const stopFirst = store.subscribe(() => shown.push(`first:${store.get("request:a").value}`));
     const run = store.run("request:a", () => reply.promise);
-    const remounted = store.get("request:a");
+
+    stopFirst();
+    const remounted = String(store.get("request:a").value);
+    const stopSecond = store.subscribe(() => shown.push(`second:${store.get("request:a").value}`));
 
     reply.resolve({ ok: false, error: "timeout" });
     await run;
+    stopSecond();
+    store.reset("request:a");
 
-    expect([remounted.value, store.get("request:a").context.error]).toEqual([
+    expect([remounted, shown, store.get("request:a").value]).toEqual([
       "pending",
-      Option.some("timeout"),
+      ["first:pending", "second:failed"],
+      "idle",
     ]);
   });
 
   test("an answer lands on its own record, never on another", async () => {
     const store = newStore();
-    const reply = deferred();
-    const run = store.run("request:a", () => reply.promise);
 
-    reply.resolve({ ok: true, value: "200" });
-    await run;
+    await answered(store, "request:a", { ok: true, value: "200" });
 
     expect([store.get("request:a").value, store.get("request:b").value]).toEqual(["done", "idle"]);
   });
 
-  test("a forgotten record's late answer is dropped, even after a new attempt starts", async () => {
+  test("a forgotten record's late answer is dropped, and its run answers None", async () => {
     const store = newStore();
     const old = deferred();
     const fresh = deferred();
@@ -79,11 +93,11 @@ describe("the keyed action store (08-1)", () => {
     const second = store.run("request:a", () => fresh.promise);
 
     old.resolve({ ok: true, value: "old" });
-    await first;
+    const late = await first;
 
-    expect(store.get("request:a").value).toBe("pending");
+    expect([late, store.get("request:a").value]).toEqual([Option.none(), "pending"]);
     fresh.resolve({ ok: true, value: "new" });
-    await second;
+    expect(await second).toEqual(Option.some({ ok: true, value: "new" }));
     expect(store.get("request:a").context.value).toEqual(Option.some("new"));
   });
 
@@ -98,19 +112,71 @@ describe("the keyed action store (08-1)", () => {
     expect(store.get("request:a").context.error).toEqual(Option.some("defect: socket closed"));
   });
 
-  test("subscribers hear each change", async () => {
+  test("a resend shows the last answer while sending and keeps it when the resend fails", async () => {
     const store = newStore();
-    const seen: Array<string> = [];
-    const stop = store.subscribe(() => seen.push(String(store.get("request:a").value)));
+
+    await answered(store, "request:a", { ok: true, value: "200" });
+    const reply = deferred();
+    const resend = store.run("request:a", () => reply.promise);
+    const sending = store.get("request:a");
+
+    reply.resolve({ ok: false, error: "timeout" });
+    await resend;
+    const failed = store.get("request:a");
+
+    expect([sending.value, sending.context.value, sending.context.error]).toEqual([
+      "pending",
+      Option.some("200"),
+      Option.none(),
+    ]);
+    expect([failed.value, failed.context.value, failed.context.error]).toEqual([
+      "failed",
+      Option.some("200"),
+      Option.some("timeout"),
+    ]);
+  });
+
+  test("closing a session forgets its records and no other's; clear forgets all", async () => {
+    const store = newStore();
+    const pending = deferred();
+    const keys = ["s1/req:a", "s1/req:b", "s2/req:a"];
+
+    for (const key of keys.slice(1)) await answered(store, key, { ok: true, value: key });
+    const run = store.run("s1/req:a", () => pending.promise);
+
+    store.forgetWhere((key) => key.startsWith("s1/"));
+    pending.resolve({ ok: true, value: "late" });
+
+    expect([await run, ...keys.map((key) => store.get(key).value)]).toEqual([
+      Option.none(),
+      "idle",
+      "idle",
+      "done",
+    ]);
+    store.clear();
+    expect(store.get("s2/req:a").value).toBe("idle");
+  });
+
+  test("reset dismisses a settled action and never a pending one", async () => {
+    const store = newStore();
     const reply = deferred();
     const run = store.run("request:a", () => reply.promise);
+    const whilePending = store.reset("request:a");
 
-    reply.resolve({ ok: true, value: "200" });
+    reply.resolve({ ok: false, error: "timeout" });
     await run;
-    store.send("request:a", { type: "reset" });
-    stop();
-    store.send("request:a", { type: "submit", attempt: 99 });
 
-    expect(seen).toEqual(["pending", "done", "idle"]);
+    expect([whilePending, store.reset("request:a"), store.get("request:a").value]).toEqual([
+      false,
+      true,
+      "idle",
+    ]);
+  });
+
+  test("a caller cannot submit around run(), so attempts never collide", () => {
+    const store = newStore();
+
+    // @ts-expect-error: submit goes only through run(), which numbers attempts.
+    expect(store.send).toBeUndefined();
   });
 });

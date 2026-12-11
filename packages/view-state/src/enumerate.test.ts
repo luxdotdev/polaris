@@ -24,4 +24,27 @@ describe("forEveryCombination", () => {
   test("passes, returning the count, when every combination holds", () => {
     expect(forEveryCombination({ a: [1, 2], b: [3] }, () => undefined)).toBe(2);
   });
+
+  test("an empty domain fails loudly instead of passing with nothing checked", () => {
+    expect(() => forEveryCombination({ a: [1, 2], b: [] }, () => undefined)).toThrow(
+      'The domain "b" is empty'
+    );
+  });
+
+  test("inline domains keep their literals, so a viewOf takes them without `as const`", () => {
+    const placeholderOf = (input: {
+      wait: "none" | "fetching" | "failed";
+      place: "none" | "connected";
+    }) => (input.wait === "none" && input.place === "connected" ? "Ready" : "Waiting");
+
+    // Typechecked by `bun run typecheck`: widened to string, this call would not compile.
+    const count = forEveryCombination(
+      { wait: ["none", "fetching", "failed"], place: ["none", "connected"] },
+      (input) => {
+        expect(["Ready", "Waiting"]).toContain(placeholderOf(input));
+      }
+    );
+
+    expect(count).toBe(6);
+  });
 });

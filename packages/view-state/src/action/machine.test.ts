@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Option } from "effect";
+import { Match, Option } from "effect";
 import { isUnhandled, transition } from "xstate";
 import { renderEach, walkMachine } from "../graph.testing.ts";
 import { ACTION_STATES, type ActionEvent, actionMachine, type ActionSnapshot } from "./machine.ts";
@@ -52,12 +52,16 @@ describe("the action machine, over every reachable state", () => {
       expect(handled(state, { type: "reset" })).toBe(false);
   });
 
-  test("each state renders one thing: no answer while pending, the right one when settled", () => {
-    const shown = renderEach(walk, (s) =>
-      s.value === "pending"
-        ? "Sending…"
-        : Option.getOrElse(s.context.value, () => Option.getOrElse(s.context.error, () => "Send"))
-    );
+  test("each state renders one thing: the last answer under Sending…, the right one when settled", () => {
+    const shown = renderEach(walk, (s) => {
+      const last = Option.getOrElse(s.context.value, () => "Send");
+
+      return Match.value(s.value).pipe(
+        Match.when("pending", () => `Sending… over ${last}`),
+        Match.when("failed", () => `${Option.getOrThrow(s.context.error)} over ${last}`),
+        Match.orElse(() => last)
+      );
+    });
 
     for (const { snapshot, rendered } of shown) {
       if (snapshot.value === "done") expect(rendered).toStartWith("sent");
@@ -66,5 +70,27 @@ describe("the action machine, over every reachable state", () => {
 
       if (snapshot.value === "idle") expect(rendered).toBe("Send");
     }
+  });
+
+  test("no error shows while pending or done", () => {
+    for (const state of walk.states.filter((s) => s.value === "pending" || s.value === "done"))
+      expect(state.context.error).toEqual(Option.none());
+  });
+
+  test("a resubmit keeps the last answer through pending and a failure; reset clears it", () => {
+    for (const { state, event, nextState } of walk.edges) {
+      const kept =
+        event.type === "submit" || (event.type === "fail" && nextState.value === "failed");
+
+      const cleared = event.type === "reset" && nextState.value === "idle";
+
+      if (kept) expect(nextState.context.value).toEqual(state.context.value);
+
+      if (cleared) expect(nextState.context.value).toEqual(Option.none());
+    }
+
+    expect(walk.states.some((s) => s.value === "pending" && Option.isSome(s.context.value))).toBe(
+      true
+    );
   });
 });

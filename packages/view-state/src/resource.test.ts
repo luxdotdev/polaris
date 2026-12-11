@@ -3,6 +3,7 @@ import type { ConnectionState } from "@polaris/protocol";
 import { Option } from "effect";
 import {
   feedEnd,
+  feedReopen,
   feedStart,
   type FeedState,
   feedValue,
@@ -82,12 +83,33 @@ describe("resourceOf, over every feed, Connection State and emptiness rule", () 
       const kept = ResourceView.$match(view, {
         Loading: () => Option.none(),
         Ready: ({ value }) => Option.some(value),
-        Empty: () => feed.value,
+        Empty: () => Option.none(),
         Failed: ({ last }) => last,
         Away: ({ last }) => last,
       });
 
-      expect(kept).toEqual(feed.value);
+      const emptied = ResourceView.$is("Empty")(view);
+
+      expect(emptied ? feed.value : kept).toEqual(feed.value);
+
+      if (emptied) expect(Option.getOrElse(feed.value, () => [])).toEqual([]);
+    });
+  });
+
+  test("Away carries the Host's Connection State; no state yet reads as offline", () => {
+    forEveryCombination(DOMAINS, (c) => {
+      const { view } = resolve(c);
+
+      if (ResourceView.$is("Away")(view))
+        expect<string>(view.connection).toBe(c.connection ?? "offline");
+    });
+  });
+
+  test("Failed carries the error the watch ended with", () => {
+    forEveryCombination(DOMAINS, (c) => {
+      const { view } = resolve(c);
+
+      if (ResourceView.$is("Failed")(view)) expect(view.error).toBe("boom");
     });
   });
 
@@ -100,21 +122,38 @@ describe("resourceOf, over every feed, Connection State and emptiness rule", () 
     });
   });
 
-  test("an empty value is Empty only under an emptiness rule", () => {
-    expect(
-      resolve({ feed: "items: none", connection: "connected", emptyCounts: false }).view._tag
-    ).toBe("Ready");
-    expect(
-      resolve({ feed: "items: none", connection: "connected", emptyCounts: true }).view._tag
-    ).toBe("Empty");
+  test.each([
+    [false, "Ready"],
+    [true, "Empty"],
+  ] as const)("an empty value under emptiness rule %p is %s", (emptyCounts, tag) => {
+    expect(resolve({ feed: "items: none", connection: "connected", emptyCounts }).view._tag).toBe(
+      tag
+    );
   });
 });
 
-describe("a watch that ends while the Host is away (15-7)", () => {
-  test("shows the Host away, not a blank panel, and loads again on the next epoch", () => {
-    const ended = feedEnd<ReadonlyArray<string>, string>(feedStart(), "connection closed");
+describe("a reconnect (15-7)", () => {
+  // The previous epoch's watch ended with an error while the Host was away, after a value.
+  const lastEpoch = feedEnd(feedValue(start, ["a"]), "connection closed");
+  const tagOf = (feed: Feed) => resourceOf(feed, "connected")._tag;
 
-    expect(resourceOf(ended, "reconnecting")._tag).toBe("Away");
-    expect(resourceOf(feedStart(), "connected")._tag).toBe("Loading");
+  test("goes Away{last} → Ready{last} → Ready, never Failed nor Loading", () => {
+    const reopened = feedReopen(lastEpoch);
+
+    const views = [
+      resourceOf(lastEpoch, "reconnecting"),
+      resourceOf(reopened, "connected"),
+      resourceOf(feedValue(reopened, ["a", "b"]), "connected"),
+    ];
+
+    expect(views).toEqual([
+      ResourceView.Away({ connection: "reconnecting", last: Option.some(["a"]) }),
+      ResourceView.Ready({ value: ["a"] }),
+      ResourceView.Ready({ value: ["a", "b"] }),
+    ]);
+  });
+
+  test("a reopen with nothing seen yet is Loading", () => {
+    expect(tagOf(feedReopen(feedEnd(start, "connection closed")))).toBe("Loading");
   });
 });
