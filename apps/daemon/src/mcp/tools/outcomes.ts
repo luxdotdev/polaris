@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { frameLine } from "../../constellation/delivery/framing.ts";
+import { leadDismissalLines } from "../../constellation/loop/format.ts";
 import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
@@ -181,7 +182,11 @@ export const stated = (result: ConstellationResult, action: SetConstellationStat
     Match.valueTags(action, {
       Pause: () => "Paused; Resume continues it.",
       Resume: () => "Resumed.",
-      Complete: () => "Completed. plan with start { name } begins the next Constellation.",
+      Complete: () =>
+        [
+          "Completed. plan with start { name } begins the next Constellation.",
+          ...(result.constellation === null ? [] : leadDismissalLines(result.constellation)),
+        ].join("\n"),
       Archive: () => "Archived; every worker's tools are closed.",
       HandOver: () =>
         `Handed over to session ${result.constellation?.leadSessionId ?? "a new Lead"}; your Lead tools close.`,

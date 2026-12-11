@@ -4,7 +4,9 @@
  */
 import {
   type Constellation,
+  type ConstellationId,
   type CountSource,
+  DISMISSAL_REASON_LABELS,
   ExitCondition,
   type Loop,
   type LoopBasis,
@@ -14,6 +16,7 @@ import {
   SEVERITY_RANK,
   type Severity,
   type TaskId,
+  type Vulnerability,
   type VulnerabilityId,
   VIEW_MAX_ENTRIES,
 } from "@polaris/protocol";
@@ -41,7 +44,55 @@ export interface CountReading extends CountBasis {
     preExisting: boolean;
   }>;
   readonly remainingTotal: number;
+  readonly leadDismissed?: ReadonlyArray<LeadDismissedEntry>;
 }
+
+/** A record of the Loop its Lead dismissed (ADR 0146); `reopened`: the user reopened it since. */
+export interface LeadDismissedEntry {
+  readonly id: VulnerabilityId;
+  readonly severity: Severity;
+  readonly reason: string;
+  readonly note: string;
+  readonly reopened: boolean;
+}
+
+/**
+ * Every record of the Loop's library its Lead dismissed: those standing dismissed now, from
+ * the log's fold, and those an earlier reading listed that the user has reopened since.
+ */
+export const leadDismissals = (
+  records: ReadonlyArray<Vulnerability>,
+  constellationId: ConstellationId,
+  earlier: ReadonlyArray<LeadDismissedEntry>
+): ReadonlyArray<LeadDismissedEntry> => {
+  const byId = new Map(records.map((v) => [v.id, v]));
+
+  const standing = records.flatMap((v) =>
+    v.status === "dismissed" && v.dismissal?.lead?.lead.constellationId === constellationId
+      ? [
+          {
+            id: v.id,
+            severity: v.severity,
+            reason: DISMISSAL_REASON_LABELS[v.dismissal.reason],
+            note: v.dismissal.note ?? "",
+            reopened: false,
+          },
+        ]
+      : []
+  );
+
+  const shown = new Set(standing.map((entry) => entry.id));
+
+  const reopened = earlier.flatMap((entry) => {
+    const now = byId.get(entry.id);
+
+    return !shown.has(entry.id) && now?.reopenedByUser === true
+      ? [{ ...entry, severity: now.severity, reopened: true }]
+      : [];
+  });
+
+  return [...standing, ...reopened];
+};
 
 const SEVERITIES: ReadonlyArray<Severity> = ["critical", "high", "medium", "low"];
 

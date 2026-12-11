@@ -12,6 +12,7 @@ import type {
   RiskSummaryId,
   SessionId,
   SweepCoverage,
+  SweepId,
   VulnerabilityDraft,
   VulnerabilityEvidence,
   VulnerabilityId,
@@ -19,6 +20,15 @@ import type {
 } from "@polaris/protocol";
 import { Data } from "effect";
 import type { ImportedReport } from "./import/report.ts";
+
+/**
+ * A Lead seat the Daemon binds a session to (ADR 0146): who it is now, and the Sweeps the
+ * Daemon attributes to that Constellation by its own stamps.
+ */
+export interface LeadSeat {
+  readonly lead: LeadActor;
+  readonly sweeps: ReadonlySet<SweepId>;
+}
 
 export type VulnerabilityCaller = Data.TaggedEnum<{
   /** A Client of the user's, past the user gate. */
@@ -30,10 +40,10 @@ export type VulnerabilityCaller = Data.TaggedEnum<{
     readonly model: ModelId | null;
   };
   /**
-   * A Constellation's Lead (ADR 0146): the Daemon resolved `lead` from the calling session
-   * inside the commit (`leadOf`). It dismisses its own Constellation's records, nothing else.
+   * A Constellation's Lead (ADR 0146): the seats the commit bound the calling session to
+   * (`leadOf`), never input. It dismisses its own Constellations' records, nothing else.
    */
-  Lead: { readonly lead: LeadActor };
+  Lead: { readonly seats: ReadonlyArray<LeadSeat> };
   /** The Daemon's own modules (the Reviewer linking a Risk Finding). */
   Daemon: Record<never, never>;
 }>;

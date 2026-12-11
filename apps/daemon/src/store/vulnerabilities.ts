@@ -125,6 +125,9 @@ export const checkoutFields = ({
   return checkout;
 };
 
+/** ADR 0146: set for good by the user's first reopen; absent, never false, otherwise. */
+const userReopenedField = (reopened: boolean) => (reopened ? { reopenedByUser: true } : {});
+
 export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
   new Vulnerability({
     id: v.id,
@@ -141,6 +144,7 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     status: v.status,
     dismissal: v.dismissal,
     proposedDismissal: v.proposedDismissal,
+    ...userReopenedField(v.reopenedByUser === true),
     fingerprints: v.fingerprints,
     credits: v.credits,
     fixes: v.fixes,
@@ -431,6 +435,12 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     suggestedFix: into.suggestedFix ?? from.suggestedFix,
     cwe: into.cwe ?? from.cwe,
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
+    // The user's reopen of either, or a merge that reopens a Dismissed one (only the user's).
+    ...userReopenedField(
+      into.reopenedByUser === true ||
+        from.reopenedByUser === true ||
+        (reopens && into.status === "dismissed")
+    ),
     merged: unique([...into.merged, ...from.merged, from.id], String),
     // The decider said whether the merge reopens `into`; else it keeps its status.
     ...standing,
@@ -576,6 +586,7 @@ export const foldVulnerabilityEvent = (
       changeVulnerability(book, e.vulnerabilityId, at, () => ({
         ...reopened,
         proposedDismissal: null,
+        reopenedByUser: true,
       })),
     VulnerabilityFixed: (e) => confirmedBy(book, e.vulnerabilityId, e.sweepId, at),
     VulnerabilitiesMerged: (e) => merged(book, e, at),

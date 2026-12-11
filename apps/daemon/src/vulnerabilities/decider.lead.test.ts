@@ -1,0 +1,183 @@
+/** A Lead's own dismissal in the decider (ADR 0146, ENG-1623): its scope, stamp and limits. */
+import { describe, expect, test } from "bun:test";
+import {
+  ConstellationId,
+  dismissedBy,
+  LeadActor,
+  RiskFindingId,
+  RiskSummaryId,
+  SessionId,
+} from "@polaris/protocol";
+import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { CODEX, draft, OPUS, Scenario, USER, v } from "./decider.testing.ts";
+
+const OURS = ConstellationId.make("c-ours");
+
+const THEIRS = ConstellationId.make("c-theirs");
+
+const LEAD_SESSION = SessionId.make("lead-session");
+
+const actor = (constellationId: ConstellationId) =>
+  new LeadActor({
+    constellationId,
+    sessionId: LEAD_SESSION,
+    harness: "claude",
+    model: "claude-fable-5-2",
+  });
+
+/** The Lead of `constellationId`, its Constellation crediting the Sweeps `workers` ran. */
+const seat = (s: Scenario, constellationId: ConstellationId, workers: ReadonlyArray<SessionId>) =>
+  ({
+    lead: actor(constellationId),
+    sweeps: new Set(
+      [...s.book.sweeps.values()].flatMap((w) => (workers.includes(w.sessionId) ? [w.id] : []))
+    ),
+  }) satisfies LeadSeat;
+
+const asLead = (...seats: ReadonlyArray<LeadSeat>) => VulnerabilityCaller.Lead({ seats });
+
+const leadDismissing = (number: number, note: string | null = "The term is bound by the driver.") =>
+  VulnerabilityCommand.Dismiss({ vulnerabilityId: v(number), reason: "false-positive", note });
+
+/** V-1 found by OPUS's Sweep (our worker), V-2 by CODEX's (another Constellation's). */
+const world = () => {
+  const s = new Scenario();
+
+  s.start(OPUS);
+  s.record(OPUS, draft("SQL injection in the search route"));
+  s.finish(OPUS);
+  s.start(CODEX);
+  s.record(CODEX, draft("Path traversal in the export route", "medium", "src/api/export.ts"));
+  s.finish(CODEX);
+
+  return s;
+};
+
+const ours = (s: Scenario) => asLead(seat(s, OURS, [OPUS.sessionId]));
+
+describe("a Lead dismisses only its own Constellation's Open records", () => {
+  test("its dismissal is stamped as the Lead's, with the proposal that stood then", () => {
+    const s = world();
+
+    s.send(
+      OPUS,
+      VulnerabilityCommand.Update({
+        vulnerabilityId: v(1),
+        evidence: null,
+        suggestedFix: null,
+        fix: null,
+        proposeDismissal: { reason: "false-positive", note: "Bound by the driver." },
+        links: [],
+      })
+    );
+
+    expect(s.send(ours(s), leadDismissing(1, "  Checked: the driver binds it.  "))).toBeNull();
+    const dismissal = s.at(1).dismissal!;
+
+    expect(s.at(1).status).toBe("dismissed");
+    expect(dismissal.note).toBe("Checked: the driver binds it.");
+    expect(dismissal.lead).toEqual({ lead: actor(OURS), proposedBy: OPUS.sessionId });
+    expect(dismissedBy(dismissal)._tag).toBe("Lead");
+  });
+
+  test("a record no Sweep of its Constellation found is the user's", () => {
+    const s = world();
+
+    expect(s.send(ours(s), leadDismissing(2))).toBe("E-LEAD-SCOPE");
+    expect(s.at(2).status).toBe("open");
+  });
+
+  test("of two seats, the one whose Constellation found it is stamped", () => {
+    const s = world();
+    const both = asLead(seat(s, THEIRS, [CODEX.sessionId]), seat(s, OURS, [OPUS.sessionId]));
+
+    expect(s.send(both, leadDismissing(1))).toBeNull();
+    expect(s.at(1).dismissal?.lead?.lead.constellationId).toBe(OURS);
+  });
+
+  test("credit merged in from its own Sweep makes another Constellation's record its own", () => {
+    const s = world();
+
+    s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
+
+    expect(s.send(ours(s), leadDismissing(2))).toBeNull();
+  });
+
+  test("a Fixed one is refused", () => {
+    const s = world();
+
+    s.fix(OPUS, 1);
+    s.sweep(CODEX, [1]);
+
+    expect(s.at(1).status).toBe("fixed");
+    expect(s.send(ours(s), leadDismissing(1))).toBe("E-NOT-OPEN");
+  });
+
+  test("a blank note is refused", () => {
+    const s = world();
+
+    expect(s.send(ours(s), leadDismissing(1, "   "))).toBe("E-NOTE-REQUIRED");
+    expect(s.at(1).status).toBe("open");
+  });
+});
+
+describe("the user's reopen is final", () => {
+  test("no Lead dismisses again what the user reopened, even after the user dismissed it once more", () => {
+    const s = world();
+    const reopen = VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) });
+
+    s.send(ours(s), leadDismissing(1));
+    expect(s.send(USER, reopen)).toBeNull();
+    expect(s.at(1).reopenedByUser).toBe(true);
+    expect(s.send(ours(s), leadDismissing(1))).toBe("E-USER-REOPENED");
+
+    s.send(
+      USER,
+      VulnerabilityCommand.Dismiss({ vulnerabilityId: v(1), reason: "wont-fix", note: null })
+    );
+    s.send(USER, reopen);
+    expect(s.send(ours(s), leadDismissing(1))).toBe("E-USER-REOPENED");
+    // The user still decides it.
+    expect(s.send(USER, leadDismissing(1))).toBeNull();
+  });
+
+  test("a merge keeps the mark on the record that stands", () => {
+    const s = world();
+
+    s.send(
+      USER,
+      VulnerabilityCommand.Dismiss({ vulnerabilityId: v(1), reason: "wont-fix", note: null })
+    );
+    s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) }));
+    s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
+
+    expect(s.at(2).reopenedByUser).toBe(true);
+    expect(s.send(ours(s), leadDismissing(2))).toBe("E-USER-REOPENED");
+  });
+});
+
+describe("a Lead's authority is dismissing, and no one else's caller has it", () => {
+  test("an agent's Dismiss that the commit did not bind to a seat stays the user's", () => {
+    const s = world();
+
+    expect(s.send(OPUS, leadDismissing(1))).toBe("E-USER-ONLY");
+  });
+
+  test.each([
+    ["reopen", VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) })],
+    ["merge", VulnerabilityCommand.Merge({ from: v(1), into: v(2) })],
+    ["start a Sweep", VulnerabilityCommand.StartSweep({ scope: "the API" })],
+    [
+      "link a Risk Finding",
+      VulnerabilityCommand.LinkFinding({
+        vulnerabilityId: v(1),
+        summaryId: RiskSummaryId.make("rs-1"),
+        findingId: RiskFindingId.make("f-1"),
+      }),
+    ],
+  ])("a Lead caller may not %s", (_name, command) => {
+    const s = world();
+
+    expect(s.send(ours(s), command)).toBe("E-LEAD-ONLY");
+  });
+});

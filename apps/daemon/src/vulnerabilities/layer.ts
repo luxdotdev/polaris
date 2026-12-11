@@ -29,6 +29,7 @@ import { loopBaseline } from "./baseline.ts";
 import { notYetAvailable } from "./refusals.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
+import { asLead } from "./leadDismissal.ts";
 import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
@@ -215,8 +216,11 @@ export const VulnerabilitiesLive = Layer.effect(
           Effect.gen(function* () {
             const { checkout, all, scoped } = yield* target(model);
             const paired = pairedSweeps(model.constellations, sessionId);
+            // ADR 0146: an agent's Dismiss is a Lead's, bound to its seats here, under the lock.
+            const lead = yield* asLead(model, workspaceId, request.caller, request.command, all);
 
             const projection =
+              lead !== undefined ||
               paired.visibility.sides.length === 0 ||
               VulnerabilityCommand.$is("StartSweep")(request.command)
                 ? undefined
@@ -232,7 +236,7 @@ export const VulnerabilitiesLive = Layer.effect(
 
             return yield* decide(
               {
-                book: scoped,
+                book: lead?.book ?? scoped,
                 projection,
                 workspaceId,
                 ...checkout,
@@ -246,7 +250,7 @@ export const VulnerabilitiesLive = Layer.effect(
                   vulnerability: all.vulnerabilities.size + 1,
                 },
                 preExisting,
-                caller: request.caller,
+                caller: lead?.caller ?? request.caller,
                 at,
                 paired,
               },
@@ -260,7 +264,13 @@ export const VulnerabilitiesLive = Layer.effect(
         Duplicate: () => store.model,
       });
 
-      return (yield* target(current)).scoped;
+      const after = yield* target(current);
+
+      // A Lead's dismissal was decided against the whole Workspace's book: answer that one.
+      return VulnerabilityCaller.$is("Agent")(request.caller) &&
+        VulnerabilityCommand.$is("Dismiss")(request.command)
+        ? after.all
+        : after.scoped;
     });
 
     const agent = Effect.fnUntraced(function* (sessionId: SessionId) {

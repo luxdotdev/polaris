@@ -4,10 +4,13 @@
  */
 import {
   type Actor,
+  Actor as Actors,
+  BOOK_REFUSALS,
   checkFix,
   Dismissal,
   DismissalProposal,
   DomainEvent,
+  LeadDismissal,
   reopensFixed,
   Sweep,
   SweepCoverage,
@@ -32,11 +35,11 @@ import {
   type SweepCheckout,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
-import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decideImport } from "./import/decide.ts";
 import { overBudget } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
-import { notYetAvailable, writeUnavailable } from "./refusals.ts";
+import { writeUnavailable } from "./refusals.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding extends SweepCheckout {
@@ -474,29 +477,98 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
 const PROPOSE =
   "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the user decides.";
 
+const dismissed = (d: Deciding, target: Vulnerability, dismissal: Dismissal) => [
+  events.VulnerabilityDismissed.make({
+    workspaceId: d.workspaceId,
+    vulnerabilityId: target.id,
+    dismissal,
+  }),
+];
+
+/** The seat whose Constellation's Sweeps found `v`; ADR 0146 gives the Lead nothing else. */
+const seatFor = (seats: ReadonlyArray<LeadSeat>, v: Vulnerability) =>
+  seats.find((seat) => v.credits.some((credit) => seat.sweeps.has(credit.sweepId)));
+
+const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dismissed.";
+
+/**
+ * A Lead's own dismissal (ADR 0146): only a record its Constellation's Sweeps found, Open, and
+ * never one the user reopened. Its seats were bound in the commit, never taken from input.
+ */
+const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"Dismiss">) =>
+  Effect.gen(function* () {
+    const target = yield* existing(d, command.vulnerabilityId);
+
+    // A record only a running Round's pairs found is not published: it is not there for the Lead.
+    if (anotherPairsAlone(d, target)) return yield* unknown(command.vulnerabilityId);
+    const stored = yield* current(d, target);
+    const seat = seatFor(seats, stored);
+
+    if (seat === undefined)
+      return yield* refuse(
+        BOOK_REFUSALS.leadScope,
+        `${stored.id} was not found by a Sweep of the Constellation you lead`,
+        `A Lead dismisses only its own Constellation's records; ${stored.id} is the user's. ${LEAVE_OPEN}`
+      );
+
+    if (stored.reopenedByUser === true)
+      return yield* refuse(
+        BOOK_REFUSALS.userReopened,
+        `The user reopened ${stored.id}; only the user dismisses it now`,
+        LEAVE_OPEN
+      );
+
+    yield* mustBeOpen(stored, "dismissing");
+
+    if (runningReviews(d, stored).length > 0)
+      return yield* stillSweeping(d, stored, "a Lead does not dismiss it");
+    const note = command.note?.trim() ?? "";
+
+    if (note === "")
+      return yield* refuse(
+        "E-NOTE-REQUIRED",
+        `A Lead's dismissal of ${stored.id} needs a note`,
+        "Say what you checked in the record and the code, then call it again."
+      );
+
+    return dismissed(
+      d,
+      stored,
+      new Dismissal({
+        reason: command.reason,
+        note,
+        // A stand-in for older Clients: `lead` says who dismissed it (`dismissedBy`).
+        by: Actors.cases.Client.make({}),
+        at: d.at,
+        imported: null,
+        lead: new LeadDismissal({
+          lead: seat.lead,
+          proposedBy: stored.proposedDismissal?.sessionId ?? null,
+        }),
+      })
+    );
+  });
+
 const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
   Effect.gen(function* () {
-    // ENG-1623 decides a Lead's dismissal here (`leadMayDismiss`, `Dismissal.lead`).
     if (VulnerabilityCaller.$is("Lead")(d.caller))
-      return yield* Effect.fail(notYetAvailable("A Lead dismissing a Vulnerability"));
+      return yield* leadDismiss(d, d.caller.seats, command);
 
     const actor: Actor = yield* userOnly(d.caller, "dismiss a Vulnerability", PROPOSE);
     const target = yield* existing(d, command.vulnerabilityId);
     yield* mustBeOpen(target, "dismissing");
 
-    return [
-      events.VulnerabilityDismissed.make({
-        workspaceId: d.workspaceId,
-        vulnerabilityId: target.id,
-        dismissal: new Dismissal({
-          reason: command.reason,
-          note: command.note,
-          by: actor,
-          at: d.at,
-          imported: null,
-        }),
-      }),
-    ];
+    return dismissed(
+      d,
+      target,
+      new Dismissal({
+        reason: command.reason,
+        note: command.note,
+        by: actor,
+        at: d.at,
+        imported: null,
+      })
+    );
   });
 
 const reopen = (d: Deciding, command: Of<"Reopen">): Decision =>
@@ -672,8 +744,7 @@ const bounded = (d: Deciding, decision: Decision): Decision =>
     return refused === null ? Effect.succeed(decided) : Effect.fail(refused);
   });
 
-/** Decide one command. Pure: the same book, caller and command give the same events. */
-export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
+const decideAny = (d: Deciding, command: VulnerabilityCommand): Decision =>
   VulnerabilityCommand.$match(command, {
     StartSweep: (c) => startSweep(d, c),
     Record: (c) => bounded(d, record(d, c)),
@@ -692,3 +763,13 @@ export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
     LinkFinding: (c) => linkFinding(d, c),
     Import: (c) => decideImport(d, c.report),
   });
+
+/** Decide one command. Pure: the same book, caller and command give the same events. */
+export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
+  VulnerabilityCaller.$is("Lead")(d.caller) && !VulnerabilityCommand.$is("Dismiss")(command)
+    ? refuse(
+        BOOK_REFUSALS.leadOnly,
+        "A Lead's own authority covers dismissing only",
+        "Use your agent tools for anything else."
+      )
+    : decideAny(d, command);

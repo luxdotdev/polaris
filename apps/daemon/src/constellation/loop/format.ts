@@ -1,5 +1,6 @@
 /** A Loop in words (DESIGN.md, Constellation → Loops): its condition, readings and status. */
 import {
+  type Constellation,
   ExitCondition,
   type Loop,
   LoopReading,
@@ -81,6 +82,35 @@ const remainingText = (reading: LoopReading | null | undefined) => {
   return ` Still open: ${rows.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 };
 
+type Dismissed = NonNullable<Extract<LoopReading, { _tag: "Count" }>["leadDismissed"]>[number];
+
+const dismissedRow = (entry: Dismissed) =>
+  `${entry.id} (${title(entry.severity)}, ${entry.reason}${entry.reopened ? ", reopened by the user, counted again" : ""}): ${frameInline(entry.note)}`;
+
+/** The Lead's dismissals a Count reading lists (ADR 0146); "" when it lists none. */
+export const leadDismissedText = (reading: LoopReading | null | undefined) => {
+  if (reading == null || !LoopReading.guards.Count(reading)) return "";
+  const rows = reading.leadDismissed ?? [];
+
+  return rows.length === 0
+    ? ""
+    : ` Dismissed by the lead, not the user: ${rows.map(dismissedRow).join("; ")}.`;
+};
+
+const lastCount = (loop: Loop) =>
+  loop.rounds.findLast((r) => r.reading != null && LoopReading.guards.Count(r.reading))?.reading;
+
+/**
+ * Every Lead dismissal across the Constellation's Loops, one line per Loop that has any, for
+ * its completion. Built from the Loops' readings, so the Lead's own report cannot leave one out.
+ */
+export const leadDismissalLines = (graph: Constellation): ReadonlyArray<string> =>
+  (graph.loops ?? []).flatMap((loop) => {
+    const text = leadDismissedText(lastCount(loop));
+
+    return text === "" ? [] : [`${loop.taskId}:${text}`];
+  });
+
 const roundOf = (loop: Loop, round: number): LoopRound | undefined =>
   loop.rounds.find((r) => r.round === round);
 
@@ -122,7 +152,7 @@ export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string>
 
   if (last !== undefined)
     lines.push(
-      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}`
+      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}${leadDismissedText(last.reading)}`
     );
 
   if (loop.handedUpAt !== null)
@@ -157,7 +187,7 @@ export const loopNotificationLine = (
     Match.when(
       "exited",
       () =>
-        `${item.taskId}: exit condition met after round ${item.round} (${conditionText(loop.until)}).${read(item.round)}${remainingText(roundOf(loop, item.round)?.reading)} The Loop is done.`
+        `${item.taskId}: exit condition met after round ${item.round} (${conditionText(loop.until)}).${read(item.round)}${remainingText(roundOf(loop, item.round)?.reading)}${leadDismissedText(roundOf(loop, item.round)?.reading)} The Loop is done.`
     ),
     Match.when(
       "capped",
