@@ -11,7 +11,13 @@ import {
   detailActionViewOf,
 } from "./changes.ts";
 
-test("detailActionViewOf never duplicates an alert, drops obsolete refusals and disables actions while pending", () => {
+const offeredFor = (status: string, hasProposal: boolean) => ({
+  dismiss: status === "open",
+  acceptProposal: status === "open" && hasProposal,
+  reopen: status === "dismissed",
+});
+
+test("detailActionViewOf never duplicates an alert, drops obsolete refusals and offers nothing while pending or away", () => {
   const checked = forEveryCombination(
     {
       state: ["idle", "pending", "done", "failed"],
@@ -19,26 +25,23 @@ test("detailActionViewOf never duplicates an alert, drops obsolete refusals and 
       status: ["open", "fixed", "dismissed"],
       hasProposal: [false, true],
       menuOpen: [false, true],
+      hostAway: [false, true],
     },
-    ({ state, failureKind, status, hasProposal, menuOpen }) => {
+    ({ state, failureKind, status, hasProposal, menuOpen, hostAway }) => {
       const failure: ChangeFailure | null =
         failureKind === "none" ? null : { action: failureKind, message: "Refused" };
 
-      const view = detailActionViewOf({ state, failure, status, hasProposal, menuOpen });
+      const view = detailActionViewOf({ state, failure, status, hasProposal, menuOpen, hostAway });
+      const offered = offeredFor(status, hasProposal);
 
       expect(view.pending).toBe(state === "pending");
 
-      if (state === "pending") {
-        expect(view.canDismiss).toBe(false);
-        expect(view.canAcceptProposal).toBe(false);
-        expect(view.canReopen).toBe(false);
-      }
+      for (const control of ["dismiss", "acceptProposal", "reopen"] as const) {
+        const shown = view[control];
 
-      if (status === "fixed") {
-        expect(AlertView.$is("None")(view.alert)).toBe(true);
-        expect(view.canDismiss).toBe(false);
-        expect(view.canAcceptProposal).toBe(false);
-        expect(view.canReopen).toBe(false);
+        if (!offered[control]) expect(shown).toBe("hidden");
+        else if (state === "pending") expect(shown).toBe("pending");
+        else expect(shown).toBe(hostAway ? "unavailable" : "ready");
       }
 
       const relevant =
@@ -60,7 +63,7 @@ test("detailActionViewOf never duplicates an alert, drops obsolete refusals and 
     }
   );
 
-  expect(checked).toBe(144);
+  expect(checked).toBe(288);
 });
 
 test("walking the underlying actionMachine never leaves pending on a second submit", () => {
@@ -89,11 +92,12 @@ test("walking the underlying actionMachine never leaves pending on a second subm
       status: "open",
       hasProposal: true,
       menuOpen: true,
+      hostAway: false,
     });
 
     if (snapshot.value === "pending") {
-      expect(view.canDismiss).toBe(false);
-      expect(view.canAcceptProposal).toBe(false);
+      expect(view.dismiss).toBe("pending");
+      expect(view.acceptProposal).toBe("pending");
     }
 
     if (snapshot.value !== "failed") expect(AlertView.$is("None")(view.alert)).toBe(true);

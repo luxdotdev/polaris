@@ -8,7 +8,7 @@ import { Predicate } from "effect";
 import { Badge, Button, SeverityBadge } from "@polaris/ui";
 import { useState } from "react";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
-import { AlertView, detailActionViewOf } from "../../model/changes.ts";
+import { AlertView, type ControlView, detailActionViewOf } from "../../model/changes.ts";
 import { locationLabel } from "../../model/copy.ts";
 import type { VulnerabilitiesAt } from "../../model/feed.ts";
 import { Kicker } from "../bits.tsx";
@@ -25,6 +25,8 @@ export interface DetailProps {
   readonly at: VulnerabilitiesAt;
   readonly v: Vulnerability;
   readonly sweeps: ReadonlyArray<Sweep>;
+  /** The record's Host is away: Dismiss, Reopen and a proposal's accept are unavailable. */
+  readonly hostAway: boolean;
   readonly onOpenSession: (sessionId: SessionId) => void;
   readonly onOpenSweep: (sweep: Sweep) => void;
   readonly onOpenLocation: (path: string, line: number | null) => void;
@@ -68,7 +70,7 @@ const Actions = ({
   v,
   sweeps,
   changes,
-  pending,
+  dismiss,
   menuError,
   onOpenSession,
   onOpenLocation,
@@ -76,7 +78,7 @@ const Actions = ({
   onMenuOpenChange,
 }: DetailProps & {
   readonly changes: RecordChanges;
-  readonly pending: boolean;
+  readonly dismiss: ControlView;
   readonly menuError: string | null;
   readonly menuOpen: boolean;
   readonly onMenuOpenChange: (open: boolean) => void;
@@ -92,17 +94,17 @@ const Actions = ({
           Open the fix session
         </Button>
       ) : null}
-      {v.status === "open" ? (
+      {dismiss === "hidden" ? null : (
         <DismissMenu
           open={menuOpen}
           onOpenChange={onMenuOpenChange}
           proposal={v.proposedDismissal}
           proposer={v.proposedDismissal === null ? null : proposer}
-          pending={pending}
+          control={dismiss}
           error={menuError}
           onDismiss={changes.dismiss}
         />
-      ) : null}
+      )}
       {code === undefined || !Predicate.isTagged(code, "Code") ? null : (
         <button
           type="button"
@@ -127,6 +129,7 @@ export const Detail = (props: DetailProps) => {
     status: v.status,
     hasProposal: v.proposedDismissal !== null,
     menuOpen,
+    hostAway: props.hostAway,
   });
 
   const menuError = AlertView.$match(action.alert, {
@@ -162,7 +165,7 @@ export const Detail = (props: DetailProps) => {
       <Actions
         {...props}
         changes={changes}
-        pending={action.pending}
+        dismiss={action.dismiss}
         menuError={menuError}
         menuOpen={menuOpen}
         onMenuOpenChange={onMenuOpenChange}
@@ -176,12 +179,12 @@ export const Detail = (props: DetailProps) => {
           </p>
         ),
       })}
-      {v.status === "open" && v.proposedDismissal !== null ? (
+      {action.acceptProposal === "hidden" || v.proposedDismissal === null ? null : (
         <ProposalCard
           hostKey={at.hostKey}
           proposal={v.proposedDismissal}
           sweeps={sweeps}
-          pending={action.pending}
+          control={action.acceptProposal}
           onAccept={() => {
             const p = v.proposedDismissal;
 
@@ -189,10 +192,10 @@ export const Detail = (props: DetailProps) => {
           }}
           onAnotherReason={() => onMenuOpenChange(true)}
         />
-      ) : null}
-      {v.status === "dismissed" ? (
-        <DismissedNote v={v} pending={action.pending} onReopen={() => void changes.reopen()} />
-      ) : null}
+      )}
+      {action.reopen === "hidden" ? null : (
+        <DismissedNote v={v} control={action.reopen} onReopen={() => void changes.reopen()} />
+      )}
       {v.status === "open" ? null : <HistorySection v={v} sweeps={sweeps} />}
       <Evidence v={v} onOpenSession={props.onOpenSession} />
       {Predicate.isTagged(v.evidence, "Proved") ? (

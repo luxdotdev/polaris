@@ -91,6 +91,11 @@ interface PanelProps {
   readonly book: VulnerabilityBook;
 }
 
+interface ActProps {
+  /** False while the Host is away (`canAct` from the workbench view). */
+  readonly canAct: boolean;
+}
+
 const useHandlers = (at: VulnerabilitiesAt) => {
   const { selectSession } = useShellActions();
   const openInEditor = useOpenInEditor();
@@ -136,7 +141,7 @@ const useReveal = (at: VulnerabilitiesAt, book: VulnerabilityBook) => {
   }, [at, book, focus]);
 };
 
-const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
+const VulnerabilitiesPanel = ({ at, book, canAct }: PanelProps & ActProps) => {
   const view = useVulnerabilitiesView(at);
   const list = useMemo(() => shown(book.vulnerabilities, view.facets), [book, view.facets]);
 
@@ -171,7 +176,9 @@ const VulnerabilitiesPanel = ({ at, book }: PanelProps) => {
             fact="It may have been merged into another record, or recorded on another host."
           />
         ),
-        Record: ({ v }) => <Detail key={v.id} at={at} v={v} sweeps={book.sweeps} {...handlers} />,
+        Record: ({ v }) => (
+          <Detail key={v.id} at={at} v={v} sweeps={book.sweeps} hostAway={!canAct} {...handlers} />
+        ),
         NoMatch: () => (
           <Centered
             testId="vulnerability-no-match"
@@ -226,10 +233,16 @@ const PanelHeader = ({
   book,
   empty,
   starting,
-}: PanelProps & {
-  readonly empty: boolean;
-  readonly starting: { open: boolean; scope: string; set: (open: boolean, scope?: string) => void };
-}) => {
+  canAct,
+}: PanelProps &
+  ActProps & {
+    readonly empty: boolean;
+    readonly starting: {
+      open: boolean;
+      scope: string;
+      set: (open: boolean, scope?: string) => void;
+    };
+  }) => {
   const view = useVulnerabilitiesView(at);
 
   const heading =
@@ -252,7 +265,8 @@ const PanelHeader = ({
             at={at}
             sweeps={book.sweeps}
             scope={starting.scope}
-            open={starting.open}
+            open={canAct && starting.open}
+            disabled={!canAct}
             onOpenChange={(open) => starting.set(open)}
           />
         </div>
@@ -319,7 +333,7 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
           at={at}
           book={sidebar.book}
           recorded={sidebar.recorded}
-          onSweepUnchecked={(parts) => starting.set(true, parts.join(", "))}
+          onSweepUnchecked={sidebar.canAct ? (parts) => starting.set(true, parts.join(", ")) : null}
         />
         <Horizon />
       </div>
@@ -360,7 +374,7 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
               </div>
             </div>
           ),
-          Empty: ({ away, error }) => (
+          Empty: ({ away, error, canAct }) => (
             <>
               <FeedBanners
                 away={away}
@@ -370,11 +384,11 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
                 onHostsSettings={hostsSettings}
                 onRetry={retryWatch}
               />
-              <PanelHeader at={at} book={EMPTY_BOOK} empty starting={starting} />
-              <NoSweepsYet at={at} />
+              <PanelHeader at={at} book={EMPTY_BOOK} empty starting={starting} canAct={canAct} />
+              <NoSweepsYet at={at} canAct={canAct} />
             </>
           ),
-          Tab: ({ book, tab, away, error }) => (
+          Tab: ({ book, tab, away, error, canAct }) => (
             <>
               <FeedBanners
                 away={away}
@@ -384,7 +398,7 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
                 onHostsSettings={hostsSettings}
                 onRetry={retryWatch}
               />
-              <PanelHeader at={at} book={book} empty={false} starting={starting} />
+              <PanelHeader at={at} book={book} empty={false} starting={starting} canAct={canAct} />
               <div
                 className={cn(
                   "flex min-h-0 flex-1 flex-col",
@@ -392,7 +406,7 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
                 )}
               >
                 {tab === "vulnerabilities" ? (
-                  <VulnerabilitiesPanel at={at} book={book} />
+                  <VulnerabilitiesPanel at={at} book={book} canAct={canAct} />
                 ) : (
                   <SweepsPanel at={at} book={book} />
                 )}

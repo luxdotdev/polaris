@@ -32,12 +32,15 @@ export type VulnerabilitiesWorkbenchView = Data.TaggedEnum<{
   Empty: {
     readonly away: Option.Option<AwayState>;
     readonly error: Option.Option<IpcError>;
+    /** False while the Host is away: no dismiss, reopen or new sweep can reach it. */
+    readonly canAct: boolean;
   };
   Tab: {
     readonly book: VulnerabilityBook;
     readonly tab: SidebarTab;
     readonly away: Option.Option<AwayState>;
     readonly error: Option.Option<IpcError>;
+    readonly canAct: boolean;
   };
 }>;
 
@@ -53,10 +56,13 @@ const fromBook = (
   tab: SidebarTab,
   away: Option.Option<AwayState>,
   error: Option.Option<IpcError>
-): VulnerabilitiesWorkbenchView =>
-  isBookEmpty(book)
-    ? VulnerabilitiesWorkbenchView.Empty({ away, error })
-    : VulnerabilitiesWorkbenchView.Tab({ book, tab, away, error });
+): VulnerabilitiesWorkbenchView => {
+  const canAct = Option.isNone(away);
+
+  return isBookEmpty(book)
+    ? VulnerabilitiesWorkbenchView.Empty({ away, error, canAct })
+    : VulnerabilitiesWorkbenchView.Tab({ book, tab, away, error, canAct });
+};
 
 export const vulnerabilitiesViewOf = ({
   resource,
@@ -64,7 +70,12 @@ export const vulnerabilitiesViewOf = ({
 }: VulnerabilitiesViewInput): VulnerabilitiesWorkbenchView =>
   ResourceView.$match(resource, {
     Loading: () => VulnerabilitiesWorkbenchView.Loading(),
-    Empty: () => VulnerabilitiesWorkbenchView.Empty({ away: Option.none(), error: Option.none() }),
+    Empty: () =>
+      VulnerabilitiesWorkbenchView.Empty({
+        away: Option.none(),
+        error: Option.none(),
+        canAct: true,
+      }),
     Ready: ({ value }) => fromBook(value, tab, Option.none(), Option.none()),
     Failed: ({ error, last }) =>
       Option.isNone(last)
@@ -79,16 +90,17 @@ export const vulnerabilitiesViewOf = ({
 export interface SidebarState {
   readonly book: VulnerabilityBook | null;
   readonly recorded: boolean;
+  readonly canAct: boolean;
 }
 
 /** What the sidebar displays for the current workbench view, without recomputing emptiness. */
 export const sidebarOf = (view: VulnerabilitiesWorkbenchView): SidebarState =>
   VulnerabilitiesWorkbenchView.$match(view, {
-    Loading: () => ({ book: null, recorded: false }),
-    AwayEmpty: () => ({ book: null, recorded: false }),
-    FailedEmpty: () => ({ book: null, recorded: false }),
-    Empty: () => ({ book: EMPTY_BOOK, recorded: false }),
-    Tab: ({ book }) => ({ book, recorded: true }),
+    Loading: () => ({ book: null, recorded: false, canAct: false }),
+    AwayEmpty: () => ({ book: null, recorded: false, canAct: false }),
+    FailedEmpty: () => ({ book: null, recorded: false, canAct: false }),
+    Empty: ({ canAct }) => ({ book: EMPTY_BOOK, recorded: false, canAct }),
+    Tab: ({ book, canAct }) => ({ book, recorded: true, canAct }),
   });
 
 export type DetailPaneView = Data.TaggedEnum<{
@@ -113,9 +125,9 @@ export const detailPaneOf = ({
   return DetailPaneView.NoMatch();
 };
 
-/** Fact copy for a failed watch: only Unsupported tells the user to update the daemon. */
+/** Fact copy for a failed watch: the error's own fix, else a sentence; never a raw code. */
 export const vulnerabilitiesErrorFact = (error: IpcError) =>
   error.fix ??
   (error.code === "Unsupported"
     ? "Update the daemon in Settings → Hosts to see this workspace’s vulnerabilities"
-    : error.code);
+    : "Polaris couldn’t read this workspace’s vulnerabilities from its host. Retry to read them again.");

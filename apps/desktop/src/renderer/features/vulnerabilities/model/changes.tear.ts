@@ -1,7 +1,8 @@
 /**
  * Tear model for record dismiss/reopen interleavings (15-8, ENG-1524, ADR 0143): concurrent
  * proposal accept vs dismiss menu submit, double clicks on Reopen, selection changes mid-flight,
- * out-of-order Daemon replies, and feed status updates arriving while a command is pending.
+ * out-of-order Daemon replies, feed status updates arriving while a command is pending, Hosts
+ * going away, and the same record id in another Host or Workspace.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import {
@@ -16,23 +17,59 @@ import { fixtureVulnerabilities, patchVulnerability } from "../preview/records.t
 import {
   AlertView,
   type ChangeAction,
+  type ControlView,
   createRecordChangesStore,
   detailActionViewOf,
   type RecordChangesStore,
 } from "./changes.ts";
+import type { VulnerabilitiesAt } from "./feed.ts";
 
-const RECORDS = ["V-1", "V-7"] as const;
+type Rec = "V-1" | "V-7";
 
-type Rec = (typeof RECORDS)[number];
+type HostKey = "local" | "remote";
 
-const AT = { hostKey: "local", workspaceId: WorkspaceId.make("w-parcelbox") };
+type Place = "a" | "h" | "w";
 
-const idOf = (r: Rec) => VulnerabilityId.make(r);
+type Slot = `${Place}/${Rec}`;
+
+interface SlotInfo {
+  readonly slot: Slot;
+  readonly at: VulnerabilitiesAt & { readonly hostKey: HostKey };
+  readonly rec: Rec;
+}
+
+const PARCELBOX = WorkspaceId.make("w-parcelbox");
+
+/** Two places share a Host and two share a Workspace id, so a key missing either collides. */
+const PLACES: ReadonlyArray<readonly [Place, SlotInfo["at"]]> = [
+  ["a", { hostKey: "local", workspaceId: PARCELBOX }],
+  ["h", { hostKey: "remote", workspaceId: PARCELBOX }],
+  ["w", { hostKey: "local", workspaceId: WorkspaceId.make("w-ledger") }],
+];
+
+const SLOTS: ReadonlyArray<SlotInfo> = PLACES.flatMap(([place, at]) =>
+  (["V-1", "V-7"] as const).map((rec) => ({ slot: `${place}/${rec}` as const, at, rec }))
+);
+
+const SLOT_BY_NAME = new Map(SLOTS.map((s) => [s.slot, s]));
+
+const infoOf = (slot: Slot): SlotInfo => {
+  const info = SLOT_BY_NAME.get(slot);
+
+  if (info === undefined) throw new Error(`unknown slot ${slot}`);
+
+  return info;
+};
+
+// SAFETY: SLOTS lists every Slot exactly once, so every key is present.
+const bySlot = <T>(f: (slot: Slot) => T) =>
+  Object.fromEntries(SLOTS.map((s) => [s.slot, f(s.slot)])) as Record<Slot, T>;
 
 interface Call {
   readonly id: number;
-  readonly rec: Rec;
+  readonly slot: Slot;
   readonly action: ChangeAction;
+  readonly awayAtStart: boolean;
   readonly resolve: (result: Result<Vulnerability>) => void;
   readonly done: Promise<unknown>;
 }
@@ -40,56 +77,66 @@ interface Call {
 interface App {
   readonly store: RecordChangesStore;
   readonly calls: Call[];
-  selected: Rec;
+  selected: Slot;
   menuOpen: boolean;
-  readonly statuses: Record<Rec, VulnerabilityStatus>;
+  readonly statuses: Record<Slot, VulnerabilityStatus>;
+  readonly away: Record<HostKey, boolean>;
   nextCall: number;
 }
 
 type Act =
-  | { readonly op: "dismiss-menu"; readonly rec: Rec }
-  | { readonly op: "accept-proposal"; readonly rec: Rec }
-  | { readonly op: "reopen"; readonly rec: Rec }
+  | { readonly op: "dismiss-menu"; readonly slot: Slot }
+  | { readonly op: "accept-proposal"; readonly slot: Slot }
+  | { readonly op: "reopen"; readonly slot: Slot }
   | { readonly op: "answer"; readonly index: number; readonly ok: boolean }
-  | { readonly op: "select"; readonly rec: Rec }
+  | { readonly op: "select"; readonly slot: Slot }
   | { readonly op: "toggle-menu" }
-  | { readonly op: "feed-status"; readonly rec: Rec; readonly status: VulnerabilityStatus }
-  | { readonly op: "reset"; readonly rec: Rec };
+  | { readonly op: "host"; readonly host: HostKey; readonly away: boolean }
+  | { readonly op: "feed-status"; readonly slot: Slot; readonly status: VulnerabilityStatus }
+  | { readonly op: "reset"; readonly slot: Slot };
 
 interface RecSnap {
-  readonly state: "idle" | "pending" | "done" | "failed";
   readonly errorAction: ChangeAction | null;
-  readonly errorMessage: string | null;
   readonly status: VulnerabilityStatus;
+  readonly hostAway: boolean;
   readonly alertTag: "None" | "InMenu" | "UnderActions";
   readonly alertMessage: string | null;
   readonly pending: boolean;
+  readonly controls: ReadonlyArray<ControlView>;
 }
 
 interface Snap {
-  readonly selected: Rec;
-  readonly menuOpen: boolean;
-  readonly records: Readonly<Record<Rec, RecSnap>>;
+  readonly records: Readonly<Record<Slot, RecSnap>>;
   readonly inFlight: ReadonlyArray<{
     readonly id: number;
-    readonly rec: Rec;
+    readonly slot: Slot;
     readonly action: ChangeAction;
+    readonly awayAtStart: boolean;
   }>;
 }
 
-const snapOf = (app: App, rec: Rec): RecSnap => {
-  const s = app.store.get(AT, idOf(rec));
+const hostAwayOf = (app: App, slot: Slot) => app.away[infoOf(slot).at.hostKey];
+
+const viewOf = (app: App, slot: Slot) => {
+  const { at, rec } = infoOf(slot);
+  const s = app.store.get(at, VulnerabilityId.make(rec));
   const failure = Option.getOrNull(s.context.error);
-  const status = app.statuses[rec];
-  const menuOpen = app.selected === rec && app.menuOpen;
+  const status = app.statuses[slot];
 
   const view = detailActionViewOf({
     state: s.value,
     failure,
     status,
     hasProposal: status === "open",
-    menuOpen,
+    menuOpen: app.selected === slot && app.menuOpen,
+    hostAway: hostAwayOf(app, slot),
   });
+
+  return { failure, status, view };
+};
+
+const snapOf = (app: App, slot: Slot): RecSnap => {
+  const { failure, status, view } = viewOf(app, slot);
 
   const alertMessage = AlertView.$match(view.alert, {
     None: () => null,
@@ -98,59 +145,49 @@ const snapOf = (app: App, rec: Rec): RecSnap => {
   });
 
   return {
-    state: s.value,
     errorAction: failure?.action ?? null,
-    errorMessage: failure?.message ?? null,
     status,
+    hostAway: hostAwayOf(app, slot),
     alertTag: view.alert._tag,
     alertMessage,
     pending: view.pending,
+    controls: [view.dismiss, view.acceptProposal, view.reopen],
   };
 };
 
 const SAMPLE = fixtureVulnerabilities(1_700_000_000_000)[0]!;
 
 const stubVulnerability = (rec: Rec, status: VulnerabilityStatus): Vulnerability =>
-  patchVulnerability(SAMPLE, { id: idOf(rec), status });
+  patchVulnerability(SAMPLE, { id: VulnerabilityId.make(rec), status });
 
-const startCall = (app: App, rec: Rec, action: ChangeAction) => {
-  let call: number | null = null;
-  let resolve: (result: Result<Vulnerability>) => void = () => undefined;
+interface Pending {
+  call: number | null;
+  resolve: Call["resolve"];
+}
+
+const pendingCall = (app: App, out: Pending) => () => {
+  out.call = ++app.nextCall;
+
+  return new Promise<Result<Vulnerability>>((r) => {
+    out.resolve = r;
+  });
+};
+
+/** Starts a command only when the decider offers it as ready, as the detail pane's buttons do. */
+const startCall = (app: App, slot: Slot, action: ChangeAction, control: ControlView) => {
+  if (control !== "ready") return;
+  const out: Pending = { call: null, resolve: () => undefined };
+  const { at, rec } = infoOf(slot);
+  const id = VulnerabilityId.make(rec);
+  const awayAtStart = hostAwayOf(app, slot);
 
   const task =
     action === "dismiss"
-      ? app.store.dismiss(
-          {
-            dismiss: () => {
-              call = ++app.nextCall;
+      ? app.store.dismiss({ dismiss: pendingCall(app, out) }, at, id, "false-positive", null)
+      : app.store.reopen({ reopen: pendingCall(app, out) }, at, id);
 
-              return new Promise((r) => {
-                resolve = r;
-              });
-            },
-          },
-          AT,
-          idOf(rec),
-          "false-positive",
-          null
-        )
-      : app.store.reopen(
-          {
-            reopen: () => {
-              call = ++app.nextCall;
-
-              return new Promise((r) => {
-                resolve = r;
-              });
-            },
-          },
-          AT,
-          idOf(rec)
-        );
-
-  if (call !== null) app.calls.push({ id: call, rec, action, resolve, done: task });
-
-  return call;
+  if (out.call !== null)
+    app.calls.push({ id: out.call, slot, action, awayAtStart, resolve: out.resolve, done: task });
 };
 
 const answerCall = async (app: App, index: number, ok: boolean) => {
@@ -161,59 +198,77 @@ const answerCall = async (app: App, index: number, ok: boolean) => {
 
   call.resolve(
     ok
-      ? { ok: true, value: stubVulnerability(call.rec, nextStatus) }
-      : { ok: false, error: { code: "Conflict", message: `Refused ${call.action} on ${call.rec}` } }
+      ? { ok: true, value: stubVulnerability(infoOf(call.slot).rec, nextStatus) }
+      : {
+          ok: false,
+          error: { code: "Conflict", message: `Refused ${call.action} on ${call.slot}` },
+        }
   );
   await call.done;
 
-  if (ok) app.statuses[call.rec] = nextStatus;
+  if (ok) app.statuses[call.slot] = nextStatus;
+};
+
+const resetSlot = (app: App, slot: Slot) => {
+  const { at, rec } = infoOf(slot);
+
+  app.store.reset(at, VulnerabilityId.make(rec));
 };
 
 const changesHost = host<App, Act, null, Snap>({
   open: () => ({
     store: createRecordChangesStore(),
     calls: [],
-    selected: "V-1",
+    selected: "a/V-1",
     menuOpen: false,
-    statuses: { "V-1": "open", "V-7": "open" },
+    statuses: bySlot((): VulnerabilityStatus => "open"),
+    away: { local: false, remote: false },
     nextCall: 0,
   }),
   async act(app, a) {
     switch (a.op) {
       case "dismiss-menu":
+        startCall(app, a.slot, "dismiss", viewOf(app, a.slot).view.dismiss);
+        break;
       case "accept-proposal":
-        startCall(app, a.rec, "dismiss");
+        startCall(app, a.slot, "dismiss", viewOf(app, a.slot).view.acceptProposal);
         break;
       case "reopen":
-        startCall(app, a.rec, "reopen");
+        startCall(app, a.slot, "reopen", viewOf(app, a.slot).view.reopen);
         break;
       case "answer":
         await answerCall(app, a.index, a.ok);
         break;
       case "select":
-        app.selected = a.rec;
+        app.selected = a.slot;
         app.menuOpen = false;
         break;
       case "toggle-menu":
         app.menuOpen = !app.menuOpen;
 
-        if (app.menuOpen) app.store.reset(AT, idOf(app.selected));
+        if (app.menuOpen) resetSlot(app, app.selected);
+        break;
+      case "host":
+        app.away[a.host] = a.away;
         break;
       case "feed-status":
-        app.statuses[a.rec] = a.status;
+        app.statuses[a.slot] = a.status;
         break;
       case "reset":
-        app.store.reset(AT, idOf(a.rec));
+        resetSlot(app, a.slot);
         break;
     }
 
     return null;
   },
   observe: (app) => ({
-    selected: app.selected,
-    menuOpen: app.menuOpen,
-    records: { "V-1": snapOf(app, "V-1"), "V-7": snapOf(app, "V-7") },
-    inFlight: app.calls.map((c) => ({ id: c.id, rec: c.rec, action: c.action })),
+    records: bySlot((slot) => snapOf(app, slot)),
+    inFlight: app.calls.map((c) => ({
+      id: c.id,
+      slot: c.slot,
+      action: c.action,
+      awayAtStart: c.awayAtStart,
+    })),
   }),
   async close(app) {
     for (const call of app.calls.splice(0)) {
@@ -222,6 +277,29 @@ const changesHost = host<App, Act, null, Snap>({
     }
   },
 });
+
+const checkRecord = (slot: Slot, r: RecSnap, running: number) => {
+  // At most one command in flight per record, even when menu + proposal race in one round.
+  expect(running <= 1, `one-in-flight-per-record:${slot}`).toEqual(true);
+  // Pending is keyed by Host, Workspace and record: another place's command never shows here.
+  expect(r.pending, `pending-matches-in-flight:${slot}`).toEqual(running === 1);
+
+  if (r.hostAway)
+    expect(r.controls.includes("ready"), `nothing-ready-while-away:${slot}`).toEqual(false);
+
+  // A refusal only names its own record and place.
+  if (r.alertMessage !== null)
+    expect(r.alertMessage.endsWith(` ${slot}`), `refusal-scoped-to-record:${slot}`).toEqual(true);
+
+  // Obsolete refusals never render once the record's status moved on.
+  if (r.status === "fixed") expect(r.alertTag, `no-alert-on-fixed:${slot}`).toEqual("None");
+
+  if (r.errorAction === "dismiss" && r.status !== "open")
+    expect(r.alertTag, `no-dismiss-alert-after-status-change:${slot}`).toEqual("None");
+
+  if (r.errorAction === "reopen" && r.status !== "dismissed")
+    expect(r.alertTag, `no-reopen-alert-after-status-change:${slot}`).toEqual("None");
+};
 
 export default test<Act, Record<never, never>, { changes: typeof changesHost }>({
   id: "vulnerabilities-record-changes",
@@ -234,15 +312,19 @@ export default test<Act, Record<never, never>, { changes: typeof changesHost }>(
 
     const out: Choice<Act>[] = [
       choice<Act>({ op: "toggle-menu" }, 2),
-      ...RECORDS.flatMap((rec) => [
-        choice<Act>({ op: "dismiss-menu", rec }, 3),
-        choice<Act>({ op: "accept-proposal", rec }, 3),
-        choice<Act>({ op: "reopen", rec }, 2),
-        choice<Act>({ op: "select", rec }, 2),
-        choice<Act>({ op: "reset", rec }, 1),
-        choice<Act>({ op: "feed-status", rec, status: "open" }, 1),
-        choice<Act>({ op: "feed-status", rec, status: "dismissed" }, 1),
-        choice<Act>({ op: "feed-status", rec, status: "fixed" }, 1),
+      ...(["local", "remote"] as const).flatMap((h) => [
+        choice<Act>({ op: "host", host: h, away: true }, 1),
+        choice<Act>({ op: "host", host: h, away: false }, 2),
+      ]),
+      ...SLOTS.flatMap(({ slot }) => [
+        choice<Act>({ op: "dismiss-menu", slot }, 3),
+        choice<Act>({ op: "accept-proposal", slot }, 3),
+        choice<Act>({ op: "reopen", slot }, 2),
+        choice<Act>({ op: "select", slot }, 2),
+        choice<Act>({ op: "reset", slot }, 1),
+        choice<Act>({ op: "feed-status", slot, status: "open" }, 1),
+        choice<Act>({ op: "feed-status", slot, status: "dismissed" }, 1),
+        choice<Act>({ op: "feed-status", slot, status: "fixed" }, 1),
       ]),
     ];
 
@@ -259,26 +341,11 @@ export default test<Act, Record<never, never>, { changes: typeof changesHost }>(
   check(w) {
     const snap = w.snapshots.changes;
 
-    for (const rec of RECORDS) {
-      const r = snap.records[rec];
-      const running = snap.inFlight.filter((c) => c.rec === rec).length;
+    // No command ever starts while its Host is away.
+    for (const c of snap.inFlight)
+      expect(c.awayAtStart, `no-command-while-away:${c.slot}`).toEqual(false);
 
-      // At most one command in flight per record, even when menu + proposal race in one round.
-      expect(running <= 1, `one-in-flight-per-record:${rec}`).toEqual(true);
-      expect(r.pending, `pending-matches-in-flight:${rec}`).toEqual(running === 1);
-
-      // A refusal only names its own record, never another record.
-      if (r.alertMessage !== null)
-        expect(r.alertMessage.includes(rec), `refusal-scoped-to-record:${rec}`).toEqual(true);
-
-      // Obsolete refusals never render once the record's status moved on.
-      if (r.status === "fixed") expect(r.alertTag, `no-alert-on-fixed:${rec}`).toEqual("None");
-
-      if (r.errorAction === "dismiss" && r.status !== "open")
-        expect(r.alertTag, `no-dismiss-alert-after-status-change:${rec}`).toEqual("None");
-
-      if (r.errorAction === "reopen" && r.status !== "dismissed")
-        expect(r.alertTag, `no-reopen-alert-after-status-change:${rec}`).toEqual("None");
-    }
+    for (const { slot } of SLOTS)
+      checkRecord(slot, snap.records[slot], snap.inFlight.filter((c) => c.slot === slot).length);
   },
 });

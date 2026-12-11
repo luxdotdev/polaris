@@ -34,7 +34,7 @@ const checkAway = (
 ) => {
   if (bookKind === "none") {
     expect(view).toEqual(VulnerabilitiesWorkbenchView.AwayEmpty({ connection }));
-    expect(sidebarOf(view)).toEqual({ book: null, recorded: false });
+    expect(sidebarOf(view)).toEqual({ book: null, recorded: false, canAct: false });
 
     return;
   }
@@ -60,6 +60,9 @@ const checkAway = (
       expect(Option.isNone(error)).toBe(true);
     },
   });
+
+  // Nothing can reach an away Host: no dismiss, reopen or new sweep is offered.
+  expect(sidebarOf(view).canAct).toBe(false);
 };
 
 const checkConnected = (
@@ -86,6 +89,7 @@ const checkConnected = (
     if (VulnerabilitiesWorkbenchView.$is("Empty")(view)) {
       expect(Option.isNone(view.away)).toBe(true);
       expect(Option.isSome(view.error)).toBe(input.end === "error");
+      expect(view.canAct).toBe(true);
     }
 
     return;
@@ -98,13 +102,15 @@ const checkConnected = (
     expect(view.tab).toBe(input.tab);
     expect(Option.isNone(view.away)).toBe(true);
     expect(Option.isSome(view.error)).toBe(input.end === "error");
+    // A failed watch on a connected Host still lets changes through.
+    expect(view.canAct).toBe(true);
   }
 };
 
 test("vulnerabilitiesViewOf covers every combination of Host, feed, book and tab", () => {
   const checked = forEveryCombination(
     {
-      connection: ["connected", "reconnecting", "needs-attention", "offline"],
+      connection: ["connected", "reconnecting", "needs-attention", "offline", undefined],
       bookKind: ["none", "empty", "recorded"],
       end: ["open", "clean", "error"],
       tab: ["vulnerabilities", "sweeps"],
@@ -121,14 +127,15 @@ test("vulnerabilitiesViewOf covers every combination of Host, feed, book and tab
       const resource = resourceOf(feed, input.connection, { isEmpty: isBookEmpty });
       const view = vulnerabilitiesViewOf({ resource, tab: input.tab });
 
-      if (input.connection !== "connected") checkAway(view, input.connection, input.bookKind);
+      if (input.connection !== "connected")
+        checkAway(view, input.connection ?? "offline", input.bookKind);
       else checkConnected(view, input);
 
       if (input.bookKind === "recorded") expect(bookOf(resource)).toBe(RECORDED_BOOK);
     }
   );
 
-  expect(checked).toBe(72);
+  expect(checked).toBe(90);
 });
 
 test("detailPaneOf covers every combination of missing id and open record", () => {
@@ -149,12 +156,16 @@ test("detailPaneOf covers every combination of missing id and open record", () =
   expect(checked).toBe(4);
 });
 
-test("vulnerabilitiesErrorFact only tells the user to update the daemon for Unsupported", () => {
+test("vulnerabilitiesErrorFact tells the user to update the daemon only for Unsupported, never shows a raw code", () => {
   expect(vulnerabilitiesErrorFact({ code: "Unsupported", message: "Old daemon" })).toBe(
     "Update the daemon in Settings → Hosts to see this workspace’s vulnerabilities"
   );
   expect(
     vulnerabilitiesErrorFact({ code: "Refused", message: "Refused", fix: "Check permissions" })
   ).toBe("Check permissions");
-  expect(vulnerabilitiesErrorFact({ code: "Internal", message: "Boom" })).toBe("Internal");
+
+  for (const code of ["Internal", "Disconnected"])
+    expect(vulnerabilitiesErrorFact({ code, message: "Boom" })).toBe(
+      "Polaris couldn’t read this workspace’s vulnerabilities from its host. Retry to read them again."
+    );
 });

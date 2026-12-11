@@ -103,7 +103,8 @@ export const HostAwayBanner = ({
       </span>
     </div>
     <p className="text-caption text-text-default">
-      Showing what was last read from {host}; changes wait until it is back.
+      Showing what was last read from {host}. Dismiss, reopen and new sweeps are unavailable until
+      it’s back.
     </p>
   </div>
 );

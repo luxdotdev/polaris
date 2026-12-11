@@ -114,13 +114,19 @@ export type AlertView = Data.TaggedEnum<{
 
 export const AlertView = Data.taggedEnum<AlertView>();
 
+/**
+ * One record action: hidden when the record's status doesn't offer it, otherwise ready, pending
+ * (a command for this record is in flight) or unavailable (its Host is away).
+ */
+export type ControlView = "hidden" | "ready" | "pending" | "unavailable";
+
 export interface DetailActionView {
   readonly pending: boolean;
   /** Where any refusal for this record shows: never in both places, never once obsolete. */
   readonly alert: AlertView;
-  readonly canDismiss: boolean;
-  readonly canAcceptProposal: boolean;
-  readonly canReopen: boolean;
+  readonly dismiss: ControlView;
+  readonly acceptProposal: ControlView;
+  readonly reopen: ControlView;
 }
 
 export interface DetailActionInput {
@@ -129,6 +135,7 @@ export interface DetailActionInput {
   readonly status: VulnerabilityStatus;
   readonly hasProposal: boolean;
   readonly menuOpen: boolean;
+  readonly hostAway: boolean;
 }
 
 const relevantFailure = (failure: ChangeFailure | null, status: VulnerabilityStatus) => {
@@ -141,6 +148,14 @@ const relevantFailure = (failure: ChangeFailure | null, status: VulnerabilitySta
   return null;
 };
 
+const controlOf = (offered: boolean, pending: boolean, hostAway: boolean): ControlView => {
+  if (!offered) return "hidden";
+
+  if (pending) return "pending";
+
+  return hostAway ? "unavailable" : "ready";
+};
+
 /** Pure view decider for record detail's dismiss/reopen controls and refusal placement. */
 export const detailActionViewOf = ({
   state,
@@ -148,6 +163,7 @@ export const detailActionViewOf = ({
   status,
   hasProposal,
   menuOpen,
+  hostAway,
 }: DetailActionInput): DetailActionView => {
   const pending = state === "pending";
   const message = state === "failed" ? relevantFailure(failure, status) : null;
@@ -162,8 +178,8 @@ export const detailActionViewOf = ({
   return {
     pending,
     alert,
-    canDismiss: status === "open" && !pending,
-    canAcceptProposal: status === "open" && hasProposal && !pending,
-    canReopen: status === "dismissed" && !pending,
+    dismiss: controlOf(status === "open", pending, hostAway),
+    acceptProposal: controlOf(status === "open" && hasProposal, pending, hostAway),
+    reopen: controlOf(status === "dismissed", pending, hostAway),
   };
 };
