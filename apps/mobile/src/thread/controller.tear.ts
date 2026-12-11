@@ -107,22 +107,34 @@ const commandText = (command: Command): string | null => {
 
 const yieldTick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Resolves once `ok` holds, checked on each change and every few ms (a held Host changes nothing). */
 const waitUntil = (thread: ThreadController, ok: (s: ThreadState) => boolean): Promise<void> =>
   new Promise((resolve, reject) => {
     if (ok(thread.get())) return resolve();
 
-    const timer = setTimeout(() => {
+    const done = () => {
+      clearTimeout(timer);
+      clearInterval(poll);
       stop();
+    };
+
+    const check = () => {
+      if (!ok(thread.get())) return;
+      done();
+      resolve();
+    };
+
+    const timer = setTimeout(() => {
+      done();
       reject(new Error(`timed out waiting for controller state: ${JSON.stringify(thread.get())}`));
     }, 2_000);
 
-    const stop = thread.subscribe(() => {
-      if (!ok(thread.get())) return;
-      clearTimeout(timer);
-      stop();
-      resolve();
-    });
+    const poll = setInterval(check, 5);
+    const stop = thread.subscribe(check);
   });
+
+/** Dispatches held or the Host away, maybe by an action in the same round: nothing more answers. */
+const quiet = (h: ThreadHarness) => h.dispatchesHeld || h.away;
 
 const recordDroppedFollowUps = (h: ThreadHarness, s: ThreadState): void => {
   if (s.error !== lostAnswer("test-host")) return;
@@ -164,8 +176,8 @@ const settleAll = async (h: ThreadHarness): Promise<void> => {
     await Promise.all(batch);
   }
 
-  await waitUntil(h.thread, (s) => !s.sends.some((e) => e.status === "sending"));
-  await waitUntil(h.thread, (s) => !s.steers.some((e) => e.status === "sending"));
+  await waitUntil(h.thread, (s) => quiet(h) || !s.sends.some((e) => e.status === "sending"));
+  await waitUntil(h.thread, (s) => quiet(h) || !s.steers.some((e) => e.status === "sending"));
   await yieldTick();
   await yieldTick();
   recordPostStep(h);

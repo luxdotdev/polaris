@@ -21,6 +21,10 @@ interface Message {
   truth: Truth;
   /** Its Turn shows in the thread. */
   shown: boolean;
+  /** An answer was lost: a refused retry leaves the reader unsure the Host never applied it. */
+  lost: boolean;
+  /** The id it went under when an answer was first lost: every retry must go under it. */
+  heldId: string | null;
 }
 
 interface App {
@@ -52,6 +56,7 @@ interface Snap {
     readonly truth: Truth;
     readonly shown: boolean;
     readonly status: string | null;
+    readonly keepsId: boolean;
   }>;
 }
 
@@ -61,9 +66,21 @@ const command = (prompt: string) =>
 const statusOf = (app: App, id: string) =>
   app.outbox.view().find((entry) => entry.id === id)?.status ?? null;
 
+const hold = (app: App, message: Message) => {
+  message.lost = true;
+  message.heldId ??= app.outbox.commandIdOf(message.id);
+};
+
 const answer = (app: App, message: Message, as: "ok" | "refuse" | "lose") => {
   // The Host answers a command id it applied as applied again.
-  message.truth = as === "refuse" && message.truth === "inflight" ? "refused" : "applied";
+  message.truth =
+    as === "refuse" && message.truth === "inflight"
+      ? message.lost
+        ? "lost-unapplied"
+        : "refused"
+      : "applied";
+
+  if (as === "lose") hold(app, message);
   app.outbox.step(
     message.id,
     Match.value(as).pipe(
@@ -118,7 +135,14 @@ const submit = (app: App, reuse: number | undefined) => {
     app.away
   );
 
-  app.messages.push({ id: record.id, prompt, truth: "inflight", shown: false });
+  app.messages.push({
+    id: record.id,
+    prompt,
+    truth: "inflight",
+    shown: false,
+    lost: false,
+    heldId: null,
+  });
 };
 
 /** Send again, only with nothing pending (the controller's `sendAgain`). */
@@ -151,6 +175,7 @@ const run = (app: App, a: Act) => {
 
   if (a.op === "answer") return answer(app, target, a.as);
   target.truth = target.truth === "reapplying" ? "applied" : "lost-unapplied";
+  hold(app, target);
   app.outbox.step(target.id, { type: "lost", error: "lost" });
 };
 
@@ -174,6 +199,10 @@ const outboxHost = host<App, Act, null, Snap>({
       truth: m.truth,
       shown: m.shown,
       status: statusOf(app, m.id),
+      keepsId:
+        m.heldId === null ||
+        statusOf(app, m.id) === null ||
+        app.outbox.commandIdOf(m.id) === m.heldId,
     })),
   }),
   close: () => undefined,
@@ -244,6 +273,8 @@ export default test<Act, undefined, { outbox: typeof outboxHost }>({
         "unapplied-never-vanishes",
         `message ${i} (${m.truth}) is neither on the Host nor in the thread`
       );
+
+      assert(m.keepsId, "held-send-keeps-its-id", `message ${i} went under a new id`);
 
       if (m.truth === "refused" || m.truth === "lost-unapplied")
         assert(m.status === "failed", "unapplied-offers-send-again", `message ${i}: ${m.status}`);

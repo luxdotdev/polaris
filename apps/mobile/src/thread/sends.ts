@@ -3,10 +3,11 @@
  * is away waits, queued, and goes once it is back; one that fails stays with why, to send again.
  * Each send's lifecycle is `sendMachine`, its snapshot kept in a keyed store by the send's id.
  */
-import type { Attachment, Command } from "@polaris/protocol";
+import type { Attachment, Command, CommandId } from "@polaris/protocol";
 import { createMachineStore } from "@polaris/view-state";
 import { Match, Predicate } from "effect";
 import { type SendEvent, sendMachine, type SendSnapshot } from "./sendMachine.ts";
+import { newCommandId } from "./source.ts";
 
 export type SendStatus =
   /** Sent while the Host was away: it goes once the Host is back. */
@@ -63,7 +64,7 @@ const promptOf = (record: SendRecord) =>
 let counter = 0;
 
 /** One thread's sends, oldest first, against the Turns the thread shows. */
-export const openOutbox = () => {
+export const openOutbox = (newId: () => CommandId = newCommandId) => {
   const machines = createMachineStore(sendMachine);
   let records: ReadonlyArray<SendRecord> = [];
   let shown: ReadonlyArray<ShownTurn> = [];
@@ -119,7 +120,7 @@ export const openOutbox = () => {
     counter += 1;
     const record = { ...fields, text: fields.text.trim(), id: `send-${counter}` };
     records = [...records, record];
-    step(record.id, { type: "send", baseline: turnCount, away });
+    step(record.id, { type: "send", baseline: turnCount, away, commandId: newId() });
 
     return record;
   };
@@ -141,7 +142,11 @@ export const openOutbox = () => {
   const again = (id: string, away: boolean) => {
     const record = records.find((held) => held.id === id);
 
-    if (record === undefined || !moveOne(id, { type: "again", turnCount, away })) return null;
+    if (
+      record === undefined ||
+      !moveOne(id, { type: "again", turnCount, away, commandId: newId() })
+    )
+      return null;
     records = [...records.filter((held) => held !== record), record];
     settle();
 
@@ -169,7 +174,10 @@ export const openOutbox = () => {
 
   const baselineOf = (id: string) => machines.get(id).context.baseline;
 
-  return { add, step, turns, connection, again, view, pending, baselineOf };
+  /** The id its next dispatch goes under: a send the Host may hold keeps the one it went under. */
+  const commandIdOf = (id: string) => machines.get(id).context.commandId;
+
+  return { add, step, turns, connection, again, view, pending, baselineOf, commandIdOf };
 };
 
 export type Outbox = ReturnType<typeof openOutbox>;
