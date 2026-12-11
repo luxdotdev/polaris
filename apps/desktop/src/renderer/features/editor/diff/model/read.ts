@@ -1,7 +1,8 @@
 /**
  * One diff tab's read as an XState pure decider (04-9): nothing yet, the early line diff while
  * tokens match, a diff or notice shown, or a read that failed with nothing to show. A failed
- * reread never replaces what is shown; the view adds the Host's Connection State (`diffViewOf`).
+ * reread never replaces what is shown, and a read started again after a failure reads afresh;
+ * the view adds the Host's Connection State (`diffViewOf`).
  */
 import { createMachine, type SnapshotFrom, types } from "xstate";
 import type { ComposedDiff } from "../data/compose.ts";
@@ -25,6 +26,7 @@ interface ReadContext {
 }
 
 export type ReadEvent =
+  | { readonly type: "start" }
   | { readonly type: "early"; readonly diff: ReadDiff }
   | { readonly type: "loaded"; readonly diff: ReadDiff }
   | { readonly type: "failed"; readonly message: string };
@@ -54,6 +56,9 @@ const failed = ({ event }: { event: { message: string } }) => ({
   context: { diff: null, message: event.message },
 });
 
+/** A read starting again after one failed says it's reading, not the old failure. */
+const restart = () => ({ target: "reading" as const, context: { diff: null, message: null } });
+
 /** The token match failed after the line diff showed: it stays, saying it's by line. */
 const earlyFailed = ({ context }: { context: ReadContext }) => ({
   target: "shown" as const,
@@ -71,6 +76,7 @@ export const diffReadMachine = createMachine({
   schemas: {
     context: types<ReadContext>(),
     events: {
+      start: types<Record<string, never>>(),
       early: types<{ readonly diff: ReadDiff }>(),
       loaded: types<{ readonly diff: ReadDiff }>(),
       failed: types<{ readonly message: string }>(),
@@ -82,7 +88,7 @@ export const diffReadMachine = createMachine({
     reading: { on: { early, loaded, failed } },
     early: { on: { loaded, failed: earlyFailed } },
     shown: { on: { loaded } },
-    failed: { on: { early, loaded, failed } },
+    failed: { on: { start: restart, early, loaded, failed } },
   },
 });
 

@@ -27,6 +27,7 @@ const ready = (key: string, fallback: ComposedDiff["fallback"] = null): ReadDiff
 });
 
 const EVENTS: ReadonlyArray<ReadEvent> = [
+  { type: "start" },
   { type: "early", diff: ready("a", "pending") },
   { type: "loaded", diff: ready("a") },
   { type: "loaded", diff: ready("b") },
@@ -56,12 +57,33 @@ describe("a diff tab's read (04-9), over every reachable state", () => {
         expect(nextState.context.diff !== state.context.diff).toBe(state.context.diff === null);
   });
 
-  test("away shows exactly when the Host is away and nothing read is kept", () => {
-    for (const { nextState } of walk.edges)
-      for (const connected of [true, false])
-        expect(shows(nextState, connected) === "away").toBe(
-          !connected && nextState.context.diff === null
-        );
+  test("every state, the first included, shows one body: what was read, away, reading or the failure", () => {
+    const seen = new Set<string>();
+
+    for (const state of walk.states)
+      for (const connected of [true, false]) {
+        const { diff, message } = state.context;
+        const kind = shows(state, connected);
+        seen.add(kind);
+
+        if (diff !== null) expect(kind).toBe(diff.kind);
+        else if (!connected) expect(kind).toBe("away");
+        else expect(kind).toBe(message === null ? "loading" : "error");
+      }
+
+    // The walk starts reading, and reaches a failure and a diff.
+    expect(walk.states[0]?.value).toBe("reading");
+    expect(shows(walk.states[0]!, true)).toBe("loading");
+    expect([...seen].sort()).toEqual(["away", "binary", "error", "loading", "ready"]);
+  });
+
+  test("a read started again after a failure says it's reading; started over anything else, nothing changes", () => {
+    for (const { state, event, nextState } of walk.edges) {
+      if (event.type !== "start") continue;
+
+      if (state.value === "failed") expect(shows(nextState, true)).toBe("loading");
+      else expect(nextState).toBe(state);
+    }
   });
 
   test("a read of the same content keeps the shown object, so the diff doesn't redraw", () => {

@@ -128,8 +128,39 @@ describe("a diff tab's body (04-9)", () => {
     tab.host("reconnecting");
     expect(tab.kind()).toBe("away");
 
-    bridge.answerOk("files.read", content("two\n"));
+    // The reread is held: while it's out the tab says it's reading, not the old failure.
+    let release: () => void = () => undefined;
+    bridge.answer(
+      "files.read",
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true, value: content("two\n") });
+        })
+    );
     tab.host("connected");
+    expect(tab.kind()).toBe("loading");
+
+    await act(async () => release());
+    await waitFor(() => expect(tab.kind()).toBe("ready"));
+  });
+
+  test("a first read in flight says it's reading", async () => {
+    const bridge = installFakeBridge();
+    bridge.answerOk("git.show", content("one\n"));
+    let release: () => void = () => undefined;
+    bridge.answer(
+      "files.read",
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true, value: content("two\n") });
+        })
+    );
+    const tab = mount("connected");
+
+    await act(async () => {});
+    expect(tab.kind()).toBe("loading");
+
+    await act(async () => release());
     await waitFor(() => expect(tab.kind()).toBe("ready"));
   });
 });
