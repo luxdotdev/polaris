@@ -4,6 +4,7 @@
  */
 import { Schema } from "effect";
 import { createMachine, type SnapshotFrom, type StateValue, types } from "xstate";
+import type { Orientation } from "./protocol.ts";
 
 export type VideoFormat = "avcc" | "mjpeg" | "annexb";
 
@@ -22,6 +23,8 @@ export interface StreamContext {
   readonly admitted: boolean;
   /** The hub's config says HID couldn't be set up for this Simulator. */
   readonly inputUnavailable: boolean;
+  /** The Simulator's orientation, as the hub's latest current config said. */
+  readonly orientation: Orientation | null;
   /** Input isn't reaching the Simulator; only ever true while live. */
   readonly stalled: boolean;
   readonly detail: string | null;
@@ -35,7 +38,10 @@ export type StreamEvent =
   | ({ readonly type: "drop" } & Fenced<{ readonly detail: string }>)
   | ({ readonly type: "unsupported" } & Fenced<{ readonly detail: string }>)
   | ({ readonly type: "admitted" } & Fenced)
-  | ({ readonly type: "config" } & Fenced<{ readonly inputUnavailable: boolean }>)
+  | ({ readonly type: "config" } & Fenced<{
+      readonly inputUnavailable: boolean;
+      readonly orientation: Orientation | null;
+    }>)
   | ({ readonly type: "liveness" } & Fenced<{ readonly stalled: boolean }>)
   | { readonly type: "retry" }
   | { readonly type: "reconnect" }
@@ -52,6 +58,7 @@ const INITIAL: StreamContext = {
   fallback: false,
   admitted: false,
   inputUnavailable: false,
+  orientation: null,
   stalled: false,
   detail: null,
 };
@@ -204,7 +211,13 @@ export const streamMachine = createMachine({
     },
     config: ({ context, event, value }) =>
       current(value, context, event)
-        ? { context: { ...context, inputUnavailable: event.inputUnavailable } }
+        ? {
+            context: {
+              ...context,
+              inputUnavailable: event.inputUnavailable,
+              orientation: event.orientation,
+            },
+          }
         : undefined,
     // Only live hears liveness, so a stall never shows while connecting or coming back.
     liveness: ({ context, event, value }) => {
