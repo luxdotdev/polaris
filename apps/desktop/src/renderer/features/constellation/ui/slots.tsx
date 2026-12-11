@@ -44,7 +44,8 @@ import {
 } from "../state.ts";
 import { DigestCard } from "./cards.tsx";
 import { ConstellationTab } from "./ConstellationTab.tsx";
-import { HandoverFocus, useWorkerChrome, WorkerFocus } from "./focus.tsx";
+import { FocusOn, useLeadFocusView, useWorkerChrome } from "./focus.tsx";
+import { FocusView } from "../model/focusView.ts";
 import { LeadQuestions } from "./questions.tsx";
 import { LogbookTab } from "./logbook/LogbookTab.tsx";
 import { MessageLeadDialog } from "./MessageLead.tsx";
@@ -70,6 +71,7 @@ const LeadIntent = ({
 
   useViewConstellation(leadKey(hostKey, sessionId), record.constellation.id);
   const facts = useFacts(record);
+  const focus = useLeadFocusView(hostKey, record, ui.focus);
 
   // Only a digest Polaris started a Turn for takes that Turn's prompt; a steered one doesn't.
   const digests = new Map<string, Digest>(
@@ -83,29 +85,14 @@ const LeadIntent = ({
     offerOutput(hostKey, sessionId);
   }, [hostKey, sessionId]);
 
-  if (ui.focus?.kind === "task")
-    return (
-      <WorkerFocus
-        leadHostKey={hostKey}
-        record={record}
-        taskId={ui.focus.taskId}
-        leadTitle={leadTitle}
-      />
-    );
-
-  if (ui.focus?.kind === "handover")
-    return (
-      <HandoverFocus
-        leadHostKey={hostKey}
-        record={record}
-        revision={ui.focus.revision}
-        leadTitle={leadTitle}
-      />
-    );
+  if (!FocusView.$is("Lead")(focus))
+    return <FocusOn view={focus} leadHostKey={hostKey} record={record} leadTitle={leadTitle} />;
 
   const chrome: SessionChrome = {
     openTask: (taskId) =>
-      patchLeadUi(leadKey(hostKey, sessionId), () => ({ focus: { kind: "task", taskId } })),
+      patchLeadUi(leadKey(hostKey, sessionId), () => ({
+        focus: { kind: "task", taskId, constellationId: record.constellation.id },
+      })),
     promptCard: ({ turnId, folded, canFold, onToggle }) => {
       const digest = digests.get(turnId);
       const view = turns.find((t) => t.turn.id === turnId);

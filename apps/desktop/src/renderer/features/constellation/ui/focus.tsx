@@ -15,13 +15,15 @@ import {
   type AttemptData,
   type ConstellationRecord,
   currentSetup,
+  type Handover,
   idRanges,
   latestAttempts,
   type SetupFact,
   span,
   type TaskData,
 } from "../model/index.ts";
-import { leadKey, patchLeadUi, type ReviewMode, useLeadUi } from "../state.ts";
+import { FocusView, focusViewOf, missingLine } from "../model/focusView.ts";
+import { type Focus, leadKey, patchLeadUi, type ReviewMode, useLeadUi } from "../state.ts";
 import { BriefCard } from "./cards.tsx";
 import { ClaimCard } from "./claim.tsx";
 import { HandoverBody } from "./handover.tsx";
@@ -175,6 +177,93 @@ export const useWorkerChrome = (input: WorkerChromeInput): SessionChrome => {
   };
 };
 
+/** The Lead's focus resolved against the Constellation shown, its Hosts and its setups. */
+export const useLeadFocusView = (
+  leadHostKey: string,
+  record: ConstellationRecord,
+  focus: Focus | null
+): FocusView => {
+  const c = record.constellation;
+  const facts = useFacts(record);
+  const hosts = useApp((s) => s.hosts);
+  const taskId = focus?.kind === "task" ? focus.taskId : null;
+
+  const attempt =
+    taskId === null ? null : (c.attempts.findLast((a) => a.taskId === taskId) ?? null);
+
+  return focusViewOf({
+    focus,
+    shownId: c.id,
+    task: taskId === null ? null : (c.tasks.find((t) => t.id === taskId) ?? null),
+    attempt,
+    setup: taskId === null ? null : currentSetup(facts.setup(taskId), attempt),
+    workerHost: attempt === null ? null : hostKeyOf(hosts, attempt.hostId),
+    handover:
+      focus?.kind === "handover"
+        ? (record.handovers.find((h) => h.revision === focus.revision) ?? null)
+        : null,
+  });
+};
+
+/** The Intent for a focus other than the Lead's own conversation; null for that one. */
+export const FocusOn = ({
+  view,
+  leadHostKey,
+  record,
+  leadTitle,
+}: {
+  readonly view: FocusView;
+  readonly leadHostKey: string;
+  readonly record: ConstellationRecord;
+  readonly leadTitle: string;
+}) => {
+  const back = () =>
+    patchLeadUi(leadKey(leadHostKey, record.constellation.leadSessionId), () => ({
+      focus: null,
+      review: null,
+    }));
+
+  const line = missingLine(view);
+
+  if (line !== null) return <FocusMissing line={line} onBack={back} />;
+
+  return FocusView.$match(view, {
+    Setup: ({ task, setup }) => (
+      <SetupFocus
+        leadHostKey={leadHostKey}
+        record={record}
+        task={task}
+        setup={setup}
+        leadTitle={leadTitle}
+      />
+    ),
+    Worker: ({ task, attempt, workerHost }) => (
+      <WorkerFocusOn
+        leadHostKey={leadHostKey}
+        record={record}
+        task={task}
+        attempt={attempt}
+        leadTitle={leadTitle}
+        workerHost={workerHost}
+      />
+    ),
+    Handover: ({ handover }) => (
+      <HandoverFocus
+        leadHostKey={leadHostKey}
+        record={record}
+        handover={handover}
+        leadTitle={leadTitle}
+      />
+    ),
+    Lead: () => null,
+    NotInGraph: () => null,
+    NotStarted: () => null,
+    HostUnknown: () => null,
+    HandoverMissing: () => null,
+  });
+};
+
+/** The Intent for a Task focus, as the Lead's Intent shows it. */
 export const WorkerFocus = ({
   leadHostKey,
   record,
@@ -186,54 +275,36 @@ export const WorkerFocus = ({
   readonly taskId: string;
   readonly leadTitle: string;
 }) => {
-  const c = record.constellation;
-  const task = c.tasks.find((t) => t.id === taskId);
-  const attempt = c.attempts.findLast((a) => a.taskId === taskId) ?? null;
-  const facts = useFacts(record);
-  const setup = currentSetup(facts.setup(taskId), attempt);
+  const view = useLeadFocusView(leadHostKey, record, {
+    kind: "task",
+    taskId,
+    constellationId: record.constellation.id,
+  });
 
-  if (task !== undefined && setup !== null)
-    return (
-      <SetupFocus
-        leadHostKey={leadHostKey}
-        record={record}
-        task={task}
-        setup={setup}
-        leadTitle={leadTitle}
-      />
-    );
-
-  if (task === undefined || attempt === null)
-    return (
-      <FocusMissing
-        onBack={() => patchLeadUi(leadKey(leadHostKey, c.leadSessionId), () => ({ focus: null }))}
-      />
-    );
-
-  return (
-    <WorkerFocusOn
-      leadHostKey={leadHostKey}
-      record={record}
-      task={task}
-      attempt={attempt}
-      leadTitle={leadTitle}
-    />
-  );
+  return <FocusOn view={view} leadHostKey={leadHostKey} record={record} leadTitle={leadTitle} />;
 };
 
-const FocusMissing = ({ onBack }: { readonly onBack: () => void }) => (
-  <section className="text-body text-text-subtle grid flex-1 place-items-center">
+const FocusMissing = ({ line, onBack }: { readonly line: string; readonly onBack: () => void }) => (
+  <section
+    className="text-body text-text-subtle grid flex-1 place-items-center"
+    data-testid="focus-missing"
+  >
     <button type="button" onClick={onBack} className="cursor-default">
-      No worker has started this task yet · back to the lead
+      {line} · back to the lead
     </button>
   </section>
 );
 
-const WorkerFocusOn = ({ leadHostKey, record, task, attempt, leadTitle }: WorkerChromeInput) => {
+const WorkerFocusOn = ({
+  leadHostKey,
+  record,
+  task,
+  attempt,
+  leadTitle,
+  workerHost,
+}: WorkerChromeInput & { readonly workerHost: string }) => {
   const c = record.constellation;
   const key = leadKey(leadHostKey, c.leadSessionId);
-  const hosts = useApp((s) => s.hosts);
-  const workerHost = hostKeyOf(hosts, attempt.hostId);
   const facts = useFacts(record);
   const worker = facts.worker(attempt);
   const number = c.attempts.filter((a) => a.taskId === task.id).length;
@@ -267,8 +338,6 @@ const WorkerFocusOn = ({ leadHostKey, record, task, attempt, leadTitle }: Worker
         ),
     },
   };
-
-  if (workerHost === null) return <FocusMissing onBack={back} />;
 
   return (
     <SessionChromeContext.Provider value={chrome}>
@@ -338,24 +407,21 @@ const SetupFocus = ({
   );
 };
 
-export const HandoverFocus = ({
+const HandoverFocus = ({
   leadHostKey,
   record,
-  revision,
+  handover,
   leadTitle,
 }: {
   readonly leadHostKey: string;
   readonly record: ConstellationRecord;
-  readonly revision: number;
+  readonly handover: Handover;
   readonly leadTitle: string;
 }) => {
   const c = record.constellation;
   const key = leadKey(leadHostKey, c.leadSessionId);
-  const handover = record.handovers.find((h) => h.revision === revision) ?? null;
   const facts = useFacts(record);
   const back = () => patchLeadUi(key, () => ({ focus: null }));
-
-  if (handover === null) return <FocusMissing onBack={back} />;
 
   const chrome: SessionChrome = {
     header: (

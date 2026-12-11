@@ -109,7 +109,10 @@ const useTabActions = (
   // A Navigator has no focus in its Intent: a Task opens in its Logbook tab instead.
   const focus = (row: TaskRow) => {
     if (allowed.lead) {
-      patchLeadUi(key, () => ({ focus: { kind: "task", taskId: row.task.id }, selected: row.key }));
+      patchLeadUi(key, () => ({
+        focus: { kind: "task", taskId: row.task.id, constellationId: c.id },
+        selected: row.key,
+      }));
 
       return;
     }
@@ -124,7 +127,7 @@ const useTabActions = (
     onReview: (row, mode) => {
       if (row.attempt === null || !allowed.lead) return;
       patchLeadUi(key, () => ({
-        focus: { kind: "task", taskId: row.task.id },
+        focus: { kind: "task", taskId: row.task.id, constellationId: c.id },
         selected: row.key,
         review: { attemptId: row.attempt?.id ?? "", mode },
       }));
@@ -211,6 +214,7 @@ const useTabActions = (
 
   return {
     key,
+    id: c.id,
     menu,
     answer,
     retry,
@@ -251,7 +255,7 @@ const runKey = (
       return actions.toggle(action.group, action.open);
     case "handover":
       return patchLeadUi(actions.key, () => ({
-        focus: { kind: "handover", revision: action.revision },
+        focus: { kind: "handover", revision: action.revision, constellationId: actions.id },
       }));
     case "review":
       return actions.menu.onReview(action.row, action.mode);
@@ -464,7 +468,9 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
     onStartWorker: actions.startWorker,
     onProposal: actions.answer,
     onHandover: (revision) =>
-      patchLeadUi(actions.key, () => ({ focus: { kind: "handover", revision } })),
+      patchLeadUi(actions.key, () => ({
+        focus: { kind: "handover", revision, constellationId: c.id },
+      })),
     menu: (row) => (
       <RowMenu
         row={row}

@@ -8,10 +8,13 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { EndConfirm, Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
 
-/** What the Lead's Intent column shows instead of the Lead: a worker, or a handover. */
+/**
+ * What the Lead's Intent column shows instead of the Lead: a worker, or a handover, on the
+ * Constellation it was set on (absent: whichever shows, for callers that don't know it).
+ */
 export type Focus =
-  | { readonly kind: "task"; readonly taskId: string }
-  | { readonly kind: "handover"; readonly revision: number };
+  | { readonly kind: "task"; readonly taskId: string; readonly constellationId?: string }
+  | { readonly kind: "handover"; readonly revision: number; readonly constellationId?: string };
 
 export type ReviewMode = "approve" | "accept" | "send-back";
 
@@ -125,9 +128,14 @@ export const showConstellation = (key: string, id: string, known: Iterable<strin
  * The first one seen keeps what is already there (a preview may have set it).
  */
 export const viewConstellation = (key: string, id: string) =>
-  patchLeadUi(key, (ui) =>
-    ui.viewing === id ? {} : ui.viewing === null ? { viewing: id } : { viewing: id, ...VIEW_RESET }
-  );
+  patchLeadUi(key, (ui) => {
+    if (ui.viewing === id) return {};
+
+    // The first one seen keeps a focus set for it (or for whichever shows), not another's.
+    const kept = ui.focus === null || (ui.focus.constellationId ?? id) === id;
+
+    return ui.viewing === null && kept ? { viewing: id } : { viewing: id, ...VIEW_RESET };
+  });
 
 /** Keeps the view state with the Constellation on screen; mounted wherever a Lead's view is. */
 export const useViewConstellation = (key: string, id: string) =>

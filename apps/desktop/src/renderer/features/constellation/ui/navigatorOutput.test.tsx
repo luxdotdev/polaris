@@ -11,6 +11,7 @@ import {
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
+import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
@@ -30,6 +31,7 @@ import { type Allowed, buildRail, plainFacts, type ViewerRole } from "../model/i
 import { type MenuActions, menuEntries } from "./menu.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { ViewerContext } from "./viewer.ts";
+import { WorkerFocus } from "./focus.tsx";
 import { ConstellationMessage, ConstellationOutput } from "./slots.tsx";
 import { draftAbout, draftKey, leadKey, leadUi, patchLeadUi } from "../state.ts";
 import { showLeadTab } from "../leadTab.ts";
@@ -73,7 +75,7 @@ const agentSession = (id: SessionId, starter: AgentSession["starter"]) =>
 let hosts = 0;
 
 /** `viewer`'s Output; the Lead was started by the Navigator, as `plan start` under one does. */
-const mount = (viewer: SessionId, record: ConstellationRecord) => {
+const mount = (viewer: SessionId, record: ConstellationRecord, extra: ReactNode = null) => {
   hosts += 1;
   const hostKey = `navigator-host-${hosts}`;
   const bridge = installFakeBridge();
@@ -124,6 +126,7 @@ const mount = (viewer: SessionId, record: ConstellationRecord) => {
         {/* Mounted with the Intent in the app, whichever Output tab shows. */}
         <ConstellationMessage hostKey={hostKey} sessionId={viewer} />
         <ConstellationOutput hostKey={hostKey} sessionId={viewer} />
+        {extra}
       </TooltipProvider>
     </AppProvider>
   );
@@ -517,5 +520,29 @@ describe("the Logbook tab on a selected Task (02-1)", () => {
     expect(screen.queryByText(/Couldn't read the logbook/)).toBeNull();
     expect(screen.getByLabelText("Note on B1")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Read again" })).not.toBeNull();
+  });
+});
+
+describe("the Lead's Intent focused on a Task it can't show (02-5)", () => {
+  const focusOn = (taskId: string) => {
+    const record = recordOf("running", NAVIGATOR);
+
+    return mount(
+      LEAD,
+      record,
+      <WorkerFocus leadHostKey="unused" record={record} taskId={taskId} leadTitle="Lead" />
+    ).screen;
+  };
+
+  test("a Task not in the graph says so, not that no worker started it", () => {
+    expect(focusOn("Z9").getByTestId("focus-missing").textContent).toContain(
+      "Z9 isn't in this constellation"
+    );
+  });
+
+  test("a worker on a Host this app doesn't know says so, not that none started", () => {
+    expect(focusOn("B1").getByTestId("focus-missing").textContent).toContain(
+      "on a host this app isn't connected to"
+    );
   });
 });
