@@ -34,7 +34,7 @@ import {
 import { WorkspaceChipMenu } from "../TopBarMenus.tsx";
 import { emptyHostModel, type HostModel, type SessionEntry } from "../../store/hostModel.ts";
 import type { HostView } from "../../../shared/api.ts";
-import { age, homePath, plural } from "../copy.ts";
+import { age, homePath, plural, workspaceFooter } from "../copy.ts";
 import { HostStateNote } from "../HostState.tsx";
 import { useApp, useNav, useSelection, useShellActions } from "../hooks.ts";
 import { useNow } from "../useNow.ts";
@@ -324,10 +324,9 @@ const WorkspaceSidebar = () => {
     (w) => w.workspaceId === workspace.id && !w.isMain
   );
 
-  const sessionsLine =
-    worktrees.length === 0
-      ? plural(sessions.length, "session")
-      : `${plural(sessions.length, "session")} · ${plural(worktrees.length, "worktree")}`;
+  const schedules = [...model.schedules.values()].filter((s) => s.workspaceId === workspace.id);
+
+  const sessionsLine = workspaceFooter(sessions.length, worktrees.length, schedules.length);
 
   return (
     <SidebarFrame

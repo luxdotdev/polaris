@@ -199,12 +199,12 @@ export const WhenPopover = ({
           />
           <ReadingLine reading={reading} />
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Presets">
+        <div className="flex gap-1" role="group" aria-label="Presets">
           {PRESETS.map((preset) => (
             <button
               key={preset}
               type="button"
-              className="bg-fill-hover hover:bg-fill-selected text-caption text-text-default h-[26px] cursor-default rounded-full px-2.5"
+              className="bg-fill-hover hover:bg-fill-selected text-caption text-text-default h-[26px] shrink-0 cursor-default rounded-full px-2 whitespace-nowrap"
               onClick={() => set(presetWhen(preset, zone, now()))}
             >
               {preset}

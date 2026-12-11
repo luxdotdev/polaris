@@ -32,7 +32,7 @@ import { modelFromSnapshot } from "../../../store/hostModel.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { fixtureSchedule } from "./fixtures.ts";
-import { localZone } from "../model/when.ts";
+import { cronNext, localZone, readingLine } from "../model/when.ts";
 
 export const SCHEDULE_SCENES = ["schedule", "schedule-empty"] as const;
 
@@ -59,27 +59,32 @@ const workspace = new Workspace({
   registeredAt: "2026-11-01T09:00:00.000Z",
 });
 
+/** A cron rule with the next firing it names, so a fixture's rule and "next …" always agree. */
+const cron = (expression: string, zone: string) => ({
+  rule: ScheduleRule.cases.Cron.make({ expression }),
+  zone,
+  nextFiringAt: cronNext(expression, zone, new Date())?.toISOString() ?? null,
+});
+
 const schedules = () => {
   const zone = localZone();
 
   return [
     fixtureSchedule(1, {
       message: "Summarize what merged this week and draft the release notes",
-      rule: ScheduleRule.cases.Cron.make({ expression: "0 12 * * 0" }),
-      zone,
-      nextFiringAt: at(70),
+      ...cron("0 12 * * 0", zone),
     }),
     fixtureSchedule(2, {
       message: "Triage new issues and label the ones that need a reproduction",
-      zone,
-      nextFiringAt: at(17),
+      ...cron("0 9 * * 1-5", zone),
     }),
     fixtureSchedule(3, {
       message: "Rotate the staging certificates and open a pull request",
       rule: ScheduleRule.cases.Cron.make({ expression: "0 6 1 * *" }),
       zone,
       state: "paused",
-      pauseReason: "requested",
+      pauseReason: "failures",
+      consecutiveFailures: 3,
       nextFiringAt: null,
     }),
   ];
@@ -188,16 +193,21 @@ const READY: RequestOutput<"harness.availability"> = {
   checkedAt: "2026-12-10T00:00:00.000Z",
 };
 
-/** "moon" reads as unreadable; anything else as Sundays at 12:00. */
-const readTime = (words: string, zone: string) =>
-  words.includes("moon")
+/** "moon" reads as unreadable; anything else as Sundays at 12:00, next and reading computed. */
+const readTime = (words: string, zone: string) => {
+  const now = new Date();
+  const rule = ScheduleRule.cases.Cron.make({ expression: "0 12 * * 0" });
+  const next = cronNext(rule.expression, zone, now) ?? now;
+
+  return words.includes("moon")
     ? ScheduleTimeReading.cases.Unreadable.make({})
     : ScheduleTimeReading.cases.Read.make({
-        rule: ScheduleRule.cases.Cron.make({ expression: "0 12 * * 0" }),
+        rule,
         zone,
-        reading: "Sundays at 12:00 · next Dec 13 · New York time",
-        nextFiringAt: at(70),
+        reading: readingLine(rule, zone, next, now),
+        nextFiringAt: next.toISOString(),
       });
+};
 
 type Answer = Result<RequestOutput<"harness.availability"> | RequestOutput<"schedules.readTime">>;
 
