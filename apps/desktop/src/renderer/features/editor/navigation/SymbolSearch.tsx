@@ -11,12 +11,14 @@ import {
   CommandItem,
   CommandList,
 } from "@polaris/ui";
+import { askAnswer, askFor, askStart, type Outcome } from "@polaris/view-state";
 import { useEffect, useState } from "react";
 import type { LanguageRow } from "../lsp/state.ts";
 import type { LanguageQueries } from "../lsp/queries.ts";
 import { editorLanguageQueries } from "../runtime/app.ts";
 import { viewOf } from "../runtime/buffers.ts";
 import { closeSymbolSearch, useSymbolSearch } from "./store.ts";
+import { type SymbolAsk, SymbolsView, symbolsLine, symbolsViewOf } from "./symbols.ts";
 
 const where = (row: LanguageRow) => {
   const file = row.uri === undefined ? "" : decodeURI(row.uri.split("/").pop() ?? "");
@@ -26,25 +28,30 @@ const where = (row: LanguageRow) => {
 
 type Symbols = Pick<LanguageQueries, "lookup" | "navigate">;
 
-const useSymbols = (queries: Symbols | null, key: string, query: string) => {
-  const [rows, setRows] = useState<readonly LanguageRow[] | null>(null);
+const useSymbols = (queries: Symbols | null, key: string, typed: string): SymbolsView => {
+  const query = typed.trim();
+  const [ask, setAsk] = useState<SymbolAsk>(() => askStart(query));
 
   useEffect(() => {
-    if (query.trim() === "") {
-      setRows(null);
-
-      return;
-    }
-
+    if (query === "" || queries === null) return;
     const controller = new AbortController();
 
+    // Aborted on a new name or file, so a reply that lands is for this name's current try.
+    const land = (outcome: Outcome<readonly LanguageRow[], "failed">) => {
+      if (controller.signal.aborted) return;
+
+      setAsk((s) => {
+        const mine = askFor(s, query);
+
+        return askAnswer(mine, mine.ask, outcome);
+      });
+    };
+
     const timer = setTimeout(() => {
-      void queries
-        ?.lookup(key, "workspaceSymbols", query.trim(), controller.signal)
-        .then((found) => {
-          if (!controller.signal.aborted) setRows(found.slice(0, 200));
-        })
-        .catch(() => undefined);
+      queries.lookup(key, "workspaceSymbols", query, controller.signal).then(
+        (found) => land({ ok: true, value: found.slice(0, 200) }),
+        () => land({ ok: false, error: "failed" })
+      );
     }, 150);
 
     return () => {
@@ -53,7 +60,7 @@ const useSymbols = (queries: Symbols | null, key: string, query: string) => {
     };
   }, [queries, key, query]);
 
-  return rows;
+  return symbolsViewOf({ query, wired: queries !== null, ask });
 };
 
 /** The field and its results; the dialog wraps them (exported for tests). */
@@ -65,7 +72,9 @@ export const SymbolResults = ({
   readonly queries: Symbols | null;
 }) => {
   const [query, setQuery] = useState("");
-  const rows = useSymbols(queries, fileKey, query);
+  const view = useSymbols(queries, fileKey, query);
+  const rows = SymbolsView.$is("Results")(view) ? view.rows : [];
+  const line = symbolsLine(view);
 
   const pick = (row: LanguageRow) => {
     closeSymbolSearch();
@@ -81,8 +90,8 @@ export const SymbolResults = ({
         aria-label="Symbol name"
       />
       <CommandList aria-label="Symbols">
-        <CommandEmpty>{rows === null ? "Type a symbol's name" : "No symbols match"}</CommandEmpty>
-        {rows === null || rows.length === 0 ? null : (
+        {line === null ? null : <CommandEmpty>{line}</CommandEmpty>}
+        {rows.length === 0 ? null : (
           <CommandGroup heading="Symbols">
             {rows.map((row, index) => (
               <CommandItem
