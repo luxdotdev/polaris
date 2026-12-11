@@ -8,7 +8,7 @@ import * as P from "@polaris/protocol";
 import { cn, CopyButton, Popover, PopoverContent, PopoverTrigger } from "@polaris/ui";
 import { Match } from "effect";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { hostInSentence } from "../../../shell/hostCopy.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
@@ -24,6 +24,7 @@ import { openLanguageLog } from "../intents/languageLog.ts";
 import "./intent.ts";
 import type { InstallCommand, Mark, StatusAction, StatusView } from "./model.ts";
 import { ActionRows, FactRow, Section } from "./cardParts.tsx";
+import { noteOf, PopoverNoteView, sendPopover, useLanguagePopover } from "./popover.ts";
 
 export const PillMark = ({ mark }: { readonly mark: Mark }) =>
   mark === "none" ? null : (
@@ -107,18 +108,19 @@ type Running = { readonly id: StatusAction["id"] } | null;
 export interface StatusPopoverProps {
   readonly view: StatusView;
   readonly running: Running;
-  readonly failure: string | null;
-  readonly feedback?: string | null;
+  /** The last action's line, from `noteOf`: shown only under the kind it was about. */
+  readonly note?: PopoverNoteView;
   readonly onRun: (action: StatusAction) => void;
   readonly titleId: string;
 }
+
+const NO_NOTE = PopoverNoteView.None();
 
 /** The popover's body (Paper L1/L3): state sentence and why, facts, then the action rows. */
 export const StatusPopover = ({
   view,
   running,
-  failure,
-  feedback,
+  note = NO_NOTE,
   onRun,
   titleId,
 }: StatusPopoverProps) => (
@@ -136,11 +138,11 @@ export const StatusPopover = ({
       <p className="text-caption text-text-subtle wrap-anywhere">{view.why}</p>
     </div>
     {view.progress === null ? null : <ProgressBlock progress={view.progress} />}
-    {feedback == null ? null : (
+    {PopoverNoteView.$is("Checked")(note) ? (
       <p role="status" className="text-caption text-text-subtle border-hairline border-t px-4 py-2">
-        {feedback}
+        {note.text}
       </p>
-    )}
+    ) : null}
     {view.stderr === null ? null : (
       <Section>
         <pre className="text-caption text-text-default max-h-40 overflow-auto font-mono leading-[18px] wrap-anywhere whitespace-pre-wrap">
@@ -158,13 +160,11 @@ export const StatusPopover = ({
         ))}
       </Section>
     )}
-    {failure === null ||
-    view.why.includes(view.stderr === null ? failure : failure.replace(view.stderr, "").trim()) ||
-    view.stderr === failure ? null : (
+    {PopoverNoteView.$is("Failed")(note) ? (
       <p role="alert" className="text-caption text-text-strong border-hairline border-t px-4 py-2">
-        {failure}
+        {note.text}
       </p>
-    )}
+    ) : null}
     {view.actions.length === 0 ? null : (
       <ActionRows actions={view.actions} running={running} onRun={onRun} />
     )}
@@ -240,13 +240,16 @@ export const LanguageStatus = ({
   languageMode,
   indentation,
 }: LanguageStatusProps) => {
-  const [open, setOpen] = useState(false);
-  const [running, setRunning] = useState<Running>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const key = fileKey(hostKey, path);
+  const popover = useLanguagePopover(key);
+  const open = popover.value === "open" || popover.value === "running";
+
+  const running: Running =
+    popover.context.running === null ? null : { id: popover.context.running.id };
+
   const titleId = useId();
   const view = useLanguageStatus(hostKey, workspaceId, path, language);
-  const trust = useTrustStatus(fileKey(hostKey, path));
+  const trust = useTrustStatus(key);
   const { openSettings } = useShellActions();
   const host = hostInSentence(useApp((s) => s.hosts.find((h) => h.key === hostKey)));
   useHostToolsWatch(
@@ -260,10 +263,8 @@ export const LanguageStatus = ({
   useHostChoice(languageId, checkout, hostKey, path, open);
 
   const onRun = (action: StatusAction) => {
-    if (running !== null) return;
-    setFailure(null);
-    setFeedback(null);
-    setRunning({ id: action.id });
+    // Taken only while open and idle, so a second row never runs beside the first.
+    if (!sendPopover(key, { type: "run", id: action.id, kind: view.kind })) return;
     runAction(
       action.id,
       {
@@ -300,28 +301,22 @@ export const LanguageStatus = ({
         },
         openSettings: () => openSettings("editor"),
       }
-    )
-      .then(() => {
-        if (action.id === "check-again")
-          setFeedback("Checked again. Host language-tool facts are up to date.");
-
-        if (action.id !== "restart" && action.id !== "check-again") setOpen(false);
-      })
-      .catch((error: P.LanguageError) => setFailure(actionFailure(error, host)))
-      .finally(() => setRunning(null));
+    ).then(
+      () => sendPopover(key, { type: "settled", ok: true, id: action.id }),
+      (error: P.LanguageError) =>
+        sendPopover(key, {
+          type: "settled",
+          ok: false,
+          id: action.id,
+          text: actionFailure(error, host),
+        })
+    );
   };
 
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-
-        if (!next) {
-          setFailure(null);
-          setFeedback(null);
-        }
-      }}
+      onOpenChange={(next) => void sendPopover(key, { type: next ? "open" : "close" })}
     >
       <PopoverTrigger
         aria-label={`Language: ${view.pill}`}
@@ -348,14 +343,7 @@ export const LanguageStatus = ({
         <StatusPopover
           view={withIndentation(view, indentation)}
           running={running}
-          failure={failure}
-          feedback={
-            feedback === null
-              ? null
-              : view.kind === "prerequisite"
-                ? "Still not found. Checked standard Host locations, including /opt/homebrew/bin, /usr/local/bin, /usr/bin and user tool directories."
-                : feedback
-          }
+          note={noteOf(popover.context.note, view)}
           onRun={onRun}
           titleId={titleId}
         />
