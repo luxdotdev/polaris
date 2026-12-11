@@ -57,9 +57,9 @@ export interface ContextReadoutProps {
 }
 
 /**
- * The session's Usage since it started, asked again each time `asked` moves (the pointer
- * reaches the readout); null before the first answer for this session, after a failed ask, or
- * where the Host doesn't report it.
+ * The session's Usage since it started, asked again each time `asked` moves (the card opens);
+ * null before the first answer for this session, after a failed ask, or where the Host doesn't
+ * report it.
  */
 const useSessionSpend = (hostKey: string, session: SessionData, asked: number) => {
   const reports = hasCapability(useHost(hostKey), "usage");
@@ -70,6 +70,10 @@ const useSessionSpend = (hostKey: string, session: SessionData, asked: number) =
     if (asked === 0 || !reports) return undefined;
     let live = true;
     const asking = { hostKey, sessionId: session.id };
+
+    const fail = () => {
+      if (live) setSpend(answered(asking, null));
+    };
 
     void polaris()
       .request("usage.query", {
@@ -83,7 +87,7 @@ const useSessionSpend = (hostKey: string, session: SessionData, asked: number) =
         if (!live) return;
 
         if (!result.ok) {
-          setSpend(answered(asking, null));
+          fail();
 
           return;
         }
@@ -101,11 +105,13 @@ const useSessionSpend = (hostKey: string, session: SessionData, asked: number) =
             )
           )
         );
-      });
+      })
+      .catch(fail);
 
     return () => {
       live = false;
     };
+    // A new session's readout starts at `asked` 0: it waits for its own card to open.
   }, [asked, reports, hostKey, session.id, session.createdAt]);
 
   return Option.getOrNull(answerFor(spend, input));
@@ -198,12 +204,12 @@ const join = (parts: ReadonlyArray<string | null>) =>
 
 export const ContextReadout = (props: ContextReadoutProps) => {
   const { hostKey, session, label, detail, turnNumber } = props;
+  // Keyed by session: another session in this readout starts closed, with nothing asked.
+  const openKey = `${useId()}/${hostKey}/${session.id}`;
   // Click or ↵ opens it at once and moves focus in; hover leaves focus where it was.
-  const { open, focusIn, hovered, clicked, closed } = useContextOpen(useId());
+  const { open, focusIn, opens, hovered, clicked, closed } = useContextOpen(openKey);
   const content = useRef<HTMLDivElement | null>(null);
-  // Armed when the pointer or focus first reaches the readout: the footer's data is in by the open.
-  const [armed, setArmed] = useState(0);
-  const spend = useSessionSpend(hostKey, session, armed);
+  const spend = useSessionSpend(hostKey, session, opens);
   const { can, compact, want } = useCompact(hostKey, session);
   const models = useHarnessModels(hostKey, session.harness, open);
   const usage = session.contextUsage;
@@ -221,13 +227,6 @@ export const ContextReadout = (props: ContextReadoutProps) => {
   // Focus moving into the card isn't leaving it; Radix closes a hover card on the trigger's blur.
   const within = (event: FocusEvent) =>
     event.relatedTarget instanceof Node && content.current?.contains(event.relatedTarget) === true;
-
-  const arm = () => {
-    want();
-
-    // Once per approach, not on the open that follows it.
-    if (!open) setArmed((n) => n + 1);
-  };
 
   const card = usage === null ? null : contextCard(usage);
   const focus = useContextFocus(card);
@@ -266,7 +265,6 @@ export const ContextReadout = (props: ContextReadoutProps) => {
           return;
         }
 
-        arm();
         hovered();
       }}
     >
@@ -280,13 +278,13 @@ export const ContextReadout = (props: ContextReadoutProps) => {
           aria-label={`${label}: ${detail}`}
           aria-expanded={open}
           data-testid="session-context"
-          onPointerEnter={() => arm()}
-          onFocus={() => arm()}
+          onPointerEnter={() => want()}
+          onFocus={() => want()}
           onBlur={(event) => {
             if (within(event)) event.preventDefault();
           }}
           onClick={() => {
-            arm();
+            want();
             clicked();
           }}
         >

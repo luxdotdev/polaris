@@ -38,8 +38,8 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
 
-  if (focusDescriptor !== undefined)
-    Object.defineProperty(HTMLElement.prototype, "focus", focusDescriptor);
+  if (focusDescriptor === undefined) Reflect.deleteProperty(HTMLElement.prototype, "focus");
+  else Object.defineProperty(HTMLElement.prototype, "focus", focusDescriptor);
 });
 
 const listed = hostModel([{ id: "app", sessions: [{ id: "session-a", state: "idle" }] }]);
@@ -125,7 +125,7 @@ const mount = () => {
 
   const screen = render(tree(session));
 
-  return Object.assign(screen, { show: (shown: Shown) => screen.rerender(tree(shown)) });
+  return Object.assign(screen, { bridge, show: (shown: Shown) => screen.rerender(tree(shown)) });
 };
 
 const spendOf = (usd: number): UsageQueryView => ({
@@ -224,23 +224,112 @@ test("the card shows this session's spend, never the last session's, and none af
   expect(card.textContent).not.toContain("$1.23");
 });
 
-const walk = walkMachine(contextOpenMachine, {
-  events: [{ type: "hovered" }, { type: "clicked" }, { type: "closed" }],
+const OPEN_EVENTS = [{ type: "hovered" }, { type: "clicked" }, { type: "closed" }] as const;
+
+// `opens` grows with every open: two are enough to show it counts each one once.
+const flush = () =>
+  act(async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  });
+
+const asked = (screen: ReturnType<typeof mount>, sessionId = session.id) =>
+  screen.bridge.sent("usage.query").filter((input) => input.sessionId === sessionId).length;
+
+const closeCard = async () => {
+  await act(async () => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  });
+};
+
+test("a hover that opens the card asks for its spend once", async () => {
+  const screen = mount();
+  const chip = screen.getByTestId("session-context");
+
+  await act(async () => {
+    fireEvent.pointerMove(chip, { pointerType: "mouse" });
+    fireEvent.pointerEnter(chip, { pointerType: "mouse" });
+  });
+  await screen.findByTestId("context-card", {}, { timeout: 1500 });
+  await flush();
+
+  expect(asked(screen)).toBe(1);
 });
 
+test("a pointer that passes over the readout without opening the card asks for nothing", async () => {
+  const screen = mount();
+  const chip = screen.getByTestId("session-context");
+
+  await act(async () => {
+    fireEvent.pointerMove(chip, { pointerType: "mouse" });
+    fireEvent.pointerEnter(chip, { pointerType: "mouse" });
+    fireEvent.pointerLeave(chip, { pointerType: "mouse" });
+  });
+  await flush();
+
+  expect([screen.queryByTestId("context-card"), asked(screen)]).toEqual([null, 0]);
+});
+
+test("another session in the readout asks for nothing until its own card opens", async () => {
+  const screen = mount();
+
+  await openByClick(screen);
+  await closeCard();
+  screen.show(sessionB);
+  await flush();
+  expect(asked(screen, sessionB.id)).toBe(0);
+
+  await openByClick(screen);
+  await flush();
+  expect(asked(screen, sessionB.id)).toBe(1);
+});
+
+test.each([
+  [
+    "refused",
+    () => ({ ok: false as const, error: { code: "Unsupported" as const, message: "x" } }),
+  ],
+  ["throws", () => Promise.reject(new Error("bridge gone"))],
+])("a later ask for the same session that is %s drops the spend it showed", async (_, fails) => {
+  const screen = mount();
+
+  expect((await openByClick(screen)).textContent).toContain("$1.23");
+  await closeCard();
+
+  screen.bridge.answer("usage.query", fails);
+  const card = await openByClick(screen);
+
+  await flush();
+  expect(card.textContent).not.toContain("$1.23");
+});
+
+const walk = walkMachine(contextOpenMachine, {
+  events: OPEN_EVENTS,
+  eventsIn: (s) => (s.context.opens >= 2 ? [] : OPEN_EVENTS),
+});
+
+/** Where each event leaves the card, from each state. */
+const NEXT = {
+  closed: { hovered: "hover", clicked: "focused", closed: "closed" },
+  hover: { hovered: "hover", clicked: "focused", closed: "closed" },
+  focused: { hovered: "focused", clicked: "focused", closed: "closed" },
+} as const;
+
 test("focus moves in only by a click, and every close forgets how the card was opened", () => {
-  expect(walk.states.map((s) => String(s.value)).toSorted()).toEqual([
-    "closed",
-    "focused",
-    "hover",
-  ]);
+  expect(new Set(walk.states.map((s) => String(s.value)))).toEqual(
+    new Set(["closed", "focused", "hover"])
+  );
 
   for (const { state, event, nextState } of walk.edges) {
-    if (event.type === "closed") expect(nextState.value).toBe("closed");
+    // SAFETY: the machine's states are exactly NEXT's keys.
+    const from = String(state.value) as keyof typeof NEXT;
 
-    if (event.type === "hovered")
-      expect(nextState.matches("focused")).toBe(state.matches("focused"));
-
-    if (event.type === "clicked") expect(nextState.value).toBe("focused");
+    expect(String(nextState.value)).toBe(NEXT[from][event.type]);
   }
+});
+
+test("the spend is asked once per open: never by a hover that stays open or a click on an open card", () => {
+  for (const { state, nextState } of walk.edges)
+    expect(nextState.context.opens - state.context.opens).toBe(
+      state.matches("closed") && !nextState.matches("closed") ? 1 : 0
+    );
 });
