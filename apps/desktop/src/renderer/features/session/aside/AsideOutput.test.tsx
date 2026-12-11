@@ -27,12 +27,14 @@ import { standInBridge } from "../../bridge.ts";
 import { uiKey, useSessionUi } from "../state.ts";
 import { SessionOutput } from "../ui/SessionOutput.tsx";
 import { pickBrowser } from "../output/browser.ts";
-import { askFromComposer } from "./requests.ts";
+import { ToolsBlock } from "../output/rail/tools.tsx";
+import { askFromComposer, asks } from "./requests.ts";
 import { asideUi, patchAsideUi } from "./state.ts";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  asks.clear();
 });
 
 const sessionId = SessionId.make("s1");
@@ -81,7 +83,8 @@ const Draft = ({ hostKey }: { readonly hostKey: string }) => (
 const mount = (
   asides: ReadonlyArray<Aside>,
   state: ConnectionStatusView["state"] = "connected",
-  capabilities: ConnectionStatusView["capabilities"] = ["session.asides"]
+  capabilities: ConnectionStatusView["capabilities"] = ["session.asides"],
+  body: "output" | "rail" = "output"
 ) => {
   hosts += 1;
   const hostKey = `aside-host-${hosts}`;
@@ -111,7 +114,11 @@ const mount = (
       }}
     >
       <TooltipProvider>
-        <SessionOutput hostKey={hostKey} sessionId={sessionId} />
+        {body === "output" ? (
+          <SessionOutput hostKey={hostKey} sessionId={sessionId} />
+        ) : (
+          <ToolsBlock hostKey={hostKey} sessionId={sessionId} harness="starlight" away={false} />
+        )}
         <Draft hostKey={hostKey} />
       </TooltipProvider>
     </AppProvider>
@@ -122,7 +129,7 @@ const mount = (
 
   if (tab !== null) fireEvent.click(tab);
 
-  return { screen, bridge, hostKey };
+  return { screen, bridge, hostKey, store };
 };
 
 const settle = () =>
@@ -372,5 +379,95 @@ describe("the Aside tab's composer and refusal, as one view", () => {
 
     expect(screen.queryByRole("button", { name: "Back to aside" })).toBeNull();
     expect(asideUi(key).viewing).toBeNull();
+  });
+});
+
+describe("the Aside where the host can't take it (09-9)", () => {
+  const answering = () => [
+    aside("a1", [entry("e1", { status: "answering", answer: "So far", endedAt: null })]),
+  ];
+
+  test("Clear aside is held on a host without Asides, which would only refuse it", async () => {
+    const { screen, bridge } = mount([aside("a1", [entry("e1")])], "connected", []);
+
+    fireEvent.click(screen.getByTestId("aside-clear"));
+    await settle();
+
+    expect(screen.getByTestId("aside-clear").hasAttribute("disabled")).toBe(true);
+    expect(bridge.methods()).toEqual([]);
+  });
+
+  test("with the host away, the tab shows no live answering dot", () => {
+    const { screen } = mount(answering(), "reconnecting");
+
+    fireEvent.click(screen.getByTestId("output-tab-changes"));
+
+    expect(screen.queryByTestId("aside-activity")).toBeNull();
+  });
+
+  test("with the host away, the rail's Aside row reads its questions, not answering", () => {
+    const { screen } = mount(answering(), "reconnecting", ["session.asides"], "rail");
+    const row = screen.getByTestId("output-rail-aside");
+
+    expect([row.textContent?.includes("answering"), screen.queryByLabelText("Answering")]).toEqual([
+      false,
+      null,
+    ]);
+  });
+
+  test("while the host is there, the tab and the rail show the answer streaming", () => {
+    const tab = mount(answering());
+
+    fireEvent.click(tab.screen.getByTestId("output-tab-changes"));
+    expect(tab.screen.queryByTestId("aside-activity")).not.toBeNull();
+    cleanup();
+
+    const rail = mount(answering(), "connected", ["session.asides"], "rail");
+
+    expect(rail.screen.getByTestId("output-rail-aside").textContent).toContain("answering");
+  });
+});
+
+describe("asking in the Aside, as one action (09-9)", () => {
+  test("an ask that throws says why and leaves the composer ready to ask again", async () => {
+    const { screen, bridge } = mount([]);
+
+    bridge.answer("aside.ask", () => Promise.reject(new Error("The bridge went away")));
+    type(screen, "Why the retry?");
+    await settle();
+    const said = screen.getByTestId("aside-refusal").textContent;
+
+    bridge.answerOk("aside.ask", { asideId: "a1", entryId: "e1" });
+    type(screen, "Why the retry?");
+    await settle();
+
+    expect([said, bridge.sent("aside.ask").length]).toEqual(["The bridge went away", 2]);
+  });
+
+  test("a taken ask keeps the composer asking until its entry is on the feed, so it asks once", async () => {
+    const { screen, bridge, hostKey, store } = mount([]);
+
+    bridge.answerOk("aside.ask", { asideId: "a1", entryId: "e1" });
+    type(screen, "Why the retry?");
+    await settle();
+    type(screen, "Why the retry?");
+    await settle();
+
+    expect(bridge.sent("aside.ask")).toHaveLength(1);
+    act(() =>
+      store.setState((s) => ({
+        sessions: {
+          ...s.sessions,
+          [sessionKey(hostKey, sessionId)]: modelOf([aside("a1", [entry("e1")])]),
+        },
+      }))
+    );
+    type(screen, "And the timeout?");
+    await settle();
+
+    expect(bridge.sent("aside.ask").map((s) => s.question)).toEqual([
+      "Why the retry?",
+      "And the timeout?",
+    ]);
   });
 });

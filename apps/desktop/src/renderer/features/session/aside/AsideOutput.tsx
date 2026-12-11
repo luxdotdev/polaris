@@ -19,20 +19,14 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from "react";
 import { Predicate } from "effect";
 import { useCommands } from "../../../shell/hooks.ts";
 import type { SessionAside } from "../../../store/sessionAsides.ts";
-import { hasCapability, useHost, useSession } from "../hooks.ts";
-import { updateDraft, uiKey } from "../state.ts";
+import { useSession } from "../hooks.ts";
+import { updateDraft } from "../state.ts";
 import { Markdown } from "../ui/markdown/index.tsx";
-import {
-  answererNote,
-  type AsideEntryView,
-  asideView,
-  awayText,
-  historyTitle,
-  refusalText,
-} from "./model.ts";
-import { AsideComposerView, asideViewOf } from "./view.ts";
-import { askAside, type AsideTarget, clearAside, stopAside } from "./requests.ts";
-import { patchAsideUi, useAsideUi } from "./state.ts";
+import { answererNote, type AsideEntryView, historyTitle, refusalText } from "./model.ts";
+import { AsideComposerView } from "./view.ts";
+import { askAside, clearAside, stopAside } from "./requests.ts";
+import { patchAsideUi } from "./state.ts";
+import { useAsideView } from "./useView.ts";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 interface EntryProps {
@@ -224,16 +218,6 @@ const Empty = () => (
   />
 );
 
-const useAsideTarget = (hostKey: string, sessionId: SessionId) => {
-  const host = useHost(hostKey);
-  const hostLabel = host?.label ?? "this host";
-
-  return {
-    target: { hostKey, sessionId, hostLabel } satisfies AsideTarget,
-    away: awayText(host?.status.state ?? "offline", hostLabel),
-  };
-};
-
 export const AsideOutput = ({
   hostKey,
   sessionId,
@@ -242,21 +226,16 @@ export const AsideOutput = ({
   readonly sessionId: SessionId;
 }) => {
   const model = useSession(hostKey, sessionId);
-  const key = uiKey(hostKey, sessionId);
-  const ui = useAsideUi(key);
   const commands = useCommands();
-  const { target, away } = useAsideTarget(hostKey, sessionId);
-  const view = asideView(model.asides ?? []);
-  const cleared = view.history.find((a) => a.id === ui.viewing) ?? null;
 
-  const shownView = asideViewOf({
-    away,
-    capable: hasCapability(useHost(hostKey), "session.asides"),
-    answering: view.answering !== null,
-    asking: ui.asking,
-    viewing: ui.viewing === null ? "open" : cleared === null ? "gone" : "cleared",
-    refusal: ui.refusal !== null,
-  });
+  const {
+    view: shownView,
+    model: view,
+    cleared,
+    ui,
+    key,
+    target,
+  } = useAsideView(hostKey, sessionId);
 
   const past = shownView.past ? cleared : null;
   const gone = ui.viewing !== null && cleared === null;
@@ -298,7 +277,7 @@ export const AsideOutput = ({
           <Button
             variant="ghost"
             size="sm"
-            disabled={away !== null}
+            disabled={!shownView.canClear}
             onClick={() => void clearAside(target)}
             data-testid="aside-clear"
           >
@@ -337,7 +316,7 @@ export const AsideOutput = ({
           view={shownView.composer}
           unsupported={refusalText({ code: "Unsupported", message: "" }, target.hostLabel)}
           onDraft={(draft) => patchAsideUi(key, { draft, refusal: null })}
-          onAsk={() => void askAside(target, ui.draft)}
+          onAsk={() => void askAside(target, ui.draft, shownView.composer)}
           onStop={() => {
             if (answering !== null) void stopAside(target, answering.id);
           }}

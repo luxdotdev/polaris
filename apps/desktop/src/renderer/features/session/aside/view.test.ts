@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { Predicate } from "effect";
-import { asideViewOf } from "./view.ts";
+import { AsideComposerView, asideViewOf } from "./view.ts";
 
 const DOMAINS = {
   away: [null, "studio is offline"],
@@ -13,23 +13,40 @@ const DOMAINS = {
 } as const;
 
 describe("the Aside tab's view, over every input in any order of arrival", () => {
-  test("it asks exactly when the Host is reachable, answers Asides, and nothing answers or is asked yet", () => {
+  test("each composer variant shows exactly under its own inputs, with the host's reason", () => {
     forEveryCombination(DOMAINS, (input) => {
-      expect(Predicate.isTagged(asideViewOf(input).composer, "Ready")).toBe(
-        input.away === null && input.capable && !input.answering && !input.asking
+      const { composer } = asideViewOf(input);
+      const here = input.away === null;
+      const free = here && !input.answering;
+
+      expect(Predicate.isTagged(composer, "Away")).toBe(!here);
+      expect(Predicate.isTagged(composer, "Answering")).toBe(here && input.answering);
+      expect(Predicate.isTagged(composer, "Unsupported")).toBe(free && !input.capable);
+      expect(Predicate.isTagged(composer, "Asking")).toBe(free && input.capable && input.asking);
+      expect(Predicate.isTagged(composer, "Ready")).toBe(free && input.capable && !input.asking);
+
+      if (input.away !== null)
+        expect(composer).toEqual(
+          AsideComposerView.Away({ reason: input.away, answering: input.answering })
+        );
+    });
+  });
+
+  test("Clear goes only to a connected host that answers Asides, on the open Aside", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      expect(asideViewOf(input).canClear).toBe(
+        input.away === null && input.capable && input.viewing !== "cleared"
       );
     });
   });
 
-  test("an answer streaming always shows Stop: live while the Host is there, held while it's away", () => {
+  test("the answering dot is live only while the host streams it, held while it's away", () => {
     forEveryCombination(DOMAINS, (input) => {
-      const { composer } = asideViewOf(input);
+      const { activity } = asideViewOf(input);
 
-      const stops =
-        Predicate.isTagged(composer, "Answering") ||
-        (Predicate.isTagged(composer, "Away") && composer.answering);
-
-      expect(stops).toBe(input.answering);
+      expect(activity === "live").toBe(input.answering && input.away === null);
+      expect(activity === "held").toBe(input.answering && input.away !== null);
+      expect(activity === null).toBe(!input.answering);
     });
   });
 
