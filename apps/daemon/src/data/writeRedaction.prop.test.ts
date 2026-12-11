@@ -422,12 +422,12 @@ test("write redaction covers pwd, pass, passphrase, pin, otp and access_key (V-2
 
 test("write-redaction-where-credential", () => {
   assertPgRedactionMatchesAst("UPDATE users SET seen = $1 WHERE api_token = $2", [1, "tok_live"]);
-  assertPgRedactionMatchesAst("DELETE FROM sessions WHERE token = $1 AND id = $2", ["tok_live", 2]);
+  assertPgRedactionMatchesAst("DELETE FROM devices WHERE token = $1 AND id = $2", ["tok_live", 2]);
 
   const mode: LexicalMode = { engine: "mysql", sqlMode: "" };
 
   const plan = writePlan(
-    "DELETE FROM sessions WHERE token = ? OR id = ?",
+    "DELETE FROM devices WHERE token = ? OR id = ?",
     makeSource("mysql"),
     mode
   );
@@ -453,6 +453,15 @@ test("write-redaction-credential-table-hides-every-binding (V-269)", () => {
     ["UPDATE user_passwords SET hash = $1 WHERE user_id = $2", ["bcrypt-hash", 7]],
     ["UPDATE credentials SET data = $1 WHERE id = $2", ["cred-blob-1", 7]],
     ["DELETE FROM password_resets WHERE code = $1", ["reset-code-1"]],
+    // The schema, or a store word in the table's name, says the rows are credentials.
+    ["INSERT INTO secrets.items (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
+    ["INSERT INTO credentials.entries (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
+    ["INSERT INTO vault.kv (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
+    ["UPDATE sessions SET data = $1 WHERE id = $2", ["sess-blob", 7]],
+    ["INSERT INTO oauth_clients (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
+    ["INSERT INTO ssh_keys (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
+    ["INSERT INTO otp_devices (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
+    ["INSERT INTO user_auth (id, value) VALUES ($1, $2)", [1, "S3CRET"]],
   ];
 
   for (const [sql, params] of cases)
@@ -460,7 +469,11 @@ test("write-redaction-credential-table-hides-every-binding (V-269)", () => {
       params.map(() => "[redacted]")
     );
 
-  const ordinary = writePlan("UPDATE sessions SET seen = $1 WHERE id = $2", PG_SOURCE, PG_MODE);
+  const ordinary = writePlan(
+    "UPDATE public.orders SET seen = $1 WHERE id = $2",
+    PG_SOURCE,
+    PG_MODE
+  );
 
   expect(writeParams(ordinary, PG_MODE, [1, 2], [])).toEqual([1, 2]);
 });

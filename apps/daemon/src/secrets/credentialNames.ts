@@ -77,9 +77,47 @@ const headNamesCredential = (name: string): boolean => {
   return sensitive(word === "key" ? parts.slice(Math.max(0, head - 1), head + 1).join("_") : word);
 };
 
+// A last word that makes the name about a credential, not one: `password_reset_at`, `token_type`.
+const aboutWord =
+  /^(?:at|on|date|time|timestamp|ts|count|expires|expiry|expiration|ttl|length|len|size|enabled|disabled|required|policy|hint|type|kind|status|state|attempts|tries|changed|updated|created|rotated|version|algorithm|algo|format|scope|name|label|prompt|strength|age|rule|field|path|file|ref|arn|consent|reset|valid|verified|sent|used|limit|method|provider|mode|issuer|owner|description|note|url|uri)$/;
+
+/** A word that names a credential by itself: `password`, `token`, `pwd`, `otp`. */
+const credentialWord = (word: string) =>
+  sensitive(word) || (credentialPart.test(word) && !storedAs.test(word));
+
+const anyCredentialWord = (parts: ReadonlyArray<string>) =>
+  parts.some(
+    (word, i) =>
+      credentialWord(word) || (word === "key" && i > 0 && sensitive(`${parts[i - 1]}_key`))
+  );
+
+// Stores whose rows are credentials, whatever their columns are called.
+const credentialStore = /^(?:vault|keyring|keystore|keychain|auth|oauth|session|credential)$/;
+
+/** A table or schema whose rows are credentials: `api_tokens`, `secrets.items`, `ssh_keys`, `vault`. */
+export const credentialStoreName = (name: string): boolean => {
+  const parts = keyParts(name);
+
+  return parts.some((part) => credentialStore.test(part)) || anyCredentialWord(parts);
+};
+
 /**
- * The name's last word names a credential (`access_token`, `api_keys`, `private_key_pem`), so a
- * column about one (`password_reset_at`, `token_count`, `file_hash`) stays visible.
+ * Any word names a credential and the last word doesn't make the name about one: `password_old`,
+ * `api_key_live`, `password_bcrypt`, `private_key_rsa`, `db_password_ro`.
+ */
+const qualifiedCredential = (name: string): boolean => {
+  const parts = keyParts(name);
+  const last = parts.length - 1;
+
+  if (last < 1 || aboutWord.test(parts[last]!) || quantity.test(parts[last - 1]!)) return false;
+
+  return anyCredentialWord(parts);
+};
+
+/**
+ * The name's last word names a credential (`access_token`, `api_keys`, `private_key_pem`), or an
+ * earlier one does before a qualifier (`password_old`); a column about one (`password_reset_at`,
+ * `token_count`, `file_hash`) stays visible.
  */
 export const credentialHead = (name: string): boolean =>
-  headNamesCredential(name) || headNamesCredential(name.toLowerCase());
+  headNamesCredential(name) || headNamesCredential(name.toLowerCase()) || qualifiedCredential(name);

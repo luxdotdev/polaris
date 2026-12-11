@@ -327,7 +327,7 @@ export function writePreview(
 ) {
   const inserted = insert ? insertedPreview(insert.raw, input) : undefined;
 
-  const hidden = table !== undefined && credentialTable(table.table);
+  const hidden = table !== undefined && credentialTable(table);
 
   const preview = inserted
     ? cappedPreview({ ...inserted, rows: [] }, inserted.rows, input, undefined, hidden)
