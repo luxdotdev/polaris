@@ -20,6 +20,8 @@ const SUB = SessionId.make("pair-one-subagent");
 
 const LEAD_SUB = SessionId.make("lead-subagent");
 
+const SUB_SUB = SessionId.make("pair-one-subagent-subagent");
+
 const ORPHAN = SessionId.make("orphan-subagent");
 
 const GHOST = SessionId.make("not-on-this-host");
@@ -65,6 +67,7 @@ const modelAt = (events: ReadonlyArray<DomainEvent>) =>
             ),
             DomainEvent.cases.SessionCreated.make({ session: subagentOf(SUB, ONE) }),
             DomainEvent.cases.SessionCreated.make({ session: subagentOf(LEAD_SUB, LEAD) }),
+            DomainEvent.cases.SessionCreated.make({ session: subagentOf(SUB_SUB, SUB) }),
             DomainEvent.cases.SessionCreated.make({
               session: subagentOf(ORPHAN, SessionId.make("gone")),
             }),
@@ -78,7 +81,10 @@ const modelAt = (events: ReadonlyArray<DomainEvent>) =>
 
 const kinds = (model: Awaited<ReturnType<typeof modelAt>>) =>
   Object.fromEntries(
-    [ONE, SUB, ORPHAN, GHOST, LEAD, LEAD_SUB].map((id) => [id, crossBookAccess(model, id)._tag])
+    [ONE, SUB, SUB_SUB, ORPHAN, GHOST, LEAD, LEAD_SUB].map((id) => [
+      id,
+      crossBookAccess(model, id)._tag,
+    ])
   );
 
 test("a pair of a running Round, its Subagents and sessions the Host can't place are confined", async () => {
@@ -88,14 +94,18 @@ test("a pair of a running Round, its Subagents and sessions the Host can't place
   expect(kinds(model)).toEqual({
     [ONE]: "Confined",
     [SUB]: "Confined",
+    [SUB_SUB]: "Confined",
     [ORPHAN]: "Confined",
     [GHOST]: "Confined",
     [LEAD]: "Open",
     [LEAD_SUB]: "Open",
   });
-  expect([visibilitySession(model, SUB), visibilitySession(model, LEAD_SUB)]).toEqual([
+  expect([SUB, SUB_SUB, LEAD_SUB, GHOST, ONE].map((id) => visibilitySession(model, id))).toEqual([
     ONE,
-    LEAD_SUB,
+    ONE,
+    LEAD,
+    GHOST,
+    ONE,
   ]);
 });
 
@@ -105,9 +115,11 @@ test("once its Round settles a pair reads across books, and is confined again wh
   const settled = await modelAt(events.slice(0, advance));
   const next = await modelAt(events);
 
-  expect([crossBookAccess(settled, ONE)._tag, crossBookAccess(settled, SUB)._tag]).toEqual([
+  expect([ONE, SUB, SUB_SUB, GHOST].map((id) => crossBookAccess(settled, id)._tag)).toEqual([
     "Open",
     "Open",
+    "Open",
+    "Confined",
   ]);
   expect([crossBookAccess(next, ONE)._tag, crossBookAccess(next, SUB)._tag]).toEqual([
     "Confined",

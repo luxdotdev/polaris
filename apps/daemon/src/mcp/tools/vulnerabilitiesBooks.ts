@@ -87,13 +87,8 @@ export const unknownRecord = (seen: SeenBooks | null, id: VulnerabilityId) =>
 export const unknownSweep = (seen: SeenBooks | null, id: SweepId) =>
   unknownFrom(id, seen === null ? undefined : sweepBookOf(seen, id));
 
-/** What a confined session is told for an id its view does not hold, whatever exists elsewhere. */
-export const notHere = (id: VulnerabilityId | SweepId) =>
-  rejection(
-    "E-UNKNOWN",
-    `${id} is not visible in this checkout`,
-    `Call vulnerabilities to list the ${id.startsWith("S-") ? "Sweeps that ran" : "ones recorded"} here.`
-  );
+/** What a confined session is told for an id its view lacks, the same as for a missing id. */
+export const notHere = (id: VulnerabilityId | SweepId) => unknownFrom(id, undefined);
 
 /** A write that stays in a record's own book. */
 export const otherCheckout = (id: VulnerabilityId, holder: VulnerabilityBookSummary | undefined) =>

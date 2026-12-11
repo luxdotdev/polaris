@@ -26,26 +26,49 @@ export const CrossBookAccess = Data.taggedEnum<CrossBookAccess>();
 const pairing = (model: ReadModel, sessionId: SessionId) =>
   pairingVisibility(model.constellations, sessionId).sides.length > 0;
 
+/** A Subagent's chain of parents ends within this many links; a longer one is treated as unknown. */
+const MAX_DEPTH = 8;
+
+/** The top of a session's Subagent chain; null when a link is not on this Host, or it loops. */
+const rootOf = (model: ReadModel, sessionId: SessionId): SessionId | null => {
+  let current = sessionId;
+
+  for (let depth = 0; depth <= MAX_DEPTH; depth++) {
+    const session = model.sessions.get(current)?.session;
+
+    if (session === undefined) return null;
+    const parent = session.subagent?.parentSessionId;
+
+    if (parent === undefined) return current;
+    current = parent;
+  }
+
+  return null;
+};
+
 export const crossBookAccess = (model: ReadModel, sessionId: SessionId): CrossBookAccess => {
-  const session = model.sessions.get(sessionId)?.session;
+  const root = rootOf(model, sessionId);
 
-  if (session === undefined || pairing(model, sessionId)) return CrossBookAccess.Confined();
-  const parent = session.subagent?.parentSessionId;
-
-  // A Subagent reads with its parent's confinement; one whose parent is gone is confined.
-  if (parent !== undefined && (!model.sessions.has(parent) || pairing(model, parent)))
-    return CrossBookAccess.Confined();
+  if (root === null || pairing(model, root)) return CrossBookAccess.Confined();
   const running = runningRounds(model.constellations);
 
   return CrossBookAccess.Open({ held: running.sweep, heldContribution: running.contribution });
 };
 
 /**
- * The session whose paired-Sweep visibility a session reads with: a Subagent's parent while
- * that parent is a pair of a running review, else the session itself.
+ * The session whose paired-Sweep visibility `sessionId` reads and writes with: the top of its
+ * Subagent chain, so a Subagent under a pair is the pair. A chain that leaves this Host stops at
+ * its last known link; a session the Host doesn't hold is itself (callers refuse it as NotFound).
  */
 export const visibilitySession = (model: ReadModel, sessionId: SessionId): SessionId => {
-  const parent = model.sessions.get(sessionId)?.session.subagent?.parentSessionId;
+  let current = sessionId;
 
-  return parent !== undefined && pairing(model, parent) ? parent : sessionId;
+  for (let depth = 0; depth < MAX_DEPTH; depth++) {
+    const parent = model.sessions.get(current)?.session.subagent?.parentSessionId;
+
+    if (parent === undefined) return current;
+    current = parent;
+  }
+
+  return current;
 };
