@@ -6,6 +6,7 @@
 import type {
   DismissalReason,
   Vulnerability,
+  VulnerabilityBookKey,
   VulnerabilityId,
   VulnerabilityStatus,
 } from "@polaris/protocol";
@@ -45,12 +46,15 @@ export interface RecordChangesStore {
     at: VulnerabilitiesAt,
     id: VulnerabilityId,
     reason: DismissalReason,
-    note: string | null
+    note: string | null,
+    /** The record's home book (ADR 0146); null for a Daemon without books. */
+    book: VulnerabilityBookKey | null
   ) => Promise<Option.Option<Outcome<Vulnerability, ChangeFailure>>>;
   readonly reopen: (
     api: Pick<VulnerabilitiesApi, "reopen">,
     at: VulnerabilitiesAt,
-    id: VulnerabilityId
+    id: VulnerabilityId,
+    book: VulnerabilityBookKey | null
   ) => Promise<Option.Option<Outcome<Vulnerability, ChangeFailure>>>;
   /** Clears a finished or refused state back to idle; no-op while pending. */
   readonly reset: (at: VulnerabilitiesAt, id: VulnerabilityId) => boolean;
@@ -65,15 +69,11 @@ export const createRecordChangesStore = (): RecordChangesStore => {
   return {
     get: (at, id) => store.get(recordChangeKey(at, id)),
     subscribe: store.subscribe,
-    dismiss: (api, at, id, reason, note) =>
+    dismiss: (api, at, id, reason, note, book) =>
       store.run(recordChangeKey(at, id), async () => {
         try {
-          const result = await api.dismiss(at, {
-            commandId: newCommandId(),
-            vulnerabilityId: id,
-            reason,
-            note,
-          });
+          const input = { commandId: newCommandId(), vulnerabilityId: id, reason, note };
+          const result = await api.dismiss(at, book === null ? input : { ...input, book });
 
           return result.ok
             ? { ok: true, value: result.value }
@@ -82,13 +82,11 @@ export const createRecordChangesStore = (): RecordChangesStore => {
           return { ok: false, error: { action: "dismiss", message: String(cause) } };
         }
       }),
-    reopen: (api, at, id) =>
+    reopen: (api, at, id, book) =>
       store.run(recordChangeKey(at, id), async () => {
         try {
-          const result = await api.reopen(at, {
-            commandId: newCommandId(),
-            vulnerabilityId: id,
-          });
+          const input = { commandId: newCommandId(), vulnerabilityId: id };
+          const result = await api.reopen(at, book === null ? input : { ...input, book });
 
           return result.ok
             ? { ok: true, value: result.value }

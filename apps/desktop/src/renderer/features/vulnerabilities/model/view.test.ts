@@ -8,8 +8,11 @@ import type { IpcError } from "../../../../shared/api.ts";
 import { fixtureSweeps, fixtureVulnerabilities } from "../preview/records.ts";
 import { EMPTY_BOOK, type VulnerabilityBook } from "./feed.ts";
 import {
+  BOOK_SCOPES,
+  type BookScope,
   bookOf,
   detailPaneOf,
+  isNarrowed,
   DetailPaneView,
   isBookEmpty,
   sidebarOf,
@@ -19,6 +22,7 @@ import {
 } from "./view.ts";
 
 const RECORDED_BOOK: VulnerabilityBook = {
+  ...EMPTY_BOOK,
   vulnerabilities: fixtureVulnerabilities(1_700_000_000_000).slice(0, 1),
   sweeps: fixtureSweeps(1_700_000_000_000).slice(0, 1),
 };
@@ -30,7 +34,8 @@ const ERROR: IpcError = { code: "Internal", message: "Watch failed" };
 const checkAway = (
   view: VulnerabilitiesWorkbenchView,
   connection: AwayState,
-  bookKind: "none" | "empty" | "recorded"
+  bookKind: "none" | "empty" | "recorded",
+  scope: BookScope
 ) => {
   if (bookKind === "none") {
     expect(view).toEqual(VulnerabilitiesWorkbenchView.AwayEmpty({ connection }));
@@ -50,9 +55,13 @@ const checkAway = (
       throw new Error("unreachable");
     },
     Empty: ({ away, error }) => {
-      expect(bookKind).toBe("empty");
+      expect([bookKind, isNarrowed(scope)]).toEqual(["empty", false]);
       expect(Option.getOrNull(away)).toBe(connection);
       expect(Option.isNone(error)).toBe(true);
+    },
+    EmptyBook: ({ away, scope: shown }) => {
+      expect([bookKind, isNarrowed(scope), shown]).toEqual(["empty", true, scope]);
+      expect(Option.getOrNull(away)).toBe(connection);
     },
     Tab: ({ away, error }) => {
       expect(bookKind).toBe("recorded");
@@ -71,20 +80,26 @@ const checkConnected = (
     readonly bookKind: "none" | "empty" | "recorded";
     readonly end: "open" | "clean" | "error";
     readonly tab: "vulnerabilities" | "sweeps";
+    readonly scope: BookScope;
   }
 ) => {
+  // A selected book or Loop that holds nothing never offers the Workspace's first sweep.
+  const empty = isNarrowed(input.scope) ? "EmptyBook" : "Empty";
+
   if (input.bookKind === "none") {
     if (input.end === "error")
-      expect(VulnerabilitiesWorkbenchView.$is("FailedEmpty")(view)).toBe(true);
-    else if (input.end === "clean")
-      expect(VulnerabilitiesWorkbenchView.$is("Empty")(view)).toBe(true);
+      expect(view).toEqual(
+        VulnerabilitiesWorkbenchView.FailedEmpty({ error: ERROR, scope: input.scope })
+      );
+    else if (input.end === "clean") expect(view._tag).toBe(empty);
     else expect(VulnerabilitiesWorkbenchView.$is("Loading")(view)).toBe(true);
 
     return;
   }
 
   if (input.bookKind === "empty") {
-    expect(VulnerabilitiesWorkbenchView.$is("Empty")(view)).toBe(true);
+    expect(view._tag).toBe(empty);
+    expect(sidebarOf(view)).toEqual({ book: EMPTY_BOOK, recorded: false, canAct: true });
 
     if (VulnerabilitiesWorkbenchView.$is("Empty")(view)) {
       expect(Option.isNone(view.away)).toBe(true);
@@ -107,13 +122,14 @@ const checkConnected = (
   }
 };
 
-test("vulnerabilitiesViewOf covers every combination of Host, feed, book and tab", () => {
+test("vulnerabilitiesViewOf covers every combination of Host, feed, book, tab and selection", () => {
   const checked = forEveryCombination(
     {
       connection: ["connected", "reconnecting", "needs-attention", "offline", undefined],
       bookKind: ["none", "empty", "recorded"],
       end: ["open", "clean", "error"],
       tab: ["vulnerabilities", "sweeps"],
+      scope: BOOK_SCOPES,
     },
     (input) => {
       let feed = feedStart<VulnerabilityBook, IpcError>();
@@ -125,17 +141,17 @@ test("vulnerabilitiesViewOf covers every combination of Host, feed, book and tab
       else if (input.end === "error") feed = feedEnd(feed, ERROR);
 
       const resource = resourceOf(feed, input.connection, { isEmpty: isBookEmpty });
-      const view = vulnerabilitiesViewOf({ resource, tab: input.tab });
+      const view = vulnerabilitiesViewOf({ resource, tab: input.tab, scope: input.scope });
 
       if (input.connection !== "connected")
-        checkAway(view, input.connection ?? "offline", input.bookKind);
+        checkAway(view, input.connection ?? "offline", input.bookKind, input.scope);
       else checkConnected(view, input);
 
       if (input.bookKind === "recorded") expect(bookOf(resource)).toBe(RECORDED_BOOK);
     }
   );
 
-  expect(checked).toBe(90);
+  expect(checked).toBe(540);
 });
 
 test("detailPaneOf covers every combination of missing id and open record", () => {

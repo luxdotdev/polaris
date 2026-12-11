@@ -111,6 +111,7 @@ const MARKS = {
   counted: "bg-text-strong",
   "not-counted": "border border-text-subtle",
   dismissed: "bg-text-subtle",
+  reopened: "border border-text-subtle",
 } as const;
 
 /** Fixed's callout, then every entry oldest first. */

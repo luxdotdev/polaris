@@ -126,6 +126,7 @@ export {
 export {
   clampRound,
   type ChipPart,
+  type LeadDismissedList,
   type LoopAction,
   type LoopReadingView,
   type LoopView,

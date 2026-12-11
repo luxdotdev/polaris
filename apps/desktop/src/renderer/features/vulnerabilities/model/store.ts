@@ -2,9 +2,10 @@
  * Each Workspace's view, kept while the user moves around: the sidebar's tab, the facets, and
  * the Vulnerability and Sweep open in the detail.
  */
-import type { SweepId, VulnerabilityId } from "@polaris/protocol";
+import type { SweepId, VulnerabilityCheckout, VulnerabilityId } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { ALL_CHECKOUTS, type BookListing, mergeListing } from "./books.ts";
 import { DEFAULT_FACETS, type Facets } from "./facets.ts";
 import { atKey, type VulnerabilitiesAt } from "./feed.ts";
 import type { LinkProblem } from "./intent.ts";
@@ -20,6 +21,8 @@ export interface SweepFacets {
 }
 
 export interface VulnerabilitiesView {
+  /** Which books the view reads (ADR 0146); all checkouts until the user picks one. */
+  readonly checkout: VulnerabilityCheckout;
   readonly tab: SidebarTab;
   readonly facets: Facets;
   readonly sweepFacets: SweepFacets;
@@ -33,6 +36,7 @@ export interface VulnerabilitiesView {
 }
 
 export const EMPTY_VIEW: VulnerabilitiesView = {
+  checkout: ALL_CHECKOUTS,
   tab: "vulnerabilities",
   facets: DEFAULT_FACETS,
   sweepFacets: { state: null, runner: null, text: "" },
@@ -54,7 +58,13 @@ export const useVulnerabilitiesView = (at: VulnerabilitiesAt) =>
 
 /** Opens `id` from a link: its tab, the record, and once it arrives, facets that show it. */
 export const focusVulnerability = (at: VulnerabilitiesAt, id: VulnerabilityId) =>
-  updateView(at, { tab: "vulnerabilities", open: id, focus: id, missing: null });
+  updateView(at, {
+    tab: "vulnerabilities",
+    checkout: ALL_CHECKOUTS,
+    open: id,
+    focus: id,
+    missing: null,
+  });
 
 /** Why the last link couldn't open its Workspace; cleared when the user moves on. */
 export const linkProblemStore = createStore<{ readonly problem: LinkProblem | null }>(() => ({
@@ -63,9 +73,20 @@ export const linkProblemStore = createStore<{ readonly problem: LinkProblem | nu
 
 export const useLinkProblem = () => useStore(linkProblemStore, (s) => s.problem);
 
+/** Each Workspace's last book listing (ADR 0146), kept across selections so the picker stays. */
+const listings = createStore<Readonly<Record<string, BookListing>>>(() => ({}));
+
+/** A page or a delta of the listing, put in place by key over what is held. */
+export const setListing = (at: VulnerabilitiesAt, listing: BookListing) =>
+  listings.setState((s) => ({ ...s, [atKey(at)]: mergeListing(s[atKey(at)] ?? null, listing) }));
+
+export const useListing = (at: VulnerabilitiesAt): BookListing | null =>
+  useStore(listings, (s) => s[atKey(at)] ?? null);
+
 /** Tests and previews start each scene from nothing. */
 export const resetViews = () => {
   store.setState({}, true);
+  listings.setState({}, true);
   linkProblemStore.setState({ problem: null });
   resetChanges();
 };

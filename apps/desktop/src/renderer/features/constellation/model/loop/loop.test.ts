@@ -9,6 +9,7 @@ import {
   LoopRound,
   Task,
   TaskId,
+  VulnerabilityId,
 } from "@polaris/protocol";
 import { attempt, constellationOf, task } from "../../preview/graph.ts";
 import { loopCappedRecord, loopExitedRecord, loopRunningRecord } from "../../preview/loops.ts";
@@ -18,7 +19,7 @@ import { railKey } from "../keys.ts";
 import { buildRail, DEFAULT_RAIL, parentFold, type ParentRow, type RailRow } from "../rail.ts";
 import type { TaskRow } from "../task.ts";
 import type { ConstellationRecord } from "../types.ts";
-import { loopView, readingView } from "./view.ts";
+import { leadDismissedOf, loopView, readingView } from "./view.ts";
 
 const E = DomainEvent.cases;
 
@@ -412,5 +413,31 @@ describe("a Loop's reading", () => {
       text: "not counted · the Vulnerability store is unreadable",
       failed: false,
     });
+  });
+
+  test("the Lead's dismissals read by reason, and a total past the list counts the rest", () => {
+    const entry = (id: string, reason: string, reopened: boolean) => ({
+      id: VulnerabilityId.make(id),
+      severity: "medium" as const,
+      reason,
+      note: "checked",
+      reopened,
+    });
+
+    const reading = LoopReading.cases.Count.make({
+      count: 0,
+      leadDismissed: [entry("V-3", "false-positive", false), entry("V-4", "a-newer-reason", true)],
+      leadDismissedTotal: 7,
+      summary: null,
+    });
+
+    expect(leadDismissedOf(reading)).toEqual({
+      entries: [
+        { ...entry("V-3", "False positive", false) },
+        { ...entry("V-4", "a-newer-reason", true) },
+      ],
+      more: 5,
+    });
+    expect(leadDismissedOf(LoopReading.cases.Count.make({ count: 0, summary: null }))).toBeNull();
   });
 });

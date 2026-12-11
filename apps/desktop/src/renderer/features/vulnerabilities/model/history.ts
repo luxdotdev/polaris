@@ -11,7 +11,7 @@ import {
   type VulnerabilityFix,
 } from "@polaris/protocol";
 import { Match } from "effect";
-import { runnerLabel, sweepLabel } from "./copy.ts";
+import { dismisserOf, runnerLabel, sweepLabel } from "./copy.ts";
 
 export interface HistoryEntry {
   readonly key: string;
@@ -20,8 +20,33 @@ export interface HistoryEntry {
   /** The runner, then what it adds. */
   readonly detail: string;
   /** What the entry did: found it, fixed it, a re-check that counted, one that didn't. */
-  readonly kind: "found" | "fix" | "counted" | "not-counted" | "dismissed";
+  readonly kind: "found" | "fix" | "counted" | "not-counted" | "dismissed" | "reopened";
 }
+
+/** A Lead's dismissal the user reopened, kept on `lastLeadDismissal` (ADR 0146). */
+const reopenedLead = (v: Vulnerability): HistoryEntry[] => {
+  const last = v.lastLeadDismissal;
+
+  if (last === undefined || last.reopenedAt === null) return [];
+  const { harness, model } = last.dismissal.lead;
+
+  return [
+    {
+      key: "lead-dismissed",
+      at: last.at,
+      title: `Dismissed as ${DISMISSAL_REASON_LABELS[last.reason]} by the lead`,
+      detail: [runnerLabel(harness, model), last.note].filter((s) => s !== "").join(" · "),
+      kind: "dismissed",
+    },
+    {
+      key: "lead-reopened",
+      at: last.reopenedAt,
+      title: "Reopened by you",
+      detail: "",
+      kind: "reopened",
+    },
+  ];
+};
 
 const fixRunner = (fix: Pick<VulnerabilityFix, "harness" | "model">) =>
   runnerLabel(fix.harness, fix.model);
@@ -104,15 +129,19 @@ export const history = (
           {
             key: "dismissed",
             at: v.dismissal.at,
-            title: `Dismissed as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}`,
+            title: `Dismissed as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]} ${dismisserOf(v.dismissal)}`,
             detail: v.dismissal.note ?? "",
             kind: "dismissed",
           },
         ];
 
-  return [...found, ...fixes, ...sweepEntries(v, sweeps), ...dismissal].toSorted(
-    (a, b) => Date.parse(a.at) - Date.parse(b.at)
-  );
+  return [
+    ...found,
+    ...fixes,
+    ...sweepEntries(v, sweeps),
+    ...reopenedLead(v),
+    ...dismissal,
+  ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
 };
 
 /** Fixed's callout: which Sweep confirmed it and why its re-check counts. */
