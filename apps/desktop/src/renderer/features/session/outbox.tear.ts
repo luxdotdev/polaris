@@ -6,7 +6,7 @@
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { TurnId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
-import type { Result } from "../../../shared/api.ts";
+import type { RequestOutput, Result } from "../../../shared/api.ts";
 import { session, sessionId, turnWith } from "../../store/fixtures.testing.ts";
 import { asPlain } from "../../store/plain.ts";
 import { emptySessionModel, type TurnView } from "../../store/sessionModel.ts";
@@ -19,7 +19,9 @@ import { patchSessionUi, readSessionUi } from "./state.ts";
 
 const HOST = "h";
 
-type Ack = Result<null>;
+type Ack = Result<RequestOutput<"dispatch">>;
+
+const ACCEPTED: Ack = { ok: true, value: { sequence: null } };
 
 /** A SendTurn the Daemon received: it may start its Turn before answering. */
 interface Received {
@@ -173,9 +175,7 @@ const outbox = host<OutboxApp, Act, null, Snap>({
         received.resolve = null;
         received.accepted ??= a.ok;
         resolve(
-          received.accepted
-            ? { ok: true, value: null }
-            : { ok: false, error: { code: "Refused", message: "no" } }
+          received.accepted ? ACCEPTED : { ok: false, error: { code: "Refused", message: "no" } }
         );
         await tick();
         break;
@@ -204,7 +204,7 @@ const outbox = host<OutboxApp, Act, null, Snap>({
     };
   },
   async close(app) {
-    for (const r of app.received) r.resolve?.({ ok: true, value: null });
+    for (const r of app.received) r.resolve?.(ACCEPTED);
     await tick();
     app.release?.();
     standInBridge(null);
@@ -248,6 +248,7 @@ export default test<Act, null, { outbox: typeof outbox }>({
     const snap = w.snapshots.outbox;
     const inFlight = snap.outbox.filter((s) => s === "sending" || s === "sent").length;
     const settled = snap.queued - snap.outbox.length;
+    const waiting = snap.outbox.includes("waiting");
 
     assert(inFlight <= 1, "one-follow-up-in-flight");
 
@@ -258,6 +259,6 @@ export default test<Act, null, { outbox: typeof outbox }>({
 
     // Shown or not, a waiting follow-up goes once the session takes a Turn.
     if (snap.idle && snap.unanswered.length === 0 && snap.startable.length === 0)
-      assert(!snap.outbox.includes("waiting"), "waiting-sent-when-idle");
+      assert(!waiting, "waiting-sent-when-idle");
   },
 });
