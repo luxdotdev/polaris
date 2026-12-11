@@ -58,7 +58,22 @@ const FEED_NAMES: ReadonlyArray<keyof typeof FEEDS> = [
   "noEndedTurn",
 ];
 
-const CONNECTIONS: ReadonlyArray<ConnectionState> = ["connected", "reconnecting", "offline"];
+const CONNECTIONS: ReadonlyArray<ConnectionState> = [
+  "connected",
+  "reconnecting",
+  "offline",
+  "needs-attention",
+];
+
+/** What each read says while connected, before the Risk Summary can. */
+const CONNECTED_NOTES = {
+  reading: "reading…",
+  read: null,
+  readThenEnded: null,
+  watchBroke: "may be out of date",
+  readFailed: "couldn’t read this turn",
+  noEndedTurn: null,
+} satisfies Readonly<Record<keyof typeof FEEDS, string | null>>;
 
 const itemOf = (feed: keyof typeof FEEDS, connection: ConnectionState, accepted = false) =>
   queueItem(row(accepted), null, turnReadOf(FEEDS[feed], connection));
@@ -80,6 +95,18 @@ describe("a queue row's read (19-4)", () => {
       const unlisted = feed === "noEndedTurn" && connection === "connected";
 
       expect(note === null).toBe(followed || unlisted);
+    });
+  });
+
+  test("each read says exactly its own note, and any Host not connected reads host away", () => {
+    forEveryCombination({ feed: FEED_NAMES, connection: CONNECTIONS }, ({ feed, connection }) => {
+      const note = riskNote(itemOf(feed, connection));
+
+      expect({ feed, connection, note }).toEqual({
+        feed,
+        connection,
+        note: connection === "connected" ? CONNECTED_NOTES[feed] : "host away",
+      });
     });
   });
 
