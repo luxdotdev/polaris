@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-libra
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import * as P from "@polaris/protocol";
 import { workspaceKey } from "../model/drafts.ts";
+import { emptyTabs, showing } from "../model/tabs.ts";
 import { editorStore } from "../runtime/store.ts";
 import { contextObserved, watchServerLog } from "./feed.ts";
 import type { LanguageApi } from "../../../../shared/api.ts";
@@ -260,14 +261,7 @@ describe("the log tab", () => {
     expect(logs?.tabs).toHaveLength(1);
     expect(logs?.active).toBe(logs?.tabs[0]?.id ?? "missing");
 
-    editorStore.setState({
-      tabs: {
-        [key]: {
-          tabs: [{ path: "/code/polaris/a.ts", preview: false }],
-          active: "/code/polaris/a.ts",
-        },
-      },
-    });
+    editorStore.setState((s) => ({ tabs: { [key]: showing(s.tabs[key] ?? emptyTabs) } }));
     expect(logTabStore.getState().workspaces[key]?.active).toBeNull();
 
     showLogTab(scope, "TypeScript");
