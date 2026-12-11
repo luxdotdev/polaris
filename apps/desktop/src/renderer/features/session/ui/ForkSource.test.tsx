@@ -166,7 +166,7 @@ test("the forked Turn is the pick exactly while it is listed, else the latest fi
     {
       loaded: [false, true],
       away: [null, "Build box is offline"],
-      done: [[], [t2, t1], [t2]],
+      done: [[], [t2, t1], [t2]] satisfies ReadonlyArray<ReadonlyArray<TurnId>>,
       picked: [null, t1, t2],
     },
     (input) => {
@@ -187,7 +187,7 @@ test("the forked Turn is the pick exactly while it is listed, else the latest fi
       const honored = input.picked !== null && input.done.includes(input.picked);
 
       expect(view.picked).toBe(honored);
-      expect(view.turnId).toBe(honored ? input.picked : input.done[0]);
+      expect<string | null | undefined>(view.turnId).toBe(honored ? input.picked : input.done[0]);
     }
   );
 });
