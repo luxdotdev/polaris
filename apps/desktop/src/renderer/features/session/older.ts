@@ -39,6 +39,9 @@ interface OlderContext {
 
 type Reply = { readonly asked: number };
 
+/** `load` is the user's or the list's; `auto` is the split Turn's own ask, from idle only. */
+export type OlderAsk = "load" | "auto";
+
 const settle =
   (target: "idle" | "failed") =>
   ({
@@ -67,6 +70,7 @@ export const olderMachine = createMachine({
     context: types<OlderContext>(),
     events: {
       load: types<Reply>(),
+      auto: types<Reply>(),
       loaded: types<Reply & { readonly exhausted: number | null }>(),
       failed: types<Reply>(),
     },
@@ -74,7 +78,7 @@ export const olderMachine = createMachine({
   context: { asked: null, exhausted: null },
   initial: "idle",
   states: {
-    idle: { on: { load: ask } },
+    idle: { on: { load: ask, auto: ask } },
     /** One page at a time per session; a second load waits for this reply. */
     loading: { on: { loaded: settle("idle"), failed: settle("failed") } },
     /** Retry is the user's: the auto-load at a split Turn runs only from idle. */
@@ -89,26 +93,41 @@ const firstIndex = (turns: ReadonlyArray<TurnView>) => turns[0]?.turn.index ?? 0
 /** Asks for the page before `first`; the reply merges into the model only while it still starts there. */
 export const loadOlder = (
   store: StoreApi<AppState>,
-  at: { readonly hostKey: string; readonly sessionId: SessionId; readonly first: number }
+  at: { readonly hostKey: string; readonly sessionId: SessionId; readonly first: number },
+  how: OlderAsk = "load"
 ) => {
   const { hostKey, sessionId, first } = at;
   const key = sessionKey(hostKey, sessionId);
 
-  if (!olderPages.send(key, { type: "load", asked: first })) return;
+  // Null once a Snapshot replaced the model: a reply, page or failure, no longer concerns it.
+  const stillAt = () => {
+    const model = store.getState().sessions[key];
+
+    return model === undefined || firstIndex(model.turns) !== first ? null : model;
+  };
+
+  const fail = () =>
+    olderPages.send(
+      key,
+      stillAt() === null
+        ? { type: "loaded", asked: first, exhausted: null }
+        : { type: "failed", asked: first }
+    );
+
+  if (!olderPages.send(key, { type: how, asked: first })) return;
   void polaris()
     .request("session.turns", { hostKey, sessionId, beforeIndex: first, limit: OLDER_PAGE })
     .then((result) => {
       if (!result.ok) {
-        olderPages.send(key, { type: "failed", asked: first });
+        fail();
 
         return;
       }
 
       const page = result.value;
-      const model = store.getState().sessions[key];
+      const model = stillAt();
 
-      // A Snapshot replaced the model meanwhile: this page no longer joins it.
-      if (model === undefined || firstIndex(model.turns) !== first) {
+      if (model === null) {
         olderPages.send(key, { type: "loaded", asked: first, exhausted: null });
 
         return;
@@ -122,7 +141,8 @@ export const loadOlder = (
         asked: first,
         exhausted: page.hasMore ? null : (page.turns[0]?.turn.index ?? first),
       });
-    });
+    })
+    .catch(fail);
 };
 
 export const useOlderTurns = (input: {
@@ -146,10 +166,11 @@ export const useOlderTurns = (input: {
 
   const partial = more && continuesOlder(turns);
 
-  // A shown Turn split by the page boundary is completed before it is counted or numbered.
+  // A shown Turn split by the page boundary is completed before it is counted or numbered;
+  // the machine takes `auto` from idle only, so a failed page waits for Retry.
   useEffect(() => {
-    if (partial && state === "idle") load();
-  }, [partial, state, load]);
+    if (partial) loadOlder(store, { hostKey, sessionId, first }, "auto");
+  }, [partial, state, store, hostKey, sessionId, first]);
 
   return { state: more ? state : null, load };
 };

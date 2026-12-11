@@ -1,5 +1,5 @@
 import "../../test/dom.testing.ts";
-import { SessionId, TurnDetail, TurnId, TurnPage } from "@polaris/protocol";
+import { SessionId, TurnDetail, TurnId, TurnPage, TurnTrigger } from "@polaris/protocol";
 import { act, cleanup, render } from "@testing-library/react";
 import { walkMachine } from "@polaris/view-state/testing";
 import { afterEach, expect, test } from "bun:test";
@@ -22,18 +22,26 @@ const A = SessionId.make("session-a");
 
 const B = SessionId.make("session-b");
 
-const detail = (sessionId: SessionId, index: number) =>
+/** A Turn the Harness started: shown first, it continues a Turn on the page before it. */
+const continued = TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] });
+
+const detail = (sessionId: SessionId, index: number, split = false) =>
   TurnDetail.make({
-    turn: turnWith({ id: TurnId.make(`${sessionId}-${index}`), sessionId, index }),
+    turn: turnWith({
+      id: TurnId.make(`${sessionId}-${index}`),
+      sessionId,
+      index,
+      trigger: split ? continued : null,
+    }),
     items: [],
     subagents: [],
   });
 
-const page = (sessionId: SessionId, first: number, hasMore: boolean) =>
-  TurnPage.make({ turns: [detail(sessionId, first)], sequence: seq(1), hasMore });
+const page = (sessionId: SessionId, first: number, hasMore: boolean, split = false) =>
+  TurnPage.make({ turns: [detail(sessionId, first, split)], sequence: seq(1), hasMore });
 
-const modelAt = (sessionId: SessionId, first: number) =>
-  withOlderTurns(emptySessionModel, page(sessionId, first, first > 0));
+const modelAt = (sessionId: SessionId, first: number, split = false) =>
+  withOlderTurns(emptySessionModel, page(sessionId, first, first > 0, split));
 
 let shown: OlderTurns | null = null;
 
@@ -54,11 +62,11 @@ const Probe = ({ sessionId }: { readonly sessionId: SessionId }) => {
   return null;
 };
 
-const mount = () => {
+const mount = (opts: { readonly split?: boolean } = {}) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     sessions: {
-      [sessionKey(hostKey, A)]: modelAt(A, 40),
+      [sessionKey(hostKey, A)]: modelAt(A, 40, opts.split),
       [sessionKey(hostKey, B)]: modelAt(B, 30),
     },
   }));
@@ -165,19 +173,67 @@ test("a Snapshot that replaced the model while its page was out keeps the page o
   expect(shown?.state).toBe("idle");
 });
 
-test("a page that failed at a split Turn waits for Retry instead of asking again on its own", async () => {
+test("a failure for a model a Snapshot replaced leaves the new model's row offered", async () => {
   const bridge = installFakeBridge();
+  const held: Array<() => void> = [];
 
-  bridge.refuse("session.turns", { code: "NotConnected", message: "socket details" });
-  const { show } = mount();
+  bridge.answer(
+    "session.turns",
+    () =>
+      new Promise((resolve) =>
+        held.push(() => resolve({ ok: false, error: { code: "NotConnected", message: "x" } }))
+      )
+  );
+  const { store } = mount();
+  const key = sessionKey(hostKey, A);
 
   await act(async () => shown?.load());
+  act(() => store.setState((s) => ({ sessions: { ...s.sessions, [key]: modelAt(A, 50) } })));
+  await act(async () => held[0]?.());
+
+  expect(shown?.state).toBe("idle");
+});
+
+test("a request that throws ends in Retry rather than loading for good", async () => {
+  const bridge = installFakeBridge();
+
+  bridge.answer("session.turns", () => Promise.reject(new Error("bridge gone")));
+  mount();
+
+  await act(async () => shown?.load());
+  await act(async () => Bun.sleep(1));
+
+  expect(shown?.state).toBe("failed");
+});
+
+test("a page that failed at a split Turn waits for Retry instead of asking again on its own", async () => {
+  const bridge = installFakeBridge();
+  let asks = 0;
+
+  // The first ask fails; any later one stays out, so an ask on its own shows as loading.
+  bridge.answer("session.turns", () =>
+    ++asks === 1
+      ? Promise.resolve({ ok: false, error: { code: "NotConnected", message: "socket details" } })
+      : new Promise(() => undefined)
+  );
+  // A's first Turn continues one on the page before it: the page is asked for on its own.
+  const { show } = mount({ split: true });
+
+  await act(async () => Bun.sleep(5));
+  expect(bridge.sent("session.turns")).toHaveLength(1);
+  expect(shown?.state).toBe("failed");
+
   show(B);
   show(A);
   await act(async () => Bun.sleep(5));
 
   expect(bridge.sent("session.turns")).toHaveLength(1);
   expect(shown?.state).toBe("failed");
+
+  // Retry is the user's, and it asks once.
+  await act(async () => shown?.load());
+  expect(bridge.sent("session.turns")).toHaveLength(2);
+  expect(shown?.state).toBe("loading");
 });
 
 type OlderEvent = EventFromLogic<typeof olderMachine>;
@@ -185,6 +241,7 @@ type OlderEvent = EventFromLogic<typeof olderMachine>;
 // Two asks (40, then 39 after a Snapshot), each with every reply, so stale replies meet every state.
 const EVENTS: ReadonlyArray<OlderEvent> = [40, 39].flatMap((asked): OlderEvent[] => [
   { type: "load", asked },
+  { type: "auto", asked },
   { type: "loaded", asked, exhausted: null },
   { type: "loaded", asked, exhausted: asked - 1 },
   { type: "failed", asked },
@@ -196,10 +253,12 @@ test("a page is out exactly while loading, and only its own reply ends it", () =
   for (const s of walk.states) expect(s.context.asked !== null).toBe(s.matches("loading"));
 
   for (const { state, event, nextState } of walk.edges) {
-    if (event.type === "load") {
-      // A second load while one is out asks for nothing.
-      if (state.matches("loading")) expect(nextState).toBe(state);
-      else expect(nextState.context.asked).toBe(event.asked);
+    if (event.type === "load" || event.type === "auto") {
+      // A second load while one is out asks for nothing; after a failure only the user asks.
+      const asks = state.matches("idle") || (state.matches("failed") && event.type === "load");
+
+      if (asks) expect(nextState.context.asked).toBe(event.asked);
+      else expect(nextState).toBe(state);
       continue;
     }
 
