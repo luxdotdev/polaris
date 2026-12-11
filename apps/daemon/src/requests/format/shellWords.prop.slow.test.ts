@@ -5,8 +5,10 @@ import { shellWords } from "./shellWords.ts";
 
 const bash = (script: string) => {
   // A UTF-8 locale, as a pasting user's shell has; in C bash writes `\u` escapes as text.
-  const proc = Bun.spawnSync(["bash", "-c", script], {
+  // The script goes on stdin: Windows re-quotes argv, which mangles `\'`.
+  const proc = Bun.spawnSync(["bash", "-s"], {
     env: { ...process.env, LC_ALL: "C.UTF-8" },
+    stdin: Buffer.from(script),
     stdout: "pipe",
     stderr: "pipe",
   });
