@@ -15,6 +15,12 @@ interface ViewGlobals {
   getComputedStyle(element: ViewElement): { readonly display: string; readonly visibility: string };
 }
 
+/**
+ * Spread on an element holding a secret: the outline lists only its tag, never its text,
+ * attributes or descendants. inspectionView matches `[data-sensitive]` itself.
+ */
+export const sensitive = { "data-sensitive": "" } as const;
+
 /** Runs in the renderer's isolated world; keep self-contained for executeJavaScript. */
 export function inspectionView(this: ViewGlobals): string {
   const lines: string[] = [];
@@ -37,6 +43,15 @@ export function inspectionView(this: ViewGlobals): string {
     return text.replace(/\s+/g, " ").trim();
   };
 
+  // Only the tag: role, labels, text and descendants may all carry the secret.
+  const pushSensitive = (element: ViewElement, depth: number): void => {
+    if (element.getClientRects().length === 0) return;
+    const line = `${" ".repeat(Math.min(depth, 20))}${element.tagName.toLowerCase()}: [sensitive, not shown]`;
+
+    lines.push(line);
+    length += line.length + 1;
+  };
+
   const walk = (element: ViewElement, depth: number): void => {
     if (++visited > 5000 || length > 11500 || depth > 40) return;
 
@@ -47,6 +62,8 @@ export function inspectionView(this: ViewGlobals): string {
     const style = this.getComputedStyle(element);
 
     if (style.display === "none" || style.visibility === "hidden") return;
+
+    if (element.matches("[data-sensitive]")) return pushSensitive(element, depth);
     const role = element.getAttribute("role");
     const label = element.getAttribute("aria-label") ?? element.getAttribute("title") ?? "";
 
