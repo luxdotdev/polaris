@@ -14,8 +14,17 @@ const steerFields = (sessionId: SessionId, entry: Outbound) =>
     ? { sessionId, text: entry.text }
     : { sessionId, text: entry.text, attachments: entry.attachments.map((a) => a.id) };
 
-/** Dispatch an entry's command; it goes `sent`, or `failed` with the Daemon's reason. */
-export const deliver = (hostKey: string, uiKey: string, entry: Outbound, sessionId: SessionId) => {
+/**
+ * Dispatch an entry's command; it goes `sent`, or `failed` with the Daemon's reason, and then
+ * `answered` runs (its Turn may already show).
+ */
+export const deliver = (
+  hostKey: string,
+  uiKey: string,
+  entry: Outbound,
+  sessionId: SessionId,
+  answered?: () => void
+) => {
   const command =
     entry.kind === "steer"
       ? Commands.Steer(steerFields(sessionId, entry))
@@ -31,9 +40,10 @@ export const deliver = (hostKey: string, uiKey: string, entry: Outbound, session
 
   if (entry.kind === "steer") patchOutgoing(uiKey, entry.id, () => ({ commandId }));
 
-  void dispatch(hostKey, command, commandId).then((sent) =>
+  void dispatch(hostKey, command, commandId).then((sent) => {
     patchOutgoing(uiKey, entry.id, () =>
       sent.ok ? { status: "sent" } : { status: "failed", error: refusalText(sent.error) }
-    )
-  );
+    );
+    answered?.();
+  });
 };

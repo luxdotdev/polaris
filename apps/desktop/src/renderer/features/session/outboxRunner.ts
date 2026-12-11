@@ -39,7 +39,8 @@ const step = (
   connection: OutboxConnection,
   hostKey: string,
   uiKey: string,
-  sessionId: SessionId
+  sessionId: SessionId,
+  again: () => void
 ) => {
   const model = connection.store.getState().sessions[sessionKey(hostKey, sessionId)];
 
@@ -63,7 +64,7 @@ const step = (
   };
 
   patchOutgoing(uiKey, next.id, () => sending);
-  deliver(hostKey, uiKey, sending, sessionId);
+  deliver(hostKey, uiKey, sending, sessionId, again);
 };
 
 const start = (
@@ -81,7 +82,7 @@ const start = (
       // A step's own writes don't step again; the next feed change or kick does.
       if (running) return;
       running = true;
-      step(connection, hostKey, uiKey, sessionId);
+      step(connection, hostKey, uiKey, sessionId, () => runners.get(uiKey)?.run());
       running = false;
 
       if (runner.views === 0 && !readSessionUi(uiKey).outbox.some(onItsWay)) runner.stop();
