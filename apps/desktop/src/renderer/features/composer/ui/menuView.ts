@@ -80,13 +80,22 @@ const mentionsOf = (query: string, results: MentionResults, highlight: Highlight
   return current ? MenuView.None() : MenuView.MentionsSearching();
 };
 
+/** The `@` query the picker searches: an `@` word esc hasn't closed, where `@` opens the picker. */
+export const mentionQueryOf = (
+  input: Pick<MenuInput, "typed" | "dismissed" | "mentionsOn">
+): string | null =>
+  input.typed?.sigil === "@" && !input.dismissed && input.mentionsOn ? input.typed.query : null;
+
 export const menuViewOf = (input: MenuInput): MenuView => {
   const { typed, highlight } = input;
 
   if (typed === null || input.dismissed) return MenuView.None();
 
-  if (typed.sigil === "@")
-    return input.mentionsOn ? mentionsOf(typed.query, input.results, highlight) : MenuView.None();
+  if (typed.sigil === "@") {
+    const query = mentionQueryOf(input);
+
+    return query === null ? MenuView.None() : mentionsOf(query, input.results, highlight);
+  }
 
   if (input.notice !== null) return MenuView.Notice({ notice: input.notice });
 

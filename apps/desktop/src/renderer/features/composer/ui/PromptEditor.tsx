@@ -21,9 +21,16 @@ import { AT_DRAFT, type HistoryCursor, stepHistory } from "../model/history.ts";
 import type { MentionRow, MentionSearch } from "../model/mentions.ts";
 import { type CommandNotice, noticeFor } from "../model/notice.ts";
 import type { OfferedReply } from "../model/suggestion.ts";
-import { CommandMenu, CommandNoticeCard } from "./CommandMenu.tsx";
-import { MentionMenu } from "./MentionMenu.tsx";
-import { FIRST_ROW, type Highlight, menuViewOf, MenuView, ownsKeys } from "./menuView.ts";
+import { CommandMenu, CommandNoticeCard, CommandsLoadingCard } from "./CommandMenu.tsx";
+import { MentionMenu, MentionStatus } from "./MentionMenu.tsx";
+import {
+  FIRST_ROW,
+  type Highlight,
+  mentionQueryOf,
+  menuViewOf,
+  MenuView,
+  ownsKeys,
+} from "./menuView.ts";
 import { replyAnnouncement, SuggestedReplyGhost } from "./SuggestedReply.tsx";
 import { type MentionResults, useMentionResults } from "./useMentionPicker.ts";
 import { useTypeToFocus } from "./typeToFocus.ts";
@@ -127,7 +134,16 @@ export default function PromptEditor(props: PromptEditorProps) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   // Counts the words typed: a new `@` word never shows the last one's rows.
   const [word, setWord] = useState(0);
-  const results = useMentionResults(props.mentions ?? null, typed, dismissed, word);
+  // Where the word under the caret starts; null between words.
+  const wordFrom = useRef<number | null>(null);
+
+  const query = mentionQueryOf({
+    typed,
+    dismissed: typed !== null && typed.word === dismissed,
+    mentionsOn: props.mentions != null,
+  });
+
+  const results = useMentionResults(props.mentions ?? null, query, word);
   const view = viewOf({ typed, draft }, props, dismissed, results, highlight);
 
   // The Turn whose Suggested Reply was used or dismissed; it stays gone for that Turn.
@@ -221,11 +237,17 @@ export default function PromptEditor(props: PromptEditorProps) {
         latest.current.props.onChange(next.text);
       },
       onTypedWord: (word) => {
-        setTyped((was) => (was?.word === word?.word && was?.atHead === word?.atHead ? was : word));
+        setTyped((was) =>
+          was?.word === word?.word && was?.atHead === word?.atHead && was?.from === word?.from
+            ? was
+            : word
+        );
         setDismissed((was) => (was === word?.word ? was : null));
+        const from = word?.from ?? null;
 
-        // The word ended: the next menu or picker starts at its first row.
-        if (word === null) {
+        // The word ended, or the caret jumped to another: the next list starts at its first row.
+        if (from !== wordFrom.current) {
+          wordFrom.current = from;
           setHighlight(FIRST_ROW);
           setWord((n) => n + 1);
         }
@@ -338,9 +360,7 @@ export default function PromptEditor(props: PromptEditorProps) {
   const menuView = MenuView.$match(view, {
     None: () => null,
     Notice: ({ notice }) => <CommandNoticeCard notice={notice} />,
-    CommandsLoading: () => (
-      <CommandMenu menu={null} active={0} onPick={() => undefined} onHover={() => undefined} />
-    ),
+    CommandsLoading: () => <CommandsLoadingCard />,
     Commands: ({ menu, active }) => (
       <CommandMenu
         menu={menu}
@@ -349,29 +369,12 @@ export default function PromptEditor(props: PromptEditorProps) {
         onHover={hover("commands")}
       />
     ),
-    MentionsSearching: () => (
-      <MentionMenu
-        rows={[]}
-        failed={null}
-        active={0}
-        onPick={() => undefined}
-        onHover={() => undefined}
-      />
-    ),
-    MentionsFailed: ({ message }) => (
-      <MentionMenu
-        rows={[]}
-        failed={message}
-        active={0}
-        onPick={() => undefined}
-        onHover={() => undefined}
-      />
-    ),
+    MentionsSearching: () => <MentionStatus text="Searching files…" />,
+    MentionsFailed: ({ message }) => <MentionStatus text={message} />,
     Mentions: ({ rows, active, current }) => (
       <MentionMenu
         rows={rows}
         active={active}
-        failed={null}
         // As with ↵: a row of an older query waits for this one's answer.
         onPick={(i) => (current ? pickMention(rows[i], "enter") : undefined)}
         onHover={hover("mentions")}

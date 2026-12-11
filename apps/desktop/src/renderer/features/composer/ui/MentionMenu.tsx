@@ -9,9 +9,8 @@ import { type CSSProperties, useEffect, useRef } from "react";
 import type { MentionRow } from "../model/mentions.ts";
 
 export interface MentionMenuProps {
-  /** Empty while the first answer is read, or when the search failed. */
+  /** The answer's rows; `menuView.ts` shows `MentionStatus` instead while there are none. */
   readonly rows: ReadonlyArray<MentionRow>;
-  readonly failed: string | null;
   readonly active: number;
   readonly onPick: (index: number) => void;
   readonly onHover: (index: number) => void;
@@ -73,7 +72,14 @@ const Row = ({
 const CARD =
   "rounded-card border-hairline bg-surface-raised shadow-float max-w-[560px] border p-1.5";
 
-export const MentionMenu = ({ rows, failed, active, onPick, onHover }: MentionMenuProps) => {
+/** The picker before rows: "Searching files…", or why the search failed. */
+export const MentionStatus = ({ text }: { readonly text: string }) => (
+  <div role="status" aria-live="polite" className={cn(REVEAL_MOTION, CARD)}>
+    <p className="text-caption text-text-subtle px-row-x py-1.5">{text}</p>
+  </div>
+);
+
+export const MentionMenu = ({ rows, active, onPick, onHover }: MentionMenuProps) => {
   const list = useRef<HTMLDivElement>(null);
 
   const virtualizer = useVirtualizer({
@@ -90,15 +96,6 @@ export const MentionMenu = ({ rows, failed, active, onPick, onHover }: MentionMe
   useEffect(() => {
     if (rows.length > 0) virtualizer.scrollToIndex(active, { align: "auto" });
   }, [active, rows.length, virtualizer]);
-
-  if (rows.length === 0)
-    return (
-      <div role="status" aria-live="polite" className={cn(REVEAL_MOTION, CARD)}>
-        <p className="text-caption text-text-subtle px-row-x py-1.5">
-          {failed ?? "Searching files…"}
-        </p>
-      </div>
-    );
 
   return (
     <div

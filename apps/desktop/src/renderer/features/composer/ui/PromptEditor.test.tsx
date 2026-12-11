@@ -1,7 +1,13 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
-import { $getRoot, $getSelection, $isRangeSelection, getNearestEditorFromDOMNode } from "lexical";
+import {
+  $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  $isTextNode,
+  getNearestEditorFromDOMNode,
+} from "lexical";
 import { useRef, useState } from "react";
 import type { CommandOption } from "../model/commands.ts";
 import type { MentionSearch } from "../model/mentions.ts";
@@ -431,5 +437,63 @@ describe("one view decides the / menu and the @ picker (01-11)", () => {
     expect(
       options("mention-menu").findIndex((row) => row.getAttribute("aria-selected") === "true")
     ).toBe(0);
+  });
+
+  /** Answers only `query` at once, from the index; holds every other query, as a slow Host would. */
+  const answersOnly = (query: string) =>
+    jest.fn<MentionSearch>((q) =>
+      q === query ? fakeIndex()(q) : new Promise<never>(() => undefined)
+    );
+
+  test("a caret jump straight to another @ word doesn't show the last word's rows while it's searched", async () => {
+    await mount(answersOnly("app"));
+
+    await type("@ap @app");
+    expect(mentionRows()).toEqual(["src/app.ts"]);
+
+    // The caret moves from the end of "@app" to the end of "@ap", with no word between.
+    await act(async () => {
+      editor().update(
+        () => {
+          const text = $getRoot().getFirstDescendant();
+
+          if ($isTextNode(text)) text.select(3, 3);
+        },
+        { discrete: true }
+      );
+    });
+    await act(async () => undefined);
+
+    expect(mentionRows()).toEqual([]);
+    expect(slot()).toContain("Searching files…");
+  });
+
+  test("rows another search gave never show for the same @ word", async () => {
+    const sent: Array<string> = [];
+    const { rerender } = render(<Composer search={fakeIndex()} sent={sent} />);
+
+    await act(async () => undefined);
+    await type("@app");
+    expect(mentionRows()).toEqual(["src/app.ts"]);
+
+    // Another Host or Workspace's search, still reading.
+    await act(async () => {
+      rerender(<Composer search={answersOnly("")} sent={sent} />);
+    });
+    await act(async () => undefined);
+
+    expect(mentionRows()).toEqual([]);
+    expect(slot()).toContain("Searching files…");
+  });
+
+  test("an @ word that matches no file closes the picker, and ↵ sends it as text", async () => {
+    const sent = await mount();
+
+    await type("@qqq");
+    expect(document.querySelector('[data-testid="mention-menu"]')).toBeNull();
+    expect(slot()).not.toContain("Searching files…");
+
+    await press("Enter");
+    expect(sent).toEqual(["@qqq"]);
   });
 });
