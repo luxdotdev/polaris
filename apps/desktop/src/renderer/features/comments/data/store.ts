@@ -5,10 +5,14 @@
  */
 import type { RiskFindingId } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { createMachineStore } from "@polaris/view-state";
+import { useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { PullDetailView, PullRef } from "../../../../shared/github.ts";
-import { surfaceOf, updateSurface } from "../../review/surface.ts";
+import { type DiffSelection, surfaceOf, updateSurface } from "../../review/surface.ts";
+import { selectionStepOf, SelectionStep } from "../model/composer.ts";
+import { type DraftEvent, draftMachine } from "../model/draft.ts";
 import { type DraftBatch, emptyBatch, type SentComment } from "../model/feedback.ts";
 import type { LineThread } from "../model/session.ts";
 
@@ -58,7 +62,6 @@ export interface SessionComments {
 }
 
 export interface CommentsState {
-  readonly composers: Readonly<Record<string, ComposerState>>;
   readonly pulls: Readonly<Record<string, PullComments>>;
   readonly sessions: Readonly<Record<string, SessionComments>>;
   readonly batches: Readonly<Record<string, DraftBatch>>;
@@ -132,7 +135,6 @@ const writeBatches = (batches: Readonly<Record<string, DraftBatch>>) => {
 };
 
 export const commentsStore = createStore<CommentsState>(() => ({
-  composers: {},
   pulls: {},
   sessions: {},
   batches: readBatches(),
@@ -142,28 +144,85 @@ export const commentsStore = createStore<CommentsState>(() => ({
 export const useComments = <A>(select: (state: CommentsState) => A): A =>
   useStore(commentsStore, select);
 
-export const composerOf = (subjectKey: string) => commentsStore.getState().composers[subjectKey];
+/** What the composer carries besides its text. */
+interface ComposerExtra {
+  readonly findingId: RiskFindingId | null;
+  readonly moving: string | null;
+}
 
-export const setComposer = (subjectKey: string, composer: ComposerState | null) =>
-  commentsStore.setState((s) => {
-    const composers = { ...s.composers };
+const composers = createMachineStore(
+  draftMachine<ComposerAnchor, ComposerExtra>({ findingId: null, moving: null })
+);
 
-    if (composer === null) delete composers[subjectKey];
-    else composers[subjectKey] = composer;
+type ComposerSnapshot = ReturnType<typeof composers.get>;
 
-    return { composers };
-  });
+/** One view object per snapshot, so a hook reading it sees the same value until it changes. */
+const views = new WeakMap<ComposerSnapshot, ComposerState>();
 
-export const patchComposer = (subjectKey: string, patch: Partial<ComposerState>) => {
-  const current = composerOf(subjectKey);
+const composerView = (snapshot: ComposerSnapshot): ComposerState | undefined => {
+  const { anchor, text, extra, error } = snapshot.context;
 
-  if (current !== undefined) setComposer(subjectKey, { ...current, ...patch });
+  if (snapshot.value === "closed" || anchor === null) return undefined;
+  const cached = views.get(snapshot);
+
+  if (cached !== undefined) return cached;
+  const view = { anchor, text, ...extra, busy: snapshot.value === "sending", error };
+
+  views.set(snapshot, view);
+
+  return view;
+};
+
+export const composerOf = (subjectKey: string) => composerView(composers.get(subjectKey));
+
+export const useComposer = (subjectKey: string): ComposerState | undefined =>
+  useSyncExternalStore(composers.subscribe, () => composerView(composers.get(subjectKey)));
+
+/** Steps the composer's machine; false when it ignored the event (while it sends). */
+export const stepComposer = (
+  subjectKey: string,
+  event: DraftEvent<ComposerAnchor, ComposerExtra>
+) => composers.send(subjectKey, event);
+
+/** Typing, Suggest change and the linked finding; ignored while it sends. */
+export const patchComposer = (
+  subjectKey: string,
+  patch: { readonly text?: string } & Partial<ComposerExtra>
+) => {
+  const { text, ...extra } = patch;
+
+  return composers.send(subjectKey, { type: "edit", text, extra: given(extra) });
+};
+
+/** Only the extras given: one left out keeps its value. */
+const given = (extra: {
+  readonly [K in keyof ComposerExtra]?: ComposerExtra[K] | undefined;
+}): Partial<ComposerExtra> => {
+  const kept: { -readonly [K in keyof ComposerExtra]?: ComposerExtra[K] } = {};
+
+  if (extra.findingId !== undefined) kept.findingId = extra.findingId;
+
+  if (extra.moving !== undefined) kept.moving = extra.moving;
+
+  return kept;
 };
 
 const anchorKey = (a: Pick<ComposerAnchor, "path" | "side" | "start" | "end">) =>
   `${a.path}\u0000${a.side}\u0000${a.start}\u0000${a.end}`;
 
-/** Opens the composer at `anchor`, keeping the text when it is already open there. */
+/** The diff tints the composer's lines from the selection: keep it on the composer's anchor. */
+const tint = (subjectKey: string) => {
+  const anchor = composerOf(subjectKey)?.anchor;
+  const selection = surfaceOf(subjectKey).selection;
+
+  if (anchor !== undefined && (selection === null || anchorKey(selection) !== anchorKey(anchor)))
+    updateSurface(subjectKey, { selection: { ...anchor, turn: anchor.turn ?? null } });
+};
+
+/**
+ * Opens the composer at `anchor`. Without a seed an open composer moves there with its text;
+ * a seed replaces it ("Comment on this"). While it sends it stays where it is.
+ */
 export const openComposer = (
   subjectKey: string,
   anchor: ComposerAnchor,
@@ -173,36 +232,39 @@ export const openComposer = (
     readonly moving?: string | null;
   } = {}
 ) => {
-  const current = composerOf(subjectKey);
+  const { text, findingId, moving } = seed;
+  const bare = text === undefined && findingId === undefined && moving === undefined;
 
-  const same =
-    current !== undefined &&
-    current.anchor.path === anchor.path &&
-    current.anchor.side === anchor.side &&
-    current.anchor.end === anchor.end;
-
-  // Reopened while it sends: it stays busy, so the same comment can't go twice.
-  const unseeded =
-    seed.text === undefined && seed.findingId === undefined && seed.moving === undefined;
-
-  if (same && current.busy && unseeded) return;
-
-  // The diff tints the composer's lines from the selection: keep it on the anchor.
-  const selection = surfaceOf(subjectKey).selection;
-
-  if (selection === null || anchorKey(selection) !== anchorKey(anchor)) {
-    updateSurface(subjectKey, { selection: { ...anchor, turn: anchor.turn ?? null } });
-  }
-
-  setComposer(subjectKey, {
+  composers.send(subjectKey, {
+    type: "open",
     anchor,
-    text: seed.text ?? (same ? current.text : ""),
-    findingId: seed.findingId ?? (same ? current.findingId : null),
-    moving: seed.moving ?? null,
-    busy: false,
-    error: null,
+    seed: bare ? undefined : { text, extra: given({ findingId, moving }) },
+  });
+  tint(subjectKey);
+};
+
+/** The diff's selection changed: the one place that decides what it does to the composer. */
+export const followSelection = (subjectKey: string, selection: DiffSelection | null) => {
+  const snapshot = composers.get(subjectKey);
+  const anchor = snapshot.context.anchor;
+  const same = selection !== null && anchor !== null && anchorKey(anchor) === anchorKey(selection);
+
+  const step = selectionStepOf({
+    phase: snapshot.value,
+    empty: snapshot.context.text.trim() === "",
+    selection: selection === null ? "none" : same ? "same" : "other",
+  });
+
+  SelectionStep.$match(step, {
+    Nothing: () => undefined,
+    Open: () => selection !== null && openComposer(subjectKey, selection),
+    Close: () => composers.send(subjectKey, { type: "close" }),
+    Retint: () => tint(subjectKey),
   });
 };
+
+/** A test's teardown. */
+export const clearComposers = () => composers.clear();
 
 export const setPullComments = (subjectKey: string, pull: PullComments) =>
   commentsStore.setState((s) => ({ pulls: { ...s.pulls, [subjectKey]: pull } }));

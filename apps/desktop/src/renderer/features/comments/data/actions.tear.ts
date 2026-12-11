@@ -7,6 +7,7 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { addToFeedback, type Done, removeFeedback, sendFeedback, sendNow } from "./actions.ts";
 import {
   batchOf,
+  clearComposers,
   type ComposerAnchor,
   commentsStore,
   composerOf,
@@ -64,8 +65,8 @@ type Act =
   | { op: "answer"; index: number; ok: boolean };
 
 type Reply =
-  | { kind: "opened"; line: 12 | 20; text: string; fresh: boolean; wasBusy: boolean }
-  | { kind: "edited"; line: number; text: string; duringSend: boolean }
+  | { kind: "opened"; line: 12 | 20; seed: string | null }
+  | { kind: "edited"; text: string }
   | { kind: "added"; ok: boolean; note: string | null }
   | { kind: "removed"; note: string | null }
   | { kind: "startedSendFeedback"; id: number | null; notes: ReadonlyArray<string> }
@@ -94,44 +95,33 @@ interface Snap {
 }
 
 const resetStores = () => {
-  commentsStore.setState({ composers: {}, pulls: {}, sessions: {}, batches: {}, summaries: {} });
+  commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
+  clearComposers();
   setSessionComments(SESSION, { hostKey: "h1", sessionId: "s1", nextTurn: 3, sent: [] });
 };
 
 const runOpen = (app: CommentsApp, line: 12 | 20, withText: boolean): Reply => {
-  const prev = composerOf(SESSION);
-  const wasBusy = prev?.busy ?? false;
-
   if (withText) {
     const text = `n${++app.nextNote}`;
 
     openComposer(SESSION, anchorAt(line), { text });
 
-    return { kind: "opened", line, text, fresh: true, wasBusy };
+    return { kind: "opened", line, seed: text };
   }
 
   openComposer(SESSION, anchorAt(line));
-  const next = composerOf(SESSION);
-  const sameLine = prev !== undefined && prev.anchor.end === line;
 
-  return { kind: "opened", line, text: next?.text ?? "", fresh: !sameLine, wasBusy };
+  return { kind: "opened", line, seed: null };
 };
 
-/** Types into the open composer in place, as its textarea does, even while it sends. */
+/** Types into the open composer, as its textarea would if it weren't read-only while sending. */
 const runEdit = (app: CommentsApp): Reply => {
-  const current = composerOf(SESSION);
-
-  if (current === undefined) return { kind: "stale" };
+  if (composerOf(SESSION) === undefined) return { kind: "stale" };
   const text = `e${++app.nextNote}`;
 
   patchComposer(SESSION, { text });
 
-  return {
-    kind: "edited",
-    line: current.anchor.end,
-    text,
-    duringSend: current.busy || current.error !== null,
-  };
+  return { kind: "edited", text };
 };
 
 const startSend = (
@@ -284,75 +274,84 @@ const commentsHost = host<CommentsApp, Act, Reply, Snap>({
     }
 
     standInBridge(null);
-    commentsStore.setState({ composers: {}, pulls: {}, sessions: {}, batches: {}, summaries: {} });
+    commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
+    clearComposers();
   },
 });
 
-interface UnsubmittedComposer {
+/** The composer as the model expects it: closed (null), writing, or sending one dispatch. */
+interface Tracked {
   readonly line: number;
   readonly text: string;
-  /** Typed while a send was in flight or after it failed: it may be busy, then show its error. */
-  readonly duringSend: boolean;
+  /** The dispatch carrying it while it sends; a send can't be edited, moved or closed. */
+  readonly sending: number | null;
+  readonly refused: boolean;
 }
 
 interface State {
   expectedDrafts: string[];
-  /** Notes the user removed: a refusal answered after the removal doesn't bring them back. */
-  removedNotes: string[];
-  unsubmittedComposer: UnsubmittedComposer | null;
+  composer: Tracked | null;
 }
 
 const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
-  if (r.fresh) state.unsubmittedComposer = { line: r.line, text: r.text, duringSend: false };
+  const current = state.composer;
+
+  if (current?.sending != null) return;
+
+  // A seed replaces the comment; a bare open moves it there with its text and reason.
+  state.composer =
+    r.seed === null
+      ? {
+          line: r.line,
+          text: current?.text ?? "",
+          sending: null,
+          refused: current?.refused ?? false,
+        }
+      : { line: r.line, text: r.seed, sending: null, refused: false };
 };
 
-/** A refused "Send now" note goes back to the composer still holding it, else stays a draft. */
-const applyRefusedNow = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
-  const note = r.nowNote;
+const applyEdited = (state: State, r: Extract<Reply, { kind: "edited" }>) => {
+  const current = state.composer;
 
-  if (note === null || state.removedNotes.includes(note)) return;
-
-  if (r.composer !== null && r.composer.text.trim() === note) {
-    state.unsubmittedComposer = { line: r.composer.line, text: r.composer.text, duringSend: true };
-  } else {
-    state.expectedDrafts.push(note);
-  }
+  if (current === null || current.sending !== null) return;
+  state.composer = { ...current, text: r.text, refused: false };
 };
 
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
-  if (!r.ok) return applyRefusedNow(state, r);
-  const sent = new Set(r.notes);
+  const current = state.composer;
+  const mine = current !== null && current.sending === r.id;
 
-  state.expectedDrafts = state.expectedDrafts.filter((n) => !sent.has(n));
+  if (r.ok) {
+    const sent = new Set(r.notes);
+
+    state.expectedDrafts = state.expectedDrafts.filter((n) => !sent.has(n));
+
+    if (mine) state.composer = null;
+  } else if (mine) {
+    state.composer = { ...current, sending: null, refused: true };
+  }
 };
 
 const checkDrafts = (state: DeepReadonly<State>, snap: Snap) => {
   const present = new Set(snap.batchNotes);
   const missing = state.expectedDrafts.filter((note) => !present.has(note));
 
-  if (missing.length === 0) return;
-
-  expect(missing.length, "no-draft-lost").toEqual(0);
+  expect(missing, "no-draft-lost").toEqual([]);
 };
 
 const checkComposer = (state: DeepReadonly<State>, snap: Snap) => {
-  const expected = state.unsubmittedComposer;
+  const expected = state.composer;
+  const seen = snap.composer;
 
-  if (expected === null) return;
+  expect(seen === null, "composer-closes-only-when-sent-or-closed").toEqual(expected === null);
 
-  const seen =
-    snap.composer === null ? null : { line: snap.composer.line, text: snap.composer.text };
-
-  expect(seen, "unsubmitted-composer-text-survives").toEqual({
+  if (expected === null || seen === null) return;
+  expect({ line: seen.line, text: seen.text }, "composer-holds-what-was-written").toEqual({
     line: expected.line,
     text: expected.text,
   });
-  expect(snap.composer !== null, "only-submitted-composer-closes").toEqual(true);
-
-  if (snap.composer !== null && !expected.duringSend) {
-    expect(snap.composer.busy, "only-submitted-composer-busy").toEqual(false);
-    expect(snap.composer.error, "only-submitted-composer-patches").toEqual(null);
-  }
+  expect(seen.busy, "composer-busy-exactly-while-sending").toEqual(expected.sending !== null);
+  expect(seen.error !== null, "refusal-shows-in-its-composer").toEqual(expected.refused);
 };
 
 export default test<Act, State, { comments: typeof commentsHost }>({
@@ -362,8 +361,7 @@ export default test<Act, State, { comments: typeof commentsHost }>({
   hosts: { comments: commentsHost },
   state: () => ({
     expectedDrafts: [],
-    removedNotes: [],
-    unsubmittedComposer: null,
+    composer: null,
   }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.comments;
@@ -406,31 +404,24 @@ export default test<Act, State, { comments: typeof commentsHost }>({
 
         return;
       case "edited":
-        w.state.unsubmittedComposer = { line: r.line, text: r.text, duringSend: r.duringSend };
+        applyEdited(w.state, r);
 
         return;
       case "added":
         if (r.ok && r.note !== null) {
           w.state.expectedDrafts.push(r.note);
-
-          // Text typed while it was added is another comment, which stays.
-          if (w.state.unsubmittedComposer?.text.trim() === r.note) {
-            w.state.unsubmittedComposer = null;
-          }
+          w.state.composer = null;
         }
 
         return;
       case "removed":
-        if (r.note !== null) {
-          w.state.removedNotes.push(r.note);
+        if (r.note !== null)
           w.state.expectedDrafts = w.state.expectedDrafts.filter((n) => n !== r.note);
-        }
 
         return;
       case "startedSendNow":
-        if (r.id !== null) {
-          w.state.unsubmittedComposer = null;
-        }
+        if (r.id !== null && w.state.composer !== null)
+          w.state.composer = { ...w.state.composer, sending: r.id, refused: false };
 
         return;
       case "answered":

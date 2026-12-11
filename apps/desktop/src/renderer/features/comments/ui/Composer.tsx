@@ -26,9 +26,15 @@ import {
   type Done,
   sendNow,
 } from "../data/actions.ts";
-import { type ComposerState, patchComposer, useComments } from "../data/store.ts";
+import { type ComposerState, patchComposer, useComments, useComposer } from "../data/store.ts";
 import { pendingCount } from "../model/threads.ts";
-import { anchorLabel, sessionPlace, suggestionBlock } from "../model/composer.ts";
+import {
+  anchorLabel,
+  ComposerSend,
+  composerSendOf,
+  sessionPlace,
+  suggestionBlock,
+} from "../model/composer.ts";
 import { Avatar } from "./Avatar.tsx";
 import { useSessionHarness, useWorkerFeedback } from "./hooks.ts";
 import { shortcutLabel } from "../../../../shared/chord.ts";
@@ -37,6 +43,16 @@ import { FIELD_CHORDS } from "../../../../shared/keymap.ts";
 interface Props {
   readonly subjectKey: string;
 }
+
+/** A pull request's detail as the composer needs it: GitHub's answer, or still waiting. */
+const usePullPhase = (subjectKey: string) =>
+  useComments((s) => {
+    const pull = s.pulls[subjectKey];
+
+    if (pull?.detail != null) return "ready" as const;
+
+    return pull?.settled === true ? ("failed" as const) : ("loading" as const);
+  });
 
 const useFindings = (subjectKey: string) =>
   useStore(surfaceStore, (s) => (s[subjectKey] ?? emptySurface).findings);
@@ -126,10 +142,14 @@ const SuggestIcon = () => (
   </svg>
 );
 
-const Actions = ({ subjectKey, composer }: Props & { readonly composer: ComposerState }) => {
+const Actions = ({
+  subjectKey,
+  composer,
+  send,
+}: Props & { readonly composer: ComposerState; readonly send: ComposerSend }) => {
   const kind = subjectKey.startsWith("pull:") ? "pull" : "session";
   const pending = useComments((s) => pendingCount(s.pulls[subjectKey]?.detail ?? null));
-  const empty = composer.text.trim() === "";
+  const blocked = !ComposerSend.$is("Ready")(send);
   const run = (action: (key: string) => Promise<Done>) => () => void action(subjectKey);
   const worker = useWorkerFeedback(subjectKey);
 
@@ -139,7 +159,7 @@ const Actions = ({ subjectKey, composer }: Props & { readonly composer: Composer
         size="xs"
         variant="secondary"
         className="px-2"
-        disabled={composer.anchor.code === ""}
+        disabled={composer.anchor.code === "" || composer.busy}
         onClick={() =>
           patchComposer(subjectKey, {
             text: `${composer.text}${composer.text === "" ? "" : "\n"}${suggestionBlock(composer.anchor.code)}`,
@@ -152,14 +172,19 @@ const Actions = ({ subjectKey, composer }: Props & { readonly composer: Composer
       <FindingLink subjectKey={subjectKey} composer={composer} />
       {/* The send actions wrap together, right-aligned, when the card is narrow. */}
       <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-        <Button size="sm" variant="ghost" onClick={() => closeComposer(subjectKey)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={composer.busy}
+          onClick={() => closeComposer(subjectKey)}
+        >
           Cancel <span className="text-text-subtle font-regular">esc</span>
         </Button>
         {kind === "session" ? (
           <Button
             size="sm"
             variant="secondary"
-            disabled={empty || composer.busy}
+            disabled={blocked}
             onClick={run((key) => sendNow(key, worker?.send))}
           >
             {worker === null ? "Send now" : `Send to @${worker.taskId} now`}
@@ -169,7 +194,7 @@ const Actions = ({ subjectKey, composer }: Props & { readonly composer: Composer
             <Button
               size="sm"
               variant="secondary"
-              disabled={empty || composer.busy}
+              disabled={blocked}
               title={
                 pending === 0
                   ? "Publish this comment now"
@@ -184,7 +209,7 @@ const Actions = ({ subjectKey, composer }: Props & { readonly composer: Composer
         <Button
           size="sm"
           variant="primary"
-          disabled={empty || composer.busy}
+          disabled={blocked}
           data-testid="composer-add"
           onClick={run(kind === "pull" ? addToReview : addToFeedback)}
         >
@@ -197,13 +222,23 @@ const Actions = ({ subjectKey, composer }: Props & { readonly composer: Composer
 };
 
 export const Composer = ({ subjectKey }: Props) => {
-  const composer = useComments((s) => s.composers[subjectKey]);
+  const composer = useComposer(subjectKey);
   const kind = subjectKey.startsWith("pull:") ? "pull" : "session";
   const destination = useDestination(subjectKey, kind);
+  const pull = usePullPhase(subjectKey);
 
   if (composer === undefined) return null;
 
   const primary = kind === "pull" ? addToReview : addToFeedback;
+
+  const send = composerSendOf({
+    kind,
+    pull,
+    sending: composer.busy,
+    empty: composer.text.trim() === "",
+  });
+
+  const unavailable = ComposerSend.$is("Unavailable")(send) ? send.reason : null;
 
   return (
     <div
@@ -222,11 +257,15 @@ export const Composer = ({ subjectKey }: Props) => {
             {composer.moving === null ? "" : " · replaces your draft"}
           </span>
           <span className="flex-1" />
-          {destination !== null && (
-            <span className="text-caption text-text-subtle gap-gap flex items-center">
-              {destination.mark}
-              {destination.text}
-            </span>
+          {unavailable !== null ? (
+            <span className="text-caption text-text-subtle">{unavailable}</span>
+          ) : (
+            destination !== null && (
+              <span className="text-caption text-text-subtle gap-gap flex items-center">
+                {destination.mark}
+                {destination.text}
+              </span>
+            )
           )}
         </div>
         <div className="pt-gap px-3 pb-3">
@@ -239,6 +278,7 @@ export const Composer = ({ subjectKey }: Props) => {
             className="max-h-72 min-h-10"
             placeholder={kind === "pull" ? "Leave a comment" : "Tell the agent what to change"}
             value={composer.text}
+            readOnly={composer.busy}
             onChange={(event) => patchComposer(subjectKey, { text: event.target.value })}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -246,7 +286,8 @@ export const Composer = ({ subjectKey }: Props) => {
                 closeComposer(subjectKey);
               } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
-                void primary(subjectKey);
+
+                if (ComposerSend.$is("Ready")(send)) void primary(subjectKey);
               }
             }}
           />
@@ -254,7 +295,7 @@ export const Composer = ({ subjectKey }: Props) => {
             <p className="text-caption text-failed-text pt-1">{composer.error}</p>
           )}
         </div>
-        <Actions subjectKey={subjectKey} composer={composer} />
+        <Actions subjectKey={subjectKey} composer={composer} send={send} />
       </div>
     </div>
   );

@@ -10,9 +10,10 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@polaris/ui";
+import { Option } from "effect";
 import { useState } from "react";
-import { sendComments } from "../../data/session.ts";
-import { actorName, anchorPlace, unsentComments } from "../../model/session.ts";
+import { sendCommentsOnce, useTurnSend } from "../../data/session.ts";
+import { actorName, anchorPlace, sendCommentsOf, unsentComments } from "../../model/session.ts";
 import { useSessionComments } from "./hooks.ts";
 
 const count = (n: number) => `${n} ${n === 1 ? "comment" : "comments"}`;
@@ -21,10 +22,7 @@ export const SendComments = ({ hostKey, sessionId }: { hostKey: string; sessionI
   const scope = useSessionComments(hostKey, sessionId);
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
 
-  const [state, setState] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null,
-  });
+  const turn = useTurnSend(hostKey, sessionId);
 
   const unsent = unsentComments(scope.comments);
 
@@ -39,17 +37,19 @@ export const SendComments = ({ hostKey, sessionId }: { hostKey: string; sessionI
     setLeft(next);
   };
 
-  const send = async () => {
-    setState({ busy: true, error: null });
+  const state = sendCommentsOf({
+    send: turn.value,
+    refusal: Option.getOrNull(turn.context.error),
+    unsent: unsent.map((c) => c.id),
+    chosen: chosen.length,
+  });
 
-    const done = await sendComments(
+  const send = () =>
+    void sendCommentsOnce(
       hostKey,
       sessionId,
       chosen.map((c) => c.id)
     );
-
-    setState({ busy: false, error: done.ok ? null : done.message });
-  };
 
   return (
     <div className="gap-gap flex min-w-0 items-center px-1 pb-1.5" data-testid="send-comments">
@@ -87,8 +87,8 @@ export const SendComments = ({ hostKey, sessionId }: { hostKey: string; sessionI
       <Button
         size="xs"
         variant="secondary"
-        disabled={state.busy || chosen.length === 0}
-        onClick={() => void send()}
+        disabled={!state.canSend}
+        onClick={send}
         data-testid="send-comments-turn"
       >
         Send as turn

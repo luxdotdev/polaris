@@ -4,10 +4,12 @@
  * whole batch as one Turn (ENG-223).
  */
 import { cn, type CssVars, harnessHue, harnessTextVar, hueVar, Textarea, Tile } from "@polaris/ui";
-import { useState } from "react";
+import { Option } from "effect";
 import { revealInDiff } from "../../review/index.ts";
 import { sendFeedback, setFeedbackMessage } from "../data/actions.ts";
-import { useComments } from "../data/store.ts";
+import { sendBatch, useBatchSend } from "../data/feedbackActions.ts";
+import { feedbackCardOf, FeedbackCardView } from "../model/feedbackCard.ts";
+import { useComments, useComposer } from "../data/store.ts";
 import { useSessionHarness, useWorkerFeedback } from "./hooks.ts";
 import { batchCaption, draftPlace, emptyBatch } from "../model/feedback.ts";
 
@@ -53,26 +55,22 @@ const SendChip = ({
 
 export const FeedbackCard = ({ subjectKey }: { readonly subjectKey: string }) => {
   const batch = useComments((s) => s.batches[subjectKey] ?? emptyBatch);
-  const drafting = useComments((s) => s.composers[subjectKey] !== undefined);
+  const drafting = useComposer(subjectKey) !== undefined;
   const nextTurn = useComments((s) => s.sessions[subjectKey]?.nextTurn ?? null);
   const harness = useSessionHarness(subjectKey);
   const worker = useWorkerFeedback(subjectKey);
 
-  const [state, setState] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null,
+  const sent = useBatchSend(subjectKey);
+
+  const view = feedbackCardOf({
+    batch,
+    send: sent.value,
+    refusal: Option.getOrNull(sent.context.error),
+    drafting,
   });
 
-  if (batch.comments.length === 0 && batch.message === "" && !drafting) return null;
-
-  const send = async () => {
-    setState({ busy: true, error: null });
-    const done = await (worker?.send ?? sendFeedback)(subjectKey);
-
-    setState({ busy: false, error: done.ok ? null : done.message });
-  };
-
-  const empty = batch.comments.length === 0 && batch.message.trim() === "";
+  if (!FeedbackCardView.$is("Card")(view)) return null;
+  const send = () => void sendBatch(subjectKey, worker?.send ?? sendFeedback);
 
   return (
     <section
@@ -107,13 +105,13 @@ export const FeedbackCard = ({ subjectKey }: { readonly subjectKey: string }) =>
         value={batch.message}
         onChange={(event) => setFeedbackMessage(subjectKey, event.target.value)}
       />
-      {state.error !== null && <p className="text-caption text-failed-text">{state.error}</p>}
+      {view.error !== null && <p className="text-caption text-failed-text">{view.error}</p>}
       <div className="flex items-center gap-1.5">
         <SendChip
           harness={harness}
           to={worker?.taskId ?? null}
-          disabled={empty || state.busy}
-          onSend={() => void send()}
+          disabled={!view.canSend}
+          onSend={send}
         />
         <span className="text-caption text-text-subtle">
           {worker === null ? "quotes the lines" : `${worker.how} · the lead is told`}

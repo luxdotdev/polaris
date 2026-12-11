@@ -4,18 +4,19 @@
  */
 import { Actor } from "@polaris/protocol";
 import { Button, cn, Textarea } from "@polaris/ui";
-import { Predicate } from "effect";
+import { Option, Predicate } from "effect";
 import { useState } from "react";
 import { age } from "../../../../shell/copy.ts";
 import { useNow } from "../../../../shell/useNow.ts";
 import {
-  addComment,
   discardCommentDraft,
   type DraftAnchor,
   editCommentDraft,
   postCommentDraft,
+  sendReply,
   setCommentResolved,
   useCommentDraft,
+  useReply,
 } from "../../data/session.ts";
 import {
   type ActorViewer,
@@ -161,6 +162,7 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
         className="max-h-60 min-h-10"
         placeholder="Leave a comment"
         value={draft.text}
+        readOnly={draft.busy}
         onChange={(e) => editCommentDraft(scope.hostKey, scope.sessionId, e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -174,7 +176,7 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
       />
       {draft.error === null ? null : <p className="text-caption text-failed-text">{draft.error}</p>}
       <div className="flex items-center justify-end gap-1.5">
-        <Button size="sm" variant="ghost" onClick={discard}>
+        <Button size="sm" variant="ghost" disabled={draft.busy} onClick={discard}>
           Discard
         </Button>
         <Button
@@ -191,22 +193,18 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
   );
 };
 
-/** "Reply…": a Comment on the same anchor, posted at once. */
+/** "Reply…": a Comment on the same anchor, posted at once; fields on one thread share it. */
 export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: DraftAnchor }) => {
   const [text, setText] = useState("");
-
-  const [state, setState] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null,
-  });
+  const reply = useReply(scope.hostKey, scope.sessionId, anchor);
+  const busy = reply.value === "pending";
+  const error = reply.value === "failed" ? Option.getOrNull(reply.context.error) : null;
 
   const send = async () => {
-    if (text.trim() === "" || state.busy) return;
-    setState({ busy: true, error: null });
-    const done = await addComment(scope.hostKey, scope.sessionId, anchor, text);
+    if (text.trim() === "" || busy) return;
+    const done = await sendReply(scope.hostKey, scope.sessionId, anchor, text);
 
-    if (done.ok) setText("");
-    setState({ busy: false, error: done.ok ? null : done.message });
+    if (Option.isSome(done) && done.value.ok) setText("");
   };
 
   return (
@@ -217,7 +215,7 @@ export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: 
         placeholder="Reply…"
         className="min-h-8"
         value={text}
-        disabled={state.busy}
+        disabled={busy}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -226,7 +224,7 @@ export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: 
           }
         }}
       />
-      {state.error === null ? null : <p className="text-caption text-failed-text">{state.error}</p>}
+      {error === null ? null : <p className="text-caption text-failed-text">{error}</p>}
     </div>
   );
 };

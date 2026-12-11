@@ -3,11 +3,12 @@
  * (one per session, private until posted), posting it, resolving, and sending Comments as a Turn.
  */
 import { CommentAnchor, CommentId, type SessionId, type TurnId } from "@polaris/protocol";
-import { useStore } from "zustand";
-import { createStore } from "zustand/vanilla";
+import { type ActionSnapshot, createActionStore, createMachineStore } from "@polaris/view-state";
+import { useSyncExternalStore } from "react";
 import { Commands } from "../../../commands.ts";
 import { sessionKey } from "../../../store/store.ts";
 import { dispatch, refusalText } from "../../session/dispatch.ts";
+import { draftMachine } from "../model/draft.ts";
 import type { Done } from "./actions.ts";
 
 /** Where the owner's draft is: a message's text or a file's lines. */
@@ -33,53 +34,53 @@ export type DraftAnchor =
 export interface CommentDraft {
   readonly anchor: DraftAnchor;
   readonly text: string;
+  /** Posting: it can't be edited, moved or discarded until the Host answers. */
   readonly busy: boolean;
   readonly error: string | null;
 }
 
-interface DraftsState {
-  readonly drafts: Readonly<Record<string, CommentDraft>>;
-}
+const drafts = createMachineStore(draftMachine<DraftAnchor, Record<never, never>>({}));
 
-const drafts = createStore<DraftsState>(() => ({ drafts: {} }));
+type Snapshot = ReturnType<typeof drafts.get>;
 
-export const useCommentDraft = (hostKey: string, sessionId: string): CommentDraft | undefined =>
-  useStore(drafts, (s) => s.drafts[sessionKey(hostKey, sessionId)]);
+/** One view object per snapshot, so a hook reading it sees the same value until the draft moves. */
+const views = new WeakMap<Snapshot, CommentDraft>();
+
+const draftView = (snapshot: Snapshot): CommentDraft | undefined => {
+  const { anchor, text, error } = snapshot.context;
+
+  if (snapshot.value === "closed" || anchor === null) return undefined;
+  const cached = views.get(snapshot);
+
+  if (cached !== undefined) return cached;
+  const view = { anchor, text, busy: snapshot.value === "sending", error };
+
+  views.set(snapshot, view);
+
+  return view;
+};
+
+export const useCommentDraft = (hostKey: string, sessionId: string): CommentDraft | undefined => {
+  const key = sessionKey(hostKey, sessionId);
+
+  return useSyncExternalStore(drafts.subscribe, () => draftView(drafts.get(key)));
+};
 
 /** The draft as it is now, outside React. */
 export const commentDraftOf = (hostKey: string, sessionId: string): CommentDraft | undefined =>
-  drafts.getState().drafts[sessionKey(hostKey, sessionId)];
+  draftView(drafts.get(sessionKey(hostKey, sessionId)));
 
-const setDraft = (key: string, draft: CommentDraft | null) =>
-  drafts.setState((s) => {
-    const next = { ...s.drafts };
+/** Opens the draft at `anchor`; one already open moves there with its text, one posting stays. */
+export const openCommentDraft = (hostKey: string, sessionId: string, anchor: DraftAnchor) =>
+  drafts.send(sessionKey(hostKey, sessionId), { type: "open", anchor });
 
-    if (draft === null) delete next[key];
-    else next[key] = draft;
+/** Ignored while posting, so what lands is what was posted. */
+export const editCommentDraft = (hostKey: string, sessionId: string, text: string) =>
+  drafts.send(sessionKey(hostKey, sessionId), { type: "edit", text });
 
-    return { drafts: next };
-  });
-
-/** Opens a draft at `anchor`; one already there keeps its text, and stays busy while posting. */
-export const openCommentDraft = (hostKey: string, sessionId: string, anchor: DraftAnchor) => {
-  const key = sessionKey(hostKey, sessionId);
-  const current = drafts.getState().drafts[key];
-  const same = current !== undefined && JSON.stringify(current.anchor) === JSON.stringify(anchor);
-
-  if (same && current.busy) return;
-  setDraft(key, { anchor, text: same ? current.text : "", busy: false, error: null });
-};
-
-/** An edit while posting makes a new draft: the post in flight no longer closes or patches it. */
-export const editCommentDraft = (hostKey: string, sessionId: string, text: string) => {
-  const key = sessionKey(hostKey, sessionId);
-  const current = drafts.getState().drafts[key];
-
-  if (current !== undefined) setDraft(key, { ...current, text, busy: false, error: null });
-};
-
+/** Ignored while posting, so a refusal still has its draft. */
 export const discardCommentDraft = (hostKey: string, sessionId: string) =>
-  setDraft(sessionKey(hostKey, sessionId), null);
+  drafts.send(sessionKey(hostKey, sessionId), { type: "close" });
 
 const anchorOf = (anchor: DraftAnchor): CommentAnchor =>
   anchor.kind === "message"
@@ -125,22 +126,16 @@ export const addComment = async (
     hostKey
   );
 
-/** "Comment": posts the draft; it stays open with the Host's reason if refused. */
+/** "Comment": posts the draft once; it stays open with the Host's reason if refused. */
 export const postCommentDraft = async (hostKey: string, sessionId: string): Promise<Done> => {
   const key = sessionKey(hostKey, sessionId);
-  const draft = drafts.getState().drafts[key];
+  const { anchor, text } = drafts.get(key).context;
 
-  if (draft === undefined || draft.busy || draft.text.trim() === "")
+  if (anchor === null || !drafts.send(key, { type: "send" }))
     return { ok: false, message: "Write a comment first" };
-  const posting: CommentDraft = { ...draft, busy: true, error: null };
+  const done = await addComment(hostKey, sessionId, anchor, text);
 
-  setDraft(key, posting);
-  const done = await addComment(hostKey, sessionId, draft.anchor, draft.text);
-
-  // Only the draft this post sent: one reopened, edited or discarded since is left as it is.
-  if (drafts.getState().drafts[key] === posting) {
-    setDraft(key, done.ok ? null : { ...draft, busy: false, error: done.message });
-  }
+  drafts.send(key, done.ok ? { type: "succeed" } : { type: "fail", message: done.message });
 
   return done;
 };
@@ -180,3 +175,64 @@ export const sendComments = async (
     ),
     hostKey
   );
+
+/** A refused "Send as turn", with the Comments it tried: the error is theirs alone. */
+export interface SendRefusal {
+  readonly message: string;
+  readonly ids: ReadonlyArray<string>;
+}
+
+const turnSends = createActionStore<null, SendRefusal>({
+  defect: (cause) => ({ message: String(cause), ids: [] }),
+});
+
+const replies = createActionStore<null, string>({ defect: (cause) => String(cause) });
+
+export type TurnSendSnapshot = ActionSnapshot<null, SendRefusal>;
+
+export type ReplySnapshot = ActionSnapshot<null, string>;
+
+export const useTurnSend = (hostKey: string, sessionId: string): TurnSendSnapshot => {
+  const key = sessionKey(hostKey, sessionId);
+
+  return useSyncExternalStore(turnSends.subscribe, () => turnSends.get(key));
+};
+
+/** "Send as turn", once at a time per session. */
+export const sendCommentsOnce = (hostKey: string, sessionId: string, ids: ReadonlyArray<string>) =>
+  turnSends.run(sessionKey(hostKey, sessionId), async () => {
+    const done = await sendComments(hostKey, sessionId, ids);
+
+    return done.ok
+      ? { ok: true, value: null }
+      : { ok: false, error: { message: done.message, ids } };
+  });
+
+/** Every reply field on one thread shares its reply: one at a time, and the last answer shows. */
+const replyKey = (hostKey: string, sessionId: string, anchor: DraftAnchor) =>
+  `${sessionKey(hostKey, sessionId)}\u0000${JSON.stringify(anchor)}`;
+
+export const useReply = (
+  hostKey: string,
+  sessionId: string,
+  anchor: DraftAnchor
+): ReplySnapshot => {
+  const key = replyKey(hostKey, sessionId, anchor);
+
+  return useSyncExternalStore(replies.subscribe, () => replies.get(key));
+};
+
+/** Replies on the thread at `anchor`; `None` while another reply there is in flight. */
+export const sendReply = (hostKey: string, sessionId: string, anchor: DraftAnchor, body: string) =>
+  replies.run(replyKey(hostKey, sessionId, anchor), async () => {
+    const done = await addComment(hostKey, sessionId, anchor, body);
+
+    return done.ok ? { ok: true, value: null } : { ok: false, error: done.message };
+  });
+
+/** A test's teardown. */
+export const clearCommentDrafts = () => {
+  drafts.clear();
+  turnSends.clear();
+  replies.clear();
+};

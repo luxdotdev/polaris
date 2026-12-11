@@ -1,4 +1,5 @@
 /** The composer's labels and the GitHub suggestion block "Suggest change" inserts. */
+import { Data } from "effect";
 import type { ComposerAnchor } from "../data/store.ts";
 
 /** "Lines 38–39", "Line 41", with "(removed)" for the old side. */
@@ -36,3 +37,67 @@ export const sessionPlace = (
   anchor.turn === undefined || anchor.turn === null
     ? placeLabel(anchor)
     : `${placeLabel(anchor)} · turn ${anchor.turn}`;
+
+/** What a change of the diff's selection does to the composer (01-6). */
+export type SelectionStep = Data.TaggedEnum<{
+  Nothing: Record<never, never>;
+  /** Open it there, or move it there with its text. */
+  Open: Record<never, never>;
+  /** Close an empty composer whose lines were let go. */
+  Close: Record<never, never>;
+  /** The composer keeps its lines: select them again, so they stay tinted. */
+  Retint: Record<never, never>;
+}>;
+
+export const SelectionStep = Data.taggedEnum<SelectionStep>();
+
+export interface SelectionInput {
+  readonly phase: "closed" | "writing" | "sending";
+  /** No text in the composer. */
+  readonly empty: boolean;
+  /** The new selection against the composer's anchor. */
+  readonly selection: "none" | "same" | "other";
+}
+
+export const selectionStepOf = ({ phase, empty, selection }: SelectionInput): SelectionStep => {
+  if (selection === "same") return SelectionStep.Nothing();
+
+  if (phase === "closed")
+    return selection === "none" ? SelectionStep.Nothing() : SelectionStep.Open();
+
+  // While it sends it stays on its lines, so what lands is what was there.
+  if (phase === "sending") return SelectionStep.Retint();
+
+  if (selection === "other") return SelectionStep.Open();
+
+  return empty ? SelectionStep.Close() : SelectionStep.Retint();
+};
+
+/** Whether the composer's text can go, and why not (01-6). */
+export type ComposerSend = Data.TaggedEnum<{
+  Ready: Record<never, never>;
+  Sending: Record<never, never>;
+  Empty: Record<never, never>;
+  /** A pull request's comment can't go before GitHub answered with its detail. */
+  Unavailable: { readonly reason: string };
+}>;
+
+export const ComposerSend = Data.taggedEnum<ComposerSend>();
+
+export interface ComposerSendInput {
+  readonly kind: "pull" | "session";
+  readonly pull: "loading" | "failed" | "ready";
+  readonly sending: boolean;
+  readonly empty: boolean;
+}
+
+export const composerSendOf = ({ kind, pull, sending, empty }: ComposerSendInput): ComposerSend => {
+  if (sending) return ComposerSend.Sending();
+
+  if (kind === "pull" && pull !== "ready")
+    return ComposerSend.Unavailable({
+      reason: pull === "loading" ? "Loading the pull request" : "The pull request didn’t load",
+    });
+
+  return empty ? ComposerSend.Empty() : ComposerSend.Ready();
+};
