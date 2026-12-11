@@ -21,15 +21,14 @@ import { explorerKey, explorerOf, subscribeExplorers } from "../explorer/data/st
 import { fileKey } from "../model/drafts.ts";
 import { modelOf } from "../runtime/store.ts";
 import { Annotation } from "./Annotation.tsx";
-import { cardField, type CardSpec, leave, openCard, stay } from "./cardTooltip.tsx";
+import type { CardSpec } from "./cardState.ts";
+import { cardField } from "./cardTooltip.tsx";
+import { attachCard, cardEvent } from "./lifecycle.ts";
 import { blameLine, checkoutOf, type Lookup, lookupOrigins } from "./data.ts";
 import { DiskLines } from "./diskLines.ts";
 
 /** The cursor rests this long before its line is blamed. */
 const SETTLE_MS = 150;
-
-/** Hovering the annotation this long opens the card. */
-const HOVER_MS = 300;
 
 /** What the annotation shows for the cursor's line. */
 interface Shown {
@@ -74,8 +73,8 @@ class AnnotationWidget extends WidgetType {
 
     dom.className = "cm-originAnnotation";
     dom.setAttribute("aria-hidden", "true");
-    dom.addEventListener("mouseenter", () => view.plugin(originsPlugin)?.hoverStart());
-    dom.addEventListener("mouseleave", () => view.plugin(originsPlugin)?.hoverEnd());
+    dom.addEventListener("mouseenter", () => void cardEvent(view, { type: "hoverStart" }));
+    dom.addEventListener("mouseleave", () => void cardEvent(view, { type: "hoverEnd" }));
     this.root = createRoot(dom);
     const props = { line: this.line, commit: this.commit, lookup: this.lookup, now: Date.now() };
 
@@ -107,15 +106,22 @@ const originsPlugin = ViewPlugin.fromClass(
     decorations: DecorationSet = Decoration.none;
     shown: Shown | null = null;
     settle: ReturnType<typeof setTimeout> | null = null;
-    hover: ReturnType<typeof setTimeout> | null = null;
+    /** Inside `update`, where the card machine's dispatches wait for a microtask. */
+    updating = false;
     /** Each blame asked; an answer for an older one is dropped. */
     asked = 0;
     head: string;
     readonly disk: DiskLines;
     readonly unsubscribe: () => void;
+    readonly detach: () => void;
 
     constructor(readonly view: EditorView) {
       views.add(view);
+      this.detach = attachCard(
+        view,
+        () => (this.decorations.size === 0 ? null : (this.shown?.spec ?? null)),
+        () => this.updating
+      );
       this.disk = new DiskLines(view.state.doc);
       this.head = headOf(view);
       this.disk.sync(this.version() ?? "", view.state.doc);
@@ -130,6 +136,19 @@ const originsPlugin = ViewPlugin.fromClass(
     }
 
     update(update: ViewUpdate) {
+      this.updating = true;
+
+      try {
+        this.step(update);
+      } finally {
+        this.updating = false;
+      }
+    }
+
+    step(update: ViewUpdate) {
+      if (update.startState.field(cardField, false) && !update.state.field(cardField, false))
+        cardEvent(this.view, { type: "closed" });
+
       if (update.docChanged) this.disk.edit(update.changes);
 
       if (update.transactions.some((tr) => tr.effects.some((e) => e.is(refresh)))) this.redraw();
@@ -153,6 +172,7 @@ const originsPlugin = ViewPlugin.fromClass(
       this.asked++;
       this.shown = null;
       this.decorations = Decoration.none;
+      cardEvent(this.view, { type: "hide" });
     }
 
     schedule() {
@@ -230,31 +250,12 @@ const originsPlugin = ViewPlugin.fromClass(
                 side: 1,
               }).range(at.to)
             );
+      cardEvent(this.view, { type: this.decorations.size === 0 ? "hide" : "show" });
     }
 
-    hoverStart() {
-      stay(this.view);
-
-      if (this.hover !== null) clearTimeout(this.hover);
-      this.hover = setTimeout(() => {
-        this.hover = null;
-        this.openCard(false);
-      }, HOVER_MS);
-    }
-
-    hoverEnd() {
-      if (this.hover !== null) clearTimeout(this.hover);
-      this.hover = null;
-      leave(this.view);
-    }
-
-    openCard(focus: boolean) {
-      const spec = this.shown?.spec;
-
-      if (spec === undefined || this.decorations.size === 0) return false;
-      this.view.dispatch({ effects: openCard.of({ ...spec, focus }) });
-
-      return true;
+    /** ⌥B: the card for the annotation, focus inside; false with no annotation to open it on. */
+    openCard() {
+      return cardEvent(this.view, { type: "keys" });
     }
 
     destroy() {
@@ -262,8 +263,7 @@ const originsPlugin = ViewPlugin.fromClass(
       this.unsubscribe();
 
       if (this.settle !== null) clearTimeout(this.settle);
-
-      if (this.hover !== null) clearTimeout(this.hover);
+      this.detach();
     }
   },
   { decorations: (plugin) => plugin.decorations }
@@ -299,7 +299,7 @@ export const inlineBlame: Extension = [
   keymap.of([
     {
       key: "Alt-b",
-      run: (view) => view.plugin(originsPlugin)?.openCard(true) ?? false,
+      run: (view) => view.plugin(originsPlugin)?.openCard() ?? false,
     },
   ]),
   theme,
