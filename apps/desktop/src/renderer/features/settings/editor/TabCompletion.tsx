@@ -59,12 +59,15 @@ const EndpointForm = ({
   const [kind, setKind] = useState("openai");
   const [invalid, setError] = useState<string | null>(null);
   const write = useEndpointWrite(machineKey);
+  // Waiting on the saved list or a write out: nothing in the form may write over it.
   const saving = write.value === "pending" || !ready;
 
   const error =
     invalid ?? (write.value === "failed" ? Option.getOrNull(write.context.error) : null);
 
   const submit = () => {
+    if (saving) return;
+
     const endpoint = Schema.decodeUnknownOption(ConfiguredPredictionEndpoint)({
       kind,
       url: url.trim(),
@@ -86,6 +89,7 @@ const EndpointForm = ({
   };
 
   const remove = (at: number) => {
+    if (saving) return;
     setError(null);
     void writeEndpoints(machineKey, () => save(endpoints.filter((_value, index) => index !== at)));
   };
@@ -122,6 +126,7 @@ const EndpointForm = ({
           <select
             aria-label={`Model server kind on ${machine}`}
             value={kind}
+            disabled={saving}
             onChange={(event) => setKind(event.target.value)}
             className={`${CONTROL} flex-1`}
           >
@@ -137,6 +142,7 @@ const EndpointForm = ({
             spellCheck={false}
             className="font-mono"
             placeholder="http://127.0.0.1:8080"
+            disabled={saving}
             onChange={(event) => setUrl(event.target.value)}
           />
         </label>
@@ -172,6 +178,27 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
 
   const keys = hosts.map((host) => host.key).join("\u0000");
   const epochs = hosts.map((host) => host.status.epoch).join("\u0000");
+
+  // A Host that left takes its own failures, and the well's pick of it, with it.
+  const [listedKeys, setListedKeys] = useState(keys);
+
+  if (listedKeys !== keys) {
+    const listed = new Set(keys.split("\u0000").filter(Boolean));
+
+    const gone = (source: string) => {
+      const at = source.indexOf("/");
+      const kind = source.slice(0, at);
+
+      return (kind === "inspect" || kind === "placement") && !listed.has(source.slice(at + 1));
+    };
+
+    setListedKeys(keys);
+    setErrors((current) =>
+      Object.fromEntries(Object.entries(current).filter(([source]) => !gone(source)))
+    );
+
+    if (chosen !== "client" && !listed.has(chosen)) setScope("client");
+  }
 
   useEffect(() => {
     const api = polaris();
@@ -223,7 +250,12 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
     const key =
       scope === "client" ? hosts.find((host) => hostConnected(hosts, host.key))?.key : scope;
 
-    if (key) await inspectPredictionHost(polaris(), key, true);
+    // The endpoint is saved; checking the Host again reports into that Host's own slot.
+    if (key)
+      void inspectPredictionHost(polaris(), key, true).then(
+        () => failed(`inspect/${key}`)(null),
+        (cause) => failed(`inspect/${key}`)(String(cause))
+      );
   };
 
   const enabled = async (on: boolean) => {
@@ -323,8 +355,8 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
               ...preferencesOf(hostKey),
               ...patch,
             }).then(
-              () => failed("placement")(null),
-              (cause) => failed("placement")(String(cause))
+              () => failed(`placement/${hostKey}`)(null),
+              (cause) => failed(`placement/${hostKey}`)(String(cause))
             )
           }
         />
@@ -340,7 +372,7 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
                 endpoints={endpoints}
                 machine={machine}
                 machineKey={scope}
-                ready={scope === "client" || state.preferences[scope] !== undefined}
+                ready={scope === "client" ? state.loaded : state.preferences[scope] !== undefined}
                 save={save}
               />
             </div>

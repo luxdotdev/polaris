@@ -10,8 +10,9 @@ import {
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { predictionStore } from "../../editor/prediction/store.ts";
+import { predictionStore, resetPredictionStore } from "../../editor/prediction/store.ts";
 import { resetEndpointWrites } from "./endpoints.ts";
+import { resetModelWell } from "./managedView.ts";
 import { TabCompletion } from "./TabCompletion.tsx";
 
 const host = (key: string, kind: HostView["kind"]): HostView => {
@@ -29,6 +30,9 @@ const ENDPOINT = { kind: "openai", url: "http://127.0.0.1:8080" } as const;
 let fake: FakeBridge;
 
 beforeEach(() => {
+  resetPredictionStore();
+  resetModelWell();
+  resetEndpointWrites();
   fake = installFakeBridge();
   fake.answerOk("prediction.enabled.get", { enabled: true, configured: true });
   fake.answerOk("prediction.clientEndpoints.get", [ENDPOINT]);
@@ -50,12 +54,8 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   resetEndpointWrites();
-  predictionStore.setState({
-    preferences: {},
-    inspections: {},
-    clientEndpoints: [],
-    loaded: false,
-  });
+  resetModelWell();
+  resetPredictionStore();
 });
 
 const page = () => within(document.body);
@@ -81,9 +81,17 @@ test("Remove while an Add is saving writes nothing over it", async () => {
     target: { value: "http://127.0.0.1:9090" },
   });
   await act(async () => fireEvent.click(form.getByRole("button", { name: "Add endpoint" })));
-  await act(async () =>
-    fireEvent.click(form.getByRole("button", { name: /Remove http:\/\/127\.0\.0\.1:8080/ }))
+  const remove = form.getByRole("button", { name: /Remove http:\/\/127\.0\.0\.1:8080/ });
+
+  expect(remove.hasAttribute("disabled")).toBe(true);
+  expect(form.getByPlaceholderText("http://127.0.0.1:8080").hasAttribute("disabled")).toBe(true);
+  expect(form.getByRole("combobox", { name: /Model server kind/ }).hasAttribute("disabled")).toBe(
+    true
   );
+  await act(async () => fireEvent.click(remove));
+  await act(async () => {
+    fireEvent.submit(form.getByPlaceholderText("http://127.0.0.1:8080"));
+  });
   expect(fake.sent("prediction.clientEndpoints.set")).toHaveLength(1);
   await act(async () =>
     pending.resolve({
@@ -124,4 +132,89 @@ test("a Host's placement can't be changed before its preferences arrive", async 
       .getByRole("combobox", { name: "Completion placement for local" })
       .hasAttribute("disabled")
   ).toBe(false);
+});
+
+const pickPlacement = async (hostKey: string, option: string) => {
+  await act(async () => {
+    fireEvent.keyDown(
+      page().getByRole("combobox", { name: `Completion placement for ${hostKey}` }),
+      { key: "ArrowDown" }
+    );
+  });
+  await act(async () => {
+    fireEvent.keyDown(page().getByRole("option", { name: option }), { key: "Enter" });
+  });
+};
+
+test("this machine's endpoints can't be written before they load, not even with Enter", async () => {
+  fake.answer("prediction.clientEndpoints.get", () => new Promise(() => undefined));
+  predictionStore.setState({ loaded: false, clientEndpoints: [] });
+  render(<TabCompletion hosts={hosts} />);
+  fireEvent.click(page().getByRole("button", { name: "Use my own model server…" }));
+  const form = within(page().getByLabelText("Use my own model server"));
+  const url = form.getByPlaceholderText("http://127.0.0.1:8080");
+
+  expect(url.hasAttribute("disabled")).toBe(true);
+  fireEvent.change(url, { target: { value: "http://127.0.0.1:9090" } });
+  await act(async () => {
+    fireEvent.submit(url);
+  });
+
+  expect(fake.sent("prediction.clientEndpoints.set")).toEqual([]);
+});
+
+test("one Host's placement saved never clears another Host's placement failure", async () => {
+  fake.answer("prediction.settings.set", (input) =>
+    input.hostKey === "studio"
+      ? { ok: false, error: { code: "Unavailable", message: "studio refused placement" } }
+      : { ok: true, value: predictionPreferenceView(input.preferences) }
+  );
+  render(<TabCompletion hosts={hosts} />);
+
+  await pickPlacement("studio", "Off");
+  await page().findByText(/studio refused placement/);
+  await pickPlacement("local", "Off");
+  await waitFor(() =>
+    expect(fake.sent("prediction.settings.set").some((i) => i.hostKey === "local")).toBe(true)
+  );
+
+  expect(page().getByText(/studio refused placement/)).toBeTruthy();
+});
+
+test("a Host that leaves takes its failures with it, and the well doesn't jump back when it returns", async () => {
+  fake.answer("prediction.inspect", (input) => ({
+    ok: false,
+    error: { code: "Unavailable", message: `${input.hostKey} didn't answer` },
+  }));
+  const view = render(<TabCompletion hosts={hosts} />);
+
+  await page().findByText(/studio didn't answer/);
+  await act(async () => {
+    fireEvent.keyDown(page().getByRole("combobox", { name: "Model server machine" }), {
+      key: "ArrowDown",
+    });
+  });
+  await act(async () => {
+    fireEvent.keyDown(page().getByRole("option", { name: "studio" }), { key: "Enter" });
+  });
+  fake.answer("prediction.inspect", () => new Promise(() => undefined));
+  view.rerender(<TabCompletion hosts={[host("local", "local")]} />);
+
+  await waitFor(() => expect(page().queryByText(/studio didn't answer/)).toBeNull());
+  view.rerender(<TabCompletion hosts={hosts} />);
+  expect(page().getByText("Model · local")).toBeTruthy();
+});
+
+test("an endpoint saved stays saved when checking the Host again fails", async () => {
+  fake.answer("prediction.clientEndpoints.set", (input) => ({ ok: true, value: input.endpoints }));
+  fake.refuse("prediction.inspect", { code: "Unavailable", message: "local didn't answer" });
+  render(<TabCompletion hosts={hosts} />);
+  const form = within(await page().findByLabelText("Use my own model server"));
+  const url = form.getByPlaceholderText("http://127.0.0.1:8080");
+
+  fireEvent.change(url, { target: { value: "http://127.0.0.1:9090" } });
+  await act(async () => fireEvent.click(form.getByRole("button", { name: "Add endpoint" })));
+
+  await waitFor(() => expect(url).toHaveProperty("value", ""));
+  expect(fake.sent("prediction.clientEndpoints.set")).toHaveLength(1);
 });
