@@ -250,10 +250,21 @@ const lineBlock = (text: string) => {
   return text.length - start;
 };
 
+/** Where the last `wanted` non-whitespace characters start; whitespace doesn't count toward it. */
+const compactWindow = (text: string, wanted: number) => {
+  let from = text.length;
+  let counted = 0;
+
+  while (from > 0 && counted < wanted && text.length - from < MAX_HELD_RUN)
+    if (!/\s/.test(text[--from]!)) counted++;
+
+  return from;
+};
+
 /** Length of a suffix that may begin a secret once whitespace and control sequences are gone. */
 const compactTail = (text: string, forms: ReadonlyArray<string>) => {
   const longest = Math.max(0, ...forms.map((form) => form.length));
-  const from = Math.max(0, text.length - Math.min(MAX_HELD_RUN, 4 * longest + 256));
+  const from = compactWindow(text, 16 * longest + 256);
   const view = compactView(text.slice(from));
 
   const tail = pendingTail(

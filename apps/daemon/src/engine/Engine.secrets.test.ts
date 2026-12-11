@@ -290,6 +290,7 @@ describe("Secret Requests", () => {
     const S = SessionId.make("secret-shell-progress");
     const shown: string[] = [];
     const prefix = VALUE.slice(0, 12);
+    const printed = join(tempDir(), "printed");
 
     const userItems = () => loggedPayloads(filename).split('"origin":"user"').length - 1;
 
@@ -346,7 +347,26 @@ describe("Secret Requests", () => {
             command: `head -c ${SHELL_OUTPUT_LIMIT * 2 - 10} /dev/zero | tr '\\0' B; cat ${file}`,
           })
         );
-        yield* waitUntil(() => userItems() === 2, 10_000);
+        yield* waitUntil(() => userItems() === 2 && harness.turns.length === 3, 10_000);
+        harness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: harness.turns[2]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        // Interrupted after printing part of the secret.
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({
+            sessionId: S,
+            command: `head -c 12 ${file}; touch ${printed}; sleep 30`,
+          })
+        );
+        yield* waitUntil(() => existsSync(printed), 10_000);
+        yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
+        yield* waitUntil(() => userItems() === 3, 10_000);
       })
     );
 

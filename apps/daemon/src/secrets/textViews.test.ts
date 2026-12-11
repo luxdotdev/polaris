@@ -145,6 +145,8 @@ test("a secret printed folded, coloured, dumped or in wrapped base64, one line o
     PRINTED["hexdump -C"].split(/(?<=\n)/),
     PRINTED["od -c (GNU)"].split(/(?<=\n)/),
     wrapped,
+    // Wide gaps: the held window counts characters other than whitespace.
+    ["sk_live_9f".split("").join(" ".repeat(400)), `${" ".repeat(400)}Q2xLmT7vB4cZ81\n`],
   ];
 
   for (const chunks of streams) {

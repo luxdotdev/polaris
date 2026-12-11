@@ -61,7 +61,8 @@ const cappedOutput = (output: string) => {
 
 /** What the user sees under the command: its output, then why it stopped short. */
 const shownOutput = (exit: ShellExit, failure: string | null) => {
-  const output = cappedOutput(exit.output);
+  // A command stopped short may have been cut inside a live secret too.
+  const output = exit.ending === "exited" ? cappedOutput(exit.output) : cutRedacted(exit.output);
 
   return failure === null ? output : [output.trimEnd(), `Command ${failure}`].join("\n").trim();
 };
