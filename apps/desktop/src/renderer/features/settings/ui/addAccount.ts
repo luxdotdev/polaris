@@ -14,6 +14,10 @@ interface Context {
   readonly from: string | null;
   /** Accounts signed in at the last observation; one more means a sign-in finished. */
   readonly signedIn: number;
+  /** The flow the feed showed last. */
+  readonly flow: string | null;
+  /** Where a refused Cancel puts the card back, judged against the feed's flow. */
+  readonly back: "choosing" | "signingIn" | "restarting";
 }
 
 interface Observe {
@@ -56,10 +60,17 @@ const observed =
     const finished = event.flow === null && event.signedIn > context.signedIn;
     const target = finished && phase !== "closed" ? "closed" : NEXT[phase](context, event);
 
-    return { target, context: { ...context, signedIn: event.signedIn } };
+    return { target, context: { ...context, signedIn: event.signedIn, flow: event.flow } };
   };
 
-const START: Context = { from: null, signedIn: 0 };
+const cancelFrom =
+  (back: Context["back"]) =>
+  ({ context }: { readonly context: Context }) => ({
+    target: "cancelling" as const,
+    context: { ...context, back },
+  });
+
+const START: Context = { from: null, signedIn: 0, flow: null, back: "signingIn" };
 
 export const addAccountMachine = createMachine({
   id: "addAccount",
@@ -75,6 +86,8 @@ export const addAccountMachine = createMachine({
       cancel: types<Record<string, never>>(),
       /** Main refused the cancel: the sign-in still runs. */
       cancelRefused: types<Record<string, never>>(),
+      /** Main refused the start: no new flow comes, so the card's controls come back. */
+      startRefused: types<Record<string, never>>(),
     },
   },
   context: START,
@@ -89,12 +102,29 @@ export const addAccountMachine = createMachine({
           target: "restarting",
           context: { ...context, from: event.from },
         }),
-        cancel: { target: "cancelling" },
+        cancel: cancelFrom("signingIn"),
       },
     },
-    restarting: { on: { observe: observed("restarting"), cancel: { target: "cancelling" } } },
+    restarting: {
+      on: {
+        observe: observed("restarting"),
+        cancel: cancelFrom("restarting"),
+        startRefused: { target: "choosing" },
+      },
+    },
     cancelling: {
-      on: { observe: observed("cancelling"), cancelRefused: { target: "signingIn" } },
+      on: {
+        observe: observed("cancelling"),
+        // Back where Cancel was pressed, as the feed now stands: a restart's gap stays one.
+        cancelRefused: ({ context }) => ({
+          target: NEXT[context.back](context, {
+            flow: context.flow,
+            failed: false,
+            signedIn: context.signedIn,
+          }),
+        }),
+        startRefused: ({ context }) => ({ context: { ...context, back: "choosing" as const } }),
+      },
     },
   },
 });

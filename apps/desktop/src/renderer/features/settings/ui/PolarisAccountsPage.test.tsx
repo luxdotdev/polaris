@@ -321,3 +321,62 @@ test("V-345: a sign-in found running on reopening shows its own server, and a ne
 
   expect(fake.sent("accounts.signIn.device")).toEqual([{ server: OWN }]);
 });
+
+const enabled = (name: string) => !screen.getByRole("button", { name }).hasAttribute("disabled");
+
+const settle = async () => {
+  await act(async () => undefined);
+};
+
+test("RVX-3: a code that fails twice can be replaced twice, each restart ending on its new code", () => {
+  mount(view({ signIn: device("The code expired") }));
+
+  press("Use a code instead");
+  push(view());
+  push(view({ signIn: device(null, Date.now() + 9 * 60_000) }));
+  push(view({ signIn: device("The code expired again", Date.now() + 9 * 60_000) }));
+
+  expect(enabled("Use a code instead")).toBeTrue();
+  press("Use a code instead");
+  push(view());
+  push(view({ signIn: device(null, Date.now() + 14 * 60_000) }));
+
+  expect(card()).not.toBeNull();
+  expect(fake.sent("accounts.signIn.device")).toEqual([{}, {}]);
+  // Signing in on the newest code: it can't be replaced, only cancelled.
+  expect(enabled("Use a code instead")).toBeFalse();
+  expect(enabled("Cancel")).toBeTrue();
+});
+
+test("RVX-3: a refused restart gives the card its controls back and says why", async () => {
+  fake.refuse("accounts.signIn.device", { code: "AccountsError", message: "No keychain" });
+  mount(view({ signIn: device("The code expired") }));
+
+  press("Use a code instead");
+  await settle();
+  push(view());
+
+  expect(card()).not.toBeNull();
+  expect(enabled("Use a code instead")).toBeTrue();
+  expect(
+    screen.getByRole("radio", { name: /Use your own server/ }).getAttribute("aria-disabled")
+  ).toBe("false");
+  expect(screen.getByText("Couldn't sign in: No keychain")).not.toBeNull();
+});
+
+test("RVX-3: a Cancel refused in a restart's gap keeps waiting for the new code, not a sign-in gone", async () => {
+  fake.refuse("accounts.signIn.cancel", { code: "AccountsError", message: "Busy" });
+  mount(view({ signIn: device("The code expired") }));
+
+  press("Use a code instead");
+  push(view());
+  press("Cancel");
+  await settle();
+  // The feed changes again before the new code (another Account signed out): the card stays.
+  push(view({ accounts: [account("a1", "lucasdoell")] }));
+
+  expect(card()).not.toBeNull();
+  push(view({ signIn: device(null, Date.now() + 9 * 60_000) }));
+  expect(card()).not.toBeNull();
+  expect(enabled("Use a code instead")).toBeFalse();
+});

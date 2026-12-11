@@ -140,6 +140,8 @@ export const AddPolarisAccount = ({
 }) => {
   const [chosenOwn, setOwn] = useState(false);
   const [draft, setDraft] = useState("");
+  // Why Main refused the last start, until the next one; the feed's own failure comes first.
+  const [refused, setRefused] = useState<string | null>(null);
   const locked = flowRunning(phase);
   // A running sign-in's server, never the card's choice, is shown and restarted on (V-345).
   const running = view.signIn?.server ?? null;
@@ -156,7 +158,7 @@ export const AddPolarisAccount = ({
   const line = accountLineOf({
     own,
     signIn: view.signIn?.kind ?? null,
-    failure: view.failure?.message ?? null,
+    failure: view.failure?.message ?? refused,
   });
 
   const shown = placed(line);
@@ -174,7 +176,15 @@ export const AddPolarisAccount = ({
 
   const start = (method: "accounts.signIn.start" | "accounts.signIn.device") => {
     if (phase === "signingIn") sendAddAccount({ type: "start", from: flowOf(view.signIn) });
-    void polaris().request(method, server === undefined ? {} : { server });
+    setRefused(null);
+    void polaris()
+      .request(method, server === undefined ? {} : { server })
+      .then((result) => {
+        if (result.ok) return;
+
+        setRefused(result.error.message);
+        sendAddAccount({ type: "startRefused" });
+      });
   };
 
   return (
