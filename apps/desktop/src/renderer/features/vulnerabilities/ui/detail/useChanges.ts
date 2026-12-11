@@ -1,53 +1,47 @@
 /**
- * The user's changes to a Vulnerability: dismiss and reopen, each with a fresh command id so a
- * retry applies once. A refusal comes back as its message and fix.
+ * Record-scoped dismiss and reopen hook (15-8, ENG-1524): reads this record's snapshot from the
+ * keyed `recordChanges` store so pending state outlives unmount and refusals stay on their record.
  */
-import type { DismissalReason, Vulnerability } from "@polaris/protocol";
-import { useState } from "react";
-import type { IpcError } from "../../../../../shared/api.ts";
-import { newCommandId } from "../../../../commands.ts";
+import type { DismissalReason, VulnerabilityId } from "@polaris/protocol";
+import type { ActionState } from "@polaris/view-state";
+import { Option } from "effect";
+import { useSyncExternalStore } from "react";
 import { useVulnerabilitiesApi } from "../../data/hooks.tsx";
+import { type ChangeFailure, recordChanges, refusal } from "../../model/changes.ts";
 import type { VulnerabilitiesAt } from "../../model/feed.ts";
 
-export interface Changes {
-  /** Null once dismissed; else what went wrong. */
-  readonly dismiss: (
-    v: Vulnerability,
-    reason: DismissalReason,
-    note: string | null
-  ) => Promise<string | null>;
-  readonly reopen: (v: Vulnerability) => Promise<void>;
-  /** The last refusal, shown under the actions. */
-  readonly error: string | null;
+export { refusal };
+
+export interface RecordChanges {
+  readonly state: ActionState;
+  readonly failure: ChangeFailure | null;
+  /** True when the dismissal succeeded; false when refused or ignored because one is in flight. */
+  readonly dismiss: (reason: DismissalReason, note: string | null) => Promise<boolean>;
+  readonly reopen: () => Promise<boolean>;
+  /** Clears a prior refusal back to idle (no-op while pending). */
+  readonly clearError: () => void;
 }
 
-export const refusal = (error: IpcError) =>
-  error.fix === undefined ? error.message : `${error.message} ${error.fix}`;
-
-export const useChanges = (at: VulnerabilitiesAt): Changes => {
+export const useRecordChanges = (at: VulnerabilitiesAt, id: VulnerabilityId): RecordChanges => {
   const api = useVulnerabilitiesApi();
-  const [error, setError] = useState<string | null>(null);
+
+  const snapshot = useSyncExternalStore(recordChanges.subscribe, () => recordChanges.get(at, id));
 
   return {
-    error,
-    dismiss: async (v, reason, note) => {
-      const result = await api.dismiss(at, {
-        commandId: newCommandId(),
-        vulnerabilityId: v.id,
-        reason,
-        note,
-      });
+    state: snapshot.value,
+    failure: Option.getOrNull(snapshot.context.error),
+    dismiss: async (reason, note) => {
+      const outcome = await recordChanges.dismiss(api, at, id, reason, note);
 
-      const failed = result.ok ? null : refusal(result.error);
-
-      setError(failed);
-
-      return failed;
+      return Option.isSome(outcome) && outcome.value.ok;
     },
-    reopen: async (v) => {
-      const result = await api.reopen(at, { commandId: newCommandId(), vulnerabilityId: v.id });
+    reopen: async () => {
+      const outcome = await recordChanges.reopen(api, at, id);
 
-      setError(result.ok ? null : refusal(result.error));
+      return Option.isSome(outcome) && outcome.value.ok;
+    },
+    clearError: () => {
+      recordChanges.reset(at, id);
     },
   };
 };

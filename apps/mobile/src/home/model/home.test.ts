@@ -22,8 +22,11 @@ import {
   synchronized,
   workspace,
 } from "../fixtures.testing.ts";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import {
   buildHome,
+  emptyOf,
+  refusalOf,
   unreachableOf,
   type HomeHost,
   type HomeRow,
@@ -44,6 +47,17 @@ const host = (
       ? { state: emptyHostFeed, seen: false, error: null }
       : { state: items.reduce(applyHostItem, emptyHostFeed), seen: true, error: null },
 });
+
+const refused = (name: string): HomeHost => ({
+  ...host(name, null),
+  followed: { state: emptyHostFeed, seen: false, error: "PermissionDenied: not granted" },
+});
+
+const REACH = [
+  ...(["connected", "reconnecting", "offline"] as const).flatMap((connection) =>
+    [false, true].flatMap((seen) => [false, true].map((refused) => ({ connection, seen, refused })))
+  ),
+];
 
 const keys = (rows: ReadonlyArray<HomeRow>) => rows.map((row) => row.key.split("/").at(-1));
 
@@ -197,8 +211,61 @@ describe("empty", () => {
     ],
     ["a workspace with none", [studio], "dcai", "filtered"],
     ["agent sessions to show", [studio], null, null],
+    ["a Host that refused its feed", [refused("A")], null, "refused"],
+    [
+      "one Host read with none, another's snapshot on the way",
+      [host("A", [snapshot(), synchronized()]), host("B", null)],
+      null,
+      "loading",
+    ],
+    [
+      "one Host read with none, another refused",
+      [host("A", [snapshot(), synchronized()]), refused("B")],
+      null,
+      "refused",
+    ],
   ] as const)("%s", (_, hosts, filter, empty) => {
     expect(buildHome(hosts, filter).empty).toBe(empty);
+  });
+
+  test("Home waits only on a Host that can still answer, and never says none while one might", () => {
+    forEveryCombination(
+      {
+        a: REACH,
+        b: [...REACH, "absent"],
+        listed: [0, 1],
+        shown: [0, 1],
+      },
+      ({ a, b, listed, shown }) => {
+        const reach = b === "absent" ? [a] : [a, b];
+
+        if (shown > listed) return;
+        const empty = emptyOf(reach, listed, shown);
+        const waiting = reach.some((r) => r.connection === "connected" && !r.seen && !r.refused);
+        const refusing = reach.some((r) => r.connection === "connected" && r.refused);
+
+        if (empty === "loading") expect(waiting).toBe(true);
+
+        if (empty === "refused") expect(refusing && !waiting).toBe(true);
+
+        if (empty === "no-sessions") {
+          expect(waiting || refusing).toBe(false);
+          expect(reach.some((r) => r.seen)).toBe(true);
+        }
+
+        if (shown === 0 && listed === 0 && waiting) expect(empty).toBe("loading");
+      }
+    );
+  });
+});
+
+describe("a refused feed", () => {
+  test("names its Host and the Daemon's words", () => {
+    expect(refusalOf([host("A", null), refused("B")])).toEqual({
+      host: "B",
+      error: "PermissionDenied: not granted",
+    });
+    expect(refusalOf([host("A", null)])).toBeNull();
   });
 });
 

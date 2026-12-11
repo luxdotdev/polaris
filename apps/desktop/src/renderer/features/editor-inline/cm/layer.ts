@@ -33,6 +33,8 @@ export interface CardLines {
   readonly id: number;
   readonly first: number;
   readonly last: number;
+  /** The card's buffer version (`CardPlace.version`): a proposal applies only at its own. */
+  readonly version: number;
 }
 
 export interface ViewLayer {
@@ -53,7 +55,12 @@ const sameBar = (a: BarPlace | null, b: BarPlace | null) =>
 
 const sameCard = (a: CardLines | null, b: CardLines | null) =>
   a === b ||
-  (a !== null && b !== null && a.id === b.id && a.first === b.first && a.last === b.last);
+  (a !== null &&
+    b !== null &&
+    a.id === b.id &&
+    a.first === b.first &&
+    a.last === b.last &&
+    a.version === b.version);
 
 const cardLines = (state: EditorState): CardLines | null => {
   const card = cardOf(state);
@@ -64,6 +71,7 @@ const cardLines = (state: EditorState): CardLines | null => {
     id: card.id,
     first: state.doc.lineAt(card.from).number,
     last: lastLine(state.doc, card.from, card.to),
+    version: card.version,
   };
 };
 

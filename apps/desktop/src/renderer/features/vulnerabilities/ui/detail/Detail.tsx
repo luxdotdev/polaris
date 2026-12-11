@@ -8,6 +8,7 @@ import { Predicate } from "effect";
 import { Badge, Button, SeverityBadge } from "@polaris/ui";
 import { useState } from "react";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
+import { AlertView, detailActionViewOf } from "../../model/changes.ts";
 import { locationLabel } from "../../model/copy.ts";
 import type { VulnerabilitiesAt } from "../../model/feed.ts";
 import { Kicker } from "../bits.tsx";
@@ -16,7 +17,7 @@ import { Credits } from "./Credits.tsx";
 import { DismissedNote, DismissMenu, ProposalCard, useProposer } from "./Dismiss.tsx";
 import { Evidence } from "./Evidence.tsx";
 import { FixSection, HistorySection } from "./Fix.tsx";
-import type { Changes } from "./useChanges.ts";
+import { type RecordChanges, useRecordChanges } from "./useChanges.ts";
 
 const STATUS = { open: "Open", fixed: "Fixed", dismissed: "Dismissed" } as const;
 
@@ -24,7 +25,6 @@ export interface DetailProps {
   readonly at: VulnerabilitiesAt;
   readonly v: Vulnerability;
   readonly sweeps: ReadonlyArray<Sweep>;
-  readonly changes: Changes;
   readonly onOpenSession: (sessionId: SessionId) => void;
   readonly onOpenSweep: (sweep: Sweep) => void;
   readonly onOpenLocation: (path: string, line: number | null) => void;
@@ -68,11 +68,19 @@ const Actions = ({
   v,
   sweeps,
   changes,
+  pending,
+  menuError,
   onOpenSession,
   onOpenLocation,
   menuOpen,
-  setMenuOpen,
-}: DetailProps & { readonly menuOpen: boolean; readonly setMenuOpen: (open: boolean) => void }) => {
+  onMenuOpenChange,
+}: DetailProps & {
+  readonly changes: RecordChanges;
+  readonly pending: boolean;
+  readonly menuError: string | null;
+  readonly menuOpen: boolean;
+  readonly onMenuOpenChange: (open: boolean) => void;
+}) => {
   const fix = v.fixes.at(-1);
   const code = v.locations.find((l) => Predicate.isTagged(l, "Code"));
   const proposer = useProposer(at.hostKey, v.proposedDismissal?.sessionId ?? null, sweeps).name;
@@ -87,10 +95,12 @@ const Actions = ({
       {v.status === "open" ? (
         <DismissMenu
           open={menuOpen}
-          onOpenChange={setMenuOpen}
+          onOpenChange={onMenuOpenChange}
           proposal={v.proposedDismissal}
           proposer={v.proposedDismissal === null ? null : proposer}
-          onDismiss={(reason, note) => changes.dismiss(v, reason, note)}
+          pending={pending}
+          error={menuError}
+          onDismiss={changes.dismiss}
         />
       ) : null}
       {code === undefined || !Predicate.isTagged(code, "Code") ? null : (
@@ -107,8 +117,28 @@ const Actions = ({
 };
 
 export const Detail = (props: DetailProps) => {
-  const { at, v, sweeps, changes } = props;
+  const { at, v, sweeps } = props;
   const [menuOpen, setMenuOpen] = useState(false);
+  const changes = useRecordChanges(at, v.id);
+
+  const action = detailActionViewOf({
+    state: changes.state,
+    failure: changes.failure,
+    status: v.status,
+    hasProposal: v.proposedDismissal !== null,
+    menuOpen,
+  });
+
+  const menuError = AlertView.$match(action.alert, {
+    None: () => null,
+    InMenu: ({ message }) => message,
+    UnderActions: () => null,
+  });
+
+  const onMenuOpenChange = (open: boolean) => {
+    if (open) changes.clearError();
+    setMenuOpen(open);
+  };
 
   return (
     <article
@@ -129,27 +159,39 @@ export const Detail = (props: DetailProps) => {
         <h2 className="text-title text-text-strong">{v.title}</h2>
         <p className="text-body text-text-default">{v.description}</p>
       </header>
-      <Actions {...props} menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
-      {changes.error === null ? null : (
-        <p role="alert" className="text-caption text-failed-text">
-          {changes.error}
-        </p>
-      )}
+      <Actions
+        {...props}
+        changes={changes}
+        pending={action.pending}
+        menuError={menuError}
+        menuOpen={menuOpen}
+        onMenuOpenChange={onMenuOpenChange}
+      />
+      {AlertView.$match(action.alert, {
+        None: () => null,
+        InMenu: () => null,
+        UnderActions: ({ message }) => (
+          <p role="alert" className="text-caption text-failed-text">
+            {message}
+          </p>
+        ),
+      })}
       {v.status === "open" && v.proposedDismissal !== null ? (
         <ProposalCard
           hostKey={at.hostKey}
           proposal={v.proposedDismissal}
           sweeps={sweeps}
+          pending={action.pending}
           onAccept={() => {
             const p = v.proposedDismissal;
 
-            if (p !== null) void changes.dismiss(v, p.reason, p.note === "" ? null : p.note);
+            if (p !== null) void changes.dismiss(p.reason, p.note === "" ? null : p.note);
           }}
-          onAnotherReason={() => setMenuOpen(true)}
+          onAnotherReason={() => onMenuOpenChange(true)}
         />
       ) : null}
       {v.status === "dismissed" ? (
-        <DismissedNote v={v} onReopen={() => void changes.reopen(v)} />
+        <DismissedNote v={v} pending={action.pending} onReopen={() => void changes.reopen()} />
       ) : null}
       {v.status === "open" ? null : <HistorySection v={v} sweeps={sweeps} />}
       <Evidence v={v} onOpenSession={props.onOpenSession} />

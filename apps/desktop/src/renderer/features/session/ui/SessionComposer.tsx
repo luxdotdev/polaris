@@ -59,6 +59,7 @@ import { useUsageLow } from "./useUsageLow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
+import { ComposerEscape, escapeOf } from "./composerKeys.ts";
 
 export interface SessionComposerProps {
   readonly hostKey: string;
@@ -136,6 +137,8 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const [planFocus, setPlanFocus] = useState(0);
   const lastTurn = model.turns.at(-1)?.turn ?? null;
   const isWorking = lastTurn?.status === "working";
+  const escape = escapeOf({ lastTurn: lastTurn?.status ?? null, state: session.state });
+  const stoppable = ComposerEscape.$is("Stop")(escape);
   const elapsed = useElapsed(lastTurn?.startedAt ?? null, isWorking);
   const stopper = useStop(hostKey, session.id, model.turns.at(-1));
 
@@ -350,16 +353,15 @@ export const SessionComposer = (props: SessionComposerProps) => {
     });
   };
 
-  const working =
-    isWorking && session.state === "working"
-      ? workingStrip({
-          stop: stopper,
-          harness,
-          verbs,
-          elapsed: formatElapsed(elapsed),
-          running: runningPhrase(runningCommands(model.turns.at(-1), session.backgroundTasks)),
-        })
-      : undefined;
+  const working = stoppable
+    ? workingStrip({
+        stop: stopper,
+        harness,
+        verbs,
+        elapsed: formatElapsed(elapsed),
+        running: runningPhrase(runningCommands(model.turns.at(-1), session.backgroundTasks)),
+      })
+    : undefined;
 
   const roster = subagentRoster(model.turns);
   const picker = useSubagentPicker(uiKey, roster, harness);
@@ -427,7 +429,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
             effort={session.effort}
             serviceTier={session.serviceTier}
             fastAvailable={fastAvailable}
-            working={isWorking && session.state === "working"}
+            working={stoppable}
             celestial={sessionCelestial(session.celestial, lead)}
             modelNote={change.note}
             modelBlocked={change.blocked}
@@ -469,7 +471,10 @@ export const SessionComposer = (props: SessionComposerProps) => {
           draft={recall.caption ?? draftCaption(ui.draft, ui.draftStatus)}
         />
       }
-      onEscape={isWorking ? stopper.stop : shell.escape}
+      onEscape={ComposerEscape.$match(escape, {
+        Stop: () => stopper.stop,
+        LeaveShell: () => shell.escape,
+      })}
       shell={shell.cue}
       attachments={ui.attachments}
       uploads={uploads}

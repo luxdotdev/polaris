@@ -69,11 +69,20 @@ export interface SendFailureProps extends RequestsSlotProps {
   readonly send: Send & { readonly outcome: FailedOutcome };
   /** Where the URL's origin came from, when the open Request says. */
   readonly source: SendSource;
+  /** Disables Send again while a send for this Request is already in flight. */
+  readonly sending?: boolean;
   /** Sends the open Request again, as ⌘↵ does. */
   readonly onSendAgain: () => void;
 }
 
-export const SendFailure = ({ at, workspaceId, send, source, onSendAgain }: SendFailureProps) => {
+export const SendFailure = ({
+  at,
+  workspaceId,
+  send,
+  source,
+  sending = false,
+  onSendAgain,
+}: SendFailureProps) => {
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "this host");
   const code = failureCode(send.outcome);
 
@@ -97,7 +106,12 @@ export const SendFailure = ({ at, workspaceId, send, source, onSendAgain }: Send
         ]}
       />
       <div className="flex items-center gap-1">
-        <Button variant="secondary" className="rounded-full" onClick={onSendAgain}>
+        <Button
+          variant="secondary"
+          className="rounded-full"
+          disabled={sending}
+          onClick={onSendAgain}
+        >
           Send again
         </Button>
         {send.outcome === "denied" ? null : (

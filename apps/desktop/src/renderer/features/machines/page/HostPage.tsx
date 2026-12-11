@@ -4,7 +4,7 @@
  * Vitals, Harnesses beside Capacity, Computer use (CU1), and Remote access beside Daemon.
  */
 import { SettingsCard, SettingsGrid } from "@polaris/ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MachineView } from "../../../../shared/api.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { emptyHostModel, visibleWorkspaces } from "../../../store/hostModel.ts";
@@ -13,6 +13,7 @@ import { HostResources } from "../../settings/ui/HostResources.tsx";
 import { Approval, Attention } from "../Attention.tsx";
 import { call } from "../hooks.tsx";
 import { attentionCard, outcomeNote } from "../model.ts";
+import { isRestartBusy } from "../restart/machine.ts";
 import { channelWords, commandLine, managerFor, platformOf } from "../restart/model.ts";
 import { type RestartState, useRestart } from "../restart/useRestart.ts";
 import { useHostStats } from "../stats/hooks.ts";
@@ -101,6 +102,7 @@ interface HeadProps {
   readonly facts: Facts;
   readonly pill: Pill;
   readonly removing: boolean;
+  readonly restartBusy: boolean;
   readonly onRemoving: (asking: boolean) => void;
   readonly onRestart: () => void;
   readonly onRename: () => void;
@@ -113,6 +115,7 @@ const Head = ({
   facts,
   pill,
   removing,
+  restartBusy,
   onRemoving,
   onRestart,
   onRename,
@@ -140,7 +143,7 @@ const Head = ({
           line={pageLine(machine, workspaces, version)}
           pill={pill}
           onRetry={() => void call("host.retryNow", { hostKey: machine.key })}
-          onRestart={facts.unavailable === null ? onRestart : null}
+          onRestart={facts.unavailable === null && !restartBusy ? onRestart : null}
           onUpgrade={
             machine.daemon?.updateAvailable === true ? () => updateDaemon(machine.key) : null
           }
@@ -197,6 +200,24 @@ export const HostPage = ({ machine, now, onBack }: HostPageProps) => {
   const clock = Math.max(now, Date.now());
   const facts = factsOf(machine, clock);
   const stats = useHostStats(machine.key, facts.connected);
+  const wasConnected = useRef(facts.connected);
+
+  // If the Host reconnects after a failed restart while down, clear the stale failure card.
+  useEffect(() => {
+    if (!wasConnected.current && facts.connected && restart.state.step === "failed")
+      restart.dismiss();
+    wasConnected.current = facts.connected;
+  }, [facts.connected, restart]);
+
+  const setAskingRemove = (asking: boolean) => {
+    if (asking) restart.cancel();
+    setRemoving(asking);
+  };
+
+  const startRestart = () => {
+    setRemoving(false);
+    restart.begin();
+  };
 
   useEscape(() => {
     if (removing) setRemoving(false);
@@ -221,8 +242,9 @@ export const HostPage = ({ machine, now, onBack }: HostPageProps) => {
         facts={facts}
         pill={pill(machine, clock, phaseOf(restart.state))}
         removing={removing}
-        onRemoving={setRemoving}
-        onRestart={restart.begin}
+        restartBusy={isRestartBusy(restart.state)}
+        onRemoving={setAskingRemove}
+        onRestart={startRestart}
         onRename={rename}
         onBack={onBack}
       />

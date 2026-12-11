@@ -5,18 +5,13 @@
 import type { SessionId, Simulator } from "@polaris/protocol";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { polaris } from "../../bridge.ts";
-import type { SimulatorStatus } from "../connection.ts";
 import { SimulatorStream, type SimulatorStreamHandle } from "../SimulatorStream.tsx";
 import { bridgeTransport } from "../transport.ts";
+import { type Attach, liveViewOf, LiveView, type Reported, statusAt } from "./liveView.ts";
 import { EmptyBezel, Failed, Spinner } from "./states.tsx";
 
 /** The bezel's width around a live frame. */
 const BEZEL = 8;
-
-type Attach =
-  | { readonly kind: "starting" }
-  | { readonly kind: "attached"; readonly port: number; readonly token: string }
-  | { readonly kind: "failed"; readonly detail: string };
 
 /** Holds the attach open while mounted; a clean end (a dropped connection) attaches again. */
 const useAttach = (hostKey: string, sessionId: SessionId, id: string, epoch: number) => {
@@ -111,7 +106,8 @@ export const LiveSimulator = ({
   streamRef,
 }: LiveSimulatorProps) => {
   const attach = useAttach(hostKey, sessionId, device.id, epoch);
-  const [status, setStatus] = useState<SimulatorStatus | null>(null);
+  const [reported, setReported] = useState<Reported | null>(null);
+  const status = statusAt(reported, epoch);
   const transport = useState(() => bridgeTransport(hostKey, local))[0];
   const port = attach.kind === "attached" ? attach.port : null;
   const token = attach.kind === "attached" ? attach.token : null;
@@ -132,45 +128,45 @@ export const LiveSimulator = ({
   }, [live]);
   useEffect(() => () => report.current.onLive(false), []);
 
-  if (attach.kind === "failed" || status?.phase === "failed")
-    return (
-      <Failed
-        hostLabel={hostLabel}
-        device={device.name}
-        detail={attach.kind === "failed" ? attach.detail : (status?.detail ?? "")}
-        onRestart={onRestart}
-      />
-    );
+  const painted = status?.screen != null;
 
-  if (attach.kind === "starting")
-    return (
+  const view = liveViewOf({
+    attach,
+    phase: status?.phase ?? null,
+    detail: status?.detail ?? null,
+    painted,
+    restarting,
+  });
+
+  return LiveView.$match(view, {
+    Failed: ({ detail }) => (
+      <Failed hostLabel={hostLabel} device={device.name} detail={detail} onRestart={onRestart} />
+    ),
+    Starting: () => (
       <EmptyBezel
         busy
         title={`Starting Simulators on ${hostLabel}`}
         fact={`Then connecting to ${device.name}`}
       />
-    );
-
-  const painted = status?.screen != null;
-  const reconnecting = restarting || (painted && status?.phase === "reconnecting");
-
-  return (
-    <Streaming reconnecting={reconnecting} painted={painted} device={device} hostLabel={hostLabel}>
-      <SimulatorStream
-        ref={streamRef}
-        target={{
-          port: attach.port,
-          token: attach.token,
-          id: device.id,
-          platform: device.platform,
-        }}
-        transport={transport}
-        label={device.name}
-        bezel={BEZEL}
-        onStatus={setStatus}
-      />
-    </Streaming>
-  );
+    ),
+    Streaming: ({ port: hubPort, token: hubToken, reconnecting }) => (
+      <Streaming
+        reconnecting={reconnecting}
+        painted={painted}
+        device={device}
+        hostLabel={hostLabel}
+      >
+        <SimulatorStream
+          ref={streamRef}
+          target={{ port: hubPort, token: hubToken, id: device.id, platform: device.platform }}
+          transport={transport}
+          label={device.name}
+          bezel={BEZEL}
+          onStatus={(next) => setReported({ epoch, status: next })}
+        />
+      </Streaming>
+    ),
+  });
 };
 
 const Streaming = ({

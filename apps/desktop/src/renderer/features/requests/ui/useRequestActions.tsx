@@ -3,14 +3,17 @@
  * open a pasted curl command as a new one. Failures say what happened and the fix.
  */
 import { PixelAlertIcon, showToast } from "@polaris/ui";
+import { Option } from "effect";
 import { useEffect, useRef } from "react";
 import type { IpcError } from "../../../../shared/api.ts";
 import { useCommands } from "../../../shell/hooks.ts";
 import { writeClipboard } from "../../clipboard.ts";
 import { useRequestsApi } from "../data/hooks.tsx";
 import { draftFromAdHoc, draftOf, refString, targetOf, toHttpRequest } from "../model/draft.ts";
+import { useSendSnapshot } from "../model/send.ts";
+import { dispatchSend } from "../model/sendAction.ts";
 import type { RequestsSessionKey } from "../model/session.ts";
-import { dropDraft, openNewDraft, setDraft, setLatestSend, setSending } from "../model/store.ts";
+import { dropDraft, openNewDraft, setDraft } from "../model/store.ts";
 import type { OpenRequest } from "./useOpenRequest.ts";
 
 const failed = (title: string, error: IpcError) =>
@@ -32,6 +35,8 @@ export const useRequestActions = (
 ) => {
   const api = useRequestsApi();
   const input = open === null ? null : { target: targetOf(open.draft, open.saved), environment };
+  const sendSnap = useSendSnapshot(at, open?.key ?? null);
+  const sending = sendSnap?.value === "pending";
 
   const save = async () => {
     if (open === null || !open.dirty) return;
@@ -49,13 +54,11 @@ export const useRequestActions = (
   };
 
   const send = async () => {
-    if (input === null) return;
-    setSending(at, true);
-    const result = await api.send(at, input);
+    if (input === null || open === null) return;
+    const outcome = await dispatchSend(at, open.key, () => api.send(at, input));
 
-    if (result.ok) return setLatestSend(at, result.value);
-    setSending(at, false);
-    failed("Couldn't send", result.error);
+    if (Option.isNone(outcome) || outcome.value.ok) return;
+    failed("Couldn't send", outcome.value.error);
   };
 
   const copyCurl = async () => {
@@ -85,8 +88,10 @@ export const useRequestActions = (
     importCurl,
     /** What send, the variables and curl read: the file's Request, or the draft as written. */
     target: input?.target ?? null,
+    sendSnap,
+    sending,
     canSave: open?.dirty === true,
-    canSend: input !== null,
+    canSend: input !== null && !sending,
   };
 };
 

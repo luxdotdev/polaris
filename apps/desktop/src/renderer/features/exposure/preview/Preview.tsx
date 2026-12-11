@@ -25,6 +25,7 @@ interface Scene {
   readonly empty?: boolean;
   readonly hold?: boolean;
   readonly offline?: boolean;
+  readonly noSnapshot?: boolean;
 }
 
 const SCENES = {
@@ -33,6 +34,7 @@ const SCENES = {
   none: { view: {}, empty: true },
   worker: { view: { service: "apps/worker" } },
   offline: { view: { route: "GET /admin/exports/:id" }, offline: true },
+  away: { view: {}, offline: true, noSnapshot: true },
   unlinked: { view: { route: "GET /v1/fx-rates" } },
 } satisfies Readonly<Record<string, Scene>>;
 
@@ -54,9 +56,20 @@ export const mountExposurePreview = (
 
   const scanned = scene.offline === true ? now - 2 * 3_600_000 : now;
 
-  const api = fixtureExposureApi(snapshot(now, scene.empty === true ? [] : undefined, scanned), {
-    hold: scene.hold === true,
-  });
+  const baseApi = fixtureExposureApi(
+    snapshot(now, scene.empty === true ? [] : undefined, scanned),
+    {
+      hold: scene.hold === true,
+    }
+  );
+
+  const api =
+    scene.noSnapshot === true
+      ? {
+          ...baseApi,
+          watch: () => () => undefined,
+        }
+      : baseApi;
 
   const vulnerabilities = fixtureVulnerabilitiesApi({
     vulnerabilities: [exportsVulnerability(now)],

@@ -138,7 +138,7 @@ export const useTableChanges = (at: DataSessionKey): Loaded<ReadonlyArray<TableC
 
 /**
  * A Data Source's schema tree, or one table's detail when `table` is given. A new `generation`
- * reads it again and keeps the last answer until the fresh one arrives.
+ * reads it again and keeps the last answer until the fresh one arrives; another input reads loading.
  */
 export const useDescribe = (
   at: DataSessionKey,
@@ -147,12 +147,12 @@ export const useDescribe = (
   trace?: TraceOf
 ): Loaded<SchemaTree | TableDetail> => {
   const api = useDataApi();
-  const [state, setState] = useState<Loaded<SchemaTree | TableDetail>>(LOADING);
   const { hostKey, sessionId } = at;
   const source = input?.source;
   const table = input?.table;
   const sample = input?.sample;
-  const shown = useRef<string | null>(null);
+  const key = [hostKey, sessionId, source, table, sample].join("\u0000");
+  const [state, setState] = useState<Described>({ key: null, loaded: LOADING });
   const traceOf = useRef(trace);
 
   traceOf.current = trace;
@@ -160,26 +160,29 @@ export const useDescribe = (
   useEffect(() => {
     if (source === undefined) return;
     let live = true;
-    const key = [hostKey, sessionId, source, table, sample].join("\u0000");
-
-    if (shown.current !== key) setState(LOADING);
-    shown.current = key;
     const context = traceOf.current?.();
     const options = context === undefined ? undefined : { trace: context };
 
     void api.describe({ hostKey, sessionId }, { source, table, sample }, options).then((result) => {
       if (!live) return;
-      setState(
-        result.ok
+      setState({
+        key,
+        loaded: result.ok
           ? { status: "ready", value: result.value }
-          : { status: "failed", error: result.error }
-      );
+          : { status: "failed", error: result.error },
+      });
     });
 
     return () => {
       live = false;
     };
-  }, [api, hostKey, sessionId, source, table, sample, generation]);
+  }, [api, key, hostKey, sessionId, source, table, sample, generation]);
 
-  return state;
+  // An answer for another input (the tab before a switch) never shows, not even for one render.
+  return source === undefined || state.key !== key ? LOADING : state.loaded;
 };
+
+interface Described {
+  readonly key: string | null;
+  readonly loaded: Loaded<SchemaTree | TableDetail>;
+}
