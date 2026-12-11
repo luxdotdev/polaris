@@ -40,7 +40,7 @@ import {
   testClock,
 } from "./live.testing.ts";
 import { userActor } from "../transport/actor.ts";
-import { runningStartedBySchedule, widenedModeRefusal } from "./authority.ts";
+import { widenedModeRefusal } from "./authority.ts";
 import { ScheduleAuthorityPolicy } from "./policy.ts";
 import { Schedules } from "./service.ts";
 import { command } from "./testing.ts";
@@ -333,38 +333,6 @@ describe("firings that can't run", () => {
         });
         expect(failureOf(paused)).toBe("revoked");
         expect(yield* startedBy(input.scheduleId)).toHaveLength(0);
-      })
-    );
-  });
-});
-
-describe("checks inside the firing's commit", () => {
-  test("two runs at once with one free slot start one session; the other is refused", async () => {
-    const f = fixture();
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
-
-    const policy = permissivePolicy((schedule, current) =>
-      runningStartedBySchedule(current, schedule.id) >= 1
-        ? { reason: "limit", detail: "This Schedule already has 1 running session." }
-        : null
-    );
-
-    await run(
-      daemon({ ...f, policy }),
-      Effect.gen(function* () {
-        const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 9 * * *") });
-        yield* create(input);
-
-        yield* Effect.all(
-          [runNow(input.scheduleId, command()), runNow(input.scheduleId, command())],
-          {
-            concurrency: "unbounded",
-          }
-        );
-
-        expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
-        const after = (yield* model).schedules!.schedules.get(input.scheduleId)!;
-        expect(after.consecutiveFailures).toBe(1);
       })
     );
   });

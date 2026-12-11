@@ -5,6 +5,7 @@
  */
 import { Cron, DateTime, Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { SessionPlacement } from "./commands.ts";
 import { PermissionMode } from "./domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
 import { Grant, NotGranted } from "./extensions.ts";
@@ -185,8 +186,12 @@ export const ScheduleFiringOutcome = Schema.TaggedUnion({
 
 export type ScheduleFiringOutcome = typeof ScheduleFiringOutcome.Type;
 
+/** Absent only on records written before firing identities. */
+const firingId = Schema.optionalKey(Schema.NonEmptyString);
+
 /** One occurrence as it went. `missed` counts the earlier occurrences collapsed into it. */
 export const ScheduleFiring = Schema.Struct({
+  firingId,
   /** The time the rule named; for "run now", when it was asked. */
   scheduledFor: Timestamp,
   at: Timestamp,
@@ -199,18 +204,45 @@ export type ScheduleFiring = typeof ScheduleFiring.Type;
 
 /**
  * A firing the Engine admitted whose message is not yet known to have reached the agent.
- * `retried`: the Host restarted before sending it and sent it again once.
+ * Older Hosts omitted the firing identity, admitted message and placement and could retry once.
  */
 export const ScheduleHandoff = Schema.Struct({
+  firingId,
+  message: Schema.optionalKey(Schema.NonEmptyString),
+  /** Null for a Turn in the existing session; otherwise the concrete placement from admission. */
+  placement: Schema.optionalKey(Schema.NullOr(SessionPlacement)),
   scheduledFor: Timestamp,
   manual: Schema.Boolean,
   missed: nonNegativeInt,
   sessionId: SessionId,
   turnId: TurnId,
+  /** Always false for new admissions; older Clients require the field. */
   retried: Schema.Boolean,
-});
+}).check(
+  Schema.makeFilter(
+    (h) =>
+      h.firingId === undefined
+        ? h.message === undefined && h.placement === undefined
+        : h.message !== undefined && h.placement !== undefined,
+    { description: "a legacy handoff or a firing with its admitted message and placement" }
+  )
+);
 
 export type ScheduleHandoff = typeof ScheduleHandoff.Type;
+
+type OccurrenceKey = Pick<ScheduleFiring, "firingId" | "scheduledFor" | "manual">;
+
+/** The recovery namespace is disjoint from the `schedule:` / `schedules:` ids of new firings. */
+export const scheduleHandoffId = (handoff: ScheduleHandoff): string =>
+  handoff.firingId ?? `legacy:${handoff.turnId}`;
+
+/** Only historical unkeyed events use the old tuple; they never settle a newly admitted firing. */
+export const sameScheduleFiring = (handoff: ScheduleHandoff, event: OccurrenceKey): boolean =>
+  event.firingId === undefined
+    ? handoff.firingId === undefined &&
+      handoff.scheduledFor === event.scheduledFor &&
+      handoff.manual === event.manual
+    : scheduleHandoffId(handoff) === event.firingId;
 
 export class Schedule extends Schema.Class<Schedule>("Schedule")({
   id: ScheduleId,
@@ -234,6 +266,8 @@ export class Schedule extends Schema.Class<Schedule>("Schedule")({
   /** Null when nothing is due: paused, done, or a repeat with no later time before its end. */
   nextFiringAt: Schema.NullOr(Timestamp),
   lastFiring: Schema.NullOr(ScheduleFiring),
+  /** Latest scheduled instant of a non-skipped automatic outcome; absent from older rows. */
+  lastAutomaticAt: Schema.optionalKey(Timestamp),
   consecutiveFailures: nonNegativeInt,
   createdAt: Timestamp,
   /** Firings handed to the Engine and not yet delivered, oldest first; absent from older Hosts. */
@@ -242,6 +276,73 @@ export class Schedule extends Schema.Class<Schedule>("Schedule")({
     Schema.withConstructorDefault(Effect.succeed([]))
   ),
 }) {}
+
+type FiringHistory = Pick<Schedule, "lastAutomaticAt" | "lastFiring">;
+
+/** An old row's last firing can still supply its elapsed floor until a new outcome overwrites it. */
+export const lastAutomaticAtOf = ({
+  lastAutomaticAt,
+  lastFiring,
+}: FiringHistory): Timestamp | undefined =>
+  lastAutomaticAt ??
+  (lastFiring !== null && !lastFiring.manual && !Predicate.isTagged(lastFiring.outcome, "Skipped")
+    ? lastFiring.scheduledFor
+    : undefined);
+
+/** Outcomes can settle out of order; a historical whole-Schedule edit can lack the field entirely. */
+export const carryScheduleAutomaticAt = (
+  before: FiringHistory | undefined,
+  after: FiringHistory
+): Pick<Schedule, "lastAutomaticAt"> => {
+  const previous = before === undefined ? undefined : lastAutomaticAtOf(before);
+  const candidate = lastAutomaticAtOf(after);
+
+  if (
+    previous !== undefined &&
+    (candidate === undefined || Date.parse(previous) >= Date.parse(candidate))
+  )
+    return { lastAutomaticAt: previous };
+
+  return candidate === undefined ? {} : { lastAutomaticAt: candidate };
+};
+
+/** The fields changed by a firing's outcome, shared by the Daemon and the Desktop App folds. */
+export const settleScheduleFiring = (
+  schedule: FiringHistory &
+    Pick<Schedule, "pending" | "nextFiringAt" | "state" | "consecutiveFailures">,
+  event: OccurrenceKey & Pick<Schedule, "nextFiringAt"> & { readonly missed?: number },
+  at: Timestamp,
+  outcome: ScheduleFiringOutcome,
+  consecutiveFailures = schedule.consecutiveFailures
+) => {
+  const pending = schedule.pending.filter((handoff) => !sameScheduleFiring(handoff, event));
+  const nextFiringAt = event.manual ? schedule.nextFiringAt : event.nextFiringAt;
+
+  const state: ScheduleState =
+    schedule.state === "active" && nextFiringAt === null && pending.length === 0
+      ? "done"
+      : schedule.state;
+
+  const firing = {
+    scheduledFor: event.scheduledFor,
+    manual: event.manual,
+    missed: event.missed ?? 0,
+    at,
+    outcome,
+  };
+
+  const lastFiring: ScheduleFiring =
+    event.firingId === undefined ? firing : { ...firing, firingId: event.firingId };
+
+  return {
+    pending,
+    nextFiringAt,
+    state,
+    lastFiring,
+    consecutiveFailures,
+    ...carryScheduleAutomaticAt(schedule, { lastFiring }),
+  };
+};
 
 /**
  * Host-stream events. Each carries the next firing time, so the fold never evaluates a rule.
@@ -253,7 +354,11 @@ export const scheduleEventFields = {
   ScheduleChanged: { schedule: Schedule },
   SchedulePaused: { scheduleId: ScheduleId, reason: SchedulePauseReason },
   ScheduleResumed: { scheduleId: ScheduleId, nextFiringAt: Schema.NullOr(Timestamp) },
-  ScheduleCancelled: { scheduleId: ScheduleId },
+  ScheduleCancelled: {
+    scheduleId: ScheduleId,
+    /** Pending firings cleared by this cancellation. Absent only on events from older Hosts. */
+    clearedFiringIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  },
   /** Committed with the Engine's admission of the firing's Turn; an outcome event settles it. */
   ScheduleHandedOff: {
     scheduleId: ScheduleId,
@@ -261,6 +366,7 @@ export const scheduleEventFields = {
     nextFiringAt: Schema.NullOr(Timestamp),
   },
   ScheduleFired: {
+    firingId,
     scheduleId: ScheduleId,
     scheduledFor: Timestamp,
     manual: Schema.Boolean,
@@ -270,6 +376,11 @@ export const scheduleEventFields = {
     nextFiringAt: Schema.NullOr(Timestamp),
   },
   ScheduleSkipped: {
+    firingId,
+    manual: Schema.Boolean.pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(false)),
+      Schema.withConstructorDefault(Effect.succeed(false))
+    ),
     scheduleId: ScheduleId,
     scheduledFor: Timestamp,
     missed: nonNegativeInt,
@@ -277,6 +388,7 @@ export const scheduleEventFields = {
     nextFiringAt: Schema.NullOr(Timestamp),
   },
   ScheduleFailed: {
+    firingId,
     scheduleId: ScheduleId,
     scheduledFor: Timestamp,
     manual: Schema.Boolean,

@@ -285,6 +285,9 @@ const creatorOf = (model: ReadModel, schedule: Schedule) => {
   return model.sessions.get(id)?.session;
 };
 
+/** The Host records this reason on the cancelled queued Turn. */
+export const MODE_WIDENED = "This session's permission mode was widened to ";
+
 /** The own session's permission mode, when it was widened past the one the Schedule froze. */
 export const widenedModeRefusal = (
   model: ReadModel,
@@ -294,7 +297,7 @@ export const widenedModeRefusal = (
   const mode = model.sessions.get(sessionId)?.session.permissionMode;
 
   return mode !== undefined && modeRank(mode) > modeRank(frozen)
-    ? `This session's permission mode was widened to ${mode} since the Schedule was made in ${frozen}.`
+    ? `${MODE_WIDENED}${mode} since the Schedule was made in ${frozen}.`
     : null;
 };
 

@@ -22,20 +22,18 @@ import {
 import { Effect, Match, Predicate } from "effect";
 import type { Dispatch } from "../engine/dispatch.ts";
 import { type ReadModel, workingTurn } from "../store/model.ts";
-import { iso } from "./time.ts";
 
 export interface Firing {
   readonly schedule: Schedule;
+  readonly firingId: CommandId;
   /** The occurrence, or when "run now" was asked. */
-  readonly scheduledFor: number;
+  readonly scheduledFor: Timestamp;
   readonly missed: number;
   readonly manual: boolean;
-  /** The caller's command id of a "run now"; a retry with it reuses the same session start. */
-  readonly request?: CommandId | undefined;
 }
 
 export type FiringOutcome =
-  | { readonly kind: "fired"; readonly sessionId: SessionId; readonly turnId: TurnId | null }
+  | { readonly kind: "fired"; readonly sessionId: SessionId; readonly turnId: TurnId }
   /** Admitted, its handoff committed with it; an outcome follows once delivery settles. */
   | {
       readonly kind: "handedOff";
@@ -84,14 +82,17 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 export const requestReceipt = (commandId: CommandId): CommandId =>
   CommandId.make(`schedules:${digest(commandId).slice(0, 32)}`);
 
-export const commandIdOf = ({ schedule, scheduledFor, manual, request }: Firing): CommandId =>
-  request === undefined
-    ? CommandId.make(`schedule:${schedule.id}:${manual ? "now:" : ""}${iso(scheduledFor)}`)
-    : CommandId.make(`schedule:${schedule.id}:run:${digest(request).slice(0, 32)}`);
+/** Automatic and requested firings occupy disjoint, reserved receipt namespaces. */
+export const automaticFiringId = (id: Schedule["id"], at: Timestamp) =>
+  CommandId.make(`schedule:${id}:${at}`);
+
+/** A pre-identity Daemon may have admitted a run now without yet writing its request receipt. */
+export const legacyRunReceipt = (id: Schedule["id"], request: CommandId) =>
+  CommandId.make(`schedule:${id}:run:${digest(request).slice(0, 32)}`);
 
 /** A new session's id, derived from its firing so a retried start is the same session. */
 export const sessionIdOf = (firing: Firing): SessionId => {
-  const hex = digest(commandIdOf(firing));
+  const hex = digest(firing.firingId);
 
   return SessionId.make(
     `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
@@ -148,11 +149,11 @@ export const preflight = (model: ReadModel, firing: Firing): Settled | null => {
   return gone === null ? null : failed("target", gone);
 };
 
-const compact = (millis: number) => iso(millis).replace(/[-:]/g, "").slice(0, 13);
+const compact = (timestamp: Timestamp) => timestamp.replace(/[-:]/g, "").slice(0, 13);
 
 /** A new Worktree's branch: its time, and its command id so only a retry reuses it. */
 export const branchOf = (firing: Firing): string =>
-  `schedule/${firing.schedule.shortId}-${compact(firing.scheduledFor)}-${digest(commandIdOf(firing)).slice(0, 8)}`;
+  `schedule/${firing.schedule.shortId}-${compact(firing.scheduledFor)}-${digest(firing.firingId).slice(0, 8)}`;
 
 const placementOf = (start: ScheduleStartOptions, firing: Firing): SessionPlacement =>
   Match.valueTags(start.placement, {
@@ -188,19 +189,12 @@ export const sendCommand = (firing: Firing, sessionId: SessionId) =>
     queue: true,
   });
 
-const turnIds = (model: ReadModel, sessionId: SessionId) =>
-  new Set(model.sessions.get(sessionId)?.turns.map((turn) => turn.id));
-
-/** The Turn the firing started: one that wasn't there before; none while it waits queued. */
-const startedTurn = (before: ReadonlySet<TurnId>, model: ReadModel, sessionId: SessionId) =>
-  model.sessions.get(sessionId)?.turns.find((turn) => !before.has(turn.id))?.id ?? null;
-
 /** The Schedule's identity on the Engine command a firing sends. */
 export const firingSender = (firing: Firing) => ({
   deviceLabel: `Schedule ${firing.schedule.shortId}`,
   actor: Actor.cases.Schedule.make({
     scheduleId: firing.schedule.id,
-    scheduledFor: iso(firing.scheduledFor),
+    scheduledFor: firing.scheduledFor,
   }),
   starter: Starter.cases.Schedule.make({
     scheduleId: firing.schedule.id,
@@ -215,11 +209,10 @@ export const firingSender = (firing: Firing) => ({
  */
 export const dispatchFiring = (
   dispatch: Dispatch,
-  readModel: Effect.Effect<ReadModel>,
   firing: Firing,
   recheck: Recheck,
   handOff: HandOff
-): Effect.Effect<FiringOutcome | Stale> => {
+): Effect.Effect<FiringOutcome | Stale | { readonly kind: "replayed" }> => {
   const { schedule } = firing;
   let stopped: Settled | Stale | null = null;
   let admitted: AdmittedTurn | null = null;
@@ -238,13 +231,20 @@ export const dispatchFiring = (
   const also = (model: ReadModel, events: ReadonlyArray<DomainEvent>) => {
     admitted = admittedTurn(events, sessionId);
 
-    return admitted === null ? [] : handOff(model, sessionId, admitted);
+    return admitted === null
+      ? []
+      : handOff(
+          model,
+          sessionId,
+          admitted,
+          command.prompt,
+          Command.guards.StartSession(command) ? command.placement : null
+        );
   };
 
   return Effect.gen(function* () {
-    const before = turnIds(yield* readModel, sessionId);
     yield* dispatch({
-      commandId: commandIdOf(firing),
+      commandId: firing.firingId,
       command,
       ...firingSender(firing),
       admit,
@@ -254,11 +254,8 @@ export const dispatchFiring = (
 
     if (turn !== null) return { kind: "handedOff", sessionId, ...turn } satisfies FiringOutcome;
 
-    return {
-      kind: "fired",
-      sessionId,
-      turnId: startedTurn(before, yield* readModel, sessionId),
-    } satisfies FiringOutcome;
+    // Duplicate receipts bypass the decider (and `also`); they supply no delivery evidence.
+    return { kind: "replayed" } as const;
   }).pipe(Effect.catch((error) => Effect.succeed(stopped ?? failed("start", error.message))));
 };
 
@@ -271,7 +268,9 @@ export interface AdmittedTurn {
 export type HandOff = (
   model: ReadModel,
   sessionId: SessionId,
-  turn: AdmittedTurn
+  turn: AdmittedTurn,
+  message: string,
+  placement: SessionPlacement | null
 ) => ReadonlyArray<DomainEvent>;
 
 /** The Turn a command started or queued in `sessionId`. */
@@ -296,13 +295,14 @@ export const admittedTurn = (
  */
 export const outcomeEvents = (
   schedule: Schedule,
-  firing: Firing,
+  firing: Pick<Firing, "scheduledFor" | "manual" | "missed"> & { readonly firingId: string },
   outcome: Settled,
   next: Timestamp | null
 ): ReadonlyArray<DomainEvent> => {
   const base = {
     scheduleId: schedule.id,
-    scheduledFor: iso(firing.scheduledFor),
+    firingId: firing.firingId,
+    scheduledFor: firing.scheduledFor,
     nextFiringAt: next,
   };
 
@@ -323,6 +323,7 @@ export const outcomeEvents = (
         ...base,
         missed: firing.missed,
         reason: outcome.kind,
+        manual: firing.manual,
       }),
     ];
   // An interrupted send may have reached the agent: it neither counts nor resets the failures.

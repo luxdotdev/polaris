@@ -81,11 +81,17 @@ export const daemon = (options: {
   readonly fakes: Fakes;
   readonly clock: TestClock.TestClock;
   readonly policy?: Layer.Layer<ScheduleAuthorityPolicy>;
+  readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
 }): Layer.Layer<Env> =>
   SchedulesLive.pipe(
     Layer.provide(options.policy ?? permissivePolicy()),
     Layer.provideMerge(
-      engineLayer({ filename: options.filename, fakes: options.fakes, drivers: [options.driver] })
+      engineLayer({
+        filename: options.filename,
+        fakes: options.fakes,
+        drivers: [options.driver],
+        ...(options.wrapStore && { wrapStore: options.wrapStore }),
+      })
     ),
     Layer.provide(Layer.succeed(Clock.Clock)(options.clock))
   );

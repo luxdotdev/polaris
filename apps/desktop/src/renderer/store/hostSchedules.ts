@@ -3,14 +3,16 @@
  * `Schedule*` events folded in order.
  */
 import {
+  carryScheduleAutomaticAt,
   type DomainEvent,
   type EventEnvelope,
   type Schedule,
-  type ScheduleFiring,
   ScheduleFiringOutcome,
+  sameScheduleFiring,
+  settleScheduleFiring,
 } from "@polaris/protocol";
 import { Match } from "effect";
-import type { Plain } from "./plain.ts";
+import { asPlain, type Plain } from "./plain.ts";
 
 export type ScheduleData = Plain<Schedule>;
 
@@ -35,31 +37,6 @@ const patch = (
   return new Map(schedules).set(id, { ...schedule, ...change(schedule) });
 };
 
-const firing = (
-  event: { readonly scheduledFor: ScheduleFiring["scheduledFor"]; readonly missed?: number },
-  at: EventEnvelope["occurredAt"],
-  manual: boolean,
-  outcome: ScheduleFiring["outcome"]
-): ScheduleFiring => ({
-  scheduledFor: event.scheduledFor,
-  at,
-  manual,
-  missed: event.missed ?? 0,
-  outcome,
-});
-
-/** A one-off that fired, or a repeat with nothing further due, is done unless it was paused. */
-const afterFiring = (schedule: ScheduleData, nextFiringAt: Schedule["nextFiringAt"]) =>
-  schedule.state === "active" && nextFiringAt === null ? "done" : schedule.state;
-
-/** The handoffs left once the firing for `scheduledFor` has an outcome. */
-const settled = (
-  schedule: ScheduleData,
-  scheduledFor: string,
-  manual: boolean
-): ScheduleData["pending"] =>
-  schedule.pending.filter((h) => h.scheduledFor !== scheduledFor || h.manual !== manual);
-
 const without = (schedules: HostSchedules, id: string): HostSchedules => {
   const next = new Map(schedules);
 
@@ -76,7 +53,11 @@ export const applyScheduleEvent = (
 ): HostSchedules =>
   Match.valueTags(event, {
     ScheduleCreated: ({ schedule }) => new Map(schedules).set(schedule.id, schedule),
-    ScheduleChanged: ({ schedule }) => new Map(schedules).set(schedule.id, schedule),
+    ScheduleChanged: ({ schedule }) =>
+      new Map(schedules).set(schedule.id, {
+        ...asPlain(schedule),
+        ...carryScheduleAutomaticAt(schedules.get(schedule.id), schedule),
+      }),
     SchedulePaused: ({ scheduleId, reason }) =>
       patch(schedules, scheduleId, () => ({
         state: "paused",
@@ -93,50 +74,38 @@ export const applyScheduleEvent = (
     ScheduleCancelled: ({ scheduleId }) => without(schedules, scheduleId),
     ScheduleHandedOff: ({ scheduleId, handoff, nextFiringAt }) =>
       patch(schedules, scheduleId, (schedule) => ({
-        nextFiringAt,
-        pending: [...settled(schedule, handoff.scheduledFor, handoff.manual), handoff],
+        nextFiringAt: handoff.manual ? schedule.nextFiringAt : nextFiringAt,
+        pending: [...schedule.pending.filter((h) => !sameScheduleFiring(h, handoff)), handoff],
       })),
-    ScheduleFired: (fired) =>
-      patch(schedules, fired.scheduleId, (schedule) => ({
-        pending: settled(schedule, fired.scheduledFor, fired.manual),
-        nextFiringAt: fired.nextFiringAt,
-        state: afterFiring(schedule, fired.nextFiringAt),
-        consecutiveFailures: 0,
-        lastFiring: firing(
-          fired,
+    ScheduleFired: (e) =>
+      patch(schedules, e.scheduleId, (schedule) =>
+        settleScheduleFiring(
+          schedule,
+          e,
           at,
-          fired.manual,
-          ScheduleFiringOutcome.cases.Fired.make({
-            sessionId: fired.sessionId,
-            turnId: fired.turnId,
-          })
-        ),
-      })),
-    ScheduleSkipped: (skipped) =>
-      patch(schedules, skipped.scheduleId, (schedule) => ({
-        pending: settled(schedule, skipped.scheduledFor, false),
-        nextFiringAt: skipped.nextFiringAt,
-        state: afterFiring(schedule, skipped.nextFiringAt),
-        lastFiring: firing(
-          skipped,
+          ScheduleFiringOutcome.cases.Fired.make({ sessionId: e.sessionId, turnId: e.turnId }),
+          0
+        )
+      ),
+    ScheduleSkipped: (e) =>
+      patch(schedules, e.scheduleId, (schedule) =>
+        settleScheduleFiring(
+          schedule,
+          e,
           at,
-          false,
-          ScheduleFiringOutcome.cases.Skipped.make({ reason: skipped.reason })
-        ),
-      })),
-    ScheduleFailed: (failed) =>
-      patch(schedules, failed.scheduleId, (schedule) => ({
-        pending: settled(schedule, failed.scheduledFor, failed.manual),
-        nextFiringAt: failed.nextFiringAt,
-        state: afterFiring(schedule, failed.nextFiringAt),
-        consecutiveFailures: failed.consecutiveFailures,
-        lastFiring: firing(
-          failed,
+          ScheduleFiringOutcome.cases.Skipped.make({ reason: e.reason })
+        )
+      ),
+    ScheduleFailed: (e) =>
+      patch(schedules, e.scheduleId, (schedule) =>
+        settleScheduleFiring(
+          schedule,
+          e,
           at,
-          failed.manual,
-          ScheduleFiringOutcome.cases.Failed.make({ reason: failed.reason, detail: failed.detail })
-        ),
-      })),
+          ScheduleFiringOutcome.cases.Failed.make({ reason: e.reason, detail: e.detail }),
+          e.consecutiveFailures
+        )
+      ),
   });
 
 /**

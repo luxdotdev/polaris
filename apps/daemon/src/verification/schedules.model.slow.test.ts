@@ -7,7 +7,9 @@ import {
   type CommandId,
   type DomainEvent,
   type EventEnvelope,
+  type Schedule,
   type ScheduleId,
+  type TurnId,
   SCHEDULE_FAILURE_LIMIT,
   SCHEDULE_MIN_INTERVAL_MINUTES,
   SCHEDULE_RECURRING_GRACE_SECONDS,
@@ -16,7 +18,7 @@ import { Effect, Predicate } from "effect";
 import fc from "fast-check";
 import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
-import type { ReadModel } from "../store/model.ts";
+import { requestReceipt } from "../schedules/firing.ts";
 import { userActor } from "../transport/actor.ts";
 import {
   create,
@@ -69,27 +71,50 @@ const MINUTE = 60_000;
 
 type ScheduleEvent = Extract<DomainEvent, { readonly scheduleId: ScheduleId }>;
 
-const scheduleEvents = Effect.gen(function* () {
-  const store = yield* EventStore;
-  const model = yield* store.model;
-  const events = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: null });
-
-  return events.filter((e): e is EventEnvelope & { readonly event: ScheduleEvent } =>
+const scheduleEvents = (log: ReadonlyArray<EventEnvelope>) =>
+  log.filter((e): e is EventEnvelope & { readonly event: ScheduleEvent } =>
     Predicate.hasProperty(e.event, "scheduleId")
   );
-}).pipe(Effect.orDie);
 
 type Logged = EventEnvelope & { readonly event: ScheduleEvent };
 
-const allEvents = Effect.gen(function* () {
+const snapshot = Effect.gen(function* () {
   const store = yield* EventStore;
+  const model = yield* store.model;
 
-  return yield* store.readEvents({
+  const log = yield* store.readEvents({
     after: 0,
-    upTo: (yield* store.model).sequence,
+    upTo: model.sequence,
     sessionId: null,
+    eventTypes: [
+      "ScheduleCancelled",
+      "SchedulePaused",
+      "ScheduleResumed",
+      "ScheduleHandedOff",
+      "ScheduleFailed",
+      "ScheduleSkipped",
+      "ScheduleFired",
+      "TurnQueued",
+      "TurnStarted",
+      "TurnEnded",
+    ],
+    includeAllStreams: true,
   });
+
+  return { model, log };
 }).pipe(Effect.orDie);
+
+const terminal = (event: DomainEvent) =>
+  Predicate.isTagged(event, "ScheduleFired") ||
+  Predicate.isTagged(event, "ScheduleFailed") ||
+  Predicate.isTagged(event, "ScheduleSkipped");
+
+/** The new log must always name its firing; only older Hosts omitted this field. */
+const idOf = (record: { readonly firingId?: string }) => {
+  if (record.firingId === undefined) throw new Error("Missing firing id on a fresh Schedule event");
+
+  return record.firingId;
+};
 
 /**
  * No automatic handoff while a session the Schedule started still has a Turn in flight, or
@@ -102,38 +127,88 @@ const checkOverlap = (log: ReadonlyArray<EventEnvelope>) => {
   for (const { event } of log) {
     if (Predicate.isTagged(event, "TurnEnded")) working.delete(event.turn.sessionId);
 
-    if (
-      Predicate.isTagged(event, "ScheduleFired") ||
-      Predicate.isTagged(event, "ScheduleFailed") ||
-      Predicate.isTagged(event, "ScheduleSkipped")
-    )
-      pending.delete(event.scheduledFor);
+    if (terminal(event)) pending.delete(idOf(event));
 
     if (!Predicate.isTagged(event, "ScheduleHandedOff")) continue;
     const { handoff } = event;
 
-    if (!handoff.manual && !handoff.retried) {
+    if (!handoff.manual) {
       expect([...working]).toEqual([]);
       expect([...pending]).toEqual([]);
     }
 
     working.add(handoff.sessionId);
-    pending.add(handoff.scheduledFor);
+    pending.add(idOf(handoff));
   }
 };
 
-/** An occurrence's message reaches the Harness at most once, across restarts and retries. */
-const checkDelivered = (world: World, model: ReadModel) => {
-  const actors = new Map(
-    [...model.sessions.values()].flatMap((record) => record.turns.map((t) => [t.id, t.actor]))
+/** Cancellation names all pending firings in one terminal event. */
+const checkCleared = (
+  ids: readonly string[] | undefined,
+  pending: Set<string>,
+  outcomes: Set<string>
+) => {
+  expect(ids?.toSorted()).toEqual([...pending].sort());
+
+  for (const id of pending) outcomes.add(id);
+
+  pending.clear();
+};
+
+/** Admission and its Turn share a commit; an outcome clears exactly its id, never its timestamp. */
+const checkFirings = (log: ReadonlyArray<EventEnvelope>, schedule: Schedule | undefined) => {
+  const pending = new Set<string>();
+  const outcomes = new Set<string>();
+  const turns = new Map<TurnId, string>();
+  const admissions = new Map<TurnId, CommandId | null>();
+
+  for (const { event, commandId } of log) {
+    if (Predicate.isTagged(event, "TurnQueued") || Predicate.isTagged(event, "TurnStarted"))
+      admissions.set(event.turn.id, commandId);
+
+    if (Predicate.isTagged(event, "ScheduleHandedOff")) {
+      const id = idOf(event.handoff);
+      expect(admissions.get(event.handoff.turnId)).toBe(commandId);
+      expect(id === commandId).toBe(true);
+      expect(pending.has(id) || outcomes.has(id)).toBe(false);
+      pending.add(id);
+      turns.set(event.handoff.turnId, id);
+    }
+
+    if (Predicate.isTagged(event, "ScheduleCancelled"))
+      checkCleared(event.clearedFiringIds, pending, outcomes);
+
+    if (!terminal(event)) continue;
+    const id = idOf(event);
+    expect(outcomes.has(id)).toBe(false);
+
+    if (Predicate.isTagged(event, "ScheduleFired")) {
+      expect(pending.has(id)).toBe(true);
+      expect(event.turnId === null ? null : turns.get(event.turnId)).toBe(id);
+    }
+
+    pending.delete(id);
+    outcomes.add(id);
+  }
+
+  expect(schedule?.pending.map(idOf).sort() ?? []).toEqual([...pending].sort());
+
+  return turns;
+};
+
+/** Look up each actual Harness send by its admitted Turn, not its actor's wall-clock instant. */
+const checkDelivered = (world: World, turns: ReadonlyMap<TurnId, string>) => {
+  const ids = world.f.driver.sessions.flatMap((session) =>
+    session.turns.map((turn) => {
+      const id = turns.get(turn.turnId);
+
+      if (id === undefined) throw new Error(`Harness received an unadmitted Turn: ${turn.turnId}`);
+
+      return id;
+    })
   );
 
-  const sent = world.f.driver.sessions
-    .flatMap((session) => session.turns)
-    .map((turn) => actors.get(turn.turnId))
-    .flatMap((actor) => (Predicate.isTagged(actor, "Schedule") ? [actor.scheduledFor] : []));
-
-  expect(sent.length).toBe(new Set(sent).size);
+  expect(ids.length).toBe(new Set(ids).size);
 };
 
 /** The edits a step makes: back to the DST rule, every half hour, or an end a few minutes off. */
@@ -149,8 +224,8 @@ const attempts = (log: ReadonlyArray<Logged>) => {
 
   return log.flatMap(({ event, occurredAt, sequence }) => {
     if (Predicate.isTagged(event, "ScheduleHandedOff")) {
-      if (event.handoff.manual || handed.has(event.handoff.scheduledFor)) return [];
-      handed.add(event.handoff.scheduledFor);
+      if (event.handoff.manual) return [];
+      handed.add(idOf(event.handoff));
 
       return [{ occurredAt, sequence, scheduledFor: event.handoff.scheduledFor }];
     }
@@ -158,7 +233,7 @@ const attempts = (log: ReadonlyArray<Logged>) => {
     const outcome =
       Predicate.isTagged(event, "ScheduleFired") || Predicate.isTagged(event, "ScheduleFailed");
 
-    return outcome && !event.manual && !handed.has(event.scheduledFor)
+    return outcome && !event.manual && !handed.has(idOf(event))
       ? [{ occurredAt, sequence, scheduledFor: event.scheduledFor }]
       : [];
   });
@@ -204,18 +279,16 @@ const checkAutomatic = (log: ReadonlyArray<Logged>) => {
 
 /** Each run-now id records one outcome; a replay records none. */
 const manualOutcomes = (log: ReadonlyArray<Logged>) =>
-  log.filter(
-    ({ event }) =>
-      (Predicate.isTagged(event, "ScheduleFired") || Predicate.isTagged(event, "ScheduleFailed")) &&
-      event.manual
-  ).length;
+  log.flatMap(({ event }) =>
+    terminal(event) && event.manual ? [{ id: idOf(event), at: event.scheduledFor }] : []
+  );
 
 interface World {
   readonly f: ReturnType<typeof fixture>;
   refusing: boolean;
   now: number;
   scheduleId: ScheduleId | null;
-  readonly used: Array<CommandId>;
+  readonly used: Array<{ readonly request: CommandId; readonly at: string }>;
 }
 
 const fixture = () => ({
@@ -279,13 +352,13 @@ const perform = (world: World, id: ScheduleId, s: Exclude<Step, { kind: "restart
         return yield* settle(world, id);
       case "runNow": {
         const fresh = command();
-        world.used.push(fresh);
+        world.used.push({ request: fresh, at: new Date(world.now).toISOString() });
 
         return yield* runNow(id, fresh).pipe(Effect.asVoid);
       }
 
       case "replay":
-        if (world.used.length > 0) yield* runNow(id, world.used.at(-1)!);
+        if (world.used.length > 0) yield* runNow(id, world.used.at(-1)!.request);
 
         return;
       case "edit":
@@ -297,7 +370,11 @@ const perform = (world: World, id: ScheduleId, s: Exclude<Step, { kind: "restart
     }
   });
 
-const segment = (world: World, steps: ReadonlyArray<Exclude<Step, { kind: "restart" }>>) =>
+const segment = (
+  world: World,
+  steps: ReadonlyArray<Exclude<Step, { kind: "restart" }>>,
+  cancelAtEnd: boolean
+) =>
   Effect.gen(function* () {
     if (world.scheduleId === null) {
       const input = scheduleInput(yield* registerWorkspace, {
@@ -312,18 +389,28 @@ const segment = (world: World, steps: ReadonlyArray<Exclude<Step, { kind: "resta
     yield* settle(world, id);
 
     for (const s of steps) yield* perform(world, id, s);
-    const schedule = (yield* (yield* EventStore).model).schedules!.schedules.get(id)!;
+    const { model, log } = yield* snapshot;
+    const schedule = model.schedules!.schedules.get(id)!;
 
     if (schedule.state === "active") {
       expect(schedule.consecutiveFailures).toBeLessThan(SCHEDULE_FAILURE_LIMIT);
-      expect(schedule.nextFiringAt).not.toBeNull();
+      expect(schedule.nextFiringAt !== null || schedule.pending.length > 0).toBe(true);
     }
 
-    const log = yield* scheduleEvents;
-    checkAutomatic(log);
-    checkOverlap(yield* allEvents);
-    checkDelivered(world, yield* (yield* EventStore).model);
-    expect(manualOutcomes(log)).toBe(world.used.length);
+    const events = scheduleEvents(log);
+    checkAutomatic(events);
+    checkOverlap(log);
+    checkDelivered(world, checkFirings(log, schedule));
+    expect(manualOutcomes(events)).toEqual(
+      world.used.map(({ request, at }) => ({ id: requestReceipt(request), at }))
+    );
+
+    if (cancelAtEnd) {
+      yield* (yield* Schedules).cancel(id, userActor, command());
+      const after = yield* snapshot;
+      expect(after.model.schedules!.schedules.has(id)).toBe(false);
+      checkFirings(after.log, after.model.schedules!.schedules.get(id));
+    }
   });
 
 const play = async (steps: ReadonlyArray<Step>) => {
@@ -343,16 +430,37 @@ const play = async (steps: ReadonlyArray<Step>) => {
   await Effect.runPromise(world.f.clock.setTime(START));
 
   // Each segment is one Daemon run; a restart starts the next on the same database.
-  for (const steps of segments) await run(daemon({ ...world.f, policy }), segment(world, steps));
+  for (const steps of segments)
+    await run(daemon({ ...world.f, policy }), segment(world, steps, steps === segments.at(-1)));
+
+  return world.f.driver.sessions.flatMap((session) => session.turns).length;
 };
 
 test(
   "the real scheduler keeps the schedules safety properties",
   async () => {
-    await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 4, maxLength: 24 }), play), {
-      numRuns: pbtRuns(12),
-      ...pbtSeed(),
-    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 4, maxLength: 24 }), async (steps) => {
+        await play(steps);
+      }),
+      {
+        numRuns: pbtRuns(12),
+        ...pbtSeed(),
+      }
+    );
   },
   pbtTimeout(pbtRuns(12), 4000)
 );
+
+// Distinct run-now requests may arrive in the same millisecond, unlike automatic occurrences.
+test("same-clock manual sends keep their firing ids across replay and restart", async () => {
+  const sent = await play([
+    { kind: "runNow" },
+    { kind: "runNow" },
+    { kind: "replay" },
+    { kind: "restart" },
+    { kind: "replay" },
+  ]);
+
+  expect(sent).toBe(2);
+});

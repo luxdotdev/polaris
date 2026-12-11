@@ -106,6 +106,55 @@ describe("the Host feed folds Schedules", () => {
     expect(interrupted?.state).toBe("active");
   });
 
+  test("same-millisecond run-now admissions survive independently and a manual skip leaves the rule alone", () => {
+    const daily = fixtureSchedule(1);
+    const occurrence = { manual: true, missed: 0, scheduledFor: "2026-12-11T14:00:00.000Z" };
+
+    const handoff = (firingId: string) => ({
+      ...occurrence,
+      firingId,
+      sessionId: SessionId.make("s"),
+      turnId: TurnId.make(`turn-${firingId}`),
+      message: "Check the build",
+      placement: null,
+      retried: false,
+    });
+
+    const admitted = (sequence: number, firingId: string) =>
+      event(
+        sequence,
+        DomainEvent.cases.ScheduleHandedOff.make({
+          scheduleId: daily.id,
+          handoff: handoff(firingId),
+          nextFiringAt: daily.nextFiringAt,
+        })
+      );
+
+    const admissions = [snapshot(1, [daily]), admitted(2, "first"), admitted(3, "second")];
+    expect(folded(...admissions).get(daily.id)?.pending).toEqual([
+      handoff("first"),
+      handoff("second"),
+    ]);
+
+    const skipped = event(
+      4,
+      DomainEvent.cases.ScheduleSkipped.make({
+        ...occurrence,
+        scheduleId: daily.id,
+        firingId: "first",
+        reason: "missed",
+        nextFiringAt: null,
+      })
+    );
+
+    expect(folded(...admissions, skipped).get(daily.id)).toMatchObject({
+      pending: [handoff("second")],
+      state: "active",
+      nextFiringAt: daily.nextFiringAt,
+      lastFiring: { firingId: "first", manual: true },
+    });
+  });
+
   test("pausing clears the next firing, and resuming sets the one the Daemon computed", () => {
     const { id } = fixtureSchedule(1);
 
@@ -155,6 +204,50 @@ describe("the Host feed folds Schedules", () => {
         event(2, DomainEvent.cases.ScheduleCancelled.make({ scheduleId: id }))
       ).has(id)
     ).toBe(false);
+  });
+
+  test("a legacy Snapshot's automatic firing survives a later manual outcome and an old-format edit", () => {
+    const at = "2026-12-11T14:00:00.000Z";
+
+    const lastFiring = {
+      at,
+      scheduledFor: at,
+      manual: false,
+      missed: 0,
+      outcome: ScheduleFiringOutcome.cases.Fired.make({
+        sessionId: SessionId.make("s"),
+        turnId: null,
+      }),
+    };
+
+    const daily = fixtureSchedule(1, { lastFiring });
+
+    const manual = {
+      ...lastFiring,
+      scheduledFor: "2026-12-11T14:01:00.000Z",
+      manual: true,
+      outcome: ScheduleFiringOutcome.cases.Skipped.make({ reason: "missed" }),
+    };
+
+    const skip = DomainEvent.cases.ScheduleSkipped.make({
+      scheduleId: daily.id,
+      scheduledFor: manual.scheduledFor,
+      manual: true,
+      missed: 0,
+      firingId: "run-now",
+      reason: "missed",
+      nextFiringAt: daily.nextFiringAt,
+    });
+
+    const edit = fixtureSchedule(1, { message: "New message", lastFiring: manual });
+
+    expect(
+      folded(
+        snapshot(1, [daily]),
+        event(2, skip),
+        event(3, DomainEvent.cases.ScheduleChanged.make({ schedule: edit }))
+      ).get(daily.id)
+    ).toMatchObject({ message: "New message", lastAutomaticAt: at, lastFiring: manual });
   });
 
   test("a new Snapshot replaces the Schedules, as a reconnect does", () => {

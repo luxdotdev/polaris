@@ -78,27 +78,30 @@ We weighed:
   to an edit is not recorded; the timer re-derives it. Grant Approvals are asked before, outside
   the commit. A New Worktree's branch carries a digest of the firing's command id, so only a retry
   of the same firing reuses it.
-- **A firing is handed off, then recorded.** The commit that admits a firing's Turn also commits
-  `ScheduleHandedOff`, which keeps the occurrence and its Turn id in the Schedule's `pending`.
-  The Engine commits a receipt before it opens the Harness and another once the prompt is sent.
-  The outcome is recorded when the handoff settles: `ScheduleFired` once the prompt was sent or
-  its Turn completed, and a failed start if the Harness failed to open or the Turn ended first.
-  Failed starts count toward the pause. A queued Turn stays pending until it starts. A pending
-  handoff blocks the next occurrence as a Working session does. "Run now" waits for its outcome,
-  up to 100 seconds.
-- **A restart never guesses a delivery.** The Engine's recovery ends every Turn in flight (ADR
-  0004); the scheduler's first pass then settles what was pending. A handoff with the sent receipt
-  is fired. One whose Harness began opening may or may not have reached the agent, so it is
-  `ScheduleFailed` with reason `interrupted`, which neither counts toward nor resets the failures.
-  A known-unsent firing is sent once more, inside the Schedule's grace from its time and after the
-  fire-time authority check (the permission-mode refusal included); past grace it is skipped as
-  missed. The retry's command id comes from the occurrence, so a second restart records it
-  `interrupted` instead of sending again. An occurrence yields at most one delivered Turn
-  (`deliveredOnce` in the spec).
-- **An edit keeps an active Schedule's promises.** An edit is refused if it leaves an active
-  Schedule with no time past the 5-minute floor after its last firing. An edit that makes a done
-  Schedule active again counts against the agent limit, as a resume does, and starts its failure
-  count over.
+- **One firing, one id.** An automatic firing is identified by the Schedule id and the occurrence
+  instant; a manual firing by the caller's command id, in a separate receipt namespace. Two
+  requests in the same millisecond are distinct; replaying either request is not a new firing.
+  The Engine commits the receipt, the started or queued Turn, and `ScheduleHandedOff` together.
+  The handoff records the firing id, session and Turn ids, admitted message and concrete placement
+  (null for a Turn into the existing session). Every outcome names the same id as the pending
+  entry it settles. A duplicate dispatch with no new Turn is not evidence of delivery.
+  Deleting a Schedule or removing its Workspace commits `ScheduleCancelled` with the ids still
+  pending, clearing them as cancelled. A later receipt cannot settle them a second time or
+  recreate the Schedule. Deleting the Schedule does not stop its sessions or change their Starter.
+- **A restart never re-sends an admitted firing.** Restart recovery never continues a standalone
+  Turn (ADR 0004). A delivered receipt is written only when the Harness accepted the prompt;
+  a matching start reported by the Harness or a completed Turn is also evidence of delivery.
+  Admission's `TurnStarted` alone is not: it can precede both Worktree creation and Harness open.
+  The scheduler records `Fired` on positive evidence. Without that evidence a committed failed
+  start or cancellation records a failure. Otherwise it records `Failed{interrupted}`, which
+  neither counts toward nor resets consecutive failures. An opening receipt does not prove a
+  send. Recovery never dispatches a replacement, guesses a Worktree, or rereads the Schedule's
+  message to send it. The missed-time grace applies only to occurrences not admitted yet.
+- **An edit keeps an active Schedule's promises.** Edit and resume apply the 5-minute elapsed
+  floor after a pending automatic firing as well as a settled one. Settlement normalizes the
+  next time and state together: an active Schedule has a next firing or a pending firing.
+  An edit that makes a done Schedule active again counts against the agent limit, as a resume
+  does, and starts its failure count over. A manual firing never advances the rule.
 - **A Schedule is a Starter that keeps its maker's identity.** A firing's `Schedule` Starter
   carries its maker's Starter chain, so the sessions it starts belong to that chain for Grants,
   visibility, the agent limit and the Subagent refusal; a Subagent makes no NewSession Schedule.

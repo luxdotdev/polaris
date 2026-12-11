@@ -1,238 +1,258 @@
-import { describe, expect, test } from "bun:test";
-import {
-  type Schedule,
-  SCHEDULE_RECURRING_GRACE_SECONDS,
-  ScheduleFiringOutcome,
-  ScheduleTarget,
-  SessionId,
-  type TurnId,
-} from "@polaris/protocol";
-import { Duration, Effect, Predicate } from "effect";
-import { deliveryReceipt } from "../engine/scheduleDelivery.ts";
-import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
-import { HarnessError, type HarnessDriver } from "../harness/HarnessDriver.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { expect, test } from "bun:test";
+import { Command, DomainEvent, SchedulePlacement, ScheduleTarget } from "@polaris/protocol";
+import { Effect, Predicate } from "effect";
+import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
+import { userActor } from "../transport/actor.ts";
 import {
   create,
   cron,
   daemon,
+  dispatch,
   firedAt,
   handedOffAt,
   registerWorkspace,
   run,
   scheduleInput,
   startedBy,
-  startSession,
-  stateFile,
-  testClock,
 } from "./live.testing.ts";
+import {
+  AGENT,
+  crashAfter,
+  DUE,
+  fixture,
+  history,
+  model,
+  NEXT,
+  ownSchedule,
+  sent,
+  setTime,
+  START,
+  withOpen,
+} from "./handoff.testing.ts";
+import { Schedules } from "./service.ts";
+import { command } from "./testing.ts";
+import { makeFakeDriver, waitFor } from "../engine/testing.ts";
 
-const at = (timestamp: string) => Date.parse(timestamp);
+test("resuming a queue paused before restart drops its interrupted Schedule firing", async () => {
+  const f = {
+    ...fixture(),
+    driver: makeFakeDriver("claude", {
+      onInterrupt: (session) => [
+        HarnessEvent.TurnEnded({
+          turnId: session.turns.at(-1)!.turnId,
+          status: "interrupted",
+          error: null,
+        }),
+      ],
+    }),
+  };
 
-const AGENT = SessionId.make("s-agent");
-
-const fixture = () => ({
-  filename: stateFile(),
-  driver: makeFakeDriver("claude"),
-  fakes: makeFakes(),
-  clock: testClock(),
-});
-
-type Fixture = ReturnType<typeof fixture>;
-
-const withOpen = (f: Fixture, open: HarnessDriver["open"]): Fixture => ({
-  ...f,
-  driver: { ...f.driver, driver: { ...f.driver.driver, open } },
-});
-
-/** The same Host whose Harness never finishes opening: a restart lands mid-handoff. */
-const hanging = (f: Fixture) => withOpen(f, () => Effect.never);
-
-const failing = (f: Fixture) =>
-  withOpen(f, () => Effect.fail(new HarnessError({ harness: "claude", message: "not signed in" })));
-
-const failure = (schedule: Schedule) => {
-  const outcome = schedule.lastFiring?.outcome;
-
-  return Predicate.isTagged(outcome, "Failed") ? outcome.reason : null;
-};
-
-const opened = (turnId: TurnId) =>
-  Effect.flatMap(EventStore, (store) =>
-    store.hasCommandReceipt(deliveryReceipt("opening", turnId), "any")
-  );
-
-/** Until the Engine has recorded that it began opening the Harness for `turnId`. */
-const untilOpened = (turnId: TurnId) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 200; tries++) {
-      if (yield* opened(turnId)) return;
-      yield* Effect.sleep(Duration.millis(10));
-    }
-
-    return yield* Effect.die(new Error(`the Harness never began opening for ${turnId}`));
-  });
-
-/** The Schedule's Turns the Harness was handed across every lifetime of the fake. */
-const sent = (f: Fixture, message: string) =>
-  f.driver.sessions.flatMap((s) => s.turns).filter((t) => t.prompt === message).length;
-
-/** An agent's hourly Schedule into its own session, which is Working, so the firing queues. */
-const queuedFiring = async (f: Fixture, graceSeconds = SCHEDULE_RECURRING_GRACE_SECONDS) => {
-  await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
-
-  return run(
+  const { id, turnId } = await run(
     daemon(f),
     Effect.gen(function* () {
-      const workspaceId = yield* registerWorkspace;
-      yield* startSession(workspaceId, AGENT);
+      yield* setTime(f, START);
+      const { scheduleId: id } = yield* ownSchedule();
+      yield* setTime(f, DUE);
+      const turnId = (yield* handedOffAt(id, DUE)).pending[0]!.turnId;
+      yield* dispatch(Command.cases.Interrupt.make({ sessionId: AGENT }));
+      yield* waitFor((m) => m.sessions.get(AGENT)?.session.state === "idle");
 
-      const input = scheduleInput(workspaceId, {
-        rule: cron("0 * * * *"),
-        target: ScheduleTarget.cases.OwnSession.make({ sessionId: AGENT }),
-        graceSeconds,
-      });
-
-      yield* create(input, { kind: "agentSession", sessionId: AGENT });
-      yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-      const handed = yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-
-      return { input, turnId: handed.pending[0]!.turnId };
+      return { id, turnId };
     })
   );
-};
 
-describe("a restart before the Harness opened: known not sent", () => {
-  test("it is sent once more on start, and a second restart doesn't send it again", async () => {
-    const f = fixture();
-    const { input, turnId } = await queuedFiring(f);
-    expect(sent(f, input.message)).toBe(0);
-
-    // The retry's Harness hangs too: the second restart finds it opened, never delivered.
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T16:05:00Z")));
-
-    const retried = await run(
-      daemon(hanging(f)),
-      Effect.gen(function* () {
-        const handed = yield* waitFor(
-          (m) =>
-            m.schedules?.schedules.get(input.scheduleId)?.pending.some((h) => h.retried) ?? false,
-          2000,
-          "the retry's handoff"
-        );
-
-        const handoff = handed.schedules!.schedules.get(input.scheduleId)!.pending[0]!;
-        expect(handoff.turnId).not.toBe(turnId);
-        yield* untilOpened(handoff.turnId);
-
-        return handoff.turnId;
-      })
-    );
-
-    await run(
-      daemon(f),
-      Effect.gen(function* () {
-        const settled = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        expect(failure(settled)).toBe("interrupted");
-        expect(settled.pending).toEqual([]);
-        expect(settled.consecutiveFailures).toBe(0);
-        expect(sent(f, input.message)).toBe(0);
-        expect(yield* opened(retried)).toBe(true);
-      })
-    );
-  });
-
-  test("sent once more, it fires into the same session", async () => {
-    const f = fixture();
-    const { input, turnId } = await queuedFiring(f);
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T16:05:00Z")));
-
-    await run(
-      daemon(f),
-      Effect.gen(function* () {
-        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        const outcome = fired.lastFiring?.outcome;
-        expect(Predicate.isTagged(outcome, "Fired") && outcome.sessionId).toBe(AGENT);
-        expect(Predicate.isTagged(outcome, "Fired") && outcome.turnId).not.toBe(turnId);
-        expect(sent(f, input.message)).toBe(1);
-      })
-    );
-  });
-
-  test("past its grace period it is skipped as missed, not sent", async () => {
-    const f = fixture();
-    const { input } = await queuedFiring(f, 600);
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T16:20:00Z")));
-
-    await run(
-      daemon(f),
-      Effect.gen(function* () {
-        const skipped = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        expect(skipped.lastFiring?.outcome).toEqual(
-          ScheduleFiringOutcome.cases.Skipped.make({ reason: "missed" })
-        );
-        expect(sent(f, input.message)).toBe(0);
-      })
-    );
-  });
+  await run(
+    daemon(f),
+    Effect.gen(function* () {
+      const settled = yield* firedAt(id, DUE);
+      expect(settled).toMatchObject({
+        pending: [],
+        consecutiveFailures: 0,
+        lastFiring: { outcome: { reason: "interrupted" } },
+      });
+      expect((yield* model).sessions.get(AGENT)?.queue?.map((q) => q.id)).toEqual([turnId]);
+      yield* dispatch(Command.cases.ResumeQueue.make({ sessionId: AGENT }));
+      const resumed = (yield* model).sessions.get(AGENT)!;
+      expect(resumed.queue ?? []).toEqual([]);
+      expect(resumed.turns.map((t) => t.id)).not.toContain(turnId);
+      expect(sent(f, "Check the nightly build")).toBe(0);
+      expect(yield* history).toHaveLength(1);
+    })
+  );
 });
 
-describe("a restart after the Harness opened, before the prompt was sent", () => {
-  test("is recorded interrupted, not sent again, and counts no failure", async () => {
+for (const change of ["cancel Turn", "edit message"] as const) {
+  test(`a restart after ${change} settles the admitted Turn without sending either message`, async () => {
     const f = fixture();
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+
+    const crash = crashAfter(f, (events) =>
+      events.some(
+        change === "cancel Turn"
+          ? DomainEvent.guards.QueuedTurnCancelled
+          : DomainEvent.guards.ScheduleChanged
+      )
+    );
+
+    const edited = "A different instruction";
+
+    const input = await run(
+      daemon({ ...f, wrapStore: crash.wrapStore }),
+      Effect.gen(function* () {
+        yield* setTime(f, START);
+        const input = yield* ownSchedule();
+        yield* setTime(f, DUE);
+        const queued = yield* handedOffAt(input.scheduleId, DUE);
+
+        if (change === "cancel Turn") {
+          yield* dispatch(
+            Command.cases.CancelQueuedTurn.make({
+              sessionId: AGENT,
+              turnId: queued.pending[0]!.turnId,
+            })
+          );
+        } else {
+          yield* (yield* Schedules).change(
+            input.scheduleId,
+            { message: edited },
+            userActor,
+            command()
+          );
+        }
+
+        return input;
+      })
+    );
+
+    const back = crash.restart();
+    await run(
+      daemon(back),
+      Effect.gen(function* () {
+        const after = yield* firedAt(input.scheduleId, DUE);
+        expect(after.lastFiring?.outcome).toMatchObject({ reason: "start" });
+        expect(after.consecutiveFailures).toBe(1);
+        expect(after.pending).toEqual([]);
+        expect(sent(back, input.message)).toBe(0);
+        expect(sent(back, edited)).toBe(0);
+        expect(yield* history).toHaveLength(1);
+      })
+    );
+  });
+}
+
+test("an admission right before Worktree creation never opens the Harness in its missing cwd on restart", async () => {
+  const f = fixture();
+  const crash = crashAfter(f, (events) => events.some(DomainEvent.guards.ScheduleHandedOff));
+
+  const input = await run(
+    daemon({ ...f, wrapStore: crash.wrapStore }),
+    Effect.gen(function* () {
+      yield* setTime(f, START);
+
+      const input = scheduleInput(yield* registerWorkspace, {
+        rule: cron("0 * * * *"),
+        target: ScheduleTarget.cases.NewSession.make({
+          start: {
+            harness: "claude",
+            model: null,
+            effort: null,
+            permissionMode: "supervised",
+            placement: SchedulePlacement.cases.NewWorktree.make({ baseRef: "main" }),
+          },
+        }),
+      });
+
+      yield* create(input);
+      yield* setTime(f, DUE);
+      yield* waitFor((m) =>
+        [...m.sessions.values()].some(({ session }) =>
+          Predicate.isTagged(session.starter, "Schedule")
+        )
+      );
+
+      return input;
+    })
+  );
+
+  const back = crash.restart();
+  await run(
+    daemon(back),
+    Effect.gen(function* () {
+      const after = yield* firedAt(input.scheduleId, DUE);
+      expect(after.pending).toEqual([]);
+      expect(after.lastFiring?.outcome).toMatchObject({ reason: "interrupted" });
+      expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
+      expect(back.driver.sessions).toEqual([]);
+      expect(back.fakes.worktreeCalls).toEqual([]);
+    })
+  );
+});
+
+for (const action of ["edit", "resume"] as const) {
+  test(`the floor after a pending 16:00 firing rejects a 16:02 ${action} with a 16:30 end`, async () => {
+    const f = fixture();
 
     const id = await run(
-      daemon(hanging(f)),
+      daemon(withOpen(f, () => Effect.never)),
       Effect.gen(function* () {
+        yield* setTime(f, START);
         const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 * * * *") });
-        yield* create(input);
-        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
-        const handed = yield* handedOffAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        const turnId = handed.pending[0]!.turnId;
-        yield* untilOpened(turnId);
+        const id = (yield* create(input)).id;
+        yield* setTime(f, DUE);
+        yield* handedOffAt(id, DUE);
+        yield* setTime(f, "2026-12-10T16:01:00Z");
+        const schedules = yield* Schedules;
+        const edit = { rule: cron("2 16 * * *"), endsAt: "2026-12-10T16:30:00.000Z" };
 
-        return input.scheduleId;
+        if (action === "resume") {
+          yield* schedules.pause(id, userActor, command());
+          yield* schedules.change(id, edit, userActor, command());
+        }
+
+        const refused =
+          action === "edit"
+            ? yield* Effect.flip(schedules.change(id, edit, userActor, command()))
+            : yield* Effect.flip(schedules.resume(id, userActor, command()));
+
+        expect(Predicate.isTagged(refused, "ScheduleTimeInvalid") && refused.field).toBe("end");
+
+        return id;
       })
     );
 
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T16:05:00Z")));
     await run(
       daemon(f),
       Effect.gen(function* () {
-        const settled = yield* firedAt(id, "2026-12-10T16:00:00.000Z");
-        expect(failure(settled)).toBe("interrupted");
-        expect(settled).toMatchObject({
-          state: "active",
-          consecutiveFailures: 0,
-          nextFiringAt: "2026-12-10T17:00:00.000Z",
-          pending: [],
-        });
-        expect(yield* startedBy(id)).toHaveLength(1);
-        expect(sent(f, "Check the nightly build")).toBe(0);
+        const after = yield* firedAt(id, DUE);
+        expect(after).toMatchObject(
+          action === "edit"
+            ? { state: "active", nextFiringAt: NEXT, pending: [] }
+            : { state: "paused", nextFiringAt: null, pending: [] }
+        );
       })
     );
   });
-});
+}
 
 test("a Harness that fails to open three times in a row pauses the Schedule", async () => {
   const f = fixture();
-  await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
-
   await run(
-    daemon(failing(f)),
+    daemon(withOpen(f, () => new HarnessError({ harness: "claude", message: "not signed in" }))),
     Effect.gen(function* () {
-      const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 * * * *") });
-      yield* create(input);
-      let schedule: Schedule | undefined;
+      yield* setTime(f, START);
+
+      const id = (yield* create(
+        scheduleInput(yield* registerWorkspace, { rule: cron("0 * * * *") })
+      )).id;
 
       for (const hour of ["16", "17", "18"]) {
-        yield* f.clock.setTime(at(`2026-12-10T${hour}:00:00Z`));
-        schedule = yield* firedAt(input.scheduleId, `2026-12-10T${hour}:00:00.000Z`);
-        expect(failure(schedule)).toBe("start");
+        const time = `2026-12-10T${hour}:00:00.000Z`;
+        yield* setTime(f, time);
+        expect((yield* firedAt(id, time)).lastFiring?.outcome).toMatchObject({
+          reason: "start",
+        });
       }
 
-      expect(schedule).toMatchObject({
+      expect((yield* model).schedules?.schedules.get(id)).toMatchObject({
         state: "paused",
         pauseReason: "failures",
         consecutiveFailures: 3,
@@ -240,40 +260,4 @@ test("a Harness that fails to open three times in a row pauses the Schedule", as
       });
     })
   );
-});
-
-describe("a restart after the prompt was sent, before the scheduler settled it", () => {
-  test("reads the delivered receipt at boot and records it Fired, without sending it again", async () => {
-    const f = fixture();
-    const { input, turnId } = await queuedFiring(f);
-
-    // As the Engine writes it once the prompt is sent, but the Host stops before the wake.
-    await run(
-      daemon(f),
-      Effect.gen(function* () {
-        const store = yield* EventStore;
-        yield* store.commit({
-          commandId: deliveryReceipt("delivered", turnId),
-          internalReceipt: "schedule",
-          recordRejection: false,
-          decide: () => Effect.succeed([]),
-        });
-        const model = yield* store.model;
-        expect(model.schedules?.schedules.get(input.scheduleId)?.pending[0]?.turnId).toBe(turnId);
-      })
-    );
-
-    await Effect.runPromise(f.clock.setTime(at("2026-12-10T16:05:00Z")));
-    await run(
-      daemon(f),
-      Effect.gen(function* () {
-        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
-        expect(fired.lastFiring?.outcome).toEqual(
-          ScheduleFiringOutcome.cases.Fired.make({ sessionId: AGENT, turnId })
-        );
-        expect(fired).toMatchObject({ pending: [], consecutiveFailures: 0 });
-        expect(sent(f, input.message)).toBe(0);
-      })
-    );
-  });
 });

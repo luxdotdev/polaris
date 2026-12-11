@@ -19,6 +19,7 @@ import {
   ScheduleChangeInput,
   ScheduleCreateInput,
   ScheduleFiringOutcome,
+  ScheduleHandoff,
   ScheduleLimit,
   ScheduleRpcs,
   ScheduleRule,
@@ -91,6 +92,7 @@ const repeating = wire(`{
   "pauseReason": null,
   "nextFiringAt": "2026-12-13T17:00:00.000Z",
   "lastFiring": {
+    "firingId": "automatic:previous-sunday",
     "scheduledFor": "2026-12-06T17:00:00.000Z",
     "at": "2026-12-06T17:40:00.000Z",
     "manual": false,
@@ -168,9 +170,33 @@ describe("the Schedule wire shape", () => {
   test.each([
     ["a repeating Schedule that starts a session", repeating],
     ["an agent's one-off into its own session", ownSession],
-    ["a Schedule whose last firing was skipped", { ...repeating, lastFiring: skipped }],
+    [
+      "a Schedule whose last firing was skipped",
+      { ...repeating, lastFiring: skipped, lastAutomaticAt: "2026-11-29T17:00:00.000Z" },
+    ],
   ])("%s survives the wire unchanged", (_, value) => {
     expect(survives(Schedule, value)).toEqual(value);
+  });
+
+  test("a pending own-session admission keeps its original message and explicit null placement", () => {
+    const admitted = {
+      ...ownSession,
+      pending: [
+        {
+          firingId: "run-now",
+          message: "The message before the edit",
+          placement: null,
+          scheduledFor: "2026-12-10T20:00:00.000Z",
+          manual: true,
+          missed: 0,
+          sessionId: "maker",
+          turnId: "scheduled-turn",
+          retried: false,
+        },
+      ],
+    };
+
+    expect(survives(Schedule, admitted)).toEqual(admitted);
   });
 
   test("a Schedule from a Host before handoffs has none pending", () => {
@@ -230,7 +256,7 @@ describe("rules and zones", () => {
 });
 
 describe("Schedule events", () => {
-  const firing = `"scheduleId": "0d2c7f0e", "scheduledFor": "2026-12-13T17:00:00.000Z"`;
+  const firing = `"firingId": "manual:run-7", "scheduleId": "0d2c7f0e", "scheduledFor": "2026-12-13T17:00:00.000Z"`;
   const next = `"nextFiringAt": "2026-12-20T17:00:00.000Z"`;
 
   const failed = wire(`{
@@ -248,10 +274,14 @@ describe("Schedule events", () => {
     wire(`{ "_tag": "ScheduleChanged", "schedule": ${JSON.stringify(ownSession)} }`),
     paused,
     wire(`{ "_tag": "ScheduleResumed", "scheduleId": "0d2c7f0e", ${next} }`),
-    wire(`{ "_tag": "ScheduleCancelled", "scheduleId": "0d2c7f0e" }`),
+    wire(
+      `{ "_tag": "ScheduleCancelled", "scheduleId": "0d2c7f0e", "clearedFiringIds": ["request-a", "request-b"] }`
+    ),
     wire(`{
       "_tag": "ScheduleHandedOff", "scheduleId": "0d2c7f0e", ${next},
       "handoff": {
+        "firingId": "automatic:sunday", "message": "What was admitted",
+        "placement": {"_tag": "NewWorktree", "branch": "sunday-1", "baseRef": "main"},
         "scheduledFor": "2026-12-13T17:00:00.000Z", "manual": false, "missed": 0,
         "sessionId": "s", "turnId": "t", "retried": false
       }
@@ -260,7 +290,9 @@ describe("Schedule events", () => {
       "_tag": "ScheduleFired", ${firing}, "manual": true, "missed": 0,
       "sessionId": "s", "turnId": null, ${next}
     }`),
-    wire(`{ "_tag": "ScheduleSkipped", ${firing}, "missed": 3, "reason": "missed", ${next} }`),
+    wire(
+      `{ "_tag": "ScheduleSkipped", ${firing}, "manual": true, "missed": 3, "reason": "missed", ${next} }`
+    ),
     { ...failed, reason: "interrupted" },
   ];
 
@@ -270,6 +302,56 @@ describe("Schedule events", () => {
       expect(survives(DomainEvent, event)).toEqual(event);
     }
   );
+
+  test("an explicit empty cancellation list stays distinct from an older event", () => {
+    const old = wire(`{"_tag":"ScheduleCancelled", "scheduleId":"0d2c7f0e"}`);
+    const empty = { ...old, clearedFiringIds: [] };
+
+    expect(survives(DomainEvent, old)).toEqual(old);
+    expect(survives(DomainEvent, empty)).toEqual(empty);
+  });
+
+  test("old events still decode without inventing a firing id or an admitted message", () => {
+    const old = `"scheduleId": "0d2c7f0e", "scheduledFor": "2026-12-13T17:00:00.000Z"`;
+
+    const oldSkip = wire(
+      `{"_tag":"ScheduleSkipped", ${old}, "missed":0,"reason":"overlap",${next}}`
+    );
+
+    expect(survives(DomainEvent, oldSkip)).toEqual({ ...oldSkip, manual: false });
+
+    const oldEvents = [
+      wire(
+        `{"_tag":"ScheduleHandedOff", "scheduleId":"0d2c7f0e", ${next}, "handoff":{"scheduledFor":"2026-12-13T17:00:00.000Z", "manual":false, "missed":0, "sessionId":"s", "turnId":"t", "retried":false}}`
+      ),
+      wire(
+        `{"_tag":"ScheduleFired", ${old}, "manual":true, "missed":0, "sessionId":"s", "turnId":"t", ${next}}`
+      ),
+      wire(
+        `{"_tag":"ScheduleFailed", ${old}, "manual":true, "reason":"start", "detail":"not sent", "consecutiveFailures":1, ${next}}`
+      ),
+    ];
+
+    for (const event of oldEvents) expect(survives(DomainEvent, event)).toEqual(event);
+  });
+
+  test.each([
+    ["the admitted message", { placement: null }],
+    ["the admitted placement", { message: "What was admitted" }],
+  ] as const)("a keyed handoff cannot omit %s", (_, part) => {
+    const handoff = {
+      firingId: "run-now",
+      scheduledFor: "2026-12-13T17:00:00.000Z",
+      manual: true,
+      missed: 0,
+      sessionId: "s",
+      turnId: "t",
+      retried: false,
+      ...part,
+    };
+
+    expect(refuses(ScheduleHandoff, handoff)).toBe(true);
+  });
 
   test("every Schedule event has a wire case here", () => {
     expect(events.map((event) => event["_tag"])).toEqual([...SCHEDULE_EVENT_TAGS]);

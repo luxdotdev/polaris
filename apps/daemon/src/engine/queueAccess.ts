@@ -123,9 +123,13 @@ export const teammateApproves = (
 /** A Schedule's queued Turn, when its Schedule is gone or its session's mode was widened since. */
 const scheduleBarred = (model: ReadModel, queued: QueuedTurn): string | null => {
   if (!Predicate.isTagged(queued.actor, "Schedule")) return null;
-  const authority = model.schedules?.schedules.get(queued.actor.scheduleId)?.authority;
+  const schedule = model.schedules?.schedules.get(queued.actor.scheduleId);
 
-  if (authority === undefined) return "Its Schedule was cancelled before it could start.";
+  if (schedule === undefined) return "Its Schedule was cancelled before it could start.";
+
+  if (!schedule.pending.some((handoff) => handoff.turnId === queued.id))
+    return "Its Schedule firing has already settled.";
+  const { authority } = schedule;
 
   return ScheduleAuthority.guards.Agent(authority)
     ? widenedModeRefusal(model, queued.sessionId, authority.permissionMode)

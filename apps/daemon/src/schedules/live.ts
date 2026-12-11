@@ -12,6 +12,7 @@ import {
   Schedule,
   type ScheduleCreateInput,
   ScheduleId,
+  scheduleHandoffId,
   ScheduleLimit,
   ScheduleShortId,
   type ScheduleTimeInvalid,
@@ -38,7 +39,9 @@ import type { Actor } from "../transport/actor.ts";
 import { type DueOccurrence, dueOccurrence, nextAfter, nextFrom } from "./due.ts";
 import { isScheduleEvent } from "./eventTags.ts";
 import {
+  automaticFiringId,
   dispatchFiring,
+  legacyRunReceipt,
   type Firing,
   type HandOff,
   outcomeEvents,
@@ -49,13 +52,20 @@ import {
   STALE,
 } from "./firing.ts";
 import { emptySchedules, patchSchedule, scheduleIdOf } from "./fold.ts";
-import { handedOff, settlerFor, pendingTurns } from "./handoff.ts";
+import { handedOff, settlerFor, pendingFirings } from "./handoff.ts";
 import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
 import { graceRefusal, iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
 
 const bookOf = (model: ReadModel) => model.schedules ?? emptySchedules;
+
+/** Removing the Schedule disposes its pending ids, not the sessions its Turns belong to. */
+const cancellation = (schedule: Schedule) =>
+  DomainEvent.cases.ScheduleCancelled.make({
+    scheduleId: schedule.id,
+    clearedFiringIds: schedule.pending.map(scheduleHandoffId),
+  });
 
 const RUN_NOW_TRIES = 3;
 
@@ -121,8 +131,8 @@ const make = Effect.gen(function* () {
    * Commits what `decide` makes of the model under the gate. `refuse` writes nothing and hands
    * the refusal back with the model after.
    */
-  const write = <E = never>(
-    request: CommandId | null,
+  const commit = <E = never>(
+    commandId: CommandId | null,
     decide: (
       model: ReadModel,
       refuse: (error: E) => ReadonlyArray<DomainEvent>
@@ -138,8 +148,6 @@ const make = Effect.gen(function* () {
 
             return [];
           };
-
-          const commandId = request === null ? null : requestReceipt(request);
 
           // A refusal leaves no receipt, so the same id may try again.
           yield* store
@@ -166,6 +174,9 @@ const make = Effect.gen(function* () {
         })
       )
       .pipe(Effect.orDie);
+
+  const write = <E = never>(request: CommandId | null, decide: Parameters<typeof commit<E>>[1]) =>
+    commit(request === null ? null : requestReceipt(request), decide);
 
   /** The caller's command id already has a receipt: the change is replayed, not made again. */
   const replayed = (request: CommandId) =>
@@ -210,21 +221,14 @@ const make = Effect.gen(function* () {
 
   const busy = new Set<ScheduleId>();
 
-  /** Records a firing's outcome on the Schedule as it is now; `from` is the next firing it acted on. */
+  /** A pre-admission outcome consumes the same id as admission, never a stale occurrence. */
   const record = (firing: Firing, outcome: Settled, next: string | null) =>
-    write(firing.request ?? null, (model) => {
+    commit<typeof STALE>(firing.firingId, (model, refuse) => {
       const current = bookOf(model).schedules.get(firing.schedule.id);
 
-      if (current === undefined) return [];
-      // Changed or paused while it fired: its own next firing stands.
-      const moved = current.nextFiringAt !== firing.schedule.nextFiringAt;
+      if (current === undefined || !unchanged(current, firing)) return refuse(STALE);
 
-      return outcomeEvents(
-        current,
-        firing,
-        outcome,
-        firing.manual || moved ? current.nextFiringAt : next
-      );
+      return outcomeEvents(current, firing, outcome, firing.manual ? current.nextFiringAt : next);
     });
 
   /** What stops the firing in `model`: run before it is sent, and again inside its commit. */
@@ -245,11 +249,18 @@ const make = Effect.gen(function* () {
   /** The handoff committed with the Engine's admission; a "run now" keeps the next firing. */
   const handOff =
     (firing: Firing, next: string | null): HandOff =>
-    (model, sessionId, turn) => {
+    (model, sessionId, turn, message, placement) => {
       const current = bookOf(model).schedules.get(firing.schedule.id);
 
       return [
-        handedOff(firing, sessionId, turn, firing.manual ? (current?.nextFiringAt ?? null) : next),
+        handedOff(
+          firing,
+          sessionId,
+          turn,
+          message,
+          placement,
+          firing.manual ? (current?.nextFiringAt ?? null) : next
+        ),
       ];
     };
 
@@ -261,27 +272,24 @@ const make = Effect.gen(function* () {
 
       const outcome =
         check(yield* store.model) ??
-        (yield* dispatchFiring(engine.dispatch, store.model, firing, check, handOff(firing, next)));
+        (yield* dispatchFiring(engine.dispatch, firing, check, handOff(firing, next)));
 
-      if (outcome.kind === "stale") return outcome;
+      if (outcome.kind !== "stale" && outcome.kind !== "replayed" && outcome.kind !== "handedOff") {
+        const written = yield* record(firing, outcome, next);
 
-      // The caller's id is spent once the handoff commits, so a retry replays it.
-      if (outcome.kind === "handedOff") yield* write(firing.request ?? null, () => []);
-      else yield* record(firing, outcome, next);
+        if (written.refused) return written.refused;
+      }
 
       return outcome;
     }).pipe(Effect.ensuring(Effect.sync(() => busy.delete(firing.schedule.id))));
 
   const settler = settlerFor({
     store,
-    dispatch: engine.dispatch,
-    policy,
-    now,
     write: (decide) => Effect.asVoid(write(null, decide)),
   });
 
-  /** Until the handoff of `turnId` settles, or `SETTLE_WAIT` passes. */
-  const settled = (scheduleId: ScheduleId, turnId: string) =>
+  /** Until the handoff of `firingId` settles, or `SETTLE_WAIT` passes. */
+  const settled = (scheduleId: ScheduleId, firingId: string) =>
     Effect.scoped(
       Effect.gen(function* () {
         const events = yield* store.subscribe({
@@ -296,7 +304,7 @@ const make = Effect.gen(function* () {
           (model) =>
             bookOf(model)
               .schedules.get(scheduleId)
-              ?.pending.some((h) => h.turnId === turnId) ?? false
+              ?.pending.some((h) => h.firingId === firingId) ?? false
         );
 
         if (!(yield* waiting)) return;
@@ -333,9 +341,12 @@ const make = Effect.gen(function* () {
   const act = (schedule: Schedule, occurrence: DueOccurrence) => {
     const next = occurrence.next === null ? null : iso(occurrence.next);
 
+    const scheduledFor = iso(occurrence.scheduledFor);
+
     const firing = {
+      firingId: automaticFiringId(schedule.id, scheduledFor),
       schedule,
-      scheduledFor: occurrence.scheduledFor,
+      scheduledFor,
       missed: occurrence.missed,
       manual: false,
     };
@@ -489,7 +500,7 @@ const make = Effect.gen(function* () {
         const current = bookOf(model).schedules.get(before.id);
 
         if (current === undefined) return refuse(new ScheduleUnknown({ id: ref }));
-        const next = timed ? nextAfter({ ...fields, lastFiring: current.lastFiring }, at) : null;
+        const next = timed ? nextAfter(current, at, fields) : null;
 
         // An active Schedule always has a next firing, the floor after its last one applied.
         if (timed && current.state === "active" && next === null)
@@ -583,31 +594,38 @@ const make = Effect.gen(function* () {
     if (yield* replayed(request)) return;
     const before = yield* find(ref, by);
     yield* allowed(before, "cancel", by);
-    yield* write(request, (model) =>
-      bookOf(model).schedules.has(before.id)
-        ? [DomainEvent.cases.ScheduleCancelled.make({ scheduleId: before.id })]
-        : []
-    );
+    yield* write(request, (model) => {
+      const current = bookOf(model).schedules.get(before.id);
+
+      return current === undefined ? [] : [cancellation(current)];
+    });
   });
 
   const runNow = Effect.fnUntraced(function* (ref: ScheduleRef, by: Actor, request: CommandId) {
     const before = yield* find(ref, by);
 
     if (yield* replayed(request)) return before;
+
+    if (
+      yield* store
+        .hasCommandReceipt(legacyRunReceipt(before.id, request), "success")
+        .pipe(Effect.orDie)
+    )
+      return before;
     yield* allowed(before, "runNow", by);
-    const scheduledFor = yield* now;
+    const scheduledFor = iso(yield* now);
+    const firingId = requestReceipt(request);
     let schedule = before;
 
     // An edit landing between the read and the commit sends the edited Schedule instead.
     for (let tries = 0; tries < RUN_NOW_TRIES; tries++) {
       const outcome = yield* fire(
-        { schedule, scheduledFor, missed: 0, manual: true, request },
+        { schedule, firingId, scheduledFor, missed: 0, manual: true },
         null
       );
 
       // A queued Turn waits for the Turn ahead of it; anything else settles as it starts.
-      if (outcome.kind === "handedOff" && !outcome.queued)
-        yield* settled(schedule.id, outcome.turnId);
+      if (outcome.kind === "handedOff" && !outcome.queued) yield* settled(schedule.id, firingId);
 
       if (outcome.kind !== "stale") break;
       schedule = yield* find(ref, by);
@@ -628,9 +646,7 @@ const make = Effect.gen(function* () {
   /** A removed Workspace's Schedules are cancelled: at start, and after each WorkspaceRemoved. */
   const cancelOrphans = write(null, (model) =>
     [...bookOf(model).schedules.values()].flatMap((schedule) =>
-      model.workspaces.has(schedule.workspaceId)
-        ? []
-        : [DomainEvent.cases.ScheduleCancelled.make({ scheduleId: schedule.id })]
+      model.workspaces.has(schedule.workspaceId) ? [] : [cancellation(schedule)]
     )
   );
 
@@ -670,13 +686,13 @@ const make = Effect.gen(function* () {
 
   // Subscribed before any firing can start, so no event or delivery in between is missed.
   const first = yield* subscribe;
-  const boot = pendingTurns(yield* store.model);
+  const boot = pendingFirings(yield* store.model);
 
+  // Finish recovery before a caller can resume a surviving queue or run this Schedule.
+  yield* cancelOrphans;
+  yield* settler.settleAll(boot);
   yield* Effect.forkScoped(
     Effect.gen(function* () {
-      yield* cancelOrphans;
-      // After the Engine's recovery: what a restart left half-sent is settled or sent once more.
-      yield* settler.settleAll(boot);
       yield* timer.arm;
       yield* follow(first);
       // A subscription that fell behind ends; take a new one and catch up.

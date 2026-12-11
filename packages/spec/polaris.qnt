@@ -2525,12 +2525,15 @@ module argv_permission_mode {
  * `OCC` holds a DST morning's 01:59 EST and 03:00 EDT one elapsed minute apart (69, 70).
  */
 module schedules {
+  // One Schedule in this instance; Auto adds its occurrence to that implicit Schedule id.
+  type FiringId = Auto(int) | Manual(str)
   type State = {
-    oneOff: bool, state: str, next: int, lastAuto: int, failures: int, working: bool, clock: int,
+    oneOff: bool, state: str, next: int, lastAuto: int, failures: int, working: Set[FiringId], clock: int,
     fired: List[int], attempts: List[int], skipped: List[str], manual: List[str],
     receipts: Set[str], lateness: int,
     once: int, end: int, widened: bool, reopened: int,
-    stage: int -> str, retried: Set[int], deliveries: List[int],
+    stage: FiringId -> str, boot: Set[FiringId], deliveries: List[FiringId],
+    issued: Set[FiringId], outcomes: List[FiringId], cleared: Set[FiringId],
     pausedBy: str, invalid: bool, sentBy: Set[str], liftedBy: Set[str],
   }
   var s: State
@@ -2565,9 +2568,9 @@ module schedules {
 
   action start(oneOff: bool): bool = s' = {
     oneOff: oneOff, state: "active", next: if (oneOff) 40 else 10, lastAuto: -1, failures: 0,
-    working: false, clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
+    working: Set(), clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
     lateness: 0, once: 40, end: NO_END, widened: false, reopened: 0,
-    stage: Map(), retried: Set(), deliveries: [],
+    stage: Map(), boot: Set(), deliveries: [], issued: Set(), outcomes: [], cleared: Set(),
     pausedBy: "", invalid: false, sentBy: Set(), liftedBy: Set(),
   }
   action init = { nondet oneOff = Set(true, false).oneOf(); start(oneOff) }
@@ -2579,8 +2582,10 @@ module schedules {
     s' = { ...s, clock: t },
   }
 
-  def pending: Set[int] = s.stage.keys()
-  def without(o: int): int -> str = pending.exclude(Set(o)).mapBy(k => s.stage.get(k))
+  // Engine work may outlive the Schedule. A cleared id is terminal even with later delivery evidence.
+  def engineTurns = s.stage.keys()
+  def pending = engineTurns.exclude(s.cleared)
+  def without(o: FiringId): FiringId -> str = pending.exclude(Set(o)).mapBy(k => s.stage.get(k))
   def stoppedOr(state: str): str = if (state == "active" and s.next < 0) "done" else state
 
   /**
@@ -2593,9 +2598,10 @@ module schedules {
     val latest = latestUpTo(s.next, s.clock)
     val kind =
       if (s.clock - latest > GRACE) "missed"
-      else if (s.working or pending.size() > 0) "overlap"
+      else if (s.working.size() > 0 or pending.size() > 0) "overlap"
       else if (refused or s.widened) "failed"
       else "handed"
+    val id = Auto(latest)
     val attempted = kind == "handed" or kind == "failed"
     val failures = if (kind == "failed") s.failures + 1 else s.failures
     val following = if (s.oneOff) -1 else firstFrom(maxi(s.clock + 1, latest + FLOOR))
@@ -2611,8 +2617,10 @@ module schedules {
         next: if (state == "active") following else -1,
         lastAuto: if (attempted) latest else s.lastAuto,
         failures: failures,
-        working: s.working or kind == "handed",
-        stage: if (kind == "handed") s.stage.put(latest, "admitted") else s.stage,
+        working: if (kind == "handed") s.working.union(Set(id)) else s.working,
+        issued: s.issued.union(Set(id)),
+        outcomes: if (kind == "handed") s.outcomes else s.outcomes.append(id),
+        stage: if (kind == "handed") s.stage.put(id, "admitted") else s.stage,
         attempts: if (attempted) s.attempts.append(latest) else s.attempts,
         skipped: if (attempted) s.skipped else s.skipped.append(kind),
         lateness: if (kind == "handed") maxi(s.lateness, s.clock - latest) else s.lateness,
@@ -2620,85 +2628,60 @@ module schedules {
     }
   }
 
-  def reached(o: int): bool = Set("sent", "delivered").contains(s.stage.get(o))
+  /** An acknowledgement from the Harness or a committed successful send, not Turn admission. */
+  def proved(id: FiringId): bool = Set("delivered", "started", "completed").contains(s.stage.get(id))
+  def live(id: FiringId): bool = engineTurns.contains(id) and not(s.boot.contains(id))
 
-  /** A Turn ends only once its handoff is settled or its prompt reached the agent. */
-  action finishTurn = all {
-    s.working,
-    pending.forall(o => reached(o)),
-    s' = { ...s, working: false },
+  /** The Engine commits its opening receipt, even when the later send will fail. */
+  action openHarness(id: FiringId): bool = all {
+    live(id), s.stage.get(id) == "admitted", s' = { ...s, stage: s.stage.put(id, "opening") },
+  }
+  /** Actual Harness result. The durable evidence is still only opening until a later commit. */
+  action send(id: FiringId, submitted: bool): bool = all {
+    live(id), s.stage.get(id) == "opening",
+    s' = { ...s, stage: s.stage.put(id, if (submitted) "sent" else "notSubmitted"),
+      deliveries: if (submitted) s.deliveries.append(id) else s.deliveries },
+  }
+  action receipt(id: FiringId): bool = all {
+    live(id), s.stage.get(id) == "sent", s' = { ...s, stage: s.stage.put(id, "delivered") },
+  }
+  /** Harness execution evidence can commit before its delivery receipt. */
+  action started(id: FiringId): bool = all {
+    live(id), s.stage.get(id) == "sent", s' = { ...s, stage: s.stage.put(id, "started") },
+  }
+  action endWorking(id: FiringId): bool = all {
+    s.working.contains(id),
+    not(engineTurns.contains(id)) or Set("sent", "started", "delivered").contains(s.stage.get(id)),
+    s' = { ...s, working: s.working.exclude(Set(id)),
+      stage: if (engineTurns.contains(id)) s.stage.put(id, "completed") else s.stage },
+  }
+  action finishTurn = { nondet id = s.working.oneOf(); endWorking(id) }
+  /** A terminal failure (including a queued Turn cancelled before send) committed before settlement. */
+  action failTurn(id: FiringId): bool = all {
+    live(id), Set("admitted", "opening", "notSubmitted").contains(s.stage.get(id)),
+    s' = { ...s, stage: s.stage.put(id, "failed"), working: s.working.exclude(Set(id)) },
   }
 
-  /** The Engine's receipt before it opens the Harness (`engine/scheduleDelivery.ts`). */
-  action openHarness(o: int): bool = all {
-    s.stage.get(o) == "admitted",
-    s' = { ...s, stage: s.stage.put(o, "opening") },
-  }
-
-  /** The prompt reaches the agent; the Daemon can't tell this from `opening` until the receipt. */
-  action send(o: int): bool = all {
-    s.stage.get(o) == "opening",
-    s' = { ...s, stage: s.stage.put(o, "sent"), deliveries: s.deliveries.append(o) },
-  }
-
-  /** The receipt after the send (`engine/scheduleDelivery.ts`). */
-  action receipt(o: int): bool = all {
-    s.stage.get(o) == "sent",
-    s' = { ...s, stage: s.stage.put(o, "delivered") },
-  }
-
-  /** The handoff's outcome. `interrupted` and `missed` neither count nor reset the failures. */
-  action settleAs(o: int, kind: str): bool = {
+  /** Settle only this id. An interrupted firing neither increments nor resets the failure count. */
+  action settle(id: FiringId): bool = {
+    val kind = if (proved(id)) "fired" else if (s.stage.get(id) == "failed") "failed" else "interrupted"
     val failures = if (kind == "failed") s.failures + 1 else if (kind == "fired") 0 else s.failures
     val paused = failures >= LIMIT and s.state == "active"
-    s' = { ...s,
-      stage: without(o),
-      failures: failures,
-      state: if (paused) "paused" else if (pending.size() == 1) stoppedOr(s.state) else s.state,
-      next: if (paused) -1 else s.next,
-      working: if (kind == "fired") s.working else false,
-      fired: if (kind == "fired") s.fired.append(o) else s.fired,
-      skipped: if (kind == "fired" or kind == "failed") s.skipped else s.skipped.append(kind),
-    }
-  }
-
-  /**
-   * Delivered, or its Turn completed: `ScheduleFired`. The Harness failed to open, or the Turn
-   * ended before it started: a failed start.
-   */
-  action settle(o: int): bool = any {
-    all { reached(o), settleAs(o, "fired") },
-    all { not(reached(o)), settleAs(o, "failed") },
-  }
-
-  /**
-   * A restart, and the scheduler's first pass after the Engine's recovery (ADR 0004): every Turn
-   * in flight ended, a delivered handoff fires, one the Harness began opening is `interrupted`,
-   * and one known not sent is sent once more inside grace, or skipped as missed past it.
-   */
-  action crash = {
-    val retry = pending.filter(o =>
-      s.stage.get(o) == "admitted" and not(s.retried.contains(o)) and s.clock - o <= GRACE)
-    val fired = pending.filter(o => s.stage.get(o) == "delivered")
-    val missed = pending.filter(o =>
-      s.stage.get(o) == "admitted" and not(s.retried.contains(o)) and s.clock - o > GRACE)
-    val interrupted = pending.exclude(retry.union(fired).union(missed))
-    val skipped = interrupted.fold(missed.fold(s.skipped, (l, _o) => l.append("missed")),
-      (l, _o) => l.append("interrupted"))
+    val remaining = without(id)
     all {
-      pending.size() > 0,
-      s' = { ...s,
-        stage: retry.mapBy(_o => "admitted"),
-        retried: s.retried.union(retry),
-        working: retry.size() > 0,
-        failures: if (fired.size() > 0) 0 else s.failures,
-        fired: fired.fold(s.fired, (l, o) => l.append(o)),
-        skipped: skipped,
-        state: if (retry.size() == 0) stoppedOr(s.state) else s.state,
-        lateness: retry.fold(s.lateness, (m, o) => maxi(m, s.clock - o)),
+      pending.contains(id), kind != "interrupted" or s.boot.contains(id),
+      s' = { ...s, stage: remaining, boot: s.boot.exclude(Set(id)), failures: failures,
+        outcomes: s.outcomes.append(id),
+        state: if (paused) "paused" else if (remaining.keys().size() == 0) stoppedOr(s.state) else s.state,
+        next: if (paused) -1 else s.next,
+        fired: match id { | Auto(o) => if (kind == "fired") s.fired.append(o) else s.fired | _ => s.fired },
+        skipped: if (kind == "interrupted") s.skipped.append(kind) else s.skipped,
       },
     }
   }
+
+  /** ADR 0004: boot seals admitted firings, including queued ones. Recovery can settle, never send. */
+  action crash = s' = { ...s, boot: engineTurns, working: Set() }
 
   /** A change with the caller's command id; a seen id replays its receipt and changes nothing. */
   action request(cmd: str, change: State): bool = all {
@@ -2736,13 +2719,15 @@ module schedules {
   }
   action cancel(cmd: str): bool = all {
     s.state != "cancelled",
-    request(cmd, { ...s, state: "cancelled", next: -1 }),
+    // ScheduleCancelled.clearedFiringIds in the deletion commit. No Engine Stop is part of it.
+    request(cmd, { ...s, state: "cancelled", next: -1, cleared: pending }),
   }
   /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
   action runNow(cmd: str, refusedByPolicy: bool, by: str): bool = {
+    val id = Manual(cmd)
     val refused = refusedByPolicy or s.widened
-    val failures = if (refused) s.failures + 1 else 0
-    val paused = failures >= LIMIT and s.state == "active"
+    val failures = if (refused) s.failures + 1 else s.failures
+    val paused = refused and failures >= LIMIT and s.state == "active"
     all {
       s.state != "cancelled", not(s.invalid), mayLift(by),
       request(cmd, { ...sent(by, true),
@@ -2750,7 +2735,10 @@ module schedules {
         pausedBy: if (paused) "failures" else s.pausedBy,
         state: if (paused) "paused" else s.state,
         next: if (paused) -1 else s.next,
-        working: s.working or not(refused),
+        working: if (refused) s.working else s.working.union(Set(id)),
+        stage: if (refused) s.stage else s.stage.put(id, "admitted"),
+        issued: s.issued.union(Set(id)),
+        outcomes: if (refused) s.outcomes.append(id) else s.outcomes,
         manual: if (refused) s.manual else s.manual.append(cmd),
       }),
     }
@@ -2789,7 +2777,7 @@ module schedules {
     tick,
     finishTurn,
     crash,
-    all { pending.size() > 0, nondet o = pending.oneOf() any { openHarness(o), send(o), receipt(o), settle(o) } },
+    all { engineTurns.size() > 0, nondet o = engineTurns.oneOf() any { openHarness(o), send(o, true), send(o, false), started(o), receipt(o), failTurn(o), settle(o) } },
     widen,
     narrow,
     poison,
@@ -2820,21 +2808,28 @@ module schedules {
   val stoppedHasNoNext = s.state != "active" implies s.next == -1
   /** Between a one-off's handoff and its outcome, its next firing is already gone. */
   val activeHasNext = s.state == "active" implies (s.next >= 0 or pending.size() > 0)
-  /** Retried after a restart or not, an occurrence's message reaches its Harness at most once. */
-  val deliveredOnce = distinct(s.deliveries)
+  def uniqueIds(ids: List[FiringId]): bool = ids.indices().forall(i => ids.indices().forall(j => i == j or ids[i] != ids[j]))
+  def terminal = s.outcomes.indices().map(i => s.outcomes[i])
+  val deliveredOnce = uniqueIds(s.deliveries)
+  /** Every firing has exactly one disposition: pending or a unique terminal record. */
+  val oneOutcome = uniqueIds(s.outcomes) and pending.intersect(terminal) == Set()
+    and terminal.intersect(s.cleared) == Set() and pending.union(terminal).union(s.cleared) == s.issued
+  val cancellationIsTerminal = s.state == "cancelled" implies pending == Set()
+  val trueReceipt = engineTurns.forall(id => proved(id) implies s.deliveries.indices().exists(i => s.deliveries[i] == id))
   /** Another Starter chain only pauses or cancels: it never changes, resumes or runs (V-321). */
   val onlyMakerOrUserSends = not(s.sentBy.contains("other"))
   /** Only the user lifts the user's pause (V-328). */
   val userPauseIsTheUsers = s.liftedBy.subseteq(Set("user"))
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
-    and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce
-    and onlyMakerOrUserSends and userPauseIsTheUsers
+    and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce and oneOutcome and trueReceipt
+    and cancellationIsTerminal and onlyMakerOrUserSends and userPauseIsTheUsers
 
   /** Handed off at `o`: the Harness opens, the prompt is sent, and the firing is recorded. */
-  action delivered(o: int): bool = openHarness(o).then(send(o)).then(receipt(o)).then(settle(o))
+  action deliveredId(id: FiringId): bool = openHarness(id).then(send(id, true)).then(receipt(id)).then(settle(id))
+  action delivered(o: int): bool = deliveredId(Auto(o))
 
   run dstMorningKeepsTheFloorTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
-    .then(delivered(10)).then(finishTurn).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .then(delivered(10)).then(endWorking(Auto(10))).then(s' = { ...s, clock: 69 }).then(wake(false))
     .then(delivered(69)).expect(s.fired == [10, 69] and s.next == 130)
 
   run missesCollapseInsideGraceTest = start(false).then(s' = { ...s, clock: 72 }).then(wake(false))
@@ -2853,16 +2848,22 @@ module schedules {
     .then(s' = { ...s, clock: 130 }).then(wake(true))
     .expect(s.state == "paused" and s.failures == 3 and s.next == -1 and s.attempts == [10, 69, 130])
 
-  run runNowReplaysItsCommandTest = start(false).then(runNow("a", false, "maker")).then(finishTurn)
+  run runNowReplaysItsCommandTest = start(false).then(runNow("a", false, "maker")).then(deliveredId(Manual("a"))).then(endWorking(Manual("a")))
     .then(replay("a")).expect(s.manual == ["a"])
     .then(runNow("b", false, "maker")).expect(s.manual == ["a", "b"] and s.next == 10)
 
   run oneOffIsDoneAfterFiringTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
-    .expect(s.state == "active" and s.next == -1 and pending == Set(40))
+    .expect(s.state == "active" and s.next == -1 and pending == Set(Auto(40)))
     .then(delivered(40)).expect(s.state == "done" and s.fired == [40] and s.next == -1)
 
   run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
     .expect(s.state == "cancelled" and s.next == -1)
+  run cancelClearsAllPendingWithoutStoppingWorkTest = start(false).then(runNow("a", false, "user"))
+    .then(runNow("b", false, "user")).then(openHarness(Manual("a"))).then(cancel("c"))
+    .expect(s.cleared == Set(Manual("a"), Manual("b")) and pending == Set() and s.working == s.cleared)
+    .then(send(Manual("a"), true)).then(receipt(Manual("a"))).then(endWorking(Manual("a")))
+    .then(crash).then(replay("c")).expect(safety and s.outcomes == [] and s.deliveries == [Manual("a")])
+    .then(settle(Manual("a"))).fail()
   run resumeWithNoTimeLeftIsRefusedTest = start(false).then(pause("a", "maker"))
     .then(s' = { ...s, clock: 350 }).then(resume("b", "maker")).fail()
 
@@ -2915,34 +2916,46 @@ module schedules {
 
   run handoffBlocksTheNextOccurrenceTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
     .then(s' = { ...s, clock: 69 }).then(wake(false))
-    .expect(s.skipped == ["overlap"] and pending == Set(10) and s.fired == [])
+    .expect(s.skipped == ["overlap"] and pending == Set(Auto(10)) and s.fired == [])
 
-  run restartBeforeOpeningSendsItOnceMoreTest = start(false).then(s' = { ...s, clock: 10 })
-    .then(wake(false)).then(crash).expect(pending == Set(10) and s.retried == Set(10))
-    .then(delivered(10)).expect(s.fired == [10] and s.deliveries == [10])
+  action handoffAtTen = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+  run crashBeforeAdmissionKeepsMissedFiringRuleTest = start(false).then(s' = { ...s, clock: 15 })
+    .then(crash).then(wake(false)).then(delivered(10)).expect(s.deliveries == [Auto(10)])
+  run crashBeforeOpeningNeverRetriesTest = handoffAtTen.then(crash).then(settle(Auto(10))).then(crash)
+    .expect(s.skipped == ["interrupted"] and pending == Set() and s.deliveries == [] and s.outcomes == [Auto(10)])
+  run bootCannotStartEvenAnUnopenedHandoffTest = handoffAtTen.then(crash).then(openHarness(Auto(10))).fail()
+  run pendingAutomaticFiringSetsTheFloorForEditTest = start(false).then(s' = { ...s, clock: 69 })
+    .then(wake(false)).then(change("a", 40, 70, false, "user")).fail()
+  run pendingAutomaticFiringSetsTheFloorForResumeTest = start(false).then(s' = { ...s, clock: 69 })
+    .then(wake(false)).then(pause("a", "user")).then(change("b", 40, 70, false, "user"))
+    .then(resume("c", "user")).fail()
+  run restartAfterOpeningIsInterruptedTest = handoffAtTen.then(openHarness(Auto(10))).then(crash)
+    .then(settle(Auto(10))).expect(s.skipped == ["interrupted"] and s.failures == 0 and s.fired == [])
+  run restartBeforeTheReceiptIsInterruptedTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), true)).then(crash).then(settle(Auto(10)))
+    .expect(s.skipped == ["interrupted"] and s.deliveries == [Auto(10)] and pending == Set())
+  run restartAfterDeliveryFiresTest = handoffAtTen.then(openHarness(Auto(10))).then(send(Auto(10), true))
+    .then(receipt(Auto(10))).then(crash).then(settle(Auto(10))).expect(s.fired == [10] and pending == Set())
+  run restartAfterHarnessStartedFiresWithoutReceiptTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), true)).then(started(Auto(10))).then(crash).then(settle(Auto(10))).expect(s.fired == [10])
+  run aRejectedSendHasNoReceiptTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), false)).then(receipt(Auto(10))).fail()
+  run rejectedSendWithTerminalEvidenceCountsOnBootTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), false)).then(failTurn(Auto(10))).then(crash).then(settle(Auto(10)))
+    .expect(s.failures == 1 and s.deliveries == [] and s.fired == [] and pending == Set())
+  run restartBeforeFailureCommitIsInterruptedTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), false)).then(crash).then(settle(Auto(10)))
+    .expect(s.skipped == ["interrupted"] and s.failures == 0 and s.deliveries == [])
 
-  run aSecondRestartDoesntSendItAgainTest = start(false).then(s' = { ...s, clock: 10 })
-    .then(wake(false)).then(crash).then(crash)
-    .expect(s.skipped == ["interrupted"] and pending == Set() and s.deliveries == [])
+  /** Two requests in one clock instant; replay before and after settlement is receipt-only. */
+  run sameInstantManualFiringsSettleByIdTest = start(false).then(crash).then(runNow("a", false, "user"))
+    .then(runNow("b", false, "user")).then(replay("a"))
+    .then(deliveredId(Manual("b"))).expect(pending == Set(Manual("a")) and s.next == 10)
+    .then(crash).then(replay("a")).then(settle(Manual("a"))).then(replay("b")).then(crash)
+    .expect(s.deliveries == [Manual("b")] and s.outcomes == [Manual("b"), Manual("a")] and pending == Set())
 
-  run restartAfterOpeningIsInterruptedTest = start(false).then(s' = { ...s, clock: 10 })
-    .then(wake(false)).then(openHarness(10)).then(crash)
-    .expect(s.skipped == ["interrupted"] and s.failures == 0 and s.fired == [] and not(s.working))
-
-  run restartAfterDeliveryFiresTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
-    .then(openHarness(10)).then(send(10)).then(receipt(10)).then(crash)
-    .expect(s.fired == [10] and pending == Set())
-
-  /** Sent, but restarted before its receipt: the Daemon can't know, so it isn't sent again. */
-  run restartBeforeTheReceiptIsInterruptedTest = start(false).then(s' = { ...s, clock: 10 })
-    .then(wake(false)).then(openHarness(10)).then(send(10)).then(crash)
-    .expect(s.skipped == ["interrupted"] and s.deliveries == [10] and pending == Set())
-
-  run restartPastGraceSkipsTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
-    .then(s' = { ...s, clock: 50 }).then(crash).expect(s.skipped == ["missed"] and s.deliveries == [])
-
-  run threeFailedStartsPauseTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
-    .then(settle(10)).then(s' = { ...s, clock: 69 }).then(wake(false)).then(settle(69))
-    .then(s' = { ...s, clock: 130 }).then(wake(false)).then(settle(130))
+  run threeFailedStartsPauseTest = handoffAtTen.then(failTurn(Auto(10))).then(settle(Auto(10)))
+    .then(s' = { ...s, clock: 69 }).then(wake(false)).then(failTurn(Auto(69))).then(settle(Auto(69)))
+    .then(s' = { ...s, clock: 130 }).then(wake(false)).then(failTurn(Auto(130))).then(crash).then(settle(Auto(130)))
     .expect(s.state == "paused" and s.failures == 3 and s.fired == [])
 }

@@ -4,8 +4,11 @@
  */
 import {
   Schedule,
+  carryScheduleAutomaticAt,
   type ScheduleFiringOutcome,
   type ScheduleId,
+  sameScheduleFiring,
+  settleScheduleFiring,
   ScheduleFiringOutcome as Outcome,
   type Timestamp,
 } from "@polaris/protocol";
@@ -24,29 +27,8 @@ export const emptySchedules: ScheduleBook = { schedules: new Map(), made: 0 };
 type Fields = ConstructorParameters<typeof Schedule>[0];
 
 /** A copy of `schedule` with `patch` applied. */
-export const patchSchedule = (schedule: Schedule, patch: Partial<Fields>): Schedule =>
-  new Schedule({
-    id: schedule.id,
-    shortId: schedule.shortId,
-    workspaceId: schedule.workspaceId,
-    message: schedule.message,
-    rule: schedule.rule,
-    zone: schedule.zone,
-    graceSeconds: schedule.graceSeconds,
-    endsAt: schedule.endsAt,
-    target: schedule.target,
-    creator: schedule.creator,
-    chain: schedule.chain,
-    authority: schedule.authority,
-    state: schedule.state,
-    pauseReason: schedule.pauseReason,
-    nextFiringAt: schedule.nextFiringAt,
-    lastFiring: schedule.lastFiring,
-    consecutiveFailures: schedule.consecutiveFailures,
-    createdAt: schedule.createdAt,
-    pending: schedule.pending,
-    ...patch,
-  });
+export const patchSchedule = (schedule: Fields, patch: Partial<Fields>): Schedule =>
+  new Schedule({ ...schedule, ...patch });
 
 const put = (book: ScheduleBook, schedule: Schedule, made = book.made): ScheduleBook => {
   const schedules = new Map(book.schedules);
@@ -65,38 +47,18 @@ const patch = (
   return before === undefined ? book : put(book, patchSchedule(before, change(before)));
 };
 
-interface Occurrence {
-  readonly scheduleId: ScheduleId;
-  readonly scheduledFor: Timestamp;
-  readonly manual: boolean;
-  readonly missed: number;
-  readonly nextFiringAt: Timestamp | null;
-}
-
-/**
- * A rule's own firing with nothing after it leaves an active Schedule done; "run now" never does.
- * Its outcome settles the occurrence's handoff, if it had one.
- */
 const occurred =
-  (event: Occurrence, at: Timestamp, outcome: ScheduleFiringOutcome, failures?: number) =>
-  (before: Schedule): Partial<Fields> => ({
-    pending: before.pending.filter(
-      (h) => h.scheduledFor !== event.scheduledFor || h.manual !== event.manual
-    ),
-    lastFiring: {
-      scheduledFor: event.scheduledFor,
-      at,
-      manual: event.manual,
-      missed: event.missed,
-      outcome,
-    },
-    nextFiringAt: event.nextFiringAt,
-    consecutiveFailures: failures ?? before.consecutiveFailures,
-    state:
-      before.state === "active" && !event.manual && event.nextFiringAt === null
-        ? "done"
-        : before.state,
-  });
+  (
+    event: Extract<
+      ScheduleEvent,
+      { readonly _tag: "ScheduleFired" | "ScheduleFailed" | "ScheduleSkipped" }
+    >,
+    at: Timestamp,
+    outcome: ScheduleFiringOutcome,
+    failures?: number
+  ) =>
+  (schedule: Schedule) =>
+    settleScheduleFiring(schedule, event, at, outcome, failures);
 
 const cancelled = (book: ScheduleBook, id: ScheduleId): ScheduleBook => {
   if (!book.schedules.has(id)) return book;
@@ -110,7 +72,11 @@ const cancelled = (book: ScheduleBook, id: ScheduleId): ScheduleBook => {
 export const foldSchedule = (book: ScheduleBook, event: ScheduleEvent, at: Timestamp) =>
   Match.valueTags(event, {
     ScheduleCreated: ({ schedule }) => put(book, schedule, book.made + 1),
-    ScheduleChanged: ({ schedule }) => put(book, schedule),
+    ScheduleChanged: ({ schedule }) =>
+      put(
+        book,
+        patchSchedule(schedule, carryScheduleAutomaticAt(book.schedules.get(schedule.id), schedule))
+      ),
     SchedulePaused: ({ scheduleId, reason }) =>
       patch(book, scheduleId, () => ({ state: "paused", pauseReason: reason, nextFiringAt: null })),
     ScheduleResumed: ({ scheduleId, nextFiringAt }) =>
@@ -123,13 +89,8 @@ export const foldSchedule = (book: ScheduleBook, event: ScheduleEvent, at: Times
     ScheduleCancelled: ({ scheduleId }) => cancelled(book, scheduleId),
     ScheduleHandedOff: ({ scheduleId, handoff, nextFiringAt }) =>
       patch(book, scheduleId, (before) => ({
-        pending: [
-          ...before.pending.filter(
-            (h) => h.scheduledFor !== handoff.scheduledFor || h.manual !== handoff.manual
-          ),
-          handoff,
-        ],
-        nextFiringAt,
+        pending: [...before.pending.filter((h) => !sameScheduleFiring(h, handoff)), handoff],
+        nextFiringAt: handoff.manual ? before.nextFiringAt : nextFiringAt,
       })),
     ScheduleFired: (e) =>
       patch(
@@ -138,17 +99,13 @@ export const foldSchedule = (book: ScheduleBook, event: ScheduleEvent, at: Times
         occurred(e, at, Outcome.cases.Fired.make({ sessionId: e.sessionId, turnId: e.turnId }), 0)
       ),
     ScheduleSkipped: (e) =>
-      patch(
-        book,
-        e.scheduleId,
-        occurred({ ...e, manual: false }, at, Outcome.cases.Skipped.make({ reason: e.reason }))
-      ),
+      patch(book, e.scheduleId, occurred(e, at, Outcome.cases.Skipped.make({ reason: e.reason }))),
     ScheduleFailed: (e) =>
       patch(
         book,
         e.scheduleId,
         occurred(
-          { ...e, missed: 0 },
+          e,
           at,
           Outcome.cases.Failed.make({ reason: e.reason, detail: e.detail }),
           e.consecutiveFailures

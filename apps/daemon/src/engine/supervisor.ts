@@ -3,7 +3,7 @@
  * the `HarnessEvent`s it (or a followed terminal UI) reports to domain events
  * and session machine inputs.
  */
-import { markDelivery } from "./scheduleDelivery.ts";
+import { markDelivery, markReportedStart } from "./scheduleDelivery.ts";
 import {
   ApprovalRequest,
   type Attachment,
@@ -265,6 +265,7 @@ const make = (
 
   const turnAliases = new HarnessTurnAliases<EventSource>();
 
+  const startsTurn = HarnessEvent.$is("TurnStarted");
   const isDelta = HarnessEvent.$is("ItemDelta");
   const endsTurn = HarnessEvent.$is("TurnEnded");
   const endsSubagent = HarnessEvent.$is("SubagentEnded");
@@ -310,9 +311,14 @@ const make = (
 
     const activity = rt.touchIdle(sessionId);
 
-    const processing = onHarnessEvent(sessionId, entry, canonical).pipe(
-      Effect.andThen(liveness.observe(sessionId, canonical, Date.now()))
-    );
+    const handled = onHarnessEvent(sessionId, entry, canonical);
+
+    // A native run merged into this Turn is not a receipt for the scheduled prompt.
+    const processing = (
+      startsTurn(event) && !entry.stopping
+        ? markReportedStart(rt, sessionId, event).pipe(Effect.andThen(handled))
+        : handled
+    ).pipe(Effect.andThen(liveness.observe(sessionId, canonical, Date.now())));
 
     const completed =
       endsTurn(canonical) || endsSubagent(canonical)
@@ -725,8 +731,9 @@ const make = (
             turnInput,
             delivery,
             wasLive && entry.driver.kind === "codex"
+          ).pipe(
+            Effect.flatMap((sent) => (sent ? markDelivery(rt, turn, "delivered") : Effect.void))
           );
-          yield* markDelivery(rt, turn, "delivered");
 
           return true;
         })
