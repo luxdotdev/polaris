@@ -42,7 +42,9 @@ describe("harnessHue", () => {
     expect(harnessHueToken("fx")).toBe("harnessFx");
   });
 
-  test("GitHub Copilot CLI takes its navy, named from the catalogue", () => {
+  test("GitHub Copilot CLI takes its chartreuse, named from the catalogue", () => {
+    expect(midnight.harnessCopilot).toBe("#b8d94c");
+    expect(moonlit.harnessCopilot).toBe("#b8d94c");
     expect(harnessHue("copilot")).toMatchObject({
       name: "GitHub Copilot CLI",
       handle: "@copilot",
@@ -51,6 +53,14 @@ describe("harnessHue", () => {
     expect(harnessHue("copilot").setup?.docsUrl).toContain("docs.github.com");
     expect(resolveTint("copilot")).toBe("copilot");
     expect(washVar("copilot")).toBe("var(--wash-copilot, none)");
+  });
+
+  test("Muse Code has a blue identity hue", () => {
+    expect(midnight.harnessMuse).toBe("#4c8dff");
+    expect(moonlit.harnessMuse).toBe("#4c8dff");
+    expect(harnessHue("muse").hue).toBe("muse");
+    expect(harnessHueToken("muse")).toBe("harnessMuse");
+    expect(hueVar("muse")).toBe("var(--color-harness-muse)");
   });
 
   test("an unknown kind is neutral, named by its kind", () => {

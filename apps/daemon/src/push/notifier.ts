@@ -34,6 +34,7 @@ import {
 /** What the plan reads beyond the base Host stream. */
 const PUSH_CAPABILITIES: ReadonlyArray<Capability> = [
   "session.notify",
+  "session.polaris-subagents",
   "constellation",
   "constellation.navigator",
 ];

@@ -2,17 +2,21 @@
 import {
   accessFor,
   type Actor,
+  type AgentSession,
   type Command,
   type DomainEvent,
   type GrantKind,
   PermissionMode,
   type SessionId,
+  type SessionSubagent,
   type Starter,
   type SessionState,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { Effect, Predicate } from "effect";
+import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import { navigatedLeads } from "../constellation/navigator/budget.ts";
-import type { ReadModel, SessionRecord } from "../store/model.ts";
+import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
+import { SUBAGENT_CREATION_REFUSAL } from "../subagents/admission.ts";
 
 const SETTINGS_COMMANDS = new Set(["SetModel", "SetPermissionMode", "SetResumeAtReset"]);
 
@@ -106,10 +110,144 @@ export const inStarterChain = (model: ReadModel, caller: SessionId, target: Sess
 
 const modeRank = (mode: PermissionMode) => PermissionMode.literals.indexOf(mode);
 
+export const capPermission = (mode: PermissionMode, ceiling: PermissionMode) =>
+  modeRank(mode) > modeRank(ceiling) ? ceiling : mode;
+
+export const subagentParent = (model: ReadModel, record: SessionRecord) => {
+  const link = record.session.subagent;
+
+  return link === undefined ? undefined : model.sessions.get(link.parentSessionId)?.session;
+};
+
+const parentCapRefusal = (parent: AgentSession | undefined, mode: PermissionMode) => {
+  if (parent === undefined) return "The Polaris Subagent's parent is missing.";
+
+  return capPermission(mode, parent.permissionMode) !== mode
+    ? "A Polaris Subagent can't run above its parent's permission mode."
+    : null;
+};
+
+export const subagentModeRefusal = (
+  model: ReadModel,
+  record: SessionRecord,
+  mode: PermissionMode
+) =>
+  record.session.subagent === undefined
+    ? null
+    : parentCapRefusal(subagentParent(model, record), mode);
+
+export const subagentTurnRefusal = (model: ReadModel, record: SessionRecord) => {
+  if (record.session.subagent === undefined) return null;
+
+  if (childStopPending(record)) return CHILD_STOP_PENDING;
+  const parent = subagentParent(model, record);
+
+  return parent?.state === "archived"
+    ? "The Polaris Subagent's parent was archived."
+    : parentCapRefusal(parent, record.session.permissionMode);
+};
+
+/** Only trusted Daemon dispatch code can supply this context, not a wire Command. */
+export type SubagentDispatch = { readonly start: SessionSubagent } | { readonly control: true };
+
+export type SubagentPairing = (model: ReadModel, caller: SessionId) => boolean;
+
+export const loadSubagentPairing = Effect.promise(async (): Promise<SubagentPairing> => {
+  const { pairingVisibility } = await import("../constellation/sweeps/visibility.ts");
+
+  return (model, caller) => pairingVisibility(model.constellations, caller).sides.length > 0;
+});
+
+/** The only Grant exemption for the Polaris Subagent tool; recheck against the committed model. */
+export const subagentActionRefusal = (
+  model: ReadModel,
+  caller: SessionId | undefined,
+  command: Command,
+  action: SubagentDispatch,
+  isPair: SubagentPairing | undefined
+): string | null => {
+  const parent = caller === undefined ? undefined : model.sessions.get(caller);
+
+  if (parent === undefined || parent.session.state === "archived")
+    return "This parent session has stopped or been archived.";
+
+  if (parent.session.subagent !== undefined)
+    return "A Polaris Subagent can't spawn another Polaris Subagent (depth limit 1).";
+
+  if (isPair === undefined) return "Polaris Subagent admission is unavailable.";
+
+  if (isPair(model, parent.session.id))
+    return "A pair in a running paired Sweep works alone until its review settles.";
+
+  return "start" in action
+    ? subagentStartRefusal(model, parent, command, action.start)
+    : subagentControlRefusal(model, parent.session.id, command);
+};
+
+const subagentStartRefusal = (
+  model: ReadModel,
+  parent: SessionRecord,
+  command: Command,
+  link: SessionSubagent
+) => {
+  if (
+    !Predicate.isTagged(command, "StartSession") ||
+    parent.session.id !== link.parentSessionId ||
+    command.workspaceId !== parent.session.workspaceId ||
+    command.origin != null ||
+    command.reviewSubject != null ||
+    (!Predicate.isTagged(command.placement, "InPlace") &&
+      !Predicate.isTagged(command.placement, "NewWorktree"))
+  )
+    return "A Polaris Subagent starts only in its parent's Workspace and checkout or a new Worktree.";
+
+  const turn = workingTurn(parent);
+
+  if (turn?.id !== link.parentTurnId || turn.interruptRequestedAt != null)
+    return "No active parent Turn can start a Subagent.";
+
+  if (
+    capPermission(command.permissionMode, parent.session.permissionMode) !== command.permissionMode
+  )
+    return `${command.harness} can't run this Subagent above its parent's permission mode.`;
+
+  for (const {
+    session: { subagent },
+  } of model.sessions.values()) {
+    if (subagent?.parentSessionId === link.parentSessionId && subagent.name === link.name)
+      return `A Polaris Subagent named "${link.name}" already exists under this session.`;
+  }
+
+  return null;
+};
+
+const subagentControlRefusal = (model: ReadModel, parent: SessionId, command: Command) => {
+  if (!Predicate.isTagged(command, "SendTurn") && !Predicate.isTagged(command, "Interrupt"))
+    return "This command isn't a Polaris Subagent action.";
+
+  if (Predicate.isTagged(command, "Interrupt") && command.force === true)
+    return "The Subagent tool cannot restart a Harness server.";
+
+  return model.sessions.get(command.sessionId)?.session.subagent?.parentSessionId === parent
+    ? null
+    : "A Polaris Subagent can only be controlled by its own parent.";
+};
+
 const targetOf = ({ command }: SessionAction) =>
   command !== undefined && "sessionId" in command ? command.sessionId : null;
 
-/** Refusals no Grant Approval can lift: a session never raises a permission mode past its own. */
+export const subagentCreationRefusal = (
+  model: ReadModel,
+  caller: SessionId | undefined,
+  command: Command
+): string | null =>
+  caller !== undefined &&
+  (Predicate.isTagged(command, "StartSession") || Predicate.isTagged(command, "ForkSession")) &&
+  model.sessions.get(caller)?.session.subagent !== undefined
+    ? SUBAGENT_CREATION_REFUSAL
+    : null;
+
+/** Refusals no Grant Approval can lift (ADR 0119, ADR 0143). */
 export const sessionActionRefusal = (
   model: ReadModel,
   caller: SessionId,
@@ -119,6 +257,9 @@ export const sessionActionRefusal = (
   const own = model.sessions.get(caller)?.session.permissionMode;
 
   if (input.rpc !== "dispatch" || command === undefined || own === undefined) return null;
+  const creation = subagentCreationRefusal(model, caller, command);
+
+  if (creation !== null) return creation;
 
   const mode =
     Predicate.isTagged(command, "StartSession") || Predicate.isTagged(command, "SetPermissionMode")
@@ -196,6 +337,7 @@ export const wakingBudgetRefusal = (
     record === undefined ||
     countsAsRunning(record.session.state) ||
     record.session.worker != null ||
+    record.session.subagent !== undefined ||
     navigatedLeads(model.constellations, model.sessions).has(record.session.id) ||
     !Predicate.isTagged(record.session.starter, "AgentSession")
   )
@@ -224,6 +366,7 @@ export const runningStartedBy = (
       session.id !== waking &&
       session.id !== starter &&
       session.worker == null &&
+      session.subagent === undefined &&
       !leads.has(session.id) &&
       countsAsRunning(session.state) &&
       starterChain(model, session.id).has(starter)

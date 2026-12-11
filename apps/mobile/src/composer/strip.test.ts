@@ -1,10 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { RequestId, SessionId, Subagent, SubagentId, TurnId } from "@polaris/protocol";
+import {
+  RequestId,
+  SessionId,
+  Subagent,
+  SubagentId,
+  SubagentSource,
+  TurnId,
+} from "@polaris/protocol";
 import { request } from "../thread/daemon.testing.ts";
-import { stripOf } from "./strip.ts";
+import { computerUseView } from "../computerUse/approval.ts";
+import { questionLead, stripOf, type StripNotice } from "./strip.ts";
 
-const helper = (id: string) =>
+const helper = (id: string, source: SubagentSource = SubagentSource.cases.Harness.make({})) =>
   new Subagent({
+    source,
     id: SubagentId.make(id),
     sessionId: SessionId.make("s-1"),
     turnId: TurnId.make("t-1"),
@@ -54,6 +63,36 @@ describe("the composer's notice strip", () => {
     });
 
     expect(strip?.notice).toMatchObject({ headline: "A subagent wants to run", moon: 1 });
+  });
+
+  test("a Polaris Subagent's request names it and finds its moon by its session, in its own hue", () => {
+    const neon = helper(
+      "p",
+      SubagentSource.cases.Polaris.make({
+        sessionId: SessionId.make("child"),
+        name: "neon",
+        harness: "antigravity",
+      })
+    );
+
+    const strip = stripOf({
+      requests: [
+        request({
+          kind: "command",
+          detail: "ls",
+          subagent: { sessionId: SessionId.make("child"), name: "neon" },
+        }),
+      ],
+      working: true,
+      harness: "Claude Code",
+      subagents: [helper("a"), neon],
+    });
+
+    expect(strip?.notice).toMatchObject({
+      headline: "neon wants to run",
+      moon: 1,
+      moonHarness: "antigravity",
+    });
   });
 
   test("the lead's own request names the Harness, with no moon", () => {
@@ -124,6 +163,18 @@ describe("a Secret Request in the strip", () => {
     expect(strip?.notice).toMatchObject({ kind: "secret", headline: "Codex asks for a secret" });
   });
 
+  test("a Polaris Subagent's card names it", () => {
+    const asked = request({
+      kind: "secret",
+      title: "Tailscale auth key",
+      subagent: { sessionId: SessionId.make("child"), name: "neon" },
+    });
+
+    const strip = stripOf({ requests: [asked], working: true, harness: "Codex" });
+
+    expect(strip?.notice).toMatchObject({ kind: "secret", headline: "neon asks for a secret" });
+  });
+
   test("once it ends, says how above Working, and alone once the Turn rests", () => {
     const settled = { request: secret, outcome: "saved" as const };
 
@@ -145,5 +196,35 @@ describe("a Secret Request in the strip", () => {
     expect(stripOf({ requests: [next], working: false, harness: "Codex", settled })?.settled).toBe(
       null
     );
+  });
+});
+
+describe("a Subagent's question and computer use name it, never the lead's Harness", () => {
+  const neon = { sessionId: SessionId.make("child"), name: "neon" };
+
+  const noticeOf = (fields: Parameters<typeof request>[0]): StripNotice | null | undefined =>
+    stripOf({ requests: [request(fields)], working: true, harness: "Claude Code" })?.notice;
+
+  const leadOf = (notice: StripNotice | null | undefined, header: string) =>
+    notice?.kind === "question" ? questionLead(header, notice.child) : null;
+
+  test.each([
+    [{ subagent: neon }, "", "neon asks · "],
+    [{ subagent: neon }, "Tokenizer", "neon · Tokenizer · "],
+    [{ subagentId: SubagentId.make("b") }, "", "A subagent asks · "],
+    [{}, "", "Asks · "],
+    [{}, "Tokenizer", "Tokenizer · "],
+  ])("question %j with header %j leads with %j", (fields, header, lead) => {
+    expect(leadOf(noticeOf({ kind: "question", ...fields }), header)).toBe(lead);
+  });
+
+  test.each([
+    [{ subagent: neon }, "neon · on Studio"],
+    [{}, "Claude Code · on Studio"],
+  ])("computer use %j says who: %j", (fields, who) => {
+    const notice = noticeOf({ kind: "headed-input", ...fields });
+    const asker = notice?.kind === "approval" ? notice.asker : "";
+
+    expect(computerUseView(request({ kind: "headed-input" }), asker, "Studio").who).toBe(who);
   });
 });

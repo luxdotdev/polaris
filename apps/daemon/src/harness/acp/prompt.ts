@@ -3,7 +3,13 @@ import type { Attachment } from "@polaris/protocol";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Effect } from "effect";
+import type { HarnessError } from "../HarnessDriver.ts";
+import { AgentDisconnected } from "./AgentConnection.ts";
 import type * as P from "./protocol.ts";
+
+/** Lost transport is reported by Exited; it cannot attest that the agent finished the Turn. */
+export const promptFailure = (error: HarnessError) =>
+  error instanceof AgentDisconnected ? null : { status: "failed" as const, error: error.message };
 
 /** A larger image goes as a link: one JSON-RPC line would carry it base64-encoded. */
 export const MAX_INLINE_IMAGE_BYTES = 20 * 1024 * 1024;

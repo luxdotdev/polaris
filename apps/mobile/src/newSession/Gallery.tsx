@@ -1,7 +1,7 @@
 /**
  * A development screen of a new session's states from fixtures, for screenshots: launch a
  * development build with `-polarisDevNewSession <ao|aq|ar|as>` (and `-polarisDevTheme`,
- * `-polarisDevData worst` for break-ui's hosts).
+ * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` for Muse setup).
  */
 import {
   HarnessAvailability,
@@ -132,8 +132,37 @@ const WORST: ReadonlyArray<SheetHost> = [
 ];
 
 const DEV_DATA = __DEV__
-  ? launchArgument("polarisDevData", Schema.is(Schema.Literal("worst")))
+  ? launchArgument(
+      "polarisDevData",
+      Schema.is(Schema.Literals(["worst", "muse-install", "muse-update"]))
+    )
   : null;
+
+const MUSE_HOST: SheetHost = {
+  ...RPI,
+  hostName: "Cedar VM",
+  homeDir: "/home/demo",
+  workspaces: [workspace("sample", "/home/demo/sample")],
+  sessions: [],
+};
+
+const museSetup = (state: GalleryState): HostHarnesses | null => {
+  if (state !== "ar" || (DEV_DATA !== "muse-install" && DEV_DATA !== "muse-update")) return null;
+
+  const outdated = DEV_DATA === "muse-update";
+
+  return HostHarnesses.make({
+    harnesses: [
+      availability(
+        "muse",
+        outdated ? "outdated" : "not-installed",
+        outdated ? "1.4.27" : null,
+        "1.4.28"
+      ),
+    ],
+    checkedAt: "2026-10-29T09:00:00Z",
+  });
+};
 
 /** In AR, the long-named host was the last used and has nothing ready (the Pi's harnesses). */
 const SWAPPED = new Map([
@@ -158,12 +187,17 @@ const HOSTS: Readonly<Record<GalleryState, ReadonlyArray<SheetHost>>> = {
   as: [],
 };
 
-const availability = (harness: string, status: HarnessStatus, version: string | null) =>
+const availability = (
+  harness: string,
+  status: HarnessStatus,
+  version: string | null,
+  minVersion = "2.1.0"
+) =>
   HarnessAvailability.make({
     harness,
     status,
     version,
-    minVersion: "2.1.0",
+    minVersion,
     olderThanTested: null,
     signInKind: null,
     detail: null,
@@ -184,7 +218,8 @@ const NONE = HostHarnesses.make({
 });
 
 const api = (state: GalleryState): NewSessionApi => ({
-  availability: (hostId) => Promise.resolve(state === "ar" && hostId === "rpi" ? NONE : READY),
+  availability: (hostId) =>
+    Promise.resolve(state === "ar" && hostId === "rpi" ? (museSetup(state) ?? NONE) : READY),
   models: (_, harness) =>
     Promise.resolve(
       HarnessModels.make({
@@ -231,7 +266,13 @@ const Started = () => {
 export const NewSessionGallery = () => {
   const { setTheme } = useTheme();
   const state: GalleryState = STATE ?? "ao";
-  const hosts = DEV_DATA === "worst" && state !== "as" ? worstHosts(state) : HOSTS[state];
+
+  const [hosts] = useState(() => {
+    if (museSetup(state) !== null) return [MUSE_HOST];
+
+    return DEV_DATA === "worst" && state !== "as" ? worstHosts(state) : HOSTS[state];
+  });
+
   const [fake] = useState(() => api(state));
   const [placing, setPlacing] = useState(false);
 

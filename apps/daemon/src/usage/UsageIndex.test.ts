@@ -237,6 +237,61 @@ describe("UsageIndex", () => {
     ]);
   });
 
+  test("usage.query links Muse's per-call tokens and ignores attribution, echo and replay", async () => {
+    const native = "01a25c89-e013-76b2-a43a-4f4f4bcf04d5";
+    const echo = "01a25c86-c4be-7630-876a-b2a671125434";
+    const { host, run, dbPath } = setup([{ harness: "muse", native, sessionId: session }]);
+
+    const log = (id: string) =>
+      join(
+        host.home,
+        ".local",
+        "share",
+        "muse",
+        "sessions",
+        "2026",
+        "12",
+        "09",
+        id,
+        "session.jsonl"
+      );
+
+    const [attribution = "", call = "", echoAttribution = "", echoCall = ""] = (
+      await Bun.file(join(import.meta.dir, "fixtures", "muse-session.jsonl")).text()
+    ).split("\n");
+
+    host.appendText(log(native), attribution);
+    host.appendText(log(echo), `${echoAttribution}\n${echoCall}`);
+
+    await run(() =>
+      Effect.gen(function* () {
+        const client = yield* usageUserClient;
+
+        const query = {
+          from: "2026-12-09T00:00:00Z",
+          to: "2026-12-10T00:00:00Z",
+          harness: "muse",
+          sessionId: null,
+        };
+
+        expect((yield* client["usage.query"](query)).buckets).toEqual([]);
+        yield* Effect.sync(() => host.appendText(log(native), `${call}\n${call}`));
+        const index = yield* UsageIndex;
+        yield* index.refresh();
+        const report = yield* client["usage.query"](query);
+        expect(report.buckets).toMatchObject([
+          {
+            harness: "muse",
+            sessionId: session,
+            model: "fixture-model",
+            tokens: { input: 70, cacheRead: 30, cacheWrite: 0, output: 20, reasoning: 5 },
+          },
+        ]);
+      })
+    );
+    expect(rowsIn(dbPath)).toBe(1);
+  });
+
   test("filters by hour range, Harness and Agent Session", async () => {
     const { host, transcript, run } = setup([
       { harness: "claude", native: "n1", sessionId: session },

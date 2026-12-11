@@ -23,6 +23,7 @@ import {
   PixelPolarisIcon,
   PlugIcon,
   ServerIcon,
+  TerminalIcon,
   UsersIcon,
 } from "@polaris/ui";
 import { type ReactNode, useEffect } from "react";
@@ -50,8 +51,10 @@ import { HarnessesPage } from "./HarnessesPage.tsx";
 import { ReviewerPage } from "./ReviewerPage.tsx";
 import { SessionsPage } from "./SessionsPage.tsx";
 import { EditorPage } from "./EditorPage.tsx";
+import { TerminalPage } from "./TerminalPage.tsx";
 import { TracesPage, WaterfallGlyph } from "./TracesPage.tsx";
 import { UsagePage } from "./UsagePage.tsx";
+import { TelemetryPage } from "../telemetry/TelemetryPage.tsx";
 import { VoicePage } from "./VoicePage.tsx";
 import { WorkspacesPage } from "./WorkspacesPage.tsx";
 import { ConstellationsPage } from "./ConstellationsPage.tsx";
@@ -92,7 +95,9 @@ const ICONS: Readonly<Record<SettingsSection, ReactNode>> = {
   sessions: <BranchIcon />,
   workspaces: <FolderIcon />,
   editor: <CommandIcon />,
+  terminal: <TerminalIcon />,
   traces: <WaterfallGlyph />,
+  telemetry: <ChartColumnIcon />,
   harnesses: <GridIcon />,
   memory: <FolderIcon />,
   constellations: <ConstellationMark size={16} className="opacity-90" />,
@@ -286,8 +291,12 @@ const Page = ({ route }: { readonly route: SettingsRoute }) => {
       return <WorkspacesPage />;
     case "editor":
       return <EditorPage />;
+    case "terminal":
+      return <TerminalPage />;
     case "traces":
       return <TracesPage />;
+    case "telemetry":
+      return <TelemetryPage />;
     case "memory":
       return <MemoryPage />;
     case "harnesses":

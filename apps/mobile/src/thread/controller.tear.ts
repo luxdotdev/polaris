@@ -29,6 +29,7 @@ import {
   turn,
 } from "./daemon.testing.ts";
 import { MISSED_STEER } from "./outbox.ts";
+import { requestKey } from "./requests.ts";
 import { daemonThreadSource } from "./source.ts";
 
 type Act =
@@ -92,6 +93,10 @@ interface ThreadHarness {
 
 const SECRET_REQ_ID = RequestId.make("req-secret-1");
 
+const SECRET_REQ = { id: SECRET_REQ_ID, sessionId };
+
+const SECRET_KEY = requestKey(SECRET_REQ);
+
 const commandText = (command: Command): string | null => {
   if (Predicate.isTagged(command, "SendTurn")) return command.prompt;
 
@@ -133,7 +138,7 @@ const recordDroppedFollowUps = (h: ThreadHarness, s: ThreadState): void => {
 const recordPostStep = (h: ThreadHarness): void => {
   const s = h.thread.get();
 
-  if (h.activeRequestOps > 0 && !s.answering.includes(SECRET_REQ_ID)) h.clearedWhileInflight = true;
+  if (h.activeRequestOps > 0 && !s.answering.includes(SECRET_KEY)) h.clearedWhileInflight = true;
 
   for (const e of s.sends)
     if (e.status === "failed" && e.error === droppedSend("test-host"))
@@ -281,7 +286,7 @@ const observeHarness = (h: ThreadHarness): Snap => {
     answeringCount: s.answering.length,
     duplicateAnsweringSeen: h.duplicateAnsweringSeen,
     clearedWhileInflight:
-      h.clearedWhileInflight || (h.activeRequestOps > 0 && !s.answering.includes(SECRET_REQ_ID)),
+      h.clearedWhileInflight || (h.activeRequestOps > 0 && !s.answering.includes(SECRET_KEY)),
     messages,
   };
 };
@@ -417,8 +422,8 @@ const runSecretAction = async (
 
   const run =
     op === "respond"
-      ? () => h.thread.respond(SECRET_REQ_ID, ApprovalDecision.cases.Deny.make({ reason: null }))
-      : () => h.thread.provideSecret(SECRET_REQ_ID, "secret-token-1");
+      ? () => h.thread.respond(SECRET_REQ, ApprovalDecision.cases.Deny.make({ reason: null }))
+      : () => h.thread.provideSecret(SECRET_REQ, "secret-token-1");
 
   h.activeRequestOps += 1;
 

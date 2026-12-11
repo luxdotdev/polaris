@@ -15,22 +15,14 @@ import {
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
-import {
-  type Cause,
-  Data,
-  Deferred,
-  Effect,
-  Option,
-  Queue,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
+import { type Cause, Data, Deferred, Effect, Queue, Schema, type Scope, Stream } from "effect";
 import {
   type HarnessError,
   HarnessEvent,
+  unsubmitted,
   type HarnessSession,
   type OpenOptions,
+  type TurnDelivery,
   type TurnInput,
 } from "../HarnessDriver.ts";
 import { readInlineTexts } from "../inlineText.ts";
@@ -44,8 +36,23 @@ import {
 } from "./planLimits.ts";
 import { policyFor, toPlanItem, toTurnItem, turnInput, userMessageText } from "./mapping.ts";
 import * as P from "./protocol.ts";
+import {
+  decodeInitialize,
+  decodeThread,
+  decodeTurnStart,
+  decodeReviewStart,
+  decodeTurnStarted,
+  decodeTurnCompleted,
+  decodeItem,
+  decodeDelta,
+  decodePlan,
+  decodeTokenUsage,
+  decodeResolved,
+  decodeError,
+  decodeName,
+} from "./decoders.ts";
 import { type ApprovalPrompt, approvalPrompts } from "./approvalPrompts.ts";
-import { codexError, Incoming, type RpcConnection } from "./RpcConnection.ts";
+import { codexError, Incoming } from "./RpcConnection.ts";
 import { ReasoningTimes } from "./reasoning.ts";
 import { CodexProcesses, terminateProcess } from "./processes.ts";
 import { CodexCompaction } from "./compaction.ts";
@@ -70,7 +77,7 @@ import { logStart } from "../startLog.ts";
 import { sessionTraceEnvironment } from "../../traces/environment.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { codexToolServers } from "./toolServers.ts";
-import { type Chosen, TurnStartGuard, turnStartParams } from "./turnStart.ts";
+import { beforeTurnDelivery, type Chosen, TurnStartGuard, turnStartParams } from "./turnStart.ts";
 import { isSignInRefused } from "./signIn.ts";
 
 export interface SessionConfig extends ToolServers {
@@ -80,6 +87,10 @@ export interface SessionConfig extends ToolServers {
   /** Where the account's Plan Limits go; null, they aren't read. */
   readonly planLimits: CodexPlanLimits | null;
 }
+
+type LocalTurn = { readonly turnId: TurnId; readonly prompt: string };
+
+type TurnStartInput = Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">;
 
 type PendingRequest = Data.TaggedEnum<{
   Rpc: {
@@ -96,38 +107,6 @@ const isRpc = PendingRequest.$is("Rpc");
 
 /** Hoisted: the taggedEnum accessor builds a new constructor on every property read. */
 const { ItemDelta } = HarnessEvent;
-
-const decode = <S extends Schema.Decoder<unknown>>(schema: S) => {
-  const decodeOption = Schema.decodeUnknownOption(schema);
-
-  return (input: P.RpcPayload): S["Type"] | null => Option.getOrNull(decodeOption(input));
-};
-
-const decodeInitialize = decode(P.InitializeResponse);
-
-const decodeThread = decode(P.ThreadResponse);
-
-const decodeTurnStart = decode(P.TurnStartResponse);
-
-const decodeReviewStart = decode(P.ReviewStartResponse);
-
-const decodeTurnStarted = decode(P.TurnStartedNotification);
-
-const decodeTurnCompleted = decode(P.TurnCompletedNotification);
-
-const decodeItem = decode(P.ItemNotification);
-
-const decodeDelta = decode(P.DeltaNotification);
-
-const decodePlan = decode(P.TurnPlanUpdatedNotification);
-
-const decodeTokenUsage = decode(P.ThreadTokenUsageUpdatedNotification);
-
-const decodeResolved = decode(P.ServerRequestResolvedNotification);
-
-const decodeError = decode(P.ErrorNotification);
-
-const decodeName = decode(P.ThreadNameUpdatedNotification);
 
 const newTurnId = () => TurnId.make(crypto.randomUUID());
 
@@ -162,7 +141,7 @@ export const openSession = (
     };
 
     yield* logStart(options.sessionId, `connecting to the Codex app-server (${config.codexPath})`);
-    const conn: RpcConnection = yield* config.appServer.connect;
+    const conn = yield* config.appServer.connect;
     const daybreak = daybreakSession(options.model);
     const startup = startupMemory(options);
 
@@ -289,7 +268,7 @@ export const openSession = (
     const reasoning = new ReasoningTimes();
     let activeCodexTurn: string | null = null;
     /** A Turn Polaris is starting (`turn/start` in flight), with the prompt it sent. */
-    let pendingLocalTurn: { readonly turnId: TurnId; readonly prompt: string } | null = null;
+    let pendingLocalTurn: LocalTurn | null = null;
     const endedTurns = new Set<string>();
     /** A review's Codex turn: Codex runs it under a second turn id, whose events join it. */
     let reviewTurn: string | null = null;
@@ -745,12 +724,14 @@ export const openSession = (
     };
 
     /** `/compact` and `/review` (`slash.ts`): Codex's own calls, each running as a Turn. */
-    const startHarnessCall = (turnId: TurnId, prompt: string, call: HarnessCall) =>
+    const startHarnessCall = (turn: LocalTurn, call: HarnessCall, delivery?: TurnDelivery) =>
       Effect.gen(function* () {
+        const { turnId, prompt } = turn;
         compaction.request(call.method === "thread/compact/start");
         pendingLocalTurn = { turnId, prompt };
 
-        const result = yield* conn.request(call.method, call.params).pipe(
+        const result = yield* beforeTurnDelivery(delivery).pipe(
+          Effect.andThen(conn.request(call.method, call.params)),
           Effect.onError(() =>
             Effect.sync(() => {
               releasePending(turnId);
@@ -777,15 +758,12 @@ export const openSession = (
     const busy = () => activeCodexTurn !== null || pendingLocalTurn !== null;
 
     const alreadyInProgress = () =>
-      codexError("A Turn is already in progress; steer or interrupt it");
+      unsubmitted(codexError("A Turn is already in progress; steer or interrupt it"));
 
     const startBase = { threadId, readOnly: options.readOnly };
 
     /** Starts a Turn with the Model and effort captured for it, whatever later Turns ask for. */
-    const startTurn = (
-      turn: Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">,
-      pick: Chosen
-    ) =>
+    const startTurn = (turn: TurnStartInput, pick: Chosen, delivery?: TurnDelivery) =>
       Effect.gen(function* () {
         const { turnId, prompt, attachments, admitsStartupMemory } = turn;
 
@@ -795,13 +773,17 @@ export const openSession = (
         const mode = permissionMode;
         const readMemory = memory.take(turnId, admitsStartupMemory);
         const model = pick.model ?? modelNow;
-        const cyberAccessProgram = yield* daybreak.programFor(model);
-        yield* collaboration.apply(mode, model, pick.effort);
+
+        const cyberAccessProgram = yield* daybreak
+          .programFor(model)
+          .pipe(Effect.mapError(unsubmitted));
+
+        yield* collaboration.apply(mode, model, pick.effort).pipe(Effect.mapError(unsubmitted));
         const call = harnessCallOf(prompt, threadId);
 
         // A Turn started elsewhere (the TUI) while this one was being prepared wins.
         if (call !== null)
-          return yield* busy() ? alreadyInProgress() : startHarnessCall(turnId, prompt, call);
+          return yield* busy() ? alreadyInProgress() : startHarnessCall(turn, call, delivery);
         const input = turnInput(prompt, attachments, yield* readInlineTexts(attachments));
 
         const req = turnStartParams(startBase, {
@@ -816,7 +798,8 @@ export const openSession = (
         if (busy()) return yield* alreadyInProgress();
         pendingLocalTurn = { turnId, prompt };
 
-        const result = yield* requestCompat(conn, "turn/start", sent, req.older).pipe(
+        const result = yield* beforeTurnDelivery(delivery).pipe(
+          Effect.andThen(requestCompat(conn, "turn/start", sent, req.older)),
           Effect.ensuring(Effect.sync(() => releasePending(turnId)))
         );
 
@@ -849,12 +832,12 @@ export const openSession = (
 
     const session: HarnessSession = {
       events: Stream.fromQueue(events),
-      sendTurn: (input: TurnInput) =>
-        startTurn(input, {
-          model: input.model,
-          effort: input.effort,
-          serviceTier: input.serviceTier ?? null,
-        }),
+      sendTurn: (input, delivery) =>
+        startTurn(
+          input,
+          { model: input.model, effort: input.effort, serviceTier: input.serviceTier ?? null },
+          delivery
+        ),
       steer: steerText,
       stopBackground: (taskIds) =>
         Effect.forEach(
@@ -875,7 +858,8 @@ export const openSession = (
               .pipe(Effect.asVoid)
       ),
       // Closing only unsubscribes: app-server has no request that ends one thread (README.md).
-      stopsOnClose: Effect.succeed(false),
+      restartServer: () => conn.restartServer,
+      closeIfExclusive: () => Effect.succeed(false),
       respond: (requestId, decision) =>
         Effect.gen(function* () {
           const request = pending.get(requestId);

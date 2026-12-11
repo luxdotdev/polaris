@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ApprovalDecision,
+  ApprovalRequest,
   ConstellationId,
   DomainEvent,
   HostStreamItem,
   ReviewCheckout,
   ReviewCheckoutId,
   ReviewSubject,
+  SessionId,
   SessionSummary,
+  sessionNeedsYou,
   SuggestedReply,
   Turn,
   TurnId,
@@ -75,6 +79,62 @@ const reviewCheckout = (state: ReviewCheckout["state"]) =>
   });
 
 describe("host model", () => {
+  test("a hidden Polaris Subagent's live Approval puts its parent in Needs You", () => {
+    const child = SessionId.make("child");
+
+    const request = ApprovalRequest.make({
+      id: approval.id,
+      turnId: approval.turnId,
+      openedAt: approval.openedAt,
+      title: "Check fixtures?",
+      options: [],
+      detail: null,
+      sessionId: child,
+      kind: "question",
+      subagent: { sessionId: child, name: "fixtures" },
+    });
+
+    const opened = applyHostItems(
+      emptyHostModel,
+      cloned([
+        snapshot,
+        H.Event.make({
+          envelope: envelope(4, E.ApprovalRequested.make({ request })),
+          approvalSessionId: sessionId,
+        }),
+      ])
+    );
+
+    const parent = opened.sessions.get(sessionId)!;
+
+    expect([...opened.sessions.keys()]).toEqual([sessionId]);
+    expect(parent.pendingApprovals).toEqual([request]);
+    expect(sessionNeedsYou({ ...parent, quietLead: true })).toBe(true);
+
+    const closed = applyHostItems(
+      opened,
+      cloned([
+        H.Event.make({
+          envelope: envelope(
+            5,
+            E.ApprovalResolved.make({
+              sessionId: child,
+              requestId: request.id,
+              resolvedBy: "Phone",
+              decision: ApprovalDecision.cases.Answer.make({ text: "Continue" }),
+            })
+          ),
+          approvalSessionId: sessionId,
+        }),
+      ])
+    );
+
+    const answered = closed.sessions.get(sessionId)!;
+
+    expect(answered.pendingApprovals).toEqual([]);
+    expect(answered.resolved?.[0]?.request.sessionId).toBe(child);
+  });
+
   test("Review Checkouts arrive in the Snapshot and follow their events", () => {
     const withCheckout = H.Snapshot.make({
       ...snapshot,
@@ -288,32 +348,51 @@ describe("host model", () => {
     });
   });
 
-  test("a Turn Polaris started for a Constellation is the session's user Turn, as the Daemon counts it", () => {
-    const digest = turnWith({
-      id: TurnId.make("t-digest"),
-      index: 1,
-      prompt: "A1 claimed",
-      trigger: TurnTrigger.cases.ConstellationDigest.make({
-        constellationId: ConstellationId.make("c1"),
+  const polarisTurns = [
+    [
+      "a Constellation's digest",
+      TurnTrigger.cases.ConstellationDigest.make({ constellationId: ConstellationId.make("c1") }),
+      "A1 claimed",
+    ],
+    [
+      "Polaris Subagent reports",
+      TurnTrigger.cases.SubagentsReported.make({
+        reports: [{ sessionId: SessionId.make("s-neon"), name: "neon", turnId: TurnId.make("tn") }],
       }),
-      startedAt: "2026-10-19T09:40:00.000Z",
-    });
+      "neon reported: the parser is split",
+    ],
+  ] as const;
 
-    const model = applyHostItems(
-      emptyHostModel,
-      cloned([
-        snapshot,
-        event(4, E.TurnStarted.make({ turn })),
-        event(5, E.TurnStarted.make({ turn: digest })),
-      ])
-    );
+  test.each(polarisTurns)(
+    "a Turn Polaris started for %s is the session's user Turn, as the Daemon counts it, but its prompt isn't the user's",
+    (_label, trigger, prompt) => {
+      const authored = turnWith({
+        id: TurnId.make("t-polaris"),
+        index: 1,
+        prompt,
+        trigger,
+        startedAt: "2026-10-19T09:40:00.000Z",
+      });
 
-    expect(model.sessions.get(sessionId)?.userTurn).toEqual({
-      id: digest.id,
-      startedAt: digest.startedAt,
-      prompt: "A1 claimed",
-    });
-  });
+      const model = applyHostItems(
+        emptyHostModel,
+        cloned([
+          snapshot,
+          event(4, E.TurnStarted.make({ turn })),
+          event(5, E.TurnStarted.make({ turn: authored })),
+        ])
+      );
+
+      const entry = model.sessions.get(sessionId);
+
+      expect(entry?.userTurn).toEqual({
+        id: authored.id,
+        startedAt: authored.startedAt,
+        prompt: "count to three",
+      });
+      expect(entry?.lastTurnPreview).toBe("count to three");
+    }
+  );
 
   test("idle compaction's Turn leaves the session's last prompt, user Turn and reply as they were", () => {
     const answered = turnWith({

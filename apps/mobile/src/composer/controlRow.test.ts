@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { ContextUsage, SessionId, Subagent, SubagentId, TurnId } from "@polaris/protocol";
+import {
+  ContextUsage,
+  SessionId,
+  Subagent,
+  SubagentId,
+  SubagentSource,
+  TurnId,
+} from "@polaris/protocol";
 import {
   contextRing,
   fitControlRow,
@@ -10,8 +17,13 @@ import {
   STOP_GRACE_MS,
 } from "./controlRow.ts";
 
-const helper = (id: string, status: Subagent["status"]) =>
+const helper = (
+  id: string,
+  status: Subagent["status"],
+  source: SubagentSource = SubagentSource.cases.Harness.make({})
+) =>
   new Subagent({
+    source,
     id: SubagentId.make(id),
     sessionId: SessionId.make("s-1"),
     turnId: TurnId.make("t-1"),
@@ -40,10 +52,22 @@ describe("subagent moons", () => {
 
     expect(moons.running).toBe(4);
     expect(moons.moons).toEqual([
-      { id: "b", index: 1 },
-      { id: "c", index: 2 },
-      { id: "e", index: 4 },
+      { id: "b", index: 1, harness: null },
+      { id: "c", index: 2, harness: null },
+      { id: "e", index: 4, harness: null },
     ]);
+  });
+
+  test("a Polaris Subagent's moon takes its own Harness's hue, a Harness's its parent's", () => {
+    const neon = SubagentSource.cases.Polaris.make({
+      sessionId: SessionId.make("child"),
+      name: "neon",
+      harness: "antigravity",
+    });
+
+    const moons = moonsOf([helper("a", "working"), helper("b", "working", neon)]);
+
+    expect(moons.moons.map((moon) => moon.harness)).toEqual([null, "antigravity"]);
   });
 });
 

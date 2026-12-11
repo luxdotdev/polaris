@@ -162,7 +162,7 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
   const model = yield* ports.store.model;
 
   const sessions = [...model.sessions.values()].flatMap(({ session }) =>
-    ports.store.memoryPrivacy.exposed(session.id) ? [] : [session]
+    session.subagent !== undefined || ports.store.memoryPrivacy.exposed(session.id) ? [] : [session]
   );
 
   const lastUsed = new Map<string, string>();

@@ -104,6 +104,12 @@ switch (command) {
     break;
   }
 
+  case "mcp-stdio": {
+    const { runMcpStdio } = await import("./harness/acp/stdioLaunch.ts");
+    process.exit(await runMcpStdio(args[0]));
+    break;
+  }
+
   case "mcp-gateway": {
     const { runMcpGateway } = await import("./cli/mcpGateway/index.ts");
     process.exit(await runMcpGateway(args));

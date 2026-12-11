@@ -167,10 +167,12 @@ const patch =
   (entry) => ({ ...entry, session: { ...entry.session, ...fields } });
 
 const withoutRequest =
-  (requestId: string): SessionChange =>
+  (sessionId: string, requestId: string): SessionChange =>
   (entry) => ({
     ...entry,
-    pendingApprovals: entry.pendingApprovals.filter((r) => r.id !== requestId),
+    pendingApprovals: entry.pendingApprovals.filter(
+      (r) => r.id !== requestId || r.sessionId !== sessionId
+    ),
   });
 
 type Fold = (model: HostModel, at: string) => HostModel;
@@ -211,17 +213,25 @@ const onCompactionTurn = (turn: TurnFacts) =>
     },
   }));
 
+/** The user's own prompt; a Turn Polaris or the Harness started (any trigger) keeps the last one. */
+const promptPreview = <K extends string | null>(turn: TurnFacts, kept: K): string | K =>
+  turn.trigger == null ? turn.prompt.slice(0, 140) : kept;
+
 const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean, quietNavigator: boolean) =>
   onSession(turn.sessionId, (entry) => ({
     ...entry,
-    lastTurnPreview: turn.prompt.slice(0, 140),
+    lastTurnPreview: promptPreview(turn, entry.lastTurnPreview),
     lastTurnId: turn.id,
     watchTurn: watchTriggered(turn.trigger),
     quietTurnEnd:
       ended &&
       (quietNavigator || !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger))),
     userTurn: !harnessTriggered(turn.trigger)
-      ? { id: turn.id, startedAt: turn.startedAt, prompt: turn.prompt.slice(0, 140) }
+      ? {
+          id: turn.id,
+          startedAt: turn.startedAt,
+          prompt: promptPreview(turn, entry.userTurn?.prompt ?? ""),
+        }
       : entry.userTurn,
     session: {
       ...entry.session,
@@ -300,7 +310,7 @@ const withCheckout =
     reviewCheckouts: withEntry(model.reviewCheckouts, checkoutId, checkout),
   });
 
-const fold = (event: DomainEvent, tracksUnseen: boolean): Fold =>
+const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: string): Fold =>
   Match.value(event).pipe(
     Match.tagsExhaustive({
       // Constellation events are projected in their own view.
@@ -437,6 +447,8 @@ const fold = (event: DomainEvent, tracksUnseen: boolean): Fold =>
         onSession(sessionId, patch({ worktreeSetup: setup })),
       SessionContextUsed: ({ sessionId, usage }) =>
         onSession(sessionId, patch({ contextUsage: usage })),
+      // Child Stops belong to the child session stream, not its parent's Host row.
+      SessionChildStopChanged: () => unchanged,
       SessionBackgroundTasksChanged: ({ sessionId, tasks, reportsPending }) =>
         onSession(
           sessionId,
@@ -463,8 +475,16 @@ const fold = (event: DomainEvent, tracksUnseen: boolean): Fold =>
       InterruptRequested: () => unchanged,
       InterruptUnconfirmed: () => unchanged,
       TurnItemCompleted: () => unchanged,
-      SubagentStarted: () => unchanged,
-      SubagentEnded: () => unchanged,
+      SubagentStarted: ({ subagent }) =>
+        onSession(subagent.sessionId, (entry) => ({
+          ...entry,
+          subagents: [...entry.subagents.filter((r) => r.id !== subagent.id), subagent],
+        })),
+      SubagentEnded: ({ subagent }) =>
+        onSession(subagent.sessionId, (entry) => ({
+          ...entry,
+          subagents: entry.subagents.filter((r) => r.id !== subagent.id),
+        })),
       CheckpointRecorded: () => unchanged,
       TurnsAccepted: ({ sessionId, throughIndex, throughUserTurn }) =>
         onSession(
@@ -516,20 +536,26 @@ const fold = (event: DomainEvent, tracksUnseen: boolean): Fold =>
           ? onSession(sessionId, (entry) => ({ ...entry, lastQueueDrop: { turnId, reason } }))
           : unchanged,
       ApprovalRequested: ({ request }) =>
-        onSession(request.sessionId, (entry) => ({
+        onSession(approvalSessionId ?? request.sessionId, (entry) => ({
           ...entry,
-          pendingApprovals: [...withoutRequest(request.id)(entry).pendingApprovals, request],
+          pendingApprovals: [
+            ...withoutRequest(request.sessionId, request.id)(entry).pendingApprovals,
+            request,
+          ],
         })),
       ApprovalResolved:
         ({ sessionId, requestId, resolvedBy, decision, actor }): Fold =>
         (m, at) =>
           updateSession({
             model: m,
-            sessionId,
+            sessionId: approvalSessionId ?? sessionId,
             at,
             change: (entry) => {
-              const request = entry.pendingApprovals.find((r) => r.id === requestId);
-              const next = withoutRequest(requestId)(entry);
+              const request = entry.pendingApprovals.find(
+                (r) => r.id === requestId && r.sessionId === sessionId
+              );
+
+              const next = withoutRequest(sessionId, requestId)(entry);
 
               if (request === undefined) return next;
 
@@ -545,7 +571,7 @@ const fold = (event: DomainEvent, tracksUnseen: boolean): Fold =>
             },
           }),
       ApprovalWithdrawn: ({ sessionId, requestId }) =>
-        onSession(sessionId, withoutRequest(requestId)),
+        onSession(approvalSessionId ?? sessionId, withoutRequest(sessionId, requestId)),
     })
   );
 
@@ -568,14 +594,15 @@ export type HostCapabilities = ReadonlyArray<Capability>;
 export const applyEnvelope = (
   model: HostModel,
   envelope: EventEnvelope,
-  capabilities: HostCapabilities = []
+  capabilities: HostCapabilities = [],
+  approvalSessionId?: string
 ): HostModel => {
   // Resumed feeds never repeat a sequence; this guards a replayed cache.
   if (envelope.sequence <= model.sequence) return model;
   const tracksUnseen = capabilities.includes("session.unseen");
 
   const folded = {
-    ...fold(envelope.event, tracksUnseen)(model, envelope.occurredAt),
+    ...fold(envelope.event, tracksUnseen, approvalSessionId)(model, envelope.occurredAt),
     sequence: envelope.sequence,
   };
 
@@ -637,7 +664,8 @@ export const applyHostItem = (
   Match.value(item).pipe(
     Match.tagsExhaustive({
       Snapshot: (snapshot) => modelFromSnapshot(snapshot),
-      Event: ({ envelope }) => applyEnvelope(model, envelope, capabilities),
+      Event: ({ envelope, approvalSessionId }) =>
+        applyEnvelope(model, envelope, capabilities, approvalSessionId),
       SessionAttention: (item) => applySessionAttention(model, item),
       Synchronized: (): HostModel => ({ ...model, synchronized: true }),
     })

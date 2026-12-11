@@ -4,7 +4,13 @@
  * folds into the Turn before it. The Daemon's Turns, checkpoints and events are unchanged;
  * only the UI groups them. A Harness-started Turn with no Turn before it stands alone.
  */
-import { harnessTriggered, type Turn, type TurnId, type TurnItem } from "@polaris/protocol";
+import {
+  harnessTriggered,
+  type Turn,
+  type TurnId,
+  type TurnItem,
+  TurnTrigger,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { isIdleCompaction } from "./idleCompaction.ts";
@@ -26,9 +32,13 @@ export interface TurnSpan {
   readonly last: TurnId;
 }
 
-/** A Turn the Harness began on its own (`harnessTriggered`), or idle compaction's. */
+/** Polaris delivered Subagent reports at the Turn boundary (ADR 0143): it folds like a Harness's. */
+const subagentsReported = (turn: Turn) =>
+  turn.trigger != null && TurnTrigger.guards.SubagentsReported(turn.trigger);
+
+/** A Turn the Harness began on its own (`harnessTriggered`), Subagent reports', or idle compaction's. */
 export const harnessStarted = (turn: Turn): boolean =>
-  harnessTriggered(turn.trigger) || isIdleCompaction(turn);
+  harnessTriggered(turn.trigger) || subagentsReported(turn) || isIdleCompaction(turn);
 
 /** Whether two groups hold the same Turn views, in order: a cached row or tick still stands. */
 export const sameViews = (a: ReadonlyArray<TurnView>, b: ReadonlyArray<TurnView>) =>

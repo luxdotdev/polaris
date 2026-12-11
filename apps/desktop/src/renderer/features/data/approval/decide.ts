@@ -2,6 +2,7 @@
  * How every place answers a Data Source Approval the same way: the scope its card shows, the
  * decision Approve sends from any path, and what this device already decided, so each view agrees.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -45,35 +46,34 @@ export const decisionStore = createStore<State>(() => ({
   grants: [],
 }));
 
-export const approvalScope = (requestId: string): DataScope =>
-  decisionStore.getState().scopes[requestId] ?? "target";
+export const approvalScope = (key: string): DataScope =>
+  decisionStore.getState().scopes[key] ?? "target";
 
-export const useApprovalScope = (requestId: string): DataScope =>
-  useStore(decisionStore, (s) => s.scopes[requestId] ?? "target");
+export const useApprovalScope = (key: string): DataScope =>
+  useStore(decisionStore, (s) => s.scopes[key] ?? "target");
 
-export const setApprovalScope = (requestId: string, scope: DataScope) =>
-  decisionStore.setState((s) => ({ ...s, scopes: { ...s.scopes, [requestId]: scope } }));
+export const setApprovalScope = (key: string, scope: DataScope) =>
+  decisionStore.setState((s) => ({ ...s, scopes: { ...s.scopes, [key]: scope } }));
 
-export const useDecidedHere = (requestId: string) =>
-  useStore(decisionStore, (s) => s.decided[requestId] ?? null);
+export const useDecidedHere = (key: string) =>
+  useStore(decisionStore, (s) => s.decided[key] ?? null);
 
 /** An Origin Approval's scope: the user's pick, else what the waiting Send needs. */
-export const originApprovalScope = (request: ApprovalRequest): OriginScope => {
+export const originApprovalScope = (key: string, request: ApprovalRequest): OriginScope => {
   const target = originTarget(request);
 
   return (
-    decisionStore.getState().originScopes[request.id] ??
-    (target === null ? "reads" : neededScope(target))
+    decisionStore.getState().originScopes[key] ?? (target === null ? "reads" : neededScope(target))
   );
 };
 
-export const useOriginApprovalScope = (requestId: string, needed: OriginScope): OriginScope =>
-  useStore(decisionStore, (s) => s.originScopes[requestId] ?? needed);
+export const useOriginApprovalScope = (key: string, needed: OriginScope): OriginScope =>
+  useStore(decisionStore, (s) => s.originScopes[key] ?? needed);
 
-export const setOriginApprovalScope = (requestId: string, scope: OriginScope) =>
+export const setOriginApprovalScope = (key: string, scope: OriginScope) =>
   decisionStore.setState((s) => ({
     ...s,
-    originScopes: { ...s.originScopes, [requestId]: scope },
+    originScopes: { ...s.originScopes, [key]: scope },
   }));
 
 /** A request whose card remembers its decision and shows it in every view. */
@@ -84,15 +84,19 @@ const hasCard = (request: ApprovalRequest) =>
  * Approve from any path: a Data Source Approval's is the card's, remembered; writes and profiles run once;
  * others as asked.
  */
-export const allowFor = (request: ApprovalRequest, remember: boolean): ApprovalDecision => {
+export const allowFor = (
+  key: string,
+  request: ApprovalRequest,
+  remember: boolean
+): ApprovalDecision => {
   if (request.dataWrite !== undefined || request.profileAttach !== undefined)
     return Decisions.Allow({ remember: false });
 
-  if (originTarget(request) !== null) return approveOrigin(originApprovalScope(request));
+  if (originTarget(request) !== null) return approveOrigin(originApprovalScope(key, request));
 
   return dataSourceTarget(request) === null
     ? Decisions.Allow({ remember })
-    : approveDecision(approvalScope(request.id));
+    : approveDecision(approvalScope(key));
 };
 
 /**
@@ -139,13 +143,13 @@ export const sourceForTarget = (
 ): DataSource | undefined => sources.find((s) => sameTarget(target, s));
 
 /** Records a decision being sent, so every view of the request shows it at once. */
-export const noteDecision = (request: ApprovalRequest, decision: ApprovalDecision) => {
+export const noteDecision = (key: string, request: ApprovalRequest, decision: ApprovalDecision) => {
   if (!hasCard(request)) return;
   const approved = Predicate.isTagged(decision, "Allow");
 
   decisionStore.setState((s) => ({
     ...s,
-    decided: { ...s.decided, [request.id]: approved ? "approved" : "denied" },
+    decided: { ...s.decided, [key]: approved ? "approved" : "denied" },
   }));
 };
 
@@ -166,17 +170,17 @@ export const noteGrant = (
 const settled = new Set<string>();
 
 /** True the first time only: an answer sent for the user is never sent again if refused. */
-export const settleOnce = (requestId: string) => {
-  if (settled.has(requestId)) return false;
-  settled.add(requestId);
+export const settleOnce = (key: string) => {
+  if (settled.has(key)) return false;
+  settled.add(key);
 
   return true;
 };
 
 /** A refused answer: the request is open again in every view. */
-export const forgetDecision = (requestId: string) =>
+export const forgetDecision = (key: string) =>
   decisionStore.setState((s) => {
-    const { [requestId]: _gone, ...decided } = s.decided;
+    const { [key]: _gone, ...decided } = s.decided;
 
     return { ...s, decided };
   });
@@ -197,7 +201,7 @@ export const coveredPending = (
 
     return (
       target !== null &&
-      state.decided[request.id] === undefined &&
+      state.decided[hostApprovalKey(hostKey, request)] === undefined &&
       state.grants.some((g) => g.hostKey === hostKey && covers(g.target, g.scope, target))
     );
   });

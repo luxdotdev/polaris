@@ -20,7 +20,9 @@ import { elapsed } from "./labels.ts";
 import type { OutgoingSteer } from "./outbox.ts";
 import type { OutgoingSend } from "./sends.ts";
 import { runKind, runSummary, toolLabel } from "./steps.ts";
+import { reportsLine, type SubagentLine, subagentLine } from "./subagents.ts";
 import { type Visualization, visualizationOf } from "../visualization/model.ts";
+import { turnGroups } from "./turnGroups.ts";
 import { foldWatchTurns, isMessageUser, messageText } from "./watch.ts";
 
 /** What a finished Turn's long-press menu needs (MX-J). */
@@ -59,8 +61,11 @@ export type ThreadRow = RowBase &
         /** The Comments the Turn carried, shown as quoted cards. */
         readonly commentIds: ReadonlyArray<CommentId>;
       }
-    /** A Turn the user didn't send, as one quiet line after the Turn before it: idle compaction. */
-    | { readonly kind: "quiet"; readonly text: string }
+    /**
+     * A Turn the user didn't send, as one quiet line after the Turn before it: idle compaction,
+     * which ends there, or Subagent reports, whose replies follow (ADR 0143).
+     */
+    | { readonly kind: "quiet"; readonly text: string; readonly ends: boolean }
     /** A steer the Harness took, where it landed in the Turn. */
     | {
         readonly kind: "steered";
@@ -124,6 +129,8 @@ export type ThreadRow = RowBase &
     | { readonly kind: "error"; readonly text: string }
     /** A `visualize` call: its own card, never folded into a run (DESIGN.md, Visualizations). */
     | { readonly kind: "visualization"; readonly visualization: Visualization }
+    /** A Subagent the Turn started, read-only, after the Turn's own items (ADR 0143). */
+    | { readonly kind: "subagent"; readonly subagent: SubagentLine }
   );
 
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
@@ -331,9 +338,12 @@ const openRows = (
   const rows: Array<ThreadRow> = [];
   let step = 0;
   const quiet = compactionLine(turn);
+  const reported = quiet === null ? reportsLine(turn) : null;
 
   if (quiet !== null)
-    rows.push({ kind: "quiet", key: `${turn.id}:q`, turnId: turn.id, text: quiet });
+    rows.push({ kind: "quiet", key: `${turn.id}:q`, turnId: turn.id, text: quiet, ends: true });
+  else if (reported !== null)
+    rows.push({ kind: "quiet", key: `${turn.id}:q`, turnId: turn.id, text: reported, ends: false });
   else if (turn.prompt.trim() !== "" || turn.attachments.length > 0)
     rows.push({
       kind: "prompt",
@@ -402,8 +412,15 @@ const openRows = (
     segment.run.forEach((one) => place(one, open));
   }
 
-  // Idle compaction belongs to the Turn before it: no receipt or Turn menu of its own.
-  return quiet === null ? withReceipt(entry, grouped(rows)) : grouped(rows);
+  for (const held of entry.subagents ?? [])
+    rows.push({
+      kind: "subagent",
+      key: `${turn.id}:subagent:${held.subagent.id}`,
+      turnId: turn.id,
+      subagent: subagentLine(held),
+    });
+
+  return grouped(rows);
 };
 
 const isGrouped = (row: ThreadRow | undefined) => row?.kind === "step" || row?.kind === "run";
@@ -427,9 +444,11 @@ const ENDINGS: Readonly<Record<TurnEntry["turn"]["status"], string | null>> = {
   failed: "Failed",
 };
 
-/** A finished Turn's receipt as the Desktop App words it, leaving out what it didn't do. */
-export const turnReceipt = (entry: TurnEntry): string => {
-  const { turn, items } = entry;
+/** A finished group's receipt as the Desktop App words it, leaving out what it didn't do. */
+const receiptOf = (members: ReadonlyArray<TurnEntry>): string => {
+  const items = members.flatMap((entry) => entry.items);
+  const first = members[0]?.turn;
+  const last = members.at(-1)?.turn;
 
   const files = new Set(
     items.flatMap((item) =>
@@ -440,10 +459,12 @@ export const turnReceipt = (entry: TurnEntry): string => {
   const commands = items.filter((item) => Predicate.isTagged(item, "CommandExecution")).length;
 
   const took =
-    turn.endedAt === null ? Number.NaN : Date.parse(turn.endedAt) - Date.parse(turn.startedAt);
+    first === undefined || last?.endedAt == null
+      ? Number.NaN
+      : Date.parse(last.endedAt) - Date.parse(first.startedAt);
 
   return [
-    ENDINGS[turn.status],
+    last === undefined ? null : ENDINGS[last.status],
     files === 0 ? null : plural(files, "file"),
     commands === 0 ? null : plural(commands, "command"),
     Number.isNaN(took) ? null : elapsed(took),
@@ -452,25 +473,33 @@ export const turnReceipt = (entry: TurnEntry): string => {
     .join(" · ");
 };
 
-const factsOf = (entry: TurnEntry, rows: ReadonlyArray<ThreadRow>): TurnFacts => ({
-  turnId: entry.turn.id,
-  number: entry.turn.userTurnNumber ?? entry.turn.index + 1,
-  startedAt: entry.turn.startedAt,
-  receipt: turnReceipt(entry),
+/** A finished Turn's receipt as the Desktop App words it, leaving out what it didn't do. */
+export const turnReceipt = (entry: TurnEntry): string => receiptOf([entry]);
+
+/** The group's facts: numbered and timed by its opening Turn, forked from its last (as Desktop). */
+const factsOf = (
+  opening: TurnEntry,
+  last: TurnEntry,
+  members: ReadonlyArray<TurnEntry>,
+  rows: ReadonlyArray<ThreadRow>
+): TurnFacts => ({
+  turnId: last.turn.id,
+  number: opening.turn.userTurnNumber ?? opening.turn.index + 1,
+  startedAt: opening.turn.startedAt,
+  receipt: receiptOf(members),
   output: rows.flatMap((row) => (row.kind === "reply" ? [row.text.trim()] : [])).join("\n\n"),
 });
 
-/** A finished Turn: its replies carry its facts, and the last one its receipt. */
-const withReceipt = (entry: TurnEntry, rows: Array<ThreadRow>): ReadonlyArray<ThreadRow> => {
-  if (entry.turn.status === "working") return rows;
-
-  // A completed Turn that showed nothing has nothing to report or offer: no lone "0s" (ENG-551).
-  if (rows.length === 0 && ENDINGS[entry.turn.status] === null) return rows;
-  const turn = factsOf(entry, rows);
-  // The receipt ends the Turn: under its last reply only when nothing follows that reply.
+/** The group's last rows: every reply carries its facts, and the receipt ends them. */
+const endWith = (
+  last: TurnEntry,
+  rows: ReadonlyArray<ThreadRow>,
+  turn: TurnFacts
+): ReadonlyArray<ThreadRow> => {
+  // The receipt ends the group: under its last reply only when nothing follows that reply.
   const summary = rows.at(-1)?.kind === "reply" ? rows.length - 1 : -1;
 
-  const out = rows.map((row, index) =>
+  const out: Array<ThreadRow> = rows.map((row, index) =>
     row.kind === "reply"
       ? { ...row, turn, receipt: index === summary && turn.receipt !== "" ? turn.receipt : null }
       : row
@@ -482,12 +511,56 @@ const withReceipt = (entry: TurnEntry, rows: Array<ThreadRow>): ReadonlyArray<Th
     ...out,
     {
       kind: "receipt",
-      key: `${entry.turn.id}:receipt`,
-      turnId: entry.turn.id,
+      key: `${last.turn.id}:receipt`,
+      turnId: last.turn.id,
       text: turn.receipt,
       turn,
     },
   ];
+};
+
+/**
+ * A finished group of Turns (`turnGroups.ts`), each member's rows: replies carry the group's facts
+ * for the Turn menu, and only the last member ends on the receipt.
+ */
+const withReceipt = (
+  members: ReadonlyArray<TurnEntry>,
+  rowsOf: ReadonlyArray<ReadonlyArray<ThreadRow>>
+): ReadonlyArray<ReadonlyArray<ThreadRow>> => {
+  const opening = members[0];
+  const last = members.at(-1);
+
+  if (opening === undefined || last === undefined) return rowsOf;
+
+  // A working tail holds back the facts, menu and receipt; earlier endings still show.
+  if (last.turn.status === "working")
+    return rowsOf.map((rows, n) =>
+      n === rowsOf.length - 1 ? rows : [...rows, ...boundary(members[n])]
+    );
+  const all = rowsOf.flat();
+
+  // A completed Turn that showed nothing has nothing to report or offer: no lone "0s" (ENG-551).
+  if (all.length === 0 && ENDINGS[last.turn.status] === null) return rowsOf;
+  const turn = factsOf(opening, last, members, all);
+
+  return rowsOf.map((rows, n) =>
+    n === rowsOf.length - 1
+      ? endWith(last, rows, turn)
+      : [
+          ...rows.map((row) => (row.kind === "reply" ? { ...row, turn, receipt: null } : row)),
+          ...boundary(members[n]),
+        ]
+  );
+};
+
+/** An earlier member that was stopped or failed says so where it ended; the receipt has the last. */
+const boundary = (member: TurnEntry | undefined): ReadonlyArray<ThreadRow> => {
+  const ending = member === undefined ? null : ENDINGS[member.turn.status];
+
+  if (member === undefined || ending === null) return [];
+  const { id } = member.turn;
+
+  return [{ kind: "quiet", key: `${id}:ending`, turnId: id, text: ending, ends: false }];
 };
 
 export type StepRow = Extract<ThreadRow, { kind: "step" }>;
@@ -498,7 +571,13 @@ export const turnSteps = (entry: TurnEntry): ReadonlyArray<StepRow> =>
 
 const opened = new WeakMap<
   TurnEntry,
-  { readonly runs: string; readonly rows: ReadonlyArray<ThreadRow> }
+  {
+    readonly runs: string;
+    /** Its rows before any receipt, for a group to end. */
+    readonly bare: ReadonlyArray<ThreadRow>;
+    /** Its rows as a Turn of its own. */
+    readonly rows: ReadonlyArray<ThreadRow>;
+  }
 >();
 
 /** Which of the Turn's runs are open, as a cache key. */
@@ -512,24 +591,70 @@ const cachedOpen = (entry: TurnEntry, expanded: ReadonlySet<string>, inspectFold
   const runs = `${inspectFolded}:${openRuns(entry, expanded)}`;
   const held = opened.get(entry);
 
-  if (held !== undefined && held.runs === runs) return held.rows;
-  const rows = openRows(entry, (key) => expanded.has(key), inspectFolded);
-  opened.set(entry, { runs, rows });
+  if (held !== undefined && held.runs === runs) return held;
+  const bare = openRows(entry, (key) => expanded.has(key), inspectFolded);
+
+  // Idle compaction belongs to the Turn before it: no receipt or Turn menu of its own.
+  const rows =
+    compactionLine(entry.turn) === null ? (withReceipt([entry], [bare])[0] ?? bare) : bare;
+
+  const fresh = { runs, bare, rows };
+  opened.set(entry, fresh);
+
+  return fresh;
+};
+
+const joined = new WeakMap<
+  TurnEntry,
+  {
+    readonly bare: ReadonlyArray<ReadonlyArray<ThreadRow>>;
+    readonly rows: ReadonlyArray<ReadonlyArray<ThreadRow>>;
+  }
+>();
+
+/** A group's rows, member by member; the same arrays while every member's rows are unchanged. */
+const cachedGroup = (
+  members: ReadonlyArray<TurnEntry>,
+  expanded: ReadonlySet<string>,
+  inspectFolded: boolean
+) => {
+  const bare = members.map((entry) => cachedOpen(entry, expanded, inspectFolded).bare);
+  // SAFETY: a group is never empty (`turnGroups`).
+  const opening = members[0] as TurnEntry;
+  const held = joined.get(opening);
+
+  if (held !== undefined && sameRows(held.bare, bare)) return held.rows;
+  const rows = withReceipt(members, bare);
+  joined.set(opening, { bare, rows });
 
   return rows;
 };
 
+const sameRows = (
+  a: ReadonlyArray<ReadonlyArray<ThreadRow>>,
+  b: ReadonlyArray<ReadonlyArray<ThreadRow>>
+) => a.length === b.length && a.every((rows, n) => rows === b[n]);
+
 /**
  * Oldest first, every Turn open; a run, or a run of Watch Turns, opens when its row's key is in
- * `expanded`. Developer Mode (`unfold`) shows Watch Turns in full.
+ * `expanded`. Developer Mode (`unfold`) shows Watch Turns in full. A report Turn shares the
+ * receipt and Turn menu of the Turn before it, as on the Desktop App (`turnGroups.ts`).
  */
 export const threadRows = (
   turns: ReadonlyArray<TurnEntry>,
   expanded: ReadonlySet<string>,
   unfold = false
 ): ReadonlyArray<ThreadRow> => {
-  const rowsOf = (entry: TurnEntry, inspectFolded = unfold) =>
-    cachedOpen(entry, expanded, inspectFolded);
+  const groups = turnGroups(turns);
+
+  const rowsOf = (entry: TurnEntry, inspectFolded = unfold) => {
+    const members = groups.get(entry);
+
+    if (members === undefined || members.length < 2)
+      return cachedOpen(entry, expanded, inspectFolded).rows;
+
+    return cachedGroup(members, expanded, inspectFolded)[members.indexOf(entry)] ?? [];
+  };
 
   return unfold ? turns.flatMap((entry) => rowsOf(entry)) : foldWatchTurns(turns, expanded, rowsOf);
 };

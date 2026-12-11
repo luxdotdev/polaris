@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import type { ShellCommandRun, TurnInput } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import type { EngineRuntime } from "./runtime.ts";
+import { deliveryOwner, failDelivery, sendPrompt } from "./supervisor.delivery.ts";
 import { beginShellJob, endShellJob, runShellJob, type ShellJob } from "./shellCommands.ts";
 
 export interface ShellTurn {
@@ -22,7 +23,12 @@ export const shellTurns = (
   /** Ends the Turn Interrupted, as the Harness would report it. */
   endInterrupted: (sessionId: SessionId, turnId: TurnId) => Effect.Effect<void, ServiceError>
 ) => {
-  const deliver = (turn: ShellTurn, job: ShellJob, run: ShellCommandRun | null) =>
+  const deliver = (
+    turn: ShellTurn,
+    job: ShellJob,
+    run: ShellCommandRun | null,
+    owner: () => boolean
+  ) =>
     Effect.gen(function* () {
       const { sessionId, turnInput } = turn;
 
@@ -32,16 +38,16 @@ export const shellTurns = (
         .get(sessionId)
         ?.turns.find((t) => t.id === turnInput.turnId);
 
-      if (current?.status !== "working") return;
+      if (current?.status !== "working" || !owner()) return;
 
       if (run === null || job.interrupted)
         return yield* endInterrupted(sessionId, turnInput.turnId);
 
       const live = rt.live.get(sessionId);
 
-      if (live === undefined)
-        return yield* rt.failSession(sessionId, "The Harness stopped before it read the command");
-      yield* live.session.sendTurn({ ...turnInput, shellCommand: run });
+      if (live === undefined) return;
+
+      if (!(yield* sendPrompt(rt, sessionId, live, { ...turnInput, shellCommand: run }))) return;
 
       for (const { id, text, attachments } of job.steers)
         yield* live.session
@@ -53,12 +59,20 @@ export const shellTurns = (
   const start = (turn: ShellTurn) =>
     Effect.gen(function* () {
       // Before the fork: an Interrupt queued behind this reactor must find the job.
+      const current = deliveryOwner(rt, turn.sessionId);
       const job = beginShellJob(rt, turn.sessionId, turn.turnInput.turnId);
 
       yield* runShellJob(rt, job, turn.command).pipe(
-        Effect.flatMap((run) => rt.serially(turn.sessionId)(deliver(turn, job, run))),
+        Effect.flatMap((run) => rt.serially(turn.sessionId)(deliver(turn, job, run, current))),
         Effect.catch((error) =>
-          rt.serially(turn.sessionId)(rt.failSession(turn.sessionId, error.message))
+          rt.serially(turn.sessionId)(
+            failDelivery(
+              rt,
+              { sessionId: turn.sessionId, turnId: turn.turnInput.turnId },
+              error.message,
+              current
+            )
+          )
         ),
         // The Engine stopping ends the command and everything it started.
         Effect.onInterrupt(() => Effect.sync(() => job.controller.abort())),

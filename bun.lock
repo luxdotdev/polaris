@@ -71,6 +71,7 @@
         "@polaris/docs": "workspace:*",
         "@polaris/predict": "workspace:*",
         "@polaris/protocol": "workspace:*",
+        "@polaris/telemetry": "workspace:*",
         "@polaris/visualization": "workspace:*",
         "effect": "4.0.0-rc.118",
         "long": "5.3.2",
@@ -134,10 +135,12 @@
         "@pierre/words": "0.2.2",
         "@polaris/bench": "workspace:*",
         "@polaris/client": "workspace:*",
+        "@polaris/command-completion": "workspace:*",
         "@polaris/docs": "workspace:*",
         "@polaris/predict": "workspace:*",
         "@polaris/protocol": "workspace:*",
         "@polaris/syntax-diff": "workspace:*",
+        "@polaris/telemetry": "workspace:*",
         "@polaris/ui": "workspace:*",
         "@polaris/visualization": "workspace:*",
         "@replit/codemirror-vim": "^6.4.0",
@@ -179,6 +182,7 @@
         "babel-plugin-react-compiler": "1.0.0",
         "electron": "44.9.3",
         "electron-winstaller": "5.4.4",
+        "fast-check": "4.10.2",
         "playwright-core": "1.63.0",
         "tailwindcss": "4.3.3",
         "vite": "8.3.1",
@@ -267,13 +271,16 @@
         "@mdx-js/react": "3.1.1",
         "@modelcontextprotocol/sdk": "1.30.1",
         "@next/mdx": "16.3.8",
+        "@polaris/client": "workspace:*",
         "@polaris/docs": "workspace:*",
         "@polaris/protocol": "workspace:*",
+        "@polaris/telemetry": "workspace:*",
         "@polaris/ui": "workspace:*",
         "@vercel/analytics": "2.0.1",
         "@vercel/kms": "0.3.7",
         "@vercel/oidc-aws-credentials-provider": "3.3.11",
         "@vercel/speed-insights": "2.0.0",
+        "aws4fetch": "1.0.20",
         "botid": "1.5.11",
         "effect": "4.0.0-rc.118",
         "next": "16.3.8",
@@ -345,10 +352,18 @@
         "@polaris/accounts": "workspace:*",
       },
     },
+    "packages/command-completion": {
+      "name": "@polaris/command-completion",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "4.0.0-rc.118",
+      },
+    },
     "packages/docs": {
       "name": "@polaris/docs",
       "version": "0.0.0",
       "dependencies": {
+        "@polaris/telemetry": "workspace:*",
         "effect": "4.0.0-rc.118",
         "remark-gfm": "4.0.1",
         "remark-mdx": "3.1.1",
@@ -417,6 +432,17 @@
       "version": "0.0.0",
       "dependencies": {
         "typescript-js": "npm:typescript@6.0.3",
+      },
+    },
+    "packages/telemetry": {
+      "name": "@polaris/telemetry",
+      "version": "0.0.0",
+      "dependencies": {
+        "@noble/curves": "2.4.0",
+        "@noble/hashes": "2.4.0",
+        "@noble/post-quantum": "0.7.1",
+        "@polaris/protocol": "workspace:*",
+        "effect": "4.0.0-rc.118",
       },
     },
     "packages/ui": {
@@ -1516,6 +1542,8 @@
 
     "@polaris/client": ["@polaris/client@workspace:packages/client"],
 
+    "@polaris/command-completion": ["@polaris/command-completion@workspace:packages/command-completion"],
+
     "@polaris/daemon": ["@polaris/daemon@workspace:apps/daemon"],
 
     "@polaris/desktop": ["@polaris/desktop@workspace:apps/desktop"],
@@ -1543,6 +1571,8 @@
     "@polaris/spec": ["@polaris/spec@workspace:packages/spec"],
 
     "@polaris/syntax-diff": ["@polaris/syntax-diff@workspace:packages/syntax-diff"],
+
+    "@polaris/telemetry": ["@polaris/telemetry@workspace:packages/telemetry"],
 
     "@polaris/tooling": ["@polaris/tooling@workspace:tooling"],
 

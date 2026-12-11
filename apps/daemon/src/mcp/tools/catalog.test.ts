@@ -32,6 +32,7 @@ import {
   workerBinding,
 } from "../testing.ts";
 import { McpBinding } from "../binding.ts";
+import { isForegroundStart } from "./subagent.ts";
 
 const navigatorBinding = McpBinding.cases.Navigator.make({
   sessionId: leadBinding.sessionId,
@@ -88,6 +89,42 @@ test("worker tools cannot forge role, Constellation, Attempt or operator authori
     constellationId: workerBinding.constellationId,
     attemptId: workerBinding.attemptId,
   });
+});
+
+test("only a valid foreground start qualifies for the longer HTTP wait", () => {
+  const start = [{ model: "gemini-4-neon", prompt: "Trace the callers" }];
+
+  expect(isForegroundStart({ start, background: false, requestId: "retry" })).toBe(true);
+  expect(isForegroundStart({ start })).toBe(false);
+  expect(isForegroundStart({ start, background: true })).toBe(false);
+  expect(isForegroundStart({ start: [], background: false })).toBe(false);
+  expect(isForegroundStart({ start, background: false, stop: { to: "neon" } })).toBe(false);
+  expect(
+    isForegroundStart({ send: { to: "neon", message: "Keep working" }, background: false })
+  ).toBe(false);
+});
+
+test("subagent validates each action and refuses if the Daemon runtime is not mounted", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(workerBinding, fake.commands);
+  const start = [{ model: "Gemini 4 Neon", prompt: "Trace the callers" }];
+  const stop = { to: "neon" };
+
+  for (const input of [{ start }, { send: { to: "neon", message: "Check tests" } }, { stop }]) {
+    const result = await invoke(tools, "subagent", { ...input, requestId: "retry-key" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toBe(
+      "E-SUBAGENT-NOT-IMPLEMENTED: The Polaris Subagent tool is not implemented yet.\nFix: Continue this Turn without a Polaris Subagent."
+    );
+  }
+
+  for (const input of [{ start, stop }, { start: [] }, { stop, parentSessionId: "other" }]) {
+    const result = await invoke(tools, "subagent", input);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toMatch(/^E-INPUT:.*\nFix: /s);
+  }
+
+  expect(fake.calls).toHaveLength(0);
 });
 
 test("block binds the worker and validates nonempty reasons and Task ids", async () => {

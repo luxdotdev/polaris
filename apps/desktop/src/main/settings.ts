@@ -7,7 +7,11 @@ import { ClientSettingFields, ClientSessionFields } from "../shared/clientSettin
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { LanguageSettingsRecord, LanguagePreviewPolicy } from "@polaris/protocol";
+import {
+  LanguageSettingsRecord,
+  LanguagePreviewPolicy,
+  ProductTelemetrySettings,
+} from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { SessionDefault, type SessionPrefs, SessionPrefsPatch } from "../shared/contract.ts";
 import { DEFAULT_SESSION_PREFS } from "../shared/sessionPrefs.ts";
@@ -32,6 +36,7 @@ export type RemoteHostSetting = typeof RemoteHostSetting.Type;
 export const Settings = Schema.Struct({
   keybindings: Schema.optionalKey(ClientSettingFields.keybindings),
   predictionEnabled: Schema.optionalKey(ClientSettingFields.predictionEnabled),
+  commandCompletionEnabled: Schema.optionalKey(ClientSettingFields.commandCompletionEnabled),
   predictionConfigured: Schema.optionalKey(Schema.Boolean),
   predictionDiscoveryShown: Schema.optionalKey(Schema.Boolean),
   predictionClientEndpoints: Schema.optionalKey(ClientSettingFields.predictionClientEndpoints),
@@ -58,6 +63,8 @@ export const Settings = Schema.Struct({
   codeFontSize: Schema.optionalKey(ClientSettingFields.codeFontSize),
   wordWrap: Schema.optionalKey(ClientSettingFields.wordWrap),
   views: Schema.optionalKey(ClientSettingFields.views),
+  /** Settings → Product telemetry: the user's choice, pushed to each Host (ADR 0142). */
+  productTelemetry: Schema.optionalKey(ProductTelemetrySettings),
   /** Legacy only: imported by each Host on first connect; new choices live on that Host. */
   sessionDefaults: Schema.optionalKey(Schema.Record(Schema.String, SessionDefault)),
   /** Settings → Sessions; each missing field takes its default. */

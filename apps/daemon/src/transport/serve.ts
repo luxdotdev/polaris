@@ -1,6 +1,8 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
 import { codexBarSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
+import { TelemetryRpcHandlers } from "../rpc/telemetry.ts";
+import { DaemonTelemetryLive } from "../telemetry/send/index.ts";
 import { SharedMemoryRpcHandlers } from "../sharedMemory/rpc.ts";
 import { lazySharedMemory } from "./lazySharedMemory.ts";
 import { ClientSettings, ClientSettingsRpcHandlers } from "../clientSettings/index.ts";
@@ -36,7 +38,12 @@ import { supportsTrash } from "../files/trash.ts";
 import { hostPlatform } from "../platform/index.ts";
 import { simulatorCapable } from "../simulator/service.ts";
 import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
-import { type Capability, HARNESS_CATALOGUE, SHARED_MEMORY_CAPABILITY } from "@polaris/protocol";
+import {
+  type Capability,
+  HARNESS_CATALOGUE,
+  PRODUCT_TELEMETRY_CAPABILITY,
+  SHARED_MEMORY_CAPABILITY,
+} from "@polaris/protocol";
 import { selfTraceLogger } from "@polaris/client/selfTraces/logger";
 import { Deferred, Effect, Layer, Logger } from "effect";
 import { AttachmentRpcsLive } from "../attachments/AttachmentRpcs.ts";
@@ -72,7 +79,7 @@ import { ReviewerSessions } from "../reviewer/sessions.ts";
 import { RulesLive } from "../rules/index.ts";
 import { WorktreeTrackerLive } from "../git/WorktreeTracker.ts";
 import { Availability, AvailabilityRpcsLive } from "../harness/availability/index.ts";
-import { HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
+import { HarnessModelLists, HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
 import { RemoteAgentServing } from "../remoteAgents/serve.ts";
 import { latestRolloutLimits, PlanLimitReporter } from "../harness/limits/index.ts";
 import { HarnessRegistryLive } from "../harness/registry.ts";
@@ -215,6 +222,7 @@ export const engineServices = Layer.mergeAll(
   computerUseBindings.pipe(Layer.provideMerge(engine)),
   releaseWhenQuiet()
 ).pipe(
+  Layer.provideMerge(HarnessModelLists.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       ConstellationHarness.layer,
@@ -296,6 +304,7 @@ export const daemonHandlers = Layer.mergeAll(
   SessionStartRpcHandlers,
   VisualsRpcHandlers,
   SettingsRpcHandlers,
+  TelemetryRpcHandlers.pipe(Layer.provide(DaemonTelemetryLive)),
   SharedMemoryRpcHandlers,
   DeveloperModeRpcHandlers,
   InspectionRpcHandlers,
@@ -357,6 +366,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "approval.secret",
   "developer-mode",
   "developer-mode.inspection",
+  PRODUCT_TELEMETRY_CAPABILITY,
   "data",
   "data.writes",
   "data.schemaDiff",
@@ -408,6 +418,8 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "workspace.setup",
   "session.live-items",
   "session.subagents",
+  "session.polaris-subagents",
+  "session.child-stop",
   "session.background-tasks",
   "session.turn-paging",
   "session.stop-background",
@@ -471,6 +483,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "sessions.visuals",
   "terminal",
   "terminal.binary",
+  "terminal.completion",
   "usage",
   "usage.plan-limit-sources",
   "usage.plan-limit-removals",

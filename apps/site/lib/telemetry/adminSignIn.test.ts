@@ -1,0 +1,438 @@
+import { createHash } from "node:crypto";
+import { expect, test } from "bun:test";
+import { Schema } from "effect";
+import type { Fetcher } from "../log";
+import {
+  hideFromVisitor,
+  lapsedSession,
+  readSession,
+  SESSION_COOKIE,
+  SESSION_COOKIE_MAX_AGE_S,
+  SESSION_TTL_S,
+} from "./adminSession";
+import {
+  DEV_ORIGIN,
+  finishSignIn,
+  SIGN_IN_COOKIE,
+  SIGN_IN_TTL_S,
+  signOut,
+  SITE_ORIGIN,
+  startSignIn,
+  type SignInDeps,
+} from "./adminSignIn";
+import { adminStore } from "./adminStore";
+
+const ISSUER = "https://accounts.example.test";
+
+const HOST = "https://redis.example.test";
+
+const ADDRESS = "192.0.2.9";
+
+const now = Date.UTC(2026, 11, 9, 12);
+
+const env = {
+  NODE_ENV: "production",
+  TELEMETRY_ACCOUNT_ISSUER: ISSUER,
+  TELEMETRY_ADMIN_SESSION_SECRET: "test-secret-0123456789abcdefghijklmnopqrstuv",
+  TELEMETRY_ADMIN_PERSON_IDS: "p_admin,p_other_admin",
+  KV_REST_API_URL: HOST,
+  KV_REST_API_TOKEN: "synthetic-redis-token",
+};
+
+const Commands = Schema.Array(Schema.Array(Schema.Union([Schema.String, Schema.Number])));
+
+const decodeCommands = Schema.decodeUnknownSync(Schema.fromJsonString(Commands));
+
+const decodeExchange = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ code: Schema.String, code_verifier: Schema.String }))
+);
+
+function fakeRedis() {
+  const keys = new Map<string, string>();
+  let offline = false;
+
+  const fetcher: Fetcher = async (url, init) => {
+    if (
+      url !== `${HOST}/multi-exec` ||
+      new Headers(init.headers).get("authorization") !== `Bearer ${env.KV_REST_API_TOKEN}` ||
+      offline
+    ) {
+      return new Response(null, { status: 503 });
+    }
+
+    const commands = decodeCommands(await new Response(init.body).text());
+
+    return Response.json(
+      commands.map(([op, key, value, ...rest]) => {
+        const id = String(key);
+
+        switch (op) {
+          case "GET":
+            return { result: keys.get(id) ?? null };
+          case "SET": {
+            if (rest.includes("NX") && keys.has(id)) return { result: null };
+            keys.set(id, String(value));
+
+            return { result: "OK" };
+          }
+
+          case "INCR": {
+            const result = Number(keys.get(id) ?? 0) + 1;
+            keys.set(id, String(result));
+
+            return { result };
+          }
+
+          default:
+            throw new Error(`Unexpected Redis command ${op}`);
+        }
+      })
+    );
+  };
+
+  return {
+    fetcher,
+    stop: () => {
+      offline = true;
+    },
+    clear: () => keys.clear(),
+  };
+}
+
+function fakeAccounts() {
+  const codes = new Map<string, { challenge: string; personId: string }>();
+  const lookups: string[] = [];
+
+  const fetcher: Fetcher = async (url, init) => {
+    if (url === `${ISSUER}/v1/sign-in/token` && init.method === "POST") {
+      const { code, code_verifier } = decodeExchange(await new Response(init.body).text());
+      const expected = codes.get(code);
+      codes.delete(code);
+      const challenge = createHash("sha256").update(code_verifier).digest("base64url");
+
+      if (expected?.challenge === challenge)
+        return Response.json({ token: `token-${expected.personId}` });
+
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    }
+
+    if (url === `${ISSUER}/v1/me`) {
+      const personId =
+        new Headers(init.headers).get("authorization")?.replace(/^Bearer token-/, "") ?? "";
+
+      lookups.push(personId);
+
+      return Response.json({ personId });
+    }
+
+    throw new Error(`Unexpected Account Server request ${url}`);
+  };
+
+  const approve = (authUrl: URL, personId: string) => {
+    const code = crypto.randomUUID();
+    codes.set(code, { challenge: authUrl.searchParams.get("code_challenge") ?? "", personId });
+    const callback = new URL(authUrl.searchParams.get("redirect_uri") ?? "");
+    callback.searchParams.set("code", code);
+    callback.searchParams.set("state", authUrl.searchParams.get("state") ?? "");
+
+    return callback;
+  };
+
+  return { fetcher, approve, lookups, codes };
+}
+
+function setup() {
+  const redis = fakeRedis();
+  const accounts = fakeAccounts();
+
+  const instance = (overrides: Partial<SignInDeps> = {}): SignInDeps => ({
+    env,
+    fetch: accounts.fetcher,
+    store: adminStore(env, redis.fetcher),
+    now: () => now,
+    ...overrides,
+  });
+
+  return { redis, accounts, instance };
+}
+
+const start = (
+  ip: string | undefined,
+  deps: SignInDeps,
+  overrides: Record<string, string> = {},
+  origin = SITE_ORIGIN
+) =>
+  startSignIn(
+    new Request(`${origin}/telemetry/sign-in/start`, {
+      method: "POST",
+      headers: { origin, ...overrides },
+    }),
+    ip,
+    deps
+  );
+
+function valueOf(response: Response, name: string) {
+  const cookie = response.headers.getSetCookie().find((header) => header.startsWith(`${name}=`));
+
+  return cookie?.split(";")[0]?.slice(name.length + 1);
+}
+
+async function startBrowser(deps: SignInDeps) {
+  const response = await start(ADDRESS, deps);
+  const pending = valueOf(response, SIGN_IN_COOKIE);
+
+  if (!pending) throw new Error(`Missing pending cookie (HTTP ${response.status})`);
+  const url = new URL(response.headers.get("location") ?? "");
+
+  return { response, pending, url };
+}
+
+const callbackRequest = (url: URL, cookie?: string) =>
+  new Request(url, {
+    headers: cookie === undefined ? {} : { cookie: `${SIGN_IN_COOKIE}=${cookie}` },
+  });
+
+async function signIn(browser: ReturnType<typeof setup>, personId: string) {
+  const { url, pending } = await startBrowser(browser.instance());
+  const callback = browser.accounts.approve(url, personId);
+
+  return finishSignIn(callbackRequest(callback, pending), ADDRESS, browser.instance());
+}
+
+test("the start response has a fresh state and S256 challenge and a short-lived browser cookie", async () => {
+  const { instance } = setup();
+  const first = await startBrowser(instance());
+  const second = await startBrowser(instance());
+  expect(first.response.status).toBe(303);
+  expect(first.response.headers.get("cache-control")).toBe("private, no-store");
+  expect(first.response.headers.getSetCookie()[0]).toContain(
+    "Path=/telemetry/sign-in; Max-Age=600; HttpOnly; Secure; SameSite=Lax"
+  );
+  expect(`${first.url.origin}${first.url.pathname}`).toBe(`${ISSUER}/sign-in`);
+  expect(first.url.searchParams.get("redirect_uri")).toBe(
+    `${SITE_ORIGIN}/telemetry/sign-in/callback`
+  );
+  expect(first.url.searchParams.get("code_challenge_method")).toBe("S256");
+
+  for (const key of ["state", "code_challenge"]) {
+    expect(first.url.searchParams.get(key)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(first.url.searchParams.get(key)).not.toBe(second.url.searchParams.get(key));
+  }
+
+  expect(first.url.searchParams.has("code_verifier")).toBe(false);
+});
+
+test("production will not use a localhost callback; local development can", async () => {
+  const { instance } = setup();
+  expect((await start(ADDRESS, instance(), {}, DEV_ORIGIN)).status).toBe(404);
+
+  const response = await start(
+    ADDRESS,
+    instance({ env: { ...env, NODE_ENV: "development" } }),
+    {},
+    DEV_ORIGIN
+  );
+
+  expect(new URL(response.headers.get("location") ?? "").searchParams.get("redirect_uri")).toBe(
+    `${DEV_ORIGIN}/telemetry/sign-in/callback`
+  );
+});
+
+test("a returned code without the matching state cookie is refused before exchange", async () => {
+  const { instance, accounts } = setup();
+  const { url, pending } = await startBrowser(instance());
+  const otherBrowser = await startBrowser(instance());
+  const callback = accounts.approve(url, "p_admin");
+  const expired = instance({ now: () => now + SIGN_IN_TTL_S * 1000 });
+
+  for (const [given, deps] of [
+    [undefined, instance()],
+    [otherBrowser.pending, instance()],
+    [pending, expired],
+  ] as const) {
+    const rejected = await finishSignIn(callbackRequest(callback, given), ADDRESS, deps);
+    expect(rejected.status).toBe(404);
+    expect(rejected.headers.getSetCookie()).toEqual([]);
+  }
+
+  expect(accounts.codes.size).toBe(1);
+  expect(accounts.lookups).toEqual([]);
+  expect((await finishSignIn(callbackRequest(callback, pending), ADDRESS, instance())).status).toBe(
+    303
+  );
+});
+
+test("the callback checks /v1/me once, signs in an admin and never returns the Cloud token", async () => {
+  const browser = setup();
+  const response = await signIn(browser, "p_admin");
+  const session = valueOf(response, SESSION_COOKIE);
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toBe("/telemetry");
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(response.headers.getSetCookie()[0]).toContain(
+    `${SIGN_IN_COOKIE}=; Path=/telemetry/sign-in; Max-Age=0`
+  );
+  expect(response.headers.getSetCookie().join()).not.toContain("token-p_admin");
+  expect(await readSession(session, env, now, browser.instance().store)).toEqual({
+    personId: "p_admin",
+  });
+  expect(browser.accounts.lookups).toEqual(["p_admin"]);
+
+  const rejected = await signIn(browser, "p_member");
+  expect(rejected.status).toBe(404);
+  expect(valueOf(rejected, SESSION_COOKIE)).toBeUndefined();
+  expect(browser.accounts.lookups).toEqual(["p_admin", "p_member"]);
+});
+
+async function signInReturningTo(browser: ReturnType<typeof setup>, next: string) {
+  const startUrl = `${SITE_ORIGIN}/telemetry/sign-in/start?next=${encodeURIComponent(next)}`;
+  const headers = { origin: SITE_ORIGIN };
+
+  const started = await startSignIn(
+    new Request(startUrl, { method: "POST", headers }),
+    ADDRESS,
+    browser.instance()
+  );
+
+  const authUrl = new URL(started.headers.get("location") ?? "");
+  const callback = browser.accounts.approve(authUrl, "p_admin");
+  const request = callbackRequest(callback, valueOf(started, SIGN_IN_COOKIE));
+
+  return finishSignIn(request, ADDRESS, browser.instance());
+}
+
+test("a lapsed admin signs in again and returns to the dashboard they asked for (ENG-1439)", async () => {
+  const browser = setup();
+  const signedIn = await signInReturningTo(browser, "/telemetry/latency?range=7d");
+  expect(signedIn.headers.get("location")).toBe("/telemetry/latency?range=7d");
+  expect(signedIn.headers.getSetCookie().join()).toContain(
+    `Path=/telemetry; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`
+  );
+
+  const session = valueOf(signedIn, SESSION_COOKIE);
+  const expired = now + SESSION_TTL_S * 1000;
+  expect(await lapsedSession(session, env, expired, browser.instance().store)).toBe(true);
+
+  browser.redis.clear();
+  await signIn(browser, "p_admin");
+  expect(await lapsedSession(session, env, expired, browser.instance().store)).toBe(false);
+});
+
+test("an off-site or non-dashboard return path is dropped at sign-in", async () => {
+  for (const next of ["//evil.example.test/telemetry", "/docs"]) {
+    const signedIn = await signInReturningTo(setup(), next);
+    expect(signedIn.headers.get("location")).toBe("/telemetry");
+  }
+});
+
+test("sign-out clears the browser cookie and revokes all signed sessions across instances", async () => {
+  const browser = setup();
+  const first = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  const second = valueOf(await signIn(browser, "p_other_admin"), SESSION_COOKIE);
+  const worker = browser.instance();
+  expect(await hideFromVisitor("/telemetry/latency", first, env, now, worker.store)).toBe(false);
+  expect(await hideFromVisitor("/telemetry/stats/both", second, env, now, worker.store)).toBe(
+    false
+  );
+
+  const logout = (origin: string) =>
+    signOut(
+      new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+        method: "POST",
+        headers: { origin, cookie: `${SESSION_COOKIE}=${first}` },
+      }),
+      browser.instance()
+    );
+
+  expect((await logout("https://untrusted.example.test")).status).toBe(404);
+  expect(await hideFromVisitor("/telemetry/stats/both", second, env, now, worker.store)).toBe(
+    false
+  );
+
+  const response = await logout(SITE_ORIGIN);
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toBe("/telemetry/sign-in");
+  expect(response.headers.getSetCookie()[0]).toContain(
+    `${SESSION_COOKIE}=; Path=/telemetry; Max-Age=0`
+  );
+  expect(await hideFromVisitor("/telemetry/latency", first, env, now, worker.store)).toBe(true);
+  expect(await hideFromVisitor("/telemetry/stats/both", second, env, now, worker.store)).toBe(true);
+  const fresh = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  expect(await hideFromVisitor("/telemetry/latency", fresh, env, now, worker.store)).toBe(false);
+  browser.redis.clear();
+  await signIn(browser, "p_admin");
+  expect(await hideFromVisitor("/telemetry/latency", fresh, env, now, worker.store)).toBe(true);
+});
+
+test("production without Redis fails closed, including on an outage", async () => {
+  const browser = setup();
+  const unconfigured = { ...env, KV_REST_API_TOKEN: undefined };
+  expect(
+    (await start(ADDRESS, browser.instance({ env: unconfigured, store: adminStore(unconfigured) })))
+      .status
+  ).toBe(404);
+  const existing = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  browser.redis.stop();
+  expect((await start(ADDRESS, browser.instance())).status).toBe(404);
+  expect(
+    await hideFromVisitor("/telemetry/latency", existing, env, now, browser.instance().store)
+  ).toBe(true);
+});
+
+test("the socket peer sets the source limit when the Vercel source header is missing", async () => {
+  const { instance } = setup();
+  const vercel = { ...env, VERCEL: "1" };
+
+  for (let i = 1; i <= 3; i++) {
+    expect(
+      (await start(ADDRESS, instance({ env: vercel }), { "x-forwarded-for": `198.51.100.${i}` }))
+        .status
+    ).toBe(303);
+  }
+
+  expect(
+    (await start(ADDRESS, instance({ env: vercel }), { "x-forwarded-for": "198.51.100.4" })).status
+  ).toBe(429);
+  expect((await start("192.0.2.10", instance({ env: vercel }))).status).toBe(303);
+  expect(
+    (await start(undefined, instance(), { "x-vercel-forwarded-for": "192.0.2.1" })).status
+  ).toBe(404);
+});
+
+test("addresses in one IPv6 /64 share a source budget", async () => {
+  const { instance } = setup();
+
+  for (let i = 1; i <= 3; i++) {
+    expect((await start(`2001:db8:1:2::${i}`, instance())).status).toBe(303);
+  }
+
+  expect((await start("2001:db8:1:2::4", instance())).status).toBe(429);
+  expect((await start("2001:db8:1:3::1", instance())).status).toBe(303);
+});
+
+test.each([
+  ["IPv6 /48", (i: number) => `2001:db8:1:${i.toString(16)}::1`],
+  ["IPv4 /24", (i: number) => `198.51.100.${i}`],
+])("one %s can spend only a share of the deployment-wide start budget", async (_, address) => {
+  const { instance } = setup();
+  const vercel = { ...env, VERCEL: "1" };
+
+  const from = (ip: string) =>
+    start(undefined, instance({ env: vercel }), { "x-vercel-forwarded-for": ip });
+
+  for (let i = 1; i <= 12; i++) {
+    expect((await from(address(i))).status).toBe(i <= 10 ? 303 : 429);
+  }
+
+  expect((await from("2001:db8:2::1")).status).toBe(303);
+});
+
+test("the deployment-wide start limit is shared across instances and networks", async () => {
+  const { instance } = setup();
+
+  for (let i = 1; i <= 100; i++) {
+    expect((await start(`2001:db8:${i.toString(16)}::1`, instance())).status).toBe(303);
+  }
+
+  expect((await start("198.51.100.101", instance())).status).toBe(429);
+});

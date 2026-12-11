@@ -272,6 +272,7 @@ export const USER_RPCS = {
   "terminal.attach": "any",
   "terminal.attachBinary": "any",
   "terminal.input": "user",
+  "terminal.completionGenerate": "user",
   "terminal.resize": "user",
   "terminal.close": "user",
   "constellation.answer": "user",
@@ -417,6 +418,10 @@ export const USER_RPCS = {
   "computerUse.app": "any",
   "computerUse.preview.watch": "user",
   "computerUse.preview.latest": "user",
+  "telemetry.status": "user",
+  "telemetry.lastReport": "user",
+  "telemetry.installationIds": "user",
+  "telemetry.resetInstallationIds": "user",
 } as const satisfies Record<DaemonRpcTag, UserAccessNeed>;
 
 /** The RPCs the user gate decides: every `user` one, and `dispatch`, decided per Command. */

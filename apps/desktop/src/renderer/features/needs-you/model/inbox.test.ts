@@ -1,3 +1,4 @@
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { describe, expect, test } from "bun:test";
 import {
   Actor,
@@ -153,9 +154,12 @@ describe("Needs You inbox", () => {
     expect(elsewhere.answered.map((a) => [a.resolution.resolvedBy, a.resolution.decision])).toEqual(
       [["Mac mini", "Allow"]]
     );
-    expect(inbox({ local: resolve("Mac mini", minutes(59.5)) }, new Set(["r1"])).answered).toEqual(
-      []
-    );
+    expect(
+      inbox(
+        { local: resolve("Mac mini", minutes(59.5)) },
+        new Set([hostApprovalKey("local", pending)])
+      ).answered
+    ).toEqual([]);
     expect(inbox({ local: resolve("Daemon", minutes(59.5)) }).answered).toEqual([]);
     expect(
       inbox({ local: resolve("Mac mini", new Date(now - ANSWERED_FOR_MS - 1).toISOString()) })

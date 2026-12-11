@@ -3,7 +3,9 @@
  * Queued Turns (ENG-941): in a shared Agent Session a Turn sent while one is in flight joins a
  * first-in-first-out queue, and starts when the Turn in flight completes. An interrupted Turn
  * pauses the queue until someone resumes it. Its author or the owner may cancel or edit a
- * queued Turn. The machine is `apps/daemon/src/engine/session.queue.ts` and
+ * queued Turn. An authorized send to a Polaris Subagent uses the same queue (ADR 0143).
+ * An explicit Queue waits even behind a Harness-started Turn, where an ordinary send merges.
+ * The machine is `apps/daemon/src/engine/session.queue.ts` and
  * `session.ts`; README.md, "Queued Turns", maps the names.
  *
  * People and Turn ids are small integers. The session's other states (Starting, Needs You,
@@ -36,6 +38,7 @@ module turn_queue_model {
     /** `idle`, `working` (a Turn in flight) or `stopped` (Failed, Dormant, Needs You after a restart). */
     state: str,
     inFlight: int,
+    autonomous: bool,
     queue: List[Queued],
     /** Every Turn that started, in order, as the Harness got it. */
     ran: List[Queued],
@@ -57,8 +60,13 @@ module turn_queue_model {
     resumed: bool,
   }
 
+  type SubagentSender = OwnerClient | ParentTool | OtherSender
+
   type Event =
     | Send({ by: int, shared: bool })
+    | Queue(int)
+    | StartFromHarness
+    | SendToSubagent(SubagentSender)
     | Cancel({ id: int, by: int })
     | Edit({ id: int, by: int })
     /** `harness.turnEnded`: `completed`, `interrupted` or `failed`. */
@@ -74,7 +82,7 @@ module turn_queue_model {
     | Lose
 
   pure val empty: View = {
-    state: "idle", inFlight: -1, queue: [], ran: [], next: 0, last: Nothing,
+    state: "idle", inFlight: -1, autonomous: false, queue: [], ran: [], next: 0, last: Nothing,
     arrived: [], cancelled: Set(), dropped: Set(), changes: Set(),
     barredOut: Set(), barredRan: false, paused: false, interruptStarted: false, resumed: false,
   }
@@ -84,19 +92,29 @@ module turn_queue_model {
   pure def entry(v: View, id: int): Queued = v.queue.select(q => q.id == id)[0]
 
   /**
-   * `queuesTurn` and `queueTurn`: shared, a Turn in flight, room in the queue. Behind a paused
-   * queue a Turn joins the back whoever sent it, and starts nothing.
+   * `sendWhileWorking`, `queuesTurn` and `queueTurn`: ordinary sends merge into a Harness-started
+   * Turn. Otherwise, a shared session or an explicit Queue waits in flight. A paused queue accepts either.
    */
-  pure def send(v: View, by: int, shared: bool): View = {
+  pure def send(v: View, by: int, shared: bool, explicit: bool): View = {
     val turn = { id: v.next, by: by, prompt: 0 }
-    val waits = if (v.inFlight < 0) v.queue.length() > 0 else shared
-    if (v.next >= MAX_TURNS) { ...v, last: Refused }
+    val waits = if (v.inFlight < 0) v.queue.length() > 0 else shared or explicit
+    if (v.autonomous and not(explicit)) { ...v, last: Nothing }
+    else if (v.next >= MAX_TURNS) { ...v, last: Refused }
     else if (v.inFlight < 0 and not(waits))
       { ...v, state: "working", inFlight: turn.id, ran: v.ran.append(turn), next: v.next + 1, last: Started }
     else if (waits and v.queue.length() < LIMIT)
       { ...v, queue: v.queue.append(turn), arrived: v.arrived.append(turn), next: v.next + 1, last: Queued_ }
     else { ...v, last: Refused }
   }
+
+  /** A Harness-started Turn comes from Idle, not from a command. */
+  pure def startFromHarness(v: View): View =
+    if (v.state != "idle" or v.next >= MAX_TURNS) { ...v, last: Nothing }
+    else {
+      val turn = { id: v.next, by: OWNER, prompt: 0 }
+      { ...v, state: "working", inFlight: turn.id, autonomous: true, paused: false,
+        ran: v.ran.append(turn), next: v.next + 1, last: Started }
+    }
 
   /** `changeQueued`: only a Turn still queued, by its author or the owner. */
   pure def change(v: View, id: int, by: int, cancel: bool): View =
@@ -108,13 +126,13 @@ module turn_queue_model {
     }
 
   pure def drop(v: View, state: str): View =
-    { ...v, state: state, inFlight: -1, queue: [], dropped: v.dropped.union(ids(v.queue)), last: Nothing }
+    { ...v, state: state, inFlight: -1, autonomous: false, queue: [], dropped: v.dropped.union(ids(v.queue)), last: Nothing }
 
   /** `nextQueued`: the queued Turns of `barred` people are cancelled; the first of the rest starts. */
   pure def advance(v: View, barred: Set[int], idle: Outcome): View = {
     val out = if (BUG_STARTS_BARRED) Set() else ids(v.queue.select(q => barred.contains(q.by)))
     val waiting = v.queue.select(q => not(out.contains(q.id)))
-    val left = { ...v, queue: waiting, dropped: v.dropped.union(out), barredOut: v.barredOut.union(out) }
+    val left = { ...v, autonomous: false, queue: waiting, dropped: v.dropped.union(out), barredOut: v.barredOut.union(out) }
     if (waiting.length() == 0) { ...left, state: "idle", inFlight: -1, last: idle }
     else {
       val at = if (BUG_LIFO) waiting.length() - 1 else 0
@@ -132,9 +150,9 @@ module turn_queue_model {
   pure def end(v: View, status: str, barred: Set[int]): View =
     if (v.inFlight < 0) v
     else if (status == "failed")
-      if (BUG_KEEPS_QUEUE) { ...v, state: "stopped", inFlight: -1, last: Nothing } else drop(v, "stopped")
+      if (BUG_KEEPS_QUEUE) { ...v, state: "stopped", inFlight: -1, autonomous: false, last: Nothing } else drop(v, "stopped")
     else if (status == "interrupted" and not(BUG_INTERRUPT_STARTS))
-      { ...v, state: "idle", inFlight: -1, last: Nothing, paused: v.queue.length() > 0 }
+      { ...v, state: "idle", inFlight: -1, autonomous: false, last: Nothing, paused: v.queue.length() > 0 }
     else {
       val after = advance(v, barred, Nothing)
       { ...after, interruptStarted: v.interruptStarted or (status == "interrupted" and after.inFlight >= 0) }
@@ -149,7 +167,14 @@ module turn_queue_model {
     }
 
   pure def apply(v: View, e: Event): View = match e {
-    | Send(p) => send(v, p.by, p.shared)
+    | Send(p) => send(v, p.by, p.shared, false)
+    | Queue(by) => send(v, by, false, true)
+    | StartFromHarness => startFromHarness(v)
+    | SendToSubagent(sender) => match sender {
+      | OwnerClient => send(v, OWNER, true, false)
+      | ParentTool => send(v, 1, true, false)
+      | OtherSender => { ...v, last: Refused }
+    }
     | Cancel(p) => change(v, p.id, p.by, true)
     | Edit(p) => change(v, p.id, p.by, false)
     | End(status) => end(v, status, Set())
@@ -168,7 +193,7 @@ module turn_queue_model {
     nondet status = Set("completed", "interrupted", "failed").oneOf()
     nondet barred = Set(Set(1), Set(2), Set(1, 2)).oneOf()
     nondet e = Set(
-      Send({ by: by, shared: shared }), Cancel({ id: id, by: by }), Edit({ id: id, by: by }),
+      Send({ by: by, shared: shared }), Queue(by), StartFromHarness, Cancel({ id: id, by: by }), Edit({ id: id, by: by }),
       End(status), EndBarring(barred), Resume(Set()), Resume(barred), Lose,
     ).oneOf()
     publish(e)
@@ -236,6 +261,25 @@ module turn_queue {
     .then(publish(Send({ by: OWNER, shared: false })))
     .then(publish(Send({ by: OWNER, shared: false })))
     .expect(view.last == Refused and view.queue == [] and safety)
+
+  run onlyOwnerAndParentToolSendToSubagentTest = init
+    .then(publish(SendToSubagent(OtherSender))).expect(view.last == Refused and view.ran == [])
+    .then(publish(SendToSubagent(ParentTool))).expect(view.last == Started)
+    .then(publish(SendToSubagent(OwnerClient))).expect(view.last == Queued_)
+    .then(publish(SendToSubagent(ParentTool))).expect(view.last == Queued_)
+    .then(publish(SendToSubagent(OtherSender)))
+    .expect(view.last == Refused and view.inFlight == 0 and view.queue == [
+      { id: 1, by: OWNER, prompt: 0 }, { id: 2, by: 1, prompt: 0 },
+    ])
+    .then(publish(End("completed"))).expect(view.inFlight == 1 and safety)
+
+  run explicitQueueWaitsBehindHarnessStartedTurnTest = init
+    .then(publish(StartFromHarness)).expect(view.autonomous and view.inFlight == 0)
+    .then(publish(Queue(OWNER))).expect(view.last == Queued_ and view.inFlight == 0)
+    .then(publish(SendToSubagent(OwnerClient)))
+    .expect(view.last == Nothing and view.ran.length() == 1 and view.queue == [{ id: 1, by: OWNER, prompt: 0 }])
+    .then(publish(End("completed")))
+    .expect(view.last == Started and view.inFlight == 1 and not(view.autonomous) and view.queue == [] and safety)
 
   run authorOrOwnerCancelsTest = init
     .then(publish(Send({ by: OWNER, shared: true })))

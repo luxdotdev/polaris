@@ -104,8 +104,13 @@ const setupLine = (probe: Probe): string | null => {
       return entry?.setup.install ?? `${name} isn't installed on this host.`;
     case "needs-sign-in":
       return entry?.setup.signIn ?? `Sign in to ${name} in its own terminal.`;
-    case "outdated":
-      return `${installed(name, probe.version)} is older than ${probe.minVersion}, the oldest Polaris supports. See its setup guide.`;
+    case "outdated": {
+      const next =
+        entry?.setup.docsUrl === undefined ? "Update it on this host." : "See its setup guide.";
+
+      return `${installed(name, probe.version)} is older than ${probe.minVersion}, the oldest Polaris supports. ${next}`;
+    }
+
     case "ready":
     case "unknown":
       return null;

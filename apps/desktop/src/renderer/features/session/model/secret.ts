@@ -2,6 +2,7 @@
  * A Secret Request (ADR 0089) as the Desktop App shows it: never approved, only answered with a
  * value on `secret.provide` or declined. Pure, so it is tested.
  */
+import { approvalKey } from "../../../../shared/approvalKey.ts";
 import {
   ApprovalRequest,
   RequestId,
@@ -140,7 +141,7 @@ const toolCard = ({ turn }: TurnView, call: FinishedCall): SettledSecret => ({
 export interface SecretPlaces {
   /** Settled cards: those this feed saw end, then those only a call's reply records (ENG-631). */
   readonly settled: ReadonlyArray<SettledSecret>;
-  /** Where each card goes, by request id: its call's item, or its Subagent's card. */
+  /** Where each card goes, by owner and request id: its call's item, or its Subagent's card. */
   readonly anchors: ReadonlyMap<string, string>;
 }
 
@@ -155,7 +156,7 @@ export const secretPlaces = (
   seen: ReadonlyArray<SettledSecret>,
   pending: ReadonlyArray<ApprovalRequest>
 ): SecretPlaces => {
-  const known = uniqueById([...seen.map(({ request }) => request), ...pending]);
+  const known = uniqueByApproval([...seen.map(({ request }) => request), ...pending]);
   const named = new Set(known.flatMap(({ callId }) => (callId == null ? [] : [callId])));
   const unnamed = known.filter(({ callId }) => callId == null);
   const paired = new Map<string, string>();
@@ -163,10 +164,10 @@ export const secretPlaces = (
   const replies = views.flatMap((view) =>
     finishedCalls(view).flatMap((call) => {
       if (named.has(call.id)) return [];
-      const request = unnamed.find((r) => !paired.has(r.id) && asked(view, call, r));
+      const request = unnamed.find((r) => !paired.has(approvalKey(r)) && asked(view, call, r));
 
       if (request === undefined) return [toolCard(view, call)];
-      paired.set(request.id, call.id);
+      paired.set(approvalKey(request), call.id);
 
       return [];
     })
@@ -174,10 +175,11 @@ export const secretPlaces = (
 
   const anchors = new Map<string, string>();
 
-  for (const { id, callId, subagentId } of [...known, ...replies.map((r) => r.request)]) {
-    const call = callId ?? paired.get(id);
+  for (const request of [...known, ...replies.map((r) => r.request)]) {
+    const key = approvalKey(request);
+    const call = request.callId ?? paired.get(key);
 
-    if (call != null) anchors.set(id, subagentId ?? call);
+    if (call != null) anchors.set(key, request.subagentId ?? call);
   }
 
   return { settled: [...uniqueSettled(seen), ...replies], anchors };
@@ -186,12 +188,16 @@ export const secretPlaces = (
 /** A request from a Daemon that names no call (before ENG-1141) asked by this call: same Turn,
  * Subagent and label. Each request pairs with one call, in order, so equal labels stay apart. */
 const asked = ({ turn }: TurnView, call: FinishedCall, request: ApprovalRequest) =>
+  request.sessionId === turn.sessionId &&
   request.turnId === turn.id &&
   (request.subagentId ?? null) === call.subagentId &&
   request.title === call.label;
 
-const uniqueById = (requests: ReadonlyArray<ApprovalRequest>) =>
-  requests.filter((r, n) => requests.findIndex((other) => other.id === r.id) === n);
+const sameApproval = (a: ApprovalRequest, b: ApprovalRequest) =>
+  a.sessionId === b.sessionId && a.id === b.id;
+
+const uniqueByApproval = (requests: ReadonlyArray<ApprovalRequest>) =>
+  requests.filter((r, n) => requests.findIndex((other) => sameApproval(other, r)) === n);
 
 const uniqueSettled = (seen: ReadonlyArray<SettledSecret>) =>
-  seen.filter((s, n) => seen.findIndex((other) => other.request.id === s.request.id) === n);
+  seen.filter((s, n) => seen.findIndex((other) => sameApproval(other.request, s.request)) === n);

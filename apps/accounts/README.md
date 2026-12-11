@@ -72,7 +72,10 @@ days and renew while used.
   2. Open `{iss}/sign-in?redirect_uri=<uri>&state=<state>&code_challenge=<challenge>&code_challenge_method=S256`
      in the user's browser. `<uri>` is `http://127.0.0.1:<port>/…`, `http://localhost:<port>/…` or
      `http://[::1]:<port>/…` (prefer a loopback listener on the Desktop App), or `polaris://…`
-     (the Mobile App). Anything else, or a missing `state` or S256 challenge, is refused.
+     (the Mobile App). The Product Telemetry dashboards use the same flow with the exact
+     `TELEMETRY_ADMIN_REDIRECT_URI` below. `http://localhost:3000/telemetry/sign-in/callback` is
+     reserved for local development and is allowed only with `NODE_ENV=development`. Anything
+     else, or a missing `state` or S256 challenge, is refused.
   3. The server records a pending sign-in bound to that browser (a cookie), always sends the browser
      through GitHub for it, and then redirects to `<uri>?code=<code>&state=<state>`. It never puts a
      token in a redirect. Check `state`.
@@ -263,6 +266,7 @@ What the Desktop App's Remote agents row (Settings › Hosts › a host › Remo
 | `GITHUB_URL`, `GITHUB_API_URL` | no | GitHub Enterprise Server: `https://git.example.com` and `https://git.example.com/api/v3`. Default github.com. |
 | `PORT` | no | Default 3000. |
 | `TRUSTED_ORIGINS` | no | Comma-separated extra origins allowed to call Better Auth from a browser. |
+| `TELEMETRY_ADMIN_REDIRECT_URI` | no | Set to `https://polaris.lux.dev/telemetry/sign-in/callback` to allow this exact HTTPS callback for the site's telemetry admin sign-in. Unset refuses the HTTPS callback. |
 | `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`: `https://` (or `http://` on loopback), no query or fragment. Unset turns MCP OAuth, its pages and the Remote Agents API off (404). |
 
 ### A GitHub OAuth app

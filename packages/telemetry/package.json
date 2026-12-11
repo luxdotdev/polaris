@@ -1,0 +1,33 @@
+{
+  "name": "@polaris/telemetry",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./consent": "./src/consent.ts",
+    "./crash": "./src/crash.ts",
+    "./crashStack": "./src/crashStack.ts",
+    "./fixtures": "./src/fixtures.ts",
+    "./histograms": "./src/histograms.ts",
+    "./identity": "./src/identity/index.ts",
+    "./performanceClass": "./src/performanceClass.ts",
+    "./query": "./src/query/index.ts",
+    "./report": "./src/report.ts",
+    "./schema": "./src/schema.ts",
+    "./send": "./src/send/index.ts",
+    "./send/files": "./src/send/files.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts --pass-with-no-tests"
+  },
+  "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
+    "@polaris/protocol": "workspace:*",
+    "effect": "4.0.0-rc.118"
+  }
+}

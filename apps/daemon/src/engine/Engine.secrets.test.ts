@@ -257,6 +257,27 @@ describe("Secret Requests", () => {
     expect(loggedPayloads(filename)).not.toContain(VALUE);
   });
 
+  test("a Harness that exits with a live secret in its error never logs it", async () => {
+    const { layer, filename, driver } = setup();
+    const S = SessionId.make("secret-harness-exit");
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking(S);
+        const { fiber, requestId } = yield* ask(driver, S);
+        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
+        yield* Fiber.join(fiber);
+
+        driver.latest(S)!.emit(HarnessEvent.Exited({ error: `crashed with ${VALUE}` }));
+        yield* waitFor((m) => m.sessions.get(S)?.session.state !== "working");
+      })
+    );
+
+    expect(loggedPayloads(filename)).toContain("crashed with [secret]");
+    expect(loggedPayloads(filename)).not.toContain(VALUE);
+  });
+
   test("a user's shell command Turn never logs a live secret it prints (V-292)", async () => {
     const { layer, filename, driver } = setup(makeFakeDriver("claude", { shellCommand: true }));
     const S = SessionId.make("secret-shell-turn");

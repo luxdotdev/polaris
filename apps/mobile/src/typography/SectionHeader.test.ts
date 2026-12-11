@@ -5,9 +5,25 @@ const Text = (): null => null;
 
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` });
 
-void mock.module("react-native", () => ({ Text }));
+// A mock.module of an already-mocked module keeps its first export set, so list every host.
+void mock.module("react-native", () => ({
+  ActivityIndicator: Text,
+  Linking: { openURL: async () => undefined },
+  Pressable: Text,
+  ScrollView: Text,
+  StyleSheet: { create: <T>(styles: T) => styles },
+  Switch: Text,
+  Text,
+  View: Text,
+}));
 
-void mock.module("../theme/index.ts", () => ({ useTheme: () => ({ colours }) }));
+void mock.module("../theme/index.ts", () => ({
+  themedStyles:
+    <T>(factory: (c: typeof colours) => T) =>
+    () =>
+      factory(colours),
+  useTheme: () => ({ colours }),
+}));
 
 const { SectionHeader } = await import("./SectionHeader.tsx");
 

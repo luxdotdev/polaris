@@ -8,10 +8,9 @@
  * Requests (one JSON line each): `{op:"info"}`, `{op:"open",cwd}`,
  * `{op:"input",id,text}`, `{op:"resize",id,cols,rows}`, `{op:"read",id}` (the
  * replay an attacher gets now, as text, with `<exit N>` appended once exited),
- * `{op:"list"}`.
+ * `{op:"list"}`, `{op:"nonce",id}`.
  */
 import { TerminalId } from "@polaris/protocol";
-import type { Socket } from "bun";
 import { Context, Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
 import { paths } from "../../paths.ts";
 import { CommandRunner } from "../../service/CommandRunner.ts";
@@ -22,7 +21,8 @@ import {
   listenerFd,
   serveUpgrades,
 } from "../../service/upgrade.ts";
-import { type TerminalInfo, TerminalItem, Terminals, TerminalsDaemonLive } from "../Terminals.ts";
+import { streamHandlers } from "../../transport/bunSocket.ts";
+import { terminalsLayer, type TerminalInfo, TerminalItem, Terminals } from "../Terminals.ts";
 
 const version = process.argv[process.argv.indexOf("--as") + 1] ?? "unknown";
 
@@ -38,6 +38,8 @@ const Request = Schema.Union([
     rows: Schema.Number,
   }),
   Schema.Struct({ op: Schema.Literal("read"), id: TerminalId }),
+  Schema.Struct({ op: Schema.Literal("environment"), id: TerminalId }),
+  Schema.Struct({ op: Schema.Literal("nonce"), id: TerminalId }),
   Schema.Struct({ op: Schema.Literal("list") }),
 ]).pipe(Schema.toTaggedUnion("op"));
 
@@ -54,12 +56,19 @@ interface BadRequest {
 }
 
 /** Every reply is one JSON line. */
-type Reply = string | Info | ReadonlyArray<TerminalInfo> | BadRequest;
+type Reply = string | null | Info | ReadonlyArray<TerminalInfo> | BadRequest;
 
 const program = Effect.gen(function* () {
   const adopted = yield* adoptListener();
   // Built in this scope (after adopting the listener), as the Daemon's own layer.
-  const terminals = Context.get(yield* Layer.build(TerminalsDaemonLive), Terminals);
+  const shell = process.env.POLARIS_TEST_TERMINAL_SHELL;
+
+  const layer = terminalsLayer({
+    stateDir: paths().root,
+    shellArgv: () => [shell ?? "/bin/sh", "-l"],
+  });
+
+  const terminals = Context.get(yield* Layer.build(layer), Terminals);
 
   const read = (id: TerminalId) =>
     Effect.gen(function* () {
@@ -86,12 +95,24 @@ const program = Effect.gen(function* () {
   const handle = Request.match({
     info: () => Effect.succeed({ version, pid: process.pid, adopted: adopted !== null }),
     open: ({ cwd }) =>
-      terminals.open({ cwd, cols: 80, rows: 24, argv: ["/bin/sh"] }).pipe(Effect.orDie),
+      terminals
+        .open({ cwd, cols: 80, rows: 24, argv: shell === undefined ? ["/bin/sh"] : null })
+        .pipe(Effect.orDie),
     input: ({ id, text }) =>
       terminals.input(id, new TextEncoder().encode(text)).pipe(Effect.as("ok"), Effect.orDie),
     resize: ({ id, cols, rows }) =>
       terminals.resize(id, cols, rows).pipe(Effect.as("ok"), Effect.orDie),
     read: ({ id }) => read(id),
+    environment: ({ id }) =>
+      terminals.completionContext(id).pipe(
+        Effect.map((context) => context.environment),
+        Effect.orDie
+      ),
+    nonce: ({ id }) =>
+      terminals.shellIntegration(id).pipe(
+        Effect.map(({ shellIntegrationNonce }) => shellIntegrationNonce ?? null),
+        Effect.orDie
+      ),
     list: () => terminals.list,
   });
 
@@ -101,18 +122,25 @@ const program = Effect.gen(function* () {
       onSome: handle,
     });
 
-  const handlers = {
-    data(socket: Socket, data: Buffer) {
-      for (const line of data.toString().split("\n")) {
-        if (line.trim() === "") continue;
-        Effect.runFork(
-          reply(line).pipe(
-            Effect.tap((reply) => Effect.sync(() => socket.write(`${JSON.stringify(reply)}\n`)))
+  const handlers = streamHandlers((stream) => {
+    const chunks: Array<Buffer> = [];
+    stream.on("data", (bytes: Uint8Array) => {
+      chunks.push(Buffer.from(bytes));
+
+      if (!bytes.includes(10)) return;
+      // The test sends one JSON line per connection. The replay may take several drain events.
+      const line = Buffer.concat(chunks).toString("utf8").trimEnd();
+      Effect.runFork(
+        reply(line).pipe(
+          Effect.tap((value) =>
+            Effect.sync(() => {
+              stream.write(Buffer.from(`${JSON.stringify(value)}\n`), () => stream.end());
+            })
           )
-        );
-      }
-    },
-  };
+        )
+      );
+    });
+  });
 
   const server = yield* bindAtomically(paths().socket, (temporary) =>
     Effect.sync(() => Bun.listen({ unix: temporary, socket: handlers }))

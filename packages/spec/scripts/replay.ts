@@ -581,12 +581,19 @@ class Replayer {
     if (closing === null || report === undefined)
       throw new Error(`seq ${e.seq}: a Turn ended without going ${next}`);
 
-    if (report === "HStopUnattended") this.requireStopForActiveTurn(s, ended);
+    // Without a Daemon withdrawal, both Interrupted outcomes that leave the Harness live fold alike.
+    const outcome =
+      report === "HTurnInterrupted" && events.some(isStopWithdrawal)
+        ? "HStopUnattendedAttached"
+        : report;
+
+    if (outcome === "HStopUnattended" || outcome === "HStopUnattendedAttached")
+      this.requireStopForActiveTurn(s, ended);
 
     // The expiry's `stopHarness` runs once its events are committed.
     this.harness(
       s,
-      report,
+      outcome,
       [...events, closing],
       report === "HStopExpired" || report === "HStopForced"
     );

@@ -6,7 +6,7 @@ import { useEffect } from "react";
  */
 import type { KeybindingOverridesValue } from "../../../shared/keybindingResolution.ts";
 import { setKeybindingOverrides } from "../../../shared/keybindingResolution.ts";
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { KeybindingOverrides } from "../../../shared/keybindingOverrides.ts";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -21,11 +21,17 @@ import type {
 } from "../../../shared/api.ts";
 import { DEFAULT_SESSION_PREFS } from "../../../shared/sessionPrefs.ts";
 import { DEFAULT_VIEWS, setViews, type ViewsSetting } from "../../../shared/views.ts";
+import {
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  type ProductTelemetrySettings,
+} from "@polaris/protocol";
 
 export interface SettingsState {
   readonly keybindings: KeybindingOverridesValue;
   /** The title bar's views on this Client (Settings → Views). */
   readonly views: ViewsSetting;
+  /** Settings → Product telemetry (ADR 0142): the tiers, for every Host, and the notice. */
+  readonly productTelemetry: ProductTelemetrySettings;
   readonly appearance: Appearance;
   readonly sessionDefaults: Readonly<Record<string, SessionDefaults>>;
   readonly sessions: SessionPrefs;
@@ -33,6 +39,8 @@ export interface SettingsState {
   readonly version: string;
   /** Polaris Dev: Developer Mode comes from its leases and the switch is locked on. */
   readonly developmentBuild: boolean;
+  /** Settings → Terminal: Command Completion at Terminals' shell prompts. */
+  readonly commandCompletion: boolean;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -50,11 +58,13 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export const settingsStore = createStore<SettingsState>(() => ({
   keybindings: {},
   views: DEFAULT_VIEWS,
+  productTelemetry: DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
   appearance: DEFAULT_APPEARANCE,
   sessionDefaults: {},
   sessions: DEFAULT_SESSION_PREFS,
   version: "",
   developmentBuild: false,
+  commandCompletion: true,
 }));
 
 let bridge: PolarisApi | null = null;
@@ -62,6 +72,8 @@ let bridge: PolarisApi | null = null;
 let keybindingsRevision = 0;
 
 let viewsRevision = 0;
+
+let telemetryRevision = 0;
 
 const showViews = (views: ViewsSetting) => {
   setViews(views);
@@ -71,9 +83,12 @@ const showViews = (views: ViewsSetting) => {
 /** Loads the settings from main and keeps them current; call once per window. */
 export const connectSettings = (api: PolarisApi) => {
   bridge = api;
+  commandCompletionConfirmedSeq = commandCompletionWrites;
+  commandCompletionConfirmed = settingsStore.getState().commandCompletion;
 
   const initialKeybindingsRevision = keybindingsRevision;
   const initialViewsRevision = viewsRevision;
+  const initialTelemetryRevision = telemetryRevision;
 
   void api.request("settings.get", {}).then((result) => {
     if (!result.ok) return;
@@ -87,6 +102,9 @@ export const connectSettings = (api: PolarisApi) => {
     setKeybindingOverrides(keybindings);
 
     if (initialViewsRevision === viewsRevision) showViews(v.views);
+
+    if (initialTelemetryRevision === telemetryRevision)
+      settingsStore.setState({ productTelemetry: v.productTelemetry });
     settingsStore.setState({
       keybindings,
       appearance: {
@@ -104,6 +122,7 @@ export const connectSettings = (api: PolarisApi) => {
       version: v.version,
       developmentBuild: v.developmentBuild,
     });
+    confirmCommandCompletion(v.commandCompletion);
   });
 
   return api.onAppEvent((event) => {
@@ -118,6 +137,11 @@ export const connectSettings = (api: PolarisApi) => {
       showViews(event.views);
     }
 
+    if (event.kind === "product-telemetry") {
+      telemetryRevision++;
+      settingsStore.setState({ productTelemetry: event.productTelemetry });
+    }
+
     if (event.kind === "appearance") settingsStore.setState({ appearance: event.appearance });
 
     if (event.kind === "session-defaults") {
@@ -127,6 +151,13 @@ export const connectSettings = (api: PolarisApi) => {
     }
 
     if (event.kind === "sessions") settingsStore.setState({ sessions: event.sessions });
+
+    if (
+      event.kind === "client-settings-changed" &&
+      event.key === COMMAND_COMPLETION_KEY &&
+      Predicate.isBoolean(event.value)
+    )
+      confirmCommandCompletion(event.value);
   });
 };
 
@@ -154,6 +185,48 @@ export const setKeybindings = async (value: KeybindingOverridesValue): Promise<s
   }
 };
 
+const COMMAND_COMPLETION_KEY = "commandCompletionEnabled";
+
+let commandCompletionWrites = 0;
+
+let commandCompletionConfirmedSeq = 0;
+
+let commandCompletionConfirmed = true;
+
+const confirmCommandCompletion = (value: boolean) => {
+  commandCompletionConfirmedSeq = commandCompletionWrites;
+  commandCompletionConfirmed = value;
+  settingsStore.setState({ commandCompletion: value });
+};
+
+/** Shown at once, then saved as the `commandCompletionEnabled` Client Setting; an error, or null. */
+export const setCommandCompletion = async (enabled: boolean): Promise<string | null> => {
+  const seq = ++commandCompletionWrites;
+
+  settingsStore.setState({ commandCompletion: enabled });
+
+  if (bridge === null) return "Settings are not connected.";
+
+  const result = await bridge.request("clientSettings.set", {
+    key: COMMAND_COMPLETION_KEY,
+    value: enabled,
+  });
+
+  if (result.ok) {
+    if (seq > commandCompletionConfirmedSeq) {
+      commandCompletionConfirmedSeq = seq;
+      commandCompletionConfirmed = enabled;
+    }
+
+    return null;
+  }
+
+  if (seq === commandCompletionWrites)
+    settingsStore.setState({ commandCompletion: commandCompletionConfirmed });
+
+  return result.error.message;
+};
+
 /** Shown at once, then saved as the `views` Client Setting; an error message, or null. */
 export const saveViews = async (views: ViewsSetting): Promise<string | null> => {
   viewsRevision++;
@@ -161,6 +234,21 @@ export const saveViews = async (views: ViewsSetting): Promise<string | null> => 
 
   if (bridge === null) return "Settings are not connected.";
   const result = await bridge.request("clientSettings.set", { key: "views", value: views });
+
+  return result.ok ? null : result.error.message;
+};
+
+/** Shown at once, then saved in main and pushed to each Host (`telemetry/hostSync.ts`); an error message, or null. */
+export const saveProductTelemetry = async (
+  change: (current: ProductTelemetrySettings) => ProductTelemetrySettings
+): Promise<string | null> => {
+  const value = change(settingsStore.getState().productTelemetry);
+
+  telemetryRevision++;
+  settingsStore.setState({ productTelemetry: value });
+
+  if (bridge === null) return "Settings are not connected.";
+  const result = await bridge.request("settings.setProductTelemetry", { value });
 
   return result.ok ? null : result.error.message;
 };

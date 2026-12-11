@@ -305,7 +305,6 @@ export const createFakeServer = (): FakeServer => {
       socketPath: "/tmp/tear-codex.sock",
       stateFile: "/tmp/tear-codex.json",
       connect: makeConn(),
-      restart: Effect.void,
     },
     pendingTurnStarts,
     pendingCollabs,

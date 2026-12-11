@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber } from "effect";
+import { Deferred, Duration, Effect, Fiber, Struct } from "effect";
 import { Engine } from "./Engine.ts";
 import {
   confirms,
@@ -126,6 +126,36 @@ describe("Stop", () => {
     );
   });
 
+  test("a Harness without exit confirmation stays attached after the grace", async () => {
+    const fake = makeFakeDriver("claude");
+
+    const driver: FakeDriver = {
+      ...fake,
+      driver: {
+        ...fake.driver,
+        open: (options) =>
+          fake.driver
+            .open(options)
+            .pipe(Effect.map((session) => Struct.omit(session, ["closeIfExclusive"]))),
+      },
+    };
+
+    await run(
+      layerFor(driver),
+      Effect.gen(function* () {
+        const harness = yield* working(driver);
+        yield* interrupt;
+        yield* waitFor((m) => {
+          const turn = m.sessions.get(S)?.turns[0];
+
+          return turn?.endedAt != null || turn?.interruptUnconfirmedAt != null;
+        });
+        expect((yield* session).turns[0]).toMatchObject({ status: "working", endedAt: null });
+        expect(harness.closed).toBe(false);
+      })
+    );
+  });
+
   test("a Harness that ends the Turn in time stays open", async () => {
     const driver = makeFakeDriver("codex", { onInterrupt: confirms });
 
@@ -182,7 +212,7 @@ describe("Stop", () => {
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: S, prompt: "next", attachments: [] })
         );
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "working");
+        yield* waitUntil(() => harness.turns[1]?.prompt === "next");
 
         // Still inside the first Turn's grace: this Stop, unanswered, must end the second Turn.
         yield* interrupt;
@@ -207,11 +237,11 @@ describe("Stop", () => {
     await run(
       layerFor(driver, grace),
       Effect.gen(function* () {
-        yield* working(driver);
+        const harness = yield* working(driver);
         yield* interrupt;
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
         yield* dispatch(Command.cases.Continue.make({ sessionId: S }));
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "working");
+        yield* waitUntil(() => harness.turns.length === 2);
 
         // Most of the first Stop's grace passes before the same Turn is stopped again.
         yield* Effect.sleep(Duration.millis(50));

@@ -28,6 +28,15 @@ export const navLinks = [
   { label: "Changelog", href: links.changelog },
 ] as const;
 
+/** Shown only once /stats has figures to publish (its public gate). */
+export const statsLink = { label: "Stats", href: "/stats" } as const;
+
+export type NavLink = { readonly label: string; readonly href: string };
+
+/** The nav's links, with Stats while its public gate is open. */
+export const navLinksFor = (statsOpen: boolean): ReadonlyArray<NavLink> =>
+  statsOpen ? [...navLinks, statsLink] : navLinks;
+
 export const site = {
   name: "Polaris",
   origin: "https://polaris.lux.dev",

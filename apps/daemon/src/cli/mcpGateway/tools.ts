@@ -4,6 +4,7 @@
  */
 import { arrayOf, isObject, type Json, type JsonObject, numberOf, stringOf } from "../mcpWire.ts";
 import type { Backend, ToolInfo } from "./backend.ts";
+import { callHeading } from "./callFrames.ts";
 import { GATEWAY_TOOLS, parseTarget } from "./file.ts";
 
 const SERVERS =
@@ -308,7 +309,13 @@ const call = async (backends: ReadonlyArray<Backend>, args: JsonObject, signal: 
       const one = calls[index];
       const name = isObject(one) ? (stringOf(one.tool) ?? "?") : "?";
 
-      return [text(`#${index + 1} ${name}: ${outcome.ok ? "ok" : "error"}`), ...outcome.content];
+      const lengths = outcome.content.flatMap((block) => {
+        const body = isObject(block) && block.type === "text" ? stringOf(block.text) : null;
+
+        return body === null ? [] : [body.length];
+      });
+
+      return [text(callHeading(index, name, outcome.ok, lengths)), ...outcome.content];
     }),
     isError: outcomes.every((outcome) => !outcome.ok),
   };

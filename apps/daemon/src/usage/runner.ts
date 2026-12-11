@@ -49,7 +49,7 @@ export const inProcessRunner = (options: {
       if (job.op === "link") return null;
 
       if (job.backfill) writer.putMeta("links", "1");
-      await indexLogs(writer, discoverLogs(options.env, job.harnesses), options.gcEveryBytes);
+      await indexLogs(writer, await discoverLogs(options.env, job.harnesses), options.gcEveryBytes);
       const indexedAt = new Date().toISOString();
       writer.putMeta("indexedAt", indexedAt);
 

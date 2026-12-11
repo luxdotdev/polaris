@@ -10,6 +10,7 @@ import {
 } from "@polaris/protocol";
 import { resolveTurnOwner } from "../constellation/liveness/turnOwner.ts";
 import { lastTurn, workingTurn, type SessionRecord } from "../store/model.ts";
+import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import { lastIsAccepted } from "./session.accept.ts";
 
 export const userTurn = (
@@ -83,7 +84,11 @@ export const harnessTurn = (
 
 /** Session States that take a new Turn (with no Turn in flight). */
 export const takesTurn = (record: SessionRecord): boolean => {
-  if (workingTurn(record) !== undefined || record.session.worktreeSetup?.status === "running")
+  if (
+    childStopPending(record) ||
+    workingTurn(record) !== undefined ||
+    record.session.worktreeSetup?.status === "running"
+  )
     return false;
   const { state } = record.session;
 
@@ -97,6 +102,8 @@ export const takesTurn = (record: SessionRecord): boolean => {
 /** Why a new or continued Turn is refused, in the order the checks read to a user. */
 export const turnRefusal = (record: SessionRecord, kind: "send" | "continue" | "retry"): string => {
   const { state } = record.session;
+
+  if (childStopPending(record)) return CHILD_STOP_PENDING;
 
   if (record.session.worktreeSetup?.status === "running") return "worktree setup is still running";
 

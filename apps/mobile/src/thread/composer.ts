@@ -9,11 +9,11 @@ import {
   type Attachment,
   type AttachmentId,
   Command,
-  type RequestId,
   type SessionId,
   type SessionState,
   type TurnStatus,
 } from "@polaris/protocol";
+import { approvalCommand } from "../home/model/respond.ts";
 
 export type ComposerMode =
   | { readonly kind: "send" }
@@ -21,7 +21,8 @@ export type ComposerMode =
   | { readonly kind: "steer" }
   /** A Turn is in flight and can't be steered: Send queues a follow-up. */
   | { readonly kind: "queue" }
-  | { readonly kind: "answer"; readonly requestId: RequestId }
+  /** `request` may be a Polaris Subagent's, shown in its parent's thread. */
+  | { readonly kind: "answer"; readonly request: ApprovalRequest }
   | { readonly kind: "blocked"; readonly reason: string };
 
 export interface ComposerContext {
@@ -37,10 +38,8 @@ const blocked = (reason: string): ComposerMode => ({ kind: "blocked", reason });
 const ANSWER_FIRST = "Answer the request above to go on";
 
 /** The first open question, when every open request is a question. */
-const openQuestion = (pending: ReadonlyArray<ApprovalRequest>): RequestId | null =>
-  pending.length > 0 && pending.every((r) => r.kind === "question")
-    ? (pending[0]?.id ?? null)
-    : null;
+const openQuestion = (pending: ReadonlyArray<ApprovalRequest>): ApprovalRequest | null =>
+  pending.length > 0 && pending.every((r) => r.kind === "question") ? (pending[0] ?? null) : null;
 
 export const composerMode = (ctx: ComposerContext): ComposerMode => {
   if (ctx.state === "archived") return blocked("Unarchive this session to send a turn");
@@ -48,7 +47,7 @@ export const composerMode = (ctx: ComposerContext): ComposerMode => {
   if (ctx.state === "in-terminal") return blocked("In terminal · take it back to send a turn");
   const question = openQuestion(ctx.pendingApprovals);
 
-  if (question !== null) return { kind: "answer", requestId: question };
+  if (question !== null) return { kind: "answer", request: question };
 
   if (ctx.lastTurn === "working") {
     if (ctx.pendingApprovals.length > 0) return blocked(ANSWER_FIRST);
@@ -108,11 +107,7 @@ export const submitCommand = (
     );
 
   if (mode.kind === "answer")
-    return Command.cases.RespondToApproval.make({
-      sessionId,
-      requestId: mode.requestId,
-      decision: ApprovalDecision.cases.Answer.make({ text }),
-    });
+    return approvalCommand(mode.request, ApprovalDecision.cases.Answer.make({ text }));
 
   return Command.cases.SendTurn.make({ sessionId, prompt: text, attachments: [...attachments] });
 };

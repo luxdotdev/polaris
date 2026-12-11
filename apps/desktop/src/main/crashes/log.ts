@@ -20,6 +20,7 @@ export interface CrashEntry {
   readonly pane?: string;
   readonly stack?: string;
   readonly componentStack?: string;
+  readonly externalFrames?: number;
   readonly detail?: Readonly<Record<string, string | number>>;
 }
 

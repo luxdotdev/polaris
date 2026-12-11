@@ -55,19 +55,29 @@ export interface AgentConnection {
   readonly closeSession: (sessionId: string) => Effect.Effect<void>;
   /** Waits for the child and its owned descendants to exit. */
   readonly awaitExit: Effect.Effect<void, HarnessError>;
-  /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
+  /** Ends the process now, under every session on it (`HarnessSession.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
+
+export type StopConnection = (
+  conn: AgentConnection,
+  begin: Effect.Effect<boolean>,
+  exclusive: boolean
+) => Effect.Effect<boolean>;
 
 export interface SpawnOptions {
   readonly harness: string;
   readonly argv: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string>> | undefined;
   readonly clientVersion: string;
   /** Own and stop the child process tree with this connection. */
   readonly dedicated?: boolean;
   /** Publish the stop signal before waiting for initialize. */
   readonly onSpawn?: ((stop: Effect.Effect<void>) => Effect.Effect<void>) | undefined;
 }
+
+/** This request lost its transport; unlike an AgentRpcError it has no answer from the agent. */
+export class AgentDisconnected extends HarnessError {}
 
 /** A JSON-RPC error the agent answered with; `code` tells auth and missing methods apart. */
 export class AgentRpcError extends Schema.TaggedError<AgentRpcError>()("AgentRpcError", {
@@ -181,8 +191,13 @@ export const spawnAgent = (
       if (Deferred.isDoneUnsafe(closed)) return;
       input.close();
 
+      const disconnected = new AgentDisconnected({
+        harness: options.harness,
+        message: reason ?? `${options.harness} stopped`,
+      });
+
       for (const deferred of pending.values())
-        Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
+        Deferred.doneUnsafe(deferred, Effect.fail(disconnected));
       pending.clear();
       cursorToolOwners?.clear();
       Deferred.doneUnsafe(closed, Effect.succeed(reason));
@@ -247,7 +262,7 @@ export const spawnAgent = (
 
     const agent = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => spawnProcess(options.argv, options.dedicated === true),
+        try: () => spawnProcess(options.argv, options.dedicated === true, options.env),
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
       release
@@ -273,7 +288,12 @@ export const spawnAgent = (
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
         if (stopping || Deferred.isDoneUnsafe(closed))
-          return Effect.fail(fail(`${options.harness} is no longer running`));
+          return Effect.fail(
+            new AgentDisconnected({
+              harness: options.harness,
+              message: `${options.harness} is no longer running`,
+            })
+          );
 
         return Effect.try({
           try: () => {
@@ -471,3 +491,15 @@ export const spawnAgent = (
       stop: stop(agent),
     } satisfies AgentConnection;
   });
+
+/** Capture the connection at the request, even when this session later replaces its process. */
+export const ownerControls = (current: () => AgentConnection, stop?: StopConnection) => ({
+  ownerExit: () => current().awaitExit.pipe(Effect.catch(() => Effect.never)),
+  closeIfExclusive: (begin: Effect.Effect<boolean>) =>
+    stop?.(current(), begin, true) ?? Effect.succeed(false),
+  restartServer: () => {
+    const owner = current();
+
+    return { owner, stop: stop?.(owner, Effect.succeed(true), false) ?? Effect.succeed(false) };
+  },
+});

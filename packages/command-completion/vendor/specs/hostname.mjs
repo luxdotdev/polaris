@@ -1,0 +1,2 @@
+// Portions adapted from withfig/autocomplete@aef52acff84c45edde61ae610cc2c964802b9a38 (MIT)
+var n={name:"hostname",description:"Set or print name of current host system",options:[{name:"-f",description:"Include domain information in the printed name"},{name:"-s",description:"Trim off any domain information from the printed name"},{name:"-d",description:"Only print domain information"}],args:{name:"hostname",description:"The hostname to use for this machine"}},i=n;export{i as default};

@@ -210,11 +210,10 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
 
   const probeAll = Effect.fnUntraced(function* (first: Deferred.Deferred<HostHarnesses>) {
     const staged = yield* Effect.forEach(HARNESS_CATALOGUE, stage, { concurrency: "unbounded" });
-    const previousAgy = probed?.harnesses.find((row) => row.harness === "antigravity");
-    const agy = staged.find(({ report }) => report.harness === "antigravity");
+    const previous = new Map(probed?.harnesses.map((row) => [row.harness, row]));
 
     const answered = new HostHarnesses({
-      harnesses: staged.map((row) => (row === agy ? interimRow(row, previousAgy) : row.report)),
+      harnesses: staged.map((row) => interimRow(row, previous.get(row.report.harness))),
       checkedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
     });
 
@@ -224,8 +223,11 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
     yield* SubscriptionRef.set(latest, report);
     yield* Deferred.succeed(first, report);
 
-    if (agy?.finish === undefined) return report;
-    yield* replaceRow(yield* agy.finish);
+    yield* Effect.forEach(
+      staged.flatMap(({ finish }) => (finish === undefined ? [] : [finish])),
+      (finish) => Effect.flatMap(finish, replaceRow),
+      { concurrency: "unbounded", discard: true }
+    );
 
     return SubscriptionRef.getUnsafe(latest) ?? report;
   });
@@ -241,11 +243,11 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
   // All Harnesses are staged together, so one interval protects every Harness in the batch.
   let startedAt: bigint | undefined;
 
-  const startOrJoin = Effect.fnUntraced(function* (waitForAgy: boolean) {
+  const startOrJoin = Effect.fnUntraced(function* (waitForUsage: boolean) {
     const now = yield* Clock.monotonicTimeNanos;
 
     if (inFlight !== null)
-      return yield* Deferred.await(waitForAgy ? inFlight.done : inFlight.first);
+      return yield* Deferred.await(waitForUsage ? inFlight.done : inFlight.first);
     const cached = SubscriptionRef.getUnsafe(latest);
 
     if (startedAt !== undefined && now - startedAt < PROBE_INTERVAL_NS)
@@ -268,7 +270,7 @@ const makeAvailability = Effect.fnUntraced(function* (options: AvailabilityOptio
         )
       ),
       scope
-    ).pipe(Effect.andThen(Deferred.await(waitForAgy ? done : first)));
+    ).pipe(Effect.andThen(Deferred.await(waitForUsage ? done : first)));
   });
 
   const probe = startOrJoin(false);

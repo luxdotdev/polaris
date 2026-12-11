@@ -8,6 +8,7 @@
  * them. Rows are cached per Turn view (`turnRows.ts`). A Navigator's Watch Turns fold into one
  * row per run, unless Developer Mode is on (`watchRuns.ts`).
  */
+import { approvalKey } from "../../../../shared/approvalKey.ts";
 import type {
   Actor,
   ApprovalRequest,
@@ -344,7 +345,7 @@ const approvalRow = (
   wrote: WriteOutcome | null = null
 ): ApprovalRow => ({
   kind: "approval",
-  key: `approval:${request.id}`,
+  key: `approval:${approvalKey(request)}`,
   request,
   settled,
   wrote,
@@ -388,7 +389,7 @@ const inPlace = (
   let rowOf: Map<string, number> | null = null;
 
   for (const row of asked) {
-    const call = anchors.get(row.request.id);
+    const call = anchors.get(approvalKey(row.request));
 
     if (call !== undefined && rowOf === null) rowOf = itemRows(rows);
     const at = call === undefined ? undefined : rowOf?.get(call);
@@ -480,7 +481,7 @@ export const conversationRows = ({
       ...asking.map((request) => approvalRow(request)),
     ];
 
-    for (const request of asking) placed.add(request.id);
+    for (const request of asking) placed.add(approvalKey(request));
 
     rows.push(...inPlace(own, asked, anchors));
   };
@@ -511,7 +512,8 @@ export const conversationRows = ({
     }
   }
 
-  for (const request of approvals) if (!placed.has(request.id)) rows.push(approvalRow(request));
+  for (const request of approvals)
+    if (!placed.has(approvalKey(request))) rows.push(approvalRow(request));
 
   if (waiting !== null && isWaiting(waiting))
     rows.push({ kind: "waiting", key: "waiting", waiting });

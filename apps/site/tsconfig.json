@@ -12,6 +12,7 @@
     "next-env.d.ts",
     "types.d.ts",
     "app",
+    "pages",
     "emails",
     "components",
     "content",
@@ -19,7 +20,9 @@
     "lib",
     "scripts",
     "next.config.ts",
+    "proxy.ts",
     "instrumentation-client.ts",
+    "instrumentation.ts",
     ".next/types/**/*.ts"
   ],
   "exclude": ["node_modules"]

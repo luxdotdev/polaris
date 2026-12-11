@@ -3,6 +3,7 @@
  * (the newest request replaces the last), never twice for a request, and none for the
  * session the focused window shows. Pure, so it is unit-tested.
  */
+import { hostApprovalKey } from "../../shared/approvalKey.ts";
 import type { NeedsYouRequest, NeedsYouSession, NeedsYouSummary } from "../../shared/needsYou.ts";
 
 export interface NotificationState {
@@ -71,12 +72,17 @@ const contentOf = (key: string, session: NeedsYouSession): NotificationContent |
   };
 };
 
+const requestKeys = (session: NeedsYouSession) =>
+  session.requests.map((r) =>
+    hostApprovalKey(session.hostKey, { sessionId: r.ownerSessionId, id: r.requestId })
+  );
+
 export const planNotifications = ({
   state,
   summary,
   windowFocused,
 }: PlanInput): NotificationPlan => {
-  const live = new Set(summary.sessions.flatMap((s) => s.requests.map((r) => r.requestId)));
+  const live = new Set(summary.sessions.flatMap(requestKeys));
   const notified = new Set([...state.notified].filter((id) => live.has(id)));
   const shown = new Map(state.shown);
   const show: Array<NotificationContent> = [];
@@ -84,9 +90,10 @@ export const planNotifications = ({
 
   for (const session of summary.sessions) {
     const key = notificationKey(session.hostKey, session.sessionId);
-    const fresh = session.requests.filter((r) => !notified.has(r.requestId));
+    const requests = requestKeys(session);
+    const fresh = requests.filter((id) => !notified.has(id));
 
-    for (const request of fresh) notified.add(request.requestId);
+    for (const id of fresh) notified.add(id);
 
     const focused =
       windowFocused &&
@@ -103,10 +110,7 @@ export const planNotifications = ({
 
     if (content === null) continue;
     show.push(content);
-    shown.set(
-      key,
-      session.requests.map((r) => r.requestId)
-    );
+    shown.set(key, requests);
   }
 
   for (const [key, ids] of shown) {

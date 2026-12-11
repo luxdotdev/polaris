@@ -5,7 +5,10 @@
 import { DomainEvent, type Turn, type TurnId } from "@polaris/protocol";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
 import { endTurn, withdrawPending } from "./session.events.ts";
+import type { SessionInput } from "./session.inputs.ts";
 import { type Enqueue, HANDLED, reject, settle } from "./session.settle.ts";
+import { childOwnerLost, confirmedChildStop } from "./session.childStop.ts";
+import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { endBackgroundWork } from "./session.subagents.ts";
 
 /** Dormant's reason when the Harness never ended an interrupted Turn and was closed. */
@@ -47,26 +50,61 @@ export const interruptRequested = (
   return requested === null ? HANDLED : settle(enq, record, [requested]);
 };
 
-/** The Turn in flight ends Interrupted here, and the session goes Dormant (`enter`). */
-const endHere = (record: SessionRecord, at: string, enq: Enqueue, reason: string | null | false) =>
+/** End the Turn Interrupted, retaining background work only if its Harness stays attached. */
+const endHere = (
+  record: SessionRecord,
+  turn: Turn,
+  at: string,
+  enq: Enqueue,
+  reason: string | null | false,
+  keepHarness = false,
+  confirmed = false
+) =>
   settle(
     enq,
     record,
     [
-      ...endBackgroundWork(record, at),
-      ...withdrawPending(record, "daemon", "Interrupted"),
-      endTurn(workingTurn(record)!, "interrupted", at),
+      ...(keepHarness || confirmed
+        ? confirmedChildStop(record, confirmed)
+        : childOwnerLost(record)),
+      ...(keepHarness ? [] : endBackgroundWork(record, at)),
+      ...withdrawPending(record, "daemon", "Interrupted", keepHarness ? turn.id : undefined),
+      endTurn(turn, "interrupted", at),
     ],
-    reason === false ? undefined : { state: "dormant", reason }
+    reason === false ? undefined : { state: keepHarness ? "idle" : "dormant", reason }
   );
 
-/** Interrupt with no Harness running the Turn: end it here (and go Dormant, `withState`). */
+/** End the undelivered Turn without waiting for a Harness to acknowledge Stop. */
 export const interruptUnattended = (
   record: SessionRecord,
-  at: string,
+  { at, target }: Extract<SessionInput, { type: "turn.interruptUnattended" }>,
   enq: Enqueue,
   withState: boolean
-) => (workingTurn(record) === undefined ? undefined : endHere(record, at, enq, withState && null));
+) => {
+  const turn = workingTurn(record);
+
+  if (turn === undefined) return HANDLED;
+
+  // Only the delivery path knows this Turn was never sent. An absent attachment is not a witness.
+  if (target == null && record.session.subagent !== undefined)
+    return settle(enq, record, childOwnerLost(record));
+
+  if (
+    target != null &&
+    (turn.id !== target.turnId || turn.interruptRequestedAt !== target.requestedAt)
+  )
+    return HANDLED;
+
+  return endHere(
+    record,
+    turn,
+    at,
+    enq,
+    withState && null,
+    target?.keepHarness,
+    target != null && !waitingOnBackgroundWork(record)
+  );
+};
 
 interface Expired {
   readonly turnId: TurnId;
@@ -106,5 +144,5 @@ export const interruptExpired = (
   enq.emit({ type: "effect", effect: "stopHarness" });
   const reason = turn.interruptUnconfirmedAt == null ? INTERRUPT_UNCONFIRMED : INTERRUPT_FORCED;
 
-  return endHere(record, event.at, enq, withState && reason);
+  return endHere(record, turn, event.at, enq, withState && reason, false, true);
 };

@@ -83,6 +83,38 @@ const claudeStatus = (loggedIn: boolean) =>
   `echo '{"loggedIn": ${loggedIn}, "authMethod": "claude.ai", "email": "someone@example.com"}'; exit ${loggedIn ? 0 : 1}`;
 
 describe("probeHarness", () => {
+  test.each([
+    ["ready", 'console.log("Tier: Muse Code Everyday Usage\\nWindow: 2% used\\nWeekly: 1% used");'],
+    [
+      "needs-sign-in",
+      'console.error("muse usage: not logged in: run `muse login` first"); process.exitCode = 1;',
+    ],
+    ["unknown", 'console.error("private status diagnostic"); process.exitCode = 1;'],
+  ] as const)("Muse readiness from its own usage command: %s", async (status, usage) => {
+    const host = fakeHost();
+    const binary = host.exe("custom-muse");
+    const env = { ...host.env, POLARIS_MUSE: binary };
+    bunFake(
+      host.bin,
+      "custom-muse",
+      `
+      if (process.env.MUSE_NO_AUTO_UPDATE !== "1" || process.env.MUSE_LOGIN !== "0") process.exit(2);
+      if (process.argv[2] === "--version") console.log("Muse Code 1.4.28 (1.4.28-R10562.1)");
+      else if (process.argv[2] === "usage") { ${usage} }
+      else process.exit(2);
+    `
+    );
+
+    const report = await probe("muse", env);
+    expect(report).toMatchObject({
+      status,
+      version: "1.4.28",
+      signInArgv: [binary, "login"],
+      permissionModes: ["auto", "full-access"],
+    });
+    expect(JSON.stringify(report)).not.toContain("private status diagnostic");
+  });
+
   test("fx installed at POLARIS_FX uses FX_HOME and advertises the supported modes", async () => {
     const host = fakeHost();
     const fxHome = join(host.home, "custom-fx");

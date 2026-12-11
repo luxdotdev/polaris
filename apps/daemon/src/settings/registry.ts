@@ -11,6 +11,8 @@ import {
   SHARED_MEMORY_ENABLED_KEY,
   SharedMemoryEnabled,
   KNOWN_HARNESS_KINDS,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+  ProductTelemetrySetting,
   ReviewerSettings,
   SuggestedReplySettings,
   IdleCompactionSettings,
@@ -20,6 +22,7 @@ import {
   setting,
 } from "@polaris/protocol";
 import { Schema } from "effect";
+import { SUBAGENT_HARNESSES_KEY, SubagentHarnesses } from "../subagents/spawn/preferences.ts";
 
 const nullable = <S extends Schema.Top>(schema: S) => Schema.NullOr(schema);
 
@@ -140,6 +143,16 @@ const traceSchema = setting(Schema.Record(Schema.String, WorkspaceTracesSettings
 export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   ...entries,
   [SHARED_MEMORY_ENABLED_KEY, SharedMemoryEnabled],
+  [SUBAGENT_HARNESSES_KEY, SubagentHarnesses],
+  [PRODUCT_TELEMETRY_SETTING_KEY, ProductTelemetrySetting],
+  [
+    "terminal.shellIntegration",
+    setting(Schema.Boolean, {
+      description: "Enable Shell Integration in new Terminals on this Host.",
+      default: true,
+      userOnly: true,
+    }),
+  ],
   [
     "sessions.startLimit",
     setting(SessionStartLimit, {

@@ -46,6 +46,26 @@ interface PermissionAsk {
   readonly signal?: AbortSignal;
 }
 
+/** Start a real child that outlives SDK EOF and query.close(); releasing its stdin lets it exit. */
+export const holdClaudeProcess = (options: Options) => {
+  const child = options.spawnClaudeCodeProcess!({
+    command: process.execPath,
+    args: ["-e", "process.stdin.resume()"],
+    env: {},
+    signal: new AbortController().signal,
+  });
+
+  const exited = Promise.withResolvers<void>();
+  const onExit = () => exited.resolve();
+  child.once("exit", onExit);
+
+  return () => {
+    child.stdin.end();
+
+    return exited.promise;
+  };
+};
+
 export class FakeClaude {
   options: Options | null = null;
   readonly inputs: SDKUserMessage[] = [];
@@ -244,7 +264,7 @@ export class FakeClaude {
         await hook(input, undefined, { signal: new AbortController().signal });
   }
 
-  /** The `claude` child exits on its own. */
+  /** End the SDK stream without a final result; a real child may still be alive. */
   exit(): void {
     this.out.end();
   }

@@ -1,6 +1,8 @@
 import { TurnItem } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
-import type { ToolKind } from "./protocol.ts";
+import { Schema } from "effect";
+import antigravityCall from "../../cli/mcpGateway/testing/antigravity-1.5.27-call.json";
+import { type ToolKind, ToolCallFields } from "./protocol.ts";
 import { toolCallItem } from "./translate.ts";
 
 const call = (kind: ToolKind, title: string) =>
@@ -33,4 +35,18 @@ describe("toolCallItem", () => {
       expect(call(kind, title)).toEqual(expected(mapped, title));
     }
   );
+
+  // Captured via `agy acp --disable-telemetry` using runMcpGateway over stdio with a synthetic backend (ENG-1378).
+  test("Antigravity 1.5.27 completion identifies the gateway rather than a command", () => {
+    const fields = Schema.decodeUnknownSync(ToolCallFields)(antigravityCall);
+    const item = toolCallItem({ fields, declined: false }, "/repo", { harness: "antigravity" });
+
+    expect(TurnItem.guards.ToolCall(item)).toBe(true);
+    expect(item).toMatchObject({
+      mcp: { server: "polaris", tool: "call" },
+      input: { calls: [{ tool: "polaris.subagent", arguments: {} }] },
+      output: antigravityCall.rawOutput,
+      status: "completed",
+    });
+  });
 });

@@ -22,6 +22,12 @@
     "@polaris/site#build": {
       "dependsOn": ["^build"],
       "outputs": [".next/**", "!.next/cache/**"],
+      "env": [
+        "AXIOM_QUERY_DOMAIN",
+        "AXIOM_ORG_ID",
+        "TELEMETRY_AXIOM_DATASET",
+        "TELEMETRY_AXIOM_QUERY_TOKEN"
+      ],
       "passThroughEnv": [
         "AXIOM_TOKEN",
         "AXIOM_DATASET",
@@ -36,7 +42,26 @@
         "KV_REST_API_URL",
         "KV_REST_API_TOKEN",
         "UPSTASH_REDIS_REST_URL",
-        "UPSTASH_REDIS_REST_TOKEN"
+        "UPSTASH_REDIS_REST_TOKEN",
+        "CRON_SECRET",
+        "GITHUB_TOKEN",
+        "TELEMETRY_INGEST_ENABLED",
+        "TELEMETRY_RATE_LIMIT_SECRET",
+        "TELEMETRY_AXIOM_CRASH_DATASET",
+        "TELEMETRY_AXIOM_INGEST_TOKEN",
+        "TELEMETRY_AXIOM_REGION",
+        "TELEMETRY_SEED_INSTALLATION_IDS",
+        "TELEMETRY_PROFILE_DAILY_LIMIT",
+        "TELEMETRY_REGISTRATION_LIMIT",
+        "TELEMETRY_R2_ACCOUNT_ID",
+        "TELEMETRY_R2_BUCKET",
+        "TELEMETRY_R2_ACCESS_KEY_ID",
+        "TELEMETRY_R2_SECRET_ACCESS_KEY",
+        "TELEMETRY_ACCOUNT_ISSUER",
+        "TELEMETRY_ADMIN_PERSON_IDS",
+        "TELEMETRY_ADMIN_SESSION_SECRET",
+        "TELEMETRY_DEV_ADMIN",
+        "TELEMETRY_FIXTURES"
       ]
     },
     "typecheck": { "dependsOn": ["^typecheck"] },

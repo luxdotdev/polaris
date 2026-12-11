@@ -43,6 +43,11 @@ const plainBinding = (
     workspaceId: session.workspaceId,
   };
 
+  if (session.subagent !== undefined)
+    return [
+      McpBinding.cases.Plain.make({ ...fields, sessionToolsOnly: true, polarisSubagent: true }),
+    ];
+
   return [
     McpBinding.cases.Plain.make(sessionToolsOnly ? { ...fields, sessionToolsOnly: true } : fields),
   ];
@@ -118,7 +123,7 @@ export const attachmentProvider = Layer.effectDiscard(
       open: Effect.fnUntraced(function* (sessionId, _readOnly, roles) {
         const model = yield* store.model;
 
-        if (roles === "plain")
+        if (roles === "plain" || model.sessions.get(sessionId)?.session.subagent !== undefined)
           return {
             constellations: yield* attach(plainBinding(model, sessionId, true)),
             environment: {},

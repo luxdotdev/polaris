@@ -56,6 +56,7 @@
   --wash-cursor: url("../../../../design/assets/washes/wash-cursor-dark.png");
   --wash-fx: url("../../../../design/assets/washes/wash-fx-dark.png");
   --wash-copilot: url("../../../../design/assets/washes/wash-copilot-dark.png");
+  --wash-muse: url("../../../../design/assets/washes/wash-muse-dark.png");
   --wash-starlight: url("../../../../design/assets/washes/wash-starlight-dark.png");
   --wash-needs-you: url("../../../../design/assets/washes/wash-needs-dark.png");
   --scene: url("../../../../design/assets/scenes/scene-night.png");
@@ -69,6 +70,7 @@
   --halo-cursor: url("../../../../design/assets/halos/halo-cursor.png");
   --halo-fx: url("../../../../design/assets/halos/halo-fx.png");
   --halo-copilot: url("../../../../design/assets/halos/halo-copilot.png");
+  --halo-muse: url("../../../../design/assets/halos/halo-muse.png");
   --halo-starlight: url("../../../../design/assets/halos/halo-starlight.png");
 }
 
@@ -81,6 +83,7 @@
     --wash-cursor: url("../../../../design/assets/washes/wash-cursor-light.png");
     --wash-fx: url("../../../../design/assets/washes/wash-fx-light.png");
     --wash-copilot: url("../../../../design/assets/washes/wash-copilot-light.png");
+    --wash-muse: url("../../../../design/assets/washes/wash-muse-light.png");
     --wash-starlight: url("../../../../design/assets/washes/wash-starlight-light.png");
     --wash-needs-you: url("../../../../design/assets/washes/wash-needs-light.png");
     --scene: url("../../../../design/assets/scenes/scene-dawn.png");
@@ -94,6 +97,7 @@
     --halo-cursor: url("../../../../design/assets/halos/halo-cursor-light.png");
     --halo-fx: url("../../../../design/assets/halos/halo-fx-light.png");
     --halo-copilot: url("../../../../design/assets/halos/halo-copilot-light.png");
+    --halo-muse: url("../../../../design/assets/halos/halo-muse-light.png");
     --halo-starlight: url("../../../../design/assets/halos/halo-starlight-light.png");
   }
 }
@@ -106,6 +110,7 @@
   --wash-cursor: url("../../../../design/assets/washes/wash-cursor-light.png");
   --wash-fx: url("../../../../design/assets/washes/wash-fx-light.png");
   --wash-copilot: url("../../../../design/assets/washes/wash-copilot-light.png");
+  --wash-muse: url("../../../../design/assets/washes/wash-muse-light.png");
   --wash-starlight: url("../../../../design/assets/washes/wash-starlight-light.png");
   --wash-needs-you: url("../../../../design/assets/washes/wash-needs-light.png");
   --scene: url("../../../../design/assets/scenes/scene-dawn.png");
@@ -119,6 +124,7 @@
   --halo-cursor: url("../../../../design/assets/halos/halo-cursor-light.png");
   --halo-fx: url("../../../../design/assets/halos/halo-fx-light.png");
   --halo-copilot: url("../../../../design/assets/halos/halo-copilot-light.png");
+  --halo-muse: url("../../../../design/assets/halos/halo-muse-light.png");
   --halo-starlight: url("../../../../design/assets/halos/halo-starlight-light.png");
 }
 

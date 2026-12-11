@@ -14,6 +14,7 @@ import { fakeDeps, fakeHost, fakeRunner, OFF, READY } from "../harness/desktop/t
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
+import { child, commandTask, end, setup as childFixture } from "./subagentBackground.testing.ts";
 import {
   cid,
   engineLayer,
@@ -215,6 +216,41 @@ describe("a session asks for computer use while it's off", () => {
     // The same conversation: the reopened Harness resumes the first one's thread.
     expect(seen.resumed).toBe(CURSOR);
     expect(seen.turns).toEqual(["Carry on"]);
+  });
+
+  test("an optional computer-use refresh keeps a child attached to its remaining native work", () => {
+    const { layer, start, requests } = childFixture({ endChildTurn: false });
+
+    return run(
+      layer,
+      Effect.gen(function* () {
+        const harness = yield* start;
+        const engine = yield* Engine;
+
+        const result = yield* engine.requestComputerUse(child, {
+          state: OFF,
+          app: "Numbers",
+          reason: "Review the results",
+          timeoutMs: 2000,
+          ready: Effect.void,
+        });
+
+        expect(Predicate.isTagged(result, "Ready")).toBe(true);
+        harness.emit(end(harness.turns[0]!.turnId));
+        yield* waitFor((m) => m.sessions.get(child)?.session.state === "idle");
+        yield* dispatch(
+          Command.cases.StopBackgroundTasks.make({ sessionId: child, taskIds: [commandTask.id] })
+        );
+        yield* waitUntil(
+          () => requests.commands.includes(commandTask.id),
+          500,
+          "user Stop reaches the child's original Harness"
+        );
+        harness.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [] }));
+        yield* waitFor((m) => m.sessions.get(child)?.session.backgroundTasks.length === 0);
+        expect(harness.closed).toBe(false);
+      })
+    );
   });
 
   test("Not now clears it, the agent carries on without, and the Harness keeps running", async () => {

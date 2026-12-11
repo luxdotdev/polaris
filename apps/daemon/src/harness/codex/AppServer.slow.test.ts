@@ -105,6 +105,29 @@ const detachedServer = posixTest(
 
 describe("the shared app-server outlives the Daemon", () => {
   detachedServer(
+    "a forced Stop confirms the connected server’s exit, never a detached generation",
+    async () => {
+      const { stateFile, options } = setup();
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* acquireAppServer(options);
+            const first = yield* server.connect;
+            const pid = recordedPid(stateFile);
+            expect(yield* first.restartServer!.stop).toBe(true);
+            expect(isOurAppServer(pid, options.socketPath)).toBe(false);
+            const replacement = yield* server.connect;
+            const newer = recordedPid(stateFile);
+            expect(yield* first.restartServer!.stop).toBe(false);
+            expect(isOurAppServer(newer, options.socketPath)).toBe(true);
+            expect(yield* replacement.restartServer!.stop).toBe(true);
+          })
+        )
+      );
+    }
+  );
+
+  detachedServer(
     "an idle legacy server is replaced with a sanitized server",
     async () => {
       const { socketPath, stateFile, options } = setup();

@@ -84,6 +84,22 @@ test("every published Client Setting has a description, JSON Schema type and val
   }
 });
 
+test("Command Completion defaults on and an explicit opt-out survives reload", () => {
+  const f = fixture();
+  const key = "commandCompletionEnabled";
+
+  try {
+    expect(clientSettingsSnapshot({}).find((s) => s.key === key)).toMatchObject({
+      value: true,
+      overridden: false,
+    });
+    f.bridge.apply(key, false);
+    expect(readSettings(f.path).commandCompletionEnabled).toBe(false);
+  } finally {
+    f.dispose();
+  }
+});
+
 test("agent keybinding overrides survive persistence and Undo restores the omitted default", () => {
   const f = fixture();
 

@@ -5,7 +5,7 @@ import { HostSessionDefault } from "@polaris/protocol";
  * The renderer imports this file for types only (`import type`), so no Schema
  * code reaches its bundle.
  */
-import { TraceContext } from "@polaris/protocol";
+import { ProductTelemetrySettings, TraceContext } from "@polaris/protocol";
 import { DataRequestInputs, DataSubscriptionInputs } from "./dataContract.ts";
 import { TracesRequestInputs, TracesSubscriptionInputs } from "./tracesContract.ts";
 import { RequestsRequestInputs, RequestsSubscriptionInputs } from "./requestsContract.ts";
@@ -66,6 +66,7 @@ import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { MemoryRequestInputs } from "./memoryContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
+import { TelemetryRequestInputs } from "./telemetryContract.ts";
 import { ExposureRequestInputs, ExposureSubscriptionInputs } from "./exposureContract.ts";
 import {
   VulnerabilitiesRequestInputs,
@@ -364,6 +365,8 @@ export const RequestInputs = {
     value: Schema.NullOr(SessionDefault),
   }),
   "settings.setSessions": Schema.Struct({ patch: SessionPrefsPatch }),
+  /** Settings → Product telemetry (ADR 0142); never on the Client Settings relay. */
+  "settings.setProductTelemetry": Schema.Struct({ value: ProductTelemetrySettings }),
   /** Opens an absolute HTTP or HTTPS URL in the user's browser. */
   "shell.openExternal": Schema.Struct({
     url: Schema.String.check(Schema.makeFilter((value) => externalUrl(value) !== null)),
@@ -442,6 +445,17 @@ export const RequestInputs = {
   "terminal.input": onHost({ terminalId: TerminalId, data: Schema.Uint8Array }),
   "terminal.resize": onHost({ terminalId: TerminalId, cols: Schema.Int, rows: Schema.Int }),
   "terminal.close": onHost({ terminalId: TerminalId }),
+  /** A Command Completion generator on the Host (capability `terminal.completion`, ADR 0144). */
+  "terminal.completionGenerate": onHost({
+    terminalId: TerminalId,
+    cwd: Schema.String,
+    script: Schema.Union([Schema.Array(Schema.String), Schema.String]),
+    timeoutMs: Schema.optionalKey(Schema.Int),
+    cacheKey: Schema.optionalKey(Schema.String),
+  }),
+  /** The Host's `terminal.shellIntegration` setting; null when its Daemon doesn't have it. */
+  "terminal.shellIntegration": onHost({}),
+  "terminal.setShellIntegration": onHost({ enabled: Schema.Boolean }),
   /** Pasted or dropped bytes: sent as a blob, then staged, on one connection. */
   "attachments.stage": onHost({
     sessionId: Schema.NullOr(SessionId),
@@ -606,6 +620,7 @@ export const RequestInputs = {
         harness: Schema.String,
         requests: Schema.Array(
           Schema.Struct({
+            ownerSessionId: Schema.String,
             requestId: Schema.String,
             kind: ApprovalKind,
             title: Schema.String,
@@ -674,6 +689,7 @@ export const RequestInputs = {
   ...RemoteAgentsRequestInputs,
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,
+  ...TelemetryRequestInputs,
   ...MemoryRequestInputs,
   ...VoiceRequestInputs,
   ...SessionRequestInputs,

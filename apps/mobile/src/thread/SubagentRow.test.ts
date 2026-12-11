@@ -1,0 +1,159 @@
+import { describe, expect, mock, test } from "bun:test";
+import * as React from "react";
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { type MobileColours, themes } from "../theme/appearance.ts";
+import type { SubagentLine } from "./subagents.ts";
+import { subagentRowStyles } from "./subagentRowStyles.ts";
+
+const Pressable = (): null => null;
+
+const Text = (): null => null;
+
+const View = (): null => null;
+
+const Celestial = (): null => null;
+
+const Markdown = (): null => null;
+
+const MarkdownLine = (): null => null;
+
+/** Whether the report starts open, as `useState` hands it to the row. */
+let opened = false;
+
+void mock.module("react", () => ({
+  ...React,
+  // The row's one state is whether its report is open.
+  useState: () => [opened, () => undefined],
+}));
+
+void mock.module("react-native", () => ({
+  Pressable,
+  Text,
+  View,
+  StyleSheet: { create: <T>(styles: T) => styles },
+}));
+
+void mock.module("../celestial", () => ({ Celestial, subagentMoon: (index: number) => index }));
+
+void mock.module("../markdown/index.ts", () => ({ Markdown, MarkdownLine }));
+
+void mock.module("../theme/index.ts", () => ({
+  themedStyles:
+    <T>(factory: (c: MobileColours) => T) =>
+    () =>
+      factory(themes.midnight),
+  useTheme: () => ({ colours: themes.midnight }),
+}));
+
+const { SubagentRow } = await import("./SubagentRow.tsx");
+
+interface Props {
+  readonly children?: ReactNode;
+  readonly working?: boolean;
+  readonly accessibilityRole?: string;
+  readonly accessibilityState?: { readonly expanded?: boolean };
+}
+
+/** Every element under `node`, depth first. */
+const elements = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
+  if (!isValidElement<Props>(node)) return [];
+
+  return [node, ...Children.toArray(node.props.children).flatMap(elements)];
+};
+
+/** The words of every Text under `node`. */
+const textOf = (node: ReactNode): string =>
+  elements(node)
+    .filter((element) => element.type === Text)
+    .map((element) => {
+      // SAFETY: the row's Text elements each hold one string.
+      const words = element.props.children as string;
+
+      return words;
+    })
+    .join("");
+
+const line = (fields: Partial<SubagentLine> = {}): SubagentLine => ({
+  id: "sa-1",
+  name: "neon",
+  title: "Audit the tokenizer",
+  model: null,
+  harness: "codex",
+  status: "completed",
+  state: "done",
+  report: "See [the spec](https://example.com/spec) for the trailing `\\r`.",
+  moon: 0,
+  ...fields,
+});
+
+const render = (subagent: SubagentLine, away = false, open = false) => {
+  opened = open;
+
+  return elements(SubagentRow({ line: subagent, hostId: "h1", parentHarness: "codex", away }));
+};
+
+describe("a Subagent's row", () => {
+  test.each([
+    [false, true],
+    [true, false],
+  ])("away %p: a working moon animates %p", (away, animates) => {
+    const moon = render(line({ status: "working", state: "working", report: null }), away).find(
+      (element) => element.type === Celestial
+    );
+
+    expect(moon?.props.working).toBe(animates);
+  });
+
+  test.each([
+    [false, "Show full report", MarkdownLine],
+    [true, "Show less", Markdown],
+  ] as const)(
+    "open %p: its own button says %p, apart from the report's links",
+    (open, label, shown) => {
+      const tree = render(line(), false, open);
+      const buttons = tree.filter((element) => element.type === Pressable);
+
+      expect(buttons.map((button) => textOf(button))).toEqual([label]);
+      expect(buttons[0]?.props.accessibilityState).toEqual({ expanded: open });
+      expect(buttons.flatMap((button) => elements(button)).some((e) => e.type === shown)).toBe(
+        false
+      );
+      expect(tree.some((element) => element.type === shown)).toBe(true);
+    }
+  );
+});
+
+const channel = (value: number) => {
+  const normalized = value / 255;
+
+  return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+};
+
+const luminance = (hex: string) => {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5]
+    .map((start) => Number.parseInt(hex.slice(start, start + 2), 16))
+    .map(channel);
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+const contrast = (foreground: string, background: string) => {
+  const [high = 0, low = 0] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+
+  return (high + 0.05) / (low + 0.05);
+};
+
+describe("a Subagent row's labels on its well", () => {
+  test.each(Object.entries(themes))("%s: every label keeps 4.5:1", (_theme, colours) => {
+    const styles = subagentRowStyles(colours);
+
+    for (const label of [
+      styles.state,
+      styles.failed,
+      styles.place,
+      styles.title,
+      styles.toggleText,
+    ])
+      expect(contrast(label.color, styles.well.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+  });
+});

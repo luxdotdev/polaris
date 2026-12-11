@@ -6,7 +6,8 @@ import { delimiter, join } from "node:path";
 import { hostProgram, plantAll, ranOf } from "../git/planted.testing.ts";
 import { removeTempDir, tempDir } from "../git/testing.ts";
 import { loginShell, type ShellSources, windowsShell } from "./shell.ts";
-import { Scrollback, TerminalItem, Terminals, TerminalsLive } from "./Terminals.ts";
+import { Scrollback } from "./scrollback.ts";
+import { TerminalItem, Terminals, TerminalsLive } from "./Terminals.ts";
 
 const RUN_TIMEOUT_MS = 3000;
 
@@ -344,5 +345,49 @@ describe("Terminals", () => {
       expect([isRunning(shell), isRunning(child)]).toEqual([false, false]);
     },
     30_000
+  );
+
+  posix(
+    "attach reports exact replayBytes before live output even when live output races attach (V-175)",
+    async () => {
+      const { dir, run, attach } = setup();
+
+      const id = await run((t) =>
+        t.open({
+          cwd: dir,
+          cols: 80,
+          rows: 24,
+          argv: [
+            "/bin/sh",
+            "-c",
+            "printf 'REPLAY-START-🚀-END\\n'; i=0; while [ $i -lt 40 ]; do printf 'LIVE-%02d\\n' $i; i=$((i+1)); sleep 0.005; done",
+          ],
+        })
+      );
+
+      // Wait until the replay marker is in output, then attach while the live loop is still emitting.
+      const first = attach(id);
+      await first.waitFor("REPLAY-START-🚀-END");
+      const racing = attach(id);
+      await racing.waitFor("<exit 0>");
+      await first.waitFor("<exit 0>");
+
+      const outputs = racing.items.filter(TerminalItem.guards.Output);
+
+      expect(outputs.length).toBeGreaterThanOrEqual(2);
+      const replay = outputs[0]!;
+
+      expect(replay.replayBytes).toBe(replay.data.byteLength);
+      expect(decode(replay.data)).toContain("REPLAY-START-🚀-END");
+
+      // Later live items omit replayBytes and together with replay equal the exact full stream from attach.
+      for (const liveItem of outputs.slice(1)) expect(liveItem.replayBytes).toBeUndefined();
+
+      const afterReplay = decode(
+        Uint8Array.from(outputs.slice(1).flatMap((item) => Array.from(item.data)))
+      );
+
+      expect(afterReplay).toContain("LIVE-39");
+    }
   );
 });

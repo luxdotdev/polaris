@@ -98,6 +98,7 @@ import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
 import type { MemoryRequestOutputs } from "./memoryContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
+import type { TelemetryRequestOutputs } from "./telemetryContract.ts";
 import type { ExposureRequestOutputs, ExposureSubscriptionItems } from "./exposureContract.ts";
 import type {
   VulnerabilitiesRequestOutputs,
@@ -406,6 +407,7 @@ export interface RequestOutputs
     DiagnosticsRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
+    TelemetryRequestOutputs,
     MemoryRequestOutputs,
     VulnerabilitiesRequestOutputs,
     ExposureRequestOutputs,
@@ -442,6 +444,7 @@ export interface RequestOutputs
   "clientSettings.activity": null;
   "settings.setSessionDefault": null;
   "settings.setSessions": null;
+  "settings.setProductTelemetry": null;
   "shell.openExternal": null;
   "visualization.serve": { readonly url: string };
   "shell.revealInFinder": null;
@@ -491,10 +494,18 @@ export interface RequestOutputs
   "usage.query": UsageQueryView;
   "usage.codexbar": boolean | null;
   "usage.setCodexbar": null;
-  "terminal.open": { readonly terminalId: TerminalId };
+  "terminal.open": { readonly terminalId: TerminalId; readonly shellIntegrationNonce?: string };
   "terminal.input": null;
   "terminal.resize": null;
   "terminal.close": null;
+  "terminal.completionGenerate": {
+    readonly stdout: string;
+    readonly exitCode: number;
+    readonly truncated: boolean;
+    readonly cached: boolean;
+  };
+  "terminal.shellIntegration": boolean | null;
+  "terminal.setShellIntegration": null;
   "attachments.stage": Attachment;
   "attachments.settings": {
     readonly settings: Plain<AttachmentSettings>;
@@ -569,7 +580,12 @@ export type RequestOutput<M extends RequestMethod> = RequestOutputs[M];
 // ── Subscriptions ───────────────────────────────────────────────────────────
 
 export type TerminalItem =
-  | { readonly _tag: "Output"; readonly data: Uint8Array }
+  | {
+      readonly _tag: "Output";
+      readonly data: Uint8Array;
+      readonly shellIntegrationNonce?: string;
+      readonly replayBytes?: number;
+    }
   | { readonly _tag: "Exit"; readonly code: number | null };
 
 export interface SubscriptionItems
@@ -631,6 +647,10 @@ export type Route = import("./views.ts").ViewId;
 
 export type AppEvent =
   | { readonly kind: "views"; readonly views: import("./views.ts").ViewsSetting }
+  | {
+      readonly kind: "product-telemetry";
+      readonly productTelemetry: import("@polaris/protocol").ProductTelemetrySettings;
+    }
   | {
       readonly kind: "keybindings";
       readonly keybindings: import("./keybindingOverrides.ts").KeybindingOverrides;

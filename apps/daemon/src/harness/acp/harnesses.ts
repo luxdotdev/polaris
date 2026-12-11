@@ -11,7 +11,7 @@ import { Option, Schema } from "effect";
 import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
-export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx";
+export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx" | "muse";
 
 export interface AcpHarness {
   readonly kind: AcpKind;
@@ -30,6 +30,13 @@ export interface AcpHarness {
   }) => ReadonlyArray<string>;
   /** With processPerSession, apply mode and Model through argv, restarting and resuming between Turns. */
   readonly modeOnArgv?: boolean;
+  /** Configure stdio servers at process startup instead of sending them over ACP. */
+  readonly mcpLaunch?: (servers: ReadonlyArray<P.McpServerStdio>) => {
+    readonly args: ReadonlyArray<string>;
+    readonly env: Readonly<Record<string, string>>;
+  };
+  /** Refuse to proceed if the agent cannot apply the requested session mode. */
+  readonly requireMode?: boolean;
   /** Select this exact config option when several options have the model category. */
   readonly modelOptionId?: string;
   /** Whether this Harness can run Constellation workers. Defaults to true. */
@@ -251,10 +258,10 @@ const fxPreApproved = (
   );
 };
 
-const FX_MODES: Readonly<Partial<Record<PermissionMode, string>>> = {
-  supervised: "ask",
-  auto: "auto",
-  "full-access": "full-access",
+const FX_MODES: Readonly<Partial<Record<PermissionMode, readonly [string]>>> = {
+  supervised: ["ask"],
+  auto: ["auto"],
+  "full-access": ["full-access"],
 };
 
 export const FX: AcpHarness = {
@@ -267,11 +274,12 @@ export const FX: AcpHarness = {
   resumeArgs: (cursor) => ["--resume", cursor],
   processPerSession: true,
   modeOnArgv: true,
+  modeIds: FX_MODES,
   modelOptionId: "model",
   constellations: false,
   constellationWorker: true,
   sessionArgs: ({ permissionMode, model }) => {
-    const mode = FX_MODES[permissionMode];
+    const mode = FX_MODES[permissionMode]?.[0];
 
     if (mode === undefined) throw new Error(`Unsupported fx permission mode: ${permissionMode}`);
 
@@ -284,7 +292,70 @@ export const FX: AcpHarness = {
   preApproved: fxPreApproved,
 };
 
-export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR, FX];
+export const MUSE_PROCESS_ENV = { MUSE_NO_AUTO_UPDATE: "1", MUSE_LOGIN: "0" };
+
+export const museConfigDir: AcpHarness["configDir"] = (env, home) =>
+  join(env.XDG_CONFIG_HOME || join(home, ".config"), "muse");
+
+/** Muse takes one JSON-valued override per field, not a server object. */
+export const museMcpLaunch = (servers: ReadonlyArray<P.McpServerStdio>) => {
+  const args: string[] = [];
+
+  for (const server of servers) {
+    const key = `mcpServers.${server.name}`;
+    args.push("-c", `${key}.command=${JSON.stringify(server.command)}`);
+    args.push("-c", `${key}.args=${JSON.stringify(server.args)}`);
+  }
+
+  return { args, env: MUSE_PROCESS_ENV };
+};
+
+/** A flattened MCP name from the session's collision-checked allowlist. */
+const musePreApproved = (call: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
+  if (call.kind !== "other") return false;
+  const parts = call.name?.split("__");
+
+  if (parts?.length !== 3) return false;
+  const [prefix, server, tool] = parts;
+
+  return (
+    prefix === "mcp" &&
+    server !== undefined &&
+    tool !== undefined &&
+    tool !== "" &&
+    !tool.startsWith("_") &&
+    injected.has(server) &&
+    (server === "polaris_desktop" ||
+      (POLARIS_SERVER.test(server) && (tool === "visualize" || tool === "verdict")))
+  );
+};
+
+export const MUSE: AcpHarness = {
+  kind: "muse",
+  binary: "muse",
+  binaryEnv: "POLARIS_MUSE",
+  acpArgs: ["acp"],
+  processPerSession: true,
+  sessionArgs: () => ["--trust-workspace"],
+  mcpLaunch: museMcpLaunch,
+  modelOptionId: "model",
+  constellations: false,
+  configDir: museConfigDir,
+  // `muse --version` leaves the config directory untouched.
+  scratchHomeEnv: null,
+  resumeArgs: (cursor) => ["resume", cursor],
+  requireMode: true,
+  modeIds: { auto: ["onRequest"], "full-access": ["allowAll"] },
+  refusedModes: {
+    supervised: "Muse Code can run edits and commands without asking. Pick auto or full access.",
+    "auto-edits":
+      "Muse Code cannot guarantee approval before running commands. Pick auto or full access.",
+    plan: "Muse Code cannot guarantee read-only access. Pick auto or full access.",
+  },
+  preApproved: musePreApproved,
+};
+
+export const ACP_HARNESSES: ReadonlyArray<AcpHarness> = [ANTIGRAVITY, COPILOT, CURSOR, FX, MUSE];
 
 /**
  * Session mode ids Harnesses use for each permission mode, most specific first.

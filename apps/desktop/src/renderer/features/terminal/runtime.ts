@@ -9,7 +9,13 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import type { TerminalId } from "@polaris/protocol";
+import {
+  announcesShellAccept,
+  authenticateShellPayload,
+  SHELL_BUFFER_OSC,
+  SHELL_PROMPT_OSC,
+  type TerminalId,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import { clientPlatform } from "../../../shared/platform.ts";
 import { polaris } from "../bridge.ts";
@@ -17,6 +23,9 @@ import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
 import { type LinkHint, linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
+import { attachCompletion } from "./completion/index.ts";
+import { registerPromptReader } from "./prompt/index.ts";
+import { parsePromptMark } from "./prompt/parse.ts";
 import { applyStatus } from "./store.ts";
 import { terminalTheme } from "./theme.ts";
 
@@ -34,6 +43,17 @@ const SCROLLBACK_LINES = 3000;
 
 const RESIZE_DEBOUNCE_MS = 60;
 
+interface TerminalState {
+  readonly hostKey: string;
+  readonly terminalId: string;
+  /** One FIFO across all xterm instances attached to this terminal; null once forgotten. */
+  pending: Array<Uint8Array> | null;
+  sending: boolean;
+  readonly heldKeys: Set<string>;
+  /** True after eviction so remounting ignores replayed scrollback announcements. */
+  evicted: boolean;
+}
+
 interface Instance {
   readonly hostKey: string;
   readonly terminalId: string;
@@ -50,15 +70,50 @@ interface Instance {
   unsubscribe: (() => void) | null;
   /** The feed ended with the connection; reattach once the Host is back. */
   dropped: boolean;
-  /** Input waiting for the request in flight, so keystrokes reach the PTY in order. */
-  pending: Array<Uint8Array>;
-  sending: boolean;
   resizeTimer: ReturnType<typeof setTimeout> | null;
+  /** Stops its prompt reader. */
+  stopPromptReader: (() => void) | null;
+  /** Stops its replay gate's OSC observers. */
+  stopReplayGate: (() => void) | null;
+  readonly state: TerminalState;
+  readonly hostName: () => string | null;
+  /** Its Command Completion: the popup's keys, and the stop. */
+  completion: ReturnType<typeof attachCompletion> | null;
 }
 
 const instances = new Map<string, Instance>();
 
 const keyOf = (hostKey: string, terminalId: string) => `${hostKey}\u0000${terminalId}`;
+
+/** A hidden terminal can outlive its xterm; its input queue and held keys must survive eviction. */
+const terminalStates = new Map<string, TerminalState>();
+
+const terminalStateOf = (hostKey: string, terminalId: string) => {
+  const key = keyOf(hostKey, terminalId);
+  const existing = terminalStates.get(key);
+
+  if (existing !== undefined) return existing;
+
+  const state: TerminalState = {
+    hostKey,
+    terminalId,
+    pending: [],
+    sending: false,
+    heldKeys: new Set<string>(),
+    evicted: false,
+  };
+
+  terminalStates.set(key, state);
+
+  return state;
+};
+
+const forgetTerminal = (key: string) => {
+  const state = terminalStates.get(key);
+
+  if (state !== undefined) state.pending = null;
+  terminalStates.delete(key);
+};
 
 const encoder = new TextEncoder();
 
@@ -74,55 +129,233 @@ const concat = (chunks: ReadonlyArray<Uint8Array>) => {
   return out;
 };
 
-const flushInput = (inst: Instance) => {
-  if (inst.sending || inst.pending.length === 0) return;
-  const data = concat(inst.pending);
+const flushInput = (state: TerminalState) => {
+  if (state.sending || state.pending === null || state.pending.length === 0) return;
+  const data = concat(state.pending);
 
-  inst.pending = [];
-  inst.sending = true;
+  state.pending = [];
+  state.sending = true;
   void polaris()
     .request("terminal.input", {
-      hostKey: inst.hostKey,
+      hostKey: state.hostKey,
       // SAFETY: terminal ids come from `terminal.open` answers, persisted as strings.
-      terminalId: inst.terminalId as TerminalId,
+      terminalId: state.terminalId as TerminalId,
       data,
     })
     .finally(() => {
-      inst.sending = false;
-      flushInput(inst);
+      state.sending = false;
+      flushInput(state);
     });
 };
 
-const send = (inst: Instance, data: Uint8Array) => {
-  inst.pending.push(data);
-  flushInput(inst);
+const send = (state: TerminalState, data: Uint8Array) => {
+  if (state.pending === null) return;
+  state.pending.push(data);
+  flushInput(state);
+};
+
+/**
+ * Tracks whether xterm is still parsing scrollback replay (V-175): modern Daemons
+ * send exact `replayBytes` (raw PTY bytes across any chunk splits); older Daemons
+ * omit it and fail closed until an authenticated 133;A follows attach drain + 133;C/D.
+ */
+const createReplayGate = (
+  term: Terminal,
+  getNonce: () => string | undefined,
+  isLive: () => boolean,
+  onLegacyAccept: () => void
+) => {
+  let mode: "awaiting" | "known" | "legacy" = "awaiting";
+  let replayRemaining = 0;
+  let replayDone = false;
+  let attachWritesPending = 0;
+  let attachDrained = false;
+  let sawCommandBoundary = false;
+  let legacyLive = false;
+  let pendingLegacyAccept = false;
+
+  const writeKnown = (data: Uint8Array) => {
+    if (replayRemaining <= 0) {
+      term.write(data);
+
+      return;
+    }
+
+    if (data.byteLength < replayRemaining) {
+      replayRemaining -= data.byteLength;
+      term.write(data);
+
+      return;
+    }
+
+    const cut = replayRemaining;
+
+    replayRemaining = 0;
+    term.write(data.subarray(0, cut), () => {
+      replayDone = true;
+    });
+
+    if (cut < data.byteLength) term.write(data.subarray(cut));
+  };
+
+  const writeLegacy = (data: Uint8Array) => {
+    if (attachDrained) {
+      term.write(data);
+
+      return;
+    }
+
+    attachWritesPending++;
+    term.write(data, () => {
+      attachWritesPending--;
+
+      if (attachWritesPending === 0) attachDrained = true;
+    });
+  };
+
+  const subs = [
+    term.parser.registerOscHandler(SHELL_BUFFER_OSC, (data) => {
+      if (mode !== "legacy" || legacyLive || !isLive() || !attachDrained || !sawCommandBoundary)
+        return false;
+      const payload = authenticateShellPayload(data, getNonce());
+
+      if (payload !== null && announcesShellAccept(payload)) pendingLegacyAccept = true;
+
+      return false;
+    }),
+    term.parser.registerOscHandler(SHELL_PROMPT_OSC, (data) => {
+      if (mode !== "legacy" || legacyLive || !isLive() || !attachDrained) return false;
+      const payload = authenticateShellPayload(data, getNonce());
+      const mark = payload === null ? null : parsePromptMark(payload);
+
+      if (mark === "commandStart" || mark === "commandEnd") {
+        sawCommandBoundary = true;
+        pendingLegacyAccept = false;
+      } else if (mark === "promptStart" && sawCommandBoundary) {
+        legacyLive = true;
+
+        if (pendingLegacyAccept) {
+          pendingLegacyAccept = false;
+          onLegacyAccept();
+        }
+      }
+
+      return false;
+    }),
+  ];
+
+  return {
+    canStartPrompt: () =>
+      isLive() && (mode === "known" ? replayDone : mode === "legacy" && legacyLive),
+    write: (data: Uint8Array, replayBytes?: number) => {
+      if (mode === "awaiting") {
+        if (replayBytes !== undefined) {
+          mode = "known";
+          replayRemaining = replayBytes;
+          replayDone = replayBytes === 0;
+        } else {
+          mode = "legacy";
+        }
+      }
+
+      if (mode === "known") writeKnown(data);
+      else writeLegacy(data);
+    },
+    dispose: () => {
+      for (const sub of subs) sub.dispose();
+    },
+  };
 };
 
 const attach = (inst: Instance) => {
+  const reattaching = inst.dropped || inst.state.evicted;
   inst.dropped = false;
+  inst.state.evicted = false;
+  inst.stopReplayGate?.();
+  inst.completion?.dispose();
+  inst.stopPromptReader?.();
   inst.term.reset();
-  inst.unsubscribe = polaris().subscribe(
+  let nonce: string | undefined;
+  let firstOutput = true;
+  let live = true;
+
+  const replayGate = createReplayGate(
+    inst.term,
+    () => nonce,
+    () => live,
+    () => inst.completion?.announceAccept()
+  );
+
+  inst.stopReplayGate = replayGate.dispose;
+  inst.stopPromptReader = registerPromptReader(
+    inst.hostKey,
+    inst.terminalId,
+    inst.term,
+    () => nonce
+  );
+  inst.completion = attachCompletion(
+    inst.hostKey,
+    inst.terminalId,
+    inst.term,
+    (text) => send(inst.state, encoder.encode(text)),
+    {
+      heldKeys: inst.state.heldKeys,
+      hostName: inst.hostName,
+      canStartPrompt: replayGate.canStartPrompt,
+    }
+  );
+
+  if (reattaching) inst.completion.suspend();
+
+  const unsubscribe = polaris().subscribe(
     "terminal",
     // SAFETY: as in flushInput.
     { hostKey: inst.hostKey, terminalId: inst.terminalId as TerminalId },
     {
       items: (items) => {
+        if (!live) return;
+
         for (const item of items) {
-          if (Predicate.isTagged(item, "Output")) inst.term.write(item.data);
-          else applyStatus(inst.terminalId, { kind: "exited", code: item.code });
+          if (Predicate.isTagged(item, "Output")) {
+            if (firstOutput) {
+              firstOutput = false;
+              nonce = item.shellIntegrationNonce;
+
+              if (nonce !== undefined) inst.completion?.setShellIntegrationNonce(nonce);
+              replayGate.write(item.data, item.replayBytes);
+            } else {
+              replayGate.write(item.data);
+            }
+          } else {
+            forgetTerminal(keyOf(inst.hostKey, inst.terminalId));
+            applyStatus(inst.terminalId, { kind: "exited", code: item.code });
+          }
         }
       },
       end: (error) => {
+        if (!live) return;
+        live = false;
         inst.unsubscribe = null;
 
-        if (error === null) return;
+        if (error === null || error.code === "NotFound") {
+          forgetTerminal(keyOf(inst.hostKey, inst.terminalId));
 
-        if (error.code === "NotFound")
-          applyStatus(inst.terminalId, { kind: "exited", code: null, lost: true });
-        else inst.dropped = true;
+          if (error !== null)
+            applyStatus(inst.terminalId, { kind: "exited", code: null, lost: true });
+        } else {
+          inst.dropped = true;
+          inst.completion?.suspend();
+        }
       },
     }
   );
+
+  if (live)
+    inst.unsubscribe = () => {
+      live = false;
+      unsubscribe();
+    };
+  else unsubscribe();
 };
 
 const resize = (inst: Instance, cols: number, rows: number) => {
@@ -156,7 +389,7 @@ const monoFamily = () => {
 /** One hint for every terminal: only one link is under the pointer at a time. */
 const hints = linkHinter(clientPlatform);
 
-const create = (hostKey: string, terminalId: string): Instance => {
+const create = (hostKey: string, terminalId: string, hostName: () => string | null): Instance => {
   const hint = hints.of(keyOf(hostKey, terminalId));
 
   const term = new Terminal({
@@ -200,15 +433,20 @@ const create = (hostKey: string, terminalId: string): Instance => {
     lastUsed: performance.now(),
     unsubscribe: null,
     dropped: false,
-    pending: [],
-    sending: false,
     resizeTimer: null,
+    stopPromptReader: null,
+    stopReplayGate: null,
+    state: terminalStateOf(hostKey, terminalId),
+    hostName,
+    completion: null,
   };
 
   const platform = clientPlatform();
 
   // Windows: copy and paste keys of their own; false keeps them from the shell.
   term.attachCustomKeyEventHandler((event) => {
+    if (inst.completion?.handleKey(event) === true) return false;
+
     const action = clipboardKey(event, platform);
 
     if (action === null) return true;
@@ -225,10 +463,10 @@ const create = (hostKey: string, terminalId: string): Instance => {
 
     return false;
   });
-  term.onData((data) => send(inst, encoder.encode(data)));
+  term.onData((data) => send(inst.state, encoder.encode(data)));
   term.onBinary((data) =>
     send(
-      inst,
+      inst.state,
       Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff)
     )
   );
@@ -261,6 +499,9 @@ const dispose = (inst: Instance) => {
   hints.clear(keyOf(inst.hostKey, inst.terminalId));
 
   if (inst.resizeTimer !== null) clearTimeout(inst.resizeTimer);
+  inst.stopReplayGate?.();
+  inst.completion?.dispose();
+  inst.stopPromptReader?.();
   inst.term.dispose();
   instances.delete(keyOf(inst.hostKey, inst.terminalId));
 };
@@ -270,7 +511,10 @@ const evict = () => {
     .filter((i) => !i.mounted)
     .sort((a, b) => b.lastUsed - a.lastUsed);
 
-  for (const inst of hidden.slice(KEPT)) dispose(inst);
+  for (const inst of hidden.slice(KEPT)) {
+    inst.state.evicted = true;
+    dispose(inst);
+  }
 };
 
 /** Fits the terminal to its container; call when the container's size changes. */
@@ -281,9 +525,14 @@ export const fitTerminal = (hostKey: string, terminalId: string) => {
 };
 
 /** Puts the terminal into `container` (creating and attaching it once); returns the unmount. */
-export const mountTerminal = (container: HTMLElement, hostKey: string, terminalId: string) => {
+export const mountTerminal = (
+  container: HTMLElement,
+  hostKey: string,
+  terminalId: string,
+  hostName: () => string | null = () => null
+) => {
   const key = keyOf(hostKey, terminalId);
-  const inst = instances.get(key) ?? create(hostKey, terminalId);
+  const inst = instances.get(key) ?? create(hostKey, terminalId, hostName);
 
   instances.set(key, inst);
   container.append(inst.element);
@@ -311,7 +560,9 @@ export const focusTerminal = (hostKey: string, terminalId: string) =>
 
 /** Forgets a terminal the user closed (or that was replaced by a reopen). */
 export const disposeTerminal = (hostKey: string, terminalId: string) => {
-  const inst = instances.get(keyOf(hostKey, terminalId));
+  const key = keyOf(hostKey, terminalId);
+  const inst = instances.get(key);
+  forgetTerminal(key);
 
   if (inst !== undefined) dispose(inst);
 };

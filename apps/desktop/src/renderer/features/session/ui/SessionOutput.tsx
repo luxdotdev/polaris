@@ -722,7 +722,7 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
               harness={harness ?? "starlight"}
             />
             {subagent === null ? null : (
-              <SubagentTab shown={subagent} harness={harness} onClose={close} />
+              <SubagentTab hostKey={hostKey} shown={subagent} harness={harness} onClose={close} />
             )}
             <span className="flex-1" />
             {onChanges ? (

@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "../app/navigation.tsx";
+import { TelemetryNotice } from "../settings/telemetry/TelemetryNotice.tsx";
 import { Celestial, sessionCelestial } from "../celestial";
 import { useAttachments } from "../composer/useAttachments.ts";
 import { steersAttachmentsFor } from "../composer/modelNames.ts";
@@ -538,6 +539,7 @@ export const ThreadScreen = ({
                 revised={revised}
                 liveFrames={liveFrames}
                 sharing={shared.rows}
+                away={away}
               />
             )}
             ListHeaderComponent={
@@ -574,6 +576,10 @@ export const ThreadScreen = ({
         >
           {away ? <ReconnectingLine host={connection.name} onRetry={connection.retryNow} /> : null}
           {aboveComposer}
+          <TelemetryNotice
+            connection={connection}
+            onWhatsSent={() => navigation.push({ screen: "telemetry" })}
+          />
           <Suggestions items={chips} onPick={pick} />
           <Shared.SendCommentsBar count={shared.sendable.length} onSend={shared.send} />
           <Shared.QueuedTurns shared={shared} />
@@ -591,9 +597,8 @@ export const ThreadScreen = ({
                 answering: state.answering,
                 errors: state.requestErrors,
                 enabled: live,
-                onRespond: (requestId, decision) => void controller?.respond(requestId, decision),
-                onProvideSecret: (requestId, typed) =>
-                  void controller?.provideSecret(requestId, typed),
+                onRespond: (request, decision) => void controller?.respond(request, decision),
+                onProvideSecret: (request, typed) => void controller?.provideSecret(request, typed),
                 settled: latestSecretOutcome(fold),
                 host: { hostId: connection.hostId, name: connection.name },
               }}

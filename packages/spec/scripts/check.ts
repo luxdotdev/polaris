@@ -95,6 +95,28 @@ const run = (label: string, argv: ReadonlyArray<string>, expectFailure = false) 
 
 run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
 
+run("Polaris Subagent child Stop scenarios", ["test", "child-stop.qnt"]);
+
+run("Polaris Subagent child Stop safety", [
+  "run",
+  "child-stop.qnt",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=30",
+  `--seed=${seed}`,
+]);
+
+run("Polaris Subagent report scenarios", ["test", "subagent-reports.qnt"]);
+
+run("Polaris Subagent report safety", [
+  "run",
+  "subagent-reports.qnt",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=30",
+  `--seed=${seed}`,
+]);
+
 run("Fork permission-mode scenarios", ["test", "polaris.qnt", "--main=fork_permission_mode"]);
 
 run("Shared Memory privacy scenarios", ["test", "polaris.qnt", "--main=shared_memory_privacy"]);
@@ -134,6 +156,16 @@ run("Inspector attach approval safety", [
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
+  `--seed=${seed}`,
+]);
+
+run("Polaris Subagent approval scenarios", ["test", "subagent-approvals.qnt"]);
+
+run("Polaris Subagent approval safety", [
+  "run",
+  "subagent-approvals.qnt",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
   `--seed=${seed}`,
 ]);
 

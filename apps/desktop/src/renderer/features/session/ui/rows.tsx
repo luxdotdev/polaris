@@ -12,6 +12,7 @@ import type {
   SessionState,
 } from "@polaris/protocol";
 import type { ReactNode } from "react";
+import { approvalKey, hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import {
   ApprovalCard,
@@ -50,6 +51,9 @@ import { answerDecision, questionSteps, questionViews } from "../model/question.
 import { questionProgress, setQuestionProgress, uiKey, useSessionUi } from "../state.ts";
 import type { OutboxActions } from "../outbox.ts";
 import type { Entry } from "../model/runs.ts";
+import { approvalAsker, approvalSession } from "../model/polarisSubagent.ts";
+import type { RosterRow } from "../model/subagents.ts";
+import { askingContext, SubagentApprovalTag } from "./subagentApprovalTag.tsx";
 import { Trigger, Waiting } from "./background.tsx";
 import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
@@ -116,6 +120,8 @@ export interface RowContext {
   readonly onCopyTurn: (turnId: string) => void;
   /** Forks from a Turn; null when the Host or Harness can't. */
   readonly onForkTurn: ((turnId: string) => void) | null;
+  /** The session's Subagents with their moons, for a Polaris Subagent's Approval tag. */
+  readonly subagents?: ReadonlyArray<RosterRow>;
 }
 
 const AVATAR = "w-6 shrink-0";
@@ -424,17 +430,17 @@ const Question = ({ request, ctx }: { request: ApprovalRequest; ctx: RowContext 
   const now = useNow(60_000);
   const views = questionViews(request);
   const key = uiKey(ctx.diff.hostKey, ctx.diff.sessionId);
-  const progress = questionProgress(useSessionUi(key), request.id);
+  const progress = questionProgress(useSessionUi(key), request);
 
   return (
     <QuestionCard
-      key={request.id}
+      key={approvalKey(request)}
       data-testid="question"
       harness={ctx.harness ?? ""}
       age={age(request.openedAt, now)}
       questions={questionSteps(views)}
       {...(progress === null ? {} : { progress })}
-      onProgressChange={(next) => setQuestionProgress(key, request.id, next)}
+      onProgressChange={(next) => setQuestionProgress(key, request, next)}
       onAnswer={(picks, typed) => ctx.onRespond(request, answerDecision(views, picks, typed))}
     />
   );
@@ -454,15 +460,18 @@ const Secret = ({
 
   const target = {
     hostKey: ctx.diff.hostKey,
-    sessionId: ctx.diff.sessionId,
+    sessionId: approvalSession(request, ctx.diff.sessionId),
     requestId: request.id,
   };
 
   return (
     <SecretCard
-      key={request.id}
+      key={approvalKey(request)}
       request={request}
-      who={ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name}
+      who={
+        approvalAsker(request) ??
+        (ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name)
+      }
       onProvide={(value) => provideSecret(target, value)}
       onDecline={() => ctx.onRespond(request, Decisions.Deny({ reason: null }))}
     />
@@ -487,11 +496,11 @@ const DataApproval = ({
 
   return (
     <DataSourceApprovalCard
-      key={request.id}
+      key={approvalKey(request)}
       hostKey={hostKey}
       request={request}
       target={target}
-      who={askedBy(title)}
+      who={approvalAsker(request) ?? askedBy(title)}
       hostLabel={hostLabel}
       alreadyApproved={sourceForTarget(listed, target)?.access === "approved"}
     />
@@ -517,7 +526,7 @@ const OriginApproval = ({
       hostKey={hostKey}
       request={request}
       target={target}
-      who={askedBy(title)}
+      who={approvalAsker(request) ?? askedBy(title)}
       turn={null}
       hostLabel={hostLabel}
     />
@@ -549,7 +558,7 @@ const DataWriteApproval = ({
       hostKey={hostKey}
       request={request}
       write={write}
-      who={askedBy(title)}
+      who={approvalAsker(request) ?? askedBy(title)}
       source={sourceForTarget(listed, write.target)}
       outcome={wrote}
       entry={entry}
@@ -558,8 +567,8 @@ const DataWriteApproval = ({
 };
 
 /** The card's box, which ⌘⇧A looks at to answer the approval in view. */
-const ShownApproval = ({ requestId, children }: { requestId: string; children: ReactNode }) => (
-  <div ref={useShownApproval(requestId)} data-approval-id={requestId}>
+const ShownApproval = ({ approval, children }: { approval: string; children: ReactNode }) => (
+  <div ref={useShownApproval(approval)} data-approval-id={approval}>
     {children}
   </div>
 );
@@ -568,13 +577,15 @@ const Approval = ({
   request,
   settled,
   wrote,
-  ctx,
+  ctx: shown,
 }: {
   request: ApprovalRequest;
   settled: SecretOutcome | null;
   wrote: WriteOutcome | null;
   ctx: RowContext;
 }) => {
+  const ctx = askingContext(request, shown);
+
   if (request.kind === "secret") return <Secret request={request} settled={settled} ctx={ctx} />;
 
   if (request.kind === "computer-use")
@@ -629,7 +640,10 @@ const CommandApproval = ({
   ctx: RowContext;
 }) => {
   const theirs = useOnSharedHost(ctx.diff.hostKey);
-  const who = ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name;
+
+  const who =
+    approvalAsker(request) ?? (ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name);
+
   const respond = (decision: ApprovalDecision) => ctx.onRespond(request, decision);
 
   if (request.grant !== undefined)
@@ -775,8 +789,10 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
       );
     case "approval":
       return (
-        <ShownApproval requestId={row.request.id}>
-          <Approval request={row.request} settled={row.settled} wrote={row.wrote} ctx={ctx} />
+        <ShownApproval approval={hostApprovalKey(ctx.diff.hostKey, row.request)}>
+          <SubagentApprovalTag request={row.request} roster={ctx.subagents} harness={ctx.harness}>
+            <Approval request={row.request} settled={row.settled} wrote={row.wrote} ctx={ctx} />
+          </SubagentApprovalTag>
         </ShownApproval>
       );
     case "ending":

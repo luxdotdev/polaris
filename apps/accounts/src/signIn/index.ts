@@ -1,6 +1,7 @@
-import { and, eq, gt, gte, isNull, sql } from "drizzle-orm";
-import { Effect } from "effect";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { Effect, Schema } from "effect";
 import { InvalidGrant } from "../api/definition.ts";
+import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { signIn } from "../db/schema.ts";
 import { Accounts, store } from "../server/services.ts";
@@ -41,6 +42,13 @@ const sha256 = (text: string) => new Bun.CryptoHasher("sha256").update(text).dig
 
 const hashOf = (secret: string) => sha256(secret).toString("hex");
 
+export const PendingBrowser = Schema.Struct({ id: Schema.String, browserSecret: Schema.String });
+
+type PendingBrowser = typeof PendingBrowser.Type;
+
+const sessionBinding = (browserSecret: string, sessionId: string) =>
+  hashOf(`session:${browserSecret}:${sessionId}`);
+
 /** The S256 challenge for `verifier`, as a device computes it. */
 export const challengeOf = (verifier: string) => sha256(verifier).toString("base64url");
 
@@ -50,13 +58,32 @@ export interface SignInRequest {
   readonly codeChallenge: string;
 }
 
-/** Reads `/sign-in`'s query; undefined unless it names a device redirect, a state and an S256 challenge. */
-export const signInRequestOf = (query: URLSearchParams): SignInRequest | undefined => {
+const TELEMETRY_PATH = "/telemetry/sign-in/callback";
+
+function allowedRedirect(
+  raw: string,
+  config: Pick<AccountsConfig, "telemetryRedirect" | "telemetryLoopback">
+) {
+  if (raw === config.telemetryRedirect && raw.startsWith("https://")) return true;
+
+  if (!isDeviceRedirect(raw)) return false;
+  const url = new URL(raw);
+
+  if (url.protocol !== "http:" || url.pathname !== TELEMETRY_PATH) return true;
+
+  return config.telemetryLoopback === true && raw === `http://localhost:3000${TELEMETRY_PATH}`;
+}
+
+/** Reads `/sign-in`'s query; a redirect, a state and an S256 challenge are required. */
+export const signInRequestOf = (
+  query: URLSearchParams,
+  config: Pick<AccountsConfig, "telemetryRedirect" | "telemetryLoopback"> = {}
+): SignInRequest | undefined => {
   const redirectUri = query.get("redirect_uri");
   const state = query.get("state") ?? "";
   const codeChallenge = query.get("code_challenge") ?? "";
 
-  if (redirectUri === null || !isDeviceRedirect(redirectUri)) return undefined;
+  if (redirectUri === null || !allowedRedirect(redirectUri, config)) return undefined;
 
   if (state === "" || state.length > 512) return undefined;
 
@@ -84,14 +111,26 @@ export const startPending = async (db: Database, request: SignInRequest) => {
   return { id, browserSecret };
 };
 
-/**
- * Finishes the pending sign-in `id` for the browser holding `browserSecret`, once, as the person
- * GitHub just signed in: their browser session must be newer than the pending sign-in.
- */
+const openPending = (id: string, browserHash: string) =>
+  and(
+    eq(signIn.id, id),
+    eq(signIn.browserHash, browserHash),
+    isNull(signIn.codeHash),
+    gt(signIn.expiresAt, sql`now()`)
+  );
+
+/** Replaces the pending nonce hash with a binding to the session GitHub just issued. */
+export const bindPendingSession = (db: Database, pending: PendingBrowser, sessionId: string) =>
+  db
+    .update(signIn)
+    .set({ browserHash: sessionBinding(pending.browserSecret, sessionId) })
+    .where(openPending(pending.id, hashOf(pending.browserSecret)));
+
+/** Finishes once, with the nonce cookie and the browser session from the same GitHub round. */
 export const finishPending = async (
   db: Database,
-  pending: { readonly id: string; readonly browserSecret: string },
-  person: { readonly userId: string; readonly sessionCreatedAt: Date }
+  pending: PendingBrowser,
+  person: { readonly userId: string; readonly sessionId: string }
 ) => {
   const code = randomToken();
 
@@ -102,16 +141,7 @@ export const finishPending = async (
       codeHash: hashOf(code),
       codeExpiresAt: new Date(Date.now() + CODE_TTL_MS),
     })
-    .where(
-      and(
-        eq(signIn.id, pending.id),
-        eq(signIn.browserHash, hashOf(pending.browserSecret)),
-        isNull(signIn.codeHash),
-        gt(signIn.expiresAt, sql`now()`),
-        // A session from before this sign-in started means GitHub wasn't asked for this one.
-        gte(sql`${person.sessionCreatedAt.toISOString()}::timestamptz`, signIn.createdAt)
-      )
-    )
+    .where(openPending(pending.id, sessionBinding(pending.browserSecret, person.sessionId)))
     .returning({ redirectUri: signIn.redirectUri, state: signIn.state });
 
   return row === undefined ? undefined : { ...row, code };

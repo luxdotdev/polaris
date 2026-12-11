@@ -13,6 +13,7 @@ import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import {
   type HarnessError,
   HarnessEvent,
+  unsubmitted,
   type HarnessSession,
   type OpenOptions,
   type TurnInput,
@@ -327,7 +328,10 @@ export const openSession = (
           return yield* client.send("POST", `${sessionPath}/compact`, {} satisfies P.CompactBody);
 
         const call = input.prompt.trimStart().startsWith("/")
-          ? slashCommandOf(input.prompt, yield* readCommands(client, cwd))
+          ? slashCommandOf(
+              input.prompt,
+              yield* readCommands(client, cwd).pipe(Effect.mapError(unsubmitted))
+            )
           : null;
 
         if (call?.type === "command")
@@ -347,8 +351,10 @@ export const openSession = (
     const sendTurn = (input: TurnInput) =>
       Effect.gen(function* () {
         if (translator.turn() !== null)
-          return yield* opencodeError("A Turn is already in progress; steer or interrupt it");
-        yield* useModel(input);
+          return yield* unsubmitted(
+            opencodeError("A Turn is already in progress; steer or interrupt it")
+          );
+        yield* useModel(input).pipe(Effect.mapError(unsubmitted));
         translator.beginLocalTurn({ id: input.turnId });
         yield* dispatch(input).pipe(
           Effect.tapError(() => Effect.sync(() => translator.abandonLocalTurn(input.turnId)))
@@ -406,7 +412,9 @@ export const openSession = (
           : client.send("POST", `${sessionPath}/interrupt`).pipe(Effect.asVoid)
       ),
       // The server stops with its last lease; under other leases it would keep running the Turn.
-      stopsOnClose: deps.server.sole,
+      ownerExit: () => handle.ownerExit,
+      closeIfExclusive: handle.closeIfExclusive,
+      restartServer: () => handle.restartServer,
       respond,
       setPermissionMode: (next) =>
         Effect.gen(function* () {

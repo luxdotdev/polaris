@@ -134,6 +134,7 @@ export const DomainEvent = Schema.TaggedUnion({
   SessionReplySuggested: { sessionId: SessionId, reply: SuggestedReply },
   /** Asides (`aside.ts`, capability `session.asides`): no Turn, Session State or approval changes. */
   ...asideEventFields,
+  SessionChildStopChanged: { sessionId: SessionId, pending: Schema.Boolean },
   SessionBackgroundTasksChanged: {
     sessionId: SessionId,
     tasks: Schema.Array(BackgroundTask),
@@ -180,7 +181,7 @@ export const DomainEvent = Schema.TaggedUnion({
     replyWithoutPreview: Schema.optionalKey(Schema.Literal(true)),
   },
 
-  /** A Harness spawned a Subagent in a Turn (capability `session.subagents`). */
+  /** A Subagent began work in a Turn (capability `session.subagents`). */
   SubagentStarted: { subagent: Subagent },
   /** It finished, failed, or the Harness went away first (`interrupted`). */
   SubagentEnded: { subagent: Subagent },

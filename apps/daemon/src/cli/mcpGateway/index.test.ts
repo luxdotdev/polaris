@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { arrayOf, isObject, type Json, type JsonObject, parseJson, stringOf } from "../mcpWire.ts";
 import { pipes } from "../stdioPipes.testing.ts";
+import { framedCallTexts } from "./callFrames.ts";
 import type { BackendSpec } from "./file.ts";
 import { runMcpGateway } from "./index.ts";
 import { FAKE_IMAGE, FAKE_TITLE } from "./testing/fakeServer.ts";
@@ -335,7 +336,7 @@ test("a stdio list_changed notification refreshes an already cached tool", async
 
   expect(await describe()).toContain("The page's title.");
   expect(textOf(await gateway.tool("call", { calls: [{ tool: "polaris_browser.update" }] }))).toBe(
-    "#1 polaris_browser.update: ok"
+    "#1 polaris_browser.update: ok []"
   );
   const refreshed = await describe();
   expect(refreshed).toContain("Reads the active tab.");
@@ -362,7 +363,7 @@ test("describe and call take Claude Code's mcp__server__tool names, numbered ser
 
   const called = await gateway.tool("call", { calls: [{ tool: "mcp__polaris_1__status" }] });
 
-  expect(textOf(called)).toBe("#1 mcp__polaris_1__status: ok\nstatus: 2 Tasks");
+  expect(textOf(called)).toBe("#1 mcp__polaris_1__status: ok [15]\nstatus: 2 Tasks");
   expect(mcp.lists()).toBe(1);
 });
 
@@ -383,16 +384,16 @@ test("calls run side by side and come back in order, each with its own error; im
 
   expect(result?.isError).toBe(false);
   expect(result?.content).toEqual([
-    { type: "text", text: "#1 polaris.together: ok" },
+    { type: "text", text: "#1 polaris.together: ok [8]" },
     { type: "text", text: "together" },
-    { type: "text", text: "#2 polaris_browser.fail: error" },
+    { type: "text", text: "#2 polaris_browser.fail: error [11]" },
     { type: "text", text: "fail failed" },
-    { type: "text", text: "#3 polaris.together: ok" },
+    { type: "text", text: "#3 polaris.together: ok [8]" },
     { type: "text", text: "together" },
-    { type: "text", text: "#4 polaris_browser.get_title: ok" },
+    { type: "text", text: "#4 polaris_browser.get_title: ok [18]" },
     { type: "text", text: FAKE_TITLE },
     { type: "image", data: FAKE_IMAGE, mimeType: "image/png" },
-    { type: "text", text: "#5 nowhere.thing: error" },
+    { type: "text", text: "#5 nowhere.thing: error [87]" },
     {
       type: "text",
       text: "nowhere.thing names no server; use server.tool, e.g. polaris.status (search lists them)",
@@ -442,7 +443,9 @@ test("a backend that stops fails the call in flight, and the next call starts it
 
   const crashed = await gateway.tool("call", { calls: [{ tool: "polaris_browser.crash" }] });
 
-  expect(textOf(crashed)).toBe("#1 polaris_browser.crash: error\npolaris_browser stopped (exit 3)");
+  expect(framedCallTexts(["polaris_browser.crash"], [textOf(crashed)])).toEqual([
+    ["polaris_browser stopped (exit 3)"],
+  ]);
 
   const again = await gateway.tool("call", { calls: [{ tool: "polaris_browser.get_title" }] });
 
@@ -499,13 +502,15 @@ test("a call missing a required field, or refused as invalid input, comes back w
 
   const missing = await gateway.tool("call", { calls: [{ tool: "polaris.assign" }] });
 
-  expect(textOf(missing)).toBe(`#1 polaris.assign: error\npolaris.assign needs task.\n${schema}`);
+  expect(framedCallTexts(["polaris.assign"], [textOf(missing)])).toEqual([
+    ["polaris.assign needs task.", schema],
+  ]);
 
   const refused = await gateway.tool("call", {
     calls: [{ tool: "polaris.assign", arguments: { task: "nope" } }],
   });
 
-  expect(textOf(refused)).toBe(
-    `#1 polaris.assign: error\nInvalid input for assign: task must be a Task id\n${schema}`
-  );
+  expect(framedCallTexts(["polaris.assign"], [textOf(refused)])).toEqual([
+    ["Invalid input for assign: task must be a Task id", schema],
+  ]);
 });

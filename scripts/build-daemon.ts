@@ -89,7 +89,7 @@ import { fetchBetterleaks } from "../apps/daemon/src/rules/secrets/fetch.ts";
 import { BETTERLEAKS_VERSION, betterleaksAsset } from "../apps/daemon/src/rules/secrets/pin.ts";
 import { buildBundle, siteOrigin } from "../packages/docs/src/build.ts";
 import { buildVersion } from "./buildVersion.ts";
-import { buildFromRoot, DAEMON_BUILD_OPTIONS } from "./daemonBundle.ts";
+import { buildDaemonWithDiagnostics, DAEMON_BUILD_OPTIONS } from "./daemonBundle.ts";
 import { instrumentationPlugin } from "../apps/daemon/src/traces/instrumentation/build.ts";
 
 const root = join(import.meta.dir, "..");
@@ -473,7 +473,7 @@ const build = async (
   const instrumentation = await instrumentationPlugin();
   const libraries = darwin ? bundleLibrariesPlugin() : null;
 
-  const result = await buildFromRoot(root, {
+  const { result } = await buildDaemonWithDiagnostics(root, {
     ...DAEMON_BUILD_OPTIONS,
     entrypoints: [
       join(daemonDir, "src", "main.ts"),

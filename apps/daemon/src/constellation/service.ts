@@ -80,7 +80,7 @@ import {
 
 import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessRegistry } from "../services.ts";
-import { navigatorStartSettings, validateStarter } from "./navigator/startCheck.ts";
+import { navigatorStartSettings, validateGraphSession } from "./navigator/startCheck.ts";
 
 export const canRead = (binding: ConstellationBinding, record: ConstellationRecord) =>
   binding.kind === "user" ||
@@ -482,6 +482,7 @@ const make = Effect.gen(function* () {
     if (before.constellations.has(given.constellationId) && !Predicate.isTagged(given, "Inspect"))
       yield* authorize(before, given.constellationId, binding);
 
+    yield* validateGraphSession(before, binding, given);
     const input = yield* resolveHeads(before, hostId, given);
 
     const { defaults, navigatorOn, navigatorLead } = yield* navigatorStartSettings(
@@ -539,7 +540,6 @@ const make = Effect.gen(function* () {
       input.start !== undefined &&
       !before.constellations.has(input.constellationId)
     ) {
-      yield* validateStarter(before, binding, input);
       const preflight = decide(before, nothingPrepared, []);
 
       if (preflight.rejection !== null) return yield* preflight.rejection;
@@ -572,7 +572,7 @@ const make = Effect.gen(function* () {
           function* (model: ReadModel) {
             const record = model.constellations.get(input.constellationId);
 
-            yield* validateStarter(model, binding, input);
+            yield* validateGraphSession(model, binding, input);
 
             // Derive admission from the same title snapshot as the generated brief.
             if (navigatorStart !== null) {

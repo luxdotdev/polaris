@@ -1,8 +1,23 @@
 import type { PermissionMode, TurnId } from "@polaris/protocol";
-import type { TurnInput } from "../HarnessDriver.ts";
+import { Effect } from "effect";
+import { HarnessError, type TurnDelivery, type TurnInput } from "../HarnessDriver.ts";
 import type { DaybreakTurnStart } from "./daybreak.ts";
 import type { CyberAccessProgram } from "./generated/v2/CyberAccessProgram.ts";
 import { policyFor, sandboxPolicyFor } from "./mapping.ts";
+
+/** Refuses to deliver a Turn whose Stop arrived while it was being prepared. */
+export const beforeTurnDelivery = (delivery: TurnDelivery | undefined) =>
+  delivery?.stopRequested.pipe(
+    Effect.flatMap((stopped) =>
+      stopped
+        ? new HarnessError({
+            harness: "codex",
+            message: "Stopped before delivering the Turn to Codex",
+            reconnectStopped: true,
+          })
+        : Effect.void
+    )
+  ) ?? Effect.void;
 
 /** The Model, effort and service tier one Turn was sent with. */
 export type Chosen = Pick<TurnInput, "model" | "effort" | "serviceTier">;

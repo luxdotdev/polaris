@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Command, CommandRejected, SessionId, SessionPlacement } from "@polaris/protocol";
 import { Duration, Effect, type Scope } from "effect";
 import { makeClaudeDriver } from "../harness/claude/ClaudeDriver.ts";
-import { FakeClaude } from "../harness/claude/fakeClaude.ts";
+import { FakeClaude, holdClaudeProcess } from "../harness/claude/fakeClaude.ts";
 import { makeCodexDriver } from "../harness/codex/CodexDriver.ts";
 import { startFakeAppServer } from "../harness/codex/testing/FakeAppServer.ts";
 import { scripted, THREAD, turn } from "../harness/codex/testing/session.ts";
@@ -42,13 +42,18 @@ interface Case {
   readonly restarts: () => number;
 }
 
-const claude = (): Case => {
+const claude = (onQuery?: (fake: FakeClaude) => void): Case => {
   const fake = new FakeClaude();
 
   return {
     driver: Effect.succeed(
       makeClaudeDriver({
-        query: fake.query,
+        query: (params) => {
+          const query = fake.query(params);
+          onQuery?.(fake);
+
+          return query;
+        },
         claudePath: () => "/opt/bin/claude",
         stagingDir: "/tmp/polaris-staging",
       })
@@ -181,12 +186,39 @@ const send = dispatch(
 );
 
 describe("Stop, with a Harness that never ends the Turn", () => {
-  // Closing these ends the work: Claude's own process, OpenCode's server with its last lease.
-  test.each([
-    ["claude", claude],
-    ["opencode, the only session on its server", opencode(false)],
-  ] as const)("%s is closed after the grace and its Turn ends Interrupted", (_, make) =>
-    stopped(make, (fake) =>
+  test("Claude's query closes before its dedicated child exits: the Turn stays open until exit", async () => {
+    let release: (() => Promise<void>) | undefined;
+
+    const make = () =>
+      claude((fake) => {
+        release = holdClaudeProcess(fake.options!);
+      });
+
+    try {
+      await stopped(make, (fake) =>
+        Effect.gen(function* () {
+          yield* waitUntil(
+            fake.closed,
+            1000,
+            "query.close returned while the child is still running"
+          );
+          yield* Effect.sleep("20 millis");
+          expect((yield* (yield* EventStore).model).sessions.get(S)?.turns[0]).toMatchObject({
+            status: "working",
+            endedAt: null,
+          });
+          yield* Effect.promise(release!);
+          const settled = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
+          expect(settled.sessions.get(S)?.turns[0]?.status).toBe("interrupted");
+        })
+      );
+    } finally {
+      await release?.();
+    }
+  });
+
+  test("opencode, the only session on its server, is closed after the grace and its Turn ends Interrupted", () =>
+    stopped(opencode(false), (fake) =>
       Effect.gen(function* () {
         const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant", 3000);
         const last = model.sessions.get(S)!.turns[0]!;
@@ -198,11 +230,11 @@ describe("Stop, with a Harness that never ends the Turn", () => {
         yield* waitUntil(fake.closed, 3000, "the Harness's session is closed");
         expect(fake.restarts()).toBe(0);
       })
-    )
-  );
+    ));
 
   // Closing these would leave the server running the Turn: it stays in flight and blocks the next.
   test.each([
+    ["claude, without a witnessed child", () => claude()],
     ["codex", codex],
     ["opencode, beside another session on its server", opencode(true)],
   ] as const)("%s keeps its Turn in flight after the grace, and takes no new Turn", (_, make) =>

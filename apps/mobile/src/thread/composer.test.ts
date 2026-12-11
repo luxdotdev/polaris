@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { ApprovalRequest, RequestId, type SessionState, type TurnStatus } from "@polaris/protocol";
+import {
+  ApprovalRequest,
+  RequestId,
+  SessionId,
+  type SessionState,
+  type TurnStatus,
+} from "@polaris/protocol";
+import { Predicate } from "effect";
 import { type ComposerMode, composerMode, submitCommand } from "./composer.ts";
-import { at, finding, sessionId, turn } from "./daemon.testing.ts";
+import { at, finding, request, sessionId, turn } from "./daemon.testing.ts";
 import { type Suggestion, suggestions } from "./suggestions.ts";
 
 const question = new ApprovalRequest({
@@ -36,6 +43,21 @@ describe("composer mode", () => {
     const command = submitCommand(mode, sessionId, " main ");
 
     expect(command?._tag).toBe("RespondToApproval");
+  });
+
+  test("a Polaris Subagent's question shown in its parent's thread is answered to the Subagent", () => {
+    const child = SessionId.make("s-child");
+
+    const mode = composerMode({
+      state: "needs-you",
+      lastTurn: "working",
+      pendingApprovals: [request({ kind: "question", title: "Which base?", sessionId: child })],
+      canSteer: true,
+    });
+
+    const command = submitCommand(mode, sessionId, "main");
+
+    expect(Predicate.isTagged(command, "RespondToApproval") && command.sessionId).toBe(child);
   });
 
   test("typed text never answers an open secret: the composer waits for its card", () => {

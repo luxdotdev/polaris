@@ -13,7 +13,13 @@ const wantsMarkdown = [{ type: "header" as const, key: "accept", value: ".*text/
 const config: NextConfig = {
   reactStrictMode: true,
   pageExtensions: ["ts", "tsx", "mdx"],
-  transpilePackages: ["@polaris/ui", "@polaris/protocol", "@polaris/docs"],
+  transpilePackages: [
+    "@polaris/ui",
+    "@polaris/protocol",
+    "@polaris/docs",
+    "@polaris/client",
+    "@polaris/telemetry",
+  ],
   turbopack: { root },
   outputFileTracingRoot: root,
   // Up to 5760: feature shots are cropped ~2× and shown on Retina screens.
@@ -26,6 +32,11 @@ const config: NextConfig = {
   typescript: { ignoreBuildErrors: true },
   rewrites: async () => ({
     beforeFiles: [
+      // These handlers need the Node socket peer, which App Router Requests do not expose.
+      {
+        source: "/telemetry/sign-in/:action(start|callback)",
+        destination: "/api/_telemetry-sign-in/:action",
+      },
       { source: "/index.md", destination: "/md" },
       { source: "/docs.md", destination: "/md/docs" },
       { source: "/docs/:slug([a-z0-9-]+)\\.md", destination: "/md/docs/:slug" },

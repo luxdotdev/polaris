@@ -1,31 +1,13 @@
-/**
- * Handlers for `terminal.open/attach/attachBinary/input/resize/close`.
- */
-import {
-  NotFound,
-  TerminalAttach,
-  TerminalAttachBinary,
-  TerminalClose,
-  type TerminalId,
-  TerminalInput,
-  TerminalOpen,
-  TerminalResize,
-} from "@polaris/protocol";
+/** Handlers for the Terminal RPCs. */
+import { NotFound, TerminalAttachBinary, type TerminalId, TerminalRpcs } from "@polaris/protocol";
 import { Deferred, Effect, Exit, Stream } from "effect";
-import { RpcGroup } from "effect/rpc";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { terminalEnvironment } from "./environment.ts";
+import { terminalCompletion } from "./completion/index.ts";
+import { terminalEnvironmentForCwd } from "./environment.ts";
 import { TerminalItem, type TerminalOutput, Terminals } from "./Terminals.ts";
 
-export class TerminalRpcs extends RpcGroup.make(
-  TerminalOpen,
-  TerminalAttach,
-  TerminalAttachBinary,
-  TerminalInput,
-  TerminalResize,
-  TerminalClose
-) {}
+export { TerminalRpcs };
 
 const BinaryItem = TerminalAttachBinary.successSchema.success;
 
@@ -42,13 +24,13 @@ export const attachBinary = (
 ): Stream.Stream<BinaryItem, NotFound, BlobChannel> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      if (!(yield* terminals.list).some((t) => t.id === terminalId)) {
-        return Stream.fail(new NotFound({ what: "terminal", id: terminalId }));
-      }
+      const shellIntegration = yield* terminals.shellIntegration(terminalId);
 
       const blobs = yield* BlobChannel;
       const exit = yield* Deferred.make<number | null>();
       const detached = yield* Deferred.make<void>();
+      const replayReady = yield* Deferred.make<number>();
+      let sawReplay = false;
 
       /** Output continues the blob; `Exit` settles `exit` and ends it. */
       const isOutput = (item: TerminalItem): item is TerminalOutput =>
@@ -63,19 +45,34 @@ export const attachBinary = (
 
       const output = terminals.attach(terminalId).pipe(
         Stream.takeWhile(isOutput),
-        Stream.map((item) => item.data),
+        Stream.map((item) => {
+          if (!sawReplay) {
+            sawReplay = true;
+            Deferred.doneUnsafe(replayReady, Exit.succeed(item.replayBytes ?? 0));
+          }
+
+          return item.data;
+        }),
         Stream.interruptWhen(Deferred.await(detached)),
         Stream.mapError(
           (error) => new ServiceError({ service: "terminal", message: `${error.what} gone` })
         ),
         // Closed between the check above and the attach: report it as ended.
-        Stream.ensuring(Deferred.succeed(exit, null))
+        Stream.ensuring(
+          Effect.sync(() => {
+            Deferred.doneUnsafe(replayReady, Exit.succeed(0));
+            Deferred.doneUnsafe(exit, Exit.succeed(null));
+          })
+        )
       );
 
       const blobId = yield* blobs.offer(output);
+      const replayBytes = yield* Deferred.await(replayReady);
 
       return Stream.concat(
-        Stream.succeed<BinaryItem>(BinaryItem.cases.Output.make({ blobId })),
+        Stream.succeed<BinaryItem>(
+          BinaryItem.cases.Output.make({ blobId, ...shellIntegration, replayBytes })
+        ),
         Stream.fromEffect(
           Effect.map(Deferred.await(exit), (code): BinaryItem =>
             BinaryItem.cases.Exit.make({ code })
@@ -97,18 +94,30 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
   Effect.gen(function* () {
     const terminals = yield* Terminals;
     const store = yield* EventStore;
+    const completion = terminalCompletion(terminals, store.model);
 
     return TerminalRpcs.of({
       "terminal.open": (payload) =>
-        Effect.gen(function* () {
-          const environment = terminalEnvironment(yield* store.model, payload.cwd);
-          const terminalId = yield* terminals.open({ ...payload, environment });
-
-          return { terminalId };
-        }),
+        terminals
+          .open({
+            ...payload,
+            environment: (cwd) =>
+              Effect.flatMap(store.model, (model) =>
+                Effect.promise((signal) => terminalEnvironmentForCwd(model, cwd, signal))
+              ),
+          })
+          .pipe(
+            Effect.flatMap((terminalId) =>
+              terminals.shellIntegration(terminalId).pipe(
+                Effect.orElseSucceed(() => ({})),
+                Effect.map((metadata) => ({ terminalId, ...metadata }))
+              )
+            )
+          ),
       "terminal.attach": ({ terminalId }) => terminals.attach(terminalId),
       "terminal.attachBinary": ({ terminalId }) => attachBinary(terminals, terminalId),
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),
+      "terminal.completionGenerate": completion.generate,
       "terminal.resize": ({ terminalId, cols, rows }) => terminals.resize(terminalId, cols, rows),
       "terminal.close": ({ terminalId }) => terminals.close(terminalId),
     });

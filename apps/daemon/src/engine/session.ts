@@ -9,13 +9,13 @@ import {
   backgroundTasksChanged,
   idleStopEffect,
   backgroundIdleStop,
+  waitingOnBackgroundWork,
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
 import { canAdoptLimitedTurn, harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
 import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
-  afterTurn,
   changeQueue,
   clearQueue,
   dropQueue,
@@ -41,6 +41,7 @@ import { interruptedSetup, setupChanged } from "./session.setup.ts";
 import { interruptExpired, interruptRequested, interruptUnattended } from "./session.interrupt.ts";
 import { acceptTurns, lastIsAccepted } from "./session.accept.ts";
 import { endBackgroundWork, subagentEnded, subagentStarted } from "./session.subagents.ts";
+import { attributeApproval } from "./approvals/subagents.ts";
 import {
   backToWork,
   decisionRefusal,
@@ -51,8 +52,16 @@ import {
   canRequestDataApproval,
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
-import { failureItem, turnEndState } from "./session.failure.ts";
-import { changePermissionMode } from "./session.permissionMode.ts";
+import { failureItem } from "./session.failure.ts";
+import { turnEnded } from "./session.turnEnded.ts";
+import {
+  requestChildStop,
+  nativeEndReport,
+  childStopPending,
+  childOwnerLost,
+  confirmedChildStop,
+} from "./session.childStop.ts";
+import { changePermissionMode, unarchive } from "./session.permissionMode.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
 
@@ -113,63 +122,14 @@ const retryTurn = (
   return sendTurn({ context, event: { type: "turn.send", turn: event.turn } }, enq);
 };
 
-type TurnEndedInput = Extract<SessionInput, { type: "harness.turnEnded" }>;
-
-/** The Turn's end as the Harness reports it; `withState` also leaves Working. */
-const turnEnded = (
+const reportBackground = (
   record: SessionRecord,
-  event: TurnEndedInput,
-  enq: Enqueue,
-  withState: boolean
+  event: Parameters<typeof backgroundTasksChanged>[1],
+  enq: Enqueue
 ) => {
-  const turn = record.turns.find((t) => t.id === event.turnId);
+  for (const effect of idleStopEffect(record)) enq.emit(effect);
 
-  if (turn === undefined || turn.status !== "working") return undefined;
-
-  const outcome =
-    withState && event.limit != null && turn.interruptRequestedAt != null
-      ? { ...event, status: "interrupted" as const }
-      : event;
-
-  const state = withState ? turnEndState(outcome) : undefined;
-  const status = state?.state === "limited" ? "interrupted" : outcome.status;
-
-  const events: Array<DomainEvent> =
-    status === "failed"
-      ? failureItem(record.session.id, turn, event.error, event.errorRecorded)
-      : [];
-
-  if (event.checkpoint !== null) {
-    events.push(
-      DomainEvent.cases.CheckpointRecorded.make({
-        sessionId: record.session.id,
-        turnId: turn.id,
-        ref: event.checkpoint.ref,
-        commit: event.checkpoint.commit,
-      })
-    );
-  }
-
-  events.push(
-    ...withdrawPending(record, "harness", "The Turn ended", turn.id),
-    endTurn(turn, status, event.at, event.checkpoint)
-  );
-
-  // A completed Turn starts the head of the queue, as if sent then; an interrupted one pauses it.
-  const next = afterTurn(record, outcome, withState);
-
-  events.push(...next.cancelled);
-
-  if (next.started === null) return settle(enq, record, events, state);
-
-  enq.emit({ type: "effect", effect: { type: "runQueuedTurn", turnId: next.started.turn.id } });
-
-  return settle(
-    enq,
-    record,
-    [...events, next.started],
-    record.session.state === "working" ? undefined : { state: "working" }
-  );
+  return settle(enq, record, nativeEndReport(record, backgroundTasksChanged(record, event)));
 };
 
 type ExitedInput = Extract<SessionInput, { type: "harness.exited" }>;
@@ -181,6 +141,7 @@ const exited = (record: SessionRecord, event: ExitedInput, enq: Enqueue, withSta
   const failed = turn !== undefined && event.error !== null;
 
   const events = [
+    ...childOwnerLost(record),
     ...(failed ? failureItem(record.session.id, turn, event.error, event.errorRecorded) : []),
     ...endBackgroundWork(record, event.at),
     ...(turn ? [endTurn(turn, failed ? "failed" : "interrupted", event.at)] : []),
@@ -215,11 +176,14 @@ const recover = (record: SessionRecord, event: RecoverInput, enq: Enqueue) => {
   const stoppedFor = event.stoppedFor ?? event.cause;
   const setup = interruptedSetup(record, event.at, stoppedFor);
 
-  if (setup.length > 0) return settle(enq, record, setup);
+  const fence = childOwnerLost(record, event.ownerStopped);
 
-  if (state === "dormant") return HANDLED;
+  if (setup.length > 0) return settle(enq, record, [...fence, ...setup]);
+
+  if (state === "dormant") return settle(enq, record, fence);
 
   const events = [
+    ...fence,
     ...endBackgroundWork(record, event.at),
     ...(turn ? [endTurn(turn, "interrupted", event.at)] : []),
     ...withdrawPending(record, "daemon", RECOVERY_REASON[stoppedFor]),
@@ -298,7 +262,8 @@ const approvalRequested = (
 ) => {
   const turn = workingTurn(record);
 
-  if (turn?.id !== event.request.turnId) return HANDLED;
+  if (turn?.id !== event.request.turnId || record.session.id !== event.request.sessionId)
+    return HANDLED;
 
   if (isMemoryDecision(event.request.id) && turn.interruptRequestedAt != null) return HANDLED;
 
@@ -307,7 +272,11 @@ const approvalRequested = (
   return settle(
     enq,
     record,
-    [DomainEvent.cases.ApprovalRequested.make({ request: event.request })],
+    [
+      DomainEvent.cases.ApprovalRequested.make({
+        request: attributeApproval(record.session, event.request),
+      }),
+    ],
     enter === undefined ? undefined : { state: enter }
   );
 };
@@ -322,6 +291,40 @@ const setLivePermissionMode = (
   },
   enq: Enqueue
 ) => changePermissionMode(need(context), event, enq);
+
+const nativeTurn =
+  (enter: "working" | null | "limited") =>
+  (
+    {
+      context,
+      event,
+    }: { context: Context; event: Extract<SessionInput, { type: "harness.turnStarted" }> },
+    enq: Enqueue
+  ) => {
+    const record = need(context);
+
+    if (childStopPending(record)) {
+      if (workingTurn(record)?.id !== event.turnId)
+        enq.emit({ type: "effect", effect: "interruptNativeTurn" });
+
+      return HANDLED;
+    }
+
+    const started = harnessTurn(record, event);
+
+    if (started === null) return enter === "limited" ? HANDLED : undefined;
+
+    if (
+      enter === "limited" &&
+      !canAdoptLimitedTurn(record, event.assignedAttemptId, event.pinnedAttemptId ?? null)
+    ) {
+      enq.emit({ type: "effect", effect: "interruptNativeTurn" });
+
+      return HANDLED;
+    }
+
+    return settle(enq, record, [started], enter === null ? undefined : { state: "working" });
+  };
 
 export const sessionMachine = createMachine({
   id: "session",
@@ -383,6 +386,10 @@ export const sessionMachine = createMachine({
       reject(enq, subagentStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>
       reject(enq, commandBackgroundRefusal(need(context), event)),
+    "child.ownerExited": ({ context }, enq) =>
+      settle(enq, need(context), confirmedChildStop(need(context), true)),
+    "child.stopRequested": ({ context, event }, enq) =>
+      settle(enq, need(context), requestChildStop(need(context), event.at)),
     "turn.interrupt": ({ context, event }, enq) => interruptRequested(need(context), event, enq),
     "approval.respond": ({ context, event }, enq) => {
       const record = need(context);
@@ -434,11 +441,7 @@ export const sessionMachine = createMachine({
 
     "harness.opened": ignore,
     "harness.resumed": ignore,
-    "harness.turnStarted": ({ context, event }, enq) => {
-      const started = harnessTurn(need(context), event);
-
-      return started === null ? undefined : settle(enq, need(context), [started]);
-    },
+    "harness.turnStarted": nativeTurn(null),
     "grant.approvalRequested": ({ context, event }, enq) =>
       approvalRequested(need(context), event, enq, "needs-you"),
     "inspector.approvalRequested": ({ context, event }, enq) =>
@@ -463,7 +466,7 @@ export const sessionMachine = createMachine({
 
       if (events.length > 0) for (const effect of idleStopEffect(record)) enq.emit(effect);
 
-      return settle(enq, record, events);
+      return settle(enq, record, nativeEndReport(record, events));
     },
     "harness.exited": ({ context, event }, enq) => exited(need(context), event, enq, true),
     "terminal.closed": ({ context, event }, enq) => {
@@ -492,12 +495,27 @@ export const sessionMachine = createMachine({
       const record = need(context);
       const turn = workingTurn(record);
 
+      const target = event.delivery;
+
+      if (target != null && (!target.currentOwner || turn?.id !== target.turnId)) return HANDLED;
+      const error = turn ? failureItem(record.session.id, turn, event.message) : [];
+      const child = record.session.subagent !== undefined;
+
+      if (child && target?.uncertain)
+        return settle(enq, record, [...childOwnerLost(record), ...error]);
+
+      const rejectedOnlyWork =
+        target?.uncertain === false &&
+        turn?.interruptRequestedAt != null &&
+        !waitingOnBackgroundWork(record);
+
       return settle(
         enq,
         record,
         [
-          ...(turn ? failureItem(record.session.id, turn, event.message) : []),
-          ...endBackgroundWork(record, event.at),
+          ...error,
+          ...confirmedChildStop(record, rejectedOnlyWork),
+          ...(child ? [] : endBackgroundWork(record, event.at)),
           ...(turn ? [endTurn(turn, "failed", event.at)] : []),
           ...withdrawPending(record, "daemon", event.message),
           ...dropQueue(record, event.message),
@@ -506,7 +524,7 @@ export const sessionMachine = createMachine({
       );
     },
     "turn.interruptUnattended": ({ context, event }, enq) =>
-      interruptUnattended(need(context), event.at, enq, true),
+      interruptUnattended(need(context), event, enq, true),
     "turn.interruptExpired": ({ context, event }, enq) =>
       interruptExpired(need(context), event, enq, true),
     "daemon.recover": ({ context, event }, enq) => recover(need(context), event, enq),
@@ -548,13 +566,7 @@ export const sessionMachine = createMachine({
             state: workingTurn(record) !== undefined ? "working" : "idle",
           });
         },
-        "harness.turnStarted": ({ context, event }, enq) => {
-          const started = harnessTurn(need(context), event);
-
-          return started === null
-            ? undefined
-            : settle(enq, need(context), [started], { state: "working" });
-        },
+        "harness.turnStarted": nativeTurn("working"),
       },
     },
     /** The Harness process is known to be running. */
@@ -562,13 +574,8 @@ export const sessionMachine = createMachine({
       initial: "idle",
       on: {
         "permissionMode.set": setLivePermissionMode,
-        "harness.backgroundTasksChanged": ({ context, event }, enq) => {
-          const record = need(context);
-
-          for (const effect of idleStopEffect(record)) enq.emit(effect);
-
-          return settle(enq, record, backgroundTasksChanged(record, event));
-        },
+        "harness.backgroundTasksChanged": ({ context, event }, enq) =>
+          reportBackground(need(context), event, enq),
       },
       states: {
         idle: {
@@ -582,13 +589,7 @@ export const sessionMachine = createMachine({
             "turn.retry": retryTurn,
             "terminal.open": ({ context }, enq) =>
               settle(enq, need(context), [], { state: "in-terminal" }),
-            "harness.turnStarted": ({ context, event }, enq) => {
-              const started = harnessTurn(need(context), event);
-
-              return started === null
-                ? undefined
-                : settle(enq, need(context), [started], { state: "working" });
-            },
+            "harness.turnStarted": nativeTurn("working"),
             "idle.timeout": ({ context, event }, enq) => {
               const stop = backgroundIdleStop(need(context), event);
 
@@ -683,13 +684,7 @@ export const sessionMachine = createMachine({
         "turn.retry": retryTurn,
         "terminal.open": ({ context }, enq) =>
           settle(enq, need(context), [], { state: "in-terminal" }),
-        "harness.turnStarted": ({ context, event }, enq) => {
-          const started = harnessTurn(need(context), event);
-
-          return started === null
-            ? undefined
-            : settle(enq, need(context), [started], { state: "working" });
-        },
+        "harness.turnStarted": nativeTurn("working"),
         "harness.exited": ignore,
         "daemon.recover": ({ context, event }, enq) => recover(need(context), event, enq),
       },
@@ -697,6 +692,10 @@ export const sessionMachine = createMachine({
     failed: {
       id: "failed",
       on: {
+        "harness.backgroundTasksChanged": ({ context, event }, enq) =>
+          need(context).session.subagent === undefined
+            ? HANDLED
+            : reportBackground(need(context), event, enq),
         "turn.send": sendTurn,
         "turn.continue": continueTurn,
         "turn.retry": retryTurn,
@@ -712,20 +711,7 @@ export const sessionMachine = createMachine({
         "turn.continue": continueTurn,
         "terminal.open": ({ context }, enq) =>
           settle(enq, need(context), [], { state: "in-terminal" }),
-        "harness.turnStarted": ({ context, event }, enq) => {
-          const record = need(context);
-          const started = harnessTurn(record, event);
-
-          if (started === null) return HANDLED;
-
-          if (!canAdoptLimitedTurn(record, event.assignedAttemptId, event.pinnedAttemptId)) {
-            enq.emit({ type: "effect", effect: "interruptNativeTurn" });
-
-            return HANDLED;
-          }
-
-          return settle(enq, record, [started], { state: "working" });
-        },
+        "harness.turnStarted": nativeTurn("limited"),
         // The limit is still the fact; a Harness that goes away only ends its background work.
         "harness.exited": ({ context, event }, enq) => exited(need(context), event, enq, false),
       },
@@ -734,8 +720,7 @@ export const sessionMachine = createMachine({
       id: "archived",
       on: {
         "session.archive": (_, enq) => reject(enq, "the session is already Archived"),
-        "session.unarchive": ({ context }, enq) =>
-          settle(enq, need(context), [], { state: "dormant" }),
+        "session.unarchive": unarchive,
         "permissionMode.set": (_, enq) => reject(enq, "the session is Archived"),
         "model.set": (_, enq) => reject(enq, "the session is Archived"),
         "turns.accept": (_, enq) => reject(enq, "the session is Archived"),
@@ -751,7 +736,7 @@ export const sessionMachine = createMachine({
         "session.fail": ignore,
         // Only Unarchive leaves Archived.
         "turn.interruptUnattended": ({ context, event }, enq) =>
-          interruptUnattended(need(context), event.at, enq, false),
+          interruptUnattended(need(context), event, enq, false),
         "turn.interruptExpired": ({ context, event }, enq) =>
           interruptExpired(need(context), event, enq, false),
         // Nothing to recover, except in logs from before Archive refused a Turn in flight:
@@ -761,6 +746,7 @@ export const sessionMachine = createMachine({
           const turn = workingTurn(record);
 
           return settle(enq, record, [
+            ...childOwnerLost(record, event.ownerStopped),
             ...interruptedSetup(record, event.at, event.stoppedFor ?? event.cause),
             ...endBackgroundWork(record, event.at),
             ...(turn ? [endTurn(turn, "interrupted", event.at)] : []),

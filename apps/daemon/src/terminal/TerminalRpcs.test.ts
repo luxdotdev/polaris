@@ -10,6 +10,8 @@ import {
   ReviewCheckoutId,
   ReviewSubject,
   TerminalAttach,
+  TerminalAttachBinary,
+  TerminalCompletionError,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Layer, Stream } from "effect";
@@ -18,7 +20,7 @@ import { makeFakeBlobChannel } from "../files/testing.ts";
 import { removeTempDir, tempDir } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
-import { TerminalsLive } from "./Terminals.ts";
+import { Terminals, TerminalsLive } from "./Terminals.ts";
 
 /** Named like the secrets a Daemon may hold; the values are markers, not credentials. */
 const AMBIENT = {
@@ -63,6 +65,28 @@ const checkoutAt = (path: string) =>
     updatedAt: at,
   });
 
+const recordCheckout = (store: EventStore["Service"], checkout: string) =>
+  store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.ReviewCheckoutOpened.make({ checkout: checkoutAt(checkout) }),
+      ]),
+  });
+
+const runningTerminal = (cwd: string) => ({
+  cwd,
+  cols: 80,
+  rows: 24,
+  argv: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+});
+
+const terminalLayer = TerminalRpcsLive.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(TerminalsLive, EventStore.layerSqlite(":memory:"), makeFakeBlobChannel().layer)
+  )
+);
+
 const Attached = TerminalAttach.successSchema.success;
 
 const windows = process.platform === "win32";
@@ -76,13 +100,7 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        yield* store.commit({
-          commandId: null,
-          decide: () =>
-            Effect.succeed([
-              DomainEvent.cases.ReviewCheckoutOpened.make({ checkout: checkoutAt(checkout) }),
-            ]),
-        });
+        yield* recordCheckout(store, checkout);
         const client = yield* RpcTest.makeClient(TerminalRpcs);
 
         return yield* Effect.forEach(cwds, (cwd) =>
@@ -106,23 +124,114 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
               .join("");
           })
         );
-      }).pipe(
-        Effect.provide(
-          TerminalRpcsLive.pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(
-                TerminalsLive,
-                EventStore.layerSqlite(":memory:"),
-                makeFakeBlobChannel().layer
-              )
-            )
-          )
-        )
-      )
+      }).pipe(Effect.provide(terminalLayer))
     )
   );
 
+test("completion uses the stricter cwd policy and rejects paths outside the Terminal's start directory", async () => {
+  Object.assign(process.env, AMBIENT);
+  const root = tempDir("polaris-completion-env-");
+  cleanup.push(root);
+  const checkout = join(root, "review");
+  mkdirSync(checkout);
+  const nested = join(checkout, "nested");
+  mkdirSync(nested);
+  const escape = join(checkout, "escape");
+  symlinkSync(root, escape, "junction");
+
+  const results = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        yield* recordCheckout(store, checkout);
+        const client = yield* RpcTest.makeClient(TerminalRpcs);
+
+        const open = (cwd: string) => client["terminal.open"](runningTerminal(cwd));
+
+        const repo = yield* open(checkout);
+        const user = yield* open(root);
+
+        const script = [
+          process.execPath,
+          "--no-env-file",
+          "-e",
+          'console.log(JSON.stringify({ term: process.env.TERM, marker: "POLARIS_TEST_MARKER" in process.env }))',
+        ];
+
+        return yield* Effect.all([
+          client["terminal.completionGenerate"]({ ...repo, cwd: nested, script }),
+          client["terminal.completionGenerate"]({ ...user, cwd: nested, script }),
+          client["terminal.completionGenerate"]({ ...user, cwd: root, script }),
+          Effect.flip(client["terminal.completionGenerate"]({ ...repo, cwd: root, script })),
+          Effect.flip(client["terminal.completionGenerate"]({ ...repo, cwd: escape, script })),
+        ]);
+      }).pipe(Effect.provide(terminalLayer))
+    )
+  );
+
+  const [repositoryInside, userInside, userOutside, rejectedParent, rejectedLink] = results;
+
+  expect(repositoryInside.stdout).toBe('{"term":"xterm-256color","marker":false}\n');
+  expect(userInside.stdout).toBe('{"term":"xterm-256color","marker":false}\n');
+  expect(userOutside.stdout).toBe('{"term":"xterm-256color","marker":true}\n');
+
+  expect(rejectedParent).toEqual(new TerminalCompletionError({ message: "Invalid generator cwd" }));
+  expect(rejectedLink).toEqual(rejectedParent);
+});
+
+test("a newly recorded Review Checkout does not reuse results cached before its policy applied", () => {
+  const root = tempDir("polaris-completion-cache-policy-");
+  const checkout = join(root, "review");
+  mkdirSync(checkout);
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const client = yield* RpcTest.makeClient(TerminalRpcs);
+        const opened = yield* client["terminal.open"](runningTerminal(root));
+
+        const generate = client["terminal.completionGenerate"]({
+          ...opened,
+          cwd: checkout,
+          script: [process.execPath, "--no-env-file", "-e", "console.log('ready')"],
+        });
+
+        expect(yield* generate).toMatchObject({ stdout: "ready\n", cached: false });
+        expect(yield* generate).toMatchObject({ stdout: "ready\n", cached: true });
+        yield* recordCheckout(store, checkout);
+        expect(yield* generate).toMatchObject({ stdout: "ready\n", cached: false });
+      }).pipe(Effect.provide(terminalLayer))
+    )
+  );
+});
+
 describe("terminal.open", () => {
+  test("the environment classifier and Terminal use the same canonical working directory", async () => {
+    const root = tempDir("polaris-open-canonical-");
+    cleanup.push(root);
+    const cwd = join(root, "workspace");
+    const alias = join(root, "shortcut");
+    mkdirSync(cwd);
+    symlinkSync(cwd, alias, "junction");
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const terminals = yield* Terminals;
+
+          const terminalId = yield* terminals.open({
+            ...runningTerminal(alias),
+            environment: (path) => Effect.succeed(path === cwd ? "repository" : "user"),
+          });
+
+          const context = yield* terminals.completionContext(terminalId);
+          expect(context).toMatchObject({ cwd, environment: "repository" });
+        }).pipe(Effect.provide(TerminalsLive))
+      )
+    );
+  });
+
   test("a Review Checkout's terminals get only the allowlist; others keep the user's environment", async () => {
     Object.assign(process.env, AMBIENT);
     const root = tempDir("polaris-review-env-");
@@ -155,4 +264,70 @@ describe("terminal.open", () => {
 
     for (const value of Object.values(AMBIENT)) expect(outside).toContain(value);
   }, 20_000);
+
+  test.skipIf(windows)(
+    "terminal.attachBinary reports exact replayBytes matching the replay prefix in its blob (V-175)",
+    async () => {
+      const root = tempDir("polaris-binary-replay-");
+      cleanup.push(root);
+      const blobs = makeFakeBlobChannel();
+
+      const layer = TerminalRpcsLive.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(TerminalsLive, EventStore.layerSqlite(":memory:"), blobs.layer)
+        )
+      );
+
+      const Binary = TerminalAttachBinary.successSchema.success;
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* RpcTest.makeClient(TerminalRpcs);
+
+            const { terminalId } = yield* client["terminal.open"]({
+              cwd: root,
+              cols: 80,
+              rows: 24,
+              argv: [
+                "/bin/sh",
+                "-c",
+                "printf 'BEFORE-🚀-REPLAY\\n'; sleep 0.08; printf 'AFTER-LIVE\\n'",
+              ],
+            });
+
+            // Wait until the pre-attach marker is in scrollback while the post-sleep output is still pending.
+            yield* client["terminal.attach"]({ terminalId }).pipe(
+              Stream.takeUntil(
+                (item) =>
+                  Attached.guards.Output(item) &&
+                  new TextDecoder().decode(item.data).includes("BEFORE-🚀-REPLAY")
+              ),
+              Stream.runDrain
+            );
+
+            const binaryItems = yield* client["terminal.attachBinary"]({ terminalId }).pipe(
+              Stream.runCollect,
+              Effect.timeout("5 seconds")
+            );
+
+            const outputItem = binaryItems.find(Binary.guards.Output);
+
+            expect(outputItem).toBeDefined();
+            const blobBytes = blobs.blobs.get(outputItem!.blobId)!;
+            const replayBytes = outputItem!.replayBytes!;
+
+            expect(replayBytes).toBeGreaterThan(0);
+            expect(replayBytes).toBeLessThan(blobBytes.byteLength);
+            expect(new TextDecoder().decode(blobBytes.subarray(0, replayBytes))).toContain(
+              "BEFORE-🚀-REPLAY"
+            );
+            expect(new TextDecoder().decode(blobBytes.subarray(replayBytes))).toContain(
+              "AFTER-LIVE"
+            );
+          }).pipe(Effect.provide(layer))
+        )
+      );
+    }
+  );
 });

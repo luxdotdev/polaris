@@ -1,0 +1,6 @@
+/* T3 stays dark, including the page canvas behind the route and the viewport scrollbar. */
+.stats-dark,
+:root:has(> body > .stats-dark) {
+  color-scheme: dark;
+  --site-star: url("../../../../design/assets/icons/px-polaris-dark.svg");
+}

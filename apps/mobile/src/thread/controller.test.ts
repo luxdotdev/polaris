@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
+  type ApprovalRequest,
   Attachment,
   AttachmentId,
   Command,
   DomainEvent,
+  SessionId,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
@@ -33,6 +35,7 @@ import {
   summaryAt,
   turn,
 } from "./daemon.testing.ts";
+import { requestKey } from "./requests.ts";
 import { daemonThreadSource } from "./source.ts";
 import { makeThreadRegistry } from "./threads.ts";
 
@@ -428,9 +431,9 @@ describe("pending requests", () => {
         expect(state.fold?.pendingApprovals.map((r) => r.detail)).toEqual([long]);
 
         host.holdDispatches();
-        const first = thread.respond(asked.id, allow);
-        const second = thread.respond(asked.id, allow);
-        expect(thread.get().answering).toEqual([asked.id]);
+        const first = thread.respond(asked, allow);
+        const second = thread.respond(asked, allow);
+        expect(thread.get().answering).toEqual([requestKey(asked)]);
         yield* host.releaseDispatches();
         yield* Effect.promise(() => Promise.all([first, second]));
 
@@ -440,6 +443,83 @@ describe("pending requests", () => {
           asked.id
         );
         expect(thread.get().answering).toEqual([]);
+      })
+    ));
+});
+
+describe("a Polaris Subagent's request in its parent's thread", () => {
+  const child = SessionId.make("s-child");
+
+  const asking = (host: FakeHost, thread: ThreadController, ...pending: ApprovalRequest[]) =>
+    Effect.gen(function* () {
+      yield* host.push(snapshot([{ turn: working }], { state: "needs-you" }, pending));
+      yield* until(thread, (s) => s.fold !== null);
+    });
+
+  const answeredTo = (host: FakeHost) =>
+    host.commands.flatMap((c) =>
+      Predicate.isTagged(c, "RespondToApproval") ? [[c.sessionId, c.requestId]] : []
+    );
+
+  test("an approval goes to the Subagent that asked, not the parent", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const asked = request({ sessionId: child });
+        yield* asking(host, thread, asked);
+        yield* Effect.promise(() => thread.respond(asked, allow));
+
+        expect(answeredTo(host)).toEqual([[child, asked.id]]);
+      })
+    ));
+
+  test("answering colliding requests in one thread sends one decision to each owner", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const parentRequest = request();
+        const childRequest = request({ sessionId: child });
+        yield* host.push(
+          snapshot([{ turn: working }], { state: "needs-you" }, [parentRequest, childRequest])
+        );
+        yield* until(thread, (s) => s.fold !== null);
+
+        host.holdDispatches();
+        const first = thread.respond(parentRequest, allow);
+        const second = thread.respond(childRequest, allow);
+        expect(thread.get().answering).toEqual([
+          requestKey(parentRequest),
+          requestKey(childRequest),
+        ]);
+        yield* host.releaseDispatches();
+        yield* Effect.promise(() => Promise.all([first, second]));
+
+        expect(answeredTo(host)).toHaveLength(2);
+        expect(answeredTo(host)).toContainEqual([parentRequest.sessionId, parentRequest.id]);
+        expect(answeredTo(host)).toContainEqual([childRequest.sessionId, childRequest.id]);
+      })
+    ));
+
+  test("a typed answer from the composer goes to the Subagent that asked", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const asked = request({ sessionId: child, kind: "question", title: "Which base?" });
+        yield* asking(host, thread, asked);
+        thread.type("main");
+        yield* Effect.promise(() => thread.submit());
+
+        expect(answeredTo(host)).toEqual([[child, asked.id]]);
+      })
+    ));
+
+  test("a secret goes to the Subagent that asked even if its parent used the same id", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const asked = request({ sessionId: child, kind: "secret", title: "API key" });
+        yield* asking(host, thread, request({ kind: "secret" }), asked);
+        yield* Effect.promise(() => thread.provideSecret(asked, "tskey-auth-k1"));
+
+        expect(host.secrets).toEqual([
+          { sessionId: child, requestId: asked.id, value: "tskey-auth-k1" },
+        ]);
       })
     ));
 });
@@ -457,9 +537,9 @@ describe("a Secret Request", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* asking(host, thread);
-        yield* Effect.promise(() => thread.provideSecret(secret.id, "  tskey-auth-k1  \n"));
+        yield* Effect.promise(() => thread.provideSecret(secret, "  tskey-auth-k1  \n"));
 
-        expect(host.secrets).toEqual([{ requestId: secret.id, value: "tskey-auth-k1" }]);
+        expect(host.secrets).toEqual([{ sessionId, requestId: secret.id, value: "tskey-auth-k1" }]);
         expect(host.commands).toEqual([]);
         expect(JSON.stringify(thread.get())).not.toContain("tskey-auth-k1");
       })
@@ -470,9 +550,11 @@ describe("a Secret Request", () => {
       Effect.gen(function* () {
         yield* asking(host, thread);
         host.rejectNextSecret("ended", "This request already ended");
-        yield* Effect.promise(() => thread.provideSecret(secret.id, "tskey-auth-k1"));
+        yield* Effect.promise(() => thread.provideSecret(secret, "tskey-auth-k1"));
 
-        expect(thread.get().requestErrors.get(secret.id)).toBe("This request already ended");
+        expect(thread.get().requestErrors.get(requestKey(secret))).toBe(
+          "This request already ended"
+        );
         expect(thread.get().answering).toEqual([]);
       })
     ));
@@ -481,10 +563,10 @@ describe("a Secret Request", () => {
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* asking(host, thread);
-        yield* Effect.promise(() => thread.provideSecret(secret.id, "line one\nline two"));
+        yield* Effect.promise(() => thread.provideSecret(secret, "line one\nline two"));
 
         expect(host.secrets).toEqual([]);
-        expect(thread.get().requestErrors.get(secret.id)).toBe("Use a single line");
+        expect(thread.get().requestErrors.get(requestKey(secret))).toBe("Use a single line");
       })
     ));
 });

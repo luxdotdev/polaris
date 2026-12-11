@@ -169,10 +169,9 @@ test("a resumed binary reporting Manual instead of auto fails explicitly without
       })
     )
   );
-  const ended = events.find(HarnessEvent.$is("TurnEnded"));
+  const lost = events.find(HarnessEvent.$is("Exited"));
 
-  expect(ended?.status).toBe("failed");
-  expect(ended?.error).toContain("instead of auto");
+  expect(lost?.error).toContain("instead of auto");
   expect(events.some((event) => HarnessEvent.$is("ApprovalRequested")(event))).toBe(false);
   expect(fake.closed).toBe(true);
 });

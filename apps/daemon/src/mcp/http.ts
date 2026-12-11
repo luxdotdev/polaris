@@ -23,7 +23,10 @@ import {
   availableConstellationTools,
   navigatorQuestionHooks,
 } from "./tools.ts";
-import { McpCallMeta } from "./tools/shared.ts";
+import { errorResult, McpCallMeta } from "./tools/shared.ts";
+import { isForegroundStart } from "./tools/subagent.ts";
+import { subagentDepth, subagentSessions } from "../subagents/spawn/index.ts";
+import { subagentRouting } from "../subagents/spawn/routing.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
@@ -93,13 +96,30 @@ const catalogFor = (
     ? Promise.resolve([])
     : availableConstellationTools(caller, commands, started, options);
 
+const refuseTool = (caller: Caller, name: string, available: ReadonlyArray<string>) => {
+  if (Predicate.isString(caller)) return closedResult(revokedFinding(caller));
+
+  if ("polarisSubagent" in caller && name === "subagent") return errorResult(subagentDepth());
+
+  return closedResult(missingToolFinding(name, available));
+};
+
+const allowForegroundWait = (
+  name: string,
+  args: typeof Schema.Json.Type,
+  releaseIdleTimeout: () => void
+) => {
+  if (name === "subagent" && isForegroundStart(args)) releaseIdleTimeout();
+};
+
 const responseFor = async (
   caller: Caller,
   message: typeof Message.Type,
   commands: ConstellationCommands,
   started: LeadStarted,
   options: CatalogOptions,
-  signal?: AbortSignal
+  signal: AbortSignal,
+  releaseIdleTimeout: () => void
 ): Promise<Response> => {
   const id = message.id;
 
@@ -149,17 +169,18 @@ const responseFor = async (
 
       if (tool === undefined)
         return result(
-          closedResult(
-            Predicate.isString(caller)
-              ? revokedFinding(caller)
-              : missingToolFinding(
-                  params.value.name,
-                  tools.map((item) => item.name)
-                )
+          refuseTool(
+            caller,
+            params.value.name,
+            tools.map((item) => item.name)
           )
         );
 
-      return result(await tool.call(params.value.arguments ?? {}, signal, params.value._meta));
+      const args = params.value.arguments ?? {};
+
+      allowForegroundWait(tool.name, args, releaseIdleTimeout);
+
+      return result(await tool.call(args, signal, params.value._meta));
     }
 
     default:
@@ -193,6 +214,28 @@ const traceToolsFromContext = (
       sources,
       Option.isSome(developerMode) ? developerMode.value.current : undefined,
       undefined,
+      (sessionId) => held(sessionId, "Polaris's own traces")
+    );
+  });
+
+/** The agent profile tools, when Profiles runs here; `self` uses the Self-Traces gate. */
+const profileToolsFromContext = (
+  held: (sessionId: SessionId, what: string) => Effect.Effect<HeldRefusal | null>
+) =>
+  Effect.gen(function* () {
+    const profiles = yield* Effect.serviceOption(Profiles);
+    const traceSessions = yield* Effect.serviceOption(TraceSessions);
+    const traceStore = yield* Effect.serviceOption(TraceStore);
+    const developerMode = yield* Effect.serviceOption(DeveloperModeState);
+
+    if (Option.isNone(profiles) || Option.isNone(traceSessions) || Option.isNone(traceStore))
+      return undefined;
+
+    return sessionProfileTools(
+      profiles.value,
+      traceSessions.value,
+      traceStore.value,
+      Option.isSome(developerMode) ? developerMode.value.current : undefined,
       (sessionId) => held(sessionId, "Polaris's own traces")
     );
   });
@@ -251,10 +294,14 @@ const attachControl = (
   Effect.gen(function* () {
     const engine = yield* Effect.serviceOption(Engine);
 
-    if (Option.isSome(engine))
-      Object.assign(sessions, {
-        control: sessionControl(store, engine.value, defaults ?? hostSessionDefaultsAt()),
-      });
+    if (Option.isNone(engine)) return;
+    const selected = defaults ?? hostSessionDefaultsAt();
+    const route = yield* subagentRouting(selected);
+
+    Object.assign(sessions, {
+      control: sessionControl(store, engine.value, selected),
+      subagent: yield* subagentSessions(store, engine.value.dispatch, route),
+    });
   });
 
 /** The Navigator's `message_user` asks through the Engine (ADR 0124). */
@@ -370,9 +417,6 @@ export const mcpHttp = (
     // The same commands reach Claude's in-process tools, so they serve the session tools too.
     const sources = yield* Effect.serviceOption(DataSources);
     const queries = yield* Effect.serviceOption(DataQueries);
-    const traceStore = yield* Effect.serviceOption(TraceStore);
-    const traceSessions = yield* Effect.serviceOption(TraceSessions);
-    const profiles = yield* Effect.serviceOption(Profiles);
 
     if (Option.isSome(store) && notifications !== null) {
       const sessions = sessionTools(store.value, notifications, requestSecret);
@@ -392,10 +436,9 @@ export const mcpHttp = (
 
       if (traces !== undefined) Object.assign(sessions, { traces });
 
-      if (Option.isSome(profiles) && Option.isSome(traceSessions) && Option.isSome(traceStore))
-        Object.assign(sessions, {
-          profiles: sessionProfileTools(profiles.value, traceSessions.value, traceStore.value),
-        });
+      const profileTools = yield* profileToolsFromContext(held);
+
+      if (profileTools !== undefined) Object.assign(sessions, { profiles: profileTools });
 
       const requests = yield* requestToolsFromContext(store.value);
 
@@ -421,7 +464,7 @@ export const mcpHttp = (
         hostname: "127.0.0.1",
         port,
         maxRequestBodySize: 1024 * 1024,
-        fetch: async (request) => {
+        fetch: async (request, server) => {
           const url = new URL(request.url);
 
           if (!loopbackRequest(request)) return new Response(null, { status: 403 });
@@ -484,7 +527,8 @@ export const mcpHttp = (
                   preloadLead: url.searchParams.get("preload") === "lead",
                   liveMemoryBinding: () => tokens.authenticateNow(token),
                 },
-                AbortSignal.any([request.signal, controller.signal])
+                AbortSignal.any([request.signal, controller.signal]),
+                () => server.timeout(request, 0)
               ),
             id
           ).finally(() => {

@@ -16,6 +16,8 @@ export const Capability = Schema.Literals([
   "settings",
   /** Experimental memory RPCs; advertised only by a Daemon that implements them. */
   "shared-memory",
+  /** Product Telemetry RPCs (`telemetry.*`, ADR 0142); advertised only when implemented. */
+  "product-telemetry",
   "constellation",
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */
@@ -158,6 +160,10 @@ export const Capability = Schema.Literals([
    * is sent to every Client (the request must still be answered); one without it ignores it.
    */
   "session.subagents",
+  /** Polaris Subagent links, roster, approval attribution and the `SubagentsReported` trigger (ADR 0143). */
+  "session.polaris-subagents",
+  /** SessionChildStopChanged: a Polaris Subagent awaiting native Stop confirmation. */
+  "session.child-stop",
   /** Live background task snapshots and SessionBackgroundTasksChanged events. */
   "session.background-tasks",
   /** `session.turns`: older Turns a page at a time. */
@@ -297,6 +303,8 @@ export const Capability = Schema.Literals([
   "terminal",
   /** `terminal.attachBinary`: terminal output as raw bytes on the blob channel, not base64 JSON. */
   "terminal.binary",
+  /** `terminal.completionGenerate` (ADR 0144); advertised only when implemented. */
+  "terminal.completion",
   "blobs",
   /** `hostAddress.open` and `byteStream.credit`: Host-address streams to the Host's loopback (ADR 0093). */
   "host-address",

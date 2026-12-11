@@ -1,3 +1,4 @@
+import { endChildWork } from "../../subagents/spawn/lifetime.ts";
 import {
   CommandId,
   type Constellation,
@@ -218,7 +219,12 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
               type: "handoverCompleted",
               requestId,
               summary,
-              turnEvents: [...archive.events, ...fork, ...start],
+              turnEvents: [
+                ...archive.events,
+                ...endChildWork(model, old.session.id, at),
+                ...fork,
+                ...start,
+              ],
             },
             {
               ...journalContext(graph, at),

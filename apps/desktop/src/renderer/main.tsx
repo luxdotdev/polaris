@@ -37,6 +37,7 @@ import { send } from "./features/session/dispatch.ts";
 import { connect } from "./store/store.ts";
 import { actionTraces, connectSelfTraces, traceRequests } from "./features/selfTraces/index.ts";
 import { installCrashReporting } from "./features/crash/index.ts";
+import { installClientTelemetry } from "./telemetry/index.ts";
 
 installCrashReporting();
 
@@ -198,6 +199,8 @@ reportClientSettingsActivity(api, navigation.store);
 
 connectHostDeveloperModes(api);
 
+installClientTelemetry({ api, app: connection.store, nav: navigation.store });
+
 connectUpdates(api);
 
 // Warnings in the window join the open action Span, else become polaris.log Spans (ENG-754).
@@ -206,11 +209,11 @@ connectSelfTraces(window.polaris, actionTraces.active);
 window.polaris.onAppEvent((event) => {
   if (event.kind === "command") commands.run(event.id);
   else if (event.kind === "needs-you")
-    onNeedsYouEvent(event, navigation.actions, (hostKey, sessionId, requestId) =>
-      connection.store
-        .getState()
-        .hostModels[hostKey]?.sessions.get(sessionId)
-        ?.pendingApprovals.find((r) => r.id === requestId)
+    onNeedsYouEvent(
+      event,
+      navigation.actions,
+      (hostKey, sessionId) =>
+        connection.store.getState().hostModels[hostKey]?.sessions.get(sessionId)?.pendingApprovals
     );
   else if (event.kind === "open-pull") onOpenPullEvent(event.pull, navigation.actions);
   else if (event.kind === "open-review") onOpenReviewEvent(event.target, navigation.actions);

@@ -22,6 +22,7 @@ import { InTerminalBar } from "../../terminal/index.ts";
 import { send } from "../dispatch.ts";
 import { useHost, useSession, hasCapability } from "../hooks.ts";
 import { waitingFor } from "../model/background.ts";
+import { approvalSession } from "../model/polarisSubagent.ts";
 import { subagentRoster } from "../model/subagents.ts";
 import { openSubagent } from "../output/actions.ts";
 import { openAtFile } from "../output/rail/open.ts";
@@ -51,6 +52,7 @@ import { useSessionChrome } from "../chrome.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { SendComments } from "../../comments/index.ts";
 import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
+import { TelemetryNotice } from "../../settings/telemetry/TelemetryNotice.tsx";
 
 /** The shell's session slot props (`app/slots.tsx`). */
 export interface SessionViewProps {
@@ -124,7 +126,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
           state: session.state,
           lastTurn: model.turns.at(-1)?.turn.status ?? null,
           pendingApprovals: model.pendingApprovals.length,
-          question: openQuestion(model.pendingApprovals),
+          question: openQuestion(model.pendingApprovals, sessionId),
           canSteer: hasCapability(host, "session.steer"),
         });
 
@@ -174,6 +176,8 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const harness: Harness | null = forkHarness;
   const lastTurn = model.turns.at(-1)?.turn ?? null;
 
+  const roster = subagentRoster(model.turns);
+
   const listed = conversationRows({
     setup: session.worktreeSetup,
     turns: model.turns,
@@ -183,11 +187,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     folds: ui.folds,
     outbox: ui.outbox,
     developerMode,
-    waiting: waitingFor(
-      session,
-      subagentRoster(model.turns),
-      hasCapability(host, "session.subagents")
-    ),
+    waiting: waitingFor(session, roster, hasCapability(host, "session.subagents")),
   });
 
   const rows =
@@ -210,7 +210,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     onRespond: (request: ApprovalRequest, decision: ApprovalDecision) =>
       void send(
         hostKey,
-        Commands.RespondToApproval({ sessionId, requestId: request.id, decision }),
+        Commands.RespondToApproval({
+          sessionId: approvalSession(request, sessionId),
+          requestId: request.id,
+          decision,
+        }),
         "Couldn't answer"
       ),
     onContinue: () => void send(hostKey, continueCommand(sessionId), "Couldn't continue"),
@@ -233,6 +237,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     outbox,
     chrome,
     latestDoneTurnId: lastDone?.id ?? null,
+    subagents: roster.rows,
     onCopyTurn: (turnId) => copyTurnOutput(model.turns, turnId),
     onForkTurn: forkAction(canFork, (turnId) => void startFork(turnId)),
   };
@@ -291,6 +296,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
           <p className="px-panel text-caption text-text-subtle pb-3" data-testid="share-ended">
             {ended}
           </p>
+        )}
+        {harness === null || commenter || ended !== null ? null : (
+          <div className="px-panel pb-gap empty:hidden">
+            <TelemetryNotice />
+          </div>
         )}
         {harness === null || commenter || ended !== null ? null : (
           <SessionComposer

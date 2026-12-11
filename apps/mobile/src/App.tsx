@@ -46,7 +46,7 @@ import { SheetDemo, SheetHost } from "./sheet/index.tsx";
 import { CheckAlive } from "./runtime/CheckAlive.tsx";
 import { HostsProvider } from "./runtime/hosts.tsx";
 import { useReadyToReview } from "./review/index.ts";
-import { SettingsScreen } from "./settings/index.ts";
+import { ProductTelemetryScreen, SettingsScreen } from "./settings/index.ts";
 import { ContextGallery, contextGalleryOn } from "./duo/ContextGallery.tsx";
 import { StarChartGallery, starChartGalleryOn } from "./starChart/Gallery.tsx";
 import { StatesGallery, statesGalleryOn } from "./states/index.ts";
@@ -103,7 +103,11 @@ const Tabs = () => {
             <HostsScreen onBack={navigation.closeHosts} />
           ) : (
             <HorizonScreen>
-              <SettingsScreen tabBarHeight={tabBarHeight} onHosts={openHosts} />
+              <SettingsScreen
+                tabBarHeight={tabBarHeight}
+                onHosts={openHosts}
+                onTelemetry={() => navigation.push({ screen: "telemetry" })}
+              />
             </HorizonScreen>
           )
         ),
@@ -169,6 +173,7 @@ const Screen = () => {
           />
         ),
         link: () => <LinkScreen onLinked={navigation.back} onCancel={navigation.back} />,
+        telemetry: () => <ProductTelemetryScreen onBack={navigation.back} />,
       })
     );
 

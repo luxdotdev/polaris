@@ -14,13 +14,7 @@ import { type FollowedHostState, useFollowedHosts } from "../home/feed/useFollow
 import { ANSWER_WAIT_MS, answerHost, deliverAnswer, unsentNotice } from "../push/deliver.ts";
 import type { PushLinkedHost } from "../push/usePush.ts";
 import { useHosts } from "../runtime/hosts.tsx";
-import {
-  confirmedBy,
-  decodeLiveAnswer,
-  type LiveAnswer,
-  liveAnswerId,
-  liveAnswerOf,
-} from "./answer.ts";
+import { confirmedBy, decodeLiveAnswer, type LiveAnswer, liveAnswerOf } from "./answer.ts";
 import {
   IDLE_END_MS,
   type LiveAction,
@@ -282,7 +276,7 @@ const useAnswers = (loaded: boolean) => {
         if (notice !== null)
           await Notifications.scheduleNotificationAsync({ content: notice, trigger: null });
       } finally {
-        native.answered(liveAnswerId(answer));
+        native.answered(taken.hostId, taken.sessionId, taken.requestId);
       }
     };
 

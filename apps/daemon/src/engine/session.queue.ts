@@ -17,6 +17,7 @@ import { patchQueuedTurn, patchTurn, type SessionRecord, workingTurn } from "../
 import { queueOf } from "../store/queuedTurns.ts";
 import type { BarredTurn, SessionInput } from "./session.inputs.ts";
 import { type Context, type Enqueue, need, reject, settle } from "./session.settle.ts";
+import { childStopPending } from "./session.childStop.ts";
 import { takesTurn, turnRefusal, userTurn } from "./session.turns.ts";
 
 /** The most Turns a session keeps waiting; one more is refused. */
@@ -31,12 +32,14 @@ export const isPaused = (record: SessionRecord): boolean =>
   queueOf(record).length > 0 && workingTurn(record) === undefined;
 
 /**
- * Whether a sent Turn waits: asked to queue, with a Turn in flight the Harness is running; or
- * the queue is paused, where it joins the back whoever sent it.
+ * Whether a sent Turn waits: the Client asked or the session allows it, and a Turn is in flight;
+ * or the queue is paused, where it joins the back whoever sent it.
  */
 export const queuesTurn = (record: SessionRecord, input: SendInput): boolean =>
   (isPaused(record) && takesTurn(record)) ||
-  (input.queue === true && workingTurn(record) !== undefined && QUEUES.has(record.session.state));
+  ((input.queueRequested === true || input.queue === true) &&
+    workingTurn(record) !== undefined &&
+    QUEUES.has(record.session.state));
 
 /** `turn` as it waits: a `SendFeedback`'s batch and Comments go with it. */
 const waiting = (record: SessionRecord, turn: Turn, approves: boolean): QueuedTurn => {
@@ -154,7 +157,7 @@ export const afterTurn = (record: SessionRecord, event: EndedInput, withState: b
       started: null,
     };
 
-  return event.status === "interrupted"
+  return childStopPending(record) || event.status === "interrupted"
     ? { cancelled: [], started: null }
     : nextQueued(record, event.at, event.barred ?? []);
 };
@@ -192,35 +195,33 @@ export const changeQueued = (
   );
 };
 
+const admitSend =
+  (steerNative: boolean) =>
+  ({ context, event }: { context: Context; event: SendInput }, enq: Enqueue) => {
+    const record = need(context);
+
+    if (childStopPending(record)) return reject(enq, turnRefusal(record, "send"));
+
+    if (
+      steerNative &&
+      event.queueRequested !== true &&
+      harnessTriggered(workingTurn(record)?.trigger)
+    )
+      return settle(enq, record, []);
+
+    if (!queuesTurn(record, event)) return reject(enq, turnRefusal(record, "send"));
+    const queued = queueTurn(record, event.turn, event.approves !== false);
+
+    return Result.isSuccess(queued)
+      ? settle(enq, record, queued.success)
+      : reject(enq, queued.failure);
+  };
+
 /** A Turn sent with one in flight: it joins a shared session's queue, else it is refused. */
-export const queueOrRefuse = (
-  { context, event }: { context: Context; event: SendInput },
-  enq: Enqueue
-) => {
-  const record = need(context);
+export const queueOrRefuse = admitSend(false);
 
-  if (!queuesTurn(record, event)) return reject(enq, turnRefusal(record, "send"));
-  const queued = queueTurn(record, event.turn, event.approves !== false);
-
-  return Result.isSuccess(queued)
-    ? settle(enq, record, queued.success)
-    : reject(enq, queued.failure);
-};
-
-/**
- * A Turn sent while one works: a Turn the Harness began takes it as input (the reactor steers
- * it in); any other Turn, Polaris's own included (ADR 0124), queues it or refuses.
- */
-export const sendWhileWorking = (
-  { context, event }: { context: Context; event: SendInput },
-  enq: Enqueue
-) => {
-  const record = need(context);
-
-  return harnessTriggered(workingTurn(record)?.trigger)
-    ? settle(enq, record, [])
-    : queueOrRefuse({ context, event }, enq);
-};
+/** A native Turn accepts an ordinary send as a steer; an explicit Queue still queues. */
+export const sendWhileWorking = admitSend(true);
 
 /** A queued Turn cancelled or edited, or the refusal. */
 export const changeQueue = (

@@ -41,6 +41,7 @@ import { VisualsRpcs } from "./visuals.ts";
 import { InspectionRpcs } from "./inspection.ts";
 import { DeveloperModeRpcs } from "./developerMode.ts";
 import { SharedMemoryRpcs } from "./sharedMemoryRpcs.ts";
+import { TelemetryRpcs } from "./telemetryRpcs.ts";
 import { SelfTraceRpcs } from "./selfTraces.ts";
 import { ContinuityRpcs } from "./continuity.ts";
 import { ClientSettingsRpcs } from "./clientSettings.ts";
@@ -167,7 +168,7 @@ export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary
   pendingApprovals: Schema.Array(ApprovalRequest),
   quietLead: Schema.optionalKey(Schema.Boolean),
   lastTurnPreview: Schema.NullOr(Schema.String),
-  /** Subagents still working, for Clients that announced `session.subagents`. */
+  /** The live roster (`session.subagents`); `Subagent.source` distinguishes Polaris entries. */
   subagents: addedArray(Subagent),
   /**
    * Unseen (ADR 0140): when the Turn that made it Unseen ended; null once seen on any Client.
@@ -195,7 +196,11 @@ export const HostStreamItem = Schema.TaggedUnion({
     resources: Schema.optionalKey(Schema.Array(HostResource)),
     resourceLeases: Schema.optionalKey(Schema.Array(ResourceLease)),
   },
-  Event: { envelope: EventEnvelope },
+  Event: {
+    envelope: EventEnvelope,
+    /** Display target for a Polaris Subagent's Approval; never the request owner. */
+    approvalSessionId: Schema.optionalKey(SessionId),
+  },
   /** The Desktop App forwards this from a Teammate’s session stream, never from subscribeHost. */
   SessionAttention: SessionAttentionFields,
   /** Everything up to now has been sent; later items are live. */
@@ -786,7 +791,8 @@ export const DaemonRpcDefinitions = RpcGroup.make(
     ShareRpcs,
     ExposureRpcs,
     VulnerabilityRpcs,
-    SharedMemoryRpcs
+    SharedMemoryRpcs,
+    TelemetryRpcs
   );
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is

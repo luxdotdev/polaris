@@ -6,12 +6,14 @@ import {
   ContextUsage,
   type DomainEvent,
   DomainEvent as Events,
+  SessionId,
   SessionStreamItem,
   SuggestedReply,
   TurnDetail,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
+import { asPlain } from "./plain.ts";
 import {
   applySessionItems,
   emptySessionModel,
@@ -307,6 +309,107 @@ describe("session model", () => {
 
     expect(model.pendingApprovals).toEqual([]);
     expect(model.settledWrites).toEqual([{ request: write, outcome }]);
+  });
+
+  const childOwner = SessionId.make("child");
+
+  const fromChild = (request: ApprovalRequest, title = request.title) =>
+    new ApprovalRequest({
+      ...asPlain(request),
+      sessionId: childOwner,
+      turnId: TurnId.make("child-turn"),
+      title,
+    });
+
+  const snapshotWith = (sequence: number, ...pendingApprovals: ApprovalRequest[]) =>
+    S.Snapshot.make({ sequence: seq(sequence), session, turns: [], pendingApprovals });
+
+  const resolveByOwner = (request: ApprovalRequest, decision: ApprovalDecision) =>
+    E.ApprovalResolved.make({
+      sessionId: request.sessionId,
+      requestId: request.id,
+      decision,
+      resolvedBy: "Mac Studio",
+    });
+
+  test("a requested approval replaces only the pending request from the same owner", () => {
+    const child = fromChild(approval);
+    const updated = fromChild(approval, "Run the focused tests");
+
+    const model = applySessionItems(started, [
+      event(4, E.ApprovalRequested.make({ request: approval })),
+      event(5, E.ApprovalRequested.make({ request: child })),
+      event(6, E.ApprovalRequested.make({ request: updated })),
+    ]);
+
+    expect(model.pendingApprovals).toEqual([approval, updated]);
+  });
+
+  test("resolving a Secret Request leaves another owner's pending request intact", () => {
+    const child = fromChild(secret);
+
+    const model = applySessionItems(started, [
+      snapshotWith(4, secret, child),
+      event(5, resolveByOwner(child, D.Provided.make({}))),
+    ]);
+
+    expect(model.pendingApprovals).toEqual([secret]);
+    expect(model.settledSecrets).toEqual([{ request: child, outcome: "provided" }]);
+  });
+
+  test("withdrawing a write leaves another owner's pending request intact", () => {
+    const child = fromChild(write);
+
+    const model = applySessionItems(started, [
+      snapshotWith(4, write, child),
+      event(
+        5,
+        E.ApprovalWithdrawn.make({
+          sessionId: child.sessionId,
+          requestId: child.id,
+          withdrawnBy: "daemon",
+          reason: "Interrupted",
+        })
+      ),
+    ]);
+
+    expect(model.pendingApprovals).toEqual([write]);
+    expect(model.settledWrites).toEqual([
+      { request: child, outcome: { kind: "expired", by: "daemon", reason: "Interrupted" } },
+    ]);
+  });
+
+  const resettle = (request: ApprovalRequest, firstDecision: ApprovalDecision) => {
+    const child = fromChild(request);
+
+    const model = applySessionItems(started, [
+      snapshotWith(4, request),
+      event(5, resolveByOwner(request, firstDecision)),
+      snapshotWith(6, child),
+      event(7, resolveByOwner(child, firstDecision)),
+      snapshotWith(8, child),
+      event(9, resolveByOwner(child, D.Deny.make({ reason: "no longer needed" }))),
+    ]);
+
+    return { model, child };
+  };
+
+  test("a Secret Request settled again after resync replaces only that owner's settlement", () => {
+    const { model, child } = resettle(secret, D.Provided.make({}));
+
+    expect(model.settledSecrets).toEqual([
+      { request: secret, outcome: "provided" },
+      { request: child, outcome: "declined" },
+    ]);
+  });
+
+  test("a write settled again after resync replaces only that owner's settlement", () => {
+    const { model, child } = resettle(write, D.Allow.make({ remember: false }));
+
+    expect(model.settledWrites).toEqual([
+      { request: write, outcome: { kind: "allowed" } },
+      { request: child, outcome: { kind: "denied", reason: "no longer needed" } },
+    ]);
   });
 
   test("an ordinary approval settles into nothing", () => {

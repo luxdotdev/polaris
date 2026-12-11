@@ -20,12 +20,12 @@
     ]
   },
   "catalogs": {
-    "hash": "c3f2e776515bf1a3",
+    "hash": "b0c311b80ad30759",
     "questions": [
       "which mcp tools does my agent get",
-      "why can't my subagent see the plan tool",
+      "why can't my subagent see the subagent tool",
       "E-START-FIRST error when calling dispatch",
-      "tools available to the orchestrator vs child sessions",
+      "tools available to leads workers and plain sessions",
       "why is visualize missing from my agent's tools",
       "how do i get daemon_logs to show up in debug mode",
       "what can a read-only checker session call",
@@ -33,14 +33,14 @@
     ]
   },
   "all-tools": {
-    "hash": "0e8b59ed9a87f61a",
+    "hash": "11f287c09b42839c",
     "questions": [
       "list of every polaris mcp tool",
       "which tools run without asking for permission",
       "can claude code call tools in plan mode without approval",
       "which tools take an idempotency key",
-      "is execute destructive",
-      "who can use claim and ask",
+      "is subagent or execute destructive",
+      "who can use claim ask and subagent",
       "table of mcp tools by group"
     ]
   },
@@ -212,6 +212,19 @@
       "can i use vh units in an agent-made chart"
     ]
   },
+  "subagent": {
+    "hash": "c92a4c1b77506c9c",
+    "questions": [
+      "mcp tool parameters for starting a polaris subagent",
+      "send a message to or stop a subagent by name",
+      "background false timeout for waiting on subagent reports",
+      "E-SUBAGENT-MODEL or E-SUBAGENT-NO-PREFERENCE error",
+      "E-SUBAGENT-DEPTH subagent cannot spawn another subagent",
+      "E-SUBAGENT-PERMISSION harness cannot match parent permission mode",
+      "what does a partial start or shortened subagent report return",
+      "E-SUBAGENT-QUOTA or E-SUBAGENT-SIGNED-OUT fix"
+    ]
+  },
   "host-and-client-settings": {
     "hash": "5a984dfeb00dbf50",
     "questions": [
@@ -243,14 +256,14 @@
     ]
   },
   "profile": {
-    "hash": "2e350984759495cc",
+    "hash": "188027068c084bfd",
     "questions": [
       "how do i find out why my node script is using so much cpu",
       "get a flame graph of a bun command",
       "can an agent attach to a node process that's already running",
       "profile says process not registered",
-      "profiling a long running server never finishes",
-      "how to read a cpu recording after the command exits",
+      "how to cpu profile the running polaris daemon without restarting",
+      "why can't my agent read a daemon self-profile by id when developer mode is off",
       "does profiling open a debug port",
       "rerun the same profile without running the command twice"
     ]
@@ -714,16 +727,14 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "1867584dc6f74e9f",
+    "hash": "1134cecb18215050",
     "questions": [
-      "have two different models audit the same code for security",
-      "compare security findings from claude and codex",
-      "E-SWEEP-PAIRS fewer than 2",
-      "why can't the security worker see what the other one found",
-      "E-SWEEP-INDEPENDENT reading another session",
-      "E-SWEEP-WORKTREE two pairs share a branch",
-      "split the code between the reviewers in a paired audit",
-      "second opinion security review from another model"
+      "run two models to security review the same code independently",
+      "why did a security worker get E-SWEEP-INDEPENDENT",
+      "what tools are blocked during paired sweeps",
+      "can two sweep workers share a worktree or session",
+      "how to declare a paired sweep review task in plan",
+      "E-SWEEP-PAIR or E-SWEEP-PAIRS error"
     ]
   },
   "inspector": {
@@ -784,12 +795,12 @@
     ]
   },
   "related-pages": {
-    "hash": "abe4b57bdc3789f7",
+    "hash": "6b51eedab0cd1272",
     "questions": [
-      "where do I learn what to ask an agent in everyday language?",
-      "where can I read about SQL tools and request tracing?",
-      "is there a separate reference for the Polaris command line?",
-      "what guides explain loops and security checks in more detail?"
+      "links to cli reference and subagents guide",
+      "other docs for constellations exposure and loops",
+      "where to read user guides for polaris mcp tools",
+      "related documentation for data traces and approvals"
     ]
   }
 }

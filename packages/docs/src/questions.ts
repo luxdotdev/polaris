@@ -345,4 +345,35 @@ export const questions: readonly Question[] = [
     question: "what tools does a constellation worker get",
     answers: ["mcp-reference#constellation-worker-tools"],
   },
+  {
+    question: "ask gemini for a second opinion from claude code",
+    answers: ["subagents#", "subagents#how-polaris-subagents-start"],
+  },
+  {
+    question: "where do approvals from a subagent appear",
+    answers: ["subagents#approvals-and-permissions"],
+  },
+  {
+    question: "what inputs does the subagent mcp tool take",
+    answers: ["mcp-reference#subagent"],
+  },
+  {
+    question: "how do I turn off telemetry with an environment variable",
+    answers: [
+      "product-telemetry#per-host-environment-overrides-and-builds-that-never-send",
+      "product-telemetry#turn-product-telemetry-off",
+    ],
+  },
+  {
+    question: "does polaris send my prompts or code in telemetry",
+    answers: ["product-telemetry#what-is-never-sent", "product-telemetry#"],
+  },
+  {
+    question: "how long does polaris keep telemetry and crash data",
+    answers: ["product-telemetry#retention"],
+  },
+  {
+    question: "can I reset my anonymous telemetry id",
+    answers: ["product-telemetry#installation-ids-and-resetting-them"],
+  },
 ];

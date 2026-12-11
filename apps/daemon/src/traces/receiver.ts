@@ -9,7 +9,7 @@ import { cacheDaemonBuild } from "../transport/lazy.ts";
 
 const decodeListenError = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
-const listenerOwner = async (port: number): Promise<string | null> => {
+async function listenerOwner(port: number): Promise<string | null> {
   try {
     const { listenerOwners } = await import("../data/listener.ts");
 
@@ -23,7 +23,7 @@ const listenerOwner = async (port: number): Promise<string | null> => {
   } catch {
     return null;
   }
-};
+}
 
 export interface ReceiverOptions {
   /** Tests may use an isolated fixed port. Production always uses TRACE_PORT, including collisions. */
@@ -59,7 +59,11 @@ export const traceReceiver = (options: ReceiverOptions = {}) =>
     let retry: ReturnType<typeof setTimeout> | undefined;
     let delay = 250;
 
-    const bind = async (): Promise<void> => {
+    function retryBind() {
+      void bind();
+    }
+
+    async function bind(): Promise<void> {
       if (stopping) return;
 
       try {
@@ -87,9 +91,7 @@ export const traceReceiver = (options: ReceiverOptions = {}) =>
             })
           )
         );
-        retry = setTimeout(() => {
-          void bind();
-        }, delay);
+        retry = setTimeout(retryBind, delay);
         retry.unref();
         delay = Math.min(delay * 2, 30_000);
 
@@ -97,15 +99,15 @@ export const traceReceiver = (options: ReceiverOptions = {}) =>
       }
 
       await Effect.runPromise(runtime.setAvailability(TraceAvailability.cases.Listening.make({})));
-    };
+    }
 
-    yield* Effect.addFinalizer(() =>
-      Effect.promise(async () => {
-        stopping = true;
-        clearTimeout(retry);
-        await server?.stop(true);
-      })
-    );
+    async function stopTraceReceiver() {
+      stopping = true;
+      clearTimeout(retry);
+      await server?.stop(true);
+    }
+
+    yield* Effect.addFinalizer(() => Effect.promise(stopTraceReceiver));
     yield* Effect.promise(bind);
 
     return server;

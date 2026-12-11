@@ -3,6 +3,7 @@
  * label, the SQL, the dry run's rows before and after, the agent's reason, "Deny and tell the
  * agent why" and "Run 214-row update ⌘↵". Answered, it collapses to one line.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -160,13 +161,13 @@ const Kicker = ({
   );
 
 const DenyField = ({
-  requestId,
+  approval,
   onDeny,
 }: {
-  readonly requestId: string;
+  readonly approval: string;
   readonly onDeny: (decision: ApprovalDecision, reason: string) => void;
 }) => {
-  const { draft, asked } = useDeny(requestId);
+  const { draft, asked } = useDeny(approval);
   const field = useRef<HTMLTextAreaElement>(null);
   const decision = denyDecision(draft);
 
@@ -176,7 +177,7 @@ const DenyField = ({
   }, [asked]);
 
   const keys = (event: KeyboardEvent) => {
-    if (event.key === "Escape") closeDeny(requestId);
+    if (event.key === "Escape") closeDeny(approval);
 
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
@@ -190,7 +191,7 @@ const DenyField = ({
       <Textarea
         ref={field}
         value={draft}
-        onChange={(e) => setDenyDraft(requestId, e.target.value)}
+        onChange={(e) => setDenyDraft(approval, e.target.value)}
         onKeyDown={keys}
         placeholder="Tell the agent why, so it can try another way"
         aria-label={DENY_PROMPT}
@@ -200,7 +201,7 @@ const DenyField = ({
         <span className="text-caption text-text-subtle mr-auto">
           {decision === null ? "A reason is required" : "The agent reads this"}
         </span>
-        <Button variant="ghost" className="rounded-full" onClick={() => closeDeny(requestId)}>
+        <Button variant="ghost" className="rounded-full" onClick={() => closeDeny(approval)}>
           Cancel
         </Button>
         <Button
@@ -228,8 +229,9 @@ export const WriteApprovalCard = ({
   onOpenTable,
 }: WriteApprovalCardProps) => {
   const [sent, setSent] = useState<WriteOutcome | null>(null);
-  const deny = useDeny(request.id);
-  const shown = useShownApproval(request.id);
+  const key = hostApprovalKey(hostKey, request);
+  const deny = useDeny(key);
+  const shown = useShownApproval(key);
   const ended = outcome ?? sent;
 
   const card = useRef<HTMLElement | null>(null);
@@ -259,7 +261,7 @@ export const WriteApprovalCard = ({
     setSent(as);
     void decide({ hostKey, sessionId: request.sessionId, request }, decision).then((ok) => {
       if (!ok) setSent(null);
-      else closeDeny(request.id);
+      else closeDeny(key);
     });
   };
 
@@ -271,7 +273,7 @@ export const WriteApprovalCard = ({
     event.preventDefault();
 
     if (writeInView(event.currentTarget)) run();
-    else revealApproval(request.id);
+    else revealApproval(key);
   };
 
   const bar = topBarColour(source);
@@ -337,7 +339,7 @@ export const WriteApprovalCard = ({
       <div className="border-hairline border-t px-[18px] py-3" data-approval-part="run">
         {deny.open ? (
           <DenyField
-            requestId={request.id}
+            approval={key}
             onDeny={(decision, reason) => answer(decision, { kind: "denied", reason })}
           />
         ) : (
@@ -345,7 +347,7 @@ export const WriteApprovalCard = ({
             <Button
               variant="ghost"
               className="rounded-full"
-              onClick={() => openDeny(request.id)}
+              onClick={() => openDeny(key)}
               data-testid="data-write-deny-open"
             >
               {DENY_PROMPT}

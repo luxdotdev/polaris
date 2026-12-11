@@ -4,7 +4,7 @@
  * every directory's events, so a session reads only the ones that name it.
  */
 import { Effect, Stream } from "effect";
-import type { HarnessError } from "../HarnessDriver.ts";
+import { HarnessError, unsubmitted } from "../HarnessDriver.ts";
 import { readLines } from "../../lines.ts";
 import type * as P from "./protocol.ts";
 import { opencodeError, type ServerHandle } from "./Server.ts";
@@ -68,6 +68,9 @@ async function* sseData(
   }
 }
 
+// These responses reject the request itself; a timeout or server failure may follow acceptance.
+const rejected = new Set([401, 405, 413, 415]);
+
 export const clientFor = (handle: ServerHandle): OpenCodeClient => {
   const headers = authorization(handle);
 
@@ -78,17 +81,25 @@ export const clientFor = (handle: ServerHandle): OpenCodeClient => {
 
         const text = await response.text();
 
-        if (!response.ok)
-          throw new Error(
+        if (!response.ok) {
+          const error = opencodeError(
             `${method} ${path} → ${response.status}${text ? `: ${text.slice(0, 500)}` : ""}`
           );
+
+          throw rejected.has(response.status) ? unsubmitted(error) : error;
+        }
 
         const parsed: P.Payload = text === "" ? null : JSON.parse(text);
 
         return parsed;
       },
       catch: (cause) =>
-        opencodeError(cause instanceof Error ? cause.message : `${method} ${path} failed`, cause),
+        cause instanceof HarnessError
+          ? cause
+          : opencodeError(
+              cause instanceof Error ? cause.message : `${method} ${path} failed`,
+              cause
+            ),
     });
 
   const events: OpenCodeClient["events"] = (signal, concerns) =>
