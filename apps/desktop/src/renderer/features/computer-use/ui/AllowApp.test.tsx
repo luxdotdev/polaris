@@ -109,4 +109,23 @@ describe("Allow an app…", () => {
     act(() => void fireEvent.click(page.getByText("Always allow org.kde.konsole anyway")));
     await waitFor(() => expect(added).toEqual(["org.kde.konsole"]));
   });
+
+  test("on this PC, the app is typed by its file name, since the picker reads Mac bundles", async () => {
+    const { actions, added } = harness({ id: "com.apple.Safari", name: "Safari" });
+    const page = show({ name: "This PC", platform: "windows", local: true }, actions);
+
+    act(() => void fireEvent.click(page.getByText("Allow an app…")));
+    const field = page.getByLabelText("App id");
+
+    expect(page.getByText("The app's file name, like Paper.exe")).toBeTruthy();
+
+    act(() => void fireEvent.change(field, { target: { value: "C:\\Paper\\Paper.exe" } }));
+    act(() => void fireEvent.click(page.getByText("Next")));
+    expect(page.getByText("Use the app's file name, like Paper.exe")).toBeTruthy();
+
+    act(() => void fireEvent.change(field, { target: { value: "Paper.exe" } }));
+    act(() => void fireEvent.click(page.getByText("Next")));
+    act(() => void fireEvent.click(page.getByText("Always allow Paper.exe")));
+    await waitFor(() => expect(added).toEqual(["Paper.exe"]));
+  });
 });

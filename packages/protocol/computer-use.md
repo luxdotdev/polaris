@@ -46,7 +46,7 @@ The Daemon sends an `app`, `headed-input` or `computer-use` approval only to a C
 
 ## Apps
 
-- `AppId`: the app's stable id on its Host. The bundle id on macOS, the executable's path on Windows, the `.desktop` id on Linux. Never the display name.
+- `AppId`: the app's stable id on its Host. The bundle id on macOS, the executable's file name on Windows (`Paper.exe`, as the Host lists it), the `.desktop` id on Linux. Never the display name.
 - `DesktopApp`: `{ id, name, icon }`. `icon` is a PNG as base64, at most 64 px on each side and 32 KiB, or null. The Daemon scales it.
 - `AppRef`: `{ id, name }`, without the icon. `computerUse.app { appId }` answers the `DesktopApp` for one (`NotFound` when the Host has no such app).
 - `AppWindow`: `{ id, title }`. `id` is the Host's own window id as text.
