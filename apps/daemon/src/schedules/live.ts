@@ -537,7 +537,13 @@ const make = Effect.gen(function* () {
 
       return current === undefined || current.state !== "active"
         ? []
-        : [DomainEvent.cases.SchedulePaused.make({ scheduleId: before.id, reason: "requested" })];
+        : [
+            DomainEvent.cases.SchedulePaused.make({
+              scheduleId: before.id,
+              // Only the user resumes or runs what the user paused.
+              reason: by.kind === "user" ? "user" : "requested",
+            }),
+          ];
     });
 
     return yield* scheduleIn(written.model, before.id, ref);

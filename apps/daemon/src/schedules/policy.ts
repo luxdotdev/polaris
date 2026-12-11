@@ -9,6 +9,7 @@ import {
   type Schedule,
   ScheduleAuthority,
   type ScheduleCreateInput,
+  type ScheduleId,
   type ScheduleLimit,
   type ScheduleUnknown,
   type SessionId,
@@ -26,6 +27,7 @@ import {
   type ScheduleAction,
 } from "./authority.ts";
 import type { ScheduleChange } from "./service.ts";
+import { scheduleWithheld } from "./withheld.ts";
 
 export type { FireRefusal, ScheduleAction } from "./authority.ts";
 
@@ -59,7 +61,7 @@ export class ScheduleAuthorityPolicy extends Context.Service<
     /** Inside the commit that makes or resumes a Schedule: the agent limit, read again. */
     readonly limitAtCommit: (
       model: ReadModel,
-      admitted: Pick<Admitted, "chain" | "authority">,
+      admitted: Pick<Admitted, "chain" | "authority"> & { readonly id?: ScheduleId },
       action: "create" | "resume"
     ) => ScheduleLimit | null;
   }
@@ -77,6 +79,7 @@ export class ScheduleAuthorityPolicy extends Context.Service<
           authorizeSessionAction: engine.authorizeSessionAction,
           agentLimit: readAgentLimit(),
           schedulesOf: (model) => model.schedules?.schedules.values() ?? [],
+          withheld: scheduleWithheld,
         })
       );
     })

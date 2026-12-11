@@ -74,11 +74,17 @@ const scheduleHeld = (model: ReadModel, session: AgentSession) => {
     : ("once" as const);
 };
 
+/** A Polaris Subagent may not start sessions (ADR 0143), so neither may its Schedules. */
+const SUBAGENT_SCHEDULE_REFUSAL =
+  "A Polaris Subagent can't start sessions, so its Schedules can't either.";
+
 const newSessionRefusal = (
   model: ReadModel,
   creator: AgentSession,
   start: Extract<ScheduleTarget, { _tag: "NewSession" }>["start"]
 ): string | null => {
+  if (creator.subagent !== undefined) return SUBAGENT_SCHEDULE_REFUSAL;
+
   if (start.harness !== creator.harness)
     return `This session runs ${creator.harness}; its Schedules can start only ${creator.harness}.`;
 
@@ -112,19 +118,21 @@ export const scheduleTargetRefusal = (
 };
 
 /**
- * `ScheduleLimit` when any session in `chain` already has `limit` active agent Schedules made
- * by it or the sessions it started. Recheck inside the commit: an Approval may wait in between.
+ * `ScheduleLimit` when any session in `chain` already has `limit` active or paused agent
+ * Schedules made by it or the sessions it started, `except` the one being resumed. Recheck
+ * inside the commit: an Approval may wait in between.
  */
 export const scheduleLimitRefusal = (
   schedules: Iterable<Schedule>,
   chain: ReadonlyArray<SessionId>,
-  limit: number
+  limit: number,
+  except?: ScheduleId
 ): ScheduleLimit | null => {
-  const active = [...schedules].filter(
-    (s) => s.state === "active" && Predicate.isTagged(s.authority, "Agent")
+  const held = [...schedules].filter(
+    (s) => s.state !== "done" && s.id !== except && Predicate.isTagged(s.authority, "Agent")
   );
 
-  return chain.some((id) => active.filter((s) => s.chain.includes(id)).length >= limit)
+  return chain.some((id) => held.filter((s) => s.chain.includes(id)).length >= limit)
     ? new ScheduleLimit({ limit })
     : null;
 };
@@ -208,12 +216,38 @@ const ownerOf = (model: ReadModel, session: AgentSession): ScheduleOwner => {
   };
 };
 
+/** Change, resume and run now send a Schedule's message; pause and cancel only narrow it. */
+const SENDS: ReadonlySet<ScheduleAction> = new Set(["change", "resume", "runNow"]);
+
+/** Seen through the Workspace Grant: another Starter chain's Turn into its own session. */
+const foreignOwnSession = (model: ReadModel, schedule: Schedule, caller: AgentSession) =>
+  Predicate.isTagged(schedule.target, "OwnSession") && !madeInChainOf(model, schedule, caller.id);
+
+/** What only the session that made it, or the user, may do to a Schedule. */
+const ownerOnlyRefusal = (
+  model: ReadModel,
+  schedule: Schedule,
+  caller: AgentSession,
+  action: ScheduleAction
+) => {
+  if (!SENDS.has(action)) return null;
+
+  if (foreignOwnSession(model, schedule, caller))
+    return "This Schedule sends Turns into another session: only the session that made it, or the user, can change, resume or run it. Pause or cancel it instead.";
+
+  return action !== "change" && schedule.state === "paused" && schedule.pauseReason === "user"
+    ? "The user paused this Schedule: only the user can resume or run it."
+    : null;
+};
+
 const actionRefusal = (
   model: ReadModel,
   schedule: Schedule,
   caller: AgentSession,
+  action: ScheduleAction,
   change: ScheduleChange | undefined
 ) =>
+  ownerOnlyRefusal(model, schedule, caller, action) ??
   exceedsRefusal(model, schedule, caller) ??
   (change?.target === undefined
     ? null
@@ -259,9 +293,22 @@ export const widenedModeRefusal = (
     : null;
 };
 
+/** A new session's start against its maker as it is now: archived, a Subagent, or lowered. */
+const makerNowRefusal = (creator: AgentSession, mode: PermissionMode) => {
+  if (creator.state === "archived")
+    return "The session that made this Schedule is archived, so it no longer starts sessions.";
+
+  if (creator.subagent !== undefined) return SUBAGENT_SCHEDULE_REFUSAL;
+
+  return modeRank(mode) > modeRank(creator.permissionMode)
+    ? `The session that made this Schedule now runs in ${creator.permissionMode}, below the ${mode} it would start a session in.`
+    : null;
+};
+
 const targetBeyondRefusal = (
   model: ReadModel,
   schedule: Schedule,
+  creator: AgentSession,
   authority: Extract<ScheduleAuthority, { _tag: "Agent" }>
 ) => {
   const { target } = schedule;
@@ -274,9 +321,10 @@ const targetBeyondRefusal = (
   if (!authority.grant.includes("start"))
     return "This Schedule was made without the start Grant, so it can't start a session.";
 
-  return modeRank(target.start.permissionMode) > modeRank(authority.permissionMode)
-    ? `This Schedule would start a session in ${target.start.permissionMode}, above the ${authority.permissionMode} it was made with.`
-    : null;
+  if (modeRank(target.start.permissionMode) > modeRank(authority.permissionMode))
+    return `This Schedule would start a session in ${target.start.permissionMode}, above the ${authority.permissionMode} it was made with.`;
+
+  return makerNowRefusal(creator, target.start.permissionMode);
 };
 
 /**
@@ -303,16 +351,32 @@ export const scheduleAuthorityRefusal = (model: ReadModel, schedule: Schedule): 
   if (revoked !== undefined)
     return `The ${revoked} Grant this Schedule was made under was revoked.`;
 
-  return targetBeyondRefusal(model, schedule, authority);
+  return targetBeyondRefusal(model, schedule, creator, authority);
 };
 
-/** A Schedule is a Starter: the sessions it started that are still running, against the start limit. */
+/** Running sessions started by the agent Schedules that `maker` or a session it started made. */
+export const runningStartedBySchedulesOf = (model: ReadModel, maker: SessionId) =>
+  [...model.sessions.values()].filter(
+    ({ session: { starter, state } }) =>
+      Predicate.isTagged(starter, "Schedule") &&
+      starter.chain.includes(maker) &&
+      countsAsRunning(state)
+  ).length;
+
+/**
+ * A Schedule is a Starter: its running sessions against the start limit. An agent's Schedules
+ * share one such budget across their Starter chain, apart from the agents' own start budget.
+ */
 export const scheduleStartRefusal = (model: ReadModel, schedule: Schedule): string | null => {
   if (!Predicate.isTagged(schedule.target, "NewSession")) return null;
   const limit = model.sessionStartLimit ?? 5;
-  const running = runningStartedBySchedule(model, schedule.id);
 
-  return running >= limit
+  if (ScheduleAuthority.guards.Agent(schedule.authority))
+    return schedule.chain.some((id) => runningStartedBySchedulesOf(model, id) >= limit)
+      ? `The Schedules this session and its Starters made already have ${limit} running sessions; stop one or ask the user to raise the start limit.`
+      : null;
+
+  return runningStartedBySchedule(model, schedule.id) >= limit
     ? `This Schedule already has ${limit} running sessions; stop one or ask the user to raise the start limit.`
     : null;
 };
@@ -348,6 +412,8 @@ export interface ScheduleAuthorityDeps {
   readonly agentLimit: Effect.Effect<number>;
   /** The folded Schedules: active, paused and done (D1's `model.schedules`). */
   readonly schedulesOf: (model: ReadModel) => Iterable<Schedule>;
+  /** Why a session may schedule nothing now (a paired Sweep's pair, an Inspector); null lets it. */
+  readonly withheld?: (model: ReadModel, sessionId: SessionId) => string | null;
 }
 
 /** `schedules.agentLimit` from Host Settings, its default when unset or unreadable. */
@@ -377,10 +443,17 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     return { model: now, session };
   });
 
-  const limitFor = (model: ReadModel, chain: ReadonlyArray<SessionId>) =>
+  const limitFor = (model: ReadModel, chain: ReadonlyArray<SessionId>, except?: ScheduleId) =>
     Effect.map(deps.agentLimit, (limit) =>
-      scheduleLimitRefusal(deps.schedulesOf(model), chain, limit)
+      scheduleLimitRefusal(deps.schedulesOf(model), chain, limit, except)
     );
+
+  /** A session that may schedule nothing now: refused, whatever Grant it holds. */
+  const withheldFrom = (rpc: string, model: ReadModel, session: AgentSession) => {
+    const reason = deps.withheld?.(model, session.id) ?? null;
+
+    return reason === null ? Effect.void : Effect.fail(refuse(rpc, reason));
+  };
 
   /** A create: an agent's needs the `schedule` Grant and may not exceed the agent. */
   const admit = Effect.fnUntraced(function* (
@@ -392,6 +465,7 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
 
     if (by.kind === "user") return USER_OWNER;
     const before = yield* agentCaller(by, rpc, model);
+    yield* withheldFrom(rpc, model, before.session);
     const refusal = scheduleTargetRefusal(model, before.session, input.workspaceId, input.target);
 
     if (refusal !== null) return yield* refuse(rpc, refusal);
@@ -435,12 +509,14 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     );
 
     if (!scheduleVisible(model, schedule, by)) return yield* unknown;
-    const refusal = actionRefusal(model, schedule, session, options.change);
+
+    if (SENDS.has(action)) yield* withheldFrom(rpc, model, session);
+    const refusal = actionRefusal(model, schedule, session, action, options.change);
 
     if (refusal !== null) return yield* refuse(rpc, refusal);
 
     if (action === "resume" && schedule.state !== "active") {
-      const limited = yield* limitFor(model, schedule.chain);
+      const limited = yield* limitFor(model, schedule.chain, schedule.id);
 
       if (limited !== null) return yield* limited;
     }
@@ -468,11 +544,13 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     /** Inside the commit: a create or resume that would pass the limit writes nothing. */
     limitAtCommit: (
       model: ReadModel,
-      admitted: Pick<ScheduleOwner, "chain" | "authority">,
-      _action: "create" | "resume"
+      admitted: Pick<ScheduleOwner, "chain" | "authority"> & { readonly id?: ScheduleId },
+      action: "create" | "resume"
     ) =>
       ScheduleAuthority.guards.Agent(admitted.authority)
-        ? Effect.runSync(limitFor(model, admitted.chain))
+        ? Effect.runSync(
+            limitFor(model, admitted.chain, action === "resume" ? admitted.id : undefined)
+          )
         : null,
   };
 };
