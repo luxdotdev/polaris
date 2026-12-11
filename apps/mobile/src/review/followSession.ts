@@ -84,3 +84,83 @@ export const followSession = (
     void Effect.runPromise(Fiber.interrupt(fiber));
   };
 };
+
+const LOADING = { kind: "loading" } as const;
+
+const idle = () => undefined;
+
+/**
+ * The session a Review follows, outside React: `sync` is told the Host's client, the Host and the
+ * session after each render. Another Host or session starts afresh, so nothing of the last one
+ * shows; a new client for the same one (a reconnect) keeps what was loaded while it follows again.
+ */
+export const createSessionFeed = (refreshMs = REFRESH_MS) => {
+  const listeners = new Set<() => void>();
+  let key: string | null = null;
+  let client: DaemonClient | null = null;
+  let view: Loaded<SessionView> = LOADING;
+  let stop: () => void = idle;
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const unfollow = () => {
+    stop();
+    stop = idle;
+    client = null;
+  };
+
+  const sync = (next: DaemonClient | null, hostId: string | null, sessionId: string) => {
+    const nextKey = JSON.stringify([hostId, sessionId]);
+
+    if (nextKey !== key) {
+      unfollow();
+      key = nextKey;
+      view = LOADING;
+      notify();
+    }
+
+    if (next === client) return;
+    unfollow();
+    client = next;
+
+    if (next === null) return;
+    let following = true;
+
+    const stopFollow = followSession(
+      next,
+      SessionId.make(sessionId),
+      (loaded) => {
+        if (!following) return;
+        view = loaded;
+        notify();
+      },
+      refreshMs
+    );
+
+    stop = () => {
+      following = false;
+      stopFollow();
+    };
+  };
+
+  return {
+    sync,
+    /** What shows for `hostId` and `sessionId`: loading until they are the ones followed. */
+    get: (hostId: string | null, sessionId: string): Loaded<SessionView> =>
+      JSON.stringify([hostId, sessionId]) === key ? view : LOADING,
+    dispose: () => {
+      unfollow();
+      key = null;
+      view = LOADING;
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+
+      return () => void listeners.delete(listener);
+    },
+  };
+};
+
+export type SessionFeed = ReturnType<typeof createSessionFeed>;

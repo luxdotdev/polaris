@@ -9,22 +9,19 @@ import {
   GitDiffSpec,
   ReviewSubject,
   type RiskSummary,
-  SessionId,
   type Turn,
   type TurnId,
 } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { HostConnection, LiveHost } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { DiffFileInput } from "./diffRows.ts";
-import { followSession, type Loaded, type SessionView } from "./followSession.ts";
+import { createSessionFeed, type Loaded, type SessionView } from "./followSession.ts";
 import { parsePatch } from "./patch.ts";
 import { createReviewFeeds, type ReviewLoaders } from "./reviewFeeds.ts";
 
 export type { Loaded, SessionView } from "./followSession.ts";
-
-const LOADING = { kind: "loading" } as const;
 
 /** The Turn to review: the one asked for, else the latest that ended, else the latest. */
 export const reviewedTurn = (turns: ReadonlyArray<Turn>, turnId: string | null): Turn | null => {
@@ -105,18 +102,25 @@ export const useReview = (
   turnId: string | null
 ): ReviewData => {
   const live = useLiveHost(connection);
-  const [session, setSession] = useState<Loaded<SessionView>>(LOADING);
+  const [sessions] = useState(() => createSessionFeed());
   const [feeds] = useState(() => createReviewFeeds(LOADERS));
   const subscribe = connection?.subscribe ?? noSubscribe;
   const state = useSyncExternalStore(subscribe, () => connection?.status().state);
   // A Teammate's statement refresh replaces `live` but keeps its client: no resubscribe.
   const client = live?.client ?? null;
+  const hostId = connection?.hostId ?? null;
 
   useEffect(() => {
-    if (client === null) return;
+    sessions.sync(client, hostId, sessionId);
+  }, [sessions, client, hostId, sessionId]);
 
-    return followSession(client, SessionId.make(sessionId), setSession);
-  }, [client, sessionId]);
+  useEffect(() => () => sessions.dispose(), [sessions]);
+
+  // Another Host or session reads as loading from its first render, never as the last one.
+  const session = useSyncExternalStore(
+    sessions.subscribe,
+    useCallback(() => sessions.get(hostId, sessionId), [sessions, hostId, sessionId])
+  );
 
   const view = session.kind === "ready" ? session.value : null;
 

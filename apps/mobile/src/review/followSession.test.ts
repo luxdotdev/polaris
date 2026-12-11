@@ -3,7 +3,12 @@ import type { DaemonClient } from "@polaris/client/rpc";
 import { DomainEvent, SessionId, type SessionStreamItem } from "@polaris/protocol";
 import { Effect, Queue, Stream } from "effect";
 import { event, request, snapshot, turn } from "../thread/daemon.testing.ts";
-import { followSession, type Loaded, type SessionView } from "./followSession.ts";
+import {
+  createSessionFeed,
+  followSession,
+  type Loaded,
+  type SessionView,
+} from "./followSession.ts";
 
 const sessionId = SessionId.make("s-1");
 
@@ -87,4 +92,28 @@ test("a re-read that answers after the Review closed sets nothing", async () => 
   await settle();
 
   expect(seen.map(turnsOf)).toEqual([["t-0"]]);
+});
+
+test("another session or Host reads as loading at once, and the last one's late answers never show", async () => {
+  const first = fakeHost();
+  const sessions = createSessionFeed(DEBOUNCE_MS);
+
+  sessions.sync(first.client, "host-a", "s-1");
+  await settle();
+  first.push(snapshot([{ turn: turn(0) }]));
+  first.push(changed);
+  await afterDebounce();
+  expect(turnsOf(sessions.get("host-a", "s-1"))).toEqual(["t-0"]);
+
+  expect(sessions.get("host-a", "s-2")).toEqual({ kind: "loading" });
+  sessions.sync(first.client, "host-a", "s-2");
+  first.reads[0]?.resolve(snapshot([{ turn: turn(0) }, { turn: turn(1) }]));
+  first.push(snapshot([{ turn: turn(0) }, { turn: turn(1) }, { turn: turn(2) }]));
+  await settle();
+  expect(sessions.get("host-a", "s-2")).toEqual({ kind: "loading" });
+
+  const other = fakeHost();
+  sessions.sync(other.client, "host-b", "s-2");
+  expect(sessions.get("host-b", "s-2")).toEqual({ kind: "loading" });
+  sessions.dispose();
 });
