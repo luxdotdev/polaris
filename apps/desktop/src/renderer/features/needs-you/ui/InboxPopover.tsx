@@ -22,7 +22,8 @@ import { useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { menuShortcut } from "../../../shell/menu/index.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { openSessionReview } from "../../../routes/review.ts";
-import { useConstellationInbox, useInboxView, withoutConstellations } from "../hooks.ts";
+import { useNeedsYou } from "../hooks.ts";
+import { badgeOf } from "../model/view.ts";
 import type { ConstellationGroup, ConstellationItem } from "../model/constellation.ts";
 import type { AlsoWaiting, WaitingSession } from "../model/inbox.ts";
 import {
@@ -268,9 +269,7 @@ const moveFocus = (event: KeyboardEvent<HTMLUListElement>) => {
 };
 
 const useItems = () => {
-  const { inbox: all } = useInboxView();
-  const constellations = useConstellationInbox();
-  const inbox = withoutConstellations(all, constellations);
+  const { view, inbox, constellations } = useNeedsYou();
 
   const pairs = constellations.groups.flatMap((group) =>
     group.items.map((item) => ({ group, item }))
@@ -285,13 +284,13 @@ const useItems = () => {
     ...inbox.also.map((a) => ({ hostKey: a.hostKey, since: a.entry.session.updatedAt })),
   ];
 
-  return { inbox, pairs, waited };
+  return { count: badgeOf(view), inbox, pairs, waited };
 };
 
 /** The card's slots: the header count, the items' well, and the footer's status line. */
 const useCardSlots = (close: () => void) => {
   const now = useNow(30_000);
-  const { inbox, pairs, waited } = useItems();
+  const { count, inbox, pairs, waited } = useItems();
   const { showSidebar, setMode } = useShellActions();
 
   const all = () => {
@@ -301,9 +300,9 @@ const useCardSlots = (close: () => void) => {
   };
 
   return {
-    header: { title: "Needs you", state: waited.length },
+    header: { title: "Needs you", state: count },
     wells: [
-      waited.length === 0 ? (
+      count === 0 ? (
         <p key="empty" className="text-body text-text-subtle px-3 py-6 text-center">
           Nothing needs you
         </p>

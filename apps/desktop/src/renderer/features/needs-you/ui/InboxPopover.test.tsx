@@ -104,3 +104,15 @@ test("Escape closes the inbox and returns focus to the badge", async () => {
   expect(page().queryByTestId("needs-you-inbox")).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
+
+test("07-5: the badge counts exactly the rows the popover it opens lists", () => {
+  mount();
+  const badge = page().getByLabelText(/need you$/);
+  const counted = Number(badge.textContent);
+
+  openByKeyboard();
+  const rows = page().getByTestId("needs-you-inbox").querySelectorAll("[data-row]");
+
+  expect(rows.length).toBeGreaterThan(0);
+  expect(counted).toBe(rows.length);
+});

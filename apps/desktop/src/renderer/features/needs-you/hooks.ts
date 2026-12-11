@@ -13,6 +13,8 @@ import {
 import { useSharedView } from "../sharing/index.ts";
 import { buildInbox, type Inbox, inboxKey } from "./model/inbox.ts";
 import { dismiss } from "./dismissed.ts";
+import { badgeOf, type NeedsYouView, needsYouViewOf } from "./model/view.ts";
+import { useRequestedCount } from "../pulls/store.ts";
 
 /** Constellation items grouped under their Leads (Paper C5). */
 export const useConstellationInbox = (): ConstellationInbox => {
@@ -79,8 +81,39 @@ export const useQuietSessions = (): ReadonlySet<string> => useInboxUntimedView()
 /** Sessions dismissed from Needs You on this Mac, whatever their state (`inboxKey`). */
 export const useDismissedSessions = (): ReadonlySet<string> => useInboxUntimedView().dismissedHere;
 
-/** What needs you on every Host, Constellation items included: the Orchestrate and sidebar badges. */
-export const useNeedsYouCount = (): number => useInboxUntimed().count;
+export interface NeedsYouShown {
+  readonly view: NeedsYouView;
+  /** The inbox without the sessions shown under their Lead. */
+  readonly inbox: Inbox;
+  readonly constellations: ConstellationInbox;
+  /** How many cards are dismissed on this Mac. */
+  readonly hidden: number;
+}
+
+const useShown = ({ inbox: all, hidden }: DismissedInbox<Inbox>): NeedsYouShown => {
+  const constellations = useConstellationInbox();
+  const reviews = useRequestedCount();
+
+  return useMemo(() => {
+    const inbox = withoutConstellations(all, constellations);
+
+    const view = needsYouViewOf({
+      waiting: inbox.waiting.length,
+      constellation: constellations.groups.reduce((n, g) => n + g.items.length, 0),
+      also: inbox.also.length,
+      answered: inbox.answered.length,
+      reviews,
+    });
+
+    return { view, inbox, constellations, hidden };
+  }, [all, hidden, constellations, reviews]);
+};
+
+/** What Needs You shows: the popover and the sidebar inbox read it (07-5). */
+export const useNeedsYou = (): NeedsYouShown => useShown(useInboxView());
+
+/** Every card that waits on you, Constellation items included: the Orchestrate and sidebar badges. */
+export const useNeedsYouCount = (): number => badgeOf(useShown(useInboxUntimedView()).view);
 
 /** The inbox without the sessions shown under their Lead (Constellation items). */
 export const withoutConstellations = (inbox: Inbox, constellations: ConstellationInbox): Inbox => ({
