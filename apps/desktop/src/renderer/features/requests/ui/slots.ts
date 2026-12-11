@@ -12,6 +12,8 @@ export interface RequestsSlotProps {
 }
 
 export interface SendPaneProps extends RequestsSlotProps {
+  /** The open Request's key so Send again shares its in-flight slot with ⌘↵ and Send. */
+  readonly requestKey?: string | null;
   /** The latest send from this view; null until the first. */
   readonly latest: Send | null;
   /** A send is on its way; `latest` is the one before it. */

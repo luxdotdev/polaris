@@ -12,6 +12,7 @@ import { useSelection } from "../../../shell/hooks.ts";
 import { useRequestsSnapshot, useVariables } from "../data/hooks.tsx";
 import { useRequestsUnavailable } from "../model/availability.ts";
 import { type Draft, NEW_REQUEST_FILE } from "../model/draft.ts";
+import { shownSend } from "../model/sendAction.ts";
 import type { RequestsSessionKey } from "../model/session.ts";
 import { openNewDraft, setEnvironment } from "../model/store.ts";
 import { PendingOriginApprovals } from "../approval/PendingOriginApprovals.tsx";
@@ -127,7 +128,7 @@ const Workbench = (slot: RequestsSlotProps) => {
               url={open.draft.url}
               environment={environment}
               environments={shown.environments}
-              sending={view.sending}
+              sending={actions.sending}
               onMethod={(method) => shown.edit({ method })}
               onUrl={(url) => shown.edit({ url })}
               onEnvironment={(env) => setEnvironment(at, env)}
@@ -145,7 +146,12 @@ const Workbench = (slot: RequestsSlotProps) => {
                 edit={shown.edit}
                 onCopyCurl={actions.copyCurl}
               />
-              <SendPane {...slot} latest={view.latest} sending={view.sending} />
+              <SendPane
+                {...slot}
+                requestKey={open.key}
+                latest={shownSend(view, actions.sendSnap, open.key)}
+                sending={actions.sending}
+              />
             </div>
           </>
         )}

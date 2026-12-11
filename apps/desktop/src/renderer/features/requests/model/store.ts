@@ -6,11 +6,15 @@ import type { Send } from "@polaris/protocol";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Draft } from "./draft.ts";
+import { clearSessionSends } from "./send.ts";
 import { type RequestsSessionKey, sessionString } from "./session.ts";
 
 export type RequestTab = "params" | "headers" | "body" | "auth";
 
 export type SidebarView = "requests" | "send-log";
+
+/** Fallback slot for preview scenes that set a Send before a Request is opened. */
+const ANY_REQUEST = "*";
 
 export interface RequestsView {
   /** A saved Request's `refString`, or a `new:` key for one not in a file yet. */
@@ -23,9 +27,8 @@ export interface RequestsView {
   readonly sidebar: SidebarView;
   /** File groups the user closed. */
   readonly closed: Readonly<Record<string, true>>;
-  /** The latest send from this view, for the send pane. */
-  readonly latest: Send | null;
-  readonly sending: boolean;
+  /** Sends picked from the send log (or seeded by previews), keyed by Request. */
+  readonly picked: Readonly<Record<string, Send>>;
 }
 
 const EMPTY: RequestsView = {
@@ -35,8 +38,7 @@ const EMPTY: RequestsView = {
   tab: "body",
   sidebar: "requests",
   closed: {},
-  latest: null,
-  sending: false,
+  picked: {},
 };
 
 const store = createStore<Readonly<Record<string, RequestsView>>>(() => ({}));
@@ -53,13 +55,15 @@ const update = (at: RequestsSessionKey, change: (view: RequestsView) => Partial<
 
 export const requestsView = read;
 
-/** Forgets the session's view: its drafts, open Request and latest send. */
-export const clearRequestsView = (at: RequestsSessionKey) =>
+/** Forgets the session's view: its drafts, open Request, picked Sends and in-flight sends. */
+export const clearRequestsView = (at: RequestsSessionKey) => {
+  clearSessionSends(at);
   store.setState((s) => {
     const { [sessionString(at)]: _gone, ...rest } = s;
 
     return rest;
   }, true);
+};
 
 export const useRequestsView = (at: RequestsSessionKey): RequestsView =>
   useStore(store, (s) => s[sessionString(at)] ?? EMPTY);
@@ -105,8 +109,25 @@ export const toggleFile = (at: RequestsSessionKey, path: string) =>
     return { closed: wasClosed === true ? rest : { ...rest, [path]: true } };
   });
 
-export const setSending = (at: RequestsSessionKey, sending: boolean) =>
-  update(at, () => ({ sending }));
+export const pickedSend = (at: RequestsSessionKey, requestKey: string): Send | null => {
+  const view = read(at);
 
-export const setLatestSend = (at: RequestsSessionKey, latest: Send) =>
-  update(at, () => ({ latest, sending: false }));
+  return view.picked[requestKey] ?? view.picked[ANY_REQUEST] ?? null;
+};
+
+export const setPickedSend = (at: RequestsSessionKey, requestKey: string, latest: Send) =>
+  update(at, (view) => ({ picked: { ...view.picked, [requestKey]: latest } }));
+
+export const clearPickedSend = (at: RequestsSessionKey, requestKey: string) =>
+  update(at, (view) => {
+    if (view.picked[requestKey] === undefined && view.picked[ANY_REQUEST] === undefined) return {};
+    const { [requestKey]: _gone, [ANY_REQUEST]: _any, ...picked } = view.picked;
+
+    return { picked };
+  });
+
+/** Seeds a Send for the currently open Request (used by previews and the send log). */
+export const setLatestSend = (at: RequestsSessionKey, latest: Send, requestKey?: string) =>
+  update(at, (view) => ({
+    picked: { ...view.picked, [requestKey ?? view.open ?? ANY_REQUEST]: latest },
+  }));

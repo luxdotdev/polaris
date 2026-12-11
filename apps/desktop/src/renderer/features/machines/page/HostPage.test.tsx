@@ -11,10 +11,12 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { standInBridge } from "../../bridge.ts";
 import type { WorkerCap } from "../../settings/model/resources.ts";
 import { setResourcesClient } from "../../settings/resources.ts";
+import { resetDaemonRestarts } from "../restart/useRestart.ts";
 import { HostPage } from "./HostPage.tsx";
 
 afterEach(() => {
   cleanup();
+  resetDaemonRestarts();
   standInBridge(null);
 });
 
@@ -211,6 +213,121 @@ describe("Restart daemon", () => {
     expect(screen.getByTestId("daemon-card").textContent).toContain(
       "Restarts once Mac Studio is connected"
     );
+  });
+
+  test("a failed restart with reinstall false can be dismissed, and a connected host does not stay pinned to Needs attention (07-1)", async () => {
+    const noReinstall: RestartDaemonResult = { ...failed, reinstall: false };
+
+    const page = mount(machine({ status: { ...offline, state: "connected", latencyMs: 12 } }), {
+      preview: nothing,
+      result: noReinstall,
+    });
+
+    fireEvent.click(restartButton());
+    await settle();
+    await page.finish();
+
+    expect(screen.getByTestId("restart-failed")).not.toBeNull();
+    // Connected host must not show a contradictory Needs attention + Retry now pill.
+    expect(screen.getByTestId("connection-pill").textContent).toContain("Connected");
+    expect(screen.queryByRole("button", { name: "Retry now" })).toBeNull();
+
+    fireEvent.click(
+      within(screen.getByTestId("restart-failed")).getByRole("button", { name: "Dismiss" })
+    );
+    expect(screen.queryByTestId("restart-failed")).toBeNull();
+    expect(restartButton().hasAttribute("disabled")).toBe(false);
+  });
+
+  test("clicking Restart daemon twice while preview is in flight sends only one preview and one restart (07-1)", async () => {
+    const calls: Array<string> = [];
+    const previewResolvers: Array<() => void> = [];
+
+    const bridge: PolarisApi = {
+      request: (method) => {
+        calls.push(method);
+
+        if (method === "machines.restartPreview")
+          return new Promise((resolve) => {
+            // SAFETY: machines.restartPreview resolves to RestartPreviewView.
+            previewResolvers.push(() => resolve({ ok: true, value: nothing } as never));
+          });
+
+        if (method === "machines.restartDaemon") return new Promise(() => undefined);
+
+        const refusal = { ok: false, error: { code: "Unsupported", message: "test" } };
+
+        // SAFETY: a refusal fits every request's result.
+        return Promise.resolve(refusal as never);
+      },
+      subscribe: () => () => undefined,
+      onAppEvent: () => () => undefined,
+    };
+
+    standInBridge(bridge);
+    const store = createStore<AppState>(() => initialState);
+
+    render(
+      <AppProvider
+        value={{
+          connection: {
+            store,
+            openSession: () => () => undefined,
+            setDensity: () => undefined,
+            setAppearance: () => undefined,
+          },
+          navigation: createNavigation({ app: store, storage: null }),
+          commands: createCommandRegistry({ platform: "mac" }),
+        }}
+      >
+        <HostPage machine={machine()} now={Date.now()} onBack={() => undefined} />
+      </AppProvider>
+    );
+
+    fireEvent.click(restartButton());
+    expect(restartButton().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(restartButton());
+
+    expect(calls.filter((c) => c === "machines.restartPreview")).toHaveLength(1);
+    await act(async () => {
+      for (const resolve of previewResolvers) resolve();
+      await Promise.resolve();
+    });
+    expect(calls.filter((c) => c === "machines.restartDaemon")).toHaveLength(1);
+  });
+
+  test("an in-flight restart survives leaving and returning to the host page (07-1)", async () => {
+    const page = mount(machine(), { preview: nothing, result: back });
+
+    fireEvent.click(restartButton());
+    await settle();
+    expect(screen.getByTestId("vitals-restarting")).not.toBeNull();
+
+    // Leave the host page and come back while machines.restartDaemon is still pending.
+    cleanup();
+    const store = createStore<AppState>(() => initialState);
+
+    render(
+      <AppProvider
+        value={{
+          connection: {
+            store,
+            openSession: () => () => undefined,
+            setDensity: () => undefined,
+            setAppearance: () => undefined,
+          },
+          navigation: createNavigation({ app: store, storage: null }),
+          commands: createCommandRegistry({ platform: "mac" }),
+        }}
+      >
+        <HostPage machine={machine()} now={Date.now()} onBack={() => undefined} />
+      </AppProvider>
+    );
+
+    expect(screen.getByTestId("vitals-restarting")).not.toBeNull();
+    expect(restartButton().hasAttribute("disabled")).toBe(true);
+    await page.finish();
+    expect(screen.getByTestId("restart-back")).not.toBeNull();
   });
 });
 
