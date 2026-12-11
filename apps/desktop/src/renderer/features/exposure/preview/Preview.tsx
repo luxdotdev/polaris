@@ -14,6 +14,7 @@ import type { AppState, Connection } from "../../../store/store.ts";
 import { VulnerabilitiesLayer } from "../../vulnerabilities/data/hooks.tsx";
 import { fixtureVulnerabilitiesApi } from "../../vulnerabilities/preview/fixtureApi.ts";
 import { ExposureLayer } from "../data/hooks.tsx";
+import { runProbe } from "../model/probe.ts";
 import { type ExposureView, updateView } from "../model/store.ts";
 import { exposureAppState, HOST, SESSION } from "./appState.ts";
 import { fixtureExposureApi } from "./fixtureApi.ts";
@@ -28,11 +29,13 @@ interface Scene {
   readonly offline?: boolean;
   readonly noSnapshot?: boolean;
   readonly fails?: boolean;
+  /** A Service with a probe out, held by the fixture. */
+  readonly probe?: string;
 }
 
 const SCENES = {
   e1: { view: { route: "GET /admin/exports/:id" } },
-  e4: { view: { route: "GET /admin/exports/:id", probing: ["apps/api"] }, hold: true },
+  e4: { view: { route: "GET /admin/exports/:id" }, hold: true, probe: "apps/api" },
   none: { view: {}, empty: true },
   worker: { view: { service: "apps/worker" } },
   offline: { view: { route: "GET /admin/exports/:id" }, offline: true },
@@ -64,12 +67,11 @@ export const mountExposurePreview = (
 
   const scanned = scene.offline === true ? now - 2 * 3_600_000 : now;
 
-  const baseApi = fixtureExposureApi(
-    snapshot(now, scene.empty === true ? [] : undefined, scanned),
-    {
-      hold: scene.hold === true,
-    }
-  );
+  const shownSnapshot = snapshot(now, scene.empty === true ? [] : undefined, scanned);
+
+  const baseApi = fixtureExposureApi(shownSnapshot, {
+    hold: scene.hold === true,
+  });
 
   const failing: typeof baseApi = {
     ...baseApi,
@@ -109,6 +111,15 @@ export const mountExposurePreview = (
   navigation.actions.selectSession({ hostKey: HOST, sessionId: SESSION });
   navigation.actions.setMode("exposure");
   updateView(at, scene.view);
+  const probed = shownSnapshot.services.find((s) => s.id === scene.probe);
+  const epoch = state.hosts.find((h) => h.key === HOST)?.status.epoch ?? 0;
+
+  if (probed !== undefined)
+    void runProbe(
+      { at, service: probed.id, environment: null, epoch },
+      probed,
+      () => new Promise(() => undefined)
+    );
 
   createRoot(root).render(
     <VulnerabilitiesLayer api={vulnerabilities}>
