@@ -1,7 +1,7 @@
 import "../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../app/slots.tsx";
-import { SessionId, type SessionState } from "@polaris/protocol";
+import { BackgroundTask, SessionId, type SessionState } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
@@ -74,7 +74,11 @@ const mountWithNav = (row: React.ReactNode, ...entries: ReadonlyArray<SessionEnt
     </AppProvider>
   );
 
-  return { navigation, row: () => screen.get().getByText("s").closest("[data-session-row]") };
+  return {
+    navigation,
+    store,
+    row: () => screen.get().getByText("s").closest("[data-session-row]"),
+  };
 };
 
 const mount = (row: React.ReactNode, ...entries: ReadonlyArray<SessionEntry>) =>
@@ -197,6 +201,30 @@ test("a row is the selected one exactly when its session is the one on stage (LA
       const onStage = viewed?.hostKey === "local" && viewed.sessionId === entry.session.id;
 
       expect(row()?.getAttribute("aria-current")).toBe(String(onStage));
+    }
+  );
+});
+
+test("an Idle row waiting on its tasks says so, and in Compact the wait takes the age's place (LA-M3)", () => {
+  const task = new BackgroundTask({ id: "t", kind: "subagent", description: "indexing" });
+  const plain = entryOf("idle", false);
+  const waits = { ...plain, session: { ...plain.session, backgroundTasks: [task] } };
+
+  forEveryCombination(
+    { density: ["calm", "balanced", "compact"], waiting: [false, true] } as const,
+    ({ density, waiting }) => {
+      const entry = waiting ? waits : plain;
+      const { store } = mountWithNav(<SessionRow hostKey="local" entry={entry} now={0} />, entry);
+
+      try {
+        act(() => store.setState({ density }));
+        const meta = screen.get().getByTestId("row-state");
+
+        expect(meta.getAttribute("aria-label")).toBe(waiting ? "waiting" : "idle");
+        expect(meta.textContent === "waiting").toBe(waiting && density === "compact");
+      } finally {
+        cleanup();
+      }
     }
   );
 });

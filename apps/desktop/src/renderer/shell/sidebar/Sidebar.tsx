@@ -30,6 +30,7 @@ import {
   useConstellationCount,
 } from "../../features/sessions/index.ts";
 import { type SidebarView, sessionOrder, workspaceKey } from "../../routes/selection.ts";
+import { stageOf, viewedOf } from "../../routes/stage.ts";
 import {
   activeSessions,
   listedWorkspaces,
@@ -232,7 +233,9 @@ const MachineGroup = ({
   const { toggleFolded } = useShellActions();
   const key = workspaceKey(hostKey, workspace.id);
   const folded = useNav((s) => s.folded[key]);
-  const { sessionId, workspaceId } = useSelection();
+  const selection = useSelection();
+  const { workspaceId } = selection;
+  const viewed = viewedOf(stageOf(selection));
 
   // Pinned and Reviews sessions sit in their own sections above and below the groups.
   const entries = useMemo(
@@ -244,7 +247,7 @@ const MachineGroup = ({
   // Opens for what its rows show: a dismissed or Watch Turn session reads calm here as there.
   const lively = entries.some(
     (e) =>
-      e.session.id === sessionId ||
+      (viewed?.hostKey === hostKey && e.session.id === viewed.sessionId) ||
       !["idle", "dormant"].includes(shownState(rowEntry(e), isDismissed(dismissed, hostKey, e)))
   );
 
