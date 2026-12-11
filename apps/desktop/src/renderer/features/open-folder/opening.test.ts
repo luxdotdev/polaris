@@ -182,7 +182,7 @@ describe("openingMachine graph walk (07-8)", () => {
       failures += 1;
       expect([nextState.value, nextState.context.error]).toEqual([
         "idle",
-        { hostKey: state.context.hostKey, message: event.error },
+        { hostKey: state.context.hostKey ?? "", message: event.error },
       ]);
     }
 

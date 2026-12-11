@@ -13,9 +13,10 @@ import {
   DialogTitle,
   HarnessMark,
 } from "@polaris/ui";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../../shell/hooks.ts";
 import { useAvailability } from "../live.ts";
+import { AvailabilityCheck } from "../model/check.ts";
 import { type HarnessOption, otherCount, reasonLine, STATUS_LABELS } from "../model/options.ts";
 import { SignInTerminal, type SignInTarget } from "./SignInTerminal.tsx";
 
@@ -109,26 +110,72 @@ const Row = ({
   </li>
 );
 
+/** "Check again", and why the last one failed; a reply after it unmounts is dropped. */
+const useCheckAgain = (hostKey: string) => {
+  const { refresh } = useAvailability(hostKey);
+  const [failure, setFailure] = useState<string | null>(null);
+  const live = useRef(true);
+
+  useEffect(() => {
+    live.current = true;
+
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  const run = () => {
+    setFailure(null);
+    void refresh().then((next) => {
+      if (live.current) setFailure(next);
+    });
+  };
+
+  const button = (
+    <Button variant="ghost" size="sm" onClick={run} data-testid="availability-refresh">
+      Check again
+    </Button>
+  );
+
+  const alert =
+    failure === null ? null : (
+      <p className="text-caption text-text-default" role="alert">
+        {`Couldn't check: ${failure}`}
+      </p>
+    );
+
+  return { button, alert };
+};
+
 export const AvailabilityList = ({ hostKey }: { readonly hostKey: string }) => {
-  const { options, loading, refresh } = useAvailability(hostKey);
+  const { options, check } = useAvailability(hostKey);
+  const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
   const signIn = useSignIn(hostKey);
+  const again = useCheckAgain(hostKey);
 
   return (
     <div className="flex flex-col gap-3">
-      {loading ? <p className="text-caption text-text-subtle">Checking harnesses…</p> : null}
+      {AvailabilityCheck.$is("Checking")(check) ? (
+        <p className="text-caption text-text-subtle">Checking harnesses…</p>
+      ) : null}
       <ul className="rounded-card border-hairline flex flex-col border">
         {options.map((option) => (
           <Row key={option.kind} option={option} onSignIn={signIn.begin} />
         ))}
       </ul>
-      <div className="flex items-center gap-2">
-        <p className="text-caption text-text-subtle flex-1">
-          Install or sign in to a harness on this host, then check again.
+      {AvailabilityCheck.$is("CannotCheck")(check) ? (
+        <p className="text-caption text-text-subtle" data-testid="availability-cannot-check">
+          {`Polaris on ${host?.label ?? hostKey} can't check its harnesses now; each one is offered as it may start.`}
         </p>
-        <Button variant="ghost" size="sm" onClick={refresh} data-testid="availability-refresh">
-          Check again
-        </Button>
-      </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <p className="text-caption text-text-subtle flex-1">
+            Install or sign in to a harness on this host, then check again.
+          </p>
+          {again.button}
+        </div>
+      )}
+      {again.alert}
       {signIn.dialog}
     </div>
   );
@@ -230,7 +277,7 @@ export const NotReadyPanel = ({
   readonly onSignIn: (option: HarnessOption) => void;
 }) => {
   const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
-  const { refresh } = useAvailability(hostKey);
+  const again = useCheckAgain(hostKey);
 
   return (
     <div
@@ -264,10 +311,9 @@ export const NotReadyPanel = ({
           </li>
         ))}
       </ul>
-      <div className="border-hairline flex justify-end border-t px-2 py-1.5">
-        <Button variant="ghost" size="sm" onClick={refresh} data-testid="availability-refresh">
-          Check again
-        </Button>
+      <div className="border-hairline flex items-center justify-end gap-2 border-t px-2 py-1.5">
+        {again.alert}
+        {again.button}
       </div>
     </div>
   );

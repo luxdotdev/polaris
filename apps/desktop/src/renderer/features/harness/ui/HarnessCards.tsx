@@ -142,8 +142,6 @@ export interface HarnessChoiceProps {
   readonly value: HarnessChoice | null;
   readonly onChange: (choice: HarnessChoice) => void;
   readonly canFork: boolean;
-  /** The Host's first availability report hasn't arrived; the row reads the Host's check itself. */
-  readonly loading?: boolean;
   readonly onSignIn: (option: HarnessOption) => void;
   /** When each Harness last ran a session here: the most recent ready ones get the cards. */
   readonly lastUsed: LastUsed;

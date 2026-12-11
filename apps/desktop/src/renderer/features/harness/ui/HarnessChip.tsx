@@ -26,6 +26,7 @@ import {
   modelLabel,
   shortlist,
 } from "../model/models.ts";
+import type { AvailabilityCheck } from "../model/check.ts";
 import { modelsViewOf } from "../model/listing.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
 import {
@@ -273,12 +274,18 @@ export const HarnessChip = (props: HarnessChipProps) => {
   );
 };
 
-/** The chip before a Harness is chosen: while the Host is checked, or when none is ready. */
-export const NoHarnessChip = ({ loading }: { readonly loading: boolean }) => (
+const NO_HARNESS: Readonly<Record<AvailabilityCheck["_tag"], string>> = {
+  Checking: "Checking harnesses…",
+  Reported: "No harness ready",
+  CannotCheck: "Can't check harnesses",
+};
+
+/** The chip before a Harness is chosen: while the Host is checked, none is ready, or it can't say. */
+export const NoHarnessChip = ({ check }: { readonly check: AvailabilityCheck }) => (
   <span
     className="rounded-control bg-fill-selected text-caption text-text-subtle inline-flex h-[26px] shrink-0 items-center px-2"
     data-testid="model-picker"
   >
-    {loading ? "Checking harnesses…" : "No harness ready"}
+    {NO_HARNESS[check._tag]}
   </span>
 );

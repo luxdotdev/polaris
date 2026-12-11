@@ -107,7 +107,13 @@ const mount = async () => {
 
   await settle();
 
-  const field = () => screen.getByTestId<HTMLInputElement>("folder-path");
+  const field = () => {
+    const input = screen.getByTestId("folder-path");
+
+    if (!(input instanceof HTMLInputElement)) throw new Error("The path field isn't an input");
+
+    return input;
+  };
 
   const type = (path: string) =>
     settle(() => fireEvent.change(field(), { target: { value: path } }));

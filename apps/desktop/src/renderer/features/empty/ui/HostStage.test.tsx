@@ -3,6 +3,7 @@ import { combinations } from "@polaris/view-state/testing";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import type { Capability } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
@@ -12,6 +13,7 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { polaris, standInBridge } from "../../bridge.ts";
 import { createOnboarding, OnboardingProvider } from "../../onboarding/index.ts";
+import type { AvailabilityReport } from "../../harness/model/options.ts";
 import { HostStage } from "./HostStage.tsx";
 
 afterEach(() => {
@@ -38,11 +40,22 @@ const hostIn = ({ state, info }: Case): HostView => {
   };
 };
 
-const mount = async (host: HostView) => {
+interface Extra {
+  /** Its `harness.availability` answer; the Host is asked only with the capability. */
+  readonly report?: AvailabilityReport;
+  /** The new-session page waits on this Host's home becoming a Workspace. */
+  readonly starting?: boolean;
+}
+
+const mount = async (host: HostView, { report, starting = false }: Extra = {}) => {
   const fake = installFakeBridge();
 
   fake.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
   fake.refuse("onboarding.found", { code: "Unsupported", message: "not in this test" });
+  fake.answer("harness.models", () => new Promise(() => undefined));
+
+  if (report === undefined) fake.answer("harness.availability", () => new Promise(() => undefined));
+  else fake.answerOk("harness.availability", report);
   const store = createStore<AppState>(() => ({ ...initialState, hosts: [host] }));
 
   const connection: Connection = {
@@ -52,13 +65,14 @@ const mount = async (host: HostView) => {
     setAppearance: () => undefined,
   };
 
+  const navigation = createNavigation({ app: store, storage: null });
+
+  if (starting)
+    navigation.store.setState({ pane: "new-session", hostKey: host.key, workspaceId: null });
+
   const screen = render(
     <AppProvider
-      value={{
-        connection,
-        navigation: createNavigation({ app: store, storage: null }),
-        commands: createCommandRegistry({ platform: "mac" }),
-      }}
+      value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
     >
       <OnboardingProvider value={createOnboarding({ api: polaris(), store })}>
         <HostStage hostKey={host.key} />
@@ -66,7 +80,9 @@ const mount = async (host: HostView) => {
     </AppProvider>
   );
 
-  await act(async () => undefined);
+  await act(async () => {
+    await Bun.sleep(5);
+  });
 
   return screen;
 };
@@ -91,4 +107,51 @@ describe("The setup card's rows on a Host with no Workspaces (06-6)", () => {
       expect(screen.queryByText("Once Studio is connected") !== null).toBe(!usable);
     }
   );
+});
+
+const live = (capabilities: ReadonlyArray<Capability>): HostView => {
+  const host = hostIn({ state: "connected", info: true });
+
+  return { ...host, status: { ...host.status, capabilities: [...capabilities] } };
+};
+
+const CODEX_READY: AvailabilityReport = {
+  checkedAt: "2026-12-11T00:00:00.000Z",
+  harnesses: [
+    {
+      harness: "codex",
+      status: "ready",
+      version: "0.52.0",
+      minVersion: "0.40.0",
+      olderThanTested: null,
+      detail: null,
+      signInArgv: null,
+      signInKind: null,
+      permissionModes: ["supervised"],
+    },
+  ],
+};
+
+describe("The setup card's start row on a live Host (06-6)", () => {
+  test("a Daemon that can't report its Harnesses never says none is ready", async () => {
+    const screen = await mount(live(["harness.codex"]));
+
+    expect(screen.queryByText(/No harness is ready/)).toBeNull();
+    expect(screen.queryByText("Polaris on Studio can't check its harnesses")).not.toBeNull();
+  });
+
+  test("a report names the ready Harnesses", async () => {
+    const screen = await mount(live(["harness.codex", "harness.availability"]), {
+      report: CODEX_READY,
+    });
+
+    expect(screen.queryByText("Codex 0.52.0 is ready on Studio")).not.toBeNull();
+  });
+
+  test("while the new-session page waits on it, Start session says it is starting", async () => {
+    const screen = await mount(live(["harness.codex"]), { starting: true });
+    const start = screen.getByTestId("setup-start-session");
+
+    expect([start.textContent, start.hasAttribute("disabled")]).toEqual(["Starting…", true]);
+  });
 });

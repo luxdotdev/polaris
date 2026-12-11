@@ -1,7 +1,7 @@
 import "../../../test/dom.testing.ts";
 import type { Capability } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../../shared/api.ts";
@@ -44,7 +44,7 @@ const NOT_SIGNED_IN: AvailabilityReport = {
 
 /** The row as the new-session page mounts it, reading the Host's availability as it does. */
 const Row = ({ hostKey }: { readonly hostKey: string }) => {
-  const { options, loading } = useAvailability(hostKey);
+  const { options } = useAvailability(hostKey);
 
   return (
     <HarnessChoiceRow
@@ -54,7 +54,6 @@ const Row = ({ hostKey }: { readonly hostKey: string }) => {
       value={null}
       onChange={() => undefined}
       canFork={false}
-      loading={loading}
       onSignIn={() => undefined}
       lastUsed={new Map()}
     />
@@ -105,12 +104,12 @@ const mount = async (
     await Bun.sleep(5);
   });
 
-  return screen;
+  return { screen, bridge };
 };
 
 describe("The new-session Harness cards and 'No harness is ready' (06-13)", () => {
   test("a Daemon that can't report availability offers its drivers, and never says none is ready", async () => {
-    const screen = await mount("connected", DRIVERS, null);
+    const { screen } = await mount("connected", DRIVERS, null);
 
     expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
     expect(screen.queryByTestId("harness-not-ready")).toBeNull();
@@ -118,21 +117,53 @@ describe("The new-session Harness cards and 'No harness is ready' (06-13)", () =
   });
 
   test("a Host that isn't connected never says none is ready on it", async () => {
-    const screen = await mount("reconnecting", [...DRIVERS, "harness.availability"], null);
+    const { screen } = await mount("reconnecting", [...DRIVERS, "harness.availability"], null);
 
     expect(screen.queryByTestId("harness-not-ready")).toBeNull();
   });
 
   test("while the first report is out, the panel waits", async () => {
-    const screen = await mount("connected", [...DRIVERS, "harness.availability"], null);
+    const { screen } = await mount("connected", [...DRIVERS, "harness.availability"], null);
 
     expect(screen.queryByTestId("harness-not-ready")).toBeNull();
   });
 
   test("a report with none ready shows the panel, with Check again", async () => {
-    const screen = await mount("connected", [...DRIVERS, "harness.availability"], NOT_SIGNED_IN);
+    const { screen } = await mount(
+      "connected",
+      [...DRIVERS, "harness.availability"],
+      NOT_SIGNED_IN
+    );
 
     expect(screen.queryByTestId("harness-not-ready")).not.toBeNull();
     expect(screen.queryByTestId("availability-refresh")).not.toBeNull();
+  });
+
+  test("a Daemon that can't report: Other harnesses lists its drivers, with no Check again", async () => {
+    const { screen } = await mount("connected", DRIVERS, null);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("other-harnesses"));
+      await Bun.sleep(5);
+    });
+    expect(screen.queryByTestId("availability-refresh")).toBeNull();
+    expect(screen.getByTestId("availability-cannot-check").textContent).toContain(
+      "can't check its harnesses"
+    );
+  });
+
+  test("a Check again that fails says why, where it was asked", async () => {
+    const { screen, bridge } = await mount(
+      "connected",
+      [...DRIVERS, "harness.availability"],
+      NOT_SIGNED_IN
+    );
+
+    bridge.refuse("harness.availability", { code: "Timeout", message: "No answer from the host" });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("availability-refresh"));
+      await Bun.sleep(5);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("No answer from the host");
   });
 });

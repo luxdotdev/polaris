@@ -14,7 +14,8 @@ import { standInBridge } from "../../bridge.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
 import type { AccessData } from "../model/security.ts";
 import { MODEL_FILTER_KEY, reloadModelFilter } from "../securityFilter.ts";
-import { HarnessChip, type HarnessChipProps } from "./HarnessChip.tsx";
+import { AvailabilityCheck } from "../model/check.ts";
+import { HarnessChip, type HarnessChipProps, NoHarnessChip } from "./HarnessChip.tsx";
 
 beforeEach(() => {
   localStorage.removeItem(MODEL_FILTER_KEY);
@@ -394,4 +395,21 @@ test("a Turn that starts while the card is open keeps its picks from being sent"
   rerender({ modelBlocked: "A Turn is running" });
   open(screen);
   expect(picked).toEqual([]);
+});
+
+test("the chip with no Harness says what the check knows, and 'none ready' only from a report", () => {
+  const said = [
+    AvailabilityCheck.Checking(),
+    AvailabilityCheck.Reported(),
+    AvailabilityCheck.CannotCheck(),
+  ].map((check) => {
+    const view = render(<NoHarnessChip check={check} />);
+    const text = view.getByTestId("model-picker").textContent;
+
+    view.unmount();
+
+    return text;
+  });
+
+  expect(said).toEqual(["Checking harnesses…", "No harness ready", "Can't check harnesses"]);
 });
