@@ -13,6 +13,7 @@ import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationSource } from "../model.ts";
 import { completionView, reportedPrice } from "./model.ts";
 import { Kicker } from "./parts.tsx";
+import { statsShown } from "./statsView.ts";
 import { useConstellationStats } from "./useStats.ts";
 
 export interface CompletionCardProps {
@@ -140,9 +141,9 @@ export const CompletionCardContent = ({
 
 export const CompletionCard = ({ connection, ...props }: CompletionCardProps) => {
   const c = props.source.constellation;
-  const state = useConstellationStats(connection, c.id, c.revision);
+  const view = useConstellationStats(connection, c.id, c.revision);
 
-  return <CompletionCardContent {...props} stats={state.kind === "ready" ? state.stats : null} />;
+  return <CompletionCardContent {...props} stats={statsShown(view)} />;
 };
 
 const useStyles = themedStyles((colours) => ({

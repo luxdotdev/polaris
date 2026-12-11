@@ -9,15 +9,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutAnimation, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "../../app/navigation.tsx";
+import { claimChoices, useKept } from "../../duo/kept.ts";
 import { shortHostName } from "../../home/model/format.ts";
-import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
+import type { HostConnection } from "../../runtime/hostConnection.ts";
 import { useHost, useHostStatus } from "../../runtime/hosts.tsx";
 import { useAfter } from "../../runtime/useAfter.ts";
 import { themedStyles, useReducedMotion } from "../../theme/index.ts";
 import { ThreadScreen } from "../../thread/index.ts";
 import { elapsed } from "../copy.ts";
+import { ConstellationShown, constellationShownOf, shownConnection } from "../feed.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
-import { CompletionCardContent, reportedPrice, useConstellationStats } from "../stats/index.ts";
+import {
+  CompletionCardContent,
+  reportedPrice,
+  statsShown,
+  useConstellationStats,
+} from "../stats/index.ts";
 import { useConstellation } from "../useConstellation.ts";
 import { useVerdicts } from "../useVerdicts.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
@@ -54,14 +61,6 @@ const useThrottled = <T,>(value: T, now: number): T => {
   return held;
 };
 
-const awayLine = (status: HostStatus): string | null => {
-  if (status.state === "connected") return null;
-
-  if (status.state === "offline") return "The host is offline";
-
-  return status.state === "needs-attention" ? "The host needs attention" : "Reconnecting…";
-};
-
 /** The stats chip's reading: how long the constellation has run, stopping once it completes. */
 const runTime = (source: ConstellationSource, now: number): string => {
   const c = source.constellation;
@@ -96,6 +95,8 @@ export interface ChartedThreadProps {
   readonly connection: HostConnection;
   readonly constellationId: string;
   readonly source: ConstellationSource;
+  /** The Host is away and this is the last of the constellation: says so above the chart. */
+  readonly stale?: string | null;
   readonly onBack: (() => void) | undefined;
 }
 
@@ -104,6 +105,7 @@ export const ChartedThread = ({
   connection,
   constellationId,
   source,
+  stale = null,
   onBack,
 }: ChartedThreadProps) => {
   const styles = useStyles();
@@ -113,13 +115,14 @@ export const ChartedThread = ({
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [lastClaim, setLastClaim] = useState<string | null>(null);
+  const [choices, setChoice] = useKept(claimChoices);
   const view = useMemo(() => constellationView(source, now, opened), [source, now, opened]);
   const chart = useMemo(() => starChartOf(source), [source]);
   const notice = useMemo(() => claimNotice(source, chart, now), [source, chart, now]);
   const c = source.constellation;
   const statsRevision = useThrottled(c.revision, now);
   const stats = useConstellationStats(connection, constellationId, statsRevision);
-  const read = stats.kind === "ready" ? stats.stats : null;
+  const read = statsShown(stats);
   const { collapsed, onScrollOffset } = useCollapse();
 
   const close = () => setSheet(null);
@@ -165,6 +168,8 @@ export const ChartedThread = ({
     chart,
     stats,
     lastClaim,
+    choices,
+    setChoice,
   };
 
   return (
@@ -175,15 +180,18 @@ export const ChartedThread = ({
         onBack={onBack ?? (() => undefined)}
         onScrollOffset={onScrollOffset}
         belowHeader={
-          <ChartPanel
-            chart={chart}
-            collapsed={collapsed}
-            stats={chipReading(runTime(source, now), read, reportedPrice)}
-            selectedTaskId={selected}
-            onPressTask={openTask}
-            onOpenStats={() => setSheet({ kind: "stats" })}
-            onViewAll={() => setSheet({ kind: "tasks" })}
-          />
+          <>
+            {stale === null ? null : <Text style={styles.stale}>{stale}</Text>}
+            <ChartPanel
+              chart={chart}
+              collapsed={collapsed}
+              stats={chipReading(runTime(source, now), read, reportedPrice)}
+              selectedTaskId={selected}
+              onPressTask={openTask}
+              onOpenStats={() => setSheet({ kind: "stats" })}
+              onViewAll={() => setSheet({ kind: "tasks" })}
+            />
+          </>
         }
         aboveComposer={
           notice === null ? undefined : <ClaimNotice notice={notice} onOpen={openClaim} />
@@ -242,24 +250,32 @@ const Live = ({
   readonly onBack: (() => void) | undefined;
 }) => {
   const status = useHostStatus(connection);
-  const feed = useConstellation(connection, constellationId);
+  const watch = useConstellation(connection, constellationId);
   // Brief reconnects (the app coming back, a network change) stay quiet.
   const away = useAfter(status.state !== "connected");
-  const shown: HostStatus = away ? status : { ...status, state: "connected" };
 
-  if (feed.kind === "failed") return <Waiting text={feed.message} />;
-
-  if (feed.kind !== "live")
-    return <Waiting text={awayLine(shown) ?? "Loading the constellation…"} />;
-
-  return (
-    <ChartedThread
-      connection={connection}
-      constellationId={constellationId}
-      source={feed.source}
-      onBack={onBack}
-    />
+  const shown = constellationShownOf(
+    watch,
+    { constellationId, epoch: status.epoch },
+    shownConnection(status.state, away)
   );
+
+  return ConstellationShown.$match(shown, {
+    Loading: () => <Waiting text="Loading the constellation…" />,
+    Waiting: ({ line }) => <Waiting text={line} />,
+    Refused: ({ message }) => <Waiting text={message} />,
+    // Keyed, so one constellation's open sheet and groups never carry over to another.
+    Live: ({ followed, stale }) => (
+      <ChartedThread
+        key={constellationId}
+        connection={connection}
+        constellationId={constellationId}
+        source={followed.source}
+        stale={stale}
+        onBack={onBack}
+      />
+    ),
+  });
 };
 
 const Waiting = ({ text }: { readonly text: string }) => {
@@ -296,4 +312,10 @@ const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, backgroundColor: colours.ground },
   meta: { ...mobileType.footnote, padding: 20, color: colours.textSubtle },
   latest: { paddingHorizontal: 4, paddingVertical: 8 },
+  stale: {
+    ...mobileType.footnote,
+    paddingHorizontal: 20,
+    paddingBottom: 6,
+    color: colours.textSubtle,
+  },
 }));
