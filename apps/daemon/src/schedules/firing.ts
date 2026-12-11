@@ -78,14 +78,23 @@ export const sessionIdOf = (firing: Firing): SessionId => {
   );
 };
 
-/** The previous firing's session still has a Turn in flight. */
+/**
+ * A session this Schedule started still has a Turn in flight. Read from the sessions' Starter,
+ * not the last outcome, so a skip in between doesn't hide the session still Working.
+ */
 const overlaps = (model: ReadModel, schedule: Schedule): boolean => {
-  const outcome = schedule.lastFiring?.outcome;
+  for (const record of model.sessions.values()) {
+    const { starter } = record.session;
 
-  if (!Predicate.isTagged(outcome, "Fired")) return false;
-  const record = model.sessions.get(outcome.sessionId);
+    if (
+      Predicate.isTagged(starter, "Schedule") &&
+      starter.scheduleId === schedule.id &&
+      workingTurn(record) !== undefined
+    )
+      return true;
+  }
 
-  return record !== undefined && workingTurn(record) !== undefined;
+  return false;
 };
 
 const targetGone = (model: ReadModel, schedule: Schedule): string | null =>
@@ -118,12 +127,16 @@ export const preflight = (model: ReadModel, firing: Firing): FiringOutcome | nul
 
 const compact = (millis: number) => iso(millis).replace(/[-:]/g, "").slice(0, 13);
 
+/** A new Worktree's branch: its time, and its command id so only a retry reuses it. */
+export const branchOf = (firing: Firing): string =>
+  `schedule/${firing.schedule.shortId}-${compact(firing.scheduledFor)}-${digest(commandIdOf(firing)).slice(0, 8)}`;
+
 const placementOf = (start: ScheduleStartOptions, firing: Firing): SessionPlacement =>
   Match.valueTags(start.placement, {
     InPlace: () => SessionPlacement.cases.InPlace.make({}),
     NewWorktree: ({ baseRef }) =>
       SessionPlacement.cases.NewWorktree.make({
-        branch: `schedule/${firing.schedule.shortId}-${compact(firing.scheduledFor)}`,
+        branch: branchOf(firing),
         baseRef,
       }),
     ExistingWorktree: ({ path }) => SessionPlacement.cases.ExistingWorktree.make({ path }),

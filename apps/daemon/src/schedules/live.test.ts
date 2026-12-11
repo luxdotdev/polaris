@@ -6,11 +6,13 @@ import {
   type Schedule,
   ScheduleFiringOutcome,
   type ScheduleId,
+  ScheduleLimit,
+  SchedulePlacement,
   ScheduleRule,
   ScheduleTarget,
   SessionId,
 } from "@polaris/protocol";
-import { Duration, Effect, Exit, Predicate } from "effect";
+import { Duration, Effect, Exit, Layer, Predicate } from "effect";
 import { makeFakeDriver, makeFakes, waitFor, waitUntil } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import {
@@ -21,6 +23,7 @@ import {
   dispatch,
   endTurn,
   firedAt,
+  NEW_SESSION,
   nextTurn,
   permissivePolicy,
   registerWorkspace,
@@ -261,7 +264,7 @@ describe("times missed while the Daemon was down", () => {
 });
 
 describe("firings that can't run", () => {
-  test("the previous firing's session still Working: the occurrence is skipped, the next fires", async () => {
+  test("the previous firing's session still Working: each occurrence is skipped until it ends", async () => {
     const f = fixture();
     await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
     await run(
@@ -276,15 +279,19 @@ describe("firings that can't run", () => {
 
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
 
-        yield* f.clock.setTime(at("2026-12-10T17:00:00Z"));
-        const skipped = yield* firedAt(input.scheduleId, "2026-12-10T17:00:00.000Z");
-        expect(outcomeOf(skipped)).toEqual(
-          ScheduleFiringOutcome.cases.Skipped.make({ reason: "overlap" })
-        );
+        // Two skips in a row: the second still sees the first session Working.
+        for (const hour of ["17", "18"]) {
+          yield* f.clock.setTime(at(`2026-12-10T${hour}:00:00Z`));
+          const skipped = yield* firedAt(input.scheduleId, `2026-12-10T${hour}:00:00.000Z`);
+          expect(outcomeOf(skipped)).toEqual(
+            ScheduleFiringOutcome.cases.Skipped.make({ reason: "overlap" })
+          );
+          expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
+        }
 
         yield* endTurn(f.driver, sessionId);
-        yield* f.clock.setTime(at("2026-12-10T18:00:00Z"));
-        const again = yield* firedAt(input.scheduleId, "2026-12-10T18:00:00.000Z");
+        yield* f.clock.setTime(at("2026-12-10T19:00:00Z"));
+        const again = yield* firedAt(input.scheduleId, "2026-12-10T19:00:00.000Z");
         expect(again.lastFiring?.outcome._tag).toBe("Fired");
         expect(yield* startedBy(input.scheduleId)).toHaveLength(2);
       })
@@ -454,6 +461,33 @@ describe("a caller's command id", () => {
     );
   });
 
+  test("two runs in one minute into new Worktrees each get their own branch", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const input = scheduleInput(yield* registerWorkspace, {
+          rule: cron("0 9 * * *"),
+          target: ScheduleTarget.cases.NewSession.make({
+            start: {
+              ...NEW_SESSION.start,
+              placement: SchedulePlacement.cases.NewWorktree.make({ baseRef: null }),
+            },
+          }),
+        });
+
+        yield* create(input);
+        const first = yield* runNow(input.scheduleId, command());
+        const second = yield* runNow(input.scheduleId, command());
+        expect([outcomeOf(first)?._tag, outcomeOf(second)?._tag]).toEqual(["Fired", "Fired"]);
+        const sessions = yield* startedBy(input.scheduleId);
+        const branches = new Set(sessions.map(({ session }) => session.cwd));
+        expect(branches.size).toBe(2);
+      })
+    );
+  });
+
   test("run now with the same id after a restart replays it: no second firing", async () => {
     const f = fixture();
     const once = command();
@@ -561,6 +595,84 @@ describe("Schedules with nothing left to fire", () => {
         expect(refused).toMatchObject({ field: "end" });
         expect(Predicate.isTagged(refused, "ScheduleTimeInvalid")).toBe(true);
         expect((yield* model).schedules?.schedules.get(input.scheduleId)?.state).toBe("paused");
+      })
+    );
+  });
+});
+
+describe("an edit keeps an active Schedule's invariants", () => {
+  test("a new time with nothing past the floor after its last firing is refused", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const schedules = yield* Schedules;
+        const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 * * * *") });
+        yield* create(input);
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        yield* f.clock.setTime(at("2026-12-10T16:01:00Z"));
+
+        // 16:02 is still to come, but inside the 5 minutes after the 16:00 firing.
+        const refused = yield* Effect.flip(
+          schedules.change(
+            input.scheduleId,
+            { rule: cron("2 16 * * *"), endsAt: "2026-12-10T16:30:00.000Z" },
+            userActor,
+            command()
+          )
+        );
+
+        expect(Predicate.isTagged(refused, "ScheduleTimeInvalid")).toBe(true);
+        expect(refused).toMatchObject({ field: "end" });
+        const kept = (yield* model).schedules!.schedules.get(input.scheduleId)!;
+        expect(kept).toMatchObject({ state: "active", nextFiringAt: "2026-12-10T17:00:00.000Z" });
+      })
+    );
+  });
+
+  test("a new time that reopens a done Schedule is held to the agent limit", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+
+    const policy = Layer.effect(
+      ScheduleAuthorityPolicy,
+      Effect.map(ScheduleAuthorityPolicy, (open) =>
+        ScheduleAuthorityPolicy.of({
+          ...open,
+          limitAtCommit: (_model, _owner, action) =>
+            action === "resume" ? new ScheduleLimit({ limit: 1 }) : null,
+        })
+      )
+    ).pipe(Layer.provide(permissivePolicy()));
+
+    await run(
+      daemon({ ...f, policy }),
+      Effect.gen(function* () {
+        const schedules = yield* Schedules;
+
+        const input = scheduleInput(yield* registerWorkspace, {
+          rule: ScheduleRule.cases.Once.make({ at: "2026-12-10T16:00:00.000Z" }),
+        });
+
+        yield* create(input);
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+
+        const refused = yield* Effect.flip(
+          schedules.change(
+            input.scheduleId,
+            { rule: ScheduleRule.cases.Once.make({ at: "2026-12-11T16:00:00.000Z" }) },
+            userActor,
+            command()
+          )
+        );
+
+        expect(Predicate.isTagged(refused, "NotGranted")).toBe(true);
+        expect(refused.message).toContain("1 active Schedules");
+        const kept = (yield* model).schedules!.schedules.get(input.scheduleId)!;
+        expect(kept).toMatchObject({ state: "done", nextFiringAt: null });
       })
     );
   });

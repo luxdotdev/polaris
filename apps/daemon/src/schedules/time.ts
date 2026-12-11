@@ -153,6 +153,13 @@ export const noTimeLeft = ({ rule, endsAt }: Pick<RuleInput, "rule" | "endsAt">)
     "It has no time left to fire. Change its time, then resume it."
   );
 
+/** An edit to an active Schedule leaving it no time past the 5-minute floor after its last firing. */
+export const noTimeAfterFloor = ({ rule, endsAt }: Pick<RuleInput, "rule" | "endsAt">) =>
+  invalid(
+    endsAt !== null ? "end" : Predicate.isTagged(rule, "Once") ? "at" : "cron",
+    `It names no time left to fire at least ${SCHEDULE_MIN_INTERVAL_MINUTES} minutes after its last firing.`
+  );
+
 /** Why a rule can't be saved at `now`, or null: the time, the end, and the 5-minute floor. */
 export const ruleRefusal = (
   input: RuleInput,

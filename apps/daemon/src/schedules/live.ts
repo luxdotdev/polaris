@@ -30,7 +30,7 @@ import { dispatchFiring, type Firing, outcomeEvents, preflight, requestReceipt }
 import { emptySchedules, patchSchedule } from "./fold.ts";
 import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
-import { iso, noTimeLeft, ruleRefusal } from "./time.ts";
+import { iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
 
 const bookOf = (model: ReadModel) => model.schedules ?? emptySchedules;
@@ -334,30 +334,43 @@ const make = Effect.gen(function* () {
 
     if (refusal !== null) return yield* refusal;
 
-    const written = yield* write<ScheduleUnknown>(request, (model, refuse) => {
-      const current = bookOf(model).schedules.get(before.id);
+    const written = yield* write<ScheduleUnknown | ScheduleTimeInvalid | NotGranted>(
+      request,
+      (model, refuse) => {
+        const current = bookOf(model).schedules.get(before.id);
 
-      if (current === undefined) return refuse(new ScheduleUnknown({ id: ref }));
-      const next = timed ? nextAfter({ ...fields, lastFiring: current.lastFiring }, at) : null;
-      const reopened = timed && current.state === "done" && next !== null;
-      const state = reopened ? "active" : current.state;
+        if (current === undefined) return refuse(new ScheduleUnknown({ id: ref }));
+        const next = timed ? nextAfter({ ...fields, lastFiring: current.lastFiring }, at) : null;
 
-      return [
-        DomainEvent.cases.ScheduleChanged.make({
-          schedule: patchSchedule(current, {
-            ...edit,
-            ...fields,
-            state,
-            nextFiringAt:
-              timed && state === "active"
-                ? next === null
-                  ? null
-                  : iso(next)
-                : current.nextFiringAt,
+        // An active Schedule always has a next firing, the floor after its last one applied.
+        if (timed && current.state === "active" && next === null)
+          return refuse(noTimeAfterFloor(fields));
+        const reopened = timed && current.state === "done" && next !== null;
+        const limit = reopened ? policy.limitAtCommit(model, current, "resume") : null;
+
+        if (limit !== null)
+          return refuse(
+            new NotGranted({ what: "schedules.change", needed: null, reason: limit.message })
+          );
+        const state = reopened ? "active" : current.state;
+
+        return [
+          DomainEvent.cases.ScheduleChanged.make({
+            schedule: patchSchedule(current, {
+              ...edit,
+              ...fields,
+              state,
+              nextFiringAt:
+                timed && state === "active"
+                  ? next === null
+                    ? null
+                    : iso(next)
+                  : current.nextFiringAt,
+            }),
           }),
-        }),
-      ];
-    });
+        ];
+      }
+    );
 
     if (written.refused !== undefined) return yield* written.refused;
 
