@@ -44,8 +44,8 @@ const shown = (item: CommandView) => {
     live: () => row.querySelector("canvas") !== null,
     failed: () => row.querySelector(".text-failed") !== null,
     check: () => row.querySelector("svg.text-text-subtle") !== null,
-    /** The declined mark: neutral, faint. */
-    declined: () => row.querySelector("svg.text-text-faint") !== null,
+    /** The declined mark, first on the line: neutral, faint. */
+    declined: () => row.querySelector("button > svg:first-child.text-text-faint") !== null,
   };
 };
 
