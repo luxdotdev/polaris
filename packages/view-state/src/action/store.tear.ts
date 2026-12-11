@@ -1,6 +1,7 @@
 /**
  * The keyed action store under interleavings: two submits in one round, replies in any order,
- * views unmounting between a send and its reply, and records forgotten mid-flight.
+ * views unmounting between a send and its reply, records forgotten mid-flight, records re-keyed
+ * mid-flight (a saved Request), and settled records forgotten in bulk.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { Option } from "effect";
@@ -12,7 +13,7 @@ type Key = (typeof KEYS)[number];
 
 interface Call {
   readonly id: number;
-  readonly key: Key;
+  key: Key;
   readonly resolve: (outcome: Outcome<string, string>) => void;
   readonly done: Promise<unknown>;
   /** Its record was forgotten before it answered. */
@@ -37,7 +38,9 @@ type Act =
   | { readonly op: "mount"; readonly key: Key }
   | { readonly op: "unmount"; readonly key: Key }
   | { readonly op: "reset"; readonly key: Key }
-  | { readonly op: "forget"; readonly key: Key };
+  | { readonly op: "forget"; readonly key: Key }
+  | { readonly op: "rekey"; readonly from: Key; readonly to: Key }
+  | { readonly op: "forgetSettled" };
 
 type Reply =
   | { readonly kind: "submitted"; readonly key: Key; readonly call: number | null }
@@ -49,6 +52,8 @@ type Reply =
       /** What `run` resolved to: `Some` (the store kept the reply) or `None`. */
       readonly kept: boolean;
     }
+  /** The keys that weren't pending when the bulk forget ran, as the store showed them. */
+  | { readonly kind: "forgotSettled"; readonly settled: ReadonlyArray<Key> }
   | { readonly kind: "other"; readonly act: Act };
 
 interface Snap {
@@ -99,6 +104,7 @@ const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
 
   return {
     kind: "answered",
+    // Read after the reply: a rekey meanwhile moved the call to its record's new key.
     key: call.key,
     call: call.id,
     ok,
@@ -124,6 +130,25 @@ const unmount = (app: App, key: Key) => {
   app.views.delete(key);
 };
 
+const rekey = (app: App, from: Key, to: Key) => {
+  app.store.rekey(from, to);
+
+  if (from === to) return;
+
+  for (const call of app.calls) {
+    if (call.key === to) call.orphan = true;
+    else if (call.key === from) call.key = to;
+  }
+};
+
+const forgetSettled = (app: App): Reply => {
+  const settled = KEYS.filter((key) => app.store.get(key).value !== "pending");
+
+  app.store.forgetSettled();
+
+  return { kind: "forgotSettled", settled };
+};
+
 const storeHost = host<App, Act, Reply, Snap>({
   open: () => ({
     store: createActionStore<string, string>({ defect: String }),
@@ -146,6 +171,11 @@ const storeHost = host<App, Act, Reply, Snap>({
       case "reset":
         app.store.reset(a.key);
         break;
+      case "rekey":
+        rekey(app, a.from, a.to);
+        break;
+      case "forgetSettled":
+        return forgetSettled(app);
       case "forget":
         app.store.forget(a.key);
 
@@ -185,6 +215,10 @@ interface Round {
   submits: number;
   ran: number;
   forgot: boolean;
+  /** A rekey from or to this key ran this round. */
+  moved: boolean;
+  /** The bulk forget dropped this key while the model still had it pending on this call. */
+  droppedOnReply: number | null;
 }
 
 interface State {
@@ -208,6 +242,8 @@ const roundOf = (state: State, key: Key): Round =>
     submits: 0,
     ran: 0,
     forgot: false,
+    moved: false,
+    droppedOnReply: null,
   });
 
 /** A submit keeps the last answer and waits on its own call. */
@@ -217,21 +253,60 @@ const applySubmitted = (state: State, r: Extract<Reply, { kind: "submitted" }>) 
   state.records[r.key] = { ...state.records[r.key], state: "pending", live: r.call, error: null };
 };
 
+/** Whether a forget or rekey this round touched `key`, so it may land on either side of a reply. */
+const raced = (state: State, key: Key | undefined) => {
+  const round = key === undefined ? undefined : state.round[key];
+
+  return round !== undefined && (round.forgot || round.moved || round.droppedOnReply !== null);
+};
+
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
-  const record = state.records[r.key];
-  const counts = record.live === r.call;
+  // The record waiting on this call, wherever a rekey moved it; none if it was dropped.
+  const key = KEYS.find((k) => state.records[k].live === r.call);
 
-  // A forget racing this reply in the round may land on either side of it.
-  if (state.round[r.key]?.forgot !== true)
-    expect(r.kept, `run-answers-only-a-kept-reply:${r.key}`).toEqual(counts);
+  if (!raced(state, r.key) && !raced(state, key))
+    expect(r.kept, `run-answers-only-a-kept-reply:${r.key}`).toEqual(key !== undefined);
 
-  if (!counts) return;
-  state.records[r.key] = r.ok
+  if (key === undefined) return;
+  const record = state.records[key];
+
+  // The bulk forget ran after this reply landed in the store: the record ends up forgotten.
+  if (state.round[key]?.droppedOnReply === r.call) {
+    state.records[key] = idle();
+
+    return;
+  }
+
+  state.records[key] = r.ok
     ? { state: "done", live: null, value: `sent ${r.call}`, error: null }
     : { state: "failed", live: null, value: record.value, error: `refused ${r.call}` };
 };
 
+const applyRekey = (state: State, from: Key, to: Key) => {
+  if (from === to) return;
+  state.records[to] = state.records[from];
+  state.records[from] = idle();
+};
+
+/**
+ * The model decides what a bulk forget drops: every settled record. One still pending in the
+ * model may read as settled only when its reply raced the forget in this round.
+ */
+const applyForgotSettled = (state: State, settled: ReadonlyArray<Key>) => {
+  for (const key of KEYS) {
+    const record = state.records[key];
+    const seenSettled = settled.includes(key);
+
+    if (record.state !== "pending") {
+      expect(seenSettled, `forget-settled-drops-every-settled-record:${key}`).toEqual(true);
+      state.records[key] = idle();
+    } else if (seenSettled) roundOf(state, key).droppedOnReply = record.live;
+  }
+};
+
 const applyOther = (state: State, a: Act) => {
+  if (a.op === "rekey") applyRekey(state, a.from, a.to);
+
   if (a.op === "forget") state.records[a.key] = idle();
 
   if (a.op === "reset" && state.records[a.key].state !== "pending") state.records[a.key] = idle();
@@ -252,7 +327,10 @@ export default test<Act, State, { store: typeof storeHost }>({
       choice<Act>({ op: "unmount", key }, 2),
       choice<Act>({ op: "reset", key }),
       choice<Act>({ op: "forget", key }),
+      ...KEYS.flatMap((to) => (to === key ? [] : [choice<Act>({ op: "rekey", from: key, to })])),
     ]);
+
+    out.push(choice<Act>({ op: "forgetSettled" }));
 
     for (let index = 0; index < snap.inFlight.length; index++) {
       out.push(choice<Act>({ op: "answer", index, ok: true }, 3));
@@ -268,6 +346,12 @@ export default test<Act, State, { store: typeof storeHost }>({
     if (a.op === "submit") roundOf(w.state, a.key).submits++;
 
     if (a.op === "forget") roundOf(w.state, a.key).forgot = true;
+
+    if (a.op === "rekey") {
+      roundOf(w.state, a.from).moved = true;
+      roundOf(w.state, a.to).moved = true;
+    }
+
     w.hosts.store.send(a);
   },
   reply(w, _sent, raw) {
@@ -276,6 +360,7 @@ export default test<Act, State, { store: typeof storeHost }>({
 
     if (r.kind === "submitted") applySubmitted(w.state, r);
     else if (r.kind === "answered") applyAnswered(w.state, r);
+    else if (r.kind === "forgotSettled") applyForgotSettled(w.state, r.settled);
     else applyOther(w.state, r.act);
   },
   check(w) {
@@ -284,7 +369,7 @@ export default test<Act, State, { store: typeof storeHost }>({
     for (const key of KEYS) {
       const round = w.state.roundStep === w.step ? w.state.round[key] : undefined;
 
-      if (round !== undefined && round.free && round.submits > 0)
+      if (round !== undefined && round.free && !round.moved && round.submits > 0)
         expect(round.ran, `a-submit-on-a-free-record-runs:${key}`).toEqual(1);
     }
 
