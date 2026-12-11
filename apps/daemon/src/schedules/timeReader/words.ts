@@ -4,7 +4,7 @@
  */
 import { ScheduleRule, type ScheduleTimeZone, type Timestamp } from "@polaris/protocol";
 import { Option } from "effect";
-import { partsIn, wallClock } from "./rule.ts";
+import { partsIn, tomorrowIn, wallClock } from "./rule.ts";
 
 const DAY_NAMES = new Map(
   Object.entries({
@@ -90,8 +90,7 @@ const dayForm = (text: string, zone: ScheduleTimeZone, now: Timestamp) => {
   const time = match === null ? null : clockTime(match[2]!);
 
   if (match === null || time === null) return Option.none();
-  const ahead = match[1] === "tomorrow" ? 86_400_000 : 0;
-  const day = partsIn(zone, new Date(Date.parse(now) + ahead).toISOString());
+  const day = match[1] === "tomorrow" ? tomorrowIn(zone, now) : partsIn(zone, now);
 
   return once(wallClock(zone, { year: day.year, month: day.month, day: day.day, ...time }));
 };

@@ -163,6 +163,27 @@ test("a past one-off is unreadable", async () => {
   expect(await read("a minute ago", { backend })).toEqual(unreadable);
 });
 
+test("a repeat under 5 elapsed minutes across New York's spring-forward is refused as too often", async () => {
+  const { backend } = fakeBackend(
+    new Map([[CODEX, { kind: "repeat", cron: "0,59 1,3 * * *", at: null }]])
+  );
+
+  // 01:59 EST then 03:00 EDT on Mar 14 2027: one elapsed minute apart.
+  expect(await refusal("at 1:00, 1:59, 3:00 and 3:59", { backend })).toEqual(
+    new ScheduleTooOften({ minimumMinutes: 5 })
+  );
+});
+
+test.each([
+  ["a local time the spring-forward skips", "2027-03-14T02:30"],
+  ["a local time the fall-back repeats", "2027-11-07T01:30"],
+  ["February 30", "2027-02-30T09:00"],
+])("%s is unreadable, never shifted to another time", async (_, at) => {
+  const { backend } = fakeBackend(new Map([[CODEX, { kind: "once", at, cron: null }]]));
+
+  expect(await read("that odd time", { backend })).toEqual(unreadable);
+});
+
 test("fallback order: the Setting's choice, then Suggested Reply's picks, skipping failures", async () => {
   const { backend, asked } = fakeBackend(
     new Map([[CLAUDE, { kind: "once", at: "2026-12-11T08:00", cron: null }]])

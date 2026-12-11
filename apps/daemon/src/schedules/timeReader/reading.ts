@@ -4,7 +4,7 @@
  */
 import type { ScheduleRule, ScheduleTimeZone, Timestamp } from "@polaris/protocol";
 import { Cron, Match } from "effect";
-import { partsIn } from "./rule.ts";
+import { partsIn, tomorrowIn } from "./rule.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -42,7 +42,7 @@ const same = (a: { year: number; month: number; day: number }, b: typeof a) =>
 const dayLabel = (zone: ScheduleTimeZone, at: Timestamp, now: Timestamp) => {
   const day = partsIn(zone, at);
   const today = partsIn(zone, now);
-  const tomorrow = partsIn(zone, new Date(Date.parse(now) + 86_400_000).toISOString());
+  const tomorrow = tomorrowIn(zone, now);
 
   if (same(day, today)) return "today";
 

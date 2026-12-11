@@ -86,3 +86,21 @@ describe("readRule on the words' rule", () => {
     );
   });
 });
+
+describe("tomorrow is the next calendar day in the zone, across an offset change", () => {
+  test.each([
+    // Mar 7 2026 23:30 EST; Mar 8 is 23 hours long.
+    ["2026-03-08T04:30:00.000Z", "2026-03-08T13:00:00.000Z", "Tomorrow at 09:00 · New York time"],
+    // Nov 1 2026 00:30 EDT; Nov 1 is 25 hours long.
+    ["2026-11-01T04:30:00.000Z", "2026-11-02T14:00:00.000Z", "Tomorrow at 09:00 · New York time"],
+  ])("from %p, tomorrow 9:00 is %p", async (from: Timestamp, at, reading) => {
+    expect(Option.getOrNull(readWords("tomorrow 9:00", zone, from))).toEqual(once(at));
+    expect(await Effect.runPromise(readRule(once(at), zone, from))).toMatchObject({ reading });
+  });
+
+  test("tomorrow at a time the spring-forward skips is left unread, not moved to 03:30", () => {
+    expect(Option.getOrNull(readWords("tomorrow at 2:30", zone, "2026-03-07T15:00:00.000Z"))).toBe(
+      null
+    );
+  });
+});

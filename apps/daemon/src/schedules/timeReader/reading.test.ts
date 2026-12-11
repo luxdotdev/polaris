@@ -66,6 +66,19 @@ describe("the 5-minute floor", () => {
     expect(firesTooOften(Cron.parseUnsafe(expression))).toBe(expected);
   });
 
+  test.each([
+    ["America/New_York", "too-often"],
+    ["UTC", "2026-12-11T01:00:00.000Z"],
+  ])("0,59 1,3 * * * in %p: under the floor only across the offset change", (where, expected) => {
+    const checked = checkRule(
+      ScheduleRule.cases.Cron.make({ expression: "0,59 1,3 * * *" }),
+      where,
+      now
+    );
+
+    expect(checked === "too-often" || checked === "past" ? checked : checked.next).toBe(expected);
+  });
+
   test("a cron that never matches has no next firing", () => {
     expect(checkRule(ScheduleRule.cases.Cron.make({ expression: "0 9 30 2 *" }), zone, now)).toBe(
       "past"
