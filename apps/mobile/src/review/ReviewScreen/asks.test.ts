@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type SessionStreamItem, TurnItem } from "@polaris/protocol";
+import { SessionStreamItem, TurnId, TurnItem } from "@polaris/protocol";
 import { ResourceView } from "@polaris/view-state";
 import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
 import { Option } from "effect";
@@ -52,7 +52,25 @@ const snapshotIn = (status: "sending" | "sent" | "answered" | "failed") => {
   return found;
 };
 
-const withTurn = applySessionItem(null, snapshot([{ turn: turn(1, { status: "working" }) }]));
+const reading = TurnItem.cases.ToolCall.make({
+  id: "c-1",
+  startedAt: at,
+  name: "Read",
+  kind: "read",
+  title: "Read deploy/prototype.yml",
+  input: {},
+  output: null,
+  status: "running",
+});
+
+const withTurn = applySessionItem(
+  applySessionItem(null, snapshot([{ turn: turn(1, { status: "working" }) }])),
+  SessionStreamItem.cases.ItemProgress.make({
+    turnId: TurnId.make("t-1"),
+    item: reading,
+    subagentId: null,
+  })
+);
 
 const SESSIONS = {
   none: null,
@@ -83,6 +101,9 @@ describe("what a question shows (19-5)", () => {
         const answer = askAnswerOf(snapshotIn(status), SESSIONS[session]);
 
         expect(answer.kind === "away").toBe(status === "sent" && session === "away");
+        expect(answer.kind === "thinking" ? answer.step : null).toBe(
+          status === "sent" && session === "readyWithTurn" ? "Read deploy/prototype.yml" : null
+        );
         expect(answer.kind === "answered").toBe(status === "answered");
         expect(answer.kind === "failed").toBe(
           status === "failed" ||
