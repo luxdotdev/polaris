@@ -11,16 +11,17 @@ import { SentAttachments } from "../../attachments/index.ts";
 import { dispatch, refusalText } from "../dispatch.ts";
 import { isTurnPrompt } from "../model/polarisCard.ts";
 import { steerOutgoing } from "../model/outbox.ts";
-import { deliver, useSettle } from "../outbox.ts";
+import { holdOutbox, sendSteer } from "../outboxRunner.ts";
+import { useConnection } from "../../../shell/hooks.ts";
 import {
   claimFailed,
   dropOutgoing,
   patchOutgoing,
-  patchSessionUi,
   type StagedAttachment,
   uiKey,
   useSessionUi,
 } from "../state.ts";
+import { useEffect } from "react";
 import { restoreSubagentDraft, subagentDraftKey } from "../subagentDrafts.ts";
 import type { UserItem } from "./entries.tsx";
 import { OutgoingMessage, Steered } from "./outgoing.tsx";
@@ -59,33 +60,38 @@ export const useSubagentSteers = ({
   const where: SentWhere = { hostKey, harness, cwd: model.session?.cwd ?? "" };
   const steers = outbox.filter((entry) => entry.kind === "steer");
 
-  useSettle(key, model.turns, outbox);
+  const connection = useConnection();
 
-  const steer = (text: string) => {
+  // The session's outbox runner settles its steers as the feed changes, shown or not.
+  useEffect(() => {
+    return holdOutbox(connection, hostKey, key, session);
+  }, [connection, hostKey, key, session]);
+
+  /** Sends a steer into the running Turn; `id` retries a failed one in its place. */
+  const steerAs = (text: string, id?: string) => {
     if (live === undefined || live.turn.status !== "working" || !gate.still()) return false;
     const entry = steerOutgoing<StagedAttachment>(model.turns, live.turn.id, text);
 
-    patchSessionUi(key, (ui) => ({ outbox: [...ui.outbox, entry] }));
-    deliver(hostKey, key, entry, session);
+    sendSteer(connection, hostKey, key, session, id === undefined ? entry : { ...entry, id });
 
     return true;
   };
+
+  const steer = (text: string) => steerAs(text);
 
   const edit = (id: string, text: string) => {
     dropOutgoing(key, id);
     restoreSubagentDraft(subagentDraftKey(hostKey, session), text);
   };
 
-  // A steer whose Turn is over goes as its next Turn instead ("Send as next turn"). The row is
-  // claimed before anything is sent, so a second click finds it busy and sends nothing.
+  // A failed steer is steered again in its own row; one whose Turn is over goes as its next Turn
+  // ("Send as next turn"), claimed first, so a second click finds it busy and sends nothing.
   const retry = (id: string, text: string) => {
     if (!gate.still()) return;
 
     if (canSteer && live?.turn.status === "working") {
-      if (claimFailed(key, id, { status: "sending", error: null })) {
-        dropOutgoing(key, id);
-        steer(text);
-      }
+      // Checked above, as `steerAs` checks again: the claimed row is always sent, never dropped.
+      if (claimFailed(key, id, { status: "sending", error: null })) steerAs(text, id);
 
       return;
     }

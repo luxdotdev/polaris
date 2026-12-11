@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
   IconButton,
 } from "@polaris/ui";
-import { isKnownHarness, type SessionId } from "@polaris/protocol";
+import { isKnownHarness } from "@polaris/protocol";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type DiffRow, diffRows, ROW_HEIGHT } from "../diffRows.ts";
@@ -62,13 +62,9 @@ import { SessionSimulator, SimulatorOutputTab, useSimulatorTab } from "./Simulat
 import { useSettings } from "../../settings/index.ts";
 import { AsideOutput, AsideOutputTab } from "../aside/index.ts";
 import { DataOutput, hasData, useTurnData } from "../../data/output/index.ts";
-import {
-  TracesOutput,
-  TracesOutputTab,
-  type TracesTab,
-  useTracesTab,
-} from "../../traces/output/index.ts";
+import { TracesOutput, TracesOutputTab, useTracesTab } from "../../traces/output/index.ts";
 import { pickTab, type ShownTab, useShownTab } from "../output/front/index.ts";
+import { OutputPane, outputPaneOf } from "./outputPane.ts";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 const CARD = "mx-4 border-x border-hairline bg-surface-sunken";
@@ -543,69 +539,6 @@ const useDataTab = (
   };
 };
 
-/** Data's, Traces', the Aside's or a Lead tab's body while it's the tab on; null otherwise. */
-const pickedPane = ({
-  hostKey,
-  sessionId,
-  on,
-  data,
-  traces,
-  lead,
-}: {
-  readonly hostKey: string;
-  readonly sessionId: SessionId;
-  readonly on: ShownTab | null;
-  readonly data: ReturnType<typeof useDataTab>["props"];
-  readonly traces: TracesTab["props"];
-  readonly lead: OutputLead | undefined;
-}) => {
-  if (on === "data" && data !== null)
-    return <DataOutput hostKey={hostKey} sessionId={sessionId} {...data} />;
-
-  if (on === "traces" && traces !== null) return <TracesOutput {...traces} />;
-
-  if (on === "aside") return <AsideOutput hostKey={hostKey} sessionId={sessionId} />;
-
-  return (on === "constellation" || on === "logbook") && lead !== undefined ? lead.pane(on) : null;
-};
-
-/** The Browser's or the Simulator's body while its tab is shown; null otherwise. */
-const toolPane = ({
-  hostKey,
-  sessionId,
-  session,
-  harness,
-  on,
-}: {
-  readonly hostKey: string;
-  readonly sessionId: SessionId;
-  readonly session: ShownSession;
-  readonly harness: ReturnType<typeof harnessOf>;
-  readonly on: ShownTab | null;
-}) => {
-  if (session === null) return null;
-
-  if (on === "browser")
-    return (
-      <SessionBrowser
-        hostKey={hostKey}
-        sessionId={sessionId}
-        workspaceId={session.workspaceId}
-        harness={harness}
-      />
-    );
-
-  return on === "simulator" ? (
-    <SessionSimulator
-      hostKey={hostKey}
-      sessionId={sessionId}
-      workspaceId={session.workspaceId}
-      cwd={session.cwd}
-      harness={harness}
-    />
-  ) : null;
-};
-
 export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) => {
   const model = useSession(hostKey, sessionId);
   const key = uiKey(hostKey, sessionId);
@@ -669,18 +602,15 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
   );
 
   const place = placeOf(hostKey, session, isWindowsHost(host));
-  const tool = toolPane({ hostKey, sessionId, session, harness, on });
 
-  const shownPane =
-    tool ??
-    pickedPane({
-      hostKey,
-      sessionId,
-      on,
-      data: dataTab.props,
-      traces: tracesTab.props,
-      lead,
-    });
+  const pane = outputPaneOf({
+    front,
+    subagent: subagent !== null,
+    session: session !== null,
+    data: dataTab.props !== null,
+    traces: tracesTab.props !== null,
+    lead: lead !== undefined,
+  });
 
   return (
     <EditorPlaceProvider value={place}>
@@ -747,39 +677,68 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
             />
           )}
         </div>
-        {shownPane !== null ? (
-          shownPane
-        ) : subagent === null ? (
-          <ChangesCommentsProvider
-            hostKey={hostKey}
-            sessionId={sessionId}
-            group={current}
-            whole={!isNarrowed}
-            groups={groups}
-          >
-            <Changes
-              current={current}
-              narrowed={isNarrowed}
-              note={note}
-              onPick={(id) => showTurnDiff(key, id)}
-              state={state}
-              folded={folded}
-              onFold={fold}
-              reveal={reveal}
-            />
-          </ChangesCommentsProvider>
-        ) : (
-          <SubagentPane
-            shown={subagent}
-            harness={harness}
-            target={{ hostKey, sessionId }}
-            onClose={close}
-            onOpenDiff={() => {
-              showTurnDiff(key, subagent.card.subagent.turnId);
-              close();
-            }}
-          />
-        )}
+        {OutputPane.$match(pane, {
+          Subagent: () =>
+            subagent === null ? null : (
+              <SubagentPane
+                shown={subagent}
+                harness={harness}
+                target={{ hostKey, sessionId }}
+                onClose={close}
+                onOpenDiff={() => {
+                  showTurnDiff(key, subagent.card.subagent.turnId);
+                  close();
+                }}
+              />
+            ),
+          Changes: () => (
+            <ChangesCommentsProvider
+              hostKey={hostKey}
+              sessionId={sessionId}
+              group={current}
+              whole={!isNarrowed}
+              groups={groups}
+            >
+              <Changes
+                current={current}
+                narrowed={isNarrowed}
+                note={note}
+                onPick={(id) => showTurnDiff(key, id)}
+                state={state}
+                folded={folded}
+                onFold={fold}
+                reveal={reveal}
+              />
+            </ChangesCommentsProvider>
+          ),
+          Lead: ({ tab }) => lead?.pane(tab),
+          Data: () =>
+            dataTab.props === null ? null : (
+              <DataOutput hostKey={hostKey} sessionId={sessionId} {...dataTab.props} />
+            ),
+          Traces: () => (tracesTab.props === null ? null : <TracesOutput {...tracesTab.props} />),
+          Aside: () => <AsideOutput hostKey={hostKey} sessionId={sessionId} />,
+          Browser: () =>
+            session === null ? null : (
+              <SessionBrowser
+                hostKey={hostKey}
+                sessionId={sessionId}
+                workspaceId={session.workspaceId}
+                harness={harness}
+              />
+            ),
+          Simulator: () =>
+            session === null ? null : (
+              <SessionSimulator
+                hostKey={hostKey}
+                sessionId={sessionId}
+                workspaceId={session.workspaceId}
+                cwd={session.cwd}
+                harness={harness}
+              />
+            ),
+          Waiting: () => <div className="flex-1" data-testid="output-pane-waiting" />,
+        })}
       </section>
     </EditorPlaceProvider>
   );

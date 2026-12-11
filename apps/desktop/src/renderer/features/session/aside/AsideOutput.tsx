@@ -15,13 +15,22 @@ import {
   Textarea,
 } from "@polaris/ui";
 import { asideBringInText, type SessionId } from "@polaris/protocol";
-import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from "react";
+import { Predicate } from "effect";
 import { useCommands } from "../../../shell/hooks.ts";
 import type { SessionAside } from "../../../store/sessionAsides.ts";
-import { useHost, useSession } from "../hooks.ts";
+import { hasCapability, useHost, useSession } from "../hooks.ts";
 import { updateDraft, uiKey } from "../state.ts";
 import { Markdown } from "../ui/markdown/index.tsx";
-import { answererNote, type AsideEntryView, asideView, awayText, historyTitle } from "./model.ts";
+import {
+  answererNote,
+  type AsideEntryView,
+  asideView,
+  awayText,
+  historyTitle,
+  refusalText,
+} from "./model.ts";
+import { AsideComposerView, asideViewOf } from "./view.ts";
 import { askAside, type AsideTarget, clearAside, stopAside } from "./requests.ts";
 import { patchAsideUi, useAsideUi } from "./state.ts";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
@@ -131,21 +140,40 @@ const HistoryMenu = ({
 
 interface ComposerProps {
   readonly draft: string;
+  readonly view: AsideComposerView;
+  /** What the Host says when it answers no Asides. */
+  readonly unsupported: string;
   readonly onDraft: (draft: string) => void;
   readonly onAsk: () => void;
-  readonly onStop: (() => void) | null;
-  /** Why it can't ask now; null when it can. */
-  readonly blocked: string | null;
-  /** The Host is out of reach: nothing can be typed or asked. */
-  readonly away: boolean;
+  readonly onStop: () => void;
 }
 
-const AsideComposer = ({ draft, onDraft, onAsk, onStop, blocked, away }: ComposerProps) => {
+const placeholderOf = (view: AsideComposerView, unsupported: string) =>
+  AsideComposerView.$match(view, {
+    Away: ({ reason }) => reason,
+    Answering: () => "Answering · stop it to ask again",
+    Unsupported: () => unsupported,
+    Asking: () => "Asking…",
+    Ready: () => "Ask a follow-up",
+  });
+
+const AsideComposer = ({ draft, view, unsupported, onDraft, onAsk, onStop }: ComposerProps) => {
+  const ready = Predicate.isTagged(view, "Ready");
+
+  // Stop, held while the Host is away, says an answer may still be streaming there.
+  const stop = AsideComposerView.$match(view, {
+    Away: ({ answering }) => (answering ? ("held" as const) : null),
+    Answering: () => "live" as const,
+    Unsupported: () => null,
+    Asking: () => null,
+    Ready: () => null,
+  });
+
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
 
-    if (blocked === null) onAsk();
+    if (ready) onAsk();
   };
 
   return (
@@ -153,27 +181,33 @@ const AsideComposer = ({ draft, onDraft, onAsk, onStop, blocked, away }: Compose
       <Textarea
         bare
         aria-label="Ask in the aside"
-        placeholder={blocked ?? "Ask a follow-up"}
+        placeholder={placeholderOf(view, unsupported)}
         value={draft}
-        disabled={away}
+        disabled={Predicate.isTagged(view, "Away") || Predicate.isTagged(view, "Unsupported")}
         onChange={(event) => onDraft(event.target.value)}
         onKeyDown={onKey}
         className="max-h-40"
         data-testid="aside-composer"
       />
       <div className="flex items-center justify-end gap-1.5">
-        {onStop === null ? (
+        {stop === null ? (
           <Button
             variant="secondary"
             size="xs"
-            disabled={blocked !== null || draft.trim() === ""}
+            disabled={!ready || draft.trim() === ""}
             onClick={onAsk}
           >
             Ask
             <Kbd variant="plain">↵</Kbd>
           </Button>
         ) : (
-          <Button variant="secondary" size="xs" onClick={onStop} data-testid="aside-stop">
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={stop === "held"}
+            onClick={onStop}
+            data-testid="aside-stop"
+          >
             Stop
           </Button>
         )}
@@ -200,15 +234,6 @@ const useAsideTarget = (hostKey: string, sessionId: SessionId) => {
   };
 };
 
-/** Why the composer can't ask: the Host away, an answer still coming, or an ask on its way. */
-const blockedText = (away: string | null, answering: boolean, asking: boolean) => {
-  if (away !== null) return away;
-
-  if (answering) return "Answering · stop it to ask again";
-
-  return asking ? "Asking…" : null;
-};
-
 export const AsideOutput = ({
   hostKey,
   sessionId,
@@ -222,7 +247,25 @@ export const AsideOutput = ({
   const commands = useCommands();
   const { target, away } = useAsideTarget(hostKey, sessionId);
   const view = asideView(model.asides ?? []);
-  const past = ui.viewing === null ? null : (view.history.find((a) => a.id === ui.viewing) ?? null);
+  const cleared = view.history.find((a) => a.id === ui.viewing) ?? null;
+
+  const shownView = asideViewOf({
+    away,
+    capable: hasCapability(useHost(hostKey), "session.asides"),
+    answering: view.answering !== null,
+    asking: ui.asking,
+    viewing: ui.viewing === null ? "open" : cleared === null ? "gone" : "cleared",
+    refusal: ui.refusal !== null,
+  });
+
+  const past = shownView.past ? cleared : null;
+  const gone = ui.viewing !== null && cleared === null;
+
+  // A cleared Aside that left history: the store lets go of it too.
+  useEffect(() => {
+    if (gone) patchAsideUi(key, { viewing: null });
+  }, [gone, key]);
+
   const shown = past ?? view.open;
   const entries = shown?.entries ?? [];
   const last = entries.at(-1);
@@ -279,7 +322,7 @@ export const AsideOutput = ({
           </ol>
         </div>
       )}
-      {ui.refusal === null ? null : (
+      {!shownView.refusal ? null : (
         <p
           className="text-caption text-text-subtle px-4 pb-2"
           role="status"
@@ -291,13 +334,13 @@ export const AsideOutput = ({
       {past === null ? (
         <AsideComposer
           draft={ui.draft}
+          view={shownView.composer}
+          unsupported={refusalText({ code: "Unsupported", message: "" }, target.hostLabel)}
           onDraft={(draft) => patchAsideUi(key, { draft, refusal: null })}
           onAsk={() => void askAside(target, ui.draft)}
-          onStop={
-            answering === null || away !== null ? null : () => void stopAside(target, answering.id)
-          }
-          blocked={blockedText(away, answering !== null, ui.asking)}
-          away={away !== null}
+          onStop={() => {
+            if (answering !== null) void stopAside(target, answering.id);
+          }}
         />
       ) : null}
     </div>

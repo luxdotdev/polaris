@@ -80,7 +80,8 @@ const Draft = ({ hostKey }: { readonly hostKey: string }) => (
 
 const mount = (
   asides: ReadonlyArray<Aside>,
-  state: ConnectionStatusView["state"] = "connected"
+  state: ConnectionStatusView["state"] = "connected",
+  capabilities: ConnectionStatusView["capabilities"] = ["session.asides"]
 ) => {
   hosts += 1;
   const hostKey = `aside-host-${hosts}`;
@@ -89,7 +90,7 @@ const mount = (
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [{ ...view, status: { ...view.status, capabilities: ["session.asides"] } }],
+    hosts: [{ ...view, status: { ...view.status, capabilities } }],
     hostModels: {
       [hostKey]: hostModel([{ id: "w1", sessions: [{ id: "s1", state: "working" }] }]),
     },
@@ -116,7 +117,10 @@ const mount = (
     </AppProvider>
   );
 
-  fireEvent.click(screen.getByTestId("output-tab-aside"));
+  // A Host without Asides offers no tab until something keeps it (a refusal, an Aside).
+  const tab = screen.queryByTestId("output-tab-aside");
+
+  if (tab !== null) fireEvent.click(tab);
 
   return { screen, bridge, hostKey };
 };
@@ -316,5 +320,57 @@ describe("Output's Aside tab", () => {
     const box = screen.getByTestId("aside-composer") as HTMLTextAreaElement;
 
     expect([box.disabled, box.placeholder.startsWith("Reconnecting to ")]).toEqual([true, true]);
+  });
+});
+
+describe("the Aside tab's composer and refusal, as one view", () => {
+  test("a refusal about the open Aside never shows under a cleared one, where nothing can dismiss it", async () => {
+    const { screen, hostKey } = mount([aside("a0", [entry("e0")], true), aside("a1", [])]);
+
+    act(() => patchAsideUi(uiKey(hostKey, sessionId), { refusal: "Nothing to answer from yet" }));
+    act(() => patchAsideUi(uiKey(hostKey, sessionId), { viewing: "a0" }));
+
+    expect(screen.queryByTestId("aside-refusal")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to aside" }));
+    expect(screen.getByTestId("aside-refusal").textContent).toBe("Nothing to answer from yet");
+  });
+
+  test("with the Host away while an answer streams, it shows Stop held, not a bare Ask", () => {
+    const { screen } = mount(
+      [aside("a1", [entry("e1", { status: "answering", answer: "So far", endedAt: null })])],
+      "reconnecting"
+    );
+
+    const stop = screen.getByTestId("aside-stop");
+
+    expect(stop.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Ask/ })).toBeNull();
+  });
+
+  test("a Host without Asides: the tab its refusal keeps open can't ask either", async () => {
+    const { screen, bridge, hostKey } = mount([], "connected", []);
+
+    await act(() =>
+      askFromComposer({ hostKey, sessionId, hostLabel: "studio" }, "Why the retry?", false)
+    );
+    const box = screen.getByTestId("aside-composer");
+
+    expect(box.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(box, { target: { value: "Why the retry?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await settle();
+
+    expect(bridge.methods()).toEqual([]);
+  });
+
+  test("a cleared Aside no longer in history drops out of the view and the store", async () => {
+    const { screen, hostKey } = mount([aside("a1", [entry("e1")])]);
+    const key = uiKey(hostKey, sessionId);
+
+    act(() => patchAsideUi(key, { viewing: "gone" }));
+    await settle();
+
+    expect(screen.queryByRole("button", { name: "Back to aside" })).toBeNull();
+    expect(asideUi(key).viewing).toBeNull();
   });
 });

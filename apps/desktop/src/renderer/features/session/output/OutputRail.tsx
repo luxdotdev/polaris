@@ -6,7 +6,7 @@
 import { ChevronLeftIcon, cn, IconButton } from "@polaris/ui";
 import type { TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useHost, useSession } from "../hooks.ts";
 import { uiKey } from "../state.ts";
@@ -15,6 +15,7 @@ import { diffRevision, useTurnDiff } from "../turnDiff.ts";
 import type { SessionViewProps } from "../ui/SessionIntent.tsx";
 import { useGitFacts } from "./gitStatus.ts";
 import { RAIL_WIDTH } from "./layout.ts";
+import { ARRIVING, liveTurn, stepArrival } from "./arrival.ts";
 import { useSettings } from "../../settings/index.ts";
 import { useFilesTick } from "./watch.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
@@ -37,20 +38,24 @@ const useToastInset = () =>
   }, []);
 
 /**
- * The latest Turn if it runs while the rail shows: working when the rail
- * mounted, or started since. A Turn already over when you arrive opens nothing.
+ * The latest Turn if it runs while the rail shows (`arrival.ts`). The snapshot is this mount's
+ * and this session's: a new session, or arriving again, starts from its own baseline.
  */
-const useLiveTurn = (model: SessionModel): TurnId | null => {
-  const baseline = useRef<TurnId | null | undefined>(undefined);
-  const latest = model.turns.at(-1) ?? null;
+const useLiveTurn = (key: string, model: SessionModel): TurnId | null => {
+  const [arrival, setArrival] = useState({ key, snapshot: ARRIVING });
+  const latest = model.turns.at(-1)?.turn ?? null;
+  const before = arrival.key === key ? arrival.snapshot : ARRIVING;
 
-  if (baseline.current === undefined && model.synchronized) {
-    baseline.current = latest === null || latest.turn.status === "working" ? null : latest.turn.id;
-  }
+  const snapshot = stepArrival(before, {
+    type: "seen",
+    synchronized: model.synchronized,
+    latest: latest === null ? null : { id: latest.id, working: latest.status === "working" },
+  });
 
-  if (baseline.current === undefined || latest === null) return null;
+  if (arrival.key !== key || snapshot.value !== before.value || snapshot.context !== before.context)
+    setArrival({ key, snapshot });
 
-  return latest.turn.id === baseline.current ? null : latest.turn.id;
+  return latest !== null && liveTurn(snapshot, latest.id) !== null ? latest.id : null;
 };
 
 export const showHint = () => commandShortcut("view.output");
@@ -63,7 +68,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
   const tick = useFilesTick(hostKey, cwd);
   const git = useGitFacts(hostKey, cwd, tick);
   const latest = model.turns.at(-1) ?? null;
-  const turnId = useLiveTurn(model);
+  const turnId = useLiveTurn(key, model);
   const edits = latest?.items.some((i) => Predicate.isTagged(i, "FileChange")) ?? false;
 
   // Harnesses that edit through commands leave no FileChange: the Turn's diff tells.
@@ -106,7 +111,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <ActivityBlock hostKey={hostKey} sessionId={sessionId} model={model} />
-        <ChangesBlock hostKey={hostKey} sessionId={sessionId} model={model} tick={tick} git={git} />
+        <ChangesBlock hostKey={hostKey} sessionId={sessionId} model={model} tick={tick} />
         <WhereBlock hostKey={hostKey} sessionId={sessionId} model={model} git={git} />
         <ToolsBlock hostKey={hostKey} sessionId={sessionId} harness={harness} away={away} />
       </div>
