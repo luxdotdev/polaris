@@ -132,6 +132,9 @@ import { CommitIdentitiesLive } from "../shares/identities.ts";
 import { ShareTargetsLive } from "../shares/targets.ts";
 import { PairingBookLive } from "../extensions/book.ts";
 import { PairingBook } from "../engine/queueAccess.ts";
+import { scheduleHandlersLive } from "../schedules/index.ts";
+import { SchedulesLive } from "../schedules/live.ts";
+import { ScheduleAuthorityPolicy } from "../schedules/policy.ts";
 
 /** Exit status when another Daemon already holds the lock or answers on the socket. */
 export const SERVE_EXIT_ALREADY_RUNNING = 75;
@@ -274,7 +277,9 @@ const daemonServices = Layer.mergeAll(
   lazyReviewer,
   Origins.layer,
   lazyVulnerabilities,
-  lazyExposure.pipe(Layer.provide(fileSearch))
+  lazyExposure.pipe(Layer.provide(fileSearch)),
+  // Schedules (ADR 0145): the RPCs and the MCP tools share the one scheduler and its timer.
+  SchedulesLive.pipe(Layer.provide(ScheduleAuthorityPolicy.layer))
 ).pipe(Layer.provideMerge(engineServices));
 
 /** Host-address and Browser streams (ENG-613); `HostPresence` comes from the transport. */
@@ -323,6 +328,8 @@ export const daemonHandlers = Layer.mergeAll(
   GitRpcsLive,
   OriginRpcsLive,
   lazyVulnerabilityHandlers,
+  // Words read in code first, then one small model (schedules/timeReader).
+  scheduleHandlersLive,
   AttachmentRpcsLive,
   HarnessRpcsLive,
   AvailabilityRpcsLive,
@@ -402,6 +409,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "client-settings",
   SHARED_MEMORY_CAPABILITY,
   "voice",
+  "schedules",
   ...HARNESS_CATALOGUE.map((harness) => harness.capability),
   "harness.availability",
   "harness.models",

@@ -29,6 +29,7 @@ export const actorName = (actor: Actor | null): string | null =>
         LinkedDevice: (a) => a.name,
         Teammate: (a) => a.name,
         RemoteAgent: (a) => a.name,
+        Schedule: () => "A schedule",
       });
 
 const logView = (entry: ShareLogEntry): ShareLogView => {

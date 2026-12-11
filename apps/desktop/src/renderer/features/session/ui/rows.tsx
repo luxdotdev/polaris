@@ -59,6 +59,7 @@ import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
 import { EntryView } from "./entries.tsx";
 import { ShownOutgoing, Steered } from "./outgoing.tsx";
+import { ScheduledCaption } from "./scheduledCaption.tsx";
 import { SentBody } from "./sentBody.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
@@ -292,6 +293,7 @@ const Prompt = ({ row, ctx }: { row: Extract<Row, { kind: "prompt" }>; ctx: RowC
   <PromptMenu text={row.text} onFold={() => ctx.onSetTurnOpen(row.turnId, false)}>
     <div className="group/turn flex flex-col items-end gap-1.5" data-testid="prompt">
       <TurnAuthor {...ctx.diff} actor={row.actor ?? null} />
+      <ScheduledCaption actor={row.actor} startedAt={row.startedAt} />
       <SentAttachments hostKey={ctx.diff.hostKey} attachments={row.attachments} />
       <div className="flex w-full max-w-[400px] flex-col items-end empty:hidden">
         <QuotedComments {...ctx.diff} ids={row.commentIds ?? []} />

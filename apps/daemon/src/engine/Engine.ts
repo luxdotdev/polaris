@@ -34,7 +34,7 @@ import {
   type TurnPage,
   type Turn,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, type Scope, type Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, type Scope, Stream } from "effect";
 import { CommentOutdating } from "./commentOutdating.ts";
 import type { ServiceError } from "../services.ts";
 import { registerHandoffContributor } from "../service/upgrade.ts";
@@ -90,6 +90,8 @@ export class Engine extends Context.Service<
     ) => Effect.Effect<boolean>;
     readonly retireLead: (sessionId: SessionId) => Effect.Effect<void>;
     readonly refreshLimitResumes?: Effect.Effect<void>;
+    /** Each Schedule's Turn as its prompt reaches the Harness, from now on (`scheduleDelivery.ts`). */
+    readonly scheduledDeliveries?: Effect.Effect<Stream.Stream<TurnId>, never, Scope.Scope>;
     readonly recoveredTurns: ReadonlyArray<{
       readonly sessionId: SessionId;
       readonly interruptionId: string;
@@ -281,6 +283,10 @@ const make = Effect.gen(function* () {
 
   return Engine.of({
     refreshLimitResumes: limitResume.refresh,
+    scheduledDeliveries: Effect.map(
+      PubSub.subscribe(runtime.scheduleDeliveries),
+      Stream.fromSubscription
+    ),
     recoveredTurns,
     runCommittedTurn,
     canSteerSession: Effect.fnUntraced(function* (sessionId) {

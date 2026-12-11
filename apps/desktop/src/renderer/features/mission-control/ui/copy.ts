@@ -1,12 +1,18 @@
 /** Mission Control's words: plain, glossary terms lowercase (DESIGN.md, Mission Control: Copy). */
 import { age, plural, sessionStateLabel } from "../../../shell/copy.ts";
 import type { MissionItem, NeedsYouReason, NeedsYouWorker } from "../model/types.ts";
-import { HIDDEN_ALIAS, HOST_PLACE, WORKSPACE_PLACE } from "./items.ts";
+import {
+  HIDDEN_ALIAS,
+  HOST_PLACE,
+  PAUSED_ALIAS,
+  SCHEDULE_PLACE,
+  WORKSPACE_PLACE,
+} from "./items.ts";
 
 export const MISSION_CONTROL_COPY = {
   title: "Mission Control",
   description: "Go to a session, workspace, host or setting",
-  placeholder: "Go anywhere: a session, workspace, host or setting",
+  placeholder: "Go anywhere: a session, workspace, schedule, host or setting",
   /** The title bar's field. */
   field: "Go anywhere",
   empty: "Nothing here yet",
@@ -39,6 +45,9 @@ export const rowDetail = (item: MissionItem): string => {
       if (item.placeId.startsWith(`${WORKSPACE_PLACE}:`))
         return `workspace · ${item.aliases[0] ?? ""}`;
 
+      if (item.placeId.startsWith(`${SCHEDULE_PLACE}:`))
+        return `schedule · ${item.aliases[0] ?? ""}`;
+
       return "";
     case "action":
     case "dead-end":
@@ -58,6 +67,9 @@ export const rowMeta = (item: MissionItem, now: number): string => {
     case "lead":
       return `${item.accepted}/${item.total} accepted`;
     case "place":
+      if (item.placeId.startsWith(`${SCHEDULE_PLACE}:`))
+        return item.aliases.includes(PAUSED_ALIAS) ? PAUSED_ALIAS : (item.aliases[1] ?? "");
+
       return item.aliases.includes(HIDDEN_ALIAS) ? HIDDEN_ALIAS : "";
     case "action":
     case "dead-end":

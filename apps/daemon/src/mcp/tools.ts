@@ -6,6 +6,7 @@ export {
   availableConstellationTools,
   errorResult,
   unavailableCommands,
+  withheldToolResult,
 } from "./tools/index.ts";
 
 export type {

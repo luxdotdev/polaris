@@ -48,6 +48,8 @@ const computerUse = "computer-use";
 
 const shares = "shares";
 
+const schedules = "schedules";
+
 export const RPC_CAPABILITIES = {
   "session.start": "session.start",
   "settings.list": "settings",
@@ -327,6 +329,14 @@ export const RPC_CAPABILITIES = {
   "shares.watchPresence": shares,
   "shares.mute": "shares.contributor",
   "account.refreshStatement": shares,
+  "schedules.create": schedules,
+  "schedules.change": schedules,
+  "schedules.pause": schedules,
+  "schedules.resume": schedules,
+  "schedules.cancel": schedules,
+  "schedules.runNow": schedules,
+  "schedules.list": schedules,
+  "schedules.readTime": schedules,
 } as const satisfies Record<Exclude<DaemonRpcTag, LanguageRpcTag>, RpcRequirement>;
 
 const isLanguageRpc = (tag: DaemonRpcTag): tag is LanguageRpcTag =>

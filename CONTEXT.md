@@ -54,7 +54,7 @@ An Extension's link to one Host, made once by the user and revocable at any time
 _Avoid_: Connection (that is a Client's), login
 
 **Grant**:
-What a Pairing allows its Extension, a Share allows its Teammate, or the user allows an Agent Session's agents to do on that Host: read, comment, approve, send Turns, start Agent Sessions, change settings, or use voice. Anything outside it is refused; an Agent Session asks for more through an Approval.
+What a Pairing allows its Extension, a Share allows its Teammate, or the user allows an Agent Session's agents to do on that Host: read, comment, approve, send Turns, start Agent Sessions, change settings, make Schedules, or use voice. Anything outside it is refused; an Agent Session asks for more through an Approval.
 _Avoid_: Permission (that is a Harness's permission mode), scope
 
 **Host Settings**:
@@ -144,8 +144,12 @@ The collection of Lessons available to the user's Agent Sessions across Harnesse
 A durable preference, correction, decision, or verified discovery that can guide later work. Its scope is a Workspace or the whole Host.
 
 **Starter**:
-Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget, and Subagents count against none.
+Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, a Schedule, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget, and Subagents count against none.
 _Avoid_: Origin (that is the session that wrote code), parent (that is a Subagent's or a Task's), creator, requester
+
+**Schedule**:
+A saved message a Host's Daemon sends at a set time, once or on a repeating rule. From the app it always starts a new Agent Session in a Workspace; an agent may also schedule a Turn into its own Agent Session. Made by the user or by a permitted agent. A time missed while the Host was asleep or its Daemon down is sent once afterwards if it is still within the Schedule's grace period, and otherwise skipped and reported.
+_Avoid_: Scheduled task (a Task is a Constellation's), cron job, automation, routine, reminder, Loop
 
 **Worktree**:
 A git worktree of a Workspace, tracked by Polaris wherever it lives on disk (whether Polaris, the user, or a Harness created it) and shown under the Agent Session that created it.

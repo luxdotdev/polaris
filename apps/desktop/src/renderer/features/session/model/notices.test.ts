@@ -1,4 +1,4 @@
-import { ApprovalRequest, RequestId, SessionId, TurnId } from "@polaris/protocol";
+import { ApprovalRequest, RequestId, ScheduleId, SessionId, TurnId } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { FIXTURE_DATA_APPROVAL } from "../../data/preview/fixtures.ts";
 import { approvalNotice, type Notice, type NoticeInput, notices, stripLayout } from "./notices.ts";
@@ -60,27 +60,43 @@ describe("the composer's notice strip", () => {
   });
 
   test.each<[boolean, Array<Notice["kind"]>]>([
-    [true, ["approval", "working", "queued", "context", "usage", "fanout"]],
-    [false, ["approval", "todo", "queued", "context", "usage", "fanout"]],
-  ])("ranks approval, working (or the todo list), queued, context, usage, fan-out", (on, order) => {
-    expect(
-      kinds({
-        usage,
-        fanOut: 3,
-        contextShare: 0.91,
-        outbox: [queuedOutgoing("then open a pull request", [])],
-        todo: {
-          steps: [{ text: "Run the checks", status: "in-progress", detail: null }],
-          current: 0,
-          label: "Run the checks",
-          count: "1 of 1",
-          done: 0,
-        },
-        working: on,
-        approvals: [request],
-      })
-    ).toEqual(order);
-  });
+    [true, ["approval", "working", "queued", "scheduled", "context", "usage", "fanout"]],
+    [false, ["approval", "todo", "queued", "scheduled", "context", "usage", "fanout"]],
+  ])(
+    "ranks approval, working (or the todo list), queued, scheduled, context, usage, fan-out",
+    (on, order) => {
+      expect(
+        kinds({
+          usage,
+          fanOut: 3,
+          contextShare: 0.91,
+          outbox: [queuedOutgoing("then open a pull request", [])],
+          scheduled: {
+            entries: [
+              {
+                id: ScheduleId.make("sch-1"),
+                label: "Today 15:00",
+                message: "Check the deploy",
+                repeats: false,
+                nextFiringAt: "2026-12-10T20:00:00.000Z",
+                zone: "America/New_York",
+              },
+            ],
+            next: "next today at 15:00",
+          },
+          todo: {
+            steps: [{ text: "Run the checks", status: "in-progress", detail: null }],
+            current: 0,
+            label: "Run the checks",
+            count: "1 of 1",
+            done: 0,
+          },
+          working: on,
+          approvals: [request],
+        })
+      ).toEqual(order);
+    }
+  );
 
   test("limited takes usage low's place, since it already says the limit is reached", () => {
     expect(kinds({ usage, contextShare: 0.91, limited: true })).toEqual(["context", "limited"]);

@@ -22,6 +22,7 @@ import { SharedTitle } from "../../features/sharing/index.ts";
 import { RenameField, SessionMenu, useRenaming } from "../../features/sessions/ui/SessionMenu.tsx";
 import type { SessionEntry } from "../../store/hostModel.ts";
 import { needsYou, shownState } from "../../routes/topBar.ts";
+import { ScheduleLine, ScheduleTitle } from "../../features/schedule/index.ts";
 import { activityOf, age, sessionLine, sessionStateLabel } from "../copy.ts";
 import { SessionGlyph, SessionTile } from "../glyphs.tsx";
 import { sessionKey } from "../../store/store.ts";
@@ -215,12 +216,18 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
               rename.renaming ? (
                 <RenameField hostKey={hostKey} entry={entry} onDone={rename.stop} />
               ) : (
-                <SharedTitle hostKey={hostKey} sessionId={session.id}>
-                  {session.title || "Untitled session"}
-                </SharedTitle>
+                <ScheduleTitle starter={session.starter} shown={density === "compact"}>
+                  <SharedTitle hostKey={hostKey} sessionId={session.id}>
+                    {session.title || "Untitled session"}
+                  </SharedTitle>
+                </ScheduleTitle>
               )
             }
-            description={sessionLine(entry, activity, waiting)}
+            description={
+              <ScheduleLine hostKey={hostKey} starter={session.starter}>
+                {sessionLine(entry, activity, waiting)}
+              </ScheduleLine>
+            }
             meta={
               <span
                 data-testid="row-state"
@@ -276,9 +283,11 @@ export const CompactSessionRow = ({
         rename.renaming ? (
           <RenameField hostKey={hostKey} entry={entry} onDone={rename.stop} />
         ) : (
-          <SharedTitle hostKey={hostKey} sessionId={entry.session.id}>
-            {entry.session.title || "Untitled session"}
-          </SharedTitle>
+          <ScheduleTitle starter={entry.session.starter}>
+            <SharedTitle hostKey={hostKey} sessionId={entry.session.id}>
+              {entry.session.title || "Untitled session"}
+            </SharedTitle>
+          </ScheduleTitle>
         )
       }
       meta={meta}

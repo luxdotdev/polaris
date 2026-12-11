@@ -42,6 +42,7 @@ import { InspectionRpcs } from "./inspection.ts";
 import { DeveloperModeRpcs } from "./developerMode.ts";
 import { SharedMemoryRpcs } from "./sharedMemoryRpcs.ts";
 import { TelemetryRpcs } from "./telemetryRpcs.ts";
+import { Schedule, ScheduleRpcs } from "./schedules.ts";
 import { SelfTraceRpcs } from "./selfTraces.ts";
 import { ContinuityRpcs } from "./continuity.ts";
 import { ClientSettingsRpcs } from "./clientSettings.ts";
@@ -195,6 +196,8 @@ export const HostStreamItem = Schema.TaggedUnion({
     constellations: Schema.optionalKey(Schema.Array(ConstellationSummary)),
     resources: Schema.optionalKey(Schema.Array(HostResource)),
     resourceLeases: Schema.optionalKey(Schema.Array(ResourceLease)),
+    /** Every Schedule on the Host (ADR 0145), for Clients that announced `schedules`. */
+    schedules: Schema.optionalKey(Schema.Array(Schedule)),
   },
   Event: {
     envelope: EventEnvelope,
@@ -792,7 +795,8 @@ export const DaemonRpcDefinitions = RpcGroup.make(
     ExposureRpcs,
     VulnerabilityRpcs,
     SharedMemoryRpcs,
-    TelemetryRpcs
+    TelemetryRpcs,
+    ScheduleRpcs
   );
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is

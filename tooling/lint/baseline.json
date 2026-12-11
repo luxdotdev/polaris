@@ -5,7 +5,7 @@
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/attachments/AttachmentStore.ts": {
-      "polaris/named-async-callback": 6
+      "polaris/named-async-callback": 5
     },
     "apps/daemon/src/browser/hostAddressStreams.ts": {
       "polaris/named-async-callback": 1
