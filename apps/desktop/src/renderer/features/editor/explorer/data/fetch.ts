@@ -11,6 +11,7 @@ import { useFilesTick } from "../../../session/index.ts";
 import { gitMarks } from "../model/git.ts";
 import { dirname, join } from "../model/paths.ts";
 import { foldersToList, type TreeInput } from "../model/tree.ts";
+import { sendRun } from "./commitRun.ts";
 import { explorerOf, type GitFacts, patchExplorer, setListing } from "./store.ts";
 
 const list = async (key: string, hostKey: string, dir: string) => {
@@ -130,6 +131,10 @@ export const refreshGit = async (key: string, hostKey: string, root: string) => 
   patchExplorer(key, () =>
     "git" in value ? { git: value.git, gitFailure: null } : { gitFailure: value.failure }
   );
+
+  // Nothing left to commit: a commit that failed has nothing to say any more.
+  if ("git" in value && value.git !== "none" && value.git.entries.length === 0)
+    sendRun(key, { type: "clean" });
 };
 
 /** Re-lists what's on screen and refetches git status on each burst of file changes. */
