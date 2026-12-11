@@ -41,14 +41,14 @@ const working: SessionModel = {
 
 let hosts = 0;
 
-const mount = (state: SessionState) => {
+const mount = (state: SessionState, harness: "codex" | "claude" = "codex") => {
   hosts += 1;
   const hostKey = `composer-keys-${hosts}`;
   const key = uiKey(hostKey, sessionId);
   const bridge: FakeBridge = installFakeBridge();
 
   bridge.answerOk("harness.models", {
-    harness: "codex",
+    harness,
     models: [],
     switchesModel: true,
     backgroundsCommands: false,
@@ -63,7 +63,12 @@ const mount = (state: SessionState) => {
 
   const store: StoreApi<AppState> = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [{ ...view, status: { ...view.status, capabilities: ["session.steer"] } }],
+    hosts: [
+      {
+        ...view,
+        status: { ...view.status, capabilities: ["session.steer", "harness.spinner-verbs"] },
+      },
+    ],
     hostModels: { [hostKey]: hostModel([{ id: "w1", sessions: [{ id: "s1", state }] }]) },
     sessions: { [sessionKey(hostKey, sessionId)]: working },
   }));
@@ -89,7 +94,7 @@ const mount = (state: SessionState) => {
         <SessionComposer
           hostKey={hostKey}
           uiKey={key}
-          harness="codex"
+          harness={harness}
           session={{ ...asPlain(sessionFixture), state }}
           model={working}
           branch={undefined}
@@ -120,3 +125,53 @@ test("11-2: esc doesn't stop a working Turn while no Stop shows (the session wai
 
   expect(interrupts(bridge)).toEqual([]);
 });
+
+/** The 1 s timers running now (the working strip's clock ticks at 1 s). */
+const secondTimers = () => {
+  const live = new Set<unknown>();
+  const { setInterval: set, clearInterval: clear } = globalThis;
+
+  // SAFETY: the stand-ins forward every argument to the originals they wrap.
+  globalThis.setInterval = ((fn: () => void, ms?: number) => {
+    const id = set(fn, ms);
+
+    if (ms === 1000) live.add(id);
+
+    return id;
+  }) as typeof setInterval;
+  // SAFETY: the stand-in forwards its argument to the original it wraps.
+  globalThis.clearInterval = ((id?: Parameters<typeof clearInterval>[0]) => {
+    live.delete(id);
+    clear(id);
+  }) as typeof clearInterval;
+
+  return {
+    running: () => live.size,
+    restore: () => {
+      globalThis.setInterval = set;
+      globalThis.clearInterval = clear;
+    },
+  };
+};
+
+test.each([
+  ["needs-you", 0],
+  ["limited", 0],
+  ["working", 1],
+] as const)(
+  "11-2: a working Turn in a %s session runs %i strip clock, and asks verbs only with one",
+  async (state, strips) => {
+    const timers = secondTimers();
+
+    try {
+      const { screen, bridge } = mount(state, "claude");
+
+      await settle();
+      expect(screen.queryAllByRole("button", { name: /Stop/ })).toHaveLength(strips);
+      expect(timers.running()).toBe(strips);
+      expect(bridge.sent("harness.spinnerVerbs")).toHaveLength(strips);
+    } finally {
+      timers.restore();
+    }
+  }
+);

@@ -136,17 +136,17 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const worker = useWorkerAttempt(hostKey, session.id) !== null;
   const [planFocus, setPlanFocus] = useState(0);
   const lastTurn = model.turns.at(-1)?.turn ?? null;
-  const isWorking = lastTurn?.status === "working";
   const escape = escapeOf({ lastTurn: lastTurn?.status ?? null, state: session.state });
+  // The working strip, its clock and its verbs all follow `escapeOf`: no strip, no ticking.
   const stoppable = ComposerEscape.$is("Stop")(escape);
-  const elapsed = useElapsed(lastTurn?.startedAt ?? null, isWorking);
+  const elapsed = useElapsed(lastTurn?.startedAt ?? null, stoppable);
   const stopper = useStop(hostKey, session.id, model.turns.at(-1));
 
   const verbs = useWorkingVerbs({
     hostKey,
     harness,
     cwd: session.cwd,
-    turnId: isWorking ? (lastTurn?.id ?? null) : null,
+    turnId: stoppable ? (lastTurn?.id ?? null) : null,
   });
 
   const mode = composerMode({
