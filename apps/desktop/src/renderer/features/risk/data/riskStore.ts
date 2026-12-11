@@ -11,6 +11,8 @@ import type {
   RiskSummaryId,
   WorkspaceId,
 } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
+import { Option } from "effect";
 import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -104,6 +106,9 @@ export const stopWatching = (subjectKey: string) => {
   watches.delete(subjectKey);
 };
 
+/** Each subject's latest run; an answer for an older request or a closed Review is dropped. */
+const runs = createLatest<string>();
+
 /** Runs (or reads the cached) summary and follows it; `refresh` runs again even when cached. */
 export const runRiskSummary = async (subjectKey: string, request: RiskRequest, refresh = false) => {
   const before = riskOf(subjectKey);
@@ -111,7 +116,13 @@ export const runRiskSummary = async (subjectKey: string, request: RiskRequest, r
   if (before.kind !== "ready") set(subjectKey, { kind: "starting" });
 
   const { revision: _revision, ...payload } = request;
-  const result = await polaris().request("review.runRiskSummary", { ...payload, refresh });
+
+  const answer = await runs.run(subjectKey, () =>
+    polaris().request("review.runRiskSummary", { ...payload, refresh })
+  );
+
+  if (Option.isNone(answer)) return;
+  const result = answer.value;
 
   if (!result.ok) {
     if (before.kind !== "ready") set(subjectKey, { kind: "failed", message: result.error.message });
@@ -122,6 +133,16 @@ export const runRiskSummary = async (subjectKey: string, request: RiskRequest, r
   set(subjectKey, { kind: "ready", hostKey: request.hostKey, summary: result.value });
   // Followed even when finished: Verdicts and follow-ups still change it.
   watch(subjectKey, request.hostKey, result.value.id);
+};
+
+/** Runs the summary for an open Review and follows it; the returned stop is the Review closing. */
+export const followRiskSummary = (subjectKey: string, request: RiskRequest) => {
+  void runRiskSummary(subjectKey, request);
+
+  return () => {
+    runs.cancel(subjectKey);
+    stopWatching(subjectKey);
+  };
 };
 
 /** A stable key for a request: a new one (another head, another `since`) runs again. */
@@ -151,9 +172,8 @@ export const useRiskSummary = (subjectKey: string, request: RiskRequest | null) 
     const current = latest.current;
 
     if (key === null || current === null) return undefined;
-    void runRiskSummary(subjectKey, current);
 
-    return () => stopWatching(subjectKey);
+    return followRiskSummary(subjectKey, current);
   }, [subjectKey, key]);
 
   return useRisk(subjectKey);
