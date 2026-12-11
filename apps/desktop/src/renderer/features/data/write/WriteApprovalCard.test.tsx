@@ -264,8 +264,21 @@ test("Approve from elsewhere runs a write whose SQL, dry run and Run row are all
 
   inConversation(request);
   layOut({ statement: [40, 260], run: [500, 548] });
+  // happy-dom hits nothing; in the app, nothing covers the card, so the hit is its own.
+  const own = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
 
-  expect(await approveFromInbox(request)).toBe(true);
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => screen.getByTestId("data-write-run"),
+  });
+
+  try {
+    expect(await approveFromInbox(request)).toBe(true);
+  } finally {
+    if (own === undefined) Reflect.deleteProperty(document, "elementFromPoint");
+    else Object.defineProperty(document, "elementFromPoint", own);
+  }
+
   expect(decisions()).toEqual([Decisions.Allow({ remember: false })]);
 });
 

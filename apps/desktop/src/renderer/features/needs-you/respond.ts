@@ -102,8 +102,8 @@ const toastWriteNotShown = (write: DataWrite) =>
 
 /**
  * A Data Source Approval sends its card's scope, remembered, whatever `remember` says. A write
- * runs only while its card's SQL, dry run and Run row are in view; else `open` and the card show,
- * or, with neither, a toast says so.
+ * runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
+ * card in view and uncovered); else `open` and the card show, or, with neither, a toast says so.
  */
 export const approve = async (target: ApprovalTarget, remember = false, open?: () => void) => {
   const write = target.request.dataWrite;
