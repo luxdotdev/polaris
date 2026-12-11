@@ -66,18 +66,55 @@ const fullyShown = (part: Element, view: { top: number; bottom: number }) => {
  * A write's card is in view when its statement (SQL through the dry run's kicker) and its Run row
  * are wholly inside the conversation's viewport; a card without parts must be wholly inside.
  */
-export const writeInView = (card: HTMLElement) => {
-  const view = viewportOf(card);
+const partsOf = (card: HTMLElement): ReadonlyArray<Element> => {
   const parts = [...card.querySelectorAll(`[${APPROVAL_PART}]`)];
 
-  return (parts.length === 0 ? [card] : parts).every((part) => fullyShown(part, view));
+  return parts.length === 0 ? [card] : parts;
 };
 
+export const writeInView = (card: HTMLElement) => {
+  const view = viewportOf(card);
+
+  return partsOf(card).every((part) => fullyShown(part, view));
+};
+
+/** The window is in front of the user: shown, not minimized or hidden, and the app they're in. */
+const windowSeen = () => document.visibilityState === "visible" && document.hasFocus();
+
+/** Where a cover would show: a part's centre and its corners, just inside. */
+const probes = (rect: DOMRect): ReadonlyArray<readonly [number, number]> => {
+  const dx = Math.min(2, rect.width / 2);
+  const dy = Math.min(2, rect.height / 2);
+  const [left, right] = [rect.left + dx, rect.right - dx];
+  const [top, bottom] = [rect.top + dy, rect.bottom - dy];
+
+  return [
+    [rect.left + rect.width / 2, rect.top + rect.height / 2],
+    [left, top],
+    [right, top],
+    [left, bottom],
+    [right, bottom],
+  ];
+};
+
+/** Nothing sits over the part: what the page would hit there is the card's own. */
+const uncovered = (card: HTMLElement, part: Element) =>
+  probes(part.getBoundingClientRect()).every(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+
+    return hit !== null && card.contains(hit);
+  });
+
+/**
+ * A write's card the user sees: the window shown and focused, its statement and Run row wholly in
+ * the conversation's viewport, and no popover, dialog or menu over them.
+ */
+export const writeSeen = (card: HTMLElement) =>
+  windowSeen() && writeInView(card) && partsOf(card).every((part) => uncovered(card, part));
+
 /** Whether a card of the approval is in front of the user now, so what it asks has been seen. */
-export const isApprovalOnScreen = (
-  key: string,
-  visible: (e: HTMLElement) => boolean = writeInView
-) => [...(shown.get(key) ?? [])].some((element) => visible(element));
+export const isApprovalOnScreen = (key: string, visible: (e: HTMLElement) => boolean = writeSeen) =>
+  [...(shown.get(key) ?? [])].some((element) => visible(element));
 
 /** Brings a mounted card's top into view and focuses it, so ⌘↵ there runs it; false if none. */
 export const revealApproval = (key: string) => {

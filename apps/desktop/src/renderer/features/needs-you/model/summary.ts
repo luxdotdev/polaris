@@ -185,8 +185,8 @@ export const toSummary = ({
       kind: r.kind,
       // A Data Source Approval reads as its card does: "Backfill currency wants to read analytics".
       title: dataWantsLine(w.entry.session.title, r) ?? r.title,
-      // A secret's reason may say where the value comes from; only its label leaves the renderer.
-      detail: r.kind === "secret" ? null : r.detail,
+      // A secret's reason, a write's SQL and reason stay in their card: the OS shows this when locked.
+      detail: r.kind === "secret" || r.dataWrite !== undefined ? null : r.detail,
       options: r.options,
     })),
   }));

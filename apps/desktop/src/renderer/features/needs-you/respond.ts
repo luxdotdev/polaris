@@ -5,6 +5,7 @@
 import { hostApprovalKey } from "../../../shared/approvalKey.ts";
 import type { ApprovalDecision, ApprovalRequest, RequestId, SessionId } from "@polaris/protocol";
 import { PixelHandIcon, showToast } from "@polaris/ui";
+import { Predicate } from "effect";
 import { createElement } from "react";
 import { Commands, Decisions } from "../../commands.ts";
 import { allowFor, forgetDecision, noteDecision, noteGrant } from "../data/approval/decide.ts";
@@ -61,17 +62,24 @@ const reachesHost = async (
   }
 };
 
+/** An answer sent for the user lets this request go on and never leaves a rule on the Host. */
+const forOnce = (decision: ApprovalDecision): ApprovalDecision =>
+  Predicate.isTagged(decision, "Allow")
+    ? Decisions.Allow({ ...decision, remember: false })
+    : decision;
+
 /**
  * Answers `request` on its own session (a Polaris Subagent's, when its parent shows it),
  * recording a Data Source Approval's decision for every view of it. Sends nothing, and is false,
- * while that request's answer is in flight or taken; `auto` is an answer sent for the user.
+ * while that request's answer is in flight or taken; `auto` is an answer sent for the user, once.
  */
 export const decide = async (
   { hostKey, request }: ApprovalTarget,
-  decision: ApprovalDecision,
+  asked: ApprovalDecision,
   auto = false
 ) => {
   const key = hostApprovalKey(hostKey, request);
+  const decision = auto ? forOnce(asked) : asked;
 
   if (!noteDecision(key, request, decision, auto)) return false;
 
@@ -94,8 +102,8 @@ const toastWriteNotShown = (write: DataWrite) =>
 
 /**
  * A Data Source Approval sends its card's scope, remembered, whatever `remember` says. A write
- * runs only while its card's SQL, dry run and Run row are in view; else `open` and the card show,
- * or, with neither, a toast says so.
+ * runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
+ * card in view and uncovered); else `open` and the card show, or, with neither, a toast says so.
  */
 export const approve = async (target: ApprovalTarget, remember = false, open?: () => void) => {
   const write = target.request.dataWrite;
