@@ -28,6 +28,7 @@ import type { PolarisApi } from "../../../../shared/api.ts";
 import { connectSelfTraces } from "../../selfTraces/index.ts";
 import { editsStore, stageEdit } from "./table/edits/store.ts";
 import { tableViews } from "./table/state.ts";
+import { clearDrafts } from "./table/filterDraft.ts";
 import { STREAM_PAGE } from "./table/usePages.ts";
 import { NO_DETAIL, TABLE_LOAD_SPAN } from "./table/useLoadTrace.ts";
 import { TableTabBody } from "./TableTab.tsx";
@@ -53,6 +54,7 @@ afterAll(() => {
 afterEach(() => {
   cleanup();
   tableViews.setState({}, true);
+  clearDrafts();
   dataTabsStore.setState({ sessions: {}, shown: null });
   editsStore.setState({ tabs: {}, closing: null });
 });

@@ -92,6 +92,8 @@ export interface TableDataProps {
   /** What the rows are, for ⌘L: the table, and its filter when there is one. */
   readonly from: string;
   readonly columns: ReadonlyArray<GridColumn>;
+  /** What the rows are (the tab and its filter); a new one closes the grid's inspector and editor. */
+  readonly subject: string | null;
   readonly pages: Pages;
   /** The footer the body decided (body.ts), which also says when "No rows" shows. */
   readonly footer: RowsFooter;
@@ -168,6 +170,7 @@ export const TableData = (props: TableDataProps) => {
     <>
       <DataGrid
         label={from}
+        subject={props.subject}
         columns={columns}
         rows={shown}
         isStaged={edit.isStaged}

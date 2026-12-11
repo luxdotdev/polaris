@@ -4,9 +4,10 @@
  * syntax colour through a mirror under a transparent input.
  */
 import { cn } from "@polaris/ui";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import { type GridColumn, isNumericType } from "../../grid/columns.ts";
 import { applyCompletion, type Completion, complete, type Completions } from "./completion.ts";
+import { revertDraft, typeDraft, useDraft } from "./filterDraft.ts";
 import { type Engine, identFor } from "./sql.ts";
 
 const STRING = /('(?:[^']|'')*'?)/;
@@ -45,11 +46,15 @@ const Mirror = ({ text }: { readonly text: string }) => (
 );
 
 interface Open {
+  /** The tab whose columns these are; another tab's well never shows them. */
+  readonly key: string;
   readonly at: Completions;
   readonly index: number;
 }
 
 export interface FilterWellProps {
+  /** The tab's draft (`draftKey`): the well's text belongs to it, not to the element. */
+  readonly draftKey: string;
   readonly engine: Engine;
   readonly columns: ReadonlyArray<GridColumn>;
   /** The applied filter. */
@@ -57,20 +62,18 @@ export interface FilterWellProps {
   readonly onApply: (filter: string) => void;
 }
 
-export const FilterWell = ({ engine, columns, value, onApply }: FilterWellProps) => {
-  const [draft, setDraft] = useState(value);
-  const [open, setOpen] = useState<Open | null>(null);
+export const FilterWell = ({ draftKey, engine, columns, value, onApply }: FilterWellProps) => {
+  const { text: draft, pending } = useDraft(draftKey, value);
+  const [held, setOpen] = useState<Open | null>(null);
+  const open = held?.key === draftKey ? held : null;
   const input = useRef<HTMLInputElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
+  const setDraft = (text: string) => typeDraft(draftKey, text, value);
 
   const suggest = (text: string, caret: number) => {
     const at = complete(text, caret, columns, engine);
 
-    setOpen(at === null ? null : { at, index: 0 });
+    setOpen(at === null ? null : { key: draftKey, at, index: 0 });
   };
 
   const accept = (item: Completion | undefined) => {
@@ -99,12 +102,10 @@ export const FilterWell = ({ engine, columns, value, onApply }: FilterWellProps)
     } else if (event.key === "Escape") {
       event.preventDefault();
 
-      if (open === null) setDraft(value);
+      if (open === null) revertDraft(draftKey);
       setOpen(null);
     }
   };
-
-  const pending = draft.trim() !== value.trim();
 
   return (
     <div className="relative min-w-0 flex-1">

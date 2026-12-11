@@ -18,6 +18,7 @@ import {
 import { useApp } from "../../../shell/hooks.ts";
 import { CellEditor } from "./CellEditor.tsx";
 import { CellInspector } from "./CellInspector.tsx";
+import { CellPanel, cellPanelOf, OpenPanel } from "./cellPanel.ts";
 import { type GridColumn, type LaidColumn, typeLabel } from "./columns.ts";
 import type { Editable } from "./editors.ts";
 import { GridCell } from "./GridCell.tsx";
@@ -57,6 +58,8 @@ export interface DataGridProps {
   readonly label: string;
   /** Shown under the header when there are no rows. */
   readonly empty?: ReactNode;
+  /** What the rows are; a new one closes the inspector and the editor. Defaults to `columns`. */
+  readonly subject?: unknown;
   /** Scrolled within a hundred rows of the end: time for the next page. */
   readonly onNearEnd?: () => void;
 }
@@ -69,12 +72,6 @@ export interface GridEditing {
   readonly onUndo: () => void;
   /** ⌘S inside an open editor, after it stages its draft. */
   readonly onCommit?: () => void;
-}
-
-interface Editing {
-  readonly at: CellAt;
-  readonly editable: Editable;
-  readonly typed: string | null;
 }
 
 /**
@@ -220,14 +217,36 @@ export const DataGrid = ({
   label,
   empty,
   onNearEnd,
+  subject = columns,
 }: DataGridProps) => {
   const scroller = useRef<HTMLDivElement>(null);
   const density = useApp((s) => s.density);
   const height = GRID_ROW[density];
   const laid = useLaidColumns(columns, rows);
   const gutter = gutterWidth(rows.length);
-  const [inspect, setInspect] = useState<{ at: CellAt; note: string | null } | null>(null);
-  const [edit, setEdit] = useState<Editing | null>(null);
+
+  const [opened, setOpened] = useState<{ readonly subject: unknown; readonly open: OpenPanel }>({
+    subject,
+    open: OpenPanel.None(),
+  });
+
+  const open = (next: OpenPanel) => setOpened({ subject, open: next });
+  const held = opened.open;
+
+  const panel = cellPanelOf({
+    open: held,
+    sameSubject: Object.is(opened.subject, subject),
+    column: OpenPanel.$is("None")(held) ? null : (laid[held.at.col] ?? null),
+    editing: editing !== undefined,
+    editable:
+      OpenPanel.$is("Editing")(held) &&
+      editing !== undefined &&
+      !Predicate.isString(editing.editorAt(held.at)),
+  });
+
+  // A panel the view no longer shows is closed, so it never comes back over other rows.
+  if (CellPanel.$is("Grid")(panel) && !OpenPanel.$is("None")(held))
+    setOpened({ subject, open: OpenPanel.None() });
 
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
@@ -317,22 +336,21 @@ export const DataGrid = ({
   };
 
   /** ↵, F2, a double-click or a typed key: the cell's editor, else the inspector with why not. */
-  const open = (at: CellAt, typed: string | null = null) => {
+  const openCell = (at: CellAt, typed: string | null = null) => {
     const how = editing?.editorAt(at);
 
     if (how === undefined || Predicate.isString(how)) {
-      if (typed === null) setInspect({ at, note: how ?? null });
+      if (typed === null) open(OpenPanel.Inspecting({ at, note: how ?? null }));
 
       return;
     }
 
     if (typed !== null && how.kind === "bool") return;
-    setInspect(null);
-    setEdit({ at, editable: how, typed });
+    open(OpenPanel.Editing({ at, editable: how, typed }));
   };
 
-  const closeEdit = () => {
-    setEdit(null);
+  const close = () => {
+    open(OpenPanel.None());
     scroller.current?.focus();
   };
 
@@ -348,15 +366,15 @@ export const DataGrid = ({
       event.preventDefault();
     } else if ((event.key === "Enter" || event.key === "F2") && active !== null) {
       event.preventDefault();
-      open(active);
+      openCell(active);
     } else if (event.key === " " && active !== null) {
       event.preventDefault();
-      setInspect({ at: active, note: null });
+      open(OpenPanel.Inspecting({ at: active, note: null }));
     } else if (typed !== null && active !== null) {
       event.preventDefault();
-      open(active, typed);
-    } else if (event.key === "Escape") {
-      setInspect(null);
+      openCell(active, typed);
+    } else if (event.key === "Escape" && CellPanel.$is("Inspector")(panel)) {
+      open(OpenPanel.None());
     }
   };
 
@@ -370,8 +388,42 @@ export const DataGrid = ({
       : { row: Number(row.dataset["row"]), col: Number(cell.dataset["col"]) };
   };
 
-  const inspected = inspect === null ? undefined : laid[inspect.at.col];
-  const edited = edit === null ? undefined : laid[edit.at.col];
+  const shown = CellPanel.$match(panel, {
+    Grid: () => ({ editor: null, inspector: null }),
+    Editor: ({ at, editable, typed, column }) => ({
+      inspector: null,
+      editor: (
+        <CellEditor
+          key={`${at.row}:${at.col}`}
+          column={column}
+          editable={editable}
+          value={rows[at.row]?.[at.col] ?? null}
+          typed={typed}
+          top={rowVirtualizer.measurementsCache[at.row]?.start ?? HEADER}
+          left={gutter + (colVirtualizer.measurementsCache[at.col]?.start ?? 0)}
+          height={height}
+          onStage={(value) => {
+            editing?.onStage(at, value);
+            close();
+          }}
+          onCancel={close}
+          onCommit={editing?.onCommit}
+        />
+      ),
+    }),
+    Inspector: ({ at, note, column }) => ({
+      editor: null,
+      inspector: (
+        <CellInspector
+          column={column}
+          value={rows[at.row]?.[at.col]}
+          row={at.row}
+          note={note}
+          onClose={close}
+        />
+      ),
+    }),
+  });
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -405,7 +457,7 @@ export const DataGrid = ({
         onDoubleClick={(event) => {
           const at = cellAt(event.target);
 
-          if (at !== null) open(at);
+          if (at !== null) openCell(at);
         }}
         className="focus-visible:outline-starlight relative min-h-0 flex-1 overflow-auto overscroll-contain [contain:strict] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2"
       >
@@ -455,42 +507,14 @@ export const DataGrid = ({
             );
           })}
         </div>
-        {edit !== null && edited !== undefined && editing !== undefined ? (
-          <CellEditor
-            key={`${edit.at.row}:${edit.at.col}`}
-            column={edited}
-            editable={edit.editable}
-            value={rows[edit.at.row]?.[edit.at.col] ?? null}
-            typed={edit.typed}
-            top={rowVirtualizer.measurementsCache[edit.at.row]?.start ?? HEADER}
-            left={gutter + (colVirtualizer.measurementsCache[edit.at.col]?.start ?? 0)}
-            height={height}
-            onStage={(value) => {
-              editing.onStage(edit.at, value);
-              closeEdit();
-            }}
-            onCancel={closeEdit}
-            onCommit={editing.onCommit}
-          />
-        ) : null}
+        {shown.editor}
         {rows.length === 0 && empty !== undefined ? (
           <div className="absolute inset-x-0 top-[44px] bottom-0 grid place-items-center">
             {empty}
           </div>
         ) : null}
       </div>
-      {inspect !== null && inspected !== undefined ? (
-        <CellInspector
-          column={inspected}
-          value={rows[inspect.at.row]?.[inspect.at.col]}
-          row={inspect.at.row}
-          note={inspect.note}
-          onClose={() => {
-            setInspect(null);
-            scroller.current?.focus();
-          }}
-        />
-      ) : null}
+      {shown.inspector}
     </div>
   );
 };
