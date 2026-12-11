@@ -90,7 +90,7 @@ describe("shell commands reach only the session on stage (LA-H1)", () => {
     forEveryCombination(DOMAINS, (choice) => {
       navigation.store.setState(choice);
       const stage = stageOf(navigation.current());
-      const keys = context().keys;
+      const keys = context().keys ?? [];
 
       for (const mode of ["edit", "data", "traces", "requests"] as const) {
         const shown = Stage.$is("View")(stage) && stage.mode === mode;

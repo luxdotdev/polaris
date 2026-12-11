@@ -581,7 +581,7 @@ interface FrameProps {
   readonly header: React.ReactNode;
   readonly footer: string;
   /** The footer names schedules: its hint shrinks to the keycap so the line stays whole. */
-  readonly keycapOnly?: boolean;
+  readonly keycapOnly?: boolean | undefined;
   readonly children?: React.ReactNode;
 }
 

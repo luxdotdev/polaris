@@ -38,7 +38,7 @@ const model = {
 
 const host = hostView("local");
 
-const scheduled = { ...host, status: { ...host.status, capabilities: [SCHEDULES] } };
+const scheduled = { ...host, status: { ...host.status, capabilities: [SCHEDULES] as const } };
 
 const Probe = () => {
   useEditToastInset();

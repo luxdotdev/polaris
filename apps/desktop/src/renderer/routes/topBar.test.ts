@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
+import { hostModel, hostView, type WorkspaceSpec, workspaces } from "./fixtures.testing.ts";
 import { SessionId, SessionState, TurnId, WorkspaceId } from "@polaris/protocol";
 import { rowEntry } from "../features/session/model/watchRuns.ts";
 import { approval } from "../store/fixtures.testing.ts";
@@ -164,7 +164,11 @@ describe("collapsed Hosts (ENG-733)", () => {
         peeking: [false, true],
       },
       ({ connection, collapsedByUser, chips, peeking }) => {
-        const hidden = { id: "tucked", hidden: true, sessions: [{ id: "s", state: "needs-you" }] };
+        const hidden: WorkspaceSpec = {
+          id: "tucked",
+          hidden: true,
+          sessions: [{ id: "s", state: "needs-you" }],
+        };
 
         const bar = barHosts({
           hosts: [hostView("studio", connection)],

@@ -70,7 +70,17 @@ const leadAsks = () => {
     routedTo: "user",
   });
 
-  const view = { ...C1, constellation: { ...C1.constellation, openQuestions: [question] } };
+  const view = {
+    ...C1,
+    constellation: { ...C1.constellation, openQuestions: [question] },
+    sequence: 0,
+    proposals: [],
+    handovers: [],
+    digests: [],
+    notifications: new Map(),
+    progress: new Map(),
+    messages: [],
+  };
 
   return {
     hosts: HOSTS,
