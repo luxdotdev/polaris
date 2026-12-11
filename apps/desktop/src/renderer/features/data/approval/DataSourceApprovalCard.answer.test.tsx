@@ -7,7 +7,9 @@ import { Predicate } from "effect";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
+import type { SourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
+import { APPROVED, NOT_APPROVED } from "./listed.testing.ts";
 import { deny } from "../../needs-you/respond.ts";
 import { clearDecisions } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
@@ -31,7 +33,7 @@ const fresh = (): ApprovalRequest =>
     id: `r-answer-${++next}`,
   });
 
-const card = (request: ApprovalRequest, alreadyApproved = false) => {
+const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED) => {
   const target = dataSourceTarget(request);
 
   if (target === null) throw new Error("the fixture is a Data Source Approval");
@@ -43,7 +45,7 @@ const card = (request: ApprovalRequest, alreadyApproved = false) => {
       target={target}
       who="Backfill currency"
       hostLabel="Mac Studio"
-      alreadyApproved={alreadyApproved}
+      sources={sources}
     />
   );
 };
@@ -105,8 +107,10 @@ test("a refused Approve never said Approved, and opens again saying it didn't go
 
 test("a refused automatic answer for an approved target says it was tried, and isn't sent again", async () => {
   const release = holdDispatch();
+  const request = fresh();
+  const view = render(card(request));
 
-  render(card(fresh(), true));
+  view.rerender(card(request, APPROVED));
   await waitFor(() => expect(sentCount()).toBe(1));
   await release(false);
 
@@ -128,7 +132,7 @@ test("a Deny here beside a target approved on another device never says Denied",
   await release(true);
   await waitFor(() => expect(line()).toBe("Denied. No agent can reach it."));
 
-  view.rerender(card(request, true));
+  view.rerender(card(request, APPROVED));
 
   expect(line()).toBe("Approved already. Agents can read it now.");
 });

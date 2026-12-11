@@ -15,7 +15,9 @@ import {
   ApprovalCardView,
   useApprovalAnswer,
 } from "./answer.ts";
+import type { SourcesView } from "../data/hooks.tsx";
 import { setApprovalScope, useApprovalScope } from "./decide.ts";
+import { useListedApproval } from "./listed.ts";
 import {
   approvalBody,
   approvalTitle,
@@ -36,8 +38,11 @@ export interface DataSourceApprovalCardProps {
   /** The asking Agent Session's title, "Backfill currency", in every view. */
   readonly who: string;
   readonly hostLabel: string;
-  /** The target is approved already (another session's request, another device): it settles. */
-  readonly alreadyApproved: boolean;
+  /**
+   * The checkout's Data Sources: an approval it shows arriving for the target (another device,
+   * Data) settles the request; one it held before the request, or kept through a failure, can't.
+   */
+  readonly sources: SourcesView;
 }
 
 export const DataSourceApprovalCard = ({
@@ -46,12 +51,13 @@ export const DataSourceApprovalCard = ({
   target,
   who,
   hostLabel,
-  alreadyApproved,
+  sources,
 }: DataSourceApprovalCardProps) => {
   const key = hostApprovalKey(hostKey, request);
   const scope = useApprovalScope(key);
   const snapshot = useApprovalAnswer(key);
   const shownRef = useShownApproval(key);
+  const alreadyApproved = useListedApproval(sources, target);
   const view = approvalCardViewOf(approvalCardInput(snapshot, alreadyApproved));
   const open = snapshot.value === "open";
 
