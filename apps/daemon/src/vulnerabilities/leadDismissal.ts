@@ -175,7 +175,11 @@ export const answerOf = (
   const id: VulnerabilityId = command.vulnerabilityId;
   const record = resolveVulnerability(all, id);
 
-  if (record?.dismissal?.lead?.lead.sessionId !== caller.sessionId) return scoped;
+  const byThisLead =
+    record?.dismissal?.lead?.lead.sessionId === caller.sessionId ||
+    record?.lastLeadDismissal?.dismissal.lead.sessionId === caller.sessionId;
+
+  if (record === undefined || !byThisLead) return scoped;
   const named = all.vulnerabilities.get(id);
 
   return {

@@ -264,7 +264,7 @@ test("an id the Lead can't see points it at every checkout, not its own", () =>
   ));
 
 describe("the user's reopen ends the Lead's authority", () => {
-  test("a replay of the same call acts once, and a new call is refused", () =>
+  test("a replay of the same call acts once and says the user reopened it; a new call is refused", () =>
     world(({ as, stored }) =>
       Effect.gen(function* () {
         expect((yield* Effect.promise(() => as(LEAD, V1, "dismiss-1"))).error).toBe(false);
@@ -272,7 +272,12 @@ describe("the user's reopen ends the Lead's authority", () => {
 
         const replayed = yield* Effect.promise(() => as(LEAD, V1, "dismiss-1"));
 
-        expect(replayed.error).toBe(true);
+        // The retry is told what happened to its dismissal, not a store fault.
+        expect(replayed.error).toBe(false);
+        expect(replayed.text).toContain(
+          "V-1: your dismissal (False positive) was recorded, and the user has reopened it since."
+        );
+        expect(replayed.text).toContain("Only the user can dismiss it again");
         expect((yield* stored(V1))?.status).toBe("open");
 
         const again = yield* Effect.promise(() => as(LEAD, V1, "dismiss-2"));
