@@ -19,6 +19,7 @@ import { FIXTURE_DATA_TARGET, FIXTURE_SESSIONS, fixtureDataApproval } from "../p
 import { DATA_AT, dataHost, dataHostModel } from "../preview/scene.ts";
 import { approvalAnswers } from "./answer.ts";
 import { clearDecisions, coveredPending, decisionStore, reconcileGrants } from "./decide.ts";
+import { denyStore, setDenyDraft } from "../write/deny.ts";
 import { dataSourceTarget } from "./model.ts";
 import { useSettleCoveredApprovals } from "./settle.ts";
 
@@ -128,6 +129,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   clearDecisions();
+  denyStore.setState({}, true);
 });
 
 const Settler = () => {
@@ -284,4 +286,18 @@ test("a refused Approve grants nothing, so no other request is answered for it",
 
   expect(answered()).toEqual([[ids[0], ALLOW]]);
   expect(decisionStore.getState().grants).toEqual([]);
+});
+
+test("an unsent Deny reason goes when its request leaves pending, card shown or not (V-386)", async () => {
+  const { ids, first, second, store } = twoAsking();
+  const gone = hostApprovalKey(DATA_AT.hostKey, first);
+  const kept = hostApprovalKey(DATA_AT.hostKey, second);
+
+  act(() => {
+    setDenyDraft(gone, "sentinel: pasted by mistake");
+    setDenyDraft(kept, "still asking");
+  });
+  raise(store, ids[0], null);
+
+  await waitFor(() => expect(Object.keys(denyStore.getState())).toEqual([kept]));
 });

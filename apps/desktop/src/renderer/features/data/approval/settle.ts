@@ -9,6 +9,7 @@ import { useStore } from "zustand";
 import { useApp } from "../../../shell/hooks.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { decide } from "../../needs-you/respond.ts";
+import { denyStore, forgetDeny } from "../write/deny.ts";
 import {
   coveredPending,
   decisionStore,
@@ -25,7 +26,7 @@ const pendingOn = (model: HostModel): ReadonlyArray<PendingOn> =>
 
 /**
  * One pass over what each Host has pending: grants follow it, covered requests are answered for
- * the user, and answers of requests that left go. The hook runs it on every change.
+ * the user, and answers and unsent Deny reasons of requests that left go. Runs on every change.
  */
 export const settleCovered = (asking: ReadonlyMap<string, ReadonlyArray<PendingOn>>) => {
   const perHost = new Map<string, ReadonlySet<string>>();
@@ -41,7 +42,11 @@ export const settleCovered = (asking: ReadonlyMap<string, ReadonlyArray<PendingO
     for (const { sessionId, request } of coveredPending(hostKey, on, grants))
       void decide({ hostKey, sessionId, request }, approveDecision("target"), true);
 
-  forgetAnswersExcept(new Set([...perHost.values()].flatMap((keys) => [...keys])));
+  const pending = new Set([...perHost.values()].flatMap((keys) => [...keys]));
+
+  forgetAnswersExcept(pending);
+
+  for (const key of Object.keys(denyStore.getState())) if (!pending.has(key)) forgetDeny(key);
 };
 
 export const useSettleCoveredApprovals = () => {
