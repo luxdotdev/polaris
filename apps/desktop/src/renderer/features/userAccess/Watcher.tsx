@@ -16,6 +16,9 @@ import { setUserAccess } from "./store.ts";
 /** The toast up for each request asked about, by Host and request: a feed's repeats don't ask twice. */
 const asked = new Map<string, string | number>();
 
+/** Answers still out for requests gone from their feed: forgotten as each reply lands. */
+const gone = new Set<string>();
+
 /** Takes down each toast of `hostKey` not in `open`, and forgets the answers of its gone requests. */
 const settle = (hostKey: string, open: ReadonlySet<string>) => {
   const mine = (key: string) => key.startsWith(`${hostKey}\u0000`) && !open.has(key);
@@ -24,22 +27,33 @@ const settle = (hostKey: string, open: ReadonlySet<string>) => {
     if (!mine(key)) continue;
     dismissToast(toast);
     asked.delete(key);
+
+    if (answers.get(key).value === "pending") gone.add(key);
   }
 
+  for (const key of open) gone.delete(key);
   answers.forgetSettled(mine);
 };
 
-// A request answered on the host page takes its toast down at once.
 answers.subscribe(() => {
+  // A request answered on the host page takes its toast down at once.
   for (const [key, toast] of asked) {
     if (answers.get(key).value === "idle" || answers.get(key).value === "failed") continue;
     dismissToast(toast);
+  }
+
+  // A reply for a request no longer open is forgotten, so a later request with its id is asked.
+  for (const key of gone) {
+    if (answers.get(key).value === "pending") continue;
+    gone.delete(key);
+    answers.forget(key);
   }
 });
 
 export const resetUserAccessWatcher = () => {
   for (const toast of asked.values()) dismissToast(toast);
   asked.clear();
+  gone.clear();
   answers.clear();
 };
 

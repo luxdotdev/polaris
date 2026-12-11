@@ -17,6 +17,8 @@ export interface RouteContext {
   readonly readFailure: string | null;
   /** Why turning on failed, until the next try or the route is seen on. */
   readonly failure: string | null;
+  /** A read answered on this visit: until then `view` is an earlier visit's, and nothing is written from it. */
+  readonly confirmed: boolean;
 }
 
 export type RouteEvent =
@@ -30,7 +32,13 @@ export type RouteEvent =
   | { readonly type: "changed"; readonly attempt: number; readonly view: RemoteAgentsView | null }
   | { readonly type: "leave" };
 
-const fresh: RouteContext = { attempt: 0, view: null, readFailure: null, failure: null };
+const fresh: RouteContext = {
+  attempt: 0,
+  view: null,
+  readFailure: null,
+  failure: null,
+  confirmed: false,
+};
 
 /** A route seen on clears an old turn-on failure: it can't resurface when the route turns off. */
 const kept = (context: RouteContext, view: RemoteAgentsView | null): RouteContext =>
@@ -61,6 +69,14 @@ const settled = (target: "idle") => ({
   }) => (!mine(context, event) ? undefined : { target, context: kept(context, event.view) }),
 });
 
+/** Leaving while a request is out: its answer still lands, but the next visit reads first. */
+const unconfirm =
+  <T extends string>(target: T) =>
+  ({ context }: { readonly context: RouteContext }) => ({
+    target,
+    context: { ...context, confirmed: false },
+  });
+
 /** Turning on a route already on is nothing to do. */
 const turnOn = (args: { readonly context: RouteContext }) =>
   args.context.view?.state === "on"
@@ -89,7 +105,9 @@ export const remoteAgentsMachine = createMachine({
       on: {
         read: (args) => ({ target: "reading", context: begin(args) }),
         turnOn,
-        change: (args) => ({ target: "changing", context: begin(args) }),
+        change: (args) =>
+          args.context.confirmed ? { target: "changing", context: begin(args) } : undefined,
+        leave: ({ context }) => ({ target: "idle", context: { ...context, confirmed: false } }),
       },
     },
     reading: {
@@ -97,27 +115,30 @@ export const remoteAgentsMachine = createMachine({
         answered: ({ context, event }) =>
           !mine(context, event)
             ? undefined
-            : { target: "idle", context: kept(context, event.view) },
+            : { target: "idle", context: { ...kept(context, event.view), confirmed: true } },
         readFailed: ({ context, event }) =>
           !mine(context, event)
             ? undefined
             : { target: "idle", context: { ...context, readFailure: event.message } },
         // A switch or a Grant change supersedes the read: its answer, sent before, is dropped.
+        // A change waits for this visit's first read, so it is never built from an older view (V-341).
         turnOn,
-        change: (args) => ({ target: "changing", context: begin(args) }),
-        leave: (args) => ({ target: "idle", context: begin(args) }),
+        change: (args) =>
+          args.context.confirmed ? { target: "changing", context: begin(args) } : undefined,
+        leave: (args) => ({ target: "idle", context: { ...begin(args), confirmed: false } }),
       },
     },
     turningOn: {
       on: {
         ...settled("idle"),
+        leave: unconfirm("turningOn"),
         turnOnFailed: ({ context, event }) =>
           !mine(context, event)
             ? undefined
             : { target: "idle", context: { ...context, failure: event.message } },
       },
     },
-    changing: { on: settled("idle") },
+    changing: { on: { ...settled("idle"), leave: unconfirm("changing") } },
   },
 });
 

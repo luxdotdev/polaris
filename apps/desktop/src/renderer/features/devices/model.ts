@@ -154,6 +154,44 @@ export const names = (labels: ReadonlyArray<string>) =>
     ? labels.join(" and ")
     : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
 
+/** Who an Unlink pressed now reaches (V-340): it never claims a Host it can't see. */
+export interface UnlinkReach {
+  /** Each Host it is linked on that answered on this connection: the Hosts Unlink reaches. */
+  readonly reaches: ReadonlyArray<string>;
+  /** Connected Hosts still answering: Unlink waits for them. */
+  readonly checking: ReadonlyArray<string>;
+  /** Hosts this app can't read now (offline, or a failed answer): it may stay linked there. */
+  readonly unseen: ReadonlyArray<string>;
+}
+
+export const unlinkReachOf = (
+  hosts: ReadonlyArray<HostRelay>,
+  device: DeviceSummary
+): UnlinkReach => {
+  const labels = (keep: (h: HostRelay) => boolean) =>
+    hosts.flatMap((h) => (keep(h) ? [h.label] : []));
+
+  return {
+    reaches: labels((h) => device.on.some((o) => o.hostKey === h.key)),
+    checking: labels((h) => h.kind === "loading"),
+    unseen: labels((h) => h.kind === "offline" || h.kind === "failed"),
+  };
+};
+
+/** Why Unlink waits, or null when it can go: "Checking Raspberry Pi 4…". */
+export const unlinkHeld = (reach: UnlinkReach): string | null =>
+  reach.checking.length === 0 ? null : `Checking ${names(reach.checking)}…`;
+
+/** What Unlink does, said before it happens, naming each Host it can't reach. */
+export const unlinkConsequence = (reach: UnlinkReach): string => {
+  const cut = `Unlinking cuts it off from ${names(reach.reaches)} now.`;
+
+  if (reach.unseen.length === 0) return `${cut} To use it again, link it again.`;
+  const verb = reach.unseen.length === 1 ? "isn't" : "aren't";
+
+  return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if it's linked there, it stays linked until you unlink it again.`;
+};
+
 /** "Linked Oct 20 · on 3 hosts", or "… · on 2 of 3 hosts · not shared with Raspberry Pi 4". */
 export const sharedLine = (device: DeviceSummary): string => {
   const linked = `Linked ${day(device.linkedAt)}`;

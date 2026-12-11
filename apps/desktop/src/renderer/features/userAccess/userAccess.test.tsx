@@ -362,3 +362,32 @@ test("a request answered once is answered: a second answer, either way, is never
 
   expect(fake.methods()).toEqual(["userAccess.allow"]);
 });
+
+test("an answer that lands after its request left the feed doesn't swallow the next request with that id", async () => {
+  let answer: (() => void) | null = null;
+  fake.answer(
+    "userAccess.allow",
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ ok: true, value: app(laptop, true) });
+      })
+  );
+  watch([host([CAPABILITY])]);
+  act(() => feed().listener.items([held([request])]));
+  await screen.findByText(TITLE);
+  act(() => void allowRequest("pi", request));
+
+  act(() => feed().listener.items([held([])]));
+  await act(async () => {
+    answer?.();
+    await Promise.resolve();
+  });
+
+  act(() => feed().listener.items([held([{ ...request, requestedAt: "2026-11-16T12:05:00Z" }])]));
+  render(<DesktopAppsCard machine={machine} now={NOW} />);
+
+  await screen.findByText(TITLE);
+  const card = within(screen.getByTestId("desktop-apps-card"));
+  expect(card.getByRole("button", { name: "Allow" })).toHaveProperty("disabled", false);
+  expect(card.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", false);
+});

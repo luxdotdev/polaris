@@ -45,22 +45,25 @@ test("a status read the host refuses says so with Retry, never Checking… for g
 });
 
 test("a read sent before a Grant change that answers after it never puts the old Grant back", async () => {
-  const connecting: RemoteAgentsView = { ...ON, connected: false };
+  // The host answers each read with what it held when asked; only the second read is held back.
+  let held: RemoteAgentsView = { ...ON, connected: false };
   let release: (() => void) | null = null;
   let reads = 0;
   fake.answer("remoteAgents.status", () => {
     reads += 1;
+    const asked = held;
 
-    if (reads === 1) return { ok: true, value: connecting };
+    if (reads !== 2) return { ok: true, value: asked };
 
     return new Promise((resolve) => {
-      release = () => resolve({ ok: true, value: connecting });
+      release = () => resolve({ ok: true, value: asked });
     });
   });
-  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => ({
-    ok: true,
-    value: { ...connecting, grant, permissionMode },
-  }));
+  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => {
+    held = { ...held, grant, permissionMode };
+
+    return { ok: true, value: held };
+  });
   render(<RemoteAgents hostKey="studio" online pollMs={5} />);
   await signedIn();
 
@@ -95,4 +98,48 @@ test("offline after being on, the agents show as last seen, with nothing to revo
   expect(html).toContain("On · host offline");
   expect(html).toContain("Claude");
   expect(html).not.toContain(">Revoke<");
+});
+
+test("a Grant change waits for this visit's read: it never writes back the view an earlier visit cached (V-341)", async () => {
+  const tightened: RemoteAgentsView = { ...ON, grant: ["read"], permissionMode: "plan" };
+  let reads = 0;
+  let release: (() => void) | null = null;
+  fake.answer("remoteAgents.status", () => {
+    reads += 1;
+
+    if (reads === 1) return { ok: true, value: ON };
+
+    return new Promise((resolve) => {
+      release = () => resolve({ ok: true, value: tightened });
+    });
+  });
+  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => ({
+    ok: true,
+    value: { ...tightened, grant, permissionMode },
+  }));
+
+  const first = render(<RemoteAgents hostKey="studio" online />);
+  await signedIn();
+  await waitFor(() => expect(line()).toContain("On · 2 agents"));
+  first.unmount();
+
+  render(<RemoteAgents hostKey="studio" online />);
+  await signedIn();
+  await waitFor(() => expect(release).not.toBeNull());
+  const turns = () => screen.getByRole("switch", { name: "Send turns" });
+  fireEvent.click(turns());
+  expect(fake.sent("remoteAgents.setGrant")).toEqual([]);
+
+  await act(async () => {
+    release?.();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(turns().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(turns());
+
+  await waitFor(() =>
+    expect(fake.sent("remoteAgents.setGrant")).toEqual([
+      { hostKey: "studio", grant: ["read", "turn"], permissionMode: "plan" },
+    ])
+  );
 });

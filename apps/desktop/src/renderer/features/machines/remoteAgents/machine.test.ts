@@ -53,3 +53,15 @@ test("a route seen on clears a turn-on failure, so it can't come back when the r
     if (snapshot.context.view?.state === "on") expect(snapshot.context.failure).toBeNull();
   }
 });
+
+test("a change starts only from a view a read of this visit answered (V-341)", () => {
+  for (const { state, event, nextState } of walk.edges) {
+    if (event.type !== "change" || nextState === state || nextState.value !== "changing") continue;
+
+    expect(state.context.confirmed).toBe(true);
+  }
+
+  expect(
+    walk.edges.some((e) => e.event.type === "change" && e.nextState.value === "changing")
+  ).toBe(true);
+});
