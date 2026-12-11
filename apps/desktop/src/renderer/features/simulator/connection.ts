@@ -23,7 +23,6 @@ import {
   type StreamEvent,
   streamMachine,
   type StreamPhase,
-  type StreamSnapshot,
   type VideoFormat,
 } from "./stream.ts";
 import type { HubTarget, InputSocket, SimulatorTransport } from "./transport.ts";
@@ -117,9 +116,6 @@ const streams = createMachineStore(streamMachine);
 
 let connections = 0;
 
-/** A connection's snapshot now, outside React (the Tear model reads it). */
-export const streamSnapshot = (key: string): StreamSnapshot => streams.get(key);
-
 const formatFor = (ios: boolean, local: boolean, preferMjpeg: boolean): VideoFormat => {
   if (!ios) return "annexb";
 
@@ -139,7 +135,6 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
   const key = String(++connections);
 
   let screen: Size | null = null;
-  let orientation: Orientation | null = null;
   let reported: SimulatorStatus | null = null;
 
   const report = () => {
@@ -153,7 +148,7 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
       stalled: context.stalled,
       screen,
       format: context.format,
-      orientation,
+      orientation: context.orientation,
       detail: context.detail,
     };
 
@@ -176,6 +171,8 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
   let queued: Array<SimulatorSocketMessage> = [];
 
   let watch = barrierWatch();
+  /** The open whose admission started `watch`: only its answers count. */
+  let watching = 0;
   let lastFrameAt = 0;
   let socketOpenedAt = 0;
   let lastSendAt = Promise.resolve();
@@ -233,6 +230,7 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
         return;
       case "flush":
         watch = barrierWatch();
+        watching = context().generation;
         queued.splice(0).forEach(deliver);
 
         return barrier();
@@ -244,7 +242,8 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
     const step = streams.step(key, event);
 
     for (const emitted of step.emitted) if (isStreamEmitted(emitted)) effect(emitted);
-    report();
+
+    if (step.handled) report();
 
     return step.handled;
   }
@@ -309,10 +308,11 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
 
     if (event.kind === "admitted") dispatch({ type: "admitted", generation });
     else if (event.kind === "config") {
-      orientation = event.config.orientation;
-      dispatch({ type: "config", generation, inputUnavailable: event.config.inputUnavailable });
-      dispatch({ type: "liveness", generation, stalled: stalledNow(clock.now()) });
-    } else if (event.kind === "barrier") {
+      const { inputUnavailable, orientation } = event.config;
+
+      if (dispatch({ type: "config", generation, inputUnavailable, orientation }))
+        dispatch({ type: "liveness", generation, stalled: stalledNow(clock.now()) });
+    } else if (event.kind === "barrier" && generation === watching) {
       watch.answered(event.requestId, event.ok);
       dispatch({ type: "liveness", generation, stalled: stalledNow(clock.now()) });
     }
@@ -419,7 +419,7 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
     },
     button: (button) => deliver(ios ? iosInput.button(button) : androidInput.button(button)),
     rotate: () => {
-      if (ios) deliver(iosInput.orientation(rotatedLeft(orientation)));
+      if (ios) deliver(iosInput.orientation(rotatedLeft(context().orientation)));
     },
     key: (type, code) => {
       if (ios) {

@@ -128,9 +128,8 @@ const liveDecoder = ({ painter, failed }: DecoderInput) => {
       clock += 1000;
       decoder.decode(new EncodedVideoChunk({ type, timestamp: clock, data }));
     },
+    // A failure after close still reaches `failed`: the connection's generation fences it.
     close: () => {
-      broken = true;
-
       if (decoder !== null && decoder.state !== "closed") decoder.close();
     },
   };

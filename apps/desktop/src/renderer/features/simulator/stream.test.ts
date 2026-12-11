@@ -24,8 +24,8 @@ const eventsIn = (s: StreamSnapshot): ReadonlyArray<StreamEvent> => {
       { type: "drop", generation, detail: "The video stream ended." },
       { type: "unsupported", generation, detail: "This Mac can't decode avc1." },
       { type: "admitted", generation },
-      { type: "config", generation, inputUnavailable: true },
-      { type: "config", generation, inputUnavailable: false },
+      { type: "config", generation, inputUnavailable: true, orientation: "landscape_left" },
+      { type: "config", generation, inputUnavailable: false, orientation: "portrait" },
       { type: "liveness", generation, stalled: true },
       { type: "liveness", generation, stalled: false },
     ]
@@ -63,6 +63,20 @@ test("the walk reaches every state, failed and disposed included", () => {
 
 test("input reads as stalled only while live", () => {
   for (const s of walk.states) if (s.context.stalled) expect(s.value).toBe("live");
+});
+
+test("current liveness sets and clears stalled while live, and leaves it clear anywhere else", () => {
+  for (const { state, event, nextState } of walk.edges) {
+    if (event.type !== "liveness" || event.generation !== state.context.generation) continue;
+
+    if (state.value === "live") expect(nextState.context.stalled).toBe(event.stalled);
+    else expect(nextState.context.stalled).toBe(false);
+  }
+});
+
+test("every effect the machine emits is one the connection runs", () => {
+  for (const { actions } of walk.edges)
+    for (const a of actions) if (a.kind === "emit") expect(isStreamEmitted(a.event)).toBe(true);
 });
 
 test("a callback from any open but the current one changes nothing and runs nothing", () => {
@@ -145,6 +159,56 @@ test("input is flushed once per open, when it's admitted", () => {
     const flushed = types(actions).includes("flush");
 
     expect(flushed).toBe(!state.context.admitted && nextState.context.admitted);
+  }
+});
+
+test("a current unsupported decoder falls back to MJPEG exactly on a local iOS AVCC stream", () => {
+  for (const { state, event, nextState, actions } of walk.edges) {
+    if (event.type !== "unsupported" || !OPEN.has(state.value)) continue;
+
+    if (event.generation !== state.context.generation) continue;
+
+    if (state.context.fallback && state.context.format === "avcc") {
+      expect(nextState.context.format).toBe("mjpeg");
+      expect(types(actions)).toEqual(["teardown", "open"]);
+      expect(OPEN.has(nextState.value) && nextState.value !== "live").toBe(true);
+    } else {
+      expect(nextState.context.format).toBe(state.context.format);
+      expect(["waiting", "failed"]).toContain(String(nextState.value));
+    }
+  }
+});
+
+test("reconnect opens afresh from every state but idle and disposed, and is ignored there", () => {
+  for (const { state, event, nextState, actions } of walk.edges) {
+    if (event.type !== "reconnect") continue;
+
+    if (state.value === "idle" || state.value === "disposed") {
+      expect(nextState).toBe(state);
+      continue;
+    }
+
+    expect(nextState.value).toBe("connecting");
+    expect(nextState.context).toMatchObject({ attempt: 0, detail: null });
+    expect(nextState.context.generation).toBe(state.context.generation + 1);
+    expect(types(actions)).toEqual(["cancelRetry", "teardown", "open"]);
+  }
+
+  const from = new Set(
+    walk.edges.filter((e) => e.event.type === "reconnect").map((e) => String(e.state.value))
+  );
+
+  expect([...from].toSorted()).toEqual(
+    ["connecting", "disposed", "failed", "idle", "live", "reopening", "waiting"].toSorted()
+  );
+});
+
+test("each retry waits its step of the backoff", () => {
+  for (const { state, actions } of walk.edges) {
+    const scheduled = emitted(actions).find((e) => e.type === "schedule");
+
+    if (scheduled?.type === "schedule")
+      expect(scheduled.wait).toBe(RETRY_MS[state.context.attempt]!);
   }
 });
 

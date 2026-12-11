@@ -115,8 +115,8 @@ const binary = (tag: number, body?: Body): SimulatorSocketMessage => {
 /** What serve-sim's input socket says. */
 export const IOS_SAYS = {
   admitted: binary(IOS_TAG.admitted),
-  config: (inputUnavailable: boolean) =>
-    binary(IOS_TAG.config, { width: 390, height: 844, orientation: "portrait", inputUnavailable }),
+  config: (inputUnavailable: boolean, orientation = "portrait") =>
+    binary(IOS_TAG.config, { width: 390, height: 844, orientation, inputUnavailable }),
   barrier: (requestId: number, ok: boolean) => binary(IOS_TAG.barrierDone, { requestId, ok }),
 };
 
@@ -134,10 +134,19 @@ export const barrierId = (message: SimulatorSocketMessage): number | null => {
 
 export interface FakeDecoder {
   readonly error: (message: string) => void;
+  /** Hands the painter a decoded frame of this size, as WebCodecs' output does. */
+  readonly paint: (width: number, height: number) => void;
   state: string;
 }
 
-/** A WebCodecs stand-in: configures, never paints, and fails when the test says. */
+/** What the painter reads of a decoded frame. */
+interface FakeFrame {
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly close: () => void;
+}
+
+/** A WebCodecs stand-in: configures, and paints or fails when the test says. */
 export const installVideoDecoder = (supported = true) => {
   const decoders: Array<FakeDecoder> = [];
 
@@ -150,9 +159,12 @@ export const installVideoDecoder = (supported = true) => {
   class StandIn {
     state = "unconfigured";
     readonly error: (message: string) => void;
+    readonly paint: (width: number, height: number) => void;
 
-    constructor(init: { error: (error: Error) => void }) {
+    constructor(init: { error: (error: Error) => void; output: (frame: FakeFrame) => void }) {
       this.error = (message) => init.error(new Error(message));
+      this.paint = (displayWidth, displayHeight) =>
+        init.output({ displayWidth, displayHeight, close: () => undefined });
       decoders.push(this);
     }
 
@@ -181,11 +193,11 @@ export const installVideoDecoder = (supported = true) => {
   };
 };
 
-/** A canvas the painter holds; the fakes never paint a frame. */
+/** A canvas the painter holds; nothing draws on it. */
 export const fakeCanvas = (): CanvasSurface => ({ getContext: () => null, width: 0, height: 0 });
 
 interface Timer {
-  readonly at: number;
+  at: number;
   readonly every: number | null;
   readonly run: () => void;
   cancelled: boolean;
@@ -196,6 +208,8 @@ export interface FakeClock extends Clock {
   readonly advance: (ms: number) => void;
   /** One-shot timers set and not yet run or cancelled (the connection's retries and sends). */
   readonly pending: () => number;
+  /** Every timer, one-shot or repeating, not yet run or cancelled. */
+  readonly live: () => number;
 }
 
 export const fakeClock = (): FakeClock => {
@@ -223,14 +237,16 @@ export const fakeClock = (): FakeClock => {
     after: (ms, run) => add(ms, null, run),
     every: (ms, run) => add(ms, ms, run),
     pending: () => timers.filter((t) => !t.cancelled && t.every === null).length,
+    live: () => timers.filter((t) => !t.cancelled).length,
     advance: (ms) => {
       const until = now + ms;
 
       for (let timer = next(until); timer !== undefined; timer = next(until)) {
         now = timer.at;
-        timer.cancelled = true;
 
-        if (timer.every !== null) add(timer.every, timer.every, timer.run);
+        // A repeating timer keeps its entry, so the handle `every` returned still cancels it.
+        if (timer.every === null) timer.cancelled = true;
+        else timer.at += timer.every;
         timer.run();
       }
 
