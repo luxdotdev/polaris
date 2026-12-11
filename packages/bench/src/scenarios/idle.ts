@@ -11,8 +11,16 @@
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  CommandId,
+  ScheduleId,
+  SchedulePlacement,
+  ScheduleRule,
+  ScheduleTarget,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { Effect, Schedule, Stream } from "effect";
-import { awaitReady, cleanup, connect, createTempDir } from "../daemon.ts";
+import { awaitReady, cleanup, type Client, connect, createTempDir } from "../daemon.ts";
 import { registerWorkspace, settle, startSession, waitUntil, watchSession } from "../drive.ts";
 import { smallRepo } from "../fixtures.ts";
 import { idleRemoteAgentsOption } from "../idleExtras.ts";
@@ -35,6 +43,30 @@ const idleLimitSources = (root: string) =>
     }
 
     return { env: { POLARIS_BENCH_PLAN_LIMIT_PATH: "" }, notes: [] };
+  });
+
+/** `POLARIS_BENCH_SCHEDULE=1`: one Schedule armed a year out, so its timer sleeps (ADR 0145). */
+const scheduled = process.env.POLARIS_BENCH_SCHEDULE === "1";
+
+const armSchedule = (client: Client, workspaceId: string) =>
+  client.connection.client["schedules.create"]({
+    scheduleId: ScheduleId.make(`idle-schedule-${crypto.randomUUID()}`),
+    workspaceId: WorkspaceId.make(workspaceId),
+    message: "Check the nightly build",
+    rule: ScheduleRule.cases.Once.make({
+      at: new Date(Date.now() + 365 * 24 * 3_600_000).toISOString(),
+    }),
+    zone: "UTC",
+    target: ScheduleTarget.cases.NewSession.make({
+      start: {
+        harness: "claude",
+        model: null,
+        effort: null,
+        permissionMode: "supervised",
+        placement: SchedulePlacement.cases.InPlace.make({}),
+      },
+    }),
+    commandId: CommandId.make(crypto.randomUUID()),
   });
 
 export const idle: Scenario = {
@@ -66,6 +98,12 @@ export const idle: Scenario = {
 
           for (const [i, repo] of repos.entries()) {
             const workspaceId = yield* registerWorkspace(client, repo, `ws${i}`);
+
+            if (i === 0 && scheduled)
+              yield* armSchedule(
+                yield* connect(daemon, "socket", "schedules", ["schedules"]),
+                workspaceId
+              );
 
             for (let s = 0; s < SESSIONS / WORKSPACES; s++) {
               const id = `idle-${i}-${s}`;
@@ -123,6 +161,7 @@ export const idle: Scenario = {
           : [`${liveActivities} Live Activity registered (Relay route off); no work`]),
         ...remoteAgents.notes,
         ...sources.notes,
+        ...(scheduled ? ["one Schedule armed a year out: its timer fiber sleeps"] : []),
       ];
 
       yield* Effect.scoped(
