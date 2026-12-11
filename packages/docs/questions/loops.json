@@ -34,12 +34,16 @@
     ]
   },
   "exit-conditions": {
-    "hash": "977ec4da3ce185e4",
+    "hash": "433faec908ed5c09",
     "questions": [
-      "what can stop agents repeating a task?",
-      "why does a vulnerability still count after an agent fixed it?",
-      "can repeated work stop when all reported checks pass?",
-      "where can I compare lint errors with the previous pass?"
+      "how does a loop know when to stop",
+      "stop repeating when tests pass",
+      "loop until there are no high severity issues",
+      "why did my loop keep going after the fix",
+      "what does exit 1 · 12 errors · was 31 mean",
+      "who decides a loop is finished",
+      "can a loop end when lint passes",
+      "why does the count still include fixes nobody checked"
     ]
   },
   "commands-run-only-in-auto-mode": {

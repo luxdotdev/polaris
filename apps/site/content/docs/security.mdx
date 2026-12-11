@@ -13,7 +13,7 @@ Security work in Polaris follows one loop:
 5. **Check exposure.** [Exposure](/docs/exposure) lists the routes of each service, whether the code says each one needs signing in, and what a live probe without signing in got back. A route that answers when the code says it shouldn't is worth a fix.
 6. **Loop until clean.** A [loop](/docs/loops) in a constellation repeats fix and verify in rounds until a check passes, for example "no open vulnerability at High or above", or until its cap.
 
-Only you can dismiss a vulnerability. An agent can propose a dismissal, and you decide.
+You dismiss vulnerabilities, and so does the lead of a constellation for records its own sweeps found. Every dismissal by a lead shows as the lead's, and you can reopen it. Any other agent can only propose a dismissal, and you decide.
 
 The figure follows one workspace through the loop. Step through it with the buttons, or click the figure and press <Kbd>←</Kbd> and <Kbd>→</Kbd>.
 

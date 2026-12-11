@@ -37,11 +37,22 @@ You can also ask any agent session to sweep, for example "run a security sweep o
 
 ## The Vulnerabilities view
 
-Vulnerabilities shows one workspace's vulnerabilities and sweeps, on every branch. It is part of the **Security** and **All-in** view presets: press <Kbd>⌘4</Kbd> under Security, or <Kbd>⌘7</Kbd> under All-in. To add it to another preset, use **Settings → Views**. When it is hidden, open it from the command palette with "Go to Vulnerabilities".
+Vulnerabilities shows one workspace's vulnerabilities and sweeps, for all checkouts by default. It is part of the **Security** and **All-in** view presets: press <Kbd>⌘4</Kbd> under Security, or <Kbd>⌘7</Kbd> under All-in. To add it to another preset, use **Settings → Views**. When it is hidden, open it from the command palette with "Go to Vulnerabilities".
 
 <VulnerabilitiesView />
 
 The sidebar has a switch between **Vulnerabilities** and **Sweeps**, a filter, and facets.
+
+### Checkouts
+
+A sweep is filed under the checkout it ran in: the workspace directory, or one worktree. Each checkout's vulnerabilities and sweeps are its **book**. The view opens on **All checkouts**. The picker at the top of the sidebar narrows it to one book:
+
+- **All checkouts** and the **Workspace directory**.
+- **Worktrees** that still exist, with their branch.
+- **Removed**, grouped under the constellation whose task worked there. A worktree that was removed or replaced keeps its book, marked *removed*, with its last path and branch. Its records are never folded into the workspace directory's book. You can still dismiss and reopen them there.
+- **Loops**, each with its open count.
+
+Every row names its checkout, and each entry shows its open count. Only a checkout that holds a sweep is listed. With many checkouts the picker shows the first pages and says how many more are not listed: choose **All checkouts** to see their records. An older daemon has no checkouts, and the view shows the workspace directory's book as before.
 
 ### The list
 
@@ -80,13 +91,19 @@ Each vulnerability has one of three statuses. The daemon decides every change.
 
 - **Open**: the flaw stands. Every new vulnerability starts Open.
 - **Fixed**: only a later sweep sets it, when it no longer finds the flaw. That sweep must have started after the fix was recorded, and it must run on a different harness, or on the same harness with a model that is known to be different. An agent that fixes a flaw records the fix, but the vulnerability stays Open until then.
-- **Dismissed**: only you dismiss, with a reason: False positive, Won't fix, Used in tests, or Mitigated. An agent can only propose a dismissal. The proposal shows on the vulnerability, for example "S3 proposes dismissing it as Used in tests", with <Ui>Dismiss as Used in tests</Ui> and <Ui>Another reason</Ui>.
+- **Dismissed**: you dismiss, or the lead of a constellation does for a record that one of its own sweeps found. Either gives a reason: False positive, Won't fix, Used in tests, or Mitigated. Any other agent can only propose a dismissal. The proposal shows on the vulnerability, for example "S3 proposes dismissing it as Used in tests", with <Ui>Dismiss as Used in tests</Ui> and <Ui>Another reason</Ui>.
 
 A few more rules:
 
 - **Severity is the highest any sweep gave.** Each sweep keeps the severity it gave, and the vulnerability shows the highest. A later sweep or a merge never lowers it.
-- **You reopen a Dismissed vulnerability.** A sweep that finds it again is credited, but it stays Dismissed.
+- **You reopen a Dismissed vulnerability.** A sweep that finds it again is credited, but it stays Dismissed. Only you reopen one.
 - **A Fixed vulnerability reopens only from a sweep.** If a sweep that started after the confirming sweep finds it again, it is Open again: the fix didn't hold. You can't reopen a Fixed one by hand.
+
+### When the lead dismisses
+
+A constellation's lead can dismiss an open vulnerability without you, with a reason and a note, when one of that constellation's own sweeps found it. It cannot dismiss a record that another constellation's sweeps found, a Fixed one, or one you reopened. Workers, sweep workers, subagents and navigators can only propose.
+
+A lead's dismissal always shows as the lead's, never as yours: "Dismissed as False positive by the lead", with its note, its harness and model, and whether it followed a worker's proposal. It stays on the record's history. You can reopen it, and after that no lead dismisses that record again. Every lead's dismissal is listed in the [loop's](/docs/loops) exit report and in the constellation's completion, because it lowers the count the loop reads.
 
 ### When a re-check counts
 
@@ -114,7 +131,8 @@ Each vulnerability tool leaves a card in the agent's conversation. The card read
 | `vulnerability_record` | "Recorded V-12", the severity, Proved or Reasoned, and the title. When the flaw was known, the card says so: already recorded, fix didn't hold, stays fixed, or stays dismissed. |
 | `vulnerability_record` with an `id` | "Recorded a fix for V-9 · open until confirmed", "Proposed dismissing V-9 · False positive · you decide", "Merged V-9 into V-4", or "Updated V-9" and what it added. |
 | `sweep_finish` | "Finished sweep", how many parts it checked and didn't check. It opens to each vulnerability it no longer finds: fixed, confirmed by this sweep, or stays open. |
-| `vulnerabilities` | "Read vulnerabilities" and the filter, opening to the ranked list. |
+| `vulnerabilities` | "Read vulnerabilities" and the filter, opening to the ranked list. With `checkout`, it lists any checkout's records, and each row says which checkout it is in. |
+| `vulnerability_dismiss` | A lead's card: "Dismissed by the Lead of the constellation, not you", with the reason and its note. |
 
 <Ui>Open in Vulnerabilities</Ui> on a card opens the record in the view. <Ui>Show raw</Ui> shows the tool's input and answer.
 
@@ -161,11 +179,21 @@ When every pair's claim is accepted, the review settles and the hold lifts. You 
 
 If the lead gave each pair a different part of the scope, a flaw that only one pair found is expected.
 
+## Agents across checkouts
+
+An agent reads the vulnerabilities of any checkout in its workspace: `vulnerabilities` takes `checkout`, `all`, `workspace` or the id of a sweep in a checkout (`S-12`, still valid after its worktree is gone). A record's id works from anywhere, and the answer says which checkout holds it.
+
+On a record in another checkout, an agent can record a fix or propose a dismissal, and nothing else: new records, proof, merges and sweeps stay in its own checkout. A fix recorded there is confirmed like any other, by a later sweep. A removed worktree gets no later sweep, so its records leave Open by a dismissal, or by a loop's sweep.
+
+A sweep worker of a running paired review, and any subagent under it, is not given this. It reads only what it could read before, and a record outside that view answers like an id that doesn't exist.
+
 ## Limits
 
 - You can't record a vulnerability by hand yet. A vulnerability enters through an agent's sweep or an import.
 - The Desktop App has no import button. Ask an agent to import a report.
 - A sweep keeps the model that its session had when the sweep started, even if you change the session's model while it runs.
+- The lead's dismissal narrows what the loop's count proves. A lead that is wrong, or steered by text in a worker's report, can dismiss a real flaw and let the loop exit before you read its report. The dismissal always shows as the lead's and you can reopen it.
+- A sweep recorded on another host is not in this host's list of checkouts.
 - Paired sweeps hold back only what the daemon serves an agent. The disk stays open, so a worker with a shell could read another pair's worktree. Its brief tells it to stay out.
 
 ## Related pages
