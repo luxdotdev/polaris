@@ -1,8 +1,8 @@
 /**
  * Interleaving model (ADR 0143) for answering Data Source Approvals (03-10): requests answered
  * from the card, for the user (the card's effect and the settler) and from the inbox, replies in
- * any order, a request resolving while an answer is in flight, a revoke after which the Host asks
- * again, the Data Sources list each card reads (lagging, failed, away; V-387), and a write approved
+ * any order, a request resolving while an answer is in flight, a revoke that withdraws what it
+ * covers (on a Host that does; V-380) after which the Host asks again, the Data Sources list each card reads (lagging, failed, away; V-387), and a write approved
  * from elsewhere while the window is hidden, unfocused or covered.
  */
 import "../../../test/dom.testing.ts";
@@ -74,6 +74,9 @@ type Path = "card" | "auto" | "inbox";
 
 type Outcome = "ok" | "refused" | "throw";
 
+/** What the bridge answers: `unrecorded` is an ack whose request the Host had withdrawn. */
+type Delivered = Outcome | "unrecorded";
+
 type Window = "visible" | "focused" | "uncovered";
 
 type Act =
@@ -81,6 +84,7 @@ type Act =
   | { readonly op: "reply"; readonly index: number; readonly outcome: Outcome }
   | { readonly op: "resolve"; readonly name: Name }
   | { readonly op: "revoke" }
+  | { readonly op: "host"; readonly withdraws: boolean }
   | { readonly op: "approve-elsewhere" }
   | { readonly op: "list" }
   | { readonly op: "feed"; readonly to: "fail" | "reopen" | "away" | "back" }
@@ -94,7 +98,7 @@ interface Call {
   readonly remember: boolean;
   /** `c` was pending when it was sent. */
   readonly cPending: boolean;
-  readonly reply: (outcome: Outcome) => void;
+  readonly reply: (outcome: Delivered) => void;
 }
 
 interface App {
@@ -108,6 +112,10 @@ interface App {
   coverable: boolean;
   /** The Host holds a rule for the target. */
   hostApproves: boolean;
+  /** The Host advertises REVOKE_WITHDRAWS: a revoke withdraws the requests it covers. */
+  withdraws: boolean;
+  /** Requests a revoke withdrew: the Host records no answer for them after. */
+  readonly withdrawn: Set<Name>;
   /** The Data Sources watch, as it folds what reached it; it lags the Host. */
   feed: FeedState<ReadonlyArray<DataSource>, IpcError>;
   away: boolean;
@@ -132,6 +140,8 @@ type Settled = ReadonlyArray<{ readonly name: Name; readonly remember: boolean }
 interface SettlePass {
   readonly settled: Settled;
   readonly coverable: boolean;
+  /** The Host withdraws on revoke. */
+  readonly withdraws: boolean;
 }
 
 type Reply =
@@ -147,9 +157,17 @@ type Reply =
       readonly kind: "replied";
       readonly name: Name;
       readonly ok: boolean;
+      /** The Host recorded it; never for a request a revoke withdrew first. */
+      readonly recorded: boolean;
       readonly pass: SettlePass;
     }
-  | { readonly kind: "changed"; readonly act: Act; readonly pass: SettlePass }
+  | {
+      readonly kind: "changed";
+      readonly act: Act;
+      /** What a revoke withdrew. */
+      readonly withdrawn: ReadonlyArray<Name>;
+      readonly pass: SettlePass;
+    }
   | {
       readonly kind: "ran";
       readonly sent: boolean;
@@ -205,8 +223,11 @@ const holdDispatches = (app: App) => {
           outcome === "throw"
             ? reject(new Error("the bridge closed"))
             : resolve(
-                outcome === "ok"
-                  ? { ok: true, value: { sequence: Sequence.make(1) } }
+                outcome === "ok" || outcome === "unrecorded"
+                  ? {
+                      ok: true,
+                      value: { sequence: outcome === "ok" ? Sequence.make(1) : null },
+                    }
                   : { ok: false, error: { code: "CommandRejected", message: "no such request" } }
               ),
       });
@@ -228,11 +249,12 @@ const pendingOf = (app: App) => [
 const settlePass = (app: App): SettlePass => {
   const before = app.calls.length;
 
-  settleCovered(new Map([[HOST, pendingOf(app)]]));
+  settleCovered(new Map([[HOST, pendingOf(app)]]), () => app.withdraws);
 
   return {
     settled: app.calls.slice(before).map(({ name, remember }) => ({ name, remember })),
     coverable: app.coverable,
+    withdraws: app.withdraws,
   };
 };
 
@@ -266,14 +288,20 @@ const reply = async (app: App, index: number, outcome: Outcome): Promise<Reply> 
   const [call] = app.calls.splice(index, 1);
 
   if (call === undefined) return { kind: "other" };
+  const recorded = outcome === "ok" && !app.withdrawn.has(call.name);
 
   // Only a user's Approve carries remember, and covers only what was pending when it was sent.
-  if (outcome === "ok" && call.remember && call.cPending && !app.resolved.has("c"))
-    app.coverable = true;
-  call.reply(outcome);
+  if (recorded && call.remember && call.cPending && !app.resolved.has("c")) app.coverable = true;
+  call.reply(outcome === "ok" && !recorded ? "unrecorded" : outcome);
   await settle();
 
-  return { kind: "replied", name: call.name, ok: outcome === "ok", pass: settlePass(app) };
+  return {
+    kind: "replied",
+    name: call.name,
+    ok: outcome === "ok",
+    recorded,
+    pass: settlePass(app),
+  };
 };
 
 /** The window as the gate reads it: shown, focused, and the card's parts uncovered or not. */
@@ -397,8 +425,24 @@ const listChange = (app: App, a: Act) => {
   }
 };
 
+/** The user revokes the target: the Host drops its rule, withdraws what waits if it can, asks again. */
+const revoke = (app: App) => {
+  if (!app.raised.has("c")) app.coverable = false;
+  app.hostApproves = false;
+
+  if (app.withdraws)
+    for (const name of NAMES)
+      if (app.raised.has(name) && !app.resolved.has(name)) {
+        app.withdrawn.add(name);
+        app.resolved.add(name);
+      }
+
+  app.raised.add("c");
+};
+
 const change = (app: App, a: Act): Reply => {
   listChange(app, a);
+  const before = new Set(app.withdrawn);
 
   if (a.op === "window") {
     app.seen[a.part] = a.on;
@@ -406,13 +450,13 @@ const change = (app: App, a: Act): Reply => {
     return { kind: "other" };
   }
 
-  if (a.op === "revoke") {
-    if (!app.raised.has("c")) app.coverable = false;
-    app.hostApproves = false;
-    app.raised.add("c");
-  } else if (a.op === "resolve") app.resolved.add(a.name);
+  if (a.op === "revoke") revoke(app);
+  else if (a.op === "resolve") app.resolved.add(a.name);
+  else if (a.op === "host") app.withdraws = a.withdraws;
 
-  return { kind: "changed", act: a, pass: settlePass(app) };
+  const withdrawn = [...app.withdrawn].filter((name) => !before.has(name));
+
+  return { kind: "changed", act: a, withdrawn, pass: settlePass(app) };
 };
 
 const actOn = async (app: App, a: Act): Promise<Reply> => {
@@ -441,6 +485,8 @@ const approvalsHost = host<App, Act, Replied, Snap>({
       coverable: false,
       // `a` and `b` are pending, so the Host holds no rule; the list says so.
       hostApproves: false,
+      withdraws: true,
+      withdrawn: new Set(),
       feed: feedValue(feedStart(), listOf(false)),
       away: false,
       cards: {},
@@ -524,9 +570,10 @@ const may = (r: Expected, path: Path) =>
   r.state === "open" || (r.state === "refused" && path !== "auto");
 
 /** The settler's answers: each for the user, once, never a rule; `c` only once a grant covers it. */
-const applySettled = (state: State, { settled, coverable }: SettlePass) => {
+const applySettled = (state: State, { settled, coverable, withdraws }: SettlePass) => {
   for (const { name, remember } of settled) {
     expect(remember, `an-answer-for-the-user-leaves-no-rule:${name}`).toEqual(false);
+    expect(withdraws, `no-answer-for-the-user-on-a-host-a-revoke-cant-win:${name}`).toEqual(true);
 
     if (name === "c") expect(coverable, "a-request-after-a-revoke-is-the-users").toEqual(true);
     const prev = state.records[name];
@@ -541,14 +588,18 @@ const applySettled = (state: State, { settled, coverable }: SettlePass) => {
   }
 };
 
-const applyChanged = (state: State, act: Act) => {
+const resolveIn = (state: State, name: Name) => {
+  const prev = state.records[name];
+
+  state.records[name] = { ...open(), resolved: true, inFlight: prev.inFlight };
+};
+
+const applyChanged = (state: State, act: Act, withdrawn: ReadonlyArray<Name>) => {
   if (act.op === "revoke") state.revoked = true;
 
-  if (act.op === "resolve") {
-    const prev = state.records[act.name];
+  for (const name of withdrawn) resolveIn(state, name);
 
-    state.records[act.name] = { ...open(), resolved: true, inFlight: prev.inFlight };
-  }
+  if (act.op === "resolve") resolveIn(state, act.name);
 };
 
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
@@ -579,8 +630,8 @@ const applyReplied = (state: State, r: Extract<Reply, { kind: "replied" }>) => {
     state.records[r.name] = {
       ...prev,
       inFlight: prev.inFlight - 1,
-      state: r.ok ? "accepted" : "refused",
-      acceptedOnce: prev.acceptedOnce || r.ok,
+      state: r.recorded ? "accepted" : "refused",
+      acceptedOnce: prev.acceptedOnce || r.recorded,
     };
   }
 
@@ -612,7 +663,7 @@ const applyReply = (state: State, r: Replied) => {
   else if (r.kind === "answered") applyAnswered(state, r);
   else if (r.kind === "replied") applyReplied(state, r);
   else if (r.kind === "changed") {
-    applyChanged(state, r.act);
+    applyChanged(state, r.act, r.withdrawn);
     applySettled(state, r.pass);
   }
 
@@ -645,6 +696,10 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
     ]);
 
     out.push(choice<Act>({ op: "revoke" }, 2), choice<Act>({ op: "run-write" }, 2));
+    out.push(
+      choice<Act>({ op: "host", withdraws: false }, 3),
+      choice<Act>({ op: "host", withdraws: true }, 1)
+    );
     out.push(choice<Act>({ op: "deny-write" }, 1));
     out.push(choice<Act>({ op: "approve-elsewhere" }, 2), choice<Act>({ op: "list" }, 3));
     out.push(

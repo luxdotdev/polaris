@@ -21,7 +21,7 @@ import { approvalAnswers } from "./answer.ts";
 import { clearDecisions, coveredPending, decisionStore, reconcileGrants } from "./decide.ts";
 import { denyStore, setDenyDraft } from "../write/deny.ts";
 import { dataSourceTarget } from "./model.ts";
-import { useSettleCoveredApprovals } from "./settle.ts";
+import { REVOKE_WITHDRAWS, useSettleCoveredApprovals } from "./settle.ts";
 
 let next = 0;
 
@@ -138,7 +138,7 @@ const Settler = () => {
 };
 
 /** Two sessions on the data Host, each asking for the same target, with the settler mounted. */
-const twoAsking = () => {
+const twoAsking = (revokeWithdraws = true) => {
   const model = dataHostModel();
   const sessions = new Map(model.sessions);
   const ids = [FIXTURE_SESSIONS.backfill.id, FIXTURE_SESSIONS.overdue.id] as const;
@@ -157,7 +157,17 @@ const twoAsking = () => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [dataHost()],
+    hosts: [
+      revokeWithdraws
+        ? dataHost()
+        : {
+            ...dataHost(),
+            status: {
+              ...dataHost().status,
+              capabilities: dataHost().status.capabilities.filter((c) => c !== REVOKE_WITHDRAWS),
+            },
+          },
+    ],
     hostModels: { [DATA_AT.hostKey]: { ...model, sessions } },
   }));
 
@@ -347,4 +357,67 @@ test("an unsent Deny reason goes when its request leaves pending, card shown or 
   raise(store, ids[0], null);
 
   await waitFor(() => expect(Object.keys(denyStore.getState())).toEqual([kept]));
+});
+
+/** RespondToApproval held until the test answers it, as a slow Host's ack. */
+const holdAcks = () => {
+  const replies: Array<(sequence: number | null) => void> = [];
+
+  bridge.answer(
+    "dispatch",
+    () =>
+      new Promise((resolve) => {
+        replies.push((sequence) =>
+          resolve({
+            ok: true,
+            value: { sequence: sequence === null ? null : Sequence.make(sequence) },
+          })
+        );
+      })
+  );
+
+  return replies;
+};
+
+test("a Host that doesn't withdraw on revoke gets no answer for the user: each asks (V-380)", async () => {
+  const { ids, first, second } = twoAsking(false);
+
+  await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("open");
+});
+
+test("a revoke withdrew a covered request before the Approve's ack: nothing answers it (V-380, V-383)", async () => {
+  const replies = holdAcks();
+  const { ids, first, store } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  // The Host took the Approve, then the revoke withdrew `second`; the ack lands after both.
+  raise(store, ids[1], null);
+  await act(async () => replies.shift()?.(1));
+  await approving;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+});
+
+test("an answer sent for the user before the withdrawal showed is refused once, never resent (V-383)", async () => {
+  const replies = holdAcks();
+  const { ids, first, second } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  await act(async () => replies.shift()?.(1));
+  await approving;
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  // The revoke withdrew `second` first, so the Host records nothing for this answer.
+  await act(async () => replies.shift()?.(null));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([
+    [ids[0], ALLOW],
+    [ids[1], ONCE],
+  ]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("refused");
 });

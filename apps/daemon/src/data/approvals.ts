@@ -16,7 +16,7 @@ import { EventStore, type LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { decideSession } from "../engine/session.ts";
 import { DataDatabase, storageError } from "./database.ts";
-import { ApprovalStore, targetKey, targetOf } from "./approvalStore.ts";
+import { ACCESS_REVOKED, ApprovalStore, serverKey, targetKey, targetOf } from "./approvalStore.ts";
 import { writeApprovalMethods } from "./writeApprovals.ts";
 import { daemonDenied, isDaemonSource } from "./daemonSources.ts";
 import { DataApprovalRequired, type DataApprovalOutcome } from "./approvalRequired.ts";
@@ -211,6 +211,33 @@ export const dataApprovalsLayer = Layer.effect(
       });
     });
 
+    /** The requests a revoke denied leave Needs You, so no answer sent later can allow them. */
+    const withdrawRevoked = (source: DataSource) => {
+      const revoked = serverKey(targetOf(source));
+
+      return events
+        .commit({
+          commandId: null,
+          decide: (model) =>
+            Effect.succeed(
+              [...model.sessions.values()].flatMap((record) =>
+                [...record.pending.values()]
+                  .filter((r) => r.dataSource !== undefined && serverKey(r.dataSource) === revoked)
+                  .flatMap(
+                    (r) =>
+                      decideSession(record, {
+                        type: "harness.approvalWithdrawn",
+                        requestId: r.id,
+                        withdrawnBy: "daemon",
+                        reason: ACCESS_REVOKED,
+                      }).events
+                  )
+              )
+            ),
+        })
+        .pipe(Effect.mapError(storageError));
+    };
+
     const awaitApproval = (id: RequestId, timeoutMs: number) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -267,6 +294,8 @@ export const dataApprovalsLayer = Layer.effect(
           try: () => repository.change(source, writes, revoke),
           catch: storageError,
         });
+
+        if (revoke) yield* withdrawRevoked(source);
         yield* PubSub.publish(changes, undefined);
       }),
     };

@@ -29,6 +29,9 @@ export const sourceKey = (source: DataSource) =>
     ? JSON.stringify([source.engine, source.path ?? ""])
     : targetKey(targetOf(source));
 
+/** Why a revoke closed the requests waiting on what it revoked. */
+export const ACCESS_REVOKED = "Access revoked";
+
 export const serverKey = (target: DataSourceApproval) =>
   JSON.stringify([target.engine, target.host, target.port, target.user]);
 
@@ -128,11 +131,14 @@ export class ApprovalStore {
             const target = decodeTarget(row.target);
             Match.value(decision).pipe(
               Match.tag("Allow", (choice) => {
-                this.db
-                  .query("UPDATE data_approval_requests SET status='approved' WHERE id=?")
-                  .run(requestId);
+                // A revoke denied it while it waited: the revoke stands, and no rule follows.
+                const allowed = this.db
+                  .query(
+                    "UPDATE data_approval_requests SET status='approved' WHERE id=? AND status='pending'"
+                  )
+                  .run(requestId).changes;
 
-                if (choice.remember) {
+                if (allowed === 1 && choice.remember) {
                   this.set(
                     choice.dataScope === "server" ? serverKey(target) : targetKey(target),
                     "approved"
@@ -209,9 +215,9 @@ export class ApprovalStore {
           .run(key, serverKey(target));
         this.db
           .query(
-            "UPDATE data_approval_requests SET status='denied',reason='Access revoked' WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
+            "UPDATE data_approval_requests SET status='denied',reason=? WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
           )
-          .run(target.engine, target.host, target.port, target.user);
+          .run(ACCESS_REVOKED, target.engine, target.host, target.port, target.user);
       }
 
       if (writes !== undefined)
