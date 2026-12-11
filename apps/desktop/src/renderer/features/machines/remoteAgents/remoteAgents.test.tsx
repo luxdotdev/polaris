@@ -45,22 +45,25 @@ test("a status read the host refuses says so with Retry, never Checking… for g
 });
 
 test("a read sent before a Grant change that answers after it never puts the old Grant back", async () => {
-  const connecting: RemoteAgentsView = { ...ON, connected: false };
+  // The host answers each read with what it held when asked; only the second read is held back.
+  let held: RemoteAgentsView = { ...ON, connected: false };
   let release: (() => void) | null = null;
   let reads = 0;
   fake.answer("remoteAgents.status", () => {
     reads += 1;
+    const asked = held;
 
-    if (reads === 1) return { ok: true, value: connecting };
+    if (reads !== 2) return { ok: true, value: asked };
 
     return new Promise((resolve) => {
-      release = () => resolve({ ok: true, value: connecting });
+      release = () => resolve({ ok: true, value: asked });
     });
   });
-  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => ({
-    ok: true,
-    value: { ...connecting, grant, permissionMode },
-  }));
+  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => {
+    held = { ...held, grant, permissionMode };
+
+    return { ok: true, value: held };
+  });
   render(<RemoteAgents hostKey="studio" online pollMs={5} />);
   await signedIn();
 
