@@ -3,6 +3,7 @@ import { Context, Effect, Layer, Redacted, Schema } from "effect";
 import { DataSources } from "./index.ts";
 import { QueryLog } from "./queryLog.ts";
 import { DataDatabase } from "./database.ts";
+import { sourceKey } from "./approvalStore.ts";
 import { DataApprovals } from "./approvals.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { seedDataSessionAt, started } from "./approvals.testing.ts";
@@ -53,13 +54,7 @@ export const entry = (state: QueryLogEntry["state"] = "running") =>
     id: "q1",
     checkout: started.session.cwd,
     source: { id: source.id, name: source.name },
-    target: JSON.stringify([
-      source.engine,
-      source.host,
-      source.port,
-      source.database,
-      source.user ?? "",
-    ]),
+    target: sourceKey(source),
     sql: "select 1",
     state,
     author: { kind: "agent", sessionId: turn.sessionId, turn: turn.id },
