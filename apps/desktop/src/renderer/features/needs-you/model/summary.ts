@@ -4,6 +4,7 @@ import { harnessHue } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
 import type {
   NeedsYouNotification,
+  NeedsYouScheduleAlert,
   NeedsYouSession,
   NeedsYouSummary,
   NeedsYouTurn,
@@ -28,6 +29,8 @@ export interface SummaryInput {
   readonly notifications?: ReadonlyArray<NeedsYouNotification>;
   /** The Review the window shows, if any. */
   readonly reviewing?: ReviewTarget | null;
+  /** Schedule trouble from live events (`scheduleAlertsOf`); none when left out. */
+  readonly scheduleAlerts?: ReadonlyArray<NeedsYouScheduleAlert>;
 }
 
 /** A graph as its own stream delivered it; `digests` names the Lead Turns Polaris started. */
@@ -167,6 +170,7 @@ export const toSummary = ({
   turns = [],
   notifications = [],
   reviewing = null,
+  scheduleAlerts = [],
 }: SummaryInput): NeedsYouSummary => {
   const waiting = inbox.waiting.map((w): NeedsYouSession => ({
     hostKey: w.hostKey,
@@ -206,5 +210,6 @@ export const toSummary = ({
     turns,
     notifications,
     reviewing,
+    scheduleAlerts,
   };
 };

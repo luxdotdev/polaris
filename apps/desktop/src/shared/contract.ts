@@ -72,6 +72,7 @@ import {
   VulnerabilitiesRequestInputs,
   VulnerabilitiesSubscriptionInputs,
 } from "./vulnerabilitiesContract.ts";
+import { ScheduleAlertInput, SchedulesRequestInputs } from "./schedulesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
 import { SessionRequestInputs } from "./sessionContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
@@ -243,6 +244,8 @@ export const SessionPrefs = Schema.Struct({
   idleCompaction: IdleCompactionPref,
   /** A whole reply offered when a Turn ends (ENG-887, off by default); written to every Host. */
   suggestedReplies: SuggestedRepliesPref,
+  /** Who reads a Schedule's time from words (ENG-1512); null is automatic. Written to every Host. */
+  scheduleTimeReader: Schema.NullOr(RoleDefault),
   /** How readily agents draw a visualization (ENG-598); written to every Host. */
   visuals: VisualsLevel,
   /** Settings → Editor: vim keys in the Editor (off by default, spec §4). */
@@ -282,6 +285,7 @@ export const SessionPrefsPatch = Schema.Struct({
   constellationDefaults: Schema.optionalKey(ConstellationDefaults),
   idleCompaction: Schema.optionalKey(IdleCompactionPref),
   suggestedReplies: Schema.optionalKey(SuggestedRepliesPref),
+  scheduleTimeReader: Schema.optionalKey(Schema.NullOr(RoleDefault)),
   visuals: Schema.optionalKey(VisualsLevel),
   editorVim: Schema.optionalKey(Schema.Boolean),
   editorAutosave: Schema.optionalKey(Schema.Boolean),
@@ -671,6 +675,7 @@ export const RequestInputs = {
       )
     ),
     reviewing: Schema.optionalKey(Schema.NullOr(ReviewTargetInput)),
+    scheduleAlerts: Schema.optionalKey(Schema.Array(ScheduleAlertInput)),
   }),
   /** Dev only: a fresh temporary directory on the dev Daemon's Host for the proof session. */
   "dev.proofWorkspace": Schema.Struct({}),
@@ -701,6 +706,7 @@ export const RequestInputs = {
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
   ...VulnerabilitiesRequestInputs,
+  ...SchedulesRequestInputs,
   ...ExposureRequestInputs,
 } as const;
 

@@ -3,6 +3,7 @@ import {
   ScheduleTimeReaderUnavailable,
   type ScheduleTimeReading,
   type ScheduleTimeZone,
+  type ScheduleTooOften,
   type Timestamp,
 } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
@@ -15,16 +16,19 @@ export interface ScheduleWords {
   readonly now: Timestamp;
 }
 
-/** `Unreadable` is an answer, not a failure: the words named no time the model could use. */
+/**
+ * `Unreadable` is an answer, not a failure: the words named no time the model could use.
+ * `ScheduleTooOften`: they named a repeat under the 5-minute floor.
+ */
 export class ScheduleTimeReader extends Context.Service<
   ScheduleTimeReader,
   {
     readonly read: (
       input: ScheduleWords
-    ) => Effect.Effect<ScheduleTimeReading, ScheduleTimeReaderUnavailable>;
+    ) => Effect.Effect<ScheduleTimeReading, ScheduleTimeReaderUnavailable | ScheduleTooOften>;
   }
 >()("polaris/daemon/schedules/ScheduleTimeReader") {
-  /** The Daemon's layer until N1's reader replaces it. */
+  /** The Daemon's layer until the live one (`timeReader/`) is mounted. */
   static readonly layerUnavailable = Layer.succeed(
     ScheduleTimeReader,
     ScheduleTimeReader.of({

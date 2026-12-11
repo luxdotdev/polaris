@@ -9,6 +9,7 @@ import type { ShellActions } from "../../routes/navigation.ts";
 import { polaris } from "../bridge.ts";
 import { showLeadTab } from "../constellation/leadTab.ts";
 import { answer, approve, deny } from "./respond.ts";
+import { openScheduleById } from "../schedule/data/editing.ts";
 
 let last = "";
 
@@ -30,9 +31,18 @@ type PendingRequests = (
 /** An app event from the star or a notification. */
 export const onNeedsYouEvent = (
   event: Extract<AppEvent, { kind: "needs-you" }>,
-  actions: Pick<ShellActions, "selectSession" | "showSidebar">,
+  actions: Pick<ShellActions, "selectSession" | "showSidebar"> &
+    Partial<Pick<ShellActions, "openSchedules">>,
   pending: PendingRequests
 ) => {
+  if (event.action === "open-schedule") {
+    const { openSchedules } = actions;
+
+    if (openSchedules !== undefined) openScheduleById({ openSchedules }, event);
+
+    return;
+  }
+
   // SAFETY: the main process echoes session ids the renderer published.
   const sessionId = event.sessionId as SessionId;
   const target = { hostKey: event.hostKey, sessionId };

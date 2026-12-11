@@ -5,7 +5,7 @@ import { Command } from "./commands.ts";
 import { ConstellationId } from "./constellation/domain.ts";
 import { Actor, actorFor, NotGranted } from "./extensions.ts";
 import { decideTurnAccess } from "./grants.ts";
-import { CommentId, PersonId, SessionId, ShareId, TurnId } from "./ids.ts";
+import { CommentId, PersonId, ScheduleId, SessionId, ShareId, TurnId } from "./ids.ts";
 import { FeedbackBatch } from "./review.ts";
 import { decideShareAccess, SHARE_RPCS, TeammateRpcs } from "./shareGrants.ts";
 import {
@@ -234,6 +234,16 @@ describe("old Clients", () => {
 
     expect(actorFor(actor, ["actor.linked-device"])).toEqual(Actor.cases.Client.make({}));
     expect(actorFor(actor, ["actor.teammate"])).toBe(actor);
+  });
+
+  test("read a Schedule's firing as a Client unless they announced schedules", () => {
+    const actor = Actor.cases.Schedule.make({
+      scheduleId: ScheduleId.make("sch-1"),
+      scheduledFor: "2026-12-10T20:00:00.000Z",
+    });
+
+    expect(actorFor(actor, ["actor.remote-agent"])).toEqual(Actor.cases.Client.make({}));
+    expect(actorFor(actor, ["schedules"])).toBe(actor);
   });
 
   test("send feedback that names no Comments", () => {

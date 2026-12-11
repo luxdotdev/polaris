@@ -91,7 +91,71 @@ const SHOT_SCENES = new Map([
   ["todos-antigravity-open", "todos-antigravity"],
   ["todos-long-keys", "todos-long"],
   ["todos-long-escaped", "todos-long"],
+  ["schedule-unset", "schedule-empty"],
+  ["schedule-set", "schedule-empty"],
+  ["schedule-popover", "schedule-empty"],
+  ["schedule-unreadable", "schedule-empty"],
+  ["schedule-list", "schedule"],
+  ["schedule-editing", "schedule"],
+  ["schedule-settings", "schedule"],
+  ["schedule-host", "schedule"],
+  ["scheduled-open", "scheduled"],
 ]);
+
+/** The When popover with `words` typed, waiting for `shown` (the reading or the unreadable note). */
+const typeWhen = (words: string, shown: string) => async (page: Page) => {
+  if ((await page.getByTestId("when-popover").count()) === 0) {
+    await page.getByTestId("when").click();
+    await page.locator("#schedule-when").fill(words);
+  }
+
+  await page.getByTestId("when-popover").getByText(shown, { exact: false }).waitFor();
+};
+
+/** A preset set: the "Runs…" sentence reads "every weekday at 9:00". */
+const setWeekdays = async (page: Page) => {
+  if ((await page.getByTestId("when").textContent()) !== "every weekday at 9:00") {
+    await page.getByTestId("when").click();
+    await page.getByRole("button", { name: "Weekdays 9:00" }).click();
+  }
+
+  await page.getByTestId("when").getByText("every weekday at 9:00").waitFor();
+};
+
+/** A row clicked: it loads for editing, and the button reads Save. */
+const editRow = async (page: Page) => {
+  if ((await page.getByTestId("composer-send").textContent()) !== "Save")
+    await page.getByTestId("schedule-row").first().locator("button").first().click();
+  await page.getByTestId("composer-send").getByText("Save").waitFor();
+};
+
+/** Settings → Sessions, scrolled to the Schedule times card beside Suggested replies. */
+const timeReaderCard = async (page: Page) => {
+  if ((await page.getByTestId("schedule-time-reader").count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: "Sessions", exact: true }).first().click();
+  }
+
+  await page.getByTestId("schedule-time-reader").scrollIntoViewIfNeeded();
+};
+
+/** Settings → Hosts → this Mac's page, scrolled to its Schedules card. */
+const scheduleLimitCard = async (page: Page) => {
+  if ((await page.getByTestId("schedule-limit-card").count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: "Hosts", exact: true }).first().click();
+    await page.getByTestId("machine-studio").locator("button").first().click();
+  }
+
+  await page.getByTestId("schedule-limit-card").scrollIntoViewIfNeeded();
+};
+
+/** The scheduled row unfolded: one row each, with its cancel. */
+const unfoldScheduled = async (page: Page) => {
+  if ((await page.getByTestId("scheduled-turns").count()) === 0)
+    await page.getByTestId("notice-more").click();
+  await page.getByTestId("scheduled-turns").waitFor();
+};
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
 const recallQueued = async (page: Page) => {
@@ -437,6 +501,13 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["recall-steer-gone", recallSteer],
   ["fan-out-plan", planFromFanOut],
   ["constellation-menu", constellationMenu],
+  ["schedule-set", setWeekdays],
+  ["schedule-popover", typeWhen("every sunday at noon", "Sundays at 12:00")],
+  ["schedule-unreadable", typeWhen("when the moon is full", "couldn't read that")],
+  ["schedule-editing", editRow],
+  ["schedule-settings", timeReaderCard],
+  ["schedule-host", scheduleLimitCard],
+  ["scheduled-open", unfoldScheduled],
 ]);
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
@@ -537,13 +608,15 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = base.startsWith("usage-")
-      ? "plan-meter"
-      : base === "no-host"
-        ? "no-host-stage"
-        : isNew
-          ? "new-session"
-          : "session-panel";
+    const ready = ["schedule", "schedule-empty"].includes(base)
+      ? "new-schedule"
+      : base.startsWith("usage-")
+        ? "plan-meter"
+        : base === "no-host"
+          ? "no-host-stage"
+          : isNew
+            ? "new-session"
+            : "session-panel";
 
     await page.getByTestId(ready).first().waitFor();
 

@@ -2,8 +2,8 @@
 
 A Schedule is a saved message the Daemon sends at a set time, once or on a repeating rule
 (CONTEXT.md: Schedule; ADR 0145; ENG-1512). The Daemon serves `schedules.*` from the live
-scheduler here and announces the `schedules` capability. `schedules.readTime` still answers
-`ScheduleTimeReaderUnavailable` until N1's reader lands.
+scheduler here and announces the `schedules` capability; `schedules.readTime` is served by N1's
+live time reader.
 
 The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its events, the
 `schedules.*` RPCs, the refusals behind `E-SCHEDULE-TIME`, `-TOO-OFTEN`, `-LIMIT` and `-UNKNOWN`
@@ -24,6 +24,7 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 | `policy.ts` | `ScheduleAuthorityPolicy`, the seam the scheduler asks: `layer` is D2's Grant policy (`authority.ts`); `layerDefault` serves the user alone and refuses every agent. |
 | `authority.ts` | D2's Grant policy: admit, authorize, visibility, the fire-time check and the agent limit. |
 | `timeReader.ts` | `ScheduleTimeReader`: words, a zone and now in; a rule with its reading, or `Unreadable`, out. |
+| `timeReader/` | The live reader, `scheduleTimeReaderLive()`: common words in code, the rest by one small model with Suggested Reply's fallbacks (see its README). `transport/serve.ts` mounts it. |
 | `rpc.ts` | `ScheduleRpcHandlers` serves `schedules.*` from the two services; `transport/serve.ts` mounts it over `SchedulesLive`. |
 | `eventTags.ts` | The Schedule event tags, for the store's exhaustive maps. |
 | `testing.ts` | `schedulesTest(options)` and `scheduleTimeReaderTest(readings)`: in-memory layers for other modules' tests; `command()` mints a caller command id. |

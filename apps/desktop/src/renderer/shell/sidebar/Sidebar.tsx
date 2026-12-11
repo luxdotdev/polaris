@@ -34,11 +34,12 @@ import {
 import { WorkspaceChipMenu } from "../TopBarMenus.tsx";
 import { emptyHostModel, type HostModel, type SessionEntry } from "../../store/hostModel.ts";
 import type { HostView } from "../../../shared/api.ts";
-import { age, homePath, plural } from "../copy.ts";
+import { age, homePath, plural, workspaceFooter } from "../copy.ts";
 import { HostStateNote } from "../HostState.tsx";
 import { useApp, useNav, useSelection, useShellActions } from "../hooks.ts";
 import { useNow } from "../useNow.ts";
 import { Elsewhere } from "./Elsewhere.tsx";
+import { ScheduleButton } from "../../features/schedule/index.ts";
 import { SidebarTop, WorkspaceHeader } from "./WorkspaceHeader.tsx";
 import { SharedWithYou } from "../../features/sharing/index.ts";
 import { CompactSessionRow } from "./SessionRow.tsx";
@@ -113,6 +114,9 @@ const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
           >
             Dismiss all
           </Button>
+        ) : null}
+        {canStart && workspace !== undefined && inbox === null ? (
+          <ScheduleButton hostKey={workspace.hostKey} workspaceId={workspace.workspace.id} />
         ) : null}
         {canStart ? (
           <IconButton
@@ -252,14 +256,29 @@ const MachineGroup = ({
   );
 };
 
-const Footer = ({ caption }: { readonly caption: string }) => {
+/** `keycapOnly` gives a long caption the room: the hint keeps its name as its label. */
+const Footer = ({
+  caption,
+  keycapOnly,
+}: {
+  readonly caption: string;
+  readonly keycapOnly: boolean;
+}) => {
   const { openJump, openSettings } = useShellActions();
 
   return (
     <div className="pl-panel flex h-12 shrink-0 items-center gap-2 pr-2">
-      <button type="button" onClick={openJump} className="flex cursor-default items-center gap-2">
+      <button
+        type="button"
+        onClick={openJump}
+        aria-label={keycapOnly ? "Go anywhere" : undefined}
+        title={keycapOnly ? "Go anywhere" : undefined}
+        className="flex shrink-0 cursor-default items-center gap-2"
+      >
         <Kbd>K</Kbd>
-        <span className="text-caption text-text-subtle">Go anywhere</span>
+        {keycapOnly ? null : (
+          <span className="text-caption text-text-subtle whitespace-nowrap">Go anywhere</span>
+        )}
       </button>
       <span className="flex-1" />
       {/* On the dawn ridge the subtle line darkens to stay legible (DESIGN.md, The horizon). */}
@@ -320,10 +339,9 @@ const WorkspaceSidebar = () => {
     (w) => w.workspaceId === workspace.id && !w.isMain
   );
 
-  const sessionsLine =
-    worktrees.length === 0
-      ? plural(sessions.length, "session")
-      : `${plural(sessions.length, "session")} · ${plural(worktrees.length, "worktree")}`;
+  const schedules = [...model.schedules.values()].filter((s) => s.workspaceId === workspace.id);
+
+  const sessionsLine = workspaceFooter(sessions.length, worktrees.length, schedules.length);
 
   return (
     <SidebarFrame
@@ -337,6 +355,7 @@ const WorkspaceSidebar = () => {
         />
       }
       footer={constellations === 0 ? sessionsLine : plural(constellations, "constellation")}
+      keycapOnly={constellations === 0 && schedules.length > 0}
     >
       {sidebar === "needs-you" ? (
         <slots.NeedsYouInbox />
@@ -470,10 +489,12 @@ const MachineReviews = ({ hostKey, model, now }: MachineSectionProps) => {
 interface FrameProps {
   readonly header: React.ReactNode;
   readonly footer: string;
+  /** The footer names schedules: its hint shrinks to the keycap so the line stays whole. */
+  readonly keycapOnly?: boolean;
   readonly children?: React.ReactNode;
 }
 
-const SidebarFrame = ({ header, footer, children }: FrameProps) => (
+const SidebarFrame = ({ header, footer, keycapOnly = false, children }: FrameProps) => (
   <aside aria-label="Sessions" className="flex w-[288px] shrink-0 flex-col">
     {/* The header sits where every view's does (ENG-1246); the rows keep their inset. */}
     {header}
@@ -482,7 +503,7 @@ const SidebarFrame = ({ header, footer, children }: FrameProps) => (
       {children}
     </div>
     <div className="pr-1 pl-2">
-      <Footer caption={footer} />
+      <Footer caption={footer} keycapOnly={keycapOnly} />
     </div>
   </aside>
 );

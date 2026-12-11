@@ -28,6 +28,7 @@ export const DEFAULT_SESSION_PREFS: SessionPrefs = {
   },
   idleCompaction: { enabled: true, minTokens: 200_000 },
   suggestedReplies: { enabled: false, fallback: null },
+  scheduleTimeReader: null,
   visuals: "rich",
   editorVim: false,
   editorAutosave: false,
