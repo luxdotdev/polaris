@@ -1,7 +1,8 @@
 /**
  * The model picker's staged picks (catalog 06-12, ADR 0145): a machine per card, kept outside the
  * component. Picks are staged field by field while the card is open and sent once when it closes,
- * or when the header switches Harness; Escape drops them.
+ * or when the header picks another Harness; Escape drops them, and so does the card's Harness
+ * changing under it.
  */
 import { createMachineStore } from "@polaris/view-state";
 import { createMachine, types } from "xstate";
@@ -16,7 +17,7 @@ export interface Staged {
 }
 
 export interface StagingContext {
-  /** The Harness the picks are for: a switch from the header sends them for this one. */
+  /** The Harness the picks are for: the card's own, followed by `open`. */
   readonly harness: string;
   readonly staged: Staged;
 }
@@ -26,7 +27,8 @@ export type StagingEvent =
   | { readonly type: "stage"; readonly patch: Staged }
   | { readonly type: "close" }
   | { readonly type: "escape" }
-  | { readonly type: "switch"; readonly harness: string };
+  /** The header picked another Harness: the picks go now, and the card stays on its own. */
+  | { readonly type: "switch" };
 
 /** The picks to send, for the Harness they were staged for. */
 export interface StagingSend {
@@ -49,7 +51,7 @@ export const stagingMachine = createMachine({
       stage: types<{ readonly patch: Staged }>(),
       close: types<Record<string, never>>(),
       escape: types<Record<string, never>>(),
-      switch: types<{ readonly harness: string }>(),
+      switch: types<Record<string, never>>(),
     },
     emitted: { send: types<{ readonly harness: string; readonly staged: Staged }>() },
   },
@@ -66,6 +68,11 @@ export const stagingMachine = createMachine({
     },
     open: {
       on: {
+        // A card whose Harness changes under it (an unkeyed caller) drops the old one's picks.
+        open: ({ context, event }) =>
+          event.harness === context.harness
+            ? undefined
+            : { context: { harness: event.harness, staged: NOTHING } },
         stage: ({ context, event }) => ({
           context: { ...context, staged: { ...context.staged, ...event.patch } },
         }),
@@ -79,13 +86,11 @@ export const stagingMachine = createMachine({
           target: "closed" as const,
           context: { ...context, staged: NOTHING },
         }),
-        switch: ({ context, event }, enq) => {
-          if (event.harness === context.harness) return undefined;
+        switch: ({ context }, enq) => {
+          if (isEmpty(context.staged)) return undefined;
+          enq.emit({ type: "send", harness: context.harness, staged: context.staged });
 
-          if (!isEmpty(context.staged))
-            enq.emit({ type: "send", harness: context.harness, staged: context.staged });
-
-          return { context: { harness: event.harness, staged: NOTHING } };
+          return { context: { ...context, staged: NOTHING } };
         },
       },
     },

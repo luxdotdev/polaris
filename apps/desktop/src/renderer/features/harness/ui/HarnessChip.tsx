@@ -119,6 +119,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
 
   // One send per opening or Harness switch: the picks over the session's own, if they differ.
   const commit = (staged: Staged) => {
+    // A Turn that started while the card was open blocks Model changes: the picks go nowhere.
+    if (props.modelBlocked !== undefined) return;
     const next = shownOf(staged, current);
     const picked = models.models.find((m) => m.id === next.model);
 
@@ -145,18 +147,35 @@ export const HarnessChip = (props: HarnessChipProps) => {
     latest.current = step;
   });
 
+  // An Escape marks the close Radix asks for next as one that drops the picks; if the card stays
+  // open through it, a later pick or another close clears the mark.
+  const escaping = useRef(false);
+  const dropping = useRef(false);
+
   // The card follows `open` however it changes: Radix, the parent, or `/model`.
   useEffect(() => {
-    latest.current(open ? { type: "open", harness } : { type: "close" });
+    const closing = dropping.current ? { type: "escape" as const } : { type: "close" as const };
+
+    dropping.current = false;
+    latest.current(open ? { type: "open", harness } : closing);
   }, [open, harness]);
 
   useEffect(() => () => stagings.forget(card), [card]);
 
-  const onOpenChange = (next: boolean) => setOpen(next);
+  const onOpenChange = (next: boolean) => {
+    dropping.current = !next && escaping.current;
+    escaping.current = false;
+    setOpen(next);
+  };
 
-  // A refused row can't be clicked, and commit() checks access again before sending.
-  const stageModel = (m: ModelData) =>
-    step({ type: "stage", patch: { model: m.id, effort: effortFor(m, shownEffort) } });
+  // A refused row can't be clicked, and commit() checks access again before sending. Its effort
+  // is the session's at the close, fitted to the Model there.
+  const stage = (patch: Staged) => {
+    dropping.current = false;
+    step({ type: "stage", patch });
+  };
+
+  const stageModel = (m: ModelData) => stage({ model: m.id });
 
   return (
     <>
@@ -189,7 +208,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
           ref={content}
           className="w-[360px]"
           data-testid="model-card"
-          onEscapeKeyDown={() => step({ type: "escape" })}
+          onEscapeKeyDown={() => {
+            escaping.current = true;
+          }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             content.current
@@ -207,7 +228,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
                   current={harness}
                   options={listedOptions(options)}
                   onPick={(option) => {
-                    step({ type: "switch", harness: option.kind });
+                    step({ type: "switch" });
                     harnesses.onPick(option);
                   }}
                   verb={harnesses.verb}
@@ -236,13 +257,11 @@ export const HarnessChip = (props: HarnessChipProps) => {
               hostKey={hostKey}
               harness={harness}
               model={settable ? selected : undefined}
-              effort={shownEffort}
+              effort={selected === undefined ? shownEffort : effortFor(selected, shownEffort)}
               fastAvailable={props.fastAvailable === true && settable}
               fast={shownTier === "priority"}
-              onEffort={(next) => step({ type: "stage", patch: { effort: next } })}
-              onFast={(on) =>
-                step({ type: "stage", patch: { serviceTier: on ? "priority" : "default" } })
-              }
+              onEffort={(next) => stage({ effort: next })}
+              onFast={(on) => stage({ serviceTier: on ? "priority" : "default" })}
               onSend={() => onOpenChange(false)}
             />,
           ]}
