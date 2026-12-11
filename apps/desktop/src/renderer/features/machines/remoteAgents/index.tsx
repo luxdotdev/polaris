@@ -1,115 +1,103 @@
 /**
  * The Remote agents route on a host page (ENG-1187): read when shown and again while it
- * connects; turning it on fails inline, everything else toasts. The last answer outlives a
- * disconnect, so an offline host still says what it had.
+ * connects; turning it on fails inline, everything else toasts. Its machine (`machine.ts`) keeps
+ * the last answer by Host, so an offline host still says what it had (07-2).
  */
 import { DEFAULT_REMOTE_AGENT_GRANT } from "@polaris/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { RemoteAgentsView } from "../../../../shared/remoteAgentsContract.ts";
 import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { useUserAccess } from "../../userAccess/store.ts";
 import { call, useNow } from "../hooks.tsx";
+import { remoteAgentRoutes } from "./machine.ts";
 import { phaseOf, routeAccount } from "./model.ts";
 import { type Choice, RemoteAgentsRow } from "./RemoteAgentsRow.tsx";
 
-/** The last route each host answered, for the row while it is offline. */
-const lastSeen = new Map<string, RemoteAgentsView>();
-
 /** Whether this host answered with a route in this run of the app. */
-export const seenRemoteAgents = (hostKey: string) => lastSeen.has(hostKey);
+export const seenRemoteAgents = (hostKey: string) =>
+  remoteAgentRoutes.get(hostKey).context.view !== null;
 
 const connectingPollMs = 2_000;
 
 const DEFAULT_CHOICE: Choice = { grant: DEFAULT_REMOTE_AGENT_GRANT, permissionMode: null };
 
-const useRouteView = (hostKey: string, online: boolean) => {
-  const [view, setView] = useState<RemoteAgentsView | null>(lastSeen.get(hostKey) ?? null);
+const attemptOf = (hostKey: string) => remoteAgentRoutes.get(hostKey).context.attempt;
 
-  const keep = useCallback(
-    (next: RemoteAgentsView | null) => {
-      if (next === null) return;
-      lastSeen.set(hostKey, next);
-      setView(next);
-    },
-    [hostKey]
-  );
+/** Reads the route for the attempt the machine just took. */
+const read = (hostKey: string) => {
+  if (!remoteAgentRoutes.send(hostKey, { type: "read" })) return;
+  const attempt = attemptOf(hostKey);
 
-  const read = useCallback(
-    (isActive: () => boolean) =>
-      polaris()
-        .request("remoteAgents.status", { hostKey })
-        .then((result) => {
-          if (isActive() && result.ok) keep(result.value);
-        }),
-    [hostKey, keep]
-  );
-
-  useEffect(() => {
-    if (!online) return;
-    let active = true;
-    void read(() => active);
-
-    return () => {
-      active = false;
-    };
-  }, [online, read]);
-
-  const connecting = online && view?.state === "on" && !view.connected;
-
-  useEffect(() => {
-    if (!connecting) return;
-    let active = true;
-    const timer = setInterval(() => void read(() => active), connectingPollMs);
-
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [connecting, read]);
-
-  return { view, keep };
+  void polaris()
+    .request("remoteAgents.status", { hostKey })
+    .then((result) =>
+      remoteAgentRoutes.send(
+        hostKey,
+        result.ok
+          ? { type: "answered", attempt, view: result.value }
+          : { type: "readFailed", attempt, message: result.error.message }
+      )
+    );
 };
 
-export const useRemoteAgents = (hostKey: string, online: boolean) => {
-  const { view, keep } = useRouteView(hostKey, online);
+/** Disable, a Grant change or a revoke: a refusal toasts (through `call`). */
+const change = (hostKey: string, work: () => Promise<RemoteAgentsView | null>) => {
+  if (!remoteAgentRoutes.send(hostKey, { type: "change" })) return;
+  const attempt = attemptOf(hostKey);
+
+  void work().then((view) => remoteAgentRoutes.send(hostKey, { type: "changed", attempt, view }));
+};
+
+export const useRemoteAgents = (hostKey: string, online: boolean, pollMs = connectingPollMs) => {
+  const snapshot = useSyncExternalStore(remoteAgentRoutes.subscribe, () =>
+    remoteAgentRoutes.get(hostKey)
+  );
+
+  const { view, readFailure, failure } = snapshot.context;
+
   const accounts = usePolarisAccounts();
   const access = useUserAccess(hostKey);
   const [draft, setDraft] = useState<Choice>(DEFAULT_CHOICE);
-  const [busy, setBusy] = useState(false);
-  const [turningOn, setTurningOn] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!online) return undefined;
+    read(hostKey);
+
+    return () => void remoteAgentRoutes.send(hostKey, { type: "leave" });
+  }, [hostKey, online]);
+
+  const idle = snapshot.value === "idle";
+  const connecting = online && idle && view?.state === "on" && !view.connected;
+
+  // Each read again waits for the last to answer: a change in between drops it.
+  useEffect(() => {
+    if (!connecting) return undefined;
+
+    const timer = setTimeout(() => read(hostKey), pollMs);
+
+    return () => clearTimeout(timer);
+  }, [connecting, view, hostKey, pollMs]);
 
   const on = view?.state === "on";
   const choice: Choice = on ? { grant: view.grant, permissionMode: view.permissionMode } : draft;
 
-  const turnOn = async () => {
+  const turnOn = () => {
     const account = routeAccount(accounts);
 
-    if (account === null) return;
-    setTurningOn(true);
-    setFailure(null);
+    if (account === null || !remoteAgentRoutes.send(hostKey, { type: "turnOn" })) return;
+    const attempt = attemptOf(hostKey);
 
-    const result = await polaris().request("remoteAgents.enable", {
-      hostKey,
-      accountId: account.id,
-      ...draft,
-    });
-
-    setTurningOn(false);
-
-    if (result.ok) keep(result.value);
-    else setFailure(result.error.message);
-  };
-
-  const run = async (work: () => Promise<RemoteAgentsView | null>) => {
-    setBusy(true);
-
-    try {
-      keep(await work());
-    } finally {
-      setBusy(false);
-    }
+    void polaris()
+      .request("remoteAgents.enable", { hostKey, accountId: account.id, ...draft })
+      .then((result) =>
+        remoteAgentRoutes.send(
+          hostKey,
+          result.ok
+            ? { type: "changed", attempt, view: result.value }
+            : { type: "turnOnFailed", attempt, message: result.error.message }
+        )
+      );
   };
 
   const phase = phaseOf({
@@ -117,31 +105,38 @@ export const useRemoteAgents = (hostKey: string, online: boolean) => {
     userAccess: access === undefined || access.standing === "held",
     view,
     accounts,
-    turningOn,
+    turningOn: snapshot.value === "turningOn",
+    readFailure,
     failure,
   });
 
   return {
     phase,
     choice,
-    busy: busy || turningOn,
+    busy: snapshot.value === "turningOn" || snapshot.value === "changing",
     now: useNow(on),
     onSwitch: (next: boolean) =>
-      void (next ? turnOn() : run(() => call("remoteAgents.disable", { hostKey }))),
+      next ? turnOn() : change(hostKey, () => call("remoteAgents.disable", { hostKey })),
     onChoice: (next: Choice) => {
       if (!on) return setDraft(next);
-      void run(() => call("remoteAgents.setGrant", { hostKey, ...next }));
+      change(hostKey, () => call("remoteAgents.setGrant", { hostKey, ...next }));
     },
     onSignIn: () => void polaris().request("accounts.signIn.start", {}),
     onRevoke: (agentId: string) =>
-      void run(() => call("remoteAgents.revoke", { hostKey, agentId })),
+      change(hostKey, () => call("remoteAgents.revoke", { hostKey, agentId })),
+    onRetry: () => read(hostKey),
   };
 };
 
 export const RemoteAgents = ({
   hostKey,
   online,
+  pollMs,
 }: {
   readonly hostKey: string;
   readonly online: boolean;
-}) => <RemoteAgentsRow {...useRemoteAgents(hostKey, online)} />;
+  readonly pollMs?: number;
+}) => <RemoteAgentsRow {...useRemoteAgents(hostKey, online, pollMs)} />;
+
+/** Tests share this store. */
+export const resetRemoteAgents = () => remoteAgentRoutes.clear();

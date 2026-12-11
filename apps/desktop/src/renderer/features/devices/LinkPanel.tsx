@@ -176,8 +176,14 @@ export const LinkPanel = ({
       ),
       waiting: ({ offer }) => <Waiting offer={offer} labelOf={labelOf} onCancel={onCancel} />,
       ended: ({ line }) => (
-        <SettingsWell rows={false} className="px-panel py-3">
+        <SettingsWell
+          rows={false}
+          className="px-panel flex items-center justify-between gap-3 py-3"
+        >
           <p className="text-caption text-text-subtle">{line}</p>
+          <SettingsButton variant="ghost" onClick={onCancel}>
+            Close
+          </SettingsButton>
         </SettingsWell>
       ),
     })

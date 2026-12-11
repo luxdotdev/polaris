@@ -1,5 +1,5 @@
 import "../../test/dom.testing.ts";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Toaster } from "@polaris/ui";
 import { UserAccessId } from "@polaris/protocol";
@@ -14,6 +14,7 @@ import { noteHostKinds } from "../../store/hostKinds.ts";
 import { type AppState, initialState } from "../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { refusalText } from "../session/dispatch.ts";
+import { allowRequest, denyRequest } from "./actions.ts";
 import { DesktopAppsCard, UserAccessNotice } from "./DesktopAppsCard.tsx";
 import { CAPABILITY } from "./model.ts";
 import { setUserAccess, userAccess } from "./store.ts";
@@ -264,4 +265,100 @@ test("a refused approval says who allows this desktop app, or how to ask again",
   expect(refusalText(refused, "pi")).toBe(
     "This desktop app isn't allowed to approve on lucas-rpi. Reconnect to lucas-rpi to ask again."
   );
+});
+
+const TITLE = "Allow MacBook Pro on lucas-rpi?";
+
+const toastGone = (title: string) =>
+  waitFor(() => {
+    const toast = screen.queryByText(title)?.closest("[data-sonner-toast]");
+
+    expect(toast?.getAttribute("data-removed") ?? "true").toBe("true");
+  });
+
+test("a feed that ends, or a host that drops, takes its Allow/Deny toast down", async () => {
+  const set = watch([host([CAPABILITY])]);
+  act(() => feed().listener.items([held([request])]));
+  await screen.findByText(TITLE);
+
+  act(() => feed().listener.end?.(null));
+  await toastGone(TITLE);
+
+  set([host([CAPABILITY], 2)]);
+  act(() => feed().listener.items([held([request])]));
+  await screen.findByText(TITLE);
+
+  const away = host([CAPABILITY], 2);
+  set([{ ...away, status: { ...away.status, state: "offline" } }]);
+  await toastGone(TITLE);
+});
+
+test("Allow in the toast, then Deny on the host page before the host answers: only Allow is sent", async () => {
+  let answer: (() => void) | null = null;
+  fake.answer(
+    "userAccess.allow",
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ ok: true, value: app(laptop, true) });
+      })
+  );
+  watch([host([CAPABILITY])]);
+  act(() => feed().listener.items([held([request])]));
+  render(<DesktopAppsCard machine={machine} now={NOW} />);
+  await screen.findByText(TITLE);
+
+  const toast = screen.getByText(TITLE).closest("[data-sonner-toast]");
+
+  const allow = [...(toast?.querySelectorAll("button") ?? [])].find(
+    (b) => b.textContent === "Allow"
+  );
+
+  act(() => allow?.click());
+
+  const deny = within(screen.getByTestId("desktop-apps-card")).getByRole("button", {
+    name: "Deny",
+  });
+
+  expect(deny).toHaveProperty("disabled", true);
+
+  act(() => deny.click());
+
+  await act(async () => {
+    answer?.();
+    await Promise.resolve();
+  });
+  expect(fake.methods().filter((m) => m === "userAccess.allow" || m === "userAccess.deny")).toEqual(
+    ["userAccess.allow"]
+  );
+  expect(deny).toHaveProperty("disabled", true);
+});
+
+test("a desktop app that doesn't hold user access is never asked, even if the view lists requests", async () => {
+  watch([host([CAPABILITY])]);
+  act(() => feed().listener.items([{ ...waiting, requests: [request] }]));
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 50)));
+
+  expect(screen.queryByText(TITLE)).toBeNull();
+});
+
+test("a host renamed while a request asks: the toast names it as it is called now", async () => {
+  const set = watch([host([CAPABILITY])]);
+  act(() => feed().listener.items([held([request])]));
+  await screen.findByText(TITLE);
+
+  set([{ ...host([CAPABILITY]), label: "garage-pi" }]);
+  act(() => feed().listener.items([held([request])]));
+
+  await screen.findByText("Allow MacBook Pro on garage-pi?");
+  await toastGone(TITLE);
+});
+
+test("a request answered once is answered: a second answer, either way, is never sent", async () => {
+  fake.answerOk("userAccess.allow", app(laptop, true));
+  fake.answerOk("userAccess.deny", undefined);
+
+  await Promise.all([allowRequest("pi", request), allowRequest("pi", request)]);
+  await denyRequest("pi", request);
+
+  expect(fake.methods()).toEqual(["userAccess.allow"]);
 });

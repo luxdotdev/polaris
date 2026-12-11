@@ -2,39 +2,39 @@
  * Settings → Devices' data: each Host's Relay route and Linked Devices, asked when the page
  * opens and after each change it makes; a Host with presence also pushes its devices live.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HostView } from "../../../shared/api.ts";
+import { type ActionSnapshot, createActionStore, createLatest } from "@polaris/view-state";
+import { Option } from "effect";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { HostView, IpcError } from "../../../shared/api.ts";
+import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
 import { polaris } from "../bridge.ts";
 import { showRefusal } from "../session/dispatch.ts";
-import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
-import { CAPABILITY, type DeviceSummary, type HostRelay, PRESENCE_CAPABILITY } from "./model.ts";
+import {
+  CAPABILITY,
+  type DeviceSummary,
+  type HostAnswer,
+  hostRelayOf,
+  PRESENCE_CAPABILITY,
+} from "./model.ts";
 
-const label = (host: HostView) => ({ key: host.key, label: host.label });
-
-const relayOf = async (host: HostView): Promise<HostRelay> => {
-  if (host.status.state !== "connected")
-    return { ...label(host), kind: "offline", state: host.status.state };
-
-  if (!host.status.capabilities.includes(CAPABILITY))
-    return { ...label(host), kind: "unsupported" };
+/** Asks one connected Host for its route and devices, on the connection it is on now. */
+const askHost = async (host: HostView): Promise<HostAnswer> => {
+  const { epoch } = host.status;
 
   const [route, devices] = await Promise.all([
     polaris().request("relayRoute.status", { hostKey: host.key }),
     polaris().request("devices.list", { hostKey: host.key }),
   ]);
 
-  if (!route.ok) return { ...label(host), kind: "failed", message: route.error.message };
+  if (!route.ok) return { epoch, answer: { kind: "failed", message: route.error.message } };
 
-  if (!devices.ok) return { ...label(host), kind: "failed", message: devices.error.message };
+  if (!devices.ok) return { epoch, answer: { kind: "failed", message: devices.error.message } };
 
-  return { ...label(host), kind: "ready", route: route.value, devices: devices.value };
+  return { epoch, answer: { kind: "ready", route: route.value, devices: devices.value } };
 };
 
-/** A Host's line before it answers. */
-const pending = (host: HostView): HostRelay =>
-  host.status.state === "connected"
-    ? { ...label(host), kind: "loading" }
-    : { ...label(host), kind: "offline", state: host.status.state };
+const asked = (host: HostView) =>
+  host.status.state === "connected" && host.status.capabilities.includes(CAPABILITY);
 
 /** Each Host's devices from `devices.watch`, while its feed runs, by host key. */
 const useWatched = (hosts: ReadonlyArray<HostView>, roster: string) => {
@@ -83,69 +83,122 @@ const useWatched = (hosts: ReadonlyArray<HostView>, roster: string) => {
   return watched;
 };
 
+/** A device's Unlink or Retry, from its press until the list it changed is back. */
+const useDeviceActions = () => {
+  const [store] = useState(() =>
+    createActionStore<null, IpcError>({
+      defect: (cause) => ({ code: "Unknown", message: String(cause) }),
+    })
+  );
+
+  // The store dies with the page; a reply after it is dropped.
+  useEffect(() => () => store.clear(), [store]);
+
+  return store;
+};
+
 export const useDevices = (hosts: ReadonlyArray<HostView>) => {
-  const [answered, setRelays] = useState<ReadonlyArray<HostRelay>>(() => hosts.map(pending));
-  const [asked, setAsked] = useState(0);
-  const latest = useRef(hosts);
-  latest.current = hosts;
-  // Hosts change identity on every feed item; reload only when who is connected changes.
-  const roster = hosts.map((h) => `${h.key}:${h.label}:${h.status.state}`).join("|");
+  const [answers, setAnswers] = useState<ReadonlyMap<string, HostAnswer>>(() => new Map());
+  const [latest] = useState(() => createLatest<string>());
+  const actions = useDeviceActions();
+  const current = useRef(hosts);
+  current.current = hosts;
+
+  // Hosts change identity on every feed item; ask again only when who is connected changes.
+  const roster = hosts
+    .map((h) => `${h.key}:${h.label}:${h.status.state}:${h.status.epoch}`)
+    .join("|");
+
   const watched = useWatched(hosts, roster);
+
+  /** Asks every connected Host again; each Host's line changes as its own answer lands. */
+  const reload = useCallback(
+    () =>
+      Promise.all(
+        current.current.filter(asked).map(async (host) => {
+          const answer = await latest.run(host.key, () => askHost(host));
+
+          if (Option.isSome(answer))
+            setAnswers((before) => new Map(before).set(host.key, answer.value));
+        })
+      ).then(() => undefined),
+    [latest]
+  );
+
+  useEffect(() => {
+    void reload();
+  }, [roster, reload]);
+
+  useEffect(() => () => latest.clear(), [latest]);
 
   const relays = useMemo(
     () =>
-      answered.map((relay) => {
+      hosts.map((host) => {
+        const relay = hostRelayOf(host, answers.get(host.key));
         const devices = watched.get(relay.key);
 
         return relay.kind === "ready" && devices !== undefined ? { ...relay, devices } : relay;
       }),
-    [answered, watched]
+    [hosts, answers, watched]
   );
 
-  useEffect(() => {
-    let live = true;
+  /** Runs `requests` once per device, toasts each refusal, and stays pending until the list is back. */
+  const act = (
+    key: string,
+    title: string,
+    requests: () => Promise<ReadonlyArray<{ readonly ok: boolean; readonly error?: IpcError }>>
+  ) =>
+    void actions.run(key, async () => {
+      const results = await requests();
+      let refused: IpcError | null = null;
 
-    void Promise.all(latest.current.map(relayOf)).then((next) => {
-      if (live) setRelays(next);
+      for (const result of results)
+        if (!result.ok && result.error !== undefined) {
+          showRefusal(title, result.error);
+          refused = result.error;
+        }
+
+      await reload();
+
+      return refused === null ? { ok: true, value: null } : { ok: false, error: refused };
     });
 
-    return () => {
-      live = false;
-    };
-  }, [roster, asked]);
-
-  const reload = useCallback(() => setAsked((n) => n + 1), []);
-
   /** Unlinks the device on every Host it is on; each refusal toasts. */
-  const unlink = async (device: DeviceSummary) => {
-    const results = await Promise.all(
-      device.on.map(({ hostKey, id }) => polaris().request("devices.unlink", { hostKey, id }))
-    );
-
-    for (const result of results)
-      if (!result.ok) showRefusal(`Couldn't unlink ${device.name}`, result.error);
-
-    reload();
-  };
-
-  /** "Retry": shares the device with each Host it didn't reach. */
-  const share = async (device: DeviceSummary) => {
-    const results = await Promise.all(
-      device.notShared.map(({ key }) =>
-        polaris().request("devices.share", {
-          hostKey: key,
-          name: device.name,
-          relayAddress: device.relayAddress,
-          noiseKey: device.noiseKey,
-        })
+  const unlink = (device: DeviceSummary) =>
+    act(`unlink:${device.noiseKey}`, `Couldn't unlink ${device.name}`, () =>
+      Promise.all(
+        device.on.map(({ hostKey, id }) => polaris().request("devices.unlink", { hostKey, id }))
       )
     );
 
-    for (const result of results)
-      if (!result.ok) showRefusal(`Couldn't share ${device.name}`, result.error);
+  /** "Retry": shares the device with each Host it didn't reach. */
+  const share = (device: DeviceSummary) =>
+    act(`share:${device.noiseKey}`, `Couldn't share ${device.name}`, () =>
+      Promise.all(
+        device.notShared.map(({ key }) =>
+          polaris().request("devices.share", {
+            hostKey: key,
+            name: device.name,
+            relayAddress: device.relayAddress,
+            noiseKey: device.noiseKey,
+          })
+        )
+      )
+    );
 
-    reload();
-  };
+  return { relays, reload, unlink, share, actions };
+};
 
-  return { relays, reload, unlink, share };
+/** "Unlinking…" or "Sharing…" while either is out for `device`; null otherwise. */
+export const useDeviceBusy = (
+  actions: ReturnType<typeof useDevices>["actions"],
+  device: DeviceSummary
+): string | null => {
+  const pending = (s: ActionSnapshot<null, IpcError>) => s.value === "pending";
+
+  return useSyncExternalStore(actions.subscribe, () => {
+    if (pending(actions.get(`unlink:${device.noiseKey}`))) return "Unlinking…";
+
+    return pending(actions.get(`share:${device.noiseKey}`)) ? "Sharing…" : null;
+  });
 };
