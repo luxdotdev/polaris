@@ -6,7 +6,6 @@
 import type { AnnotationSide, DiffLineAnnotation, FileDiffMetadata } from "@pierre/diffs";
 import type { IntentGroup } from "@polaris/protocol";
 import { useEffect, useMemo, useState } from "react";
-import { useStore } from "zustand";
 import type { PullFileView } from "../../../../shared/github.ts";
 import { contentsLoader } from "../data/expand.ts";
 import { parseOne, type ReviewDiff } from "../data/useReviewDiff.ts";
@@ -25,7 +24,8 @@ import {
   type RemoteViewed,
 } from "../model/viewed.ts";
 import type { Plain } from "../../../store/plain.ts";
-import { type DiffRange, revealStore, type ReviewAnnotation } from "../surface.ts";
+import { type DiffRange, type ReviewAnnotation } from "../surface.ts";
+import { openReveals, reveals, useReveal } from "../model/reveal.ts";
 import type { PaneItem, RowMeta } from "./DiffPane.tsx";
 import { type HeaderModel, headerStore } from "./FileHeader.tsx";
 
@@ -293,12 +293,16 @@ export const useReviewModel = (input: ReviewModelInput) => {
     });
   });
 
-  const reveal = useStore(revealStore, (st) => st.request);
-  const [revealed, setRevealed] = useState<number | null>(null);
+  useEffect(() => {
+    return openReveals(subjectKey);
+  }, [subjectKey]);
+
+  const revealing = useReveal(subjectKey);
+  const reveal = revealing.matches("asked") ? revealing.context.request : null;
 
   // A jump or a finding asks for a file: open it, its folded Turns, or (list-only) it alone.
   useEffect(() => {
-    if (reveal === null || reveal.nonce === revealed) return;
+    if (reveal === null) return;
 
     const asked = files.filter((f) => f.file.path === reveal.path);
     const [first] = asked;
@@ -309,12 +313,12 @@ export const useReviewModel = (input: ReviewModelInput) => {
 
     if (first === undefined) return;
 
-    setRevealed(reveal.nonce);
+    reveals.send(subjectKey, { type: "opened", nonce: reveal.nonce });
     setToggled((t) => new Map([...t, ...asked.map((f) => [f.key, true] as const)]));
     setOpenedSections((o) => new Set([...o, ...asked.map((f) => shownIn.get(f.key) ?? f.section)]));
 
     if (diff.scale === "list-only") setOpenFile(first.key);
-  }, [reveal, revealed, files, shownIn, diff.scale, diff.sections, hideable, testsHidden]);
+  }, [reveal, subjectKey, files, shownIn, diff.scale, diff.sections, hideable, testsHidden]);
 
   const parsedFiles = useMemo(() => {
     const map = new Map<FileDiffMetadata, ReviewFile>();

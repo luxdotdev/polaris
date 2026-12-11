@@ -12,7 +12,8 @@ import { noiseOf } from "../model/noise.ts";
 import { fingerprint, indexPatch } from "../model/patch.ts";
 import type { ReviewScale } from "../model/policy.ts";
 import { emptyBook } from "../model/viewed.ts";
-import { revealInDiff, revealStore, type ReviewAnnotation } from "../surface.ts";
+import { reveals } from "../model/reveal.ts";
+import { revealInDiff, type ReviewAnnotation } from "../surface.ts";
 import { headerStore } from "./FileHeader.tsx";
 import { type PullViewed, type ReviewModelInput, useReviewModel } from "./useReviewModel.ts";
 
@@ -124,7 +125,7 @@ afterEach(() => {
   viewedStore.setState({ book: emptyBook, pending: new Map() });
   testsStore.setState({ hidden: false });
   headerStore.setState({ rows: {}, actions: null });
-  revealStore.setState({ request: null });
+  reveals.clear();
 });
 
 describe("the layout", () => {
@@ -327,6 +328,33 @@ describe("revealing a place", () => {
 
     expect(testsStore.getState().hidden).toBe(false);
     expect(rowOf(hook, "t2:src/serve.test.ts")?.collapsed).toBe(false);
+  });
+
+  test("a reveal handled before an unmount is not replayed when the Review opens again", () => {
+    const first = render(inputOf());
+
+    act(() => revealInDiff("src/old.ts", 2));
+    expect(rowOf(first, "t1:src/old.ts")?.collapsed).toBe(false);
+    first.unmount();
+
+    const again = render(inputOf());
+
+    expect(rowOf(again, "t1:src/old.ts")).toMatchObject({
+      collapsed: true,
+      divider: { folded: true },
+    });
+  });
+
+  test("a reveal another Review asked for never fires in the next Review that has the path", () => {
+    const other = render(inputOf({ subjectKey: "session:h1:other", diff: diffOf("list-only") }));
+
+    act(() => revealInDiff("src/missing.ts", 1));
+    act(() => revealInDiff("src/old.ts", 2));
+    other.unmount();
+
+    const next = render(inputOf({ subjectKey: "session:h1:next" }));
+
+    expect(rowOf(next, "t1:src/old.ts")?.collapsed).toBe(true);
   });
 
   test("a list-only Review parses and shows only the file asked for", async () => {

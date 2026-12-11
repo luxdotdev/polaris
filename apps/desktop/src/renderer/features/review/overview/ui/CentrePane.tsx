@@ -14,7 +14,8 @@ import { runRiskSummary, useRisk } from "../../../risk/data/riskStore.ts";
 import { runWalkthrough, stopWalkthrough } from "../data/actions.ts";
 import { useRiskRequest } from "../../../risk/data/request.ts";
 import { refreshPullDetail, usePullDetailState } from "../../data/pullDetail.ts";
-import { emptySurface, type ReviewSlotProps, revealStore, surfaceStore } from "../../surface.ts";
+import { emptySurface, type ReviewSlotProps, surfaceStore } from "../../surface.ts";
+import { useReveal } from "../../model/reveal.ts";
 import { overviewOf, useWalkthroughs } from "../data/overview.ts";
 import { count } from "../model/copy.ts";
 import { setCommitScope, useCommitScope } from "../model/scope.ts";
@@ -73,10 +74,11 @@ const useNow = () => {
 
 /** Revealing a place in the diff (a finding, a path, a comment) shows Changes. */
 const useRevealShowsChanges = (subjectKey: string) => {
-  const nonce = useStore(revealStore, (s) => s.request?.nonce ?? 0);
-  const [seen, setSeen] = useState(nonce);
+  const revealing = useReveal(subjectKey);
+  const nonce = revealing.matches("asked") ? (revealing.context.request?.nonce ?? null) : null;
+  const [seen, setSeen] = useState<number | null>(null);
 
-  if (nonce !== seen) {
+  if (nonce !== null && nonce !== seen) {
     setSeen(nonce);
     setTab(subjectKey, "changes");
   }
