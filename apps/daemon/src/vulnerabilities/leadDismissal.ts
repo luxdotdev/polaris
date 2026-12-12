@@ -7,6 +7,7 @@ import {
   canonicalModel,
   type Constellation,
   type ConstellationHandover,
+  DomainEvent,
   type EventEnvelope,
   LeadActor,
   type SessionId,
@@ -210,3 +211,36 @@ export const answerOf = (
     ]),
   };
 };
+
+/**
+ * V-405 (ADR 0146): a confined session (a running pair, or a Subagent under one) gets this one
+ * answer from `vulnerability_dismiss`, whatever the id, so nothing outside its pair view shows.
+ */
+export const confinedLeadDismiss = () =>
+  new VulnerabilityRefused({
+    code: BOOK_REFUSALS.confined,
+    message:
+      "This session is a pair of running paired Sweeps and does not dismiss until its Round settles",
+    fix: "Call vulnerability_dismiss again once your paired Sweeps settle, or leave it Open.",
+  });
+
+/** The Constellation a decided Lead dismissal is stamped with, and the record it dismisses. */
+export const leadDismissalOf = (events: ReadonlyArray<DomainEvent>) =>
+  events.flatMap((event) =>
+    DomainEvent.guards.VulnerabilityDismissed(event) && event.dismissal.lead != null
+      ? [
+          {
+            constellationId: event.dismissal.lead.lead.constellationId,
+            id: event.vulnerabilityId,
+          },
+        ]
+      : []
+  );
+
+/** V-406: another open Constellation's Loop counts it, and that Loop's reports would omit it. */
+export const countedByAnotherLoop = (id: VulnerabilityId) =>
+  new VulnerabilityRefused({
+    code: BOOK_REFUSALS.leadScope,
+    message: `${id} is also counted by a Loop of another open Constellation`,
+    fix: `Only the user dismisses a record another Constellation's Loop counts. Leave ${id} Open, fix it, or tell the user why it should be dismissed.`,
+  });

@@ -1109,7 +1109,10 @@ handed over still dismisses; `leadIsSeated`), `vulnerabilities_lead_own_sweep_mu
 `vulnerabilities_lead_any_credit_mutant` (any credit, via re-find or merge, gives a Lead
 authority instead of only the first credit; `leadOnlyOwnRecords`), and
 `vulnerabilities_lead_former_sweep_mutant` (a former Lead's Sweep counts for its successor
-after hand-over; `leadNotByItsOwnSweeps`).
+after hand-over; `leadNotByItsOwnSweeps`), and `vulnerabilities_lead_other_loop_mutant`
+(V-406: a Lead dismisses a record another open Constellation's Count Loop counts, so that
+Loop's count drops without its reports listing it; `leadDismissalListedByEveryLoop`, mapped
+to `heldByAnotherLoop` in `apps/daemon/src/vulnerabilities/books.ts` and its check in `layer.ts`).
 `vulnerabilities_merge_sweep_mutant` (two Fixed records merged keep the kept one's earlier
 Sweep, so a Sweep in between reopens the result) violates it in its scenario only: the
 random simulation does not reach it in 200000 traces, so `check.ts` runs its test and no
