@@ -222,14 +222,17 @@ const MERGED = /^Merged (V-\d+) into (V-\d+)\./;
 
 /**
  * V-407: a merge answered as applied names the record asked for and the one it joined (a merged
- * away target resolves to its survivor), and the stored book holds exactly that merge.
+ * away target resolves to its survivor); in the final stored book both resolve to one survivor
+ * (later merges move it on) and the joined record holds it.
  */
 const expectMergeStored = (world: WorldRun, step: number, from: string) => {
   const named = MERGED.exec(world.answers[step]!.text);
   const into = named?.[2] ?? "no record named";
 
   expect(named?.[1], `merge at step ${step} answer`).toBe(from);
-  expect(resolvedIn(world, from), `merge at step ${step} stored target`).toBe(into);
+  expect(resolvedIn(world, from), `merge at step ${step} stored target`).toBe(
+    resolvedIn(world, into)
+  );
   expect(world.stored.get(into)?.merged, `merge at step ${step} stored`).toContain(from);
 };
 
@@ -367,6 +370,15 @@ propTest(
       [
         { kind: "merge", from: 3, into: 1 },
         { kind: "merge", from: 2, into: 3 },
+      ],
+    ])
+    // 11. A later merge moves an earlier merge's survivor on
+    .example([
+      "non-pair-worker",
+      [{ kind: "record-new", actor: "one", slot: 1 }],
+      [
+        { kind: "merge", from: 3, into: 2 },
+        { kind: "merge", from: 2, into: 1 },
       ],
     ])
     // 7. Hidden merge + import matching published V-2 with suppression
