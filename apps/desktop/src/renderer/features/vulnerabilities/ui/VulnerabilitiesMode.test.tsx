@@ -170,7 +170,11 @@ test("15-7: opening Vulnerabilities while the Host is offline shows a Host-away 
 
   const silentOfflineApi = {
     ...base,
-    watch: (_at: Parameters<typeof base.watch>[0], on: Parameters<typeof base.watch>[1]) => {
+    watch: (
+      _at: Parameters<typeof base.watch>[0],
+      _checkout: Parameters<typeof base.watch>[1],
+      on: Parameters<typeof base.watch>[2]
+    ) => {
       queueMicrotask(() => on.end?.({ code: "Disconnected", message: "The connection closed" }));
 
       return () => undefined;
@@ -184,21 +188,25 @@ test("15-7: opening Vulnerabilities while the Host is offline shows a Host-away 
 
   const away = await screen.findByTestId("vulnerabilities-host-away");
 
-  expect(away.textContent).toContain("Mac Studio is offline");
+  expect(away.textContent).toContain("Orchard is offline");
   expect(within(away).getByRole("button", { name: "Reconnect" })).toBeTruthy();
   expect(screen.queryByTestId("vulnerabilities-unavailable")).toBeNull();
 });
 
 test("15-7: a watch failure after loading keeps the book with a Retry banner, and Retry recovers", async () => {
   const base = fixtureVulnerabilitiesApi();
-  let watcher: Parameters<typeof base.watch>[1] | null = null;
+  let watcher: Parameters<typeof base.watch>[2] | null = null;
 
   const controlled = {
     ...base,
-    watch: (at: Parameters<typeof base.watch>[0], on: Parameters<typeof base.watch>[1]) => {
+    watch: (
+      at: Parameters<typeof base.watch>[0],
+      checkout: Parameters<typeof base.watch>[1],
+      on: Parameters<typeof base.watch>[2]
+    ) => {
       watcher = on;
 
-      return base.watch(at, on);
+      return base.watch(at, checkout, on);
     },
   };
 
@@ -221,14 +229,18 @@ test("15-7: a watch failure after loading keeps the book with a Retry banner, an
 
 test("15-7: when Host drops after loading (even if end arrives first), HostAwayBanner keeps the book and reconnect recovers", async () => {
   const base = fixtureVulnerabilitiesApi();
-  let watcher: Parameters<typeof base.watch>[1] | null = null;
+  let watcher: Parameters<typeof base.watch>[2] | null = null;
 
   const controlled = {
     ...base,
-    watch: (at: Parameters<typeof base.watch>[0], on: Parameters<typeof base.watch>[1]) => {
+    watch: (
+      at: Parameters<typeof base.watch>[0],
+      checkout: Parameters<typeof base.watch>[1],
+      on: Parameters<typeof base.watch>[2]
+    ) => {
       watcher = on;
 
-      return base.watch(at, on);
+      return base.watch(at, checkout, on);
     },
   };
 
@@ -248,7 +260,7 @@ test("15-7: when Host drops after loading (even if end arrives first), HostAwayB
 
   const away = await screen.findByTestId("vulnerabilities-host-away");
 
-  expect(away.textContent).toContain("Reconnecting to Mac Studio");
+  expect(away.textContent).toContain("Reconnecting to Orchard");
   expect(screen.queryByTestId("vulnerabilities-feed-error")).toBeNull();
   expect(titles()).toHaveLength(7);
 

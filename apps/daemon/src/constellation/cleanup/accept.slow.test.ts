@@ -19,7 +19,7 @@ import {
   Worktree,
   WorktreeRequest,
 } from "@polaris/protocol";
-import { Effect, Layer, Struct } from "effect";
+import { Effect, Layer, Schema, Struct } from "effect";
 import { AT, C, CID, draft, HOST, LEAD, report, WS } from "../../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -36,6 +36,9 @@ import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { CleanupReports } from "./reports.ts";
 import { branchExists, git, initRepo } from "./repo.testing.ts";
+import { McpBinding } from "../../mcp/binding.ts";
+import { constellationTools } from "../../mcp/tools/index.ts";
+import { leadDismissedLog } from "../../vulnerabilities/leadDismissed.testing.ts";
 
 const A = TaskId.make("A");
 
@@ -179,8 +182,8 @@ const start = (tasks: ReadonlyArray<TaskDefinition>) =>
     return { graphs, placed };
   });
 
-/** Dispatches, claims and accepts one Task whose Attempt works in `worktree` on `branch`. */
-const settle = (
+/** Dispatches one Task whose Attempt works in `worktree` on `branch`, and claims it at `head`. */
+const claim = (
   graphs: Constellations["Service"],
   taskId: TaskId,
   attempt: { id: string; session: SessionId; worktree: string; branch: string; base: string },
@@ -214,6 +217,19 @@ const settle = (
       })
     );
 
+    return { id, claimed };
+  });
+
+/** Dispatches, claims and accepts one Task whose Attempt works in `worktree` on `branch`. */
+const settle = (
+  graphs: Constellations["Service"],
+  taskId: TaskId,
+  attempt: { id: string; session: SessionId; worktree: string; branch: string; base: string },
+  head: string
+) =>
+  Effect.gen(function* () {
+    const { id, claimed } = yield* claim(graphs, taskId, attempt, head);
+
     return yield* graphs.command(
       user,
       CommandId.make(`accept-${taskId}`),
@@ -242,6 +258,10 @@ const workerA = (placed: PreparedWorktree) => ({
   branch: placed.branch,
   base: placed.base,
 });
+
+/** The review tool's arguments as they cross the transport. */
+const asJson = (input: { task: TaskId; revision: number; action: ReviewAction }) =>
+  Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(input));
 
 const finalA = new TaskDefinition({ id: A, title: "A", brief: "Do A", kind: "task", final: true });
 
@@ -330,6 +350,46 @@ test("a removal that fails leaves the completion committed and lists the worktre
       expect((yield* graphs.status(user, CID, true)).constellation?.state).toBe("completed");
       // git deletes what it can first; on Windows the read-only attribute blocks only the rmdir.
       expect(existsSync(join(tree, "cache"))).toBe(true);
+    })
+  );
+});
+
+test("the Lead's review that accepts the final Task lists the Lead's dismissals with the completion", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { graphs, placed } = yield* start([finalA]);
+      const store = yield* EventStore;
+      const head = work(placed);
+      const { claimed } = yield* claim(graphs, A, workerA(placed), head);
+
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed(leadDismissedLog(WS, CID, LEAD, ["The driver binds the term."])),
+      });
+
+      const review = constellationTools(
+        McpBinding.cases.Lead.make({ constellationId: CID, sessionId: LEAD }),
+        graphs
+      ).find((tool) => tool.name === "review")!;
+
+      const result = yield* Effect.promise(() =>
+        review.call(
+          asJson({
+            task: A,
+            revision: claimed.revision,
+            action: ReviewAction.cases.Accept.make({ mergedHead: head, receipts: [] }),
+          })
+        )
+      );
+
+      const said = result.content.map((part) => part.text).join("\n");
+
+      expect(result.isError).not.toBe(true);
+      expect((yield* graphs.status(user, CID, true)).constellation?.state).toBe("completed");
+      expect(said).toContain(
+        'Dismissed by the lead, not the user (1):\n  V-1 (High, False positive): "The driver binds the term."'
+      );
     })
   );
 });

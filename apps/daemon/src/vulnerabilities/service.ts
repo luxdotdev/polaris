@@ -6,6 +6,10 @@
 import {
   type NotFound,
   type SessionId,
+  type SweepId,
+  type VulnerabilityBookKey,
+  type VulnerabilityBooks,
+  type VulnerabilityCheckout,
   type VulnerabilityFeedItem,
   type VulnerabilityImport,
   VulnerabilityList,
@@ -20,6 +24,7 @@ import {
 import { Context, Effect, Layer, type Stream } from "effect";
 import type { ServiceError } from "../services.ts";
 import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
+import type { FullBookListing, SelectedBooks } from "./books.ts";
 import type { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
 export interface VulnerabilityRequest {
@@ -29,6 +34,28 @@ export interface VulnerabilityRequest {
   /** Makes a retry apply once; null for the Daemon's own changes. */
   readonly commandId: CommandId | null;
   readonly command: VulnerabilityCommand;
+  /** ADR 0146: decide against this book, which a Client read from a record's placement. */
+  readonly book?: VulnerabilityBookKey | undefined;
+  /**
+   * ADR 0146: decide against this record's home book, wherever the caller works. An agent may
+   * only fix or propose a dismissal there (`crossBookWrite`); a Lead may only dismiss.
+   */
+  readonly home?: VulnerabilityId | undefined;
+}
+
+/** What an agent's read of another book answers: published rows only, with placements. */
+/** Every book in one answer: the in-process agent path is not held to the wire's page. */
+export interface AllBooks extends FullBookListing {
+  readonly booksTotal: number;
+  readonly loopsTotal: number;
+  readonly next: null;
+}
+
+export interface SeenBooks extends SelectedBooks {
+  /** The listing, for naming each record's book. */
+  readonly books: AllBooks;
+  /** The book each visible Sweep is filed in, as the listing files it. */
+  readonly sweepHomes: ReadonlyMap<SweepId, VulnerabilityBookKey>;
 }
 
 /** An Agent Session as a caller: its Workspace, and the Harness and Model it runs on now. */
@@ -87,6 +114,30 @@ export class Vulnerabilities extends Context.Service<
       sessionId: SessionId,
       workspaceId: WorkspaceId
     ) => Effect.Effect<VulnerabilityBook, Failure>;
+    /** ADR 0146: the Workspace's books and Loops, paged by `cursor`, for a Client. */
+    readonly books: (
+      workspaceId: WorkspaceId,
+      cursor?: string
+    ) => Effect.Effect<VulnerabilityBooks, NotFound | VulnerabilityRefused>;
+    /** ADR 0146: the stored rows `checkout` covers, with placements, for a Client. */
+    readonly selected: (
+      workspaceId: WorkspaceId,
+      checkout: VulnerabilityCheckout
+    ) => Effect.Effect<SelectedBooks, NotFound | VulnerabilityRefused>;
+    /** ADR 0146: `watch` over `checkout`: parted snapshots, then changes with placements. */
+    readonly watchSelected: (
+      workspaceId: WorkspaceId,
+      checkout: VulnerabilityCheckout
+    ) => Stream.Stream<VulnerabilityFeedItem, NotFound | VulnerabilityRefused>;
+    /**
+     * ADR 0146: another book as an agent may read it. Refused `E-SWEEP-INDEPENDENT` for a
+     * confined session (`crossBookAccess`); no Round still running shows through it.
+     */
+    readonly seenIn: (
+      sessionId: SessionId,
+      workspaceId: WorkspaceId,
+      checkout: VulnerabilityCheckout
+    ) => Effect.Effect<SeenBooks, Failure>;
     /** The list, then the records each later change touched. */
     readonly watch: (
       workspaceId: WorkspaceId,

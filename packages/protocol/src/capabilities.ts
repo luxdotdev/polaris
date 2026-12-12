@@ -68,6 +68,11 @@ export const Capability = Schema.Literals([
   "exposure",
   /** `vulnerabilities.*`: a Workspace's Vulnerabilities and Sweeps (ADR 0123); when implemented. */
   "vulnerabilities",
+  /**
+   * Vulnerability books (ADR 0146): `vulnerabilities.books`, `checkout` on list, read and watch,
+   * `book` on dismiss and reopen. Advertised only when the Daemon serves them.
+   */
+  "vulnerabilities.books",
   /** `developerMode.*`: the Developer Mode setting, leases and watch (ADR 0095); when implemented. */
   "developer-mode",
   "developer-mode.inspection",

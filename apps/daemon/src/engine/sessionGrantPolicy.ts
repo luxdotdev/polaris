@@ -189,7 +189,7 @@ export type SubagentPairing = (model: ReadModel, caller: SessionId) => boolean;
 export const loadSubagentPairing = Effect.promise(async (): Promise<SubagentPairing> => {
   const { pairingVisibility } = await import("../constellation/sweeps/visibility.ts");
 
-  return (model, caller) => pairingVisibility(model.constellations, caller).sides.length > 0;
+  return (model, caller) => pairingVisibility(model, caller).sides.length > 0;
 });
 
 /** The only Grant exemption for the Polaris Subagent tool; recheck against the committed model. */

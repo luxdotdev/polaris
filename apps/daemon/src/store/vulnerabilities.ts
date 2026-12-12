@@ -3,9 +3,12 @@
  * from its Vulnerability events. The decider in `../vulnerabilities/` validates against it.
  */
 import {
+  checkFix,
+  type Dismissal,
   type DomainEvent,
   type EvidenceAttachment,
   higherSeverity,
+  LeadDismissalRecord,
   highestSeverity,
   recordNumber,
   reopensFixed,
@@ -125,6 +128,48 @@ export const checkoutFields = ({
   return checkout;
 };
 
+/** ADR 0146: the last Lead dismissal, kept after a reopen; absent until a Lead dismisses it. */
+const lastLeadField = (last: LeadDismissalRecord | undefined) =>
+  last === undefined ? {} : { lastLeadDismissal: last };
+
+/** A Lead dismissal the record kept, marked reopened `at` unless it already was. */
+const reopenedLead = (last: LeadDismissalRecord | undefined, at: string) =>
+  last === undefined || last.reopenedAt !== null
+    ? lastLeadField(last)
+    : lastLeadField(
+        new LeadDismissalRecord({
+          dismissal: last.dismissal,
+          reason: last.reason,
+          note: last.note,
+          at: last.at,
+          reopenedAt: at,
+        })
+      );
+
+/** What a dismissal leaves on the record: the Lead's is kept for the reports (ADR 0146). */
+const leadRecordOf = (dismissal: Dismissal) =>
+  dismissal.lead === null
+    ? {}
+    : lastLeadField(
+        new LeadDismissalRecord({
+          dismissal: dismissal.lead,
+          reason: dismissal.reason,
+          note: dismissal.note ?? "",
+          at: dismissal.at,
+          reopenedAt: null,
+        })
+      );
+
+/** The Sweep that first recorded `v`, kept across later finds and merges (ADR 0146). */
+export const firstSweepOf = (v: Vulnerability): SweepId | undefined =>
+  v.firstSweep ?? v.credits[0]?.sweepId;
+
+const firstSweepField = (firstSweep: SweepId | undefined) =>
+  firstSweep === undefined ? {} : { firstSweep };
+
+/** ADR 0146: set for good by the user's first reopen; absent, never false, otherwise. */
+const userReopenedField = (reopened: boolean) => (reopened ? { reopenedByUser: true } : {});
+
 export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
   new Vulnerability({
     id: v.id,
@@ -141,8 +186,11 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     status: v.status,
     dismissal: v.dismissal,
     proposedDismissal: v.proposedDismissal,
+    ...userReopenedField(v.reopenedByUser === true),
+    ...lastLeadField(v.lastLeadDismissal),
     fingerprints: v.fingerprints,
     credits: v.credits,
+    ...firstSweepField(v.firstSweep),
     fixes: v.fixes,
     fixedBy: v.fixedBy,
     links: v.links,
@@ -390,6 +438,12 @@ const withoutFound = (
 
 // A hidden merge or status change can supersede a pair's intent in another replay.
 const pairedReopens = (from: Vulnerability, into: Vulnerability): boolean | null => {
+  if (
+    (from.status === "dismissed" && from.dismissal?.lead != null) ||
+    (into.status === "dismissed" && into.dismissal?.lead != null)
+  )
+    return null;
+
   if (from.status === into.status) return false;
 
   if (from.status === "dismissed" || into.status === "dismissed") return null;
@@ -398,6 +452,31 @@ const pairedReopens = (from: Vulnerability, into: Vulnerability): boolean | null
   return open.credits.some((credit) => reopensFixed(fixed, credit.sweepId))
     ? into.status === "fixed"
     : null;
+};
+
+/** Retarget `from` and rows merged into it at `into`, marking Lead dismissals reopened when `open`. */
+const retargetMerged = (
+  book: VulnerabilityBook,
+  from: VulnerabilityId,
+  into: VulnerabilityId,
+  open: boolean,
+  at: string
+): Map<VulnerabilityId, Vulnerability> => {
+  const vulnerabilities = new Map(book.vulnerabilities);
+
+  for (const [id, v] of book.vulnerabilities) {
+    const leadPatch = open ? reopenedLead(v.lastLeadDismissal, at) : undefined;
+
+    if (id === from || v.mergedInto === from)
+      vulnerabilities.set(
+        id,
+        patchVulnerability(v, { mergedInto: into, updatedAt: at, ...leadPatch })
+      );
+    else if (open && v.mergedInto === into && v.lastLeadDismissal !== undefined)
+      vulnerabilities.set(id, patchVulnerability(v, { updatedAt: at, ...leadPatch }));
+  }
+
+  return vulnerabilities;
 };
 
 /** `into` takes what `from` holds; `from` and the records merged into it point at `into`. */
@@ -412,7 +491,8 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     into.mergedInto !== null
   )
     return book;
-  const reopens = e.pairing == null ? e.reopens : pairedReopens(from, into);
+  // V-366: every agent merge (paired or non-pair) validates status rules on fold, never skipping them.
+  const reopens = e.pairing == null && e.sessionId === null ? e.reopens : pairedReopens(from, into);
 
   if (reopens === null) return book;
   const credits = joinCredits(from.credits, into.credits);
@@ -431,6 +511,16 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     suggestedFix: into.suggestedFix ?? from.suggestedFix,
     cwe: into.cwe ?? from.cwe,
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
+    // The user's reopen of either, or a merge that leaves a Dismissed one's flaw Open (the user's).
+    ...userReopenedField(
+      into.reopenedByUser === true ||
+        from.reopenedByUser === true ||
+        (standing.status === "open" && [from, into].some((v) => v.status === "dismissed"))
+    ),
+    // Each record keeps its own Lead dismissal under its own id; reopened if the merge left it Open.
+    ...(standing.status === "open"
+      ? reopenedLead(into.lastLeadDismissal, at)
+      : lastLeadField(into.lastLeadDismissal)),
     merged: unique([...into.merged, ...from.merged, from.id], String),
     // The decider said whether the merge reopens `into`; else it keeps its status.
     ...standing,
@@ -439,11 +529,7 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     updatedAt: at,
   });
 
-  const vulnerabilities = new Map(book.vulnerabilities);
-
-  for (const [id, v] of book.vulnerabilities)
-    if (id === e.from || v.mergedInto === e.from)
-      vulnerabilities.set(id, patchVulnerability(v, { mergedInto: e.into, updatedAt: at }));
+  const vulnerabilities = retargetMerged(book, e.from, e.into, standing.status === "open", at);
 
   vulnerabilities.set(
     e.into,
@@ -488,7 +574,7 @@ const recorded = (book: VulnerabilityBook, e: Of<"VulnerabilityRecorded">): Vuln
   if (book.vulnerabilities.has(e.vulnerability.id)) return book;
 
   const vulnerability = withVerifiedAttribution(
-    new Vulnerability(e.vulnerability),
+    patchVulnerability(e.vulnerability, firstSweepField(firstSweepOf(e.vulnerability))),
     e.observationVerified === true
   );
 
@@ -540,12 +626,20 @@ const finished = (
     endedAt: at,
   }));
 
-  return includeViewOnly
-    ? (e.viewConfirmations ?? []).reduce(
-        (visible, id) => confirmedBy(visible, id, e.sweepId, at),
-        next
-      )
-    : next;
+  const sweep = includeViewOnly ? next.sweeps.get(e.sweepId) : undefined;
+
+  if (sweep === undefined) return next;
+
+  return (e.viewConfirmations ?? []).reduce((visible, id) => {
+    const record = resolveVulnerability(visible, id);
+
+    return record !== undefined &&
+      !sweep.found.includes(record.id) &&
+      record.status === "open" &&
+      checkFix(record, sweep) === "verified"
+      ? confirmedBy(visible, id, e.sweepId, at)
+      : visible;
+  }, next);
 };
 
 /** Fold one Vulnerability event, recorded `at`, into its Workspace's book. */
@@ -571,12 +665,27 @@ export const foldVulnerabilityEvent = (
         dismissal: e.dismissal,
         proposedDismissal: null,
         fixedBy: null,
+        ...leadRecordOf(e.dismissal),
       })),
-    VulnerabilityReopened: (e) =>
-      changeVulnerability(book, e.vulnerabilityId, at, () => ({
+    VulnerabilityReopened: (e) => {
+      const next = changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
         ...reopened,
         proposedDismissal: null,
-      })),
+        reopenedByUser: true,
+        ...reopenedLead(v.lastLeadDismissal, at),
+      }));
+
+      const vulnerabilities = new Map(next.vulnerabilities);
+
+      for (const [id, v] of next.vulnerabilities)
+        if (v.mergedInto === e.vulnerabilityId && v.lastLeadDismissal?.reopenedAt === null)
+          vulnerabilities.set(
+            id,
+            patchVulnerability(v, { ...reopenedLead(v.lastLeadDismissal, at), updatedAt: at })
+          );
+
+      return { ...next, vulnerabilities };
+    },
     VulnerabilityFixed: (e) => confirmedBy(book, e.vulnerabilityId, e.sweepId, at),
     VulnerabilitiesMerged: (e) => merged(book, e, at),
   });

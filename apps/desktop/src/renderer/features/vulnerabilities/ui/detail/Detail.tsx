@@ -3,15 +3,17 @@
  * description, its actions, an agent's proposal, evidence, locations, who found it, and its fix
  * or history. Dismiss and Reopen go through the user's own connection (`useDismissal`).
  */
-import type { SessionId, Sweep, Vulnerability } from "@polaris/protocol";
+import type { SessionId, Sweep, Vulnerability, VulnerabilityBookKey } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { Badge, Button, SeverityBadge } from "@polaris/ui";
 import { useState } from "react";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
+import type { CheckoutName } from "../../model/books.ts";
 import { AlertView, type ControlView, detailActionViewOf } from "../../model/changes.ts";
 import { locationLabel } from "../../model/copy.ts";
 import type { VulnerabilitiesAt } from "../../model/feed.ts";
 import { Kicker } from "../bits.tsx";
+import { CheckoutLabel } from "../Checkout.tsx";
 import { PreExistingLabel } from "../PreExistingLabel.tsx";
 import { Credits } from "./Credits.tsx";
 import { DismissedNote, DismissMenu, ProposalCard, useProposer } from "./Dismiss.tsx";
@@ -27,6 +29,9 @@ export interface DetailProps {
   readonly sweeps: ReadonlyArray<Sweep>;
   /** The record's Host is away: Dismiss, Reopen and a proposal's accept are unavailable. */
   readonly hostAway: boolean;
+  /** The record's home book (ADR 0146), where dismiss and reopen go; null on an older Daemon. */
+  readonly home: VulnerabilityBookKey | null;
+  readonly checkout: CheckoutName | null;
   readonly onOpenSession: (sessionId: SessionId) => void;
   readonly onOpenSweep: (sweep: Sweep) => void;
   readonly onOpenLocation: (path: string, line: number | null) => void;
@@ -121,7 +126,7 @@ const Actions = ({
 export const Detail = (props: DetailProps) => {
   const { at, v, sweeps } = props;
   const [menuOpen, setMenuOpen] = useState(false);
-  const changes = useRecordChanges(at, v.id);
+  const changes = useRecordChanges(at, v.id, props.home);
 
   const action = detailActionViewOf({
     state: changes.state,
@@ -155,7 +160,12 @@ export const Detail = (props: DetailProps) => {
           <Badge>{v.evidence._tag}</Badge>
           <Badge>{STATUS[v.status]}</Badge>
           {v.preExisting === true ? <PreExistingLabel /> : null}
-          <span className="text-micro text-text-subtle ml-auto font-mono">
+          {props.checkout === null ? null : (
+            <span className="text-caption text-text-subtle ml-2 flex min-w-0 items-center gap-1">
+              in <CheckoutLabel checkout={props.checkout} />
+            </span>
+          )}
+          <span className="text-micro text-text-subtle ml-auto shrink-0 font-mono">
             {v.cwe === null ? v.id : `${v.cwe} · ${v.id}`}
           </span>
         </div>
@@ -194,9 +204,17 @@ export const Detail = (props: DetailProps) => {
         />
       )}
       {action.reopen === "hidden" ? null : (
-        <DismissedNote v={v} control={action.reopen} onReopen={() => void changes.reopen()} />
+        <DismissedNote
+          hostKey={at.hostKey}
+          v={v}
+          sweeps={sweeps}
+          control={action.reopen}
+          onReopen={() => void changes.reopen()}
+        />
       )}
-      {v.status === "open" ? null : <HistorySection v={v} sweeps={sweeps} />}
+      {v.status === "open" && v.lastLeadDismissal === undefined ? null : (
+        <HistorySection v={v} sweeps={sweeps} />
+      )}
       <Evidence v={v} onOpenSession={props.onOpenSession} />
       {Predicate.isTagged(v.evidence, "Proved") ? (
         <Prose title="Attack" text={v.attackScenario} />

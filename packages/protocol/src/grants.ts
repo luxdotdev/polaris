@@ -372,6 +372,7 @@ export const RPC_GRANTS = {
   "vulnerabilities.reopen": "client",
   "vulnerabilities.merge": "client",
   "vulnerabilities.import": "client",
+  "vulnerabilities.books": "client",
   "requests.watch": "client",
   "requests.save": "client",
   "requests.send": "client",

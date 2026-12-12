@@ -162,7 +162,10 @@ const emptyApi = () => {
   const watchers: Array<Watch<VulnerabilityFeedItem>> = [];
 
   return {
-    api: { ...api, watch: (at, on) => (watchers.push(on), api.watch(at, on)) } satisfies FixtureApi,
+    api: {
+      ...api,
+      watch: (at, checkout, on) => (watchers.push(on), api.watch(at, checkout, on)),
+    } satisfies FixtureApi,
     arrive: () =>
       act(() => {
         const item = VulnerabilityFeedItem.cases.Changed.make({

@@ -13,4 +13,4 @@ export const heldFromPairs =
   (sessionId: SessionId, what: string): Effect.Effect<HeldRefusal | null> =>
     store === undefined
       ? Effect.succeed(null)
-      : Effect.map(store.model, (model) => hostRecordsHeld(model.constellations, sessionId, what));
+      : Effect.map(store.model, (model) => hostRecordsHeld(model, sessionId, what));

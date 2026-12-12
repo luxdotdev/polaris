@@ -4,6 +4,7 @@ import { Effect, Predicate, Stream } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { type ConstellationRecord, graphEvent } from "../../store/constellation.ts";
 import type { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { finding, refusal } from "../decision.ts";
 import { foldLogbook, type LogbookEvent, type LogbookFold, stepLogbook } from "./fold.ts";
 import { withWorkerText } from "../statusPrivacy.ts";
@@ -18,7 +19,8 @@ const denied = (refused: ConstellationFinding) => refusal(undefined, [refused]);
 const admit = (
   binding: ConstellationBinding,
   record: ConstellationRecord | undefined,
-  scope: LogbookScope
+  scope: LogbookScope,
+  sessions: ReadModel["sessions"]
 ) => {
   if (record === undefined)
     return Effect.fail(
@@ -27,7 +29,7 @@ const admit = (
       ])
     );
 
-  const refused = logbookRefusal(binding, record, scope);
+  const refused = logbookRefusal(binding, record, scope, sessions);
 
   return refused === null ? Effect.succeed(record) : Effect.fail(denied(refused));
 };
@@ -40,7 +42,13 @@ const folded = Effect.fn("Logbook.fold")(function* (
   observe?: Parameters<typeof foldLogbook>[1]
 ) {
   const model = yield* store.model;
-  const record = yield* admit(binding, model.constellations.get(scope.constellationId), scope);
+
+  const record = yield* admit(
+    binding,
+    model.constellations.get(scope.constellationId),
+    scope,
+    model.sessions
+  );
 
   const envelopes = yield* store
     .readConstellationEvents({
@@ -143,12 +151,13 @@ export const subscribeLogbook = (
         const step = stepLogbook(fold, envelope);
         fold = step.fold;
 
+        const model = yield* store.model;
         const record = fold.record;
-        const refused = record === undefined ? null : logbookRefusal(binding, record, scope);
+
+        const refused =
+          record === undefined ? null : logbookRefusal(binding, record, scope, model.sessions);
 
         if (refused !== null) return yield* denied(refused);
-
-        const model = yield* store.model;
 
         // Only what this event added, and still nothing at or before a `since` ahead of the log.
         const entries = inScope(step.entries, scope);

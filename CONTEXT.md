@@ -397,8 +397,19 @@ _Avoid_: Finding (that is a Risk Finding), issue, bug, vuln (in anything a user 
 A label for a Vulnerability whose reported code was already present at the checkout’s review base. It does not count toward a Loop’s Open Vulnerabilities exit condition only if the Daemon can verify the attribution for that Loop.
 
 **Open**, **Fixed**, **Dismissed**:
-A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user, with one of False positive, Won't fix, Used in tests or Mitigated, and reopenable. Two records of one flaw merge into one Vulnerability rather than taking a status.
+A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user or by a Constellation's Lead (a Lead's dismissal), with one of False positive, Won't fix, Used in tests or Mitigated; only the user reopens it. Two records of one flaw merge into one Vulnerability rather than taking a status.
 _Avoid_: Accepted (it reads as confirmed), resolved, closed, verified
+
+**Book**:
+The Vulnerabilities and Sweeps of one checkout: the Workspace directory, or one generation of one Worktree (a path removed and made again is a new generation). A Sweep is filed in the book of the checkout it ran in and a Vulnerability's home is the book of the oldest Sweep that found it. The Vulnerabilities view shows every book by default; an agent reads any book of its Workspace, writes a fix or dismissal proposal on another book's record, and as a Constellation's Lead can dismiss across books (`vulnerability_dismiss`).
+_Avoid_: Folder, scope, bucket
+
+**Removed book**:
+The book of a Worktree that no longer exists. It stays listed under the Constellation and branch it last had, marked removed (or replaced when the path now holds another Worktree), and is never folded into the Workspace directory's book. Its records leave Open only by a dismissal or a Loop's later Sweep.
+
+**Lead's dismissal**:
+A dismissal of a Vulnerability by a Constellation's Lead without the user, with a reason and a note, only for an Open record whose first Sweep, and the first Sweep of every record merged into it, the Daemon attributes to that Constellation (never a Sweep run by a session that is or was its Lead); a later re-find or a merge gives no authority. The Lead must call from its own top-level Turn on a Harness the Daemon can verify (Claude Code, Codex, OpenCode), and its Constellation must not be paused. On a current Client it is shown as the Lead's, never as the user's (an older Client shows `by: Client`), and it is listed in the Loop's exit report and the Constellation's completion. The user can reopen it, and no Lead dismisses that record again.
+_Avoid_: Auto-dismissal, approval (only the user approves)
 
 **Proved**:
 A Vulnerability whose evidence shows it happening (a reproduction, a failing test, a transcript).
@@ -416,7 +427,7 @@ Sweeps of one scope by two or more agents, each on its own Harness and Model and
 _Avoid_: Cross-check, second opinion, ensemble
 
 **Vulnerabilities**:
-The view for the selected checkout's Vulnerabilities and Sweeps; hidden unless the user turns it on.
+The view for the selected Workspace's Vulnerabilities and Sweeps, showing every book by default with a picker to narrow to one checkout or Loop; hidden unless the user turns it on.
 _Avoid_: Security tab, findings view
 
 **Exposure**:

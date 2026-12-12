@@ -86,13 +86,13 @@ const steps: readonly Step[] = [
     viewers: [
       pair("R1-1", CLAUDE, "working", "sweeping", [before], 0),
       pair("R1-2", CODEX, "working", "sweeping", [before], 0),
-      pair("You and the lead", "everything", "waiting", "watching", [before], 0),
+      pair("You", "in the app", "waiting", "watching", [before], 0),
     ],
   },
   {
     name: "Sweep",
     title: "Each pair sweeps alone",
-    text: "Both pairs find the same flaw. It is one record, V-8, credited to both, and each pair sees only its own credit and severity. What only the other pair found is hidden, as if it were never recorded.",
+    text: "Both pairs find the same flaw. It is one record, V-8, credited to both, and each pair sees only its own credit and severity. What only the other pair found is hidden, as if it were never recorded. Only you see the running round's finds in Vulnerabilities; the lead waits for the round to settle.",
     viewers: [
       pair(
         "R1-1",
@@ -111,8 +111,8 @@ const steps: readonly Step[] = [
         1
       ),
       pair(
-        "You and the lead",
-        "everything",
+        "You",
+        "in the app",
         "waiting",
         "watching",
         [before, v8("critical", "found by both"), v9("found by R1-1"), v10("found by R1-2")],
@@ -142,8 +142,8 @@ const steps: readonly Step[] = [
         1
       ),
       pair(
-        "You and the lead",
-        "everything",
+        "You",
+        "in the app",
         "waiting",
         "not final",
         [before, v8("critical", "found by both"), v9("found by R1-1"), v10("found by R1-2")],

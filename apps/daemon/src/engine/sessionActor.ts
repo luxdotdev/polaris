@@ -39,7 +39,10 @@ export const authorizeSessionActor = (
         new NotGranted({
           what: request.rpc,
           needed: null,
-          reason: `This agent's session is not on this Host: ${error.id}`,
+          reason:
+            error.id === actor.sessionId
+              ? `This agent's session is not on this Host: ${error.id}`
+              : `No session ${error.id} on this Host.`,
         })
       )
     )

@@ -3,6 +3,7 @@ import {
   ConstellationEvent,
   ConstellationId,
   ConstellationStreamItem,
+  DomainEvent,
   ExitCondition,
   type Loop,
   LoopReading,
@@ -17,6 +18,7 @@ import type { ConstellationBinding } from "../../engine/constellation.inputs.ts"
 import { AT, apply, CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { session as fixtureSession } from "../delivery/testing.ts";
 import { firstRound } from "../loop/loop.testing.ts";
 import { loopOf } from "../loop/model.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../runtime.ts";
@@ -82,7 +84,13 @@ const served = <A, E>(effect: Effect.Effect<A, E, EventStore | Constellations>) 
 
       yield* store.commit({
         commandId: null,
-        decide: () => Effect.succeed([...loopedReview().events]),
+        decide: () =>
+          Effect.succeed([
+            ...[LEAD, ONE, TWO].map((id) =>
+              DomainEvent.cases.SessionCreated.make({ session: fixtureSession(id) })
+            ),
+            ...loopedReview().events,
+          ]),
       });
 
       return yield* effect;

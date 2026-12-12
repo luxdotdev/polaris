@@ -2,6 +2,8 @@
  * The sidebar (Paper V1, V3, V5): the Workspace, the `Vulnerabilities n | Sweeps n` switch, the
  * filter well, then that tab's facets. Facets hide until something is recorded.
  */
+import type { VulnerabilityCheckout } from "@polaris/protocol";
+import type { BookListing } from "../model/books.ts";
 import { SegmentedControl, SEVERITIES, SeverityBadge } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { FilterWell } from "../../requests/ui/sidebar/FilterWell.tsx";
@@ -9,6 +11,7 @@ import { sweepLabel } from "../model/copy.ts";
 import { facetCount, toggleFacet } from "../model/facets.ts";
 import type { VulnerabilitiesAt, VulnerabilityBook } from "../model/feed.ts";
 import { type SidebarTab, updateView, useVulnerabilitiesView } from "../model/store.ts";
+import { CheckoutPicker } from "./Checkout.tsx";
 import { FacetGroup, FacetRow } from "./Facets.tsx";
 import { SweepFacets } from "./SweepFacets.tsx";
 import { SidebarTop, WorkspaceHeader } from "../../../shell/sidebar/WorkspaceHeader.tsx";
@@ -21,11 +24,23 @@ const Count = ({ n }: { readonly n: number | null }) =>
     <span className="text-micro text-text-subtle tabular font-normal">{n}</span>
   );
 
-const Header = ({ at }: { readonly at: VulnerabilitiesAt }) => {
+/** The picker's selection and the listing it offers (ADR 0146); null on a Daemon without books. */
+export interface PickerProps {
+  readonly checkout: VulnerabilityCheckout;
+  readonly listing: BookListing | null;
+  readonly onPick: (checkout: VulnerabilityCheckout) => void;
+}
+
+const Header = ({ at, books }: { readonly at: VulnerabilitiesAt; readonly books: boolean }) => {
   const name = useApp((s) => s.hostModels[at.hostKey]?.workspaces.get(at.workspaceId)?.name);
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label);
 
-  return <WorkspaceHeader name={name ?? ""} caption={`${host ?? ""} · all branches`} />;
+  return (
+    <WorkspaceHeader
+      name={name ?? ""}
+      caption={books ? (host ?? "") : `${host ?? ""} · all branches`}
+    />
+  );
 };
 
 const STATUSES = [
@@ -118,12 +133,14 @@ export const VulnerabilitiesSidebar = ({
   book,
   recorded,
   onSweepUnchecked,
+  picker,
 }: {
   readonly at: VulnerabilitiesAt;
   readonly book: VulnerabilityBook | null;
   readonly recorded: boolean;
   /** Null while the Host is away: no sweep can start. */
   readonly onSweepUnchecked: ((parts: ReadonlyArray<string>) => void) | null;
+  readonly picker: PickerProps | null;
 }) => {
   const view = useVulnerabilitiesView(at);
 
@@ -134,8 +151,9 @@ export const VulnerabilitiesSidebar = ({
       className="flex min-h-0 w-[270px] flex-1 flex-col"
     >
       <SidebarTop>
-        <Header at={at} />
+        <Header at={at} books={picker !== null} />
         <div className="flex flex-col gap-2">
+          {picker === null ? null : <CheckoutPicker {...picker} />}
           <SegmentedControl<SidebarTab>
             aria-label="Vulnerabilities or sweeps"
             variant="fill"

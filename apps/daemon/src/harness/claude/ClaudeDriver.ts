@@ -62,6 +62,7 @@ import { contextWindowOf } from "./payloads.ts";
 import { titleHooks } from "./title.ts";
 import { applyClaudeTraceHooks } from "./traces.ts";
 import { applyCommandChangeHooks } from "./commandChanges.ts";
+import { applyLeadDismissHooks } from "./leadDismiss.ts";
 import { Inbox } from "./inbox.ts";
 import { buildUserMessage, landedSteer, type SteerInput, type SteerSent } from "./input.ts";
 import { startupMemoryDocument } from "./startupMemory.ts";
@@ -388,6 +389,7 @@ const openSession = Effect.fnUntraced(function* (
   );
 
   applyCommandChangeHooks(sdkOptions, options, translator, emitAll, () => active?.turnId ?? null);
+  applyLeadDismissHooks(sdkOptions);
 
   if (options.model !== null) sdkOptions.model = options.model;
 

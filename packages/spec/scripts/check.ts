@@ -563,6 +563,9 @@ const vulnerabilities = run("Vulnerabilities safety", [
   "witnessDisagreement",
   "witnessImportLeftOpen",
   "witnessImportReopened",
+  "witnessLeadDismissed",
+  "witnessLeadAfterHandOver",
+  "witnessLeadDismissalReopened",
 ]);
 
 if (/was witnessed in 0 trace/.test(vulnerabilities)) {
@@ -580,6 +583,14 @@ const VULNERABILITY_MUTANTS = [
   "last_credit",
   "any_find",
   "import_confirms",
+  "lead_scope",
+  "lead_reopen",
+  "former_lead",
+  "lead_own_sweep",
+  "lead_any_credit",
+  "lead_former_sweep",
+  "lead_other_loop",
+  "loop_own_only",
 ];
 
 for (const mutant of VULNERABILITY_MUTANTS) {

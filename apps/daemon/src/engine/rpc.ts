@@ -24,17 +24,21 @@ import {
   DaemonRpcs,
   ExtensionDaemonRpcs,
   NotFound,
+  type ReadTurns,
   SCHEDULES_CAPABILITY,
+  type SessionId,
+  type SubscribeHost,
   SecretRejected,
   Starter,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, Stream, Predicate } from "effect";
+import { Context, Effect, Layer, Option, Stream, Predicate, Result } from "effect";
 import type { Rpc } from "effect/rpc";
 import { actorOf as connectionActorOf } from "../transport/actor.ts";
 import { deviceOf } from "../linkedDevices/connection.ts";
 import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
 import { Engine } from "./Engine.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { hasMemoryOwnerAuthority } from "../sharedMemory/ownerApproval.ts";
 import { isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { hostItemsFor, sessionItemsFor } from "./limitedCompat.ts";
@@ -173,30 +177,63 @@ const ProvideSecretHandler = DaemonRpcs.toLayerHandler(
   })
 );
 
+/** Paired-Sweep confinement for agent readers (V-421), loaded on the first agent read, never at startup. */
+const sweepFeeds = Effect.promise(() => import("../constellation/sweeps/feeds.ts"));
+
+/** The read model a feed checks its reader's visibility against (`feeds.ts`, V-421). */
+type FeedModels = EventStore["Service"]["model"];
+
+/** `subscribeHost` as `client` is served it: an agent reader sees only what its pairing allows. */
+export const hostFeed = (
+  engine: Pick<Engine["Service"], "subscribeHost">,
+  client: Rpc.ServerClient,
+  models: FeedModels,
+  afterSequence: (typeof SubscribeHost.payloadSchema.Type)["afterSequence"]
+) => {
+  const capabilities = hostFeedCapabilities(client);
+  const reader = connectionActorOf(client);
+
+  const compat = composeCompat(
+    composeCompat(
+      composeCompat(hostItemsFor(capabilities), actorHostItemsFor(capabilities)),
+      planHostItemsFor(capabilities)
+    ),
+    triggerHostItemsFor(capabilities)
+  );
+
+  const items = engine.subscribeHost(afterSequence, {
+    subagents: announced(client.annotations, "session.subagents"),
+    capabilities,
+    includePolarisChildren: readsAsides(client),
+  });
+
+  const shown =
+    reader.kind === "user"
+      ? items
+      : Stream.unwrap(
+          Effect.map(sweepFeeds, ({ confinedHostItem, feedVisibility }) => {
+            const visibility = feedVisibility(reader);
+
+            return Stream.filterMapEffect(items, (item) =>
+              Effect.map(models, (model) => {
+                const kept = confinedHostItem(item, visibility(model));
+
+                return kept === null ? Result.failVoid : Result.succeed(kept);
+              })
+            );
+          })
+        );
+
+  return compat === null ? shown : Stream.map(shown, compat);
+};
+
 const SubscribeHostHandler = DaemonRpcs.toLayerHandler(
   "subscribeHost",
   Effect.gen(function* () {
     const engine = yield* Engine;
+    const store = yield* EventStore;
 
-    return ({ afterSequence }, { client }) => {
-      const capabilities = hostFeedCapabilities(client);
-
-      const compat = composeCompat(
-        composeCompat(
-          composeCompat(hostItemsFor(capabilities), actorHostItemsFor(capabilities)),
-          planHostItemsFor(capabilities)
-        ),
-        triggerHostItemsFor(capabilities)
-      );
-
-      const items = engine.subscribeHost(afterSequence, {
-        subagents: announced(client.annotations, "session.subagents"),
-        capabilities,
-        includePolarisChildren: readsAsides(client),
-      });
-
-      return compat === null ? items : Stream.map(items, compat);
-    };
+    return ({ afterSequence }, { client }) => hostFeed(engine, client, store.model, afterSequence);
   })
 );
 
@@ -232,7 +269,8 @@ const feedCapabilities = (client: Rpc.ServerClient): ReadonlyArray<Capability> =
 export const sessionFeed = (
   engine: Pick<Engine["Service"], "subscribeSession">,
   client: Rpc.ServerClient,
-  { sessionId, afterSequence, turnLimit }: typeof SubscribeSession.payloadSchema.Type
+  { sessionId, afterSequence, turnLimit }: typeof SubscribeSession.payloadSchema.Type,
+  models: FeedModels
 ) => {
   const capabilities = feedCapabilities(client);
   const teammate = teammateOf(client) !== null;
@@ -266,17 +304,52 @@ export const sessionFeed = (
         )
       );
 
-  return compat === null ? shown : Stream.map(shown, compat);
+  const mapped = compat === null ? shown : Stream.map(shown, compat);
+
+  return readerSees(client, sessionId, models, mapped);
+};
+
+/**
+ * An agent reader's session feed while `sessionId` stays visible to it: refused before anything is
+ * read when hidden, and failed as soon as a Round starts hiding it (V-421). A stream may only fail
+ * `NotFound`, so a hidden session answers as one that doesn't exist.
+ */
+const readerSees = <A, E>(
+  client: Rpc.ServerClient,
+  sessionId: SessionId,
+  models: FeedModels,
+  items: Stream.Stream<A, E>
+): Stream.Stream<A, E | NotFound> => {
+  const reader = connectionActorOf(client);
+
+  if (reader.kind === "user") return items;
+
+  return Stream.unwrap(
+    Effect.flatMap(sweepFeeds, ({ feedVisibility }) => {
+      const visibility = feedVisibility(reader);
+
+      const check = Effect.flatMap(models, (model) =>
+        visibility(model).hidesSession(sessionId)
+          ? Effect.fail(new NotFound({ what: "session", id: sessionId }))
+          : Effect.void
+      );
+
+      return Effect.as(
+        check,
+        Stream.mapEffect(items, (item) => Effect.as(check, item))
+      );
+    })
+  );
 };
 
 const SubscribeSessionHandler = DaemonRpcs.toLayerHandler(
   "subscribeSession",
-  Effect.map(
-    Engine,
-    (engine) =>
-      (payload, { client }) =>
-        sessionFeed(engine, client, payload)
-  )
+  Effect.gen(function* () {
+    const engine = yield* Engine;
+    const store = yield* EventStore;
+
+    return (payload, { client }) => sessionFeed(engine, client, payload, store.model);
+  })
 );
 
 const TerminalCommandHandler = DaemonRpcs.toLayerHandler(
@@ -295,29 +368,45 @@ const TerminalCommandHandler = DaemonRpcs.toLayerHandler(
   })
 );
 
+/** `session.turns` as `client` is served it: a session its pairing hides answers as missing (V-421). */
+export const turnPage = (
+  engine: Pick<Engine["Service"], "readTurnPage">,
+  client: Rpc.ServerClient,
+  { sessionId, beforeIndex, limit }: typeof ReadTurns.payloadSchema.Type,
+  models: FeedModels
+) =>
+  Effect.gen(function* () {
+    const reader = connectionActorOf(client);
+
+    if (reader.kind !== "user") {
+      const { feedVisibility } = yield* sweepFeeds;
+      const visibility = feedVisibility(reader)(yield* models);
+
+      if (visibility.hidesSession(sessionId))
+        return yield* new NotFound({ what: "session", id: sessionId });
+    }
+
+    const capabilities = announcedAll(client.annotations);
+    const compat = composeCompat(actorTurnPageFor(capabilities), triggerTurnPageFor(capabilities));
+
+    const page = yield* engine.readTurnPage({
+      sessionId,
+      beforeIndex,
+      limit,
+      subagents: announced(client.annotations, "session.subagents"),
+      polarisSubagents: readsAsides(client) && capabilities.includes("session.polaris-subagents"),
+    });
+
+    return compat === null ? page : compat(page);
+  });
+
 const ReadTurnsHandler = DaemonRpcs.toLayerHandler(
   "session.turns",
   Effect.gen(function* () {
     const engine = yield* Engine;
+    const store = yield* EventStore;
 
-    return ({ sessionId, beforeIndex, limit }, { client }) => {
-      const capabilities = announcedAll(client.annotations);
-
-      const compat = composeCompat(
-        actorTurnPageFor(capabilities),
-        triggerTurnPageFor(capabilities)
-      );
-
-      const page = engine.readTurnPage({
-        sessionId,
-        beforeIndex,
-        limit,
-        subagents: announced(client.annotations, "session.subagents"),
-        polarisSubagents: readsAsides(client) && capabilities.includes("session.polaris-subagents"),
-      });
-
-      return compat === null ? page : Effect.map(page, compat);
-    };
+    return (payload, { client }) => turnPage(engine, client, payload, store.model);
   })
 );
 

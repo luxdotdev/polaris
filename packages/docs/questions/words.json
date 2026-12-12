@@ -96,12 +96,24 @@
     ]
   },
   "vulnerability-vs-risk-finding": {
-    "hash": "8aaede037fb03744",
+    "hash": "b3322202117a5032",
     "questions": [
       "why is a security flaw separate from a review warning?",
       "can I record a bug without making a change?",
       "do security issues survive after a review ends?",
       "why does a warning link to an existing vulnerability?"
+    ]
+  },
+  "book-removed-book-and-leads-dismissal": {
+    "hash": "0fceb723e7a104c5",
+    "questions": [
+      "what is a book in the vulnerabilities view",
+      "where do security issues from a deleted worktree go",
+      "worktree marked removed or replaced in vulnerabilities",
+      "difference between a dismissal by me and by the lead",
+      "which checkout does a vulnerability belong to",
+      "auto dismissed security issue, who did it",
+      "recreated a worktree at the same path, why is it separate"
     ]
   },
   "sweep-vs-paired-sweeps-vs-scan": {

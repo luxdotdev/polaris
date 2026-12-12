@@ -86,6 +86,7 @@ const newRecord = (
     proposedDismissal: null,
     fingerprints: record.fingerprints,
     credits: [new SweepCredit({ sweepId: sweep.id, severity: record.draft.severity, at: d.at })],
+    firstSweep: sweep.id,
     fixes: [],
     fixedBy: null,
     links:
@@ -107,16 +108,10 @@ const suppress = (
   record: ImportedRecord
 ) => {
   const target = resolveVulnerability(decided.visible, id);
-  const stored = resolveVulnerability(decided.book, id);
   const suppression = record.suppression;
 
-  if (
-    suppression === null ||
-    target?.status !== "open" ||
-    stored?.status !== "open" ||
-    sweep.source === null
-  )
-    return;
+  // Decide suppressions on visible standing only; replay checks Open independently on stored rows.
+  if (suppression === null || target?.status !== "open" || sweep.source === null) return;
   const on = { workspaceId: d.workspaceId, vulnerabilityId: target.id };
   const tool = sweep.source.tool;
 
@@ -204,7 +199,7 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
 
   const stored = resolveVulnerability(decided.book, target.id);
 
-  if (stored === undefined || stored.id !== target.id) return;
+  if (stored === undefined) return;
   const own = byOwn(target, record);
   const reopens = reopensFixed(stored, sweep.id);
 
@@ -297,7 +292,7 @@ export const decideImport = (
     })
   );
 
-  const sweepNow = () => decided.book.sweeps.get(sweepId);
+  const sweepNow = () => decided.visible.sweeps.get(sweepId);
 
   for (const record of report.records) {
     const sweep = sweepNow();

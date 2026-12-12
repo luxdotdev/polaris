@@ -4,6 +4,8 @@ status: accepted (ENG-1085)
 
 # Vulnerabilities are separate from Risk Findings
 
+Amended by ADR 0146: a Constellation's Lead also dismisses the records its own Constellation's Sweeps found first.
+
 ## Context
 
 Agents doing security work record flaws in code no change touched, the records must outlive any one
@@ -17,7 +19,7 @@ A Vulnerability is its own record, scoped to a Workspace, with status Open, Fixe
 (GitHub code scanning's vocabulary and dismissal reasons), so SARIF and scanner output map onto it
 directly. It shares the Severity names with Risk Findings but weighs impact by who can reach it. A
 Risk Finding on the change that fixes a Vulnerability links to it and takes its Severity. Fixed is set
-only by a later Sweep on a different Harness or Model from the fix; only the user dismisses.
+only by a later Sweep on a different Harness or Model from the fix; only the user dismisses (a Lead too, since ADR 0146).
 
 The status rules hold in the Daemon's decider, and the events carry what it decided (`reopens`); a
 fold decides no status. They fail closed where the Daemon can't know: on one Harness, a Model that is

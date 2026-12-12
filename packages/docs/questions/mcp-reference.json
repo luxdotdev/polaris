@@ -20,28 +20,29 @@
     ]
   },
   "catalogs": {
-    "hash": "b0c311b80ad30759",
+    "hash": "ba49730c7de3b8f6",
     "questions": [
-      "which mcp tools does my agent get",
-      "why can't my subagent see the subagent tool",
-      "E-START-FIRST error when calling dispatch",
-      "tools available to leads workers and plain sessions",
-      "why is visualize missing from my agent's tools",
-      "how do i get daemon_logs to show up in debug mode",
-      "what can a read-only checker session call",
-      "trace tools not listed for my agent"
+      "which tools does a worker get",
+      "why does my agent say E-START-FIRST",
+      "what tools can the orchestrator use",
+      "which tools are missing in a plain session",
+      "what can a read-only inspector do",
+      "why are trace tools not listed",
+      "how to turn on daemon_logs",
+      "tools only for developer mode"
     ]
   },
   "all-tools": {
-    "hash": "11f287c09b42839c",
+    "hash": "e9abf0a7174e7e7c",
     "questions": [
-      "list of every polaris mcp tool",
-      "which tools run without asking for permission",
-      "can claude code call tools in plan mode without approval",
-      "which tools take an idempotency key",
-      "is subagent or execute destructive",
-      "who can use claim ask and subagent",
-      "table of mcp tools by group"
+      "which tools are read only",
+      "which tools run without asking in plan mode",
+      "what is a requestId for",
+      "list of all polaris mcp tools",
+      "which tools can retry safely",
+      "who can call loop or plan",
+      "is there a tool for sending notifications",
+      "which tools are destructive"
     ]
   },
   "results-and-errors": {
@@ -455,18 +456,20 @@
     ]
   },
   "track-vulnerabilities": {
-    "hash": "64454c3e148c442c",
+    "hash": "422c045cb1f58191",
     "questions": [
-      "are security flaws shared across branches and agent sessions?",
-      "what do V- and S- IDs identify?",
-      "why does a security tool return E-NO-SWEEP?",
-      "what does critical mean for a recorded security flaw?",
-      "why does a security tool say E-SWEEP-RUNNING?",
-      "can I choose the model recorded on a security check?"
+      "error codes for the vulnerability tools",
+      "what does E-NO-SWEEP mean",
+      "got E-WRITE-UNAVAILABLE when recording a fix",
+      "can an agent update a security record in a different worktree",
+      "what severity levels can an agent give a flaw",
+      "E-LEAD-SCOPE error when dismissing",
+      "why does my agent get E-CHECKOUT-UNSUPPORTED in a review",
+      "vulnerability id format V- and S-"
     ]
   },
   "sweep_start": {
-    "hash": "400b8184857d2fa5",
+    "hash": "6066e3b699cf5176",
     "questions": [
       "start a security scan from an agent tool call",
       "import a sarif file via mcp",
@@ -479,36 +482,53 @@
     ]
   },
   "vulnerability_record": {
-    "hash": "06c78a0125642136",
+    "hash": "990f6cfba73620f4",
     "questions": [
-      "how does an agent log a security bug",
-      "agent says it fixed the vuln but it's still open",
-      "mark a security issue as false positive",
-      "merge two duplicate security issues",
-      "add a failing test as proof for a security flaw",
-      "difference between proved and reasoned",
-      "fixed issue came back reopened why",
-      "E-INPUT when merging with duplicateOf"
+      "how to record a security flaw from an agent",
+      "what fields are required for a finding",
+      "attach a failing test as evidence",
+      "how to mark a finding as already known",
+      "record that i fixed a vulnerability",
+      "propose closing a finding as a false positive",
+      "merge two duplicate findings",
+      "add a cwe to a record"
     ]
   },
   "sweep_finish": {
-    "hash": "24c29f007e381adb",
+    "hash": "5afcc25897d65736",
     "questions": [
-      "how do I report what a security check skipped?",
-      "what goes in clean and notChecked when finishing a sweep?",
-      "how do I confirm an earlier security fix is no longer present?",
-      "why did noLongerFinds leave a flaw open?",
-      "must the fix be recorded before a verification sweep starts?"
+      "how does an agent end a security scan",
+      "report what the agent checked and what it skipped",
+      "mark old issues as no longer found at the end of a scan",
+      "why did noLongerFinds not mark the bug fixed",
+      "limit on clean and notChecked entries",
+      "sweep finish fails with E-UNKNOWN for a record in another checkout"
     ]
   },
   "vulnerabilities": {
-    "hash": "3a61d8c0031c87e8",
+    "hash": "2750504cc9c2faaa",
     "questions": [
-      "how do I list only fixed security flaws?",
-      "can I filter security reports to one folder?",
-      "how do I open the full evidence for a recorded flaw?",
-      "how are recorded security problems sorted?",
-      "can I inspect which areas a previous security check covered?"
+      "list open security issues from a tool",
+      "filter findings by file path",
+      "read findings of another worktree",
+      "show one sweep's coverage",
+      "how many results does it return by default",
+      "what does E-CHECKOUT-UNKNOWN mean",
+      "E-CHECKOUT-UNSUPPORTED error",
+      "how are findings ranked"
+    ]
+  },
+  "vulnerability_dismiss": {
+    "hash": "2ca6be602c6d54b6",
+    "questions": [
+      "can the orchestrating agent dismiss a security issue without me",
+      "reasons allowed when dismissing a vulnerability",
+      "E-LEAD-ONLY when the lead tries to dismiss",
+      "why can't the lead dismiss a record from another constellation",
+      "dismiss fails with E-NOTE-REQUIRED",
+      "E-START-FIRST on codex session",
+      "does a subagent of the lead get to dismiss vulnerabilities",
+      "what happens if i reopened it and the lead dismisses again"
     ]
   },
   "constellation-lead-tools": {
@@ -727,14 +747,16 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "1134cecb18215050",
+    "hash": "7f3b8a26cfbb9d21",
     "questions": [
-      "run two models to security review the same code independently",
-      "why did a security worker get E-SWEEP-INDEPENDENT",
-      "what tools are blocked during paired sweeps",
-      "can two sweep workers share a worktree or session",
-      "how to declare a paired sweep review task in plan",
-      "E-SWEEP-PAIR or E-SWEEP-PAIRS error"
+      "have two different models scan the same code independently",
+      "set up a security review with claude and codex side by side",
+      "E-SWEEP-PAIRS error in plan",
+      "why can't my scanning worker see the other worker's results",
+      "E-SWEEP-WORKTREE on dispatch",
+      "how many models can sweep one scope at once",
+      "worker gets E-DATA-DENIED during a paired review",
+      "can a pair worker message the other sessions"
     ]
   },
   "inspector": {

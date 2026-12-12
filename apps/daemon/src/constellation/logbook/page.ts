@@ -25,12 +25,13 @@ export interface LogbookScope {
 export const logbookRefusal = (
   binding: ConstellationBinding,
   record: ConstellationRecord,
-  scope: LogbookScope
+  scope: LogbookScope,
+  sessions?: ReadModel["sessions"]
 ) => {
   const { taskId } = scope;
 
   if (taskId === undefined)
-    return readsEveryLogbook(binding, record)
+    return readsEveryLogbook(binding, record, sessions)
       ? null
       : finding(
           "E-AUTHORITY",
@@ -45,7 +46,7 @@ export const logbookRefusal = (
       "Read status for the Task ids."
     );
 
-  return canReadLogbook(binding, record, taskId)
+  return canReadLogbook(binding, record, taskId, sessions)
     ? null
     : finding(
         "E-AUTHORITY",

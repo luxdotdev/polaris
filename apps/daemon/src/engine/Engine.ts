@@ -58,6 +58,7 @@ import {
 import { SessionGrants } from "./sessionGrants.ts";
 import { AppApprovals } from "./appApprovals.ts";
 import { ComputerUseRequests } from "./computerUseRequests.ts";
+import { leadDismissVerifier, type VerifyLeadDismissCall } from "./leadDismissCall.ts";
 import { SecretRequests } from "./secretRequests.ts";
 import { UserDecisions } from "./userDecisions.ts";
 import { Supervisor } from "./supervisor.ts";
@@ -101,6 +102,8 @@ export class Engine extends Context.Service<
     readonly detectWorktrees: Worktrees["Service"]["detectExisting"];
     /** An agent's Secret Request on its Turn in flight, until answered or timed out (ADR 0089). */
     readonly requestSecret: SecretRequests["Service"]["request"];
+    /** Verifies `vulnerability_dismiss` came from the Lead's own top-level Turn (ADR 0146, V-358). */
+    readonly verifyLeadDismissCall: VerifyLeadDismissCall;
     /** Saves a Secret Request's value and answers it `Provided`. */
     readonly provideSecret: SecretRequests["Service"]["provide"];
     /** A Navigator's `message_user` decision, in Needs You until the user answers (ADR 0124). */
@@ -346,6 +349,7 @@ const make = Effect.gen(function* () {
     dispatch,
     detectWorktrees: worktrees.detectExisting,
     requestSecret: secrets.request,
+    verifyLeadDismissCall: leadDismissVerifier(runtime),
     provideSecret: secrets.provide,
     askUser: decisions.ask,
     requestAppApproval: apps.request,

@@ -15,6 +15,7 @@ import {
   type ReadOptions,
   type SearchOptions,
 } from "./history.ts";
+import { pairingVisibility } from "../../constellation/sweeps/index.ts";
 import { readTranscript } from "./read.ts";
 import { readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 import { WaitOutcome, waitForCommand } from "./wait.ts";
@@ -109,12 +110,15 @@ export interface SessionTools {
   readonly vulnerabilities?: VulnerabilitySessionTools;
   /** `schedules` and `schedule`, where the Daemon runs `Schedules` (ADR 0145). */
   readonly schedules?: ScheduleSessionTools;
-  /** The session's Turns as text; null when this Daemon doesn't hold the session. */
+  /**
+   * The session's Turns as `Text`; `NotFound` when this Daemon doesn't hold the session or the
+   * caller may not read it, `Withheld` when `pairingVisibility` hides it (V-408).
+   */
   readonly transcript: (
     caller: SessionId,
     sessionId: SessionId,
     options: TranscriptOptions
-  ) => Effect.Effect<string | null, ServiceError>;
+  ) => Effect.Effect<HistoryOutcome, ServiceError>;
   readonly waitForCommand: (
     sessionId: SessionId,
     options: WaitOptions
@@ -146,7 +150,8 @@ export interface SessionTools {
 }
 
 export const unavailableSessions: SessionTools = {
-  transcript: () => Effect.succeed(null),
+  transcript: (_caller, sessionId) =>
+    Effect.succeed(HistoryOutcome.NotFound({ reference: sessionId })),
   waitForCommand: () => Effect.succeed(WaitOutcome.Unavailable()),
   notify: () => Effect.succeed(NotifyOutcome.NotFound()),
   listSessions: () => Effect.succeed(HistoryOutcome.NoCaller()),
@@ -165,13 +170,29 @@ export const sessionTools = (
   requestSecret,
   notify: notifications.notify,
   transcript: (caller, sessionId, options) =>
-    readWithSessionPrivacy(store, caller, ({ hides, copies }) => {
-      if (hides(sessionId)) return Effect.succeed(null);
+    Effect.flatMap(store.model, (model): Effect.Effect<HistoryOutcome, ServiceError> => {
+      // V-408: the same paired-Sweep rule as read_history, before anything is read.
+      const visibility = pairingVisibility(model, caller);
 
-      return Effect.map(readTranscript(store, sessionId, options), (transcript) => {
-        if (transcript?.hasContent === true) copies(sessionId);
+      if (visibility.hidesSession(sessionId))
+        return Effect.succeed(
+          HistoryOutcome.Withheld({
+            reference: sessionId,
+            review: visibility.sides.map((side) => side.review).join(", "),
+          })
+        );
 
-        return transcript?.text ?? null;
+      return readWithSessionPrivacy(store, caller, ({ hides, copies }) => {
+        if (hides(sessionId))
+          return Effect.succeed(HistoryOutcome.NotFound({ reference: sessionId }));
+
+        return Effect.map(readTranscript(store, sessionId, options), (transcript) => {
+          if (transcript?.hasContent === true) copies(sessionId);
+
+          return transcript === null
+            ? HistoryOutcome.NotFound({ reference: sessionId })
+            : HistoryOutcome.Text({ text: transcript.text });
+        });
       });
     }),
   waitForCommand: (sessionId, options) => waitForCommand(store, sessionId, options),

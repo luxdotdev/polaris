@@ -34,7 +34,8 @@ export const linkRoutes = (
 };
 
 export const useLinkedVulnerabilities = (at: ExposureAt, service: ExposureService) => {
-  const resource = useVulnerabilityBook({ hostKey: at.hostKey, workspaceId: at.workspaceId });
+  const resource = useVulnerabilityBook({ hostKey: at.hostKey, workspaceId: at.workspaceId }, null);
+
   const records = bookOf(resource)?.vulnerabilities ?? null;
 
   return useMemo(() => {

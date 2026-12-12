@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import {
   AttemptId,
+  Constellation,
   ConstellationResult,
   LogbookEntry,
   LogbookPage,
   Sequence,
+  Task,
+  TaskId,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import { mixedRecord } from "../../constellation/statusView.testing.ts";
 import { B } from "../../engine/constellation.testing.ts";
 import { fakeCommands, leadBinding } from "../testing.ts";
@@ -52,6 +55,58 @@ test("a long status stays under 16,000 characters: the graph goes first, then ou
   expect(Object.keys(Schema.decodeUnknownSync(JsonObject)(json))).toEqual(["tasks", "proposals"]);
   expect(text).toMatch(/… \d+ more lines left out .*narrow it with task, openOnly or since/);
   expect(text).toEndWith("Next: Dispatch.");
+});
+
+test("V-377: status { json: true } drops JSON before clipping a Lead-dismissal block", async () => {
+  const record = mixedRecord();
+
+  const dismissalRows = Array.from(
+    { length: 20 },
+    (_, i) =>
+      `  V-${i + 1} (Critical, False positive, reopened by the user, now dismissed by the user): "${"a".repeat(240)}"… (cut at 240 characters; vulnerabilities { id: "V-${i + 1}", checkout: "all" } has it whole)`
+  );
+
+  const outline = [
+    '"Build" · completed · revision 4',
+    "Dismissed by the lead, not the user (20):",
+    ...dismissalRows,
+    ...Array.from({ length: 400 }, (_, i) => `T${i} · task detail ${"b".repeat(40)}`),
+  ].join("\n");
+
+  const firstTask = record.graph.tasks[0]!;
+
+  // JSON stays under half of TEXT_CAP (~7,750 chars) while outlineRoom (~8,100) is smaller than the 20-row block (~8,450).
+  const bigTasks = Array.from({ length: 29 }, (_, i) =>
+    Task.make(
+      Struct.assign(firstTask, {
+        id: TaskId.make(`X${i}`),
+        title: `Task ${i} ${"j".repeat(160)}`,
+      })
+    )
+  );
+
+  const commands: ConstellationCommands = {
+    ...fakeCommands().commands,
+    status: () =>
+      Effect.succeed(
+        new ConstellationResult({
+          summary: outline,
+          next: "Start next.",
+          revision: 4,
+          sequence: null,
+          constellation: Constellation.make(Struct.assign(record.graph, { tasks: bigTasks })),
+        })
+      ),
+  };
+
+  const text = await call(commands, "status", { json: true });
+
+  expect(text.length).toBeLessThanOrEqual(CAP);
+  expect(text).toContain("The JSON (");
+  expect(text).toContain("Dismissed by the lead, not the user (20):");
+  expect(text).toContain(
+    "  completion · V-20 (Critical, False positive, reopened by the user, now dismissed by the user):"
+  );
 });
 
 const entry = (sequence: number, text: string) =>

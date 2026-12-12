@@ -9,7 +9,7 @@
     ]
   },
   "what-a-sweep-is": {
-    "hash": "f56d8e07753835f9",
+    "hash": "d6530fe750cb6b8f",
     "questions": [
       "what does an agent security audit record?",
       "how do I tell tested security problems from code-only suspicions?",
@@ -29,12 +29,26 @@
     ]
   },
   "the-vulnerabilities-view": {
-    "hash": "b5b9ccc4fbaab103",
+    "hash": "96e0531f7439f223",
     "questions": [
-      "where can I see security findings for my project?",
-      "why can’t I find the security bugs tab?",
-      "does the security list include other branches?",
-      "what shortcut opens my recorded security issues?"
+      "where do i see security issues",
+      "keyboard shortcut for the security view",
+      "vulnerabilities tab is missing",
+      "how to add vulnerabilities to my layout",
+      "open security findings from the command palette",
+      "what is the sweeps tab"
+    ]
+  },
+  "checkouts": {
+    "hash": "4c393d23f13dd91d",
+    "questions": [
+      "security issues from a deleted worktree",
+      "see findings from just one branch",
+      "what does replaced mean on a worktree book",
+      "filter findings by git worktree",
+      "why does the list say more checkouts are not listed",
+      "vulnerabilities from my main folder only",
+      "find issues from a loop"
     ]
   },
   "the-list": {
@@ -69,14 +83,27 @@
     ]
   },
   "status-open-fixed-dismissed": {
-    "hash": "6c20f1b6ff17f3d0",
+    "hash": "64ee9d5e03151ba5",
     "questions": [
-      "why is my patched security bug still open?",
-      "who can mark a vulnerability as a false positive?",
-      "can I reopen a dismissed security issue?",
-      "why did a fixed vulnerability become open again?",
-      "why didn’t a later audit lower the severity?",
-      "can I manually reopen a bug marked fixed?"
+      "what do open fixed and dismissed mean for a security issue",
+      "why is my vulnerability still open after the fix was recorded",
+      "how do i reopen a dismissed vulnerability",
+      "can i mark a vulnerability fixed myself",
+      "why did a fixed bug come back as open",
+      "severity went up after another scan, can it go down",
+      "agent suggested dismissing as used in tests, what do i click"
+    ]
+  },
+  "when-the-lead-dismisses": {
+    "hash": "51afcaab17bf5781",
+    "questions": [
+      "the orchestrator dismissed a security issue without asking me",
+      "when is the lead allowed to dismiss vulnerabilities",
+      "why was the lead's dismissal refused",
+      "lead can't dismiss while constellation is paused",
+      "undo a dismissal the lead made",
+      "does a subagent of the lead get to dismiss",
+      "dismissed by the lead shows as mine on older app"
     ]
   },
   "when-a-re-check-counts": {
@@ -90,33 +117,31 @@
     ]
   },
   "what-an-agents-work-looks-like-in-the-conversation": {
-    "hash": "43331e9a2980a1a7",
+    "hash": "746a109818b86fd9",
     "questions": [
       "what do the security cards in the chat mean",
-      "agent said recorded V-12 what does that mean",
-      "how do i see the raw input of a security tool call",
-      "card says open until confirmed after the agent fixed it",
-      "jump from the chat to the security issue the agent logged",
-      "why does the card say proposed dismissing, you decide",
-      "what does merged V-9 into V-4 mean",
-      "security pass finished but some parts not checked"
+      "'open until confirmed' on recorded a fix card",
+      "see the raw input of a vulnerability tool call",
+      "jump from the chat to the vulnerability record",
+      "what does 'stays dismissed' mean on the card",
+      "ran vulnerability dismiss row in conversation"
     ]
   },
   "import-sarif-and-codex-security-results": {
-    "hash": "d7f2895c0918e792",
+    "hash": "ecee6f3514283c33",
     "questions": [
       "import semgrep results",
       "load a codeql sarif file into polaris",
-      "bring codex security scan findings in",
-      "scanner stopped flagging it but issue still open",
-      "how is severity picked from a sarif report",
-      "importing the same scan twice creates duplicates?",
-      "sarif import says file not found symlink",
-      "suppressed results in my scanner report what happens"
+      "how is severity mapped from sarif security-severity",
+      "import codex security scan findings.json",
+      "why didn't re-running the scanner mark the bug fixed",
+      "imported report again but nothing changed",
+      "sarif file behind a symlink not found",
+      "suppressed results in my sarif became dismissal proposals"
     ]
   },
   "import-limits": {
-    "hash": "be8c548142cb0f18",
+    "hash": "1cb5c9bf88ce19b1",
     "questions": [
       "why was my security report rejected as too large?",
       "how many scanner findings can I import at once?",
@@ -126,26 +151,39 @@
     ]
   },
   "paired-sweeps-in-a-constellation": {
-    "hash": "58e429f23a679619",
+    "hash": "3a3a95060e72bc3e",
     "questions": [
-      "run security scans with two different models",
-      "compare findings across agents",
-      "why can't the workers see each other's results",
-      "same bug found by two scans counted twice",
-      "multiple models review the same code for security",
-      "flaw found by only one reviewer",
-      "when do i see all the results"
+      "get a second model to scan for security bugs independently",
+      "compare what claude and codex found in a security review",
+      "why can't the lead see the scan results while the round runs",
+      "same flaw found by both scanners, is it two records",
+      "why can't my scanning worker start a new session",
+      "sessions missing from the feed during a paired review",
+      "only one of the models found this bug, is that bad"
+    ]
+  },
+  "agents-across-checkouts": {
+    "hash": "a63cc3ac00e572a1",
+    "questions": [
+      "can an agent see vulnerabilities from another worktree",
+      "list security issues across all checkouts",
+      "record a fix on a vulnerability in a different worktree",
+      "worktree was deleted, how do its vulnerabilities get closed",
+      "what does checkout S-12 mean in the vulnerabilities tool",
+      "why does a paired sweep worker see an id as missing"
     ]
   },
   "limits": {
-    "hash": "34b35fe9615b29b3",
+    "hash": "5afafe02014fcf0a",
     "questions": [
-      "add a security issue manually",
-      "no import button in the app",
-      "how to import a scanner report",
-      "changed model mid scan still uses old one",
-      "can a worker peek at another worker's folder",
-      "what can't the security feature do"
+      "can i add a vulnerability by hand",
+      "no import button in the desktop app",
+      "changed model mid sweep but the sweep kept the old one",
+      "max length of a sweep scope",
+      "sweep finish refused because the book is too big",
+      "vulnerabilities from my other machine don't show up",
+      "can a scanning worker still read the other worker's files on disk",
+      "risk of the lead dismissing a real flaw"
     ]
   },
   "related-pages": {

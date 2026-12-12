@@ -1,6 +1,10 @@
 import { type EventEnvelope, type VulnerabilityId, type WorkspaceId } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
-import { type PairingVisibility, seenBook } from "../constellation/sweeps/index.ts";
+import {
+  type PairingVisibility,
+  seenBook,
+  siblingHiddenSweep,
+} from "../constellation/sweeps/index.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import {
   isVulnerabilityEvent,
@@ -26,20 +30,26 @@ export const projectPairBook = (
   for (const { event } of history) {
     if (!Predicate.isTagged(event, "VulnerabilityRecorded")) continue;
     const record = event.vulnerability;
+    const first = record.credits[0]?.sweepId;
+    const author = first === undefined ? undefined : sweeps.get(first);
 
-    if (book.vulnerabilities.has(record.id) && !visible.vulnerabilities.has(record.id))
+    // Only a sibling pair of the same running review matches blind (ENG-1102, V-353, V-354).
+    if (
+      book.vulnerabilities.has(record.id) &&
+      !visible.vulnerabilities.has(record.id) &&
+      author !== undefined &&
+      siblingHiddenSweep(visibility, author)
+    )
       firstFingerprints.set(record.id, record.fingerprints);
   }
 
   return { book: visible, firstFingerprints };
 };
 
-/** A paired book at one sequence, including earlier commands in the same group commit. */
-export const pairBook = Effect.fnUntraced(function* (
+/** Read one Workspace's Vulnerability history up to `sequence`, including `staged` events. */
+export const readVulnerabilityHistory = Effect.fnUntraced(function* (
   store: EventStore["Service"],
-  visibility: PairingVisibility,
   book: VulnerabilityBook,
-  sweeps: VulnerabilityBook["sweeps"],
   workspaceId: WorkspaceId,
   sequence: number,
   staged: ReadonlyArray<EventEnvelope> = []
@@ -57,9 +67,22 @@ export const pairBook = Effect.fnUntraced(function* (
           (staged[0]?.sequence ?? sequence + 1) - 1
         );
 
-  const history = [...durable, ...staged.slice(removed + 1)].flatMap(({ event, occurredAt }) =>
+  return [...durable, ...staged.slice(removed + 1)].flatMap(({ event, occurredAt }) =>
     isVulnerabilityEvent(event) && workspaceOf(event) === workspaceId ? [{ event, occurredAt }] : []
   );
+});
+
+/** A paired book at one sequence, including earlier commands in the same group commit. */
+export const pairBook = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  visibility: PairingVisibility,
+  book: VulnerabilityBook,
+  sweeps: VulnerabilityBook["sweeps"],
+  workspaceId: WorkspaceId,
+  sequence: number,
+  staged: ReadonlyArray<EventEnvelope> = []
+) {
+  const history = yield* readVulnerabilityHistory(store, book, workspaceId, sequence, staged);
 
   return projectPairBook(visibility, book, sweeps, history);
 });
