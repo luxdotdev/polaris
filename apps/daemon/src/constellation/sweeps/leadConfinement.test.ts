@@ -145,14 +145,28 @@ describe("a pair holding the Lead seat leads nothing its pairing hides (V-422)",
     expect([...messages][0]).not.toContain("revision");
   });
 
-  test("its own pair's Attempt, the Task beside the review and the user's questions stay its to lead", () => {
-    expect(decide(record, toWorker(W1)).rejection).toBeNull();
+  test("its own pair and the Task beside the review are refused the same way (V-429)", () => {
+    const refused = [
+      toWorker(W1),
+      C.Review.make({
+        constellationId: CID,
+        attemptId: W1,
+        revision: revisionOf(record, W1),
+        action: ReviewAction.cases.Stop.make({ reason: "Done" }),
+      }),
+      plan(PlanOperation.cases.Cancel.make({ taskId: SR1, revision: 0 })),
+      C.Dispatch.make({ constellationId: CID, tasks: [{ taskId: A, worker: NEW }] }),
+      plan(PlanOperation.cases.Add.make({ task: task(TaskId.make("Z")) })),
+    ].map((command) => JSON.stringify(decide(record, command).rejection?.findings));
+
+    expect(new Set(refused)).toEqual(
+      new Set([JSON.stringify(decide(record, toWorker(W2)).rejection?.findings)])
+    );
+  });
+
+  test("its own worker note on its own Task still lands", () => {
     expect(
       decide(record, C.Note.make({ constellationId: CID, taskId: SR1, text: "Mine" })).rejection
-    ).toBeNull();
-    expect(
-      decide(record, C.Dispatch.make({ constellationId: CID, tasks: [{ taskId: A, worker: NEW }] }))
-        .rejection
     ).toBeNull();
   });
 

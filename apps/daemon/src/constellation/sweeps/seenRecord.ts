@@ -21,6 +21,9 @@ const withheldAttempt = (attempt: Attempt): Attempt =>
   new Attempt({
     ...attemptData(attempt),
     claim: null,
+    claimRevision: null,
+    claimConstellationRevision: null,
+    previousClaimHead: null,
     receipts: [],
     failedChecks: [],
     acceptFindings: [],

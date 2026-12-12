@@ -10,9 +10,7 @@ import {
   type ConstellationRejected,
   type CheckReceipt,
   type Sequence,
-  type SessionId,
   type TaskProjection,
-  inspecting,
 } from "@polaris/protocol";
 import { completedDismissals, leadDismissalsIn } from "./loop/leadDismissals.ts";
 import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
@@ -26,7 +24,7 @@ import { type ConstellationRecord, graphEvent, stampKey } from "../store/constel
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel, workingTurn } from "../store/model.ts";
 import { resolveHeads } from "./heads.ts";
-import { IDLE_NEXT } from "./nextStep.ts";
+import { nextAction } from "./nextStep.ts";
 import { finding, refusal } from "./decision.ts";
 import { checkPlacedWorkerModes } from "./permissionCeiling.ts";
 import { navigatorStateOf } from "./messages.ts";
@@ -47,6 +45,7 @@ import { type LogbookScope, readBoundLogbook, subscribeLogbook } from "./logbook
 import { subscribeConstellation } from "./streams.ts";
 import { dispatchCommandId } from "./dispatchIdentity.ts";
 import {
+  confinedEntry,
   constellationAgreements,
   loopReadingsHeld,
   pairingVisibility,
@@ -88,33 +87,6 @@ export const canRead = (binding: ConstellationBinding, record: ConstellationReco
   binding.sessionId === record.graph.leadSessionId ||
   binding.sessionId === record.graph.navigatorSessionId ||
   record.graph.attempts.some((a) => a.sessionId === binding.sessionId && activeAttempt(a));
-
-/** A worker's next step, by its own Attempt's state; it never dispatches or reviews (ENG-1234). */
-const workerNext = (state: string) => {
-  if (state === "review")
-    return "Your Claim is in review. Wait for the Lead; claim again only if your branch head changes.";
-
-  if (state === "blocked")
-    return "You are blocked. End this Turn; acceptance or a Lead message resumes you.";
-
-  return "Continue your Task; claim when your branch holds the work.";
-};
-
-const nextAction = (record: ConstellationRecord, reader?: SessionId) => {
-  const own =
-    reader === undefined || reader === record.graph.leadSessionId
-      ? undefined
-      : record.graph.attempts.findLast((a) => a.sessionId === reader && activeAttempt(a));
-
-  if (own !== undefined) return workerNext(own.state);
-
-  if (record.graph.attempts.some((a) => a.state === "review" && !inspecting(a)))
-    return "Review the pending claims.";
-
-  if (record.graph.openQuestions.length > 0) return "Answer the open questions.";
-
-  return IDLE_NEXT;
-};
 
 export const graphResult = (
   record: ConstellationRecord,
@@ -412,6 +384,8 @@ const make = Effect.gen(function* () {
     name: string
   ) {
     const model = yield* store.model;
+
+    yield* confinedEntry(model, binding);
     const record = yield* authorize(model, id, binding);
     let matches: ReadonlyArray<string> = [];
 
@@ -675,7 +649,10 @@ const make = Effect.gen(function* () {
     callerId: CommandId,
     input: ConstellationCommand
   ) {
-    const graph = (yield* store.model).constellations.get(input.constellationId)?.graph;
+    const entry = yield* store.model;
+
+    yield* confinedEntry(entry, binding, input);
+    const graph = entry.constellations.get(input.constellationId)?.graph;
     const commandId = dispatchCommandId(graph, callerId, input);
     const verdict = Predicate.isTagged(input, "Inspect");
 

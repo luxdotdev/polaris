@@ -1,20 +1,14 @@
 /**
- * A Lead seat held by a pair of running paired Sweeps (V-422): it leads nothing its pairing hides.
- * Pure: the fold, a command and its binding in; one fixed refusal or null out.
+ * A session confined by paired-Sweep confinement leads nothing (V-422, V-428, V-429): every
+ * Lead command from it gets one fixed refusal, whatever its target. Pure.
  */
-import {
-  type AttemptId,
-  type ConstellationCommand,
-  type PlanOperation,
-  type TaskId,
-  type WorkerPlacement,
-} from "@polaris/protocol";
+import type { ConstellationCommand, SessionId, TaskId, WorkerPlacement } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { ancestors } from "../parents.ts";
+import { activeAttempt } from "../projections.ts";
 import { pairedOf, pairOf } from "./declare.ts";
-import { type PairingVisibility, pairingVisibility } from "./visibility.ts";
+import { pairingVisibility, sessionChain, type VisibilitySource } from "./visibility.ts";
 
 export interface LeadRefusal {
   readonly code: "E-SWEEP-INDEPENDENT";
@@ -22,84 +16,29 @@ export interface LeadRefusal {
   readonly fix: string;
 }
 
-interface Scope {
-  readonly record: ConstellationRecord;
-  readonly visibility: PairingVisibility;
-}
-
-/** A sibling pair's Task, a review the caller is a pair of, or a Task above such a review. */
-const hiddenTask = ({ record, visibility }: Scope, taskId: TaskId | null | undefined) => {
-  if (taskId == null) return false;
-  const { graph } = record;
-
-  return (
-    visibility.hidesTask(graph.id, taskId) ||
-    visibility.sides.some(
-      (side) =>
-        side.constellationId === graph.id &&
-        (side.review === taskId || ancestors(graph.tasks, side.review).has(taskId))
-    )
-  );
+/** The one answer: it names no Task, Attempt, review or session, so it reveals none. */
+export const CONFINED_LEAD_REFUSAL: LeadRefusal = {
+  code: "E-SWEEP-INDEPENDENT",
+  message:
+    "This session is confined by a running paired Sweeps Round: it leads nothing until that Round settles",
+  fix: "Finish your own pair's work and claim it; the user leads the Constellation meanwhile.",
 };
 
-/** An Attempt's Task; an Attempt this graph doesn't hold is answered as a hidden one. */
-const hiddenAttempt = (scope: Scope, attemptId: AttemptId | undefined) => {
-  const attempt = scope.record.graph.attempts.find((one) => one.id === attemptId);
-
-  return attempt === undefined || hiddenTask(scope, attempt.taskId);
-};
-
-const hiddenPlacement = (scope: Scope, placement: WorkerPlacement | null | undefined) =>
-  placement != null &&
-  Predicate.isTagged(placement, "Existing") &&
-  scope.visibility.hidesSession(placement.sessionId);
-
-const hiddenOperation = (scope: Scope, operation: PlanOperation) =>
-  Match.valueTags(operation, {
-    Add: ({ task }) =>
-      hiddenTask(scope, task.parent) ||
-      (task.deps ?? []).some((dep) => scope.visibility.hidesTask(scope.record.graph.id, dep)),
-    Edit: ({ taskId, task }) =>
-      hiddenTask(scope, taskId) ||
-      hiddenTask(scope, task.parent) ||
-      (task.deps ?? []).some((dep) => scope.visibility.hidesTask(scope.record.graph.id, dep)),
-    Cancel: ({ taskId }) => hiddenTask(scope, taskId),
-  });
-
-/** Whether `command` reaches anything the caller's pairing hides. */
-const reachesHidden = (scope: Scope, command: ConstellationCommand): boolean =>
+/** Whether `command` is the Lead's (or Navigator's, or the user's), not a worker's own report. */
+export const isLeadCommand = (command: ConstellationCommand): boolean =>
   Match.valueTags(command, {
-    Plan: ({ operations }) => operations.some((operation) => hiddenOperation(scope, operation)),
-    // Dispatching every ready Task would reach the sibling pairs: name the Tasks instead.
-    Dispatch: ({ tasks, defaultWorker }) =>
-      tasks === undefined ||
-      tasks.length === 0 ||
-      hiddenPlacement(scope, defaultWorker) ||
-      tasks.some(
-        ({ taskId, worker }) => hiddenTask(scope, taskId) || hiddenPlacement(scope, worker)
-      ),
-    Review: ({ attemptId }) => hiddenAttempt(scope, attemptId),
-    Answer: ({ action }) =>
-      Match.valueTags(action, {
-        Question: ({ attemptId }) => hiddenAttempt(scope, attemptId),
-        Proposal: ({ proposalId }) =>
-          hiddenAttempt(scope, scope.record.proposals.get(proposalId)?.by),
-      }),
-    Escalate: ({ attemptId }) => hiddenAttempt(scope, attemptId),
-    Message: ({ target }) =>
-      Match.valueTags(target, {
-        Lead: () => false,
-        Navigator: () => false,
-        Worker: ({ attemptId }) => hiddenAttempt(scope, attemptId),
-        All: () => true,
-      }),
-    Note: ({ taskId }) => hiddenTask(scope, taskId),
-    Loop: ({ taskId }) => hiddenTask(scope, taskId),
-    // Pausing, completing or archiving the graph stops or ends the sibling pairs' Round.
-    SetState: ({ action }) => !Predicate.isTagged(action, "HandOver"),
-    Retarget: () => false,
-    LeadAsk: () => false,
-    Inspect: () => false,
+    Plan: () => true,
+    Dispatch: () => true,
+    Review: () => true,
+    Answer: () => true,
+    LeadAsk: () => true,
+    Escalate: () => true,
+    Message: () => true,
+    SetState: () => true,
+    Retarget: () => true,
+    Note: () => true,
+    Loop: () => true,
+    Inspect: () => true,
     WorkerBlock: () => false,
     WorkerClaim: () => false,
     WorkerAsk: () => false,
@@ -109,40 +48,82 @@ const reachesHidden = (scope: Scope, command: ConstellationCommand): boolean =>
   });
 
 /**
- * The refusal for a session that is a pair of this graph's running paired Sweeps and commands
- * anything they hide: the same words whatever the target, before any revision or state check.
+ * Whether `binding` is confined: a pair of a running Round, or a Subagent under one, by the
+ * same chain rule as visibility; an unfollowable chain counts as confined while any Round runs.
+ */
+export const confinedBinding = (source: VisibilitySource, binding: ConstellationBinding) =>
+  binding.kind === "session" && pairingVisibility(source, binding.sessionId).sides.length > 0;
+
+const recordsOf = (source: VisibilitySource) =>
+  "sessions" in source ? source.constellations : source;
+
+/**
+ * A worker's `logbook_note` on its own Task, the one Note a confined session writes: that Task is
+ * its own Attempt's, so the answer tells it nothing it didn't hold.
+ */
+const ownNote = (
+  source: VisibilitySource,
+  command: ConstellationCommand,
+  binding: ConstellationBinding
+) =>
+  Predicate.isTagged(command, "Note") &&
+  binding.kind === "session" &&
+  (recordsOf(source)
+    .get(command.constellationId)
+    ?.graph.attempts.some(
+      (attempt) =>
+        attempt.sessionId === binding.sessionId &&
+        attempt.taskId === command.taskId &&
+        activeAttempt(attempt)
+    ) ??
+    false);
+
+/**
+ * The entry rule of `Constellations.command`: before any preparation, resolve, disk or store
+ * read that depends on the target.
+ */
+export const confinedCommandRefusal = (
+  source: VisibilitySource,
+  command: ConstellationCommand,
+  binding: ConstellationBinding
+): LeadRefusal | null =>
+  isLeadCommand(command) && !ownNote(source, command, binding) && confinedBinding(source, binding)
+    ? CONFINED_LEAD_REFUSAL
+    : null;
+
+/**
+ * The same rule inside the decider, over the one graph it folds: the commit's own check, so a
+ * session made a pair after the entry check still leads nothing.
  */
 export const confinedLeadRefusal = (
   record: ConstellationRecord,
   command: ConstellationCommand,
   binding: ConstellationBinding
-): LeadRefusal | null => {
-  if (binding.kind !== "session") return null;
-  const visibility = pairingVisibility(new Map([[record.graph.id, record]]), binding.sessionId);
-  const sides = visibility.sides.filter((side) => side.constellationId === record.graph.id);
+): LeadRefusal | null =>
+  confinedCommandRefusal(new Map([[record.graph.id, record]]), command, binding);
 
-  if (sides.length === 0 || !reachesHidden({ record, visibility }, command)) return null;
-  const reviews = [...new Set(sides.map((side) => side.review))].join(", ");
-
-  return {
-    code: "E-SWEEP-INDEPENDENT",
-    message: `This session is a pair of ${reviews}'s paired Sweeps: it leads none of their other pairs' work until ${reviews} settles`,
-    fix: `Lead only your own pair's Tasks, hand the Lead seat over, or wait for ${reviews} to settle.`,
-  };
-};
-
-/** The Lead's own session dispatched as a pair of a paired Sweeps review Task in its graph. */
+/**
+ * A pair Task dispatched onto the Lead's own session, or onto a Subagent under it (`sessions`
+ * given): the Lead sees every pair, so its pair would not work alone.
+ */
 export const leadAsPairRefusal = (
   record: ConstellationRecord,
-  command: ConstellationCommand
+  command: ConstellationCommand,
+  sessions?: VisibilitySource
 ): LeadRefusal | null => {
   if (!Predicate.isTagged(command, "Dispatch")) return null;
   const { graph } = record;
 
+  const underLead = (sessionId: SessionId) =>
+    sessionId === graph.leadSessionId ||
+    (sessions !== undefined &&
+      "sessions" in sessions &&
+      (sessionChain(sessions.sessions, sessionId)?.includes(graph.leadSessionId) ?? false));
+
   const lead = (placement: WorkerPlacement | null | undefined) =>
     placement != null &&
     Predicate.isTagged(placement, "Existing") &&
-    placement.sessionId === graph.leadSessionId;
+    underLead(placement.sessionId);
 
   const pairTask = (taskId: TaskId) => {
     const task = graph.tasks.find((t) => t.id === taskId);
