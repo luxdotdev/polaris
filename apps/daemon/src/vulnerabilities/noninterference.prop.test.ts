@@ -36,9 +36,10 @@ import {
   type ObserverRole,
   runWorld,
   type ToolAnswer,
+  type WorldRun,
   writeSarifFixtures,
 } from "./noninterference.testing.ts";
-import { pbtRuns, pbtTimeout } from "../verification/pbt.ts";
+import { pbtRuns, pbtSeed, pbtTimeout } from "../verification/pbt.ts";
 
 let fixtureDir: string | null = null;
 
@@ -210,11 +211,33 @@ const isGenericWriteUnavailable = (answer: ToolAnswer): boolean =>
       })
     );
 
+/** The record `id` ends at in `world`'s stored book, following merges. */
+const resolvedIn = (world: WorldRun, id: string): string => {
+  const into = world.stored.get(id)?.mergedInto;
+
+  return into == null ? id : resolvedIn(world, into);
+};
+
+const MERGED = /^Merged (V-\d+) into (V-\d+)\./;
+
+/**
+ * V-407: a merge answered as applied names the record asked for and the one it joined (a merged
+ * away target resolves to its survivor), and the stored book holds exactly that merge.
+ */
+const expectMergeStored = (world: WorldRun, step: number, from: string) => {
+  const named = MERGED.exec(world.answers[step]!.text);
+  const into = named?.[2] ?? "no record named";
+
+  expect(named?.[1], `merge at step ${step} answer`).toBe(from);
+  expect(resolvedIn(world, from), `merge at step ${step} stored target`).toBe(into);
+  expect(world.stored.get(into)?.merged, `merge at step ${step} stored`).toContain(from);
+};
+
 const RUNS = pbtRuns(12);
 
 propTest(
   "agent tool noninterference across all observer roles against running-Round activity",
-  { maxRuns: RUNS, timeout: pbtTimeout(RUNS, 200) },
+  { maxRuns: RUNS, timeout: pbtTimeout(RUNS, 200), ...pbtSeed() },
   property(
     roleGen,
     gen.array(hiddenActionGen, { minLength: 1, maxLength: 5 }),
@@ -227,13 +250,10 @@ propTest(
         runWorld(dir, role, hidden, actions),
       ]);
 
-      // V-407: a merge either world answered as applied is applied in that world's stored book.
       for (const world of [worldA, worldB])
         actions.forEach((action, i) => {
           if (action.kind === "merge" && world.answers[i]?.isError === false)
-            expect(world.stored.get(`V-${action.into}`)?.merged, `merge at step ${i}`).toContain(
-              `V-${action.from}`
-            );
+            expectMergeStored(world, i, `V-${action.from}`);
         });
 
       const norm = new IdNormalizer(worldA.probeV, worldA.probeS, worldB.probeV, worldB.probeS);
@@ -339,6 +359,15 @@ propTest(
       "lead-and-pair",
       [{ kind: "merge", actor: "one", from: 3, into: 2 }],
       [{ kind: "merge", from: 3, into: 1 }],
+    ])
+    // 10. V-407 shrunk: a merge into a merged-away record joins its survivor, answer and store alike
+    .example([
+      "non-pair-worker",
+      [{ kind: "record-new", actor: "one", slot: 1 }],
+      [
+        { kind: "merge", from: 3, into: 1 },
+        { kind: "merge", from: 2, into: 3 },
+      ],
     ])
     // 7. Hidden merge + import matching published V-2 with suppression
     .example([

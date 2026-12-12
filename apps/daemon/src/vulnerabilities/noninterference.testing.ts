@@ -554,7 +554,11 @@ export interface WorldRun {
   readonly hiddenTouched: ReadonlySet<string>;
   readonly stored: ReadonlyMap<
     string,
-    { readonly status: string; readonly merged: ReadonlyArray<string> }
+    {
+      readonly status: string;
+      readonly merged: ReadonlyArray<string>;
+      readonly mergedInto: string | null;
+    }
   >;
 }
 
@@ -708,7 +712,11 @@ export const runWorld = (
       const stored = new Map(
         [...all.vulnerabilities].map(([id, rec]) => [
           String(id),
-          { status: rec.status, merged: rec.merged.map(String) },
+          {
+            status: rec.status,
+            merged: rec.merged.map(String),
+            mergedInto: rec.mergedInto === null ? null : String(rec.mergedInto),
+          },
         ])
       );
 
