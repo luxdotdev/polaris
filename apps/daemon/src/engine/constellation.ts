@@ -37,6 +37,7 @@ import {
   type ConstellationRecord,
 } from "../store/constellation.ts";
 import type { ConstellationContext } from "./constellation.inputs.ts";
+import { confinedLeadRefusal, leadAsPairRefusal } from "../constellation/sweeps/leadConfinement.ts";
 
 export const constellationMachine = createMachine({
   id: "constellation",
@@ -432,6 +433,20 @@ const existingStart = (
     d.reject("E-EXISTS", "The Constellation already exists", "Plan without start.");
 };
 
+/** V-422: before any revision or state check, so a hidden target reveals nothing. */
+const confineLead = (
+  d: GraphDecision,
+  record: ConstellationRecord | undefined,
+  command: ConstellationCommand
+) => {
+  if (record === undefined || d.findings.length > 0) return;
+
+  const refusal =
+    confinedLeadRefusal(record, command, d.ctx.binding) ?? leadAsPairRefusal(record, command);
+
+  if (refusal !== null) d.reject(refusal.code, refusal.message, refusal.fix);
+};
+
 /** One atomic decision over the latest fold. No side effects, clocks, timers or actors. */
 export const decideConstellation = (
   record: ConstellationRecord | undefined,
@@ -489,6 +504,8 @@ export const decideConstellation = (
       "This command requires the current Lead or user",
       "Use a Lead binding."
     );
+
+  confineLead(d, record, command);
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
 
