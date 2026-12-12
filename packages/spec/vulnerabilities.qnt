@@ -555,7 +555,7 @@ module vulnerabilities_model {
     nondet given = SEVERITIES.oneOf()
     nondet gone = Set(0, 1, 2).oneOf()
     nondet by = Set("user", "agent").oneOf()
-    nondet kind = 0.to(19).oneOf()
+    nondet kind = 0.to(17).oneOf()
     nondet session = LEAD_SESSIONS.oneOf()
     nondet constellation = CONSTELLATIONS.oneOf()
     val e =
@@ -568,8 +568,9 @@ module vulnerabilities_model {
       else if (kind == 13) Merge({ by: by, dup: record, into: other })
       else if (kind < 16) LeadDismiss({ session: session, record: record })
       else if (kind == 16) HandOver({ constellation: constellation, successor: session })
-      else if (kind == 17) Close(constellation)
-      else if (kind == 18) Pause(constellation)
+      // Close, Pause and Resume share one slot (and `gone`'s draw), so the rest keep their weights.
+      else if (gone == 0) Close(constellation)
+      else if (gone == 1) Pause(constellation)
       else Resume(constellation)
     publish(e)
   }
