@@ -58,5 +58,8 @@ export {
   SEES_EVERYTHING,
   sessionChain,
   type SessionRecords,
+  unidentifiedVisibility,
   type VisibilitySource,
 } from "./visibility.ts";
+
+export { confinedHostItem, type FeedReader, feedVisibility } from "./feeds.ts";

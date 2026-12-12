@@ -86,19 +86,27 @@ test("a Teammate session feed sends only its own ordered attention changes and r
         attach(CID, 2),
       ]);
       const engine = yield* Engine;
+      const { model } = yield* EventStore;
 
       const withAttention = (afterSequence: Sequence | null) =>
-        sessionFeed(engine, teammate(announce(["shares.session-attention"])), {
-          sessionId: LEAD,
-          afterSequence,
-          turnLimit: 20,
-        });
+        sessionFeed(
+          engine,
+          teammate(announce(["shares.session-attention"])),
+          {
+            sessionId: LEAD,
+            afterSequence,
+            turnLimit: 20,
+          },
+          model
+        );
 
       const withoutAttention = (client: Rpc.ServerClient) =>
-        sessionFeed(engine, client, { sessionId: LEAD, afterSequence: null, turnLimit: 20 }).pipe(
-          Stream.runHead,
-          Effect.map(Option.getOrThrow)
-        );
+        sessionFeed(
+          engine,
+          client,
+          { sessionId: LEAD, afterSequence: null, turnLimit: 20 },
+          model
+        ).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
       expect(yield* withoutAttention(teammate(announce()))).not.toHaveProperty("quietLead");
       expect(yield* withoutAttention(announce(["shares.session-attention"]))).not.toHaveProperty(

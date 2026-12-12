@@ -197,7 +197,7 @@ const allRunningSides = (records: ConstellationRecords): ReadonlyArray<PairedSid
 
 const buildVisibility = (
   records: ConstellationRecords,
-  caller: SessionId,
+  caller: SessionId | null,
   sides: ReadonlyArray<PairedSide>,
   unfollowable: boolean
 ): PairingVisibility => {
@@ -295,6 +295,16 @@ export const pairingVisibility = (
   }
 
   return SEES_EVERYTHING;
+};
+
+/**
+ * An agent whose session can't be identified (V-421): it can't be shown to be no pair, so while
+ * any paired Round runs on this Host it sees no session, as for an unfollowable Subagent chain.
+ */
+export const unidentifiedVisibility = (source: VisibilitySource): PairingVisibility => {
+  const records = recordsOf(source);
+
+  return buildVisibility(records, null, allRunningSides(records), true);
 };
 
 const isPublishedRound = (written: number | null | undefined, current: number | null) =>
