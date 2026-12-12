@@ -105,7 +105,7 @@ test("V-377: status { json: true } drops JSON before clipping a Lead-dismissal b
   expect(text).toContain("The JSON (");
   expect(text).toContain("Dismissed by the lead, not the user (20):");
   expect(text).toContain(
-    "  V-20 (Critical, False positive, reopened by the user, now dismissed by the user):"
+    "  completion · V-20 (Critical, False positive, reopened by the user, now dismissed by the user):"
   );
 });
 
