@@ -30,7 +30,7 @@ export type VisibilitySource =
   | Pick<ReadModel, "constellations" | "sessions">;
 
 /** A chain of Subagent parents and Starters ends within this many links; a longer one is unknown. */
-const MAX_CHAIN_DEPTH = 32;
+const MAX_CHAIN_DEPTH = 8;
 
 const isModelSource = (
   source: VisibilitySource
