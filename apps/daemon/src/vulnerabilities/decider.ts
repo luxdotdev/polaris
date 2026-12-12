@@ -44,7 +44,6 @@ import {
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
-import { writeUnavailable } from "./refusals.ts";
 import {
   anotherPairsAlone,
   runningReviews,
@@ -337,10 +336,6 @@ const matchDraft = (d: Deciding, fingerprints: ReadonlyArray<string>) => {
   );
 };
 
-/** The status a re-find by `sweep` leaves `v` in. */
-const standingAfterFind = (v: Vulnerability, sweep: SweepId) =>
-  reopensFixed(v, sweep) ? "open" : v.status;
-
 const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "record a Vulnerability");
@@ -352,10 +347,6 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     if (target !== undefined) {
       // V-414: a re-find lands on the record the caller names, never on a hidden merge's survivor.
       const [stored] = yield* storedGate(d, [{ seen: target, requireSameId: true }]);
-
-      // V-420: the re-find leaves the stored record in the status the caller's view shows.
-      if (standingAfterFind(stored!, sweep.id) !== standingAfterFind(target, sweep.id))
-        return yield* Effect.fail(writeUnavailable());
 
       return [
         events.VulnerabilityFound.make({

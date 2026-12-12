@@ -196,6 +196,7 @@ const roleGen = gen.constantFrom<ObserverRole>(
   "lead-and-pair",
   "other-review-pair",
   "sibling-pair",
+  "sibling-pair-early",
   "unfollowable-subagent"
 );
 
@@ -250,8 +251,11 @@ const PAIR_ROLES = new Set<ObserverRole>([
   "lead-and-pair",
   "other-review-pair",
   "sibling-pair",
+  "sibling-pair-early",
   "unfollowable-subagent",
 ]);
+
+const SIBLING_ROLES = new Set<ObserverRole>(["sibling-pair", "sibling-pair-early"]);
 
 const expectPairMergeRefused = (world: WorldRun, step: number) => {
   const answer = world.answers[step]!;
@@ -317,10 +321,9 @@ propTest(
       const dir = fixtureDir!;
 
       // The sibling pair observes as TWO, so only ONE's work is hidden from it.
-      const hidden =
-        role === "sibling-pair"
-          ? generated.map((action) => ({ ...action, actor: "one" as const }))
-          : generated;
+      const hidden = SIBLING_ROLES.has(role)
+        ? generated.map((action) => ({ ...action, actor: "one" as const }))
+        : generated;
 
       const [worldA, worldB] = await Promise.all([
         runWorld(dir, role, [], actions),
@@ -338,8 +341,18 @@ propTest(
         expectWritesLandOnNamed(world, actions);
       }
 
+      // V-411: a confined pair's refusal never depends on hidden work; only a legacy log's merge moves an id.
+      if (PAIR_ROLES.has(role) && !hidden.some((action) => action.kind === "merge"))
+        actions.forEach((action, i) =>
+          expect(
+            isGenericWriteUnavailable(worldB.answers[i]!) &&
+              !isGenericWriteUnavailable(worldA.answers[i]!),
+            `pair refusal at step ${i} (${JSON.stringify(action)}) depends on hidden work`
+          ).toBe(false)
+        );
+
       // ADR 0129: a sibling pair blind-matches and shares Fixed status, so only the above holds.
-      if (role === "sibling-pair") return;
+      if (SIBLING_ROLES.has(role)) return;
 
       const norm = new IdNormalizer(worldA.probeV, worldA.probeS, worldB.probeV, worldB.probeS);
 
@@ -489,6 +502,16 @@ propTest(
       "unfollowable-subagent",
       [{ kind: "finish", actor: "one" }],
       [{ kind: "merge", from: 2, into: 1 }],
+    ])
+    // 16. V-420 ordering: TWO's Sweep starts, ONE confirms V-1, TWO re-finds V-1 (no oracle)
+    .example([
+      "sibling-pair-early",
+      [{ kind: "confirm-v1", actor: "one" }],
+      [
+        { kind: "record-known", target: 1 },
+        { kind: "update", target: 1, field: "suggestedFix" },
+        { kind: "sweep-finish", noLonger: 1 },
+      ],
     ])
     // 7. Hidden merge + import matching published V-2 with suppression
     .example([

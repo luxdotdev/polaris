@@ -18,7 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { ONE, TWO } from "../constellation/sweeps/testing.ts";
-import { WS } from "../engine/constellation.testing.ts";
+import { LEAD, WS } from "../engine/constellation.testing.ts";
 import { unavailableSessions } from "../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../mcp/sessions/vulnerabilities.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
@@ -317,28 +317,60 @@ describe("V-414: a sibling's write lands on the record it names", () => {
     ));
 });
 
-describe("V-420: a pair's re-find of a record its sibling confirmed answers as the store holds", () => {
-  test("ONE's known V-1 after TWO confirms it Fixed is refused, never answered Open", () =>
+describe("V-411/V-420: a pair's re-find answers as if its sibling did not exist", () => {
+  const refindWith = (confirmed: boolean) =>
     run(
       Effect.gen(function* () {
         yield* published([1]);
         yield* start(ONE);
         yield* start(TWO);
+
+        if (confirmed)
+          yield* (yield* toolsFor(TWO))("sweep_finish", {
+            clean: ["src"],
+            notChecked: [],
+            noLongerFinds: ["V-1"],
+          });
+
+        const answer = yield* (yield* toolsFor(ONE))(
+          "vulnerability_record",
+          known("Flaw A", "src/a.ts", "V-1")
+        );
+
+        return { answer, status: (yield* storedBook).vulnerabilities.get(v(1))?.status };
+      })
+    );
+
+  test("ONE's known V-1 is byte-identical with and without TWO's hidden confirmation", async () => {
+    const [alone, confirmed] = await Promise.all([refindWith(false), refindWith(true)]);
+
+    expect(alone.answer.isError).toBe(false);
+    expect(JSON.stringify(confirmed.answer)).toBe(JSON.stringify(alone.answer));
+    // V-420 stays: the store keeps TWO's confirmation until the Round settles.
+    expect(confirmed.status).toBe("fixed");
+  });
+});
+
+describe("requireSameId never fires on what a pair can see", () => {
+  test("a non-pair's merge during the Round is in the pair's view, so its re-find of V-2 lands as it reads", () =>
+    run(
+      Effect.gen(function* () {
+        yield* published();
+
+        const merged = yield* (yield* toolsFor(LEAD))("vulnerability_record", {
+          id: "V-2",
+          duplicateOf: "V-1",
+        });
+
+        expect(merged.text).toStartWith("Merged V-2 into V-1.");
+        yield* start(TWO);
         const two = yield* toolsFor(TWO);
 
-        expect(
-          (yield* two("sweep_finish", { clean: ["src"], notChecked: [], noLongerFinds: ["V-1"] }))
-            .text
-        ).toContain("V-1: Fixed");
+        expect((yield* two("vulnerabilities", { id: "V-2" })).text).toContain("V-1");
+        const refind = yield* two("vulnerability_record", known("Flaw B", "src/b.ts", "V-2"));
 
-        const one = yield* toolsFor(ONE);
-        const refind = yield* one("vulnerability_record", known("Flaw A", "src/a.ts", "V-1"));
-
-        expect(refind.isError).toBe(true);
-        expect(refind.text).toStartWith("E-WRITE-UNAVAILABLE");
-        expect(refind.text).not.toContain("Open");
-        expect((yield* storedBook).vulnerabilities.get(v(1))?.status).toBe("fixed");
-        expect(yield* creditsOf(1)).toEqual(["S-1"]);
+        expect(refind.isError).toBe(false);
+        expect(yield* creditsOf(1)).toEqual(["S-1", "S-2"]);
       })
     ));
 });

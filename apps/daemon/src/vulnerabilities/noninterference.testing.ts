@@ -12,6 +12,7 @@ import {
   DomainEvent,
   PlanOperation,
   SessionId,
+  SweepId,
   TaskDefinition,
   TaskId,
   TaskSweep,
@@ -48,6 +49,7 @@ export type ObserverRole =
   | "lead-and-pair"
   | "other-review-pair"
   | "sibling-pair"
+  | "sibling-pair-early"
   | "unfollowable-subagent";
 
 export type HiddenAction =
@@ -289,6 +291,7 @@ const observerSessionOf = (role: ObserverRole): SessionId => {
     case "other-review-pair":
       return B1;
     case "sibling-pair":
+    case "sibling-pair-early":
       return A2;
     case "unfollowable-subagent":
       return ORPHAN;
@@ -669,6 +672,12 @@ export const runWorld = (
           }),
         ]);
 
+      const observer = yield* makeTools(observerSessionOf(role));
+
+      // V-420's ordering: the sibling pair's Sweep starts before the hidden work.
+      if (role === "sibling-pair-early")
+        yield* observer("sweep_start", { scope: "observer-early" });
+
       const beforeHidden = (yield* (yield* Vulnerabilities).selected(
         WS,
         VulnerabilityCheckout.cases.All.make({})
@@ -693,10 +702,12 @@ export const runWorld = (
         "V-77";
 
       const probeS =
-        [...afterHidden.sweeps.keys()].map(String).find((id) => !PUBLISHED_S.has(id)) ?? "S-77";
+        [...afterHidden.sweeps.keys()]
+          .map(String)
+          .find((id) => !PUBLISHED_S.has(id) && !beforeHidden.sweeps.has(SweepId.make(id))) ??
+        "S-77";
 
       const ids: WorldIds = { probeV, probeS, freshV: null, freshS: null };
-      const observer = yield* makeTools(observerSessionOf(role));
       const answers: Array<ToolAnswer> = [];
 
       for (const action of observerActions) {
