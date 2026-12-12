@@ -34,23 +34,6 @@ export const runningReviews = (d: Deciding, v: Vulnerability, book: Vulnerabilit
   ),
 ];
 
-/** Whether `v` carries a credit from a running paired review other than the caller's own. */
-const otherRunningReviews = (d: Deciding, v: Vulnerability) => {
-  const own = d.paired.pairing;
-
-  return v.credits.some((credit) => {
-    const sweep = d.book.sweeps.get(credit.sweepId);
-
-    return (
-      sweep?.pairing != null &&
-      d.paired.running(sweep) &&
-      (own === null ||
-        sweep.pairing.constellationId !== own.constellationId ||
-        sweep.pairing.taskId !== own.taskId)
-    );
-  });
-};
-
 /** Every Sweep that found `v` is a side of a running review Task, and none is the caller's pair. */
 export const anotherPairsAlone = (
   d: Deciding,
@@ -134,7 +117,6 @@ export interface StoredGateCheck {
   readonly requireSameStatus?: boolean;
   readonly requireNoHiddenMerge?: boolean;
   readonly requireNoRunningReviews?: boolean;
-  readonly allowOwnReview?: boolean;
   readonly requireNotUserReopened?: boolean;
   readonly requireSeat?: LeadSeat;
   readonly requireNotAnotherPairsAlone?: boolean;
@@ -155,11 +137,7 @@ const storedCheckFails = (d: Deciding, stored: Vulnerability, check: StoredGateC
   if (check.requireNotAnotherPairsAlone && stored !== check.seen && anotherPairsAlone(d, stored))
     return true;
 
-  if (!check.requireNoRunningReviews) return false;
-
-  return check.allowOwnReview
-    ? otherRunningReviews(d, stored)
-    : runningReviews(d, stored).length > 0;
+  return check.requireNoRunningReviews === true && runningReviews(d, stored).length > 0;
 };
 
 /**

@@ -4,7 +4,13 @@ import { Effect, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
 import { sessionBinding } from "../binding.ts";
 import { inputDecodeOptions } from "../inputIssues.ts";
-import { type Finished, NotifyOutcome, WaitOutcome, type SessionTools } from "../sessions/index.ts";
+import {
+  type Finished,
+  HistoryOutcome,
+  NotifyOutcome,
+  WaitOutcome,
+  type SessionTools,
+} from "../sessions/index.ts";
 import { CallCommandId, CallIdempotency, splitRequestId, type Idempotency } from "./idempotency.ts";
 import type { resolvers } from "./resolve.ts";
 import {
@@ -104,6 +110,14 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
   return options.annotations === undefined ? tool : { ...tool, annotations: options.annotations };
 };
 
+/** The answer for a session `pairingVisibility` withholds from the caller (read_history, V-408). */
+export const withheld = (reference: string, review: string) =>
+  rejection(
+    "E-SWEEP-INDEPENDENT",
+    `"${reference}" is not yours to read while ${review}'s paired Sweeps run: each pair sweeps without the others' work`,
+    `Leave session out to read your own history; the rest opens when ${review} settles.`
+  );
+
 const notHere = rejection(
   "E-NOT-HERE",
   "This worker's Turns aren't available to this agent session on this Host",
@@ -159,11 +173,14 @@ export const readWorkerTool = (
           )
         );
 
-      if (transcript === null) return yield* notHere;
+      if (HistoryOutcome.$is("Withheld")(transcript))
+        return yield* withheld(transcript.reference, transcript.review);
+
+      if (!HistoryOutcome.$is("Text")(transcript)) return yield* notHere;
 
       return text([
         `Task ${attempt.taskId} · Attempt ${attempt.id}`,
-        transcript,
+        transcript.text,
         "Next: Steer with message, or review its Claim when it arrives.",
       ]);
     }),

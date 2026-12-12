@@ -3,8 +3,17 @@ import { BackgroundTask, CommandId, DomainEvent, SessionId, TurnItem } from "@po
 import { Effect, Fiber, Predicate } from "effect";
 import { finish, send, session, signal, WORKER } from "../../constellation/delivery/testing.ts";
 import { EventStore, LiveItem } from "../../store/EventStore.ts";
-import { NotifyOutcome, WaitOutcome, sessionTools, TRANSCRIPT_LIMIT } from "./index.ts";
+import {
+  HistoryOutcome,
+  NotifyOutcome,
+  WaitOutcome,
+  sessionTools,
+  TRANSCRIPT_LIMIT,
+} from "./index.ts";
 import { notifier, NOTIFY_INTERVAL_MS } from "./notify.ts";
+
+const textOrNull = (outcome: HistoryOutcome) =>
+  HistoryOutcome.$is("Text")(outcome) ? outcome.text : null;
 
 const run = <A, E>(effect: Effect.Effect<A, E, EventStore>) =>
   Effect.runPromise(effect.pipe(Effect.provide(EventStore.layerSqlite(":memory:"))));
@@ -70,7 +79,9 @@ test("a transcript lists the latest Turns with replies, commands and their outpu
       yield* finish(WORKER);
       yield* send(WORKER, "Now the tests");
 
-      return yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 2, since: null });
+      return textOrNull(
+        yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 2, since: null })
+      );
     })
   );
 
@@ -96,9 +107,11 @@ test("since pages back; turns bounds the count; an unknown session is null", asy
       const tools = sessionTools(store);
 
       return [
-        yield* tools.transcript(WORKER, WORKER, { turns: 1, since: 2 }),
-        yield* tools.transcript(WORKER, WORKER, { turns: 1, since: null }),
-        yield* tools.transcript(WORKER, SessionId.make("nobody"), { turns: 1, since: null }),
+        textOrNull(yield* tools.transcript(WORKER, WORKER, { turns: 1, since: 2 })),
+        textOrNull(yield* tools.transcript(WORKER, WORKER, { turns: 1, since: null })),
+        textOrNull(
+          yield* tools.transcript(WORKER, SessionId.make("nobody"), { turns: 1, since: null })
+        ),
       ] as const;
     })
   );
@@ -131,7 +144,9 @@ test("a long transcript stays within its budget, newest Turn first to keep", asy
       }
 
       return (
-        (yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 3, since: null })) ?? ""
+        textOrNull(
+          yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 3, since: null })
+        ) ?? ""
       );
     })
   );

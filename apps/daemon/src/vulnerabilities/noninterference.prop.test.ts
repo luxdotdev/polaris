@@ -15,10 +15,11 @@
  * 2. Sibling pairs of the same running review: excluded where ADR 0129 explicitly defines blind
  *    fingerprint matching (`firstFingerprints`) and shared Fixed status on earlier-Round records.
  * 3. Shared stored-row conflict gate (`E-WRITE-UNAVAILABLE`): on `vulnerability_dismiss` and
- *    non-pair `merge`, when the running Round re-found, confirmed or merged a target record so
- *    the authoritative stored row diverged, World B refuses with the exact generic
- *    `E-WRITE-UNAVAILABLE` (naming nothing hidden) and mutates nothing; the property asserts
- *    that exact generic refusal and stops comparing subsequent state-dependent steps.
+ *    every agent `merge` (a running pair's too, V-407), when the running Round re-found,
+ *    confirmed or merged a target record so the authoritative stored row diverged, World B
+ *    refuses with the exact generic `E-WRITE-UNAVAILABLE` (naming nothing hidden) and mutates
+ *    nothing; the property asserts that exact generic refusal and stops comparing subsequent
+ *    state-dependent steps. Every merge either world answers as applied is in its stored book.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -226,6 +227,15 @@ propTest(
         runWorld(dir, role, hidden, actions),
       ]);
 
+      // V-407: a merge either world answered as applied is applied in that world's stored book.
+      for (const world of [worldA, worldB])
+        actions.forEach((action, i) => {
+          if (action.kind === "merge" && world.answers[i]?.isError === false)
+            expect(world.stored.get(`V-${action.into}`)?.merged, `merge at step ${i}`).toContain(
+              `V-${action.from}`
+            );
+        });
+
       const norm = new IdNormalizer(worldA.probeV, worldA.probeS, worldB.probeV, worldB.probeS);
 
       for (let i = 0; i < actions.length; i += 1) {
@@ -233,12 +243,11 @@ propTest(
         const a = worldA.answers[i]!;
         const b = worldB.answers[i]!;
 
-        // V-366 / stored-gate integrity: non-pair merge on running-Round-touched endpoints must refuse generically.
+        // V-366 / V-407 stored-gate integrity: any agent merge, a running pair's included, on
+        // running-Round-touched endpoints must refuse generically.
         if (
           action.kind === "merge" &&
           !a.isError &&
-          role !== "other-review-pair" &&
-          role !== "lead-and-pair" &&
           (worldB.hiddenTouched.has(`V-${action.from}`) ||
             worldB.hiddenTouched.has(`V-${action.into}`))
         ) {
@@ -317,6 +326,18 @@ propTest(
         { kind: "confirm-v1", actor: "one" },
         { kind: "refind", actor: "two", target: 3 },
       ],
+      [{ kind: "merge", from: 3, into: 1 }],
+    ])
+    // 8. V-407: another review's pair merges into a record the running Round confirmed Fixed
+    .example([
+      "other-review-pair",
+      [{ kind: "confirm-v1", actor: "one" }],
+      [{ kind: "merge", from: 2, into: 1 }],
+    ])
+    // 9. V-407: a Lead that is also a running pair merges from a record the Round merged away
+    .example([
+      "lead-and-pair",
+      [{ kind: "merge", actor: "one", from: 3, into: 2 }],
       [{ kind: "merge", from: 3, into: 1 }],
     ])
     // 7. Hidden merge + import matching published V-2 with suppression
