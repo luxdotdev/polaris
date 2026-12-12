@@ -2,7 +2,9 @@
  * The stats sheet (Paper MX-AB; DESIGN.md Mobile chrome redesign · phase 2, Sheets): the
  * constellation's cost split by role, first-try review and worker time, from `constellation.stats`.
  */
+import type { ConstellationStats } from "@polaris/protocol";
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { RefusableView } from "@polaris/view-state";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { harnessColour } from "../../celestial/tones.ts";
@@ -14,7 +16,9 @@ import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationSource } from "../model.ts";
 import { type ReviewCell, reportedPrice, type StatsSheetView, statsSheetView } from "./model.ts";
 import { Kicker, SheetHead } from "./parts.tsx";
-import { type StatsState, useConstellationStats } from "./useStats.ts";
+import type { StatsView } from "./statsView.ts";
+import { useConstellationStats } from "./useStats.ts";
+import { awayLine } from "../feed.ts";
 
 export interface StatsSheetProps {
   readonly open: boolean;
@@ -200,6 +204,10 @@ const Unavailable = ({
   );
 };
 
+type Shown =
+  | { readonly kind: "view"; readonly view: StatsSheetView }
+  | { readonly kind: "text"; readonly text: string };
+
 /** The sheet over a stats read already in hand; `StatsSheet` reads it from the Host. */
 export const StatsSheetContent = ({
   open,
@@ -208,31 +216,33 @@ export const StatsSheetContent = ({
   state,
   waitingForYou,
   labelOf,
-}: Omit<StatsSheetProps, "connection"> & { readonly state: StatsState }) => {
+}: Omit<StatsSheetProps, "connection"> & { readonly state: StatsView }) => {
   const c = source.constellation;
 
-  const view = useMemo(
-    () =>
-      state.kind === "ready"
-        ? statsSheetView({
-            stats: state.stats,
-            constellation: c,
-            price: reportedPrice,
-            waitingForYou,
-          })
-        : null,
-    [state, c, waitingForYou]
-  );
+  const body = useMemo(() => {
+    const ready = (stats: ConstellationStats): Shown => ({
+      kind: "view",
+      view: statsSheetView({ stats, constellation: c, price: reportedPrice, waitingForYou }),
+    });
+
+    const text = (line: string): Shown => ({ kind: "text", text: line });
+
+    return RefusableView.$match(state, {
+      Loading: () => text("Reading the stats…"),
+      Empty: () => text("Reading the stats…"),
+      Ready: ({ value }) => ready(value),
+      Failed: ({ error }) => text(error),
+      Refused: ({ error }) => text(error),
+      Away: ({ connection }) => text(awayLine(connection)),
+    });
+  }, [state, c, waitingForYou]);
 
   return (
     <InstrumentSheet open={open} onClose={onClose} detents={["medium", "large"]}>
-      {view !== null ? (
-        <Body view={view} onClose={onClose} labelOf={labelOf ?? planId} />
+      {body.kind === "text" ? (
+        <Unavailable text={body.text} onClose={onClose} />
       ) : (
-        <Unavailable
-          text={state.kind === "failed" ? state.message : "Reading the stats…"}
-          onClose={onClose}
-        />
+        <Body view={body.view} onClose={onClose} labelOf={labelOf ?? planId} />
       )}
     </InstrumentSheet>
   );

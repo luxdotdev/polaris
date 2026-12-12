@@ -9,24 +9,23 @@ import {
   type SessionPlacement,
 } from "@polaris/protocol";
 import { Button } from "@polaris/ui";
-import { useState } from "react";
 import { useShellActions } from "../../../../shell/hooks.ts";
-import { type SetupProgress, setUpTracing } from "./actions.ts";
+import { setUpSteps } from "./actions.ts";
+import { runSetUp, useSetupAgentView } from "./agentActions.ts";
+import { SetUpLine } from "./agentView.ts";
 
-const progressLine = (progress: SetupProgress): string | null => {
-  switch (progress.kind) {
-    case "idle":
-      return null;
-    case "installing":
-      return "Installing the skill on this host…";
-    case "starting":
-      return "Installed. Starting the agent session…";
-    case "started":
-      return "An agent session is setting up tracing in this checkout.";
-    case "failed":
-      return progress.message;
-  }
-};
+const lineOf = (line: SetUpLine) =>
+  SetUpLine.$match(line, {
+    None: () => null,
+    Installing: () => "Installing the skill on this host…",
+    Starting: () => "Installed. Starting the agent session…",
+    Ended: ({ outcome }) =>
+      outcome.kind === "started"
+        ? "An agent session is setting up tracing in this checkout."
+        : outcome.message,
+  });
+
+const outcomeOf = (line: SetUpLine) => (SetUpLine.$is("Ended")(line) ? line.outcome : null);
 
 const Started = ({ hostKey, sessionId }: { hostKey: string; sessionId: SessionId }) => {
   const { selectSession } = useShellActions();
@@ -53,9 +52,9 @@ export const SetUpWithAgent = ({
   /** Opens Settings → Traces for this Workspace; null on Daemons without `traces.settings`. */
   readonly onInstrument: (() => void) | null;
 }) => {
-  const [progress, setProgress] = useState<SetupProgress>({ kind: "idle" });
-  const busy = progress.kind === "installing" || progress.kind === "starting";
-  const line = progressLine(progress);
+  const { key, view } = useSetupAgentView(hostKey, session);
+  const line = lineOf(view.setUp);
+  const ended = outcomeOf(view.setUp);
   const harness = session === null ? undefined : harnessEntry(session.harness)?.name;
 
   return (
@@ -75,13 +74,13 @@ export const SetUpWithAgent = ({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          disabled={busy || session === null || placement === null}
+          disabled={!view.canSetUp || session === null || placement === null}
           onClick={() => {
             if (session !== null && placement !== null)
-              void setUpTracing({ hostKey, workspaceId, session, placement }, setProgress);
+              void runSetUp(key, setUpSteps({ hostKey, workspaceId, session, placement }));
           }}
         >
-          {progress.kind === "failed" ? "Try again" : "Set up tracing"}
+          {ended?.kind === "failed" ? "Try again" : "Set up tracing"}
         </Button>
         {onInstrument === null ? null : (
           <Button variant="ghost" className="border-hairline border" onClick={onInstrument}>
@@ -93,14 +92,14 @@ export const SetUpWithAgent = ({
         <div className="flex items-center gap-2" role="status" data-testid="traces-setup-progress">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <p className="text-caption text-text-subtle">{line}</p>
-            {progress.kind !== "failed" || progress.fix === null ? null : (
+            {ended?.kind !== "failed" || ended.fix === null ? null : (
               <p className="text-caption text-text-faint" data-testid="traces-setup-fix">
-                {progress.fix}
+                {ended.fix}
               </p>
             )}
           </div>
-          {progress.kind === "started" ? (
-            <Started hostKey={hostKey} sessionId={progress.sessionId} />
+          {ended?.kind === "started" ? (
+            <Started hostKey={hostKey} sessionId={ended.sessionId} />
           ) : null}
         </div>
       )}

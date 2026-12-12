@@ -7,6 +7,7 @@ import {
   SessionNotification,
   TurnId,
 } from "@polaris/protocol";
+import { fixtureWrite, fixtureWriteApproval } from "../../data/preview/writeFixtures.ts";
 import { C1, HOSTS, MODELS } from "../../sessions/preview/fixtures.ts";
 import { host, hostModel, sessionWith } from "./inbox.testing.ts";
 import type { WaitingSession } from "./inbox.ts";
@@ -264,5 +265,44 @@ describe("toSummary", () => {
         options: [],
       },
     ]);
+  });
+
+  test("a write reaches main as its Data Source and kind of write, never its SQL or reason (V-385)", () => {
+    const write = {
+      ...fixtureWrite(),
+      sql: "UPDATE customers SET email = 'sentinel-sql@example.test' WHERE id = 7",
+      reason: "sentinel-reason: refund for account 7",
+    };
+
+    const request = fixtureWriteApproval(write, { sessionId: SessionId.make("s1") });
+
+    const waiting: WaitingSession = {
+      key: "local:s1",
+      hostKey: "local",
+      hostLabel: "Mac Studio",
+      workspace: "polaris",
+      branch: null,
+      entry: {
+        session: sessionWith("s1", { state: "needs-you", title: "Backfill currency" }),
+        pendingApprovals: [request],
+        lastTurnPreview: null,
+        subagents: [],
+      },
+      requests: [request],
+      since: request.openedAt,
+    };
+
+    const summary = toSummary({
+      inbox: { waiting: [waiting], also: [], answered: [], count: 1 },
+      focused: null,
+    });
+
+    const sent = summary.sessions[0]?.requests[0];
+
+    expect(sent?.detail).toBeNull();
+    expect(sent?.title).toBe(
+      `Backfill currency wants to run a ${write.affected}-row update on ${write.target.sourceName}`
+    );
+    expect(JSON.stringify(summary)).not.toMatch(/sentinel/);
   });
 });

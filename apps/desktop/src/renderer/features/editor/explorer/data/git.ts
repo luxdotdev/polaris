@@ -10,15 +10,13 @@ import { polaris } from "../../../bridge.ts";
 import type { StageRow } from "../model/stage.ts";
 import type { TabsView } from "../../index.ts";
 import { type DeleteOutcome, deleteEntry, type Place } from "./actions.ts";
-import { type CommitDraft, draftOf, patch } from "./draft.ts";
+import { forgetCommitRuns, sendRun, useCommitRun } from "./commitRun.ts";
+import { draftOf, patch } from "./draft.ts";
 import { refreshGit } from "./fetch.ts";
 
 export { type CommitDraft, setMessage, useCommitDraft } from "./draft.ts";
 
-/** Hooks can print a lot; the tab keeps the end, where the reason usually is. */
-const KEPT_OUTPUT = 64 * 1024;
-
-const appended = (output: string, text: string) => (output + text).slice(-KEPT_OUTPUT);
+export { forgetCommitRuns, useCommitRun };
 
 const failed = (title: string, message: string) =>
   showToast({
@@ -74,53 +72,44 @@ export const deleteForGood = async (place: Place, path: string, tabs: TabsView) 
   await refreshGit(place.key, place.hostKey, place.root);
 };
 
-const outputOf = (d: CommitDraft) => (d?.run.kind === "running" ? d.run.output : "");
-
-const onItem = (place: Place, message: string, item: GitCommitItem) => {
-  const settle = (change: Partial<CommitDraft>) => {
-    patch(place.key, () => change);
-    void refreshGit(place.key, place.hostKey, place.root);
-  };
-
+const onItem = (place: Place, attempt: number, message: string, item: GitCommitItem) => {
   Match.value(item).pipe(
     Match.tagsExhaustive({
-      Output: ({ text }) =>
-        patch(place.key, (d) =>
-          d.run.kind === "running"
-            ? { run: { ...d.run, output: appended(d.run.output, text) } }
-            : {}
-        ),
-      Committed: () =>
-        settle({ message: "", run: { kind: "idle" }, committed: message.split("\n")[0] ?? "" }),
-      Failed: ({ exitCode }) =>
-        settle({
-          run: { kind: "failed", exitCode, output: outputOf(draftOf(place.key)) },
-        }),
+      Output: ({ text }) => void sendRun(place.key, { type: "output", attempt, text }),
+      Committed: () => {
+        if (!sendRun(place.key, { type: "committed", attempt })) return;
+        patch(place.key, () => ({ message: "", committed: message.split("\n")[0] ?? "" }));
+        void refreshGit(place.key, place.hostKey, place.root);
+      },
+      Failed: ({ exitCode }) => {
+        if (!sendRun(place.key, { type: "failed", attempt, exitCode })) return;
+        void refreshGit(place.key, place.hostKey, place.root);
+      },
     })
   );
 };
 
-/** Streams the hooks' output into the draft; the message stays until the commit lands. */
+/** Numbers each commit, so a settled feed's late events never reach the next run. */
+let attempts = 0;
+
+/** Streams the hooks' output into the run; the message stays until the commit lands. */
 export const commit = (place: Place, cwd: string) => {
   const { message } = draftOf(place.key);
+  const attempt = ++attempts;
 
-  patch(place.key, () => ({ run: { kind: "running", startedAt: Date.now(), output: "" } }));
+  if (!sendRun(place.key, { type: "start", attempt, at: Date.now() })) return;
 
   polaris().subscribe(
     "git.commit",
     { hostKey: place.hostKey, cwd, message },
     {
       items: (items) => {
-        for (const item of items) onItem(place, message, item);
+        for (const item of items) onItem(place, attempt, message, item);
       },
+      // An end with no Committed or Failed before it fails the run (a no-op once it settled).
       end: (error) => {
-        if (error === null) return;
-        const output = outputOf(draftOf(place.key));
-
-        patch(place.key, () => ({
-          run: { kind: "failed", exitCode: null, output: appended(output, error.message) },
-        }));
-        void refreshGit(place.key, place.hostKey, place.root);
+        if (sendRun(place.key, { type: "ended", attempt, error: error?.message ?? null }))
+          void refreshGit(place.key, place.hostKey, place.root);
       },
     }
   );

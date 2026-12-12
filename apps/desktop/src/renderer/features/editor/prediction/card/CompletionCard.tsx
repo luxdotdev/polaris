@@ -15,6 +15,7 @@ import {
   readout,
   stateWord,
 } from "./instrument.ts";
+import type { CardRunId } from "./machine.ts";
 import type { CardAction, CardActionId, CompletionCardView, ModelChoice } from "./model.ts";
 
 export interface Outcome {
@@ -24,7 +25,7 @@ export interface Outcome {
 
 export interface CompletionCardProps {
   readonly view: CompletionCardView;
-  readonly running: { readonly id: CardActionId } | null;
+  readonly running: { readonly id: CardRunId } | null;
   readonly outcome: Outcome | null;
   readonly titleId: string;
   /** The open file's name, for the hero's editor. */
@@ -66,17 +67,20 @@ const Check = ({ on }: { readonly on: boolean }) => (
 const ModelRow = ({
   choice,
   selected,
+  busy,
   onModel,
 }: {
   readonly choice: ModelChoice;
   readonly selected: boolean;
+  /** An action runs: no model can be picked until it ends. */
+  readonly busy: boolean;
   readonly onModel: (model: string | null) => void;
 }) => (
   <button
     type="button"
     role="radio"
     aria-checked={selected}
-    disabled={!choice.enabled}
+    disabled={busy || !choice.enabled}
     title={choice.note ?? choice.label}
     data-model={choice.id ?? "recommended"}
     onClick={() => {
@@ -84,7 +88,7 @@ const ModelRow = ({
     }}
     className={cn(
       "text-label hover:bg-fill-selected focus-visible:bg-fill-selected aria-checked:bg-fill-selected flex h-[30px] shrink-0 items-center gap-2 rounded-full px-3 text-left outline-none disabled:hover:bg-transparent",
-      choice.enabled ? "text-text-default" : "text-text-faint"
+      choice.enabled && !busy ? "text-text-default" : "text-text-faint"
     )}
   >
     {/* The name never truncates; the note (a model's name, a reason) gives way first. */}
@@ -93,7 +97,7 @@ const ModelRow = ({
       <span
         className={cn(
           "min-w-0 truncate font-mono text-[11px]",
-          choice.enabled && "text-text-subtle"
+          choice.enabled && !busy && "text-text-subtle"
         )}
       >
         {choice.note}
@@ -108,9 +112,11 @@ const Models = ({
   models,
   selected,
   placement,
+  busy,
   onModel,
 }: {
   readonly models: ReadonlyArray<ModelChoice>;
+  readonly busy: boolean;
   /** "On Mac Studio · auto": where the models run. */
   readonly placement: string | null;
   readonly selected: string | null;
@@ -135,6 +141,7 @@ const Models = ({
             key={choice.id ?? "recommended"}
             choice={choice}
             selected={choice.id === selected}
+            busy={busy}
             onModel={onModel}
           />
         ))}
@@ -168,8 +175,6 @@ const Line = ({
 
 /** The card's width (Paper X-F 10). */
 export const CARD_WIDTH = "w-[400px]";
-
-const working = (view: CompletionCardView) => view.kind === "ready" || view.kind === "serving";
 
 const Readout = ({ view }: { readonly view: CompletionCardView }) => {
   const { cells, details } = readout(view.facts);
@@ -212,7 +217,7 @@ const Readout = ({ view }: { readonly view: CompletionCardView }) => {
 const Headline = ({ view }: { readonly view: CompletionCardView }) => {
   if (view.kind === "failed") return <Line strong>{view.advice ?? view.why}</Line>;
 
-  if (!working(view))
+  if (!view.readout)
     return (
       <>
         <h3 className="text-heading-sm text-text-strong">{view.title}</h3>
@@ -232,7 +237,7 @@ const StatusWell = ({
   readonly outcome: Outcome | null;
 }) => (
   <div className="flex flex-col">
-    {working(view) ? <Readout view={view} /> : null}
+    {view.readout ? <Readout view={view} /> : null}
     <div className="flex flex-col gap-1.5 px-3.5 py-3 empty:hidden">
       <Headline view={view} />
       {view.progress === null ? null : <Progress share={view.progress} />}
@@ -389,6 +394,7 @@ export const CompletionCard = ({
                 models={view.models}
                 selected={view.selectedModel}
                 placement={placement}
+                busy={running !== null}
                 onModel={onModel}
               />,
             ]

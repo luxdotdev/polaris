@@ -2,6 +2,7 @@
  * The Reviewers control's words and rows (DESIGN.md, Review → Reviewers): the header's
  * compact label, each review's state, and who can still be asked. Pure.
  */
+import { Data } from "effect";
 import type {
   ReviewersView,
   ReviewerView,
@@ -51,3 +52,41 @@ export const canAskAgain = (view: ReviewersView, login: string, viewer: string |
   login !== viewer &&
   login !== view.author &&
   !view.requested.some((r) => r.kind === "user" && r.login === login);
+
+/** What the Reviewers list shows (08-12): one answer for the query, the search and the access. */
+export type ReviewersList = Data.TaggedEnum<{
+  /** No triage access: who is asked and who reviewed, nothing to ask. */
+  ReadOnly: Record<never, never>;
+  /** No query: asked, reviewed, and GitHub's suggestions. */
+  People: { readonly suggested: ReadonlyArray<ReviewerView> };
+  Searching: Record<never, never>;
+  Matches: { readonly matches: ReadonlyArray<ReviewerView> };
+  NoMatch: Record<never, never>;
+  SearchFailed: { readonly message: string };
+}>;
+
+export const ReviewersList = Data.taggedEnum<ReviewersList>();
+
+/** The search, as `useReviewerSearch` answers for the query typed now. */
+export type ReviewerSearch =
+  | { readonly kind: "idle" }
+  | { readonly kind: "searching" }
+  | { readonly kind: "ok"; readonly results: ReadonlyArray<ReviewerView> }
+  | { readonly kind: "failed"; readonly message: string };
+
+export const reviewersListOf = (
+  view: ReviewersView,
+  query: string,
+  search: ReviewerSearch
+): ReviewersList => {
+  if (!view.canRequest) return ReviewersList.ReadOnly();
+
+  if (query.trim() === "") return ReviewersList.People({ suggested: candidatesOf(view, null) });
+
+  if (search.kind === "failed") return ReviewersList.SearchFailed({ message: search.message });
+
+  if (search.kind !== "ok") return ReviewersList.Searching();
+  const matches = candidatesOf(view, search.results);
+
+  return matches.length === 0 ? ReviewersList.NoMatch() : ReviewersList.Matches({ matches });
+};

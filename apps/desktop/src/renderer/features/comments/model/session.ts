@@ -172,3 +172,37 @@ export const quoteRange = (
 
   return match === null ? null : { start: match.index, end: match.index + match[0].length };
 };
+
+/** The "N comments" fold: the user's own toggle wins; untouched, it opens for a draft on the message. */
+export const foldShown = (open: boolean | null, drafting: boolean): boolean => open ?? drafting;
+
+/** "Send as turn" from its action: a refusal shows only while a Comment it tried is still unsent. */
+export const sendCommentsOf = (input: {
+  readonly send: "idle" | "pending" | "done" | "failed";
+  readonly refusal: { readonly message: string; readonly ids: ReadonlyArray<string> } | null;
+  readonly unsent: ReadonlyArray<string>;
+  readonly chosen: number;
+}) => {
+  const busy = input.send === "pending";
+  const tried = input.refusal?.ids ?? [];
+  const current = tried.some((id) => input.unsent.includes(id));
+
+  return {
+    busy,
+    error: input.send === "failed" && current ? (input.refusal?.message ?? null) : null,
+    canSend: !busy && input.chosen > 0,
+  };
+};
+
+/** A refused reply, with the thread's length when it was sent. `seen: null` for one that threw. */
+export interface ReplyRefusal {
+  readonly message: string;
+  readonly seen: number | null;
+}
+
+/** A reply's refusal shows until a reply lands on the thread from anywhere (01-9). */
+export const replyErrorOf = (refusal: ReplyRefusal | null, comments: number): string | null => {
+  if (refusal === null) return null;
+
+  return refusal.seen === null || refusal.seen === comments ? refusal.message : null;
+};

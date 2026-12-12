@@ -29,7 +29,8 @@ export interface ShownTurn {
 export const dataOpeners = (
   at: DataSessionKey,
   sources: ReadonlyArray<DataSource>,
-  actions: Pick<ShellActions, "selectSession" | "setMode">
+  actions: Pick<ShellActions, "selectSession" | "setMode">,
+  unread?: string
 ) => {
   const toData = () => {
     actions.selectSession(at);
@@ -44,7 +45,15 @@ export const dataOpeners = (
     const table = source === undefined ? null : writeTable(ran, defaultSchema(source));
 
     if (source !== undefined && table !== null) openTable(source.name, table, at);
-    else openSqlTab(ran.sql, source?.name ?? "", at, ran.params ?? []);
+    // With no list read, the SQL opens with no source and says why.
+    else
+      openSqlTab(
+        ran.sql,
+        source?.name ?? "",
+        at,
+        ran.params ?? [],
+        source === undefined ? unread : undefined
+      );
     toData();
   };
 

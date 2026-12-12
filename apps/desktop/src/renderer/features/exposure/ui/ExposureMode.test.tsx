@@ -11,7 +11,9 @@ import { updateView } from "../model/store.ts";
 import { HOST, SESSION } from "../preview/appState.ts";
 import { fixtureExposureApi } from "../preview/fixtureApi.ts";
 import { LEDGER, snapshot } from "../preview/fixtures.ts";
-import { mount } from "./mount.testing.tsx";
+import { installExposureTeardown, mount } from "./mount.testing.tsx";
+
+installExposureTeardown();
 
 const groups = () =>
   within(screen.getByTestId("exposure-routes"))

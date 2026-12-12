@@ -5,7 +5,7 @@
  */
 import { type ExposureService, type Vulnerability } from "@polaris/protocol";
 import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
-import type { AwayState } from "@polaris/view-state";
+import { type AwayState, ResourceView } from "@polaris/view-state";
 import { Option } from "effect";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { IpcError } from "../../../../shared/api.ts";
@@ -15,9 +15,17 @@ import { TopBar } from "../../../shell/TopBar.tsx";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
 import { useRequestsApi } from "../../requests/index.ts";
 import { polaris } from "../../bridge.ts";
-import { useExposureSnapshot, useProbe } from "../data/hooks.tsx";
+import { useExposureApi, useExposureSnapshot } from "../data/hooks.tsx";
 import { openProbeSend } from "../data/openSend.ts";
 import { useLinkedVulnerabilities } from "../data/vulnerabilities.ts";
+import {
+  isQueued,
+  type ProbeScene,
+  ProbeView,
+  runProbe,
+  targetOf,
+  useProbeView,
+} from "../model/probe.ts";
 import { groupRoutes, routeKey } from "../model/routes.ts";
 import { sessionFor } from "../model/session.ts";
 import { type ExposureAt, updateView, useExposureView } from "../model/store.ts";
@@ -144,22 +152,24 @@ const useProbeKey = (run: (() => void) | null) => {
 interface ServicePanelProps {
   readonly at: ExposureAt;
   readonly service: ExposureService;
-  readonly away: boolean;
+  readonly scene: ProbeScene;
 }
 
 /** The routes beside the open one; the first in group order when none is chosen. */
 const Body = ({
   at,
   service,
-  away,
+  scene,
+  probe,
   onProbe,
-}: ServicePanelProps & { readonly onProbe: (() => void) | null }) => {
+}: ServicePanelProps & { readonly probe: ProbeView; readonly onProbe: (() => void) | null }) => {
+  const { away } = scene;
   const view = useExposureView(at);
   const hostLabel = useHostLabel(at.hostKey);
   const actions = useActions(at);
   const linked = useLinkedVulnerabilities(at, service);
   const grouped = useMemo(() => groupRoutes(service.routes, view.filter), [service, view.filter]);
-  const probing = view.probing.includes(service.id);
+  const probing = ProbeView.$is("Probing")(probe);
   const ordered = [...grouped.differs, ...grouped.open, ...grouped["signed-in"]];
   const open = ordered.find((r) => routeKey(r) === view.route) ?? ordered[0];
 
@@ -168,7 +178,7 @@ const Body = ({
       <RouteRows
         grouped={grouped}
         selected={open === undefined ? null : routeKey(open)}
-        probing={probing}
+        queued={(route) => isQueued(probe, route)}
         stale={away}
         linked={linked}
         signedInOpen={view.signedInOpen}
@@ -192,38 +202,42 @@ const Body = ({
   );
 };
 
+/** Probes the Service where the scene stands; the feed sends the answers. */
+const useRunProbe = (scene: ProbeScene, service: ExposureService) => {
+  const api = useExposureApi();
+
+  return () =>
+    void runProbe(targetOf(scene, service.id), service, async () => {
+      const result = await api.probe(scene.at, service.id, scene.environment);
+
+      return result.ok ? { ok: true } : { ok: false, message: result.error.message };
+    });
+};
+
 const ServicePanel = ({
   at,
   service,
-  away,
-  current,
-  canProbe,
+  scene,
   hasRoutes,
-}: ServicePanelProps & {
-  readonly current: boolean;
-  readonly canProbe: boolean;
-  readonly hasRoutes: boolean;
-}) => {
-  const view = useExposureView(at);
-  const probe = useProbe(at);
+}: ServicePanelProps & { readonly hasRoutes: boolean }) => {
   const actions = useActions(at);
-  const probing = view.probing.includes(service.id);
-  const onProbe = canProbe ? () => void probe(service.id) : null;
+  const probe = useProbeView(scene, service);
+  const run = useRunProbe(scene, service);
+  const onProbe = ProbeView.$is("Ready")(probe) ? run : null;
 
-  useProbeKey(probing ? null : onProbe);
+  useProbeKey(onProbe);
 
   return (
     <>
       <PanelHeader
         at={at}
         service={service}
-        probing={probing}
-        probeError={view.probeError[service.id] ?? null}
+        probe={probe}
         onProbe={onProbe}
-        switching={!current}
+        switching={!scene.current}
       />
       {hasRoutes ? (
-        <Body at={at} service={service} away={away} onProbe={onProbe} />
+        <Body at={at} service={service} scene={scene} probe={probe} onProbe={onProbe} />
       ) : (
         <NoRoutes service={service} onOpenFolder={() => actions.openLocation(service.id, null)} />
       )}
@@ -275,6 +289,15 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
   });
 
   const sidebar = sidebarOf(shown);
+  const epoch = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.status.epoch ?? 0);
+
+  const scene: ProbeScene = {
+    at,
+    environment: view.environment,
+    epoch,
+    away: ResourceView.$is("Away")(resource),
+    current: sidebar.current,
+  };
 
   return (
     <div className="flex min-h-0 flex-1 gap-1.5 pr-1.5 pb-1.5" data-testid="exposure-mode">
@@ -284,6 +307,7 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
           snapshot={sidebar.snapshot}
           selected={sidebar.selected}
           current={sidebar.current}
+          scene={scene}
         />
         <Horizon />
       </div>
@@ -325,7 +349,7 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
               <NoServices workspace={workspace} />
             </>
           ),
-          NoRoutes: ({ snapshot, service, current, away }) => (
+          NoRoutes: ({ snapshot, service, away }) => (
             <>
               <AwayBanner
                 away={away}
@@ -335,17 +359,10 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
                 onReconnect={actions.reconnect}
                 onHostsSettings={actions.hostsSettings}
               />
-              <ServicePanel
-                at={at}
-                service={service}
-                away={Option.isSome(away)}
-                current={current}
-                canProbe={false}
-                hasRoutes={false}
-              />
+              <ServicePanel at={at} service={service} scene={scene} hasRoutes={false} />
             </>
           ),
-          Routes: ({ snapshot, service, current, away, canProbe }) => (
+          Routes: ({ snapshot, service, away }) => (
             <>
               <AwayBanner
                 away={away}
@@ -355,14 +372,7 @@ const Workbench = ({ at }: { readonly at: ExposureAt }) => {
                 onReconnect={actions.reconnect}
                 onHostsSettings={actions.hostsSettings}
               />
-              <ServicePanel
-                at={at}
-                service={service}
-                away={Option.isSome(away)}
-                current={current}
-                canProbe={canProbe}
-                hasRoutes
-              />
+              <ServicePanel at={at} service={service} scene={scene} hasRoutes />
             </>
           ),
         })}

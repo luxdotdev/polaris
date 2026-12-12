@@ -5,6 +5,8 @@
  */
 import type { ResourceLease } from "@polaris/protocol";
 import { Button, cn, Input } from "@polaris/ui";
+import { RefusableView } from "@polaris/view-state";
+import { Option } from "effect";
 import { useMemo, useState } from "react";
 import { age } from "../../../shell/copy.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -15,6 +17,7 @@ import {
   holdLine,
   RESOURCE_NAME,
   resourceRows,
+  type HostResourcesSnapshot,
   type ResourceRow,
   validCapacity,
 } from "../model/resources.ts";
@@ -45,11 +48,14 @@ const Resource = ({
   row,
   run,
   now,
+  away,
 }: {
   readonly hostKey: string;
   readonly row: ResourceRow;
   readonly run: Run;
   readonly now: number;
+  /** The Host is away: its last list shows, and nothing changes it. */
+  readonly away: boolean;
 }) => (
   <li className="flex flex-col gap-1 py-2" data-testid="host-resource" data-resource={row.name}>
     <div className="flex items-center gap-3">
@@ -61,7 +67,7 @@ const Resource = ({
       <Button
         variant="ghost"
         size="xs"
-        disabled={row.holders.length > 0 || row.waiting > 0}
+        disabled={away || row.holders.length > 0 || row.waiting > 0}
         title={
           row.holders.length > 0 || row.waiting > 0
             ? "It's held or has a queue; remove it once it's free"
@@ -81,6 +87,7 @@ const Resource = ({
         {h.overdue ? (
           <Button
             size="xs"
+            disabled={away}
             onClick={() =>
               void run(`Couldn't release ${row.name}`, (c) => c.release(hostKey, h.leaseId))
             }
@@ -93,11 +100,19 @@ const Resource = ({
   </li>
 );
 
-const AddResource = ({ hostKey, run }: { readonly hostKey: string; readonly run: Run }) => {
+const AddResource = ({
+  hostKey,
+  run,
+  away,
+}: {
+  readonly hostKey: string;
+  readonly run: Run;
+  readonly away: boolean;
+}) => {
   const [name, setName] = useState("");
   const [capacity, setCapacity] = useState("1");
   const n = Number(capacity);
-  const ok = RESOURCE_NAME.test(name) && validCapacity(n);
+  const ok = !away && RESOURCE_NAME.test(name) && validCapacity(n);
 
   const add = async () => {
     if (!ok) return;
@@ -138,32 +153,81 @@ const AddResource = ({ hostKey, run }: { readonly hostKey: string; readonly run:
   );
 };
 
-export const HostResources = ({ hostKey }: { readonly hostKey: string }) => {
-  const { state, run } = useHostResources(hostKey);
+const CAPTION = "text-caption text-text-subtle";
+
+const ResourceList = ({
+  hostKey,
+  snapshot,
+  run,
+  away = false,
+}: {
+  readonly hostKey: string;
+  readonly snapshot: HostResourcesSnapshot;
+  readonly run: Run;
+  readonly away?: boolean;
+}) => {
   const nameOf = useHolderName(hostKey);
   const now = useNow(60_000);
-
-  if (state.kind !== "loaded") return null;
-  const { snapshot } = state;
   const rows = resourceRows(snapshot, nameOf);
 
   return (
+    <>
+      {rows.length === 0 ? (
+        <p className={cn(CAPTION, "pt-1.5")}>None on this host.</p>
+      ) : (
+        <ul className="divide-hairline flex flex-col divide-y">
+          {rows.map((row) => (
+            <Resource key={row.name} hostKey={hostKey} row={row} run={run} now={now} away={away} />
+          ))}
+        </ul>
+      )}
+      <AddResource hostKey={hostKey} run={run} away={away} />
+    </>
+  );
+};
+
+export const HostResources = ({ hostKey }: { readonly hostKey: string }) => {
+  const { view, run } = useHostResources(hostKey);
+
+  const list = (snapshot: HostResourcesSnapshot) => (
+    <ResourceList hostKey={hostKey} snapshot={snapshot} run={run} />
+  );
+
+  const last = (o: Option.Option<HostResourcesSnapshot>) =>
+    Option.match(o, { onNone: () => null, onSome: list });
+
+  return (
     <div className="flex flex-col gap-0.5" data-testid="host-resources">
-      <span className="text-caption text-text-subtle">
+      <span className={CAPTION}>
         Things only so many commands may use at once. A command takes one with{" "}
         <span className="font-mono">polaris lease &lt;name&gt; -- &lt;command&gt;</span> and holds
         it while it runs; others queue in order.
       </span>
-      {rows.length === 0 ? (
-        <p className="text-caption text-text-subtle pt-1.5">None on this host.</p>
-      ) : (
-        <ul className="divide-hairline flex flex-col divide-y">
-          {rows.map((row) => (
-            <Resource key={row.name} hostKey={hostKey} row={row} run={run} now={now} />
-          ))}
-        </ul>
-      )}
-      <AddResource hostKey={hostKey} run={run} />
+      {RefusableView.$match(view, {
+        Loading: () => <p className={cn(CAPTION, "pt-1.5")}>Reading resources…</p>,
+        Empty: () => null,
+        Ready: ({ value }) => list(value),
+        Failed: ({ error, last: kept }) => (
+          <>
+            <p className={cn(CAPTION, "pt-1.5")} role="status">
+              Couldn't read resources: {error.message}
+            </p>
+            {last(kept)}
+          </>
+        ),
+        Refused: ({ error }) => (
+          <p className={cn(CAPTION, "pt-1.5")} role="status">
+            {error.message}
+          </p>
+        ),
+        Away: ({ last: kept }) =>
+          Option.match(kept, {
+            onNone: () => null,
+            onSome: (snapshot) => (
+              <ResourceList hostKey={hostKey} snapshot={snapshot} run={run} away />
+            ),
+          }),
+      })}
     </div>
   );
 };

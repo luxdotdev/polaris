@@ -120,11 +120,15 @@ export interface VerdictOutbox {
   readonly retryLost: (steps: VerdictSteps, constellationId: string) => void;
   /** Drops a delivery nothing of which reached the Host. */
   readonly cancel: (key: string) => void;
-  /** The current claim's delivery, else an undelivered one the row moved on from. */
+  /**
+   * The current claim's delivery, else an undelivered one the row moved on from, else (given
+   * `attemptId`) the latest delivered one on that attempt.
+   */
   readonly find: (
     constellationId: string,
     taskId: string,
-    claim: ClaimRef | null
+    claim: ClaimRef | null,
+    attemptId?: string
   ) => Delivery | null;
   readonly subscribe: (listener: () => void) => () => void;
   readonly version: () => number;
@@ -204,19 +208,20 @@ export const createVerdictOutbox = (): VerdictOutbox => {
 
       for (const listener of listeners) listener();
     },
-    find: (constellationId, taskId, claim) => {
+    find: (constellationId, taskId, claim, attemptId) => {
       if (claim !== null)
         return entries.get(deliveryKey({ constellationId, taskId, ...claim })) ?? null;
+      let delivered: Delivery | null = null;
 
-      for (const d of entries.values())
-        if (
-          d.input.constellationId === constellationId &&
-          d.input.taskId === taskId &&
-          d.state !== "delivered"
-        )
-          return d;
+      for (const d of entries.values()) {
+        if (d.input.constellationId !== constellationId || d.input.taskId !== taskId) continue;
 
-      return null;
+        if (d.state !== "delivered") return d;
+
+        if (d.input.attemptId === attemptId) delivered = d;
+      }
+
+      return delivered;
     },
     subscribe: (listener) => {
       listeners.add(listener);

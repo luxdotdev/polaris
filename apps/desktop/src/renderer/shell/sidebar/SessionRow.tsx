@@ -2,12 +2,7 @@ import type { Worktree } from "@polaris/protocol";
 import { BranchIcon, cn, Row } from "@polaris/ui";
 import { type KeyboardEvent, type ReactElement, useMemo } from "react";
 import { slots } from "../../app/slots.tsx";
-import {
-  isWaiting,
-  rowWaiting,
-  type Waiting,
-  waitingTasks,
-} from "../../features/session/model/background.ts";
+import { rowWaiting, type Waiting, waitingTasks } from "../../features/session/model/background.ts";
 import { hasCapability } from "../../features/session/hooks.ts";
 import { useLeadConstellation } from "../../features/constellation/hooks.ts";
 import {
@@ -21,9 +16,11 @@ import { BackgroundTasksHover } from "../../features/session/ui/background.tsx";
 import { SharedTitle } from "../../features/sharing/index.ts";
 import { RenameField, SessionMenu, useRenaming } from "../../features/sessions/ui/SessionMenu.tsx";
 import type { SessionEntry } from "../../store/hostModel.ts";
-import { needsYou, shownState } from "../../routes/topBar.ts";
+import { stageOf, viewedOf } from "../../routes/stage.ts";
+import { shownState } from "../../routes/topBar.ts";
+import { RowView, rowLabel, rowState, rowTone, sessionRowOf } from "./sessionRowView.ts";
 import { ScheduleLine, ScheduleTitle } from "../../features/schedule/index.ts";
-import { activityOf, age, sessionLine, sessionStateLabel } from "../copy.ts";
+import { activityOf, age } from "../copy.ts";
 import { SessionGlyph, SessionTile } from "../glyphs.tsx";
 import { sessionKey } from "../../store/store.ts";
 import { useApp, useSelection, useShellActions } from "../hooks.ts";
@@ -73,9 +70,9 @@ const NOT_WAITING: Waiting = { subagents: [], tasks: [] };
  * What an Idle row waits on; nothing while it needs you. An open session's Subagents come from its
  * roster, so an ended one leaves the count when its card does.
  */
-const useWaiting = (hostKey: string, entry: SessionEntry): Waiting => {
+const useWaiting = (hostKey: string, entry: SessionEntry, dismissed: boolean): Waiting => {
   const { session } = entry;
-  const asked = session.state === "idle" && !needsYou(entry);
+  const asked = shownState(entry, dismissed) === "idle";
 
   // Only an Idle row reads the feed, so a Working one doesn't re-render on its deltas.
   const turns = useApp((s) =>
@@ -102,29 +99,49 @@ const useWaiting = (hostKey: string, entry: SessionEntry): Waiting => {
 export const WithHover = ({
   hostKey,
   entry,
+  dismissed = false,
   children,
 }: {
   readonly hostKey: string;
   readonly entry: SessionEntry;
+  readonly dismissed?: boolean;
   readonly children: ReactElement;
 }) => {
-  const waiting = useWaiting(hostKey, entry);
+  const waiting = useWaiting(hostKey, entry, dismissed);
+  const view = sessionRowOf({ entry, dismissed, activity: null, waiting });
 
-  if (needsYou(entry))
-    return (
+  return (
+    <HoverFor hostKey={hostKey} entry={entry} view={view}>
+      {children}
+    </HoverFor>
+  );
+};
+
+/** The hover card a row's view calls for; the rows pass the view they already drew from. */
+const HoverFor = ({
+  hostKey,
+  entry,
+  view,
+  children,
+}: {
+  readonly hostKey: string;
+  readonly entry: SessionEntry;
+  readonly view: RowView;
+  readonly children: ReactElement;
+}) =>
+  RowView.$match(view, {
+    NeedsYou: () => (
       <slots.NeedsYouHover hostKey={hostKey} sessionId={entry.session.id}>
         {children}
       </slots.NeedsYouHover>
-    );
-
-  return !isWaiting(waiting) ? (
-    children
-  ) : (
-    <BackgroundTasksHover tasks={waitingTasks(waiting)} side="right">
-      {children}
-    </BackgroundTasksHover>
-  );
-};
+    ),
+    Waiting: (shown) => (
+      <BackgroundTasksHover tasks={waitingTasks(shown.waiting)} side="right">
+        {children}
+      </BackgroundTasksHover>
+    ),
+    Plain: () => children,
+  });
 
 /**
  * A row whose session is using an app previews its live view on Space (Paper CU5); a Lead's
@@ -155,14 +172,11 @@ const useLivePeekRow = (hostKey: string, entry: SessionEntry, lead: boolean) => 
   };
 };
 
-const useSelectedSession = (hostKey: string, entry: SessionEntry) => {
-  const selection = useSelection();
+/** The row's session is the one on stage (`viewedOf`), not merely the one chosen. */
+export const useOnStage = (hostKey: string, sessionId: string) => {
+  const viewed = viewedOf(stageOf(useSelection()));
 
-  return (
-    selection.pane === "session" &&
-    selection.hostKey === hostKey &&
-    selection.sessionId === entry.session.id
-  );
+  return viewed?.hostKey === hostKey && viewed.sessionId === sessionId;
 };
 
 /** DESIGN.md, Session rows: Harness tile with the state inside, title, what it's doing, age. */
@@ -170,15 +184,17 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
   const entry = rowEntry(live);
   const { selectSession } = useShellActions();
   const density = useApp((s) => s.density);
-  const selected = useSelectedSession(hostKey, entry);
+  const selected = useOnStage(hostKey, entry.session.id);
   const { session } = entry;
-  const state = shownState(entry, dismissed);
-  const waiting = useWaiting(hostKey, entry);
+  const waiting = useWaiting(hostKey, entry, dismissed);
 
   // What a Working session is doing now, from its feed if open; a string, so deltas don't re-render.
   const activity = useApp((s) =>
     session.state === "working" ? activityOf(s.sessions[sessionKey(hostKey, session.id)]) : null
   );
+
+  const view = sessionRowOf({ entry, dismissed, activity, waiting });
+  const state = rowState(view);
 
   const rename = useRenaming();
   const lead = useLeadConstellation(hostKey, session.id) !== null;
@@ -186,7 +202,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
   const button = buttonProps(() => selectSession({ hostKey, sessionId: session.id }));
 
   return (
-    <WithHover hostKey={hostKey} entry={entry}>
+    <HoverFor hostKey={hostKey} entry={entry} view={view}>
       <SessionMenu hostKey={hostKey} entry={entry} onRename={rename.start}>
         {livePeek.wrap(
           <Row
@@ -196,13 +212,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
             data-state={state}
             variant="session"
             selected={selected}
-            tone={
-              needsYou(entry) && !dismissed
-                ? "needs-you"
-                : session.state === "dormant"
-                  ? "quiet"
-                  : "default"
-            }
+            tone={rowTone(view)}
             leading={
               <SessionTile
                 state={state}
@@ -225,17 +235,13 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
             }
             description={
               <ScheduleLine hostKey={hostKey} starter={session.starter}>
-                {sessionLine(entry, activity, waiting)}
+                {view.line}
               </ScheduleLine>
             }
             meta={
-              <span
-                data-testid="row-state"
-                data-state={state}
-                aria-label={isWaiting(waiting) ? "waiting" : sessionStateLabel[state]}
-              >
+              <span data-testid="row-state" data-state={state} aria-label={rowLabel(view)}>
                 {/* Compact drops the second line, so the wait takes the age's place. */}
-                {isWaiting(waiting) && density === "compact"
+                {RowView.$is("Waiting")(view) && density === "compact"
                   ? "waiting"
                   : age(session.createdAt, now)}
               </span>
@@ -243,19 +249,29 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
           />
         )}
       </SessionMenu>
-    </WithHover>
+    </HoverFor>
   );
 };
 
 /** A compact one-line session row (machine groups, "Needs you elsewhere"). */
 export const CompactSessionRow = ({
   hostKey,
-  entry,
+  entry: live,
   meta,
+  dismissed = false,
 }: SessionRowProps & { readonly meta: string }) => {
+  const entry = rowEntry(live);
   const { selectSession } = useShellActions();
-  const selected = useSelectedSession(hostKey, entry);
-  const state = shownState(rowEntry(entry));
+  const selected = useOnStage(hostKey, entry.session.id);
+
+  const view = sessionRowOf({
+    entry,
+    dismissed,
+    activity: null,
+    waiting: useWaiting(hostKey, entry, dismissed),
+  });
+
+  const state = rowState(view);
   const rename = useRenaming();
   // A Lead outside its group (machine groups, Pinned, Needs you elsewhere) still previews on Space.
   const lead = useLeadConstellation(hostKey, entry.session.id) !== null;
@@ -273,7 +289,7 @@ export const CompactSessionRow = ({
       selected={selected}
       // DESIGN.md Session rows: the selected row is the raised card, grouped rows too.
       className={cn(selected && "border-hairline bg-row-selected hover:bg-row-selected")}
-      tone={needsYou(entry) ? "needs-you" : "default"}
+      tone={rowTone(view)}
       leading={
         <span className="flex size-4 items-center justify-center">
           <SessionGlyph state={state} harness={entry.session.harness} size={14} />
@@ -295,7 +311,7 @@ export const CompactSessionRow = ({
   );
 
   return (
-    <WithHover hostKey={hostKey} entry={entry}>
+    <HoverFor hostKey={hostKey} entry={entry} view={view}>
       <SessionMenu hostKey={hostKey} entry={entry} onRename={rename.start}>
         {lead ? (
           <ConstellationPeek
@@ -310,7 +326,7 @@ export const CompactSessionRow = ({
           livePeek.wrap(row)
         )}
       </SessionMenu>
-    </WithHover>
+    </HoverFor>
   );
 };
 

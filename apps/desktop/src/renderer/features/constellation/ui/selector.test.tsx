@@ -10,7 +10,15 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { useLeadConstellation, useLedConstellations } from "../hooks.ts";
 import type { ConstellationRecord } from "../model/index.ts";
 import { c1Record, LEAD } from "../preview/graph.ts";
-import { leadKey, leadUi, patchLeadUi, showConstellation, useViewConstellation } from "../state.ts";
+import {
+  type Focus,
+  leadKey,
+  leadUi,
+  patchLeadUi,
+  showConstellation,
+  useViewConstellation,
+  viewConstellation,
+} from "../state.ts";
 
 const HOST = "local";
 
@@ -95,7 +103,14 @@ const mount = (records: ReadonlyArray<ConstellationRecord>) => {
 
 afterEach(() => {
   cleanup();
-  patchLeadUi(KEY, () => ({ shown: null, viewing: null, focus: null, filter: "all", query: "" }));
+  patchLeadUi(KEY, () => ({
+    shown: null,
+    viewing: null,
+    focus: null,
+    selected: null,
+    filter: "all",
+    query: "",
+  }));
 });
 
 const older = record("older", "completed", "2026-12-01T09:00:00.000Z");
@@ -129,4 +144,23 @@ test("whatever switches the tab, the focus and filter stay with the one they wer
   lead.start(newer);
   expect(lead.shown()).toBe("newer");
   expect(leadUi(KEY)).toMatchObject({ focus: null, filter: "all", query: "" });
+});
+
+test.each<[string, Focus, Focus | null]>([
+  [
+    "one set on it",
+    { kind: "task", taskId: "B1", constellationId: "first" },
+    { kind: "task", taskId: "B1", constellationId: "first" },
+  ],
+  ["one set for whichever shows", { kind: "task", taskId: "B1" }, { kind: "task", taskId: "B1" }],
+  ["not one set on another", { kind: "task", taskId: "B1", constellationId: "other" }, null],
+])("the first Constellation seen keeps %s (02-5)", (_, focus, kept) => {
+  patchLeadUi(KEY, () => ({ viewing: null, focus, selected: "task:B1" }));
+  viewConstellation(KEY, "first");
+
+  expect([leadUi(KEY).viewing, leadUi(KEY).focus, leadUi(KEY).selected]).toEqual([
+    "first",
+    kept,
+    kept === null ? null : "task:B1",
+  ]);
 });

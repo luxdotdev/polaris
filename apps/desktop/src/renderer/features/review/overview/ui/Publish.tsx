@@ -10,9 +10,9 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@polaris/ui";
-import { useState } from "react";
 import type { OpenPull } from "../../../../../shared/api.ts";
-import { publishDescription } from "../data/actions.ts";
+import { stepPublish, usePublish } from "../data/publish.ts";
+import type { PublishEvent } from "../model/publishFlow.ts";
 import type { PublishOffer } from "../model/publish.ts";
 
 export interface PublishProps {
@@ -35,26 +35,20 @@ export const PublishButton = ({
   current,
   body,
 }: PublishProps) => {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const input = { pull, pullId, body, head };
+  const flow = usePublish(pull);
+  const publishing = flow.value === "publishing";
+  const error = flow.value === "confirming" ? flow.context.error : null;
   const label = offer === "publish" ? "Publish as description" : "Republish";
-
-  const publish = async () => {
-    setBusy(true);
-    setError(null);
-    const done = await publishDescription(pull, pullId, body, head);
-
-    setBusy(false);
-
-    if (done.ok) setOpen(false);
-    else setError(done.message);
-  };
+  const step = (event: PublishEvent) => stepPublish(input, event);
 
   const replaces = current.trim() !== "";
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={flow.value !== "closed"}
+      onOpenChange={(next) => step({ type: next ? "open" : "close" })}
+    >
       <PopoverTrigger asChild>
         <Button size="xs" data-testid="publish-description">
           {label}
@@ -76,11 +70,21 @@ export const PublishButton = ({
         </pre>
         {error !== null && <p className="text-caption text-failed-text">{error}</p>}
         <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={publishing}
+            onClick={() => step({ type: "close" })}
+          >
             Cancel
           </Button>
-          <Button variant="primary" size="sm" disabled={busy} onClick={() => void publish()}>
-            {offer === "publish" ? "Publish" : "Republish"}
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={publishing}
+            onClick={() => step({ type: "publish" })}
+          >
+            {publishing ? "Publishing…" : offer === "publish" ? "Publish" : "Republish"}
           </Button>
         </div>
       </PopoverContent>

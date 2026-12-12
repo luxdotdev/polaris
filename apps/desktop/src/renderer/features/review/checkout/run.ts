@@ -13,7 +13,7 @@ import { emptyDrawer, tabOf, type TerminalTab } from "../../terminal/model/tabs.
 import { drawerKey, drawers } from "../../terminal/store.ts";
 import type { Held } from "./actions.ts";
 import { followExit } from "./exit.ts";
-import { LOCKFILES, loginShellArgv, runCommandOf } from "./model/run.ts";
+import { LOCKFILES, loginShellArgv, type RunCommand, runCommandOf } from "./model/run.ts";
 
 export const runTabKey = (held: Pick<Held, "checkout">) => `review-run:${held.checkout.id}`;
 
@@ -56,11 +56,7 @@ const readCommand = async (held: Held) => {
   return runCommandOf(packageJson, new Set(found.filter((f) => f !== null)));
 };
 
-/** What Run would start: still being read, nothing to run, or the command. */
-export type RunCommand =
-  | { readonly kind: "reading" }
-  | { readonly kind: "none" }
-  | { readonly kind: "found"; readonly command: string };
+export type { RunCommand } from "./model/run.ts";
 
 const READING: RunCommand = { kind: "reading" };
 

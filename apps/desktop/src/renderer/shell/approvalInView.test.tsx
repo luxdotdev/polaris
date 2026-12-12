@@ -2,7 +2,7 @@ import { hostApprovalKey } from "../../shared/approvalKey.ts";
 import "../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../app/slots.tsx";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, within, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type ApprovalRequest, SessionId, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -18,6 +18,9 @@ import { type AppState, type Connection, initialState } from "../store/store.ts"
 import { type FakeBridge, installFakeBridge } from "../test/bridge.testing.ts";
 import { useShownApproval } from "./approvalInView.ts";
 import { shellCommands } from "./commands.ts";
+
+// Bound at call time: a top-level `screen` binds before dom.testing.ts gives a document.
+const screen = { get: () => within(document.body) };
 
 let bridge: FakeBridge;
 
@@ -107,7 +110,10 @@ test("⌘⇧A answers the card the user is in, with the scope it shows (F4)", as
 
   setApprovalScope(hostApprovalKey(DATA_AT.hostKey, second), "server");
   act(() =>
-    screen.getByRole("button", { name: `Approve ${second.sessionId} ${second.id}` }).focus()
+    screen
+      .get()
+      .getByRole("button", { name: `Approve ${second.sessionId} ${second.id}` })
+      .focus()
   );
 
   expect(commands.run("approval.approve")).toBe(true);
@@ -130,7 +136,12 @@ test("⌘⇧A answers the focused owner even when two cards share a request id",
   const commands = mount([parent, child]);
 
   setApprovalScope(hostApprovalKey(DATA_AT.hostKey, parent), "server");
-  act(() => screen.getByRole("button", { name: `Approve ${child.sessionId} ${child.id}` }).focus());
+  act(() =>
+    screen
+      .get()
+      .getByRole("button", { name: `Approve ${child.sessionId} ${child.id}` })
+      .focus()
+  );
   commands.run("approval.approve");
 
   await waitFor(() =>

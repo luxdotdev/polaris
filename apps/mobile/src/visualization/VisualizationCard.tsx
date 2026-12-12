@@ -3,7 +3,7 @@
  * with its title line, the frame inline without inner scrolling, and Expand to a full-height sheet.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -14,6 +14,7 @@ import type { CelestialBody, HarnessKind } from "@polaris/protocol";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { linkConfirms } from "@polaris/visualization";
+import { type CardEvent, cards, CardView, cardViewOf } from "./card.ts";
 import { confirmLink } from "./confirmLink.ts";
 import type { Visualization } from "./model.ts";
 import { flushState } from "./stateWriter.ts";
@@ -205,13 +206,22 @@ const VisualizationCardView = ({
   const { colours } = useTheme();
   const { id, title } = visualization;
   const [height, setHeight] = useState<number | null>(() => heights.get(id) ?? null);
-  const [expanded, setExpanded] = useState(false);
-  // The sheet joins the host on the first Expand and stays, so closing can animate.
-  const [sheeted, setSheeted] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const [openedRevision, setOpenedRevision] = useState(false);
+  const card = useSyncExternalStore(cards.subscribe, () => cards.get(id));
   // Shared by the inline frame and the sheet: one confirm at a time, then none (ENG-634).
   const [confirms] = useState(linkConfirms);
+
+  // The inline frame steps aside while the sheet is open and reads the saved state on its return.
+  const send = useCallback(
+    (event: CardEvent) => {
+      for (const effect of cards.step(id, event).emitted)
+        if (effect.type === "flush") flushState(id);
+    },
+    [id]
+  );
+
+  useEffect(() => {
+    if (revised) send({ type: "revise" });
+  }, [revised, send]);
 
   const openLink = useCallback(
     (url: string) => confirmLink(title, url, confirms),
@@ -226,54 +236,73 @@ const VisualizationCardView = ({
     [id]
   );
 
-  const stop = useCallback(() => {
-    setStopped(true);
-    setExpanded(false);
-  }, []);
+  const stop = useCallback(() => send({ type: "stop" }), [send]);
+  const expand = () => send({ type: "expand" });
+  const close = () => send({ type: "close" });
 
-  if (visualization.drawing) return <Drawing title={title} session={session} />;
+  const view = cardViewOf({
+    drawing: visualization.drawing,
+    revised,
+    live,
+    height,
+    card,
+    max: INLINE_BODY_MAX,
+  });
 
-  if (revised && !openedRevision)
-    return <Revised title={title} open={false} onToggle={() => setOpenedRevision(true)} />;
+  const sheet = (state: "none" | "closed" | "open") =>
+    state === "none" ? null : (
+      <ExpandedSheet
+        visualization={visualization}
+        open={state === "open"}
+        onOpenLink={openLink}
+        onClose={close}
+        onStopped={stop}
+      />
+    );
 
-  const shown = Math.min(height ?? INLINE_BODY_MAX, INLINE_BODY_MAX);
-  const overflows = height !== null && height > INLINE_BODY_MAX;
+  const revisedLine = (open: boolean) => (
+    <Revised
+      title={title}
+      open={open}
+      onToggle={() => send({ type: open ? "closeRevision" : "openRevision" })}
+    />
+  );
 
-  const expand = () => {
-    setSheeted(true);
-    setExpanded(true);
-  };
+  const titleLine = (stopped: boolean) => (
+    <Pressable
+      style={styles.titleLine}
+      disabled={stopped}
+      onPress={expand}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, expand`}
+    >
+      <Glyph />
+      <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        {title}
+      </Text>
+      {stopped ? null : <Text style={styles.expandGlyph}>⤢</Text>}
+    </Pressable>
+  );
 
-  // The inline frame steps aside while the sheet is open and reads the saved state on its return.
-  const close = () => {
-    flushState(id);
-    setExpanded(false);
-  };
-
-  return (
-    <View style={styles.card}>
-      {revised ? (
-        <Revised title={title} open onToggle={() => setOpenedRevision(false)} />
-      ) : (
-        <Pressable
-          style={styles.titleLine}
-          disabled={stopped}
-          onPress={expand}
-          accessibilityRole="button"
-          accessibilityLabel={`${title}, expand`}
-        >
-          <Glyph />
-          <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-            {title}
-          </Text>
-          {stopped ? null : <Text style={styles.expandGlyph}>⤢</Text>}
-        </Pressable>
-      )}
-      {stopped ? (
+  return CardView.$match(view, {
+    Drawing: () => <Drawing title={title} session={session} />,
+    Revised: ({ sheet: state }) => (
+      <>
+        {revisedLine(false)}
+        {sheet(state)}
+      </>
+    ),
+    Stopped: ({ revised: folded }) => (
+      <View style={styles.card}>
+        {folded ? revisedLine(true) : titleLine(true)}
         <Stopped />
-      ) : (
-        <View style={{ height: shown }}>
-          {live && !expanded ? (
+      </View>
+    ),
+    Shown: (shown) => (
+      <View style={styles.card}>
+        {shown.revised ? revisedLine(true) : titleLine(false)}
+        <View style={{ height: shown.height }}>
+          {shown.frame ? (
             <VisualizationFrame
               visualization={visualization}
               mode="inline"
@@ -283,7 +312,7 @@ const VisualizationCardView = ({
               style={styles.fill}
             />
           ) : null}
-          {overflows ? (
+          {shown.overflows ? (
             <>
               <Fade colour={colours.panel} />
               <Pressable style={styles.tapToExpand} onPress={expand} accessibilityRole="button">
@@ -294,18 +323,10 @@ const VisualizationCardView = ({
             </>
           ) : null}
         </View>
-      )}
-      {stopped || !sheeted ? null : (
-        <ExpandedSheet
-          visualization={visualization}
-          open={expanded}
-          onOpenLink={openLink}
-          onClose={close}
-          onStopped={stop}
-        />
-      )}
-    </View>
-  );
+        {sheet(shown.sheet)}
+      </View>
+    ),
+  });
 };
 
 export const VisualizationCard = memo(VisualizationCardView);

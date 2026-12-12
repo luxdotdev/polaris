@@ -10,6 +10,7 @@ import {
   type Sweep,
 } from "@polaris/protocol";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@polaris/ui";
+import { Match } from "effect";
 import { useMemo, useState } from "react";
 import { Commands, newSessionId, Placement } from "../../../commands.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
@@ -19,6 +20,7 @@ import {
   type HarnessOption,
   lastUsedOf,
   type ModelChoice,
+  AvailabilityCheck,
   NoHarnessChip,
   useAvailability,
 } from "../../harness/index.ts";
@@ -30,6 +32,15 @@ import { useHostSessionDefaults } from "../../settings/store.ts";
 import { sweepPrompt, WHOLE_WORKSPACE } from "../model/coverage.ts";
 import type { VulnerabilitiesAt } from "../model/feed.ts";
 import { runnerChoices, type SweepRunner, sweepRunner } from "../model/start.ts";
+import {
+  forgetSettledSweepStart,
+  resetSweepStart,
+  runSweepStart,
+  startSweepViewOf,
+  SweepPrimary,
+  SweepStatus,
+  useSweepStart,
+} from "../model/sweepStart.ts";
 import { KICKER } from "./bits.tsx";
 
 type Models = Readonly<Partial<Record<string, ModelChoice | null>>>;
@@ -85,7 +96,30 @@ const usePermissionMode = (
   }).mode;
 };
 
-type Started = { readonly kind: "started" } | { readonly kind: "failed" } | null;
+const primaryLabel = (primary: SweepPrimary) =>
+  SweepPrimary.$match(primary, {
+    Checking: () => "Start a sweep",
+    NewSession: () => "New session",
+    Start: () => "Start a sweep",
+    Starting: () => "Starting…",
+    Started: () => "Sweep started",
+  });
+
+const primaryDisabled = (primary: SweepPrimary) =>
+  SweepPrimary.$match(primary, {
+    Checking: () => true,
+    NewSession: ({ disabled }) => disabled,
+    Start: ({ disabled }) => disabled,
+    Starting: () => true,
+    Started: () => true,
+  });
+
+const statusLine = (status: SweepStatus) =>
+  SweepStatus.$match(status, {
+    None: () => null,
+    Started: () => "A new agent session is sweeping. It shows under Sweeps once it starts.",
+    Failed: () => "The agent session didn’t start.",
+  });
 
 export const StartSweepForm = ({
   at,
@@ -104,14 +138,13 @@ export const StartSweepForm = ({
   const choices = useRunnerChoices(at);
   const { startNewSessionIn } = useShellActions();
   const host = useHost(at.hostKey);
-  const { options, loading } = useAvailability(at.hostKey);
+  const { options, check } = useAvailability(at.hostKey);
   const fallback = useFallbackHarness(at.hostKey, options);
   const defaults = useHostSessionDefaults(at.hostKey);
   const [scope, setScope] = useState(initialScope);
   const [harness, setHarness] = useState<HarnessKind | null>(null);
   const [models, setModels] = useState<Models>({});
-  const [busy, setBusy] = useState(false);
-  const [started, setStarted] = useState<Started>(null);
+  const start = useSweepStart(at);
 
   const runner = sweepRunner({
     choices,
@@ -124,30 +157,49 @@ export const StartSweepForm = ({
 
   const permissionMode = usePermissionMode(at.hostKey, runner, options);
 
-  const start = async () => {
-    if (runner === null) return startNewSessionIn(at.hostKey, at.workspaceId);
-    setBusy(true);
+  const view = startSweepViewOf({
+    start,
+    hasRunner: runner !== null,
+    checking: AvailabilityCheck.$is("Checking")(check),
+    away: disabled,
+  });
 
-    const ok = await send(
-      at.hostKey,
-      Commands.StartSession({
-        sessionId: newSessionId(),
-        workspaceId: at.workspaceId,
-        harness: runner.harness,
-        placement: Placement.InPlace(),
-        permissionMode,
-        model: runner.model?.model ?? null,
-        effort: runner.model?.effort ?? null,
-        serviceTier: runner.model?.serviceTier ?? null,
-        prompt: sweepPrompt(scope.trim() === "" ? WHOLE_WORKSPACE : scope.trim()),
-        attachments: [],
+  const line = statusLine(view.status);
+
+  const startSweep = (chosen: SweepRunner) => {
+    const sessionId = newSessionId();
+
+    const command = Commands.StartSession({
+      sessionId,
+      workspaceId: at.workspaceId,
+      harness: chosen.harness,
+      placement: Placement.InPlace(),
+      permissionMode,
+      model: chosen.model?.model ?? null,
+      effort: chosen.model?.effort ?? null,
+      serviceTier: chosen.model?.serviceTier ?? null,
+      prompt: sweepPrompt(scope.trim() === "" ? WHOLE_WORKSPACE : scope.trim()),
+      attachments: [],
+    });
+
+    void runSweepStart(at, async () =>
+      (await send(at.hostKey, command, "Couldn't start the agent session"))
+        ? { ok: true, value: sessionId }
+        : { ok: false, error: null }
+    );
+  };
+
+  const onPrimary = () =>
+    Match.value(view.primary).pipe(
+      Match.tag("NewSession", () => startNewSessionIn(at.hostKey, at.workspaceId)),
+      Match.tag("Start", () => {
+        if (runner !== null) startSweep(runner);
       }),
-      "Couldn't start the agent session"
+      Match.orElse(() => undefined)
     );
 
-    setBusy(false);
-    setStarted({ kind: ok ? "started" : "failed" });
-  };
+  /** Another scope or runner is a new start: a settled one stops speaking for the form. */
+  const changed = () => resetSweepStart(at);
 
   return (
     <div className="flex flex-col gap-3" data-testid={testId}>
@@ -155,7 +207,10 @@ export const StartSweepForm = ({
         <span className={KICKER}>What to sweep</span>
         <input
           value={scope}
-          onChange={(event) => setScope(event.target.value)}
+          onChange={(event) => {
+            setScope(event.target.value);
+            changed();
+          }}
           placeholder="The whole workspace"
           aria-label="What to sweep"
           className="bg-well ring-hairline focus:ring-starlight text-code-inline text-text-default placeholder:text-text-faint rounded-control h-8 px-2.5 font-mono ring-1 outline-none ring-inset focus:ring-2"
@@ -163,7 +218,7 @@ export const StartSweepForm = ({
       </label>
       <div className="flex items-center gap-2">
         {runner === null ? (
-          <NoHarnessChip loading={loading} />
+          <NoHarnessChip check={check} />
         ) : (
           <HarnessChip
             key={runner.harness}
@@ -173,25 +228,32 @@ export const StartSweepForm = ({
             effort={runner.model?.effort ?? null}
             serviceTier={runner.model?.serviceTier ?? null}
             fastAvailable={hasCapability(host, "session.service-tier")}
-            onModel={(next) => setModels({ ...models, [runner.harness]: next })}
-            harnesses={{ onPick: (o) => setHarness(o.kind), verb: (o) => o.name }}
+            onModel={(next) => {
+              setModels({ ...models, [runner.harness]: next });
+              changed();
+            }}
+            harnesses={{
+              onPick: (o) => {
+                setHarness(o.kind);
+                changed();
+              },
+              verb: (o) => o.name,
+            }}
           />
         )}
         <Button
           variant="primary"
           className="ml-auto"
-          disabled={busy || disabled}
+          disabled={primaryDisabled(view.primary)}
           data-testid="start-sweep-button"
-          onClick={() => void start()}
+          onClick={onPrimary}
         >
-          {runner === null ? "New session" : "Start a sweep"}
+          {primaryLabel(view.primary)}
         </Button>
       </div>
-      {started === null ? null : (
+      {line === null ? null : (
         <p role="status" className="text-caption text-text-subtle">
-          {started.kind === "started"
-            ? "A new agent session is sweeping. It shows under Sweeps once it starts."
-            : "The agent session didn’t start."}
+          {line}
         </p>
       )}
     </div>
@@ -214,7 +276,13 @@ export const StartSweepButton = ({
   readonly disabled: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) => (
-  <Popover open={open} onOpenChange={onOpenChange}>
+  <Popover
+    open={open}
+    onOpenChange={(next) => {
+      if (!next) forgetSettledSweepStart(at);
+      onOpenChange(next);
+    }}
+  >
     <PopoverTrigger asChild>
       <Button
         variant="primary"
@@ -226,7 +294,13 @@ export const StartSweepButton = ({
       </Button>
     </PopoverTrigger>
     <PopoverContent align="end" className="w-[380px] p-3.5">
-      <StartSweepForm key={scope} at={at} sweeps={sweeps} initialScope={scope} />
+      <StartSweepForm
+        key={scope}
+        at={at}
+        sweeps={sweeps}
+        initialScope={scope}
+        disabled={disabled}
+      />
     </PopoverContent>
   </Popover>
 );

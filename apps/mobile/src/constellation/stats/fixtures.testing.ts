@@ -100,14 +100,15 @@ export const claim = (head: string, branch: string, extra: Partial<Claim> = {}) 
 export const constellation = (
   tasks: ReadonlyArray<Task>,
   attempts: ReadonlyArray<Attempt> = [],
-  state: Constellation["state"] = "running"
+  state: Constellation["state"] = "running",
+  name = "Polaris planning"
 ) =>
   new Constellation({
     id: ConstellationId.make("c1"),
     workspaceId: WorkspaceId.make("ws"),
     hostId: HostId.make("mac"),
     leadSessionId: SessionId.make("lead"),
-    name: "Polaris planning",
+    name,
     state,
     revision: 7,
     settings: new ConstellationSettings({}),

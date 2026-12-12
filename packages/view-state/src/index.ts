@@ -5,6 +5,10 @@ export * from "./action/machine.ts";
 
 export * from "./action/store.ts";
 
+export * from "./answer.ts";
+
+export * from "./ask.ts";
+
 export * from "./latest.ts";
 
 export * from "./resource.ts";

@@ -97,6 +97,8 @@ export interface TypedWord {
   /** The word after its sigil. */
   readonly query: string;
   readonly atHead: boolean;
+  /** Where the word starts in the draft's text: another start is another word. */
+  readonly from: number;
 }
 
 /** The plain text node, offsets and trigger of the sigil word under a collapsed caret. */
@@ -117,7 +119,14 @@ const $wordAtCaret = () => {
 
   if (trigger === null || start < 0) return null;
 
-  return { node, content, start, end: focus.offset, trigger };
+  return {
+    node,
+    content,
+    start,
+    end: focus.offset,
+    trigger,
+    from: before.length - trigger.word.length,
+  };
 };
 
 /** The sigil word the caret is completing at a token start (`../model/trigger.ts`); else null. */
@@ -127,7 +136,13 @@ export const $readTypedWord = (): TypedWord | null => {
   if (at === null) return null;
   const { word, sigil, query } = at.trigger;
 
-  return { word, sigil, query, atHead: $atHead(at.node, at.content.slice(0, at.start)) };
+  return {
+    word,
+    sigil,
+    query,
+    atHead: $atHead(at.node, at.content.slice(0, at.start)),
+    from: at.from,
+  };
 };
 
 /** Replaces the typed word under the caret with a chip and a space after it. */

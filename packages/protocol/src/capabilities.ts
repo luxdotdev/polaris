@@ -47,6 +47,11 @@ export const Capability = Schema.Literals([
   "data",
   /** Agent execute and user grid commits (ENG-645). */
   "data.writes",
+  /**
+   * A revoke withdraws the Data Source Approvals waiting on what it revoked, and an Allow folded
+   * after it allows nothing (V-380): a Client answers covered requests for the user only with it.
+   */
+  "data.revoke-withdraws",
   "data.schemaDiff",
   /** `turns` on `data.schemaDiff`: one diff across a Turn group (ENG-672). */
   "data.schemaDiff.turns",

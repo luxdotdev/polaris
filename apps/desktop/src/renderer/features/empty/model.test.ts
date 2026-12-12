@@ -1,3 +1,4 @@
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import {
   captionPath,
@@ -6,9 +7,11 @@ import {
   noHostLine,
   hostStageLine,
   noSelectionFact,
+  readyCaptionOf,
   readyLine,
   stageKicker,
 } from "./model.ts";
+import { AvailabilityCheck } from "../harness/model/check.ts";
 
 describe("empty-state copy", () => {
   test("a workspace with unselected sessions points at Mission Control", () => {
@@ -64,6 +67,38 @@ describe("empty-state copy", () => {
     const copy = [noSelectionFact(1, "x"), noSelectionFact(3, "x"), hostStageLine(1)];
 
     for (const line of copy) expect(line).not.toMatch(/\b(Workspace|Session|Host)s?\b/);
+  });
+});
+
+describe("the ready caption on a Host (06-6)", () => {
+  const ready = [{ name: "Codex", version: "0.52.0" }];
+
+  test("it names ready Harnesses only from a report on a connected Host", () => {
+    forEveryCombination(
+      {
+        check: [
+          AvailabilityCheck.Checking(),
+          AvailabilityCheck.Reported(),
+          AvailabilityCheck.CannotCheck(),
+        ],
+        connected: [false, true],
+        ready: [[], ready],
+      },
+      ({ check, connected, ready: shown }) => {
+        const line = readyCaptionOf({ check, connected, ready: shown, host: "Pi" });
+        const reported = connected && AvailabilityCheck.$is("Reported")(check);
+
+        expect(line === "Once Pi is connected").toBe(!connected);
+        expect(line === readyLine(shown, "Pi")).toBe(reported);
+        expect(line.includes("No harness is ready")).toBe(reported && shown.length === 0);
+        expect(line === "Checking harnesses on Pi…").toBe(
+          connected && AvailabilityCheck.$is("Checking")(check)
+        );
+        expect(line === "Polaris on Pi can't check its harnesses").toBe(
+          connected && AvailabilityCheck.$is("CannotCheck")(check)
+        );
+      }
+    );
   });
 });
 

@@ -5,12 +5,13 @@ import { createStore } from "zustand/vanilla";
 import type { ConnectionStatusView, MachineView, PolarisApi } from "../../../../shared/api.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "../../../../shared/restart.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
+import { hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { WorkerCap } from "../../settings/model/resources.ts";
-import { setResourcesClient } from "../../settings/resources.ts";
+import { resetResourcesClient, setResourcesClient } from "../../settings/resources.ts";
 import { resetDaemonRestarts } from "../restart/useRestart.ts";
 import { HostPage } from "./HostPage.tsx";
 
@@ -18,6 +19,7 @@ afterEach(() => {
   cleanup();
   resetDaemonRestarts();
   standInBridge(null);
+  resetResourcesClient();
 });
 
 const offline: ConnectionStatusView = {
@@ -116,7 +118,12 @@ const mount = (
   };
 
   standInBridge(bridge);
-  const store = createStore<AppState>(() => initialState);
+
+  // A connected machine is a connected Host: the hooks that read it look there.
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hosts: view.status?.state === "connected" ? [hostView(view.key)] : [],
+  }));
 
   const connection: Connection = {
     store,
@@ -473,6 +480,28 @@ describe("Capacity", () => {
     expect(screen.getByTestId("host-resources").textContent).toContain("None on this host.");
     expect(screen.getAllByRole("button", { name: /more workers|increase workers/i })).toHaveLength(
       1
+    );
+  });
+
+  test("a first read that fails says so in Capacity instead of hiding the card", async () => {
+    const failed = () =>
+      Promise.resolve({
+        ok: false,
+        error: { code: "Timeout", message: "The host didn't answer" },
+      } as const);
+
+    setResourcesClient({
+      get: failed,
+      declare: failed,
+      remove: failed,
+      release: failed,
+      setCap: failed,
+    });
+    mount(connected, { preview: nothing, result: back });
+    await settle();
+
+    expect(screen.getByTestId("capacity-card").textContent).toContain(
+      "Couldn't read workers: The host didn't answer"
     );
   });
 

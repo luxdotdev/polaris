@@ -9,9 +9,18 @@ import type {
   AccountSignInView,
   PolarisAccountsView,
 } from "../../../../shared/accountsContract.ts";
+import { sensitive } from "../../../../shared/inspectionView.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { polaris } from "../../bridge.ts";
 import { codeExpiry } from "../model/polarisAccounts.ts";
+import {
+  AccountLine,
+  accountLineOf,
+  type AddAccountPhase,
+  flowOf,
+  flowRunning,
+  sendAddAccount,
+} from "./addAccount.ts";
 
 const CLOUD_HOST = new URL(POLARIS_CLOUD_ACCOUNTS_URL).host;
 
@@ -29,12 +38,15 @@ const Radio = ({ checked }: { readonly checked: boolean }) => (
 
 const Choice = ({
   checked,
+  disabled,
   onSelect,
   title,
   badge,
   children,
 }: {
   readonly checked: boolean;
+  /** A sign-in runs on the server chosen: the choice is fixed until it ends. */
+  readonly disabled: boolean;
   readonly onSelect: () => void;
   readonly title: string;
   readonly badge?: string;
@@ -43,10 +55,11 @@ const Choice = ({
   <div
     role="radio"
     aria-checked={checked}
-    tabIndex={0}
-    onClick={onSelect}
+    aria-disabled={disabled}
+    tabIndex={disabled ? -1 : 0}
+    onClick={disabled ? undefined : onSelect}
     onKeyDown={(event) => {
-      if (event.key === " " || event.key === "Enter") {
+      if (!disabled && (event.key === " " || event.key === "Enter")) {
         event.preventDefault();
         onSelect();
       }
@@ -78,6 +91,7 @@ const DeviceCode = ({
       </p>
       <div className="flex flex-wrap items-center gap-4">
         <span
+          {...sensitive}
           data-testid="polaris-account-code"
           className="text-text-strong flex-1 font-mono text-[28px] leading-[34px] font-medium tracking-[0.06em] select-all"
         >
@@ -102,38 +116,76 @@ const DeviceCode = ({
   );
 };
 
-const statusLine = (view: PolarisAccountsView, own: boolean) => {
-  if (view.signIn?.kind === "browser")
-    return "Waiting for GitHub in your browser. Come back here when it says you're signed in.";
+const OWN_SERVER =
+  "For a team that runs its own account server. Invites reach only people on the same server.";
 
-  if (view.failure !== null) return `Couldn't sign in: ${view.failure.message}`;
-
-  return own
-    ? "For a team that runs its own account server. Invites reach only people on the same server."
-    : null;
-};
+/** Where the line goes: the own-server note inside its choice, the rest once under the group. */
+const placed = (line: AccountLine) =>
+  AccountLine.$match(line, {
+    None: () => ({ inside: null, below: null }),
+    OwnServer: () => ({ inside: OWN_SERVER, below: null }),
+    Waiting: () => ({
+      inside: null,
+      below: "Waiting for GitHub in your browser. Come back here when it says you're signed in.",
+    }),
+    Failed: ({ message }) => ({ inside: null, below: `Couldn't sign in: ${message}` }),
+  });
 
 export const AddPolarisAccount = ({
   view,
-  onClose,
+  phase,
 }: {
   readonly view: PolarisAccountsView;
-  readonly onClose: () => void;
+  readonly phase: AddAccountPhase;
 }) => {
-  const [own, setOwn] = useState(false);
+  const [chosenOwn, setOwn] = useState(false);
   const [draft, setDraft] = useState("");
-  const server = own ? draft.trim() : undefined;
-  const ready = !own || draft.trim() !== "";
-  const busy = view.signIn !== null;
-  const line = statusLine(view, own);
+  // Why Main refused the last start, until the next one; the feed's own failure comes first.
+  const [refused, setRefused] = useState<string | null>(null);
+  const locked = flowRunning(phase);
+  // A running sign-in's server, never the card's choice, is shown and restarted on (V-345).
+  const running = view.signIn?.server ?? null;
+  const own = running === null ? chosenOwn : running !== POLARIS_CLOUD_ACCOUNTS_URL;
+  const address = running ?? draft;
+  const server = own ? address.trim() : undefined;
+  const ready = !own || address.trim() !== "";
+
+  // A code that failed may be replaced; a sign-in still running may only be cancelled.
+  const canStart =
+    phase === "choosing" ||
+    (phase === "signingIn" && view.signIn?.kind === "device" && view.signIn.failure !== null);
+
+  const line = accountLineOf({
+    own,
+    signIn: view.signIn?.kind ?? null,
+    failure: view.failure?.message ?? refused,
+  });
+
+  const shown = placed(line);
 
   const cancel = () => {
-    void polaris().request("accounts.signIn.cancel", {});
-    onClose();
+    const running = locked;
+
+    sendAddAccount({ type: "cancel" });
+    void polaris()
+      .request("accounts.signIn.cancel", {})
+      .then((result) => {
+        if (running && !result.ok) sendAddAccount({ type: "cancelRefused" });
+      });
   };
 
-  const start = (method: "accounts.signIn.start" | "accounts.signIn.device") =>
-    void polaris().request(method, server === undefined ? {} : { server });
+  const start = (method: "accounts.signIn.start" | "accounts.signIn.device") => {
+    if (phase === "signingIn") sendAddAccount({ type: "start", from: flowOf(view.signIn) });
+    setRefused(null);
+    void polaris()
+      .request(method, server === undefined ? {} : { server })
+      .then((result) => {
+        if (result.ok) return;
+
+        setRefused(result.error.message);
+        sendAddAccount({ type: "startRefused" });
+      });
+  };
 
   return (
     <SettingsCard
@@ -142,20 +194,20 @@ export const AddPolarisAccount = ({
       data-testid="add-polaris-account"
       action={
         <span className="flex items-center gap-2">
-          <Button variant="ghost" size="xs" onClick={cancel}>
+          <Button variant="ghost" size="xs" disabled={phase === "cancelling"} onClick={cancel}>
             Cancel
           </Button>
           <Button
             variant="ghost"
             size="xs"
-            disabled={!ready || busy}
+            disabled={!ready || !canStart}
             onClick={() => start("accounts.signIn.device")}
           >
             Use a code instead
           </Button>
           <Button
             size="xs"
-            disabled={!ready || busy}
+            disabled={!ready || !canStart}
             onClick={() => start("accounts.signIn.start")}
           >
             Sign in with GitHub
@@ -168,16 +220,30 @@ export const AddPolarisAccount = ({
         aria-label="Account server"
         className="rounded-card bg-surface-sunken divide-hairline flex flex-col divide-y overflow-clip"
       >
-        <Choice checked={!own} onSelect={() => setOwn(false)} title="Polaris Cloud" badge="Default">
+        <Choice
+          checked={!own}
+          disabled={locked}
+          onSelect={() => setOwn(false)}
+          title="Polaris Cloud"
+          badge="Default"
+        >
           <span className="text-caption text-text-subtle font-mono">https://{CLOUD_HOST}</span>
         </Choice>
-        <Choice checked={own} onSelect={() => setOwn(true)} title="Use your own server">
-          {line === null ? null : <span className="text-caption text-text-subtle">{line}</span>}
+        <Choice
+          checked={own}
+          disabled={locked}
+          onSelect={() => setOwn(true)}
+          title="Use your own server"
+        >
+          {shown.inside === null ? null : (
+            <span className="text-caption text-text-subtle">{shown.inside}</span>
+          )}
           {own ? (
             <Input
               aria-label="Account server URL"
               placeholder="https://auth.example.com"
-              value={draft}
+              value={address}
+              disabled={locked}
               autoFocus
               onChange={(event) => setDraft(event.target.value)}
               className="mt-1.5 h-7 max-w-[360px] font-mono text-[12px]"
@@ -186,11 +252,11 @@ export const AddPolarisAccount = ({
         </Choice>
         {view.signIn?.kind === "device" ? <DeviceCode flow={view.signIn} /> : null}
       </div>
-      {!own && line !== null ? (
+      {shown.below === null ? null : (
         <p className="text-caption text-text-subtle px-1 pt-2" role="status">
-          {line}
+          {shown.below}
         </p>
-      ) : null}
+      )}
     </SettingsCard>
   );
 };

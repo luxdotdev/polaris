@@ -49,6 +49,7 @@ import {
 } from "../model/view.ts";
 import { Age } from "./bits.tsx";
 import { Detail } from "./detail/Detail.tsx";
+import { forgetSettledSweepStart } from "../model/sweepStart.ts";
 import { NoSweepsYet } from "./Empty.tsx";
 import { VulnerabilityList } from "./List.tsx";
 import { VulnerabilitiesSidebar } from "./Sidebar.tsx";
@@ -439,7 +440,15 @@ const Workbench = ({ at }: { readonly at: VulnerabilitiesAt }) => {
           at={at}
           book={sidebar.book}
           recorded={sidebar.recorded}
-          onSweepUnchecked={sidebar.canAct ? (parts) => starting.set(true, parts.join(", ")) : null}
+          onSweepUnchecked={
+            sidebar.canAct
+              ? (parts) => {
+                  // A new scope is a new start: the last settled one stops speaking for the form.
+                  forgetSettledSweepStart(at);
+                  starting.set(true, parts.join(", "));
+                }
+              : null
+          }
           picker={
             books
               ? {

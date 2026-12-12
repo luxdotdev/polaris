@@ -13,6 +13,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import type { SecretOutcome } from "../model/secret.ts";
 import { ConversationRow, type RowContext } from "./rows.tsx";
+import { clearSecretCards } from "./secretFlow.ts";
 
 let fake: FakeBridge;
 
@@ -22,6 +23,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearSecretCards();
   standInBridge(null);
 });
 
@@ -184,4 +186,80 @@ test.each([
   expect(view.getByTestId("secret-request-settled").textContent).toContain(text);
   expect(view.queryByRole("textbox")).toBeNull();
   expect(view.queryByRole("button")).toBeNull();
+});
+
+/** Holds secret.provide's reply until the test answers it. */
+const holdProvide = () => {
+  let reply: (failure: { readonly code: string; readonly message: string } | null) => void = () =>
+    undefined;
+
+  fake.answer(
+    "secret.provide",
+    () =>
+      new Promise((resolve) => {
+        reply = (failure) =>
+          resolve(failure === null ? { ok: true, value: null } : { ok: false, error: failure });
+      })
+  );
+
+  return async (failure: { readonly code: string; readonly message: string } | null) => {
+    await act(async () => reply(failure));
+  };
+};
+
+test("11-1: Decline is off while the secret is being saved, so one request never gets both", async () => {
+  holdProvide();
+  const view = mount();
+
+  type(field(view), SECRET);
+  await act(async () => fireEvent.submit(field(view)));
+  fireEvent.click(view.getByRole("button", { name: "Decline" }));
+
+  expect(view.getByRole("button", { name: "Decline" }).hasAttribute("disabled")).toBe(true);
+  expect(decisions).toEqual([]);
+  expect(fake.methods()).toEqual(["secret.provide"]);
+});
+
+test("11-1: once the Host saved it, the card says so until the settled card replaces it", async () => {
+  const reply = holdProvide();
+  const view = mount();
+
+  type(field(view), SECRET);
+  await act(async () => fireEvent.submit(field(view)));
+  await reply(null);
+
+  expect(view.getByRole("button", { name: /Saved/ }).hasAttribute("disabled")).toBe(true);
+  expect(field(view).disabled).toBe(true);
+  expect(view.getByRole("button", { name: "Decline" }).hasAttribute("disabled")).toBe(true);
+  expect(document.body.innerHTML).not.toContain(SECRET);
+});
+
+test("11-1: a failure that lands after the card unmounted is shown when it mounts again", async () => {
+  const reply = holdProvide();
+
+  const first = render(
+    <TooltipProvider>
+      <ConversationRow
+        row={{ kind: "approval", key: "approval:r1", request, settled: null, wrote: null }}
+        ctx={ctx}
+      />
+    </TooltipProvider>
+  );
+
+  const view = within(first.container);
+
+  type(field(view), SECRET);
+  await act(async () => fireEvent.submit(field(view)));
+  first.unmount();
+  await reply({ code: "SecretRejected", message: "The Host couldn't store it." });
+
+  const again = mount();
+
+  expect(again.getByRole("alert").textContent).toBe("The Host couldn't store it.");
+  expect(field(again).disabled).toBe(false);
+  expect(document.body.innerHTML).not.toContain(SECRET);
+});
+
+test("11-1: the field holding the secret is marked sensitive", () => {
+  expect(field(mount()).hasAttribute("data-sensitive")).toBe(true);
 });

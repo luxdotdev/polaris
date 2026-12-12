@@ -198,7 +198,7 @@ connectSettings(api);
 
 connectClientSettingNotices(api);
 
-reportClientSettingsActivity(api, navigation.store);
+reportClientSettingsActivity(api, navigation, connection.store);
 
 connectHostDeveloperModes(api);
 

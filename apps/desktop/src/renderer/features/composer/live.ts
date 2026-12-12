@@ -77,7 +77,8 @@ export const useHarnessCommands = (
   const listing =
     fetched ??
     (cached === undefined
-      ? { options: [], loading: enabled && wanted }
+      ? // Without a Harness and a directory nothing is asked, so nothing is being read.
+        { options: [], loading: enabled && wanted && key !== null }
       : { options: cached, loading: false });
 
   return { ...(enabled ? listing : NONE), want: () => setWanted(true) };

@@ -4,6 +4,7 @@
  * shell and features use to move around. `useSelection()` resolves them.
  */
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
 import { Option, Schema } from "effect";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Route } from "../../shared/api.ts";
@@ -24,6 +25,7 @@ import {
 } from "./selection.ts";
 import { type BackForward, createPages, editPlaces, type Page } from "./history.ts";
 import { reviewRoute } from "./review.ts";
+import { NO_OVERLAY, Overlay, Stage, stageOf, viewedOf } from "./stage.ts";
 import { timeSwitch } from "./switchTimer.ts";
 import {
   barHosts,
@@ -38,8 +40,6 @@ export type NavStore = StoreApi<NavState>;
 
 /** Every view but Orchestrate and Review follows the Workspace. */
 const keepsMode = (mode: Route): Route => (mode === "review" ? "orchestrate" : mode);
-
-const NO_OVERLAY = { jumpOpen: false, paletteOpen: false, helpOpen: false, folder: null } as const;
 
 const STORAGE_KEY = "polaris.navigation.v1";
 
@@ -153,6 +153,8 @@ export interface Navigation {
   readonly actions: ShellActions;
   /** The selection as it stands, resolved against the data. */
   readonly current: () => Selection;
+  /** Stops listening and writes any pending change: a closing window, or a test's end. */
+  readonly dispose: () => void;
 }
 
 const barOf = (app: AppState, collapsed: ReadonlyArray<string> = []): ReadonlyArray<BarHost> =>
@@ -188,6 +190,31 @@ export const createNavigation = ({
   const set = (patch: Partial<NavState>) => store.setState(patch);
 
   let lastSection: SettingsSection = "appearance";
+  // The page waiting for a Workspace: only the newest ask may fill it or close it.
+  const asks = createLatest<"pane">();
+
+  /** Fills the pending page with the Host's Workspace (or its home) once one arrives. */
+  const awaitWorkspace = (hostKey: string, pane: "new-session" | "new-schedule") => {
+    if (ensureWorkspace === undefined) return;
+
+    void asks
+      .run("pane", () => ensureWorkspace(hostKey))
+      .then(
+        Option.map((id) => {
+          const nav = store.getState();
+
+          if (nav.pane !== pane || nav.hostKey !== hostKey) return;
+
+          set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
+        })
+      );
+  };
+
+  /** Any move but to New session or New schedule abandons the page and its pending ask. */
+  const leavePage = (patch: Partial<NavState>) => {
+    asks.cancel("pane");
+    set({ ...patch, pane: "session" });
+  };
 
   let cache: { nav: NavState; app: AppState; selection: Selection } | null = null;
 
@@ -229,14 +256,13 @@ export const createNavigation = ({
   };
 
   const selectWorkspace = ({ hostKey, workspaceId }: WorkspaceTarget, inputAt?: number) => {
-    set({
+    leavePage({
       lastSession: remembered(),
       recent: withRecent(store.getState().recent, recentKey("workspace", hostKey, workspaceId)),
       hostKey,
       workspaceId,
       sessionId: null,
       shared: null,
-      pane: "session",
       // Edit, Data, Traces and the rest follow the Workspace: choosing another one keeps them open.
       mode: keepsMode(store.getState().mode),
       settings: null,
@@ -245,13 +271,12 @@ export const createNavigation = ({
   };
 
   const selectHost = (hostKey: string, inputAt?: number) => {
-    set({
+    leavePage({
       lastSession: remembered(),
       hostKey,
       workspaceId: null,
       sessionId: null,
       shared: null,
-      pane: "session",
       settings: null,
     });
     timeSwitch(inputAt);
@@ -272,16 +297,9 @@ export const createNavigation = ({
       newSessionAsks: store.getState().newSessionAsks + 1,
     });
 
-    if (shown || ensureWorkspace === undefined) return;
-
     // The stage shows the setup, busy, until the Host's Workspace (or its home) arrives.
-    void ensureWorkspace(hostKey).then((id) => {
-      const nav = store.getState();
-
-      if (nav.pane !== "new-session" || nav.hostKey !== hostKey) return;
-
-      set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
-    });
+    if (shown) asks.cancel("pane");
+    else awaitWorkspace(hostKey, "new-session");
   };
 
   const openSchedules = (hostKey: string, workspaceId: WorkspaceId | null = null) => {
@@ -297,15 +315,8 @@ export const createNavigation = ({
       sessionId: null,
     });
 
-    if (shown || ensureWorkspace === undefined) return;
-
-    void ensureWorkspace(hostKey).then((id) => {
-      const nav = store.getState();
-
-      if (nav.pane !== "new-schedule" || nav.hostKey !== hostKey) return;
-
-      set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
-    });
+    if (shown) asks.cancel("pane");
+    else awaitWorkspace(hostKey, "new-schedule");
   };
 
   const exists = (hostKey: string, sessionId: SessionId, archived: boolean) => {
@@ -323,17 +334,14 @@ export const createNavigation = ({
   };
 
   const shown = (): Page | undefined => {
-    const { hostKey, sessionId, pane, settings, mode, shared } = current();
+    const stage = stageOf(current());
 
-    if (settings !== null) return undefined;
+    if (Stage.$is("Review")(stage))
+      return { kind: "review", subject: reviewRoute.getState().subject };
 
-    if (shared !== null && mode === "orchestrate") return { kind: "session", ...shared };
+    const viewed = viewedOf(stage);
 
-    if (mode === "review") return { kind: "review", subject: reviewRoute.getState().subject };
-
-    return mode === "orchestrate" && pane === "session" && hostKey !== null && sessionId !== null
-      ? { kind: "session", hostKey, sessionId }
-      : undefined;
+    return viewed === null ? undefined : { kind: "session", ...viewed };
   };
 
   const pages = createPages({
@@ -347,7 +355,7 @@ export const createNavigation = ({
       }
 
       reviewRoute.setState({ subject: page.subject });
-      set({ mode: "review", settings: null });
+      leavePage({ mode: "review", settings: null, shared: null });
     },
   });
 
@@ -355,17 +363,24 @@ export const createNavigation = ({
   const backForward = (): BackForward | null =>
     current().mode === "edit" ? editPlaces.current : pages;
 
+  /** Closing an overlay closes it only if it is the one open. */
+  const toggle = (open: boolean, overlay: Overlay) => {
+    if (open) set({ overlay });
+    else if (Overlay.$is(overlay._tag)(store.getState().overlay)) set({ overlay: NO_OVERLAY });
+  };
+
   const actions: ShellActions = {
-    setMode: (mode) => set({ mode, settings: null }),
+    // Another mode abandons New session; Orchestrate again (or from Settings) keeps it.
+    setMode: (mode) =>
+      mode === "orchestrate" ? set({ mode, settings: null }) : leavePage({ mode, settings: null }),
     selectSession: ({ hostKey, sessionId }) => {
       const entry = app.getState().hostModels[hostKey]?.sessions.get(sessionId);
 
       // Another person's session opens in the pane; your Host and Workspace stay chosen.
       if (app.getState().sharedHosts.some((h) => h.key === hostKey)) {
-        set({
+        leavePage({
           recent: withRecent(store.getState().recent, recentKey("session", hostKey, sessionId)),
           shared: { hostKey, sessionId },
-          pane: "session",
           mode: "orchestrate",
           settings: null,
         });
@@ -373,13 +388,12 @@ export const createNavigation = ({
         return;
       }
 
-      set({
+      leavePage({
         shared: null,
         recent: withRecent(store.getState().recent, recentKey("session", hostKey, sessionId)),
         hostKey,
         sessionId,
         workspaceId: entry?.session.workspaceId ?? store.getState().workspaceId,
-        pane: "session",
         mode: "orchestrate",
         settings: null,
       });
@@ -404,30 +418,28 @@ export const createNavigation = ({
       if (host !== undefined) selectHost(host.host.key, inputAt);
     },
     showSidebar: (sidebar) => set({ sidebar }),
-    // One shell overlay at a time: opening one closes the others.
-    openJump: () => set({ ...NO_OVERLAY, jumpOpen: true }),
-    setJumpOpen: (jumpOpen) => set(jumpOpen ? { ...NO_OVERLAY, jumpOpen } : { jumpOpen }),
-    setPaletteOpen: (paletteOpen) =>
-      set(paletteOpen ? { ...NO_OVERLAY, paletteOpen } : { paletteOpen }),
-    setHelpOpen: (helpOpen) => set(helpOpen ? { ...NO_OVERLAY, helpOpen } : { helpOpen }),
-    openFolder: (hostKey = null) => set({ ...NO_OVERLAY, folder: { hostKey } }),
-    closeFolder: () => set({ folder: null }),
+    // One shell overlay at a time: opening one replaces the other.
+    openJump: () => set({ overlay: Overlay.Jump() }),
+    setJumpOpen: (open) => toggle(open, Overlay.Jump()),
+    setPaletteOpen: (open) => toggle(open, Overlay.Palette()),
+    setHelpOpen: (open) => toggle(open, Overlay.Help()),
+    openFolder: (hostKey = null) => set({ overlay: Overlay.Folder({ hostKey }) }),
+    closeFolder: () => toggle(false, Overlay.Folder({ hostKey: null })),
     closeOverlay: () => {
-      const { jumpOpen, paletteOpen, helpOpen, folder } = store.getState();
-
-      if (!jumpOpen && !paletteOpen && !helpOpen && folder === null) return false;
-      set(NO_OVERLAY);
+      if (Overlay.$is("None")(store.getState().overlay)) return false;
+      set({ overlay: NO_OVERLAY });
 
       return true;
     },
     startNewSession: () => {
       const { hostKey, workspaceId } = current();
 
-      if (hostKey === null) set({ pane: "new-session", mode: "orchestrate", settings: null });
-      else startNewSessionIn(hostKey, workspaceId);
+      if (hostKey !== null) return startNewSessionIn(hostKey, workspaceId);
+      asks.cancel("pane");
+      set({ pane: "new-session", mode: "orchestrate", settings: null, shared: null });
     },
     startNewSessionIn,
-    closeNewSession: () => set({ pane: "session" }),
+    closeNewSession: () => leavePage({}),
     openSchedules,
     toggleFolded: (key, open) => set({ folded: { ...store.getState().folded, [key]: !open } }),
     toggleHostCollapsed: (hostKey) => {
@@ -444,8 +456,7 @@ export const createNavigation = ({
       lastSection = section ?? lastSection;
       set({
         settings: { section: lastSection, adding: options?.adding ?? false },
-        jumpOpen: false,
-        paletteOpen: false,
+        overlay: NO_OVERLAY,
       });
     },
     closeSettings: () => set({ settings: null }),
@@ -469,7 +480,7 @@ export const createNavigation = ({
     if (next !== previous && state.hosts.length > 0) set({ topBar: next });
   };
 
-  app.subscribe((state, prev) => {
+  const offApp = app.subscribe((state, prev) => {
     if (state.hosts !== prev.hosts || state.hostModels !== prev.hostModels) {
       updateTopBar(state);
       // A session chosen before it arrived is shown once it does.
@@ -477,23 +488,33 @@ export const createNavigation = ({
     }
   });
 
-  store.subscribe(pages.record);
-  reviewRoute.subscribe(pages.record);
+  const offPages = store.subscribe(pages.record);
+  const offReview = reviewRoute.subscribe(pages.record);
 
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  store.subscribe(() => {
-    if (timer !== null) return;
-    timer = setTimeout(() => {
-      timer = null;
+  const persist = () => {
+    timer = null;
 
-      try {
-        storage?.setItem(STORAGE_KEY, JSON.stringify(persistable(store.getState())));
-      } catch {
-        // Storage can be unavailable; navigation then lasts for this session only.
-      }
-    }, 300);
+    try {
+      storage?.setItem(STORAGE_KEY, JSON.stringify(persistable(store.getState())));
+    } catch {
+      // Storage can be unavailable; navigation then lasts for this session only.
+    }
+  };
+
+  const offPersist = store.subscribe(() => {
+    if (timer === null) timer = setTimeout(persist, 300);
   });
+
+  const dispose = () => {
+    for (const off of [offApp, offPages, offReview, offPersist]) off();
+    asks.cancel("pane");
+
+    if (timer === null) return;
+    clearTimeout(timer);
+    persist();
+  };
 
   // Moving around is a user action (features/selfTraces/actions.ts); what it loads joins its Span.
   const traced: ShellActions = {
@@ -506,5 +527,5 @@ export const createNavigation = ({
     forward: tracedAction("nav.forward", "Forward", actions.forward),
   };
 
-  return { store, actions: traced, current };
+  return { store, actions: traced, current, dispose };
 };

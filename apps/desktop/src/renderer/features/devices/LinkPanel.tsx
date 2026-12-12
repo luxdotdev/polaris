@@ -4,19 +4,15 @@
  */
 import { SettingsButton, SettingsWell } from "@polaris/ui";
 import { Match } from "effect";
-import { useEffect, useRef, useState } from "react";
-import type { IpcError } from "../../../shared/api.ts";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import type { LinkOfferView } from "../../../shared/linkedDevicesContract.ts";
 import { useNow } from "../../shell/useNow.ts";
 import { polaris } from "../bridge.ts";
 import { QrCode } from "../extensions/ui/QrCode.tsx";
+import { createLink, type LinkPanelState, type OpenLink } from "./link.ts";
 import { names, timeLeft } from "./model.ts";
 
-export type LinkPanelState =
-  | { readonly kind: "closed" }
-  | { readonly kind: "starting" }
-  | { readonly kind: "waiting"; readonly offer: LinkOfferView }
-  | { readonly kind: "ended"; readonly line: string };
+export type { LinkPanelState } from "./link.ts";
 
 /** Copies through the main process, which clears the clipboard after a minute. */
 const CopyLink = ({ link }: { readonly link: string }) => {
@@ -89,96 +85,132 @@ const Waiting = ({
   );
 };
 
-const endedLine = (error: IpcError) =>
-  error.code === "NoRelayHost" ? error.message : `The link ended: ${error.message}`;
-
-/** The link's state, and starting and closing it; a late answer after Cancel is dropped. */
+/**
+ * The link's panel for this page: a link still open when the page goes is cancelled (V-339).
+ * `onLinked` is taken once: pass a stable callback (the page's reload).
+ */
 export const useLink = (onLinked: () => void) => {
-  const [panel, setPanel] = useState<LinkPanelState>({ kind: "closed" });
-  // Each start gets a number; a cancelled one's late answer is dropped.
-  const attempt = useRef(0);
-  // The link still open on its Host: Cancel and leaving the page end it there too.
-  const open = useRef<{ readonly hostKey: string; readonly linkId: string } | null>(null);
-
-  const cancelOpen = () => {
-    const link = open.current;
-    open.current = null;
-
-    if (link !== null) void polaris().request("devices.cancelLink", link);
-  };
-
-  useEffect(
-    () => () => {
-      attempt.current += 1;
-      cancelOpen();
-    },
-    []
+  const [link] = useState(() =>
+    createLink({
+      startLink: () => polaris().request("devices.startLink", {}),
+      finishLink: (offer) =>
+        polaris().request("devices.finishLink", {
+          hostKey: offer.hostKey,
+          linkId: offer.linkId,
+          shareTo: offer.shareTo,
+        }),
+      cancelLink: ({ hostKey, linkId }) =>
+        polaris().request("devices.cancelLink", { hostKey, linkId }),
+      linked: onLinked,
+    })
   );
 
-  const start = async () => {
-    const mine = ++attempt.current;
-    cancelOpen();
-    setPanel({ kind: "starting" });
+  useEffect(() => () => link.send({ type: "leave" }), [link]);
 
-    const offered = await polaris().request("devices.startLink", {});
+  const state = useSyncExternalStore(link.subscribe, link.get);
 
-    if (mine !== attempt.current) return;
-
-    if (!offered.ok) return setPanel({ kind: "ended", line: endedLine(offered.error) });
-
-    const offer = offered.value;
-    open.current = { hostKey: offer.hostKey, linkId: offer.linkId };
-    setPanel({ kind: "waiting", offer });
-
-    const linked = await polaris().request("devices.finishLink", {
-      hostKey: offer.hostKey,
-      linkId: offer.linkId,
-      shareTo: offer.shareTo,
-    });
-
-    if (mine !== attempt.current) return;
-    open.current = null;
-
-    if (!linked.ok) return setPanel({ kind: "ended", line: endedLine(linked.error) });
-
-    setPanel({ kind: "closed" });
-    onLinked();
+  return {
+    panel: state.panel,
+    start: () => link.send({ type: "start" }),
+    close: () => link.send({ type: "cancel" }),
+    retry: () => link.send({ type: "retry" }),
+    dismiss: () => link.send({ type: "dismiss", now: Date.now() }),
   };
-
-  const close = () => {
-    attempt.current += 1;
-    cancelOpen();
-    setPanel({ kind: "closed" });
-  };
-
-  return { panel, start: () => void start(), close };
 };
+
+/** A cancel the Host hasn't confirmed: the link still works until it expires, so Retry stays. */
+const CancelFailed = ({
+  link,
+  message,
+  labelOf,
+  onRetry,
+  onDismiss,
+}: {
+  readonly link: OpenLink;
+  readonly message: string;
+  readonly labelOf: (key: string) => string;
+  readonly onRetry: () => void;
+  readonly onDismiss: () => void;
+}) => {
+  const now = useNow(1000);
+  const expired = Date.parse(link.expiresAt) <= now;
+
+  return (
+    <SettingsWell rows={false} className="px-panel flex items-center justify-between gap-3 py-3">
+      <p className="text-caption text-text-subtle" role="status">
+        {expired
+          ? "The link expired before it could be cancelled."
+          : `Couldn't cancel the link on ${labelOf(link.hostKey)}: ${message}. It still works · ${timeLeft(link.expiresAt, now)}. Polaris keeps trying.`}
+      </p>
+      {expired ? (
+        <SettingsButton variant="ghost" onClick={onDismiss}>
+          Close
+        </SettingsButton>
+      ) : (
+        <SettingsButton variant="ghost" onClick={onRetry}>
+          Retry
+        </SettingsButton>
+      )}
+    </SettingsWell>
+  );
+};
+
+const Line = ({ text, action }: { readonly text: string; readonly action?: ReactNode }) => (
+  <SettingsWell rows={false} className="px-panel flex items-center justify-between gap-3 py-3">
+    <p className="text-caption text-text-subtle" role="status">
+      {text}
+    </p>
+    {action}
+  </SettingsWell>
+);
 
 /** The link's well while it opens, waits, or after it ended; nothing while closed. */
 export const LinkPanel = ({
   panel,
   labelOf,
   onCancel,
+  onRetry,
+  onDismiss,
 }: {
   readonly panel: LinkPanelState;
   readonly labelOf: (key: string) => string;
   readonly onCancel: () => void;
+  readonly onRetry: () => void;
+  readonly onDismiss: () => void;
 }) =>
   Match.value(panel).pipe(
     Match.discriminatorsExhaustive("kind")({
       closed: () => null,
       starting: () => (
-        <SettingsWell rows={false} className="px-panel py-3">
-          <p className="text-caption text-text-subtle" role="status">
-            Opening a link…
-          </p>
-        </SettingsWell>
+        <Line
+          text="Opening a link…"
+          action={
+            <SettingsButton variant="ghost" onClick={onCancel}>
+              Cancel
+            </SettingsButton>
+          }
+        />
       ),
       waiting: ({ offer }) => <Waiting offer={offer} labelOf={labelOf} onCancel={onCancel} />,
+      cancelling: () => <Line text="Cancelling the link…" />,
+      cancelFailed: ({ link, message }) => (
+        <CancelFailed
+          link={link}
+          message={message}
+          labelOf={labelOf}
+          onRetry={onRetry}
+          onDismiss={onDismiss}
+        />
+      ),
       ended: ({ line }) => (
-        <SettingsWell rows={false} className="px-panel py-3">
-          <p className="text-caption text-text-subtle">{line}</p>
-        </SettingsWell>
+        <Line
+          text={line}
+          action={
+            <SettingsButton variant="ghost" onClick={onDismiss}>
+              Close
+            </SettingsButton>
+          }
+        />
       ),
     })
   );

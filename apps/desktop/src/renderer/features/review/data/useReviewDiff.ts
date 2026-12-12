@@ -107,6 +107,8 @@ export const parseOne = async (bytes: Uint8Array, file: ReviewFile) => {
   return parsed;
 };
 
+const LOADING: ReviewDiff = { kind: "loading" };
+
 export const useReviewDiff = (next: DiffSource | null): ReviewDiff => {
   const [diff, setDiff] = useState<ReviewDiff>({ kind: "idle" });
   // The source changes identity with every store update; only a new key refetches.
@@ -141,5 +143,6 @@ export const useReviewDiff = (next: DiffSource | null): ReviewDiff => {
     };
   }, [source]);
 
-  return diff;
+  // Before the effect runs, a source to read is already being read: idle only without one.
+  return source !== null && diff.kind === "idle" ? LOADING : diff;
 };

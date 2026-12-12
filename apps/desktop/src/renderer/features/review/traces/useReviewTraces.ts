@@ -145,7 +145,8 @@ const useComparison = (
   }, [api, hostKey, sessionId, scope, key, supported, ended]);
 
   return useMemo(() => {
-    if (!supported || seen === null || seen.scope !== scope) return null;
+    // Nothing left to compare: an earlier answer is no longer for anything on screen.
+    if (!supported || seen === null || seen.scope !== scope || key === null) return null;
 
     return seen.key === key
       ? { answer: seen.answer, plan: seen.plan }

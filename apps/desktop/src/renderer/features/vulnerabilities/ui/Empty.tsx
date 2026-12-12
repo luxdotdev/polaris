@@ -2,8 +2,10 @@
  * No sweeps yet (Paper V5): what a sweep is, then the start card. Agents in any session can
  * record a Vulnerability without one.
  */
+import { useEffect } from "react";
 import { useApp } from "../../../shell/hooks.ts";
 import type { VulnerabilitiesAt } from "../model/feed.ts";
+import { forgetSettledSweepStart } from "../model/sweepStart.ts";
 import { StartSweepForm } from "./StartSweep.tsx";
 
 export const NoSweepsYet = ({
@@ -14,6 +16,11 @@ export const NoSweepsYet = ({
   readonly canAct: boolean;
 }) => {
   const name = useApp((s) => s.hostModels[at.hostKey]?.workspaces.get(at.workspaceId)?.name);
+
+  // Leaving this card, a settled start is done with; one still out keeps its reply.
+  const { hostKey, workspaceId } = at;
+
+  useEffect(() => () => forgetSettledSweepStart({ hostKey, workspaceId }), [hostKey, workspaceId]);
 
   return (
     <div className="grid flex-1 place-items-center p-6" data-testid="vulnerabilities-empty">

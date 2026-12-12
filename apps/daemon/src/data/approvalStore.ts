@@ -29,11 +29,54 @@ export const sourceKey = (source: DataSource) =>
     ? JSON.stringify([source.engine, source.path ?? ""])
     : targetKey(targetOf(source));
 
+/** Why a revoke closed the requests waiting on what it revoked. */
+export const ACCESS_REVOKED = "Access revoked";
+
 export const serverKey = (target: DataSourceApproval) =>
   JSON.stringify([target.engine, target.host, target.port, target.user]);
 
+/** A target rule names its provider branch (V-390); null on a source without one. */
 export const targetKey = (target: DataSourceApproval) =>
-  JSON.stringify([target.engine, target.host, target.port, target.database, target.user]);
+  JSON.stringify([
+    target.engine,
+    target.host,
+    target.port,
+    target.database,
+    target.user,
+    target.branch?.provider ?? null,
+    target.branch?.name ?? null,
+  ]);
+
+/** Rules keyed before V-390 named no branch: each keeps only a deny, for the source without one. */
+const upgradeBranchlessRules = (db: Database) => {
+  const old = db
+    .query<{ key: string; access: string; origin: string; locality: string | null }, []>(
+      "SELECT key,access,origin,write_locality AS locality FROM data_approval_rules WHERE json_array_length(key)=5"
+    )
+    .all();
+
+  if (old.length === 0) return;
+
+  const insert = db.query(
+    "INSERT OR IGNORE INTO data_approval_rules(key,access,writes,origin,write_locality) VALUES (?,?,'off',?,?)"
+  );
+
+  db.transaction(() => {
+    for (const row of old) {
+      // SAFETY: a five-element key was written by targetKey before V-390.
+      const key = JSON.stringify([...(JSON.parse(row.key) as unknown[]), null, null]);
+      const denied = row.access === "denied";
+      insert.run(
+        key,
+        denied ? "denied" : "needs-approval",
+        denied ? row.origin : "default",
+        row.locality
+      );
+    }
+
+    db.exec("DELETE FROM data_approval_rules WHERE json_array_length(key)=5");
+  })();
+};
 
 interface SourcePolicy {
   access: DataSource["access"];
@@ -63,6 +106,7 @@ export class ApprovalStore {
 
     if (!columns.some((column) => column.name === "write_locality"))
       db.exec("ALTER TABLE data_approval_rules ADD COLUMN write_locality TEXT");
+    upgradeBranchlessRules(db);
   }
   get cursor() {
     return this.db
@@ -87,11 +131,14 @@ export class ApprovalStore {
             const target = decodeTarget(row.target);
             Match.value(decision).pipe(
               Match.tag("Allow", (choice) => {
-                this.db
-                  .query("UPDATE data_approval_requests SET status='approved' WHERE id=?")
-                  .run(requestId);
+                // A revoke denied it while it waited: the revoke stands, and no rule follows.
+                const allowed = this.db
+                  .query(
+                    "UPDATE data_approval_requests SET status='approved' WHERE id=? AND status='pending'"
+                  )
+                  .run(requestId).changes;
 
-                if (choice.remember) {
+                if (allowed === 1 && choice.remember) {
                   this.set(
                     choice.dataScope === "server" ? serverKey(target) : targetKey(target),
                     "approved"
@@ -168,9 +215,9 @@ export class ApprovalStore {
           .run(key, serverKey(target));
         this.db
           .query(
-            "UPDATE data_approval_requests SET status='denied',reason='Access revoked' WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
+            "UPDATE data_approval_requests SET status='denied',reason=? WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
           )
-          .run(target.engine, target.host, target.port, target.user);
+          .run(ACCESS_REVOKED, target.engine, target.host, target.port, target.user);
       }
 
       if (writes !== undefined)
@@ -191,7 +238,7 @@ export class ApprovalStore {
       this.db
         .query(`UPDATE data_approval_waiters SET used=1
       WHERE request=? AND session=? AND turn=? AND used=0 AND EXISTS (
-        SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved' AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'))=?)`)
+        SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved' AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'),json_extract(target,'$.branch.provider'),json_extract(target,'$.branch.name'))=?)`)
         .run(id, session, turn, id, targetKey(targetOf(source))).changes === 1
     );
   }

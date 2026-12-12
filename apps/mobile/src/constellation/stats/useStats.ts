@@ -3,53 +3,69 @@
  * revision moves. Cost is what the Harnesses reported; the phone keeps no price table.
  */
 import { ConstellationId, type ConstellationStats } from "@polaris/protocol";
+import type { Outcome } from "@polaris/view-state";
 import { Effect } from "effect";
-import { useEffect, useState } from "react";
-import type { HostConnection } from "../../runtime/hostConnection.ts";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { HostConnection, HostStatus, LiveHost } from "../../runtime/hostConnection.ts";
 import { useLiveHost } from "../../runtime/hosts.tsx";
+import { useAfter } from "../../runtime/useAfter.ts";
+import { shownConnection } from "../feed.ts";
+import { STATS_UNAVAILABLE, statsOf, statsStore, type StatsView } from "./statsView.ts";
 
-export type StatsState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly stats: ConstellationStats }
-  | { readonly kind: "failed"; readonly message: string };
+const noSubscribe = () => () => {};
 
-/** An older Host refuses a phone `constellation.stats` (NotGranted); the Host's words when it says. */
-export const STATS_UNAVAILABLE = "This host needs a newer Polaris to share stats with your phone.";
+const NO_STATUS: Pick<HostStatus, "state" | "epoch"> = { state: "offline", epoch: 0 };
+
+const noStatus = () => NO_STATUS;
+
+const failed = (error: string): Outcome<ConstellationStats, string> => ({ ok: false, error });
+
+const useStatus = (connection: HostConnection | null): Pick<HostStatus, "state" | "epoch"> =>
+  useSyncExternalStore(
+    connection?.subscribe ?? noSubscribe,
+    connection === null ? noStatus : connection.status
+  );
+
+const readStats = (client: LiveHost["client"], constellationId: string) =>
+  Effect.runPromise(
+    client["constellation.stats"]({ constellationId: ConstellationId.make(constellationId) }).pipe(
+      Effect.map((value): Outcome<ConstellationStats, string> => ({ ok: true, value })),
+      Effect.catchTag("ConstellationRejected", (e) =>
+        Effect.succeed(failed(e.findings[0]?.message ?? STATS_UNAVAILABLE))
+      ),
+      Effect.orElseSucceed(() => failed(STATS_UNAVAILABLE))
+    )
+  );
 
 export const useConstellationStats = (
   connection: HostConnection | null,
   constellationId: string,
   revision: number,
   enabled = true
-): StatsState => {
+): StatsView => {
   const live = useLiveHost(connection);
-  const [state, setState] = useState<StatsState>({ kind: "loading" });
+  const status = useStatus(connection);
+  const away = useAfter(status.state !== "connected");
+  const epoch = live?.epoch ?? status.epoch;
+  const [store] = useState(() => statsStore({ constellationId, revision, epoch }));
+  const state = useSyncExternalStore(store.subscribe, store.get);
 
   useEffect(() => {
     if (live === null || !enabled) return;
-    let current = true;
+    const input = { constellationId, revision, epoch: live.epoch };
 
-    void Effect.runPromise(
-      live.client["constellation.stats"]({
-        constellationId: ConstellationId.make(constellationId),
-      }).pipe(
-        Effect.map((stats): StatsState => ({ kind: "ready", stats })),
-        Effect.catchTag("ConstellationRejected", (e) =>
-          Effect.succeed<StatsState>({
-            kind: "failed",
-            message: e.findings[0]?.message ?? STATS_UNAVAILABLE,
-          })
-        ),
-        Effect.orElseSucceed((): StatsState => ({ kind: "failed", message: STATS_UNAVAILABLE }))
-      )
-    ).then((next) => {
-      if (current) setState(next);
+    if (!store.asking(input)) return;
+    const ask = store.open(input);
+    let open = true;
+
+    void readStats(live.client, constellationId).then((outcome) => {
+      if (open) store.answer(ask, outcome);
     });
 
     return () => {
-      current = false;
+      open = false;
     };
-  }, [live, constellationId, revision, enabled]);
+  }, [live, enabled, constellationId, revision, store]);
 
-  return state;
+  return statsOf(state, { constellationId, revision, epoch }, shownConnection(status.state, away));
 };

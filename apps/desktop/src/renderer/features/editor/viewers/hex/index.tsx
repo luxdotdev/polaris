@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ViewerProps } from "../index.ts";
 import { acceleratorLabel, matches, parseChord } from "../../../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../../../shared/keymap.ts";
-import { COPY_LIMIT, fileSizeLabel, offsetLabel, parseOffset, ROW_BYTES } from "./model.ts";
+import { COPY_LIMIT, fileSizeLabel, parseOffset, ROW_BYTES } from "./model.ts";
+import { footerOf, footerText, useHexNote } from "./note.ts";
 import { HexRow } from "./HexRow.tsx";
 import { selectionText } from "./copy.ts";
 import { useHex } from "./useHex.ts";
@@ -33,8 +34,8 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
   const [anchor, setAnchor] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [offset, setOffset] = useState("");
-  const [message, setMessage] = useState("");
-  const [copying, setCopying] = useState(false);
+  const note = useHexNote(id);
+  const copying = note.snapshot.value === "copying";
   const offsetField = useRef<HTMLInputElement>(null);
   const copyController = useRef<AbortController | null>(null);
   const count = selected && file.size ? Math.abs(cursor - anchor) + 1 : 0;
@@ -43,6 +44,8 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
   const select = (next: number, extend: boolean) => {
     if (!file.size) return;
     const clamped = Math.max(0, Math.min(file.size - 1, next));
+    copyController.current?.abort();
+    note.select();
     setSelected(true);
     setCursor(clamped);
 
@@ -55,8 +58,8 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
     if (!count || count > COPY_LIMIT || copying) return;
     const controller = new AbortController();
     copyController.current = controller;
-    setCopying(true);
-    setMessage("");
+    const run = note.copy(text ? "text" : "hex");
+    const live = () => !controller.signal.aborted && run.current();
 
     try {
       const value = await selectionText(
@@ -67,13 +70,13 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
         controller.signal
       );
 
+      // A selection change or Escape since the click drops the copy before it reaches the clipboard.
+      if (!live()) return;
       await navigator.clipboard.writeText(value);
 
-      if (!controller.signal.aborted) setMessage(text ? "Copied as UTF-8 text" : "Copied as hex");
+      if (live()) run.copied();
     } catch {
-      if (!controller.signal.aborted) setMessage("Couldn't copy selection. Try again.");
-    } finally {
-      if (!controller.signal.aborted) setCopying(false);
+      if (live()) run.failed();
     }
   };
 
@@ -91,8 +94,9 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
 
     if (event.key === "Escape") {
       event.preventDefault();
+      copyController.current?.abort();
+      note.select();
       setSelected(false);
-      setMessage("");
 
       return;
     }
@@ -132,12 +136,12 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
             const next = parseOffset(offset, file.size);
 
             if (next === null) {
-              setMessage("Enter a byte offset within the file (decimal or 0x hex).");
+              copyController.current?.abort();
+              note.badOffset();
 
               return;
             }
 
-            setMessage("");
             select(next, false);
           }}
         >
@@ -247,13 +251,7 @@ function HexViewer({ file }: Pick<ViewerProps, "file">) {
         role="status"
         className="border-hairline text-caption text-text-subtle px-row-x py-gap border-t"
       >
-        {message ||
-          (copying
-            ? "Copying…"
-            : count === 0
-              ? "No bytes selected"
-              : `${count.toLocaleString()} ${count === 1 ? "byte" : "bytes"} selected · 0x${offsetLabel(cursor, file.size)}`)}
-        {count > COPY_LIMIT ? " · Copy up to 1 MiB at a time" : ""}
+        {footerText(footerOf({ note: note.snapshot, count, cursor }), file.size)}
       </footer>
     </div>
   );

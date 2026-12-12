@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { DEV_APP, fakeApp, host, liveDaemons, mountWith, useChoice } from "./fixtures.testing.tsx";
+import { resetTelemetry } from "./data.ts";
 import { ProductTelemetryPublisher, resetPushed } from "./hostSync.ts";
 import { TelemetryPage } from "./TelemetryPage.tsx";
 
@@ -21,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  resetTelemetry();
 });
 
 const DISMISSED = "2026-12-09T10:00:00.000Z";

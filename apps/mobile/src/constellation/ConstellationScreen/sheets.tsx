@@ -4,11 +4,13 @@
  */
 import type { ReactNode } from "react";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
+import { taskKey } from "../../duo/kept.ts";
 import { starCounts } from "../../starChart/index.ts";
 import { ClaimSheet } from "../claim.tsx";
 import type { ConstellationSource } from "../model.ts";
 import { StatsSheetContent } from "../stats/index.ts";
-import type { StatsState } from "../stats/useStats.ts";
+import type { StatsView } from "../stats/statsView.ts";
+import type { Unsent } from "../unsent.ts";
 import type { Verdicts } from "../useVerdicts.ts";
 import type { StarChartData } from "./stars.ts";
 
@@ -28,9 +30,12 @@ export interface SlotContext {
   readonly now: number;
   readonly chart: StarChartData;
   /** The screen's one `constellation.stats` read, shared with the chip and the card. */
-  readonly stats: StatsState;
+  readonly stats: StatsView;
   /** The last claim opened, kept while its sheet closes so it doesn't blank mid-slide. */
   readonly lastClaim: string | null;
+  /** Each handed claim's kept choice and answer (`claimChoices`), shared with the rail. */
+  readonly choices: ReadonlyMap<string, Unsent>;
+  readonly setChoice: (key: string, next: Unsent) => void;
 }
 
 /** A task as the chart labels it ("B3"), so the sheets name it as the stars do. */
@@ -38,17 +43,28 @@ const labelIn = (chart: StarChartData, taskId: string | null): string | undefine
   chart.tasks.find((t) => t.id === taskId)?.label;
 
 /** MX-AA: the claim sheet, from the task sheet's Review claim or the lead's claim notice. */
-export const renderClaimSheet = (context: SlotContext): ReactNode => (
-  <ClaimSheet
-    open={context.sheet?.kind === "claim"}
-    onClose={context.onClose}
-    taskId={context.lastClaim}
-    source={context.source}
-    verdicts={context.verdicts}
-    now={context.now}
-    label={labelIn(context.chart, context.lastClaim)}
-  />
-);
+export const renderClaimSheet = (context: SlotContext): ReactNode => {
+  const key =
+    context.lastClaim === null
+      ? null
+      : taskKey(context.connection.hostId, context.source.constellation.id, context.lastClaim);
+
+  return (
+    <ClaimSheet
+      open={context.sheet?.kind === "claim"}
+      onClose={context.onClose}
+      taskId={context.lastClaim}
+      source={context.source}
+      verdicts={context.verdicts}
+      now={context.now}
+      label={labelIn(context.chart, context.lastClaim)}
+      unsent={key === null ? null : (context.choices.get(key) ?? null)}
+      onUnsent={(next) => {
+        if (key !== null) context.setChoice(key, next);
+      }}
+    />
+  );
+};
 
 /** MX-AB: the stats sheet, from the stats chip. */
 export const renderStatsSheet = (context: SlotContext): ReactNode => (

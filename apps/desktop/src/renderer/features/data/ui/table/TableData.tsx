@@ -25,11 +25,18 @@ import { addLabel, useAddPlan, useAddRows } from "../../grid/useAddRows.tsx";
 import type { DataRow, DataValue } from "../../grid/value.ts";
 import type { DataSessionKey } from "../../model/store.ts";
 import { openConnectionCard } from "../connection/cardStore.ts";
-import { cancelCommit, requestCommit, runCommit, writesBlocked } from "./edits/commit.ts";
+import {
+  cancelCommit,
+  confirmCommit,
+  needsConfirm,
+  requestCommit,
+  writesBlocked,
+} from "./edits/commit.ts";
 import { ConfirmCommit } from "./edits/ConfirmCommit.tsx";
 import { Conflicts } from "./edits/Conflicts.tsx";
 import { changesLabel, countStaged } from "./edits/staged.ts";
 import { CommitError, StagedBar } from "./edits/StagedBar.tsx";
+import { ConfirmView, confirmOf, Footer } from "./edits/views.ts";
 import { discardEdits, dropEdit, overwriteEdit, restoreEdits } from "./edits/store.ts";
 import type { useTableEdits } from "./edits/useTableEdits.ts";
 import { RowsFooter } from "./body.ts";
@@ -92,6 +99,8 @@ export interface TableDataProps {
   /** What the rows are, for ⌘L: the table, and its filter when there is one. */
   readonly from: string;
   readonly columns: ReadonlyArray<GridColumn>;
+  /** What the rows are (the tab and its filter); a new one closes the grid's inspector and editor. */
+  readonly subject: string | null;
   readonly pages: Pages;
   /** The footer the body decided (body.ts), which also says when "No rows" shows. */
   readonly footer: RowsFooter;
@@ -120,11 +129,12 @@ export const TableData = (props: TableDataProps) => {
   const plan = useAddPlan(at, rows.length === 0 ? null : { source, from, columns, rows });
   const addChosen = () => add({ source, from, columns, rows });
   const target = edit.target;
-  const commit = () => (target === null ? undefined : requestCommit(api, target));
-  const staged = edit.sorted.changed.length > 0 ? 0 : edit.sorted.send.size;
-  const latest = useRef({ addChosen, count: plan.rows, commit, staged });
+  const commit = () => (target === null ? undefined : void requestCommit(api, target));
+  const staged = Footer.$is("Staged")(edit.footer) ? edit.footer : null;
+  const commits = staged !== null && staged.hold === null;
+  const latest = useRef({ addChosen, count: plan.rows, commit, commits });
 
-  latest.current = { addChosen, count: plan.rows, commit, staged };
+  latest.current = { addChosen, count: plan.rows, commit, commits };
 
   useEffect(() => {
     return commands.register({
@@ -134,7 +144,7 @@ export const TableData = (props: TableDataProps) => {
       },
       "data.commitEdits": {
         run: () => latest.current.commit(),
-        enabled: () => latest.current.staged > 0,
+        enabled: () => latest.current.commits,
       },
     });
   }, [commands]);
@@ -144,6 +154,17 @@ export const TableData = (props: TableDataProps) => {
     (): GridEditing => ({ ...edit.editing, onCommit: () => latest.current.commit() }),
     [edit.editing]
   );
+
+  // What would be sent now decides the confirm: rows leaving the view can take it below two.
+  const asks = target !== null && needsConfirm(target.source, { cells: edit.sorted.send });
+  const confirm = confirmOf(edit.commit.status, asks);
+  const lost = ConfirmView.$is("Lost")(confirm);
+  const { tabId } = edit;
+
+  // A confirm that no longer asks for one is cancelled, so it never reopens by itself.
+  useEffect(() => {
+    if (lost) cancelCommit(at, tabId);
+  }, [lost, at, tabId]);
 
   const csv = () => toCsv(columns, picked.length > 0 ? chosen() : shown);
 
@@ -168,6 +189,7 @@ export const TableData = (props: TableDataProps) => {
     <>
       <DataGrid
         label={from}
+        subject={props.subject}
         columns={columns}
         rows={shown}
         isStaged={edit.isStaged}
@@ -190,11 +212,11 @@ export const TableData = (props: TableDataProps) => {
       <Conflicts
         sorted={edit.sorted}
         keyNames={edit.keyNames}
-        disabled={edit.edits.commit.status === "committing"}
+        disabled={staged?.committing ?? false}
         onOverwrite={(cells) => overwriteEdit(at, edit.tabId, cells)}
         onDrop={(ids) => dropEdit(at, edit.tabId, ids)}
       />
-      <CommitError edits={edit.edits} keyNames={edit.keyNames} />
+      <CommitError footer={edit.footer} keyNames={edit.keyNames} />
       <footer
         data-testid="data-table-footer"
         className="border-hairline text-caption text-text-subtle flex h-11 shrink-0 items-center gap-3 border-t px-3.5"
@@ -203,9 +225,7 @@ export const TableData = (props: TableDataProps) => {
           <Count pages={pages} footer={props.footer} onRetry={props.onRetry} />
         </span>
         <StagedBar
-          edits={edit.edits}
-          sorted={edit.sorted}
-          readOnly={edit.readOnly}
+          footer={edit.footer}
           onConnection={blockedByWrites ? openConnectionCard : null}
           onDiscard={discard}
           onCommit={commit}
@@ -230,15 +250,15 @@ export const TableData = (props: TableDataProps) => {
           buttonSize="default"
         />
       </footer>
-      {target === null || target.source.locality !== "remote" ? null : (
+      {target === null ? null : (
         <ConfirmCommit
-          open={edit.edits.commit.status === "confirming"}
+          open={ConfirmView.$is("Shown")(confirm)}
           source={target.source}
           table={target.table.name}
           primaryKey={target.primaryKey}
           staged={{ cells: edit.sorted.send }}
           onCancel={() => cancelCommit(at, edit.tabId)}
-          onConfirm={() => void runCommit(api, target)}
+          onConfirm={() => void confirmCommit(api, target)}
         />
       )}
     </>

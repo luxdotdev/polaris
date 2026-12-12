@@ -1,11 +1,13 @@
 import "../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../app/slots.tsx";
-import { WorkspaceId } from "@polaris/protocol";
+import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { dismiss, restoreDismissed } from "../features/needs-you/dismissed.ts";
+import { inboxKey } from "../features/needs-you/index.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
@@ -15,7 +17,11 @@ import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
 import { TopBar } from "./TopBar.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // A test that dismisses must not leave later ones calm.
+  restoreDismissed();
+});
 
 const page = () => within(document.body);
 
@@ -49,7 +55,7 @@ const mount = (local = workspaces("local", 2)) => {
     </AppProvider>
   );
 
-  return { navigation };
+  return { navigation, store };
 };
 
 /** Each Workspace chip's name and its ⌃N, in bar order (Host names are `data-host` buttons). */
@@ -137,4 +143,72 @@ test("a Workspace whose folder is gone says so on its chip and in its menu", asy
   expect(within(menu).getByRole("menuitem", { name: /Hide/ }).getAttribute("aria-disabled")).toBe(
     null
   );
+});
+
+test("a collapsed Host that needs attention shows its chips again, with their ⌃N (16-2)", () => {
+  const { navigation, store } = mount();
+
+  act(() => {
+    fireEvent.click(page().getByRole("button", { expanded: true, name: /studio/ }));
+  });
+  act(() => store.setState({ hosts: [hostView("local"), hostView("studio", "needs-attention")] }));
+
+  expect(chipText()).toEqual([
+    `studio0${shortcutLabel(0)}`,
+    `studio1${shortcutLabel(1)}`,
+    `local0${shortcutLabel(2)}`,
+    `local1${shortcutLabel(3)}`,
+  ]);
+  act(() => navigation.actions.selectShortcut(1));
+  expect(String(navigation.current().workspaceId)).toBe("studio1");
+
+  // Connected again, the Host is collapsed as the user left it, keeping the open chip.
+  act(() => store.setState({ hosts: [hostView("local"), hostView("studio")] }));
+  expect(chipText()).toEqual(["studio1", `local0${shortcutLabel(0)}`, `local1${shortcutLabel(1)}`]);
+});
+
+test("the chips of a Host that needs attention are dimmed, as an unreachable one's are (16-2)", () => {
+  const { store } = mount();
+
+  act(() => store.setState({ hosts: [hostView("local"), hostView("studio", "needs-attention")] }));
+
+  const chip = page().getByText("studio0").closest("button");
+
+  expect(chip?.className).toContain("opacity-(--opacity-dimmed)");
+});
+
+test("a collapsed Host with only a peeking hidden Workspace shows that chip, never a fold of 0 (LA-H3)", () => {
+  const { navigation } = mount([
+    { id: "local9", hidden: true, sessions: [{ id: "s", state: "needs-you" }] },
+  ]);
+
+  act(() => navigation.store.setState({ collapsedHosts: ["local"] }));
+
+  expect(page().queryByTestId("collapsed-local")).toBeNull();
+  expect(chipText().some((text) => text.startsWith("local9"))).toBe(true);
+});
+
+test("a Failed session dismissed here leaves its chip calm, as its row is (LA-M1)", () => {
+  const { store } = mount([{ id: "local0", sessions: [{ id: "f", state: "failed" }] }]);
+  const entry = store.getState().hostModels.local?.sessions.get(SessionId.make("f"));
+
+  if (entry === undefined) throw new Error("fixture has no session");
+  const bar = () => page().getByRole("navigation", { name: "Workspaces" });
+
+  expect(bar().querySelector('[data-state="failed"]')).not.toBeNull();
+  act(() =>
+    dismiss([
+      {
+        key: inboxKey("local", entry.session.id),
+        entry,
+        kind: "failed",
+        hostKey: "local",
+        hostLabel: "local",
+        workspace: "local0",
+        branch: null,
+      },
+    ])
+  );
+
+  expect(bar().querySelector('[data-state="failed"]')).toBeNull();
 });

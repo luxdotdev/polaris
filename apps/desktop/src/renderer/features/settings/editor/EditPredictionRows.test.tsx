@@ -7,8 +7,9 @@ import {
   predictionPreferenceView,
 } from "../../../../shared/predictionPlacement.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { predictionStore } from "../../editor/prediction/store.ts";
+import { predictionStore, resetPredictionStore } from "../../editor/prediction/store.ts";
 import { ClearHistoryRow, EditPredictionRows } from "./EditPredictionRows.tsx";
 
 const host = (key: string, kind: HostView["kind"]): HostView => {
@@ -30,18 +31,21 @@ beforeEach(() => {
     value: predictionPreferenceView(input.preferences),
   }));
   fake.answerOk("prediction.enabled.set", { enabled: true, configured: true });
+  resetPredictionStore();
   predictionStore.setState({
     loaded: true,
     enabled: true,
     preferences: {
       local: { ...DEFAULT_PREDICTION_PREFERENCES, disabledLanguages: ["python", "yaml"] },
+      studio: { ...DEFAULT_PREDICTION_PREFERENCES, disabledLanguages: ["python", "yaml"] },
     },
   });
 });
 
 afterEach(() => {
   cleanup();
-  predictionStore.setState({ preferences: {}, loaded: false });
+  standInBridge(null);
+  resetPredictionStore();
 });
 
 test("Display and Aggressiveness are written to every Host, so each editor reads the same", async () => {
@@ -95,4 +99,24 @@ test("Clear history asks main to erase the outcome log and says so once it has",
   fake.refuse("prediction.outcomes.clear", { code: "Unavailable", message: "no log" });
   await act(async () => fireEvent.click(page.getByRole("button", { name: "Clear history" })));
   await waitFor(() => expect(page.getByRole("alert").textContent).toBe("Couldn't clear it"));
+});
+
+test("a Host whose preferences haven't arrived is never written with the defaults", async () => {
+  predictionStore.setState({
+    preferences: { local: { ...DEFAULT_PREDICTION_PREFERENCES, placement: "client" } },
+  });
+  const page = render(<EditPredictionRows hosts={hosts} onError={() => undefined} />);
+
+  await act(async () => fireEvent.click(page.getByRole("radio", { name: "Subtle" })));
+  await waitFor(() => expect(fake.sent("prediction.settings.set")).toHaveLength(1));
+  expect(fake.sent("prediction.settings.set").map((input) => input.hostKey)).toEqual(["local"]);
+});
+
+test("until this machine's preferences arrive the rows can't be changed", async () => {
+  predictionStore.setState({ preferences: {} });
+  const page = render(<EditPredictionRows hosts={hosts} onError={() => undefined} />);
+
+  await act(async () => fireEvent.click(page.getByRole("radio", { name: "Subtle" })));
+  expect(fake.sent("prediction.settings.set")).toEqual([]);
+  expect(page.getByRole("radio", { name: "Subtle" }).hasAttribute("disabled")).toBe(true);
 });

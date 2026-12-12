@@ -37,7 +37,7 @@ import {
 } from "../state.ts";
 import { reopened, typedStep } from "../model/question.ts";
 import type { OutboxActions } from "../outbox.ts";
-import { askFromComposer, showAside } from "../aside/index.ts";
+import { askFromComposer, showAside, useAsideView } from "../aside/index.ts";
 import { sendRoute } from "../model/sendRoute.ts";
 import {
   asideQuestion,
@@ -69,6 +69,7 @@ import { ComposerEscape, escapeOf } from "./composerKeys.ts";
 import { deleteSchedule } from "../../schedule/data/api.ts";
 import { useSchedules } from "../../schedule/data/feed.ts";
 import { scheduledNotice } from "../model/scheduledTurns.ts";
+import { useAway } from "./subagentLive.ts";
 
 export interface SessionComposerProps {
   readonly hostKey: string;
@@ -140,6 +141,7 @@ const latestFanOut = (turns: SessionModel["turns"]) => {
 export const SessionComposer = (props: SessionComposerProps) => {
   const { hostKey, uiKey, harness, session, model } = props;
   const host = useHost(hostKey);
+  const asideComposer = useAsideView(hostKey, session.id).view.composer;
   const ui = useSessionUi(uiKey);
   const lead = useLeadConstellation(hostKey, session.id) !== null;
   const worker = useWorkerAttempt(hostKey, session.id) !== null;
@@ -328,7 +330,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
     void askFromComposer(
       { hostKey, sessionId: session.id, hostLabel: host?.label ?? "this host" },
       question,
-      hasCapability(host, "session.asides")
+      asideComposer
     ).then((ok) => {
       if (ok) patchSessionUi(uiKey, ({ draft }) => ({ draft: draft === kept ? "" : draft }));
     });
@@ -383,7 +385,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   const scheduled = scheduledNotice(schedules, session.id, new Date(usage.now));
   const roster = subagentRoster(model.turns);
-  const picker = useSubagentPicker(uiKey, roster, harness);
+  const picker = useSubagentPicker(uiKey, roster, harness, useAway(hostKey));
 
   const fanned = fanOut({
     turn: latestFanOut(model.turns),

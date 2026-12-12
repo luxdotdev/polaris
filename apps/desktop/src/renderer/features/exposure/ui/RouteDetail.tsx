@@ -14,8 +14,9 @@ export interface DetailProps {
   readonly route: ExposureRoute;
   readonly host: string;
   readonly vulnerability: Vulnerability | null;
-  /** Null while probing is off: the Host is away, or the Service has no origin. */
+  /** Null unless a probe can go now. */
   readonly onProbe: (() => void) | null;
+  /** A probe of this Service is out: the button stays, disabled. */
   readonly probing: boolean;
   readonly onOpenHandler: () => void;
   readonly onOpenSend: ((sendId: string) => void) | null;
@@ -56,8 +57,8 @@ const Probe = ({ props }: { readonly props: DetailProps }) => {
   const probe = route.probe;
 
   const again =
-    props.onProbe === null || !isRead(route) ? null : (
-      <Button size="sm" onClick={props.onProbe} disabled={props.probing}>
+    (props.onProbe === null && !props.probing) || !isRead(route) ? null : (
+      <Button size="sm" onClick={props.onProbe ?? undefined} disabled={props.onProbe === null}>
         {props.probing ? "Probing…" : probe === null ? "Probe this service" : "Probe again"}
       </Button>
     );

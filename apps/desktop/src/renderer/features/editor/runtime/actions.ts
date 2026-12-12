@@ -18,6 +18,7 @@ import {
   openTab,
   pinTab,
   renameTab,
+  showing,
   type TabSet,
 } from "../model/tabs.ts";
 import { fileKey, readTabs, workspaceKey, writeTabs } from "../model/drafts.ts";
@@ -78,6 +79,14 @@ const setTabs = (key: string, update: (set: TabSet) => TabSet) =>
     // Unchanged tabs keep their object, so typing doesn't wake the tab strip or the tabs' save.
 
     return { tabs: { ...s.tabs, [key]: after } };
+  });
+
+/** A change that shows a file (an open, a pick, a cycle); a no-op change shows nothing. */
+const showTabs = (key: string, update: (set: TabSet) => TabSet) =>
+  setTabs(key, (set) => {
+    const next = update(set);
+
+    return next === set ? set : showing(next);
   });
 
 const followDocument = (set: TabSet, path: string, hostKey: string) => {
@@ -232,7 +241,7 @@ const openFileNow = (request: OpenFileRequest) => {
   const root = roots.get(ws);
   const path = resolve(root, request.path);
 
-  setTabs(ws, (set) => {
+  showTabs(ws, (set) => {
     const opened = openTab(set, path, request.preview ?? false);
     const next = languageFor(path) === "markdown" ? followDocument(opened, path, hostKey) : opened;
 
@@ -254,7 +263,7 @@ const openFileNow = (request: OpenFileRequest) => {
 };
 
 export const activateTab = (hostKey: string, workspaceId: string, id: string) =>
-  setTabs(workspaceKey(hostKey, workspaceId), (set) => {
+  showTabs(workspaceKey(hostKey, workspaceId), (set) => {
     const next = activateInSet(set, id);
 
     return next.activeView !== "markdown" &&
@@ -271,7 +280,7 @@ export const openMarkdownPreview = (hostKey: string, workspaceId: string) => {
   if (set.active === null || languageFor(set.active) !== "markdown") return;
   const path = set.active;
   loadTab(hostKey, workspaceId, path);
-  setTabs(ws, (current) =>
+  showTabs(ws, (current) =>
     openMarkdown(followDocument(pinTab(current, path), path, hostKey), path)
   );
 };
@@ -300,7 +309,7 @@ export const pinFile = (hostKey: string, workspaceId: string, path: string) =>
   setTabs(workspaceKey(hostKey, workspaceId), (set) => pinTab(set, path));
 
 export const cycleTabs = (hostKey: string, workspaceId: string, delta: 1 | -1) =>
-  setTabs(workspaceKey(hostKey, workspaceId), (set) => {
+  showTabs(workspaceKey(hostKey, workspaceId), (set) => {
     const next = cycleTab(set, delta);
 
     return next.activeView !== "markdown" &&

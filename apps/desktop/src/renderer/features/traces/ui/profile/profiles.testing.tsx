@@ -2,10 +2,11 @@
  * Traces' Profile slots (sidebar, trace bar, waterfall, span panel, profile panel) as TracesMode
  * lays them out, for one Agent Session, on a ProfilesApi the test can watch, end and stall.
  */
+import type { ConnectionState } from "@polaris/protocol";
 import "../../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../../app/slots.tsx";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@polaris/ui";
 import { createStore } from "zustand/vanilla";
 import type { HostView, IpcError } from "../../../../../shared/api.ts";
@@ -15,11 +16,17 @@ import { AppProvider } from "../../../../shell/hooks.ts";
 import type { AppState } from "../../../../store/store.ts";
 import { DataLayer } from "../../../data/data/hooks.tsx";
 import { fixtureDataApi } from "../../../data/preview/fixtureApi.ts";
-import { TracesLayer } from "../../data/hooks.tsx";
+import type { TracesApi } from "../../data/api.ts";
+import { TracesLayer, useTraces } from "../../data/hooks.tsx";
+import { setMainView, useMainView } from "../../model/mainView.ts";
 import { ProfilesLayer } from "../../data/profiles.tsx";
 import type { ProfileSnapshots, ProfilesApi } from "../../data/profilesApi.ts";
 import { resetRestarts } from "../../model/profile/restarts.ts";
-import { selectProfile } from "../../model/profile/store.ts";
+import {
+  selectProfile,
+  setProfileFocused,
+  setProfileMaximized,
+} from "../../model/profile/store.ts";
 import type { TracesSessionKey } from "../../model/session.ts";
 import { selectTrace, useTracesSelection } from "../../model/store.ts";
 import { fixtureAppState, HOST, host } from "../../preview/appState.ts";
@@ -31,6 +38,8 @@ import { TracesSidebar } from "../Sidebar.tsx";
 import { SpanPanel } from "../SpanPanel.tsx";
 import { TraceBar } from "../TraceBar.tsx";
 import { TraceMain } from "../TraceMain.tsx";
+import { workbenchOf, WorkbenchView } from "../workbench.ts";
+import { useProfilePlace } from "./placement.ts";
 import { ProfilePanel } from "./ProfilePanel.tsx";
 
 export const AT: TracesSessionKey = { hostKey: HOST, sessionId: FIXTURE_SESSION };
@@ -38,7 +47,7 @@ export const AT: TracesSessionKey = { hostKey: HOST, sessionId: FIXTURE_SESSION 
 export const LEDGER_PID = Number(fixturePid("ledger-api"));
 
 /** The fixture Host in another Connection State or epoch. */
-export const hostIn = (state: "connected" | "reconnecting", epoch: number): HostView => {
+export const hostIn = (state: ConnectionState, epoch: number): HostView => {
   if (host.status.state !== "connected") throw new Error("the fixture Host is connected");
   const status = { ...host.status, epoch };
 
@@ -88,18 +97,37 @@ export const watching = (inner: ProfilesApi) => {
   };
 };
 
+const PROBE = { limit: 1 } as const;
+
+/** The slots as TracesMode lays them out over the trace, through the same view. */
 const Slots = ({ at }: { readonly at: TracesSessionKey }) => {
   const props = { at, hostKey: at.hostKey, workspaceId: "ledger", ...useTracesSelection(at) };
+
+  const view = workbenchOf({
+    setup: null,
+    self: false,
+    probe: useTraces(at, PROBE),
+    traceId: props.traceId,
+    spanId: props.spanId,
+    profile: useProfilePlace(at, props.traceId),
+    view: useMainView(at),
+  });
 
   return (
     <>
       <TracesSidebar {...props} />
-      <TraceBar {...props} />
-      <TraceMain {...props} />
-      <SpanPanel {...props} />
-      {/* One slot per place, as TracesMode mounts them. */}
-      <ProfilePanel {...props} place="main" />
-      <ProfilePanel {...props} place="docked" />
+      {WorkbenchView.$match(view, {
+        Setup: () => null,
+        ProfileOverSetup: () => null,
+        Trace: ({ hidden, profile, span, none }) => (
+          <>
+            <TraceBar {...props} spanId={span} active={!hidden} />
+            <TraceMain {...props} none={none} />
+            <SpanPanel {...props} />
+            {profile === null ? null : <ProfilePanel {...props} place={profile} />}
+          </>
+        ),
+      })}
     </>
   );
 };
@@ -108,10 +136,15 @@ export const mountProfiles = ({
   profiles = fixtureProfilesApi({ owned: [LEDGER_PID] }),
   shown = host,
   scene = "traces",
+  traces = fixtureTracesApi(scene),
+  open = BIG_TRACE.id,
 }: {
   readonly profiles?: ProfilesApi;
   readonly shown?: HostView;
   readonly scene?: TracesScene;
+  readonly traces?: TracesApi;
+  /** The trace open at mount; null opens none. */
+  readonly open?: string | null;
 } = {}) => {
   const store = createStore<AppState>(() => ({ ...fixtureAppState(shown), density: "calm" }));
   const navigation = createNavigation({ app: store, storage: null });
@@ -124,7 +157,7 @@ export const mountProfiles = ({
   // The per-session stores outlive a test.
   resetRestarts();
   selectProfile(AT, null);
-  selectTrace(AT, BIG_TRACE.id);
+  selectTrace(AT, open);
 
   render(
     <AppProvider
@@ -141,7 +174,7 @@ export const mountProfiles = ({
     >
       <TooltipProvider>
         <DataLayer api={fixtureDataApi()}>
-          <TracesLayer api={fixtureTracesApi(scene)}>
+          <TracesLayer api={traces}>
             <ProfilesLayer api={profiles}>
               <Slots at={AT} />
             </ProfilesLayer>
@@ -152,6 +185,19 @@ export const mountProfiles = ({
   );
 
   return { at: AT, store, navigation, commands };
+};
+
+/** A test's teardown: unmounts, then clears the session's stores, which outlive this file. */
+export const resetProfilesTest = () => {
+  cleanup();
+  act(() => {
+    resetRestarts();
+    selectTrace(AT, null);
+    selectProfile(AT, null);
+    setProfileMaximized(AT, false);
+    setProfileFocused(AT, false);
+    setMainView(AT, "waterfall");
+  });
 };
 
 export const openProfilesTab = async () => {

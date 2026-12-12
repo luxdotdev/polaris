@@ -12,10 +12,10 @@ import {
   Popover,
   PopoverTrigger,
 } from "@polaris/ui";
-import { useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useHost } from "../../session/hooks.ts";
 import { gateModel } from "../granted.ts";
-import { listingOf } from "../listings.ts";
+import { fetchModels, listingOf } from "../listings.ts";
 import { useAvailability, useHarnessModels } from "../live.ts";
 import {
   choose,
@@ -24,10 +24,19 @@ import {
   type ModelChoice,
   type ModelData,
   modelLabel,
-  shortlist,
 } from "../model/models.ts";
+import type { AvailabilityCheck } from "../model/check.ts";
+import { modelsViewOf } from "../model/listing.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
-import { chipBadge, filterModels, offersSecurity, refusal } from "../model/security.ts";
+import {
+  isSend,
+  type Staged,
+  stagedOf,
+  type StagingEvent,
+  stagings,
+  shownOf,
+} from "../model/staging.ts";
+import { chipBadge, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
@@ -60,18 +69,11 @@ export interface HarnessChipProps {
   readonly onOpenChange?: (open: boolean) => void;
 }
 
-/** What the open card has picked but not sent yet: committed on close, dropped on Escape. */
-interface Staged {
-  readonly model: string | null;
-  readonly effort: string | null;
-  readonly serviceTier?: "default" | "priority" | null;
-}
-
-/** Whether the open card staged anything the session doesn't already have. */
-const changed = (staged: Staged, current: Staged) =>
-  staged.model !== current.model ||
-  staged.effort !== current.effort ||
-  (staged.serviceTier ?? null) !== (current.serviceTier ?? null);
+/** Whether the card's picks differ from what the session has. */
+const changed = (next: Required<Staged>, current: Required<Staged>) =>
+  next.model !== current.model ||
+  next.effort !== current.effort ||
+  next.serviceTier !== current.serviceTier;
 
 const chipLabel = (name: string, label: string, cvp: boolean, fast: boolean) =>
   [name, label, cvp ? "CVP: Defense Access" : null, fast ? "fast mode on" : null]
@@ -87,9 +89,10 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const open = props.open ?? ownOpen;
   const setOpen = props.onOpenChange ?? setOwnOpen;
   const [sheet, setSheet] = useState(false);
-  const [staged, setStaged] = useState<Staged | null>(null);
-  const cancelled = useRef(false);
+  const card = useId();
+  const staging = useSyncExternalStore(stagings.subscribe, () => stagings.get(card));
   const content = useRef<HTMLDivElement>(null);
+  // Every reader keeps the last good list through a failed refresh (06-11).
   const models = useHarnessModels(hostKey, harness);
   const { options } = useAvailability(hostKey);
   const host = useHost(hostKey);
@@ -97,10 +100,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const filterable = offersSecurity(models.models);
   const remembered = useModelFilter();
   const filter = filterable ? remembered : "all";
-  const { top, more } = shortlist(harness, filterModels(filter, models.models));
-  const shownModel = staged?.model ?? model;
-  const shownEffort = staged === null ? effort : staged.effort;
-  const shownTier = staged === null ? props.serviceTier : staged.serviceTier;
+  const current = { model, effort, serviceTier: props.serviceTier ?? null };
+  const shown = shownOf(stagedOf(staging), current);
+  const { model: shownModel, effort: shownEffort, serviceTier: shownTier } = shown;
   const selected = findModel(models.models, shownModel);
   // A Model the account can't run is never sent: its row can't be picked, nor its effort or tier.
   const listing = listingOf(models);
@@ -109,36 +111,70 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const cvp = chipBadge(findModel(models.models, model), models.access);
   const fast = harness === "codex" && props.serviceTier === "priority";
 
-  // One send per opening: what was staged, if it differs from what the session has.
-  const commit = () => {
-    const picked = models.models.find((m) => m.id === staged?.model);
+  // Each opening asks again for a listing that failed; an answered one is read from the cache.
+  useEffect(() => {
+    if (open) void fetchModels(hostKey, harness, false);
+  }, [open, hostKey, harness]);
 
-    if (
-      staged !== null &&
-      changed(staged, { model, effort, serviceTier: props.serviceTier ?? null })
-    )
-      gateModel(
-        listing,
-        "Couldn't switch",
-        props.onModel
-      )({
-        ...(picked === undefined
-          ? { model: staged.model, effort: staged.effort }
-          : choose(picked, staged.effort)),
-        serviceTier: staged.serviceTier ?? null,
-      });
+  // One send per opening or Harness switch: the picks over the session's own, if they differ.
+  const commit = (staged: Staged) => {
+    // A Turn that started while the card was open blocks Model changes: the picks go nowhere.
+    if (props.modelBlocked !== undefined) return;
+    const next = shownOf(staged, current);
+    const picked = models.models.find((m) => m.id === next.model);
+
+    if (!changed(next, current)) return;
+    gateModel(
+      listing,
+      "Couldn't switch",
+      props.onModel
+    )({
+      ...(picked === undefined
+        ? { model: next.model, effort: next.effort }
+        : choose(picked, next.effort)),
+      serviceTier: next.serviceTier,
+    });
   };
 
+  const step = (event: StagingEvent) => {
+    for (const emitted of stagings.step(card, event).emitted.filter(isSend)) commit(emitted.staged);
+  };
+
+  const latest = useRef(step);
+
+  useLayoutEffect(() => {
+    latest.current = step;
+  });
+
+  // An Escape marks the close Radix asks for next as one that drops the picks; if the card stays
+  // open through it, a later pick or another close clears the mark.
+  const escaping = useRef(false);
+  const dropping = useRef(false);
+
+  // The card follows `open` however it changes: Radix, the parent, or `/model`.
+  useEffect(() => {
+    const closing = dropping.current ? { type: "escape" as const } : { type: "close" as const };
+
+    dropping.current = false;
+    latest.current(open ? { type: "open", harness } : closing);
+  }, [open, harness]);
+
+  useEffect(() => () => stagings.forget(card), [card]);
+
   const onOpenChange = (next: boolean) => {
-    if (!next && !cancelled.current) commit();
-    setStaged(null);
-    cancelled.current = false;
+    dropping.current = !next && escaping.current;
+    escaping.current = false;
     setOpen(next);
   };
 
-  // A refused row can't be clicked, and commit() checks access again before sending.
-  const stageModel = (m: ModelData) =>
-    setStaged({ model: m.id, effort: effortFor(m, shownEffort), serviceTier: shownTier ?? null });
+  // A refused row can't be clicked, and commit() checks access again before sending. Its effort
+  // is the session's at the close, fitted to the Model there.
+  const stage = (patch: Staged) => {
+    dropping.current = false;
+    step({ type: "stage", patch });
+  };
+
+  const stageModel = (m: ModelData) => stage({ model: m.id });
 
   return (
     <>
@@ -172,7 +208,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
           className="w-[360px]"
           data-testid="model-card"
           onEscapeKeyDown={() => {
-            cancelled.current = true;
+            escaping.current = true;
           }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -190,7 +226,10 @@ export const HarnessChip = (props: HarnessChipProps) => {
                   hostKey={hostKey}
                   current={harness}
                   options={listedOptions(options)}
-                  onPick={harnesses.onPick}
+                  onPick={(option) => {
+                    step({ type: "switch" });
+                    harnesses.onPick(option);
+                  }}
                   verb={harnesses.verb}
                 />
               ),
@@ -198,15 +237,12 @@ export const HarnessChip = (props: HarnessChipProps) => {
           wells={[
             <ModelsWell
               key="models"
-              top={top}
-              more={more}
+              harness={harness}
               shown={selected?.id ?? shownModel}
               access={models.access}
               filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
               note={props.modelNote}
-              blocked={props.modelBlocked}
-              loading={models.loading}
-              error={models.error}
+              view={modelsViewOf({ blocked: props.modelBlocked, entry: models.entry })}
               onPick={stageModel}
               onRefresh={models.refresh}
               onOtherHarnesses={() => {
@@ -219,19 +255,11 @@ export const HarnessChip = (props: HarnessChipProps) => {
               hostKey={hostKey}
               harness={harness}
               model={settable ? selected : undefined}
-              effort={shownEffort}
+              effort={selected === undefined ? shownEffort : effortFor(selected, shownEffort)}
               fastAvailable={props.fastAvailable === true && settable}
               fast={shownTier === "priority"}
-              onEffort={(next) =>
-                setStaged({ model: shownModel, effort: next, serviceTier: shownTier ?? null })
-              }
-              onFast={(on) =>
-                setStaged({
-                  model: shownModel,
-                  effort: shownEffort,
-                  serviceTier: on ? "priority" : "default",
-                })
-              }
+              onEffort={(next) => stage({ effort: next })}
+              onFast={(on) => stage({ serviceTier: on ? "priority" : "default" })}
               onSend={() => onOpenChange(false)}
             />,
           ]}
@@ -243,12 +271,18 @@ export const HarnessChip = (props: HarnessChipProps) => {
   );
 };
 
-/** The chip before a Harness is chosen: while the Host is checked, or when none is ready. */
-export const NoHarnessChip = ({ loading }: { readonly loading: boolean }) => (
+const NO_HARNESS: Readonly<Record<AvailabilityCheck["_tag"], string>> = {
+  Checking: "Checking harnesses…",
+  Reported: "No harness ready",
+  CannotCheck: "Can't check harnesses",
+};
+
+/** The chip before a Harness is chosen: while the Host is checked, none is ready, or it can't say. */
+export const NoHarnessChip = ({ check }: { readonly check: AvailabilityCheck }) => (
   <span
     className="rounded-control bg-fill-selected text-caption text-text-subtle inline-flex h-[26px] shrink-0 items-center px-2"
     data-testid="model-picker"
   >
-    {loading ? "Checking harnesses…" : "No harness ready"}
+    {NO_HARNESS[check._tag]}
   </span>
 );

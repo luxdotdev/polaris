@@ -3,7 +3,6 @@
  * blocker and its fix, a fetch under way, or where a repository no Workspace holds can be cloned.
  */
 import { Button } from "@polaris/ui";
-import { useEffect, useState } from "react";
 import type { OpenPull } from "../../../../../shared/api.ts";
 import type { CompareView } from "../../../../../shared/github.ts";
 import { age } from "../../../../shell/copy.ts";
@@ -107,22 +106,21 @@ export const Blocked = ({
   held,
   pull,
   nav,
-  askFirst,
+  asking,
+  onAsk,
+  onKeep,
   onDone,
 }: {
   readonly block: BlockView;
   readonly held: Held;
   readonly pull: OpenPull;
   readonly nav: Nav;
-  readonly askFirst: boolean;
+  /** At the question (the chip's `menu.ts` holds it, 08-6). */
+  readonly asking: boolean;
+  readonly onAsk: () => void;
+  readonly onKeep: () => void;
   readonly onDone: () => void;
 }) => {
-  const [asking, setAsking] = useState(askFirst);
-
-  useEffect(() => {
-    if (askFirst) setAsking(true);
-  }, [askFirst]);
-
   const fix = () => {
     runFix(block.fix, held, pull, nav);
     onDone();
@@ -146,7 +144,7 @@ export const Blocked = ({
             <Button size="sm" variant="danger" data-testid="checkout-fix-confirm" onClick={fix}>
               {block.fix.label}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+            <Button size="sm" variant="ghost" onClick={onKeep}>
               Keep them
             </Button>
           </div>
@@ -156,7 +154,7 @@ export const Blocked = ({
           testId="checkout-fix"
           label={block.fix.label}
           after={null}
-          onClick={() => (block.confirm === null ? fix() : setAsking(true))}
+          onClick={() => (block.confirm === null ? fix() : onAsk())}
         />
       )}
     </Section>

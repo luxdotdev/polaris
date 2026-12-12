@@ -15,17 +15,24 @@ import {
   EMPTY_DRAFT,
   insertsChip,
   matchMenu,
-  type Menu,
 } from "../model/commands.ts";
 import type { FrecencyTable } from "../model/frecency.ts";
 import { AT_DRAFT, type HistoryCursor, stepHistory } from "../model/history.ts";
 import type { MentionRow, MentionSearch } from "../model/mentions.ts";
 import { type CommandNotice, noticeFor } from "../model/notice.ts";
 import type { OfferedReply } from "../model/suggestion.ts";
-import { CommandMenu } from "./CommandMenu.tsx";
-import { MentionMenu } from "./MentionMenu.tsx";
+import { CommandMenu, CommandNoticeCard, CommandsLoadingCard } from "./CommandMenu.tsx";
+import { MentionMenu, MentionStatus } from "./MentionMenu.tsx";
+import {
+  FIRST_ROW,
+  type Highlight,
+  mentionQueryOf,
+  menuViewOf,
+  MenuView,
+  ownsKeys,
+} from "./menuView.ts";
 import { replyAnnouncement, SuggestedReplyGhost } from "./SuggestedReply.tsx";
-import { showsResults, useMentionPicker } from "./useMentionPicker.ts";
+import { type MentionResults, useMentionResults } from "./useMentionPicker.ts";
 import { useTypeToFocus } from "./typeToFocus.ts";
 import "./composer.css";
 
@@ -78,44 +85,66 @@ export interface PromptEditorProps {
 
 const NO_HISTORY: ReadonlyArray<string> = [];
 
+/** ↑ ↓ wrap within the list on show, and say which list the highlight belongs to. */
+const moved = (
+  list: Highlight["list"],
+  active: number,
+  by: number,
+  rows: ReadonlyArray<unknown>
+): Highlight => ({ list, at: (active + by + rows.length) % Math.max(1, rows.length) });
+
 const optionsKey = (options: ReadonlyArray<CommandOption>) =>
   options.map((o) => `${o.sigil}${o.name}`).join("\u0000");
 
-/** Menu state: the word typed, the row highlighted, and the word esc was pressed on. */
-const useMenu = (options: ReadonlyArray<CommandOption>, draft: Draft, frecency: FrecencyTable) => {
-  const [typed, setTyped] = useState<TypedWord | null>(null);
-  const [index, setIndex] = useState(0);
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  const word = typed?.word ?? null;
+/** The one view above the prompt, from the editor as it stands and the composer's inputs. */
+const viewOf = (
+  now: { readonly typed: TypedWord | null; readonly draft: Draft },
+  props: PromptEditorProps,
+  dismissed: string | null,
+  results: MentionResults,
+  highlight: Highlight
+): MenuView => {
+  const { typed, draft } = now;
 
-  const menu =
-    typed === null || dismissed === word
-      ? null
-      : matchMenu(typed.word, typed.atHead, options, draft.tokens, frecency);
-
-  const active = menu === null ? 0 : Math.min(index, menu.options.length - 1);
-
-  return { typed, setTyped, menu, active, index, setIndex, dismissed, setDismissed };
+  return menuViewOf({
+    typed,
+    dismissed: typed !== null && typed.word === dismissed,
+    mentionsOn: props.mentions != null,
+    menu:
+      typed === null
+        ? null
+        : matchMenu(typed.word, typed.atHead, props.options, draft.tokens, props.frecency),
+    notice:
+      typed === null
+        ? null
+        : noticeFor(typed.word, typed.atHead, draft.tokens, props.notice, props.options),
+    loading: props.loading,
+    listed: props.options.length > 0,
+    results,
+    highlight,
+  });
 };
 
 export default function PromptEditor(props: PromptEditorProps) {
   const [draft, setDraft] = useState<Draft>(() => ({ ...EMPTY_DRAFT, text: props.value }));
 
-  const { typed, setTyped, menu, active, index, setIndex, dismissed, setDismissed } = useMenu(
-    props.options,
-    draft,
-    props.frecency
-  );
+  const [typed, setTyped] = useState<TypedWord | null>(null);
+  const [highlight, setHighlight] = useState<Highlight>(FIRST_ROW);
+  // The word esc was pressed on.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  // Counts the words typed: a new `@` word never shows the last one's rows.
+  const [word, setWord] = useState(0);
+  // Where the word under the caret starts; null between words.
+  const wordFrom = useRef<number | null>(null);
 
-  const mention = useMentionPicker(props.mentions ?? null, typed, dismissed, index);
+  const query = mentionQueryOf({
+    typed,
+    dismissed: typed !== null && typed.word === dismissed,
+    mentionsOn: props.mentions != null,
+  });
 
-  const waiting =
-    typed !== null && typed.sigil !== "@" && props.loading && props.options.length === 0;
-
-  const notice =
-    typed !== null && dismissed !== typed.word
-      ? noticeFor(typed.word, typed.atHead, draft.tokens, props.notice, props.options)
-      : null;
+  const results = useMentionResults(props.mentions ?? null, query, word);
+  const view = viewOf({ typed, draft }, props, dismissed, results, highlight);
 
   // The Turn whose Suggested Reply was used or dismissed; it stays gone for that Turn.
   const [replyGone, setReplyGone] = useState<string | null>(null);
@@ -126,20 +155,19 @@ export default function PromptEditor(props: PromptEditorProps) {
       ? reply
       : null;
 
-  const open = menu !== null;
-  const latest = useRef({ props, menu, index, dismissed, mention, replyGone });
+  const latest = useRef({ props, dismissed, results, highlight, replyGone });
   const emitted = useRef<string | null>(null);
   // ↑/↓'s place in history, and the text it last showed; any other edit returns to the draft.
   const cursor = useRef<HistoryCursor>(AT_DRAFT);
   const recalled = useRef<string | null>(null);
 
   useEffect(() => {
-    latest.current = { props, menu, index, dismissed, mention, replyGone };
+    latest.current = { props, dismissed, results, highlight, replyGone };
   });
 
   const run = (option: CommandOption | undefined) => {
     if (option === undefined) return;
-    setIndex(0);
+    setHighlight(FIRST_ROW);
     latest.current.props.onPicked(option);
 
     if (insertsChip(option)) {
@@ -154,63 +182,23 @@ export default function PromptEditor(props: PromptEditorProps) {
   };
 
   /**
-   * The menu as the editor stands now. Keys read this rather than the last
+   * The view as the editor stands now. Keys read this rather than the last
    * render, so ↵ right after a keystroke still picks instead of sending.
    */
-  const live = (): Menu | null => {
-    const now = handle.read();
-    const { props: current, dismissed: was } = latest.current;
+  const live = (): MenuView => {
+    const { props: current, dismissed: was, results: answers, highlight: at } = latest.current;
 
-    if (now.typed === null || now.typed.word === was) return null;
-
-    return matchMenu(
-      now.typed.word,
-      now.typed.atHead,
-      current.options,
-      now.draft.tokens,
-      current.frecency
-    );
-  };
-
-  /** The notice as the editor stands now, for the keys (like `live`). */
-  const liveNotice = (): CommandNotice | null => {
-    const now = handle.read();
-    const { props: current, dismissed: was } = latest.current;
-
-    if (now.typed === null || now.typed.word === was) return null;
-
-    return noticeFor(
-      now.typed.word,
-      now.typed.atHead,
-      now.draft.tokens,
-      current.notice,
-      current.options
-    );
-  };
-
-  /** The `@` picker as the editor stands now: the word's query, and the rows last read. */
-  const liveMention = () => {
-    const { typed: now } = handle.read();
-    const { props: current, dismissed: was, mention: picker } = latest.current;
-
-    if (current.mentions == null || now?.sigil !== "@" || now.word === was) return null;
-
-    return showsResults(picker.results) ? { query: now.query, results: picker.results } : null;
+    return viewOf(handle.read(), current, was, answers, at);
   };
 
   /** ⇥ on a folder goes into it, searching inside; anything else becomes its mention chip. */
   const pickMention = (row: MentionRow | undefined, via: "enter" | "tab") => {
     if (row === undefined) return;
-    setIndex(0);
+    setHighlight(FIRST_ROW);
 
     if (via === "tab" && row.kind === "folder") handle.replaceTypedWord(`@${row.path}`);
     else handle.insertMention(row);
   };
-
-  const mentionAt = () =>
-    Math.min(latest.current.index, latest.current.mention.results.rows.length - 1);
-
-  const at = (m: Menu) => Math.min(latest.current.index, m.options.length - 1);
 
   /** The reply as the editor stands now, for the keys (like `live`). */
   const liveReply = (): OfferedReply | null => {
@@ -249,30 +237,46 @@ export default function PromptEditor(props: PromptEditorProps) {
         latest.current.props.onChange(next.text);
       },
       onTypedWord: (word) => {
-        setTyped((was) => (was?.word === word?.word && was?.atHead === word?.atHead ? was : word));
+        setTyped((was) =>
+          was?.word === word?.word && was?.atHead === word?.atHead && was?.from === word?.from
+            ? was
+            : word
+        );
         setDismissed((was) => (was === word?.word ? was : null));
+        const from = word?.from ?? null;
+
+        // The word ended, or the caret jumped to another: the next list starts at its first row.
+        if (from !== wordFrom.current) {
+          wordFrom.current = from;
+          setHighlight(FIRST_ROW);
+          setWord((n) => n + 1);
+        }
       },
       menu: {
-        open: () => liveMention() !== null || live() !== null || liveNotice() !== null,
-        move: (by) => {
-          const files = liveMention()?.results.rows.length;
-          const m = live();
-          const count = files ?? m?.options.length ?? 1;
-          const from = files === undefined ? (m === null ? 0 : at(m)) : mentionAt();
-
-          setIndex((Math.max(0, from) + by + count) % Math.max(1, count));
-        },
-        pick: (via) => {
-          const files = liveMention();
-          const m = live();
-
-          // Rows for an older query wait for this one's answer rather than pick a stale row.
-          if (files !== null) {
-            if (files.results.query === files.query)
-              pickMention(files.results.rows[mentionAt()], via);
-          } else if (m !== null) run(m.options[at(m)]);
-          else liveNotice()?.action?.run();
-        },
+        open: () => ownsKeys(live()),
+        move: (by) =>
+          MenuView.$match(live(), {
+            Commands: ({ menu, active }) =>
+              setHighlight(moved("commands", active, by, menu.options)),
+            Mentions: ({ rows, active }) => setHighlight(moved("mentions", active, by, rows)),
+            None: () => undefined,
+            Notice: () => undefined,
+            CommandsLoading: () => undefined,
+            MentionsSearching: () => undefined,
+            MentionsFailed: () => undefined,
+          }),
+        pick: (via) =>
+          MenuView.$match(live(), {
+            Commands: ({ menu, active }) => run(menu.options[active]),
+            // Rows for an older query wait for this one's answer rather than pick a stale row.
+            Mentions: ({ rows, active, current }) =>
+              current ? pickMention(rows[active], via) : undefined,
+            Notice: ({ notice }) => notice.action?.run(),
+            None: () => undefined,
+            CommandsLoading: () => undefined,
+            MentionsSearching: () => undefined,
+            MentionsFailed: () => undefined,
+          }),
         dismiss: () => setDismissed(handle.read().typed?.word ?? null),
       },
       suggestion: {
@@ -351,29 +355,32 @@ export default function PromptEditor(props: PromptEditorProps) {
     if (key !== "") handle.retokenize();
   }, [handle, key]);
 
-  const commandView =
-    open || waiting || notice !== null ? (
-      <CommandMenu
-        notice={notice}
-        menu={menu}
-        loading={waiting}
-        active={active}
-        onPick={(i) => run(latest.current.menu?.options[i])}
-        onHover={setIndex}
-      />
-    ) : null;
+  const hover = (list: Highlight["list"]) => (at: number) => setHighlight({ list, at });
 
-  const menuView = mention.shown ? (
-    <MentionMenu
-      rows={mention.results.rows}
-      failed={mention.results.failed}
-      active={mention.active}
-      onPick={(i) => pickMention(latest.current.mention.results.rows[i], "enter")}
-      onHover={setIndex}
-    />
-  ) : (
-    commandView
-  );
+  const menuView = MenuView.$match(view, {
+    None: () => null,
+    Notice: ({ notice }) => <CommandNoticeCard notice={notice} />,
+    CommandsLoading: () => <CommandsLoadingCard />,
+    Commands: ({ menu, active }) => (
+      <CommandMenu
+        menu={menu}
+        active={active}
+        onPick={(i) => run(menu.options[i])}
+        onHover={hover("commands")}
+      />
+    ),
+    MentionsSearching: () => <MentionStatus text="Searching files…" />,
+    MentionsFailed: ({ message }) => <MentionStatus text={message} />,
+    Mentions: ({ rows, active, current }) => (
+      <MentionMenu
+        rows={rows}
+        active={active}
+        // As with ↵: a row of an older query waits for this one's answer.
+        onPick={(i) => (current ? pickMention(rows[i], "enter") : undefined)}
+        onHover={hover("mentions")}
+      />
+    ),
+  });
 
   return (
     <div className={cn("relative grid min-w-0", props.disabled && "opacity-(--opacity-dimmed)")}>
@@ -383,7 +390,7 @@ export default function PromptEditor(props: PromptEditorProps) {
         aria-multiline="true"
         aria-placeholder={props.placeholder}
         aria-autocomplete="list"
-        aria-expanded={open || mention.shown}
+        aria-expanded={!MenuView.$is("None")(view)}
         contentEditable={!props.disabled}
         suppressContentEditableWarning
         spellCheck={props.mono !== true}

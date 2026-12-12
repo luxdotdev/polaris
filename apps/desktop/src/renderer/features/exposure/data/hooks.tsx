@@ -13,7 +13,7 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { IpcError } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
-import { type ExposureAt, readView, updateView } from "../model/store.ts";
+import type { ExposureAt } from "../model/store.ts";
 import type { ExposureResource, TaggedSnapshot } from "../model/view.ts";
 import { type ExposureApi, liveExposureApi } from "./api.ts";
 
@@ -108,27 +108,4 @@ export const useEnvironments = (at: ExposureAt): ReadonlyArray<string> => {
   }, [api, hostKey, workspaceId, sessionId, epoch]);
 
   return names;
-};
-
-/** Probes one Service; the feed sends the answers, so this only tracks it running or refused. */
-export const useProbe = (at: ExposureAt) => {
-  const api = useExposureApi();
-
-  return async (service: string) => {
-    const view = readView(at);
-
-    if (view.probing.includes(service)) return;
-    const { [service]: _, ...errors } = view.probeError;
-
-    updateView(at, { probing: [...view.probing, service], probeError: errors });
-    const result = await api.probe(at, service, view.environment);
-    const after = readView(at);
-
-    updateView(at, {
-      probing: after.probing.filter((s) => s !== service),
-      probeError: result.ok
-        ? after.probeError
-        : { ...after.probeError, [service]: result.error.message },
-    });
-  };
 };

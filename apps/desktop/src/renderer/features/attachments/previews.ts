@@ -124,18 +124,6 @@ export type PreviewState =
   | { readonly kind: "ready"; readonly url: string }
   | { readonly kind: "failed" };
 
-/** What to show now: the preview, the composer's stand-in while loading, or nothing. */
-export const previewSrc = (state: PreviewState): string | null => {
-  switch (state.kind) {
-    case "ready":
-      return state.url;
-    case "loading":
-      return state.placeholder;
-    case "failed":
-      return null;
-  }
-};
-
 /**
  * A thumbnail for a sent image. While it loads, the composer's own small
  * thumbnail stands in when this window staged it.

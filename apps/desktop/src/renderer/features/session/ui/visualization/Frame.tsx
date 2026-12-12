@@ -76,20 +76,35 @@ const useSource = (props: FrameProps) => {
 export const Frame = (props: FrameProps) => {
   const { id, title, mode, onHeight, onOpenLink, onStopped, className } = props;
   const ref = useRef<HTMLIFrameElement>(null);
-  const loads = useRef(0);
-  // Until its document loads, a frame paints the browser's white canvas.
-  const [loaded, setLoaded] = useState(false);
   const source = useSource(props);
+
+  // Loads of the document now shown: a second one is another page, never a new document.
+  const loads = useRef<{ readonly source: Source | null; readonly count: number }>({
+    source: null,
+    count: 0,
+  });
+
+  // Until its document loads, a frame paints the browser's white canvas: each document's own.
+  const [loadedSource, setLoadedSource] = useState<Source | null>(null);
+  const loaded = source !== null && loadedSource === source;
+  const shown = useRef(source);
+
   const handlers = useRef({ onHeight, onOpenLink, onStopped });
 
   handlers.current = { onHeight, onOpenLink, onStopped };
 
   useEffect(() => {
+    shown.current = source;
+  }, [source]);
+
+  useEffect(() => {
     const states = stateWriter(visualizationStates, id, windowTimers);
 
-    const heights = coalesced<number>(
-      (height) => {
-        setLoaded(true);
+    // Each height carries the document shown when it came: one from a replaced document is dropped.
+    const heights = coalesced<{ readonly height: number; readonly source: Source | null }>(
+      ({ height, source: from }) => {
+        if (from !== shown.current) return;
+        setLoadedSource(from);
         handlers.current.onHeight?.(height);
       },
       (run) => {
@@ -107,7 +122,7 @@ export const Frame = (props: FrameProps) => {
 
       switch (request.kind) {
         case "height":
-          heights.offer(request.height);
+          heights.offer({ height: request.height, source: shown.current });
           break;
         case "open-link":
           handlers.current.onOpenLink(request.url);
@@ -163,10 +178,12 @@ export const Frame = (props: FrameProps) => {
       data-mode={mode}
       className={cn("block w-full border-0", !loaded && "opacity-0", className)}
       onLoad={() => {
-        loads.current += 1;
-        setLoaded(true);
+        const count = loads.current.source === source ? loads.current.count + 1 : 1;
 
-        if (loads.current > 1) handlers.current.onStopped();
+        loads.current = { source, count };
+        setLoadedSource(source);
+
+        if (count > 1) handlers.current.onStopped();
       }}
       {...source}
     />

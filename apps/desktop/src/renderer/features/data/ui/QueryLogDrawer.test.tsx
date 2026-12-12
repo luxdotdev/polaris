@@ -10,13 +10,18 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
-import { DataLayer } from "../data/hooks.tsx";
+import { DataLayer, type SourcesView } from "../data/hooks.tsx";
 import { dataSessionKey, dataTabsStore } from "../model/store.ts";
 import type { DataTab } from "../model/tabs.ts";
 import { fixtureDataApi } from "../preview/fixtureApi.ts";
 import { FIXTURE_SESSIONS, FIXTURE_SOURCES } from "../preview/fixtures.ts";
+import { dataHost } from "../preview/scene.ts";
 import { takeQueuedRun } from "../sql/state.ts";
 import { goneSourceNotice, QueryLogDrawer, rerunInSqlTab } from "./QueryLogDrawer.tsx";
+import { ResourceView } from "@polaris/view-state";
+import { Option } from "effect";
+
+const FAILURE = { code: "Unavailable", message: "the checkout's data sources can't be read" };
 
 afterEach(cleanup);
 
@@ -24,7 +29,12 @@ let sessions = 0;
 
 const mount = () => {
   const at = { hostKey: "local", sessionId: SessionId.make(`s-drawer-${++sessions}`) };
-  const store = createStore<AppState>(() => ({ ...initialState, density: "calm" }));
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    density: "calm",
+    hosts: [dataHost("connected")],
+  }));
 
   const invoices: DataTab = {
     kind: "table",
@@ -139,10 +149,13 @@ describe("a re-run finds its source by id (F6)", () => {
       at: "2026-10-30T17:00:00Z",
     });
 
-  const rerun = (source: { id: string; name: string }) => {
+  const rerun = (
+    source: { id: string; name: string },
+    view: SourcesView = ResourceView.Ready({ value: FIXTURE_SOURCES })
+  ) => {
     const at = { hostKey: "local", sessionId: SessionId.make(`s-rerun-${++sessions}`) };
 
-    rerunInSqlTab(at, entry(source), FIXTURE_SOURCES);
+    rerunInSqlTab(at, entry(source), view);
     const tab = opened(at);
 
     return { tab, ran: tab !== undefined && takeQueuedRun(at, tab.id) };
@@ -157,4 +170,38 @@ describe("a re-run finds its source by id (F6)", () => {
     expect(ran).toBe(false);
     expect(tab).toMatchObject({ sourceId: "", notice: goneSourceNotice(source.name) });
   });
+
+  test("on a listed source it opens there and runs", () => {
+    const { tab, ran } = rerun({ id: "src-app", name: "app" });
+
+    expect(ran).toBe(true);
+    expect(tab).toMatchObject({ kind: "sql", sourceId: "app" });
+    expect(tab !== undefined && "notice" in tab ? tab.notice : undefined).toBeUndefined();
+  });
+
+  test.each([
+    [
+      "the list couldn't be read",
+      ResourceView.Failed({ error: FAILURE, last: Option.none() }),
+      `Couldn't load data sources: ${FAILURE.message}. Choose a data source to run it.`,
+    ],
+    [
+      "the Host is offline",
+      ResourceView.Away({ connection: "offline", last: Option.none() }),
+      "Host offline. Choose a data source to run it once it's back.",
+    ],
+    [
+      "the list isn't read yet",
+      ResourceView.Loading(),
+      "The data sources aren't read yet. Choose a data source to run it.",
+    ],
+  ] as const)(
+    "when %s it opens with no source, not running, and says why",
+    (_case, view, notice) => {
+      const { tab, ran } = rerun({ id: "src-app", name: "app" }, view);
+
+      expect(ran).toBe(false);
+      expect(tab).toMatchObject({ sourceId: "", notice });
+    }
+  );
 });

@@ -5,9 +5,17 @@
  */
 import type { DataSource } from "@polaris/protocol";
 import { cn, Popover, PopoverTrigger } from "@polaris/ui";
+import { Data } from "effect";
 import { useEffect } from "react";
 import { useApp } from "../../../shell/hooks.ts";
-import { useDataSources } from "../data/hooks.tsx";
+import type { IpcError } from "../../../../shared/api.ts";
+import {
+  SourceLookup,
+  sourceLookupOf,
+  type SourcesView,
+  sourcesIn,
+  useDataSourcesView,
+} from "../data/hooks.tsx";
 import { refreshSources } from "../model/refresh.ts";
 import { accessShort, accessText, barParts, kickerText, LABEL_TONES } from "../model/source.ts";
 import type { DataTab } from "../model/tabs.ts";
@@ -19,20 +27,42 @@ import type { DataSlotProps } from "./slots.ts";
 const BAR =
   "h-row mx-gap mt-gap rounded-row gap-row-x @container flex shrink-0 items-center px-3 text-left ring-1 ring-inset";
 
+export type BarView = Data.TaggedEnum<{
+  /** No list read yet, or nothing to show. */
+  Hidden: Record<never, never>;
+  /** The list couldn't be read and none was before. */
+  Failed: { readonly error: IpcError };
+  Shown: { readonly source: DataSource };
+  /** The tab's source isn't in the list (a SQL tab with none chosen too). */
+  Gone: { readonly name: string; readonly kind: DataTab["kind"] };
+}>;
+
+export const BarView = Data.taggedEnum<BarView>();
+
 /**
  * Where a query would go: the active tab's source (a SQL tab's chosen one), else the first. A tab
- * whose source isn't listed is `gone`, never shown as another source.
+ * whose source isn't listed is `Gone`, never shown as another source.
  */
-const shownSource = (
-  sources: ReadonlyArray<DataSource>,
+export const barOf = (
+  view: SourcesView,
   active: DataTab | null,
   sqlSource: string | null
-): { readonly source: DataSource } | { readonly gone: string } | null => {
-  if (active === null) return sources[0] === undefined ? null : { source: sources[0] };
-  const name = sqlSource ?? active.sourceId;
-  const source = sources.find((s) => s.name === name);
+): BarView => {
+  const list = sourcesIn(view);
+  const name = active === null ? (list?.[0]?.name ?? "") : (sqlSource ?? active.sourceId);
 
-  return source === undefined ? { gone: name } : { source };
+  // Gone only against a list read: before one, nothing is known to be missing.
+  const gone = () =>
+    active === null || list === null ? BarView.Hidden() : BarView.Gone({ name, kind: active.kind });
+
+  return SourceLookup.$match(sourceLookupOf(view, name), {
+    Looking: () => BarView.Hidden(),
+    Away: () => BarView.Hidden(),
+    Unlisted: ({ error }) => BarView.Failed({ error }),
+    Unchosen: gone,
+    Listed: ({ source }) => BarView.Shown({ source }),
+    Gone: gone,
+  });
 };
 
 /** Access words in text-subtle whatever the label (rule/data-source-label), short when narrow. */
@@ -65,8 +95,24 @@ const Divider = ({ red }: { readonly red: boolean }) => (
   <span className={cn("h-3.5 w-px shrink-0", red ? "bg-severity-critical/40" : "bg-hairline")} />
 );
 
+/** The checkout's list couldn't be read: say so where the source would be. */
+const FailedBar = ({ error }: { readonly error: IpcError }) => (
+  <div
+    data-testid="data-connection-bar"
+    data-failed=""
+    role="alert"
+    className={cn(BAR, "bg-well ring-hairline")}
+  >
+    <span className="text-caption text-failed-text shrink-0">Couldn't load data sources</span>
+    <Divider red={false} />
+    <span className="text-caption text-text-subtle min-w-0 flex-1 truncate" title={error.message}>
+      {error.message}
+    </span>
+  </div>
+);
+
 /** The tab's source isn't in the checkout's list: say so, with no label colour. */
-const GoneBar = ({ name, active }: { readonly name: string; readonly active: DataTab }) => (
+const GoneBar = ({ name, kind }: { readonly name: string; readonly kind: DataTab["kind"] }) => (
   <div data-testid="data-connection-bar" data-gone="" className={cn(BAR, "bg-well ring-hairline")}>
     <span
       className="text-micro text-text-subtle shrink-0 font-mono font-medium tracking-[0.06em]"
@@ -79,14 +125,29 @@ const GoneBar = ({ name, active }: { readonly name: string; readonly active: Dat
       {name}
     </span>
     <span className="text-caption text-text-subtle shrink-0" data-testid="data-connection-access">
-      {active.kind === "sql" ? "Choose a data source in the run bar" : "Its data source is gone"}
+      {kind === "sql" ? "Choose a data source in the run bar" : "Its data source is gone"}
     </span>
   </div>
 );
 
-export const ConnectionBar = ({ at, hostKey, active }: DataSlotProps) => {
-  const sources = useDataSources(at);
-  const sqlSource = useSqlSource(at, active);
+export const ConnectionBar = (props: DataSlotProps) => {
+  const { view } = useDataSourcesView(props.at);
+  const sqlSource = useSqlSource(props.at, props.active);
+
+  return BarView.$match(barOf(view, props.active, sqlSource), {
+    Hidden: () => null,
+    Failed: ({ error }) => <FailedBar error={error} />,
+    Gone: ({ name, kind }) => <GoneBar name={name} kind={kind} />,
+    Shown: ({ source }) => <SourceBar {...props} source={source} />,
+  });
+};
+
+const SourceBar = ({
+  at,
+  hostKey,
+  active,
+  source,
+}: DataSlotProps & { readonly source: DataSource }) => {
   const open = useConnectionCard();
   const { hostKey: atHost, sessionId } = at;
 
@@ -101,13 +162,6 @@ export const ConnectionBar = ({ at, hostKey, active }: DataSlotProps) => {
     (s) => s.hosts.find((h) => h.key === hostKey)?.status.state === "connected"
   );
 
-  const shown = sources.status === "ready" ? shownSource(sources.value, active, sqlSource) : null;
-
-  if (shown === null) return null;
-
-  if ("gone" in shown)
-    return active === null ? null : <GoneBar name={shown.gone} active={active} />;
-  const { source } = shown;
   const colour = source.label.colour;
   const tone = LABEL_TONES[colour];
   const table = active?.kind === "table" && active.sourceId === source.name ? active.table : null;

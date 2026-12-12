@@ -12,7 +12,17 @@ import {
   hueVar,
   InstrumentHoverCardContent,
 } from "@polaris/ui";
-import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { answered, answerFor, type Answered } from "@polaris/view-state";
+import { Option } from "effect";
+import {
+  type FocusEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { SessionData } from "../../../store/plain.ts";
 import { age } from "../../../shell/copy.ts";
 import { useNow } from "../../../shell/useNow.ts";
@@ -29,6 +39,7 @@ import {
 } from "../model/context.ts";
 import { queuedOutgoing } from "../model/outbox.ts";
 import { ContentsWell, UsageWell, useContextFocus } from "./contextWells.tsx";
+import { useContextOpen } from "./contextOpen.ts";
 import { turnNumber } from "../model/turnGroups.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
 
@@ -46,16 +57,23 @@ export interface ContextReadoutProps {
 }
 
 /**
- * The session's Usage since it started, asked again each time `asked` moves (the pointer
- * reaches the readout); null before the first answer or where the Host doesn't report it.
+ * The session's Usage since it started, asked again each time `asked` moves (the card opens);
+ * null before the first answer for this session, after a failed ask, or where the Host doesn't
+ * report it.
  */
 const useSessionSpend = (hostKey: string, session: SessionData, asked: number) => {
   const reports = hasCapability(useHost(hostKey), "usage");
-  const [spend, setSpend] = useState<SessionSpend | null>(null);
+  const input = { hostKey, sessionId: session.id };
+  const [spend, setSpend] = useState<Answered<typeof input, SessionSpend | null> | null>(null);
 
   useEffect(() => {
     if (asked === 0 || !reports) return undefined;
     let live = true;
+    const asking = { hostKey, sessionId: session.id };
+
+    const fail = () => {
+      if (live) setSpend(answered(asking, null));
+    };
 
     void polaris()
       .request("usage.query", {
@@ -66,25 +84,37 @@ const useSessionSpend = (hostKey: string, session: SessionData, asked: number) =
         sessionId: session.id,
       })
       .then((result) => {
-        if (!live || !result.ok) return;
+        if (!live) return;
+
+        if (!result.ok) {
+          fail();
+
+          return;
+        }
+
         const { report, estimates } = result.value;
         setSpend(
-          sessionSpend(
-            report.buckets.map((b, i) => ({
-              tokens: b.tokens,
-              reportedCost: b.reportedCost,
-              estimate: estimates[i],
-            }))
+          answered(
+            asking,
+            sessionSpend(
+              report.buckets.map((b, i) => ({
+                tokens: b.tokens,
+                reportedCost: b.reportedCost,
+                estimate: estimates[i],
+              }))
+            )
           )
         );
-      });
+      })
+      .catch(fail);
 
     return () => {
       live = false;
     };
+    // A new session's readout starts at `asked` 0: it waits for its own card to open.
   }, [asked, reports, hostKey, session.id, session.createdAt]);
 
-  return spend;
+  return Option.getOrNull(answerFor(spend, input));
 };
 
 /** The Harness's own `/compact`, when it lists one; queued so it never interrupts a Turn. */
@@ -174,31 +204,29 @@ const join = (parts: ReadonlyArray<string | null>) =>
 
 export const ContextReadout = (props: ContextReadoutProps) => {
   const { hostKey, session, label, detail, turnNumber } = props;
-  const [open, setOpen] = useState(false);
+  // Keyed by session: another session in this readout starts closed, with nothing asked.
+  const openKey = `${useId()}/${hostKey}/${session.id}`;
   // Click or ↵ opens it at once and moves focus in; hover leaves focus where it was.
-  const [focusIn, setFocusIn] = useState(false);
-  const content = useRef<HTMLDivElement>(null);
-  // Armed when the pointer or focus first reaches the readout: the footer's data is in by the open.
-  const [armed, setArmed] = useState(0);
-  const spend = useSessionSpend(hostKey, session, armed);
+  const { open, focusIn, opens, hovered, clicked, closed } = useContextOpen(openKey);
+  const content = useRef<HTMLDivElement | null>(null);
+  const spend = useSessionSpend(hostKey, session, opens);
   const { can, compact, want } = useCompact(hostKey, session);
   const models = useHarnessModels(hostKey, session.harness, open);
   const usage = session.contextUsage;
 
-  useEffect(() => {
-    if (open && focusIn) content.current?.focus();
-  }, [open, focusIn]);
+  // On mount as well: the card's portal mounts after the open that asked for focus.
+  const cardRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      content.current = element;
+
+      if (focusIn) element?.focus();
+    },
+    [focusIn]
+  );
 
   // Focus moving into the card isn't leaving it; Radix closes a hover card on the trigger's blur.
   const within = (event: FocusEvent) =>
     event.relatedTarget instanceof Node && content.current?.contains(event.relatedTarget) === true;
-
-  const arm = () => {
-    want();
-
-    // Once per approach, not on the open that follows it.
-    if (!open) setArmed((n) => n + 1);
-  };
 
   const card = usage === null ? null : contextCard(usage);
   const focus = useContextFocus(card);
@@ -231,9 +259,13 @@ export const ContextReadout = (props: ContextReadoutProps) => {
     <HoverCard
       open={open}
       onOpenChange={(next) => {
-        if (next) arm();
-        else setFocusIn(false);
-        setOpen(next);
+        if (!next) {
+          closed();
+
+          return;
+        }
+
+        hovered();
       }}
     >
       <HoverCardTrigger asChild>
@@ -246,15 +278,14 @@ export const ContextReadout = (props: ContextReadoutProps) => {
           aria-label={`${label}: ${detail}`}
           aria-expanded={open}
           data-testid="session-context"
-          onPointerEnter={() => arm()}
-          onFocus={() => arm()}
+          onPointerEnter={() => want()}
+          onFocus={() => want()}
           onBlur={(event) => {
             if (within(event)) event.preventDefault();
           }}
           onClick={() => {
-            arm();
-            setFocusIn(true);
-            setOpen(true);
+            want();
+            clicked();
           }}
         >
           {props.children ?? label}
@@ -265,9 +296,9 @@ export const ContextReadout = (props: ContextReadoutProps) => {
         style={hue}
         data-testid="context-card"
         tabIndex={-1}
-        ref={content}
+        ref={cardRef}
         onBlur={(event) => {
-          if (!within(event)) setOpen(false);
+          if (!within(event)) closed();
         }}
         className="outline-none"
         header={{ title: "Context", state: card.nearlyFull ? "nearly full" : undefined }}
@@ -285,7 +316,7 @@ export const ContextReadout = (props: ContextReadoutProps) => {
               data-testid="context-compact"
               onClick={() => {
                 compact();
-                setOpen(false);
+                closed();
               }}
             >
               Compact now

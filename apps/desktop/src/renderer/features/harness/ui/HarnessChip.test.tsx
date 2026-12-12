@@ -14,7 +14,9 @@ import { standInBridge } from "../../bridge.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
 import type { AccessData } from "../model/security.ts";
 import { MODEL_FILTER_KEY, reloadModelFilter } from "../securityFilter.ts";
-import { HarnessChip } from "./HarnessChip.tsx";
+import { AvailabilityCheck } from "../model/check.ts";
+import { HarnessChip, type HarnessChipProps, NoHarnessChip } from "./HarnessChip.tsx";
+import { resetLive } from "../live.ts";
 
 beforeEach(() => {
   localStorage.removeItem(MODEL_FILTER_KEY);
@@ -23,7 +25,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
+  localStorage.removeItem(MODEL_FILTER_KEY);
+  reloadModelFilter();
 });
 
 const row = (id: string, name: string, patch: Partial<ModelData> = {}): ModelData => ({
@@ -63,8 +68,16 @@ interface Mount {
   readonly fastAvailable?: boolean;
 }
 
+/** What a later render changes: the session's own values, a Turn, or a parent holding `open`. */
+type Later = Partial<Pick<HarnessChipProps, "harness" | "effort" | "modelBlocked" | "open">> & {
+  readonly onOpenChange?: (open: boolean) => void;
+};
+
 /** The picker on a fresh Host (the Models listing is cached per Host), its card open. */
-const mount = async ({ harness, models, access, model, fastAvailable = false }: Mount) => {
+const mount = async (
+  { harness, models, access, model, fastAvailable = false }: Mount,
+  first: Later = {}
+) => {
   hosts += 1;
   const hostKey = `picker-host-${hosts}`;
   const bridge = installFakeBridge();
@@ -91,14 +104,11 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
     setAppearance: () => undefined,
   };
 
-  const screen = render(
-    <AppProvider
-      value={{
-        connection,
-        navigation: createNavigation({ app: store, storage: null }),
-        commands: createCommandRegistry({ platform: "mac" }),
-      }}
-    >
+  const navigation = createNavigation({ app: store, storage: null });
+  const commands = createCommandRegistry({ platform: "mac" });
+
+  const tree = (later: Later) => (
+    <AppProvider value={{ connection, navigation, commands }}>
       <TooltipProvider>
         <HarnessChip
           hostKey={hostKey}
@@ -107,17 +117,26 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
           effort={null}
           fastAvailable={fastAvailable}
           onModel={(choice) => picked.push(choice)}
+          {...later}
         />
       </TooltipProvider>
     </AppProvider>
   );
+
+  const screen = render(tree(first));
+
+  const rerender = (later: Later) => {
+    act(() => {
+      screen.rerender(tree(later));
+    });
+  };
 
   // Let the Models listing answer.
   await act(async () => {
     await Bun.sleep(5);
   });
 
-  return { screen, picked, bridge };
+  return { screen, picked, bridge, rerender };
 };
 
 const open = (screen: Awaited<ReturnType<typeof mount>>["screen"]) => {
@@ -303,4 +322,96 @@ test("a session on Daybreak Blue the catalog leaves out can't send it again thro
   expect(screen.queryByTestId("fast-mode-toggle")).toBeNull();
   open(screen);
   expect(picked).toEqual([]);
+});
+
+const pick = (screen: Awaited<ReturnType<typeof mount>>["screen"], name: string) => {
+  act(() => {
+    const option = screen.getByText(name).closest("button");
+
+    if (option !== null) fireEvent.click(option);
+  });
+};
+
+const CLAUDE_OPEN = {
+  harness: "claude",
+  models: CLAUDE,
+  access: CVP_GRANTED,
+  model: "opus",
+} as const;
+
+test("an Escape that closes the card drops its picks", async () => {
+  const { screen, picked } = await mount(CLAUDE_OPEN);
+
+  open(screen);
+  pick(screen, "Haiku 4.5");
+  act(() => {
+    fireEvent.keyDown(screen.getByTestId("model-card"), { key: "Escape" });
+  });
+  expect(screen.queryByTestId("model-card")).toBeNull();
+  expect(picked).toEqual([]);
+});
+
+test("an Escape the card stays open through still stages, and the close sends (06-12)", async () => {
+  const keepOpen = { open: true, onOpenChange: () => undefined };
+  const { screen, picked, rerender } = await mount(CLAUDE_OPEN, keepOpen);
+
+  act(() => {
+    fireEvent.keyDown(screen.getByTestId("model-card"), { key: "Escape" });
+  });
+  expect(screen.queryByTestId("model-card")).not.toBeNull();
+  pick(screen, "Haiku 4.5");
+  rerender({ open: false });
+  expect(picked.map((p) => p.model)).toEqual(["haiku"]);
+});
+
+test("a picked Model goes with the session's effort as it is at the close, not at the click", async () => {
+  const { screen, picked, rerender } = await mount(
+    { harness: "codex", models: CODEX, access: DAYBREAK_GRANTED.access, model: "gpt-6.1-sol" },
+    { effort: "low" }
+  );
+
+  open(screen);
+  pick(screen, "Daybreak Blue");
+  rerender({ effort: "high" });
+  open(screen);
+  expect(picked).toEqual([
+    { model: "gpt-daybreak-blue-latest", effort: "high", serviceTier: null },
+  ]);
+});
+
+test("a Harness change under an open card drops the old Harness's picks", async () => {
+  const { screen, picked, rerender } = await mount(CLAUDE_OPEN);
+
+  open(screen);
+  pick(screen, "Haiku 4.5");
+  rerender({ harness: "codex" });
+  open(screen);
+  expect(picked).toEqual([]);
+});
+
+test("a Turn that starts while the card is open keeps its picks from being sent", async () => {
+  const { screen, picked, rerender } = await mount(CLAUDE_OPEN);
+
+  open(screen);
+  pick(screen, "Haiku 4.5");
+  rerender({ modelBlocked: "A Turn is running" });
+  open(screen);
+  expect(picked).toEqual([]);
+});
+
+test("the chip with no Harness says what the check knows, and 'none ready' only from a report", () => {
+  const said = [
+    AvailabilityCheck.Checking(),
+    AvailabilityCheck.Reported(),
+    AvailabilityCheck.CannotCheck(),
+  ].map((check) => {
+    const view = render(<NoHarnessChip check={check} />);
+    const text = view.getByTestId("model-picker").textContent;
+
+    view.unmount();
+
+    return text;
+  });
+
+  expect(said).toEqual(["Checking harnesses…", "No harness ready", "Can't check harnesses"]);
 });

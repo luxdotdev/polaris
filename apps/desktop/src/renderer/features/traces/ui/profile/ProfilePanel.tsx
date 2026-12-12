@@ -6,9 +6,10 @@
  */
 import { type ProfileDetail, type ProfileFunction, WorkspaceId } from "@polaris/protocol";
 import { cn } from "@polaris/ui";
-import { useCallback, useEffect, useMemo } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { useApp, useCommands } from "../../../../shell/hooks.ts";
 import { useOpenInEditor } from "../../../editor-links/index.ts";
+import { useConnectionOf } from "../../data/hooks.tsx";
 import { useProfile } from "../../data/profiles.tsx";
 import { formatDuration } from "../../model/format.ts";
 import { type FlameLayout, flameLayout } from "../../model/profile/flame.ts";
@@ -27,16 +28,17 @@ import type { TracesSlotProps } from "../slots.ts";
 import { useAddToSession } from "../useAddToSession.tsx";
 import { FRAMES } from "./flameDraw.ts";
 import { useFlamePalette } from "./palette.ts";
-import { type ProfilePlace, useProfilePlace } from "./placement.ts";
+import type { ProfilePlace } from "./placement.ts";
 import { MINIMAP, ProfileBody } from "./ProfileBody.tsx";
 import { ProfileHeader } from "./ProfileHeader.tsx";
-import { Failed, Reading, Recording } from "./ProfileStates.tsx";
+import { Away, Failed, Reading, Recording } from "./ProfileStates.tsx";
+import { ProfileBodyView, profileBodyOf } from "./bodyView.ts";
 
 /** The checkout the session works in, for paths the Editor opens. */
 const useCheckout = (at: TracesSessionKey) =>
   useApp((s) => s.hostModels[at.hostKey]?.sessions.get(at.sessionId)?.session.cwd ?? null);
 
-/** ⌘L adds the Profile while focus is in the panel, or when no trace is open to take it. */
+/** ⌘L adds the Profile while focus is in it, or when no trace shows to take it (none, or hidden). */
 const useAddProfile = (
   at: TracesSessionKey,
   detail: ProfileDetail | null,
@@ -81,31 +83,31 @@ const frameAnnouncement = (
 export const LATE_ATTACH_NOTE =
   "An attached profile can miss code already running hot before it began, such as a timer loop that shows only as listOnTimeout. Restart with profiling records it from the start.";
 
-/** What stands in for the chart while there is none: recording, reading, failed. */
-const Waiting = ({
+/** The chart, or what stands in for it: recording, reading, away, failed. */
+const Body = ({
   name,
-  status,
-  loaded,
+  view,
   place,
+  host,
+  chart,
 }: {
   readonly name: string;
-  readonly status: ProfileDetail["profile"]["status"];
-  readonly loaded: ReturnType<typeof useProfile>;
+  readonly view: ProfileBodyView;
   readonly place: ProfilePlace;
+  readonly host: string;
+  readonly chart: (detail: ProfileDetail) => ReactNode;
 }) => {
   const density = useApp((s) => s.density);
 
-  if (loaded.status === "failed")
-    return <Failed message={loaded.error.message} fix={loaded.error.fix} />;
-
-  if (status === "recording") return <Recording name={name} />;
-
-  if (loaded.status === "loading")
-    return (
+  return ProfileBodyView.$match(view, {
+    Recording: () => <Recording name={name} />,
+    Reading: () => (
       <Reading minimap={place === "main" ? MINIMAP[density] : 32} rowHeight={FRAMES[density]} />
-    );
-
-  return null;
+    ),
+    Away: ({ state }) => <Away host={host} state={state} />,
+    Failed: ({ message, fix }) => <Failed message={message} fix={fix} />,
+    Chart: ({ detail }) => chart(detail),
+  });
 };
 
 const Shown = ({
@@ -119,7 +121,10 @@ const Shown = ({
   readonly place: ProfilePlace;
 }) => {
   const loaded = useProfile(at, profile);
-  const detail = loaded.status === "ready" ? loaded.value : null;
+  const { state: connection } = useConnectionOf(at.hostKey);
+  const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "This host");
+  const view = profileBodyOf({ status: profile.status, loaded, connection });
+  const detail = ProfileBodyView.$is("Chart")(view) ? view.detail : null;
   const trace = useOpenTrace(at, traceId);
   const checkout = useCheckout(at);
   const { frame, maximized } = useProfileSelection(at);
@@ -130,7 +135,14 @@ const Shown = ({
   useEffect(() => () => setProfileFocused({ hostKey, sessionId }, false), [hostKey, sessionId]);
   const layout = useMemo(() => (detail === null ? null : flameLayout(detail)), [detail]);
   const openInEditor = useOpenInEditor();
-  const add = useAddProfile(at, detail, frame, checkout, focused || trace === null);
+
+  const add = useAddProfile(
+    at,
+    detail,
+    frame,
+    checkout,
+    focused || trace === null || place === "main"
+  );
 
   const frameFn =
     detail === null || layout === null || frame === null
@@ -191,44 +203,41 @@ const Shown = ({
           ? ""
           : frameAnnouncement(detail, layout, frame, frameFn, checkout)}
       </p>
-      {detail !== null && layout !== null ? (
-        <ProfileBody
-          at={at}
-          detail={detail}
-          summary={profile}
-          layout={layout}
-          trace={trace}
-          checkout={checkout}
-          place={place}
-          palette={palette}
-          onOpen={open}
-        />
-      ) : (
-        <Waiting
-          name={profile.service ?? profile.command}
-          status={profile.status}
-          loaded={loaded}
-          place={place}
-        />
-      )}
+      <Body
+        name={profile.service ?? profile.command}
+        view={view}
+        place={place}
+        host={host}
+        chart={(shown) =>
+          layout === null ? null : (
+            <ProfileBody
+              at={at}
+              detail={shown}
+              summary={profile}
+              layout={layout}
+              trace={trace}
+              checkout={checkout}
+              place={place}
+              palette={palette}
+              onOpen={open}
+            />
+          )
+        }
+      />
     </section>
   );
 };
 
-/**
- * The open Profile where it belongs. TracesMode mounts it once in each place it can sit (`place`);
- * without one it shows wherever its placement says.
- */
+/** The open Profile in the place the main panel decided (ui/workbench.ts); nothing with none open. */
 export const ProfilePanel = ({
   at,
   workspaceId,
   traceId,
-  place: slot,
-}: TracesSlotProps & { readonly place?: ProfilePlace }) => {
+  place,
+}: TracesSlotProps & { readonly place: ProfilePlace }) => {
   const { profile } = useProfileSelection(at);
-  const place = useProfilePlace(at, traceId);
 
-  if (profile === null || place === null || (slot !== undefined && slot !== place)) return null;
+  if (profile === null) return null;
 
   return (
     <Shown

@@ -6,7 +6,8 @@
 import { ChevronLeftIcon, cn, IconButton } from "@polaris/ui";
 import type { TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { createMachineStore } from "@polaris/view-state";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useHost, useSession } from "../hooks.ts";
 import { uiKey } from "../state.ts";
@@ -15,6 +16,7 @@ import { diffRevision, useTurnDiff } from "../turnDiff.ts";
 import type { SessionViewProps } from "../ui/SessionIntent.tsx";
 import { useGitFacts } from "./gitStatus.ts";
 import { RAIL_WIDTH } from "./layout.ts";
+import { arrivalMachine, liveTurn } from "./arrival.ts";
 import { useSettings } from "../../settings/index.ts";
 import { useFilesTick } from "./watch.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
@@ -36,21 +38,30 @@ const useToastInset = () =>
     };
   }, []);
 
+/** Each shown rail's arrival on its session, outside the component (`arrival.ts`). */
+const arrivals = createMachineStore(arrivalMachine);
+
 /**
- * The latest Turn if it runs while the rail shows: working when the rail
- * mounted, or started since. A Turn already over when you arrive opens nothing.
+ * The latest Turn if it runs while the rail shows. The record is this mount's and this session's:
+ * a new session, or arriving again, starts from its own baseline.
  */
-const useLiveTurn = (model: SessionModel): TurnId | null => {
-  const baseline = useRef<TurnId | null | undefined>(undefined);
-  const latest = model.turns.at(-1) ?? null;
+const useLiveTurn = (key: string, model: SessionModel): TurnId | null => {
+  const latest = model.turns.at(-1)?.turn ?? null;
+  const id = latest?.id ?? null;
+  const working = latest?.status === "working";
+  const snapshot = useSyncExternalStore(arrivals.subscribe, () => arrivals.get(key));
 
-  if (baseline.current === undefined && model.synchronized) {
-    baseline.current = latest === null || latest.turn.status === "working" ? null : latest.turn.id;
-  }
+  useLayoutEffect(() => () => arrivals.forget(key), [key]);
 
-  if (baseline.current === undefined || latest === null) return null;
+  useLayoutEffect(() => {
+    arrivals.send(key, {
+      type: "seen",
+      synchronized: model.synchronized,
+      latest: id === null ? null : { id, working },
+    });
+  }, [key, model.synchronized, id, working]);
 
-  return latest.turn.id === baseline.current ? null : latest.turn.id;
+  return id !== null && liveTurn(snapshot, id) !== null ? id : null;
 };
 
 export const showHint = () => commandShortcut("view.output");
@@ -63,7 +74,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
   const tick = useFilesTick(hostKey, cwd);
   const git = useGitFacts(hostKey, cwd, tick);
   const latest = model.turns.at(-1) ?? null;
-  const turnId = useLiveTurn(model);
+  const turnId = useLiveTurn(key, model);
   const edits = latest?.items.some((i) => Predicate.isTagged(i, "FileChange")) ?? false;
 
   // Harnesses that edit through commands leave no FileChange: the Turn's diff tells.
@@ -75,6 +86,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
     latest === null ? "" : diffRevision(latest, tick)
   );
 
+  // Only a listed edit opens Output (10-3 row 3): a failed or too-large diff names no file to show.
   const edited = edits || (diff.kind === "ready" && diff.files.length > 0);
 
   useToastInset();
@@ -106,7 +118,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <ActivityBlock hostKey={hostKey} sessionId={sessionId} model={model} />
-        <ChangesBlock hostKey={hostKey} sessionId={sessionId} model={model} tick={tick} git={git} />
+        <ChangesBlock hostKey={hostKey} sessionId={sessionId} model={model} tick={tick} />
         <WhereBlock hostKey={hostKey} sessionId={sessionId} model={model} git={git} />
         <ToolsBlock hostKey={hostKey} sessionId={sessionId} harness={harness} away={away} />
       </div>

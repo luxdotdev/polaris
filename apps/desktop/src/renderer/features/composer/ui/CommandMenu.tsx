@@ -10,11 +10,7 @@ import type { CommandNotice } from "../model/notice.ts";
 import { describe, sourceLabel } from "../model/labels.ts";
 
 export interface CommandMenuProps {
-  /** Said instead of the list when the Host can't list commands. */
-  readonly notice: CommandNotice | null;
-  /** Null while the list is still being read from the Host. */
-  readonly menu: Menu | null;
-  readonly loading: boolean;
+  readonly menu: Menu;
   readonly active: number;
   readonly onPick: (index: number) => void;
   readonly onHover: (index: number) => void;
@@ -105,14 +101,35 @@ const NoticeRow = ({ notice }: { readonly notice: CommandNotice }) => (
   </div>
 );
 
-export const CommandMenu = ({
-  notice,
-  menu,
-  loading,
-  active,
-  onPick,
-  onHover,
-}: CommandMenuProps) => {
+/** Said instead of the list when the Host can't list commands, or where a `/` belongs. */
+export const CommandNoticeCard = ({ notice }: { readonly notice: CommandNotice }) => (
+  <div
+    role="status"
+    aria-live="polite"
+    className={cn(
+      REVEAL_MOTION,
+      "rounded-card border-hairline bg-surface-raised shadow-float max-w-[560px] border p-1.5"
+    )}
+  >
+    <NoticeRow notice={notice} />
+  </div>
+);
+
+/** While the Host's list is still being read and nothing is listed yet. */
+export const CommandsLoadingCard = () => (
+  <div
+    role="status"
+    data-testid="command-menu"
+    className={cn(
+      REVEAL_MOTION,
+      "rounded-card border-hairline bg-surface-raised shadow-float max-w-[560px] border p-1.5"
+    )}
+  >
+    <p className="text-caption text-text-subtle px-row-x py-1.5">Reading skills and commands…</p>
+  </div>
+);
+
+export const CommandMenu = ({ menu, active, onPick, onHover }: CommandMenuProps) => {
   const list = useRef<HTMLDivElement>(null);
 
   // Keeps the highlighted row in view as ↑ ↓ move it.
@@ -120,25 +137,7 @@ export const CommandMenu = ({
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  if (notice !== null) {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        className={cn(
-          REVEAL_MOTION,
-          "rounded-card border-hairline bg-surface-raised shadow-float max-w-[560px] border p-1.5"
-        )}
-      >
-        <NoticeRow notice={notice} />
-      </div>
-    );
-  }
-
-  if (menu === null && !loading) return null;
-
-  const options = menu?.options ?? [];
-  const recent = menu?.recent ?? 0;
+  const { options, recent } = menu;
   const grouped = recent > 0 || new Set(options.map((o) => o.kind)).size > 1;
 
   /** The header a row starts, if any: "Recent" over the frecent picks, then by kind. */
@@ -163,11 +162,6 @@ export const CommandMenu = ({
         "rounded-card border-hairline bg-surface-raised shadow-float max-h-[var(--menu-room,min(320px,40vh))] max-w-[560px] overflow-y-auto border p-1.5"
       )}
     >
-      {menu === null ? (
-        <p className="text-caption text-text-subtle px-row-x py-1.5">
-          Reading skills and commands…
-        </p>
-      ) : null}
       {options.map((option, i) => (
         <div key={`${option.sigil}${option.name}`}>
           {header(i, option) === null ? null : (
@@ -183,7 +177,7 @@ export const CommandMenu = ({
           />
         </div>
       ))}
-      {menu !== null && menu.more > 0 ? (
+      {menu.more > 0 ? (
         <p
           role="presentation"
           className="border-hairline text-caption text-text-subtle px-row-x mt-1 border-t pt-1.5 pb-0.5"

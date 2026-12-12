@@ -17,3 +17,5 @@ export {
   type Pip,
   readingView,
 } from "./view.ts";
+
+export { type EndConfirm, LoopLines, loopLinesOf, stopOf } from "./lines.ts";

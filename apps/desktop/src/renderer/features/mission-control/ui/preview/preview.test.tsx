@@ -30,8 +30,12 @@ import { runPreviewPrimary, usePreviewPrimary, usePreviewShown } from "./keys.ts
 import { openLeadQuestions } from "./lead.tsx";
 import { WaitingCard } from "./session.tsx";
 import { TaskPreviewPane } from "./task.tsx";
+import { questionAnswers, questionKey } from "../../../constellation/ui/questionAnswer.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  questionAnswers.clear();
+});
 
 describe("⌘↵ in the preview", () => {
   /** A pane whose box is `width` wide: 0 is how CSS hides it below 840px. */
@@ -140,6 +144,21 @@ describe("a Task in the preview", () => {
     expect(screen.getByText("Revoke on archive or on Attempt end?")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Answer" }));
     expect(screen.getByLabelText(`Answer ${ASKING}`)).not.toBeNull();
+  });
+
+  test("an answer to a question that closed goes with it; the open one's stays (02-8)", () => {
+    const { constellationId } = target(ASKING);
+    const closed = questionKey(FIXTURE_HOST, constellationId, "gone-attempt", "gone-question");
+
+    questionAnswers.open(closed);
+    questionAnswers.type(closed, "Stale");
+    mount(<TaskPreviewPane target={target(ASKING)} onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+
+    expect([
+      questionAnswers.get(closed).value,
+      screen.getByLabelText(`Answer ${ASKING}`) !== null,
+    ]).toEqual(["asked", true]);
   });
 });
 

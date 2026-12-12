@@ -874,8 +874,7 @@
     },
     "apps/desktop/src/renderer/features/data/ui/table/FilterWell.tsx": {
       "jsx-a11y/interactive-supports-focus": 1,
-      "jsx-a11y/role-supports-aria-props": 1,
-      "react/set-state-in-effect": 1
+      "jsx-a11y/role-supports-aria-props": 1
     },
     "apps/desktop/src/renderer/features/data/ui/table/TableData.tsx": {
       "react-hooks/exhaustive-deps": 2,
@@ -933,9 +932,6 @@
     "apps/desktop/src/renderer/features/editor/menu/EditorMenu.tsx": {
       "jsx-a11y/no-static-element-interactions": 1
     },
-    "apps/desktop/src/renderer/features/editor/navigation/SymbolSearch.tsx": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/editor/prediction/card/hooks.ts": {
       "react-hooks/exhaustive-deps": 1
     },
@@ -953,9 +949,6 @@
     },
     "apps/desktop/src/renderer/features/editor/trust/TrustCard.tsx": {
       "jsx-a11y/no-noninteractive-element-interactions": 1
-    },
-    "apps/desktop/src/renderer/features/editor/ui/EditorPane.tsx": {
-      "react/set-state-in-effect": 1
     },
     "apps/desktop/src/renderer/features/editor/ui/FileNotice.tsx": {
       "react/set-state-in-effect": 1
@@ -988,9 +981,6 @@
       "react/purity": 1
     },
     "apps/desktop/src/renderer/features/machines/PredictionPlacement.tsx": {
-      "react/set-state-in-effect": 1
-    },
-    "apps/desktop/src/renderer/features/machines/RelayRoute.tsx": {
       "react/set-state-in-effect": 1
     },
     "apps/desktop/src/renderer/features/machines/RemoteAccess.tsx": {
@@ -1031,8 +1021,7 @@
       "react/purity": 1
     },
     "apps/desktop/src/renderer/features/review/checkout/ui/menuSections.tsx": {
-      "react/purity": 1,
-      "react/set-state-in-effect": 1
+      "react/purity": 1
     },
     "apps/desktop/src/renderer/features/review/checkout/useCheckout.ts": {
       "react/refs": 1,
@@ -1042,9 +1031,6 @@
       "react/refs": 1
     },
     "apps/desktop/src/renderer/features/review/data/useReviewDiff.ts": {
-      "react/set-state-in-effect": 1
-    },
-    "apps/desktop/src/renderer/features/review/merge/data/reviewers.ts": {
       "react/set-state-in-effect": 1
     },
     "apps/desktop/src/renderer/features/review/merge/ui/MergePanel.tsx": {
@@ -1079,15 +1065,6 @@
     "apps/desktop/src/renderer/features/session/hooks.ts": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/session/older.ts": {
-      "react/set-state-in-effect": 1
-    },
-    "apps/desktop/src/renderer/features/session/output/OutputRail.tsx": {
-      "react/refs": 3
-    },
-    "apps/desktop/src/renderer/features/session/ui/command.tsx": {
-      "react/refs": 1
-    },
     "apps/desktop/src/renderer/features/session/ui/commandCard.test.tsx": {
       "polaris/no-fixed-sleep": 1
     },
@@ -1095,8 +1072,7 @@
       "react/refs": 1
     },
     "apps/desktop/src/renderer/features/session/ui/computerUse/usePreview.ts": {
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
+      "react/refs": 1
     },
     "apps/desktop/src/renderer/features/session/ui/Conversation.tsx": {
       "react/incompatible-library": 1
@@ -1138,15 +1114,9 @@
       "react/refs": 1
     },
     "apps/desktop/src/renderer/features/settings/editor/hooks.ts": {
-      "react/set-state-in-effect": 2
-    },
-    "apps/desktop/src/renderer/features/settings/editor/ManagedModel.tsx": {
       "react/set-state-in-effect": 1
     },
     "apps/desktop/src/renderer/features/settings/editor/TabCompletion.tsx": {
-      "react/set-state-in-effect": 1
-    },
-    "apps/desktop/src/renderer/features/settings/ui/AutoArchive.tsx": {
       "react/set-state-in-effect": 1
     },
     "apps/desktop/src/renderer/features/settings/ui/GitHubEnterprise.tsx": {
@@ -1179,10 +1149,6 @@
     "apps/desktop/src/renderer/features/terminal/toggleKey.ts": {
       "react/refs": 1
     },
-    "apps/desktop/src/renderer/features/terminal/ui/HarnessTerminal.tsx": {
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/traces/data/hooks.tsx": {
       "react/refs": 3
     },
@@ -1210,7 +1176,7 @@
     },
     "apps/desktop/src/renderer/features/traces/ui/Sidebar.tsx": {
       "jsx-a11y/label-has-associated-control": 1,
-      "react/refs": 13
+      "react/refs": 2
     },
     "apps/desktop/src/renderer/features/traces/ui/sidebar/TraceList.tsx": {
       "jsx-a11y/no-noninteractive-element-interactions": 1
@@ -1247,9 +1213,6 @@
     },
     "apps/mobile/scripts/relay.e2e.slow.test.ts": {
       "polaris/no-fixed-sleep": 1
-    },
-    "apps/mobile/src/App.tsx": {
-      "react/set-state-in-effect": 1
     },
     "apps/mobile/src/app/SwipeBack.tsx": {
       "react-hooks/exhaustive-deps": 1,
@@ -1299,8 +1262,7 @@
     },
     "apps/mobile/src/duo/useSessionContext.ts": {
       "react-hooks/exhaustive-deps": 1,
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
+      "react/refs": 1
     },
     "apps/mobile/src/home/feed/settled.ts": {
       "react/purity": 1,

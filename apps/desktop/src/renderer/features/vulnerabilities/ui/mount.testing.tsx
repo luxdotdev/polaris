@@ -15,6 +15,7 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import type { AppState, Connection } from "../../../store/store.ts";
 import { resetRequests, VulnerabilitiesLayer } from "../data/hooks.tsx";
 import { resetViews } from "../model/store.ts";
+import { resetSweepStarts } from "../model/sweepStart.ts";
 import { HOST, vulnerabilitiesAppState } from "../preview/appState.ts";
 import type { FixtureApi } from "../preview/fixtureApi.ts";
 import { PARCELBOX } from "../preview/records.ts";
@@ -57,6 +58,7 @@ export const installVulnerabilitiesLayout = () => {
     cleanup();
     resetViews();
     resetRequests();
+    resetSweepStarts();
     standInBridge(null);
   });
 };

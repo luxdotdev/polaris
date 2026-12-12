@@ -3,15 +3,16 @@
  * (rows are ENG-812): "wrote" in tan, "read" plain, "write failed" on an error span. "Open in
  * Data ⌘4" and "Open statement" act on the selected table, in the Data Source its span ran against.
  */
-import type { DataSource, TraceDetail } from "@polaris/protocol";
+import type { TraceDetail } from "@polaris/protocol";
 import { cn } from "@polaris/ui";
 import { useState } from "react";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
-import { useDataSources } from "../../../data/data/hooks.tsx";
+import { useDataSourcesView } from "../../../data/data/hooks.tsx";
 import { spanDataSource } from "../../../traces/model/span/dataSource.ts";
 import { KICKER, Pill } from "../../../traces/ui/span/parts.tsx";
 import type { RequestsSessionKey } from "../../model/session.ts";
 import { statementOf, type TableTouch, type TouchedTable, touchedTables } from "./model.ts";
+import { SendSource, sendSourceOf } from "./sendSource.ts";
 import { useOpenElsewhere } from "./useOpenElsewhere.ts";
 
 const TOUCH_CLASS: Record<TableTouch, string> = {
@@ -44,24 +45,22 @@ const Actions = ({
   readonly detail: TraceDetail;
   readonly table: TouchedTable;
 }) => {
-  const listed = useDataSources(at);
+  const { view } = useDataSourcesView(at);
   const open = useOpenElsewhere(at);
   const span = detail.spans.find((s) => s.id === table.spanId);
   const sql = span === undefined ? null : statementOf(span.attributes);
 
-  const source: DataSource | null =
-    listed.status !== "ready" || span === undefined
-      ? null
-      : spanDataSource(span.attributes, listed.value);
+  const shown = sendSourceOf(view, (sources) =>
+    span === undefined ? null : spanDataSource(span.attributes, sources)
+  );
 
-  if (source === null)
+  if (SendSource.$is("Missing")(shown))
     return (
       <p className="text-caption text-text-faint px-panel pt-1.5" data-testid="send-data-no-source">
-        {listed.status === "loading"
-          ? "Reading data sources"
-          : "No data source in this checkout matches this database"}
+        {shown.line}
       </p>
     );
+  const { source } = shown;
 
   return (
     <div className="px-panel flex flex-wrap items-center gap-2 pt-2">

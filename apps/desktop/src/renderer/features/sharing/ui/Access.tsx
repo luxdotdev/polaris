@@ -4,17 +4,30 @@
  */
 import { ShareId } from "@polaris/protocol";
 import { Button } from "@polaris/ui";
-import { useState } from "react";
+import { RefusableView } from "@polaris/view-state";
+import { Option } from "effect";
 import type { ShareView } from "../../../../shared/sharingContract.ts";
 import { useNow } from "../../../shell/useNow.ts";
-import { polaris } from "../../bridge.ts";
-import { refreshSharedSessions } from "../data/feeds.ts";
+import type { IpcError } from "../../../../shared/api.ts";
 import { logTime, personName, shareLine, shareLog } from "../model/copy.ts";
 import { PersonAvatar } from "./Avatar.tsx";
+import {
+  actOnPerson,
+  failureOf,
+  isOut,
+  type PersonAct,
+  type PersonFailure,
+  usePersonAct,
+} from "./shareActions.ts";
 
 const Kicker = ({ children }: { readonly children: React.ReactNode }) => (
   <h3 className="text-micro text-text-subtle font-mono tracking-[0.08em] uppercase">{children}</h3>
 );
+
+const failedLine = ({ act }: PersonFailure, name: string) =>
+  act === "revoke"
+    ? `Couldn't revoke access. ${name} still has access.`
+    : `Couldn't renew ${name}'s access.`;
 
 const PersonRow = ({
   hostKey,
@@ -27,54 +40,100 @@ const PersonRow = ({
   readonly now: number;
   readonly onChanged: () => void;
 }) => {
-  const [busy, setBusy] = useState(false);
+  const acting = usePersonAct(hostKey, share.id);
+  const busy = isOut(acting);
+  const failure = failureOf(acting);
+  const name = personName(share.person);
 
-  const act = (method: "sharing.renew" | "sharing.revoke") => {
-    setBusy(true);
-    const shareId = ShareId.make(share.id);
+  const act = async (what: PersonAct) => {
+    const answer = await actOnPerson(hostKey, ShareId.make(share.id), what);
 
-    const sent =
-      method === "sharing.renew"
-        ? polaris().request(method, { hostKey, shareId, expiresAt: null })
-        : polaris().request(method, { hostKey, shareId });
-
-    void sent.then(() => {
-      setBusy(false);
-      onChanged();
-      void refreshSharedSessions(hostKey);
-    });
+    // A refused act changed nothing: re-reading would only hide what failed.
+    if (Option.exists(answer, (a) => a.ok)) onChanged();
   };
 
   return (
-    <li className="flex items-center gap-3 py-1.5" data-testid="share-person">
-      <PersonAvatar person={share.person} size={26} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-body text-text-strong truncate">{personName(share.person)}</span>
-        <span className="text-caption text-text-subtle truncate">{shareLine(share, now)}</span>
-      </span>
-      <Button variant="ghost" size="xs" disabled={busy} onClick={() => act("sharing.renew")}>
-        Renew
-      </Button>
-      <Button variant="ghost" size="xs" disabled={busy} onClick={() => act("sharing.revoke")}>
-        Revoke
-      </Button>
+    <li className="flex flex-col gap-0.5 py-1.5" data-testid="share-person">
+      <div className="flex items-center gap-3">
+        <PersonAvatar person={share.person} size={26} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-body text-text-strong truncate">{name}</span>
+          <span className="text-caption text-text-subtle truncate">{shareLine(share, now)}</span>
+        </span>
+        <Button variant="ghost" size="xs" disabled={busy} onClick={() => void act("renew")}>
+          Renew
+        </Button>
+        <Button variant="ghost" size="xs" disabled={busy} onClick={() => void act("revoke")}>
+          Revoke
+        </Button>
+      </div>
+      {failure === null ? null : (
+        <p
+          className="text-caption text-failed-text pl-[38px]"
+          role="alert"
+          data-testid="share-person-failed"
+        >
+          {failedLine(failure, name)}
+        </p>
+      )}
     </li>
   );
 };
+
+type SharesView = RefusableView<ReadonlyArray<ShareView>, IpcError>;
+
+/** Without `onRetry` (a refusal) no Try again: the Host would refuse the same way. */
+const AccessFailed = ({ onRetry }: { readonly onRetry?: () => void }) => (
+  <div
+    className="bg-surface-sunken border-hairline flex items-center gap-3 border-t px-5 py-3"
+    data-testid="share-access-failed"
+  >
+    <span className="text-caption text-text-subtle flex-1">
+      Couldn't read who has access to this session.
+    </span>
+    {onRetry === undefined ? null : (
+      <Button variant="ghost" size="xs" onClick={onRetry}>
+        Try again
+      </Button>
+    )}
+  </div>
+);
 
 export const Access = ({
   hostKey,
   shares,
   onChanged,
+  onRetry,
 }: {
   readonly hostKey: string;
-  /** Null while they load. */
-  readonly shares: ReadonlyArray<ShareView> | null;
+  readonly shares: SharesView;
+  readonly onChanged: () => void;
+  readonly onRetry: () => void;
+}) =>
+  RefusableView.$match(shares, {
+    Loading: () => null,
+    Empty: () => null,
+    Ready: ({ value }) => <People hostKey={hostKey} shares={value} onChanged={onChanged} />,
+    Failed: () => <AccessFailed onRetry={onRetry} />,
+    Refused: () => <AccessFailed />,
+    // The Host is away: the last list read, if any, stays on show.
+    Away: ({ last }) =>
+      Option.match(last, {
+        onNone: () => null,
+        onSome: (value) => <People hostKey={hostKey} shares={value} onChanged={onChanged} />,
+      }),
+  });
+
+const People = ({
+  hostKey,
+  shares,
+  onChanged,
+}: {
+  readonly hostKey: string;
+  readonly shares: ReadonlyArray<ShareView>;
   readonly onChanged: () => void;
 }) => {
   const now = useNow();
-
-  if (shares === null || shares.length === 0) return null;
   const live = shares.filter((s) => s.live);
   const log = shareLog(shares);
 

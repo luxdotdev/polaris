@@ -5,7 +5,10 @@
 import { hostCanServe, scorePlacement } from "@polaris/client/prediction/score";
 import type { ConnectionState } from "@polaris/protocol";
 import type { PredictionInspection } from "../../../../shared/predictionContract.ts";
-import type { PredictionPreferences } from "../../../../shared/predictionPlacement.ts";
+import {
+  DEFAULT_PREDICTION_PREFERENCES,
+  type PredictionPreferences,
+} from "../../../../shared/predictionPlacement.ts";
 import { modelName } from "../../editor/prediction/store.ts";
 import { inSentence as localInSentence } from "../../../../shared/clientCopy.ts";
 
@@ -22,12 +25,16 @@ export interface ServedResult {
 
 export interface PlacementRowInput {
   readonly host: PlacementHost;
-  readonly preferences: PredictionPreferences;
+  /** Undefined until the Host's own preferences arrive; the defaults show meanwhile. */
+  readonly preferences: PredictionPreferences | undefined;
   readonly inspection: PredictionInspection | undefined;
   readonly result: ServedResult | undefined;
   /** The Client machine's name as a label ("This Mac", "Mac Studio"). */
   readonly clientName: string;
 }
+
+/** The input with the defaults standing in for preferences that haven't arrived. */
+type Resolved = PlacementRowInput & { readonly preferences: PredictionPreferences };
 
 export interface PlacementRow {
   readonly key: string;
@@ -41,6 +48,8 @@ export interface PlacementRow {
   readonly models: ReadonlyArray<string>;
   /** The chosen model is on no machine that can serve this Host. */
   readonly modelMissing: boolean;
+  /** The Host's preferences have arrived, so a change writes over them, not over the defaults. */
+  readonly ready: boolean;
 }
 
 /** A machine's label inside a sentence: the default "This Mac" becomes "this Mac". */
@@ -59,7 +68,7 @@ const sidesFor = (placement: PredictionPreferences["placement"], canServe: boole
   host: canServe && (placement === "auto" || placement === "host"),
 });
 
-const modelsOn = (input: PlacementRowInput, canServe: boolean) => {
+const modelsOn = (input: Resolved, canServe: boolean) => {
   const sides = sidesFor(input.preferences.placement, canServe);
 
   const endpoints = [
@@ -71,7 +80,7 @@ const modelsOn = (input: PlacementRowInput, canServe: boolean) => {
 };
 
 /** Where completion runs: the last completion's machine, else the one placement would pick. */
-const servedBy = (input: PlacementRowInput, hostName: string) => {
+const servedBy = (input: Resolved, hostName: string) => {
   const { inspection, preferences, result } = input;
 
   if (inspection === undefined) return null;
@@ -108,7 +117,7 @@ const servedBy = (input: PlacementRowInput, hostName: string) => {
 const PROMPTABLE =
   "Sweep Next-Edit or Zeta 2.1 suggest edits; Mellum2 and Qwen2.5-Coder complete at the cursor";
 
-const unserved = (input: PlacementRowInput, canServe: boolean, models: ReadonlyArray<string>) => {
+const unserved = (input: Resolved, canServe: boolean, models: ReadonlyArray<string>) => {
   if (input.preferences.placement === "host" && !canServe)
     return "This host is too small to serve · choose Auto or This machine";
 
@@ -128,7 +137,7 @@ const unserved = (input: PlacementRowInput, canServe: boolean, models: ReadonlyA
   return `No model Polaris can prompt · ${PROMPTABLE}${small}`;
 };
 
-const captionOf = (input: PlacementRowInput, canServe: boolean, models: ReadonlyArray<string>) => {
+const captionOf = (input: Resolved, canServe: boolean, models: ReadonlyArray<string>) => {
   if (input.host.state !== "connected") return AWAY[input.host.state];
 
   if (input.preferences.placement === "off") return "Off for this host";
@@ -144,7 +153,12 @@ const captionOf = (input: PlacementRowInput, canServe: boolean, models: Readonly
     .join(" · ");
 };
 
-export const placementRow = (input: PlacementRowInput): PlacementRow => {
+export const placementRow = (given: PlacementRowInput): PlacementRow => {
+  const input: Resolved = {
+    ...given,
+    preferences: given.preferences ?? DEFAULT_PREDICTION_PREFERENCES,
+  };
+
   const machine = input.inspection?.host?.machine;
   const canServe = machine === undefined ? true : hostCanServe(machine);
   const models = modelsOn(input, canServe);
@@ -159,6 +173,7 @@ export const placementRow = (input: PlacementRowInput): PlacementRow => {
     model,
     models,
     modelMissing: model !== null && !models.includes(model),
+    ready: given.preferences !== undefined,
   };
 };
 

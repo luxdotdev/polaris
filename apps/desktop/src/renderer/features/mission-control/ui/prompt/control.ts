@@ -239,6 +239,8 @@ export const useControl = (context: ControlContext): Control => {
     },
     onRound: (loop, round) => dispatchPrompt({ type: "round", loop, round }),
     onLoop: () => opener.inTab(null),
+    endConfirm: null,
+    onConfirmEnd: () => opener.inTab(null),
     onFocus: toTab,
     onReview: (row, mode) => opener.inTab(row, mode),
     onApprove: toTab,

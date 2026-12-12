@@ -12,7 +12,7 @@ import { type AppState, type Connection, initialState, sessionKey } from "../../
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
 import { type Row } from "./model/conversation.ts";
-import { useOlderTurns } from "./older.ts";
+import { olderPages, useOlderTurns } from "./older.ts";
 import {
   type TurnRevealFailure,
   requestTurn,
@@ -101,6 +101,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   turnRequests.setState({ pending: null });
+  olderPages.clear();
 });
 
 test("an absent source turn reports that all available history has been checked", async () => {

@@ -396,6 +396,8 @@ describe("02-4 · Claim card review form (ENG-1523)", () => {
       onHandover: noop,
       onRound: noop,
       onLoop: noop,
+      endConfirm: null,
+      onConfirmEnd: noop,
       menu: () => null,
     };
 

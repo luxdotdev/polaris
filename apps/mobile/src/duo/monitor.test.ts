@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { forEveryCombination } from "@polaris/view-state/testing";
+import { Option } from "effect";
 import type { ConnectionState, HostStreamItem } from "@polaris/protocol";
 import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
@@ -12,13 +14,17 @@ import {
   type SnapshotInput,
   workspace,
 } from "../home/fixtures.testing.ts";
+import { answers, answerViewOf, isLive, sendAnswer, showsFailure } from "../home/model/answer.ts";
 import { buildHome, type HomeHost } from "../home/model/home.ts";
 import {
+  Below,
+  belowOf,
   isNight,
   skyLine,
   starLabel,
   starLimit,
   starsOf,
+  targetKeyOf,
   targetsOf,
   wantsDetail,
   wantsLine,
@@ -103,5 +109,105 @@ describe("the monitor", () => {
 
   test("a title with nothing to slug reads untitled", () => {
     expect(starLabel("…")).toBe("untitled");
+  });
+});
+
+describe("below the fold (17-11)", () => {
+  test("approval cards show exactly when some are answerable here, On Home when none are, and Nothing needs you when nothing does", () => {
+    forEveryCombination(
+      { targets: [0, 1, 4], needsYou: [0, 1, 4, 6], working: [0, 2] },
+      ({ targets, needsYou, working }) => {
+        if (needsYou < targets) return;
+
+        const below = belowOf({
+          targets: Array.from({ length: targets }, (_, i) => i),
+          needsYou,
+          working,
+        });
+
+        expect(Below.$is("Cards")(below)).toBe(targets > 0);
+        expect(Below.$is("OnHome")(below)).toBe(targets === 0 && needsYou > 0);
+        expect(Below.$is("Calm")(below)).toBe(needsYou === 0 && working > 0);
+        expect(Below.$is("Blank")(below)).toBe(needsYou === 0 && working === 0);
+      }
+    );
+  });
+
+  test("whenever the sky says some need you, the lower half counts the same and says where they are", () => {
+    forEveryCombination(
+      { targets: [0, 1, 4], needsYou: [0, 1, 4, 6], working: [0, 2] },
+      ({ targets, needsYou, working }) => {
+        if (needsYou < targets) return;
+
+        const below = belowOf({
+          targets: Array.from({ length: targets }, (_, i) => i),
+          needsYou,
+          working,
+        });
+
+        const counted = Below.$match(below, {
+          Blank: () => 0,
+          Calm: () => 0,
+          OnHome: (b) => b.needsYou,
+          Cards: (b) => {
+            expect(b.targets.length + b.more).toBe(needsYou);
+
+            return b.needsYou;
+          },
+        });
+
+        expect(counted).toBe(needsYou);
+      }
+    );
+  });
+});
+
+describe("a card's answer (17-11)", () => {
+  afterEach(() => answers.clear());
+
+  const row = targetsOf(night, 1)[0]!;
+  const first = commandApproval("spike", "r1", "cargo build --release");
+  const next = commandApproval("spike", "r9", "cargo test");
+
+  const viewOf = (approval: typeof first, stale = false) =>
+    answerViewOf({ action: answers.get(targetKeyOf(row, approval)).value, connected: !stale });
+
+  test("a failed reply stays on its request: the session's next approval opens unanswered", async () => {
+    await sendAnswer(targetKeyOf(row, first), () => Promise.reject(new Error("refused")));
+
+    expect(showsFailure(viewOf(first))).toBe(true);
+    expect(showsFailure(viewOf(next))).toBe(false);
+    expect(isLive(viewOf(next))).toBe(true);
+  });
+
+  test("an answered approval the feed still lists can't be sent again", async () => {
+    let sent = 0;
+
+    const reply = () => {
+      sent += 1;
+
+      return Promise.resolve();
+    };
+
+    await sendAnswer(targetKeyOf(row, first), reply);
+    expect(isLive(viewOf(first))).toBe(false);
+    expect(Option.isNone(await sendAnswer(targetKeyOf(row, first), reply))).toBe(true);
+    expect(sent).toBe(1);
+  });
+
+  test("a reply in flight lands on its own request, not the one the card shows now", async () => {
+    let land = () => {};
+
+    const held = sendAnswer(
+      targetKeyOf(row, first),
+      () => new Promise<void>((resolve) => void (land = resolve))
+    );
+
+    expect(isLive(viewOf(first))).toBe(false);
+    expect(isLive(viewOf(next))).toBe(true);
+    land();
+    await held;
+    expect(isLive(viewOf(next))).toBe(true);
+    expect(isLive(viewOf(next, true))).toBe(false);
   });
 });

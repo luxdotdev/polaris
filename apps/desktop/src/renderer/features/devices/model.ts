@@ -3,6 +3,7 @@
  * Linked Devices, folded into one row per device across Hosts (by its Noise key).
  */
 import { Match } from "effect";
+import type { HostView } from "../../../shared/api.ts";
 import type { LinkedDeviceView, RelayRouteView } from "../../../shared/linkedDevicesContract.ts";
 import { timeAgo } from "../settings/model/github.ts";
 
@@ -28,6 +29,48 @@ export type HostRelay = {
 );
 
 type Ready = Extract<HostRelay, { kind: "ready" }>;
+
+/** What a Host answered when asked, on the connection it was asked on. */
+export interface HostAnswer {
+  readonly epoch: number;
+  readonly answer:
+    | { readonly kind: "failed"; readonly message: string }
+    | Pick<Ready, "kind" | "route" | "devices">;
+}
+
+/**
+ * One Host's line, from the roster now and its own answer (04-2): the roster wins, so a Host that
+ * dropped reads offline at once; an answer from an earlier connection, or none yet, is Checking….
+ */
+export const hostRelayOf = (host: HostView, answer: HostAnswer | undefined): HostRelay => {
+  const named = { key: host.key, label: host.label };
+
+  if (host.status.state !== "connected")
+    return { ...named, kind: "offline", state: host.status.state };
+
+  if (!host.status.capabilities.includes(CAPABILITY)) return { ...named, kind: "unsupported" };
+
+  if (answer === undefined || answer.epoch !== host.status.epoch)
+    return { ...named, kind: "loading" };
+
+  return { ...named, ...answer.answer };
+};
+
+/** What Linked devices shows under its title: the list, or which empty line, or nothing. */
+export type LinkedBody = "list" | "link-one" | "turn-relay-on" | "none";
+
+/** An open link (starting or waiting) stands in for the empty line: it is how a device arrives. */
+export const linkedBodyOf = (input: {
+  readonly devices: number;
+  readonly canLink: boolean;
+  readonly linking: boolean;
+}): LinkedBody => {
+  if (input.devices > 0) return "list";
+
+  if (input.linking) return "none";
+
+  return input.canLink ? "link-one" : "turn-relay-on";
+};
 
 export interface DeviceSummary {
   readonly noiseKey: string;
@@ -110,6 +153,58 @@ export const names = (labels: ReadonlyArray<string>) =>
   labels.length <= 2
     ? labels.join(" and ")
     : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
+
+/** Who an Unlink pressed now reaches (V-340): it never claims a Host it can't see. */
+export interface UnlinkReach {
+  /** Each Host it is linked on that answered on this connection: the Hosts Unlink reaches. */
+  readonly reaches: ReadonlyArray<string>;
+  /** What Unlink sends, one per Host named in `reaches`, so it never reaches another. */
+  readonly targets: DeviceSummary["on"];
+  /** Connected Hosts still answering: Unlink waits for them. */
+  readonly checking: ReadonlyArray<string>;
+  /** Hosts this app can't read now (offline, or a failed answer): it may stay linked there. */
+  readonly unseen: ReadonlyArray<string>;
+}
+
+export const unlinkReachOf = (
+  hosts: ReadonlyArray<HostRelay>,
+  device: DeviceSummary
+): UnlinkReach => {
+  const labels = (keep: (h: HostRelay) => boolean) =>
+    hosts.flatMap((h) => (keep(h) ? [h.label] : []));
+
+  const targets = device.on.filter((o) => hosts.some((h) => h.key === o.hostKey));
+
+  return {
+    reaches: labels((h) => targets.some((o) => o.hostKey === h.key)),
+    targets,
+    checking: labels((h) => h.kind === "loading"),
+    unseen: labels((h) => h.kind === "offline" || h.kind === "failed"),
+  };
+};
+
+/** Who it reaches, waits for and can't see: the confirmation closes when this changes (V-340). */
+export const reachKey = (reach: UnlinkReach): string =>
+  JSON.stringify([
+    reach.targets.map((o) => [o.hostKey, o.id]),
+    reach.reaches,
+    reach.checking,
+    reach.unseen,
+  ]);
+
+/** Why Unlink waits, or null when it can go: "Checking Raspberry Pi 4…". */
+export const unlinkHeld = (reach: UnlinkReach): string | null =>
+  reach.checking.length === 0 ? null : `Checking ${names(reach.checking)}…`;
+
+/** What Unlink does, said before it happens, naming each Host it can't reach. */
+export const unlinkConsequence = (reach: UnlinkReach): string => {
+  const cut = `Unlinking cuts it off from ${names(reach.reaches)} now.`;
+
+  if (reach.unseen.length === 0) return `${cut} To use it again, link it again.`;
+  const verb = reach.unseen.length === 1 ? "isn't" : "aren't";
+
+  return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if it's linked there, it stays linked until you unlink it again.`;
+};
 
 /** "Linked Oct 20 · on 3 hosts", or "… · on 2 of 3 hosts · not shared with Raspberry Pi 4". */
 export const sharedLine = (device: DeviceSummary): string => {

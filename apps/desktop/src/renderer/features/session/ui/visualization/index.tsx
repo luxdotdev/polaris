@@ -4,12 +4,12 @@
  * expanded, or stopped; off screen it keeps its height with no frame.
  */
 import { ChevronRightIcon, cn, LiveDither } from "@polaris/ui";
-import { linkConfirms } from "@polaris/visualization";
 import {
   type ReactNode,
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -19,6 +19,7 @@ import type { VisualizationView } from "../../model/polarisTools/index.ts";
 import { useElapsed } from "../../hooks.ts";
 import { type Hue, LiveMark } from "../marks.tsx";
 import { frames, lastHeights, type Nearness } from "./budget.ts";
+import { askCardLink, type CardEvent, cards, sendCard } from "./card.ts";
 import { useVisualizationScope } from "./context.ts";
 import { Expanded } from "./Expanded.tsx";
 import { Frame } from "./Frame.tsx";
@@ -87,11 +88,11 @@ const Drawing = ({
 };
 
 /** Where the card sits against the viewport, told to the shared frame budget. */
-const useLive = (ref: RefObject<HTMLElement | null>, key: string) => {
+const useLive = (ref: RefObject<HTMLElement | null>, key: string, paused: boolean) => {
   useEffect(() => {
     const element = ref.current;
 
-    if (element === null) return undefined;
+    if (element === null || paused) return undefined;
 
     let visible = false;
     let near = false;
@@ -127,9 +128,9 @@ const useLive = (ref: RefObject<HTMLElement | null>, key: string) => {
       for (const observer of observers) observer.disconnect();
       frames.remove(key);
     };
-  }, [ref, key]);
+  }, [ref, key, paused]);
 
-  return useSyncExternalStore(frames.subscribe, () => frames.isLive(key));
+  return useSyncExternalStore(frames.subscribe, () => frames.isLive(key)) && !paused;
 };
 
 const ExpandButton = ({ onClick }: { readonly onClick: () => void }) => (
@@ -184,15 +185,18 @@ const RevisedLine = ({
 
 const Body = ({
   view,
+  paused,
   onOpenLink,
   onStopped,
 }: {
   readonly view: Shown;
+  /** Expanded: the full-window frame is the live one, so this one keeps its height, empty. */
+  readonly paused: boolean;
   readonly onOpenLink: (url: string) => void;
   readonly onStopped: () => void;
 }) => {
   const ref = useRef<HTMLDivElement>(null);
-  const live = useLive(ref, `${view.id}:${useId()}`);
+  const live = useLive(ref, `${view.id}:${useId()}`, paused);
   const [height, setHeight] = useState(() => lastHeights.get(view.id) ?? DRAWING_HEIGHT);
 
   return (
@@ -216,26 +220,36 @@ const Body = ({
   );
 };
 
+/** The card's machine, and `send`, which hands a closed link question to `linkConfirms`. */
+const useCard = (id: string, revised: boolean) => {
+  const snapshot = useSyncExternalStore(cards.subscribe, () => cards.get(id));
+  const send = (event: CardEvent) => sendCard(id, event);
+
+  // Before paint, so a card revised under the reader never draws expanded or asking.
+  useLayoutEffect(() => {
+    if (revised) sendCard(id, { type: "revise" });
+  }, [id, revised]);
+
+  // Off screen, its full window closes; the link question stays with the card (ENG-634).
+  useEffect(() => () => sendCard(id, { type: "close" }), [id]);
+
+  return {
+    state: snapshot.value,
+    link: snapshot.context.link,
+    send,
+    askToOpen: (url: string) => askCardLink(id, url),
+  };
+};
+
 const ShownCard = ({ view }: { readonly view: Shown }) => {
   const scope = useVisualizationScope();
-  const [reopened, setReopened] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [link, setLink] = useState<string | null>(null);
-  // A frame asking again and again gets one confirm at a time, then none (ENG-634).
-  const [confirms] = useState(linkConfirms);
+  const { state, link, send, askToOpen } = useCard(view.id, scope.revised.has(view.id));
+  const stop = () => send({ type: "stop" });
 
-  const askToOpen = (url: string) => {
-    if (confirms.request()) setLink(url);
-  };
+  if (state === "revised")
+    return <RevisedLine title={view.title} onOpen={() => send({ type: "reopen" })} />;
 
-  if (scope.revised.has(view.id) && !reopened)
-    return <RevisedLine title={view.title} onOpen={() => setReopened(true)} />;
-
-  const stop = () => {
-    setExpanded(false);
-    setStopped(true);
-  };
+  const stopped = state === "stopped";
 
   return (
     <div
@@ -247,16 +261,20 @@ const ShownCard = ({ view }: { readonly view: Shown }) => {
       <TitleLine>
         <BarsGlyph className="text-text-subtle" />
         <Title text={view.title} />
-        {stopped ? null : <ExpandButton onClick={() => setExpanded(true)} />}
+        {stopped ? null : <ExpandButton onClick={() => send({ type: "expand" })} />}
       </TitleLine>
-      {stopped ? <Stopped /> : <Body view={view} onOpenLink={askToOpen} onStopped={stop} />}
-      {expanded && !stopped ? (
+      {stopped ? (
+        <Stopped />
+      ) : (
+        <Body view={view} paused={state === "expanded"} onOpenLink={askToOpen} onStopped={stop} />
+      )}
+      {state === "expanded" ? (
         <Expanded
           id={view.id}
           title={view.title}
           html={view.html}
           where={scope.where(view.id)}
-          onClose={() => setExpanded(false)}
+          onClose={() => send({ type: "close" })}
           onOpenLink={askToOpen}
           onStopped={stop}
         />
@@ -264,10 +282,7 @@ const ShownCard = ({ view }: { readonly view: Shown }) => {
       <LinkDialog
         title={view.title}
         url={link}
-        onClose={(opened) => {
-          confirms.settled(opened);
-          setLink(null);
-        }}
+        onClose={(opened) => send({ type: "linkClosed", opened })}
       />
     </div>
   );

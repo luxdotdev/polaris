@@ -126,8 +126,12 @@ export {
 export {
   clampRound,
   type ChipPart,
+  type EndConfirm,
   type LeadDismissedList,
   type LoopAction,
+  LoopLines,
+  loopLinesOf,
+  stopOf,
   type LoopReadingView,
   type LoopView,
   loopView,

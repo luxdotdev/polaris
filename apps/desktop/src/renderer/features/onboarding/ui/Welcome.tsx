@@ -8,13 +8,32 @@ import { Button, ButtonKeycap, Clearing, Scene } from "@polaris/ui";
 import { type ReactNode, useEffect } from "react";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { useOnboarding, useOnboardingState } from "../hooks.ts";
-import { drivesLine, foundLine, installedNames } from "../model.ts";
-import { useAvailability } from "./useAvailability.ts";
+import { drivesLine, foundLine, hostsLine, installedNames } from "../model.ts";
+import { Found, foundOf } from "./found.ts";
+import { useHarnessCheck } from "./useAvailability.ts";
 
 /** The local Host's key in the HostRegistry. */
 const LOCAL_HOST = "local";
 
 const CATALOGUE = HARNESS_CATALOGUE.map((h) => h.name);
+
+/** The tagline's Harnesses: the ones found, the catalogue's when none or the check failed. */
+const drives = (found: Found) =>
+  Found.$match(found, {
+    Looking: () => "your agents",
+    Found: ({ availability }) => drivesLine(installedNames(availability), CATALOGUE),
+    CouldNotLook: () => drivesLine([], CATALOGUE),
+  });
+
+const withHosts = (line: string, sshHosts: number | null) =>
+  sshHosts === null || sshHosts === 0 ? line : `${line} · ${hostsLine(sshHosts)}`;
+
+const footer = (found: Found) =>
+  Found.$match(found, {
+    Looking: () => "Looking…",
+    Found: ({ availability, sshHosts }) => foundLine(availability, sshHosts),
+    CouldNotLook: ({ sshHosts }) => withHosts("Couldn't check for agents", sshHosts),
+  });
 
 const Note = ({ children }: { readonly children: ReactNode }) => (
   <p className="text-caption flex items-center gap-2 rounded-[8px] bg-(--onboarding-note) p-(--onboarding-note-pad)">
@@ -26,8 +45,7 @@ export const Welcome = () => {
   const { getStarted } = useOnboarding();
   const sshHosts = useOnboardingState((s) => s.sshHosts);
   const version = useOnboardingState((s) => s.version);
-  const availability = useAvailability(LOCAL_HOST);
-  const installed = installedNames(availability);
+  const found = foundOf({ check: useHarnessCheck(LOCAL_HOST), sshHosts: sshHosts?.length ?? null });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -68,8 +86,8 @@ export const Welcome = () => {
             The north star for your agents.
           </p>
           <p className="text-heading-sm text-text-default font-regular">
-            Launch, steer, and review {drivesLine(installed, CATALOGUE)} on {clientCopy().machine}{" "}
-            and every host you reach over SSH.
+            Launch, steer, and review {drives(found)} on {clientCopy().machine} and every host you
+            reach over SSH.
           </p>
         </div>
         <Button
@@ -88,9 +106,7 @@ export const Welcome = () => {
       >
         <Note>
           <span className="text-text-strong">Found on {clientCopy().machine}</span>
-          <span className="text-text-default truncate">
-            {foundLine(availability, sshHosts?.length ?? null)}
-          </span>
+          <span className="text-text-default truncate">{footer(found)}</span>
         </Note>
         {version === null ? null : (
           <Note>

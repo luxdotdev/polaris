@@ -18,6 +18,7 @@ import type { ContextKey, ContextValue } from "../../shared/keymap.ts";
 import type { CommandHandlers, ContextPart } from "../routes/commands.ts";
 import type { Navigation } from "../routes/navigation.ts";
 import { type Selection, type SessionSort, sessionOrder } from "../routes/selection.ts";
+import { Stage, stageOf } from "../routes/stage.ts";
 import { byTier, tierOf } from "../features/sessions/model/tiers.ts";
 import { activeSessions, shownWorkspaces } from "../routes/topBar.ts";
 import type { SessionEntry } from "../store/hostModel.ts";
@@ -66,7 +67,11 @@ export const stepSession = (
 export const shellContext =
   ({ connection, navigation }: Omit<ShellCommandsInput, "dark">) =>
   (): ContextPart => {
-    const { hostKey, workspaceId, sessionId, mode, topBar } = navigation.current();
+    const selection = navigation.current();
+    const { hostKey, workspaceId, sessionId, topBar } = selection;
+    const stage = stageOf(selection);
+    // A mode's commands follow its view on stage, so Settings over Edit turns them off.
+    const mode = Stage.$is("View")(stage) ? stage.mode : null;
     const model = hostKey === null ? undefined : connection.store.getState().hostModels[hostKey];
     const workspace = workspaceId === null ? undefined : model?.workspaces.get(workspaceId)?.name;
     const session = sessionId === null ? undefined : model?.sessions.get(sessionId)?.session;
@@ -107,10 +112,12 @@ export const shellCommands = ({
   const { actions } = navigation;
   const app = () => connection.store.getState();
 
+  /** Your own session on stage; a shared one, Settings, another view or a page has none. */
   const selected = () => {
-    const { hostKey, sessionId } = navigation.current();
+    const stage = stageOf(navigation.current());
 
-    if (hostKey === null || sessionId === null) return null;
+    if (!Stage.$is("Session")(stage)) return null;
+    const { hostKey, sessionId } = stage;
     const entry = app().hostModels[hostKey]?.sessions.get(sessionId);
 
     return entry === undefined ? null : { hostKey, entry };

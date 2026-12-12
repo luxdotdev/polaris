@@ -9,6 +9,7 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { installPalette, paletteStore } from "../store.ts";
 import { useNav } from "../../../shell/hooks.ts";
 import { PaletteBody } from "./Palette.tsx";
+import { Overlay } from "../../../routes/stage.ts";
 
 let commands: CommandRegistry;
 
@@ -29,7 +30,7 @@ const storage = {
 
 /** The card without its Radix dialog, whose portal depends on module load order under bun test. */
 const Card = () => {
-  const open = useNav((s) => s.paletteOpen);
+  const open = useNav((s) => Overlay.$is("Palette")(s.overlay));
 
   return open ? <PaletteBody onClose={() => navigation.actions.setPaletteOpen(false)} /> : null;
 };
@@ -159,7 +160,7 @@ describe("Command Palette", () => {
     act(() => press("Enter"));
 
     expect(ran).toEqual(["trust.revoke"]);
-    expect(navigation.store.getState().paletteOpen).toBe(false);
+    expect(Overlay.$is("Palette")(navigation.store.getState().overlay)).toBe(false);
     expect(JSON.parse(memory.get("polaris.palette.recent.v1") ?? "[]")).toEqual(["trust.revoke"]);
 
     unmount();
@@ -199,7 +200,7 @@ describe("Command Palette", () => {
     expect(rows()[0]?.text).toBe("Trust polaris…");
     act(() => press("Enter"));
 
-    expect(navigation.store.getState().paletteOpen).toBe(true);
+    expect(Overlay.$is("Palette")(navigation.store.getState().overlay)).toBe(true);
     expect(input()?.placeholder).toBe("Run polaris's own TypeScript?");
     expect(document.body.textContent).toContain("This workspace has TypeScript 7.0.2.");
     expect(rows().map((r) => r.id)).toEqual(["trust", "never"]);
@@ -215,7 +216,7 @@ describe("Command Palette", () => {
     });
     act(() => press("Enter"));
     expect(ran).toEqual(["trust"]);
-    expect(navigation.store.getState().paletteOpen).toBe(false);
+    expect(Overlay.$is("Palette")(navigation.store.getState().overlay)).toBe(false);
   });
 
   test("a follow-up command run from elsewhere opens the palette at its question", () => {
@@ -224,7 +225,7 @@ describe("Command Palette", () => {
     act(() => {
       void commands.run("trust.grant");
     });
-    expect(navigation.store.getState().paletteOpen).toBe(true);
+    expect(Overlay.$is("Palette")(navigation.store.getState().overlay)).toBe(true);
     expect(input()?.placeholder).toBe("Run polaris's own TypeScript?");
   });
 });
