@@ -37,7 +37,13 @@ import {
   scopedProjection,
 } from "./agentView.ts";
 import { loopBaseline } from "./baseline.ts";
-import { fullBookListing, listBooks, selectBooks, sweepHomesOf } from "./books.ts";
+import {
+  fullBookListing,
+  heldByAnotherLoop,
+  listBooks,
+  selectBooks,
+  sweepHomesOf,
+} from "./books.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
@@ -48,7 +54,14 @@ import {
   stampWrittenFrom,
 } from "./crossBookCommand.ts";
 import { decide } from "./decider.ts";
-import { answerOf, asLead, leadOutsideCommit } from "./leadDismissal.ts";
+import {
+  answerOf,
+  asLead,
+  confinedLeadDismiss,
+  countedByAnotherLoop,
+  leadDismissalOf,
+  leadOutsideCommit,
+} from "./leadDismissal.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
@@ -247,6 +260,9 @@ export const VulnerabilitiesLive = Layer.effect(
 
         if (isLeadDismiss) {
           yield* sessionCheckout(model, workspaceId, sessionId);
+
+          // V-405: a confined session's dismiss gets one fixed answer, before any Lead check.
+          if (CrossBookAccess.$is("Confined")(view.access)) return yield* confinedLeadDismiss();
 
           // Bind Lead seats from visible Sweeps only, never unfiltered stored rows (ADR 0146).
           const lead = bindLead
@@ -460,6 +476,19 @@ export const VulnerabilitiesLive = Layer.effect(
               },
               request.command
             );
+
+            // V-406: no Lead dismissal lowers another open Constellation's Loop count unlisted.
+            for (const dismissal of leadDismissalOf(decided))
+              if (
+                heldByAnotherLoop(
+                  model,
+                  workspaceId,
+                  dismissal.constellationId,
+                  dismissal.id,
+                  resolved.scopedVisible
+                )
+              )
+                return yield* countedByAnotherLoop(dismissal.id);
 
             const stamped = stampWrittenFrom(decided, resolved.writtenFrom);
 
