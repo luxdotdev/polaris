@@ -217,6 +217,29 @@ const loopLibrary = (
   return loopBook(all, scope, related);
 };
 
+const CLOSED_STATES: ReadonlySet<Constellation["state"]> = new Set(["completed", "archived"]);
+
+/**
+ * Whether a Loop of an open Constellation other than `constellationId` holds `id` in its library
+ * (V-406): that Loop's count would drop on a dismissal its reports, stamped for another, omit.
+ */
+export const heldByAnotherLoop = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  constellationId: Constellation["id"],
+  id: VulnerabilityId,
+  all: VulnerabilityBook
+): boolean =>
+  [...model.constellations.values()].some(
+    ({ graph }) =>
+      graph.workspaceId === workspaceId &&
+      graph.id !== constellationId &&
+      !CLOSED_STATES.has(graph.state) &&
+      graph.loops.some((loop) =>
+        loopLibrary(model, graph, loop.taskId, all).vulnerabilities.has(id)
+      )
+  );
+
 const newestSweep = (sweeps: ReadonlyArray<Sweep>) =>
   sweeps.reduce<Sweep | undefined>(
     (latest, sweep) =>

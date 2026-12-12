@@ -402,7 +402,7 @@ describe("V-361 / V-370 and V-371: Lead dismiss projects both decision and answe
       })
     ));
 
-  test("V-371: a Lead that is also a running pair decides and answers vulnerability_dismiss on heldProjection", () =>
+  test("V-371/V-405: a Lead that is also a running pair is refused vulnerability_dismiss with the fixed confined answer", () =>
     run(
       Effect.gen(function* () {
         const { setup, rest } = seeded(2, true);
@@ -446,18 +446,20 @@ describe("V-361 / V-370 and V-371: Lead dismiss projects both decision and answe
           note: "Dismissing as lead and pair.",
         });
 
-        expect(dismissed.isError).toBe(false);
+        // V-405: a confined Lead's dismiss is refused with one fixed answer naming nothing.
+        expect(dismissed.isError).toBe(true);
+        expect(dismissed.text).toStartWith("E-SWEEP-INDEPENDENT");
         expect(dismissed.text).not.toContain("on the proposal of session");
         expect(dismissed.text).not.toContain("Proved");
-        expect(dismissed.view).toMatchObject({ vulnerability: { evidence: "reasoned" } });
+        expect(dismissed.text).not.toContain("V-1");
 
         const stored = (yield* (yield* Vulnerabilities).book(WS)).vulnerabilities.get(v(1));
 
-        expect(stored?.dismissal?.lead?.proposedBy).toBeNull();
+        expect(stored?.status).toBe("open");
       })
     ));
 
-  test("V-374 (repro 2B): a Lead that is also a running pair gets E-WRITE-UNAVAILABLE, not E-NOT-OPEN Fixed, when its sibling confirms V-1 Fixed", () =>
+  test("V-374 (repro 2B)/V-405: a Lead that is also a running pair gets the fixed confined answer, not E-NOT-OPEN Fixed, when its sibling confirms V-1 Fixed", () =>
     run(
       Effect.gen(function* () {
         const { setup, rest } = seeded(2, true);
@@ -503,8 +505,9 @@ describe("V-361 / V-370 and V-371: Lead dismiss projects both decision and answe
           note: "Dismissing as lead and pair.",
         });
 
+        // V-405: the same fixed answer as for any record, never E-NOT-OPEN or E-WRITE-UNAVAILABLE.
         expect(refused.isError).toBe(true);
-        expect(refused.text).toStartWith("E-WRITE-UNAVAILABLE");
+        expect(refused.text).toStartWith("E-SWEEP-INDEPENDENT");
         expect(refused.text).not.toContain("E-NOT-OPEN");
         expect(refused.text).not.toContain("Fixed");
 
