@@ -313,8 +313,14 @@ propTest(
     roleGen,
     gen.array(hiddenActionGen, { minLength: 1, maxLength: 5 }),
     gen.array(observerActionGen, { minLength: 1, maxLength: 5 }),
-    async (role, hidden, actions) => {
+    async (role, generated, actions) => {
       const dir = fixtureDir!;
+
+      // The sibling pair observes as TWO, so only ONE's work is hidden from it.
+      const hidden =
+        role === "sibling-pair"
+          ? generated.map((action) => ({ ...action, actor: "one" as const }))
+          : generated;
 
       const [worldA, worldB] = await Promise.all([
         runWorld(dir, role, [], actions),
