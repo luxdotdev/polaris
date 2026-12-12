@@ -151,8 +151,12 @@ const DISMISSAL_HEADING = /^( *)Dismissed by the lead, not the user \(\d+\):$/;
 export const leadDismissalHeadingIndent = (line: string): string | null =>
   DISMISSAL_HEADING.exec(line)?.[1] ?? null;
 
+/** V-412: another Constellation's Lead made it, so the row names that Constellation. */
+const byText = (entry: ListedDismissal) =>
+  entry.by === undefined ? "" : `, by the lead of ${frameInline(entry.by)}`;
+
 const dismissedRow = (entry: ListedDismissal) =>
-  `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${reopenedText(entry)}): ${noteText(entry)}`;
+  `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${byText(entry)}${reopenedText(entry)}): ${noteText(entry)}`;
 
 type SeverityCount = { readonly severity: Severity; readonly count: number };
 

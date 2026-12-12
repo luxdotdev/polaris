@@ -1112,7 +1112,15 @@ authority instead of only the first credit; `leadOnlyOwnRecords`), and
 after hand-over; `leadNotByItsOwnSweeps`), and `vulnerabilities_lead_other_loop_mutant`
 (V-406: a Lead dismisses a record another open Constellation's Count Loop counts, so that
 Loop's count drops without its reports listing it; `leadDismissalListedByEveryLoop`, mapped
-to `heldByAnotherLoop` in `apps/daemon/src/vulnerabilities/books.ts` and its check in `layer.ts`).
+to `heldByAnotherLoop` in `apps/daemon/src/vulnerabilities/books.ts` and its check in `layer.ts`),
+and `vulnerabilities_loop_own_only_mutant` (V-412: a Loop lists only its own Constellation's
+Lead dismissals, so one that reaches its library after the dismissal, by a Loop declared later
+or a later find, lowers its count unlisted; the state half of `leadDismissalListedByEveryLoop`
+over `loopLists` and the record's `leadBy`, mapped to `libraryLeadDismissals` in the protocol's
+`leadDismissals.ts`, used by `loop/host.ts`, `books.ts` `summarizeLoops` and
+`loop/leadDismissals.ts` `leadDismissalsIn` through `loopLibraryIds`). The spec gives every open
+Constellation a Count Loop over its library, so a Loop declared later is a library that takes the
+record in after the dismissal (`leadDismissalReachesLaterLoopTest`).
 `vulnerabilities_merge_sweep_mutant` (two Fixed records merged keep the kept one's earlier
 Sweep, so a Sweep in between reopens the result) violates it in its scenario only: the
 random simulation does not reach it in 200000 traces, so `check.ts` runs its test and no

@@ -6,7 +6,7 @@ import {
   BOOK_REFUSALS,
   bookKeyOfSweep,
   type Constellation,
-  leadDismissalsOf,
+  libraryLeadDismissals,
   LoopBookSummary,
   recordNumber,
   sameBook,
@@ -217,6 +217,18 @@ const loopLibrary = (
   return loopBook(all, scope, related);
 };
 
+/** The ids every Loop of `graph` holds in its library (V-412), for its completion's list. */
+export const loopLibraryIds = (
+  model: ReadModel,
+  graph: Constellation,
+  all: VulnerabilityBook
+): ReadonlySet<VulnerabilityId> =>
+  new Set(
+    graph.loops.flatMap((loop) => [
+      ...loopLibrary(model, graph, loop.taskId, all).vulnerabilities.keys(),
+    ])
+  );
+
 const CLOSED_STATES: ReadonlySet<Constellation["state"]> = new Set(["completed", "archived"]);
 
 /**
@@ -347,9 +359,10 @@ const summarizeLoops = (
       const records = listed(book);
       const counted = records.filter((v) => v.preExisting !== true);
 
-      const leadDismissed = leadDismissalsOf([...book.vulnerabilities.values()], graph.id).filter(
-        (entry) => !entry.reopened
-      ).length;
+      const leadDismissed = libraryLeadDismissals(
+        [...book.vulnerabilities.values()],
+        graph.id
+      ).filter((entry) => !entry.reopened).length;
 
       const title = graph.tasks.find((t) => t.id === loop.taskId)?.title ?? String(loop.taskId);
 

@@ -18,6 +18,8 @@ export interface LeadDismissedEntry {
   readonly note: string;
   /** The user reopened it since: it counts again. */
   readonly reopened: boolean;
+  /** V-412: the Lead of this other Constellation made it; absent when the listing's own did. */
+  readonly by?: ConstellationId;
 }
 
 /**
@@ -29,11 +31,27 @@ export const leadDismissalsOf = (
   vulnerabilities: ReadonlyArray<Vulnerability>,
   constellationId: ConstellationId
 ): ReadonlyArray<LeadDismissedEntry> =>
+  listed(vulnerabilities, constellationId, (by) => by === constellationId);
+
+/**
+ * Every Lead dismissal in `vulnerabilities`, a Loop's library, whichever Constellation's Lead
+ * made it (V-412); one another Constellation's Lead made names it in `by`. Ordered as above.
+ */
+export const libraryLeadDismissals = (
+  vulnerabilities: ReadonlyArray<Vulnerability>,
+  own: ConstellationId
+): ReadonlyArray<LeadDismissedEntry> => listed(vulnerabilities, own, () => true);
+
+const listed = (
+  vulnerabilities: ReadonlyArray<Vulnerability>,
+  own: ConstellationId,
+  keep: (by: ConstellationId) => boolean
+): ReadonlyArray<LeadDismissedEntry> =>
   vulnerabilities
     .flatMap((vulnerability) => {
       const last = vulnerability.lastLeadDismissal;
 
-      return last === undefined || last.dismissal.lead.constellationId !== constellationId
+      return last === undefined || !keep(last.dismissal.lead.constellationId)
         ? []
         : [{ vulnerability, last }];
     })
@@ -44,13 +62,19 @@ export const leadDismissalsOf = (
         b.last.at.localeCompare(a.last.at) ||
         recordNumber(a.vulnerability.id) - recordNumber(b.vulnerability.id)
     )
-    .map(({ vulnerability, last }) => ({
-      id: vulnerability.id,
-      severity: vulnerability.severity,
-      reason: last.reason,
-      note: last.note,
-      reopened: last.reopenedAt !== null,
-    }));
+    .map(({ vulnerability, last }) => {
+      const entry: LeadDismissedEntry = {
+        id: vulnerability.id,
+        severity: vulnerability.severity,
+        reason: last.reason,
+        note: last.note,
+        reopened: last.reopenedAt !== null,
+      };
+
+      const by = last.dismissal.lead.constellationId;
+
+      return by === own ? entry : { ...entry, by };
+    });
 
 const cut = (note: string) =>
   note.length <= LEAD_DISMISSED_NOTE_MAX ? note : `${note.slice(0, LEAD_DISMISSED_NOTE_MAX - 1)}…`;
