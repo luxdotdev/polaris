@@ -477,7 +477,7 @@ export const VulnerabilitiesLive = Layer.effect(
               request.command
             );
 
-            // V-406: no Lead dismissal lowers another open Constellation's Loop count unlisted.
+            // V-406: on the book the Loop counts; `storedGate` already refused any hidden credit.
             for (const dismissal of leadDismissalOf(decided))
               if (
                 heldByAnotherLoop(
@@ -485,7 +485,7 @@ export const VulnerabilitiesLive = Layer.effect(
                   workspaceId,
                   dismissal.constellationId,
                   dismissal.id,
-                  resolved.scopedVisible
+                  storedAll
                 )
               )
                 return yield* countedByAnotherLoop(dismissal.id);
