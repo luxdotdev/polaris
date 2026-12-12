@@ -4,6 +4,7 @@ import {
   DomainEvent,
   LeadActor,
   type SessionId,
+  type Severity,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -18,19 +19,20 @@ const decode = Schema.decodeSync(Schema.fromJsonString(Log));
 
 /**
  * One record per note, each found by a worker's Sweep and dismissed by `lead` as the Lead of
- * `constellationId`; the events as the store commits them in `workspaceId`.
+ * `constellationId`, in order (`severities[i]`, else High); the events as committed in `workspaceId`.
  */
 export const leadDismissedLog = (
   workspaceId: WorkspaceId,
   constellationId: ConstellationId,
   lead: SessionId,
-  notes: ReadonlyArray<string>
+  notes: ReadonlyArray<string>,
+  severities: ReadonlyArray<Severity> = []
 ) => {
   const s = new Scenario();
 
   s.start(OPUS);
   notes.forEach((_, index) =>
-    s.record(OPUS, draft(`Flaw ${index + 1}`, "high", `src/f${index}.ts`))
+    s.record(OPUS, draft(`Flaw ${index + 1}`, severities[index] ?? "high", `src/f${index}.ts`))
   );
   s.finish(OPUS);
 

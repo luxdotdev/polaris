@@ -313,3 +313,43 @@ test("V-377: plain status and status { since } keep an exited Loop's Lead dismis
     }).pipe(Effect.provide(layer()))
   );
 });
+
+test("V-398: set_state Complete lists a Critical dismissed before 20 Lows and counts the Low left out", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* startGraph([taskOp("T1")]);
+      const graphs = yield* Constellations;
+      const store = yield* EventStore;
+      const notes = Array.from({ length: 21 }, (_, i) => `Dismissal ${i + 1}.`);
+      const severities = ["critical" as const, ...notes.slice(1).map(() => "low" as const)];
+
+      yield* store.commit({
+        commandId: null,
+        decide: () => Effect.succeed(leadDismissedLog(WS, CID, LEAD, notes, severities)),
+      });
+
+      const setState = constellationTools(binding, graphs).find((t) => t.name === "set_state")!;
+
+      const call = (action: SetConstellationStateAction) =>
+        Effect.promise(() =>
+          setState.call(
+            Schema.decodeUnknownSync(Schema.Json)({
+              action: Schema.encodeSync(SetConstellationStateAction)(action),
+            })
+          )
+        ).pipe(Effect.map((result) => result.content.map((part) => part.text).join("\n")));
+
+      yield* call(SetConstellationStateAction.cases.Resume.make({}));
+      const completed = yield* call(SetConstellationStateAction.cases.Complete.make({}));
+
+      expect(completed).toContain("Dismissed by the lead, not the user (21):");
+      expect(completed).toContain('V-1 (Critical, False positive): "Dismissal 1."');
+      expect(completed).toContain("… and 1 more left out (1 Low): ");
+
+      const plain = yield* callStatus({});
+
+      expect(plain).toContain('V-1 (Critical, False positive): "Dismissal 1."');
+      expect(plain).toContain("… and 1 more left out (1 Low): ");
+    }).pipe(Effect.provide(layer()))
+  );
+});

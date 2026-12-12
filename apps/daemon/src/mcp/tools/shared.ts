@@ -1,7 +1,4 @@
-import {
-  leadDismissalHeadingIndent,
-  type ListedDismissal,
-} from "../../constellation/loop/format.ts";
+import type { ListedDismissal } from "../../constellation/loop/format.ts";
 import {
   CommandId,
   Constellation,
@@ -25,6 +22,7 @@ import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
+import { clipOutline, protectedChars, TEXT_CAP } from "./statusClip.ts";
 import {
   CallCommandId,
   CallIdempotency,
@@ -210,138 +208,9 @@ const statusJson = (result: ConstellationResult, graph: boolean) =>
       : { tasks: encodeStatusTasks(result), proposals: result.proposals }
   );
 
-/** A tool's text stays under this many characters (`polaris/mcp-design`). */
-export const TEXT_CAP = 16_000;
+export { TEXT_CAP };
 
 const NARROW = "narrow it with task, openOnly or since";
-
-interface LineBlock {
-  readonly start: number;
-  readonly end: number;
-}
-
-const ROUND_LINE = /^ *Round \d+ read:/;
-
-const LOOP_LINE = /^ *Loop · /;
-
-const EVENT_LINE = /^\d+ · /;
-
-const joinedLength = (lines: ReadonlyArray<string>) =>
-  lines.reduce((sum, line) => sum + line.length, 0) + Math.max(0, lines.length - 1);
-
-/** Include the immediate Loop or event header above an indented Lead-dismissal block. */
-const blockStart = (lines: ReadonlyArray<string>, index: number, indent: string): number => {
-  if (indent.length === 0 || index === 0) return index;
-  const prev = lines[index - 1]!;
-
-  if (EVENT_LINE.test(prev)) return index - 1;
-
-  if (!ROUND_LINE.test(prev)) return index;
-  const loop = index >= 2 && LOOP_LINE.test(lines[index - 2]!) ? index - 2 : index - 1;
-
-  return loop > 1 && lines[loop - 1]!.trim() !== "" ? loop - 1 : loop;
-};
-
-/** Line spans `[start, end)` of every Lead-dismissal block in `lines`. */
-const dismissalBlocks = (lines: ReadonlyArray<string>): ReadonlyArray<LineBlock> => {
-  const blocks: Array<LineBlock> = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const indent = leadDismissalHeadingIndent(lines[i]!);
-
-    if (indent === null) {
-      i += 1;
-      continue;
-    }
-
-    const prefix = `${indent}  `;
-    let end = i + 1;
-
-    while (end < lines.length && lines[end]!.startsWith(prefix)) end += 1;
-    const start = Math.max(blocks.at(-1)?.end ?? 0, blockStart(lines, i, indent));
-
-    blocks.push({ start, end });
-    i = end;
-  }
-
-  return blocks;
-};
-
-const protectedChars = (outline: string) => {
-  const lines = outline.split("\n");
-  const blocks = dismissalBlocks(lines);
-
-  if (blocks.length === 0) return 0;
-
-  return (
-    lines[0]!.length +
-    1 +
-    blocks.reduce((sum, block) => sum + joinedLength(lines.slice(block.start, block.end)) + 1, 0)
-  );
-};
-
-/** The first lines of `lines` within `chars`, and how many were left out. */
-const headLines = (lines: ReadonlyArray<string>, chars: number) => {
-  const kept: Array<string> = [];
-  let used = 0;
-
-  for (const line of lines) {
-    if (used + line.length + 1 > chars) break;
-    kept.push(line);
-    used += line.length + 1;
-  }
-
-  if (kept.length === 0 && lines.length > 0)
-    kept.push(`${lines[0]!.slice(0, Math.max(0, chars - 1))}…`);
-
-  return { text: kept.join("\n"), kept: kept.length, cut: lines.length - kept.length };
-};
-
-const packTailBlocks = (
-  lines: ReadonlyArray<string>,
-  blocks: ReadonlyArray<LineBlock>,
-  tailBudget: number
-) => {
-  const kept: Array<string> = [];
-  let used = 0;
-  let count = 0;
-
-  for (const block of blocks) {
-    const slice = lines.slice(block.start, block.end);
-    const chunk = slice.join("\n");
-    const cost = chunk.length + (kept.length === 0 ? 0 : 1);
-
-    if (used + cost > tailBudget) continue;
-    kept.push(chunk);
-    used += cost;
-    count += slice.length;
-  }
-
-  return { text: kept.join("\n"), count };
-};
-
-/** Clip `outline` to `budget`, reserving Lead-dismissal blocks so the cap never drops them. */
-const clipOutline = (outline: string, budget: number) => {
-  const lines = outline.split("\n");
-  const initial = headLines(lines, budget);
-  const blocks = dismissalBlocks(lines);
-  const cutBlocks = blocks.filter((block) => block.end > initial.kept);
-
-  if (cutBlocks.length === 0) return { head: initial.text, cut: initial.cut, tail: "" };
-
-  const firstCut = cutBlocks[0]!.start;
-  const earlier = blocks.filter((block) => block.end <= firstCut);
-  const minHeadEnd = Math.max(1, earlier.at(-1)?.end ?? 1);
-  const minHeadLen = joinedLength(lines.slice(0, minHeadEnd));
-  const tail = packTailBlocks(lines, cutBlocks, Math.max(0, budget - minHeadLen - 1));
-
-  if (tail.text === "") return { head: initial.text, cut: initial.cut, tail: "" };
-
-  const head = headLines(lines.slice(0, firstCut), budget - tail.text.length - 1);
-
-  return { head: head.text, cut: lines.length - head.kept - tail.count, tail: tail.text };
-};
 
 /**
  * The outline, the Revision line and the JSON, within `TEXT_CAP`: the graph goes first, then

@@ -8,6 +8,9 @@ import {
   type LoopRound,
   type VulnerabilityStatus,
   type NotificationItem,
+  type Severity,
+  SEVERITY_RANK,
+  severityCounts,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
@@ -151,17 +154,42 @@ export const leadDismissalHeadingIndent = (line: string): string | null =>
 const dismissedRow = (entry: ListedDismissal) =>
   `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${reopenedText(entry)}): ${noteText(entry)}`;
 
+type SeverityCount = { readonly severity: Severity; readonly count: number };
+
+/** "1 Critical, 4 Low": what a cut list left out, from `all` (every one) less those `shown`. */
+const leftOutText = (
+  shown: ReadonlyArray<ListedDismissal>,
+  all: ReadonlyArray<SeverityCount>,
+  more: number
+) => {
+  const counted = all.flatMap(({ severity, count }) => {
+    const left = count - shown.filter((row) => row.severity === severity).length;
+
+    return left > 0 ? [{ severity, count: left }] : [];
+  });
+
+  const unknown = more - counted.reduce((sum, { count }) => sum + count, 0);
+  const parts = counted.map(({ severity, count }) => `${count} ${title(severity)}`);
+
+  return [...parts, ...(unknown > 0 ? [`${unknown} not counted by Severity`] : [])].join(", ");
+};
+
 /**
- * The Lead's dismissals as lines under `indent`, one per record: none when there are none.
- * `total` counts any the list left out, and the last line says where to read them.
+ * The Lead's dismissals as lines under `indent`, highest Severity first so a cut never drops a
+ * higher one for a lower (V-398). `total` counts any left out, `bySeverity` how many at each.
  */
 const dismissedLines = (
   rows: ReadonlyArray<ListedDismissal>,
   total: number,
+  bySeverity: ReadonlyArray<SeverityCount>,
   indent: string
 ): ReadonlyArray<string> => {
   if (total === 0) return [];
-  const shown = rows.slice(0, DISMISSALS_SHOWN);
+
+  const shown = rows
+    .toSorted((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+    .slice(0, DISMISSALS_SHOWN);
+
   const more = total - shown.length;
 
   return [
@@ -169,7 +197,7 @@ const dismissedLines = (
     ...shown.map((row) => `${indent}  ${dismissedRow(row)}`),
     ...(more > 0
       ? [
-          `${indent}  … and ${more} more left out: vulnerabilities { status: "dismissed", checkout: "all" } lists the standing ones.`,
+          `${indent}  … and ${more} more left out (${leftOutText(shown, bySeverity, more)}): vulnerabilities { status: "dismissed", checkout: "all" } lists the standing ones.`,
         ]
       : []),
   ];
@@ -185,6 +213,7 @@ export const leadDismissedLines = (
     : dismissedLines(
         reading.leadDismissed ?? [],
         reading.leadDismissedTotal ?? (reading.leadDismissed ?? []).length,
+        reading.leadDismissedBySeverity ?? severityCounts(reading.leadDismissed ?? []),
         indent
       );
 
@@ -195,7 +224,8 @@ export const leadDismissedLines = (
 export const leadDismissalLines = (
   entries: ReadonlyArray<ListedDismissal>,
   indent = ""
-): ReadonlyArray<string> => dismissedLines(entries, entries.length, indent);
+): ReadonlyArray<string> =>
+  dismissedLines(entries, entries.length, severityCounts(entries), indent);
 
 const roundOf = (loop: Loop, round: number): LoopRound | undefined =>
   loop.rounds.find((r) => r.round === round);

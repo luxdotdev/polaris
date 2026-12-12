@@ -45,6 +45,10 @@ export interface CountReading extends CountBasis {
   /** ADR 0146: the Loop's Lead dismissals as a reading carries them (`leadDismissedReading`). */
   readonly leadDismissed?: ReadonlyArray<LeadDismissedEntry>;
   readonly leadDismissedTotal?: number;
+  readonly leadDismissedBySeverity?: ReadonlyArray<{
+    readonly severity: Severity;
+    readonly count: number;
+  }>;
 }
 
 const SEVERITIES: ReadonlyArray<Severity> = ["critical", "high", "medium", "low"];

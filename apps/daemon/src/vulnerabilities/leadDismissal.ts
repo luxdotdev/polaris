@@ -82,11 +82,24 @@ export const leadOf = (
 ): Effect.Effect<ReadonlyArray<LeadSeat>, VulnerabilityRefused> => {
   const session = model.sessions.get(sessionId)?.session;
 
-  const records = [...model.constellations.values()].filter(
+  const held = [...model.constellations.values()].filter(
     ({ graph }) => graph.leadSessionId === sessionId && !CLOSED.has(graph.state)
   );
 
+  // V-399: a paused Constellation's seat is shut until Resume.
+  const records = held.filter(({ graph }) => graph.state !== "paused");
+
   const here = records.filter(({ graph }) => graph.workspaceId === workspaceId);
+
+  if (session !== undefined && records.length === 0 && held.length > 0)
+    return Effect.fail(
+      new VulnerabilityRefused({
+        code: BOOK_REFUSALS.leadOnly,
+        message:
+          "The Constellation you lead is paused: its Lead dismisses nothing until it resumes",
+        fix: `Leave it Open; dismiss once the user resumes the Constellation, or ${PROPOSE.charAt(0).toLowerCase()}${PROPOSE.slice(1)}`,
+      })
+    );
 
   if (session === undefined || records.length === 0)
     return Effect.fail(

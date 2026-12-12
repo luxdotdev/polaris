@@ -282,6 +282,37 @@ describe("every other caller is refused, and nothing changes", () => {
       })
     ));
 
+  test("V-399: the Lead of a paused Constellation, until it is resumed", () =>
+    world(({ as, stored }) =>
+      Effect.gen(function* () {
+        yield* commit([
+          DomainEvent.cases.ConstellationStateChanged.make({
+            constellationId: CID,
+            revision: ours.revision + 1,
+            state: "paused",
+          }),
+        ]);
+
+        const paused = yield* Effect.promise(() => as(LEAD));
+
+        expect(paused.error).toBe(true);
+        expect(paused.text).toContain("E-LEAD-ONLY");
+        expect(paused.text).toContain("paused");
+        expect((yield* stored(V1))?.status).toBe("open");
+
+        yield* commit([
+          DomainEvent.cases.ConstellationStateChanged.make({
+            constellationId: CID,
+            revision: ours.revision + 2,
+            state: "running",
+          }),
+        ]);
+
+        expect((yield* Effect.promise(() => as(LEAD))).error).toBe(false);
+        expect((yield* stored(V1))?.status).toBe("dismissed");
+      })
+    ));
+
   test.each(["completed", "archived"] as const)("the Lead of a %s Constellation", (state) =>
     world(({ as }) =>
       Effect.gen(function* () {

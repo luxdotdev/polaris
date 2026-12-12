@@ -191,9 +191,10 @@ export const LoopReading = Schema.TaggedUnion({
     remainingTotal: Schema.optionalKey(Revision),
     /**
      * Records of this Loop its Lead dismissed (ADR 0146), for the exit report: a Lead's
-     * dismissal lowers its own count. Standing ones first, newest first, at most
-     * `LEAD_DISMISSED_MAX`, each `note` cut to `LEAD_DISMISSED_NOTE_MAX`; `leadDismissedTotal`
-     * counts them all. `reopened`: the user reopened it, so it counts again.
+     * dismissal lowers its own count. Highest Severity first, then standing ones, then newest,
+     * at most `LEAD_DISMISSED_MAX`, each `note` cut to `LEAD_DISMISSED_NOTE_MAX`;
+     * `leadDismissedTotal` counts them all, `leadDismissedBySeverity` how many at each Severity.
+     * `reopened`: the user reopened it, so it counts again.
      */
     leadDismissed: optionalArray(
       Schema.Struct({
@@ -205,6 +206,10 @@ export const LoopReading = Schema.TaggedUnion({
       })
     ).check(Schema.isMaxLength(LEAD_DISMISSED_MAX)),
     leadDismissedTotal: Schema.optionalKey(Revision),
+    /** Absent on readings from before V-398: a list cut there names no Severity for the rest. */
+    leadDismissedBySeverity: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ severity: Severity, count: Revision }))
+    ),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */

@@ -8,7 +8,7 @@ import {
   LEAD_DISMISSED_NOTE_MAX,
 } from "./constellation/domain.ts";
 import type { VulnerabilityId } from "./ids.ts";
-import type { Severity } from "./review.ts";
+import { Severity, SEVERITY_RANK } from "./review.ts";
 import { recordNumber, type Vulnerability } from "./vulnerabilities.ts";
 
 export interface LeadDismissedEntry {
@@ -22,8 +22,8 @@ export interface LeadDismissedEntry {
 
 /**
  * Every record in `vulnerabilities` that a Lead of `constellationId` dismissed, reopened or
- * not: standing ones first, then the newest dismissal first. Merged-away records stay listed
- * under the record id the Lead dismissed (ADR 0146).
+ * not: highest Severity first, so a cut list never drops a higher one for a lower (V-398); then
+ * standing ones, then the newest. Merged-away records stay listed under their dismissed id.
  */
 export const leadDismissalsOf = (
   vulnerabilities: ReadonlyArray<Vulnerability>,
@@ -39,6 +39,7 @@ export const leadDismissalsOf = (
     })
     .toSorted(
       (a, b) =>
+        SEVERITY_RANK[a.vulnerability.severity] - SEVERITY_RANK[b.vulnerability.severity] ||
         Number(a.last.reopenedAt !== null) - Number(b.last.reopenedAt !== null) ||
         b.last.at.localeCompare(a.last.at) ||
         recordNumber(a.vulnerability.id) - recordNumber(b.vulnerability.id)
@@ -54,10 +55,25 @@ export const leadDismissalsOf = (
 const cut = (note: string) =>
   note.length <= LEAD_DISMISSED_NOTE_MAX ? note : `${note.slice(0, LEAD_DISMISSED_NOTE_MAX - 1)}…`;
 
-/** `entries` as a count reading carries them: the first `LEAD_DISMISSED_MAX`, notes cut, and the total. */
+/** How many of `entries` are at each Severity, highest first; Severities with none left out. */
+export const severityCounts = (entries: ReadonlyArray<{ readonly severity: Severity }>) =>
+  Severity.literals
+    .toSorted((a, b) => SEVERITY_RANK[a] - SEVERITY_RANK[b])
+    .map((severity) => ({
+      severity,
+      count: entries.filter((entry) => entry.severity === severity).length,
+    }))
+    .filter(({ count }) => count > 0);
+
+/**
+ * `entries` as a count reading carries them: the first `LEAD_DISMISSED_MAX` by Severity, notes
+ * cut, the total and how many at each Severity, so a cut list says what it left out.
+ */
 export const leadDismissedReading = (entries: ReadonlyArray<LeadDismissedEntry>) => ({
   leadDismissed: entries
+    .toSorted((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
     .slice(0, LEAD_DISMISSED_MAX)
     .map((entry) => ({ ...entry, note: cut(entry.note) })),
   leadDismissedTotal: entries.length,
+  leadDismissedBySeverity: severityCounts(entries),
 });

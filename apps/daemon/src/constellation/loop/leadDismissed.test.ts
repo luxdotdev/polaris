@@ -72,11 +72,12 @@ const book = () => {
 test("a reopened Lead dismissal is still listed, with its reason and note, after the standing ones", () => {
   const s = book();
 
+  // V-398: High V-1 before the newer Medium V-2.
   expect(
     leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [e.id, e.reopened])
   ).toEqual([
-    [v(2), false],
     [v(1), false],
+    [v(2), false],
   ]);
 
   s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) }));
@@ -342,5 +343,6 @@ test("a Loop's exit in what changed lists its Lead dismissals", () => {
     "L: exited after round 1.",
     "  Dismissed by the lead, not the user (2):",
   ]);
-  expect(lines.slice(2).map((line) => line.slice(0, 8))).toEqual(["    V-4 ", "    V-7 "]);
+  // V-398: the reopened Critical before the standing High.
+  expect(lines.slice(2).map((line) => line.slice(0, 8))).toEqual(["    V-7 ", "    V-4 "]);
 });

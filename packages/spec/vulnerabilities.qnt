@@ -48,7 +48,7 @@ module vulnerabilities_model {
   const BUG_LEAD_ANY_CONSTELLATION: bool
   /** ADR 0146: a Lead dismisses again what the user reopened. */
   const BUG_LEAD_AFTER_REOPEN: bool
-  /** ADR 0146: a session that once held the seat, or a closed Constellation's, still dismisses. */
+  /** ADR 0146: a session that once held the seat, or a closed or paused Constellation's (V-399), still dismisses. */
   const BUG_FORMER_LEAD: bool
   /** ADR 0146: a Sweep the Lead's own session ran gives that Lead authority. */
   const BUG_LEAD_OWN_SWEEP: bool
@@ -219,6 +219,8 @@ module vulnerabilities_model {
     /** Each Constellation's Lead seat holder, and whether it is still open (not completed or archived). */
     seats: int -> int,
     closed: Set[int],
+    /** V-399: a paused Constellation's seat is shut until Resume. */
+    paused: Set[int],
     // Ghosts: every session that ever held each seat; each Lead dismissal, with what held then.
     formerLeads: Set[(int, int)],
     leadDismissals: Set[{
@@ -248,6 +250,9 @@ module vulnerabilities_model {
     | HandOver({ constellation: int, successor: int })
     /** `set_state { Complete | Archive }` (`ConstellationStateChanged`). */
     | Close(int)
+    /** `set_state { Pause }` and `{ Resume }` (`ConstellationStateChanged`). */
+    | Pause(int)
+    | Resume(int)
 
   pure val blank: Record = {
     status: "none", credits: Map(), firstSweeps: Set(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0, confirmedBy: 0,
@@ -256,7 +261,7 @@ module vulnerabilities_model {
   pure val empty: View = {
     records: Map(1 -> blank, 2 -> blank), sweeps: [], last: Nothing,
     changes: Set(), confirmed: Set(), leftOpen: Set(), lateFind: false,
-    seats: Map(1 -> 10, 2 -> 11), closed: Set(), formerLeads: Set((1, 10), (2, 11)), leadDismissals: Set(),
+    seats: Map(1 -> 10, 2 -> 11), closed: Set(), paused: Set(), formerLeads: Set((1, 10), (2, 11)), leadDismissals: Set(),
   }
 
   pure def highest(a: int, b: int): int = if (a > b) a else b
@@ -428,14 +433,15 @@ module vulnerabilities_model {
         r.firstSweeps.size() > 0 and r.firstSweeps.forall(s => sweepCountsFor(v, s, c, session)))
 
   /**
-   * ADR 0146 (`leadOf`, `leadDismiss`): the session must hold the seat of an open Constellation
+   * ADR 0146 (`leadOf`, `leadDismiss`): the session must hold the seat of an open, unpaused Constellation
    * whose Sweeps first found the record (and everything merged into it), excluding Sweeps run by
    * any session that is or was its Lead, while Open and never reopened by the user.
    */
   pure def leadDismiss(v: View, session: int, record: int): View = {
     val id = named(v, record)
     val r = v.records.get(id)
-    val seated = CONSTELLATIONS.filter(c => v.seats.get(c) == session and not(v.closed.contains(c)))
+    val seated = CONSTELLATIONS.filter(c =>
+      v.seats.get(c) == session and not(v.closed.contains(c)) and not(v.paused.contains(c)))
     val bound = if (BUG_FORMER_LEAD) CONSTELLATIONS.filter(c => v.formerLeads.contains((c, session))) else seated
     val credited = deciderCredited(v, r, session)
     val scoped = if (BUG_LEAD_ANY_CONSTELLATION) bound else bound.intersect(credited)
@@ -462,6 +468,14 @@ module vulnerabilities_model {
 
   pure def close(v: View, c: int): View =
     if (v.closed.contains(c)) refused(v) else { ...v, closed: v.closed.union(Set(c)), last: Done }
+
+  pure def pause(v: View, c: int): View =
+    if (v.closed.contains(c) or v.paused.contains(c)) refused(v)
+    else { ...v, paused: v.paused.union(Set(c)), last: Done }
+
+  pure def resume(v: View, c: int): View =
+    if (v.closed.contains(c) or not(v.paused.contains(c))) refused(v)
+    else { ...v, paused: v.paused.exclude(Set(c)), last: Done }
 
   /**
    * `mergeReopens`: records of one status merge freely. A Dismissed one merges with another
@@ -526,6 +540,8 @@ module vulnerabilities_model {
     | LeadDismiss(d) => leadDismiss(v, d.session, d.record)
     | HandOver(h) => handOver(v, h.constellation, h.successor)
     | Close(c) => close(v, c)
+    | Pause(c) => pause(v, c)
+    | Resume(c) => resume(v, c)
   }
 
   var view: View
@@ -539,7 +555,7 @@ module vulnerabilities_model {
     nondet given = SEVERITIES.oneOf()
     nondet gone = Set(0, 1, 2).oneOf()
     nondet by = Set("user", "agent").oneOf()
-    nondet kind = 0.to(17).oneOf()
+    nondet kind = 0.to(19).oneOf()
     nondet session = LEAD_SESSIONS.oneOf()
     nondet constellation = CONSTELLATIONS.oneOf()
     val e =
@@ -552,7 +568,9 @@ module vulnerabilities_model {
       else if (kind == 13) Merge({ by: by, dup: record, into: other })
       else if (kind < 16) LeadDismiss({ session: session, record: record })
       else if (kind == 16) HandOver({ constellation: constellation, successor: session })
-      else Close(constellation)
+      else if (kind == 17) Close(constellation)
+      else if (kind == 18) Pause(constellation)
+      else Resume(constellation)
     publish(e)
   }
 
@@ -984,6 +1002,13 @@ module vulnerabilities {
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open")
     .then(publish(Dismiss({ by: "user", record: 1 }))).expect(status(1) == "dismissed" and safety)
 
+  /** V-399: a paused Constellation's Lead holds no seat until Resume. */
+  run pausedSeatIsShutTest = ownAndTheirs
+    .then(publish(Pause(1)))
+    .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused)
+    .then(publish(Resume(1)))
+    .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "dismissed" and safety)
+
   /** ADR 0146: a former Lead, and the Lead of a closed Constellation, hold no seat. */
   run seatIsTheDaemonsTest = ownAndTheirs
     .then(publish(HandOver({ constellation: 1, successor: 12 })))
@@ -1245,6 +1270,13 @@ module vulnerabilities_former_lead_mutant {
   run formerLeadDismissesTest = init
     .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
     .then(publish(HandOver({ constellation: 1, successor: 12 })))
+    .then(publish(LeadDismiss({ session: 10, record: 1 })))
+    .expect(view.records.get(1).status == "dismissed" and not(leadIsSeated) and not(safety))
+
+  run pausedLeadDismissesTest = init
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(Pause(1)))
     .then(publish(LeadDismiss({ session: 10, record: 1 })))
     .expect(view.records.get(1).status == "dismissed" and not(leadIsSeated) and not(safety))
 }
