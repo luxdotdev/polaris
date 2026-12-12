@@ -7,7 +7,7 @@ import {
   SettingsEmpty,
   SettingsWell,
 } from "@polaris/ui";
-import { Schema } from "effect";
+import { Data, Schema } from "effect";
 import { useState } from "react";
 import { Field, FormBlock } from "./fields.tsx";
 
@@ -84,6 +84,19 @@ const FIELDS: ReadonlyArray<{
   { key: "settings", label: "Server settings", multiline: true },
 ];
 
+export type ServerForm = Data.TaggedEnum<{
+  New: Record<never, never>;
+  Editing: { readonly id: string };
+}>;
+
+export const ServerForm = Data.taggedEnum<ServerForm>();
+
+/** Editing only a server the Host still has; one removed under the form makes it a new one. */
+export const serverFormOf = (editing: string | null, ids: ReadonlyArray<string>): ServerForm =>
+  editing !== null && ids.includes(editing)
+    ? ServerForm.Editing({ id: editing })
+    : ServerForm.New();
+
 export const CustomServers = ({
   host,
   servers,
@@ -92,12 +105,27 @@ export const CustomServers = ({
 }: {
   readonly host: string;
   readonly servers: ReadonlyArray<Server>;
-  readonly disabled: boolean;
+  /** Why the form can't be used now; null when it can. */
+  readonly disabled: string | null;
   readonly onChange: (servers: ReadonlyArray<Server>) => void;
 }) => {
   const [draft, setDraft] = useState(EMPTY);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [chosen, setEditing] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  const form = serverFormOf(
+    chosen,
+    servers.map((s) => s.id)
+  );
+
+  const editing = ServerForm.$is("Editing")(form) ? form.id : null;
+
+  // The server being edited left the Host's record: its fields go with it.
+  if (chosen !== null && editing === null) {
+    setDraft(EMPTY);
+    setEditing(null);
+    setError("");
+  }
 
   const reset = () => {
     setDraft(EMPTY);
@@ -145,11 +173,11 @@ export const CustomServers = ({
               consequence={`Removing it stops ${host} starting ${server.id}; its settings go too.`}
               confirm={`Remove ${server.id}`}
               onConfirm={() => onChange(servers.filter((s) => s.id !== server.id))}
-              {...(disabled ? { disabledReason: `Reading ${host}'s language settings…` } : {})}
+              {...(disabled === null ? {} : { disabledReason: disabled })}
             >
               <SettingsButton
                 variant="ghost"
-                disabled={disabled}
+                disabled={disabled !== null}
                 aria-label={`Edit ${server.id}`}
                 onClick={() => {
                   setDraft(draftOf(server));
@@ -173,8 +201,11 @@ export const CustomServers = ({
               secret={field.secret ?? false}
               multiline={field.multiline ?? false}
               value={draft[field.key]}
-              disabled={disabled}
-              onChange={(value) => setDraft({ ...draft, [field.key]: value })}
+              disabled={disabled !== null}
+              onChange={(value) => {
+                setDraft({ ...draft, [field.key]: value });
+                setError("");
+              }}
             />
           ))}
           {error && (
@@ -183,7 +214,7 @@ export const CustomServers = ({
             </p>
           )}
           <div className="flex gap-2">
-            <SettingsButton disabled={disabled} onClick={save}>
+            <SettingsButton disabled={disabled !== null} onClick={save}>
               {editing === null ? "Add server" : "Save server"}
             </SettingsButton>
             {editing !== null && (

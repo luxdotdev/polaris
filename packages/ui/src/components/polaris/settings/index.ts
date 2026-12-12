@@ -3,7 +3,12 @@ export { SettingsButton, settingsButtonVariants, type SettingsButtonProps } from
 
 export { SettingsCard, SettingsWell, type SettingsCardProps, type SettingsWellProps } from "./card";
 
-export { SettingsConfirmRow, type SettingsConfirmRowProps } from "./confirm";
+export {
+  SettingsConfirmRow,
+  useSettingsConfirm,
+  type SettingsConfirm,
+  type SettingsConfirmRowProps,
+} from "./confirm";
 
 export {
   SettingsSelect,

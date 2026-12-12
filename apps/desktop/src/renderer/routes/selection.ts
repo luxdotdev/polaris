@@ -6,6 +6,7 @@
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import type { Route } from "../../shared/api.ts";
 import type { HostModel, SessionEntry } from "../store/hostModel.ts";
+import { NO_OVERLAY, type Overlay } from "./stage.ts";
 import {
   activeSessions,
   type BarHost,
@@ -49,11 +50,6 @@ export type SettingsSection =
   | "github"
   | "about";
 
-/** The ⌘O dialog (DESIGN.md, Open folder): which Host it opens on; null for the selected one. */
-export interface FolderRoute {
-  readonly hostKey: string | null;
-}
-
 /** Settings, open over the three zones; null when closed. */
 export interface SettingsRoute {
   readonly section: SettingsSection;
@@ -68,13 +64,8 @@ export interface NavState {
   readonly sessionId: SessionId | null;
   readonly pane: Pane;
   readonly sidebar: SidebarView;
-  readonly jumpOpen: boolean;
-  /** The Command Palette (⇧⌘P). */
-  readonly paletteOpen: boolean;
-  /** The keyboard shortcut overlay (⌘/ or ?). */
-  readonly helpOpen: boolean;
-  /** The ⌘O dialog, one of the shell's overlays; null when closed. */
-  readonly folder: FolderRoute | null;
+  /** Mission Control, the Command Palette (⇧⌘P), shortcut help (⌘/) or ⌘O: one at a time. */
+  readonly overlay: Overlay;
   readonly settings: SettingsRoute | null;
   readonly topBar: TopBarMode;
   /** Sessions and Workspaces opened lately, newest first (`recentKey`), for Mission Control. */
@@ -105,10 +96,7 @@ export const initialNav: NavState = {
   sessionId: null,
   pane: "session",
   sidebar: "sessions",
-  jumpOpen: false,
-  paletteOpen: false,
-  helpOpen: false,
-  folder: null,
+  overlay: NO_OVERLAY,
   settings: null,
   topBar: "workspaces",
   recent: [],

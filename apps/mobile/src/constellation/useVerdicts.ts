@@ -7,7 +7,8 @@ import type { TaskRow } from "./model.ts";
 import { type Delivery, deliveryKey, hostSteps, verdictOutbox } from "./outbox.ts";
 
 export interface Verdicts {
-  readonly find: (row: TaskRow) => Delivery | null;
+  /** Given the attempt a surface shows, its delivered verdict stays after the claim moves on. */
+  readonly find: (row: TaskRow, attemptId?: string) => Delivery | null;
   readonly send: (row: TaskRow) => SendVerdict;
   readonly cancel: (row: TaskRow) => void;
 }
@@ -23,7 +24,8 @@ export const useVerdicts = (connection: HostConnection, constellationId: string)
   }, [live, steps, constellationId]);
 
   return useMemo(() => {
-    const find = (row: TaskRow) => verdictOutbox.find(constellationId, row.id, row.handed);
+    const find = (row: TaskRow, attemptId?: string) =>
+      verdictOutbox.find(constellationId, row.id, row.handed, attemptId);
 
     return {
       find,

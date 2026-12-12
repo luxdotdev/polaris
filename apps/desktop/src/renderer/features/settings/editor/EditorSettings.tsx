@@ -17,6 +17,7 @@ import { LanguagesCard, readySummary } from "./Languages.tsx";
 import type { PolicyWorkspace } from "./MarkdownImages.tsx";
 import { languageRows, rowEnabled, syntaxOnly, syntaxOnlyLine } from "./model.ts";
 import { Preferences, type EditorKeys } from "./Preferences.tsx";
+import { shownRecord } from "./record.ts";
 import { APP_SCOPE, type SettingsScope, withKey } from "./records.ts";
 
 export interface EditorSettingsProps {
@@ -103,6 +104,7 @@ export const EditorSettings = ({
   const lastCommit = useLastCommit(commitSource(hosts, commitWorkspace));
 
   const app = useRecord(api, hosts[0]?.key ?? "local", APP_SCOPE, committed);
+  const appRecord = shownRecord(app.view);
 
   const facts = useHostLanguages(api, live);
 
@@ -112,9 +114,9 @@ export const EditorSettings = ({
         ? []
         : languageRows(facts.catalog, facts.availability, {
             host: hostInSentence(picked),
-            downloadAutomatically: app.record?.settings.downloadLanguageToolsAutomatically ?? true,
+            downloadAutomatically: appRecord?.settings.downloadLanguageToolsAutomatically ?? true,
           }),
-    [facts, picked, app.record]
+    [facts, picked, appRecord]
   );
 
   const languages = useMemo(
@@ -144,12 +146,7 @@ export const EditorSettings = ({
       scopeIcon={<ScreenGlyph />}
     >
       <SettingsGrid>
-        <Preferences
-          record={app.record}
-          failed={app.failed}
-          onChange={(change) => void app.update(change)}
-          keys={keys}
-        />
+        <Preferences view={app.view} onChange={app.update} onRetry={app.retry} keys={keys} />
         {keys.commitMessages === undefined ? null : (
           <CommitMessagesCard lastCommit={lastCommit} chooser={keys.commitMessages} />
         )}
@@ -166,9 +163,9 @@ export const EditorSettings = ({
         }
         picker={<HostPicker hosts={hosts} value={hostKey} onChange={setChosen} />}
         download={{
-          checked: app.record?.settings.downloadLanguageToolsAutomatically ?? true,
-          disabled: app.record === null,
-          onChange: (on) => void app.update(withKey("downloadLanguageToolsAutomatically", on)),
+          checked: appRecord?.settings.downloadLanguageToolsAutomatically ?? true,
+          disabled: appRecord === null,
+          onChange: (on) => app.update(withKey("downloadLanguageToolsAutomatically", on)),
         }}
         action={
           <SettingsButton aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>

@@ -1,6 +1,7 @@
 /** The sidebar header's clock, left of "+" wherever "+" shows (Paper SC2): the New schedule page. */
 import type { WorkspaceId } from "@polaris/protocol";
 import { AlarmClockIcon, IconButton } from "@polaris/ui";
+import { Stage, stageOf } from "../../../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { hasCapability } from "../../session/hooks.ts";
 import { setEditing } from "../data/editing.ts";
@@ -14,7 +15,7 @@ export interface ScheduleButtonProps {
 
 /** Shown only where the Host's Daemon has Schedules; pressed while their page is open. */
 export const ScheduleButton = ({ hostKey, workspaceId }: ScheduleButtonProps) => {
-  const { pane } = useSelection();
+  const stage = stageOf(useSelection());
   const { openSchedules, closeNewSession } = useShellActions();
 
   const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
@@ -26,7 +27,8 @@ export const ScheduleButton = ({ hostKey, workspaceId }: ScheduleButtonProps) =>
     return unknown ? (
       <span aria-hidden className="size-7 shrink-0" data-testid="schedules-slot" />
     ) : null;
-  const open = pane === "new-schedule";
+  // Pressed only while the page is on stage, not under Settings or another mode.
+  const open = Stage.$is("NewSchedule")(stage);
 
   return (
     <IconButton

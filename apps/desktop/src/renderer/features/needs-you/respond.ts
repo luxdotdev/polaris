@@ -5,13 +5,14 @@
 import { hostApprovalKey } from "../../../shared/approvalKey.ts";
 import type { ApprovalDecision, ApprovalRequest, RequestId, SessionId } from "@polaris/protocol";
 import { PixelHandIcon, showToast } from "@polaris/ui";
+import { Predicate } from "effect";
 import { createElement } from "react";
 import { Commands, Decisions } from "../../commands.ts";
 import { allowFor, forgetDecision, noteDecision, noteGrant } from "../data/approval/decide.ts";
 import { askDenyReason } from "../data/write/deny.ts";
 import { type DataWrite, writeName } from "../data/write/model.ts";
 import { isApprovalOnScreen, revealApproval } from "../../shell/approvalInView.ts";
-import { send } from "../session/dispatch.ts";
+import { dispatch, send, showFailure, showRefusal } from "../session/dispatch.ts";
 import { markAnswered } from "./answered.ts";
 
 export interface RespondInput {
@@ -44,21 +45,70 @@ export interface ApprovalTarget {
   readonly request: ApprovalRequest;
 }
 
+const ANSWER_FAILED = "Couldn't answer";
+
+/**
+ * Whether the Host recorded the answer. An ack that recorded nothing (the request was resolved
+ * already, its reply lost) is not taken: no grant follows it (V-391).
+ */
+const reachesHost = async (
+  hostKey: string,
+  request: ApprovalRequest,
+  decision: ApprovalDecision
+) => {
+  markAnswered(hostApprovalKey(hostKey, request));
+
+  try {
+    const sent = await dispatch(
+      hostKey,
+      Commands.RespondToApproval({ sessionId: request.sessionId, requestId: request.id, decision })
+    );
+
+    if (!sent.ok) showRefusal(ANSWER_FAILED, sent.error, hostKey);
+    else if (sent.sequence === null)
+      showFailure(ANSWER_FAILED, "This request was already answered.");
+
+    return sent.ok && sent.sequence !== null;
+  } catch {
+    return false;
+  }
+};
+
+/** An answer sent for the user lets this request go on and never leaves a rule on the Host. */
+const forOnce = (decision: ApprovalDecision): ApprovalDecision =>
+  Predicate.isTagged(decision, "Allow")
+    ? Decisions.Allow({ ...decision, remember: false })
+    : decision;
+
+const unseenWrite = (key: string, request: ApprovalRequest, decision: ApprovalDecision) =>
+  request.dataWrite !== undefined &&
+  Predicate.isTagged(decision, "Allow") &&
+  !isApprovalOnScreen(key);
+
 /**
  * Answers `request` on its own session (a Polaris Subagent's, when its parent shows it),
- * recording a Data Source Approval's decision for every view of it.
+ * recording a Data Source Approval's decision for every view of it. Sends nothing, and is false,
+ * while that request's answer is in flight or taken, or for a write's Allow while its card isn't
+ * seen; `auto` is an answer sent for the user, once.
  */
-export const decide = async ({ hostKey, request }: ApprovalTarget, decision: ApprovalDecision) => {
+export const decide = async (
+  { hostKey, request }: ApprovalTarget,
+  asked: ApprovalDecision,
+  auto = false
+) => {
   const key = hostApprovalKey(hostKey, request);
+  const decision = auto ? forOnce(asked) : asked;
 
-  noteDecision(key, request, decision);
+  // A write runs only while its card is seen, from any path (V-392); else the card shows.
+  if (unseenWrite(key, request, decision)) {
+    revealApproval(key);
 
-  const sent = await respond({
-    hostKey,
-    sessionId: request.sessionId,
-    requestId: request.id,
-    decision,
-  });
+    return false;
+  }
+
+  if (!noteDecision(key, request, decision, auto)) return false;
+
+  const sent = await reachesHost(hostKey, request, decision);
 
   if (sent) noteGrant(hostKey, request, decision);
   else forgetDecision(key);
@@ -77,8 +127,8 @@ const toastWriteNotShown = (write: DataWrite) =>
 
 /**
  * A Data Source Approval sends its card's scope, remembered, whatever `remember` says. A write
- * runs only while its card's SQL, dry run and Run row are in view; else `open` and the card show,
- * or, with neither, a toast says so.
+ * runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
+ * card in view and uncovered); else `open` and the card show, or, with neither, a toast says so.
  */
 export const approve = async (target: ApprovalTarget, remember = false, open?: () => void) => {
   const write = target.request.dataWrite;

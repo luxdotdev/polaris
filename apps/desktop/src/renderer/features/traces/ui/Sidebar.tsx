@@ -4,21 +4,24 @@
  * the Profiles; "Agents in this worktree" at the foot. While the Host is Reconnecting or Offline it
  * shows the last answer, dimmed (rule/remote-is-normal).
  */
-import type { TraceFilter } from "@polaris/protocol";
+import type { TraceFilter, TracesSnapshot } from "@polaris/protocol";
+import { type Answered, answered, answerFor } from "@polaris/view-state";
+import { Option } from "effect";
 import { cn, SegmentedControl, Switch } from "@polaris/ui";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../../shell/hooks.ts";
-import { useTraces } from "../data/hooks.tsx";
+import { type Loaded, useTraces } from "../data/hooks.tsx";
 import { useProfiles } from "../data/profiles.tsx";
 import { useProfilesUnavailable } from "../model/availability.ts";
 import { publishListed } from "../model/listed.ts";
 import { refreshProfile } from "../model/profile/store.ts";
-import { sessionKey, type TracesSessionKey } from "../model/session.ts";
+import { scopedKey, sessionKey, type TracesSessionKey } from "../model/session.ts";
 import { selectTrace } from "../model/store.ts";
 import { ProfileList } from "./profiles/ProfileList.tsx";
 import { AgentsHere } from "./sidebar/AgentsHere.tsx";
 import { FilterWell } from "./sidebar/FilterWell.tsx";
 import { Header } from "./sidebar/Header.tsx";
+import { listedOf, traceListOf, TraceListView } from "./sidebar/listView.ts";
 import { TraceList } from "./sidebar/TraceList.tsx";
 import type { TracesSlotProps } from "./slots.ts";
 import { SidebarTop } from "../../../shell/sidebar/WorkspaceHeader.tsx";
@@ -75,6 +78,17 @@ const useSidebarProfiles = (at: TracesSessionKey) => {
   return { snapshot, unavailable, count: profiles?.length ?? 0 };
 };
 
+/** The last list read for `at`'s session and scope: a new filter keeps it, a new scope doesn't. */
+const useLastList = (at: TracesSessionKey, answer: Loaded<TracesSnapshot>) => {
+  const subject = sessionKey(at.hostKey, at.sessionId, at.scope);
+  const last = useRef<Answered<string, TracesSnapshot> | null>(null);
+  const key = scopedKey(subject);
+
+  if (answer.status === "ready") last.current = answered(key, answer.value);
+
+  return Option.getOrNull(answerFor(last.current, key));
+};
+
 const Body = ({
   props,
   filter,
@@ -84,13 +98,8 @@ const Body = ({
 }) => {
   const { at, traceId } = props;
   const answer = useTraces(at, filter);
-  // A new filter reads again; the last list stays until its answer comes.
-  const last = useRef(answer);
-
-  if (answer.status !== "loading") last.current = answer;
-  const snapshot = last.current;
-
-  const listed = snapshot.status === "ready" ? snapshot.value.traces : null;
+  const view = traceListOf({ answer, last: useLastList(at, answer) });
+  const listed = listedOf(view);
   const { hostKey, sessionId, scope } = at;
 
   useEffect(() => {
@@ -102,27 +111,37 @@ const Body = ({
 
   const latestTurn = useLatestTurn(at);
 
-  if (snapshot.status === "loading") return null;
-
-  if (snapshot.status === "failed") return <Quiet>{snapshot.error.message}</Quiet>;
-  const { traces, total } = snapshot.value;
-
-  if (traces.length === 0) return <Quiet>{emptyLabel(at, filter)}</Quiet>;
-
-  return (
-    <>
-      <TraceList
-        at={at}
-        traces={traces}
-        openId={traceId}
-        latestTurn={latestTurn}
-        onOpen={(id) => selectTrace(at, id)}
-      />
-      {total > traces.length ? (
-        <Quiet>{`The newest ${traces.length} of ${total}; filter to find older ones`}</Quiet>
-      ) : null}
-    </>
-  );
+  return TraceListView.$match(view, {
+    Reading: () => (
+      <p className="text-caption text-text-subtle px-2 py-2" data-testid="traces-sidebar-reading">
+        Reading traces…
+      </p>
+    ),
+    Failed: ({ error }) => <Quiet>{error.message}</Quiet>,
+    Empty: () => <Quiet>{emptyLabel(at, filter)}</Quiet>,
+    Rows: ({ traces, total, failure }) => (
+      <>
+        {failure === null ? null : (
+          <p
+            className="text-caption text-text-subtle px-2 py-2"
+            data-testid="traces-sidebar-failed"
+          >
+            {failure.message}
+          </p>
+        )}
+        <TraceList
+          at={at}
+          traces={traces}
+          openId={traceId}
+          latestTurn={latestTurn}
+          onOpen={(id) => selectTrace(at, id)}
+        />
+        {total > traces.length ? (
+          <Quiet>{`The newest ${traces.length} of ${total}; filter to find older ones`}</Quiet>
+        ) : null}
+      </>
+    ),
+  });
 };
 
 export const TracesSidebar = (props: TracesSlotProps) => {

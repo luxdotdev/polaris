@@ -104,6 +104,8 @@ export interface ApprovalFrameProps {
   readonly remembered: string;
   /** What this device decided, until the Daemon resolves the request; null while open. */
   readonly settled: string | null;
+  /** Why the last answer didn't go through, beside Deny and Approve; null when nothing failed. */
+  readonly problem?: string | null;
   readonly onDeny: () => void;
   readonly onApprove: () => void;
   /** The `data-testid` prefix: `<p>`, `<p>-approve`, `<p>-settled`. */
@@ -118,6 +120,7 @@ export const ApprovalFrame = ({
   body,
   remembered,
   settled,
+  problem = null,
   onDeny,
   onApprove,
   testId,
@@ -142,12 +145,22 @@ export const ApprovalFrame = ({
     </div>
     {children}
     <div className="border-hairline gap-gap flex items-center border-t py-3 pr-3.5 pl-[18px]">
-      <span
-        className="text-caption text-text-subtle min-w-0 flex-1 truncate"
-        data-testid={`${testId}-remembered`}
-      >
-        {remembered}
-      </span>
+      {problem === null ? (
+        <span
+          className="text-caption text-text-subtle min-w-0 flex-1 truncate"
+          data-testid={`${testId}-remembered`}
+        >
+          {remembered}
+        </span>
+      ) : (
+        <p
+          role="alert"
+          className="text-caption text-failed-text min-w-0 flex-1"
+          data-testid={`${testId}-problem`}
+        >
+          {problem}
+        </p>
+      )}
       {settled === null ? (
         <>
           <Button variant="ghost" className="rounded-full" onClick={onDeny}>

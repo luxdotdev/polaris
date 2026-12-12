@@ -27,6 +27,7 @@ import {
   type UsageSummary,
 } from "../model/usage.ts";
 import { UsageChart } from "./UsageChart.tsx";
+import { ScopeQuery, TokensBody, tokensBodyOf } from "./usageQueries.ts";
 
 export const CARD_CAPTION = "text-caption text-text-subtle";
 
@@ -124,6 +125,22 @@ const dayName = (date: string, today: string | undefined) =>
 const clock = (at: number) =>
   new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
+/** "Still reading 1 host · couldn't read 1": what the figures leave out. */
+const missingLine = (query: ScopeQuery) => {
+  if (!ScopeQuery.$is("Answered")(query)) return null;
+
+  const parts = [
+    ...(query.waiting === 0
+      ? []
+      : [`Still reading ${query.waiting} host${query.waiting === 1 ? "" : "s"}`]),
+    ...(query.failed === 0
+      ? []
+      : [`Couldn't read usage from ${query.failed} host${query.failed === 1 ? "" : "s"}`]),
+  ];
+
+  return parts.length === 0 ? null : parts.join(" · ");
+};
+
 export const TokensCard = ({
   summary,
   now,
@@ -131,7 +148,10 @@ export const TokensCard = ({
   indexing,
   days,
   onDays,
+  query,
 }: {
+  /** Whether the scope's Hosts have answered for this range. */
+  readonly query: ScopeQuery;
   readonly summary: UsageSummary;
   readonly now: number;
   readonly hostCount: number;
@@ -146,7 +166,9 @@ export const TokensCard = ({
   const [pin, setPin] = useState<string | null>(null);
   const split = chosen ?? splitByDefault(share);
   const hosts = `${hostCount} host${hostCount === 1 ? "" : "s"}`;
-  const empty = summary.tokens === 0;
+  const body = tokensBodyOf(query, indexing, summary.tokens === 0);
+  const empty = !TokensBody.$is("Figures")(body);
+  const missing = missingLine(query);
   const pinnedDay = summary.days.find((d) => d.date === pin);
   const today = summary.days.at(-1)?.date;
 
@@ -168,34 +190,49 @@ export const TokensCard = ({
     />
   );
 
+  const indexingLine = (
+    <p className={CARD_CAPTION} data-testid="usage-indexing" role="status">
+      Indexing usage…
+    </p>
+  );
+
   const overview = (
     <div className="p-panel flex flex-col gap-4">
-      {indexing ? (
-        <p className={CARD_CAPTION} data-testid="usage-indexing" role="status">
-          Indexing usage…
-        </p>
-      ) : null}
-      {empty ? (
-        indexing ? null : (
+      {TokensBody.$match(body, {
+        Reading: () => (
+          <p className={CARD_CAPTION} role="status">
+            Reading usage…
+          </p>
+        ),
+        Failed: ({ message }) => (
+          <p className={CARD_CAPTION} role="status">
+            Couldn't read usage: {message}
+          </p>
+        ),
+        Indexing: () => indexingLine,
+        Empty: () => (
           <p className={CARD_CAPTION}>
             No tokens in the last {days} days on {hostCount === 1 ? "this host" : hosts}.
           </p>
-        )
-      ) : (
-        <>
-          <div className="flex gap-12" data-testid="usage-figures">
-            <Figure value={compactTokens(summary.tokens)} caption={`tokens · ${hosts}`} />
-            <Figure value={costLabel(summary.cost)} caption={costCaption(summary.cost)} shrinks />
-            <Figure value={formatShare(share)} caption="in Polaris sessions" />
-          </div>
-          <UsageChart
-            summary={summary}
-            split={split}
-            pinned={pinnedDay?.date ?? null}
-            onPin={setPin}
-          />
-        </>
-      )}
+        ),
+        Figures: ({ indexing: busy }) => (
+          <>
+            {busy ? indexingLine : null}
+            <div className="flex gap-12" data-testid="usage-figures">
+              <Figure value={compactTokens(summary.tokens)} caption={`tokens · ${hosts}`} />
+              <Figure value={costLabel(summary.cost)} caption={costCaption(summary.cost)} shrinks />
+              <Figure value={formatShare(share)} caption="in Polaris sessions" />
+            </div>
+            <UsageChart
+              summary={summary}
+              split={split}
+              pinned={pinnedDay?.date ?? null}
+              onPin={setPin}
+            />
+          </>
+        ),
+      })}
+      {missing === null ? null : <p className={CARD_CAPTION}>{missing}</p>}
     </div>
   );
 

@@ -4,30 +4,32 @@
  * installs the polaris-tracing skill and starts an agent session in this checkout.
  */
 import { Button, Kbd } from "@polaris/ui";
-import { useState } from "react";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
 import { placementOf } from "../../../traces/model/agentSetup.ts";
-import { type SetupProgress, setUpTracing } from "../../../traces/ui/setup/actions.ts";
 import type { RequestsSlotProps } from "../slots.ts";
+import { setUpSteps } from "../../../traces/ui/setup/actions.ts";
+import {
+  runSetUp,
+  setupAgentKey,
+  setupInputOf,
+  useSetupAgent,
+} from "../../../traces/ui/setup/agentActions.ts";
+import { noSpansLineOf, SetUpLine, setupAgentViewOf } from "../../../traces/ui/setup/agentView.ts";
 
 export const NO_SPANS_LINE =
   "The server sent no spans for this send. If it exports traces, they may still be on their way; if not, an agent can set it up.";
 
-const progressLine = (progress: SetupProgress): string | null => {
-  switch (progress.kind) {
-    case "idle":
-      return null;
-    case "installing":
-      return "Installing the polaris-tracing skill in this workspace’s terminal…";
-    case "starting":
-      return "Installed. Starting the agent session…";
-    case "started":
-      return "An agent session is adding tracing in this checkout.";
-    case "failed":
-      return progress.message;
-  }
-};
+const progressLine = (line: SetUpLine): string | null =>
+  SetUpLine.$match(line, {
+    None: () => null,
+    Installing: () => "Installing the polaris-tracing skill in this workspace’s terminal…",
+    Starting: () => "Installed. Starting the agent session…",
+    Ended: ({ outcome }) =>
+      outcome.kind === "started"
+        ? "An agent session is adding tracing in this checkout."
+        : outcome.message,
+  });
 
 /** The shown session and where a new one beside it works, as Traces' setup takes them. */
 const usePlace = ({ at, workspaceId }: RequestsSlotProps) => {
@@ -52,9 +54,13 @@ export interface NoSpansProps extends RequestsSlotProps {
 export const NoSpans = (props: NoSpansProps) => {
   const place = usePlace(props);
   const { selectSession } = useShellActions();
-  const [progress, setProgress] = useState<SetupProgress>({ kind: "idle" });
-  const busy = progress.kind === "installing" || progress.kind === "starting";
-  const line = progressLine(progress);
+  const key = setupAgentKey(props.at.hostKey, props.at.sessionId);
+  // Setup never reads the route; only an ask does.
+  const input = setupInputOf(useSetupAgent(key), "start");
+  const setUp = noSpansLineOf(input);
+  const ended = SetUpLine.$is("Ended")(setUp) ? setUp.outcome : null;
+  const started = ended?.kind === "started" ? ended.sessionId : null;
+  const line = progressLine(setUp);
 
   return (
     <div className="flex flex-col gap-3" data-testid="requests-no-spans">
@@ -63,9 +69,9 @@ export const NoSpans = (props: NoSpansProps) => {
         <Button
           variant="secondary"
           className="rounded-full"
-          disabled={place === null || busy}
+          disabled={place === null || !setupAgentViewOf(input).canSetUp}
           onClick={() => {
-            if (place !== null) void setUpTracing(place, setProgress);
+            if (place !== null) void runSetUp(key, setUpSteps(place));
           }}
         >
           Ask an agent to add tracing
@@ -79,18 +85,21 @@ export const NoSpans = (props: NoSpansProps) => {
       {line === null ? null : (
         <p role="status" className="text-caption text-text-subtle">
           {line}
-          {progress.kind === "started" ? (
+          {ended?.kind !== "failed" || ended.fix === null ? null : (
+            <span className="text-text-faint block" data-testid="requests-setup-fix">
+              {ended.fix}
+            </span>
+          )}
+          {started === null ? null : (
             <Button
               variant="ghost"
               size="xs"
               className="ml-1"
-              onClick={() =>
-                selectSession({ hostKey: props.at.hostKey, sessionId: progress.sessionId })
-              }
+              onClick={() => selectSession({ hostKey: props.at.hostKey, sessionId: started })}
             >
               Open agent session
             </Button>
-          ) : null}
+          )}
         </p>
       )}
     </div>

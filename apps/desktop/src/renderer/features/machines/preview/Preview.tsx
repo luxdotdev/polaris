@@ -22,6 +22,7 @@ import { setResourcesClient } from "../../settings/resources.ts";
 import { fakeResources } from "../../sessions/preview/settingsFixtures.ts";
 import { fakeStats, RESTART_MS, RESTART_PREVIEW, restartOutcome } from "./stats.ts";
 import { availability, hostViews } from "./workers.ts";
+import { OFF as REMOTE_AGENTS_OFF } from "../remoteAgents/preview/fixtures.ts";
 
 const OK: Result<null> = { ok: true, value: null };
 
@@ -210,6 +211,8 @@ const answer = (
     case "relayRoute.disable":
     case "relayRoute.status":
       return hostKey === undefined ? null : relayAnswer(method, hostKey, url);
+    case "remoteAgents.status":
+      return { ok: true, value: REMOTE_AGENTS_OFF };
     case "devices.list":
       return { ok: true, value: hostKey === "studio" ? [{ unlinkedAt: null }] : [] };
     case "clipboard.write":

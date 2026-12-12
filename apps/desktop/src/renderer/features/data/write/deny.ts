@@ -2,6 +2,7 @@
  * A write approval's Deny, shared by every view of it: the reason field open or not and its draft,
  * so Deny from the inbox, a notification or ⌘⇧D opens the card's field instead of denying blind.
  */
+import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
@@ -41,3 +42,28 @@ export const forgetDeny = (requestId: string) =>
 
     return rest;
   }, true);
+
+/** How many views of each request's card are mounted. */
+const views = new Map<string, number>();
+
+/** While a card of the request shows: once none does, its field and draft go too (V-386). */
+export const useDenyLifetime = (requestId: string) =>
+  useEffect(() => {
+    views.set(requestId, (views.get(requestId) ?? 0) + 1);
+
+    return () => {
+      const left = (views.get(requestId) ?? 1) - 1;
+
+      if (left > 0) {
+        views.set(requestId, left);
+
+        return;
+      }
+
+      views.delete(requestId);
+      // A view mounted again in the same task (a moved row, StrictMode) keeps the draft.
+      setTimeout(() => {
+        if (!views.has(requestId)) forgetDeny(requestId);
+      }, 0);
+    };
+  }, [requestId]);

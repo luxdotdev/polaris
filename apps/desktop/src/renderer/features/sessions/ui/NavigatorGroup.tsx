@@ -7,8 +7,8 @@ import type { KeyboardEvent } from "react";
 import { needsYou, shownState } from "../../../routes/topBar.ts";
 import { age } from "../../../shell/copy.ts";
 import { SessionTile } from "../../../shell/glyphs.tsx";
-import { useApp, useNav, useSelection, useShellActions } from "../../../shell/hooks.ts";
-import { buttonProps, WithHover } from "../../../shell/sidebar/SessionRow.tsx";
+import { useApp, useNav, useShellActions } from "../../../shell/hooks.ts";
+import { buttonProps, useOnStage, WithHover } from "../../../shell/sidebar/SessionRow.tsx";
 import { rowEntry } from "../../session/model/watchRuns.ts";
 import { ConstellationPeek, useSpacePeek } from "../../constellation/ui/peek.tsx";
 import { ConstellationMark } from "../glyphs.tsx";
@@ -39,15 +39,14 @@ const NavigatorLine = ({ group, open }: { readonly group: Group; readonly open: 
 export const NavigatorGroup = ({ hostKey, group, now }: GroupProps) => {
   const { selectSession, toggleFolded } = useShellActions();
   const density = useApp((s) => s.density);
-  const selection = useSelection();
   const open = useOpen(group);
-  const { navigator } = group;
+  const navigator = rowEntry(group.navigator);
   const id = navigator.session.id;
-  const selected = selection.pane === "session" && selection.sessionId === id;
+  const selected = useOnStage(hostKey, id);
   const props = buttonProps(() => selectSession({ hostKey, sessionId: id }));
   const peek = useSpacePeek();
   const rename = useRenaming();
-  const state = shownState(rowEntry(navigator));
+  const state = shownState(navigator);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // Space previews the Constellation, as on a Lead's row; Enter opens the Navigator.

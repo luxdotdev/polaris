@@ -5,7 +5,8 @@
  */
 import type { ApprovalRequest, CelestialBody, HarnessKind } from "@polaris/protocol";
 import { leadStar, sessionCelestial } from "@polaris/ui/celestial";
-import { Match } from "effect";
+import { Data, Match } from "effect";
+import { answerKeyOf } from "../home/model/answer.ts";
 import { grouped } from "../home/model/format.ts";
 import type { Home, HomeRow, SessionRow } from "../home/model/home.ts";
 
@@ -92,6 +93,48 @@ export const targetsOf = (home: Home, limit: number): ReadonlyArray<SessionRow> 
 
 /** Under the targets when more need you than fit: the rest wait on Home. */
 export const moreLine = (more: number): string => `${grouped(more)} more on Home`;
+
+/** When nothing that needs you can be answered here: it all waits on Home. */
+export const onHomeLine = (count: number): string => `${grouped(count)} on Home`;
+
+/** Below the fold (17-11): one decision from the same counts the sky line reads. */
+export type Below<R> = Data.TaggedEnum<{
+  /** Nothing is going on. */
+  Blank: Record<never, never>;
+  /** Sessions are working and nothing needs you. */
+  Calm: Record<never, never>;
+  /** Some need you, none answerable here (no approval on the row). */
+  OnHome: { readonly needsYou: number };
+  Cards: { readonly targets: ReadonlyArray<R>; readonly needsYou: number; readonly more: number };
+}>;
+
+interface BelowDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: Below<this["A"]>;
+}
+
+export const Below = Data.taggedEnum<BelowDefinition>();
+
+export const belowOf = <R>(input: {
+  readonly targets: ReadonlyArray<R>;
+  readonly needsYou: number;
+  readonly working: number;
+}): Below<R> => {
+  const { targets, needsYou, working } = input;
+
+  if (targets.length > 0)
+    return Below.Cards({ targets, needsYou, more: Math.max(0, needsYou - targets.length) });
+
+  if (needsYou > 0) return Below.OnHome({ needsYou });
+
+  return working > 0 ? Below.Calm() : Below.Blank();
+};
+
+/**
+ * A card's answer is keyed by its request, as Home's (18-1): a session's next request starts
+ * unanswered, and one already answered can't be sent again while the feed still lists it.
+ */
+export const targetKeyOf = (row: Pick<SessionRow, "hostId">, approval: ApprovalRequest) =>
+  answerKeyOf(row.hostId, approval.sessionId, approval.id);
 
 /** The verb before a permission's command in its well ("Wants to run cargo build"). */
 export const wantsLine = (kind: Exclude<ApprovalRequest["kind"], "question" | "secret">): string =>

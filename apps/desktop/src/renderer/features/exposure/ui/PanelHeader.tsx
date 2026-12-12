@@ -4,6 +4,7 @@
  */
 import type { ExposureService } from "@polaris/protocol";
 import { Button, ButtonKeycap, LockIcon } from "@polaris/ui";
+import { Option } from "effect";
 import { shortcutLabel } from "../../../../shared/chord.ts";
 import { plural } from "../../../shell/copy.ts";
 import {
@@ -13,6 +14,7 @@ import {
   originLabel,
   summary,
 } from "../model/copy.ts";
+import { ProbeView } from "../model/probe.ts";
 import { countService } from "../model/routes.ts";
 import { useBranch } from "./Sidebar.tsx";
 import type { ExposureAt } from "../model/store.ts";
@@ -20,9 +22,8 @@ import type { ExposureAt } from "../model/store.ts";
 export interface HeaderProps {
   readonly at: ExposureAt;
   readonly service: ExposureService;
-  readonly probing: boolean;
-  readonly probeError: string | null;
-  /** Null while probing is off: the Host is away, or the chosen environment hasn't answered. */
+  readonly probe: ProbeView;
+  /** Null unless a probe can go now. */
   readonly onProbe: (() => void) | null;
   /** The chosen environment's snapshot hasn't arrived: the shown origin isn't its own. */
   readonly switching: boolean;
@@ -78,19 +79,19 @@ const Origin = ({
 const probeLabel = (unprobed: number) =>
   unprobed === 0 ? "Probe again" : `Probe ${unprobed} not yet probed`;
 
-export const PanelHeader = ({
-  at,
-  service,
-  probing,
-  probeError,
-  onProbe,
-  switching,
-}: HeaderProps) => {
+/** The primary shows unless the Host is away or there is nowhere to probe. */
+const showsButton = (probe: ProbeView) =>
+  !ProbeView.$is("Off")(probe) || probe.reason === "switching";
+
+const refusalOf = (probe: ProbeView) =>
+  ProbeView.$is("Ready")(probe) ? Option.getOrNull(probe.refusal) : null;
+
+export const PanelHeader = ({ at, service, probe, onProbe, switching }: HeaderProps) => {
   const counts = countService(service);
   const branch = useBranch(at);
   const note = incompleteNote(service.incomplete);
-  const shown = (onProbe !== null || switching) && service.origin !== null;
-  const canProbe = shown && service.routes.length > 0;
+  const probing = ProbeView.$is("Probing")(probe);
+  const probeError = refusalOf(probe);
 
   const facts = [
     service.id,
@@ -109,11 +110,11 @@ export const PanelHeader = ({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Origin service={service} switching={switching} />
-          {canProbe ? (
+          {showsButton(probe) ? (
             <Button
               variant="primary"
               onClick={onProbe ?? undefined}
-              disabled={probing || onProbe === null}
+              disabled={onProbe === null}
               data-testid="exposure-probe-button"
             >
               {probing ? "Probing…" : probeLabel(counts.unprobed)}

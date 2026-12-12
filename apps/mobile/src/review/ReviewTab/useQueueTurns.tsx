@@ -11,7 +11,8 @@ import {
   type Turn,
   TurnId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Option, Stream } from "effect";
+import { type FeedState, feedEnd, feedReopen, feedStart, feedValue } from "@polaris/view-state";
+import { Cause, Effect, Fiber, Option, Stream } from "effect";
 import { useCallback, useEffect, useState } from "react";
 import type { HomeHost, SessionRow } from "../../home/model/home.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
@@ -72,16 +73,25 @@ const cachedRisk = (live: LiveHost, repo: string, head: string | null) =>
         )
       );
 
+/** What one read tells the queue: each Turn as read (null: none has ended), then its end. */
+interface TurnSink {
+  readonly value: (turn: QueueTurn | null) => void;
+  readonly end: (error: string | null) => void;
+}
+
+/** A read or a watch that broke; the well says so rather than staying blank. */
+const READ_FAILED = "Couldn’t read this turn";
+
 const followTurn = (
   live: LiveHost,
   session: SessionRow["session"],
   repo: string,
-  set: (turn: QueueTurn) => void
+  set: (turn: QueueTurn | null) => void
 ) =>
   Effect.gen(function* () {
     const turn = yield* latestEnded(live.client, session.id);
 
-    if (turn === null) return;
+    if (turn === null) return set(null);
 
     const base = {
       turnId: turn.id,
@@ -102,7 +112,16 @@ const followTurn = (
         Effect.sync(() => set({ ...base, files, risk: { kind: "summary", summary } }))
       )
     );
-  }).pipe(Effect.ignore);
+  });
+
+/** Runs one read to its end: a clean end or a failure lands in `sink`; a cleanup's interrupt doesn't. */
+const readTurn = (live: LiveHost, session: SessionRow["session"], repo: string, sink: TurnSink) =>
+  followTurn(live, session, repo, sink.value).pipe(
+    Effect.matchCause({
+      onSuccess: () => sink.end(null),
+      onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? undefined : sink.end(READ_FAILED)),
+    })
+  );
 
 /** Loads one row's turn into the queue; renders nothing. */
 const TurnLoader = ({
@@ -112,7 +131,7 @@ const TurnLoader = ({
 }: {
   readonly row: SessionRow;
   readonly repo: string;
-  readonly onTurn: (key: string, turn: QueueTurn) => void;
+  readonly onTurn: (key: string, step: Step) => void;
 }) => {
   const live = useLiveHost(useHost(row.hostId));
   const { session } = row;
@@ -120,8 +139,15 @@ const TurnLoader = ({
   useEffect(() => {
     if (live === null) return;
 
+    const key = turnKey(row);
+
+    onTurn(key, (feed) => (feed === undefined ? feedStart() : feedReopen(feed)));
+
     const fiber = Effect.runFork(
-      followTurn(live, session, repo, (turn) => onTurn(turnKey(row), turn))
+      readTurn(live, session, repo, {
+        value: (turn) => onTurn(key, (feed) => feedValue(feed ?? feedStart(), turn)),
+        end: (error) => onTurn(key, (feed) => feedEnd(feed ?? feedStart(), error)),
+      })
     );
 
     return () => void Effect.runPromise(Fiber.interrupt(fiber));
@@ -136,12 +162,16 @@ const repoOf = (hosts: ReadonlyArray<HomeHost>, row: SessionRow): string =>
     .find((host) => host.hostId === row.hostId)
     ?.followed.state.workspaces.get(row.session.workspaceId)?.path ?? row.session.cwd;
 
-/** The queue's turns by row key, and the loaders that fill them. */
+export type TurnFeed = FeedState<QueueTurn | null, string>;
+
+type Step = (feed: TurnFeed | undefined) => TurnFeed;
+
+/** The queue's reads by row key, and the loaders that fill them. */
 export const useQueueTurns = (hosts: ReadonlyArray<HomeHost>, rows: ReadonlyArray<SessionRow>) => {
-  const [turns, setTurns] = useState<ReadonlyMap<string, QueueTurn>>(() => new Map());
+  const [turns, setTurns] = useState<ReadonlyMap<string, TurnFeed>>(() => new Map());
 
   const onTurn = useCallback(
-    (key: string, turn: QueueTurn) => setTurns((all) => new Map(all).set(key, turn)),
+    (key: string, step: Step) => setTurns((all) => new Map(all).set(key, step(all.get(key)))),
     []
   );
 

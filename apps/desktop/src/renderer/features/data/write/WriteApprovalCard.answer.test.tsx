@@ -2,7 +2,7 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { Decisions } from "../../../commands.ts";
@@ -14,15 +14,21 @@ import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
 import { answers } from "./answer.ts";
 import { askDenyReason, denyStore, openDeny } from "./deny.ts";
 import type { DataWrite } from "./model.ts";
+import { seeWrites } from "./seen.testing.tsx";
 import { WriteApprovalCard } from "./WriteApprovalCard.tsx";
 
 let bridge: FakeBridge;
 
+let unsee: () => void;
+
 beforeEach(() => {
   bridge = installFakeBridge();
+  // Every card here is in front of the user, so Run may send (V-392).
+  unsee = seeWrites();
 });
 
 afterEach(() => {
+  unsee();
   cleanup();
   standInBridge(null);
   answers.clear();
@@ -62,7 +68,7 @@ const holdDispatch = () => {
         waiting.push((ok) =>
           resolve(
             ok
-              ? { ok: true, value: { sequence: null } }
+              ? { ok: true, value: { sequence: Sequence.make(1) } }
               : { ok: false, error: { code: "Refused", message: "no" } }
           )
         );
@@ -136,6 +142,27 @@ test("an outcome from elsewhere closes the Deny field and drops its draft", asyn
   view.rerender(card(request, { kind: "denied", reason: "answered in the inbox" }));
 
   await waitFor(() => expect(deny()).toMatchObject({ open: false, draft: "" }));
+});
+
+test("a Deny draft goes when the last view of its card closes, the request still pending (V-386)", async () => {
+  const request = fixtureWriteApproval();
+  const key = hostApprovalKey("local", request);
+
+  openDeny(key);
+  const first = render(card(request));
+  const second = render(card(request));
+
+  fireEvent.change(screen.getAllByRole("textbox")[0] ?? document.body, {
+    target: { value: "sentinel: pasted by mistake" },
+  });
+  first.unmount();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+
+  // Another view still shows it: the draft stays.
+  expect(denyStore.getState()[key]?.draft).toBe("sentinel: pasted by mistake");
+
+  second.unmount();
+  await waitFor(() => expect(key in denyStore.getState()).toBe(false));
 });
 
 test("asking for a Deny reason while Run is in flight never shows Denying", async () => {

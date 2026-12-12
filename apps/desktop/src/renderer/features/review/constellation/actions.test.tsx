@@ -8,6 +8,8 @@ import { standInBridge } from "../../bridge.ts";
 import { batchOf, commentsStore, setBatch } from "../../comments/data/store.ts";
 import { emptyBatch } from "../../comments/model/feedback.ts";
 import { attempt, b1Claim } from "../../constellation/preview/graph.ts";
+import { installConstellationClient, ipcConstellationClient } from "../../constellation/client.ts";
+import { claimReviews } from "../../constellation/ui/claimReview.ts";
 import {
   acceptClaim,
   approveClaim,
@@ -42,6 +44,8 @@ const done = {
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  claimReviews.clear();
+  installConstellationClient(ipcConstellationClient);
   bridge = installFakeBridge();
   bridge.answerOk("constellation.review", done);
   bridge.answerOk("constellation.message", done);
@@ -52,6 +56,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   commentsStore.setState({ batches: {} });
+  claimReviews.clear();
 });
 
 const refusal = (code: string) => ({

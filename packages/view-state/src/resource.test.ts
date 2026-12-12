@@ -7,6 +7,8 @@ import {
   feedStart,
   type FeedState,
   feedValue,
+  RefusableView,
+  refusableOf,
   resourceOf,
   ResourceView,
 } from "./resource.ts";
@@ -155,5 +157,62 @@ describe("a reconnect (15-7)", () => {
 
   test("a reopen with nothing seen yet is Loading", () => {
     expect(tagOf(feedReopen(feedEnd(start, "connection closed")))).toBe("Loading");
+  });
+});
+
+describe("refusableOf: a refused feed (18-2, 06-7) is told apart from a failed one", () => {
+  const REFUSABLE = {
+    ...FEEDS,
+    refused: feedEnd(start, "unsupported"),
+    "a, then refused": feedEnd(feedValue(start, ["a"]), "unsupported"),
+  } satisfies Record<string, Feed>;
+
+  const domains = {
+    // SAFETY: Object.keys of a literal object lists exactly its own keys.
+    feed: Object.keys(REFUSABLE) as ReadonlyArray<keyof typeof REFUSABLE>,
+    connection: CONNECTIONS,
+  };
+
+  const viewOf = (c: { feed: keyof typeof REFUSABLE; connection: ConnectionState | undefined }) =>
+    refusableOf(REFUSABLE[c.feed], c.connection, { isRefusal: (e) => e === "unsupported" });
+
+  const endedWith = (feed: Feed) => Option.getOrNull(Option.flatten(feed.end));
+
+  test("Refused exactly when connected and the feed's last word was a refusal", () => {
+    forEveryCombination(domains, (c) => {
+      const refused =
+        c.connection === "connected" && endedWith(REFUSABLE[c.feed]) === "unsupported";
+
+      expect(RefusableView.$is("Refused")(viewOf(c))).toBe(refused);
+    });
+  });
+
+  test("Failed exactly when connected and the feed ended with an error a retry may fix", () => {
+    forEveryCombination(domains, (c) => {
+      const failed = c.connection === "connected" && endedWith(REFUSABLE[c.feed]) === "boom";
+
+      expect(RefusableView.$is("Failed")(viewOf(c))).toBe(failed);
+    });
+  });
+
+  test("every other combination reads as resourceOf does, and a refusal keeps what it had", () => {
+    forEveryCombination(domains, (c) => {
+      const feed = REFUSABLE[c.feed];
+      const view = viewOf(c);
+
+      if (RefusableView.$is("Refused")(view))
+        expect([view.error, view.last]).toEqual(["unsupported", feed.value]);
+      else expect(view).toEqual(resourceOf(feed, c.connection));
+    });
+  });
+
+  test("an empty value reads Empty under the caller's rule, as in resourceOf", () => {
+    const isEmpty = (value: ReadonlyArray<string>) => value.length === 0;
+    const isRefusal = (e: string) => e === "unsupported";
+
+    expect([
+      refusableOf(feedEnd(feedValue(start, []), null), "connected", { isRefusal, isEmpty })._tag,
+      refusableOf(feedEnd(feedValue(start, []), null), "connected", { isRefusal })._tag,
+    ]).toEqual(["Empty", "Ready"]);
   });
 });

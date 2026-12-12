@@ -52,6 +52,7 @@ export interface PageRequest {
 interface KeyedPages {
   readonly key: string | null;
   readonly pages: Pages;
+  readonly read: number;
 }
 
 interface PageResult {
@@ -127,7 +128,7 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
 
   traceOf.current = trace;
   const key = request?.key ?? null;
-  const [held, setHeld] = useState<KeyedPages>({ key, pages: INITIAL });
+  const [held, setHeld] = useState<KeyedPages>({ key, pages: INITIAL, read: 0 });
   // Pages kept for another key are never shown: a new table starts from INITIAL on its first render.
   const pages = held.key === key ? held.pages : INITIAL;
   const cancel = useRef<(() => void) | null>(null);
@@ -139,7 +140,11 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
   /** Updates the pages of `forKey`, starting from INITIAL when the held pages are another key's. */
   const setPages = useCallback(
     (forKey: string | null, next: (p: Pages) => Pages) =>
-      setHeld((h) => ({ key: forKey, pages: next(h.key === forKey ? h.pages : INITIAL) })),
+      setHeld((h) => ({
+        key: forKey,
+        pages: next(h.key === forKey ? h.pages : INITIAL),
+        read: h.read,
+      })),
     []
   );
 
@@ -194,7 +199,8 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
   );
 
   useEffect(() => {
-    setPages(key, () => INITIAL);
+    // Read from the first row again: a new read, even on the same key.
+    setHeld((h) => ({ key, pages: INITIAL, read: h.read + 1 }));
 
     if (key !== null) load(0);
 
@@ -226,5 +232,8 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
     load(p.rows.length);
   }, [load, setPages]);
 
-  return { pages, more, retry };
+  /** Which read of the rows these are: it changes whenever they're read from the first row again. */
+  const read = held.read;
+
+  return { pages, more, retry, read };
 };

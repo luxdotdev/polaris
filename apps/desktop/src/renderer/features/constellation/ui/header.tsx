@@ -30,12 +30,14 @@ export interface HeaderProps {
   readonly ledBy: string;
   /** The selector at the row's end; it hides itself with a single Constellation. */
   readonly picker: Omit<PickerProps, "shownId">;
+  /** The progress strip and Stats, from the tab's body view (`progressShown`). */
+  readonly progress: boolean;
 }
 
 export const Header = (props: HeaderProps) => {
   const { record, segments, top, onJump, ledBy } = props;
   const c = record.constellation;
-  const empty = c.tasks.length === 0;
+  const empty = !props.progress;
   const state = `${ledBy} · ${c.state}${c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}`;
 
   return (

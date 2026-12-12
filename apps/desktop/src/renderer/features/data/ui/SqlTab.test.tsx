@@ -10,6 +10,7 @@ import { type CommandRegistry, createCommandRegistry } from "../../../routes/com
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
+import { dataHost } from "../preview/scene.ts";
 import { onDraftChange } from "../../session/state.ts";
 import type { DataApi, QueryStreamInput } from "../data/api.ts";
 import { DataLayer } from "../data/hooks.tsx";
@@ -43,7 +44,12 @@ const mount = (
   api: DataApi = fixtureDataApi(),
   where = at
 ): CommandRegistry => {
-  const store = createStore<AppState>(() => ({ ...initialState, density: "calm" }));
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    density: "calm",
+    hosts: [dataHost("connected")],
+  }));
+
   const commands = createCommandRegistry({ platform: "mac" });
 
   render(

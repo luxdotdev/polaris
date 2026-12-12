@@ -4,76 +4,101 @@
  * with you, grouped by owner. Hidden while there are none (rule/solo-is-unchanged).
  */
 import { SessionId } from "@polaris/protocol";
-import { Button, cn, Row, SectionHeader } from "@polaris/ui";
-import { useState } from "react";
-import type { InviteView, SharedSessionView } from "../../../../shared/sharingContract.ts";
+import { Button, cn, PixelCheckIcon, Row, SectionHeader, showToast } from "@polaris/ui";
+import { createElement, useMemo, useSyncExternalStore } from "react";
+import type {
+  InviteView,
+  SharedSessionView,
+  SharedWithMeView,
+} from "../../../../shared/sharingContract.ts";
 import { age, sessionStateLabel } from "../../../shell/copy.ts";
 import { SessionGlyph } from "../../../shell/glyphs.tsx";
-import { useApp, useConnection, useSelection, useShellActions } from "../../../shell/hooks.ts";
+import {
+  useApp,
+  useConnection,
+  useNavigation,
+  useSelection,
+  useShellActions,
+} from "../../../shell/hooks.ts";
+import type { Selection } from "../../../routes/selection.ts";
 import { buttonProps } from "../../../shell/sidebar/SessionRow.tsx";
 import { useNow } from "../../../shell/useNow.ts";
 import { shownState } from "../../../routes/topBar.ts";
 import { polaris } from "../../bridge.ts";
-import { useSharedWithMe } from "../data/feeds.ts";
+import { useSharedView } from "../data/feeds.ts";
 import { inviteFrom, ownerGroups, roleLabel, sharedLine } from "../model/copy.ts";
 import { PersonAvatar } from "./Avatar.tsx";
+import {
+  acceptInvite,
+  declineInvite,
+  type InviteDeps,
+  inviteFailure,
+  inviteIdle,
+  inviteKey,
+  invites,
+} from "./invite.ts";
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-/** How long a just-accepted session may take to reach the Host list before it opens. */
-const OPEN_WAIT_MS = 15_000;
+/** Where the user is, for "still where they pressed Open". */
+const placeOf = (s: Selection) =>
+  [s.mode, s.pane, s.hostKey, s.sessionId, s.shared?.hostKey, s.shared?.sessionId].join("\u0000");
 
-/** Opens a shared session once main lists its Host as shared, so it opens in the pane. */
-const useOpenShared = () => {
+/** The app's side of an Invite's Open and Decline (`invite.ts`). */
+const useInviteDeps = (): InviteDeps => {
   const { store } = useConnection();
-  const { selectSession } = useShellActions();
+  const navigation = useNavigation();
 
-  return (hostKey: string, sessionId: SessionId) => {
-    const ready = () => store.getState().sharedHosts.some((h) => h.key === hostKey);
+  return useMemo(
+    () => ({
+      accept: (invite) =>
+        polaris().request("sharing.invite.accept", {
+          accountId: invite.accountId,
+          inviteId: invite.inviteId,
+        }),
+      decline: (invite) =>
+        polaris().request("sharing.invite.decline", {
+          accountId: invite.accountId,
+          inviteId: invite.inviteId,
+        }),
+      listed: (hostKey) => store.getState().sharedHosts.some((h) => h.key === hostKey),
+      watch: (onChange) => {
+        const offApp = store.subscribe(onChange);
+        const offNav = navigation.store.subscribe(onChange);
 
-    if (ready()) {
-      selectSession({ hostKey, sessionId });
+        return () => {
+          offApp();
+          offNav();
+        };
+      },
+      place: () => placeOf(navigation.current()),
+      open: (target) => navigation.actions.selectSession(target),
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
 
-      return;
-    }
-
-    const off = store.subscribe(() => {
-      if (!ready()) return;
-      off();
-      clearTimeout(timer);
-      selectSession({ hostKey, sessionId });
-    });
-
-    const timer = setTimeout(off, OPEN_WAIT_MS);
-  };
+        return () => clearTimeout(timer);
+      },
+      notify: (text) =>
+        showToast({
+          source: "starlight",
+          icon: createElement(PixelCheckIcon, { size: 16 }),
+          title: "Invite accepted",
+          message: text,
+        }),
+    }),
+    [store, navigation]
+  );
 };
 
 const InviteCard = ({ invite }: { readonly invite: InviteView }) => {
-  const open = useOpenShared();
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  const accept = () => {
-    setBusy(true);
-    setFailure(null);
-    void polaris()
-      .request("sharing.invite.accept", { accountId: invite.accountId, inviteId: invite.inviteId })
-      .then((result) => {
-        setBusy(false);
-
-        if (result.ok) open(result.value.hostKey, SessionId.make(result.value.sessionId));
-        else setFailure(result.error.message || "Couldn't open this invite.");
-      });
-  };
-
-  const decline = () =>
-    void polaris().request("sharing.invite.decline", {
-      accountId: invite.accountId,
-      inviteId: invite.inviteId,
-    });
+  const deps = useInviteDeps();
+  const key = inviteKey(invite);
+  const snapshot = useSyncExternalStore(invites.subscribe, () => invites.get(key));
+  const ready = inviteIdle(snapshot);
+  const failure = inviteFailure(snapshot);
 
   return (
     <div
@@ -92,12 +117,26 @@ const InviteCard = ({ invite }: { readonly invite: InviteView }) => {
         <p className="text-caption text-text-subtle">
           Accepting credits your commits to {invite.commitEmail}.
         </p>
-        {failure === null ? null : <p className="text-caption text-failed-text">{failure}</p>}
+        {failure === null ? null : (
+          <p className="text-caption text-failed-text" data-testid="share-invite-failure">
+            {failure}
+          </p>
+        )}
         <div className="flex items-center gap-1 pt-1">
-          <Button variant="primary" size="xs" disabled={busy} onClick={accept}>
+          <Button
+            variant="primary"
+            size="xs"
+            disabled={!ready}
+            onClick={() => void acceptInvite(deps, invite)}
+          >
             Open
           </Button>
-          <Button variant="ghost" size="xs" disabled={busy} onClick={decline}>
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={!ready}
+            onClick={() => void declineInvite(deps, invite)}
+          >
             Decline
           </Button>
         </div>
@@ -145,10 +184,16 @@ const SharedRow = ({ view, now }: { readonly view: SharedSessionView; readonly n
 };
 
 export const SharedWithYou = () => {
-  const view = useSharedWithMe();
-  const now = useNow();
+  const view = useSharedView();
 
   if (view === null || view.invites.length + view.sessions.length === 0) return null;
+
+  return <SharedList view={view} />;
+};
+
+/** The section itself: only it keeps the minute clock, so an app with nothing shared sleeps. */
+const SharedList = ({ view }: { readonly view: SharedWithMeView }) => {
+  const now = useNow();
   const groups = ownerGroups(view.sessions, view.accounts);
 
   return (

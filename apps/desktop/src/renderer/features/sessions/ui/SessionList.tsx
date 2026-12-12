@@ -173,7 +173,11 @@ export const SessionList = ({
           )}
         />
       )}
-      <ReviewsGroup foldKey={reviewsKey(scope)} entries={reviews.map(entryOf)}>
+      <ReviewsGroup
+        foldKey={reviewsKey(scope)}
+        entries={reviews.map(entryOf)}
+        quiet={(e) => dismissed.has(inboxKey(hostKey, e.session.id))}
+      >
         <Items hostKey={hostKey} model={model} items={reviews} now={now} dismissed={dismissed} />
       </ReviewsGroup>
       {workspaceId === undefined ? null : (

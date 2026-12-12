@@ -4,31 +4,25 @@
  * pasted curl command. Asking hands the task to the shown agent session, as Traces' setup does.
  */
 import { cn, Kbd } from "@polaris/ui";
-import { useState } from "react";
 import { shortcutLabel } from "../../../../../shared/chord.ts";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { useApp } from "../../../../shell/hooks.ts";
 import { placementOf } from "../../../traces/model/agentSetup.ts";
-import { type Asked, askAgent } from "../../../traces/ui/setup/actions.ts";
 import { NEW_REQUEST_FILE } from "../../model/draft.ts";
 import { WRITE_REQUESTS_PROMPT } from "../../model/states.ts";
 import type { RequestsSlotProps } from "../slots.ts";
+import { AskLine, askViewOf, runAsk, useAsk } from "./handoff.ts";
 
-const askedLine = (asked: Asked | null): string | null => {
-  if (asked === null) return null;
-
-  switch (asked.kind) {
-    case "steered":
-    case "sent":
-      return "Asked this agent session. Its requests show here as it saves them.";
-    case "started":
-      return "A new agent session is writing requests for this checkout.";
-    case "waiting":
-      return "The agent session is still starting; ask again once it's ready.";
-    case "refused":
-      return null;
-  }
-};
+const askedLine = AskLine.$match({
+  None: () => null,
+  Asking: () => "Asking the agent session…",
+  HandedOff: ({ started }) =>
+    started
+      ? "A new agent session is writing requests for this checkout."
+      : "Asked this agent session. Its requests show here as it saves them.",
+  Waiting: () => "The agent session is still starting; ask again once it's ready.",
+  Refused: () => "The agent session didn’t take the request. Ask again when it’s ready.",
+});
 
 const Action = ({
   first,
@@ -70,13 +64,11 @@ export interface EmptyCheckoutProps extends RequestsSlotProps {
 export const EmptyCheckout = ({ at, workspaceId, onNew, onPasteCurl }: EmptyCheckoutProps) => {
   const model = useApp((s) => s.hostModels[at.hostKey]);
   const session = model?.sessions.get(at.sessionId)?.session ?? null;
-  const [asking, setAsking] = useState(false);
-  const [asked, setAsked] = useState<Asked | null>(null);
-  const line = askedLine(asked);
+  const view = askViewOf(useAsk(at), session !== null);
+  const line = askedLine(view.line);
 
   const ask = async () => {
-    if (session === null) return;
-    setAsking(true);
+    if (session === null || !view.canAsk) return;
 
     const place = {
       hostKey: at.hostKey,
@@ -85,8 +77,7 @@ export const EmptyCheckout = ({ at, workspaceId, onNew, onPasteCurl }: EmptyChec
       placement: placementOf(session, model?.reviewCheckouts.values() ?? []),
     };
 
-    setAsked(await askAgent(place, WRITE_REQUESTS_PROMPT));
-    setAsking(false);
+    await runAsk(at, place, WRITE_REQUESTS_PROMPT);
   };
 
   return (
@@ -109,7 +100,7 @@ export const EmptyCheckout = ({ at, workspaceId, onNew, onPasteCurl }: EmptyChec
           first
           testId="requests-ask-agent"
           hint="↵"
-          disabled={session === null || asking}
+          disabled={!view.canAsk}
           onClick={() => void ask()}
         >
           Ask an agent to write requests for this app’s routes

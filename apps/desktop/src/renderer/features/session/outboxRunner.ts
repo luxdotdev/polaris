@@ -175,3 +175,8 @@ export const sendSteer = (
   }));
   deliver(hostKey, uiKey, entry, sessionId, () => runners.get(uiKey)?.run());
 };
+
+/** Stops every runner and lets its feed go: a test's teardown. */
+export const stopOutboxRunners = () => {
+  for (const runner of runners.values()) runner.stop();
+};

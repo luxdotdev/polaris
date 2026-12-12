@@ -171,6 +171,10 @@ const model = (
   patch: Partial<CheckoutModel> = {}
 ): CheckoutModel => ({
   view,
+  runRow:
+    view.kind === "running"
+      ? { kind: "stop", command: view.command, seconds: view.seconds }
+      : { kind: "run", command: "bun run dev" },
   held,
   choices: CHOICES,
   detail: null,
@@ -207,6 +211,25 @@ export const MENUS = new Map<string, CheckoutModel>([
       },
       held({ state: "stale", latestHead: "9e07b3c41" }),
       { newCommits: COMPARE }
+    ),
+  ],
+  [
+    // 08-5: a run going when new commits arrive can still be stopped.
+    "menu-new-commits-running",
+    model(
+      {
+        kind: "new-commits",
+        host: "Linux VM",
+        at: "4f2c1a9",
+        latest: "9e07b3c",
+        count: 2,
+        rewritten: false,
+      },
+      held({ state: "stale", latestHead: "9e07b3c41" }),
+      {
+        newCommits: COMPARE,
+        runRow: { kind: "stop", command: "bun run dev", seconds: 130 },
+      }
     ),
   ],
   [

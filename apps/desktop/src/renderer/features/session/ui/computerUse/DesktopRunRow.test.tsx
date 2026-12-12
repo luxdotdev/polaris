@@ -100,6 +100,13 @@ test("hovering the thumbnail subscribes to the session's frames, and leaving uns
 test("on a Host without live capture the view shows the session's last frame instead", async () => {
   const bridge = installFakeBridge();
 
+  bridge.answerOk("computerUse.preview.latest", {
+    bytes: new Uint8Array([1]),
+    width: 1,
+    height: 1,
+    window: null,
+    capturedAt: new Date().toISOString(),
+  });
   mount();
 
   await act(async () => {
@@ -119,6 +126,6 @@ test("on a Host without live capture the view shows the session's last frame ins
       .sent("computerUse.preview.latest")
       .map((input) => input.maxEdgePx ?? 0)
       .sort((a, b) => a - b),
-    within(document.body).getByTestId("live-view-kicker").textContent,
+    within(document.body).getByTestId("live-view-kicker").textContent?.split(" · ")[0],
   ]).toEqual([true, [160, 720], "LAST FRAME"]);
 });

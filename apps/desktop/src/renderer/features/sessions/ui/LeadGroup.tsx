@@ -5,11 +5,13 @@
  */
 import { cn, DisclosureChevron, Row } from "@polaris/ui";
 import { type KeyboardEvent, useState } from "react";
+import { stageOf, viewedOf } from "../../../routes/stage.ts";
 import { needsYou, shownState } from "../../../routes/topBar.ts";
 import { age } from "../../../shell/copy.ts";
 import { SessionTile } from "../../../shell/glyphs.tsx";
 import { useApp, useNav, useSelection, useShellActions } from "../../../shell/hooks.ts";
-import { buttonProps, WithHover } from "../../../shell/sidebar/SessionRow.tsx";
+import { buttonProps, useOnStage, WithHover } from "../../../shell/sidebar/SessionRow.tsx";
+import { rowEntry } from "../../session/model/watchRuns.ts";
 import { LANE_MAX, laneWidth } from "../../constellation/model/lane.ts";
 import { IdLane, laneStyle } from "../../constellation/ui/lane.tsx";
 import { ConstellationMark, TaskGlyph } from "../glyphs.tsx";
@@ -114,16 +116,17 @@ const Worker = ({
 }) => {
   const { selectSession } = useShellActions();
   const { focusTask } = useConstellationActions();
-  const selection = useSelection();
+  const viewed = viewedOf(stageOf(useSelection()));
   const leadId = group.lead.session.id;
   const focused = useFocusedTask(hostKey, leadId);
   const shown = shownWorker(row);
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === row.hostKey)?.label ?? "its host");
 
+  // The session on stage (`viewedOf`): the Lead with this Task focused, or the worker's own.
   const selected =
-    selection.pane === "session" &&
-    ((selection.sessionId === leadId && focused === row.taskId) ||
-      selection.sessionId === row.sessionId);
+    viewed !== null &&
+    ((viewed.hostKey === hostKey && viewed.sessionId === leadId && focused === row.taskId) ||
+      (viewed.sessionId === row.sessionId && (row.hostKey ?? viewed.hostKey) === viewed.hostKey));
 
   const select = () => {
     selectSession({ hostKey, sessionId: leadId });
@@ -284,13 +287,13 @@ const ParentHeading = ({
 );
 
 const useOpen = (hostKey: string, group: Group) => {
-  const selection = useSelection();
+  const viewed = viewedOf(stageOf(useSelection()));
   const folded = useNav((s) => s.folded[group.key]);
 
   const inGroup =
-    selection.hostKey === hostKey &&
-    (selection.sessionId === group.lead.session.id ||
-      group.workers.some((w) => w.sessionId === selection.sessionId));
+    viewed?.hostKey === hostKey &&
+    (viewed.sessionId === group.lead.session.id ||
+      group.workers.some((w) => w.sessionId === viewed.sessionId));
 
   return folded === undefined ? inGroup : !folded;
 };
@@ -299,10 +302,9 @@ export const LeadGroup = ({ hostKey, group, now }: GroupProps) => {
   const { selectSession, toggleFolded } = useShellActions();
   const { unfocusTask } = useConstellationActions();
   const density = useApp((s) => s.density);
-  const selection = useSelection();
   const open = useOpen(hostKey, group);
   const [showDone, setShowDone] = useState(false);
-  const { lead } = group;
+  const lead = rowEntry(group.lead);
   const leadId = lead.session.id;
   const focused = useFocusedTask(hostKey, leadId);
 
@@ -311,8 +313,7 @@ export const LeadGroup = ({ hostKey, group, now }: GroupProps) => {
     unfocusTask({ hostKey, leadSessionId: leadId });
   };
 
-  const selected =
-    selection.pane === "session" && selection.sessionId === leadId && focused === null;
+  const selected = useOnStage(hostKey, leadId) && focused === null;
 
   const props = buttonProps(select);
   const peek = useSpacePeek();

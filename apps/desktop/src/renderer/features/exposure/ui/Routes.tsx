@@ -20,8 +20,8 @@ const LANES = {
 export interface RowsProps {
   readonly grouped: Grouped;
   readonly selected: string | null;
-  /** Read routes whose probe is running now. */
-  readonly probing: boolean;
+  /** A read route the running probe hasn't answered yet. */
+  readonly queued: (route: ExposureRoute) => boolean;
   /** The Host is away: the last rows, dimmed. */
   readonly stale: boolean;
   readonly linked: (route: ExposureRoute) => Vulnerability | null;
@@ -32,16 +32,10 @@ export interface RowsProps {
 
 const basename = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 
-const Probe = ({
-  route,
-  probing,
-}: {
-  readonly route: ExposureRoute;
-  readonly probing: boolean;
-}) => {
+const Probe = ({ route, queued }: { readonly route: ExposureRoute; readonly queued: boolean }) => {
   const now = useNow();
 
-  if (probing && isRead(route)) return <span className="text-text-subtle">queued</span>;
+  if (queued) return <span className="text-text-subtle">queued</span>;
 
   if (route.probe === null)
     return (
@@ -97,7 +91,7 @@ const Row = ({
           {basename(route.handler.file)}:{route.handler.line}
         </span>
         <span className={`${LANES.probe} text-caption font-sans`}>
-          <Probe route={route} probing={props.probing} />
+          <Probe route={route} queued={props.queued(route)} />
         </span>
         <span className={LANES.vulnerability}>
           {v === null ? null : <SeverityBadge severity={v.severity} />}
@@ -154,6 +148,7 @@ const signedInNote = (routes: ReadonlyArray<ExposureRoute>) => {
 
 const SignedIn = ({ props }: { readonly props: RowsProps }) => {
   const routes = props.grouped["signed-in"];
+  const queued = routes.filter(props.queued).length;
 
   if (routes.length === 0) return null;
 
@@ -169,9 +164,7 @@ const SignedIn = ({ props }: { readonly props: RowsProps }) => {
         <DisclosureChevron open={props.signedInOpen} className="text-text-subtle" />
         <span className={`${KICKER} flex-1 text-left`}>Signed in · {routes.length}</span>
         <span className="text-caption text-text-subtle">
-          {props.probing
-            ? `${plural(routes.filter(isRead).length, "read")} queued`
-            : signedInNote(routes)}
+          {queued > 0 ? `${plural(queued, "read")} queued` : signedInNote(routes)}
         </span>
       </button>
       {props.signedInOpen

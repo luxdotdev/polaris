@@ -90,3 +90,41 @@ export const resourceOf = <A, E>(
 
   return Option.isSome(feed.end) ? ResourceView.Empty() : ResourceView.Loading();
 };
+
+export type RefusableView<A, E> = Data.TaggedEnum<{
+  Loading: Record<never, never>;
+  Ready: { readonly value: A };
+  Empty: Record<never, never>;
+  /** It failed in a way trying again may help: offer Retry. */
+  Failed: { readonly error: E; readonly last: Option.Option<A> };
+  /** The Host refused it (unsupported, not allowed): trying again can't help, so no Retry. */
+  Refused: { readonly error: E; readonly last: Option.Option<A> };
+  Away: { readonly connection: AwayState; readonly last: Option.Option<A> };
+}>;
+
+interface RefusableViewDef extends Data.TaggedEnum.WithGenerics<2> {
+  readonly taggedEnum: RefusableView<this["A"], this["B"]>;
+}
+
+export const RefusableView = Data.taggedEnum<RefusableViewDef>();
+
+export interface RefusalOptions<A, E> extends ResolveOptions<A> {
+  /** An error the Host meant (an old Daemon, a refused feed), as opposed to one a retry may fix. */
+  readonly isRefusal: (error: E) => boolean;
+}
+
+/**
+ * `resourceOf`, with a refusal told apart from a failure: Failed offers Retry, Refused says why
+ * and doesn't. Away still wins over both.
+ */
+export const refusableOf = <A, E>(
+  feed: FeedState<A, E>,
+  connection: ConnectionState | undefined,
+  options: RefusalOptions<A, E>
+): RefusableView<A, E> => {
+  const view = resourceOf(feed, connection, options);
+
+  if (!ResourceView.$is("Failed")(view) || !options.isRefusal(view.error)) return view;
+
+  return RefusableView.Refused({ error: view.error, last: view.last });
+};

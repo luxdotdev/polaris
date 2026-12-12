@@ -134,8 +134,18 @@ export const readTabs = (kv: KeyValue): Readonly<Record<string, TabSet>> =>
     return raw === null ? {} : Option.getOrElse(decodeTabs(raw), () => ({}));
   }, {});
 
+/** The show count (`showing`) is this run's alone: it isn't saved, and a saved set has none. */
+const saved = ({ shown: _shown, ...set }: TabSet) => set;
+
 export const writeTabs = (kv: KeyValue, tabs: Readonly<Record<string, TabSet>>) =>
-  safely(() => kv.setItem(TABS_KEY, JSON.stringify(tabs)), undefined);
+  safely(
+    () =>
+      kv.setItem(
+        TABS_KEY,
+        JSON.stringify(Object.fromEntries(Object.entries(tabs).map(([k, set]) => [k, saved(set)])))
+      ),
+    undefined
+  );
 
 /** Whether a draft still applies to the disk as it is now. */
 export const draftMatches = (draft: Draft, disk: FileVersion | null) =>

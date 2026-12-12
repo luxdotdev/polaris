@@ -7,7 +7,10 @@ import { Decisions } from "../../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
+import type { SourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
+import { APPROVED, FAILED_APPROVED, NOT_APPROVED } from "./listed.testing.ts";
+import { clearDecisions } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 
 let bridge: FakeBridge;
@@ -19,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  clearDecisions();
 });
 
 let next = 0;
@@ -29,7 +33,7 @@ const fresh = (): ApprovalRequest =>
     id: `r-card-${++next}`,
   });
 
-const card = (request: ApprovalRequest, alreadyApproved = false) => {
+const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED) => {
   const target = dataSourceTarget(request);
 
   if (target === null) throw new Error("the fixture is a Data Source Approval");
@@ -41,7 +45,7 @@ const card = (request: ApprovalRequest, alreadyApproved = false) => {
       target={target}
       who="Backfill currency"
       hostLabel="Mac Studio"
-      alreadyApproved={alreadyApproved}
+      sources={sources}
     />
   );
 };
@@ -121,33 +125,55 @@ test("two views of one request share the scope, and a decision in one settles bo
   fireEvent.click(approve);
 
   expect(screen.queryAllByTestId("data-approval-approve")).toHaveLength(0);
-  expect(screen.getAllByTestId("data-approval-settled").map((s) => s.textContent)).toEqual([
-    "Approved. Agents can read it now.",
-    "Approved. Agents can read it now.",
-  ]);
-  await waitFor(() => expect(decisions()).toHaveLength(1));
+  await waitFor(() =>
+    expect(screen.getAllByTestId("data-approval-settled").map((s) => s.textContent)).toEqual([
+      "Approved. Agents can read it now.",
+      "Approved. Agents can read it now.",
+    ])
+  );
+  expect(decisions()).toHaveLength(1);
 });
 
-test("a request for a target approved already settles itself, once (F3)", async () => {
+test("a request whose target is approved while it waits settles itself, once (F3)", async () => {
   const request = fresh();
+  const view = render(card(request));
 
-  render(card(request, true));
+  view.rerender(card(request, APPROVED));
 
   expect(screen.getByTestId("data-approval-settled").textContent).toBe(
-    "Approved. Agents can read it now."
+    "Approved already. Letting the agent go on…"
   );
   await waitFor(() =>
-    expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "target" })])
+    expect(screen.getByTestId("data-approval-settled").textContent).toBe(
+      "Approved. Agents can read it now."
+    )
   );
+  // Sent for the user, it lets this request go on and leaves no rule on the Host.
+  expect(decisions()).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
 });
 
 test("a refused answer opens the card again, and an automatic one isn't retried", async () => {
   bridge.refuse("dispatch", { code: "CommandRejected", message: "no such request" });
   const request = fresh();
+  const view = render(card(request));
 
-  render(card(request, true));
+  view.rerender(card(request, APPROVED));
 
   await waitFor(() => expect(screen.queryByTestId("data-approval-approve")).not.toBeNull());
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(decisions()).toHaveLength(1);
 });
+
+test.each([
+  ["read before the card showed the request", APPROVED],
+  ["kept through a failed feed", FAILED_APPROVED],
+] as const)(
+  "a list that says approved %s never answers for the user (V-387)",
+  async (_case, sources) => {
+    render(card(fresh(), sources));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(decisions()).toEqual([]);
+    expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
+  }
+);

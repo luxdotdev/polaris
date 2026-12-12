@@ -14,6 +14,7 @@ import {
 import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { ShareForm } from "./ShareForm.tsx";
+import { sheetOf, SheetView } from "./sheetView.ts";
 
 export interface ShareDialogProps {
   readonly open: boolean;
@@ -47,27 +48,38 @@ const SignedOut = () => (
   </>
 );
 
+const Checking = () => (
+  <DialogHeader>
+    <DialogTitle>Share this session</DialogTitle>
+    <DialogDescription>Checking your Polaris accounts…</DialogDescription>
+  </DialogHeader>
+);
+
 export const ShareDialog = ({ open, onClose, ...target }: ShareDialogProps) => {
   const view = usePolarisAccounts();
-  const accounts = (view?.accounts ?? []).filter((a) => a.signedOutAt === null);
+  const sheet = sheetOf(view);
+  const narrow = !SheetView.$is("Form")(sheet);
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <DialogContent
         showClose
-        className={accounts.length === 0 ? "w-[400px]" : "max-h-[calc(100%-64px)] w-[520px]"}
+        className={narrow ? "w-[400px]" : "max-h-[calc(100%-64px)] w-[520px]"}
         data-testid="share-sheet"
       >
-        {accounts.length === 0 ? (
-          <SignedOut />
-        ) : (
-          <ShareForm
-            {...target}
-            accounts={accounts}
-            workspaces={view?.workspaces ?? {}}
-            onClose={onClose}
-          />
-        )}
+        {SheetView.$match(sheet, {
+          Loading: () => <Checking />,
+          SignedOut: () => <SignedOut />,
+          Form: ({ accounts, signedOut }) => (
+            <ShareForm
+              {...target}
+              accounts={accounts}
+              signedOut={signedOut}
+              workspaces={view?.workspaces ?? {}}
+              onClose={onClose}
+            />
+          ),
+        })}
       </DialogContent>
     </Dialog>
   );

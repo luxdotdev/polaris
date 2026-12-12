@@ -4,6 +4,7 @@
  * reloaded if the Host refuses. Then whether archive deletes merged branches.
  */
 import {
+  SettingsButton,
   SettingsCard,
   SettingsHostRow,
   type SettingsOption,
@@ -11,13 +12,19 @@ import {
   SettingsToggleRow,
   SettingsWell,
 } from "@polaris/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { HostView } from "../../../../shared/api.ts";
-import { polaris } from "../../bridge.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { showRefusal } from "../../session/dispatch.ts";
 import { hasCapability } from "../../session/hooks.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
+import {
+  type AfterDays,
+  ArchiveView,
+  archiveViewOf,
+  autoArchives,
+  useArchiveSnapshot,
+} from "./archiveMachine.ts";
 
 const CHOICES = [1, 3, 7, 14, 30];
 
@@ -29,54 +36,72 @@ const label = (days: number) => (days === 1 ? "After 1 day" : `After ${days} day
 export const hostColour = (host: Pick<HostView, "colour">) =>
   host.colour ?? "var(--color-text-subtle)";
 
-const HostAutoArchive = ({ host }: { readonly host: HostView }) => {
-  const connected = host.status.state === "connected";
-  const [afterDays, setAfterDays] = useState<number | null | undefined>(undefined);
-
-  const load = useCallback(async () => {
-    const result = await polaris().request("sessions.autoArchive", { hostKey: host.key });
-
-    if (result.ok) setAfterDays(result.value.afterDays);
-  }, [host.key]);
-
-  useEffect(() => {
-    if (connected) void load();
-  }, [connected, load]);
-
-  const save = async (next: number | null) => {
-    setAfterDays(next);
-
-    const result = await polaris().request("sessions.setAutoArchive", {
-      hostKey: host.key,
-      settings: { afterDays: next },
-    });
-
-    if (!result.ok) {
-      showRefusal("Couldn't save auto-archive", result.error);
-      await load();
-    }
-  };
-
+const optionsFor = (afterDays: AfterDays): ReadonlyArray<SettingsOption<string>> => {
   const days =
-    afterDays == null || CHOICES.includes(afterDays)
+    afterDays === null || CHOICES.includes(afterDays)
       ? CHOICES
       : [...CHOICES, afterDays].toSorted((a, b) => a - b);
 
-  const options: ReadonlyArray<SettingsOption<string>> = [
+  return [
     ...days.map((d) => ({ value: String(d), label: label(d) })),
     { value: NEVER, label: "Never" },
   ];
+};
 
-  return (
-    <SettingsHostRow name={host.label} colour={hostColour(host)} offline={!connected}>
+const HostAutoArchive = ({ host }: { readonly host: HostView }) => {
+  const connected = host.status.state === "connected";
+  const { epoch } = host.status;
+  const view = archiveViewOf(useArchiveSnapshot(host.key), connected);
+
+  useEffect(() => {
+    if (connected) void autoArchives.read(host.key);
+  }, [connected, epoch, host.key]);
+
+  const save = async (next: AfterDays) => {
+    const refusal = await autoArchives.save(host.key, next);
+
+    if (refusal !== null) showRefusal("Couldn't save auto-archive", refusal);
+  };
+
+  const selectLabel = `Archive dormant sessions on ${host.label}`;
+
+  const control = ArchiveView.$match(view, {
+    Offline: () => null,
+    Loading: () => (
       <SettingsSelect
-        label={`Archive dormant sessions on ${host.label}`}
-        value={afterDays === undefined ? undefined : afterDays === null ? NEVER : String(afterDays)}
-        options={options}
+        label={selectLabel}
+        value={undefined}
+        options={[]}
         placeholder="Loading…"
-        disabled={afterDays === undefined}
+        disabled
+        onChange={() => {}}
+      />
+    ),
+    Failed: ({ message }) => (
+      <>
+        <span className="text-caption text-text-subtle truncate" role="status">
+          Couldn't read: {message}
+        </span>
+        <SettingsButton onClick={() => void autoArchives.read(host.key)}>Retry</SettingsButton>
+      </>
+    ),
+    Value: ({ afterDays }) => (
+      <SettingsSelect
+        label={selectLabel}
+        value={afterDays === null ? NEVER : String(afterDays)}
+        options={optionsFor(afterDays)}
         onChange={(value) => void save(value === NEVER ? null : Number(value))}
       />
+    ),
+  });
+
+  return (
+    <SettingsHostRow
+      name={host.label}
+      colour={hostColour(host)}
+      offline={ArchiveView.$is("Offline")(view)}
+    >
+      {control}
     </SettingsHostRow>
   );
 };

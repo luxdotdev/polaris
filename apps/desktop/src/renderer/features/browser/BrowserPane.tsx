@@ -22,14 +22,16 @@ import {
   ServerIcon,
 } from "@polaris/ui";
 import { Predicate } from "effect";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useRef } from "react";
 import type { BrowserTab, BrowserTabId } from "../../../shared/browserContract.ts";
 import { polaris } from "../bridge.ts";
+import { type BarAt, startPick, stepBar, stillSent, submitBar, useBar } from "./bar.ts";
 import { browserKey } from "./feed.ts";
 import { displayUrl, tabLabel } from "./model.ts";
 import { attachPick } from "./pick.ts";
 import { useBrowserPlacement, useOverlayOpen } from "./placement.ts";
 import { useBrowserUi } from "./state.ts";
+import { barOf, type BarView, paneOf, PaneView } from "./view.ts";
 import { OutputEmpty } from "../../shell/OutputEmpty.tsx";
 
 export interface BrowserPaneProps {
@@ -142,46 +144,47 @@ const Origin = ({ tab }: { readonly tab: BrowserTab | null }) => {
 };
 
 interface BarProps {
-  readonly tab: BrowserTab | null;
-  readonly target: Target;
+  readonly bar: BarView;
+  readonly at: BarAt;
   /** Pick mode: null when the Host can't take the pick as an attachment. */
-  readonly pick: { readonly on: boolean; readonly toggle: () => void } | null;
+  readonly pick: { readonly toggle: () => void } | null;
   readonly workspaceId: WorkspaceId;
-  /** The bar opens a new tab rather than navigating this one (the + button). */
-  readonly adding: boolean;
-  readonly onDone: () => void;
 }
 
-const UrlBar = ({ tab, target, workspaceId, adding, onDone }: BarProps) => {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState(false);
+const UrlBar = ({ bar, at, workspaceId }: BarProps) => {
   const input = useRef<HTMLInputElement>(null);
-  const opens = tab === null || adding;
+  const { target, tab } = bar;
 
-  const go = async (text: string) => {
-    const result = opens
-      ? await polaris().request("browser.openTab", { ...target, workspaceId, url: text })
-      : await polaris().request("browser.navigate", { ...onTab(target, tab.tabId), url: text });
+  // ↵ acts on the target its text was typed for; only this ↵'s answer counts, while it's waited on.
+  const go = async () => {
+    const sent = submitBar(at);
 
-    setError(!result.ok);
+    if (sent === null) return;
+    const { attempt, on, text } = sent;
 
-    if (!result.ok) return;
-    setDraft(null);
-    onDone();
-    // As in a browser, the page has the focus once it loads.
-    input.current?.blur();
+    const result =
+      on === "new"
+        ? await polaris().request("browser.openTab", { ...at, workspaceId, url: text })
+        : await polaris().request("browser.navigate", { ...onTab(at, on), url: text });
+
+    // As in a browser, the page has the focus once it loads; not if the bar was left meanwhile.
+    const still = stillSent(at, attempt);
+
+    stepBar(at, { type: "answered", attempt, ok: result.ok });
+
+    if (result.ok && still) input.current?.blur();
   };
 
+  const leave = () => stepBar(at, { type: "leave" });
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && draft !== null) {
+    if (event.key === "Enter" && bar.draft !== null) {
       event.preventDefault();
-      void go(draft);
+      void go();
     }
 
     if (event.key === "Escape") {
-      setDraft(null);
-      setError(false);
-      onDone();
+      leave();
       event.currentTarget.blur();
     }
   };
@@ -191,29 +194,23 @@ const UrlBar = ({ tab, target, workspaceId, adding, onDone }: BarProps) => {
       className={cn(
         "border-hairline bg-surface-sunken rounded-control flex h-7 min-w-0 flex-1 items-center gap-1.5 border pr-2 pl-1",
         "focus-within:border-starlight",
-        error && "border-failed/60"
+        bar.failed && "border-failed/60"
       )}
     >
-      <Origin tab={opens ? null : tab} />
+      <Origin tab={target === "new" ? null : tab} />
       <input
         ref={input}
-        key={adding ? "adding" : "tab"}
-        // The empty state's one action, and the + button's: typing a URL.
-        autoFocus={opens}
-        value={draft ?? (opens ? "" : displayUrl(tab.url))}
+        // The empty state's one action, and the + button's: typing a URL. A new key mounts it focused.
+        key={bar.autoFocus ? "typing" : "showing"}
+        autoFocus={bar.autoFocus}
+        value={bar.draft ?? (target === "new" || tab === null ? "" : displayUrl(tab.url))}
         placeholder="Enter a URL or a host address"
         spellCheck={false}
         aria-label="Address"
-        aria-invalid={error}
+        aria-invalid={bar.failed}
         onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => {
-          setDraft(event.currentTarget.value);
-          setError(false);
-        }}
-        onBlur={() => {
-          setDraft(null);
-          onDone();
-        }}
+        onChange={(event) => stepBar(at, { type: "edit", text: event.currentTarget.value })}
+        onBlur={leave}
         onKeyDown={onKeyDown}
         className="text-code-inline text-text-default placeholder:text-text-faint min-w-0 flex-1 bg-transparent font-mono outline-none placeholder:font-sans"
         data-testid="browser-url"
@@ -223,8 +220,8 @@ const UrlBar = ({ tab, target, workspaceId, adding, onDone }: BarProps) => {
 };
 
 const Toolbar = (props: BarProps) => {
-  const { tab, target } = props;
-  const [devtools, setDevtools] = useState(false);
+  const { bar, at } = props;
+  const { tab } = bar;
 
   const on = (run: (tabId: BrowserTabId) => void) => () => {
     if (tab !== null) run(tab.tabId);
@@ -237,14 +234,14 @@ const Toolbar = (props: BarProps) => {
         label="Back"
         icon={<ChevronLeftIcon size={14} />}
         disabled={tab?.canGoBack !== true}
-        onClick={on((id) => void polaris().request("browser.back", onTab(target, id)))}
+        onClick={on((id) => void polaris().request("browser.back", onTab(at, id)))}
       />
       <IconButton
         size="sm"
         label="Forward"
         icon={<ChevronRightIcon size={14} />}
         disabled={tab?.canGoForward !== true}
-        onClick={on((id) => void polaris().request("browser.forward", onTab(target, id)))}
+        onClick={on((id) => void polaris().request("browser.forward", onTab(at, id)))}
       />
       <IconButton
         size="sm"
@@ -252,8 +249,7 @@ const Toolbar = (props: BarProps) => {
         icon={<ReloadIcon size={14} />}
         disabled={tab === null}
         onClick={on(
-          (id) =>
-            void polaris().request("browser.reload", { ...onTab(target, id), ignoreCache: false })
+          (id) => void polaris().request("browser.reload", { ...onTab(at, id), ignoreCache: false })
         )}
       />
       <span className="w-1 shrink-0" />
@@ -262,25 +258,22 @@ const Toolbar = (props: BarProps) => {
       {props.pick === null ? null : (
         <IconButton
           size="sm"
-          label={props.pick.on ? "Stop picking" : "Pick an element"}
+          label={bar.picking ? "Stop picking" : "Pick an element"}
           icon={<PickElementIcon size={14} />}
-          aria-pressed={props.pick.on}
+          aria-pressed={bar.picking}
           // An agent's CDP clicks would land on the overlay and pick for the user.
           disabled={tab === null || tab.agentDriving}
           onClick={props.pick.toggle}
-          className={props.pick.on ? "bg-fill-selected text-text-strong" : undefined}
+          className={bar.picking ? "bg-fill-selected text-text-strong" : undefined}
           data-testid="browser-pick"
         />
       )}
       <IconButton
         size="sm"
-        label={devtools ? "Close DevTools" : "Open DevTools"}
+        label={bar.devtoolsOpen ? "Close DevTools" : "Open DevTools"}
         icon={<CodeIcon size={14} />}
         disabled={tab === null}
-        onClick={on((id) => {
-          setDevtools(!devtools);
-          void polaris().request("browser.devtools", { ...onTab(target, id), open: !devtools });
-        })}
+        onClick={on((tabId) => stepBar(at, { type: "devtools", tabId }))}
       />
     </div>
   );
@@ -329,42 +322,31 @@ const Picking = ({ onCancel }: { readonly onCancel: () => void }) => (
   </div>
 );
 
-/** Pick mode in the active tab: the pick goes to the session's composer as a chip. */
-const usePick = (props: BrowserPaneProps, tab: BrowserTab | null) => {
-  const [picking, setPicking] = useState<BrowserTabId | null>(null);
+/** Pick mode in the shown tab: the pick goes to the session's composer as a chip. */
+const pickIn = (props: BrowserPaneProps, bar: BarView) => {
   const { hostKey, workspaceId, sessionId } = props;
+  const at = { hostKey, sessionId };
 
   const start = async (tabId: BrowserTabId) => {
-    setPicking(tabId);
+    const attempt = startPick(at, tabId);
 
-    const result = await polaris().request("browser.pick", { hostKey, sessionId, tabId });
+    // The bar refuses a pick in a tab an agent drives: main is never asked.
+    if (attempt === null) return;
+    const result = await polaris().request("browser.pick", onTab(at, tabId));
 
-    setPicking((now) => (now === tabId ? null : now));
+    stepBar(at, { type: "pick.end", attempt });
 
     if (result.ok && result.value !== null)
       await attachPick({ hostKey, workspaceId, sessionId }, result.value);
   };
 
-  const cancel = () => {
-    if (picking !== null)
-      void polaris().request("browser.cancelPick", { hostKey, sessionId, tabId: picking });
-  };
-
-  const on = picking !== null && picking === tab?.tabId;
-  const driving = tab?.agentDriving === true;
-
-  // An agent took the tab mid-pick: its clicks must reach the page, not the overlay.
-  useEffect(() => {
-    if (on && driving)
-      void polaris().request("browser.cancelPick", { hostKey, sessionId, tabId: picking });
-  }, [on, driving, hostKey, sessionId, picking]);
+  const cancel = () => stepBar(at, { type: "pick.cancel" });
 
   return {
-    on,
     cancel,
     toggle: () => {
-      if (on) cancel();
-      else if (tab !== null) void start(tab.tabId);
+      if (bar.picking) cancel();
+      else if (bar.tab !== null) void start(bar.tab.tabId);
     },
   };
 };
@@ -372,18 +354,34 @@ const usePick = (props: BrowserPaneProps, tab: BrowserTab | null) => {
 export const BrowserPane = (props: BrowserPaneProps) => {
   const { hostKey, workspaceId, sessionId, harness, hostLabel, canAttach } = props;
   const { tabs } = useBrowserUi(browserKey(hostKey, sessionId));
-  const [adding, setAdding] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const covered = useOverlayOpen();
-  const target = { hostKey, sessionId };
-  const active = tabs.tabs.find((t) => t.tabId === tabs.active) ?? null;
-  const pick = usePick(props, active);
+  const at = { hostKey, sessionId };
+  const pane = paneOf(tabs);
+  const bar = barOf(useBar(at), pane);
+  const pick = pickIn(props, bar);
 
-  useBrowserPlacement(area, target, covered);
+  useBrowserPlacement(area, at, covered);
+
+  // Tabs listed: the strip shows, whether one is active yet or not.
+  const strip = PaneView.$is("Settling")(pane) || PaneView.$is("Showing")(pane);
+
+  const shown = PaneView.$match(pane, {
+    NotReady: () => null,
+    Settling: () => null,
+    Empty: () => (
+      <OutputEmpty
+        testId="browser-empty"
+        title="Open a host address, like localhost:3000"
+        fact={`Host addresses load from ${hostLabel}; other URLs from this Mac.`}
+      />
+    ),
+    Showing: () => null,
+  });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="browser">
-      {tabs.tabs.length === 0 ? null : (
+      {!strip ? null : (
         <div className="flex h-9 shrink-0 items-center gap-0.5 overflow-hidden px-2 pt-1">
           {tabs.tabs.map((tab) => (
             <TabButton
@@ -391,35 +389,22 @@ export const BrowserPane = (props: BrowserPaneProps) => {
               tab={tab}
               active={tab.tabId === tabs.active}
               harness={harness}
-              target={target}
+              target={at}
             />
           ))}
           <IconButton
             size="sm"
             label="New tab"
             icon={<PlusIcon size={14} />}
-            onClick={() => setAdding(true)}
+            onClick={() => stepBar(at, { type: "add" })}
           />
         </div>
       )}
-      <Toolbar
-        tab={active}
-        target={target}
-        pick={canAttach ? pick : null}
-        workspaceId={workspaceId}
-        adding={adding}
-        onDone={() => setAdding(false)}
-      />
-      {active?.agentDriving === true ? <Driving tab={active} harness={harness} /> : null}
-      {pick.on ? <Picking onCancel={pick.cancel} /> : null}
+      <Toolbar bar={bar} at={at} pick={canAttach ? pick : null} workspaceId={workspaceId} />
+      {bar.tab?.agentDriving === true ? <Driving tab={bar.tab} harness={harness} /> : null}
+      {bar.picking ? <Picking onCancel={pick.cancel} /> : null}
       <div ref={area} className="border-hairline relative min-h-0 flex-1 border-t">
-        {active === null && tabs.ready ? (
-          <OutputEmpty
-            testId="browser-empty"
-            title="Open a host address, like localhost:3000"
-            fact={`Host addresses load from ${hostLabel}; other URLs from this Mac.`}
-          />
-        ) : null}
+        {shown}
       </div>
     </div>
   );

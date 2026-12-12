@@ -16,7 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Clearing, type Harness, Scene } from "@polaris/ui";
 import { Data } from "effect";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { newSessionId } from "../../../commands.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
 import { useApp, useNav } from "../../../shell/hooks.ts";
@@ -51,6 +51,8 @@ import { promptFor, useMentionSearch } from "../../composer/index.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
 import { ForkSource, type ForkSourceValue } from "./ForkSource.tsx";
+import { forkPage, forkPicks } from "./forkSourceView.ts";
+import { markStarting } from "../starting.ts";
 import { PermissionChip, WhereLine } from "./placement.tsx";
 import { HostMenu, WorkspaceMenu } from "./whereMenus.tsx";
 import { harnessOfView, HarnessView, harnessViewOf } from "./newSessionHarness.ts";
@@ -239,7 +241,7 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
   const hostModel = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
   const [picked, setPicked] = useState<HarnessChoice | null>(null);
   const [models, setModels] = useState<Models>({});
-  const { options, loading } = useAvailability(hostKey);
+  const { options, check } = useAvailability(hostKey);
   const signIn = useSignIn(hostKey);
   const [permissionPick, setPermissionMode] = useState<PermissionMode | null>(null);
   const defaults = useHostSessionDefaults(hostKey);
@@ -255,7 +257,7 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
     choice,
     forkHarness: fork?.session.harness ?? null,
     options,
-    loading,
+    check,
   });
 
   const chosen = harnessOfView(view);
@@ -283,7 +285,6 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
     host,
     hostModel,
     options,
-    loading,
     signIn,
     lastUsed,
     choice,
@@ -317,8 +318,7 @@ export const StartPicker = ({
   const { models, host } = start;
 
   return HarnessView.$match(start.view, {
-    Checking: () => <NoHarnessChip loading />,
-    NoneReady: () => <NoHarnessChip loading={false} />,
+    NoHarness: ({ check }) => <NoHarnessChip check={check} />,
     ChooseSource: () => <PickerNote>Choose a turn to fork</PickerNote>,
     Unsupported: ({ kind }) => <PickerNote>{`${kind} isn't supported here`}</PickerNote>,
     Chosen: ({ harness }) => (
@@ -394,7 +394,6 @@ export const StartCards = ({
       value={start.choice}
       onChange={start.setPicked}
       canFork={canFork}
-      loading={start.loading}
       onSignIn={start.signIn.begin}
     />
     {HarnessView.$is("Chosen")(start.view) && start.view.setup !== null ? (
@@ -424,6 +423,10 @@ export const NewSessionPage = ({
   const [sessionId, setSessionId] = useState(newSessionId);
   const [forkSession, setForkSession] = useState<SessionId | null>(null);
   const [busy, setBusy] = useState(false);
+  const page = forkPage(hostKey, workspaceId);
+
+  // The picked Turn outlives leaving Fork a turn, not the page.
+  useEffect(() => () => forkPicks.forget(page), [page]);
 
   const { upload, uploads } = useUploads(
     { hostKey, workspaceId, sessionId: null, copyTo: null },
@@ -506,6 +509,7 @@ export const NewSessionPage = ({
         docsNotice: null,
       }));
       setSessionId(newSessionId());
+      markStarting(hostKey, sessionId);
       onStarted(sessionId);
     });
   };

@@ -25,10 +25,11 @@ import { LineThreadCard } from "./session/lines.tsx";
 import { cn } from "@polaris/ui";
 import {
   type ComposerAnchor,
-  openComposer,
+  followSelection,
   setPullComments,
   setSessionComments,
   useComments,
+  useComposer,
 } from "../data/store.ts";
 import { Composer } from "./Composer.tsx";
 import { DraftRow, SentRow } from "./FeedbackRows.tsx";
@@ -92,7 +93,7 @@ const useSelectionComposer = (key: string) => {
   const selection = useStore(surfaceStore, (s) => (s[key] ?? emptySurface).selection);
 
   useEffect(() => {
-    if (selection !== null) openComposer(key, selection);
+    followSelection(key, selection);
   }, [key, selection]);
 };
 
@@ -111,7 +112,7 @@ const useAnnotations = (key: string): ReadonlyArray<ReviewAnnotation> => {
   const commentThreads = session?.threads ?? NO_THREADS;
   const drafts = useComments((s) => s.batches[key]?.comments ?? NO_DRAFTS);
   // The anchor, not the composer: typing changes the text, not the rows.
-  const anchor: ComposerAnchor | undefined = useComments((s) => s.composers[key]?.anchor);
+  const anchor: ComposerAnchor | undefined = useComposer(key)?.anchor;
 
   return useMemo(() => {
     const threads =

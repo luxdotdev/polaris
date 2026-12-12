@@ -61,7 +61,7 @@ type Act =
   | { op: "answer"; index: number; ok: boolean };
 
 type Reply =
-  | { kind: "opened"; line: 12 | 20; sameLine: boolean; wasBusy: boolean; keptText: string }
+  | { kind: "opened"; line: 12 | 20 }
   | { kind: "edited"; line: number; text: string | null }
   | { kind: "discarded" }
   | { kind: "posted"; id: number | null; line: number; body: string | null }
@@ -105,13 +105,9 @@ const flushReact = async () => {
 const lineOf = (draft: CommentDraft): number => draft.anchor.end;
 
 const openDraft = (app: SessionCommentsApp, line: 12 | 20): Reply => {
-  const prev = commentDraftOf(HOST_KEY, app.sessionId);
-  const sameLine = prev !== undefined && lineOf(prev) === line;
-  const wasBusy = prev?.busy ?? false;
-
   openCommentDraft(HOST_KEY, app.sessionId, anchorAt(line));
 
-  return { kind: "opened", line, sameLine, wasBusy, keptText: sameLine ? (prev?.text ?? "") : "" };
+  return { kind: "opened", line };
 };
 
 const editDraft = (app: SessionCommentsApp): Reply => {
@@ -275,9 +271,15 @@ const track = (state: State, next: Partial<State>) => {
   Object.assign(state, next);
 };
 
+/** The text the user has in the draft now, by the model: kept through a refusal. */
+const heldText = (state: State) => (state.unsubmittedDraft ?? state.refused)?.text ?? "";
+
+/** A post in flight holds the draft where it is; otherwise it moves there with its text and reason. */
 const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
-  if (r.sameLine && r.wasBusy) return;
-  track(state, { unsubmittedDraft: { line: r.line, text: r.sameLine ? r.keptText : "" } });
+  if (state.posting !== null) return;
+  const moved = { line: r.line, text: heldText(state) };
+
+  track(state, state.refused === null ? { unsubmittedDraft: moved } : { refused: moved });
 };
 
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
@@ -363,11 +365,14 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
 
         return;
       case "edited":
-        if (r.text !== null) track(w.state, { unsubmittedDraft: { line: r.line, text: r.text } });
+        // Typing while it posts changes nothing: what lands is what was posted.
+        if (r.text !== null && w.state.posting === null)
+          track(w.state, { unsubmittedDraft: { line: r.line, text: r.text } });
 
         return;
       case "discarded":
-        track(w.state, { discarded: true });
+        // Discard waits for the Host's answer, so a refusal still has its draft.
+        if (w.state.posting === null) track(w.state, { discarded: true });
 
         return;
       case "posted":

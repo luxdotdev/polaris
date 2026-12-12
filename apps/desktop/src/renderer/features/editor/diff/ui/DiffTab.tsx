@@ -92,6 +92,7 @@ const Notice = ({
 
   const notice = {
     loading: late ? { title: "Reading the diff…", fact: undefined } : null,
+    away: { title: "Waiting for the Host", fact: "The diff is read when the Host reconnects." },
     error: {
       title: "Couldn't read the diff",
       fact: state.kind === "error" ? state.message : undefined,
@@ -116,7 +117,7 @@ const Notice = ({
           icon={<PixelForkIcon size={24} className="text-text-strong" />}
           title={notice.title}
           fact={notice.fact}
-          action={state.kind === "loading" ? undefined : open}
+          action={state.kind === "loading" || state.kind === "away" ? undefined : open}
         />
       )}
     </div>

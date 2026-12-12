@@ -62,4 +62,11 @@ describe("reviewsOpen", () => {
     expect(reviewsOpen([entry("r")], false)).toBe(true);
     expect(reviewsOpen([entry("r", { state: "needs-you" })], true)).toBe(true);
   });
+
+  test("a review dismissed on this Mac reads calm, so it doesn't hold the group open (LA-M1)", () => {
+    const asks = [entry("r", { state: "needs-you" })];
+
+    expect(reviewsOpen(asks, true, () => true)).toBe(false);
+    expect(reviewsOpen(asks, true, () => false)).toBe(true);
+  });
 });

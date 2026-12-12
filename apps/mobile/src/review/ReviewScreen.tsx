@@ -7,26 +7,23 @@ import {
   type Command,
   harnessEntry,
   type RiskFinding,
+  type RiskSummary,
   type VerdictReason,
 } from "@polaris/protocol";
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost } from "../runtime/hosts.tsx";
-import {
-  acceptCommand,
-  askToFixCommand,
-  flaggedCode,
-  sendBackCommand,
-  verdictCommand,
-} from "./actions.ts";
+import { acceptCommand, askToFixCommand, flaggedCode, verdictCommand } from "./actions.ts";
 import { canAccept } from "./accept/index.ts";
 import type { LineRow } from "./diffRows.ts";
 import { acceptState } from "./model.ts";
 import { reviewGate, type ReviewGateInput } from "./ReviewScreen/gate.ts";
 import { ReviewGateScreen } from "./ReviewScreen/Gate.tsx";
 import { useAsks } from "./ReviewScreen/useAsks.ts";
+import { useSendBack } from "./ReviewScreen/useSendBack.ts";
 import { ReviewView } from "./ReviewView.tsx";
-import { reviewSlot } from "./submissions.ts";
+import { diffOf } from "./ReviewView/body.ts";
+import { firstFailure, reviewSlot } from "./submissions.ts";
 import { useReview } from "./useReview.ts";
 import { useReviewSubmissions } from "./useSubmissions.ts";
 
@@ -55,6 +52,15 @@ const useGateHost = (connection: HostConnection | null): ReviewGateInput["host"]
   return connection === null || state === null ? null : { name: connection.name, state, failure };
 };
 
+/** The slots whose failure Review's notice shows; Send back shows its own in the reply. */
+const noticeSlots = (sessionId: string, accept: string | null, summary: RiskSummary | null) => [
+  ...(accept === null ? [] : [accept]),
+  ...(summary?.findings ?? []).flatMap((f) => [
+    reviewSlot.fix(sessionId, f.id),
+    reviewSlot.verdict(summary?.id ?? "", f.id),
+  ]),
+];
+
 export const ReviewScreen = ({
   hostId,
   sessionId,
@@ -64,21 +70,17 @@ export const ReviewScreen = ({
 }: ReviewScreenProps) => {
   const connection = useHost(hostId);
   const review = useReview(connection, sessionId, turnId);
-  const [notice, setNotice] = useState<string | null>(null);
   const { live, turn } = review;
   const submissions = useReviewSubmissions(hostId, live);
   const session = review.session.kind === "ready" ? review.session.value.session : null;
   const summary = review.risk.kind === "ready" ? review.risk.value : null;
-  const asks = useAsks(live, summary);
   const gateHost = useGateHost(connection);
+  const asks = useAsks(hostId, live, gateHost?.state, summary);
 
+  // A failure shows from its slot, which keeps it until that action is tried again.
   const submit = useCallback(
-    (slot: string, payload: string, build: (itemId: string) => Command) => {
-      setNotice(null);
-      void submissions.submit(slot, payload, build).then((failure) => {
-        if (failure !== null) setNotice(failure);
-      });
-    },
+    (slot: string, payload: string, build: (itemId: string) => Command) =>
+      void submissions.submit(slot, payload, build),
     [submissions.submit]
   );
 
@@ -99,15 +101,7 @@ export const ReviewScreen = ({
     submit(acceptSlot, "", () => acceptCommand(sessionId, turn.id));
   }, [acceptable, acceptSlot, submit, sessionId, turn]);
 
-  const onSendBack = useCallback(
-    (reply: string) => {
-      if (turn === null) return;
-      submit(reviewSlot.sendBack(sessionId, turn.id), reply.trim(), () =>
-        sendBackCommand(sessionId, reply)
-      );
-    },
-    [submit, sessionId, turn]
-  );
+  const sendBack = useSendBack(submissions.submit, sessionId, turn?.id ?? null, accept.kind);
 
   const onAskToFix = useCallback(
     (finding: RiskFinding, lines: ReadonlyArray<LineRow>) => {
@@ -143,13 +137,7 @@ export const ReviewScreen = ({
       .map((f) => f.id)
   );
 
-  const diffProblem = useMemo(() => {
-    if (review.session.kind === "failed") return review.session.message;
-
-    if (turn !== null && turn.status === "working") return "The diff shows when this turn ends.";
-
-    return review.diff.kind === "failed" ? review.diff.message : null;
-  }, [review.session, review.diff, turn]);
+  const notice = firstFailure(submissions.state, noticeSlots(sessionId, acceptSlot, summary));
 
   const gate = reviewGate({
     host: gateHost,
@@ -176,8 +164,7 @@ export const ReviewScreen = ({
       harnessName={
         session === null ? "the agent" : (harnessEntry(session.harness)?.name ?? session.harness)
       }
-      files={review.diff.kind === "ready" ? review.diff.value : null}
-      diffProblem={diffProblem}
+      diff={diffOf({ working: turn.status === "working", diff: review.diff })}
       summary={summary}
       accept={accept}
       colourblind={colourblind}
@@ -187,7 +174,8 @@ export const ReviewScreen = ({
       askBlocked={asks.blocked}
       onBack={onBack}
       onAccept={onAccept}
-      onSendBack={onSendBack}
+      reply={sendBack.reply}
+      onReply={sendBack.onReply}
       onAskToFix={onAskToFix}
       onVerdict={onVerdict}
       onAskReviewer={onAskReviewer}

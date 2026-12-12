@@ -167,18 +167,18 @@ describe("a queued turn's lines", () => {
 
 describe("Accept from the queue", () => {
   test("a clean turn accepts at once; an open Critical pauses it for the confirmation", () => {
-    expect(queueAcceptState(item("clean", 1, reviewed()), false).kind).toBe("ready");
-    expect(queueAcceptState(item("c", 1, reviewed(finding("c", "critical"))), false)).toEqual({
+    expect(queueAcceptState(item("clean", 1, reviewed()), null).kind).toBe("ready");
+    expect(queueAcceptState(item("c", 1, reviewed(finding("c", "critical"))), null)).toEqual({
       kind: "paused",
       critical: 1,
     });
   });
 
   test("an unread or still-reading turn can't be accepted from the queue", () => {
-    expect(queueAcceptState(item("u", 1, { kind: "unreviewed" }), false).kind).toBe("unchecked");
-    expect(queueAcceptState(queueItem(row("l", 1), null), false).kind).toBe("checking");
+    expect(queueAcceptState(item("u", 1, { kind: "unreviewed" }), null).kind).toBe("unchecked");
+    expect(queueAcceptState(queueItem(row("l", 1), null), null).kind).toBe("checking");
     const reading = item("r", 1, { kind: "summary", summary: summary("running") });
 
-    expect(queueAcceptState(reading, false).kind).toBe("checking");
+    expect(queueAcceptState(reading, null).kind).toBe("checking");
   });
 });

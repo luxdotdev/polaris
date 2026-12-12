@@ -20,6 +20,7 @@ import { ago } from "../model.ts";
 /** Every state the row can be in, in the order the row decides them. */
 export type Phase =
   | { readonly kind: "checking" }
+  | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "offline"; readonly was: RemoteAgentsView | null }
   | { readonly kind: "no-access" }
   | { readonly kind: "signed-out"; readonly signingIn: boolean }
@@ -39,30 +40,42 @@ export interface PhaseInput {
   readonly view: RemoteAgentsView | null;
   readonly accounts: PolarisAccountsView | null;
   readonly turningOn: boolean;
-  /** The last switch failed with this, until the next try. */
+  /** The last read failed with this, until a read answers. */
+  readonly readFailure: string | null;
+  /** The last switch failed with this, until the next try or the route is seen on. */
   readonly failure: string | null;
+  /** A read answered on this visit; false while `view` is only an earlier visit's. */
+  readonly confirmed?: boolean;
 }
 
 /** The gateway only takes Polaris Cloud's accounts: the first one signed in turns the route on. */
 export const routeAccount = (accounts: PolarisAccountsView | null): PolarisAccountView | null =>
   accounts?.accounts.find((a) => a.isPolarisCloud && a.signedOutAt === null) ?? null;
 
+/** Offline, then a route that is on, then what the user lacks, then what is in flight. */
 export const phaseOf = (input: PhaseInput): Phase => {
   if (!input.online) return { kind: "offline", was: input.view };
 
-  if (input.view === null) return { kind: "checking" };
+  // A read that failed before this visit confirmed the route says so, even over an older view.
+  if (input.view !== null && input.confirmed === false && input.readFailure !== null)
+    return { kind: "failed", message: input.readFailure };
 
-  if (input.view.state === "on") return { kind: "on", view: input.view };
+  if (input.view?.state === "on") return { kind: "on", view: input.view };
+
+  if (!input.userAccess) return { kind: "no-access" };
+
+  if (input.view === null)
+    return input.readFailure === null
+      ? { kind: "checking" }
+      : { kind: "failed", message: input.readFailure };
 
   if (input.turningOn) return { kind: "turning-on" };
   const account = routeAccount(input.accounts);
 
-  if (input.failure !== null) return { kind: "error", message: input.failure, account };
-
-  if (!input.userAccess) return { kind: "no-access" };
-
   if (account === null)
     return { kind: "signed-out", signingIn: (input.accounts?.signIn ?? null) !== null };
+
+  if (input.failure !== null) return { kind: "error", message: input.failure, account };
 
   return { kind: "off", account };
 };
@@ -74,6 +87,8 @@ export const stateLine = (phase: Phase): string => {
   switch (phase.kind) {
     case "checking":
       return "Checking…";
+    case "failed":
+      return `Couldn't check · ${phase.message}`;
     case "offline":
       return phase.was?.state === "on" ? "On · host offline" : "Host offline";
     case "no-access":
@@ -194,3 +209,12 @@ export const revokeNote = (agent: RemoteAgentView, view: RemoteAgentsView): stri
 
   return agent.agentId === null ? "Revoked · can't renew its access" : null;
 };
+
+/** Whether two Grants and Permission Modes are the same, in any order (V-341). */
+export const sameGrant = (
+  a: Pick<RemoteAgentsView, "grant" | "permissionMode">,
+  b: Pick<RemoteAgentsView, "grant" | "permissionMode">
+): boolean =>
+  a.permissionMode === b.permissionMode &&
+  a.grant.length === b.grant.length &&
+  a.grant.every((kind) => b.grant.includes(kind));

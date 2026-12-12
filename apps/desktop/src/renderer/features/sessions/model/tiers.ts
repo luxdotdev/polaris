@@ -6,6 +6,7 @@ import type { SessionState } from "@polaris/protocol";
 import { needsYou } from "../../../routes/topBar.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 import { waitingOn } from "../../session/model/background.ts";
+import { rowEntry } from "../../session/model/watchRuns.ts";
 import type { LeadGroup, NavigatorGroup, WorkerState } from "./leadGroups.ts";
 
 export const TIERS = ["needs-you", "working", "idle", "dormant"] as const;
@@ -34,10 +35,11 @@ const BUSY_WORKERS: ReadonlySet<WorkerState> = new Set([
 ]);
 
 /**
- * A session's tier; an Idle one still waiting on background tasks counts as working. One
- * dismissed from Needs You on this Mac (`quiet`) leaves that tier, as it leaves the counts (N1).
+ * A session's tier, as its row shows it (`rowEntry`); an Idle one still waiting on background
+ * tasks counts as working. One dismissed here (`quiet`) leaves Needs you, as it leaves the counts.
  */
-export const tierOf = (entry: SessionEntry, quiet = false): Tier => {
+export const tierOf = (live: SessionEntry, quiet = false): Tier => {
+  const entry = rowEntry(live);
   const { state } = entry.session;
 
   if (!quiet && (needsYou(entry) || WAITING_ON_YOU.has(state))) return "needs-you";

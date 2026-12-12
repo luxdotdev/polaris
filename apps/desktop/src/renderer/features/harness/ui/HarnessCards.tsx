@@ -5,7 +5,8 @@
  */
 import { CheckIcon, ChoiceTile, cn, Dither, type Harness } from "@polaris/ui";
 import type { ReactNode } from "react";
-import { useHarnessModels } from "../live.ts";
+import { useAvailability, useHarnessModels } from "../live.ts";
+import { BelowCards, belowCardsOf } from "../model/check.ts";
 import { defaultChoice, type ModelChoice, modelLabel } from "../model/models.ts";
 import {
   cardOptions,
@@ -141,8 +142,6 @@ export interface HarnessChoiceProps {
   readonly value: HarnessChoice | null;
   readonly onChange: (choice: HarnessChoice) => void;
   readonly canFork: boolean;
-  /** The Host's first availability report hasn't arrived. */
-  readonly loading: boolean;
   readonly onSignIn: (option: HarnessOption) => void;
   /** When each Harness last ran a session here: the most recent ready ones get the cards. */
   readonly lastUsed: LastUsed;
@@ -155,13 +154,13 @@ export const HarnessChoiceRow = ({
   value,
   onChange,
   canFork,
-  loading,
   onSignIn,
   lastUsed,
 }: HarnessChoiceProps) => {
   // Up to three Harness cards (DESIGN.md New session), then Fork a turn.
   const listed = cardOptions(options, lastUsed, value?.kind === "harness" ? value.harness : null);
   const cards = columns(listed.length + (canFork ? 1 : 0));
+  const below = belowCardsOf(useAvailability(hostKey).check, noneReady(options));
 
   return (
     <div className="flex w-full flex-col gap-2">
@@ -197,11 +196,10 @@ export const HarnessChoiceRow = ({
         ) : null}
       </div>
       {/* With none ready the panel lists every Harness, so the link would repeat it. */}
-      {!loading && noneReady(options) ? (
-        <NotReadyPanel hostKey={hostKey} options={options} onSignIn={onSignIn} />
-      ) : (
-        <OtherHarnessesLink hostKey={hostKey} options={options} shown={listed} />
-      )}
+      {BelowCards.$match(below, {
+        NotReady: () => <NotReadyPanel hostKey={hostKey} options={options} onSignIn={onSignIn} />,
+        Others: () => <OtherHarnessesLink hostKey={hostKey} options={options} shown={listed} />,
+      })}
     </div>
   );
 };

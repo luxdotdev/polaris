@@ -4,10 +4,11 @@
  */
 import type { ApprovalRequest, CelestialBody, HarnessKind } from "@polaris/protocol";
 import { harnessHue, sessionCelestial } from "@polaris/ui";
-import { Match } from "effect";
+import { Match, Option } from "effect";
 import { age } from "../../../shell/copy.ts";
 import { dataWants } from "../../data/approval/model.ts";
 import type { ConstellationGroup, ConstellationItem, ItemKind } from "./constellation.ts";
+import { cardOf, ConstellationCard } from "./constellationCard.ts";
 import type { AlsoKind, AlsoWaiting, WaitingSession } from "./inbox.ts";
 
 export interface RowCopy {
@@ -157,13 +158,6 @@ const constellationText = (item: ConstellationItem): string => {
   return sentence(text);
 };
 
-/** An approval the Constellation item is blocked on, answered in place. */
-export const constellationApproval = (item: ConstellationItem) =>
-  item.request !== undefined &&
-  item.request.kind !== "question" &&
-  item.request.kind !== "secret" &&
-  OWN_REQUEST.has(item.kind);
-
 export const leadName = (group: ConstellationGroup) =>
   group.lead?.session.title || `${group.view.constellation.name} lead`;
 
@@ -184,7 +178,11 @@ export const constellationCopy = (
       age(item.since, now),
     ],
     text: constellationText(item),
-    code: constellationApproval(item) ? (item.request?.detail ?? item.request?.title ?? "") : null,
+    // The command shows exactly on a row that approves it (`cardOf`).
+    code: Option.match(Option.liftPredicate(cardOf(item), ConstellationCard.$is("Approval")), {
+      onNone: () => null,
+      onSome: (card) => card.request.detail ?? card.request.title,
+    }),
   };
 };
 

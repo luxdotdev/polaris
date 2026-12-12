@@ -7,7 +7,10 @@ import { useRef, useState } from "react";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { SimulatorStreamHandle } from "../SimulatorStream.tsx";
-import { LiveSimulator } from "./LiveSimulator.tsx";
+import type { SimulatorSocketMessage } from "../../../../shared/simulatorContract.ts";
+import { AVCC, installVideoDecoder, IOS_SAYS } from "../connection.testing.ts";
+import { LiveSimulator, Streaming } from "./LiveSimulator.tsx";
+import { Overlay } from "./liveView.ts";
 
 const device = new Simulator({
   id: "pixel-9",
@@ -19,7 +22,7 @@ const device = new Simulator({
 });
 
 /** The pane's restart as `usePaneActions` does it: a new epoch, restarting until Attached. */
-const Pane = () => {
+const Pane = ({ device: shownDevice = device }: { readonly device?: Simulator }) => {
   const [epoch, setEpoch] = useState(0);
   const [restarting, setRestarting] = useState(false);
   const stream = useRef<SimulatorStreamHandle>(null);
@@ -39,7 +42,7 @@ const Pane = () => {
         sessionId={SessionId.make("session-a")}
         hostLabel="Studio"
         local={false}
-        device={device}
+        device={shownDevice}
         epoch={epoch}
         restarting={restarting}
         onRestart={restart}
@@ -53,14 +56,19 @@ const Pane = () => {
 
 let bridge: FakeBridge;
 
+let codecs: ReturnType<typeof installVideoDecoder>;
+
 beforeEach(() => {
   jest.useFakeTimers();
   bridge = installFakeBridge();
+  // WebCodecs as the app has it: without, each decoder fails a microtask later, outside act.
+  codecs = installVideoDecoder();
 });
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  codecs.restore();
   jest.useRealTimers();
 });
 
@@ -153,4 +161,67 @@ test("a failed stream leaves Failed when the attach comes back on a new hub by i
 
   expect([shown("simulator-failed"), shown("simulator-live")]).toEqual([false, true]);
   expect(sockets().at(-1)).toBe(41_002);
+});
+
+const iphone = new Simulator({
+  id: "iphone-17",
+  platform: "ios",
+  name: "iPhone 17",
+  osVersion: "iOS 27.0",
+  state: "Booted",
+  bootedByPolaris: false,
+});
+
+test("a live stream whose input stalls says so over the frame, without dimming it (14-10)", () => {
+  const frameOf = (overlay: Overlay) => {
+    cleanup();
+    render(
+      <Streaming overlay={overlay} device={iphone} hostLabel="Studio">
+        <canvas data-testid="frame" />
+      </Streaming>
+    );
+
+    return screen.getByTestId("frame").parentElement!.className.includes("opacity-45");
+  };
+
+  expect(frameOf(Overlay.Stalled())).toBe(false);
+  expect(screen.getByTestId("simulator-input-stalled").textContent).toBe(
+    "Input isn't reaching iPhone 17Taps and keys may not land"
+  );
+  expect(shown("simulator-reconnecting")).toBe(false);
+
+  expect(frameOf(Overlay.Reconnecting())).toBe(true);
+  expect(shown("simulator-input-stalled")).toBe(false);
+
+  expect(frameOf(Overlay.None())).toBe(false);
+  expect([shown("simulator-input-stalled"), shown("simulator-reconnecting")]).toEqual([
+    false,
+    false,
+  ]);
+});
+
+test("a live stream whose input stalls shows the strip over an undimmed frame, and clears when input is back (14-10)", () => {
+  render(<Pane device={iphone} />);
+  attachAt(0, 41_000, "token-a");
+
+  const socket = bridge.feeds("simulator.socket").at(-1)!.listener;
+  const says = (message: SimulatorSocketMessage) => act(() => socket.items([message]));
+  const canvas = () => screen.getByTestId("simulator-live").querySelector("canvas")!;
+
+  act(() => {
+    bridge.feeds("simulator.video").at(-1)!.listener.items([AVCC.keyframe]);
+    codecs.decoders.at(-1)!.paint(390, 844);
+    socket.items([{ kind: "open", socketId: "socket-a" }]);
+  });
+  says(IOS_SAYS.admitted);
+  expect([shown("simulator-input-stalled"), canvas().dataset.dim]).toEqual([false, "false"]);
+
+  says(IOS_SAYS.config(true));
+  expect(screen.getByTestId("simulator-input-stalled").textContent).toBe(
+    "Input isn't reaching iPhone 17Taps and keys may not land"
+  );
+  expect([canvas().dataset.dim, shown("simulator-reconnecting")]).toEqual(["false", false]);
+
+  says(IOS_SAYS.config(false));
+  expect(shown("simulator-input-stalled")).toBe(false);
 });

@@ -17,9 +17,10 @@ import {
   PopoverTitle,
   Textarea,
 } from "@polaris/ui";
-import { useRef, useState } from "react";
 import type { OpenPull } from "../../../../../shared/api.ts";
-import { confirmBot, postBotCommand, useBotConfirmed } from "../data/actions.ts";
+import { useBotConfirmed } from "../data/actions.ts";
+import { stepBotCommand, useBotCommand } from "../data/botCommands.ts";
+import { type BotCommandEvent, botMenuViewOf } from "../model/botCommand.ts";
 import { BOT_COMMANDS, type BotCommand, shortSha } from "../model/botSummary.ts";
 import { MoreButton } from "./parts.tsx";
 
@@ -46,51 +47,17 @@ const titleOf = (command: BotCommand, bot: string) =>
 
 export const BotMenu = ({ bot, pull, head, viewer }: BotMenuProps) => {
   const confirmed = useBotConfirmed(bot);
-  const [asking, setAsking] = useState<BotCommand | null>(null);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const post = async (command: BotCommand, note: string | null) => {
-    setBusy(true);
-    setError(null);
-    const done = await postBotCommand(pull, bot, command.command, note);
-
-    setBusy(false);
-
-    if (!done.ok) {
-      setAsking(command);
-      setError(done.message);
-
-      return;
-    }
-
-    confirmBot(bot);
-    setAsking(null);
-    setText("");
-  };
-
-  // The confirm opens once the menu has closed: its focus going back to ⋯ would dismiss it.
-  const queued = useRef<BotCommand | null>(null);
-
-  const choose = (command: BotCommand) => {
-    if (confirmed && command.command !== "memory") void post(command, null);
-    else queued.current = command;
-  };
-
-  const afterMenu = (event: Event) => {
-    const command = queued.current;
-
-    if (command === null) return;
-    queued.current = null;
-    event.preventDefault();
-    setAsking(command);
-  };
-
+  const at = { pull, bot };
+  const view = botMenuViewOf(useBotCommand(at));
+  const step = (event: BotCommandEvent) => stepBotCommand(at, event);
+  const asking = view.confirm;
   const teach = asking?.command === "memory";
 
   return (
-    <Popover open={asking !== null} onOpenChange={(open) => (open ? null : setAsking(null))}>
+    <Popover
+      open={asking !== null}
+      onOpenChange={(open) => (open ? null : step({ type: "cancel" }))}
+    >
       <DropdownMenu>
         <PopoverAnchor asChild>
           <span className="flex">
@@ -103,20 +70,27 @@ export const BotMenu = ({ bot, pull, head, viewer }: BotMenuProps) => {
           align="end"
           className="w-64"
           data-testid="bot-menu"
-          onCloseAutoFocus={afterMenu}
+          // The confirm opens once the menu has closed: its focus going back to ⋯ would dismiss it.
+          onCloseAutoFocus={(event) => {
+            if (!stepBotCommand(at, { type: "menuClosed" })) return;
+            event.preventDefault();
+          }}
         >
           {BOT_COMMANDS.map((command) => (
             <DropdownMenuItem
               key={command.command}
+              disabled={view.posting !== null}
               data-testid={`bot-command-${command.command}`}
-              onSelect={() => choose(command)}
+              onSelect={() => step({ type: "choose", command, confirmed })}
             >
               {labelOf(command, bot, head)}
               <DropdownMenuShortcut className="font-mono">{command.slash}</DropdownMenuShortcut>
             </DropdownMenuItem>
           ))}
           <p className="border-hairline text-caption text-text-subtle mt-1 border-t px-2 pt-2 pb-1">
-            Posts the command as a comment on the pull request, as {viewer}.
+            {view.posting === null
+              ? `Posts the command as a comment on the pull request, as ${viewer}.`
+              : `Posting ${view.posting.slash}…`}
           </p>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -132,25 +106,26 @@ export const BotMenu = ({ bot, pull, head, viewer }: BotMenuProps) => {
             {teach && (
               <Textarea
                 autoFocus
-                value={text}
-                onChange={(event) => setText(event.target.value)}
+                value={view.text}
+                disabled={view.posting !== null}
+                onChange={(event) => step({ type: "type", text: event.target.value })}
                 placeholder="Migrations in this repo are always reviewed by a DBA"
                 className="min-h-16"
               />
             )}
-            {error !== null && <p className="text-caption text-failed-text">{error}</p>}
+            {view.error !== null && <p className="text-caption text-failed-text">{view.error}</p>}
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setAsking(null)}>
+              <Button variant="ghost" size="sm" onClick={() => step({ type: "cancel" })}>
                 Cancel
               </Button>
               <Button
                 variant="primary"
                 size="sm"
-                disabled={busy || (teach && text.trim() === "")}
+                disabled={view.posting !== null || (teach && view.text.trim() === "")}
                 data-testid="bot-confirm-post"
-                onClick={() => void post(asking, teach ? text.trim() : null)}
+                onClick={() => step({ type: "post" })}
               >
-                Post {asking.slash}
+                {view.posting === null ? `Post ${asking.slash}` : `Posting ${asking.slash}…`}
               </Button>
             </div>
           </>

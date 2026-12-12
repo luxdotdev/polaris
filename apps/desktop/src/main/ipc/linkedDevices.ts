@@ -46,36 +46,48 @@ const relayHosts = Effect.gen(function* () {
   return hosts.flatMap(Option.toArray);
 });
 
-const startLink = Effect.gen(function* () {
-  const hosts = yield* relayHosts;
-  const through = hosts.find((h) => reachable(h.host) && h.host.route.connected);
+/** A link's life on its Host when this app didn't see it open: the Daemon's five minutes. */
+const LINK_TTL_MS = 5 * 60_000;
 
-  if (through === undefined) return yield* Effect.fail(noRelay);
+const linkKey = (hostKey: string, linkId: string) => `${hostKey}\u0000${linkId}`;
 
-  const offer = yield* through.session.client["devices.link"]().pipe(Effect.mapError(toIpcError));
-  const all = hosts.map((h) => h.host);
+const startLink = (opened: (hostKey: string, linkId: string, expiresAt: string) => void) =>
+  Effect.gen(function* () {
+    const hosts = yield* relayHosts;
+    const through = hosts.find((h) => reachable(h.host) && h.host.route.connected);
 
-  const linkString = yield* Option.match(linkEnvelope(offer.linkString, through.host, all), {
-    onNone: () =>
-      Effect.fail<IpcError>({ code: "InvalidLink", message: "The host's link was not a link." }),
-    onSome: Effect.succeed,
+    if (through === undefined) return yield* Effect.fail(noRelay);
+
+    const offer = yield* through.session.client["devices.link"]().pipe(Effect.mapError(toIpcError));
+
+    opened(through.host.key, offer.linkId, offer.expiresAt);
+    const all = hosts.map((h) => h.host);
+
+    const linkString = yield* Option.match(linkEnvelope(offer.linkString, through.host, all), {
+      onNone: () =>
+        Effect.fail<IpcError>({ code: "InvalidLink", message: "The host's link was not a link." }),
+      onSome: Effect.succeed,
+    });
+
+    return {
+      hostKey: through.host.key,
+      linkId: offer.linkId,
+      linkString,
+      expiresAt: offer.expiresAt,
+      shareTo: all.filter((h) => h.key !== through.host.key && reachable(h)).map((h) => h.key),
+    };
   });
 
-  return {
-    hostKey: through.host.key,
-    linkId: offer.linkId,
-    linkString,
-    expiresAt: offer.expiresAt,
-    shareTo: all.filter((h) => h.key !== through.host.key && reachable(h)).map((h) => h.key),
-  };
-});
-
-const finishLink = ({ hostKey, linkId, shareTo }: RequestInput<"devices.finishLink">) =>
+/** Waits for the link, then shares its device, unless the user cancelled the link first (V-350). */
+const finishLink = (
+  { hostKey, linkId, shareTo }: RequestInput<"devices.finishLink">,
+  cancelled: (hostKey: string, linkId: string) => boolean
+) =>
   Effect.gen(function* () {
     const device = yield* onHost(hostKey, (s) => s.client["devices.awaitLink"]({ linkId }));
 
     const shares = yield* Effect.forEach(
-      shareTo,
+      cancelled(hostKey, linkId) ? [] : shareTo,
       (key) =>
         onHost(key, (s) =>
           s.client["devices.add"]({
@@ -93,23 +105,102 @@ const finishLink = ({ hostKey, linkId, shareTo }: RequestInput<"devices.finishLi
     return { device, shares };
   });
 
-export const linkedDevicesHandlers = {
-  "relayRoute.status": ({ hostKey }: RequestInput<"relayRoute.status">) =>
-    onHost(hostKey, (s) => s.client["relayRoute.status"]()),
-  "relayRoute.enable": ({ hostKey, url }: RequestInput<"relayRoute.enable">) =>
-    onHost(hostKey, (s) => s.client["relayRoute.enable"]({ url })),
-  "relayRoute.setUrl": ({ hostKey, url }: RequestInput<"relayRoute.setUrl">) =>
-    onHost(hostKey, (s) => s.client["relayRoute.setUrl"]({ url })),
-  "relayRoute.disable": ({ hostKey }: RequestInput<"relayRoute.disable">) =>
-    onHost(hostKey, (s) => s.client["relayRoute.disable"]()),
-  "devices.list": ({ hostKey }: RequestInput<"devices.list">) =>
-    onHost(hostKey, (s) => s.client["devices.list"]()),
-  "devices.startLink": () => startLink,
-  "devices.finishLink": finishLink,
-  "devices.cancelLink": ({ hostKey, linkId }: RequestInput<"devices.cancelLink">) =>
-    onHost(hostKey, (s) => s.client["devices.cancelLink"]({ linkId })),
-  "devices.share": ({ hostKey, ...device }: RequestInput<"devices.share">) =>
-    onHost(hostKey, (s) => s.client["devices.add"](device)),
-  "devices.unlink": ({ hostKey, id }: RequestInput<"devices.unlink">) =>
-    onHost(hostKey, (s) => s.client["devices.unlink"]({ id })),
+/**
+ * Cancels a link on its Host. A refused cancel fails to the caller and keeps being retried here
+ * until the Host takes it or the link expires, so a page that closes doesn't lose it (V-339).
+ */
+const linkCancels = (retryMs: number) => {
+  // Each link this app opened that hasn't been seen to end: when it expires, in ms. No link string.
+  const open = new Map<string, number>();
+  const retrying = new Set<string>();
+  // Each link a cancel was asked for, until it expires or its wait answers: its device isn't shared.
+  const asked = new Map<string, number>();
+
+  const once = (hostKey: string, linkId: string) =>
+    onHost(hostKey, (s) => s.client["devices.cancelLink"]({ linkId })).pipe(
+      Effect.tap(() => Effect.sync(() => open.delete(linkKey(hostKey, linkId))))
+    );
+
+  const live = (key: string) => (open.get(key) ?? 0) > Date.now();
+
+  const keepCancelling = (hostKey: string, linkId: string, key: string) =>
+    Effect.gen(function* () {
+      while (live(key)) {
+        yield* Effect.sleep(retryMs);
+
+        if (!live(key)) break;
+        yield* Effect.ignore(once(hostKey, linkId));
+      }
+
+      open.delete(key);
+    }).pipe(Effect.ensuring(Effect.sync(() => retrying.delete(key))));
+
+  const cancel = ({ hostKey, linkId }: RequestInput<"devices.cancelLink">) => {
+    const key = linkKey(hostKey, linkId);
+
+    if (!open.has(key)) open.set(key, Date.now() + LINK_TTL_MS);
+    asked.set(key, open.get(key) ?? Date.now() + LINK_TTL_MS);
+
+    return once(hostKey, linkId).pipe(
+      Effect.tapError(() =>
+        retrying.has(key) || !live(key)
+          ? Effect.void
+          : Effect.sync(() => retrying.add(key)).pipe(
+              Effect.andThen(Effect.forkDetach(keepCancelling(hostKey, linkId, key)))
+            )
+      )
+    );
+  };
+
+  const opened = (hostKey: string, linkId: string, expiresAt: string) => {
+    const now = Date.now();
+
+    for (const [key, until] of open) if (until <= now) open.delete(key);
+
+    for (const [key, until] of asked) if (until <= now) asked.delete(key);
+    open.set(linkKey(hostKey, linkId), Date.parse(expiresAt));
+  };
+
+  const linked = (hostKey: string, linkId: string) => {
+    open.delete(linkKey(hostKey, linkId));
+    asked.delete(linkKey(hostKey, linkId));
+  };
+
+  const cancelled = (hostKey: string, linkId: string) => asked.has(linkKey(hostKey, linkId));
+
+  return { cancel, opened, linked, cancelled };
 };
+
+/** The handlers, with how often a refused link cancel is tried again. */
+export const linkedDevicesHandlersWith = ({
+  cancelRetryMs,
+}: {
+  readonly cancelRetryMs: number;
+}) => {
+  const cancels = linkCancels(cancelRetryMs);
+
+  return {
+    "relayRoute.status": ({ hostKey }: RequestInput<"relayRoute.status">) =>
+      onHost(hostKey, (s) => s.client["relayRoute.status"]()),
+    "relayRoute.enable": ({ hostKey, url }: RequestInput<"relayRoute.enable">) =>
+      onHost(hostKey, (s) => s.client["relayRoute.enable"]({ url })),
+    "relayRoute.setUrl": ({ hostKey, url }: RequestInput<"relayRoute.setUrl">) =>
+      onHost(hostKey, (s) => s.client["relayRoute.setUrl"]({ url })),
+    "relayRoute.disable": ({ hostKey }: RequestInput<"relayRoute.disable">) =>
+      onHost(hostKey, (s) => s.client["relayRoute.disable"]()),
+    "devices.list": ({ hostKey }: RequestInput<"devices.list">) =>
+      onHost(hostKey, (s) => s.client["devices.list"]()),
+    "devices.startLink": () => startLink(cancels.opened),
+    "devices.finishLink": (input: RequestInput<"devices.finishLink">) =>
+      finishLink(input, cancels.cancelled).pipe(
+        Effect.tap(() => Effect.sync(() => cancels.linked(input.hostKey, input.linkId)))
+      ),
+    "devices.cancelLink": cancels.cancel,
+    "devices.share": ({ hostKey, ...device }: RequestInput<"devices.share">) =>
+      onHost(hostKey, (s) => s.client["devices.add"](device)),
+    "devices.unlink": ({ hostKey, id }: RequestInput<"devices.unlink">) =>
+      onHost(hostKey, (s) => s.client["devices.unlink"]({ id })),
+  };
+};
+
+export const linkedDevicesHandlers = linkedDevicesHandlersWith({ cancelRetryMs: 3_000 });

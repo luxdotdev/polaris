@@ -62,13 +62,20 @@ export interface PosterSlot {
 
 export const poster: PosterSlot = { current: github };
 
+/** A post that threw answers as a refusal, so no flow waits on it forever. */
+const answerOf = (post: () => Promise<Done>): Promise<Done> =>
+  post().catch((cause: unknown) => ({
+    ok: false,
+    message: cause instanceof Error ? cause.message : String(cause),
+  }));
+
 export const postBotCommand = async (
   pull: PullRef,
   bot: string,
   command: BotCommand["command"],
   text: string | null = null
 ): Promise<Done> => {
-  const done = await poster.current.command(pull, bot, command, text);
+  const done = await answerOf(() => poster.current.command(pull, bot, command, text));
 
   if (done.ok) await refreshPullDetail(pull);
 
@@ -81,7 +88,7 @@ export const publishDescription = async (
   body: string,
   head: string
 ): Promise<Done> => {
-  const done = await poster.current.publish(pull, pullId, body, head);
+  const done = await answerOf(() => poster.current.publish(pull, pullId, body, head));
 
   if (done.ok) await refreshPullDetail(pull);
 

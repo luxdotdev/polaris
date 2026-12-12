@@ -376,6 +376,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   PRODUCT_TELEMETRY_CAPABILITY,
   "data",
   "data.writes",
+  "data.revoke-withdraws",
   "data.schemaDiff",
   "data.schemaDiff.turns",
   "data.sqlite",

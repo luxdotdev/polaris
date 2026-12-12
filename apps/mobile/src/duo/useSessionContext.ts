@@ -11,7 +11,8 @@ import {
   type Turn,
   TurnId,
 } from "@polaris/protocol";
-import { Effect, Result } from "effect";
+import { type Answered, answered, answerFor } from "@polaris/view-state";
+import { Effect, Option, Result } from "effect";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DiffFileInput } from "../review/diffRows.ts";
 import { parsePatch } from "../review/patch.ts";
@@ -22,6 +23,7 @@ import type { SessionFold } from "../thread/fold.ts";
 import { hostThreadSource } from "../thread/hostSource.ts";
 import { threadKey, threads } from "../thread/threads.ts";
 import type { TurnFiles } from "./contextRows.ts";
+import { type FilesInput, turnFilesOf } from "./turnFiles.ts";
 
 /** The session's thread from the app's registry: the same one the first half's thread leases. */
 const useController = (connection: HostConnection | null, sessionId: string) => {
@@ -76,19 +78,23 @@ export const useSessionContext = (
 
   const fold = state?.fold ?? null;
   const workspaceId = fold?.session.workspaceId ?? null;
-  const [workspacePath, setWorkspacePath] = useState<string | null>(null);
+  // Kept beside the Workspace it names, so another Workspace never reads it as its repo (18-5).
+  const [workspace, setWorkspace] = useState<Answered<string, string | null> | null>(null);
 
   useEffect(() => {
     if (controller === null || workspaceId === null) return;
     let gone = false;
     void controller.workspace(workspaceId).then((found) => {
-      if (!gone) setWorkspacePath(found?.path ?? null);
+      if (!gone) setWorkspace(answered(String(workspaceId), found?.path ?? null));
     });
 
     return () => {
       gone = true;
     };
   }, [controller, workspaceId]);
+
+  const workspacePath =
+    workspaceId === null ? null : Option.getOrNull(answerFor(workspace, String(workspaceId)));
 
   return { live, fold, findings: state?.findings ?? [], workspacePath };
 };
@@ -126,20 +132,21 @@ export const useTurnFiles = (
   repo: string | null,
   turn: Turn | null
 ): TurnFiles => {
-  const [files, setFiles] = useState<TurnFiles>({ kind: "loading" });
+  // Each read is kept with the Turn, checkpoint and paths it was for (18-5).
+  const [read, setRead] = useState<Answered<FilesInput, TurnFiles> | null>(null);
   const ended = turn !== null && turn.status !== "working";
-  const key = turn === null ? null : `${turn.id}:${turn.checkpointAfter ?? ""}`;
+
+  const input: FilesInput | null =
+    turn === null || cwd === null
+      ? null
+      : { turnId: turn.id, head: turn.checkpointAfter ?? null, cwd, repo };
+
+  const key = input === null ? null : JSON.stringify(input);
 
   useEffect(() => {
-    if (turn !== null && !ended) {
-      setFiles({ kind: "working" });
-
-      return;
-    }
-
-    if (live === null || cwd === null || turn === null) return;
+    if (live === null || input === null || turn === null || !ended) return;
     let current = true;
-    setFiles({ kind: "loading" });
+    const asked = input;
     const head = turn.checkpointAfter;
 
     const summary =
@@ -148,7 +155,7 @@ export const useTurnFiles = (
         : Effect.orElseSucceed(cachedSummary(live, repo, head), () => null);
 
     // A failed diff keeps the summary: its findings still show, under the failure.
-    const read = Effect.all([Effect.result(loadFiles(live, cwd, turn)), summary]).pipe(
+    const load = Effect.all([Effect.result(loadFiles(live, asked.cwd, turn)), summary]).pipe(
       Effect.map(([loaded, found]): TurnFiles =>
         Result.match(loaded, {
           onSuccess: (files) => ({ kind: "ready", files, summary: found }),
@@ -157,15 +164,22 @@ export const useTurnFiles = (
       )
     );
 
-    void Effect.runPromise(read).then((next) => {
-      if (current) setFiles(next);
+    void Effect.runPromise(load).then((next) => {
+      if (current) setRead(answered(asked, next));
     });
 
     return () => {
       current = false;
     };
-    // Keyed by the Turn's after-checkpoint, not by every session re-read.
-  }, [live, cwd, repo, key, ended]);
+    // Keyed by the Turn's after-checkpoint and paths, not by every session re-read.
+  }, [live, key, ended]);
 
-  return files;
+  // An ended Turn whose folder isn't known yet can't be read: it waits as an unfocused one.
+  const kind = ended ? "ended" : "working";
+
+  return turnFilesOf({
+    turn: turn === null || (ended && input === null) ? "none" : kind,
+    live: live !== null,
+    read: input === null ? Option.none() : answerFor(read, input),
+  });
 };

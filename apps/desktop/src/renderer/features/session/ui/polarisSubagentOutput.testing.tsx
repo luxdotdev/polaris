@@ -30,6 +30,7 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { openSubagent } from "../output/actions.ts";
 import { setOutputOpen, useOutputOpen } from "../output/open.ts";
+import { stopOutboxRunners } from "../outboxRunner.ts";
 import { uiKey } from "../state.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
 
@@ -37,6 +38,7 @@ import { SessionOutput } from "./SessionOutput.tsx";
 export const resetAfterEach = () =>
   afterEach(() => {
     cleanup();
+    stopOutboxRunners();
     standInBridge(null);
   });
 

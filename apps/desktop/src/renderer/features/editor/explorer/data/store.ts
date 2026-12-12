@@ -37,8 +37,12 @@ export interface WorkspaceExplorer {
   readonly view: ExplorerView;
   readonly expanded: ReadonlySet<string>;
   readonly listings: ReadonlyMap<string, Listing>;
-  /** Null until known; "none" outside a git repository. */
+  /** Null until known; "none" outside a git repository. A failed read keeps the last facts. */
   readonly git: GitFacts | "none" | null;
+  /** The root `git` was read for; a failed read for another root leaves `git` unknown. */
+  readonly gitRoot: string | null;
+  /** Why the last read of git's facts failed; null once one succeeds. */
+  readonly gitFailure: string | null;
   readonly draft: Draft | null;
   /** The row with keyboard focus (a path), for ↑/↓ and the context actions. */
   readonly focused: string | null;
@@ -53,6 +57,8 @@ export const emptyExplorer: WorkspaceExplorer = {
   expanded: new Set(),
   listings: new Map(),
   git: null,
+  gitRoot: null,
+  gitFailure: null,
   draft: null,
   focused: null,
   root: null,
@@ -158,8 +164,9 @@ export const subscribeExplorers = (listener: () => void) => explorers.subscribe(
 export const useExplorerState = (key: string): WorkspaceExplorer =>
   useStore(explorers, (all) => all[key] ?? explorerOf(key));
 
-/** Tests only: forget every Workspace's state. */
+/** Tests only: forget every Workspace's state, the remembered folders too. */
 export const resetExplorers = () => {
   initial.clear();
-  explorers.setState({});
+  explorers.setState({}, true);
+  storage()?.removeItem(STORAGE_KEY);
 };

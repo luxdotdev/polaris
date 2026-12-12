@@ -45,6 +45,29 @@ const Reading = () => {
   );
 };
 
+/** A question on its way to the Host, until the session's fold shows it answering. */
+export const Pending = ({ question }: { readonly question: string }) => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.exchange}>
+      <View style={styles.questionRow}>
+        <View style={styles.bubble}>
+          <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.question}>
+            {question}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.reading}>
+        <View style={styles.dot} />
+        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.readingText}>
+          Asking…
+        </Text>
+      </View>
+    </View>
+  );
+};
+
 export const Exchange = ({ entry, sessionHarness, onBringIn }: ExchangeProps) => {
   const styles = useStyles();
   const streaming = entry.status === "answering";

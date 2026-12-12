@@ -25,6 +25,8 @@ const HANDLERS: RowHandlers = {
   onHandover: noop,
   onRound: noop,
   onLoop: noop,
+  endConfirm: null,
+  onConfirmEnd: noop,
   menu: () => null,
 };
 

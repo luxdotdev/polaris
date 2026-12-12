@@ -60,13 +60,14 @@ const blocked = (during: "fetch" | "update" | "remove", blocker: ReviewCheckoutB
 const input = (patch: Partial<ChipInput> = {}): ChipInput => ({
   checkout: checkout(),
   host: { label: "Linux VM", state: "connected", since: 0 },
+  canCheckOut: true,
   places: 2,
   firstConnected: "Mac Studio",
   noCheckout: CheckoutView.WaitingForHost({ hostKey: "vm" }),
   labelOf: (key) => (key === "vm" ? "Linux VM" : key),
   removed: null,
   now: 0,
-  command: null,
+  command: { kind: "none" },
   run: null,
   newCommits: null,
   fetchingCommits: null,
@@ -302,6 +303,7 @@ describe("hosts", () => {
       workspaceName: (p) => names.get(p.workspaceId) ?? null,
       lastHostKey: "vm",
       currentHostKey: "vm",
+      canCheckOut: true,
     });
 
     expect(rows).toEqual([
@@ -379,14 +381,16 @@ describe("watch", () => {
   });
 });
 
+const FOUND = { kind: "found", command: "bun run dev" } as const;
+
 describe("Run", () => {
   test("ready offers Run when the checkout has something to run; running offers Stop", () => {
-    const ready = chipView(input({ command: "bun run dev" }));
+    const ready = chipView(input({ command: FOUND }));
 
     expect(chipAction(ready)).toEqual({ kind: "run", label: "Run" });
 
     const running = chipView(
-      input({ command: "bun run dev", run: { command: "bun run dev", startedAt: 0 }, now: 125_000 })
+      input({ command: FOUND, run: { command: "bun run dev", startedAt: 0 }, now: 125_000 })
     );
 
     expect(running).toEqual({

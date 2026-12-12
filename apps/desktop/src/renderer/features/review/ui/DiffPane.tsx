@@ -13,7 +13,7 @@ import type {
 } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
 import { Button, EmptyState, PixelForkIcon, reducedMotion } from "@polaris/ui";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { ReviewAnnotation } from "../surface.ts";
 import { reveals, useReveal } from "../model/reveal.ts";
 import type { FindingInfo } from "../model/findings.ts";
@@ -25,6 +25,8 @@ import {
   THEMES,
   useOverflow,
 } from "../../diffs/index.ts";
+import { draws } from "./drawCheck.ts";
+import { emptySynced, replace, type Synced, sync } from "./paneSync.ts";
 import { FileHeader } from "./FileHeader.tsx";
 import { FindingRow } from "./FindingRow.tsx";
 
@@ -70,6 +72,8 @@ export interface DiffPaneProps {
   readonly itemKeys: ReadonlyMap<string, string>;
   /** The Review's key, for a finding's menu. */
   readonly subjectKey: string;
+  /** On screen: false while a Schema Diff or Route timings stands in for it. */
+  readonly active: boolean;
 }
 
 type Handle = CodeViewHandle<RowMeta, undefined>;
@@ -99,54 +103,8 @@ const labelHunks = (element: HTMLElement, context: ItemContext) => {
   }
 };
 
-interface Synced {
-  order: Array<string>;
-  signatures: Map<string, string>;
-  versions: Map<string, number>;
-}
-
-const withVersion = (synced: Synced, pane: PaneItem): DiffItem => {
-  const version = (synced.versions.get(pane.item.id) ?? 0) + 1;
-
-  synced.versions.set(pane.item.id, version);
-  synced.signatures.set(pane.item.id, pane.signature);
-
-  return { ...pane.item, version };
-};
-
-/** Replaces Pierre's items with `items`, whatever it holds now. */
-const resend = (handle: Handle, synced: Synced, items: ReadonlyArray<PaneItem>) => {
-  synced.order = items.map((p) => p.item.id);
-  handle.getInstance()?.setItems(items.map((p) => withVersion(synced, p)));
-};
-
 /** How long Pierre gets to draw synced files before the pane checks it did. */
 export const DRAW_CHECK_MS = 1500;
-
-/** Brings Pierre's items to `items`: appends when they only grew, else replaces them. */
-const sync = (handle: Handle, synced: Synced, items: ReadonlyArray<PaneItem>) => {
-  const grew = synced.order.every((id, i) => items[i]?.item.id === id);
-
-  if (!grew) {
-    synced.order = items.map((p) => p.item.id);
-    handle.getInstance()?.setItems(items.map((p) => withVersion(synced, p)));
-
-    return;
-  }
-
-  for (const pane of items.slice(0, synced.order.length)) {
-    if (synced.signatures.get(pane.item.id) !== pane.signature) {
-      handle.updateItem(withVersion(synced, pane));
-    }
-  }
-
-  const added = items.slice(synced.order.length);
-
-  if (added.length > 0) {
-    synced.order = items.map((p) => p.item.id);
-    handle.addItems(added.map((p) => withVersion(synced, p)));
-  }
-};
 
 /** Memoised on its metadata, which only changes when the file's annotations do. */
 const Annotation = memo(
@@ -166,9 +124,10 @@ export const DiffPane = ({
   onSelect,
   itemKeys,
   subjectKey,
+  active,
 }: DiffPaneProps) => {
   const handle = useRef<Handle>(null);
-  const synced = useRef<Synced>({ order: [], signatures: new Map(), versions: new Map() });
+  const synced = useRef<Synced>(emptySynced());
   const keys = useRef(itemKeys);
   const revealing = useReveal(subjectKey);
   const reveal = revealing.matches("idle") ? null : revealing.context.request;
@@ -178,38 +137,42 @@ export const DiffPane = ({
     keys.current = itemKeys;
   }, [itemKeys]);
 
-  // Synced files that Pierre never drew (its instance was replaced, say) are sent again once;
-  // if it still draws nothing, the pane says so instead of staying blank.
-  const [undrawn, setUndrawn] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const draw = useSyncExternalStore(draws.subscribe, () => draws.get(subjectKey));
+  const { attempt, round } = draw.context;
+  const checking = draw.matches("checking");
+  const latest = useRef(items);
 
   useEffect(() => {
+    latest.current = items;
+
     if (handle.current !== null) sync(handle.current, synced.current, items);
   }, [items, attempt]);
 
   useEffect(() => {
-    if (items.length === 0) return undefined;
+    draws.send(subjectKey, { type: "sync", count: items.length, active });
+  }, [subjectKey, items.length, active]);
 
-    const drawn = () => (handle.current?.getInstance()?.getRenderedItems().length ?? 0) > 0;
+  useEffect(() => () => draws.forget(subjectKey), [subjectKey]);
 
-    let second: ReturnType<typeof setTimeout> | undefined;
+  // One timer per check, never restarted by a new batch: a draw reported before it settles it.
+  useEffect(() => {
+    if (!checking) return undefined;
 
-    const first = setTimeout(() => {
-      if (drawn() || handle.current === null) return;
+    const timer = setTimeout(() => {
+      const instance = handle.current?.getInstance();
+      const drawn = (instance?.getRenderedItems().length ?? 0) > 0;
+      const deadline = { round, attempt, drawn, instance: instance !== undefined };
+      const { emitted } = draws.step(subjectKey, { type: "deadline", ...deadline });
 
+      if (emitted.length === 0 || handle.current === null) return;
       console.warn("polaris: the diff drew none of its files; sending them again", {
-        files: items.length,
-        instance: handle.current.getInstance() !== undefined,
+        files: latest.current.length,
       });
-      resend(handle.current, synced.current, items);
-      second = setTimeout(() => setUndrawn(!drawn()), DRAW_CHECK_MS);
+      replace(handle.current, synced.current, latest.current);
     }, DRAW_CHECK_MS);
 
-    return () => {
-      clearTimeout(first);
-      clearTimeout(second);
-    };
-  }, [items, attempt]);
+    return () => clearTimeout(timer);
+  }, [checking, round, attempt, subjectKey]);
 
   useEffect(() => {
     if (reveal === null || handle.current === null) return;
@@ -265,6 +228,7 @@ export const DiffPane = ({
         context: ItemContext
       ) => {
         labelHunks(element, context);
+        draws.send(subjectKey, { type: "rendered" });
 
         const key = keys.current.get(context.item.id);
 
@@ -276,44 +240,47 @@ export const DiffPane = ({
       onGutterUtilityClick: (range: SelectedLineRange, context: ItemContext) =>
         onSelect(context.item.id, range),
     }),
-    [themeType, overflow, marksCss, loadDiffFiles, onSelect]
+    [themeType, overflow, marksCss, loadDiffFiles, onSelect, subjectKey]
   );
 
-  if (undrawn) {
-    return (
-      <div className="flex flex-1 items-center justify-center" data-testid="review-undrawn">
-        <EmptyState
-          icon={<PixelForkIcon size={24} />}
-          title="The diff didn’t draw"
-          fact={`${items.length} ${items.length === 1 ? "file" : "files"} ready, but none showed`}
-          action={
-            <Button
-              variant="secondary"
-              onClick={() => {
-                // A fresh CodeView mounts: every file is sent to it again.
-                synced.current = { order: [], signatures: new Map(), versions: new Map() };
-                setUndrawn(false);
-                setAttempt((n) => n + 1);
-              }}
-            >
-              Try again
-            </Button>
-          }
-        />
-      </div>
-    );
-  }
-
+  // The message lies over the CodeView, which stays mounted: a late draw still clears it.
   return (
-    <CodeView<RowMeta, undefined>
-      ref={handle}
-      initialItems={[]}
-      options={options}
-      className={`${DIFF_CLASS} px-panel min-h-0 flex-1 overflow-auto`}
-      renderCustomHeader={(item) => <FileHeader id={item.id} />}
-      renderAnnotation={(...[annotation]) => (
-        <Annotation meta={annotation.metadata} subjectKey={subjectKey} />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <CodeView<RowMeta, undefined>
+        key={attempt}
+        ref={handle}
+        initialItems={[]}
+        options={options}
+        className={`${DIFF_CLASS} px-panel min-h-0 flex-1 overflow-auto`}
+        renderCustomHeader={(item) => <FileHeader id={item.id} />}
+        renderAnnotation={(...[annotation]) => (
+          <Annotation meta={annotation.metadata} subjectKey={subjectKey} />
+        )}
+      />
+      {draw.matches("undrawn") && (
+        <div
+          className="bg-panel absolute inset-0 flex items-center justify-center"
+          data-testid="review-undrawn"
+        >
+          <EmptyState
+            icon={<PixelForkIcon size={24} />}
+            title="The diff didn’t draw"
+            fact={`${items.length} ${items.length === 1 ? "file" : "files"} ready, but none showed`}
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  // A fresh CodeView mounts: every file is sent to it again.
+                  synced.current = { order: [], signatures: new Map(), versions: new Map() };
+                  draws.send(subjectKey, { type: "retry" });
+                }}
+              >
+                Try again
+              </Button>
+            }
+          />
+        </div>
       )}
-    />
+    </div>
   );
 };

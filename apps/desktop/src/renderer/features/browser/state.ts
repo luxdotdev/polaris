@@ -35,3 +35,6 @@ export const applyBrowserEvents = (key: string, events: ReadonlyArray<BrowserTab
 export const clearBrowserDot = (key: string) => patch(key, () => ({ dot: false }));
 
 export const markBrowserActivity = (key: string) => patch(key, () => ({ dot: true }));
+
+/** Forgets every session's Browser, as a fresh window starts; tests start each case clean. */
+export const clearBrowserUi = () => store.setState({}, true);

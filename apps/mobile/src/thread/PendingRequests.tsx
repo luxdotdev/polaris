@@ -21,10 +21,7 @@ import Svg, { Path } from "react-native-svg";
 import {
   COMPACT_TEXT_SCALE,
   EXPANDED_SHARE,
-  noticesOf,
   questionLead,
-  type Strip,
-  stripOf,
   type StripNotice,
 } from "../composer/strip.ts";
 import { Celestial, subagentMoon } from "../celestial";
@@ -47,6 +44,14 @@ import {
   type RequestTarget,
 } from "./requests.ts";
 import { SecretCard, SecretSettled } from "./SecretCard.tsx";
+import { initialTransition, transition } from "xstate";
+import {
+  type ListEvent,
+  listMachine,
+  permissionFoldOf,
+  type ShownNotice,
+  stripViewOf,
+} from "./pendingStrip.ts";
 
 export interface PendingRequestsProps {
   readonly requests: ReadonlyArray<ApprovalRequest>;
@@ -150,7 +155,8 @@ const Permission = ({
   const [wraps, setWraps] = useState(false);
   // Large text leaves no room beside Approve: the buttons go under the request.
   const roomy = useWindowDimensions().fontScale <= COMPACT_TEXT_SCALE;
-  const whole = open || !notice.compact || wraps || !roomy;
+  const fold = permissionFoldOf({ compact: notice.compact, wraps, roomy, open });
+  const whole = fold !== "compact";
 
   const approve = () => {
     haptics.approve();
@@ -195,10 +201,11 @@ const Permission = ({
         )}
         <Pressable
           style={styles.text}
-          onPress={onToggle}
+          onPress={fold === "whole" ? undefined : onToggle}
+          disabled={fold === "whole"}
           accessibilityRole="button"
           accessibilityLabel={`${notice.headline}${notice.detail === null ? "" : `: ${notice.detail}`}`}
-          accessibilityHint={whole ? undefined : "Shows the whole request"}
+          accessibilityHint={fold === "compact" ? "Shows the whole request" : undefined}
         >
           <Text
             style={[styles.headline, { color: colours.needsYouText }]}
@@ -425,17 +432,17 @@ const Notice = ({
   notice,
   props,
 }: {
-  readonly notice: StripNotice;
+  readonly notice: ShownNotice;
   readonly props: NoticeStripProps;
 }) => {
   const { colours } = useTheme();
   const [open, setOpen] = useState(false);
 
   if (notice.kind === "working")
-    return props.workingSince === null ? null : (
+    return (
       <Working
         harness={props.harness}
-        since={props.workingSince}
+        since={notice.since}
         asOf={props.asOf ?? null}
         onQueue={notice.queue ? (props.onQueue ?? null) : null}
       />
@@ -506,40 +513,41 @@ const panel = (colours: MobileColours) => ({
 /** Every request when opened, else the strip's one; nothing when there's nothing to know. */
 export const PendingRequests = (props: NoticeStripProps) => {
   const { colours } = useTheme();
-  const [all, setAll] = useState(false);
+  const [list, setList] = useState(() => initialTransition(listMachine)[0]);
   const { height } = useWindowDimensions();
+  const step = (event: ListEvent) => setList((s) => transition(listMachine, s, event)[0]);
 
-  const harness = harnessName(props.harness);
-
-  const strip: Strip | null = stripOf({
+  const strip = stripViewOf({
     requests: props.requests,
-    working: props.workingSince !== null,
+    workingSince: props.workingSince,
     queue: props.onQueue != null,
-    harness,
+    harness: harnessName(props.harness),
     subagents: props.subagents ?? [],
     settled: props.settled ?? null,
+    list: list.value,
   });
 
+  // Answering the rest closes the list as this render sees it, so the next '+n' opens only when tapped.
+  const settled = transition(listMachine, list, { type: "requests", more: strip?.more ?? 0 })[0];
+
+  if (settled.value !== list.value) setList(settled);
+
   if (strip === null) return null;
-  const opened = all && strip.more > 0;
-  const shown = opened ? noticesOf(props.requests, harness, props.subagents ?? []) : [strip.notice];
 
   const notices = [
     strip.settled === null ? null : <SecretSettled key="settled" settled={strip.settled} />,
-    ...shown.map((notice) =>
-      notice === null ? null : (
-        <Notice
-          key={notice.kind === "working" ? "working" : requestKey(notice.request)}
-          notice={notice}
-          props={props}
-        />
-      )
-    ),
+    ...strip.notices.map((notice) => (
+      <Notice
+        key={notice.kind === "working" ? "working" : requestKey(notice.request)}
+        notice={notice}
+        props={props}
+      />
+    )),
   ];
 
   return (
     <View style={[styles.strip, panel(colours)]}>
-      {opened ? (
+      {strip.opened ? (
         <ScrollView
           style={[styles.notices, { maxHeight: height * EXPANDED_SHARE }]}
           contentContainerStyle={styles.noticeList}
@@ -551,7 +559,9 @@ export const PendingRequests = (props: NoticeStripProps) => {
       ) : (
         <View style={[styles.notices, styles.noticeList]}>{notices}</View>
       )}
-      {strip.more > 0 ? <More count={strip.more} open={all} onToggle={() => setAll(!all)} /> : null}
+      {strip.more === null ? null : (
+        <More count={strip.more} open={strip.opened} onToggle={() => step({ type: "toggle" })} />
+      )}
     </View>
   );
 };

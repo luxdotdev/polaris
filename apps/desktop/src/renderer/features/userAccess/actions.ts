@@ -1,19 +1,58 @@
-/** Allow, deny and revoke on one Host; a refusal toasts with the Daemon's reason. */
+/**
+ * Allow, deny and revoke on one Host; a refusal toasts with the Daemon's reason. A request is
+ * answered once (15-10): from the toast or the host page, whichever is first, until it fails.
+ */
+import { createActionStore } from "@polaris/view-state";
+import { Option } from "effect";
+import { useSyncExternalStore } from "react";
+import type { IpcError } from "../../../shared/api.ts";
 import type { EnrolledAppView, UserAccessRequestView } from "../../../shared/userAccessContract.ts";
 import { polaris } from "../bridge.ts";
 import { showRefusal } from "../session/dispatch.ts";
 
-export const allowRequest = async (hostKey: string, request: UserAccessRequestView) => {
-  const result = await polaris().request("userAccess.allow", { hostKey, id: request.id });
+export type Answer = "allow" | "deny";
 
-  if (!result.ok) showRefusal(`Couldn't allow ${request.label}`, result.error);
+/** Each request's answer, by Host and request id; a request gone from the feed is forgotten. */
+export const answers = createActionStore<Answer, IpcError>({
+  defect: (cause) => ({ code: "Unknown", message: String(cause) }),
+});
+
+export const answerKey = (hostKey: string, id: string) => `${hostKey}\u0000${id}`;
+
+/** Pending or answered: neither button may send again. A failure offers both again. */
+export const isAnswered = (hostKey: string, id: string) => {
+  const { value } = answers.get(answerKey(hostKey, id));
+
+  return value === "pending" || value === "done";
 };
 
-export const denyRequest = async (hostKey: string, request: UserAccessRequestView) => {
-  const result = await polaris().request("userAccess.deny", { hostKey, id: request.id });
+export const useAnswered = (hostKey: string, id: string) =>
+  useSyncExternalStore(answers.subscribe, () => isAnswered(hostKey, id));
 
-  if (!result.ok) showRefusal(`Couldn't deny ${request.label}`, result.error);
+const answer = async (hostKey: string, request: UserAccessRequestView, kind: Answer) => {
+  if (isAnswered(hostKey, request.id)) return;
+
+  const outcome = await answers.run(answerKey(hostKey, request.id), async () => {
+    const input = { hostKey, id: request.id };
+
+    const result = await polaris().request(
+      kind === "allow" ? "userAccess.allow" : "userAccess.deny",
+      input
+    );
+
+    return result.ok ? { ok: true, value: kind } : result;
+  });
+
+  const refused = Option.flatMap(outcome, (o) => (o.ok ? Option.none() : Option.some(o.error)));
+
+  if (Option.isSome(refused)) showRefusal(`Couldn't ${kind} ${request.label}`, refused.value);
 };
+
+export const allowRequest = (hostKey: string, request: UserAccessRequestView) =>
+  answer(hostKey, request, "allow");
+
+export const denyRequest = (hostKey: string, request: UserAccessRequestView) =>
+  answer(hostKey, request, "deny");
 
 export const revokeApp = async (hostKey: string, app: EnrolledAppView) => {
   const result = await polaris().request("userAccess.revoke", { hostKey, id: app.id });

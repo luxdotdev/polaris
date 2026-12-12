@@ -179,4 +179,85 @@ describe("the keyed action store (08-1)", () => {
     // @ts-expect-error: submit goes only through run(), which numbers attempts.
     expect(store.send).toBeUndefined();
   });
+  test("a Request saved mid-send keeps its send: the reply lands on the new key", async () => {
+    const store = newStore();
+    const reply = deferred();
+    const run = store.run("draft:1", () => reply.promise);
+
+    store.rekey("draft:1", "saved:checkout");
+    const movedWhilePending = store.get("saved:checkout").value;
+
+    reply.resolve({ ok: true, value: "200" });
+
+    expect([
+      movedWhilePending,
+      await run,
+      store.get("saved:checkout").value,
+      Option.getOrNull(store.get("saved:checkout").context.value),
+      store.get("draft:1").value,
+    ]).toEqual(["pending", Option.some({ ok: true, value: "200" }), "done", "200", "idle"]);
+  });
+
+  test("a listener that rekeys as the submit is heard still gets the reply on the new key", async () => {
+    const store = newStore();
+    const reply = deferred();
+    let moved = false;
+
+    store.subscribe(() => {
+      if (moved || store.get("draft:1").value !== "pending") return;
+      moved = true;
+      store.rekey("draft:1", "saved:checkout");
+    });
+    const run = store.run("draft:1", () => reply.promise);
+
+    reply.resolve({ ok: true, value: "200" });
+
+    expect([await run, store.get("saved:checkout").value, store.get("draft:1").value]).toEqual([
+      Option.some({ ok: true, value: "200" }),
+      "done",
+      "idle",
+    ]);
+  });
+
+  test("a rekey onto a key with its own send in flight drops that send's reply", async () => {
+    const store = newStore();
+    const own = deferred();
+    const moved = deferred();
+    const ownRun = store.run("saved:checkout", () => own.promise);
+    const movedRun = store.run("draft:1", () => moved.promise);
+
+    store.rekey("draft:1", "saved:checkout");
+    own.resolve({ ok: true, value: "stale" });
+    const ownAnswer = await ownRun;
+    const whileMovedPending = store.get("saved:checkout").value;
+
+    moved.resolve({ ok: false, error: "timeout" });
+
+    expect([
+      ownAnswer,
+      whileMovedPending,
+      await movedRun,
+      store.get("saved:checkout").value,
+    ]).toEqual([Option.none(), "pending", Option.some({ ok: false, error: "timeout" }), "failed"]);
+  });
+
+  test("forgetSettled drops answered and failed records, never one still sending", async () => {
+    const store = newStore();
+    const pending = deferred();
+
+    await answered(store, "s1/a", { ok: true, value: "200" });
+    await answered(store, "s1/b", { ok: false, error: "timeout" });
+    await answered(store, "s2/a", { ok: true, value: "200" });
+    const run = store.run("s1/c", () => pending.promise);
+
+    store.forgetSettled((key) => key.startsWith("s1/"));
+    const after = ["s1/a", "s1/b", "s1/c", "s2/a"].map((key) => store.get(key).value);
+
+    pending.resolve({ ok: true, value: "201" });
+
+    expect([after, await run]).toEqual([
+      ["idle", "idle", "pending", "done"],
+      Option.some({ ok: true, value: "201" }),
+    ]);
+  });
 });

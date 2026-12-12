@@ -9,6 +9,8 @@
 import { Match } from "effect";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { useEffect, useMemo, useState } from "react";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
 import type { Capability } from "@polaris/protocol";
 import type { HostView, RequestOutput } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -31,6 +33,18 @@ import {
 } from "../model/byHost.ts";
 import type { Limit } from "../model/planLimits.ts";
 import { type Bucket, type RangeDays, rangeWindow } from "../model/usage.ts";
+import {
+  feedChanged,
+  feedHeard,
+  feedSeen,
+  HostQuery,
+  hostQueryOf,
+  NO_QUERIES,
+  pendingAsk,
+  queryAnswered,
+  queryFor,
+  type UsageQueries,
+} from "./usageQueries.ts";
 
 type PerHost<A> = Readonly<Record<string, A>>;
 
@@ -54,8 +68,10 @@ const priced = (view: RequestOutput<"usage.query">): ReadonlyArray<Bucket> =>
 /** Every Host together (`hostCount` Hosts report Usage), and each Host on its own for the Host filter. */
 export interface UsageData extends UsageScope {
   readonly hosts: ReadonlyArray<HostUsage>;
-  /** Still waiting on at least one Host's query. */
-  readonly loading: boolean;
+  /** Each Host's query for the range on show: loading, failed, or answered. */
+  readonly queries: Readonly<Record<string, HostQuery>>;
+  /** Hosts heard from since the page opened, for any range: their Plan Limits are in. */
+  readonly heard: Readonly<Record<string, true>>;
   /** "Read limits from CodexBar", one per Host where CodexBar is found. */
   readonly codexbar: ReadonlyArray<CodexBarSwitch>;
   readonly setCodexbar: (hostKey: string, enabled: boolean) => void;
@@ -68,46 +84,66 @@ const connectedWith = (hosts: ReadonlyArray<HostView>, capability: Capability) =
     )
   );
 
+/** Each connected Host's key and connection epoch, joined so a reconnect changes it. */
+const epochsOf = (hosts: ReadonlyArray<HostView>, keys: string) =>
+  joinKeys(
+    splitKeys(keys).map((key) => String(hosts.find((h) => h.key === key)?.status.epoch ?? 0))
+  );
+
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 export const useUsage = (days: RangeDays): UsageData => {
   const appHosts = useApp((s) => s.hosts);
   const hostKeys = connectedWith(appHosts, "usage");
+  const epochs = epochsOf(appHosts, hostKeys);
   const sourceKeys = connectedWith(appHosts, "usage.plan-limit-sources");
-  const [buckets, setBuckets] = useState<PerHost<ReadonlyArray<Bucket>>>({});
   const [limits, setLimits] = useState<PerHost<ReadonlyArray<Limit>>>({});
-  const [queried, setQueried] = useState<string>("");
   const [changes, setChanges] = useState(0);
-  const [indexing, setIndexing] = useState<PerHost<boolean>>({});
-  const [found, setFound] = useState<PerHost<boolean>>({});
+  // Each Host's asks, outside React state so an ask and its answer read the same value.
+  const [store] = useState(() => createStore<UsageQueries>(() => NO_QUERIES));
+  const queries = useStore(store);
 
   useEffect(() => {
-    let live = true;
-    const hosts = splitKeys(hostKeys);
     const range = rangeWindow(days, Date.now());
+    const epochOf = splitKeys(epochs);
 
-    void Promise.all(
-      hosts.map((hostKey) =>
-        polaris()
-          .request("usage.query", { hostKey, ...range, harness: null, sessionId: null })
-          .then((result) => ({ hostKey, view: result.ok ? result.value : null }))
-      )
-    ).then((answers) => {
-      if (!live) return;
-      setBuckets(
-        Object.fromEntries(answers.map((a) => [a.hostKey, a.view === null ? [] : priced(a.view)]))
-      );
-      setIndexing(
-        Object.fromEntries(answers.map((a) => [a.hostKey, a.view?.report.indexing ?? false]))
-      );
-      setFound(
-        Object.fromEntries(answers.map((a) => [a.hostKey, a.view?.report.codexbarFound === true]))
-      );
-      setQueried(`${days}|${hostKeys}`);
-    });
+    for (const [i, hostKey] of splitKeys(hostKeys).entries()) {
+      const input = { hostKey, epoch: Number(epochOf[i] ?? 0), days, change: changes };
+      const before = store.getState();
+      const after = queryFor(before, input);
 
-    return () => {
-      live = false;
-    };
-  }, [days, hostKeys, changes]);
+      // Already asked for this Host, range and change: its answer is on the way or landed.
+      if (after.asks[hostKey] === before.asks[hostKey]) continue;
+      store.setState(after, true);
+      const ask = pendingAsk(after, input);
+      const seen = feedSeen(after, hostKey);
+
+      void polaris()
+        .request("usage.query", { hostKey, ...range, harness: null, sessionId: null })
+        .catch((cause: unknown) => ({ ok: false as const, error: { message: messageOf(cause) } }))
+        .then((result) =>
+          store.setState(
+            (q) =>
+              queryAnswered(
+                q,
+                ask,
+                result.ok
+                  ? {
+                      ok: true,
+                      value: {
+                        buckets: priced(result.value),
+                        indexing: result.value.report.indexing,
+                        codexbarFound: result.value.report.codexbarFound === true,
+                        feedSeen: seen,
+                      },
+                    }
+                  : { ok: false, error: result.error.message }
+              ),
+            true
+          )
+        );
+    }
+  }, [days, hostKeys, epochs, changes, store]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -124,7 +160,7 @@ export const useUsage = (days: RangeDays): UsageData => {
     ) => {
       const action = usageChangeAction(change);
 
-      setIndexing((i) => ({ ...i, [hostKey]: action === "indexing" }));
+      store.setState((q) => feedChanged(q, hostKey, action === "indexing"), true);
 
       if (action === "requery-now") requery();
       else if (action === "requery-soon") timer ??= setTimeout(requery, REQUERY_MS);
@@ -154,6 +190,8 @@ export const useUsage = (days: RangeDays): UsageData => {
         { hostKey },
         {
           items: (items) => {
+            store.setState((q) => feedHeard(q, hostKey), true);
+
             for (const item of items) {
               Match.value(item).pipe(
                 Match.tagsExhaustive({
@@ -174,18 +212,39 @@ export const useUsage = (days: RangeDays): UsageData => {
 
       for (const off of offs) off();
     };
-  }, [hostKeys]);
+  }, [hostKeys, store]);
+
+  const perHost = useMemo(() => {
+    const epochOf = splitKeys(epochs);
+
+    return Object.fromEntries(
+      splitKeys(hostKeys).map((key, i) => [
+        key,
+        hostQueryOf(queries, {
+          hostKey: key,
+          epoch: Number(epochOf[i] ?? 0),
+          days,
+          change: changes,
+        }),
+      ])
+    );
+  }, [hostKeys, epochs, queries, days, changes]);
 
   const hosts = useMemo(
     () =>
-      splitKeys(hostKeys).map((key) => ({
-        key,
-        buckets: buckets[key] ?? [],
-        limits: limits[key] ?? [],
-        indexing: indexing[key] === true,
-        codexbarFound: found[key] === true && splitKeys(sourceKeys).includes(key),
-      })),
-    [hostKeys, buckets, limits, indexing, found, sourceKeys]
+      splitKeys(hostKeys).map((key): HostUsage => {
+        const query = perHost[key] ?? HostQuery.Loading();
+        const answer = HostQuery.$is("Answered")(query) ? query : null;
+
+        return {
+          key,
+          buckets: answer?.buckets ?? [],
+          limits: limits[key] ?? [],
+          indexing: answer?.indexing ?? queries.feed[key]?.indexing ?? false,
+          codexbarFound: answer?.codexbarFound === true && splitKeys(sourceKeys).includes(key),
+        };
+      }),
+    [hostKeys, perHost, limits, queries.feed, sourceKeys]
   );
 
   const foundKeys = joinKeys(hosts.filter((h) => h.codexbarFound).map((h) => h.key));
@@ -198,7 +257,8 @@ export const useUsage = (days: RangeDays): UsageData => {
   return {
     ...scopeOf(hosts, null),
     hosts,
-    loading: hosts.length > 0 && queried !== `${days}|${hostKeys}`,
+    queries: perHost,
+    heard: queries.heard,
     codexbar: codexBarSwitches(hosts, settings),
     setCodexbar: flipCodexBar,
   };

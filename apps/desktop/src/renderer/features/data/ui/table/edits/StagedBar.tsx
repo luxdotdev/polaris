@@ -6,14 +6,12 @@
 import { Button, Kbd } from "@polaris/ui";
 import { commandShortcut } from "../../../../../../shared/keymap.ts";
 import { commitCopy } from "./commitCopy.ts";
-import { changesLabel, countStaged, type SortedStaged, stagedLabel } from "./staged.ts";
-import type { TabEdits } from "./store.ts";
+import { changesLabel, stagedLabel } from "./staged.ts";
+import { Footer } from "./views.ts";
 
 export interface StagedBarProps {
-  readonly edits: TabEdits;
-  /** What a commit would send: the count is of these; a changed conflict holds Commit back. */
-  readonly sorted: SortedStaged;
-  readonly readOnly: string | null;
+  /** What the footer shows (`footerOf`): the count is of what a commit would send. */
+  readonly footer: Footer;
   /** The remote source's writes are what block edits: the connection card can change that. */
   readonly onConnection: (() => void) | null;
   readonly onDiscard: () => void;
@@ -39,73 +37,63 @@ const ReadOnly = ({
   </span>
 );
 
-export const StagedBar = ({
-  edits,
-  sorted,
-  readOnly,
-  onConnection,
-  onDiscard,
-  onCommit,
-}: StagedBarProps) => {
-  const count = countStaged({ cells: sorted.send });
-  const committing = edits.commit.status === "committing";
-  const held = sorted.changed.length > 0;
-
-  if (count.changes === 0) {
-    if (edits.commit.status === "committed")
-      return (
+export const StagedBar = ({ footer, onConnection, onDiscard, onCommit }: StagedBarProps) =>
+  Footer.$match(footer, {
+    Nothing: () => null,
+    ReadOnly: ({ reason }) => <ReadOnly reason={reason} onConnection={onConnection} />,
+    Committed: ({ count }) => (
+      <span
+        className="text-caption text-text-subtle shrink-0"
+        data-testid="data-committed"
+        role="status"
+      >
+        Committed {changesLabel(count)}
+      </span>
+    ),
+    Staged: ({ count, committing, hold }) => (
+      <span className="flex shrink-0 items-center gap-3" data-testid="data-staged">
         <span
-          className="text-caption text-text-subtle shrink-0"
-          data-testid="data-committed"
+          className="text-caption text-git-modified-text flex items-center gap-1.5"
           role="status"
         >
-          Committed {changesLabel(edits.commit.count)}
+          <span aria-hidden className="bg-git-modified size-1.5 shrink-0 rounded-full" />
+          {stagedLabel(count)}
         </span>
-      );
-
-    return readOnly === null ? null : <ReadOnly reason={readOnly} onConnection={onConnection} />;
-  }
-
-  return (
-    <span className="flex shrink-0 items-center gap-3" data-testid="data-staged">
-      <span className="text-caption text-git-modified-text flex items-center gap-1.5" role="status">
-        <span aria-hidden className="bg-git-modified size-1.5 shrink-0 rounded-full" />
-        {stagedLabel(count)}
+        <Button
+          variant="ghost"
+          className="rounded-full"
+          disabled={committing}
+          onClick={onDiscard}
+          data-testid="data-discard"
+        >
+          Discard
+        </Button>
+        <Button
+          variant="secondary"
+          className="rounded-full shadow-[inset_0_0_0_1px_var(--color-hairline)]"
+          disabled={hold !== null}
+          title={committing ? undefined : (hold ?? undefined)}
+          onClick={onCommit}
+          data-testid="data-commit"
+        >
+          {committing ? "Committing…" : "Commit"}
+          <Kbd variant="plain">{commandShortcut("data.commitEdits")}</Kbd>
+        </Button>
       </span>
-      <Button
-        variant="ghost"
-        className="rounded-full"
-        disabled={committing}
-        onClick={onDiscard}
-        data-testid="data-discard"
-      >
-        Discard
-      </Button>
-      <Button
-        variant="secondary"
-        className="rounded-full shadow-[inset_0_0_0_1px_var(--color-hairline)]"
-        disabled={committing || held}
-        title={held ? "Overwrite or drop each conflict to commit" : undefined}
-        onClick={onCommit}
-        data-testid="data-commit"
-      >
-        {committing ? "Committing…" : "Commit"}
-        <Kbd variant="plain">{commandShortcut("data.commitEdits")}</Kbd>
-      </Button>
-    </span>
-  );
-};
+    ),
+  });
 
-/** A failed commit, above the footer: the code, what happened and what to do. */
+/** A failed commit, above the footer (`Footer.Staged.failed`): the code, what happened, what to do. */
 export const CommitError = ({
-  edits,
+  footer,
   keyNames,
 }: {
-  readonly edits: TabEdits;
+  readonly footer: Footer;
   readonly keyNames: ReadonlyArray<string>;
 }) => {
-  if (edits.commit.status !== "failed") return null;
-  const { error } = edits.commit;
+  const error = Footer.$is("Staged")(footer) ? footer.failed : null;
+
+  if (error === null) return null;
   const copy = commitCopy(error, keyNames);
 
   return (
