@@ -1,8 +1,8 @@
 /** What a Loop check reads on this Host: the lead branch's checkout and the Vulnerabilities. */
 import {
   type Constellation,
-  leadDismissalsOf,
   leadDismissedReading,
+  libraryLeadDismissals,
   type TaskId,
 } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
@@ -22,14 +22,14 @@ import {
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { countOpen, type CountReading, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
 
-/** The count with every Lead dismissal of the Loop beside it (ADR 0146). */
+/** The count with every Lead dismissal in the Loop's library beside it, whoever's Lead (V-412). */
 const withDismissals = (
   reading: CountReading,
   book: VulnerabilityBook,
   graph: Constellation
 ): CountReading => ({
   ...reading,
-  ...leadDismissedReading(leadDismissalsOf([...book.vulnerabilities.values()], graph.id)),
+  ...leadDismissedReading(libraryLeadDismissals([...book.vulnerabilities.values()], graph.id)),
 });
 
 const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {

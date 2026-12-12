@@ -590,6 +590,7 @@ const VULNERABILITY_MUTANTS = [
   "lead_any_credit",
   "lead_former_sweep",
   "lead_other_loop",
+  "loop_own_only",
 ];
 
 for (const mutant of VULNERABILITY_MUTANTS) {
