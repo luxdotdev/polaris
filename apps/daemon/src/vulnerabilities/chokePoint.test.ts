@@ -229,66 +229,70 @@ describe("V-366: non-pair Merge is gated against stored runningReviews and statu
 });
 
 describe("V-367: sweep_start { importPath } uses projected books in importOutcome", () => {
-  test("sweep reproduction: a sibling pair and the Lead do not see a running Round's imported Sweep id or digest", () =>
-    run(
-      Effect.gen(function* () {
-        const dir = tempDir("polaris-v367-");
-        const sarif = join(dir, "scan.sarif");
+  // An agent's import is refused on a Windows Host (import/read.ts), so there is nothing to project.
+  test.skipIf(process.platform === "win32")(
+    "sweep reproduction: a sibling pair and the Lead do not see a running Round's imported Sweep id or digest",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const dir = tempDir("polaris-v367-");
+          const sarif = join(dir, "scan.sarif");
 
-        writeFileSync(sarif, minimalSarif("sql-inj", "SQL injection in query", "src/db.ts", 10));
-        const { events, firstDispatch } = loopedReview(1);
+          writeFileSync(sarif, minimalSarif("sql-inj", "SQL injection in query", "src/db.ts", 10));
+          const { events, firstDispatch } = loopedReview(1);
 
-        yield* commit([
-          DomainEvent.cases.WorkspaceRegistered.make({
-            workspace: new Workspace({
-              id: WS,
-              path: dir,
-              name: "Repo",
-              isGitRepo: false,
-              worktreeRoot: "/tmp",
-              hidden: false,
-              registeredAt: AT,
+          yield* commit([
+            DomainEvent.cases.WorkspaceRegistered.make({
+              workspace: new Workspace({
+                id: WS,
+                path: dir,
+                name: "Repo",
+                isGitRepo: false,
+                worktreeRoot: "/tmp",
+                hidden: false,
+                registeredAt: AT,
+              }),
             }),
-          }),
-          DomainEvent.cases.SessionCreated.make({
-            session: fixtureSession(LEAD, WS, "codex", null, { cwd: dir, worktreeId: null }),
-          }),
-          DomainEvent.cases.SessionCreated.make({
-            session: fixtureSession(ONE, WS, "claude", "claude-mythos-5-2", {
-              cwd: dir,
-              worktreeId: null,
+            DomainEvent.cases.SessionCreated.make({
+              session: fixtureSession(LEAD, WS, "codex", null, { cwd: dir, worktreeId: null }),
             }),
-          }),
-          DomainEvent.cases.SessionCreated.make({
-            session: fixtureSession(TWO, WS, "claude", "claude-mythos-5-2", {
-              cwd: dir,
-              worktreeId: null,
+            DomainEvent.cases.SessionCreated.make({
+              session: fixtureSession(ONE, WS, "claude", "claude-mythos-5-2", {
+                cwd: dir,
+                worktreeId: null,
+              }),
             }),
-          }),
-          ...events.slice(0, firstDispatch),
-        ]);
+            DomainEvent.cases.SessionCreated.make({
+              session: fixtureSession(TWO, WS, "claude", "claude-mythos-5-2", {
+                cwd: dir,
+                worktreeId: null,
+              }),
+            }),
+            ...events.slice(0, firstDispatch),
+          ]);
 
-        const one = yield* toolsFor(ONE);
-        const two = yield* toolsFor(TWO);
-        const lead = yield* toolsFor(LEAD);
+          const one = yield* toolsFor(ONE);
+          const two = yield* toolsFor(TWO);
+          const lead = yield* toolsFor(LEAD);
 
-        const oneImport = yield* one("sweep_start", { importPath: "scan.sarif" });
-        const twoImport = yield* two("sweep_start", { importPath: "scan.sarif" });
-        const leadImport = yield* lead("sweep_start", { importPath: "scan.sarif" });
-        const leadAgain = yield* lead("sweep_start", { importPath: "scan.sarif" });
+          const oneImport = yield* one("sweep_start", { importPath: "scan.sarif" });
+          const twoImport = yield* two("sweep_start", { importPath: "scan.sarif" });
+          const leadImport = yield* lead("sweep_start", { importPath: "scan.sarif" });
+          const leadAgain = yield* lead("sweep_start", { importPath: "scan.sarif" });
 
-        expect(oneImport.text).toContain("Imported as Sweep S-1");
-        expect(oneImport.text).toContain("1 new, 0 found again");
-        expect(twoImport.text).toContain("Imported as Sweep S-2");
-        expect(twoImport.text).not.toContain("already");
-        expect(twoImport.text).not.toContain("S-1");
-        expect(leadImport.text).toContain("Imported as Sweep S-3");
-        expect(leadImport.text).not.toContain("already");
-        expect(leadImport.text).not.toContain("S-1");
-        expect(leadImport.text).not.toContain("S-2");
-        expect(leadAgain.text).toContain("This report was imported before as Sweep S-3");
-      })
-    ));
+          expect(oneImport.text).toContain("Imported as Sweep S-1");
+          expect(oneImport.text).toContain("1 new, 0 found again");
+          expect(twoImport.text).toContain("Imported as Sweep S-2");
+          expect(twoImport.text).not.toContain("already");
+          expect(twoImport.text).not.toContain("S-1");
+          expect(leadImport.text).toContain("Imported as Sweep S-3");
+          expect(leadImport.text).not.toContain("already");
+          expect(leadImport.text).not.toContain("S-1");
+          expect(leadImport.text).not.toContain("S-2");
+          expect(leadAgain.text).toContain("This report was imported before as Sweep S-3");
+        })
+      )
+  );
 });
 
 describe("V-372: checkHoldingBookBudgets never prints counted byte totals during a running Round", () => {

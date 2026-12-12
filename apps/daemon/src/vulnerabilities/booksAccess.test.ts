@@ -24,7 +24,7 @@ import {
   Worktree,
   WorktreeId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Result, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { worktreeIdFor } from "../engine/decider.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -278,13 +278,20 @@ test("watch with checkout: All emits part 0 with books, then Changed with delta 
         yield* finish(WT_SESSION);
 
         const rpc = yield* rpcClient;
+        const opened = yield* Deferred.make<void>();
 
         const feed = yield* rpc["vulnerabilities.watch"]({
           workspaceId: HOME,
           checkout: VulnerabilityCheckout.cases.All.make({}),
-        }).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
+        }).pipe(
+          Stream.tap(() => Deferred.succeed(opened, undefined)),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped
+        );
 
-        yield* Effect.sleep("20 millis");
+        // The removal must follow the opening Snapshot, however slow the Host is.
+        yield* Deferred.await(opened);
         yield* commit(
           DomainEvent.cases.WorktreeRemoved.make({ workspaceId: HOME, worktreeId: WT_ID })
         );
