@@ -22,7 +22,14 @@ import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
-import { clipOutline, protectedChars, TEXT_CAP } from "./statusClip.ts";
+import {
+  boundedLine,
+  clipOutline,
+  NARROW,
+  NEXT_MAX,
+  protectedChars,
+  TEXT_CAP,
+} from "./statusClip.ts";
 import {
   CallCommandId,
   CallIdempotency,
@@ -210,8 +217,6 @@ const statusJson = (result: ConstellationResult, graph: boolean) =>
 
 export { TEXT_CAP };
 
-const NARROW = "narrow it with task, openOnly or since";
-
 /**
  * The outline, the Revision line and the JSON, within `TEXT_CAP`: the graph goes first, then
  * the JSON, then the outline's clippable lines, each with a note on how to narrow the read.
@@ -236,15 +241,7 @@ const cappedBody = (
   if (view === "tasks" && (json.length > room / 2 || protectedChars(outline) > outlineRoom))
     return `${cappedBody(outline, revisionLine, result, "none", room - 120)}The JSON (${json.length} characters) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}.\n`;
 
-  const clipped = clipOutline(outline, outlineRoom);
-  const notice = `… ${clipped.cut} more lines left out to stay under ${TEXT_CAP} characters; ${NARROW}.`;
-
-  const body =
-    clipped.tail === ""
-      ? `${clipped.head}\n${notice}\n`
-      : `${clipped.head}\n${notice}\n${clipped.tail}\n`;
-
-  return `${body}${revisionLine}${json}`;
+  return `${clipOutline(outline, outlineRoom)}${revisionLine}${json}`;
 };
 
 const resultText = (
@@ -254,7 +251,7 @@ const resultText = (
   next?: string,
   revision = true
 ): McpToolResult => {
-  const nextLine = `Next: ${next ?? result.next}`;
+  const nextLine = boundedLine(`Next: ${next ?? result.next}`, NEXT_MAX);
   const revisionLine = revision ? `Revision: ${result.revision}\n` : "";
 
   return {

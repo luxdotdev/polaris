@@ -1,4 +1,4 @@
-/** V-404: status clipped to the text cap keeps every Lead-dismissal block (ENG-1623). */
+/** V-404, V-416: status clipped to the text cap keeps every Lead dismissal (ENG-1623). */
 import { expect, test } from "bun:test";
 import {
   CommandId,
@@ -8,7 +8,9 @@ import {
   type LeadDismissedEntry,
   leadDismissedReading,
   LoopReading,
+  ConstellationCommand,
   PlanOperation,
+  SetConstellationStateAction,
   type Severity,
   TaskDefinition,
   TaskId,
@@ -21,6 +23,7 @@ import { session } from "../../constellation/delivery/testing.ts";
 import { Constellations } from "../../constellation/service.ts";
 import { ConstellationOwner } from "../../constellation/runtime.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { leadDismissedLog } from "../../vulnerabilities/leadDismissed.testing.ts";
 import { McpBinding } from "../binding.ts";
 import { constellationTools } from "./index.ts";
 import { TEXT_CAP } from "./shared.ts";
@@ -33,12 +36,12 @@ const layer = () =>
 
 const binding = McpBinding.cases.Lead.make({ sessionId: LEAD, constellationId: CID });
 
-const countLoop = (id: string): ReadonlyArray<PlanOperation> => [
+const countLoop = (id: string, title = `Security loop ${id}`): ReadonlyArray<PlanOperation> => [
   PlanOperation.cases.Add.make({
     task: new TaskDefinition({
       id: TaskId.make(id),
       kind: "task",
-      title: `Security loop ${id}`,
+      title,
       brief: "",
       loop: {
         until: ExitCondition.cases.Count.make({
@@ -60,7 +63,7 @@ const countLoop = (id: string): ReadonlyArray<PlanOperation> => [
   }),
 ];
 
-const start = (operations: ReadonlyArray<PlanOperation>) =>
+const start = (operations: ReadonlyArray<PlanOperation>, name = "Phase 1") =>
   Effect.gen(function* () {
     const store = yield* EventStore;
 
@@ -87,7 +90,7 @@ const start = (operations: ReadonlyArray<PlanOperation>) =>
       CommandId.make(crypto.randomUUID()),
       C.Plan.make({
         constellationId: CID,
-        start: { workspaceId: WS, name: "Phase 1", leadSessionId: LEAD },
+        start: { workspaceId: WS, name, leadSessionId: LEAD },
         operations,
       })
     );
@@ -109,10 +112,20 @@ const entries = (
     reopened: false,
   }));
 
-/** `notes` Logbook lines, then each Loop checked and exited with its Lead dismissals, in order. */
+/** `notes` Logbook lines, then each Loop checked once and exited with its Lead dismissals. */
 const commitRun = (
   notes: number,
   loops: ReadonlyArray<readonly [string, ReadonlyArray<LeadDismissedEntry>]>
+) =>
+  commitRounds(
+    notes,
+    loops.map(([id, dismissed]) => [id, [dismissed]])
+  );
+
+/** `notes` Logbook lines, then each Loop checked once per round and exited after its last. */
+const commitRounds = (
+  notes: number,
+  loops: ReadonlyArray<readonly [string, ReadonlyArray<ReadonlyArray<LeadDismissedEntry>>]>
 ) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
@@ -135,29 +148,31 @@ const commitRun = (
               text: `Checkpoint ${i}: ${"z".repeat(140)}`,
             })
           ),
-          ...loops.flatMap(([id, dismissed]) => [
-            DomainEvent.cases.LoopChecked.make({
-              constellationId: CID,
-              revision: next(),
-              taskId: TaskId.make(id),
-              round: 1,
-              reading: LoopReading.cases.Count.make({
-                count: 0,
-                breakdown: [],
-                summary: null,
-                ...leadDismissedReading(dismissed),
-              }),
-              met: true,
-              at: AT,
-              after: null,
-              basis: { attempts: [], head: null },
-              runId: null,
-            }),
+          ...loops.flatMap(([id, rounds]) => [
+            ...rounds.map((dismissed, i) =>
+              DomainEvent.cases.LoopChecked.make({
+                constellationId: CID,
+                revision: next(),
+                taskId: TaskId.make(id),
+                round: i + 1,
+                reading: LoopReading.cases.Count.make({
+                  count: i + 1 === rounds.length ? 0 : 1,
+                  breakdown: [],
+                  summary: null,
+                  ...leadDismissedReading(dismissed),
+                }),
+                met: i + 1 === rounds.length,
+                at: AT,
+                after: null,
+                basis: { attempts: [], head: null },
+                runId: null,
+              })
+            ),
             DomainEvent.cases.LoopExited.make({
               constellationId: CID,
               revision: next(),
               taskId: TaskId.make(id),
-              round: 1,
+              round: rounds.length,
               at: AT,
             }),
           ]),
@@ -217,7 +232,7 @@ test("V-404: a later Loop's Critical dismissals survive the cap behind 14 KiB of
         for (let n = 10; n < 16; n += 1) expect(text).toContain(`V-${n} (Critical, Mitigated)`);
       }
 
-      expect(yield* status({ since })).toContain("L2: exited after round 1.");
+      expect(yield* status({ since })).toContain("L2: exited after round 1 · V-10 (Critical");
     }).pipe(Effect.provide(layer()))
   );
 });
@@ -237,20 +252,13 @@ test("V-404: two Count Loops whose dismissals together pass the cap keep every b
         const text = yield* status(input);
 
         expect(text.length).toBeLessThanOrEqual(TEXT_CAP);
-        // Every block is there, and every Critical row the blocks print.
-        expect(
-          text.match(/Dismissed by the lead, not the user \(30\):/g)?.length
-        ).toBeGreaterThanOrEqual(2);
+        // Each list prints 20 rows; every Critical one is shown, and only Lows are cut.
+        expect(text).toContain("Dismissed by the lead, not the user (40):");
 
         for (let n = 100; n < 120; n += 1) expect(text).toContain(`V-${n} (Critical, Mitigated)`);
+        expect(text).toMatch(/… and \d+ more cut to stay under 16000 characters \(\d+ Low\): /);
+        expect(text).toContain("… the lists also left out up to 10 Critical, 10 Low in one list");
       }
-
-      // Four blocks pass the cap: every Critical row is shown, no Low is, and the cut says so.
-      const changed = yield* status({ since });
-
-      expect(changed.match(/Dismissed by the lead, not the user \(30\):/g)).toHaveLength(4);
-      expect(changed).not.toContain("(Low, Mitigated)");
-      expect(changed).toContain("… and 20 more cut to stay under 16000 characters (20 Low): ");
     }).pipe(Effect.provide(layer()))
   );
 });
@@ -271,6 +279,102 @@ test("V-404: plain status keeps a later Loop's Critical dismissals behind a long
       expect(text).toContain("V-1 (Low, Mitigated)");
 
       for (let n = 10; n < 16; n += 1) expect(text).toContain(`V-${n} (Critical, Mitigated)`);
+    }).pipe(Effect.provide(layer()))
+  );
+});
+
+const complete = Effect.gen(function* () {
+  const graphs = yield* Constellations;
+
+  for (const action of [
+    SetConstellationStateAction.cases.Resume.make({}),
+    SetConstellationStateAction.cases.Complete.make({}),
+  ])
+    yield* graphs.command(
+      { kind: "session", sessionId: LEAD },
+      CommandId.make(crypto.randomUUID()),
+      ConstellationCommand.cases.SetState.make({ constellationId: CID, action })
+    );
+});
+
+const dismissedByLog = Effect.gen(function* () {
+  const store = yield* EventStore;
+
+  yield* store.commit({
+    commandId: null,
+    decide: () => Effect.succeed(leadDismissedLog(WS, CID, LEAD, ["Guarded upstream."])),
+  });
+});
+
+const NOTE = 'V-1 (High, False positive): "Guarded upstream."';
+
+test("V-416: a 15,800-character Loop Task title hides no dismissal, before or after Complete", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const since = yield* start(countLoop("L1", "X".repeat(15_800)));
+
+      yield* commitRun(0, [["L1", entries(7, 1, "critical", "Steered away.")]]);
+      yield* dismissedByLog;
+
+      for (const input of [{}, { since }]) {
+        const text = yield* status(input);
+
+        expect(text.length).toBeLessThanOrEqual(TEXT_CAP);
+        expect(text).toContain("Dismissed by the lead, not the user (1):");
+        expect(text).toContain('V-7 (Critical, Mitigated): "Steered away. 0"');
+      }
+
+      yield* complete;
+
+      for (const input of [{}, { since }]) {
+        const text = yield* status(input);
+
+        expect(text.length).toBeLessThanOrEqual(TEXT_CAP);
+        expect(text).toContain('V-7 (Critical, Mitigated): "Steered away. 0"');
+        expect(text).toContain(NOTE);
+      }
+    }).pipe(Effect.provide(layer()))
+  );
+});
+
+test("V-416: a 15,900-character Constellation name hides no dismissal and stays under the cap", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* start(countLoop("L1"), "N".repeat(15_900));
+      yield* commitRun(0, [["L1", entries(7, 1, "critical", "Steered away.")]]);
+      yield* dismissedByLog;
+      yield* complete;
+
+      for (const input of [{}, { since: 0 }]) {
+        const text = yield* status(input);
+
+        expect(text.length).toBeLessThanOrEqual(TEXT_CAP);
+        expect(text).toContain("Dismissed by the lead, not the user (2):");
+        expect(text).toContain('V-7 (Critical, Mitigated): "Steered away. 0"');
+        expect(text).toContain(NOTE);
+      }
+    }).pipe(Effect.provide(layer()))
+  );
+});
+
+test("V-416: 44 rounds of Low dismissals never push out the Critical the 45th round exits on", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* start(countLoop("L1"));
+      const lows = entries(1, 25, "low", "Low nit.");
+      const critical = entries(99, 1, "critical", "Steered away.");
+
+      yield* commitRounds(0, [
+        ["L1", [...Array.from({ length: 44 }, () => lows), [...critical, ...lows]]],
+      ]);
+
+      const text = yield* status({ since: 0 });
+
+      expect(text.length).toBeLessThanOrEqual(TEXT_CAP);
+      expect(text).toContain('V-99 (Critical, Mitigated): "Steered away. 0"');
+      expect(text).toMatch(
+        / L1: [^\n]*round 45[^\n]* · V-99 \(Critical, Mitigated\): "Steered away\. 0"/
+      );
     }).pipe(Effect.provide(layer()))
   );
 });
