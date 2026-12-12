@@ -328,6 +328,69 @@ describe("sessions under a pair's Starter chain (V-423)", () => {
   });
 });
 
+describe("V-427: the Grant paths a confined pair holds", () => {
+  const rememberTurn = Effect.flatMap(EventStore, (store) =>
+    store.commit({
+      commandId: null,
+      decide: () =>
+        Effect.succeed([
+          DomainEvent.cases.SessionGrantRemembered.make({
+            sessionId: ONE,
+            workspaceId: WS,
+            kind: "turn",
+            scope: "workspace",
+          }),
+        ]),
+    })
+  );
+
+  const send = (target: SessionId) =>
+    Command.cases.SendTurn.make({ sessionId: target, prompt: `read ${TWO}`, attachments: [] });
+
+  test.each([false, true])(
+    "SendTurn with a remembered `turn` Grant to the session it started answers as an absent one (authorized: %p)",
+    async (authorized) => {
+      const [helper, sibling, missing] = await run(
+        Effect.andThen(
+          rememberTurn,
+          Effect.all(
+            [HELPER, TWO, MISSING].map((to) => dispatchAs(agent(ONE), send(to), authorized))
+          )
+        )
+      );
+
+      expect([helper, sibling, missing]).toEqual([
+        `NotFound:${HELPER}`,
+        `NotFound:${TWO}`,
+        `NotFound:${MISSING}`,
+      ]);
+    }
+  );
+
+  test("the default `comment` Grant passes no Comment command on the sibling", async () => {
+    const authorize = (command: Command) =>
+      Effect.flatMap(Engine, (engine) =>
+        answer(engine.authorizeSessionAction(ONE, { rpc: "dispatch", command }))
+      );
+
+    const commands = (target: SessionId): ReadonlyArray<Command> => [
+      comment(target),
+      Command.cases.EditComment.make({
+        sessionId: target,
+        commentId: CommentId.make("c"),
+        body: "x",
+      }),
+      Command.cases.ResolveComment.make({ sessionId: target, commentId: CommentId.make("c") }),
+      Command.cases.ReopenComment.make({ sessionId: target, commentId: CommentId.make("c") }),
+    ];
+
+    const answers = await run(Effect.forEach(commands(TWO), authorize));
+
+    expect(answers).toEqual(commands(TWO).map(() => `NotFound:${TWO}`));
+    expect(await run(authorize(comment(STRANGER)))).toBe(`NotFound:${STRANGER}`);
+  });
+});
+
 describe("the user's own Clients while SR's pairs sweep", () => {
   test("comment on and rename the pairs' sessions as before", async () => {
     const user = clientOf(null);

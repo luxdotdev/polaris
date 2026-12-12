@@ -52,7 +52,7 @@ import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { subagentDecisionRefusal } from "./approvals/subagents.ts";
-import { loadPairConfinement } from "./pairConfinement.ts";
+import { loadPairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import { admitSessionControl } from "../sharedMemory/crossSession.ts";
 import {
   loadSubagentPairing,
@@ -698,6 +698,19 @@ const make = Effect.gen(function* () {
       )
     );
 
+  /** Before any session-input wait, so a hidden session answers as fast as an absent one. */
+  const confinedRefusal = (caller: SessionId, command: Command) =>
+    Effect.gen(function* () {
+      const refusal = pairConfinementRefusal(
+        yield* store.model,
+        caller,
+        command,
+        yield* loadPairConfinement
+      );
+
+      if (refusal !== null) return yield* refusal;
+    });
+
   const dispatch: Dispatch = (input) => {
     const reserved = reservedReceiptNamespace(input.commandId);
 
@@ -706,13 +719,17 @@ const make = Effect.gen(function* () {
         new CommandRejected({ commandId: input.commandId, reason: "This command id is reserved" })
       );
 
-    return input.subagentAction !== undefined ||
-      input.agentSessionId === undefined ||
-      input.agentAuthorized === true
-      ? dispatchAuthorized(input)
-      : grants
-          .authorize(input.agentSessionId, { rpc: "dispatch", command: input.command })
-          .pipe(Effect.flatMap(() => dispatchAuthorized(input)));
+    if (input.agentSessionId !== undefined)
+      return Effect.andThen(
+        confinedRefusal(input.agentSessionId, input.command),
+        input.subagentAction !== undefined || input.agentAuthorized === true
+          ? dispatchAuthorized(input)
+          : grants
+              .authorize(input.agentSessionId, { rpc: "dispatch", command: input.command })
+              .pipe(Effect.flatMap(() => dispatchAuthorized(input)))
+      );
+
+    return dispatchAuthorized(input);
   };
 
   const waitForResetPermit = resetStarts.withPermit(Effect.void);
