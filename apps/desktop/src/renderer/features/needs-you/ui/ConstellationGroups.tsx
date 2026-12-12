@@ -8,7 +8,6 @@ import {
   type HarnessKind,
   MessageTarget,
   ReviewAction,
-  SetConstellationStateAction,
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Button, CodeWell, PixelHandIcon, Textarea, Tile } from "@polaris/ui";
@@ -657,50 +656,6 @@ const OpenOnly = ({ group, item, now }: ItemProps) => {
   );
 };
 
-const LeadContext = ({
-  group,
-  item,
-  now,
-  act,
-  busy,
-  share,
-}: CardActionProps & { readonly share: number }) => (
-  <Card
-    kind={item.kind}
-    harness={item.entry?.session.harness ?? "claude"}
-    title="The lead is near its context limit"
-    since={item.since}
-    now={now}
-  >
-    <Meter share={share} />
-    <Actions>
-      <Button
-        size="xs"
-        disabled={busy}
-        onClick={() =>
-          void act(() =>
-            sendConstellation(
-              group.leadHostKey,
-              "constellation.set_state",
-              {
-                constellationId: group.view.constellation.id,
-                action: SetConstellationStateAction.cases.HandOver.make({
-                  summary: "",
-                  interrupt: false,
-                }),
-              },
-              "Couldn't hand over"
-            )
-          )
-        }
-      >
-        Hand over
-      </Button>
-      <span className="text-caption text-text-subtle">after its turn ends</span>
-    </Actions>
-  </Card>
-);
-
 /** One card per item, chosen by `cardOf`; its actions run one at a time. */
 const Item = (props: ItemProps) => {
   const { key } = props.item;
@@ -723,7 +678,6 @@ const Item = (props: ItemProps) => {
     Stale: () => <Stale {...props} />,
     Stalled: (card) => <Stalled {...shared} {...card} />,
     WorkerContext: (card) => <WorkerContext {...shared} {...card} />,
-    LeadContext: (card) => <LeadContext {...shared} {...card} />,
     OpenOnly: () => <OpenOnly {...props} />,
   });
 };

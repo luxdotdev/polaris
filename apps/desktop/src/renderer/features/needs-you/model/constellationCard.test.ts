@@ -158,7 +158,6 @@ const EXPECTED: Record<ConstellationItem["kind"], (c: Combination) => Tag> = {
   stale: () => "Stale",
   stalled: () => "Stalled",
   "worker-context": () => "WorkerContext",
-  "lead-context": () => "LeadContext",
 };
 
 test("07-6: every kind shows its own card, over every combination of what is known", () => {
@@ -175,7 +174,6 @@ test("07-6: every kind shows its own card, over every combination of what is kno
   const every: ReadonlyArray<Tag> = [
     "Approval",
     "Claim",
-    "LeadContext",
     "NavigatorDecision",
     "OpenOnly",
     "Question",
@@ -230,7 +228,6 @@ test("07-6: each card carries exactly what its action needs", () => {
           c.worker ? attempt.id : null
         );
       },
-      LeadContext: (l) => expect(l.share).toBe(0.25),
       OpenOnly: () => undefined,
     });
   });
