@@ -43,7 +43,6 @@ export type ConstellationCard = Data.TaggedEnum<{
     readonly start: Option.Option<{ readonly hostKey: string; readonly attemptId: AttemptId }>;
   };
   WorkerContext: { readonly share: number; readonly attempt: Option.Option<WorkerAttempt> };
-  LeadContext: { readonly share: number };
   /** It waits on you, but nothing here can act on it: the card opens the lead. */
   OpenOnly: Record<never, never>;
 }>;
@@ -131,6 +130,5 @@ export const cardOf = (item: ConstellationItem): ConstellationCard =>
         attempt: attemptOf(item),
       })
     ),
-    Match.when("lead-context", () => ConstellationCard.LeadContext({ share: item.context ?? 0 })),
     Match.exhaustive
   );

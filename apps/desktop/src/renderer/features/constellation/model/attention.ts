@@ -70,14 +70,7 @@ export const attentionItems = (
     return item === null ? [] : [item];
   });
 
-  const lead = facts.lead.contextPercent;
-
-  const leadItem: ReadonlyArray<AttentionItem> =
-    lead !== null && lead >= CONTEXT_WARN
-      ? [{ taskId: null, text: `Lead at ${lead}% context · hand over`, rank: 7 }]
-      : [];
-
-  return [...items, ...leadItem].toSorted((a, b) => a.rank - b.rank);
+  return items.toSorted((a, b) => a.rank - b.rank);
 };
 
 /** The Task after `current` among those that need you, wrapping around. */
