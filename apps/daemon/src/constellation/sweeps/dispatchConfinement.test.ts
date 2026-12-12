@@ -25,7 +25,7 @@ import { commentsOf } from "../../store/comments.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { type Actor, ConnectionActor } from "../../transport/actor.ts";
 import { session } from "../delivery/testing.ts";
-import { ONE, sweepingEvents, TWO } from "./testing.ts";
+import { ONE, SR, sweepingEvents, TWO } from "./testing.ts";
 import { pairingVisibility } from "./visibility.ts";
 
 const STRANGER = SessionId.make("stranger");
@@ -297,12 +297,12 @@ describe("sessions under a pair's Starter chain (V-423)", () => {
       })
     );
 
-    expect(sides).toEqual(["SR"]);
+    expect(sides).toEqual([SR]);
     expect(helperReads).toBe(`NotFound:${TWO}`);
     expect(errandReads).toBe("ok");
   });
 
-  test("a session the pair started can't start, comment or fork further", async () => {
+  test("a session the pair started can't start a session or comment on the sibling", async () => {
     const [started, commented] = await run(
       Effect.all([
         dispatchAs(agent(HELPER), start(SessionId.make("helper-3")), true),
@@ -322,7 +322,7 @@ describe("sessions under a pair's Starter chain (V-423)", () => {
       )
     );
 
-    expect(visibility.sides.map((side) => side.review)).toEqual(["SR"]);
+    expect(visibility.sides.map((side) => side.review)).toEqual([SR]);
     expect([ONE, TWO, STRANGER].map(visibility.hidesSession)).toEqual([true, true, true]);
     expect(visibility.hidesSession(ORPHAN)).toBe(false);
   });
