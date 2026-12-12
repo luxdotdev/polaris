@@ -150,12 +150,14 @@ export const leadAsPairRefusal = (
     return pairOf(task) !== null || pairedOf(task) !== null;
   };
 
-  const named =
-    command.tasks ?? graph.tasks.map((task) => ({ taskId: task.id, worker: undefined }));
+  // An omitted `tasks` decodes as none: every ready Task, each on `defaultWorker`.
+  const named: ReadonlyArray<{ readonly taskId: TaskId; readonly worker: WorkerPlacement | null }> =
+    command.tasks === undefined || command.tasks.length === 0
+      ? graph.tasks.map((task) => ({ taskId: task.id, worker: null }))
+      : command.tasks;
 
   const reused = named.some(
-    ({ taskId, worker }) =>
-      pairTask(taskId) && (lead(worker) || (worker === undefined && lead(command.defaultWorker)))
+    ({ taskId, worker }) => pairTask(taskId) && lead(worker ?? command.defaultWorker)
   );
 
   return reused

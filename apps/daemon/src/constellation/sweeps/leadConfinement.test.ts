@@ -242,4 +242,18 @@ describe("the Lead's own session can't be dispatched as a pair (V-422)", () => {
     expect(decision.rejection?.findings.map((f) => f.code)).toEqual(["E-SWEEP-INDEPENDENT"]);
     expect(decision.events).toEqual([]);
   });
+
+  test("dispatching every ready Task on the Lead's session is refused too", () => {
+    const decision = decide(
+      undispatched,
+      C.Dispatch.make({
+        constellationId: CID,
+        defaultWorker: WorkerPlacement.cases.Existing.make({ sessionId: LEAD }),
+      }),
+      { kind: "user" }
+    );
+
+    expect(decision.rejection?.findings.map((f) => f.code)).toEqual(["E-SWEEP-INDEPENDENT"]);
+    expect(decision.events).toEqual([]);
+  });
 });
