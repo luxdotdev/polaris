@@ -83,29 +83,27 @@
     ]
   },
   "status-open-fixed-dismissed": {
-    "hash": "8d3df0b26b874c7b",
+    "hash": "64ee9d5e03151ba5",
     "questions": [
-      "why is my vulnerability still open after i fixed it",
-      "how do i mark something a false positive",
-      "ignore a finding because it's only in tests",
-      "can i reopen a dismissed issue",
-      "a fixed issue came back as open",
-      "why can't i manually mark a fix as done",
-      "what does severity mean when sweeps disagree",
-      "agent says it proposes dismissing, what do i click"
+      "what do open fixed and dismissed mean for a security issue",
+      "why is my vulnerability still open after the fix was recorded",
+      "how do i reopen a dismissed vulnerability",
+      "can i mark a vulnerability fixed myself",
+      "why did a fixed bug come back as open",
+      "severity went up after another scan, can it go down",
+      "agent suggested dismissing as used in tests, what do i click"
     ]
   },
   "when-the-lead-dismisses": {
-    "hash": "b04fc6c0b68f5c2a",
+    "hash": "51afcaab17bf5781",
     "questions": [
-      "the agent dismissed a finding without asking me",
-      "who closed this vulnerability",
-      "can the orchestrator ignore security issues",
-      "undo a dismissal i didn't make",
-      "why does a record say dismissed by the lead",
-      "will a lead dismiss it again after i reopen it",
-      "can a lead dismiss a flaw its own sweep found",
-      "can a worker dismiss a finding"
+      "the orchestrator dismissed a security issue without asking me",
+      "when is the lead allowed to dismiss vulnerabilities",
+      "why was the lead's dismissal refused",
+      "lead can't dismiss while constellation is paused",
+      "undo a dismissal the lead made",
+      "does a subagent of the lead get to dismiss",
+      "dismissed by the lead shows as mine on older app"
     ]
   },
   "when-a-re-check-counts": {
@@ -119,28 +117,27 @@
     ]
   },
   "what-an-agents-work-looks-like-in-the-conversation": {
-    "hash": "1710bb7f7ea91f74",
+    "hash": "746a109818b86fd9",
     "questions": [
-      "what does recorded V-12 mean in chat",
-      "what are the cards the agent shows",
-      "see the raw input of a security tool call",
-      "jump from chat card to the vulnerability",
-      "what does fix didn't hold mean",
-      "what does ran vulnerability dismiss mean in chat",
-      "how do i know what the agent actually checked"
+      "what do the security cards in the chat mean",
+      "'open until confirmed' on recorded a fix card",
+      "see the raw input of a vulnerability tool call",
+      "jump from the chat to the vulnerability record",
+      "what does 'stays dismissed' mean on the card",
+      "ran vulnerability dismiss row in conversation"
     ]
   },
   "import-sarif-and-codex-security-results": {
-    "hash": "464cbfd5c90c7adc",
+    "hash": "ecee6f3514283c33",
     "questions": [
       "import semgrep results",
       "load a codeql sarif file into polaris",
-      "bring codex security scan findings in",
-      "scanner stopped flagging it but issue still open",
-      "how is severity picked from a sarif report",
-      "importing the same scan twice creates duplicates?",
-      "sarif import says file not found symlink",
-      "suppressed results in my scanner report what happens"
+      "how is severity mapped from sarif security-severity",
+      "import codex security scan findings.json",
+      "why didn't re-running the scanner mark the bug fixed",
+      "imported report again but nothing changed",
+      "sarif file behind a symlink not found",
+      "suppressed results in my sarif became dismissal proposals"
     ]
   },
   "import-limits": {
@@ -154,39 +151,39 @@
     ]
   },
   "paired-sweeps-in-a-constellation": {
-    "hash": "932419d16eaad81d",
+    "hash": "3a3a95060e72bc3e",
     "questions": [
-      "run security scans with two different models",
-      "compare findings across agents",
-      "why can't the workers see each other's results",
-      "why can't the lead see findings while paired sweeps run",
-      "same bug found by two scans counted twice",
-      "flaw found by only one reviewer",
-      "when do i see all the results"
+      "get a second model to scan for security bugs independently",
+      "compare what claude and codex found in a security review",
+      "why can't the lead see the scan results while the round runs",
+      "same flaw found by both scanners, is it two records",
+      "why can't my scanning worker start a new session",
+      "sessions missing from the feed during a paired review",
+      "only one of the models found this bug, is that bad"
     ]
   },
   "agents-across-checkouts": {
-    "hash": "726466955f0475be",
+    "hash": "a63cc3ac00e572a1",
     "questions": [
-      "can an agent see findings in another worktree",
-      "agent fixes a bug found in a different branch",
-      "why does the agent say unknown id for a vulnerability",
-      "read findings of a removed worktree",
-      "what can an agent do to records outside its own folder",
-      "why can't paired-sweep workers see other pairs' findings",
-      "how do old worktree findings get closed"
+      "can an agent see vulnerabilities from another worktree",
+      "list security issues across all checkouts",
+      "record a fix on a vulnerability in a different worktree",
+      "worktree was deleted, how do its vulnerabilities get closed",
+      "what does checkout S-12 mean in the vulnerabilities tool",
+      "why does a paired sweep worker see an id as missing"
     ]
   },
   "limits": {
-    "hash": "d8ef8ba41b84119f",
+    "hash": "5afafe02014fcf0a",
     "questions": [
-      "add a vulnerability manually",
-      "can i import a report from the desktop app",
-      "why is no import button",
-      "does changing the model mid-sweep change the result",
-      "sweeps from my other machine are missing",
-      "can a lead wrongly close a real flaw",
-      "can a review worker read another pair's files"
+      "can i add a vulnerability by hand",
+      "no import button in the desktop app",
+      "changed model mid sweep but the sweep kept the old one",
+      "max length of a sweep scope",
+      "sweep finish refused because the book is too big",
+      "vulnerabilities from my other machine don't show up",
+      "can a scanning worker still read the other worker's files on disk",
+      "risk of the lead dismissing a real flaw"
     ]
   },
   "related-pages": {

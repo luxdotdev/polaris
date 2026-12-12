@@ -184,7 +184,7 @@ These tools have their own views in the app. The agent uses them when you ask:
 
 ## Sweep for vulnerabilities
 
-Ask, for example: "Sweep apps/api for security flaws." The agent starts a sweep, records each vulnerability with its severity, its location and its evidence, and finishes with what it checked and what it did not. A flaw that is already recorded is credited to the existing record. The agent can also import a SARIF or Codex Security report: "Import the Semgrep results." A fix stays open until a later sweep, on a different harness or model, no longer finds it. An agent can read the vulnerabilities of any checkout and record a fix or propose a dismissal on one. You dismiss, and so does a constellation's lead for records found by a sweep attributed to that constellation (never a sweep run by the lead's own session); you can reopen those. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+Ask, for example: "Sweep apps/api for security flaws." The agent starts a sweep, records each vulnerability with its severity, its location and its evidence, and finishes with what it checked and what it did not. A flaw that is already recorded is credited to the existing record. The agent can also import a SARIF or Codex Security report: "Import the Semgrep results." A fix stays open until a later sweep, on a different harness or model, no longer finds it. An agent can read the vulnerabilities of any checkout and record a fix or propose a dismissal on one. You dismiss, and so does a constellation's lead for records first found by a sweep attributed to that constellation (never a sweep run by a session that is or was its lead); you can reopen those. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
 
 ## Check what anyone can reach
 

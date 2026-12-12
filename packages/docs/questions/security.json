@@ -9,16 +9,16 @@
     ]
   },
   "the-defensive-loop": {
-    "hash": "e78f02bdddd5ed7e",
+    "hash": "6e0b34c4b9cf84c2",
     "questions": [
-      "how do i find security problems in my project",
-      "what is the workflow for fixing security issues",
-      "why is my fixed vulnerability not marked fixed",
-      "who verifies that a security fix really worked",
-      "can the same model that wrote the fix check it",
-      "how do i check which api routes need login",
-      "who can dismiss a security finding",
-      "how to keep fixing until no serious bugs remain"
+      "how do i do security work in polaris end to end",
+      "find and fix security bugs with agents",
+      "why does a vulnerability stay open after the agent fixed it",
+      "verify a security fix with a different model",
+      "can the same model that fixed it confirm the fix",
+      "who can dismiss a security issue",
+      "keep fixing until no high severity flaws are left",
+      "check which routes answer without login"
     ]
   },
   "gated-security-models": {

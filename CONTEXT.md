@@ -408,7 +408,7 @@ _Avoid_: Folder, scope, bucket
 The book of a Worktree that no longer exists. It stays listed under the Constellation and branch it last had, marked removed (or replaced when the path now holds another Worktree), and is never folded into the Workspace directory's book. Its records leave Open only by a dismissal or a Loop's later Sweep.
 
 **Lead's dismissal**:
-A dismissal of a Vulnerability by a Constellation's Lead without the user, only for a record found by a Sweep attributed to that Constellation (never a Sweep run by the Lead's own session), with a reason and a note. On a current Client it is shown as the Lead's, never as the user's (an older Client shows `by: Client`), and it is listed in the Loop's exit report and the Constellation's completion. The user can reopen it, and no Lead dismisses that record again.
+A dismissal of a Vulnerability by a Constellation's Lead without the user, with a reason and a note, only for an Open record whose first Sweep, and the first Sweep of every record merged into it, the Daemon attributes to that Constellation (never a Sweep run by a session that is or was its Lead); a later re-find or a merge gives no authority. The Lead must call from its own top-level Turn on a Harness the Daemon can verify (Claude Code, Codex, OpenCode), and its Constellation must not be paused. On a current Client it is shown as the Lead's, never as the user's (an older Client shows `by: Client`), and it is listed in the Loop's exit report and the Constellation's completion. The user can reopen it, and no Lead dismisses that record again.
 _Avoid_: Auto-dismissal, approval (only the user approves)
 
 **Proved**:

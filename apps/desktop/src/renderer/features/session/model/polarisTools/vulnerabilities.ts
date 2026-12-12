@@ -243,7 +243,7 @@ const dismissalHead = (
     ["Proposing dismissing", "Proposed dismissing", "propose dismissing"],
     subject,
     [...marks, ...(reason === undefined ? [] : [{ text: `· ${DISMISSAL_REASON_LABELS[reason]}` }])],
-    "you decide"
+    "you or the lead decides"
   );
 };
 

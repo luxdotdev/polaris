@@ -456,16 +456,16 @@
     ]
   },
   "track-vulnerabilities": {
-    "hash": "20114375551b48b7",
+    "hash": "422c045cb1f58191",
     "questions": [
+      "error codes for the vulnerability tools",
       "what does E-NO-SWEEP mean",
-      "what does E-WRITE-UNAVAILABLE mean",
-      "E-OTHER-CHECKOUT meaning",
-      "what do the severity levels mean",
-      "why do I get E-NOT-READY",
-      "what is a vulnerability id format",
-      "error when merging a vulnerability into itself",
-      "E-UNKNOWN but the record exists"
+      "got E-WRITE-UNAVAILABLE when recording a fix",
+      "can an agent update a security record in a different worktree",
+      "what severity levels can an agent give a flaw",
+      "E-LEAD-SCOPE error when dismissing",
+      "why does my agent get E-CHECKOUT-UNSUPPORTED in a review",
+      "vulnerability id format V- and S-"
     ]
   },
   "sweep_start": {
@@ -495,13 +495,14 @@
     ]
   },
   "sweep_finish": {
-    "hash": "a92ec3d89928a072",
+    "hash": "5afcc25897d65736",
     "questions": [
-      "how do I report what a security check skipped?",
-      "what goes in clean and notChecked when finishing a sweep?",
-      "how do I confirm an earlier security fix is no longer present?",
-      "why did noLongerFinds leave a flaw open?",
-      "must the fix be recorded before a verification sweep starts?"
+      "how does an agent end a security scan",
+      "report what the agent checked and what it skipped",
+      "mark old issues as no longer found at the end of a scan",
+      "why did noLongerFinds not mark the bug fixed",
+      "limit on clean and notChecked entries",
+      "sweep finish fails with E-UNKNOWN for a record in another checkout"
     ]
   },
   "vulnerabilities": {
@@ -518,16 +519,16 @@
     ]
   },
   "vulnerability_dismiss": {
-    "hash": "e5103132924c798c",
+    "hash": "2ca6be602c6d54b6",
     "questions": [
-      "how can the lead close a finding",
-      "what is E-LEAD-ONLY",
-      "E-LEAD-SCOPE error",
-      "why can't the lead dismiss this record",
-      "E-USER-REOPENED meaning",
-      "is a note needed to dismiss",
-      "who does the dismissal show as",
-      "can a worker use vulnerability_dismiss"
+      "can the orchestrating agent dismiss a security issue without me",
+      "reasons allowed when dismissing a vulnerability",
+      "E-LEAD-ONLY when the lead tries to dismiss",
+      "why can't the lead dismiss a record from another constellation",
+      "dismiss fails with E-NOTE-REQUIRED",
+      "E-START-FIRST on codex session",
+      "does a subagent of the lead get to dismiss vulnerabilities",
+      "what happens if i reopened it and the lead dismisses again"
     ]
   },
   "constellation-lead-tools": {
@@ -746,14 +747,16 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "1134cecb18215050",
+    "hash": "7f3b8a26cfbb9d21",
     "questions": [
-      "run two models to security review the same code independently",
-      "why did a security worker get E-SWEEP-INDEPENDENT",
-      "what tools are blocked during paired sweeps",
-      "can two sweep workers share a worktree or session",
-      "how to declare a paired sweep review task in plan",
-      "E-SWEEP-PAIR or E-SWEEP-PAIRS error"
+      "have two different models scan the same code independently",
+      "set up a security review with claude and codex side by side",
+      "E-SWEEP-PAIRS error in plan",
+      "why can't my scanning worker see the other worker's results",
+      "E-SWEEP-WORKTREE on dispatch",
+      "how many models can sweep one scope at once",
+      "worker gets E-DATA-DENIED during a paired review",
+      "can a pair worker message the other sessions"
     ]
   },
   "inspector": {

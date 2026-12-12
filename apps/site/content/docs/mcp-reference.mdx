@@ -698,31 +698,32 @@ Sweeps, new records, proof, suggested fixes, commits, merges and `known` write i
 - A vulnerability id is `V-<n>`, and a sweep id is `S-<n>`.
 - Severity is `critical`, `high`, `medium` or `low`. Critical means anyone, without signing in, takes control. Low means a hardening gap.
 - Without a `requestId`, a call repeats an identical one only inside the same sweep. The same scope or the same flaw in a later sweep acts again.
-- Each tool fails with `E-NOT-READY` when the host does not run Vulnerabilities, `E-NOT-FOUND` when the host lacks the named session or workspace, and `E-STORE` when a record could not be saved or read back.
+- Each tool fails with `E-NOT-READY` when the host does not run Vulnerabilities, `E-NOT-FOUND` when the calling session or its workspace is not on this host (these tools return it, not `E-SESSION`), `E-CHECKOUT-UNSUPPORTED` from a review checkout or an unidentified one, `E-INPUT` when the input doesn't fit the schema, and `E-STORE` when a record could not be saved or read back.
 
 | Code | Meaning |
 | --- | --- |
 | `E-NO-SWEEP` | The session has no sweep running. Call `sweep_start` first. |
 | `E-SWEEP-RUNNING` | The session's sweep is still running. Finish it first. |
-| `E-SWEEP-ABANDONED` | The running sweep was started for a pair that this session no longer works. `sweep_start` closes it and starts a new one. |
+| `E-SWEEP-ABANDONED` | The running sweep was started for a pair that this session no longer works, or before the session became a pair; `sweep_start` closes it and starts a new one. When another session has taken over the pair, `sweep_start` itself fails with this code: use the session now assigned to the pair. |
 | `E-UNKNOWN` | No vulnerability or sweep by that id that the caller can read. It names the checkout that holds one only when the caller may read that checkout. |
 | `E-CHECKOUT-UNKNOWN` | No checkout of this workspace holds the named sweep handle. |
 | `E-CHECKOUT-UNSUPPORTED` | The session runs in a review checkout or an unidentified checkout, which cannot use the vulnerability tools. |
 | `E-OTHER-CHECKOUT` | The record is in another checkout, where only `fix` and `proposeDismissal` are accepted from `vulnerability_record`. |
 | `E-NOT-OPEN` | The action needs an open vulnerability. |
-| `E-EMPTY` | An update with nothing to change. |
+| `E-EMPTY` | An update with nothing to change (an empty `proof` or `commits` counts as nothing). |
 | `E-CONTRADICTION` | `noLongerFinds` names a vulnerability that this sweep found. |
-| `E-FIXED`, `E-USER-ONLY` | A merge would reopen a fixed vulnerability that no later sweep found, or would undo a dismissal (yours or a lead's). |
+| `E-FIXED`, `E-USER-ONLY` | A merge would reopen a fixed vulnerability that no later sweep found, or would undo the user's or a lead's dismissal. An agent never merges a record a lead dismissed, even when nothing would change status. |
 | `E-MERGED`, `E-SAME` | The vulnerability was already merged, or merges into itself. |
-| `E-SWEEP-INDEPENDENT` | Blocked by running paired sweeps: a pair's record in a running review, a confined paired-sweep worker (or its subagent) passing `checkout` to `vulnerabilities`, or a lead dismissing a record under a running review. See [Paired sweeps](#paired-sweeps). |
-| `E-WRITE-UNAVAILABLE` | The change could not be applied (for example, a running round's unpublished review, confirmation or merge conflicts with what the caller sees); nothing was recorded. |
-| `E-LEAD-ONLY` | Only the lead of an open constellation dismisses a vulnerability on its own. |
-| `E-LEAD-SCOPE` | No sweep attributed to the caller's open constellation in this workspace found the record, or the constellations it leads are in another workspace. |
+| `E-SWEEP-INDEPENDENT` | Blocked by running paired sweeps: changing or merging a record a running review's pairs found; any merge by a pair (or a subagent under one) while its review runs; a confined pair passing `checkout` to `vulnerabilities`; any `vulnerability_dismiss` from a confined pair, whatever the id; or a lead dismissing a record under a running review. See [Paired sweeps](#paired-sweeps). |
+| `E-WRITE-UNAVAILABLE` | The change could not be applied because the stored record differs from what the caller sees (for example, a running round's unpublished re-find, confirmation or merge); nothing was recorded. It names nothing hidden. Every agent command is decided from the caller's own view, and this is the one refusal when the stored record differs. |
+| `E-LEAD-ONLY` | Only the lead of an open, unpaused constellation dismisses on its own, from its own top-level turn. Also returned when the call came from a harness subagent, when the daemon couldn't confirm the call's origin, or on a harness it can't check (it checks Claude Code, Codex and OpenCode). |
+| `E-LEAD-SCOPE` | The record, or one merged into it, was not first found by a sweep attributed to the caller's constellation; it is credited to two open constellations the caller leads; a loop of another open constellation counts it; or the constellations it leads are in another workspace. |
 | `E-USER-REOPENED` | The user reopened the record; only the user dismisses it now. |
 | `E-NOTE-REQUIRED` | A lead's dismissal needs a non-blank note. |
-| `E-TOO-LARGE` | A checkout's book holding the record would grow past the 8 MiB limit. |
-| `E-IMPORT` | The report could not be read or imported. |
-| `E-NOT-FOUND` | The host does not have the named session or workspace. |
+| `E-TOO-LARGE` | The workspace's list, or a checkout's book holding the record, would grow past 8 MiB; or `sweep_finish`'s `clean` or `notChecked` totals over 8,000 characters. A bare `sweep_finish` (empty `clean` and `notChecked`, no `noLongerFinds`) always ends the sweep. |
+| `E-IMPORT` | The report could not be read or imported, a field passes its limit, or the import would pass 8 MiB. |
+| `E-NOT-FOUND` | The calling session or its workspace is not on this host. |
+| `E-START-FIRST` | `vulnerability_dismiss` preloaded on a Codex plain session before `plan` starts a constellation. |
 
 ### `sweep_start`
 
@@ -790,8 +791,8 @@ Ends the running sweep and records its coverage.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `clean` | up to 200 strings | yes | What the agent checked and found nothing in: paths, services or areas. |
-| `notChecked` | up to 200 strings | yes | What in the scope it did not check. |
+| `clean` | up to 200 strings of 500 characters, 8,000 in all | yes | What the agent checked and found nothing in: paths, services or areas. |
+| `notChecked` | up to 200 strings of 500 characters, 8,000 in all | yes | What in the scope it did not check. |
 | `noLongerFinds` | up to 200 vulnerability ids | no | Earlier open vulnerabilities in the scope that it looked for and no longer finds. |
 | `requestId` | string | no | |
 
@@ -814,7 +815,7 @@ With `id` or `sweep` and no `checkout`, the lookup spans the workspace and the a
 
 ### `vulnerability_dismiss`
 
-Offered on a lead's binding, and preloaded on Codex plain sessions (where it fails with `E-START-FIRST` and a `Refused` view until `plan` starts a constellation). The daemon checks, inside the commit, that the caller is the lead of an open constellation in this workspace on this host, and that at least one sweep attributed to that constellation found the record. A sweep run by the lead's own session never grants authority; explicit `pairing` or `loopOrigin` stamps decide without falling back to an attempt. No input names a constellation.
+Offered on a lead's binding, and preloaded on Codex plain sessions (where it fails with `E-START-FIRST` and a `Refused` view until `plan` starts a constellation). The daemon checks, inside the commit, that the caller is the lead of an open, unpaused constellation in this workspace on this host, and that the record, and every record merged into it, was first found by a sweep attributed to that constellation. A later re-find or a merge grants nothing, and a sweep run by a session that is or was its lead never counts; explicit `pairing` or `loopOrigin` stamps decide without falling back to an attempt. No input names a constellation.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -825,7 +826,7 @@ Offered on a lead's binding, and preloaded on Codex plain sessions (where it fai
 
 - The dismissal is stamped with the lead's session, harness, model, constellation, and `proposedBy` (the session whose proposal stood then, if any), and shows as the lead's, not the user's (an older client shows it as the user's).
 - Retrying a dismissal after the user has reopened the record returns a non-error answer saying the dismissal was recorded and the user has reopened it since.
-- Errors: `E-LEAD-ONLY` (the caller is not an open constellation's lead), `E-LEAD-SCOPE` (no sweep of its constellation found it, or the constellations it leads are in another workspace), `E-USER-REOPENED` (the user reopened it, so only the user dismisses it), `E-NOT-OPEN`, `E-NOTE-REQUIRED`, `E-UNKNOWN` (missing or only held by a running round), `E-SWEEP-INDEPENDENT` (under a running paired-sweeps review), `E-WRITE-UNAVAILABLE` (the stored row is under a running round's unpublished review, confirmation or merge), `E-TOO-LARGE` (a holding book past 8 MiB), `E-START-FIRST` (preloaded on a plain session before `plan`), `E-NOT-READY`, `E-NOT-FOUND`, `E-STORE`.
+- Errors: `E-LEAD-ONLY` (the caller is not an open constellation's lead, the constellation is paused, or the call didn't come from the lead's own top-level turn on Claude Code, Codex or OpenCode), `E-LEAD-SCOPE` (its constellation's sweeps didn't find it first, it is credited to two open constellations the caller leads, another open constellation's loop counts it, or the constellations it leads are in another workspace), `E-USER-REOPENED` (the user reopened it, so only the user dismisses it), `E-NOT-OPEN`, `E-NOTE-REQUIRED`, `E-UNKNOWN` (missing or only held by a running round), `E-SWEEP-INDEPENDENT` (the caller is a confined pair, whatever the id, or the record is under a running paired-sweeps review), `E-WRITE-UNAVAILABLE` (the stored row is under a running round's unpublished review, confirmation or merge), `E-TOO-LARGE` (a holding book past 8 MiB), `E-START-FIRST` (preloaded on a plain session before `plan`), `E-INPUT`, `E-CHECKOUT-UNSUPPORTED`, `E-NOT-READY`, `E-NOT-FOUND`, `E-STORE`.
 
 ## Constellation lead tools
 
@@ -1121,7 +1122,8 @@ While the review task runs, a pair's worker works alone. It sees nothing that on
 | Tool | What the worker gets |
 | --- | --- |
 | `vulnerabilities`, `sweep_start`, `vulnerability_record` | Only what it may see. Records only a sibling pair found are left out. |
-| `vulnerability_record { id, … }` | `E-SWEEP-INDEPENDENT` on a vulnerability that another pair found alone, and on any merge of one that the running pairs found. |
+| `vulnerability_record { id, … }` | `E-SWEEP-INDEPENDENT` on a vulnerability that the running pairs found, and on every merge it asks for while its review runs, whatever the ids. |
+| `vulnerability_dismiss` | `E-SWEEP-INDEPENDENT`, whatever the id. |
 | `search_history`, `read_history`, `sessions` | Its own session and its pair's earlier ones. Naming another session is `E-SWEEP-INDEPENDENT`. |
 | `session_control` | Refused with `E-SESSION-ACTION`: it cannot start, message or stop another session. |
 | `origins` | Counts the other sessions that wrote the lines, without their turns. |
