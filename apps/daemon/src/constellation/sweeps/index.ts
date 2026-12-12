@@ -41,6 +41,8 @@ export {
 
 export { CrossBookAccess, crossBookAccess, visibilitySession } from "./crossBook.ts";
 
+export { CONFINED_REJECTION, confinedEntry } from "./confinedEntry.ts";
+
 export {
   type Contribution,
   type ConstellationRecords,
