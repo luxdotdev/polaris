@@ -22,7 +22,7 @@ import { LEAD, WS } from "../engine/constellation.testing.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { draft, v } from "./decider.testing.ts";
 import { fingerprintsOf } from "./fingerprint.ts";
-import { commit, run, seeded } from "./runningRound.testing.ts";
+import { commit, legacyPairMerge, run, seeded } from "./runningRound.testing.ts";
 import { as, finish, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
@@ -130,7 +130,7 @@ test("(c) a running Round's unpublished merge is not followed: the Lead dismisse
   run(
     Effect.gen(function* () {
       yield* roundTwo(true);
-      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+      yield* legacyPairMerge(ONE, v(2), v(1));
 
       const { text, stored } = yield* leadDismisses(2);
 
@@ -208,7 +208,7 @@ test("a running Round's unpublished merge of the Lead's record into another is n
   run(
     Effect.gen(function* () {
       yield* roundTwo(true);
-      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
+      yield* legacyPairMerge(ONE, v(1), v(2));
 
       const { text, stored } = yield* leadDismisses(1);
 
@@ -222,7 +222,7 @@ test("V-355: a running Round's unpublished merge of an older record into the Lea
   run(
     Effect.gen(function* () {
       yield* roundTwo(true);
-      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+      yield* legacyPairMerge(ONE, v(2), v(1));
 
       const { text, stored } = yield* leadDismisses(1);
 
@@ -290,7 +290,7 @@ test("V-375 (a): a running Round merging a Critical/Proved outsider record into 
       yield* finish(OUTSIDER);
       yield* rest;
 
-      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+      yield* legacyPairMerge(ONE, v(2), v(1));
 
       const { text, stored } = yield* leadDismisses(1);
 
@@ -327,7 +327,7 @@ test.each([
         }
 
         // Running Round 2 merges V-1 and V-2 (unpublished to the Lead).
-        yield* as(ONE, VulnerabilityCommand.Merge({ from: v(from), into: v(into) }));
+        yield* legacyPairMerge(ONE, v(from), v(into));
 
         if (reopenAfterMerge) {
           yield* userCommand(

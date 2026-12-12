@@ -1,6 +1,13 @@
 /** A Loop of paired Sweeps with its Lead in the Workspace directory, for running-Round tests. */
-import { DomainEvent, type SessionId, Workspace, Worktree } from "@polaris/protocol";
+import {
+  DomainEvent,
+  type SessionId,
+  type VulnerabilityId,
+  Workspace,
+  Worktree,
+} from "@polaris/protocol";
 import { Effect, Result, Schema } from "effect";
+import { pairedSweeps } from "../constellation/sweeps/index.ts";
 import { loopedReview } from "../constellation/sweeps/loop.testing.ts";
 import { ONE, TWO, SR1 } from "../constellation/sweeps/testing.ts";
 import { AT as LOOP_AT, draft, LEAD, WS } from "../engine/constellation.testing.ts";
@@ -15,6 +22,28 @@ export const commit = (events: ReadonlyArray<DomainEvent>) =>
   EventStore.use((store) =>
     store.commit({ commandId: null, decide: () => Effect.succeed(events) })
   );
+
+/**
+ * A running pair's merge as an older Daemon committed it, stamped with the pair's pairing;
+ * this Daemon refuses a running pair's merge (V-407), so only a log holds one.
+ */
+export const legacyPairMerge = (session: SessionId, from: VulnerabilityId, into: VulnerabilityId) =>
+  Effect.gen(function* () {
+    const { pairing } = pairedSweeps(yield* EventStore.use((store) => store.model), session);
+
+    if (pairing === null) return yield* Effect.die(`${session} is not a running pair`);
+
+    yield* commit([
+      DomainEvent.cases.VulnerabilitiesMerged.make({
+        workspaceId: WS,
+        from,
+        into,
+        reopens: false,
+        sessionId: session,
+        pairing,
+      }),
+    ]);
+  });
 
 /** A pair's session in its Round-1 Worktree, or in the Workspace directory when `at` is null. */
 export const pairSession = (id: SessionId, worktree: string | null) => {

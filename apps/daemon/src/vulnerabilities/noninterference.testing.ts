@@ -38,6 +38,7 @@ import type { ConstellationRecord } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { v } from "./decider.testing.ts";
+import { legacyPairMerge } from "./runningRound.testing.ts";
 import { AT, finish, fix, fixtureSession, layerAt, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
@@ -46,6 +47,7 @@ export type ObserverRole =
   | "lead"
   | "lead-and-pair"
   | "other-review-pair"
+  | "sibling-pair"
   | "unfollowable-subagent";
 
 export type HiddenAction =
@@ -286,6 +288,8 @@ const observerSessionOf = (role: ObserverRole): SessionId => {
       return B1;
     case "other-review-pair":
       return B1;
+    case "sibling-pair":
+      return A2;
     case "unfollowable-subagent":
       return ORPHAN;
   }
@@ -363,10 +367,8 @@ const applyHiddenAction = (
         started[action.actor] = false;
         break;
       case "merge":
-        yield* tool("vulnerability_record", {
-          id: `V-${action.from}`,
-          duplicateOf: `V-${action.into}`,
-        });
+        // A running pair's merge is refused (V-407), so only an older Daemon's log holds one.
+        yield* legacyPairMerge(action.actor === "one" ? A1 : A2, v(action.from), v(action.into));
         break;
       case "import-same":
         yield* tool("sweep_start", { importPath: "same.sarif" });

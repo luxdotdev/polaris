@@ -15,11 +15,15 @@
  * 2. Sibling pairs of the same running review: excluded where ADR 0129 explicitly defines blind
  *    fingerprint matching (`firstFingerprints`) and shared Fixed status on earlier-Round records.
  * 3. Shared stored-row conflict gate (`E-WRITE-UNAVAILABLE`): on `vulnerability_dismiss` and
- *    every agent `merge` (a running pair's too, V-407), when the running Round re-found,
+ *    every non-pair agent `merge`, and on a re-find, update or `noLongerFinds` naming a record
+ *    a hidden (legacy-log) merge moved (V-414, `requireSameId`), when the running Round re-found,
  *    confirmed or merged a target record so the authoritative stored row diverged, World B
  *    refuses with the exact generic `E-WRITE-UNAVAILABLE` (naming nothing hidden) and mutates
  *    nothing; the property asserts that exact generic refusal and stops comparing subsequent
- *    state-dependent steps. Every merge either world answers as applied is in its stored book.
+ *    state-dependent steps.
+ * 4. Every merge either world answers as applied is in its stored book; a running pair's merge
+ *    (`sibling-pair` included) is never applied and answers one fixed refusal (V-407, V-411);
+ *    no write answered as applied lands on a record other than the one it named (V-414).
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -28,6 +32,8 @@ import { join } from "node:path";
 import { gen, property, type Gen } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { VulnerabilityToolView } from "@polaris/protocol";
+import { Effect } from "effect";
+import { pairMergeRefused } from "./decider.ts";
 import { writeUnavailable } from "./refusals.ts";
 import {
   type HiddenAction,
@@ -189,6 +195,7 @@ const roleGen = gen.constantFrom<ObserverRole>(
   "lead",
   "lead-and-pair",
   "other-review-pair",
+  "sibling-pair",
   "unfollowable-subagent"
 );
 
@@ -236,6 +243,67 @@ const expectMergeStored = (world: WorldRun, step: number, from: string) => {
   expect(world.stored.get(into)?.merged, `merge at step ${step} stored`).toContain(from);
 };
 
+/** The exact text every running pair's merge answers (V-411): its own error, no record named. */
+const PAIR_REFUSAL = Effect.runSync(Effect.flip(pairMergeRefused()));
+
+const PAIR_ROLES = new Set<ObserverRole>([
+  "lead-and-pair",
+  "other-review-pair",
+  "sibling-pair",
+  "unfollowable-subagent",
+]);
+
+const expectPairMergeRefused = (world: WorldRun, step: number) => {
+  const answer = world.answers[step]!;
+
+  expect(answer.isError, `pair merge at step ${step} applied`).toBe(true);
+  expect(answer.text, `pair merge at step ${step}`).toBe(
+    `${PAIR_REFUSAL.code}: ${PAIR_REFUSAL.message}\nFix: ${PAIR_REFUSAL.fix}`
+  );
+};
+
+/** The published records a write names; fresh and hidden probes are left to the equality check. */
+const PUBLISHED_TARGETS: ReadonlyArray<unknown> = [1, 2, 3, 4, 5];
+
+const namedRecords = (action: ObserverAction): ReadonlyArray<string> => {
+  const target =
+    action.kind === "record-known" || action.kind === "update"
+      ? action.target
+      : action.kind === "sweep-finish"
+        ? action.noLonger
+        : null;
+
+  return PUBLISHED_TARGETS.includes(target) ? [`V-${String(target)}`] : [];
+};
+
+/**
+ * V-414: a write answered as applied lands on the record it named, so that record is still its
+ * own survivor unless the observer itself merged it away with an applied merge.
+ */
+const expectWritesLandOnNamed = (world: WorldRun, actions: ReadonlyArray<ObserverAction>) => {
+  const mergedAwayByObserver = new Set(
+    actions.flatMap((action, i) =>
+      action.kind === "merge" && world.answers[i]?.isError === false ? [`V-${action.from}`] : []
+    )
+  );
+
+  actions.forEach((action, i) => {
+    if (world.answers[i]?.isError !== false) return;
+
+    for (const id of namedRecords(action))
+      if (!mergedAwayByObserver.has(id))
+        expect(world.stored.get(id)?.mergedInto ?? null, `write at step ${i} on ${id}`).toBeNull();
+  });
+};
+
+const STORED_GATED = new Set<ObserverAction["kind"]>([
+  "lead-dismiss",
+  "merge",
+  "record-known",
+  "update",
+  "sweep-finish",
+]);
+
 const RUNS = pbtRuns(12);
 
 propTest(
@@ -253,11 +321,19 @@ propTest(
         runWorld(dir, role, hidden, actions),
       ]);
 
-      for (const world of [worldA, worldB])
+      for (const world of [worldA, worldB]) {
         actions.forEach((action, i) => {
-          if (action.kind === "merge" && world.answers[i]?.isError === false)
+          if (action.kind !== "merge") return;
+
+          if (PAIR_ROLES.has(role)) expectPairMergeRefused(world, i);
+          else if (world.answers[i]?.isError === false)
             expectMergeStored(world, i, `V-${action.from}`);
         });
+        expectWritesLandOnNamed(world, actions);
+      }
+
+      // ADR 0129: a sibling pair blind-matches and shares Fixed status, so only the above holds.
+      if (role === "sibling-pair") return;
 
       const norm = new IdNormalizer(worldA.probeV, worldA.probeS, worldB.probeV, worldB.probeS);
 
@@ -278,13 +354,8 @@ propTest(
           break;
         }
 
-        // Shared stored-row gate exclusion on lead-dismiss and merge only: must be exact generic refusal.
-        if (
-          (action.kind === "lead-dismiss" || action.kind === "merge") &&
-          !a.isError &&
-          isGenericWriteUnavailable(b)
-        )
-          break;
+        // Shared stored-row gate exclusion on the gated writes only: must be exact generic refusal.
+        if (STORED_GATED.has(action.kind) && !a.isError && isGenericWriteUnavailable(b)) break;
 
         norm.register(a.text, b.text, action);
         const normA = norm.normalize("a", a);
@@ -380,6 +451,38 @@ propTest(
         { kind: "merge", from: 3, into: 2 },
         { kind: "merge", from: 2, into: 1 },
       ],
+    ])
+    // 12. V-407 case 2: a sibling merges into the V-1 its sibling confirmed (fixedBy withheld)
+    .example([
+      "sibling-pair",
+      [{ kind: "confirm-v1", actor: "one" }],
+      [
+        { kind: "merge", from: 2, into: 1 },
+        { kind: "read-id", target: 1 },
+      ],
+    ])
+    // 13. V-414: a legacy hidden merge never redirects the sibling's re-find or noLongerFinds
+    .example([
+      "sibling-pair",
+      [{ kind: "merge", actor: "one", from: 3, into: 2 }],
+      [
+        { kind: "sweep-start" },
+        { kind: "record-known", target: 3 },
+        { kind: "update", target: 3, field: "suggestedFix" },
+        { kind: "sweep-finish", noLonger: 2 },
+      ],
+    ])
+    // 14. V-414 for a non-pair: its update of a record a hidden merge moved refuses generically
+    .example([
+      "non-pair-worker",
+      [{ kind: "merge", actor: "two", from: 5, into: 2 }],
+      [{ kind: "update", target: 5, field: "fix" }],
+    ])
+    // 15. V-411: an unfollowable Subagent's merge gets the pair's one answer
+    .example([
+      "unfollowable-subagent",
+      [{ kind: "finish", actor: "one" }],
+      [{ kind: "merge", from: 2, into: 1 }],
     ])
     // 7. Hidden merge + import matching published V-2 with suppression
     .example([
