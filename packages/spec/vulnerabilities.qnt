@@ -1238,8 +1238,10 @@ module vulnerabilities_lead_scope_mutant {
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false
   ).*
 
+  // Constellation 2 closed, so its Count Loop no longer counts the record (V-406).
   run leadDismissesTheirsTest = init
     .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
+    .then(publish(Close(2)))
     .then(publish(LeadDismiss({ session: 10, record: 2 })))
     .expect(view.records.get(2).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
 }
@@ -1305,16 +1307,20 @@ module vulnerabilities_lead_any_credit_mutant {
     BUG_LEAD_ANY_CREDIT=true, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false
   ).*
 
+  // Constellation 2 closed, so its Count Loop no longer counts the record (V-406).
   run leadDismissesRefoundRecordTest = init
     .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
     .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 2, severity: 2 })))
+    .then(publish(Close(2)))
     .then(publish(LeadDismiss({ session: 10, record: 2 })))
     .expect(view.records.get(2).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
 
+  // Constellation 2 closed, so its Count Loop no longer counts the record (V-406).
   run leadDismissesMergedRecordTest = init
     .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
     .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
     .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
+    .then(publish(Close(2)))
     .then(publish(LeadDismiss({ session: 10, record: 1 })))
     .expect(view.records.get(1).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
 }
