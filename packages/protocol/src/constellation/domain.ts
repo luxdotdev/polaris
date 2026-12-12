@@ -194,7 +194,8 @@ export const LoopReading = Schema.TaggedUnion({
      * dismissal lowers its own count. Highest Severity first, then standing ones, then newest,
      * at most `LEAD_DISMISSED_MAX`, each `note` cut to `LEAD_DISMISSED_NOTE_MAX`;
      * `leadDismissedTotal` counts them all, `leadDismissedBySeverity` how many at each Severity.
-     * `reopened`: the user reopened it, so it counts again.
+     * `reopened`: the user reopened it, so it counts again. `by`: another Constellation whose
+     * Lead made it, for a record of this Loop's library (V-412); absent when this one's Lead did.
      */
     leadDismissed: optionalArray(
       Schema.Struct({
@@ -203,6 +204,7 @@ export const LoopReading = Schema.TaggedUnion({
         reason: Schema.String,
         note: Schema.String.check(Schema.isMaxLength(LEAD_DISMISSED_NOTE_MAX)),
         reopened: Schema.Boolean,
+        by: Schema.optionalKey(ConstellationId),
       })
     ).check(Schema.isMaxLength(LEAD_DISMISSED_MAX)),
     leadDismissedTotal: Schema.optionalKey(Revision),
