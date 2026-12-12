@@ -111,7 +111,6 @@ const CONSTELLATION_WORD: Record<ItemKind, string> = {
   setup: "setup failed",
   stale: "stale",
   "worker-context": "context",
-  "lead-context": "context",
 };
 
 /** The Task, "the navigator" or "the lead". */
@@ -152,7 +151,6 @@ const constellationText = (item: ConstellationItem): string => {
     setup: `${it} setup failed`,
     stale: `${it} went stale: its host is offline`,
     "worker-context": `${it} is near its context limit`,
-    "lead-context": "The lead is near its context limit",
   }[item.kind];
 
   return sentence(text);
