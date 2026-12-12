@@ -3,6 +3,7 @@
  * one rule every surface asks. Pure: the folded graphs and a session in, the answer out.
  */
 import type {
+  AgentSession,
   Constellation,
   ConstellationId,
   SessionId,
@@ -10,6 +11,7 @@ import type {
   SweepPairing,
   TaskId,
 } from "@polaris/protocol";
+import { Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { ancestors, childTasks } from "../parents.ts";
@@ -27,8 +29,8 @@ export type VisibilitySource =
   | ConstellationRecords
   | Pick<ReadModel, "constellations" | "sessions">;
 
-/** A Subagent's chain of parents ends within this many links; a longer one is treated as unknown. */
-const MAX_SUBAGENT_DEPTH = 8;
+/** A chain of Subagent parents and Starters ends within this many links; a longer one is unknown. */
+const MAX_CHAIN_DEPTH = 32;
 
 const isModelSource = (
   source: VisibilitySource
@@ -37,9 +39,21 @@ const isModelSource = (
 const recordsOf = (source: VisibilitySource): ConstellationRecords =>
   isModelSource(source) ? source.constellations : source;
 
+/** The session `session` acts for: its Subagent parent, else its agent Starter (V-423). */
+const upLink = (session: AgentSession): SessionId | undefined => {
+  const parent = session.subagent?.parentSessionId;
+
+  if (parent !== undefined) return parent;
+  const { starter } = session;
+
+  if (Predicate.isTagged(starter, "AgentSession")) return starter.sessionId;
+
+  return Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
+};
+
 /**
- * `sessionId` and its Subagent parents, nearest first; null when a link is not on this Host,
- * the chain is longer than `MAX_SUBAGENT_DEPTH` links, or it loops.
+ * `sessionId`, its Subagent parents and its agent Starters, nearest first; null when a link is
+ * not on this Host, the chain is longer than `MAX_CHAIN_DEPTH` links, or it loops.
  */
 export const sessionChain = (
   sessions: SessionRecords,
@@ -48,15 +62,15 @@ export const sessionChain = (
   const chain: Array<SessionId> = [];
   let current = sessionId;
 
-  for (let depth = 0; depth <= MAX_SUBAGENT_DEPTH; depth++) {
+  for (let depth = 0; depth <= MAX_CHAIN_DEPTH; depth++) {
     const session = sessions.get(current)?.session;
 
     if (session === undefined || chain.includes(current)) return null;
     chain.push(current);
-    const parent = session.subagent?.parentSessionId;
+    const next = upLink(session);
 
-    if (parent === undefined) return chain;
-    current = parent;
+    if (next === undefined) return chain;
+    current = next;
   }
 
   return null;
@@ -269,9 +283,9 @@ const buildVisibility = (
 
 /**
  * What `caller` may not see: while a paired Sweeps review Task runs, a session that worked one
- * of its pairs — or a Subagent at any link under it — sees nothing only its sibling pairs
- * produced. When sessions are supplied and a Subagent chain cannot be followed, fails closed by
- * hiding every running Round's work. Null is the user.
+ * of its pairs — or a Subagent or started session at any link under it — sees nothing only its
+ * sibling pairs produced. When sessions are supplied and that chain cannot be followed, fails
+ * closed by hiding every running Round's work. Null is the user.
  */
 export const pairingVisibility = (
   source: VisibilitySource,

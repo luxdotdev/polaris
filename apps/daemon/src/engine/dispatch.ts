@@ -52,6 +52,7 @@ import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { subagentDecisionRefusal } from "./approvals/subagents.ts";
+import { loadPairConfinement } from "./pairConfinement.ts";
 import { admitSessionControl } from "../sharedMemory/crossSession.ts";
 import {
   loadSubagentPairing,
@@ -597,6 +598,7 @@ const make = Effect.gen(function* () {
       agentSessionId: input.agentSessionId,
       subagentAction: input.subagentAction,
       subagentPairing: input.subagentAction === undefined ? undefined : yield* loadSubagentPairing,
+      pairConfinement: input.agentSessionId === undefined ? undefined : yield* loadPairConfinement,
       starter: input.starter,
       now: yield* rt.now,
       deviceLabel: input.deviceLabel,

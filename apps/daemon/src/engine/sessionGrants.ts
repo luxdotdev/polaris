@@ -12,6 +12,7 @@ import { ServiceError } from "../services.ts";
 import { grantActionDescription } from "./grantAction.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { loadPairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import {
   inStarterChain,
   startLimitRefusal,
@@ -53,6 +54,13 @@ export class SessionGrants extends Context.Service<
 
         if (!model.sessions.has(sessionId))
           return yield* new NotFound({ what: "session", id: sessionId });
+
+        const confined =
+          input.rpc === "dispatch" && input.command !== undefined
+            ? pairConfinementRefusal(model, sessionId, input.command, yield* loadPairConfinement)
+            : null;
+
+        if (confined !== null) return yield* confined;
 
         if (sessionActionAllowed(model, sessionId, input)) return;
         const needed = sessionActionGrant(input);

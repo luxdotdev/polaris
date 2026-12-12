@@ -60,6 +60,7 @@ import {
 import { userTurn } from "./session.turns.ts";
 import { reviewDeciders } from "./review.ts";
 import { commentDeciders } from "./comments.ts";
+import { type PairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import type { BarredTurn } from "./session.inputs.ts";
 import { endChildWork, parentArchived } from "../subagents/spawn/lifetime.ts";
@@ -78,6 +79,8 @@ export interface DecideContext {
   readonly agentSessionId?: SessionId | undefined;
   readonly subagentAction?: SubagentDispatch | undefined;
   readonly subagentPairing?: SubagentPairing | undefined;
+  /** Loaded for every agent caller: a pair of running paired Sweeps works alone. */
+  readonly pairConfinement?: PairConfinement | undefined;
   readonly starter?: Starter | undefined;
   /** A Teammate's Share role on the session; null for the owner's Clients (`mayResolveComment`). */
   readonly shareRole?: ShareRole | null;
@@ -631,6 +634,13 @@ const onSession = (d: Deciding, sessionId: SessionId, input: SessionInput): Deci
   d.withSession(sessionId, (record) => d.lifecycle(record, input));
 
 const agentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext) => {
+  const confined =
+    ctx.agentSessionId === undefined || ctx.pairConfinement === undefined
+      ? null
+      : pairConfinementRefusal(model, ctx.agentSessionId, command, ctx.pairConfinement);
+
+  if (confined !== null) return confined;
+
   const reason =
     subagentCreationRefusal(model, ctx.agentSessionId, command) ??
     remoteAgentRefusal(model, command, ctx.actor, ctx.starter);
