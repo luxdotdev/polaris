@@ -13,7 +13,6 @@ import { Context, Effect, Option, Stream } from "effect";
 import { type Rpc, RpcGroup } from "effect/rpc";
 import { ClientCapabilities } from "../engine/rpc.ts";
 import { holdsUserAccess } from "../userAccess/connection.ts";
-import { shownSessions } from "../constellation/sweeps/feeds.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { actorOf } from "../transport/actor.ts";
 import { UsageIndex } from "./service.ts";
@@ -70,7 +69,17 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
       Option.map(yield* Effect.serviceOption(EventStore), (store) => store.model)
     );
 
-    const shownTo = (client: Rpc.ServerClient) => shownSessions(actorOf(client), models);
+    // Paired-Sweep confinement (V-421) loads on the first agent read, never at startup.
+    const shownTo = (client: Rpc.ServerClient) => {
+      const reader = actorOf(client);
+
+      return reader.kind === "user"
+        ? Effect.succeed(null)
+        : Effect.flatMap(
+            Effect.promise(() => import("../constellation/sweeps/feeds.ts")),
+            ({ shownSessions }) => shownSessions(reader, models)
+          );
+    };
 
     return {
       "usage.query": (query, { client }) =>

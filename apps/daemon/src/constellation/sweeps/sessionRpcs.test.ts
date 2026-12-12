@@ -43,19 +43,19 @@ const subagent = (id: SessionId, parent: SessionId) =>
     },
   });
 
-const seed = Effect.flatMap(EventStore, (store) =>
-  store.commit({
-    commandId: null,
-    decide: () =>
-      Effect.succeed([
-        ...[LEAD, ONE, TWO, STRANGER].map((id) =>
-          DomainEvent.cases.SessionCreated.make({ session: session(id) })
-        ),
-        DomainEvent.cases.SessionCreated.make({ session: subagent(SUB, ONE) }),
-        ...sweepingEvents(),
-      ]),
-  })
-);
+const commit = (events: ReadonlyArray<DomainEvent>) =>
+  Effect.flatMap(EventStore, (store) =>
+    store.commit({ commandId: null, decide: () => Effect.succeed(events) })
+  );
+
+const sessionsCreated = [
+  ...[LEAD, ONE, TWO, STRANGER].map((id) =>
+    DomainEvent.cases.SessionCreated.make({ session: session(id) })
+  ),
+  DomainEvent.cases.SessionCreated.make({ session: subagent(SUB, ONE) }),
+];
+
+const seed = commit([...sessionsCreated, ...sweepingEvents()]);
 
 const client = (actor: Actor | null) =>
   actor === null
@@ -77,11 +77,14 @@ const READERS = {
 
 type Reader = keyof typeof READERS;
 
-const run = <A, E>(program: Effect.Effect<A, E, Engine | EventStore | Scope.Scope>) =>
+const run = <A, E>(
+  program: Effect.Effect<A, E, Engine | EventStore | Scope.Scope>,
+  seeded: Effect.Effect<unknown, unknown, EventStore> = seed
+) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* seed;
+        yield* seeded;
 
         return yield* program;
       })
@@ -312,5 +315,104 @@ describe("usage.query while SR's pairs sweep", () => {
     ["unattributed", []],
   ] as const)("the %s is shown the buckets of %p", async (who, expected) => {
     expect(sorted(await usageOf(who))).toEqual(sorted(expected));
+  });
+});
+
+describe("a Round that starts after the subscription", () => {
+  const renamed = (sessionId: SessionId) =>
+    DomainEvent.cases.SessionRenamed.make({ sessionId, title: "SECRET finding" });
+
+  test("cuts the pair's live feed of its sibling's session with NotFound", async () => {
+    const answer = await run(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        const store = yield* EventStore;
+
+        const feed = yield* sessionFeed(
+          engine,
+          READERS.pair,
+          { sessionId: TWO, afterSequence: null, turnLimit: null },
+          store.model
+        ).pipe(
+          Stream.runCollect,
+          Effect.match({
+            onFailure: (error) => error._tag,
+            onSuccess: (items) => `ended after ${items.length}`,
+          }),
+          Effect.forkScoped
+        );
+
+        yield* Effect.sleep("20 millis");
+        yield* commit(sweepingEvents());
+        yield* commit([renamed(TWO)]);
+
+        return yield* Fiber.join(feed);
+      }),
+      commit(sessionsCreated)
+    );
+
+    expect(answer).toBe("NotFound");
+  });
+
+  test("leaves the sibling out of the pair's Host feed from then on: no live event, no row on resubscribe", async () => {
+    const { live, resubscribed } = await run(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        const store = yield* EventStore;
+
+        const feed = yield* hostFeed(engine, READERS.pair, store.model, null).pipe(
+          Stream.filter((item) => Predicate.isTagged(item, "Event")),
+          Stream.takeUntil(
+            (item) =>
+              Predicate.isTagged(item, "Event") &&
+              Predicate.isTagged(item.envelope.event, "SessionRenamed") &&
+              sessionOf(item.envelope.event) === ONE
+          ),
+          Stream.runCollect,
+          Effect.forkScoped
+        );
+
+        yield* Effect.sleep("20 millis");
+        yield* commit(sweepingEvents());
+        yield* commit([renamed(TWO), renamed(ONE)]);
+        const items = yield* Fiber.join(feed);
+
+        return {
+          live: items.flatMap((item) =>
+            Predicate.isTagged(item, "Event") &&
+            Predicate.isTagged(item.envelope.event, "SessionRenamed")
+              ? [sessionOf(item.envelope.event)]
+              : []
+          ),
+          resubscribed: snapshotSessions(yield* hostItems("pair", null)),
+        };
+      }),
+      commit(sessionsCreated)
+    );
+
+    expect(live).toEqual([ONE]);
+    expect(resubscribed).toEqual([ONE]);
+  });
+
+  test("before it starts, the pair's feed of that session is open", async () => {
+    const tag = await run(
+      Effect.gen(function* () {
+        const engine = yield* Engine;
+        const store = yield* EventStore;
+
+        return yield* sessionFeed(
+          engine,
+          READERS.pair,
+          { sessionId: TWO, afterSequence: null, turnLimit: null },
+          store.model
+        ).pipe(
+          Stream.runHead,
+          Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "read" })
+        );
+      }),
+      commit(sessionsCreated)
+    );
+
+    expect(tag).toBe("read");
   });
 });

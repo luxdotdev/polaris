@@ -39,7 +39,6 @@ import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
 import { Engine } from "./Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { confinedHostItem, feedVisibility } from "../constellation/sweeps/feeds.ts";
 import { hasMemoryOwnerAuthority } from "../sharedMemory/ownerApproval.ts";
 import { isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { hostItemsFor, sessionItemsFor } from "./limitedCompat.ts";
@@ -178,6 +177,9 @@ const ProvideSecretHandler = DaemonRpcs.toLayerHandler(
   })
 );
 
+/** Paired-Sweep confinement for agent readers (V-421), loaded on the first agent read, never at startup. */
+const sweepFeeds = Effect.promise(() => import("../constellation/sweeps/feeds.ts"));
+
 /** The read model a feed checks its reader's visibility against (`feeds.ts`, V-421). */
 type FeedModels = EventStore["Service"]["model"];
 
@@ -205,16 +207,20 @@ export const hostFeed = (
     includePolarisChildren: readsAsides(client),
   });
 
-  const visibility = feedVisibility(reader);
-
   const shown =
     reader.kind === "user"
       ? items
-      : Stream.filterMapEffect(items, (item) =>
-          Effect.map(models, (model) => {
-            const kept = confinedHostItem(item, visibility(model));
+      : Stream.unwrap(
+          Effect.map(sweepFeeds, ({ confinedHostItem, feedVisibility }) => {
+            const visibility = feedVisibility(reader);
 
-            return kept === null ? Result.failVoid : Result.succeed(kept);
+            return Stream.filterMapEffect(items, (item) =>
+              Effect.map(models, (model) => {
+                const kept = confinedHostItem(item, visibility(model));
+
+                return kept === null ? Result.failVoid : Result.succeed(kept);
+              })
+            );
           })
         );
 
@@ -317,21 +323,22 @@ const readerSees = <A, E>(
   const reader = connectionActorOf(client);
 
   if (reader.kind === "user") return items;
-  const visibility = feedVisibility(reader);
-
-  const check = Effect.flatMap(models, (model) => {
-    const seen = visibility(model);
-
-    return seen.hidesSession(sessionId)
-      ? Effect.fail(new NotFound({ what: "session", id: sessionId }))
-      : Effect.void;
-  });
 
   return Stream.unwrap(
-    Effect.as(
-      check,
-      Stream.mapEffect(items, (item) => Effect.as(check, item))
-    )
+    Effect.flatMap(sweepFeeds, ({ feedVisibility }) => {
+      const visibility = feedVisibility(reader);
+
+      const check = Effect.flatMap(models, (model) =>
+        visibility(model).hidesSession(sessionId)
+          ? Effect.fail(new NotFound({ what: "session", id: sessionId }))
+          : Effect.void
+      );
+
+      return Effect.as(
+        check,
+        Stream.mapEffect(items, (item) => Effect.as(check, item))
+      );
+    })
   );
 };
 
@@ -372,6 +379,7 @@ export const turnPage = (
     const reader = connectionActorOf(client);
 
     if (reader.kind !== "user") {
+      const { feedVisibility } = yield* sweepFeeds;
       const visibility = feedVisibility(reader)(yield* models);
 
       if (visibility.hidesSession(sessionId))
