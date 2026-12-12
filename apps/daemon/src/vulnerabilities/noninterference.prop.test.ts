@@ -15,10 +15,11 @@
  * 2. Sibling pairs of the same running review: excluded where ADR 0129 explicitly defines blind
  *    fingerprint matching (`firstFingerprints`) and shared Fixed status on earlier-Round records.
  * 3. Shared stored-row conflict gate (`E-WRITE-UNAVAILABLE`): on `vulnerability_dismiss` and
- *    non-pair `merge`, when the running Round re-found, confirmed or merged a target record so
- *    the authoritative stored row diverged, World B refuses with the exact generic
- *    `E-WRITE-UNAVAILABLE` (naming nothing hidden) and mutates nothing; the property asserts
- *    that exact generic refusal and stops comparing subsequent state-dependent steps.
+ *    every agent `merge` (a running pair's too, V-407), when the running Round re-found,
+ *    confirmed or merged a target record so the authoritative stored row diverged, World B
+ *    refuses with the exact generic `E-WRITE-UNAVAILABLE` (naming nothing hidden) and mutates
+ *    nothing; the property asserts that exact generic refusal and stops comparing subsequent
+ *    state-dependent steps. Every merge either world answers as applied is in its stored book.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -35,9 +36,10 @@ import {
   type ObserverRole,
   runWorld,
   type ToolAnswer,
+  type WorldRun,
   writeSarifFixtures,
 } from "./noninterference.testing.ts";
-import { pbtRuns, pbtTimeout } from "../verification/pbt.ts";
+import { pbtRuns, pbtSeed, pbtTimeout } from "../verification/pbt.ts";
 
 let fixtureDir: string | null = null;
 
@@ -209,11 +211,36 @@ const isGenericWriteUnavailable = (answer: ToolAnswer): boolean =>
       })
     );
 
+/** The record `id` ends at in `world`'s stored book, following merges. */
+const resolvedIn = (world: WorldRun, id: string): string => {
+  const into = world.stored.get(id)?.mergedInto;
+
+  return into == null ? id : resolvedIn(world, into);
+};
+
+const MERGED = /^Merged (V-\d+) into (V-\d+)\./;
+
+/**
+ * V-407: a merge answered as applied names the record asked for and the one it joined (a merged
+ * away target resolves to its survivor); in the final stored book both resolve to one survivor
+ * (later merges move it on) and the joined record holds it.
+ */
+const expectMergeStored = (world: WorldRun, step: number, from: string) => {
+  const named = MERGED.exec(world.answers[step]!.text);
+  const into = named?.[2] ?? "no record named";
+
+  expect(named?.[1], `merge at step ${step} answer`).toBe(from);
+  expect(resolvedIn(world, from), `merge at step ${step} stored target`).toBe(
+    resolvedIn(world, into)
+  );
+  expect(world.stored.get(into)?.merged, `merge at step ${step} stored`).toContain(from);
+};
+
 const RUNS = pbtRuns(12);
 
 propTest(
   "agent tool noninterference across all observer roles against running-Round activity",
-  { maxRuns: RUNS, timeout: pbtTimeout(RUNS, 200) },
+  { maxRuns: RUNS, timeout: pbtTimeout(RUNS, 200), ...pbtSeed() },
   property(
     roleGen,
     gen.array(hiddenActionGen, { minLength: 1, maxLength: 5 }),
@@ -226,6 +253,12 @@ propTest(
         runWorld(dir, role, hidden, actions),
       ]);
 
+      for (const world of [worldA, worldB])
+        actions.forEach((action, i) => {
+          if (action.kind === "merge" && world.answers[i]?.isError === false)
+            expectMergeStored(world, i, `V-${action.from}`);
+        });
+
       const norm = new IdNormalizer(worldA.probeV, worldA.probeS, worldB.probeV, worldB.probeS);
 
       for (let i = 0; i < actions.length; i += 1) {
@@ -233,12 +266,11 @@ propTest(
         const a = worldA.answers[i]!;
         const b = worldB.answers[i]!;
 
-        // V-366 / stored-gate integrity: non-pair merge on running-Round-touched endpoints must refuse generically.
+        // V-366 / V-407 stored-gate integrity: any agent merge, a running pair's included, on
+        // running-Round-touched endpoints must refuse generically.
         if (
           action.kind === "merge" &&
           !a.isError &&
-          role !== "other-review-pair" &&
-          role !== "lead-and-pair" &&
           (worldB.hiddenTouched.has(`V-${action.from}`) ||
             worldB.hiddenTouched.has(`V-${action.into}`))
         ) {
@@ -318,6 +350,36 @@ propTest(
         { kind: "refind", actor: "two", target: 3 },
       ],
       [{ kind: "merge", from: 3, into: 1 }],
+    ])
+    // 8. V-407: another review's pair merges into a record the running Round confirmed Fixed
+    .example([
+      "other-review-pair",
+      [{ kind: "confirm-v1", actor: "one" }],
+      [{ kind: "merge", from: 2, into: 1 }],
+    ])
+    // 9. V-407: a Lead that is also a running pair merges from a record the Round merged away
+    .example([
+      "lead-and-pair",
+      [{ kind: "merge", actor: "one", from: 3, into: 2 }],
+      [{ kind: "merge", from: 3, into: 1 }],
+    ])
+    // 10. V-407 shrunk: a merge into a merged-away record joins its survivor, answer and store alike
+    .example([
+      "non-pair-worker",
+      [{ kind: "record-new", actor: "one", slot: 1 }],
+      [
+        { kind: "merge", from: 3, into: 1 },
+        { kind: "merge", from: 2, into: 3 },
+      ],
+    ])
+    // 11. A later merge moves an earlier merge's survivor on
+    .example([
+      "non-pair-worker",
+      [{ kind: "record-new", actor: "one", slot: 1 }],
+      [
+        { kind: "merge", from: 3, into: 2 },
+        { kind: "merge", from: 2, into: 1 },
+      ],
     ])
     // 7. Hidden merge + import matching published V-2 with suppression
     .example([

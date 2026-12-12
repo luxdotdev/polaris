@@ -716,20 +716,17 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
 
     const reopens = yield* admitsMerge(d, from, into, sessionId !== null, visible);
 
+    // V-407: a running pair passes the same gate; admitsMerge already refuses its own running finds.
     if (sessionId !== null && d.projection !== undefined)
       yield* storedGate(
         d,
-        [from, into].map((seen) =>
-          d.paired.pairing === null
-            ? {
-                seen,
-                requireSameId: true,
-                requireSameStatus: true,
-                requireNoHiddenMerge: true,
-                requireNoRunningReviews: true,
-              }
-            : { seen, requireNoRunningReviews: true, allowOwnReview: true }
-        )
+        [from, into].map((seen) => ({
+          seen,
+          requireSameId: true,
+          requireSameStatus: true,
+          requireNoHiddenMerge: true,
+          requireNoRunningReviews: true,
+        }))
       );
 
     return [

@@ -531,20 +531,18 @@ test.each(["working", "accepted"])(
     )
 );
 
-test("opposing merges stay independent until the first applicable merge is published", () =>
+test("a sibling's opposing merge of a record merged out of its view is refused, never dropped (V-407)", () =>
   run(
     Effect.gen(function* () {
       yield* sharedMergeRound();
       yield* write(ONE, "primary-merge", VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
 
-      const twoView = yield* write(
-        TWO,
-        "opposing-merge",
-        VulnerabilityCommand.Merge({ from: v(1), into: v(2) })
+      const refused = yield* Effect.flip(
+        write(TWO, "opposing-merge", VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))
       );
 
-      expect(twoView.vulnerabilities.get(v(1))?.mergedInto).toBe(v(2));
-      expect((yield* reading(ONE)).book.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
+      expect(refused).toMatchObject({ code: "E-WRITE-UNAVAILABLE" });
+      expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.mergedInto).toBeNull();
       yield* finish(ONE);
       yield* finish(TWO);
       yield* accept(draft(SR1, "w3", ONE));
@@ -598,7 +596,7 @@ test("a held merge does not change the sibling's Sweep finish response", async (
 });
 
 test.each(["before", "after"])(
-  "a merge %s finish leaves one consistent published observation",
+  "a merge %s the sibling's finish leaves one consistent published observation",
   (when) =>
     run(
       Effect.gen(function* () {
@@ -614,13 +612,17 @@ test.each(["before", "after"])(
         yield* write(TWO, "found-primary", refind);
         yield* finish(TWO, [v(2)]);
 
-        if (when === "after") yield* merge;
+        // V-407: after TWO's hidden confirmation the merge would reopen it, so it is refused.
+        if (when === "after")
+          expect(yield* Effect.flip(merge)).toMatchObject({ code: "E-WRITE-UNAVAILABLE" });
         yield* finish(ONE);
         yield* accept(draft(SR1, "w3", ONE));
         yield* accept(draft(SR2, "w4", TWO));
         const book = (yield* reading(TWO)).book;
 
-        expect(book.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
+        expect(book.vulnerabilities.get(v(2))?.mergedInto).toBe(when === "before" ? v(1) : null);
+
+        if (when === "after") return;
         expect(book.sweeps.get(SweepId.make("S-3"))).toMatchObject({
           found: [v(1)],
           noLongerFound: [],
