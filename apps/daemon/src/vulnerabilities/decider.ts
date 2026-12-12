@@ -294,6 +294,12 @@ const finishSweep = (d: Deciding, command: Of<"FinishSweep">): Decision =>
 
     if (capped !== null) return yield* Effect.fail(capped);
     const missing = yield* noLongerFound(d, sweep, command.noLongerFinds);
+
+    // V-414: each record no longer found is the one the caller named, never a hidden survivor.
+    yield* storedGate(
+      d,
+      missing.map((seen) => ({ seen, requireSameId: true }))
+    );
     const on = { workspaceId: d.workspaceId, sweepId: sweep.id };
     const viewConfirmations = missing.filter((v) => confirms(v, sweep)).map((v) => v.id);
 
@@ -339,7 +345,8 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     const observationVerified = d.preExisting?.(draft.locations) === true;
 
     if (target !== undefined) {
-      const [stored] = yield* storedGate(d, [{ seen: target }]);
+      // V-414: a re-find lands on the record the caller names, never on a hidden merge's survivor.
+      const [stored] = yield* storedGate(d, [{ seen: target, requireSameId: true }]);
 
       return [
         events.VulnerabilityFound.make({
@@ -422,7 +429,9 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
 
     if (command.proposeDismissal !== null) yield* mustBeOpen(target, "proposing a dismissal");
 
-    yield* storedGate(d, [{ seen: target, requireNotAnotherPairsAlone: true }]);
+    yield* storedGate(d, [
+      { seen: target, requireSameId: true, requireNotAnotherPairsAlone: true },
+    ]);
 
     // Replay checks Open standing independently in the stored book and in each pair's view.
     if (addsSomething(command))
@@ -705,9 +714,24 @@ const admitsMerge = (
     return yield* mergeReopens(d, from, into);
   });
 
+/**
+ * A running pair's one answer to any merge (V-407, V-411, V-414): decided before a book is read,
+ * so it says nothing of what a sibling pair or another review did.
+ */
+export const pairMergeRefused = () =>
+  refuse(
+    "E-SWEEP-INDEPENDENT",
+    "A paired Sweep's worker, or a Subagent under one, doesn't merge Vulnerabilities while its review runs: each pair records what it finds on its own",
+    'Keep both records and say in your Claim which repeats which ("<id> repeats <id>"). Once the review settles, anyone can merge them with { id, duplicateOf }.'
+  );
+
 const merge = (d: Deciding, command: Of<"Merge">): Decision =>
   Effect.gen(function* () {
     const sessionId = VulnerabilityCaller.$is("Agent")(d.caller) ? d.caller.sessionId : null;
+
+    // A Subagent under a pair, followable or not, holds the pair's running sides.
+    if (sessionId !== null && (d.paired.pairing !== null || d.paired.visibility.sides.length > 0))
+      return yield* pairMergeRefused();
     const visible = visibleBook(d);
     const from = visible.vulnerabilities.get(command.from);
     const into = yield* existing(d, command.into);
@@ -716,7 +740,6 @@ const merge = (d: Deciding, command: Of<"Merge">): Decision =>
 
     const reopens = yield* admitsMerge(d, from, into, sessionId !== null, visible);
 
-    // V-407: a running pair passes the same gate; admitsMerge already refuses its own running finds.
     if (sessionId !== null && d.projection !== undefined)
       yield* storedGate(
         d,

@@ -372,7 +372,7 @@ const confinedWrites = [
 
 test.each(confinedWrites)(
   "a confined pair's %s on a sibling's in-flight record answers as for an id nothing holds",
-  (_, tool, input) =>
+  (write, tool, input) =>
     run(
       Effect.gen(function* () {
         yield* siblingPlanted;
@@ -381,7 +381,10 @@ test.each(confinedWrites)(
         const planted = yield* one(tool, input("V-2"));
         const missing = yield* one(tool, input("V-77"));
 
-        expect(planted.text).toStartWith("E-UNKNOWN");
+        // A running pair's duplicateOf is refused before any id is read (V-411).
+        expect(planted.text).toStartWith(
+          write === "duplicateOf" ? "E-SWEEP-INDEPENDENT" : "E-UNKNOWN"
+        );
         expect(planted.text).toBe(missing.text.replaceAll("V-77", "V-2"));
         expect(yield* stored).toEqual(before);
       })

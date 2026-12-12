@@ -12,6 +12,7 @@ import {
   DomainEvent,
   PlanOperation,
   SessionId,
+  SweepId,
   TaskDefinition,
   TaskId,
   TaskSweep,
@@ -38,6 +39,7 @@ import type { ConstellationRecord } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { v } from "./decider.testing.ts";
+import { legacyPairMerge } from "./runningRound.testing.ts";
 import { AT, finish, fix, fixtureSession, layerAt, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
@@ -46,6 +48,8 @@ export type ObserverRole =
   | "lead"
   | "lead-and-pair"
   | "other-review-pair"
+  | "sibling-pair"
+  | "sibling-pair-early"
   | "unfollowable-subagent";
 
 export type HiddenAction =
@@ -286,6 +290,9 @@ const observerSessionOf = (role: ObserverRole): SessionId => {
       return B1;
     case "other-review-pair":
       return B1;
+    case "sibling-pair":
+    case "sibling-pair-early":
+      return A2;
     case "unfollowable-subagent":
       return ORPHAN;
   }
@@ -363,10 +370,8 @@ const applyHiddenAction = (
         started[action.actor] = false;
         break;
       case "merge":
-        yield* tool("vulnerability_record", {
-          id: `V-${action.from}`,
-          duplicateOf: `V-${action.into}`,
-        });
+        // A running pair's merge is refused (V-407), so only an older Daemon's log holds one.
+        yield* legacyPairMerge(action.actor === "one" ? A1 : A2, v(action.from), v(action.into));
         break;
       case "import-same":
         yield* tool("sweep_start", { importPath: "same.sarif" });
@@ -667,6 +672,12 @@ export const runWorld = (
           }),
         ]);
 
+      const observer = yield* makeTools(observerSessionOf(role));
+
+      // V-420's ordering: the sibling pair's Sweep starts before the hidden work.
+      if (role === "sibling-pair-early")
+        yield* observer("sweep_start", { scope: "observer-early" });
+
       const beforeHidden = (yield* (yield* Vulnerabilities).selected(
         WS,
         VulnerabilityCheckout.cases.All.make({})
@@ -691,10 +702,12 @@ export const runWorld = (
         "V-77";
 
       const probeS =
-        [...afterHidden.sweeps.keys()].map(String).find((id) => !PUBLISHED_S.has(id)) ?? "S-77";
+        [...afterHidden.sweeps.keys()]
+          .map(String)
+          .find((id) => !PUBLISHED_S.has(id) && !beforeHidden.sweeps.has(SweepId.make(id))) ??
+        "S-77";
 
       const ids: WorldIds = { probeV, probeS, freshV: null, freshS: null };
-      const observer = yield* makeTools(observerSessionOf(role));
       const answers: Array<ToolAnswer> = [];
 
       for (const action of observerActions) {

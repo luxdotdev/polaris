@@ -125,7 +125,12 @@ export interface StoredGateCheck {
 const storedCheckFails = (d: Deciding, stored: Vulnerability, check: StoredGateCheck): boolean => {
   if (check.requireSameId && stored.id !== check.seen.id) return true;
 
-  if (check.requireSameStatus && stored.status !== check.seen.status) return true;
+  // A Fixed record's confirming Sweep decides what a merge reopens (V-407), so it must match too.
+  if (
+    check.requireSameStatus &&
+    (stored.status !== check.seen.status || stored.fixedBy !== check.seen.fixedBy)
+  )
+    return true;
 
   if (check.requireNoHiddenMerge && stored.merged.length !== check.seen.merged.length) return true;
 

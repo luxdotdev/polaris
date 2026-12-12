@@ -53,7 +53,7 @@ import {
   scopeOfBookKey,
   stampWrittenFrom,
 } from "./crossBookCommand.ts";
-import { decide } from "./decider.ts";
+import { decide, pairMergeRefused } from "./decider.ts";
 import {
   answerOf,
   asLead,
@@ -438,6 +438,13 @@ export const VulnerabilitiesLive = Layer.effect(
               mode,
               staged
             );
+
+            // V-411: a confined session's merge (an unfollowable Subagent chain too) gets one answer.
+            if (
+              VulnerabilityCommand.$is("Merge")(request.command) &&
+              CrossBookAccess.$is("Confined")(view.access)
+            )
+              return yield* pairMergeRefused();
 
             const resolved = yield* resolveAgentTarget(
               model,

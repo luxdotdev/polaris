@@ -100,7 +100,8 @@ export const UpdateInput = Schema.Struct({
       })
   ),
   duplicateOf: Schema.optionalKey(VulnerabilityId).annotate({
-    description: "This is the same flaw as that one: merge it into it. Pass it with id alone.",
+    description:
+      "This is the same flaw as that one: merge it into it. Pass it with id alone. Refused while your paired Sweep's review runs.",
   }),
 });
 
