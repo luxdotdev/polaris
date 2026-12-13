@@ -2,7 +2,7 @@
  * Explicit view state (ADR 0145) for a SQL tab's Format (03-9): one machine per tab, outside the
  * tab's body, so a result lands only on the text it was asked for and a problem stays on its tab.
  */
-import { createMachineStore } from "@polaris/view-state";
+import { createMachineStore, settle } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 
@@ -112,10 +112,10 @@ export const formatTab = async (
 
   if (!formats.send(key, { type: "format", attempt, text })) return;
 
-  const result = await run(text).catch((cause: unknown): FormatResult => ({
-    ok: false,
-    message: String(cause),
-  }));
+  const result = await settle(
+    () => run(text),
+    (cause): FormatResult => ({ ok: false, message: String(cause) })
+  );
 
   const { emitted, snapshot } = formats.step(key, {
     type: "done",
