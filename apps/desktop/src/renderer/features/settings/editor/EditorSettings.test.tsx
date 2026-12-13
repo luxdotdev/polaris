@@ -92,6 +92,7 @@ const fakeApi = () => {
   let conflictOnce = false;
   let refuseGets = 0;
   let refuseSets = 0;
+  let refuseLanguageGets = 0;
 
   const get = (scope: SettingsScope) =>
     records.get(JSON.stringify(scope)) ??
@@ -139,6 +140,16 @@ const fakeApi = () => {
       return CONFLICT;
     }
 
+    if (
+      method === "languages.settings.get" &&
+      refuseLanguageGets > 0 &&
+      input.scope?._tag === "Language"
+    ) {
+      refuseLanguageGets--;
+
+      return { ok: false, error: { code: "language", message: "unreadable" } };
+    }
+
     if (method === "languages.settings.get") return { ok: true, value: get(input.scope ?? APP) };
 
     return { ok: true, value: method === "languages.catalog" ? catalog : null };
@@ -175,6 +186,9 @@ const fakeApi = () => {
     },
     refuseWrites: (n: number) => {
       refuseSets = n;
+    },
+    refuseLanguageReads: (n: number) => {
+      refuseLanguageGets = n;
     },
   };
 };
@@ -291,6 +305,33 @@ describe("languages", () => {
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
     await act(async () => fireEvent.click(toggle));
     await waitFor(() => expect(fake.records.get(scope)?.settings.providers).toBeUndefined());
+  });
+
+  test("a refused read of the switches says so under the rows", async () => {
+    const fake = fakeApi();
+
+    fake.refuseLanguageReads(100);
+    renderPage(undefined, fake);
+
+    expect(
+      await page().findByText("Couldn't read which language tools are on. Try again in a moment.")
+    ).toBeTruthy();
+  });
+
+  test("a switch whose save is refused says so, and the next one that lands clears it", async () => {
+    const { fake } = renderPage();
+    const toggle = await page().findByRole("switch", { name: "Rust language tools" });
+
+    fake.refuseWrites(1);
+    await act(async () => fireEvent.click(toggle));
+    await page().findByText("Couldn't save that change. Try again in a moment.");
+    const again = await page().findByRole("switch", { name: "Rust language tools" });
+
+    await act(async () => fireEvent.click(again));
+
+    await waitFor(() =>
+      expect(page().queryByText("Couldn't save that change. Try again in a moment.")).toBeNull()
+    );
   });
 
   test("the host picker shows the picked host and reads its facts", async () => {
