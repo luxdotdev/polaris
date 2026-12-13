@@ -8,6 +8,7 @@ import {
   noteOf,
   relinked,
   startUnlink,
+  unlinkNotes,
   UnlinkView,
   unlinkOf,
   unlinkViewOf,
@@ -122,4 +123,28 @@ test("linking a Host again drops its earlier failure or still-trusting note, and
   expect(unlinkViewOf(unlinkOf("rpi"))._tag).toBe("Unlinking");
   calls[0]?.resolve([]);
   await rpi;
+});
+
+test("the notes list each Host asked, in the order asked; closing keeps only one still on its way", async () => {
+  const { calls, unlinkHost } = deferred();
+  const pi = startUnlink("pi", "Pi 4", unlinkHost);
+  const mac = startUnlink("mac", "Mac Studio", unlinkHost);
+  const nas = startUnlink("nas", "NAS", unlinkHost);
+
+  calls[1]?.reject(new Error("relay"));
+  calls[0]?.resolve(["still trusting"]);
+  await Promise.all([pi, mac]);
+  const asked = unlinkNotes().map((note) => note.hostId);
+
+  closeUnlinks();
+  const afterClose = unlinkNotes();
+
+  calls[2]?.reject(new Error("relay"));
+  await nas;
+
+  expect([asked, afterClose, unlinkNotes().map((note) => note.hostId)]).toEqual([
+    ["pi", "mac"],
+    [],
+    ["nas"],
+  ]);
 });

@@ -23,9 +23,6 @@ export type UnlinkSnapshot = ActionSnapshot<Unlinked, UnlinkFailed>;
 /** No reason is kept: a Keychain or relay error is never shown or held past the note. */
 const unlinks = createActionStore<Unlinked, UnlinkFailed>({ defect: () => ({ name: "" }) });
 
-/** The Hosts unlinked from on this screen, so their notes can be read back. */
-const asked = new Set<string>();
-
 let version = 0;
 
 unlinks.subscribe(() => {
@@ -38,8 +35,6 @@ export const startUnlink = (
   name: string,
   unlinkHost: (hostId: string) => Promise<ReadonlyArray<unknown>>
 ) => {
-  asked.add(hostId);
-
   return unlinks.run(hostId, async () => {
     try {
       const stillTrusting = await unlinkHost(hostId);
@@ -54,8 +49,6 @@ export const startUnlink = (
 /** The Hosts screen closed: outcomes go; an unlink still on its way keeps its record. */
 export const closeUnlinks = () => {
   unlinks.forgetSettled();
-
-  for (const hostId of asked) if (unlinks.get(hostId).value !== "pending") asked.delete(hostId);
 };
 
 /** Hosts linked again: their earlier unlink's note goes; an unlink still on its way keeps going. */
@@ -63,8 +56,6 @@ export const relinked = (hostIds: ReadonlyArray<string>) => {
   const linked = new Set(hostIds);
 
   unlinks.forgetSettled((hostId) => linked.has(hostId));
-
-  for (const hostId of linked) if (unlinks.get(hostId).value !== "pending") asked.delete(hostId);
 };
 
 export type UnlinkView = Data.TaggedEnum<{
@@ -118,20 +109,20 @@ export interface UnlinkNote {
 }
 
 /** The notes of every Host unlinked from on this screen, in the order they were asked. */
-export const useUnlinkNotes = (): ReadonlyArray<UnlinkNote> => {
-  useSyncExternalStore(unlinks.subscribe, () => version);
-
-  return [...asked].flatMap((hostId) => {
+export const unlinkNotes = (): ReadonlyArray<UnlinkNote> =>
+  unlinks.keys().flatMap((hostId) => {
     const text = noteOf(unlinkViewOf(unlinks.get(hostId)));
 
     return text === null ? [] : [{ hostId, text }];
   });
+
+export const useUnlinkNotes = (): ReadonlyArray<UnlinkNote> => {
+  useSyncExternalStore(unlinks.subscribe, () => version);
+
+  return unlinkNotes();
 };
 
 /** A test's teardown. */
-export const clearUnlinks = () => {
-  unlinks.clear();
-  asked.clear();
-};
+export const clearUnlinks = () => unlinks.clear();
 
 export const unlinkOf = (hostId: string) => unlinks.get(hostId);
