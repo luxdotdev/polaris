@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
 import { Option } from "effect";
 import {
+  awayOf,
   feedEnd,
   feedReopen,
   feedStart,
@@ -131,6 +132,30 @@ describe("resourceOf, over every feed, Connection State and emptiness rule", () 
     expect(resolve({ feed: "items: none", connection: "connected", emptyCounts }).view._tag).toBe(
       tag
     );
+  });
+});
+
+describe("a Host with no Connection State yet (08-2)", () => {
+  const UNKNOWN: ReadonlyArray<ConnectionState | undefined> = [...CONNECTIONS];
+
+  test("awayOf is null exactly when the state, or the unknown rule standing in for it, is connected", () => {
+    forEveryCombination({ connection: CONNECTIONS, unknown: UNKNOWN }, (c) => {
+      const state = c.connection ?? c.unknown ?? "offline";
+
+      expect(awayOf(c.connection, c.unknown)).toBe(state === "connected" ? null : state);
+    });
+  });
+
+  test("resourceOf reads an unknown Host by `unknownHost`, and a known one as it is", () => {
+    forEveryCombination({ ...DOMAINS, unknown: UNKNOWN }, (c) => {
+      const feed = FEEDS[c.feed];
+      const empty = c.emptyCounts ? { isEmpty: (v: ReadonlyArray<string>) => v.length === 0 } : {};
+      const options = c.unknown === undefined ? empty : { ...empty, unknownHost: c.unknown };
+
+      expect(resourceOf(feed, c.connection, options)).toEqual(
+        resourceOf(feed, c.connection ?? c.unknown ?? "offline", empty)
+      );
+    });
   });
 });
 

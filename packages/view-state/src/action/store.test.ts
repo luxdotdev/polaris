@@ -29,6 +29,29 @@ const answered = async (store: ActionStore<string, string>, key: string, outcome
 };
 
 describe("the keyed action store (08-1)", () => {
+  test("keys lists the records with a state of their own, in the order they first had one", async () => {
+    const store = newStore();
+
+    await answered(store, "request:b", { ok: true, value: "200" });
+    await answered(store, "request:a", { ok: false, error: "500" });
+    store.forget("request:b");
+
+    expect(store.keys()).toEqual(["request:a"]);
+  });
+
+  test("a task that throws before it returns a promise fails, and never stays pending", async () => {
+    const store = newStore();
+
+    const run = await store.run("request:a", () => {
+      throw new Error("no client");
+    });
+
+    expect([run, store.get("request:a").value]).toEqual([
+      Option.some({ ok: false, error: "defect: Error: no client" }),
+      "failed",
+    ]);
+  });
+
   test("⌘↵ twice while sending runs the task once", async () => {
     const store = newStore();
     const reply = deferred();

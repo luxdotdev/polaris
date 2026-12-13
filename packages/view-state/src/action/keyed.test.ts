@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createMachine, type EventFromLogic, type SnapshotFrom, types } from "xstate";
-import { createMachineStore, type MachineStore } from "./keyed.ts";
+import { createMachineStore, type EmittedOf, type MachineStore } from "./keyed.ts";
 
 // A custom flow's own machine (as 20-6's queued → sending → sent will be).
 const queue = createMachine({
@@ -174,6 +174,43 @@ describe("a keyed store for any machine", () => {
     expect([byFinal, [store.get("done").value, store.get("busy").value]]).toEqual([
       ["settled", "running"],
       ["idle", "running"],
+    ]);
+  });
+
+  test("step's emitted events keep the machine's own types", () => {
+    const store = createMachineStore(front);
+
+    // Type-level: xstate's `EmittedFrom` answers any event here, which this assignment refuses.
+    const emitted: ReadonlyArray<
+      { readonly type: "dot"; readonly tab: string } | { type: "offer" }
+    > = store.step("s", { type: "opened", tab: "diff", panelOpen: true }).emitted;
+
+    const tabs = emitted.flatMap((e) => (e.type === "dot" ? [e.tab] : []));
+
+    expect(tabs).toEqual(["diff"]);
+  });
+
+  test("EmittedOf a machine with no emitted schema is any event, as xstate defaults it", () => {
+    const none: ReadonlyArray<EmittedOf<typeof queue>> = [{ type: "anything" }, { type: "else" }];
+
+    expect(none).toHaveLength(2);
+  });
+
+  test("keys lists the keys with a snapshot of their own, and follows forget and rekey", () => {
+    const store = createMachineStore(queue);
+
+    store.send("a", { type: "go" });
+    store.send("b", { type: "go" });
+    store.send("c", { type: "go" });
+    const sent = store.keys();
+
+    store.forget("b");
+    store.rekey("a", "d");
+
+    expect([sent, store.keys(), (store.get("never"), store.keys())]).toEqual([
+      ["a", "b", "c"],
+      ["c", "d"],
+      ["c", "d"],
     ]);
   });
 
