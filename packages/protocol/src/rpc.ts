@@ -627,9 +627,8 @@ export const AskFinding = Rpc.make("review.askFinding", {
 });
 
 /**
- * Verdicts recorded on this Host, newest first (capability `review.verdicts`):
- * one repo's, or one summary's; `identity` narrows to one Finding's history
- * ("You dismissed a similar finding here").
+ * Verdicts recorded on this Host, newest first (capability `review.verdicts`): one repo's, or one
+ * summary's; `identity` narrows to one Finding's history ("You dismissed a similar finding here").
  */
 export const ListVerdicts = Rpc.make("review.verdicts", {
   payload: {
