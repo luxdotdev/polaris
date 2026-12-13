@@ -5,7 +5,7 @@
 import { MENU_SEPARATOR_ENTRY, type MenuAction, type MenuEntry, tidyEntries } from "@polaris/ui";
 import { acceleratorLabel, currentKeyPlatform } from "../../../../shared/chord.ts";
 import { bindingOf, chordOf, type CommandId, EDIT_CHORDS } from "../../../../shared/keymap.ts";
-import type { LanguageViewState } from "../lsp/state.ts";
+import { LanguageTooling, type LanguageViewState } from "../lsp/state.ts";
 import type { FileLanguage } from "../status/store.ts";
 import {
   LANGUAGE_NAVIGATION,
@@ -24,12 +24,13 @@ export type ServerState =
 
 /** Ready once a server serves the file; starting while discovery found one that isn't yet. */
 export const serverStateOf = (
-  language: Pick<LanguageViewState, "status" | "methods"> | undefined,
+  language: Pick<LanguageViewState, "tooling"> | undefined,
   status:
     | { readonly phase: FileLanguage["phase"]; readonly providers: ReadonlyArray<unknown> }
     | undefined
 ): ServerState => {
-  if (language?.status === "ready") return { kind: "ready", methods: new Set(language.methods) };
+  if (language !== undefined && LanguageTooling.$is("Ready")(language.tooling))
+    return { kind: "ready", methods: new Set(language.tooling.methods) };
 
   return status?.phase === "discovered" && status.providers.length > 0
     ? { kind: "starting" }

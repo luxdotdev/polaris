@@ -6,6 +6,7 @@ import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalRequest, DataSource, SessionId } from "@polaris/protocol";
 import { useMemo } from "react";
 import { useApp } from "../../../shell/hooks.ts";
+import { useDataSourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
 import { sameTarget } from "./decide.ts";
 import { askedBy, type DataSourceTarget, dataSourceTarget } from "./model.ts";
@@ -45,6 +46,30 @@ export const usePendingDataApproval = (
   }, [sessions, source]);
 };
 
+/** The card, over the asking session's checkout's live Data Sources list (V-387). */
+const PendingCard = ({
+  hostKey,
+  pending,
+}: {
+  readonly hostKey: string;
+  readonly pending: PendingDataApprovalEntry;
+}) => {
+  const { request, target, sessionId, sessionTitle } = pending;
+  const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
+  const { view } = useDataSourcesView({ hostKey, sessionId });
+
+  return (
+    <DataSourceApprovalCard
+      hostKey={hostKey}
+      request={request}
+      target={target}
+      who={askedBy(sessionTitle)}
+      hostLabel={hostLabel}
+      sources={view}
+    />
+  );
+};
+
 /** For the connection card: the source's pending approval, or nothing. */
 export const PendingDataApproval = ({
   hostKey,
@@ -54,20 +79,14 @@ export const PendingDataApproval = ({
   readonly source: DataSource;
 }) => {
   const pending = usePendingDataApproval(hostKey, source);
-  const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
 
   if (pending === null) return null;
-  const { request, target, sessionTitle } = pending;
 
   return (
-    <DataSourceApprovalCard
-      key={hostApprovalKey(hostKey, request)}
+    <PendingCard
+      key={hostApprovalKey(hostKey, pending.request)}
       hostKey={hostKey}
-      request={request}
-      target={target}
-      who={askedBy(sessionTitle)}
-      hostLabel={hostLabel}
-      alreadyApproved={source.access === "approved"}
+      pending={pending}
     />
   );
 };

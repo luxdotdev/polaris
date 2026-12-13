@@ -621,3 +621,187 @@ async fn stopping_closes_every_socket_and_logs_each_before_it_returns() {
     assert!(ended.iter().all(|event| event["endedBy"] == "shutdown" && event["closeCode"] == 1001));
     assert!(TcpStream::connect(("127.0.0.1", relay.port)).await.is_err());
 }
+
+mod prop_tests {
+    use tear_pbt::prelude::*;
+
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    struct FragmentedMsg {
+        fragments: Vec<Vec<u8>>,
+        /// Control frames (true = PING, false = PONG) injected after each fragment before the final one.
+        controls_after: Vec<Vec<(bool, Vec<u8>)>>,
+    }
+
+    fn gen_fragmented_msg() -> Gen<FragmentedMsg> {
+        let frag = r#gen::frequency([
+            (1, r#gen::constant(Vec::new())),
+            (4, r#gen::bytes_len(1..=32)),
+            (2, r#gen::bytes_len(126..=300)),
+            (1, r#gen::usize_range(10_000..=16_000).map(|n| vec![(n & 0xFF) as u8; n])),
+        ]);
+        let ctrl = r#gen::tuple((r#gen::bool(), r#gen::bytes_len(0..=16)));
+        let ctrls = r#gen::vec(ctrl, 0..=2);
+
+        r#gen::usize_range(1..=4).flat_map(move |count| {
+            let frags = r#gen::vec(frag.clone(), count);
+            let inter = r#gen::vec(ctrls.clone(), count.saturating_sub(1));
+            r#gen::tuple((frags, inter))
+                .map(|(fragments, controls_after)| FragmentedMsg { fragments, controls_after })
+        })
+    }
+
+    fn masked_with(first: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
+        let mut frame = vec![first];
+
+        match payload.len() {
+            len @ 0..=125 => frame.push(0x80 | len as u8),
+            len @ 126..=65_535 => {
+                frame.push(0x80 | 126);
+                frame.extend_from_slice(&(len as u16).to_be_bytes());
+            }
+            len => {
+                frame.push(0x80 | 127);
+                frame.extend_from_slice(&(len as u64).to_be_bytes());
+            }
+        }
+
+        frame.extend_from_slice(&mask);
+        frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
+        frame
+    }
+
+    #[tokio::test]
+    async fn arbitrary_stream_splits_and_interleaved_controls_reassemble_identically() {
+        let relay = start(|config| {
+            config.messages_per_second = 100_000;
+            config.bytes_per_second = u32::MAX / 4;
+        });
+        let (host, device) = pair(relay.port).await;
+        let host_addr = host.address();
+        let dev_addr = device.address();
+        let host = Arc::new(tokio::sync::Mutex::new(host));
+        let device = Arc::new(tokio::sync::Mutex::new(device));
+
+        let stream_gen = r#gen::tuple((
+            r#gen::vec(gen_fragmented_msg(), 1..=5),
+            r#gen::vec(r#gen::usize_range(1..=40), 0..=12),
+        ));
+
+        let result = property_async(stream_gen, |mut cx, (msgs, chunk_sizes)| {
+            let host = Arc::clone(&host);
+            let device = Arc::clone(&device);
+            async move {
+                let mut host = host.lock().await;
+                let mut device = device.lock().await;
+                let mut wire_bytes = Vec::new();
+                let mut expected_records: Vec<Vec<u8>> = Vec::new();
+                let mut expected_pongs: Vec<Vec<u8>> = Vec::new();
+                let mut had_fragments = false;
+                let mut had_interleaved_ctrl = false;
+
+                for (m_idx, msg) in msgs.iter().enumerate() {
+                    let record: Vec<u8> = msg.fragments.iter().flatten().copied().collect();
+                    let full = forward(&host_addr, &record);
+                    expected_records.push(record);
+
+                    // Split `full` across `msg.fragments.len()` WebSocket frames; the first frame
+                    // carries at least the first fragment's share (which may split the 25B header!).
+                    let count = msg.fragments.len();
+                    if count > 1 {
+                        had_fragments = true;
+                    }
+                    let mut offset = 0usize;
+                    for i in 0..count {
+                        let is_first = i == 0;
+                        let is_last = i + 1 == count;
+                        let end = if is_last {
+                            full.len()
+                        } else {
+                            (offset + msg.fragments[i].len()).min(full.len())
+                        };
+                        let piece = &full[offset..end];
+                        offset = end;
+
+                        let first_byte = match (is_first, is_last) {
+                            (true, true) => FIN | BINARY,
+                            (true, false) => BINARY,
+                            (false, true) => FIN,
+                            (false, false) => 0x0,
+                        };
+                        let mask = [
+                            (m_idx as u8).wrapping_add(1),
+                            (i as u8).wrapping_add(0x21),
+                            0x7F,
+                            0xA3,
+                        ];
+                        wire_bytes.extend(masked_with(first_byte, piece, mask));
+
+                        if !is_last {
+                            for &(is_ping, ref ctrl_payload) in &msg.controls_after[i] {
+                                had_interleaved_ctrl = true;
+                                let op = if is_ping { PING } else { PONG };
+                                wire_bytes.extend(masked_with(FIN | op, ctrl_payload, mask));
+                                if is_ping {
+                                    expected_pongs.push(ctrl_payload.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Write wire_bytes in the generated arbitrary chunk sizes while `host` reads
+                // concurrently so large bursts crossing TURN_BYTES never stall socket buffers.
+                let write_and_pongs = async {
+                    let mut pos = 0usize;
+                    for &sz in &chunk_sizes {
+                        if pos >= wire_bytes.len() {
+                            break;
+                        }
+                        let next = (pos + sz).min(wire_bytes.len());
+                        device.stream.write_all(&wire_bytes[pos..next]).await.unwrap();
+                        tokio::task::yield_now().await;
+                        pos = next;
+                    }
+                    if pos < wire_bytes.len() {
+                        device.stream.write_all(&wire_bytes[pos..]).await.unwrap();
+                    }
+                    let mut got_pongs = Vec::with_capacity(expected_pongs.len());
+                    for _ in 0..expected_pongs.len() {
+                        got_pongs.push(device.frame().await);
+                    }
+                    got_pongs
+                };
+
+                let read_records = async {
+                    let mut got_records = Vec::with_capacity(expected_records.len());
+                    for _ in 0..expected_records.len() {
+                        got_records.push(host.record().await);
+                    }
+                    got_records
+                };
+
+                let (got_pongs, got_records) = tokio::join!(write_and_pongs, read_records);
+
+                for (got, want_pong) in got_pongs.into_iter().zip(expected_pongs) {
+                    prop_assert_eq!(got, (FIN | PONG, want_pong), "interleaved-pong-matches");
+                }
+                for (got, want_record) in got_records.into_iter().zip(expected_records) {
+                    prop_assert_eq!(got, (dev_addr, want_record), "reassembled-record-matches");
+                }
+
+                cx.collect(if had_fragments { "fragmented" } else { "single-frame" });
+                cx.collect(if had_interleaved_ctrl { "interleaved-control" } else { "no-control" });
+            }
+        })
+        .runs(60)
+        .failure_dir("none")
+        .run_async()
+        .await;
+
+        if let Err(err) = result {
+            panic!("{err}");
+        }
+    }
+}

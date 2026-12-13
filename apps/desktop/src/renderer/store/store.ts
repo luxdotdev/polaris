@@ -4,7 +4,7 @@
  * to it outside React and components read slices with `useSyncExternalStore`
  * selectors; updates land once per frame (see frameQueue.ts).
  */
-import type { HostStreamItem, SessionId, SessionStreamItem } from "@polaris/protocol";
+import { type HostStreamItem, type SessionId, type SessionStreamItem } from "@polaris/protocol";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type {
   Appearance,
@@ -16,7 +16,7 @@ import type {
 } from "../../shared/api.ts";
 import { frameQueue } from "./frameQueue.ts";
 import { noteHostKinds } from "./hostKinds.ts";
-import { applyHostItems, emptyHostModel, type HostModel, modelFromSnapshot } from "./hostModel.ts";
+import { applyHostItem, emptyHostModel, type HostModel, modelFromSnapshot } from "./hostModel.ts";
 import {
   applySessionItem,
   emptySessionModel,
@@ -156,12 +156,14 @@ export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): 
   const hostModels = foldGroups({
     current: state.hostModels,
     groups: groupBy(hostItems, (h) => h.hostKey),
-    apply: (model, group, hostKey) =>
-      applyHostItems(
-        model ?? emptyHostModel,
-        group.map((g) => g.item),
-        capabilitiesOf([...hosts, ...sharedHosts], hostKey)
-      ),
+    apply: (model, group, hostKey) => {
+      const capabilities = capabilitiesOf([...hosts, ...sharedHosts], hostKey);
+
+      return group.reduce(
+        (next, { item }) => applyHostItem(next, item, capabilities),
+        model ?? emptyHostModel
+      );
+    },
   });
 
   const constellations = foldGroups({
@@ -322,7 +324,9 @@ export const connect = (api: PolarisApi): Connection => {
       { hostKey },
       {
         items: (items) => {
-          for (const item of items) queue.push({ kind: "host", hostKey, item });
+          for (const item of items) {
+            queue.push({ kind: "host", hostKey, item });
+          }
         },
         end: () => hostFeeds.delete(hostKey),
       }

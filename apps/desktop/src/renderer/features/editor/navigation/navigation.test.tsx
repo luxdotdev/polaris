@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { KEYMAP } from "../../../../shared/keymap.ts";
 import type { LanguageQueries } from "../lsp/queries.ts";
@@ -9,6 +9,7 @@ import { LANGUAGE_NAVIGATION, shortcutOf } from "./commands.ts";
 import { navigationContributions } from "./contribute.ts";
 import { RenameField } from "./RenameField.tsx";
 import { runNavigation } from "./run.ts";
+import { clearRenames } from "./rename.ts";
 import { navigationStore, openRename, openSymbolSearch } from "./store.ts";
 import { Command } from "@polaris/ui";
 import { SymbolResults } from "./SymbolSearch.tsx";
@@ -26,6 +27,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  clearRenames();
   navigationStore.setState({ rename: null, symbols: null });
 });
 
@@ -160,6 +162,93 @@ describe("the rename field", () => {
   });
 });
 
+describe("the rename field while the language server answers (05-2)", () => {
+  const field = { key: "file", initial: "answer", left: 10, top: 10, bottom: 30 };
+
+  /** A lookup that answers only when the test says, counting asks and runs. */
+  const pending = () => {
+    const answers: Array<(rows: LanguageRow[]) => void> = [];
+    const signals: AbortSignal[] = [];
+    const ran: string[] = [];
+
+    const lookup: Lookup["lookup"] = (_key, _command, query, signal) => {
+      signals.push(signal);
+
+      return new Promise((resolve) => answers.push(resolve));
+    };
+
+    const answer = async () => {
+      for (const resolve of answers)
+        resolve([{ label: "Rename", detail: "", run: () => void ran.push("run") }]);
+      await act(async () => undefined);
+    };
+
+    return { queries: { lookup, navigate: async () => undefined }, answers, signals, ran, answer };
+  };
+
+  const typeAndSubmit = async (input: HTMLElement) => {
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "renamed" } });
+    fireEvent.keyUp(input, { key: "d" });
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+  };
+
+  test("esc while renaming cancels it: the late answer runs nothing", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    const input = dom().getByLabelText("New name");
+    await typeAndSubmit(input);
+
+    expect(dom().getByRole("status").textContent).toBe("Renaming…");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(navigationStore.getState().rename).toBeNull();
+    await lsp.answer();
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+  });
+
+  test("↵ again while renaming asks once and runs once", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    const input = dom().getByLabelText("New name");
+    await typeAndSubmit(input);
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+    await lsp.answer();
+
+    expect(lsp.answers.length).toBe(1);
+    expect(lsp.ran).toEqual(["run"]);
+  });
+  test("a field unmounted while renaming drops it: the late answer runs nothing", async () => {
+    const lsp = pending();
+    openRename(field);
+    const { unmount } = render(<RenameField queries={lsp.queries} />);
+    await typeAndSubmit(dom().getByLabelText("New name"));
+    const open = navigationStore.getState().rename;
+    unmount();
+    await lsp.answer();
+
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+    expect(navigationStore.getState().rename).toBe(open);
+  });
+
+  test("a field opened again at the same place drops the old rename and starts afresh", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    await typeAndSubmit(dom().getByLabelText("New name"));
+    act(() => openRename(field));
+    await lsp.answer();
+
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+    expect(dom().getByRole("status").textContent).toBe("↵ Rename");
+    expect(navigationStore.getState().rename).not.toBeNull();
+  });
+});
+
 describe("the workspace symbol search", () => {
   test("asks as you type and opens the chosen symbol", async () => {
     const seen: string[] = [];
@@ -196,6 +285,110 @@ describe("the workspace symbol search", () => {
     await act(async () => undefined);
     expect(seen).toEqual(["workspaceSymbols:Queries", "navigate:LanguageQueries"]);
     expect(navigationStore.getState().symbols).toBeNull();
+  });
+});
+
+describe("the workspace symbol search while it asks (05-3)", () => {
+  const row = (label: string): LanguageRow => ({
+    label,
+    detail: "TypeScript",
+    uri: `file:///code/${label}.ts`,
+  });
+
+  /** A lookup each test answers by hand, per query. */
+  const pending = () => {
+    const asks = new Map<
+      string,
+      { resolve: (rows: LanguageRow[]) => void; reject: (e: Error) => void }
+    >();
+
+    const lookup: Lookup = {
+      lookup: (_key, _command, query) =>
+        new Promise((resolve, reject) => void asks.set(query, { resolve, reject })),
+      navigate: async () => undefined,
+    };
+
+    return { asks, lookup };
+  };
+
+  const mount = (lookup: Lookup | null) => {
+    openSymbolSearch("file");
+    render(
+      <Command shouldFilter={false}>
+        <SymbolResults fileKey="file" queries={lookup} />
+      </Command>
+    );
+  };
+
+  const type = (value: string) => {
+    const input = dom().getByPlaceholderText("Go to symbol in workspace");
+    fireEvent.change(input, { target: { value } });
+  };
+
+  /** Past the debounce: the lookup for `query` was asked. */
+  const asked = (asks: Map<string, unknown>, query: string) =>
+    waitFor(() => expect(asks.has(query)).toBe(true));
+
+  test("a typed name reads Searching until its answer, never the hint", async () => {
+    const { asks, lookup } = pending();
+    mount(lookup);
+    type("Que");
+
+    expect(dom().queryByText("Type a symbol's name")).toBeNull();
+    expect(dom().getByText("Searching…")).toBeTruthy();
+    await asked(asks, "Que");
+    expect(dom().getByText("Searching…")).toBeTruthy();
+    await act(async () => asks.get("Que")?.resolve([]));
+    expect(dom().getByText("No symbols match")).toBeTruthy();
+  });
+
+  test("a lookup that fails says so, and the hint never comes back", async () => {
+    const { asks, lookup } = pending();
+    mount(lookup);
+    type("Que");
+    await asked(asks, "Que");
+    await act(async () => asks.get("Que")?.reject(new Error("server gone")));
+
+    expect(dom().queryByText("Type a symbol's name")).toBeNull();
+    expect(dom().getByText("Couldn't search symbols. Type again to retry.")).toBeTruthy();
+  });
+
+  test("retrying the exact name that failed reads Searching, then its new answer", async () => {
+    const { asks, lookup } = pending();
+    mount(lookup);
+    type("Que");
+    await asked(asks, "Que");
+    await act(async () => asks.get("Que")?.reject(new Error("server gone")));
+    asks.delete("Que");
+    type("");
+    type("Que");
+
+    expect(dom().queryByText("Couldn't search symbols. Type again to retry.")).toBeNull();
+    expect(dom().getByText("Searching…")).toBeTruthy();
+    await asked(asks, "Que");
+    await act(async () => asks.get("Que")?.resolve([row("LanguageQueries")]));
+    expect(dom().getAllByTestId("symbol-item")).toHaveLength(1);
+  });
+
+  test("a changed name drops the last name's rows, so Enter can't open one", async () => {
+    const { asks, lookup } = pending();
+    mount(lookup);
+    type("Que");
+    await asked(asks, "Que");
+    await act(async () => asks.get("Que")?.resolve([row("LanguageQueries")]));
+    expect(dom().getAllByTestId("symbol-item")).toHaveLength(1);
+    type("Quer");
+
+    expect(dom().queryAllByTestId("symbol-item")).toHaveLength(0);
+    expect(dom().getByText("Searching…")).toBeTruthy();
+  });
+
+  test("without language tooling it says search is unavailable, not to type", () => {
+    mount(null);
+    type("Que");
+
+    expect(dom().queryByText("Type a symbol's name")).toBeNull();
+    expect(dom().getByText("Symbol search isn't available for this file.")).toBeTruthy();
   });
 });
 

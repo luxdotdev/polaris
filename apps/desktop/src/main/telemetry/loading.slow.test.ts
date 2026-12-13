@@ -105,4 +105,5 @@ test("@noble crypto loads only at the first send; the rollup only at the first b
   expect(out.heldQueued).toBe(1);
   expect(out.afterSend.noble).toBeGreaterThan(0);
   expect(out.sentQueued).toBe(0);
-});
+  // A child Bun process; on a loaded CI runner it has taken over 5 s to start and import.
+}, 30_000);

@@ -52,6 +52,7 @@ import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
 import { subagentDecisionRefusal } from "./approvals/subagents.ts";
+import { loadPairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import { admitSessionControl } from "../sharedMemory/crossSession.ts";
 import {
   loadSubagentPairing,
@@ -67,6 +68,13 @@ import {
   needsStopPreflight,
   requireChildStopsConfirmed,
 } from "./workspaceRemoval.ts";
+
+/** Only the Daemon's own commands may use a reserved receipt: a reset, or a Schedule's firing. */
+const receiptNamespaceOf = (starter: Starter | undefined, reset: boolean) => {
+  if (reset) return "reset" as const;
+
+  return Predicate.isTagged(starter, "Schedule") ? ("schedule" as const) : undefined;
+};
 
 export interface DispatchInput {
   readonly commandId: CommandId;
@@ -85,6 +93,15 @@ export interface DispatchInput {
   readonly shareRole?: ShareRole | null;
   /** Trusted, live enrolled Desktop authority; never decoded from an RPC payload. */
   readonly memoryOwner?: (() => boolean) | undefined;
+  /**
+   * Checked inside the commit against the model it decides on; a reason refuses the command
+   * without a receipt, so the same id may be tried again. A Schedule's firing uses it.
+   */
+  readonly admit?: ((model: ReadModel) => string | null) | undefined;
+  /** Events committed with the command's own, read from them: a Schedule's handoff (ADR 0145). */
+  readonly also?:
+    | ((model: ReadModel, events: ReadonlyArray<DomainEvent>) => ReadonlyArray<DomainEvent>)
+    | undefined;
 }
 
 interface PreparedInput extends DispatchInput {
@@ -477,55 +494,64 @@ const make = Effect.gen(function* () {
 
     reset?.onSubmit();
 
+    const decideCommand = (model: ReadModel, assigned: AttemptId | null | undefined) => {
+      before = model;
+      const unadmitted = input.admit?.(model) ?? null;
+
+      if (unadmitted !== null)
+        return Effect.fail(new CommandRejected({ commandId, reason: unadmitted }));
+
+      if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
+        return refuseReset(commandId);
+
+      const approvalRefusal = Predicate.isTagged(command, "RespondToApproval")
+        ? approvalAuthority(model, command, ctx, input.memoryOwner)
+        : null;
+
+      if (approvalRefusal !== null)
+        return Effect.fail(new CommandRejected({ commandId, reason: approvalRefusal }));
+
+      if (argvSession !== null) {
+        const running =
+          rt.launchingArgvMode.get(argvSession) ??
+          rt.live.get(argvSession)?.session.runningPermissionMode?.();
+
+        return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
+      }
+
+      const decision = decide(model, command, ctx);
+
+      if (needsStopPreflight(command))
+        return decision.pipe(
+          Effect.tap(() =>
+            requireChildStopsConfirmed(model, command, commandId, childStopsConfirmed)
+          )
+        );
+
+      if (admitDelivery === undefined || !Predicate.isTagged(command, "EditQueuedTurn"))
+        return decision;
+
+      return decision.pipe(
+        Effect.map((events) => {
+          editedQueue = events.some(DomainEvent.guards.QueuedTurnEdited);
+
+          return events;
+        })
+      );
+    };
+
     const result = yield* store
       .commit({
         commandId,
-        internalReceipt: reset === undefined ? undefined : "reset",
+        internalReceipt: receiptNamespaceOf(input.starter, reset !== undefined),
         readTurnAssignment: reset?.sessionId,
-        recordRejection: reset === undefined,
+        recordRejection: reset === undefined && input.admit === undefined,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
         admitDelivery,
-        decide: (model, _protect, _staged, assigned) => {
-          before = model;
-
-          if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
-            return refuseReset(commandId);
-
-          const approvalRefusal = Predicate.isTagged(command, "RespondToApproval")
-            ? approvalAuthority(model, command, ctx, input.memoryOwner)
-            : null;
-
-          if (approvalRefusal !== null)
-            return Effect.fail(new CommandRejected({ commandId, reason: approvalRefusal }));
-
-          if (argvSession !== null) {
-            const running =
-              rt.launchingArgvMode.get(argvSession) ??
-              rt.live.get(argvSession)?.session.runningPermissionMode?.();
-
-            return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
-          }
-
-          const decision = decide(model, command, ctx);
-
-          if (needsStopPreflight(command))
-            return decision.pipe(
-              Effect.tap(() =>
-                requireChildStopsConfirmed(model, command, commandId, childStopsConfirmed)
-              )
-            );
-
-          if (admitDelivery === undefined || !Predicate.isTagged(command, "EditQueuedTurn"))
-            return decision;
-
-          return decision.pipe(
-            Effect.map((events) => {
-              editedQueue = events.some(DomainEvent.guards.QueuedTurnEdited);
-
-              return events;
-            })
-          );
-        },
+        decide: (model, _protect, _staged, assigned) =>
+          decideCommand(model, assigned).pipe(
+            Effect.map((events) => [...events, ...(input.also?.(model, events) ?? [])])
+          ),
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
 
@@ -572,6 +598,7 @@ const make = Effect.gen(function* () {
       agentSessionId: input.agentSessionId,
       subagentAction: input.subagentAction,
       subagentPairing: input.subagentAction === undefined ? undefined : yield* loadSubagentPairing,
+      pairConfinement: input.agentSessionId === undefined ? undefined : yield* loadPairConfinement,
       starter: input.starter,
       now: yield* rt.now,
       deviceLabel: input.deviceLabel,
@@ -671,19 +698,38 @@ const make = Effect.gen(function* () {
       )
     );
 
+  /** Before any session-input wait, so a hidden session answers as fast as an absent one. */
+  const confinedRefusal = (caller: SessionId, command: Command) =>
+    Effect.gen(function* () {
+      const refusal = pairConfinementRefusal(
+        yield* store.model,
+        caller,
+        command,
+        yield* loadPairConfinement
+      );
+
+      if (refusal !== null) return yield* refusal;
+    });
+
   const dispatch: Dispatch = (input) => {
-    if (reservedReceiptNamespace(input.commandId) !== undefined)
+    const reserved = reservedReceiptNamespace(input.commandId);
+
+    if (reserved !== undefined && reserved !== receiptNamespaceOf(input.starter, false))
       return Effect.fail(
         new CommandRejected({ commandId: input.commandId, reason: "This command id is reserved" })
       );
 
-    return input.subagentAction !== undefined ||
-      input.agentSessionId === undefined ||
-      input.agentAuthorized === true
-      ? dispatchAuthorized(input)
-      : grants
-          .authorize(input.agentSessionId, { rpc: "dispatch", command: input.command })
-          .pipe(Effect.flatMap(() => dispatchAuthorized(input)));
+    if (input.agentSessionId !== undefined)
+      return Effect.andThen(
+        confinedRefusal(input.agentSessionId, input.command),
+        input.subagentAction !== undefined || input.agentAuthorized === true
+          ? dispatchAuthorized(input)
+          : grants
+              .authorize(input.agentSessionId, { rpc: "dispatch", command: input.command })
+              .pipe(Effect.flatMap(() => dispatchAuthorized(input)))
+      );
+
+    return dispatchAuthorized(input);
   };
 
   const waitForResetPermit = resetStarts.withPermit(Effect.void);

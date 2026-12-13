@@ -104,6 +104,25 @@ describe("sealed files", () => {
       expect(readdirSync(join(userData, "secure", "github", "tokens"))).toEqual(["1001.bin"]);
     }));
 
+  test("delete takes the .part a crash left beside the record with it (V-238)", () =>
+    withUserData(async (userData) => {
+      const tokens = join(userData, "secure", "github", "tokens");
+
+      await run(
+        files(userData),
+        SecureStorage.use((s) => s.set("github/tokens/1001", "gho_secret"))
+      );
+      writeFileSync(join(tokens, "1001.bin.0123456789abcdef.part"), testSealed("gho_secret"));
+      writeFileSync(join(tokens, "1002.bin.0123456789abcdef.part"), testSealed("gho_other"));
+
+      await run(
+        files(userData),
+        SecureStorage.use((s) => s.delete("github/tokens/1001"))
+      );
+
+      expect(readdirSync(tokens)).toEqual(["1002.bin.0123456789abcdef.part"]);
+    }));
+
   test("survive a restart", () =>
     withUserData(async (userData) => {
       await run(

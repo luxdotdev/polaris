@@ -2,9 +2,15 @@
  * `SecureStorage`: the Desktop App's secrets at rest, one OS secure store on macOS,
  * Windows and Linux (ENG-290; ADR 0040 Q17, ADR 0044). See README.md.
  */
-import { rm } from "node:fs/promises";
-import { Context, Effect, Layer, Option } from "effect";
-import { adoptAll, type FilesInput, pathOf, readSealed, writeAtomically } from "./files.ts";
+import { Context, Effect, Layer, Option, Semaphore } from "effect";
+import {
+  adoptAll,
+  type FilesInput,
+  pathOf,
+  readSealed,
+  removeRecord,
+  writeAtomically,
+} from "./files.ts";
 import {
   type Backend,
   checkKey,
@@ -80,10 +86,42 @@ const sealedFiles = Effect.fn("SecureStorage.files")(function* (input: FilesInpu
       (sealed) => attempt(key, () => writeAtomically(pathOf(dir, key), sealed))
     );
 
+  // Writes to one key are serialized; `versions` lets a reseal see a write that beat it.
+  const locks = new Map<string, Semaphore.Semaphore>();
+  const versions = new Map<string, number>();
+
+  const versionOf = (key: string) => versions.get(key) ?? 0;
+
+  const lockOf = (key: string) => {
+    const lock = locks.get(key) ?? Semaphore.makeUnsafe(1);
+
+    locks.set(key, lock);
+
+    return lock;
+  };
+
+  const exclusive = <A, E>(key: string, write: Effect.Effect<A, E>) =>
+    Effect.suspend(() =>
+      lockOf(key).withPermit(
+        Effect.ensuring(
+          write,
+          Effect.sync(() => versions.set(key, versionOf(key) + 1))
+        )
+      )
+    );
+
+  /** Reseals `text` only if no set or delete reached the key since `version` was read. */
+  const reseal = (key: string, text: string, version: number) =>
+    exclusive(
+      key,
+      Effect.suspend(() => (versionOf(key) === version ? seal(key, text) : Effect.void))
+    );
+
   const get = Effect.fn("SecureStorage.get")(function* (key: string) {
     yield* checkKey(key);
     yield* ready;
 
+    const version = versionOf(key);
     const sealed = yield* attempt(key, () => readSealed(pathOf(dir, key)));
 
     if (Option.isNone(sealed)) return Option.none<string>();
@@ -91,7 +129,7 @@ const sealedFiles = Effect.fn("SecureStorage.files")(function* (input: FilesInpu
     const opened = yield* attempt(key, () => sealer.open(sealed.value));
 
     // A failed reseal leaves the old record, which still opens.
-    if (opened.shouldReEncrypt) yield* Effect.ignore(seal(key, opened.text));
+    if (opened.shouldReEncrypt) yield* Effect.ignore(reseal(key, opened.text, version));
 
     return Option.some(opened.text);
   });
@@ -99,12 +137,15 @@ const sealedFiles = Effect.fn("SecureStorage.files")(function* (input: FilesInpu
   const set = Effect.fn("SecureStorage.set")(function* (key: string, value: string) {
     yield* checkKey(key);
     yield* ready;
-    yield* seal(key, value);
+    yield* exclusive(key, seal(key, value));
   });
 
   const remove = Effect.fn("SecureStorage.delete")(function* (key: string) {
     yield* checkKey(key);
-    yield* attempt(key, () => rm(pathOf(dir, key), { force: true }));
+    yield* exclusive(
+      key,
+      attempt(key, () => removeRecord(pathOf(dir, key)))
+    );
   });
 
   return SecureStorage.of({

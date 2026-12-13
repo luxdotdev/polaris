@@ -3,6 +3,8 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 
 export interface RenameField {
+  /** This opening of the field: one opened again at the same place is a new field. */
+  readonly id: number;
   readonly key: string;
   readonly initial: string;
   /** Viewport coordinates of the symbol's start, where the field anchors. */
@@ -22,7 +24,11 @@ export const navigationStore = createStore<NavigationState>(() => ({
   symbols: null,
 }));
 
-export const openRename = (field: RenameField) => navigationStore.setState({ rename: field });
+let opened = 0;
+
+/** Opens a new field, replacing any open one (whose rename is then dropped). */
+export const openRename = (field: Omit<RenameField, "id">) =>
+  navigationStore.setState({ rename: { ...field, id: ++opened } });
 
 export const closeRename = () => navigationStore.setState({ rename: null });
 

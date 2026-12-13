@@ -5,7 +5,6 @@
  * Send back opens a one-line reply first, so the agent session gets the user's words as its next Turn.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { themedStyles, useTheme } from "../theme/index.ts";
@@ -13,6 +12,7 @@ import { ACCESSIBILITY_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { AcceptChip, canAccept } from "./accept/index.ts";
 import { acceptLabel, actionBarBanner } from "./copy.ts";
 import type { AcceptState } from "./model.ts";
+import { type ReplyAction, ReplyView } from "./reply.ts";
 
 export interface ActionBarProps {
   readonly accept: AcceptState;
@@ -21,8 +21,9 @@ export interface ActionBarProps {
   readonly criticals: number;
   readonly bottomInset: number;
   readonly notice: string | null;
+  readonly reply: ReplyView;
   readonly onAccept: () => void;
-  readonly onSendBack: (reply: string) => void;
+  readonly onReply: (action: ReplyAction) => void;
 }
 
 const Fade = ({ ground }: { readonly ground: string }) => (
@@ -38,11 +39,18 @@ const Fade = ({ ground }: { readonly ground: string }) => (
   </Svg>
 );
 
-const Reply = ({ onSend, onCancel }: { onSend: (reply: string) => void; onCancel: () => void }) => {
+interface ReplyFieldProps {
+  readonly text: string;
+  /** Null while it's in flight: the field and its buttons wait for the Host's answer. */
+  readonly canSend: boolean | null;
+  readonly onReply: (action: ReplyAction) => void;
+}
+
+const ReplyField = ({ text, canSend, onReply }: ReplyFieldProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const [text, setText] = useState("");
-  const ready = text.trim() !== "";
+  const ready = canSend === true;
+  const send = () => ready && onReply({ type: "send" });
 
   return (
     <View style={styles.reply}>
@@ -50,43 +58,65 @@ const Reply = ({ onSend, onCancel }: { onSend: (reply: string) => void; onCancel
         maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
         style={styles.input}
         value={text}
-        onChangeText={setText}
+        editable={canSend !== null}
+        onChangeText={(next) => onReply({ type: "edit", text: next })}
         placeholder="What should change?"
         placeholderTextColor={colours.textFaint}
         autoFocus
         returnKeyType="send"
-        onSubmitEditing={() => ready && onSend(text)}
+        onSubmitEditing={send}
       />
-      <Pressable accessibilityRole="button" style={styles.ghost} onPress={onCancel}>
-        <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.ghostText}>
-          Cancel
-        </Text>
-      </Pressable>
+      {canSend === null ? null : (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.ghost}
+          onPress={() => onReply({ type: "cancel" })}
+        >
+          <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.ghostText}>
+            Cancel
+          </Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ disabled: !ready }}
+        accessibilityState={{ disabled: !ready, busy: canSend === null }}
         disabled={!ready}
         style={[styles.send, !ready && styles.sendOff]}
-        onPress={() => onSend(text)}
+        onPress={send}
       >
         <Text
           maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
           style={[styles.sendText, !ready && styles.sendTextOff]}
         >
-          Send
+          {canSend === null ? "Sending…" : "Send"}
         </Text>
       </Pressable>
     </View>
   );
 };
 
+/** The reply field for the bar's reply view; nothing while it's closed. */
+const Reply = ({
+  reply,
+  onReply,
+}: {
+  readonly reply: ReplyView;
+  readonly onReply: (action: ReplyAction) => void;
+}) =>
+  ReplyView.$match(reply, {
+    Closed: () => null,
+    Typing: ({ text, canSend }) => <ReplyField text={text} canSend={canSend} onReply={onReply} />,
+    Sending: ({ text }) => <ReplyField text={text} canSend={null} onReply={onReply} />,
+    Failed: ({ text }) => <ReplyField text={text} canSend={text.trim() !== ""} onReply={onReply} />,
+  });
+
 export const ActionBar = (props: ActionBarProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const [replying, setReplying] = useState(false);
   const enabled = canAccept(props.accept);
   const large = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
-  const banner = actionBarBanner(props.notice, props.accept);
+  const banner = actionBarBanner(props.notice, props.accept, props.reply);
+  const canOpen = ReplyView.$is("Closed")(props.reply) && props.reply.canOpen;
 
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(props.bottomInset, 12) }]}>
@@ -99,22 +129,19 @@ export const ActionBar = (props: ActionBarProps) => {
           {banner.text}
         </Text>
       )}
-      {replying ? (
-        <Reply
-          onCancel={() => setReplying(false)}
-          onSend={(reply) => {
-            setReplying(false);
-            props.onSendBack(reply);
-          }}
-        />
-      ) : null}
+      <Reply reply={props.reply} onReply={props.onReply} />
       <View style={styles.pill}>
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: !canOpen }}
+          disabled={!canOpen}
           style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-          onPress={() => setReplying(true)}
+          onPress={() => props.onReply({ type: "open" })}
         >
-          <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.secondaryText}>
+          <Text
+            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+            style={[styles.secondaryText, !canOpen && styles.secondaryTextOff]}
+          >
             Send back
           </Text>
         </Pressable>
@@ -172,6 +199,7 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.raised,
   },
   secondaryText: { ...mobileType.heading, lineHeight: 20, color: colours.textStrong },
+  secondaryTextOff: { color: colours.textSubtle },
   accept: {
     flex: 1,
     height: 46,

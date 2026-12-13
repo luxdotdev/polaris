@@ -11,7 +11,7 @@ import { ThemeName, useTheme } from "../theme";
 import { Composer } from "../thread/Composer.tsx";
 import type { ComposerMode } from "../thread/composer.ts";
 import { ModelSheet } from "./ModelSheet.tsx";
-import { CHANGE_NOTES } from "./modelSheet.ts";
+import { ModelChange, SET_NOTE } from "./modelSheet.ts";
 import { PERMISSION_MODES } from "../newSession/model.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 import { at, REQUESTS, SAVED, sceneOf } from "./galleryScenes.testing.ts";
@@ -93,8 +93,8 @@ const sheetInput = (
     model: models[0] ?? null,
     label: sceneOf(state).model,
     effort: "high",
-    change: { kind: "set" },
-    note: CHANGE_NOTES.set,
+    change: ModelChange.Set(),
+    note: SET_NOTE,
     forkTo: [
       { kind: "codex", name: "Codex", status: "ready", startable: true, permissionModes: [] },
     ],

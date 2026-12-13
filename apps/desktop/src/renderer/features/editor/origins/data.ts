@@ -12,7 +12,7 @@ import type { HostAnswer, HostOrigins } from "./model.ts";
 let appState: (() => AppState) | null = null;
 
 /** The Editor, starting: Origins read Hosts and Workspaces from the app from now on. */
-export const bindOriginsApp = (app: () => AppState) => {
+export const bindOriginsApp = (app: (() => AppState) | null) => {
   appState = app;
 };
 

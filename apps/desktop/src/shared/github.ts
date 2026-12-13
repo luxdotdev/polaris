@@ -458,6 +458,8 @@ export interface PullDetailView {
   /** Main always sets these two; see `PullRowView`. */
   readonly checks?: ChecksView | null;
   readonly stack?: StackView | null;
+  /** Main always sets it: rises with each fetch, so a later fetch has the higher one. */
+  readonly revision?: number;
 }
 
 export type ReviewEvent = "approve" | "request-changes" | "comment";

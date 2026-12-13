@@ -5,8 +5,8 @@
  */
 import type { TraceDetail } from "@polaris/protocol";
 import { EmptyState, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
-import { useCallback, useEffect, useMemo } from "react";
-import { useTrace, useTraces } from "../data/hooks.tsx";
+import { useCallback, useLayoutEffect, useMemo } from "react";
+import { useTrace } from "../data/hooks.tsx";
 import { type MainView, setMainView, useMainView } from "../model/mainView.ts";
 import { useListedVersion } from "../model/listed.ts";
 import { publishOpenTrace } from "../model/openTrace.ts";
@@ -21,6 +21,7 @@ import { TableView } from "./waterfall/TableView.tsx";
 import { Toolbar } from "./waterfall/Toolbar.tsx";
 import { useTraceView } from "./waterfall/useTraceView.ts";
 import { Waterfall } from "./waterfall/Waterfall.tsx";
+import { NoTraceView } from "./workbench.ts";
 
 const Shown = ({
   at,
@@ -95,7 +96,8 @@ const Open = ({
 
   const { hostKey, sessionId, scope } = at;
 
-  useEffect(() => {
+  // Before paint, so the trace bar and span panel never draw a frame without the open trace.
+  useLayoutEffect(() => {
     const key = sessionKey(hostKey, sessionId, scope);
     publishOpenTrace(key, detail);
 
@@ -127,26 +129,43 @@ const Open = ({
   );
 };
 
-const NoTrace = ({ at }: { readonly at: TracesSessionKey }) => {
-  const snapshot = useTraces(at);
-  const none = snapshot.status === "ready" && snapshot.value.total === 0;
+const noTraceCopy = (none: NoTraceView) =>
+  NoTraceView.$match(none, {
+    Reading: () => ({ title: "Reading traces…", fact: "The list shows in the sidebar once read" }),
+    NoneYet: ({ self }) =>
+      self
+        ? { title: "No self-traces yet", fact: "Polaris’s own work sends its traces here" }
+        : {
+            title: "No traces yet",
+            fact: "Code run in this agent session's checkout sends its traces here",
+          },
+    NotOpen: () => ({ title: "No trace open", fact: "Choose a trace in the sidebar" }),
+    Failed: ({ error }) => ({
+      title: error.message,
+      fact: error.fix ?? "Traces show again once they can be read",
+    }),
+  });
+
+const NoTrace = ({ none }: { readonly none: NoTraceView }) => {
+  const { title, fact } = noTraceCopy(none);
 
   return (
     <Centered>
       <EmptyState
         icon={<PixelHourglassIcon size={24} className="text-text-strong" />}
-        title={none ? "No traces yet" : "No trace open"}
-        fact={
-          none
-            ? "Code run in this agent session's checkout sends its traces here"
-            : "Choose a trace in the sidebar"
-        }
+        title={title}
+        fact={fact}
       />
     </Centered>
   );
 };
 
-export const TraceMain = ({ at, traceId, spanId }: TracesSlotProps) => {
+export const TraceMain = ({
+  at,
+  traceId,
+  spanId,
+  none,
+}: TracesSlotProps & { readonly none: NoTraceView }) => {
   const view = useMainView(at);
   const { hostKey, sessionId } = at;
 
@@ -155,7 +174,7 @@ export const TraceMain = ({ at, traceId, spanId }: TracesSlotProps) => {
     [hostKey, sessionId]
   );
 
-  if (traceId === null) return <NoTrace at={at} />;
+  if (traceId === null) return <NoTrace none={none} />;
 
   return <Open at={at} traceId={traceId} spanId={spanId} view={view} onView={onView} />;
 };

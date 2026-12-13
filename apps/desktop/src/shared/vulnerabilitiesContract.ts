@@ -5,8 +5,10 @@
  */
 import {
   DismissVulnerability,
+  ListVulnerabilityBooks,
   ReopenVulnerability,
   type Vulnerability,
+  type VulnerabilityBooks,
   type VulnerabilityFeedItem,
   WatchVulnerabilities,
 } from "@polaris/protocol";
@@ -23,11 +25,16 @@ export const VulnerabilitiesRequestInputs = {
     ...OnHost,
     ...ReopenVulnerability.payloadSchema.fields,
   }),
+  "vulnerabilities.books": Schema.Struct({
+    ...OnHost,
+    ...ListVulnerabilityBooks.payloadSchema.fields,
+  }),
 } as const;
 
 export interface VulnerabilitiesRequestOutputs {
   readonly "vulnerabilities.dismiss": Vulnerability;
   readonly "vulnerabilities.reopen": Vulnerability;
+  readonly "vulnerabilities.books": VulnerabilityBooks;
 }
 
 export const VulnerabilitiesSubscriptionInputs = {

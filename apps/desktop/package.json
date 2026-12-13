@@ -52,6 +52,7 @@
     "@polaris/syntax-diff": "workspace:*",
     "@polaris/telemetry": "workspace:*",
     "@polaris/ui": "workspace:*",
+    "@polaris/view-state": "workspace:*",
     "@polaris/visualization": "workspace:*",
     "@replit/codemirror-vim": "^6.4.0",
     "@tanstack/react-virtual": "3.14.13",

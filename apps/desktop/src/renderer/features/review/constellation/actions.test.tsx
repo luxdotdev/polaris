@@ -8,6 +8,8 @@ import { standInBridge } from "../../bridge.ts";
 import { batchOf, commentsStore, setBatch } from "../../comments/data/store.ts";
 import { emptyBatch } from "../../comments/model/feedback.ts";
 import { attempt, b1Claim } from "../../constellation/preview/graph.ts";
+import { installConstellationClient, ipcConstellationClient } from "../../constellation/client.ts";
+import { claimReviews } from "../../constellation/ui/claimReview.ts";
 import {
   acceptClaim,
   approveClaim,
@@ -42,6 +44,8 @@ const done = {
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  claimReviews.clear();
+  installConstellationClient(ipcConstellationClient);
   bridge = installFakeBridge();
   bridge.answerOk("constellation.review", done);
   bridge.answerOk("constellation.message", done);
@@ -52,6 +56,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   commentsStore.setState({ batches: {} });
+  claimReviews.clear();
 });
 
 const refusal = (code: string) => ({
@@ -128,6 +133,45 @@ describe("sending feedback to the worker", () => {
     expect(sent).toMatchObject({ hostKey: "lead", constellationId, text: "Use the shared port" });
     expect(sent?.target).toEqual(MessageTarget.cases.Worker.make({ attemptId: target.attempt.id }));
     expect(batchOf(SUBJECT)).toEqual(emptyBatch);
+  });
+
+  test("a steer in flight is sent once; feedback written meanwhile stays", async () => {
+    let land: () => void = () => {};
+
+    bridge.answer(
+      "constellation.message",
+      () => new Promise((resolve) => (land = () => resolve({ ok: true, value: done })))
+    );
+    setBatch(SUBJECT, { message: "Use the shared port", comments: [] });
+
+    const first = steerWorker(target, SUBJECT);
+
+    expect(await steerWorker(target, SUBJECT)).toBe(false);
+    setBatch(SUBJECT, { ...batchOf(SUBJECT), message: "And keep the old one" });
+    land();
+
+    expect(await first).toBe(true);
+    expect(bridge.sent("constellation.message").map((m) => m.text)).toEqual([
+      "Use the shared port",
+    ]);
+    expect(batchOf(SUBJECT).message).toBe("And keep the old one");
+  });
+
+  test("a second send-back waits for the first to answer", async () => {
+    let land: () => void = () => {};
+
+    bridge.answer(
+      "constellation.review",
+      () => new Promise((resolve) => (land = () => resolve({ ok: true, value: done })))
+    );
+
+    const first = sendToWorker(target, SUBJECT);
+
+    expect(await sendToWorker(target, SUBJECT)).toBe(false);
+    land();
+
+    expect(await first).toBe(true);
+    expect(bridge.sent("constellation.review")).toHaveLength(1);
   });
 
   test("a steer with nothing written sends nothing", async () => {

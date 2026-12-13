@@ -89,12 +89,15 @@ export const HostSheet = ({
   details,
   onClose,
   onUnlink,
+  unlinking = false,
 }: {
   /** The Host on show; null closes the sheet (as when it was unlinked). */
   readonly details: HostDetails | null;
   readonly onClose: () => void;
   /** Present only for a Host linked through the Polaris Relay. */
   readonly onUnlink: (() => void) | null;
+  /** An unlink from this Host is on its way: Unlink waits for it. */
+  readonly unlinking?: boolean;
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
@@ -138,15 +141,19 @@ export const HostSheet = ({
               <Notifications hostId={details.hostId} />
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: unlinking }}
+                disabled={unlinking}
                 onPress={() => confirmUnlink(details.name, onUnlink)}
                 style={({ pressed }) => [styles.unlink, pressed ? styles.pressed : null]}
               >
                 <Text
-                  style={styles.unlinkText}
+                  style={[styles.unlinkText, unlinking ? styles.unlinkingText : null]}
                   numberOfLines={2}
                   maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
                 >
-                  Unlink this iPhone from {shortHostName(details.name)}…
+                  {unlinking
+                    ? `Unlinking from ${shortHostName(details.name)}…`
+                    : `Unlink this iPhone from ${shortHostName(details.name)}…`}
                 </Text>
               </Pressable>
             </>
@@ -217,4 +224,5 @@ const useStyles = themedStyles((colours) => ({
     color: colours.failedText,
     textAlign: "center",
   },
+  unlinkingText: { color: colours.textFaint },
 }));

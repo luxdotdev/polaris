@@ -26,11 +26,13 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
+import { cardActions } from "../cardActions.ts";
 import { NeedsYouInbox } from "./Inbox.tsx";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  cardActions.clear();
 });
 
 const renderInShell = (state: AppState, children: ReactNode) => {

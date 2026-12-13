@@ -8,24 +8,26 @@ import type { OpenPull } from "../../../../../shared/api.ts";
 import type { PullActionsView } from "../../../../../shared/githubActions.ts";
 import type { Held } from "../../checkout/actions.ts";
 import { setPanelOpen, useOpenPanel } from "../data/panels.ts";
-import { BUTTON_LABEL, mergeButton, mergeLeads } from "../model/merge.ts";
+import { BUTTON_LABEL, type MergeButton, mergeLeads } from "../model/merge.ts";
 import type { LinkedSession } from "../model/local.ts";
 import { MergePanel } from "./MergePanel.tsx";
 
 export interface MergeActionProps {
   readonly pull: OpenPull;
-  readonly actions: PullActionsView | null;
+  readonly actions: PullActionsView;
+  /** The button as `headerViewOf` decided it. */
+  readonly button: MergeButton;
   readonly commits: number;
   readonly checkout: Held | null;
   readonly session: LinkedSession | null;
 }
 
-export const MergeAction = ({ pull, actions, commits, checkout, session }: MergeActionProps) => {
+export const MergeAction = (props: MergeActionProps) => {
+  const { pull, actions, button, commits, checkout, session } = props;
   const open = useOpenPanel() === "merge";
-  const view = actions?.merge ?? null;
-  const button = mergeButton(view);
+  const view = actions.merge;
 
-  if (view === null || actions === null || button.kind === "hidden") return null;
+  if (button.kind === "hidden") return null;
   const leads = mergeLeads(view, actions.reviewers);
 
   return (

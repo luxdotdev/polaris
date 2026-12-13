@@ -3,7 +3,6 @@
  * heads to its Host, removes the checkouts of merged or closed pull requests (ENG-228), and
  * finishes "Discard edits and remove" once the discard has settled.
  */
-import type { ReviewCheckout } from "@polaris/protocol";
 import { useEffect, useMemo } from "react";
 import { Commands } from "../../../commands.ts";
 import { useApp, useConnection } from "../../../shell/hooks.ts";
@@ -12,7 +11,7 @@ import { polaris } from "../../bridge.ts";
 import { usePulls } from "../../pulls/store.ts";
 import { send } from "../../session/dispatch.ts";
 import { refreshPullDetail } from "../data/pullDetail.ts";
-import { removeCheckout } from "./actions.ts";
+import { observeCheckout, removeCheckout } from "./actions.ts";
 import {
   actionKey,
   decide,
@@ -22,14 +21,7 @@ import {
   watchList,
   type WatchAction,
 } from "./model/watch.ts";
-import { startRun } from "./run.ts";
-import {
-  checkoutMemory,
-  rememberPullIds,
-  setRemoveAfterDiscard,
-  setRestartAfterUpdate,
-  useCheckoutMemory,
-} from "./store.ts";
+import { rememberPullIds, useCheckoutMemory } from "./store.ts";
 
 const heldOf = (state: AppState): ReadonlyArray<HeldCheckout> =>
   Object.entries(state.hostModels).flatMap(([hostKey, model]) =>
@@ -80,46 +72,15 @@ const run = (action: WatchAction, state: AppState) => {
   );
 };
 
-/** A run stopped for an update starts again once the checkout is at the new head. */
-const restartRun = (hostKey: string, checkout: ReviewCheckout, state: AppState) => {
-  const key = watchKey(hostKey, checkout);
-  const command = checkoutMemory.getState().restartAfterUpdate[key];
-
-  if (command === undefined) return;
-
-  if (checkout.state === "ready") {
-    setRestartAfterUpdate(key, null);
-    void startRun({ hostKey, hostLabel: labelOf(hostKey, state), checkout }, command);
-  } else if (checkout.state === "blocked" || checkout.state === "removing") {
-    setRestartAfterUpdate(key, null);
-  }
-};
-
-/** Removes checkouts whose discard has settled them; a blocked one keeps its blocker on screen. */
-const finishDiscards = (state: AppState) => {
-  const waiting = checkoutMemory.getState().removeAfterDiscard;
-
+/** Each held checkout's fold reaches what follows an update this window sent (08-7). */
+const observeAll = (state: AppState) => {
   for (const { hostKey, checkout } of held) {
-    const key = watchKey(hostKey, checkout);
-    const pull = pullOf(checkout);
-
     // A refused removal (a Reviewer still at work inside) is asked again on the next poll.
-    if (checkout.state === "blocked" && checkout.blocked?.during === "remove") sent.delete(key);
-
-    restartRun(hostKey, checkout, state);
-
-    if (!waiting.has(key) || pull === null) continue;
-
-    if (checkout.state === "ready" || checkout.state === "stale") {
-      setRemoveAfterDiscard(key, false);
-      void removeCheckout(
-        { hostKey, hostLabel: labelOf(hostKey, state), checkout },
-        { ...pull, pullId: null },
-        "user"
-      );
-    } else if (checkout.state === "blocked") {
-      setRemoveAfterDiscard(key, false);
+    if (checkout.state === "blocked" && checkout.blocked?.during === "remove") {
+      sent.delete(watchKey(hostKey, checkout));
     }
+
+    observeCheckout({ hostKey, hostLabel: labelOf(hostKey, state), checkout });
   }
 };
 
@@ -143,7 +104,7 @@ export const CheckoutPublisher = () => {
 
   useEffect(() => {
     held = current;
-    finishDiscards(store.getState());
+    observeAll(store.getState());
   }, [current, store]);
 
   useEffect(() => {

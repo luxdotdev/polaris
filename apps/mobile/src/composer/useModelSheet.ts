@@ -12,7 +12,8 @@ import type {
   Turn,
   TurnId,
 } from "@polaris/protocol";
-import { useEffect, useState } from "react";
+import { Option } from "effect";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "../app/navigation.tsx";
 import { type HarnessOption, harnessOptions } from "../newSession/harness.ts";
 import { newSessionId, type PermissionOption } from "../newSession/model.ts";
@@ -20,17 +21,25 @@ import type { HostConnection } from "../runtime/hostConnection.ts";
 import type { Session } from "../thread/fold.ts";
 import { newCommandId } from "../thread/source.ts";
 import {
-  CHANGE_NOTES,
+  changeNote,
   currentModel,
   modelLabel,
   forkCommand,
-  type ModelChange,
-  modelChange,
+  ModelChange,
   permissionModesFor,
   setModelCommand,
   setPermissionCommand,
 } from "./modelSheet.ts";
 import { modelsFor, rememberModels, rememberSteersAttachments } from "./modelNames.ts";
+import {
+  changeKey,
+  listingOf,
+  type ModelsAnswer,
+  type ModelsAsk,
+  runChange,
+  sheetChangeOf,
+  sheetChanges,
+} from "./sheetChange.ts";
 
 export interface ModelSheetInput {
   readonly open: boolean;
@@ -60,6 +69,8 @@ export interface ModelSheetInput {
 export interface ModelSheetContext {
   readonly hostId: string;
   readonly connection: HostConnection | null;
+  /** The connection's epoch: a reconnect asks the Host for the Models again. */
+  readonly epoch: number;
   readonly capabilities: ReadonlyArray<Capability>;
   readonly session: Session;
   readonly turnInFlight: boolean;
@@ -75,24 +86,22 @@ export const sheetContextOf = (
 ): ModelSheetContext => ({
   hostId: connection.hostId,
   connection: live ? connection : null,
+  epoch: connection.status().epoch,
   capabilities: connection.status().capabilities,
   session: fold.session,
   turnInFlight: fold.turns.at(-1)?.turn.status === "working",
   lastFinished: fold.turns.findLast((t) => t.turn.status !== "working")?.turn.id ?? null,
 });
 
-interface Listed {
-  readonly models: ReadonlyArray<Model>;
-  readonly switchesModel: boolean;
-}
-
-/** The session's Harness's Models, asked again only when the Host or Harness changes. */
-const useModels = (hostId: string, connection: HostConnection | null, harness: HarnessKind) => {
-  const [listed, setListed] = useState<Listed>({ models: [], switchesModel: false });
+/** The session's Harness's Models, asked again for a new Host, Harness or connection, or on `asks`. */
+const useModels = (connection: HostConnection | null, ask: ModelsAsk) => {
+  const [answer, setAnswer] = useState<ModelsAnswer | null>(null);
+  const { hostId, harness, epoch, asks } = ask;
 
   useEffect(() => {
     if (connection === null) return;
     let live = true;
+    const asked: ModelsAsk = { hostId, harness, epoch, asks };
 
     void connection
       .run((client) => client["harness.models"]({ harness, refresh: false }))
@@ -100,16 +109,26 @@ const useModels = (hostId: string, connection: HostConnection | null, harness: H
         rememberModels(hostId, harness, reply.models);
         rememberSteersAttachments(hostId, harness, reply.steersAttachments);
 
-        if (live) setListed({ models: reply.models, switchesModel: reply.switchesModel });
+        if (live)
+          setAnswer({
+            ask: asked,
+            listing: "listed",
+            models: reply.models,
+            switchesModel: reply.switchesModel,
+          });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setAnswer({ ask: asked, listing: "failed", models: [], switchesModel: false });
+      });
 
     return () => {
       live = false;
     };
-  }, [hostId, connection, harness]);
+  }, [hostId, connection, harness, epoch, asks]);
 
-  return { ...listed, models: modelsFor(hostId, harness, listed.models) };
+  const shown = listingOf(answer, ask);
+
+  return { ...shown, models: modelsFor(hostId, harness, shown.models) };
 };
 
 /** The Host's Harnesses, asked when the sheet opens: Fork targets and the modes each keeps. */
@@ -138,15 +157,26 @@ const useHarnesses = (connection: HostConnection | null, open: boolean) => {
 export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
   const { connection, session } = ctx;
   const navigation = useNavigation();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const listed = useModels(ctx.hostId, connection, session.harness);
+  const [open, setOpenState] = useState(false);
+  const [asks, setAsks] = useState(0);
+  const ask = { hostId: ctx.hostId, harness: session.harness, epoch: ctx.epoch, asks };
+  const listed = useModels(connection, ask);
+  const key = changeKey(ctx.hostId, String(session.id));
+  const last = useSyncExternalStore(sheetChanges.subscribe, () => sheetChanges.get(key));
+  const error = last.value === "failed" ? Option.getOrNull(last.context.error) : null;
+
+  const setOpen = (next: boolean) => {
+    if (next && listed.listing === "failed") setAsks((n) => n + 1);
+    setOpenState(next);
+  };
+
   const harnesses = useHarnesses(connection, open);
   const forkable = harnesses.filter((o) => o.kind !== session.harness && o.startable);
   const kept = harnesses.find((o) => o.kind === session.harness)?.permissionModes;
   const model = currentModel(listed.models, session.model);
 
-  const change = modelChange({
+  const change = sheetChangeOf({
+    listing: listed.listing,
     switchesModel: listed.switchesModel,
     capabilities: ctx.capabilities,
     turnInFlight: ctx.turnInFlight,
@@ -155,16 +185,15 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
 
   const send = (command: Command) => {
     if (connection === null) return Promise.resolve(false);
-    setError(null);
 
-    return connection
-      .run((client) => client.dispatch({ commandId: newCommandId(), command }))
-      .then(() => true)
-      .catch(() => {
-        setError("Couldn't change it. Try again.");
-
-        return false;
-      });
+    return runChange(
+      key,
+      (c) =>
+        connection
+          .run((client) => client.dispatch({ commandId: newCommandId(), command: c }))
+          .then(() => undefined),
+      command
+    );
   };
 
   const fork = (harness: HarnessKind, picked: Model | null, effort: ReasoningEffort | null) => {
@@ -200,16 +229,19 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
     label: modelLabel(model, session.model),
     effort: session.effort,
     change,
-    note: CHANGE_NOTES[change.kind],
+    note: changeNote(change),
     forkTo: ctx.lastFinished !== null && ctx.capabilities.includes("session.fork") ? forkable : [],
     harnessPick: "fork",
     permission: session.permissionMode,
     permissions: permissionModesFor(ctx.capabilities, kept),
     error,
-    pickModel: (picked, effort) => {
-      if (change.kind === "set") void send(setModelCommand(session.id, picked, effort));
-      else if (change.kind === "fork") fork(session.harness, picked, effort);
-    },
+    pickModel: (picked, effort) =>
+      ModelChange.$match(change, {
+        Set: () => void send(setModelCommand(session.id, picked, effort)),
+        Fork: () => fork(session.harness, picked, effort),
+        Blocked: () => undefined,
+        Unchecked: () => undefined,
+      }),
     pickPermission: (mode) => {
       if (mode !== session.permissionMode) void send(setPermissionCommand(session.id, mode));
     },

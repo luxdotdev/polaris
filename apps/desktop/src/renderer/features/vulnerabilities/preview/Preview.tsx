@@ -3,7 +3,8 @@
  * on the view with parcelbox selected and the fixture api, no Daemon involved. `v1` opens the
  * disputed Critical, `v2` the proposed dismissal, `v3` the Sweeps tab on S2, `v4` the Fixed
  * list on V-2, `v5` a Workspace with no sweeps yet (Paper V1–V5), `found` the Sweeps tab on S1,
- * whose Found list holds a pre-existing record.
+ * whose Found list holds a pre-existing record. `books` is all checkouts with parcelbox's books
+ * (ADR 0146), `removed` one removed Worktree selected, `lead` a record its Lead dismissed.
  */
 import { HARNESS_CATALOGUE, SweepId, VulnerabilityId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
@@ -17,7 +18,9 @@ import { standInBridge } from "../../bridge.ts";
 import { securityModels } from "../../session/preview/securityScene.ts";
 import { VulnerabilitiesLayer } from "../data/hooks.tsx";
 import { DEFAULT_FACETS } from "../model/facets.ts";
+import { checkoutOf } from "../model/books.ts";
 import { focusVulnerability, linkProblemStore, updateView } from "../model/store.ts";
+import { booksFixture, SESSION_COOKIE_KEY } from "./books.ts";
 import { HOST, vulnerabilitiesAppState } from "./appState.ts";
 import { Match } from "effect";
 import { fixtureVulnerabilitiesApi } from "./fixtureApi.ts";
@@ -37,12 +40,26 @@ const SCENES = {
   v5: () => undefined,
   found: () => updateView(at, { tab: "sweeps", openSweep: SweepId.make("S-1") }),
   scale: () => undefined,
+  books: () => updateView(at, { open: VulnerabilityId.make("V-12") }),
+  removed: () =>
+    updateView(at, {
+      checkout: checkoutOf(SESSION_COOKIE_KEY),
+      facets: { ...DEFAULT_FACETS, status: null },
+      open: VulnerabilityId.make("V-12"),
+    }),
+  lead: () =>
+    updateView(at, {
+      facets: { ...DEFAULT_FACETS, status: "dismissed" },
+      open: VulnerabilityId.make("V-13"),
+    }),
   missing: () => focusVulnerability(at, VulnerabilityId.make("V-404")),
+  away: () => undefined,
+  offline: () => updateView(at, { open: VulnerabilityId.make("V-9") }),
   stale: () =>
     linkProblemStore.setState({
       problem: {
         title: "That workspace isn’t connected",
-        fact: "Mac Studio isn’t connected. Open the link again once it is.",
+        fact: "Orchard isn’t connected. Open the link again once it is.",
       },
     }),
 };
@@ -98,15 +115,41 @@ export const mountVulnerabilitiesPreview = (
   shown: Pick<AppState, "density" | "theme">
 ) => {
   const scene = hash.replace(/^#vulnerabilities\//, "");
-  const store = createStore<AppState>(() => ({ ...vulnerabilitiesAppState(), ...shown }));
+  const base = vulnerabilitiesAppState();
+  const offline = scene === "away" || scene === "offline";
+
+  const store = createStore<AppState>(() => ({
+    ...base,
+    // Host-away scenes use a synthetic Host name (ENG-1540).
+    hosts: offline
+      ? base.hosts.map((h) => ({
+          ...h,
+          label: "lab-host",
+          status: { ...h.status, state: "offline" as const },
+        }))
+      : base.hosts,
+    ...shown,
+  }));
 
   const api = Match.value(scene).pipe(
     Match.when("v5", () => fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] })),
+    Match.when("away", () => ({
+      ...fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] }),
+      watch: () => () => undefined,
+    })),
     Match.when("scale", () =>
       fixtureVulnerabilitiesApi({
         vulnerabilities: importedVulnerabilities(Date.now(), 5000),
         sweeps: importedSweeps(Date.now(), 2000),
       })
+    ),
+    Match.when(
+      (s) => s === "books" || s === "removed" || s === "lead",
+      () => {
+        const fixture = booksFixture(Date.now());
+
+        return fixtureVulnerabilitiesApi(fixture.records, { books: fixture.books });
+      }
     ),
     Match.orElse(() => fixtureVulnerabilitiesApi())
   );

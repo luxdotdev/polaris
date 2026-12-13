@@ -85,7 +85,15 @@ const useResend = (at: TracesSessionKey, send: Send | null) => {
 const ACTION =
   "text-caption text-text-subtle hover:text-text-default focus-visible:ring-starlight rounded-control flex shrink-0 cursor-default items-center gap-1.5 px-1 outline-none focus-visible:ring-2";
 
-export const TraceBar = ({ at, traceId, spanId }: TracesSlotProps) => {
+export const TraceBar = ({
+  at,
+  traceId,
+  spanId,
+  active = true,
+}: TracesSlotProps & {
+  /** False while a Profile owns the main area: the hidden bar registers no commands. */
+  readonly active?: boolean;
+}) => {
   const detail = useOpenTrace(at, traceId);
   const add = useAddTrace(at, detail, spanId);
   const send = useStartingSend(at, detail);
@@ -95,15 +103,17 @@ export const TraceBar = ({ at, traceId, spanId }: TracesSlotProps) => {
   const profileFocused = useProfileFocused(at);
 
   useEffect(() => {
-    return detail === null || profileFocused
+    return detail === null || profileFocused || !active
       ? undefined
       : commands.register({ "traces.addToSession": { run: add } });
-  }, [commands, detail, add, profileFocused]);
+  }, [commands, detail, add, profileFocused, active]);
 
   // ⌘6 still opens Requests; on a Send's trace it opens with that Send's request loaded.
   useEffect(() => {
-    return send === null ? undefined : commands.register({ "view.requests": { run: resend } });
-  }, [commands, send, resend]);
+    return send === null || !active
+      ? undefined
+      : commands.register({ "view.requests": { run: resend } });
+  }, [commands, send, resend, active]);
 
   if (detail === null) return null;
   const { summary } = detail;

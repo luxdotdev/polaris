@@ -4,7 +4,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { TurnId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { cleanup, scripted, sessionWith, THREAD, turn } from "./testing/session.ts";
 
@@ -81,4 +81,56 @@ test("a planning session plans in Codex's plan mode and asks before it edits; le
   );
 
   expect(order.slice(0, 2)).toEqual(["thread/settings/update", "turn/start"]);
+});
+
+test("a Permission Mode change while a Turn is being prepared waits for the next Turn (ENG-1470)", async () => {
+  let releaseSettings = () => {};
+
+  let n = 0;
+
+  const holding = scripted((request, conn) => {
+    if (request.method === "thread/settings/update") {
+      releaseSettings = () => conn.reply({});
+
+      return;
+    }
+
+    if (request.method !== "turn/start") return;
+    const id = `t${++n}`;
+    conn.reply({ turn: turn(id) });
+    conn.notify("turn/started", { threadId: THREAD, turn: turn(id) });
+    conn.notify("turn/completed", { threadId: THREAD, turn: turn(id, "completed") });
+  });
+
+  const { server } = await withSession(
+    holding,
+    ({ session, server, waitFor }) =>
+      Effect.gen(function* () {
+        const started = yield* session
+          .sendTurn({
+            turnId: TurnId.make("turn-1"),
+            prompt: "hi",
+            attachments: [],
+            model: "gpt-5",
+            effort: null,
+          })
+          .pipe(Effect.forkChild);
+
+        yield* Effect.promise(async () => {
+          while (server.requests("thread/settings/update").length === 0) await Bun.sleep(5);
+        });
+        yield* session.setPermissionMode("auto-edits");
+        releaseSettings();
+        yield* Fiber.join(started);
+        yield* waitFor("TurnEnded");
+      }),
+    { permissionMode: "plan" }
+  );
+
+  // The Turn plans in plan mode, so it starts with plan's policy, not the mode set meanwhile.
+  expect(server.requests("thread/settings/update")[0]?.params).toEqual(planned("plan", "gpt-5"));
+  expect(server.requests("turn/start")[0]?.params).toMatchObject({
+    approvalPolicy: "untrusted",
+    sandboxPolicy: { type: "readOnly" },
+  });
 });

@@ -10,7 +10,7 @@ import { useApp } from "../../../shell/hooks.ts";
 import { matchSpans } from "../model/ranking.ts";
 import { type MissionItem, type Section, SECTION_LABELS } from "../model/types.ts";
 import { metaTone, rowDetail, rowMeta, WORKER_ASK } from "./copy.ts";
-import { HOST_PLACE, WORKSPACE_PLACE } from "./items.ts";
+import { HOST_PLACE, SCHEDULE_PLACE, WORKSPACE_PLACE } from "./items.ts";
 import type { Row } from "./rows.ts";
 
 const SessionMark = ({
@@ -42,6 +42,8 @@ const placeGlyph = (item: Extract<MissionItem, { kind: "place" }>) => {
   if (item.placeId === HOST_PLACE) return "@";
 
   if (item.placeId.startsWith(`${WORKSPACE_PLACE}:`)) return "#";
+
+  if (item.placeId.startsWith(`${SCHEDULE_PLACE}:`)) return "◷";
 
   return "›";
 };

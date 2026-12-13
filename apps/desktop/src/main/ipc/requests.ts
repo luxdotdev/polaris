@@ -48,6 +48,7 @@ import { githubHandlers } from "../github/ipc.ts";
 import { sharingHandlers } from "../sharing/ipc.ts";
 import { accountsHandlers } from "../accounts/ipc.ts";
 import { gitHandlers } from "./git.ts";
+import { closeTerminal } from "./terminalClose.ts";
 import { constellationHandlers, resourceHandlers } from "./constellation.ts";
 import { remoteAccessHandlers } from "./remoteAccess.ts";
 import { diagnosticsHandlers } from "./diagnostics.ts";
@@ -62,6 +63,7 @@ import { userAccessHandlers } from "./userAccess.ts";
 import { clientTelemetryHandlers, telemetryHandlers } from "./telemetry.ts";
 import type { ClientTelemetry } from "../telemetry/index.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
+import { schedulesHandlers } from "./schedules.ts";
 import { exposureHandlers } from "./exposure.ts";
 import { voiceHandlers } from "./voice.ts";
 import { asideHandlers } from "./aside.ts";
@@ -339,6 +341,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...clientTelemetryHandlers(ctx.clientTelemetry),
   ...memoryHandlers,
   ...vulnerabilitiesHandlers,
+  ...schedulesHandlers,
   ...exposureHandlers,
   ...voiceHandlers,
   ...asideHandlers,
@@ -641,8 +644,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
     onLive(hostKey, (s) => s.client["terminal.input"](payload)).pipe(done),
   "terminal.resize": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["terminal.resize"](payload)).pipe(done),
-  "terminal.close": ({ hostKey, ...payload }) =>
-    onLive(hostKey, (s) => s.client["terminal.close"](payload)).pipe(done),
+  "terminal.close": ({ hostKey, ...payload }) => closeTerminal(hostKey, payload),
   "terminal.completionGenerate": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["terminal.completionGenerate"](payload)),
   "terminal.shellIntegration": ({ hostKey }) =>

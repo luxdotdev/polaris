@@ -26,7 +26,17 @@ import {
 import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
 import { useHostAway, useSession } from "../hooks.ts";
 import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
-import { feedStill, findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
+import { findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
+import { Predicate } from "effect";
+import {
+  SubagentFeedView,
+  SubagentLive,
+  subagentClockOf,
+  subagentFeedOf,
+  subagentLiveOf,
+  useAway,
+  useOwnWorking,
+} from "./subagentLive.ts";
 import { useFrontSnapshot } from "../output/front/store.ts";
 import { reportShown, showSubagent, uiKey } from "../state.ts";
 import { SubagentReport, SubagentTranscript } from "./entries.tsx";
@@ -36,7 +46,7 @@ import { polarisSource, subagentHarness, subagentName } from "../model/polarisSu
 import { usePolarisCard } from "./polarisCard.tsx";
 import { StillContext } from "./marks.tsx";
 import { SubagentByline } from "./subagentByline.tsx";
-import { SubagentComposer, useCanSteer } from "./subagentComposer.tsx";
+import { SubagentComposer, useSubagentSendMode } from "./subagentComposer.tsx";
 import { CATCHING_UP, useSubagentGate } from "./subagentGate.ts";
 import { type UserItem } from "./entries.tsx";
 import { useSubagentSteers } from "./subagentSteers.tsx";
@@ -159,35 +169,47 @@ export const useSubagentTabKeys = (
   }, [key, kept]);
 };
 
-/** The tab's moon: it moves only while what the tab shows is current (the pane's guard). */
+/** The tab's moon: it moves exactly when the pane's does (`subagentLive.ts`). */
 const TabMoon = ({
   hostKey,
   shown,
   harness,
-  current,
+  ownWorking = false,
 }: {
   readonly hostKey: string;
   readonly shown: ShownSubagent;
   readonly harness: Harness | null;
-  readonly current: boolean;
+  readonly ownWorking?: boolean;
 }) => {
-  const { subagent } = shown.card;
-  const { away } = useHostAway(hostKey);
+  const { subagent, feed } = shown.card;
+
+  const live = subagentLiveOf({
+    status: subagent.status,
+    ownWorking,
+    feed,
+    away: useAway(hostKey),
+  });
 
   return (
     <SubagentMoon
       index={shown.index}
-      working={subagent.status === "working" && away === null && current}
+      working={Predicate.isTagged(live, "Working")}
       harness={subagentHarness(subagent, harness)}
     />
   );
 };
 
+/** A Polaris Subagent's tab reads its own session, as its pane does. */
 const PolarisTabMoon = (
-  props: Omit<Parameters<typeof TabMoon>[0], "current"> & {
+  props: Parameters<typeof TabMoon>[0] & {
     readonly session: SessionId;
   }
-) => <TabMoon {...props} current={useSubagentGate(props.hostKey, props.session).ready} />;
+) => {
+  const card = usePolarisCard(props.hostKey, props.session, props.shown.card);
+  const ownWorking = useOwnWorking(props.hostKey, props.session);
+
+  return <TabMoon {...props} shown={{ ...props.shown, card }} ownWorking={ownWorking} />;
+};
 
 /** The Subagent's tab: its moon and agent type (in full on hover), and a close back to Changes. */
 export const SubagentTab = ({
@@ -211,7 +233,7 @@ export const SubagentTab = ({
         <TooltipTrigger asChild>
           <Button variant="secondary" className="text-text-strong gap-2" aria-pressed>
             {session === undefined ? (
-              <TabMoon hostKey={hostKey} shown={shown} harness={harness} current />
+              <TabMoon hostKey={hostKey} shown={shown} harness={harness} />
             ) : (
               <PolarisTabMoon hostKey={hostKey} shown={shown} harness={harness} session={session} />
             )}
@@ -235,6 +257,11 @@ export const SubagentTab = ({
     </span>
   );
 };
+
+/** Said where a transcript shows nothing yet, by what its feed can say. */
+export const LOADING_TRANSCRIPT = "Loading its transcript";
+
+export const NOTHING_YET = "Nothing yet";
 
 /** Whether the pane is scrolled to (near) its end, where it keeps following new items. */
 const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
@@ -267,12 +294,10 @@ const PolarisPane = (props: SubagentPaneProps & { readonly session: SessionId })
   const name = subagentName(shown.card.subagent);
   const harness = source?.harness ?? null;
 
-  // Whether it works counts only behind an open gate: a cached Turn may be over.
-  const ownWorking =
-    gate.ready && (own.session?.state === "working" || own.turns.at(-1)?.turn.status === "working");
+  const ownWorking = useOwnWorking(hostKey, session);
 
-  const canSteer = useCanSteer(hostKey, harness, ownWorking);
-  const steers = useSubagentSteers({ hostKey, session, model: own, harness, canSteer, gate });
+  const mode = useSubagentSendMode(hostKey, session, harness, ownWorking, gate);
+  const steers = useSubagentSteers({ hostKey, session, model: own, harness, mode, gate });
   const queue = useSharedQueue(hostKey, session, own, gate);
 
   const footer = (
@@ -282,8 +307,7 @@ const PolarisPane = (props: SubagentPaneProps & { readonly session: SessionId })
         hostKey={hostKey}
         session={session}
         name={name}
-        harness={harness}
-        working={ownWorking}
+        mode={mode}
         gate={gate}
         onSteer={steers.steer}
       />
@@ -294,7 +318,7 @@ const PolarisPane = (props: SubagentPaneProps & { readonly session: SessionId })
     <PaneBody
       {...props}
       shown={{ ...shown, card }}
-      working={card.subagent.status === "working" || ownWorking}
+      ownWorking={ownWorking}
       polaris={{ session, pending: steers.pending, renderUser: steers.renderUser, footer }}
     />
   );
@@ -304,7 +328,7 @@ export const SubagentPane = (props: SubagentPaneProps) => {
   const session = polarisSource(props.shown.card.subagent)?.sessionId;
 
   return session === undefined ? (
-    <PaneBody {...props} working={props.shown.card.subagent.status === "working"} polaris={null} />
+    <PaneBody {...props} ownWorking={false} polaris={null} />
   ) : (
     <PolarisPane {...props} session={session} />
   );
@@ -316,22 +340,39 @@ const PaneBody = ({
   target,
   onClose,
   onOpenDiff,
-  working: shownWorking,
+  ownWorking,
   polaris,
 }: SubagentPaneProps & {
-  /** It works now: the roster says so, or a Polaris Subagent's own session runs a Turn. */
-  readonly working: boolean;
+  /** A Polaris Subagent's own session runs a Turn. */
+  readonly ownWorking: boolean;
   readonly polaris: PolarisParts | null;
 }) => {
   const { card } = shown;
-  const { away } = useHostAway(target.hostKey);
-  // Its Host away or its feed catching up: what shows is kept, dimmed and stilled.
-  const stale = feedStill(card.feed);
-  // Nothing here is live: the moon and the clock stand still.
-  const working = shownWorking && !stale;
   const { subagent } = card;
+  const { away } = useHostAway(target.hostKey);
+
+  const live = subagentLiveOf({ status: subagent.status, ownWorking, feed: card.feed, away });
+  const feed = subagentFeedOf({ feed: card.feed, away });
+
+  // Its Host away or its feed catching up: what shows is kept, dimmed and stilled.
+  const stale = Predicate.isTagged(live, "Stilled");
+  const working = Predicate.isTagged(live, "Working");
+  const clock = subagentClockOf(live, subagent.endedAt);
+
   const harness = subagentHarness(subagent, parentHarness);
   const name = subagentName(subagent);
+
+  const stop = (stilled: string | null) => (
+    <StopSubagent
+      target={target}
+      subagentId={subagent.id}
+      label={name}
+      explain
+      session={polaris?.session ?? null}
+      stilled={stilled}
+    />
+  );
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const reportRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -376,7 +417,11 @@ const PaneBody = ({
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={onKeyDown}
       data-testid="subagent-pane"
-      data-status={subagent.status}
+      data-status={SubagentLive.$match(live, {
+        Done: ({ status }) => status,
+        Working: () => "working",
+        Stilled: () => "working",
+      })}
     >
       <header className="border-hairline gap-row-x flex shrink-0 items-center border-b px-4 py-3">
         <SubagentMoon index={shown.index} working={working} harness={harness} />
@@ -391,26 +436,18 @@ const PaneBody = ({
           className="text-caption text-text-subtle max-w-[45%] min-w-0 shrink truncate"
           data-testid="subagent-status"
         >
-          {stale
-            ? (away ?? CATCHING_UP)
-            : working
-              ? (card.activity ?? STATUS.working)
-              : STATUS[subagent.status]}
+          {SubagentLive.$match(live, {
+            Working: () => card.activity ?? STATUS.working,
+            Stilled: ({ reason }) => reason,
+            Done: ({ status }) => STATUS[status],
+          })}
         </span>
-        <SubagentElapsed
-          startedAt={subagent.startedAt}
-          endedAt={subagent.endedAt}
-          working={working}
-        />
-        {shownWorking ? (
-          <StopSubagent
-            target={target}
-            subagentId={subagent.id}
-            label={name}
-            explain
-            session={polaris?.session ?? null}
-          />
-        ) : null}
+        <SubagentElapsed startedAt={subagent.startedAt} clock={clock} />
+        {SubagentLive.$match(live, {
+          Done: () => null,
+          Working: () => stop(null),
+          Stilled: ({ reason }) => stop(reason),
+        })}
       </header>
       <div
         ref={scrollRef}
@@ -422,7 +459,12 @@ const PaneBody = ({
           stale && "opacity-(--opacity-dimmed)"
         )}
         data-testid="subagent-pane-transcript"
-        data-feed={card.feed ?? "live"}
+        data-feed={SubagentFeedView.$match(feed, {
+          Away: () => "away",
+          Loading: () => "loading",
+          CatchingUp: () => "stale",
+          Current: ({ empty }) => (empty ? "empty" : "live"),
+        })}
       >
         <SessionTargetContext.Provider value={target}>
           <StillContext.Provider value={stale}>
@@ -430,6 +472,12 @@ const PaneBody = ({
               card={card}
               ctx={{ hue: harness, onOpenDiff, renderUser: polaris?.renderUser }}
               taskClamp={false}
+              note={SubagentFeedView.$match(feed, {
+                Away: ({ reason }) => reason,
+                Loading: () => LOADING_TRANSCRIPT,
+                CatchingUp: () => CATCHING_UP,
+                Current: () => NOTHING_YET,
+              })}
             />
           </StillContext.Provider>
         </SessionTargetContext.Provider>

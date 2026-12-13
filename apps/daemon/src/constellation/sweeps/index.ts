@@ -20,7 +20,13 @@ export { pairSelection, sameSweep } from "./pairing.ts";
 
 export { agreementLines, constellationAgreements } from "./status.ts";
 
-export { seenBook, textHeld } from "./seenBook.ts";
+export {
+  applySeenEvents,
+  seenBook,
+  type SeenEventEntry,
+  siblingHiddenSweep,
+  textHeld,
+} from "./seenBook.ts";
 
 export { loopReadingsHeld, seenLoopEvent, seenLoops } from "./seenLoops.ts";
 
@@ -33,7 +39,12 @@ export {
   withheldTasks,
 } from "./seenRecord.ts";
 
+export { CrossBookAccess, crossBookAccess, visibilitySession } from "./crossBook.ts";
+
+export { CONFINED_REJECTION, confinedEntry } from "./confinedEntry.ts";
+
 export {
+  type Contribution,
   type ConstellationRecords,
   type HeldRefusal,
   hostRecordsHeld,
@@ -44,5 +55,13 @@ export {
   type PairingVisibility,
   pairingVisibility,
   reviewRunning,
+  type RunningRounds,
+  runningRounds,
   SEES_EVERYTHING,
+  sessionChain,
+  type SessionRecords,
+  unidentifiedVisibility,
+  type VisibilitySource,
 } from "./visibility.ts";
+
+export { confinedHostItem, type FeedReader, feedVisibility } from "./feeds.ts";

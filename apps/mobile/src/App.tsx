@@ -4,7 +4,7 @@
  */
 import { Match } from "effect";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StyleSheet, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,6 +37,7 @@ import { LinkGallery, linkGalleryOn } from "./link/Gallery.tsx";
 import { LinkScreen } from "./link/LinkScreen.tsx";
 import { useLiveActivity } from "./live/useLiveActivity.ts";
 import { usePush, usePushLinks } from "./push/usePush.ts";
+import { GateView, stepGate, useGate } from "./relay/linkGate.ts";
 import { RelayProvider, useRelay } from "./relay/RelayProvider.tsx";
 import { AccountsProvider } from "./accounts/index.ts";
 import { runSelfCheck } from "./runtime/selfCheck.ts";
@@ -126,22 +127,21 @@ const Tabs = () => {
 };
 
 const Screen = () => {
+  const styles = useStyles();
   const navigation = useNavigation();
   const relay = useRelay();
   const shared = useShared();
-  const [first] = relay.hosts;
+  const gate = useGate();
+  const loaded = relay.loaded && shared.loaded;
   // A Teammate signed in to a Polaris account has somewhere to go without a Host of their own.
   const sharing = shared.accounts.length > 0 || shared.accepted.length > 0;
-  const mustLink = !__DEV__ && relay.loaded && shared.loaded && first === undefined && !sharing;
-  const [pairing, setPairing] = useState(false);
+  // A release build has no other route to a Host, so a phone with neither links first.
+  const mustLink = !__DEV__ && relay.hosts.length === 0 && !sharing;
+  const { open } = navigation;
 
   useEffect(() => {
-    if (mustLink) setPairing(true);
-  }, [mustLink]);
-
-  // A release build has no other route to a Host, so a fresh phone links first; the screen stays
-  // through "Linked this iPhone" and moves on by itself.
-  if (mustLink || pairing) return <LinkScreen onLinked={() => setPairing(false)} />;
+    if (stepGate({ type: "stores", loaded, mustLink })) open({ screen: "tabs" });
+  }, [loaded, mustLink, open]);
 
   const render = (route: Route) =>
     Match.value(route).pipe(
@@ -177,7 +177,17 @@ const Screen = () => {
       })
     );
 
-  return <SwipeBack layers={navigation.layers} render={render} onBack={navigation.back} />;
+  return GateView.$match(gate, {
+    Loading: () => <View style={styles.fill} />,
+    // Stays through "Linked this iPhone" and moves on by itself.
+    Link: ({ cancellable }) => (
+      <LinkScreen
+        onLinked={() => stepGate({ type: "linked" })}
+        onCancel={cancellable ? () => stepGate({ type: "cancel" }) : undefined}
+      />
+    ),
+    App: () => <SwipeBack layers={navigation.layers} render={render} onBack={navigation.back} />,
+  });
 };
 
 /** Registers for push and the Live Activity with each linked Host, and answers from both. */

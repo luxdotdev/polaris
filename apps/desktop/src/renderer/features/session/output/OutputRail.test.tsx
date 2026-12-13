@@ -1,7 +1,15 @@
 import "../../../test/dom.testing.ts";
 // Loaded first, as the app does: the rail alone enters the shell's import cycle mid-way.
 import "../../../app/slots.tsx";
-import { PullRequestRef, RepoRef, SessionId, TurnId } from "@polaris/protocol";
+import {
+  GitStatusEntry,
+  PullRequestRef,
+  RepoRef,
+  Sequence,
+  SessionId,
+  TurnId,
+  TurnPage,
+} from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
@@ -127,7 +135,7 @@ const mount = ({ files = 3, model = modelOf(), status = {} }: MountOptions = {})
     </AppProvider>
   );
 
-  return { screen, key: uiKey(hostKey, sessionId) };
+  return { screen, key: uiKey(hostKey, sessionId), store, hostKey, bridge };
 };
 
 const settle = () =>
@@ -281,5 +289,217 @@ describe("Activity and Where", () => {
     await settle();
 
     expect(screen.getByRole("group", { name: "Where" }).textContent).not.toContain("#");
+  });
+});
+
+const other = SessionId.make("s2");
+
+/** The rail on `first`, in a store that holds both sessions; `show` moves it to another. */
+const mountTwo = (
+  models: Readonly<Record<string, SessionModel>>,
+  first: SessionId,
+  changed = 0
+) => {
+  hosts += 1;
+  const hostKey = `rail-host-${hosts}`;
+  const bridge = installFakeBridge();
+  const bytes = new TextEncoder().encode(patchOf(2));
+
+  bridge.answer("git.diff", () => ({ ok: true, value: { bytes, files: 0, fileIndex: [] } }));
+  bridge.answerOk("git.status", {
+    branch: "main",
+    head: "abc",
+    ahead: 0,
+    behind: 0,
+    entries: Array.from(
+      { length: changed },
+      (_, i) => new GitStatusEntry({ path: `w${i}.ts`, origPath: null, index: "M", worktree: " " })
+    ),
+  });
+  bridge.answerOk(
+    "session.turns",
+    new TurnPage({ turns: [], sequence: Sequence.make(1), hasMore: false })
+  );
+  const view = hostView(hostKey);
+
+  const store: StoreApi<AppState> = createStore<AppState>(() => ({
+    ...initialState,
+    hosts: [{ ...view, status: { ...view.status, capabilities: ["git.diff-turns"] } }],
+    hostModels: {
+      [hostKey]: hostModel([
+        {
+          id: "w1",
+          sessions: Object.keys(models).map((id) => ({ id, state: "idle" as const })),
+        },
+      ]),
+    },
+    sessions: Object.fromEntries(
+      Object.entries(models).map(([id, model]) => [sessionKey(hostKey, SessionId.make(id)), model])
+    ),
+  }));
+
+  const connection: Connection = {
+    store,
+    openSession: () => () => undefined,
+    setDensity: () => undefined,
+    setAppearance: () => undefined,
+  };
+
+  const Rail = ({ id }: { readonly id: SessionId }) =>
+    useOutputOpen(uiKey(hostKey, id)) ? (
+      <span data-testid="output-open" />
+    ) : (
+      <OutputRail hostKey={hostKey} sessionId={id} />
+    );
+
+  const tree = (id: SessionId) => (
+    <AppProvider
+      value={{
+        connection,
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <Rail id={id} />
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+  const screen = render(tree(first));
+
+  return {
+    screen,
+    store,
+    hostKey,
+    bridge,
+    show: (id: SessionId) => screen.rerender(tree(id)),
+  };
+};
+
+const working = (index: number): TurnView => ({
+  ...turnOf(index),
+  turn: turnWith({ id: TurnId.make(`t${index}`), index, status: "working" }),
+});
+
+describe("opening Output on the session's first edit", () => {
+  test("another session whose last Turn is already over opens nothing when the rail moves to it", async () => {
+    const { screen, show } = mountTwo(
+      { s1: modelOf({}, [turnOf(0)]), s2: modelOf({}, [turnOf(5)]) },
+      sessionId
+    );
+
+    await settle();
+    show(other);
+    await settle();
+
+    expect(screen.queryByTestId("output-open")).toBeNull();
+    expect(screen.getByTestId("output-rail")).not.toBeNull();
+  });
+
+  test("a Turn that edits while the rail shows opens Output, once", async () => {
+    const { screen, store, hostKey } = mountTwo({ s1: modelOf({}, [turnOf(0)]) }, sessionId);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    expect(screen.queryByTestId("output-open")).toBeNull();
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(0), turnOf(1)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-open")).not.toBeNull();
+  });
+
+  test("a Turn that started and ended before the feed caught up, while the rail showed, still opens Output", async () => {
+    const unsynced = { ...modelOf({}, [turnOf(0), working(1)]), synchronized: false };
+    const { screen, store, hostKey } = mountTwo({ s1: unsynced }, sessionId);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(0), turnOf(1)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-open")).not.toBeNull();
+  });
+  test("a second Turn that started and ended before the feed caught up, never seen working, still opens Output", async () => {
+    const unsynced = { ...modelOf({}, [turnOf(0), working(1)]), synchronized: false };
+    const { screen, store, hostKey } = mountTwo({ s1: unsynced }, sessionId);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(0), turnOf(1), turnOf(2)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-open")).not.toBeNull();
+  });
+});
+
+describe("the Changes block when git.diff fails", () => {
+  const failing = { code: "Unavailable", message: "The host stopped answering" };
+
+  test("a refetch that fails keeps the files it listed", async () => {
+    const twoTurns = modelOf({}, [turnOf(0)]);
+    const { screen, store, hostKey, bridge } = mountTwo({ s1: twoTurns }, sessionId);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    expect(paths(screen)).toHaveLength(2);
+    bridge.refuse("git.diff", failing);
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: { ...twoTurns, turns: [turnOf(0), turnOf(1)] } },
+      }))
+    );
+    await settle();
+
+    expect(paths(screen)).toHaveLength(2);
+    expect(screen.getByTestId("output-rail-changes").textContent).toBe("2 files+6");
+  });
+
+  test("a diff that fails with nothing listed says so, not “No changes yet” or the working tree's count", async () => {
+    // No Turn yet, so no diff is asked for until the refusal is in place.
+    const { screen, bridge, store, hostKey } = mountTwo({ s1: modelOf({}, []) }, sessionId, 4);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    expect(bridge.sent("git.diff")).toEqual([]);
+    bridge.refuse("git.diff", failing);
+    // The rail's first Turn: its first answer is the failure.
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(1)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-rail-changes").textContent).toBe("Changes unavailable");
+  });
+
+  test("a Daemon diffing one Turn at a time never lists the last Turn's files under the next one", async () => {
+    const { screen, store, hostKey, bridge } = mount({ files: 2, status: { capabilities: [] } });
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    expect(paths(screen)).toHaveLength(2);
+    bridge.refuse("git.diff", failing);
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(0), turnOf(1)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-rail-changes").textContent).toBe("Changes unavailable");
   });
 });

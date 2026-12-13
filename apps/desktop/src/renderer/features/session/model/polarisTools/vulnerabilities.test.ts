@@ -299,7 +299,7 @@ describe("Vulnerability tool rows", () => {
       },
       View.Updated.make({ vulnerability: V9 }),
       "Proposed dismissing V-9 Medium · False positive",
-      "you decide",
+      "you or the lead decides",
     ],
     [
       { id: "V-9", fix: { commit: "8a3af082d1c4", note: "constant-time compare" } },

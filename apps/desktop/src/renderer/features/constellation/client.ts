@@ -100,6 +100,9 @@ const IPC: ConstellationClient = {
   startWorker: viaIpc("constellation.worker.start"),
 };
 
+/** The real client, over the bridge; tests install it back after a fake. */
+export const ipcConstellationClient: ConstellationClient = IPC;
+
 let installed: ConstellationClient = IPC;
 
 export const installConstellationClient = (client: ConstellationClient) => {

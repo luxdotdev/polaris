@@ -64,12 +64,12 @@ export const TelemetryNoticeView = ({
         <Button label={NOTICE_COPY.whatsSent} onPress={onWhatsSent} />
         <Button
           label={NOTICE_COPY.turnOff}
-          onPress={() => void setting.act({ kind: "turnOff", at: now() })}
+          onPress={() => setting.act({ kind: "turnOff", at: now() })}
         />
         <Button
           label={NOTICE_COPY.dismiss}
           strong
-          onPress={() => void setting.act({ kind: "dismiss", at: now() })}
+          onPress={() => setting.act({ kind: "dismiss", at: now() })}
         />
       </View>
     </View>

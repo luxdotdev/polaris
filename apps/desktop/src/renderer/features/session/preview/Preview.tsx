@@ -58,6 +58,7 @@ import {
 import { fanOut } from "./fanOutScene.ts";
 import { didntStop, stopping } from "./stoppingScene.ts";
 import { suggestedReply } from "./suggestedReplyScene.ts";
+import { scheduled, scheduleGrant, withSchedules } from "./scheduledScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -77,6 +78,7 @@ import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
 import { todosAntigravity, todosLong } from "./todosScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
+import { mountSchedulePreview, scheduleSceneOf } from "../../schedule/preview/scene.tsx";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
 import { dataWrite, dataWriteFeed, dataWriteSchemaDiff, dataWriteWorst } from "./dataWriteScene.ts";
@@ -220,6 +222,8 @@ const SCENES = {
   stopping,
   "didnt-stop": didntStop,
   "suggested-reply": suggestedReply,
+  scheduled,
+  "schedule-grant": scheduleGrant,
   background,
   order,
   polaris: polarisTools,
@@ -261,6 +265,8 @@ const SCENE_NAMES = [
   "stopping",
   "didnt-stop",
   "suggested-reply",
+  "scheduled",
+  "schedule-grant",
   "background",
   "order",
   "polaris",
@@ -670,6 +676,8 @@ const sceneState = (
 
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
 
+  if (scene === "scheduled") return withSchedules(base, HOST);
+
   return scene === "shared-teammate" && shown !== undefined
     ? teammateState(base, shown, host)
     : base;
@@ -703,7 +711,7 @@ const openDocsPreview = (navigation: Navigation, scene: Scene) => {
  * Mounts the real shell on fixtures, with the scene's session (or the new-session page)
  * selected. Returns the density setter, for View → Density to reach the fixture store.
  */
-export const mountPreview = (root: HTMLElement, hash: string) => {
+const mountSessionPreview = (root: HTMLElement, hash: string) => {
   const scene = sceneOf(hash);
   const worst = WORST_SCENES.find((name) => name === scene);
 
@@ -807,6 +815,13 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   createRoot(root).render(<App value={{ connection, navigation, commands }} />);
 
   return connection.setDensity;
+};
+
+/** The New schedule page's scenes (features/schedule/preview), else the session view's. */
+export const mountPreview = (root: HTMLElement, hash: string) => {
+  const schedule = scheduleSceneOf(hash);
+
+  return schedule === null ? mountSessionPreview(root, hash) : mountSchedulePreview(root, schedule);
 };
 
 /** The break-UI scenes (worstScene.ts): the selected Workspace's first session, or its page. */

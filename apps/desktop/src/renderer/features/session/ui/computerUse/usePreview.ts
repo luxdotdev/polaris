@@ -9,10 +9,11 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { PreviewFeedItem } from "../../../../../shared/computerUseContract.ts";
 import { polaris } from "../../../bridge.ts";
 import { canvasPainter, decodeJpeg, type FramePainter, framePainter } from "./frames.ts";
+import { previews } from "./preview.ts";
 
 export type PreviewStatus =
   | { readonly kind: "waiting" }
@@ -49,43 +50,61 @@ export interface PreviewTarget {
 
 const WAITING: PreviewStatus = { kind: "waiting" };
 
-/** Paints onto whichever canvas is mounted; the newest frame waits for one that isn't yet. */
-const usePainter = () => {
+/** A painter onto one canvas; the test's boundary in place of decoding and painting. */
+export type PainterFactory = (element: HTMLCanvasElement) => FramePainter;
+
+const canvasFrames: PainterFactory = (element) => {
+  // A new painter starts from a blank canvas: the last target's bitmap never shows under this one.
+  element.getContext("bitmaprenderer")?.transferFromImageBitmap(null);
+
+  return framePainter({
+    decode: decodeJpeg,
+    paint: canvasPainter(element),
+    discard: (bitmap) => bitmap.close(),
+  });
+};
+
+/**
+ * Paints onto whichever canvas is mounted; the newest frame waits for one that isn't yet. A new
+ * `key` (target) closes the painter, dropping the last target's waiting frame and decode in flight.
+ */
+const usePainter = (key: string, make: PainterFactory) => {
+  const element = useRef<HTMLCanvasElement | null>(null);
   const painter = useRef<FramePainter | null>(null);
   const early = useRef<Uint8Array | null>(null);
 
-  const canvas = useCallback((element: HTMLCanvasElement | null) => {
+  const attach = useCallback(() => {
     painter.current?.close();
-    painter.current =
-      element === null
-        ? null
-        : framePainter({
-            decode: decodeJpeg,
-            paint: canvasPainter(element),
-            discard: (bitmap) => bitmap.close(),
-          });
+    painter.current = element.current === null ? null : make(element.current);
 
     if (painter.current !== null && early.current !== null) {
       painter.current.push(early.current);
       early.current = null;
     }
-  }, []);
+  }, [make]);
+
+  const canvas = useCallback(
+    (next: HTMLCanvasElement | null) => {
+      element.current = next;
+      attach();
+    },
+    [attach]
+  );
 
   const push = useCallback((bytes: Uint8Array) => {
     if (painter.current === null) early.current = bytes;
     else painter.current.push(bytes);
   }, []);
 
+  useEffect(() => {
+    early.current = null;
+    attach();
+  }, [key, attach]);
+
   useEffect(() => () => painter.current?.close(), []);
 
   return { canvas, push };
 };
-
-const sameStatus = (a: PreviewStatus, b: PreviewStatus) =>
-  a.kind === b.kind &&
-  (a.kind !== "frames" ||
-    (b.kind === "frames" && a.window?.id === b.window?.id && a.capturedAt === b.capturedAt)) &&
-  (a.kind !== "idle" || (b.kind === "idle" && a.reason === b.reason));
 
 /** Only the batch's newest frame is decoded; the rest are dropped. */
 const isFrame = (item: PreviewFeedItem) => Predicate.isTagged(item, "Frame");
@@ -96,35 +115,45 @@ const newestFrame = (items: ReadonlyArray<PreviewFeedItem>) =>
 const idleOf = (item: PreviewFeedItem | undefined) =>
   item !== undefined && Predicate.isTagged(item, "Idle") ? item.reason : null;
 
+const statusOf = (snapshot: ReturnType<typeof previews.get>): PreviewStatus => {
+  const { context } = snapshot;
+
+  if (snapshot.matches("frames"))
+    return { kind: "frames", window: context.window, capturedAt: context.stillAt };
+
+  if (snapshot.matches("idle") && context.reason !== null)
+    return { kind: "idle", reason: context.reason };
+
+  return snapshot.matches("empty") ? { kind: "empty" } : WAITING;
+};
+
 /**
  * While `open`: subscribes to the session's live frames, or on a Host without live capture
- * fetches its last frame (again on each `refresh`). Closing unsubscribes.
+ * fetches its last frame (again on each `refresh`). Closing unsubscribes. Its state is kept per
+ * view and target (`previews`), so a new target starts from waiting with nothing painted.
  */
-export const useSessionPreview = (target: PreviewTarget, open: boolean): SessionPreview => {
-  const { canvas, push: paint } = usePainter();
-  const [painted, setPainted] = useState(false);
+export const useSessionPreview = (
+  target: PreviewTarget,
+  open: boolean,
+  make: PainterFactory = canvasFrames
+): SessionPreview => {
   const capturedAt = useRef<string | null>(null);
-  const [status, setStatusState] = useState<PreviewStatus>(WAITING);
-
-  const push = useCallback(
-    (bytes: Uint8Array) => {
-      paint(bytes);
-      setPainted(true);
-    },
-    [paint]
-  );
-
-  const [live, setLive] = useState<boolean | null>(null);
   const { hostKey, sessionId, maxEdgePx, refresh } = target;
+  const key = `${useId()}/${hostKey}/${sessionId}/${maxEdgePx}`;
+  const { canvas, push } = usePainter(key, make);
+  const snapshot = useSyncExternalStore(previews.subscribe, () => previews.get(key));
+  const { live, painted } = snapshot.context;
 
-  const setStatus = useCallback(
-    (next: PreviewStatus) => setStatusState((was) => (sameStatus(was, next) ? was : next)),
-    []
+  useEffect(
+    () => () => {
+      previews.forget(key);
+      capturedAt.current = null;
+    },
+    [key]
   );
 
   useEffect(() => {
     if (!open || live === false) return undefined;
-    setStatus(WAITING);
 
     return polaris().subscribe(
       "computerUse.preview.watch",
@@ -132,14 +161,12 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
       {
         items: (items) => {
           if (items.some((item) => Predicate.isTagged(item, "NoLive"))) {
-            setLive(false);
+            previews.send(key, { type: "noLive" });
 
             return;
           }
 
-          setLive(true);
           const image = newestFrame(items);
-          const idle = idleOf(items.at(-1));
 
           // A frame before an idle reason still paints: a locked screen shows its last frame.
           if (image !== null) {
@@ -147,17 +174,19 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
             capturedAt.current = image.capturedAt;
           }
 
-          if (idle !== null) setStatus({ kind: "idle", reason: idle });
-          else if (image !== null)
-            setStatus({ kind: "frames", window: image.window, capturedAt: null });
+          previews.send(key, {
+            type: "watched",
+            frame: image === null ? null : { window: image.window },
+            idle: idleOf(items.at(-1)),
+          });
         },
         // An older Daemon refuses the feed; its last frame is still worth showing.
         end: (error) => {
-          if (error !== null) setLive(false);
+          if (error !== null) previews.send(key, { type: "noLive" });
         },
       }
     );
-  }, [open, live, hostKey, sessionId, maxEdgePx, push, setStatus]);
+  }, [open, live, key, hostKey, sessionId, maxEdgePx, push]);
 
   useEffect(() => {
     if (!open || live !== false) return undefined;
@@ -169,26 +198,35 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
         if (!current) return;
 
         if (!result.ok || result.value === null) {
-          setStatus({ kind: "empty" });
+          previews.send(key, { type: "stillNone" });
 
           return;
         }
 
         push(result.value.bytes);
         capturedAt.current = result.value.capturedAt;
-        setStatus({
-          kind: "frames",
+        previews.send(key, {
+          type: "still",
           window: result.value.window,
           capturedAt: result.value.capturedAt,
         });
+      })
+      .catch(() => {
+        if (current) previews.send(key, { type: "stillNone" });
       });
 
     return () => {
       current = false;
     };
-  }, [open, live, hostKey, sessionId, maxEdgePx, refresh, push, setStatus]);
+  }, [open, live, key, hostKey, sessionId, maxEdgePx, refresh, push]);
 
-  return { canvas, status, live, painted, capturedAt: capturedAt.current };
+  return {
+    canvas,
+    status: statusOf(snapshot),
+    live,
+    painted,
+    capturedAt: painted ? capturedAt.current : null,
+  };
 };
 
 /** The thumbnail's image: the session's latest frame, small, as an object URL; null without one. */

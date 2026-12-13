@@ -19,7 +19,10 @@ import { dataHost } from "../../../preview/scene.ts";
 import { ConnectionBar } from "../../ConnectionBar.tsx";
 import { TableTabBody } from "../../TableTab.tsx";
 import { TabStrip } from "../../TabStrip.tsx";
+import { tabBody } from "../../tabKinds.tsx";
 import { tableViews } from "../state.ts";
+import { clearDrafts } from "../filterDraft.ts";
+import { clearCommits } from "./commitFlow.ts";
 import { editsStore } from "./store.ts";
 
 const SIZES = { offsetWidth: 1400, offsetHeight: 800 } as const;
@@ -45,8 +48,10 @@ export const installGridHarness = () => {
   afterEach(() => {
     cleanup();
     tableViews.setState({}, true);
+    clearDrafts();
     dataTabsStore.setState({ sessions: {}, shown: null });
     editsStore.setState({ tabs: {}, closing: null });
+    clearCommits();
   });
 };
 
@@ -83,7 +88,19 @@ export const recording = (base: DataApi = fixtureDataApi()) => {
 
 const Tabs = () => <TabStrip at={at} state={useDataTabs(at)} />;
 
-export const mount = (api: DataApi, tab = tabOn("app"), extra: "strip" | "bar" | null = null) => {
+/** The active tab's body as Data mode renders it: one element whichever tab is active, never keyed. */
+const Active = () => {
+  const state = useDataTabs(at);
+  const active = state.tabs.find((t) => t.id === state.active);
+
+  return active === undefined ? null : tabBody(at, active);
+};
+
+export const mount = (
+  api: DataApi,
+  tab = tabOn("app"),
+  extra: "strip" | "bar" | "active" | null = null
+) => {
   const store = createStore<AppState>(() => ({ ...initialState, density: "calm", hosts: [host] }));
   const commands = createCommandRegistry({ platform: "mac" });
 
@@ -110,7 +127,7 @@ export const mount = (api: DataApi, tab = tabOn("app"), extra: "strip" | "bar" |
           {extra === "bar" ? (
             <ConnectionBar at={at} hostKey={host.key} workspaceId="w" active={tab} />
           ) : null}
-          <TableTabBody at={at} tab={tab} />
+          {extra === "active" ? <Active /> : <TableTabBody at={at} tab={tab} />}
         </DataLayer>
       </TooltipProvider>
     </AppProvider>

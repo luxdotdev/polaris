@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { type Capability, Command, Model, ModelId, SessionId, TurnId } from "@polaris/protocol";
 import {
   currentModel,
   effortFor,
   forkCommand,
-  type ModelChange,
+  ModelChange,
   modelChange,
+  ModelSection,
+  modelSectionOf,
   modelLabel,
   permissionModesFor,
 } from "./modelSheet.ts";
@@ -24,15 +27,15 @@ const model = (fields: Partial<Model> = {}) =>
 const both: ReadonlyArray<Capability> = ["session.set-model", "session.fork"];
 
 describe("picking a model in a session", () => {
-  test.each<[string, boolean, ReadonlyArray<Capability>, boolean, boolean, ModelChange["kind"]]>([
-    ["switches between turns", true, both, false, true, "set"],
-    ["waits for the turn in flight", true, both, true, true, "blocked"],
-    ["forks where the harness can't switch", false, both, false, true, "fork"],
-    ["can't fork before a turn has ended", false, both, false, false, "blocked"],
-    ["forks on a Host without set-model", true, ["session.fork"], false, true, "fork"],
-  ])("%s", (_, switchesModel, capabilities, turnInFlight, hasFinishedTurn, kind) => {
-    expect(modelChange({ switchesModel, capabilities, turnInFlight, hasFinishedTurn }).kind).toBe(
-      kind
+  test.each<[string, boolean, ReadonlyArray<Capability>, boolean, boolean, ModelChange["_tag"]]>([
+    ["switches between turns", true, both, false, true, "Set"],
+    ["waits for the turn in flight", true, both, true, true, "Blocked"],
+    ["forks where the harness can't switch", false, both, false, true, "Fork"],
+    ["can't fork before a turn has ended", false, both, false, false, "Blocked"],
+    ["forks on a Host without set-model", true, ["session.fork"], false, true, "Fork"],
+  ])("%s", (_, switchesModel, capabilities, turnInFlight, hasFinishedTurn, tag) => {
+    expect(modelChange({ switchesModel, capabilities, turnInFlight, hasFinishedTurn })._tag).toBe(
+      tag
     );
   });
 });
@@ -107,5 +110,63 @@ describe("the session's model", () => {
     ],
   ])("%s", (_, id, expected) => {
     expect(shown(id)).toEqual(expected);
+  });
+});
+
+describe("the sheet's Model section", () => {
+  const CHECKING = "Checking this harness's models…";
+  const UNLISTED = "Opus 5 · this harness doesn't list its models";
+
+  const CHANGES = {
+    set: ModelChange.Set(),
+    fork: ModelChange.Fork(),
+    blocked: ModelChange.Blocked({ reason: "Switch model once this turn ends" }),
+    unchecked: ModelChange.Unchecked({ reason: CHECKING }),
+  };
+
+  const linesOf = (section: ModelSection): ReadonlyArray<string> =>
+    ModelSection.$match(section, {
+      Models: ({ line }) => (line === null ? [] : [line]),
+      Unlisted: ({ line }) => [line],
+      Unchecked: ({ line }) => [line],
+    });
+
+  test("it says one thing: never that the harness lists no models beside that it's still checking", () => {
+    forEveryCombination(
+      {
+        listed: [false, true],
+        change: ["set", "fork", "blocked", "unchecked"],
+        note: [null, "Applies from the next turn"],
+      },
+      (c) => {
+        const section = modelSectionOf({
+          models: c.listed ? [model()] : [],
+          change: CHANGES[c.change],
+          note: c.note,
+          label: "Opus 5",
+        });
+
+        const lines = linesOf(section);
+
+        expect(lines.length).toBeLessThanOrEqual(1);
+        expect(lines.includes(UNLISTED) && lines.includes(CHECKING)).toBe(false);
+
+        if (c.listed) expect(section._tag).toBe("Models");
+        else if (c.change === "unchecked")
+          expect(section).toEqual(ModelSection.Unchecked({ line: CHECKING }));
+        else expect(section).toEqual(ModelSection.Unlisted({ line: UNLISTED }));
+      }
+    );
+  });
+
+  test("listed Models lock while no pick goes through", () => {
+    for (const [name, change] of Object.entries(CHANGES)) {
+      const section = modelSectionOf({ models: [model()], change, note: null, label: "Opus 5" });
+
+      expect([name, ModelSection.$is("Models")(section) && section.locked]).toEqual([
+        name,
+        name === "blocked" || name === "unchecked",
+      ]);
+    }
   });
 });

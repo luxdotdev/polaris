@@ -27,7 +27,7 @@ export const SweepFacets = ({
 }: {
   readonly at: VulnerabilitiesAt;
   readonly book: VulnerabilityBook;
-  readonly onSweepUnchecked: (parts: ReadonlyArray<string>) => void;
+  readonly onSweepUnchecked: ((parts: ReadonlyArray<string>) => void) | null;
 }) => {
   const picked = useVulnerabilitiesView(at).sweepFacets;
 
@@ -87,8 +87,9 @@ export const SweepFacets = ({
           <button
             type="button"
             data-testid="vulnerabilities-sweep-unchecked"
-            onClick={() => onSweepUnchecked(unchecked)}
-            className="text-caption text-text-default hover:bg-fill-hover focus-visible:ring-starlight cursor-default rounded-full px-2.5 py-1.5 text-left outline-none focus-visible:ring-2"
+            disabled={onSweepUnchecked === null}
+            onClick={() => onSweepUnchecked?.(unchecked)}
+            className="text-caption text-text-default hover:bg-fill-hover focus-visible:ring-starlight cursor-default rounded-full px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 disabled:opacity-(--opacity-dimmed) disabled:hover:bg-transparent"
           >
             Sweep what’s unchecked
           </button>

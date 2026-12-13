@@ -21,13 +21,17 @@ const details = createStore<Readonly<Record<string, PullDetail>>>(() => ({}));
 export const pullKey = (pull: Pick<OpenPull, "repo" | "number">) =>
   `${pull.repo.owner}/${pull.repo.name}#${pull.number}`.toLowerCase();
 
+/** Stores a detail unless a later fetch is already stored; an older one settles nothing. */
 const store = (detail: PullDetailView) => {
+  const key = pullKey({ repo: repoOf(detail.repo), number: detail.number });
+  const current = details.getState()[key];
+
+  if (current?.kind === "ok" && (detail.revision ?? 0) < (current.detail.revision ?? 0)) return;
+
   const viewed = new Map(detail.files.map((f) => [f.path, f.viewed === "viewed"]));
 
-  settlePull(detail.id, (path) => viewed.get(path) ?? false);
-  details.setState({
-    [pullKey({ repo: repoOf(detail.repo), number: detail.number })]: { kind: "ok", detail },
-  });
+  settlePull(detail.id, detail.revision ?? 0, (path) => viewed.get(path) ?? false);
+  details.setState({ [key]: { kind: "ok", detail } });
 };
 
 const repoOf = (repo: string) => {
@@ -98,3 +102,9 @@ export const useLoadedPullDetail = (
 
     return current?.kind === "ok" ? current.detail : null;
   });
+
+/** The detail as stored, failure included; never fetches (the Review's `usePullDetail` does). */
+export const usePullDetailState = (pull: Pick<OpenPull, "repo" | "number">): PullDetail =>
+  useStore(details, (s) => s[pullKey(pull)]) ?? LOADING;
+
+const LOADING: PullDetail = { kind: "loading" };

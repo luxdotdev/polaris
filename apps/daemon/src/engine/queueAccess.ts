@@ -7,12 +7,15 @@ import {
   type Actor,
   isShareLive,
   type Pairing,
+  type QueuedTurn,
   queuedTurnMayStart,
+  ScheduleAuthority,
   type SessionId,
   type Share,
   shareCovers,
 } from "@polaris/protocol";
 import { Clock, Context, Effect, Layer, Match, Option, Predicate } from "effect";
+import { widenedModeRefusal } from "../schedules/authority.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { constellationOf } from "../shares/shared.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -117,6 +120,22 @@ export const teammateApproves = (
   return liveShare(shares, now, touch, actor.shareId)?.grant.includes("approve") ?? false;
 };
 
+/** A Schedule's queued Turn, when its Schedule is gone or its session's mode was widened since. */
+const scheduleBarred = (model: ReadModel, queued: QueuedTurn): string | null => {
+  if (!Predicate.isTagged(queued.actor, "Schedule")) return null;
+  const schedule = model.schedules?.schedules.get(queued.actor.scheduleId);
+
+  if (schedule === undefined) return "Its Schedule was cancelled before it could start.";
+
+  if (!schedule.pending.some((handoff) => handoff.turnId === queued.id))
+    return "Its Schedule firing has already settled.";
+  const { authority } = schedule;
+
+  return ScheduleAuthority.guards.Agent(authority)
+    ? widenedModeRefusal(model, queued.sessionId, authority.permissionMode)
+    : null;
+};
+
 /** The session's queued Turns whose sender lost the access they queued with, each with why. */
 export const barredTurns = (
   model: ReadModel,
@@ -130,7 +149,8 @@ export const barredTurns = (
   const selfApproves = !queuedTurnMayStart({ approves: false }, record.session.permissionMode);
 
   return queueOf(record).flatMap((queued) => {
-    const reason = lostAccess(senders, touch, queued.actor, selfApproves);
+    const reason =
+      lostAccess(senders, touch, queued.actor, selfApproves) ?? scheduleBarred(model, queued);
 
     return reason === null ? [] : [{ turnId: queued.id, reason }];
   });

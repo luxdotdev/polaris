@@ -4,8 +4,10 @@
  * Pure: the UI renders a `ChipView` and runs its `CheckoutFix`.
  */
 import type { ReviewCheckout, ReviewCheckoutBlock, SessionId } from "@polaris/protocol";
+import { CheckoutView } from "../../model/checkoutView.ts";
 import { Match } from "effect";
 import { inSentence as localInSentence } from "../../../../../shared/clientCopy.ts";
+import type { RunCommand } from "./run.ts";
 
 /** A Host's name inside a sentence: "Checked out on this Mac" (`clientCopy`'s `inSentence`). */
 export const inSentence = (host: string) => localInSentence(host);
@@ -121,7 +123,8 @@ export const blockView = (block: ReviewCheckoutBlock, host: string): BlockView =
 /** The Host a checkout lives on, as the chip needs it. */
 export interface HostFacts {
   readonly label: string;
-  readonly state: "connected" | "reconnecting" | "needs-attention" | "offline";
+  /** `missing`: the checkout's Host is no longer in the Hosts list. */
+  readonly state: "connected" | "reconnecting" | "needs-attention" | "offline" | "missing";
   /** When the current Connection State began (ms since the epoch). */
   readonly since: number;
 }
@@ -172,26 +175,32 @@ export type ChipView =
     }
   | { readonly kind: "offline"; readonly host: string; readonly next: string | null }
   | { readonly kind: "waiting"; readonly host: string }
+  | { readonly kind: "reading" }
+  | { readonly kind: "not-checked-out" }
   | { readonly kind: "none" }
   | { readonly kind: "cloning"; readonly host: string }
   | { readonly kind: "clone-failed"; readonly host: string; readonly message: string }
   | { readonly kind: "removed"; readonly host: string; readonly reason: RemovedFacts["reason"] };
 
 export interface ChipInput {
-  /** The checkout the chip speaks for (the chosen Host's), with its Host. */
+  /** The checkout the chip speaks for (the chosen Host's), with its Host (null only with none). */
   readonly checkout: ReviewCheckout | null;
   readonly host: HostFacts | null;
+  /** The pull request's detail is read, so it can be checked out on another Host. */
+  readonly canCheckOut: boolean;
   /** How many Workspaces hold the repository. */
   readonly places: number;
   /** The first connected Host holding it, other than the checkout's (null: none is). */
   readonly firstConnected: string | null;
-  /** The first Host with the repository, connected or not. */
-  readonly firstPlace: string | null;
+  /** What the Review decided with no checkout (`checkoutViewOf`), so the chip and the placeholder agree. */
+  readonly noCheckout: CheckoutView;
+  /** A Host's label by its key. */
+  readonly labelOf: (hostKey: string) => string;
   /** What this window last removed for the pull request, while none is checked out. */
   readonly removed: RemovedFacts | null;
   readonly now: number;
-  /** What Run would start in the checkout (null: nothing to run). */
-  readonly command: string | null;
+  /** What Run would start in the checkout. */
+  readonly command: RunCommand;
   /** The run going in the checkout, with when it started (ms). */
   readonly run: { readonly command: string; readonly startedAt: number } | null;
   /** GitHub's comparison of the checkout's commit with the pull request's head. */
@@ -201,12 +210,14 @@ export interface ChipInput {
   /** A clone this window started because no Workspace had the repository. */
   readonly clone: {
     readonly host: string;
-    readonly status: "cloning" | "failed" | "added";
+    readonly status: "cloning" | "registering" | "added" | "failed";
     readonly message: string | null;
   } | null;
 }
 
 const seconds = (now: number, since: number) => Math.max(0, Math.round((now - since) / 1000));
+
+const commandOf = (command: RunCommand) => (command.kind === "found" ? command.command : null);
 
 const fromCheckout = (checkout: ReviewCheckout, host: string, input: ChipInput): ChipView =>
   Match.value(checkout.state).pipe(
@@ -218,7 +229,7 @@ const fromCheckout = (checkout: ReviewCheckout, host: string, input: ChipInput):
     ),
     Match.when("ready", () =>
       input.run === null
-        ? { kind: "ready", host, at: shortSha(checkout.head), command: input.command }
+        ? { kind: "ready", host, at: shortSha(checkout.head), command: commandOf(input.command) }
         : {
             kind: "running",
             host,
@@ -236,29 +247,44 @@ const fromCheckout = (checkout: ReviewCheckout, host: string, input: ChipInput):
     })),
     Match.when("blocked", () =>
       checkout.blocked === null
-        ? { kind: "ready", host, at: shortSha(checkout.head), command: input.command }
+        ? { kind: "ready", host, at: shortSha(checkout.head), command: commandOf(input.command) }
         : { kind: "blocked", host, block: blockView(checkout.blocked, host) }
     ),
     Match.when("removing", () => ({ kind: "removing", host })),
     Match.exhaustive
   );
 
-/** No checkout: what this window removed, a clone under way, or why it waits. */
+/** No checkout: a clone under way, what this window removed, or why it waits. */
 const withoutCheckout = (input: ChipInput): ChipView => {
-  if (input.removed !== null) return { kind: "removed", ...input.removed };
-
   const { clone } = input;
 
-  if (clone?.status === "failed") {
-    return { kind: "clone-failed", host: clone.host, message: clone.message ?? "" };
+  // Once a Workspace holds the repository, a clone no longer speaks for it.
+  if (clone !== null && input.places === 0) {
+    return clone.status === "failed"
+      ? { kind: "clone-failed", host: clone.host, message: clone.message ?? "" }
+      : { kind: "cloning", host: clone.host };
   }
 
-  // A clone that finished is a Workspace once the PR list matches it.
-  if (clone !== null && input.places === 0) return { kind: "cloning", host: clone.host };
+  if (input.removed !== null) return { kind: "removed", ...input.removed };
 
-  if (input.places === 0) return { kind: "none" };
-
-  return { kind: "waiting", host: input.firstConnected ?? input.firstPlace ?? "" };
+  return CheckoutView.$match(input.noCheckout, {
+    NoWorkspace: (): ChipView => ({ kind: "none" }),
+    WaitingForHost: ({ hostKey }): ChipView => ({ kind: "waiting", host: input.labelOf(hostKey) }),
+    AutoCheckout: ({ place }): ChipView => ({
+      kind: "checking-out",
+      host: input.labelOf(place.hostKey),
+      commits: null,
+    }),
+    CheckingOut: ({ hostKey }): ChipView => ({
+      kind: "checking-out",
+      host: input.labelOf(hostKey),
+      commits: null,
+    }),
+    ReadingPull: (): ChipView => ({ kind: "reading" }),
+    PullUnreadable: (): ChipView => ({ kind: "not-checked-out" }),
+    NotCheckedOut: (): ChipView => ({ kind: "not-checked-out" }),
+    Blocked: (): ChipView => ({ kind: "not-checked-out" }),
+  });
 };
 
 /** The chip's state: the checkout's own, unless its Host is away. */
@@ -277,10 +303,46 @@ export const chipView = (input: ChipInput): ChipView => {
   }
 
   if (host.state !== "connected") {
-    return { kind: "offline", host: host.label, next: input.firstConnected };
+    return {
+      kind: "offline",
+      host: host.label,
+      next: input.canCheckOut ? input.firstConnected : null,
+    };
   }
 
   return fromCheckout(checkout, host.label, input);
+};
+
+/** The menu's Run row: Stop while a run goes, Run when the checkout can run, else dimmed. */
+export type RunRow =
+  | { readonly kind: "stop"; readonly command: string; readonly seconds: number }
+  | { readonly kind: "run"; readonly command: string }
+  | { readonly kind: "unavailable"; readonly caption: string | null };
+
+/** Whatever the checkout's state, a run going in it can be stopped (08-5). */
+export const runRowOf = (input: ChipInput): RunRow => {
+  const { checkout, host, run, command } = input;
+
+  if (checkout === null || host?.state !== "connected")
+    return { kind: "unavailable", caption: null };
+
+  if (run !== null) {
+    return { kind: "stop", command: run.command, seconds: seconds(input.now, run.startedAt) };
+  }
+
+  // The command is read only once the checkout holds a commit at rest.
+  if (checkout.state !== "ready" && checkout.state !== "stale") {
+    return { kind: "unavailable", caption: null };
+  }
+
+  return Match.value(command).pipe(
+    Match.withReturnType<RunRow>(),
+    Match.discriminatorsExhaustive("kind")({
+      found: ({ command: found }) => ({ kind: "run", command: found }),
+      reading: () => ({ kind: "unavailable", caption: "reading package.json…" }),
+      none: () => ({ kind: "unavailable", caption: "no dev or start script" }),
+    })
+  );
 };
 
 /** The chip's trailing action, after its divider; null when it has none. */

@@ -50,6 +50,7 @@ import { SuggestedReply } from "./suggestedReply.ts";
 import { SessionSeenChangedFields } from "./unseen.ts";
 import { notificationEventFields } from "./notification.ts";
 import { vulnerabilityEventFields } from "./vulnerabilities.ts";
+import { scheduleEventFields } from "./schedules.ts";
 import {
   addedNullable,
   optionalNullable,
@@ -288,6 +289,9 @@ export const DomainEvent = Schema.TaggedUnion({
 
   /** Vulnerabilities and Sweeps (ADR 0123): left out of the Host stream, served by `vulnerabilities.watch`. */
   ...vulnerabilityEventFields,
+
+  /** Schedules (ADR 0145; capability `schedules`), on the Host stream. */
+  ...scheduleEventFields,
 });
 
 export type DomainEvent = typeof DomainEvent.Type;

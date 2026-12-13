@@ -23,6 +23,7 @@ import {
 import { polaris } from "../../bridge.ts";
 import { CompletionPlacement } from "./CompletionPlacement.tsx";
 import { ClearHistoryRow, EditPredictionRows } from "./EditPredictionRows.tsx";
+import { useEndpointWrite, writeEndpoints } from "./endpoints.ts";
 import { ManagedModel } from "./ManagedModel.tsx";
 import { inSentence, memoryLine, placementRow, type ModelServerMemory } from "./placementRows.ts";
 import {
@@ -43,17 +44,30 @@ const EndpointForm = ({
   endpoints,
   save,
   machine,
+  machineKey,
+  ready,
 }: {
   readonly endpoints: PredictionClientEndpoints;
   readonly save: (endpoints: PredictionClientEndpoints) => Promise<void>;
   readonly machine: string;
+  /** The machine's write slot: one Add or Remove at a time, each built from the saved list. */
+  readonly machineKey: string;
+  /** The machine's preferences arrived, so a write keeps the rest of them. */
+  readonly ready: boolean;
 }) => {
   const [url, setUrl] = useState("");
   const [kind, setKind] = useState("openai");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [invalid, setError] = useState<string | null>(null);
+  const write = useEndpointWrite(machineKey);
+  // Waiting on the saved list or a write out: nothing in the form may write over it.
+  const saving = write.value === "pending" || !ready;
+
+  const error =
+    invalid ?? (write.value === "failed" ? Option.getOrNull(write.context.error) : null);
 
   const submit = () => {
+    if (saving) return;
+
     const endpoint = Schema.decodeUnknownOption(ConfiguredPredictionEndpoint)({
       kind,
       url: url.trim(),
@@ -65,28 +79,20 @@ const EndpointForm = ({
       return;
     }
 
-    setSaving(true);
     setError(null);
 
-    void save([
-      ...endpoints.filter((item) => item.url !== endpoint.value.url),
-      endpoint.value,
-    ]).then(
-      () => {
-        setUrl("");
-        setSaving(false);
-      },
-      (cause) => {
-        setError(String(cause));
-        setSaving(false);
-      }
-    );
+    void writeEndpoints(machineKey, () =>
+      save([...endpoints.filter((item) => item.url !== endpoint.value.url), endpoint.value])
+    ).then((outcome) => {
+      if (Option.isSome(outcome) && outcome.value.ok) setUrl("");
+    });
   };
 
-  const remove = (at: number) =>
-    save(endpoints.filter((_value, index) => index !== at)).catch((cause) =>
-      setError(String(cause))
-    );
+  const remove = (at: number) => {
+    if (saving) return;
+    setError(null);
+    void writeEndpoints(machineKey, () => save(endpoints.filter((_value, index) => index !== at)));
+  };
 
   return (
     <div className="gap-gap flex flex-col">
@@ -100,7 +106,8 @@ const EndpointForm = ({
           </span>
           <SettingsButton
             variant="ghost"
-            onClick={() => void remove(at)}
+            disabled={saving}
+            onClick={() => remove(at)}
             aria-label={`Remove ${endpoint.url} on ${machine}`}
           >
             Remove
@@ -119,6 +126,7 @@ const EndpointForm = ({
           <select
             aria-label={`Model server kind on ${machine}`}
             value={kind}
+            disabled={saving}
             onChange={(event) => setKind(event.target.value)}
             className={`${CONTROL} flex-1`}
           >
@@ -134,6 +142,7 @@ const EndpointForm = ({
             spellCheck={false}
             className="font-mono"
             placeholder="http://127.0.0.1:8080"
+            disabled={saving}
             onChange={(event) => setUrl(event.target.value)}
           />
         </label>
@@ -157,23 +166,53 @@ const EndpointForm = ({
 
 export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostView> }) => {
   const state = usePrediction((value) => value);
-  const [scope, setScope] = useState("client");
-  const [error, setError] = useState<string | null>(null);
+  const [chosen, setScope] = useState("client");
+  // One slot per source, so one source's success never clears another's failure.
+  const [errors, setErrors] = useState<Readonly<Record<string, string | null>>>({});
+
+  const failed = (source: string) => (message: string | null) =>
+    setErrors((current) => ({ ...current, [source]: message }));
+
   const [memory, setMemory] = useState<ModelServerMemory | null>(null);
   const [ownOpen, setOwnOpen] = useState(false);
 
   const keys = hosts.map((host) => host.key).join("\u0000");
   const epochs = hosts.map((host) => host.status.epoch).join("\u0000");
 
+  // A Host that left takes its own failures, and the well's pick of it, with it.
+  const [listedKeys, setListedKeys] = useState(keys);
+
+  if (listedKeys !== keys) {
+    const listed = new Set(keys.split("\u0000").filter(Boolean));
+
+    const gone = (source: string) => {
+      const at = source.indexOf("/");
+      const kind = source.slice(0, at);
+
+      return (kind === "inspect" || kind === "placement") && !listed.has(source.slice(at + 1));
+    };
+
+    setListedKeys(keys);
+    setErrors((current) =>
+      Object.fromEntries(Object.entries(current).filter(([source]) => !gone(source)))
+    );
+
+    if (chosen !== "client" && !listed.has(chosen)) setScope("client");
+  }
+
   useEffect(() => {
     const api = polaris();
     let live = true;
 
-    void loadPredictionSettings(api).catch((cause) => live && setError(String(cause)));
+    void loadPredictionSettings(api).then(
+      () => live && failed("load")(null),
+      (cause) => live && failed("load")(String(cause))
+    );
 
     for (const hostKey of keys.split("\u0000").filter(Boolean))
-      void inspectPredictionHost(api, hostKey, true).catch(
-        (cause) => live && setError(String(cause))
+      void inspectPredictionHost(api, hostKey, true).then(
+        () => live && failed(`inspect/${hostKey}`)(null),
+        (cause) => live && failed(`inspect/${hostKey}`)(String(cause))
       );
     void api.request("prediction.resources.get", {}).then((result) => {
       if (live && result.ok) setMemory(result.value);
@@ -189,8 +228,10 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
   const localKey = local?.key ?? "local";
   const localConnected = local?.status.state === "connected";
 
-  const scopeHost = hosts.find((host) => host.key === scope);
-  const machine = scope === "client" ? clientLabel : (scopeHost?.label ?? scope);
+  // A machine that left the list hands the well back to this machine, never its raw key.
+  const scopeHost = hosts.find((host) => host.key === chosen && host.kind !== "local");
+  const scope = scopeHost === undefined ? "client" : chosen;
+  const machine = scopeHost?.label ?? clientLabel;
   const endpoints = scope === "client" ? state.clientEndpoints : preferencesOf(scope).hostEndpoints;
 
   // A machine with an endpoint of its own shows it; an empty form stays folded.
@@ -209,17 +250,26 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
     const key =
       scope === "client" ? hosts.find((host) => hostConnected(hosts, host.key))?.key : scope;
 
-    if (key) await inspectPredictionHost(polaris(), key, true);
+    // The endpoint is saved; checking the Host again reports into that Host's own slot.
+    if (key)
+      void inspectPredictionHost(polaris(), key, true).then(
+        () => failed(`inspect/${key}`)(null),
+        (cause) => failed(`inspect/${key}`)(String(cause))
+      );
   };
 
   const enabled = async (on: boolean) => {
     try {
       await setPredictionEnabled(polaris(), on);
-      setError(null);
+      failed("enable")(null);
     } catch (cause) {
-      setError(String(cause));
+      failed("enable")(String(cause));
     }
   };
+
+  const shown = [
+    ...new Set(Object.values(errors).filter((m): m is string => m !== null && m !== "")),
+  ];
 
   const machines = [
     { value: "client", label: clientLabel },
@@ -268,7 +318,7 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
       >
         <SettingsGrid>
           <SettingsWell>
-            <EditPredictionRows hosts={hosts} onError={setError} />
+            <EditPredictionRows hosts={hosts} onError={failed("behaviour")} />
           </SettingsWell>
           <ManagedModel
             key={scope}
@@ -293,7 +343,7 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
           rows={hosts.map((host) =>
             placementRow({
               host: { key: host.key, label: host.label, state: host.status.state },
-              preferences: state.preferences[host.key] ?? preferencesOf(host.key),
+              preferences: state.preferences[host.key],
               inspection: state.inspections[host.key],
               result: state.results[host.key],
               clientName: clientLabel,
@@ -304,7 +354,10 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
             void setPredictionPreferences(polaris(), hostKey, {
               ...preferencesOf(hostKey),
               ...patch,
-            }).catch((cause) => setError(String(cause)))
+            }).then(
+              () => failed(`placement/${hostKey}`)(null),
+              (cause) => failed(`placement/${hostKey}`)(String(cause))
+            )
           }
         />
         {ownOpen ? (
@@ -314,15 +367,22 @@ export const TabCompletion = ({ hosts }: { readonly hosts: ReadonlyArray<HostVie
                 Run llama-server, LM Studio or Ollama on {inSentence(machine)}; a next-edit model
                 there is used before anything is downloaded.
               </span>
-              <EndpointForm key={scope} endpoints={endpoints} machine={machine} save={save} />
+              <EndpointForm
+                key={scope}
+                endpoints={endpoints}
+                machine={machine}
+                machineKey={scope}
+                ready={scope === "client" ? state.loaded : state.preferences[scope] !== undefined}
+                save={save}
+              />
             </div>
           </SettingsWell>
         ) : null}
-        {error && (
-          <p role="status" className="px-gap text-caption text-text-subtle">
-            {error}
+        {shown.map((message) => (
+          <p key={message} role="status" className="px-gap text-caption text-text-subtle">
+            {message}
           </p>
-        )}
+        ))}
       </div>
     </SettingsCard>
   );

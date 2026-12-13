@@ -152,6 +152,35 @@ describe("the Review Checkout machine", () => {
     expect(events.filter((e) => Predicate.isTagged(e, "ReviewCheckoutChanged")).length).toBe(4);
   });
 
+  test.each(["fetch", "update"] as const)(
+    "a %s block that lands after a Remove leaves the checkout removing",
+    (during) => {
+      const late = new ReviewCheckoutBlock({
+        during,
+        blocker: ReviewCheckoutBlocker.cases.FetchFailed.make({ message: "late" }),
+      });
+
+      const { checkout, events } = drive([
+        { type: "checkout.open", checkout: opened },
+        { type: "checkout.remove", at },
+        { type: "checkout.blocked", block: late, at },
+        { type: "checkout.removed" },
+      ]);
+
+      expect(checkout).toBeUndefined();
+      expect(events.at(-1)?._tag).toBe("ReviewCheckoutRemoved");
+    }
+  );
+
+  test("a remove block that lands while fetching changes nothing", () => {
+    const { checkout } = drive([
+      { type: "checkout.open", checkout: opened },
+      { type: "checkout.blocked", block: dirty, at },
+    ]);
+
+    expect(checkout?.state).toBe("fetching");
+  });
+
   test("refusals: a second open, anything before open, update while fetching", () => {
     expect(
       drive([

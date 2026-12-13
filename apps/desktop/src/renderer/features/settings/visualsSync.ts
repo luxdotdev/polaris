@@ -7,10 +7,8 @@ import type { VisualsLevel } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
+import { hostPublisher } from "./hostPublisher.ts";
 import { useSettings } from "./store.ts";
-
-/** What was last written per Host and connection, so a re-render doesn't write again. */
-const written = new Map<string, VisualsLevel>();
 
 /** True when the Host holds `level` afterwards. */
 export const syncHostVisuals = async (hostKey: string, level: VisualsLevel): Promise<boolean> => {
@@ -21,6 +19,11 @@ export const syncHostVisuals = async (hostKey: string, level: VisualsLevel): Pro
 
   return set.ok;
 };
+
+const publisher = hostPublisher(syncHostVisuals);
+
+/** Forgets what was written, so a test starts from no Host. */
+export const resetVisualsSync = publisher.reset;
 
 /** Mounted once in the app; idle unless the user's setting or the connected Hosts change. */
 export const VisualsPublisher = () => {
@@ -36,12 +39,7 @@ export const VisualsPublisher = () => {
       if (host.status.state !== "connected") continue;
 
       if (!host.status.capabilities.includes("sessions.visuals")) continue;
-      const key = `${host.key}\u0000${host.status.epoch}`;
-
-      if (written.get(key) === level) continue;
-      written.set(key, level);
-      // Tried again on the next change or connection.
-      void syncHostVisuals(host.key, level).then((ok) => ok || written.delete(key));
+      publisher.publish(host.key, host.status.epoch, level);
     }
   }, [hosts, level, loaded]);
 

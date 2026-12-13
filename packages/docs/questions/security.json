@@ -9,14 +9,16 @@
     ]
   },
   "the-defensive-loop": {
-    "hash": "239bae676e698f65",
+    "hash": "6e0b34c4b9cf84c2",
     "questions": [
-      "what do I do after an agent finds a security hole?",
-      "why is a vulnerability still open after the fix?",
-      "can I keep fixing and checking until no serious flaws remain?",
-      "how do I check whether protected routes are really private?",
-      "can an agent dismiss a false positive by itself?",
-      "should a different model check the security patch?"
+      "how do i do security work in polaris end to end",
+      "find and fix security bugs with agents",
+      "why does a vulnerability stay open after the agent fixed it",
+      "verify a security fix with a different model",
+      "can the same model that fixed it confirm the fix",
+      "who can dismiss a security issue",
+      "keep fixing until no high severity flaws are left",
+      "check which routes answer without login"
     ]
   },
   "gated-security-models": {

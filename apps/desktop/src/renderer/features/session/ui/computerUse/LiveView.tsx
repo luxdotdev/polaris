@@ -14,26 +14,24 @@ import { useHost } from "../../hooks.ts";
 import {
   type DesktopRun,
   frameAge,
-  idleLine,
-  type LiveState,
   liveState,
   stateFooter,
-  stateKicker,
 } from "../../model/computerUse/index.ts";
-import { type PreviewStatus, useSessionPreview } from "./usePreview.ts";
+import { kickerOf, PictureView, pictureOf, windowTitleOf } from "./previewView.ts";
+import { useSessionPreview } from "./usePreview.ts";
 
 /** The view's longer side in device pixels: the popover's well at 2× (D4 clamps to 1280). */
 const VIEW_EDGE = 720;
 
-const Kicker = ({ state, text }: { readonly state: LiveState; readonly text: string }) => (
+const Kicker = ({ live, text }: { readonly live: boolean; readonly text: string }) => (
   <span
     className={cn(
       "flex shrink-0 items-center gap-1.5 font-mono text-[10px] leading-3 tracking-[0.06em]",
-      state.kind === "live" ? "text-starlight-text" : "text-text-subtle"
+      live ? "text-starlight-text" : "text-text-subtle"
     )}
     data-testid="live-view-kicker"
   >
-    {state.kind === "live" ? <span className="bg-starlight size-1.5 shrink-0" /> : null}
+    {live ? <span className="bg-starlight size-1.5 shrink-0" /> : null}
     {text}
   </span>
 );
@@ -60,43 +58,51 @@ const InUseBody = ({ title }: { readonly title: string }) => (
   </div>
 );
 
+const Locked = () => (
+  <span className="bg-raised border-hairline text-text-subtle flex h-[22px] items-center gap-1.5 rounded-full border px-2 text-[11px] leading-[14px]">
+    <LockIcon size={10} />
+    Screen locked
+  </span>
+);
+
+const Note = ({ text }: { readonly text: string | null }) =>
+  text === null ? null : <span className="text-caption text-text-subtle">{text}</span>;
+
+/** The canvas stays mounted so frames paint onto it; it shows only while it holds this target's frame. */
 const Picture = ({
   canvas,
-  status,
-  painted,
-  host,
-  locked,
+  picture,
 }: {
   readonly canvas: (element: HTMLCanvasElement | null) => void;
-  readonly status: PreviewStatus;
-  readonly painted: boolean;
-  readonly host: string;
-  readonly locked: boolean;
-}) => {
-  const idle = status.kind === "idle" ? idleLine(status.reason, host) : null;
-  const empty = status.kind === "empty" ? "No frame yet" : null;
-  const note = idle ?? empty;
-
-  return (
-    <div className="flex min-h-0 flex-col items-center gap-2">
-      <canvas
-        ref={canvas}
-        data-testid="live-view-canvas"
-        className={cn(
-          "rounded-control max-h-[300px] max-w-full object-contain",
-          !painted && "hidden"
-        )}
-      />
-      {note === null ? null : <span className="text-caption text-text-subtle">{note}</span>}
-      {locked ? (
-        <span className="bg-raised border-hairline text-text-subtle flex h-[22px] items-center gap-1.5 rounded-full border px-2 text-[11px] leading-[14px]">
-          <LockIcon size={10} />
-          Screen locked
-        </span>
-      ) : null}
-    </div>
-  );
-};
+  readonly picture: PictureView;
+}) => (
+  <div className="flex min-h-0 flex-col items-center gap-2">
+    <canvas
+      ref={canvas}
+      data-testid="live-view-canvas"
+      className={cn(
+        "rounded-control max-h-[300px] max-w-full object-contain",
+        !PictureView.$is("Frame")(picture) && "hidden"
+      )}
+    />
+    {PictureView.$match(picture, {
+      InUse: () => null,
+      Waiting: () => <Note text="Waiting for the first frame" />,
+      Frame: ({ note, locked }) => (
+        <>
+          <Note text={note} />
+          {locked ? <Locked /> : null}
+        </>
+      ),
+      NoFrame: ({ note, locked }) => (
+        <>
+          <Note text={note} />
+          {locked ? <Locked /> : null}
+        </>
+      ),
+    })}
+  </div>
+);
 
 export interface LiveViewProps {
   readonly hostKey: string;
@@ -134,8 +140,18 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
 
   const capturedAt = preview.capturedAt;
 
+  const picture = pictureOf({
+    state,
+    status: preview.status,
+    painted: preview.painted,
+    host: hostName,
+  });
+
+  const kicker = kickerOf(state, picture, frameAge(capturedAt, now));
+
+  // The caller's live line only under a live frame; otherwise the state's own line.
   const line =
-    state.kind === "live" && liveFooter !== undefined
+    kicker.live && liveFooter !== undefined
       ? liveFooter
       : stateFooter(state, {
           harness: harness === null ? "The agent" : (harnessEntry(harness)?.name ?? harness),
@@ -144,7 +160,7 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
           run,
         });
 
-  const windowTitle = preview.status.kind === "frames" ? preview.status.window?.title : null;
+  const windowTitle = windowTitleOf(picture, preview.status);
 
   // The peek is titled with the session alone (Paper CU5).
   const subtitle =
@@ -166,7 +182,12 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
     );
 
   return (
-    <div className="flex flex-col gap-2 px-2 pb-2" data-testid="live-view" data-state={state.kind}>
+    <div
+      className="flex flex-col gap-2 px-2 pb-2"
+      data-testid="live-view"
+      data-state={state.kind}
+      data-picture={picture._tag}
+    >
       <div className="flex items-center justify-between gap-2 px-2 pt-3 pb-1">
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="text-body text-text-strong shrink-0 font-medium">
@@ -174,19 +195,13 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
           </span>
           <span className="text-caption text-text-subtle truncate">{subtitle}</span>
         </div>
-        <Kicker state={state} text={stateKicker(state, frameAge(capturedAt, now))} />
+        <Kicker live={kicker.live} text={kicker.text} />
       </div>
       <div className="rounded-row border-hairline bg-well flex min-h-[120px] items-center justify-center border p-3.5">
-        {state.kind === "in-use" ? (
+        {PictureView.$is("InUse")(picture) ? (
           <InUseBody title={holderTitle ?? "another session"} />
         ) : (
-          <Picture
-            canvas={preview.canvas}
-            status={preview.status}
-            painted={preview.painted}
-            host={hostName}
-            locked={state.kind === "locked"}
-          />
+          <Picture canvas={preview.canvas} picture={picture} />
         )}
       </div>
       <div className="flex min-h-7 items-center justify-between gap-3 px-2">

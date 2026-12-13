@@ -146,15 +146,15 @@
     ]
   },
   "sweep-for-vulnerabilities": {
-    "hash": "706501f5b297c4aa",
+    "hash": "6afa491d778d1154",
     "questions": [
-      "ask my agent to do a security scan of my code",
-      "can the agent find security holes in my api folder",
-      "import semgrep results into polaris",
-      "load a sarif report",
-      "why is a fixed security issue still showing as open",
-      "how do i dismiss a security issue the agent found",
-      "agent security audit what did it check"
+      "ask the agent to do a security audit of my api folder",
+      "can my agent scan the code for security holes",
+      "import semgrep sarif results into polaris",
+      "why is a fixed security bug still showing open",
+      "can an agent mark a security issue as a false positive",
+      "agent found the same bug twice, does it create a duplicate",
+      "how do i get the ai to check my repo for vulns"
     ]
   },
   "check-what-anyone-can-reach": {

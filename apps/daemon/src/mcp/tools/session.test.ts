@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import { dispatched } from "../../engine/constellation.testing.ts";
 import { fakeCommands, leadBinding, workerBinding } from "../testing.ts";
 import {
+  HistoryOutcome,
   NotifyOutcome,
   WaitOutcome,
   unavailableSessions,
@@ -47,7 +48,7 @@ const world = (sessions: Partial<SessionTools>) => {
       Effect.sync(() => {
         reads.push({ caller, sessionId, ...options });
 
-        return "# worker\n## Turn 1 · working";
+        return HistoryOutcome.Text({ text: "# worker\n## Turn 1 · working" });
       }),
     waitForCommand: (_id, options) =>
       Effect.sync(() => {
@@ -108,7 +109,7 @@ test("read_worker resolves the Task to its Attempt's session and pages with sinc
 });
 
 test("read_worker says so when the worker's session is on another Host", async () => {
-  const { commands } = world({ transcript: () => Effect.succeed(null) });
+  const { commands } = world({ transcript: unavailableSessions.transcript });
 
   const result = await call(constellationTools(leadBinding, commands), "read_worker", {
     task: "A",

@@ -189,3 +189,46 @@ test("a runner that goes silent fails early with its own message; one that only 
   expect(state.ticks).toBe(15);
   expect(failed).toMatchObject({ status: "failed", error: WENT_SILENT, answer: "Thinking" });
 });
+
+test("a Stop whose commit batch fails and is retried keeps every delta it published", async () => {
+  const { runner, letGo } = stubborn("Partial");
+  let failNext = false;
+
+  const seen = await run(
+    {
+      runner,
+      filename: join(tempDir(), "state.sqlite"),
+      failFirstBatch: () => {
+        const fails = failNext;
+
+        failNext = false;
+
+        return fails;
+      },
+    },
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed();
+        const streamed = yield* deltas;
+        const service = yield* Asides;
+        const { entryId } = yield* service.ask(sessionId, "Status?");
+        const answering = yield* AsideAnswering;
+
+        yield* waitUntil(() => answering.current(sessionId)?.text.includes(" more") === true);
+        failNext = true;
+        yield* service.stop(sessionId, entryId);
+        const stopped = yield* entry;
+
+        yield* letGo;
+        yield* eventually(service.inFlight, (n) => n === 0);
+
+        return { stopped, streamed: [...streamed], left: answering.size() };
+      })
+    )
+  );
+
+  expect(seen.stopped).toMatchObject({ status: "stopped" });
+  expect(seen.stopped?.answer).toStartWith("Partial more");
+  expect(seen.stopped?.answer).toBe(seen.streamed.join(""));
+  expect(seen.left).toBe(0);
+});

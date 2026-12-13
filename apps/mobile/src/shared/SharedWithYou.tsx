@@ -4,13 +4,27 @@
  * "Host offline". Nothing shows until something is shared (rule/solo-is-unchanged).
  */
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHostRegistry } from "../runtime/hosts.tsx";
 import { themedStyles } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { type InviteRow, inviteRows, type SharedRow, sharedGroups } from "./invites.ts";
+import {
+  answerInvite,
+  inviteAnswerable,
+  InviteView,
+  inviteViewOf,
+  useInviteAnswer,
+  useInviteAnswers,
+} from "./inviteAnswer.ts";
+import {
+  type InviteRow,
+  inviteRows,
+  openInviteRows,
+  type SharedRow,
+  sharedGroups,
+} from "./invites.ts";
 import { useShared } from "./SharedProvider.tsx";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
@@ -23,24 +37,23 @@ const InviteCard = ({
 }) => {
   const styles = useStyles();
   const shared = useShared();
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const view = inviteViewOf(useInviteAnswer(row.key));
+  const answerable = inviteAnswerable(view);
   const isSession = row.invite.share.kind === "session";
 
   const open = async () => {
-    setBusy(true);
-    const outcome = await shared.accept(row);
-    setBusy(false);
+    const outcome = await answerInvite(row.key, "open", () => shared.accept(row));
 
-    if ("failure" in outcome) setFailure(outcome.failure);
-    else if (isSession) onOpen(outcome.hostKey, row.invite.share.id);
+    if (outcome !== null && !("failure" in outcome) && isSession)
+      onOpen(outcome.hostKey, row.invite.share.id);
   };
 
-  const decline = async () => {
-    setBusy(true);
-    setFailure(await shared.decline(row));
-    setBusy(false);
-  };
+  const decline = () =>
+    answerInvite(row.key, "decline", async () => {
+      const failure = await shared.decline(row);
+
+      return failure === null ? {} : { failure };
+    });
 
   return (
     <View style={styles.well}>
@@ -52,25 +65,25 @@ const InviteCard = ({
       <Text style={styles.meta} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         {[row.role, row.through, row.credit].filter((part) => part !== null).join(" · ")}
       </Text>
-      {failure === null ? null : (
+      {InviteView.$is("Failed")(view) ? (
         <Text style={styles.meta} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          {failure}
+          {view.failure}
         </Text>
-      )}
+      ) : null}
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
-          disabled={busy}
+          disabled={!answerable}
           onPress={() => void open()}
           style={({ pressed }) => [styles.button, styles.primary, pressed && styles.pressed]}
         >
           <Text style={styles.primaryText} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-            {busy ? "Opening…" : "Open"}
+            {InviteView.$is("Opening")(view) ? "Opening…" : "Open"}
           </Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          disabled={busy}
+          disabled={!answerable}
           onPress={() => void decline()}
           style={({ pressed }) => [styles.button, pressed && styles.pressed]}
         >
@@ -156,7 +169,8 @@ export const SharedWithYou = ({
 
   const offline = useOfflineHosts(connections);
 
-  const invites = inviteRows(shared.accounts, shared.invites);
+  useInviteAnswers();
+  const invites = openInviteRows(inviteRows(shared.accounts, shared.invites));
   const groups = sharedGroups(shared.accepted, shared.accounts, offline);
 
   if (invites.length === 0 && groups.length === 0) return null;

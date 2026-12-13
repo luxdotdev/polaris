@@ -7,7 +7,8 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { HandedClaimActions, type SendVerdict } from "../constellation/claim.tsx";
 import type { Check, TaskRow } from "../constellation/model.ts";
 import type { Delivery } from "../constellation/outbox.ts";
-import { chosen, claimKey, type Unsent, unsentFor } from "../constellation/unsent.ts";
+import type { Unsent } from "../constellation/unsent.ts";
+import { VerdictView, verdictHandlers, verdictViewOf } from "../constellation/verdictView.ts";
 import { haptics } from "../motion/index.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
@@ -69,67 +70,64 @@ const Pill = ({ pill }: { readonly pill: Pane["pill"] }) => {
 
 const Actions = ({ row, verdicts }: { readonly row: TaskRow; readonly verdicts: PaneVerdicts }) => {
   const styles = useStyles();
-  const handed = row.handed;
 
-  const send: SendVerdict = (verdict, reply) => {
-    if (verdict === "accept") haptics.approve();
-    verdicts.send(verdict, reply);
-  };
+  const view = verdictViewOf({
+    claim: row.handed,
+    delivery: verdicts.delivery,
+    unsent: verdicts.unsent,
+    acceptSends: false,
+  });
 
-  if (handed === null && verdicts.delivery === null) return null;
+  const on = verdictHandlers({
+    view,
+    unsent: verdicts.unsent,
+    onUnsent: verdicts.onUnsent,
+    onVerdict: (verdict, reply) => {
+      if (verdict === "accept") haptics.approve();
+      verdicts.send(verdict, reply);
+    },
+    onCancel: verdicts.cancel,
+  });
 
-  const key = handed === null ? "" : claimKey(handed);
-
-  const choosing =
-    verdicts.delivery === null && unsentFor(verdicts.unsent, key).step.kind === "choose";
-
-  if (!choosing || handed === null)
-    return (
-      <HandedClaimActions
-        claim={handed}
-        delivery={verdicts.delivery}
-        onVerdict={send}
-        onCancel={verdicts.cancel}
-        unsent={verdicts.unsent}
-        onUnsent={verdicts.onUnsent}
-        bare
-      />
-    );
-
-  return (
-    <View style={styles.buttons}>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => verdicts.onUnsent(chosen(key, "send-back"))}
-        style={({ pressed }) => [styles.button, styles.sendBack, pressed ? styles.pressed : null]}
-      >
-        <Text
-          maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-          style={styles.sendBackLabel}
+  return VerdictView.$match(view, {
+    Reviewing: () => null,
+    Choose: () => (
+      <View style={styles.buttons}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => on.choose("send-back")}
+          style={({ pressed }) => [styles.button, styles.sendBack, pressed ? styles.pressed : null]}
         >
-          Send back…
-        </Text>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => verdicts.onUnsent(chosen(key, "accept"))}
-        style={({ pressed }) => [styles.button, styles.accept, pressed ? styles.pressed : null]}
-      >
-        <Text
-          maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-          style={styles.acceptLabel}
+          <Text
+            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={styles.sendBackLabel}
+          >
+            Send back…
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => on.choose("accept")}
+          style={({ pressed }) => [styles.button, styles.accept, pressed ? styles.pressed : null]}
         >
-          Accept…
-        </Text>
-      </Pressable>
-    </View>
-  );
+          <Text
+            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={styles.acceptLabel}
+          >
+            Accept…
+          </Text>
+        </Pressable>
+      </View>
+    ),
+    Reply: () => <HandedClaimActions claim={row.handed} view={view} on={on} bare />,
+    Delivered: () => <HandedClaimActions claim={row.handed} view={view} on={on} bare />,
+  });
 };
 
 export interface ClaimPaneProps {

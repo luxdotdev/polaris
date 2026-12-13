@@ -15,6 +15,7 @@ export const GrantName = Schema.Literals([
   "start",
   "voice",
   "settings",
+  "schedule",
 ]);
 
 /** What a call needs: anyone, token-less Clients only, or a Grant. */

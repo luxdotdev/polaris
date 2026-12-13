@@ -4,10 +4,13 @@
  */
 import { RequestTarget, type Send } from "@polaris/protocol";
 import { PixelAlertIcon, showToast } from "@polaris/ui";
+import { Option } from "effect";
 import { useRequestsApi, useRequestsSnapshot } from "../../data/hooks.tsx";
 import { draftFromAdHoc, NEW_REQUEST_FILE } from "../../model/draft.ts";
+import { keyForSend } from "../../model/send.ts";
+import { dispatchSend } from "../../model/sendAction.ts";
 import type { RequestsSessionKey } from "../../model/session.ts";
-import { openNewDraft, setLatestSend, setSending } from "../../model/store.ts";
+import { openNewDraft } from "../../model/store.ts";
 import { lostSecret, recordedRequest } from "./model.ts";
 
 const LINK =
@@ -26,27 +29,32 @@ const useTakenNames = (at: RequestsSessionKey) => {
   );
 };
 
-export const useSendAgain = (at: RequestsSessionKey, send: Send) => {
+export const useSendAgain = (
+  at: RequestsSessionKey,
+  send: Send,
+  requestKey: string | null = null
+) => {
   const api = useRequestsApi();
 
   return async () => {
-    setSending(at, true);
+    const key = keyForSend(send, requestKey);
 
-    const result = await api.send(at, {
-      target: RequestTarget.cases.Inline.make({ request: recordedRequest(send) }),
-      environment: send.environment ?? null,
-    });
+    const outcome = await dispatchSend(at, key, () =>
+      api.send(at, {
+        target: RequestTarget.cases.Inline.make({ request: recordedRequest(send) }),
+        environment: send.environment ?? null,
+      })
+    );
 
-    if (result.ok) return setLatestSend(at, result.value);
-    setSending(at, false);
+    if (Option.isNone(outcome) || outcome.value.ok) return;
     showToast({
       source: "starlight",
       icon: <PixelAlertIcon size={16} />,
       title: "Couldn't send again",
       message:
-        result.error.fix === undefined
-          ? result.error.message
-          : `${result.error.message}. ${result.error.fix}`,
+        outcome.value.error.fix === undefined
+          ? outcome.value.error.message
+          : `${outcome.value.error.message}. ${outcome.value.error.fix}`,
     });
   };
 };
@@ -55,13 +63,15 @@ export const AdHocActions = ({
   at,
   send,
   sending,
+  requestKey = null,
 }: {
   readonly at: RequestsSessionKey;
   readonly send: Send;
   readonly sending: boolean;
+  readonly requestKey?: string | null;
 }) => {
   const taken = useTakenNames(at);
-  const sendAgain = useSendAgain(at, send);
+  const sendAgain = useSendAgain(at, send, requestKey);
   const masked = lostSecret(send);
 
   return (

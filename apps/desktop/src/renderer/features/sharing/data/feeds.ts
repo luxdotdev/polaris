@@ -3,35 +3,14 @@
  * session open, and which of your sessions are shared (the people glyph in their rows).
  */
 import type { SessionId } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
+import { Option } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { PresenceView, SharedWithMeView } from "../../../../shared/sharingContract.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { hasBridge, polaris } from "../../bridge.ts";
-
-/** Invites and sessions shared with you; null until the feed's first item. */
-export const useSharedWithMe = (): SharedWithMeView | null => {
-  const [view, setView] = useState<SharedWithMeView | null>(null);
-
-  useEffect(() => {
-    const off = polaris().subscribe(
-      "sharing.withMe",
-      {},
-      {
-        items: (items) => {
-          const latest = items.at(-1);
-
-          if (latest !== undefined) setView(latest);
-        },
-      }
-    );
-
-    return off;
-  }, []);
-
-  return view;
-};
 
 /** How a session's names read to whoever is looking (the Comments' `ActorViewer`). */
 export interface SessionNames {
@@ -86,13 +65,13 @@ export const isSharedHost = (
 
 const withMe = createStore<{ readonly view: SharedWithMeView | null }>(() => ({ view: null }));
 
-let watching = false;
+/** The one feed's unsubscribe while it is open. */
+let watching: (() => void) | null = null;
 
 /** One `sharing.withMe` feed for every name on screen, opened by the first to ask. */
 const watchWithMe = () => {
-  if (watching || !hasBridge()) return;
-  watching = true;
-  polaris().subscribe(
+  if (watching !== null || !hasBridge()) return;
+  watching = polaris().subscribe(
     "sharing.withMe",
     {},
     {
@@ -103,6 +82,13 @@ const watchWithMe = () => {
       },
     }
   );
+};
+
+/** Tests: close the one feed, so the next reader opens it on the bridge installed now. */
+export const forgetSharedView = () => {
+  watching?.();
+  watching = null;
+  withMe.setState({ view: null });
 };
 
 /** Invites and sessions shared with you, from the one feed every surface shares. */
@@ -174,27 +160,53 @@ const shared = createStore<SharedSessions>(() => ({ byHost: {} }));
 
 const loading = new Map<string, Promise<void>>();
 
-/** Reads a Host's shared sessions again: after a share or a revoke, and on each connection. */
+/** Per Host, the connection epoch its shares were last read at (`useIsShared`). */
+const connectedAt = new Map<string, number>();
+
+/** Per Host, only the newest read's answer is written (14-6). */
+const reads = createLatest<string>();
+
+/**
+ * Reads a Host's shared sessions again: on each connection (`epoch`), and after a share or a
+ * revoke, at the connection the header last asked at; with none asked, there is nothing to show.
+ */
 export const refreshSharedSessions = (hostKey: string, epoch?: number): Promise<void> => {
-  const at = epoch ?? shared.getState().byHost[hostKey]?.epoch ?? 0;
+  if (epoch !== undefined) connectedAt.set(hostKey, epoch);
+  const at = epoch ?? connectedAt.get(hostKey);
+
+  if (at === undefined) return Promise.resolve();
   const key = `${hostKey}\u0000${at}`;
   const running = loading.get(key);
 
   if (running !== undefined && epoch !== undefined) return running;
 
-  const load = polaris()
-    .request("sharing.sharedSessions", { hostKey })
-    .then((result) => {
-      if (!result.ok) return;
-      shared.setState((s) => ({
-        byHost: { ...s.byHost, [hostKey]: { epoch: at, ids: new Set(result.value) } },
-      }));
+  const load = reads
+    .run(hostKey, () => polaris().request("sharing.sharedSessions", { hostKey }))
+    .then((answer) => {
+      // A newer read owns the Host; a refusal leaves the epoch unread.
+      if (Option.isNone(answer) || !answer.value.ok) return;
+      const ids = new Set(answer.value.value);
+
+      shared.setState((s) => ({ byHost: { ...s.byHost, [hostKey]: { epoch: at, ids } } }));
     })
-    .finally(() => loading.delete(key));
+    .finally(() => {
+      // A newer read for the same connection keeps its own entry.
+      if (loading.get(key) === load) loading.delete(key);
+    });
 
   loading.set(key, load);
 
   return load;
+};
+
+/** A Host's shared sessions as last read, and the connection they were read at. */
+export const sharedSessionsOf = (hostKey: string) => shared.getState().byHost[hostKey];
+
+/** Tests: forget every Host's shared sessions and the reads still out. */
+export const resetSharedSessions = () => {
+  shared.setState({ byHost: {} });
+  loading.clear();
+  connectedAt.clear();
 };
 
 /** Whether one of your sessions has a live Share; read once per connection of its Host. */
@@ -211,5 +223,8 @@ export const useIsShared = (hostKey: string, sessionId: string): boolean => {
     if (epoch !== null && known?.epoch !== epoch) void refreshSharedSessions(hostKey, epoch);
   }, [hostKey, epoch, known?.epoch]);
 
-  return known?.ids.has(sessionId) ?? false;
+  // Shares read at another connection don't count once the Host has reconnected.
+  const current = known !== undefined && (epoch === null || known.epoch === epoch);
+
+  return current && known.ids.has(sessionId);
 };

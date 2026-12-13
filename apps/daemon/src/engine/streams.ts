@@ -13,6 +13,7 @@ import {
   type Capability,
   HostStreamItem,
   NotFound,
+  SCHEDULES_CAPABILITY,
   Sequence,
   type SessionId,
   SessionStreamItem,
@@ -256,6 +257,9 @@ const make = (
         : [],
       reviewCheckouts: capabilities.includes("review.checkouts")
         ? [...model.reviewCheckouts.values()]
+        : [],
+      schedules: capabilities.includes(SCHEDULES_CAPABILITY)
+        ? [...(model.schedules?.schedules.values() ?? [])]
         : [],
     });
   };

@@ -194,8 +194,9 @@ impl Relay {
     }
 
     fn sweep(&self) {
-        locked(&self.door).gate.sweep();
-        locked(&self.wake_limits).sweep(self.now_ms(Instant::now()));
+        let now_ms = self.now_ms(Instant::now());
+        locked(&self.door).gate.sweep(now_ms);
+        locked(&self.wake_limits).sweep(now_ms);
     }
 
     fn close_all(&self) {

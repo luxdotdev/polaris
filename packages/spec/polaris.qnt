@@ -55,6 +55,8 @@ module polaris {
   /**
    * A stream's upstream dies (a chunk fails to decode, ENG-492): "none" never; "fails" ends the
    * feed visibly (resume.ts); "freezes" is finding 5, the pump ending with the feed left open.
+   * Beside "none", upstreams may also be interrupted (the connection closes) and caches overflow.
+   * "freshOnce" is "fails" with the ENG-1479 mutant: the fresh-Snapshot request lasts one open.
    */
   const FEED_DEFECT: str
   /**
@@ -171,14 +173,24 @@ module polaris {
     pre: List[Item], // snapshot or replay, then Synchronized
     buf: List[int], // the bounded hub queue (sequences)
     dropped: bool, // fell CAPACITY behind: removed from the hub, ends once drained
+    epoch: int, // the Client connection it was opened on
   }
+
+  /** A Client's connection to the Daemon (`HostConnection`): its epoch, and whether it is up. */
+  type Conn = { epoch: int, live: bool }
 
   /**
    * The Client side (`makeFeed`): survives reconnects and Daemon restarts.
    * `synchronized`: the current upstream delivered its catch-up marker.
    * `failed`: a defect ended it; its subscribers saw the failure and it never resubscribes.
+   * One Sub per feed: the feed serializes joins and leaves, so one upstream runs at a time.
+   * `base`: it holds a Snapshot, the base a local subscriber's replay starts from.
+   * `fresh`: the mutant's pending request for a fresh Snapshot ("freshOnce").
+   * `minEpoch`: the connection epoch its next open waits for.
    */
-  type Feed = { last: int, seen: List[int], synchronized: bool, failed: bool }
+  type Feed = {
+    last: int, seen: List[int], synchronized: bool, failed: bool, base: bool, fresh: bool, minEpoch: int
+  }
 
   /**
    * `requested` lists requests in the order they were opened (the order the
@@ -224,6 +236,7 @@ module polaris {
   var harness: Set[str]
   var subs: FeedKey -> Sub
   // Clients: outlive the Daemon.
+  var conns: str -> Conn
   var feeds: FeedKey -> Feed
   var sentBy: str -> str // command id -> the Client that uses it ("" unused)
   var sentCmd: str -> Command
@@ -574,7 +587,8 @@ module polaris {
   pure def handle(f: Feed, it: Item, st: str, events: List[Event]): Handled =
     match it {
       | Snap(cut) =>
-        { feed: { ...f, last: cut, synchronized: false, seen: streamSeqs(events, st).select(x => x <= cut) }, reopen: false }
+        val seen = streamSeqs(events, st).select(x => x <= cut)
+        { feed: { ...f, last: cut, seen: seen, synchronized: false, base: true, fresh: false }, reopen: false }
       | Sync(_) => { feed: { ...f, synchronized: true }, reopen: false }
       | Ev(seq) =>
         if (f.last != NONE and seq <= f.last) { feed: f, reopen: false }
@@ -586,7 +600,11 @@ module polaris {
 
   pure val FEED_KEYS: Set[FeedKey] = tuples(CLIENTS, STREAMS)
   pure val closedSub: Sub =
-    { phase: "closed", after: NONE, cut: 0, pre: [], buf: [], dropped: false }
+    { phase: "closed", after: NONE, cut: 0, pre: [], buf: [], dropped: false, epoch: 0 }
+  pure val emptyFeed: Feed =
+    { last: NONE, seen: [], synchronized: false, failed: false, base: false, fresh: false, minEpoch: 0 }
+  /** Connection epochs a Client may reach: bounds the state space. */
+  pure val MAX_EPOCH = 3
 
   action init = all {
     log' = [],
@@ -599,7 +617,8 @@ module polaris {
     reactor' = Set(),
     harness' = Set(),
     subs' = FEED_KEYS.mapBy(_ => closedSub),
-    feeds' = FEED_KEYS.mapBy(_ => { last: NONE, seen: [], synchronized: false, failed: false }),
+    conns' = CLIENTS.mapBy(_ => { epoch: 1, live: true }),
+    feeds' = FEED_KEYS.mapBy(_ => emptyFeed),
     sentBy' = CMD_IDS.mapBy(_ => ""),
     sentCmd' = CMD_IDS.mapBy(_ => SendTurn(SESSION_LIST[0])),
     answers' = CMD_IDS.mapBy(_ => []),
@@ -610,7 +629,7 @@ module polaris {
   // ── Actions ───────────────────────────────────────────────────────────────
 
   action unchangedClients = all {
-    feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
   }
   action unchangedGhosts = all { lastRestart' = lastRestart, crashes' = crashes }
 
@@ -623,7 +642,7 @@ module polaris {
     queue' = queue.append(ClientCmd({ id: id, client: c, cmd: cmd })),
     sentBy' = sentBy.set(id, c),
     sentCmd' = sentCmd.set(id, cmd),
-    feeds' = feeds, answers' = answers,
+    conns' = conns, feeds' = feeds, answers' = answers,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
     toReact' = toReact, reactor' = reactor, harness' = harness, subs' = subs,
     unchangedGhosts,
@@ -746,7 +765,7 @@ module polaris {
     toPublish' = [],
     toSettle' = [],
     toReact' = Set(),
-    feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd,
+    conns' = conns, feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd,
     log' = log, receipts' = receipts, up' = up, queue' = queue, harness' = harness,
     unchangedGhosts,
   }
@@ -772,15 +791,34 @@ module polaris {
     unchangedGhosts,
   }
 
-  /** A feed may (re)open its stream: it is closed and has not failed. */
-  def canSubscribe(c: str, st: str): bool =
-    up and subs.get((c, st)).phase == "closed" and not(feeds.get((c, st)).failed)
+  /** A feed may (re)open its stream: it is closed, has not failed, and its connection is up. */
+  def canSubscribe(c: str, st: str): bool = all {
+    up,
+    subs.get((c, st)).phase == "closed",
+    not(feeds.get((c, st)).failed),
+    conns.get(c).live,
+    conns.get(c).epoch >= feeds.get((c, st)).minEpoch,
+  }
+
+  /** The cursor a feed opens from (`resumeFrom`): none until it holds a Snapshot (ENG-1479). */
+  pure def resumeFrom(f: Feed): int =
+    if (FEED_DEFECT == "freshOnce") (if (f.fresh) NONE else f.last)
+    else if (f.base) f.last
+    else NONE
+
+  /** A stream is served on the Client's live connection, the one it was opened on. */
+  def onLiveConn(c: str, sub: Sub): bool = conns.get(c).live and sub.epoch == conns.get(c).epoch
 
   /** A feed opens its stream: `store.subscribe` first (the hub subscriber)… */
   action subscribe(c: str, st: str): bool = all {
     canSubscribe(c, st),
-    subs' = subs.set((c, st), { ...closedSub, phase: "registered", after: feeds.get((c, st)).last }),
-    unchangedClients,
+    val f = feeds.get((c, st))
+    all {
+      subs' = subs.set((c, st), { ...closedSub, phase: "registered", after: resumeFrom(f), epoch: conns.get(c).epoch }),
+      // The mutant consumes its fresh-Snapshot request when it opens.
+      feeds' = feeds.set((c, st), { ...f, fresh: false }),
+    },
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -796,6 +834,7 @@ module polaris {
       else streamSeqs(log, st).select(x => x > sub.after and x <= cut).foldl([], (l, x) => l.append(Ev(x)))
     all {
       sub.phase == "registered",
+      onLiveConn(c, sub),
       subs' = subs.set((c, st), { ...sub, phase: "open", cut: cut, pre: replay.append(Sync(cut)) }),
     },
     unchangedClients,
@@ -812,6 +851,7 @@ module polaris {
     val fromHead = sub.pre.length() > 0
     all {
       sub.phase == "open",
+      onLiveConn(c, sub),
       fromHead or sub.buf.length() > 0,
       if (fromHead) {
         val h = handle(feeds.get(k), sub.pre.head(), st, log)
@@ -833,7 +873,7 @@ module polaris {
         }
       },
     },
-    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -845,7 +885,7 @@ module polaris {
       subs' = subs.set(k, closedSub),
       feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false }),
     },
-    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -855,7 +895,7 @@ module polaris {
   action streamEnds(c: str, st: str): bool = all {
     up,
     val sub = subs.get((c, st))
-    all { sub.phase == "open", sub.dropped, sub.pre.length() == 0, sub.buf.length() == 0 },
+    all { sub.phase == "open", onLiveConn(c, sub), sub.dropped, sub.pre.length() == 0, sub.buf.length() == 0 },
     closeUpstream(c, st),
   }
 
@@ -875,7 +915,7 @@ module polaris {
     val k = (c, st)
     all {
       subs.get(k).phase == "open",
-      // At most one feed per trace, so the others keep exercising drops and resumes.
+      // At most one failed feed at a time, so the others keep exercising drops and resumes.
       FEED_KEYS.forall(o => not(feeds.get(o).failed) and subs.get(o).phase != "frozen"),
       if (FEED_DEFECT == "freezes") all {
         subs' = subs.set(k, { ...subs.get(k), phase: "frozen" }),
@@ -885,7 +925,89 @@ module polaris {
         feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false, failed: true }),
       },
     },
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /**
+   * A stream's upstream ends interrupted: its connection's scope closed, which ends every stream
+   * of that Client on it. A disconnect, so each feed waits for the next connection epoch, then
+   * resubscribes (ENG-1479); it never fails the feed.
+   */
+  action upstreamInterrupted(c: str, st: str): bool = all {
+    up,
+    FEED_DEFECT != "none",
+    val conn = conns.get(c)
+    val onConn = STREAMS.filter(o => {
+      val sub = subs.get((c, o))
+      (sub.phase == "registered" or sub.phase == "open") and sub.epoch == conn.epoch
+    })
+    all {
+      conn.live,
+      conn.epoch < MAX_EPOCH,
+      onConn.contains(st),
+      subs' = FEED_KEYS.mapBy(k => if (k._1 == c and onConn.contains(k._2)) closedSub else subs.get(k)),
+      feeds' = FEED_KEYS.mapBy(k =>
+        if (k._1 == c and onConn.contains(k._2))
+          { ...feeds.get(k), synchronized: false, minEpoch: conn.epoch + 1 }
+        else feeds.get(k)),
+      conns' = conns.set(c, { ...conn, live: false }),
+    },
     sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /**
+   * A new local subscriber restarts a failed feed: it starts empty, with nothing from
+   * before the failure, so its stream opens with a Snapshot (ENG-1479).
+   */
+  action feedRestarts(c: str, st: str): bool = all {
+    FEED_DEFECT == "fails",
+    val k = (c, st)
+    all {
+      feeds.get(k).failed,
+      subs.get(k).phase == "closed",
+      feeds' = feeds.set(k, emptyFeed),
+    },
+    subs' = subs, conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /**
+   * The feed's cache overflows (`maxCachedEvents`): it drops its Snapshot and events and reopens
+   * the stream on the same connection, asking for a fresh Snapshot (ENG-1479).
+   */
+  action cacheOverflows(c: str, st: str): bool = all {
+    up,
+    FEED_DEFECT != "none",
+    val k = (c, st)
+    val sub = subs.get(k)
+    val f = feeds.get(k)
+    all {
+      sub.phase == "open",
+      onLiveConn(c, sub),
+      f.base,
+      subs' = subs.set(k, closedSub),
+      feeds' = feeds.set(k, { ...f, synchronized: false, base: false, fresh: true, minEpoch: sub.epoch }),
+    },
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /** The Client reconnects (`HostConnection`): the next connection epoch is up. */
+  action reconnect(c: str): bool = all {
+    FEED_DEFECT != "none",
+    not(conns.get(c).live),
+    conns' = conns.set(c, { epoch: conns.get(c).epoch + 1, live: true }),
+    subs' = subs, feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -906,7 +1028,7 @@ module polaris {
     crashes' = crashes + 1,
     lastRestart' = lastRestart,
     feeds' = FEED_KEYS.mapBy(k => { ...feeds.get(k), synchronized: false }),
-    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts,
   }
 
@@ -972,9 +1094,26 @@ module polaris {
     nondet st = STREAMS.oneOf()
     // Only where defects are on: one more choice moves the other instances' walks (see USAGE_LIMITS).
     if (FEED_DEFECT == "none") any { subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st) }
-    else any { subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st), upstreamDefect(c, st) },
+    else any {
+      subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st),
+      upstreamDefect(c, st), upstreamInterrupted(c, st), feedRestarts(c, st), reconnect(c),
+    },
     crash,
     restart,
+  }
+
+  /**
+   * `step`, with caches overflowing and a feed's own steps once more: overflows in `step` would
+   * take most feeds fresh and thin `witnessResumedAfterDrop` (ENG-1479).
+   */
+  action feedStep = any {
+    step,
+    nondet c = CLIENTS.oneOf()
+    nondet st = STREAMS.oneOf()
+    any {
+      cacheOverflows(c, st), subscribe(c, st), readCut(c, st), deliver(c, st),
+      upstreamInterrupted(c, st), reconnect(c),
+    },
   }
 
   /**
@@ -1227,6 +1366,14 @@ module polaris {
     FEED_KEYS.forall(k => subs.get(k).phase != "frozen"
       and (feeds.get(k).failed implies subs.get(k).phase == "closed"))
 
+  /**
+   * A feed resumes from a cursor only while it holds a Snapshot: a cursor gets only the suffix
+   * after it, so a local subscriber joining with no cached base would start mid-stream (ENG-1479).
+   */
+  val feedsResumeFromABase: bool =
+    FEED_KEYS.forall(k => (subs.get(k).phase != "closed" and subs.get(k).after != NONE)
+      implies feeds.get(k).base)
+
   /** A new local subscriber can replay readiness only after this upstream's catch-up. */
   val readinessIsCurrent: bool =
     FEED_KEYS.forall(k => {
@@ -1280,6 +1427,7 @@ module polaris {
     archivedIsClosed,
     hostFeedCanProgress,
     feedsFailVisibly,
+    feedsResumeFromABase,
     readinessIsCurrent,
     acceptedNeverInFlight,
     acceptedOnlyForward,
@@ -1293,6 +1441,13 @@ module polaris {
 
   val witnessDropped: bool = FEED_KEYS.exists(k => subs.get(k).dropped)
   val witnessFeedFailed: bool = FEED_KEYS.exists(k => feeds.get(k).failed)
+  /** A feed whose cache overflowed reopened fresh, then took a Snapshot again. */
+  val witnessOverflowResumed: bool =
+    FEED_KEYS.exists(k => subs.get(k).phase == "open" and subs.get(k).after == NONE
+      and feeds.get(k).last != NONE and subs.get(k).pre.length() > 0)
+  /** A feed resumed on a later connection epoch, from its cursor. */
+  val witnessReconnected: bool =
+    FEED_KEYS.exists(k => subs.get(k).phase == "open" and subs.get(k).epoch > 1 and subs.get(k).after != NONE)
   val witnessResumedAfterDrop: bool =
     FEED_KEYS.exists(k => subs.get(k).phase == "open" and subs.get(k).after != NONE
       and subs.get(k).pre.length() > 1)
@@ -1408,7 +1563,7 @@ module polaris {
 
   val vars = (
     log, receipts, up, queue, toPublish, toSettle, toReact, reactor, harness, subs,
-    feeds, sentBy, sentCmd, answers, lastRestart, crashes,
+    conns, feeds, sentBy, sentCmd, answers, lastRestart, crashes,
   )
 
   /** Every feed has seen its stream up to the last committed event, or failed visibly. */
@@ -1518,6 +1673,33 @@ module finding3 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1", "s2"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1", "r2"),
+    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+/**
+ * The ENG-1479 mutant: the fresh-Snapshot request after an overflow lasts one open, so an
+ * interruption before the Snapshot resumes from a cursor with no base. Violates `feedsResumeFromABase`.
+ */
+module feed_fresh_once_mutant {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "freshOnce",
     UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
@@ -2518,4 +2700,467 @@ module argv_permission_mode {
   run repeatedTighteningRecordsOneStopTest = init.then(startTurn("working")).then(setMode(auto))
     .then(setMode(supervised))
     .expect(stops == 1)
+}
+
+/**
+ * Schedules (ADR 0145, ENG-1512): one Schedule's firings on the folded log over abstract minutes.
+ * `OCC` holds a DST morning's 01:59 EST and 03:00 EDT one elapsed minute apart (69, 70).
+ */
+module schedules {
+  // One Schedule in this instance; Auto adds its occurrence to that implicit Schedule id.
+  type FiringId = Auto(int) | Manual(str)
+  type State = {
+    oneOff: bool, state: str, next: int, lastAuto: int, failures: int, working: Set[FiringId], clock: int,
+    fired: List[int], attempts: List[int], skipped: List[str], manual: List[str],
+    receipts: Set[str], lateness: int,
+    once: int, end: int, widened: bool, reopened: int,
+    stage: FiringId -> str, boot: Set[FiringId], deliveries: List[FiringId],
+    issued: Set[FiringId], outcomes: List[FiringId], cleared: Set[FiringId],
+    pausedBy: str, invalid: bool, sentBy: Set[str], liftedBy: Set[str], ownSession: bool,
+  }
+  var s: State
+
+  val OCC = Set(10, 69, 70, 130, 135, 300)
+  val ONCE = Set(40)
+  val FLOOR = 5
+  val GRACE = 30
+  val LIMIT = 3
+  val HORIZON = 400
+  val CMDS = Set("a", "b", "c")
+  val NO_END = 1000
+  val ENDS = Set(70, 140, NO_END)
+  val ONCES = Set(40, 200)
+  /**
+   * Who acts: the user, the maker, another session in the maker's Starter chain, or another chain
+   * through the Workspace Grant.
+   */
+  val CALLERS = Set("user", "maker", "chain", "other")
+  /** Change, resume and run now send the message; an own-session one is its session's (V-334). */
+  def sends(by: str): bool = by == "user" or by == "maker" or (by == "chain" and not(s.ownSession))
+
+  def maxi(a: int, b: int): int = if (a > b) a else b
+  /** The rule's times up to `end`: a one-off's instant, or the repeating occurrences. */
+  def occIn(once: int, end: int): Set[int] = (if (s.oneOff) Set(once) else OCC).filter(o => o <= end)
+  def occ = occIn(s.once, s.end)
+  def firstIn(times: Set[int], t: int): int = times.filter(o => o >= t).fold(-1, (m, o) => if (m < 0 or o < m) o else m)
+  def firstFrom(t: int): int = firstIn(occ, t)
+  def latestUpTo(from: int, t: int): int = occ.filter(o => o >= from and o <= t).fold(-1, maxi)
+  def missedBefore(from: int, latest: int): int = occ.filter(o => o >= from and o < latest).size()
+  /** The next firing from now, never inside the floor after the last automatic attempt. */
+  def nextAfterIn(times: Set[int], now: int): int =
+    firstIn(times, maxi(now + 1, if (s.lastAuto < 0 or s.oneOff) 0 else s.lastAuto + FLOOR))
+  def nextAfter(now: int): int = nextAfterIn(occ, now)
+
+  action start(oneOff: bool): bool = startAs(oneOff, false)
+  action startAs(oneOff: bool, ownSession: bool): bool = s' = {
+    oneOff: oneOff, state: "active", next: if (oneOff) 40 else 10, lastAuto: -1, failures: 0,
+    working: Set(), clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
+    lateness: 0, once: 40, end: NO_END, widened: false, reopened: 0,
+    stage: Map(), boot: Set(), deliveries: [], issued: Set(), outcomes: [], cleared: Set(),
+    pausedBy: "", invalid: false, sentBy: Set(), liftedBy: Set(), ownSession: ownSession,
+  }
+  action init = {
+    nondet oneOff = Set(true, false).oneOf()
+    nondet ownSession = Set(true, false).oneOf()
+    startAs(oneOff, ownSession)
+  }
+
+  /** Time passes; a sleeping Host may miss several occurrences at once. */
+  action tick = all {
+    s.clock < HORIZON,
+    nondet t = (s.clock + 1).to(s.clock + 90).oneOf()
+    s' = { ...s, clock: t },
+  }
+
+  // Engine work may outlive the Schedule. A cleared id is terminal even with later delivery evidence.
+  def engineTurns = s.stage.keys()
+  def pending = engineTurns.exclude(s.cleared)
+  def without(o: FiringId): FiringId -> str = pending.exclude(Set(o)).mapBy(k => s.stage.get(k))
+  def stoppedOr(state: str): str = if (state == "active" and s.next < 0) "done" else state
+
+  /**
+   * The timer's pass: the latest due occurrence is handed off once inside grace, else skipped.
+   * `working` is any session the Schedule started, so a skip never hides one still Working, and
+   * an unsettled handoff blocks the next occurrence as a Working session does. The checks hold
+   * inside the Engine's commit that admits the Turn and commits the handoff with it.
+   */
+  action wake(refused: bool): bool = {
+    val latest = latestUpTo(s.next, s.clock)
+    val kind =
+      if (s.clock - latest > GRACE) "missed"
+      else if (s.working.size() > 0 or pending.size() > 0) "overlap"
+      else if (refused or s.widened) "failed"
+      else "handed"
+    val id = Auto(latest)
+    val attempted = kind == "handed" or kind == "failed"
+    val failures = if (kind == "failed") s.failures + 1 else s.failures
+    val following = if (s.oneOff) -1 else firstFrom(maxi(s.clock + 1, latest + FLOOR))
+    val state =
+      if (failures >= LIMIT) "paused"
+      else if (following < 0 and kind != "handed") "done"
+      else "active"
+    all {
+      s.state == "active", s.next >= 0, s.next <= s.clock, not(s.invalid),
+      s' = { ...s,
+        state: state,
+        pausedBy: if (state == "paused") "failures" else s.pausedBy,
+        next: if (state == "active") following else -1,
+        lastAuto: if (attempted) latest else s.lastAuto,
+        failures: failures,
+        working: if (kind == "handed") s.working.union(Set(id)) else s.working,
+        issued: s.issued.union(Set(id)),
+        outcomes: if (kind == "handed") s.outcomes else s.outcomes.append(id),
+        stage: if (kind == "handed") s.stage.put(id, "admitted") else s.stage,
+        attempts: if (attempted) s.attempts.append(latest) else s.attempts,
+        skipped: if (attempted) s.skipped else s.skipped.append(kind),
+        lateness: if (kind == "handed") maxi(s.lateness, s.clock - latest) else s.lateness,
+      },
+    }
+  }
+
+  /** An acknowledgement from the Harness or a committed successful send, not Turn admission. */
+  def proved(id: FiringId): bool = Set("delivered", "started", "completed").contains(s.stage.get(id))
+  def live(id: FiringId): bool = engineTurns.contains(id) and not(s.boot.contains(id))
+
+  /** The Engine commits its opening receipt, even when the later send will fail. */
+  action openHarness(id: FiringId): bool = all {
+    live(id), s.stage.get(id) == "admitted", s' = { ...s, stage: s.stage.put(id, "opening") },
+  }
+  /** Actual Harness result. The durable evidence is still only opening until a later commit. */
+  action send(id: FiringId, submitted: bool): bool = all {
+    live(id), s.stage.get(id) == "opening",
+    s' = { ...s, stage: s.stage.put(id, if (submitted) "sent" else "notSubmitted"),
+      deliveries: if (submitted) s.deliveries.append(id) else s.deliveries },
+  }
+  action receipt(id: FiringId): bool = all {
+    live(id), s.stage.get(id) == "sent", s' = { ...s, stage: s.stage.put(id, "delivered") },
+  }
+  /** Harness execution evidence can commit before its delivery receipt. */
+  action started(id: FiringId): bool = all {
+    live(id), s.stage.get(id) == "sent", s' = { ...s, stage: s.stage.put(id, "started") },
+  }
+  action endWorking(id: FiringId): bool = all {
+    s.working.contains(id),
+    not(engineTurns.contains(id)) or Set("sent", "started", "delivered").contains(s.stage.get(id)),
+    s' = { ...s, working: s.working.exclude(Set(id)),
+      stage: if (engineTurns.contains(id)) s.stage.put(id, "completed") else s.stage },
+  }
+  action finishTurn = { nondet id = s.working.oneOf(); endWorking(id) }
+  /** A terminal failure (including a queued Turn cancelled before send) committed before settlement. */
+  action failTurn(id: FiringId): bool = all {
+    live(id), Set("admitted", "opening", "notSubmitted").contains(s.stage.get(id)),
+    s' = { ...s, stage: s.stage.put(id, "failed"), working: s.working.exclude(Set(id)) },
+  }
+
+  /** Settle only this id. An interrupted firing neither increments nor resets the failure count. */
+  action settle(id: FiringId): bool = {
+    val kind = if (proved(id)) "fired" else if (s.stage.get(id) == "failed") "failed" else "interrupted"
+    val failures = if (kind == "failed") s.failures + 1 else if (kind == "fired") 0 else s.failures
+    val paused = failures >= LIMIT and s.state == "active"
+    val remaining = without(id)
+    all {
+      pending.contains(id), kind != "interrupted" or s.boot.contains(id),
+      s' = { ...s, stage: remaining, boot: s.boot.exclude(Set(id)), failures: failures,
+        outcomes: s.outcomes.append(id),
+        state: if (paused) "paused" else if (remaining.keys().size() == 0) stoppedOr(s.state) else s.state,
+        next: if (paused) -1 else s.next,
+        fired: match id { | Auto(o) => if (kind == "fired") s.fired.append(o) else s.fired | _ => s.fired },
+        skipped: if (kind == "interrupted") s.skipped.append(kind) else s.skipped,
+      },
+    }
+  }
+
+  /** ADR 0004: boot seals admitted firings, including queued ones. Recovery can settle, never send. */
+  action crash = s' = { ...s, boot: engineTurns, working: Set() }
+
+  /** A change with the caller's command id; a seen id replays its receipt and changes nothing. */
+  action request(cmd: str, change: State): bool = all {
+    not(s.receipts.contains(cmd)),
+    s' = { ...change, receipts: s.receipts.union(Set(cmd)) },
+  }
+  action replay(cmd: str): bool = all { s.receipts.contains(cmd), s' = s }
+
+  /** A Schedule the pass can't evaluate (a poisoned row) pauses as invalid; it never fires or spins. */
+  action poison = all { not(s.invalid), s' = { ...s, invalid: true } }
+  action pauseInvalid = all {
+    s.invalid, s.state == "active",
+    s' = { ...s, state: "paused", next: -1, pausedBy: "invalid" },
+  }
+
+  /** Anyone who sees the Schedule may pause it; the user's pause is the user's to lift. */
+  action pause(cmd: str, by: str): bool = all {
+    s.state == "active",
+    request(cmd, { ...s, state: "paused", next: -1, pausedBy: if (by == "user") "user" else "requested" }),
+  }
+  /** Only the user lifts the user's pause: resume and run now are refused to every agent. */
+  def mayLift(by: str): bool = sends(by) and (s.state != "paused" or s.pausedBy != "user" or by == "user")
+  def sent(by: str, lifts: bool): State = { ...s,
+    sentBy: s.sentBy.union(Set(by)),
+    liftedBy: if (lifts and s.state == "paused" and s.pausedBy == "user") s.liftedBy.union(Set(by)) else s.liftedBy,
+  }
+  /** A rule with no time left is refused (ScheduleTimeInvalid): an active Schedule always has a next. */
+  action resume(cmd: str, by: str): bool = {
+    val following = nextAfter(s.clock)
+    all {
+      s.state == "paused", not(s.invalid), mayLift(by),
+      following >= 0,
+      request(cmd, { ...sent(by, true), state: "active", failures: 0, next: following, pausedBy: "" }),
+    }
+  }
+  action cancel(cmd: str): bool = all {
+    s.state != "cancelled",
+    // ScheduleCancelled.clearedFiringIds in the deletion commit. No Engine Stop is part of it.
+    request(cmd, { ...s, state: "cancelled", next: -1, cleared: pending }),
+  }
+  /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
+  action runNow(cmd: str, refusedByPolicy: bool, by: str): bool = {
+    val id = Manual(cmd)
+    val refused = refusedByPolicy or s.widened
+    val failures = if (refused) s.failures + 1 else s.failures
+    val paused = refused and failures >= LIMIT and s.state == "active"
+    all {
+      s.state != "cancelled", not(s.invalid), mayLift(by),
+      request(cmd, { ...sent(by, true),
+        failures: failures,
+        pausedBy: if (paused) "failures" else s.pausedBy,
+        state: if (paused) "paused" else s.state,
+        next: if (paused) -1 else s.next,
+        working: if (refused) s.working else s.working.union(Set(id)),
+        stage: if (refused) s.stage else s.stage.put(id, "admitted"),
+        issued: s.issued.union(Set(id)),
+        outcomes: if (refused) s.outcomes.append(id) else s.outcomes,
+        manual: if (refused) s.manual else s.manual.append(cmd),
+      }),
+    }
+  }
+
+  /**
+   * An edit of the time: a one-off's instant, or an end. Refused when it leaves an active
+   * Schedule nothing past the floor after its last firing; one that makes a done Schedule active
+   * again is held to the agent limit, as a resume is.
+   */
+  action change(cmd: str, once: int, end: int, limitReached: bool, by: str): bool = {
+    val times = occIn(once, end)
+    val following = nextAfterIn(times, s.clock)
+    val reopening = s.state == "done" and following >= 0
+    all {
+      s.state != "cancelled", sends(by),
+      firstIn(times, s.clock + 1) >= 0,
+      not(s.state == "active" and following < 0),
+      not(reopening and limitReached),
+      request(cmd, { ...sent(by, false),
+        once: once,
+        end: end,
+        state: if (reopening) "active" else s.state,
+        failures: if (reopening) 0 else s.failures,
+        next: if (s.state == "active" or reopening) following else s.next,
+        reopened: if (reopening) s.reopened + 1 else s.reopened,
+      }),
+    }
+  }
+
+  /** The own session's permission mode moves above, or back within, the one frozen at creation. */
+  action widen = all { not(s.widened), s' = { ...s, widened: true } }
+  action narrow = all { s.widened, s' = { ...s, widened: false } }
+
+  action step = any {
+    tick,
+    finishTurn,
+    crash,
+    all { engineTurns.size() > 0, nondet o = engineTurns.oneOf() any { openHarness(o), send(o, true), send(o, false), started(o), receipt(o), failTurn(o), settle(o) } },
+    widen,
+    narrow,
+    poison,
+    pauseInvalid,
+    nondet cmd = CMDS.oneOf()
+    nondet once = ONCES.oneOf()
+    nondet end = ENDS.oneOf()
+    nondet limitReached = Set(true, false).oneOf()
+    nondet by = CALLERS.oneOf()
+    change(cmd, once, end, limitReached, by),
+    nondet refused = Set(true, false).oneOf()
+    nondet by = CALLERS.oneOf()
+    any { wake(refused), nondet cmd = CMDS.oneOf() runNow(cmd, refused, by) },
+    nondet cmd = CMDS.oneOf()
+    nondet by = CALLERS.oneOf()
+    any { pause(cmd, by), resume(cmd, by), cancel(cmd), replay(cmd) },
+    s' = s,
+  }
+
+  def distinct(l: List[int]): bool = l.indices().forall(i => l.indices().forall(j => i == j or l[i] != l[j]))
+  val oneFiringPerOccurrence = distinct(s.fired)
+  val floorHolds = s.attempts.indices().forall(i => i == 0 or s.attempts[i] - s.attempts[i - 1] >= FLOOR)
+  val graceHolds = s.lateness <= GRACE
+  val runNowOnce = s.manual.indices().forall(i => s.manual.indices().forall(j => i == j or s.manual[i] != s.manual[j]))
+  val pausedAtLimit = s.state == "active" implies s.failures < LIMIT
+  /** A one-off fires once per time it is given: once, and once more after each edit reopens it. */
+  val oneOffOnce = s.oneOff implies s.fired.length() <= s.reopened + 1
+  val stoppedHasNoNext = s.state != "active" implies s.next == -1
+  /** Between a one-off's handoff and its outcome, its next firing is already gone. */
+  val activeHasNext = s.state == "active" implies (s.next >= 0 or pending.size() > 0)
+  def uniqueIds(ids: List[FiringId]): bool = ids.indices().forall(i => ids.indices().forall(j => i == j or ids[i] != ids[j]))
+  def terminal = s.outcomes.indices().map(i => s.outcomes[i])
+  val deliveredOnce = uniqueIds(s.deliveries)
+  /** Every firing has exactly one disposition: pending or a unique terminal record. */
+  val oneOutcome = uniqueIds(s.outcomes) and pending.intersect(terminal) == Set()
+    and terminal.intersect(s.cleared) == Set() and pending.union(terminal).union(s.cleared) == s.issued
+  val cancellationIsTerminal = s.state == "cancelled" implies pending == Set()
+  val trueReceipt = engineTurns.forall(id => proved(id) implies s.deliveries.indices().exists(i => s.deliveries[i] == id))
+  /**
+   * Another Starter chain only pauses or cancels: it never changes, resumes or runs (V-321);
+   * nor does the maker's chain an own-session Schedule, which is its session's (V-334).
+   */
+  val onlyMakerOrUserSends = not(s.sentBy.contains("other"))
+    and (s.ownSession implies not(s.sentBy.contains("chain")))
+  /** Only the user lifts the user's pause (V-328). */
+  val userPauseIsTheUsers = s.liftedBy.subseteq(Set("user"))
+  val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
+    and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce and oneOutcome and trueReceipt
+    and cancellationIsTerminal and onlyMakerOrUserSends and userPauseIsTheUsers
+
+  /** Handed off at `o`: the Harness opens, the prompt is sent, and the firing is recorded. */
+  action deliveredId(id: FiringId): bool = openHarness(id).then(send(id, true)).then(receipt(id)).then(settle(id))
+  action delivered(o: int): bool = deliveredId(Auto(o))
+
+  run dstMorningKeepsTheFloorTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(delivered(10)).then(endWorking(Auto(10))).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .then(delivered(69)).expect(s.fired == [10, 69] and s.next == 130)
+
+  run missesCollapseInsideGraceTest = start(false).then(s' = { ...s, clock: 72 }).then(wake(false))
+    .then(delivered(70))
+    .expect(s.fired == [70] and s.next == 130 and s.skipped == [] and missedBefore(10, 70) == 2)
+
+  run missPastGraceIsSkippedTest = start(false).then(s' = { ...s, clock: 110 }).then(wake(false))
+    .expect(s.fired == [] and s.skipped == ["missed"] and s.next == 130)
+
+  run workingSessionSkipsAsOverlapTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(delivered(10)).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .expect(s.fired == [10] and s.skipped == ["overlap"])
+
+  run threeFailuresPauseTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(true))
+    .then(s' = { ...s, clock: 69 }).then(wake(true))
+    .then(s' = { ...s, clock: 130 }).then(wake(true))
+    .expect(s.state == "paused" and s.failures == 3 and s.next == -1 and s.attempts == [10, 69, 130])
+
+  run runNowReplaysItsCommandTest = start(false).then(runNow("a", false, "maker")).then(deliveredId(Manual("a"))).then(endWorking(Manual("a")))
+    .then(replay("a")).expect(s.manual == ["a"])
+    .then(runNow("b", false, "maker")).expect(s.manual == ["a", "b"] and s.next == 10)
+
+  run oneOffIsDoneAfterFiringTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
+    .expect(s.state == "active" and s.next == -1 and pending == Set(Auto(40)))
+    .then(delivered(40)).expect(s.state == "done" and s.fired == [40] and s.next == -1)
+
+  run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
+    .expect(s.state == "cancelled" and s.next == -1)
+  run cancelClearsAllPendingWithoutStoppingWorkTest = start(false).then(runNow("a", false, "user"))
+    .then(runNow("b", false, "user")).then(openHarness(Manual("a"))).then(cancel("c"))
+    .expect(s.cleared == Set(Manual("a"), Manual("b")) and pending == Set() and s.working == s.cleared)
+    .then(send(Manual("a"), true)).then(receipt(Manual("a"))).then(endWorking(Manual("a")))
+    .then(crash).then(replay("c")).expect(safety and s.outcomes == [] and s.deliveries == [Manual("a")])
+    .then(settle(Manual("a"))).fail()
+  run resumeWithNoTimeLeftIsRefusedTest = start(false).then(pause("a", "maker"))
+    .then(s' = { ...s, clock: 350 }).then(resume("b", "maker")).fail()
+
+  run skipsDontHideAWorkingSessionTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(delivered(10)).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .then(s' = { ...s, clock: 130 }).then(wake(false))
+    .expect(s.fired == [10] and s.skipped == ["overlap", "overlap"])
+
+  /** 01:59 EST fired; an end at 03:00 EDT leaves only a time inside the floor: refused. */
+  run changeWithNothingPastTheFloorIsRefusedTest = start(false).then(s' = { ...s, clock: 69 })
+    .then(wake(false)).then(delivered(69)).then(change("a", 40, 70, false, "maker")).fail()
+
+  run changeReopeningADoneOneOffIsHeldToTheLimitTest = start(true).then(s' = { ...s, clock: 45 })
+    .then(wake(false)).then(delivered(40)).then(change("a", 200, NO_END, true, "maker")).fail()
+
+  run changeReopensADoneOneOffTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
+    .then(delivered(40)).then(change("a", 200, NO_END, false, "maker"))
+    .expect(s.state == "active" and s.next == 200)
+
+  /** V-321: another Starter chain pauses or cancels, but never changes, resumes or runs. */
+  run anotherChainOnlyPausesOrCancelsTest = start(false)
+    .then(change("a", 40, 300, false, "other")).fail()
+  run anotherChainCantRunItTest = start(false).then(runNow("a", false, "other")).fail()
+  run anotherChainPausesButCantResumeTest = start(false).then(pause("a", "other"))
+    .expect(s.state == "paused" and s.pausedBy == "requested")
+    .then(resume("b", "other")).fail()
+  run anotherChainCancelsTest = start(false).then(cancel("a")).expect(s.state == "cancelled")
+
+  /** V-334: the maker's chain sends a new-session Schedule, but only pauses or cancels an own-session one. */
+  run theChainSendsANewSessionOneTest = start(false).then(runNow("a", false, "chain"))
+    .then(change("b", 40, 300, false, "chain")).expect(s.sentBy == Set("chain"))
+  run theChainCantChangeAnOwnSessionOneTest = startAs(false, true)
+    .then(change("a", 40, 300, false, "chain")).fail()
+  run theChainCantRunAnOwnSessionOneTest = startAs(false, true).then(runNow("a", false, "chain")).fail()
+  run theChainPausesButCantResumeAnOwnSessionOneTest = startAs(false, true).then(pause("a", "chain"))
+    .expect(s.state == "paused").then(resume("b", "chain")).fail()
+  run theMakerRunsItsOwnSessionOneTest = startAs(false, true).then(runNow("a", false, "maker"))
+    .expect(s.manual == ["a"])
+
+  /** V-328: the user's pause is lifted by the user only; an agent's by its chain too. */
+  run theUsersPauseIsTheUsersTest = start(false).then(pause("a", "user"))
+    .then(resume("b", "maker")).fail()
+  run theMakerCantRunAUserPausedOneTest = start(false).then(pause("a", "user"))
+    .then(runNow("b", false, "maker")).fail()
+  run theUserLiftsTheirPauseTest = start(false).then(pause("a", "user")).then(resume("b", "user"))
+    .expect(s.state == "active" and s.pausedBy == "" and s.liftedBy == Set("user"))
+  run theMakerLiftsItsOwnPauseTest = start(false).then(pause("a", "maker")).then(resume("b", "maker"))
+    .expect(s.state == "active")
+
+  /** V-325: a Schedule the pass can't evaluate pauses as invalid and never fires. */
+  run anInvalidScheduleNeverFiresTest = start(false).then(poison).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).fail()
+  run anInvalidSchedulePausesTest = start(false).then(poison).then(pauseInvalid)
+    .expect(s.state == "paused" and s.pausedBy == "invalid" and s.next == -1)
+    .then(resume("a", "user")).fail()
+
+  run widenedModeRefusesTheFiringTest = start(false).then(widen).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).expect(s.fired == [] and s.failures == 1)
+    .then(narrow).then(s' = { ...s, clock: 69 }).then(wake(false)).then(delivered(69))
+    .expect(s.fired == [69])
+
+  run handoffBlocksTheNextOccurrenceTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(s' = { ...s, clock: 69 }).then(wake(false))
+    .expect(s.skipped == ["overlap"] and pending == Set(Auto(10)) and s.fired == [])
+
+  action handoffAtTen = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+  run crashBeforeAdmissionKeepsMissedFiringRuleTest = start(false).then(s' = { ...s, clock: 15 })
+    .then(crash).then(wake(false)).then(delivered(10)).expect(s.deliveries == [Auto(10)])
+  run crashBeforeOpeningNeverRetriesTest = handoffAtTen.then(crash).then(settle(Auto(10))).then(crash)
+    .expect(s.skipped == ["interrupted"] and pending == Set() and s.deliveries == [] and s.outcomes == [Auto(10)])
+  run bootCannotStartEvenAnUnopenedHandoffTest = handoffAtTen.then(crash).then(openHarness(Auto(10))).fail()
+  run pendingAutomaticFiringSetsTheFloorForEditTest = start(false).then(s' = { ...s, clock: 69 })
+    .then(wake(false)).then(change("a", 40, 70, false, "user")).fail()
+  run pendingAutomaticFiringSetsTheFloorForResumeTest = start(false).then(s' = { ...s, clock: 69 })
+    .then(wake(false)).then(pause("a", "user")).then(change("b", 40, 70, false, "user"))
+    .then(resume("c", "user")).fail()
+  run restartAfterOpeningIsInterruptedTest = handoffAtTen.then(openHarness(Auto(10))).then(crash)
+    .then(settle(Auto(10))).expect(s.skipped == ["interrupted"] and s.failures == 0 and s.fired == [])
+  run restartBeforeTheReceiptIsInterruptedTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), true)).then(crash).then(settle(Auto(10)))
+    .expect(s.skipped == ["interrupted"] and s.deliveries == [Auto(10)] and pending == Set())
+  run restartAfterDeliveryFiresTest = handoffAtTen.then(openHarness(Auto(10))).then(send(Auto(10), true))
+    .then(receipt(Auto(10))).then(crash).then(settle(Auto(10))).expect(s.fired == [10] and pending == Set())
+  run restartAfterHarnessStartedFiresWithoutReceiptTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), true)).then(started(Auto(10))).then(crash).then(settle(Auto(10))).expect(s.fired == [10])
+  run aRejectedSendHasNoReceiptTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), false)).then(receipt(Auto(10))).fail()
+  run rejectedSendWithTerminalEvidenceCountsOnBootTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), false)).then(failTurn(Auto(10))).then(crash).then(settle(Auto(10)))
+    .expect(s.failures == 1 and s.deliveries == [] and s.fired == [] and pending == Set())
+  run restartBeforeFailureCommitIsInterruptedTest = handoffAtTen.then(openHarness(Auto(10)))
+    .then(send(Auto(10), false)).then(crash).then(settle(Auto(10)))
+    .expect(s.skipped == ["interrupted"] and s.failures == 0 and s.deliveries == [])
+
+  /** Two requests in one clock instant; replay before and after settlement is receipt-only. */
+  run sameInstantManualFiringsSettleByIdTest = start(false).then(crash).then(runNow("a", false, "user"))
+    .then(runNow("b", false, "user")).then(replay("a"))
+    .then(deliveredId(Manual("b"))).expect(pending == Set(Manual("a")) and s.next == 10)
+    .then(crash).then(replay("a")).then(settle(Manual("a"))).then(replay("b")).then(crash)
+    .expect(s.deliveries == [Manual("b")] and s.outcomes == [Manual("b"), Manual("a")] and pending == Set())
+
+  run threeFailedStartsPauseTest = handoffAtTen.then(failTurn(Auto(10))).then(settle(Auto(10)))
+    .then(s' = { ...s, clock: 69 }).then(wake(false)).then(failTurn(Auto(69))).then(settle(Auto(69)))
+    .then(s' = { ...s, clock: 130 }).then(wake(false)).then(failTurn(Auto(130))).then(crash).then(settle(Auto(130)))
+    .expect(s.state == "paused" and s.failures == 3 and s.fired == [])
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DataSource, dataJsonBytes } from "@polaris/protocol";
+import { DataSource, DataValueTags, dataJsonBytes } from "@polaris/protocol";
 import { Redacted } from "effect";
 import { parseConnection } from "./connection.ts";
 import { cappedPreview, writePreview, type WriteInput } from "./writeExecution.ts";
@@ -151,4 +151,44 @@ test("RRV F9: INSERT after rows carry database-filled columns and sequence facts
     sequences: true,
   });
   expect(preview.note).toBe("");
+});
+
+test("a Json cell's credential keys are hidden in the preview, duplicates included (V-286)", () => {
+  const json = DataValueTags.cases.Json.make({
+    text: '{"api_token":"tok_9f","api_token":"[redacted]","name":"ok","password":{"v":"pw1"}}',
+  });
+
+  const preview = cappedPreview(
+    { columns: [{ name: "cfg", type: 114 }], rows: [[json]] },
+    [[json]],
+    input
+  );
+
+  expect(JSON.stringify(preview)).not.toContain("tok_9f");
+  expect(JSON.stringify(preview)).not.toContain("pw1");
+  expect(JSON.stringify(preview)).toContain("ok");
+});
+
+test("every before and after cell of a table named like a credential is hidden (V-269 rule)", () => {
+  const preview = writePreview(
+    input,
+    1,
+    false,
+    "identity",
+    { ...table, table: "api_tokens" },
+    {
+      columns: [
+        { name: "id", type: 23 },
+        { name: "value", type: 25 },
+      ],
+      rows: [[1, "tok-old"]],
+      raw: undefined,
+    },
+    { rows: [[1, "tok-new"]], truncated: false },
+    undefined,
+    []
+  );
+
+  expect(JSON.stringify(preview)).not.toContain("tok-");
+  expect(preview.redactedCells).toContainEqual({ row: 0, column: 1, changed: true });
 });

@@ -48,7 +48,9 @@ const ModelSelect = ({
 }) => (
   <Select
     value={row.model ?? RECOMMENDED}
-    disabled={row.placement === "off" || (row.models.length === 0 && row.model === null)}
+    disabled={
+      !row.ready || row.placement === "off" || (row.models.length === 0 && row.model === null)
+    }
     onValueChange={(value) =>
       onChange(row.key, { model: value === RECOMMENDED ? null : value, format: null })
     }
@@ -84,6 +86,7 @@ const PlacementSelect = ({
 }) => (
   <Select
     value={row.placement}
+    disabled={!row.ready}
     onValueChange={(value) => {
       const placement = Schema.decodeUnknownOption(PredictionPlacementChoice)(value);
 

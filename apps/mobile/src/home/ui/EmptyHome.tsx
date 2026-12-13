@@ -4,11 +4,14 @@
  * MX-C's wells on the ground.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import { Match } from "effect";
+import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { themedStyles } from "../../theme/index.ts";
 import { StatePanel } from "../../states/StatePanel.tsx";
+import { EmptyView } from "../model/empty.ts";
 import type { HomeEmpty, Unreachable } from "../model/home.ts";
+
+type Styles = ReturnType<typeof useStyles>;
 
 interface Copy {
   readonly title: string;
@@ -54,7 +57,7 @@ const useStyles = themedStyles((c) => ({
 }));
 
 /** Quiet wells where rows will land; nothing moves, as only Working loops. */
-const Loading = ({ styles }: { readonly styles: ReturnType<typeof useStyles> }) => (
+const Loading = ({ styles }: { readonly styles: Styles }) => (
   <View
     style={styles.loading}
     accessible
@@ -69,7 +72,7 @@ const Loading = ({ styles }: { readonly styles: ReturnType<typeof useStyles> }) 
 
 /** Home's empties that raise the horizon (MX-AV): the screen drops its own foot horizon for them. */
 export const raisesHorizon = (empty: HomeEmpty | null) =>
-  empty === "no-hosts" || empty === "unreachable";
+  empty === "no-hosts" || empty === "unreachable" || empty === "refused";
 
 const UNREACHABLE_LINE = "Their agent sessions appear here as soon as one connects.";
 
@@ -99,67 +102,87 @@ export const UnreachablePanel = ({
   return <StatePanel {...panel} reconnecting="Polaris keeps trying" />;
 };
 
+/** MX-C's well on the ground: a title, a line and an optional action. */
+const Well = ({ copy, styles }: { readonly copy: Copy; readonly styles: Styles }) => (
+  <View style={styles.empty}>
+    <Text style={styles.title}>{copy.title}</Text>
+    <Text style={styles.body}>{copy.body}</Text>
+    {copy.action === null ? null : (
+      <Pressable accessibilityRole="button" onPress={copy.action.run} style={styles.action}>
+        <Text style={styles.actionLabel}>{copy.action.label}</Text>
+      </Pressable>
+    )}
+  </View>
+);
+
+const Raised = ({
+  children,
+  styles,
+}: {
+  readonly children: ReactNode;
+  readonly styles: Styles;
+}) => <View style={styles.bleed}>{children}</View>;
+
 export const EmptyHome = ({
-  empty,
-  unreachable,
-  workspace,
+  view,
   onLink,
   onHosts,
   onAll,
 }: {
-  readonly empty: HomeEmpty;
-  readonly unreachable: Unreachable;
-  readonly workspace: string | null;
+  readonly view: EmptyView;
   readonly onLink: () => void;
   readonly onHosts: () => void;
   readonly onAll: () => void;
 }) => {
   const styles = useStyles();
 
-  if (empty === "no-hosts")
-    return (
-      <View style={styles.bleed}>
+  return EmptyView.$match(view, {
+    NoHosts: () => (
+      <Raised styles={styles}>
         <StatePanel
           title="No hosts yet"
           line="Link from Polaris on your Mac to see its hosts and agent sessions."
           action={{ label: "Link this iPhone", onPress: onLink, primary: true }}
         />
-      </View>
-    );
-
-  if (empty === "unreachable")
-    return (
-      <View style={styles.bleed}>
+      </Raised>
+    ),
+    Loading: () => <Loading styles={styles} />,
+    Unreachable: ({ unreachable }) => (
+      <Raised styles={styles}>
         <UnreachablePanel unreachable={unreachable} line={UNREACHABLE_LINE} onHosts={onHosts} />
-      </View>
-    );
-
-  const copy = Match.value(empty).pipe(
-    Match.when("loading", () => null),
-    Match.when("no-sessions", (): Copy => ({
-      title: "No agent sessions yet",
-      body: "Start one with New, or from Polaris on your Mac.",
-      action: null,
-    })),
-    Match.when("filtered", (): Copy => ({
-      title: `Nothing in ${workspace ?? "this workspace"}`,
-      body: "No agent sessions in this workspace right now.",
-      action: { label: "All workspaces", run: onAll },
-    })),
-    Match.exhaustive
-  );
-
-  if (copy === null) return <Loading styles={styles} />;
-
-  return (
-    <View style={styles.empty}>
-      <Text style={styles.title}>{copy.title}</Text>
-      <Text style={styles.body}>{copy.body}</Text>
-      {copy.action === null ? null : (
-        <Pressable accessibilityRole="button" onPress={copy.action.run} style={styles.action}>
-          <Text style={styles.actionLabel}>{copy.action.label}</Text>
-        </Pressable>
-      )}
-    </View>
-  );
+      </Raised>
+    ),
+    // The Daemon said no: its words in mono, never wells that wait forever (18-2).
+    Refused: ({ failure }) => (
+      <Raised styles={styles}>
+        <StatePanel
+          title="Can't load agent sessions"
+          {...(failure === null
+            ? { line: "A host refused to list its agent sessions." }
+            : { failure })}
+          action={{ label: "See hosts", onPress: onHosts }}
+        />
+      </Raised>
+    ),
+    NoSessions: () => (
+      <Well
+        styles={styles}
+        copy={{
+          title: "No agent sessions yet",
+          body: "Start one with New, or from Polaris on your Mac.",
+          action: null,
+        }}
+      />
+    ),
+    Filtered: ({ workspace }) => (
+      <Well
+        styles={styles}
+        copy={{
+          title: `Nothing in ${workspace ?? "this workspace"}`,
+          body: "No agent sessions in this workspace right now.",
+          action: { label: "All workspaces", run: onAll },
+        }}
+      />
+    ),
+  });
 };

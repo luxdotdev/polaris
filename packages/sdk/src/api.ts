@@ -6,6 +6,7 @@ export {
   mergeHosts,
   type Polaris,
   type PolarisOptions,
+  type SendTurnOptions,
   type StartSessionInput,
   type SubscribeSessionOptions,
 } from "./client.ts";

@@ -1,0 +1,112 @@
+/**
+ * Revealing a place in the diff (09-1, ADR 0145) as a pure decider: asked, then the model opens
+ * the file, then the diff scrolls to it. One snapshot per open Review, dropped when it closes,
+ * so a remounted pane or another Review never replays an old request.
+ */
+import { createMachineStore } from "@polaris/view-state";
+import { useEffect, useSyncExternalStore } from "react";
+import { createMachine, types } from "xstate";
+
+/** Asks the diff to show a place: the file opens and scrolls there. */
+export interface RevealRequest {
+  readonly path: string;
+  readonly side: "new" | "old";
+  readonly line: number;
+  /** Bumped per request, so asking for the same place twice scrolls again. */
+  readonly nonce: number;
+}
+
+interface RevealContext {
+  readonly request: RevealRequest | null;
+}
+
+const ask = ({ event }: { readonly event: { readonly request: RevealRequest } }) => ({
+  target: "asked" as const,
+  context: { request: event.request },
+});
+
+const mine =
+  (target: "opened" | "idle") =>
+  ({
+    context,
+    event,
+  }: {
+    readonly context: RevealContext;
+    readonly event: { readonly nonce: number };
+  }) =>
+    context.request?.nonce === event.nonce
+      ? { target, context: target === "idle" ? { request: null } : context }
+      : undefined;
+
+/** The user picked a file: a pending reveal of another file is dropped, so it never scrolls later. */
+const pickedOther = ({
+  context,
+  event,
+}: {
+  readonly context: RevealContext;
+  readonly event: { readonly path: string };
+}) =>
+  context.request !== null && context.request.path !== event.path
+    ? { target: "idle" as const, context: { request: null } }
+    : undefined;
+
+export const revealMachine = createMachine({
+  id: "reveal",
+  schemas: {
+    context: types<RevealContext>(),
+    events: {
+      reveal: types<{ readonly request: RevealRequest }>(),
+      opened: types<{ readonly nonce: number }>(),
+      scrolled: types<{ readonly nonce: number }>(),
+      picked: types<{ readonly path: string }>(),
+    },
+  },
+  context: { request: null },
+  initial: "idle",
+  states: {
+    idle: { on: { reveal: ask } },
+    /** The file may be closed, folded or (list-only) not shown: the model opens it. */
+    asked: {
+      on: { reveal: ask, opened: mine("opened"), scrolled: mine("idle"), picked: pickedOther },
+    },
+    /** Open: the diff scrolls once the file is drawn and expanded. */
+    opened: { on: { reveal: ask, scrolled: mine("idle"), picked: pickedOther } },
+  },
+});
+
+export const reveals = createMachineStore(revealMachine);
+
+let owner: string | null = null;
+
+let nonce = 0;
+
+/** Asks the open Review's diff to show `path:line`; nothing while no Review is open. */
+export const revealInDiff = (path: string, line: number, side: "new" | "old" = "new") => {
+  if (owner === null) return;
+  nonce += 1;
+  reveals.send(owner, { type: "reveal", request: { path, side, line, nonce } });
+};
+
+/** The Review for `subjectKey` is open; the returned close drops its pending reveal. */
+export const openReveals = (subjectKey: string) => {
+  owner = subjectKey;
+
+  return () => {
+    if (owner === subjectKey) owner = null;
+    reveals.forget(subjectKey);
+  };
+};
+
+/**
+ * Takes reveals for the open Review whatever its diff is doing, so one asked while it loads
+ * runs once it's ready; dropped when the Review closes.
+ */
+export const useRevealOwner = (subjectKey: string) => {
+  useEffect(() => {
+    return openReveals(subjectKey);
+  }, [subjectKey]);
+};
+
+/** The request this Review still has to open (`asked`) or scroll to (`opened`); null when none. */
+export const useReveal = (subjectKey: string) =>
+  useSyncExternalStore(reveals.subscribe, () => reveals.get(subjectKey));

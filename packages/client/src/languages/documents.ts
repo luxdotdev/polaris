@@ -19,11 +19,18 @@ export class LanguageDocuments {
   private queued = 0;
   private tail: Promise<unknown> = Promise.resolve();
   private pending = new AbortController();
+  private issued = 0;
+  private covered = 0;
 
   constructor(
     private readonly acquire: (typeof P.AcquireLanguageContext)["payloadSchema"]["Type"],
     private readonly snapshots: () => ReadonlyArray<LanguageOpenSnapshot>
   ) {}
+
+  /** The sequence the Host last acknowledged to this Client; null while not connected. */
+  get acceptedSequence(): number | null {
+    return this.context === null ? null : this.sequence;
+  }
 
   invalidate() {
     this.epoch++;
@@ -37,14 +44,7 @@ export class LanguageDocuments {
     this.connection.abort();
     this.connection = new AbortController();
 
-    if (this.access !== null && this.context !== null) {
-      void this.access
-        .request("languages.context.release", {
-          context: this.context,
-          interestId: this.acquire.interestId,
-        })
-        .catch(() => undefined);
-    }
+    if (this.access !== null && this.context !== null) this.release(this.access, this.context);
 
     this.access = null;
     this.context = null;
@@ -52,8 +52,15 @@ export class LanguageDocuments {
     this.sequence = 0;
   }
 
-  private enqueue<A>(work: () => Promise<A>): Promise<A> {
-    if (this.queued >= 32) return Promise.reject(languageFailure("queue-full"));
+  private release(access: LanguageAccess, context: P.LanguageContextIdentity) {
+    void access
+      .request("languages.context.release", { context, interestId: this.acquire.interestId })
+      .catch(() => undefined);
+  }
+
+  /** Recovery is always admitted: it supersedes everything queued, which then settles stale. */
+  private enqueue<A>(work: () => Promise<A>, recovery = false): Promise<A> {
+    if (!recovery && this.queued >= 32) return Promise.reject(languageFailure("queue-full"));
     this.queued++;
 
     const next = this.tail.then(work).finally(() => {
@@ -75,7 +82,11 @@ export class LanguageDocuments {
       if (epoch !== this.generationEpoch) throw languageFailure("stale-generation");
       const result = await access.request("languages.context.acquire", this.acquire, signal);
 
-      if (epoch !== this.generationEpoch) throw languageFailure("stale-generation");
+      if (epoch !== this.generationEpoch) {
+        // A newer reconnect or disconnect superseded this acquire; the Host still holds it.
+        this.release(access, result.context);
+        throw languageFailure("stale-generation");
+      }
 
       if (
         result.context.clientId !== access.transport.clientId ||
@@ -85,9 +96,10 @@ export class LanguageDocuments {
       this.context = result.context;
       this.ack = result.ack;
       this.sequence = result.ack.acceptedSequence;
+      this.covered = this.issued;
 
       for (const snapshot of this.snapshots()) await this.deliver(snapshot);
-    });
+    }, true);
   }
 
   private async deliver(notification: P.LanguageDocumentNotification) {
@@ -117,15 +129,30 @@ export class LanguageDocuments {
     this.ack = ack;
   }
 
+  /** Syncs issued before a reconnect read its snapshots are covered by them and not sent again. */
   sync(notification: P.LanguageDocumentNotification): Promise<void> {
     this.invalidate();
     const epoch = this.generationEpoch;
+    const ticket = ++this.issued;
 
-    return this.enqueue(() => {
+    return this.enqueue(async () => {
       if (epoch !== this.generationEpoch) throw languageFailure("stale-generation");
 
-      return this.deliver(notification);
+      if (ticket <= this.covered) return;
+
+      try {
+        await this.deliver(notification);
+      } catch (error) {
+        this.resync(epoch);
+        throw error;
+      }
     });
+  }
+
+  /** After a failed sync the Host's sequence is unknown, so start over from full snapshots. */
+  private resync(epoch: number) {
+    if (epoch !== this.generationEpoch || this.access === null) return;
+    void this.reconnect(this.access).catch(() => undefined);
   }
 
   async request(input: Omit<P.LanguageFeatureRequest, "fence">): Promise<P.LanguageFeatureResult> {

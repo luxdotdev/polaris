@@ -206,7 +206,8 @@ export interface GitHubRequestOutputs {
   "github.review.editComment": null;
   "github.review.submit": SubmittedReview;
   "github.review.discard": null;
-  "github.files.setViewed": null;
+  /** The detail revision main had stamped when GitHub took the mark; later details saw it. */
+  "github.files.setViewed": { readonly revision: number };
   "github.checkouts.watch": null;
   "github.pull.actions": PullActionsView;
   "github.reviewers.search": ReadonlyArray<ReviewerView>;

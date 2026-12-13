@@ -14,7 +14,7 @@ import { graphEvent, type ConstellationRecord } from "../store/constellation.ts"
 import { frameInline as inline, frameText } from "./delivery/framing.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
-import { loopEventLine, loopStatusLines } from "./loop/format.ts";
+import { leadDismissalLines, loopEventLine, loopStatusLines } from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
 import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
@@ -347,6 +347,7 @@ export const statusOutline = (
     `${inline(graph.name)} · ${graph.state} · revision ${graph.revision}`,
     `Lead: ${graph.leadSessionId}`,
     ...navigatorDigestLine(record),
+    ...leadDismissalLines(view.leadDismissed ?? []),
   ];
 
   lines.push(...treeLines(record, scope, sessions, host, view));
@@ -511,7 +512,7 @@ const eventLine = (
     LoopCheckSpawned: () => null,
     LoopCheckSettled: () => null,
     LoopRoundStarted: loopEventLine,
-    LoopExited: loopEventLine,
+    LoopExited: (x) => loopEventLine(x, loopOf(record.graph, x.taskId)),
     LoopStopped: loopEventLine,
     LoopCapRaised: loopEventLine,
     LoopRecheckRequested: loopEventLine,
@@ -569,6 +570,7 @@ export const statusSince = (
   return [
     `${inline(graph.name)} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
     ...navigatorDigestLine(record),
+    ...leadDismissalLines(view.leadDismissed ?? []),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${
       graph.attempts

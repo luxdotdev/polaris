@@ -4,23 +4,22 @@
  */
 import type { AsideEntry, HarnessKind } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
 import { Pressable, Text } from "react-native";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import type { ThreadController } from "../thread/controller.ts";
 import type { SessionFold } from "../thread/fold.ts";
 import { AsideSheet } from "./AsideSheet.tsx";
-import type { AsideState } from "./controller.ts";
+import { idleAsides } from "./controller.ts";
 import { asideView, bringInto } from "./model.ts";
+import { asideSheetOf } from "./sheetView.ts";
 
 export interface ThreadAside {
   /** The header's entry point while the session has any Aside, open or cleared. */
   readonly pill: ReactNode;
   readonly sheet: ReactNode;
 }
-
-const idle: AsideState = { draft: "", asking: false, failure: null, shown: 0 };
 
 const noSubscribe = () => () => {};
 
@@ -31,23 +30,34 @@ export const useThreadAside = (
 ): ThreadAside => {
   const styles = useStyles();
   const asides = controller?.asides ?? null;
-  const state = useSyncExternalStore(asides?.subscribe ?? noSubscribe, () => asides?.get() ?? idle);
+
+  const state = useSyncExternalStore(
+    asides?.subscribe ?? noSubscribe,
+    () => asides?.get() ?? idleAsides
+  );
+
   const view = useMemo(() => asideView(fold?.asides ?? []), [fold?.asides]);
-  // Open by the pill, or by a `/btw` the sheet hasn't shown since it last closed.
-  const [held, setHeld] = useState({ pill: false, seen: state.shown });
-  const open = held.pill || state.shown > held.seen;
-  const close = () => setHeld({ pill: false, seen: state.shown });
+  const { away } = context;
+
+  useEffect(() => {
+    if (away) asides?.dismiss();
+  }, [asides, away]);
+
+  // The latch lives in the session's controller: a new session's sheet starts closed.
+  const close = () => asides?.sheet({ type: "close" });
 
   const bringIn = (entry: AsideEntry) => {
     controller?.type(bringInto(controller.get().text, entry));
     close();
   };
 
+  if (asides === null) return { pill: null, sheet: null };
+
   const pill =
     (fold?.asides.length ?? 0) === 0 ? null : (
       <Pressable
         style={styles.pill}
-        onPress={() => setHeld({ pill: true, seen: state.shown })}
+        onPress={() => asides.sheet({ type: "open" })}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel="Open the aside"
@@ -58,23 +68,31 @@ export const useThreadAside = (
       </Pressable>
     );
 
-  const sheet =
-    asides === null ? null : (
-      <AsideSheet
-        open={open}
-        view={view}
-        state={state}
-        sessionHarness={context.harness}
-        host={context.host}
-        away={context.away}
-        onType={asides.type}
-        onAsk={() => void asides.ask()}
-        onStop={(entry) => void asides.stop(entry.id)}
-        onClear={() => void asides.clear()}
-        onBringIn={bringIn}
-        onClose={close}
-      />
-    );
+  const sheet = (
+    <AsideSheet
+      open={state.sheet.value === "open"}
+      view={view}
+      sheet={asideSheetOf({
+        view,
+        asking: state.asking,
+        failure: state.failure,
+        draft: state.draft,
+        away,
+      })}
+      draft={state.draft}
+      earlierShown={state.sheet.context.earlier}
+      sessionHarness={context.harness}
+      host={context.host}
+      away={away}
+      onType={asides.type}
+      onAsk={() => void asides.ask()}
+      onStop={(entry) => void asides.stop(entry.id)}
+      onClear={() => void asides.clear(view.answering?.id ?? null)}
+      onBringIn={bringIn}
+      onEarlier={() => asides.sheet({ type: "earlier" })}
+      onClose={close}
+    />
+  );
 
   return { pill, sheet };
 };

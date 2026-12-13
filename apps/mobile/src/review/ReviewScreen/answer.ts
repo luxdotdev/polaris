@@ -20,7 +20,9 @@ export type Answer =
   /** `step` is what it's doing ("Read deploy/prototype.yml"), or null between steps. */
   | { readonly kind: "thinking"; readonly step: string | null }
   | { readonly kind: "answered"; readonly text: string }
-  | { readonly kind: "failed"; readonly text: string };
+  | { readonly kind: "failed"; readonly text: string }
+  /** Asked, and the Host went away before the answer came; it shows once the Host is back. */
+  | { readonly kind: "away" };
 
 /** The answer in an assistant message, or null when it holds no reply document. */
 export const answerIn = (message: string): string | null => {

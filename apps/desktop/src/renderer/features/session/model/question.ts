@@ -106,9 +106,12 @@ export const questionSteps = (views: ReadonlyArray<QuestionView>): ReadonlyArray
 
 /** What the composer's typed answer does: fill the question on screen, then move on or send. */
 export type TypedAnswer =
+  /** The answer already went out (the card shows "Answer sent"): nothing more is sent. */
+  | { readonly kind: "held" }
   | { readonly kind: "next"; readonly progress: QuestionProgress }
   | {
       readonly kind: "send";
+      /** Marked `sent`, as the card marks its own answer, until a refusal opens it again. */
       readonly progress: QuestionProgress;
       readonly decision: ApprovalDecision;
     };
@@ -127,20 +130,34 @@ export const answerTyped = (
   if (step >= views.length - 1)
     return {
       kind: "send",
-      progress: { step, picks, typed },
+      progress: { step, picks, typed, sent: true },
       decision: answerDecision(views, picks, typed),
     };
 
   return { kind: "next", progress: { step: step + 1, picks, typed } };
 };
 
-/** The composer's typed answer to a request of several questions; null for a single question. */
+/**
+ * The composer's typed answer to a question card. A single question keeps its plain answer
+ * (`Answer { text }`); either way a sent answer holds until the request closes or is refused.
+ */
 export const typedStep = (
   request: ApprovalRequest,
   progress: QuestionProgress | null,
   text: string
-): TypedAnswer | null => {
+): TypedAnswer => {
+  if (progress?.sent === true) return { kind: "held" };
   const views = questionViews(request);
 
-  return views.length > 1 ? answerTyped(views, progress, text) : null;
+  if (views.length > 1) return answerTyped(views, progress, text);
+
+  return {
+    kind: "send",
+    progress: { step: 0, picks: [[]], typed: [text], sent: true },
+    decision: Decisions.Answer({ text }),
+  };
 };
+
+/** A refused answer: the card and the composer may answer again (the card's own `refused`). */
+export const reopened = (progress: QuestionProgress | null): QuestionProgress | null =>
+  progress?.sent === true ? { ...progress, sent: false } : null;

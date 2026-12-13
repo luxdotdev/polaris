@@ -12,6 +12,8 @@ import { useSelection } from "../../../shell/hooks.ts";
 import { useRequestsSnapshot, useVariables } from "../data/hooks.tsx";
 import { useRequestsUnavailable } from "../model/availability.ts";
 import { type Draft, NEW_REQUEST_FILE } from "../model/draft.ts";
+import { sendKey } from "../model/send.ts";
+import { shownSend } from "../model/sendAction.ts";
 import type { RequestsSessionKey } from "../model/session.ts";
 import { openNewDraft, setEnvironment } from "../model/store.ts";
 import { PendingOriginApprovals } from "../approval/PendingOriginApprovals.tsx";
@@ -20,7 +22,9 @@ import { RequestPane } from "./RequestPane.tsx";
 import { SendPane } from "./SendPane.tsx";
 import { RequestsSidebar } from "./Sidebar.tsx";
 import type { RequestsSlotProps } from "./slots.ts";
+import { useHostFacts } from "./states/HostAway.tsx";
 import { NothingOpen, useNewRequestCommand } from "./states/NothingOpen.tsx";
+import { RequestsPanel, requestsPanelOf, snapshotKindOf } from "./states/panel.ts";
 import { RequestsStatusBar } from "./StatusBar.tsx";
 import { UrlBar } from "./UrlBar.tsx";
 import { isCurl, useRequestActions, useRequestCommands } from "./useRequestActions.tsx";
@@ -81,8 +85,17 @@ const Workbench = (slot: RequestsSlotProps) => {
   const variables = useVariables(at, input);
 
   const onNew = () => openNewDraft(at, BLANK(taken));
+  const host = useHostFacts(at.hostKey).state;
 
-  useRequestCommands(actions);
+  const panel = requestsPanelOf({
+    snapshot: snapshotKindOf(snapshot),
+    host,
+    open: open !== null,
+  });
+
+  const canSend = RequestsPanel.$is("Workbench")(panel) && panel.canSend;
+
+  useRequestCommands({ ...actions, canSend: actions.canSend && canSend });
   useNewRequestCommand(onNew);
 
   const onPaste = (event: ClipboardEvent) => {
@@ -113,9 +126,10 @@ const Workbench = (slot: RequestsSlotProps) => {
       </div>
       <section className="border-hairline bg-panel shadow-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border">
         <PendingOriginApprovals at={at} />
-        {open === null ? (
+        {open === null || !RequestsPanel.$is("Workbench")(panel) ? (
           <NothingOpen
             {...slot}
+            panel={panel}
             snapshot={snapshot}
             onNew={onNew}
             onPasteCurl={() => setCurlOpen(true)}
@@ -127,7 +141,8 @@ const Workbench = (slot: RequestsSlotProps) => {
               url={open.draft.url}
               environment={environment}
               environments={shown.environments}
-              sending={view.sending}
+              sending={actions.sending}
+              hostAway={!canSend}
               onMethod={(method) => shown.edit({ method })}
               onUrl={(url) => shown.edit({ url })}
               onEnvironment={(env) => setEnvironment(at, env)}
@@ -145,7 +160,12 @@ const Workbench = (slot: RequestsSlotProps) => {
                 edit={shown.edit}
                 onCopyCurl={actions.copyCurl}
               />
-              <SendPane {...slot} latest={view.latest} sending={view.sending} />
+              <SendPane
+                {...slot}
+                requestKey={open.key}
+                latest={shownSend(view, actions.sendSnap, sendKey(at, open.key))}
+                sending={actions.sending}
+              />
             </div>
           </>
         )}

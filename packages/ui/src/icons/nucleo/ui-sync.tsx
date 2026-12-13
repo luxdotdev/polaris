@@ -300,3 +300,80 @@ export function ShieldIcon({ size = 16, strokeWidth = STROKE, ...props }: Nucleo
     </svg>
   );
 }
+
+/** Nucleo UI outline `AlarmClockOutline18`. */
+export function AlarmClockIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <line
+        x1="14.5"
+        y1="1.5"
+        x2="16.5"
+        y2="3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="3.5"
+        y1="1.5"
+        x2="1.5"
+        y2="3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <circle
+        cx="9"
+        cy="9"
+        r="6.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></circle>
+      <line
+        x1="4.581"
+        y1="13.419"
+        x2="2.75"
+        y2="15.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="13.419"
+        y1="13.419"
+        x2="15.25"
+        y2="15.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <polyline
+        points="9 5.75 9 9 11.75 10.75"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></polyline>
+    </svg>
+  );
+}

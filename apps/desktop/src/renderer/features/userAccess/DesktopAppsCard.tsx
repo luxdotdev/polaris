@@ -12,7 +12,7 @@ import {
 } from "@polaris/ui";
 import type { MachineView } from "../../../shared/api.ts";
 import type { UserAccessRequestView } from "../../../shared/userAccessContract.ts";
-import { allowRequest, denyRequest, revokeApp } from "./actions.ts";
+import { allowRequest, denyRequest, revokeApp, useAnswered } from "./actions.ts";
 import {
   cardAside,
   enrolledCaption,
@@ -28,21 +28,32 @@ const RequestRow = ({
 }: {
   readonly machine: MachineView;
   readonly request: UserAccessRequestView;
-}) => (
-  <SettingsRow
-    title={`${request.label} is asking`}
-    caption={
-      <>
-        Allow it only if it shows <span className="font-mono">{request.code}</span>
-      </>
-    }
-  >
-    <SettingsButton variant="ghost" onClick={() => void denyRequest(machine.key, request)}>
-      Deny
-    </SettingsButton>
-    <SettingsButton onClick={() => void allowRequest(machine.key, request)}>Allow</SettingsButton>
-  </SettingsRow>
-);
+}) => {
+  // Answered here or in its toast: neither sends again until the host takes it off the list.
+  const answered = useAnswered(machine.key, request.id);
+
+  return (
+    <SettingsRow
+      title={`${request.label} is asking`}
+      caption={
+        <>
+          Allow it only if it shows <span className="font-mono">{request.code}</span>
+        </>
+      }
+    >
+      <SettingsButton
+        variant="ghost"
+        disabled={answered}
+        onClick={() => void denyRequest(machine.key, request)}
+      >
+        Deny
+      </SettingsButton>
+      <SettingsButton disabled={answered} onClick={() => void allowRequest(machine.key, request)}>
+        Allow
+      </SettingsButton>
+    </SettingsRow>
+  );
+};
 
 /** Nothing unless this desktop app holds user access on the host: only then does it see the list. */
 export const DesktopAppsCard = ({

@@ -7,6 +7,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { HandedClaimActions, Checks, type SendVerdict } from "./claim.tsx";
 import type { Delivery } from "./outbox.ts";
 import type { Unsent } from "./unsent.ts";
+import { VerdictView, verdictHandlers, verdictViewOf } from "./verdictView.ts";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { GateDeps, GroupGlyph, TaskGlyph } from "./glyphs.tsx";
 import type { GroupRow, SecondLine, TaskRow, Tone } from "./model.ts";
@@ -187,6 +188,8 @@ export const TaskRowView = ({
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
+  const view = verdictViewOf({ claim: row.handed, delivery, unsent, acceptSends: false });
+  const on = verdictHandlers({ view, unsent, onUnsent, onVerdict, onCancel });
 
   return (
     <View style={[styles.task, !first && styles.divided]}>
@@ -213,17 +216,10 @@ export const TaskRowView = ({
           </Text>
           <Text style={[styles.word, { color: wordColour(colours, row.tone) }]}>{row.word}</Text>
         </Pressable>
-        {row.handed === null && delivery === null ? (
+        {VerdictView.$is("Reviewing")(view) ? (
           <Second second={row.second} worker={row.worker} />
         ) : (
-          <HandedClaimActions
-            claim={row.handed}
-            delivery={delivery}
-            onVerdict={onVerdict}
-            onCancel={onCancel}
-            unsent={unsent}
-            onUnsent={onUnsent}
-          />
+          <HandedClaimActions claim={row.handed} view={view} on={on} />
         )}
       </View>
     </View>

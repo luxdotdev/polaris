@@ -8,7 +8,8 @@ import { useConnection } from "../../../shell/hooks.ts";
 export interface TerminalSurfaceProps {
   readonly hostKey: string;
   readonly terminalId: string;
-  readonly autoFocus: boolean;
+  /** Asked once the terminal has mounted, which may be well after the click that opened it. */
+  readonly autoFocus: () => boolean;
 }
 
 const runtime = () => import("../runtime.ts");
@@ -20,6 +21,11 @@ const CompletionLayer = lazy(() =>
 export const TerminalSurface = ({ hostKey, terminalId, autoFocus }: TerminalSurfaceProps) => {
   const { store } = useConnection();
   const box = useRef<HTMLDivElement>(null);
+  const focus = useRef(autoFocus);
+
+  useEffect(() => {
+    focus.current = autoFocus;
+  });
 
   useEffect(() => {
     const element = box.current;
@@ -49,7 +55,7 @@ export const TerminalSurface = ({ hostKey, terminalId, autoFocus }: TerminalSurf
 
       observer.observe(element);
 
-      if (autoFocus) focusTerminal(hostKey, terminalId);
+      if (focus.current()) focusTerminal(hostKey, terminalId);
 
       cleanup = () => {
         cancelAnimationFrame(frame);
@@ -62,7 +68,7 @@ export const TerminalSurface = ({ hostKey, terminalId, autoFocus }: TerminalSurf
       cancelled = true;
       cleanup?.();
     };
-  }, [hostKey, terminalId, autoFocus, store]);
+  }, [hostKey, terminalId, store]);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">

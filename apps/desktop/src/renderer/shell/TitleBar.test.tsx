@@ -8,6 +8,8 @@ import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
+import { Stage, stageOf } from "../routes/stage.ts";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
 import { applyPreset, DEFAULT_VIEWS } from "../../shared/views.ts";
 import { saveViews } from "../features/settings/index.ts";
@@ -187,4 +189,24 @@ describe("views (Settings → Views)", () => {
 
     expect(tabs().map((tab) => tab.textContent)).toEqual(["Orchestrate", "Edit"]);
   });
+});
+
+test("New session shows exactly when Review isn't the stage, Settings over Review included (LA-M2)", () => {
+  const { navigation } = mount({
+    hosts: [hostView("local")],
+    hostModels: { local: hostModel(workspaces("local", 1)) },
+  });
+
+  forEveryCombination(
+    {
+      mode: ["orchestrate", "review", "edit"],
+      settings: [null, { section: "hosts", adding: false }],
+    } as const,
+    (choice) => {
+      act(() => navigation.store.setState(choice));
+      const review = Stage.$is("Review")(stageOf(navigation.current()));
+
+      expect(page().queryByRole("button", { name: "New session" }) === null).toBe(review);
+    }
+  );
 });

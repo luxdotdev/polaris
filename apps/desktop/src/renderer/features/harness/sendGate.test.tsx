@@ -21,11 +21,12 @@ import { send } from "../session/dispatch.ts";
 import { forkCommand } from "../session/model/intent.ts";
 import { startAgent } from "../traces/ui/setup/actions.ts";
 import { fetchModels } from "./listings.ts";
-import { useHarnessModels } from "./live.ts";
+import { useHarnessModels, resetLive } from "./live.ts";
 import { connectModelGate } from "./sendGate.ts";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
   connectModelGate(null);
 });

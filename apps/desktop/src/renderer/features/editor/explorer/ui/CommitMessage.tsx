@@ -26,7 +26,8 @@ import { useOpenEditorSettings, useSettings } from "../../../settings/index.ts";
 import type { Place } from "../data/actions.ts";
 import { setMessage, useCommitDraft } from "../data/git.ts";
 import { dismissFailure, stopSuggesting, suggest, undoSuggestion } from "../data/suggest.ts";
-import { failureLine, fallbackModelName, suggestBlock, type Suggestion } from "../model/suggest.ts";
+import type { CommitView } from "../model/commitBox.ts";
+import { failureLine, fallbackModelName, type Suggestion } from "../model/suggest.ts";
 
 const useSeconds = (since: number | null) => {
   const [now, setNow] = useState(() => Date.now());
@@ -117,21 +118,20 @@ const Writing = ({
 /** The field, its footer (status and the button), and ⌘⇧M while the Changes tab is open. */
 export const MessageField = ({
   place,
-  staged,
-  committing,
+  view,
   onSubmit,
 }: {
   readonly place: Place;
-  readonly staged: number;
-  readonly committing: boolean;
+  /** What the box allows (`commitViewOf`), the same view the Commit button reads. */
+  readonly view: CommitView;
   readonly onSubmit: () => void;
 }) => {
   const draft = useCommitDraft(place.key);
   const choice = useCommitChoice();
   const commands = useCommands();
   const { suggestion } = draft;
-  const writing = suggestion.kind === "writing";
-  const blocked = suggestBlock(staged, committing, suggestion);
+  const { writing, committing } = view;
+  const blocked = view.writeBlocked;
   const write = () => (blocked === null ? suggest(place, place.root, choice) : undefined);
 
   useEffect(() => {
@@ -172,7 +172,7 @@ export const MessageField = ({
         }}
       />
       <div className="flex h-[26px] items-center justify-end gap-2 pr-1 pb-1 pl-2.5">
-        {writing ? (
+        {suggestion.kind === "writing" ? (
           <Writing place={place} suggestion={suggestion} />
         ) : (
           <>

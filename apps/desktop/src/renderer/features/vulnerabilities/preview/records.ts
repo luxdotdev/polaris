@@ -20,6 +20,7 @@ import {
   VulnerabilityLocation,
   WorkspaceId,
 } from "@polaris/protocol";
+import { Struct } from "effect";
 
 export const PARCELBOX = WorkspaceId.make("w-parcelbox");
 
@@ -467,6 +468,7 @@ export const patchVulnerability = (
     merged: v.merged,
     recordedAt: v.recordedAt,
     updatedAt: v.updatedAt,
+    ...Struct.pick(v, ["reopenedByUser", "lastLeadDismissal"]),
     ...patch,
   });
 

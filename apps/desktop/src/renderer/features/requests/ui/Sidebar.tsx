@@ -3,7 +3,7 @@
  * menu, the `Requests n | Send log n` switch, 8px, then the filter well and the files' Requests,
  * or the send log; "Agents in this worktree" at the foot. Dimmed while the Host is away.
  */
-import type { HttpRequest, RequestsSnapshot } from "@polaris/protocol";
+import type { HttpRequest, RequestFile, RequestsSnapshot } from "@polaris/protocol";
 import {
   cn,
   DropdownMenu,
@@ -25,6 +25,8 @@ import { FilterWell } from "./sidebar/FilterWell.tsx";
 import { Header } from "./sidebar/Header.tsx";
 import { RequestList } from "./sidebar/RequestList.tsx";
 import { SendLog, SendLogFilter } from "./SendLog.tsx";
+import { awayTitle, useHostFacts } from "./states/HostAway.tsx";
+import { SidebarList, sidebarListOf } from "./states/panel.ts";
 import type { RequestsSlotProps } from "./slots.ts";
 import { SidebarTop } from "../../../shell/sidebar/WorkspaceHeader.tsx";
 
@@ -71,28 +73,53 @@ export interface RequestsSidebarProps extends RequestsSlotProps {
   readonly onPasteCurl: () => void;
 }
 
+const NO_FILES: ReadonlyArray<RequestFile> = [];
+
 const Requests = (props: RequestsSidebarProps & { readonly filter: string }) => {
   const { snapshot, filter } = props;
   const view = useRequestsView(props.at);
-  const files = snapshot.status === "ready" ? snapshot.value.files : null;
-  const groups = useMemo(() => (files === null ? [] : fileGroups(files, filter)), [files, filter]);
+  const host = useHostFacts(props.hostKey);
+  const files = snapshot.status === "ready" ? snapshot.value.files : NO_FILES;
+  const groups = useMemo(() => fileGroups(files, filter), [files, filter]);
 
-  if (snapshot.status === "loading") return null;
+  const list = sidebarListOf({
+    status: snapshot.status,
+    items: files.length === 0 ? "none" : groups.length === 0 ? "no-match" : "some",
+    host: host.state,
+  });
 
-  if (snapshot.status === "failed") return <Quiet>{snapshot.error.message}</Quiet>;
+  return SidebarList.$match(list, {
+    Reading: () => <Quiet>Reading requests…</Quiet>,
+    Away: ({ state }) => <Quiet>{`Not read yet. ${awayTitle(state, host.label)}`}</Quiet>,
+    Failed: () => (
+      <Quiet>
+        {snapshot.status === "failed" ? snapshot.error.message : "Couldn’t read requests"}
+      </Quiet>
+    ),
+    Empty: () => <Quiet>No .http files in this checkout</Quiet>,
+    NoMatch: () => <Quiet>No requests match the filter</Quiet>,
+    List: () => <Files {...props} groups={groups} fileCount={files.length} closed={view.closed} />,
+  });
+};
 
-  if (snapshot.value.files.length === 0) return <Quiet>No .http files in this checkout</Quiet>;
-
-  if (groups.length === 0) return <Quiet>No requests match the filter</Quiet>;
+const Files = (
+  props: RequestsSidebarProps & {
+    readonly filter: string;
+    readonly groups: ReturnType<typeof fileGroups>;
+    readonly fileCount: number;
+    readonly closed: Readonly<Record<string, boolean>>;
+  }
+) => {
+  const { groups, filter } = props;
 
   return (
     <RequestList
       groups={groups}
-      fileCount={snapshot.value.files.length}
+      fileCount={props.fileCount}
       openKey={props.openKey}
       keyOf={refString}
       isUnsaved={props.unsaved}
-      isClosed={(path) => filter === "" && view.closed[path] === true}
+      isClosed={(path) => filter === "" && props.closed[path] === true}
       onOpen={props.onOpen}
       onToggle={(path) => toggleFile(props.at, path)}
     />

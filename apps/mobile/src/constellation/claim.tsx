@@ -1,6 +1,7 @@
 /**
  * A claim the lead handed to the user (Paper C2, B2): its question, Accept and Send back.
- * Either opens a one-line reply; sending it records the verdict and tells the lead (Q27).
+ * On the rail either opens a one-line reply; sending it records the verdict and tells the lead
+ * (Q27).
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { useMemo, useState } from "react";
@@ -11,26 +12,24 @@ import { haptics } from "../motion/index.ts";
 import { InstrumentSheet } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { type ClaimCheck, type ClaimDetail, claimDetail, claimStep } from "./claimSheet.ts";
+import { type ClaimCheck, type ClaimDetail, claimDetail } from "./claimSheet.ts";
 import type { Check, ConstellationSource, HandedClaim } from "./model.ts";
-import { cancellable, type Delivery, deliveryLine, editable } from "./outbox.ts";
-import { chosen, claimKey, fresh, typed, type Unsent, unsentFor } from "./unsent.ts";
 import { Kicker, SheetHead } from "./stats/parts.tsx";
+import type { Unsent } from "./unsent.ts";
 import type { Verdicts } from "./useVerdicts.ts";
-import { canSend, type Verdict } from "./verdict.ts";
+import type { Verdict } from "./verdict.ts";
+import {
+  type VerdictHandlers,
+  VerdictView,
+  verdictHandlers,
+  verdictViewOf,
+} from "./verdictView.ts";
 
 export type SendVerdict = (verdict: Verdict, reply: string) => void;
 
 const PLACEHOLDER: Readonly<Record<Verdict, string>> = {
   accept: "Your answer for the lead",
   "send-back": "What should change?",
-};
-
-const SEND: Readonly<Record<Verdict, string>> = { accept: "Accept", "send-back": "Send back" };
-
-const HINT: Readonly<Record<Verdict, string>> = {
-  accept: "Lead merges the claim",
-  "send-back": "Starts another attempt",
 };
 
 const MARK: Readonly<Record<Check["result"], string>> = { passed: "✓", failed: "✗", reported: "·" };
@@ -58,7 +57,7 @@ export const Checks = ({ head, checks }: Pick<HandedClaim, "head" | "checks">) =
   );
 };
 
-const Choose = ({ onChoose }: { readonly onChoose: (verdict: Verdict) => void }) => {
+const Choose = ({ onChoose }: { readonly onChoose: VerdictHandlers["choose"] }) => {
   const styles = useStyles();
   const { colours } = useTheme();
 
@@ -82,69 +81,52 @@ const Choose = ({ onChoose }: { readonly onChoose: (verdict: Verdict) => void })
   );
 };
 
-const Reply = ({
-  verdict,
-  delivery,
-  typedDraft,
-  onDraft,
-  onSend,
-  onCancel,
-}: {
-  readonly verdict: Verdict;
-  readonly delivery: Delivery | null;
-  readonly typedDraft: string | null;
-  readonly onDraft: (draft: string) => void;
-  readonly onSend: (reply: string) => void;
-  readonly onCancel: () => void;
-}) => {
+type ReplyView = ReturnType<typeof VerdictView.Reply>;
+
+const Reply = ({ view, on }: { readonly view: ReplyView; readonly on: VerdictHandlers }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const draft = typedDraft ?? delivery?.input.reply ?? "";
-  const open = editable(delivery);
-  const sending = delivery?.state === "sending";
-  // A lost step is retried as it was sent, so its answer stays as the Host may have it.
-  const text = open ? draft : (delivery?.input.reply ?? draft);
-  const ready = !sending && canSend(verdict, text);
-  const failed = delivery?.state === "failed";
-  const label = failed && !open ? "Retry" : SEND[verdict];
+  const send = () => on.send(view.verdict, view.text);
 
   return (
     <View style={styles.reply}>
       <View style={styles.field}>
         <TextInput
           style={styles.input}
-          value={text}
-          onChangeText={onDraft}
-          placeholder={PLACEHOLDER[verdict]}
+          value={view.text}
+          onChangeText={on.draft}
+          placeholder={PLACEHOLDER[view.verdict]}
           placeholderTextColor={colours.textFaint}
-          autoFocus={delivery === null}
-          editable={open}
+          autoFocus={view.fresh}
+          editable={view.editable}
           returnKeyType="send"
           submitBehavior="blurAndSubmit"
-          onSubmitEditing={() => ready && onSend(text)}
+          onSubmitEditing={() => view.ready && send()}
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={label}
-          disabled={!ready}
-          style={[styles.send, ready ? styles.primary : styles.sendOff]}
-          onPress={() => onSend(text)}
+          accessibilityLabel={view.label}
+          disabled={!view.ready}
+          style={[styles.send, view.ready ? styles.primary : styles.sendOff]}
+          onPress={send}
         >
-          {sending ? (
+          {view.sending ? (
             <ActivityIndicator size="small" color={colours.ground} />
           ) : (
-            <Text style={[styles.label, { color: ready ? colours.ground : colours.textFaint }]}>
-              {label}
+            <Text
+              style={[styles.label, { color: view.ready ? colours.ground : colours.textFaint }]}
+            >
+              {view.label}
             </Text>
           )}
         </Pressable>
       </View>
       <View style={styles.replyFoot}>
-        <Text style={[styles.caption, failed && { color: colours.failedText }]}>
-          {delivery === null ? HINT[verdict] : deliveryLine(delivery)}
+        <Text style={[styles.caption, view.failed && { color: colours.failedText }]}>
+          {view.line}
         </Text>
-        {cancellable(delivery) ? (
-          <Pressable accessibilityRole="button" onPress={onCancel} hitSlop={8}>
+        {view.cancellable ? (
+          <Pressable accessibilityRole="button" onPress={on.cancel} hitSlop={8}>
             <Text style={styles.caption}>Cancel</Text>
           </Pressable>
         ) : null}
@@ -154,37 +136,23 @@ const Reply = ({
 };
 
 /**
- * The claim's verdict: choose, answer, then its delivery from the outbox. A delivery stays
- * here after the claim leaves the user (Accept approved it), until the lead has the answer.
- * The unsent choice and answer belong to one claim; pass `unsent` to keep them outside.
+ * The claim's verdict on the rail and the Duo pane: choose, answer, then its delivery, from the
+ * one `verdictViewOf`. Reviewing shows nothing here; each surface says it its own way.
  */
 export const HandedClaimActions = ({
   claim,
-  delivery,
-  onVerdict,
-  onCancel,
-  unsent: controlled,
-  onUnsent,
+  view,
+  on,
   bare = false,
 }: {
   readonly claim: HandedClaim | null;
-  readonly delivery: Delivery | null;
-  readonly onVerdict: SendVerdict;
-  readonly onCancel: () => void;
-  readonly unsent?: Unsent | null;
-  readonly onUnsent?: (next: Unsent) => void;
+  readonly view: VerdictView;
+  readonly on: VerdictHandlers;
   /** Only the verdict: the caller shows the claim's checks and question itself. */
   readonly bare?: boolean;
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const [local, setLocal] = useState<Unsent | null>(null);
-  const ref = claim ?? delivery?.input ?? null;
-  const key = ref === null ? "" : claimKey(ref);
-  const unsent = unsentFor(controlled === undefined ? local : controlled, key);
-  const update = (next: Unsent) => (onUnsent === undefined ? setLocal(next) : onUnsent(next));
-  const step = unsent.step;
-  const verdict = delivery?.input.verdict ?? (step.kind === "reply" ? step.verdict : null);
 
   return (
     <View style={styles.claim}>
@@ -195,25 +163,14 @@ export const HandedClaimActions = ({
           {claim.question}
         </Text>
       )}
-      {delivery?.state === "delivered" ? (
-        <Text style={[styles.caption, { color: colours.acceptedText }]}>
-          {deliveryLine(delivery)}
-        </Text>
-      ) : verdict === null ? (
-        <Choose onChoose={(choice) => update(chosen(key, choice))} />
-      ) : (
-        <Reply
-          verdict={verdict}
-          delivery={delivery}
-          typedDraft={unsent.draft}
-          onDraft={(draft) => update(typed(unsent, draft))}
-          onSend={(reply) => onVerdict(verdict, reply)}
-          onCancel={() => {
-            onCancel();
-            update(fresh(key));
-          }}
-        />
-      )}
+      {VerdictView.$match(view, {
+        Reviewing: () => null,
+        Choose: () => <Choose onChoose={on.choose} />,
+        Reply: (reply) => <Reply view={reply} on={on} />,
+        Delivered: ({ line }) => (
+          <Text style={[styles.caption, { color: colours.acceptedText }]}>{line}</Text>
+        ),
+      })}
     </View>
   );
 };
@@ -285,9 +242,11 @@ const HeadLine = ({
 };
 
 const VerdictButtons = ({
+  acceptSends,
   onSendBack,
   onAccept,
 }: {
+  readonly acceptSends: boolean;
   readonly onSendBack: () => void;
   readonly onAccept: () => void;
 }) => {
@@ -307,7 +266,9 @@ const VerdictButtons = ({
         onPress={onAccept}
         style={({ pressed }) => [styles.big, styles.bigPrimary, pressed && styles.pressed]}
       >
-        <Text style={[styles.bigLabel, styles.bigPrimaryLabel]}>Accept</Text>
+        <Text style={[styles.bigLabel, styles.bigPrimaryLabel]}>
+          {acceptSends ? "Accept" : "Accept…"}
+        </Text>
       </Pressable>
     </View>
   );
@@ -316,53 +277,47 @@ const VerdictButtons = ({
 const Foot = ({
   detail,
   verdicts,
+  unsent,
+  onUnsent,
 }: {
   readonly detail: ClaimDetail;
   readonly verdicts: Verdicts;
+  readonly unsent: Unsent | null;
+  readonly onUnsent: (next: Unsent) => void;
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const [askingReason, setAskingReason] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
-  const delivery = verdicts.find(detail.row);
+  // The attempt the sheet shows: its verdict stays here after the claim leaves the user.
+  const delivery = verdicts.find(detail.row, detail.attemptId);
   const send = verdicts.send(detail.row);
-  const step = claimStep(detail, delivery, askingReason);
+  const view = verdictViewOf({ claim: detail.row.handed, delivery, unsent, acceptSends: true });
 
-  const accept = () => {
-    haptics.approve();
-    send("accept", "");
-  };
+  const on = verdictHandlers({
+    view,
+    unsent,
+    onUnsent,
+    onVerdict: (verdict, reply) => {
+      if (verdict === "accept") haptics.approve();
+      else haptics.send();
+      send(verdict, reply);
+    },
+    onCancel: () => verdicts.cancel(detail.row),
+  });
 
-  switch (step) {
-    case "read-only":
-      return <Text style={styles.caption}>The lead is reviewing this claim.</Text>;
-    case "delivered":
-      return (
-        <Text style={[styles.caption, { color: colours.acceptedText }]}>
-          {delivery === null ? "" : deliveryLine(delivery)}
-        </Text>
-      );
-    case "choose":
-      return <VerdictButtons onSendBack={() => setAskingReason(true)} onAccept={accept} />;
-    default:
-      return (
-        <Reply
-          verdict={delivery?.input.verdict ?? "send-back"}
-          delivery={delivery}
-          typedDraft={draft}
-          onDraft={setDraft}
-          onSend={(reply) => {
-            haptics.send();
-            send(delivery?.input.verdict ?? "send-back", reply);
-          }}
-          onCancel={() => {
-            verdicts.cancel(detail.row);
-            setAskingReason(false);
-            setDraft(null);
-          }}
-        />
-      );
-  }
+  return VerdictView.$match(view, {
+    Reviewing: () => <Text style={styles.caption}>The lead is reviewing this claim.</Text>,
+    Delivered: ({ line }) => (
+      <Text style={[styles.caption, { color: colours.acceptedText }]}>{line}</Text>
+    ),
+    Choose: ({ acceptSends }) => (
+      <VerdictButtons
+        acceptSends={acceptSends}
+        onSendBack={() => on.choose("send-back")}
+        onAccept={() => on.choose("accept")}
+      />
+    ),
+    Reply: (reply) => <Reply view={reply} on={on} />,
+  });
 };
 
 export interface ClaimSheetProps {
@@ -377,6 +332,9 @@ export interface ClaimSheetProps {
   readonly onOpenDiff?: () => void;
   /** The task as the star chart labels it ("B3"); its plan id otherwise. */
   readonly label?: string | undefined;
+  /** The claim's kept choice and answer, shared with the All tasks rail and the Duo pane. */
+  readonly unsent: Unsent | null;
+  readonly onUnsent: (next: Unsent) => void;
 }
 
 /** The grabber row, the frame's top padding and the gap above the body (as MX-T's sheet). */
@@ -386,8 +344,8 @@ const SHEET_CHROME = 8 + 9 + 10;
 const FIT_ESTIMATE = 420;
 
 /**
- * The claim sheet (Paper MX-AA): the claim, its checks and head. Accept fires the success
- * haptic and tells the lead at once; Send back asks for the reason first.
+ * The claim sheet (Paper MX-AA): the claim, its checks and head. Accept fires the success haptic
+ * and tells the lead at once; Send back asks for the reason first.
  */
 export const ClaimSheet = ({
   open,
@@ -398,6 +356,8 @@ export const ClaimSheet = ({
   now,
   onOpenDiff,
   label,
+  unsent,
+  onUnsent,
 }: ClaimSheetProps) => {
   const styles = useSheetStyles();
   const { colours } = useTheme();
@@ -439,6 +399,8 @@ export const ClaimSheet = ({
             key={detail.row.handed?.attemptId ?? detail.taskId}
             detail={detail}
             verdicts={verdicts}
+            unsent={unsent}
+            onUnsent={onUnsent}
           />
         </View>
       )}

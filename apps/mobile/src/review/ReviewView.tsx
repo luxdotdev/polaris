@@ -22,19 +22,30 @@ import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { CriticalConfirmation, openCriticals, useAcceptReview } from "./accept/index.ts";
 import { ActionBar } from "./ActionBar.tsx";
-import { type DiffFileInput, fileLines, type LineRow } from "./diffRows.ts";
+import { fileLines, type LineRow } from "./diffRows.ts";
 import type { WellActions } from "./FindingCard/Well.tsx";
 import { type AcceptState, listedFindings, tally } from "./model.ts";
 import { diffPalette } from "./palette.ts";
+import type { ReplyAction, ReplyView } from "./reply.ts";
 import type { AskEntry } from "./ReviewScreen/useAsks.ts";
 import { AskSheet } from "./ReviewView/AskSheet.tsx";
 import { BackButton } from "./ReviewView/Back.tsx";
+import {
+  type DiffSection,
+  type DiffView,
+  diffSectionOf,
+  filesOf,
+  NO_OVERLAY,
+  type OverlayState,
+  overlayOf,
+  SheetView,
+  walkthroughRun,
+} from "./ReviewView/body.ts";
 import { Files } from "./ReviewView/Files.tsx";
 import { Findings } from "./ReviewView/Findings.tsx";
 import { Hero } from "./ReviewView/Hero.tsx";
 import { SeverityPager } from "./ReviewView/Pager.tsx";
 import { usePager } from "./ReviewView/usePager.ts";
-import { walkthroughLine } from "./ReviewView/walkthrough.ts";
 import { WalkthroughSheet } from "./ReviewView/WalkthroughSheet.tsx";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
@@ -44,9 +55,7 @@ export interface ReviewViewProps {
   readonly turnNumber: number;
   readonly sessionTitle: string;
   readonly harnessName: string;
-  readonly files: ReadonlyArray<DiffFileInput> | null;
-  /** Why the diff can't show, in the user's words. */
-  readonly diffProblem: string | null;
+  readonly diff: DiffView;
   readonly summary: RiskSummary | null;
   readonly accept: AcceptState;
   readonly colourblind: boolean;
@@ -59,19 +68,24 @@ export interface ReviewViewProps {
   readonly askBlocked: string | null;
   readonly onBack?: (() => void) | undefined;
   readonly onAccept: () => void;
-  readonly onSendBack: (reply: string) => void;
+  /** Send back's reply in the action bar. */
+  readonly reply: ReplyView;
+  readonly onReply: (action: ReplyAction) => void;
   readonly onAskToFix: (finding: RiskFinding, lines: ReadonlyArray<LineRow>) => void;
   readonly onVerdict: (finding: RiskFinding, reason: VerdictReason | null) => void;
   readonly onAskReviewer: (finding: RiskFinding, question: string) => void;
 }
 
-const Header = ({ props }: { readonly props: ReviewViewProps }) => {
+const Header = ({
+  props,
+  counts,
+}: {
+  readonly props: ReviewViewProps;
+  readonly counts: DiffSection["counts"];
+}) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const palette = diffPalette(colours, props.colourblind);
-  const files = props.files ?? [];
-  const added = files.reduce((n, f) => n + f.added, 0);
-  const removed = files.reduce((n, f) => n + f.removed, 0);
 
   return (
     <View style={styles.header}>
@@ -82,20 +96,26 @@ const Header = ({ props }: { readonly props: ReviewViewProps }) => {
         </Text>
         <View style={styles.subtitle}>
           <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} numberOfLines={1} style={styles.meta}>
-            {props.sessionTitle} · {files.length} {files.length === 1 ? "file" : "files"}
+            {counts === null
+              ? props.sessionTitle
+              : `${props.sessionTitle} · ${counts.files} ${counts.files === 1 ? "file" : "files"}`}
           </Text>
-          <Text
-            maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-            style={[styles.count, { color: palette.addedText }]}
-          >
-            +{grouped(added)}
-          </Text>
-          <Text
-            maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-            style={[styles.count, { color: palette.removedText }]}
-          >
-            −{grouped(removed)}
-          </Text>
+          {counts === null ? null : (
+            <>
+              <Text
+                maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+                style={[styles.count, { color: palette.addedText }]}
+              >
+                +{grouped(counts.added)}
+              </Text>
+              <Text
+                maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+                style={[styles.count, { color: palette.removedText }]}
+              >
+                −{grouped(counts.removed)}
+              </Text>
+            </>
+          )}
         </View>
       </View>
     </View>
@@ -108,13 +128,33 @@ const Kicker = ({ text }: { readonly text: string }) => {
   return <SectionHeader style={styles.kicker}>{text}</SectionHeader>;
 };
 
-/** The sheets and screens that open over the Review: which one, and for what. */
-const useOverlays = () => {
-  const [asking, setAsking] = useState<RiskFinding | null>(null);
-  const [walkthrough, setWalkthrough] = useState(false);
-  const [file, setFile] = useState<number | null>(null);
+/** What is open over the Review, by what it is about: a file's path, a finding's id, a run. */
+const useOverlays = (files: ReturnType<typeof filesOf>) => {
+  const [state, setState] = useState<OverlayState>(NO_OVERLAY);
 
-  return { asking, setAsking, walkthrough, setWalkthrough, file, setFile };
+  const setFile = useCallback(
+    (index: number | null) =>
+      setState((s) => ({ ...s, file: index === null ? null : (files[index]?.diff.name ?? null) })),
+    [files]
+  );
+
+  const ask = useCallback(
+    (finding: RiskFinding | null) =>
+      setState((s) => ({
+        ...s,
+        sheet: finding === null ? { kind: "none" } : { kind: "ask", findingId: finding.id },
+      })),
+    []
+  );
+
+  const walkthrough = useCallback((run: string | null) => {
+    setState((s) => ({
+      ...s,
+      sheet: run === null ? { kind: "none" } : { kind: "walkthrough", run },
+    }));
+  }, []);
+
+  return { state, setFile, ask, walkthrough };
 };
 
 export const ReviewView = (props: ReviewViewProps) => {
@@ -126,10 +166,11 @@ export const ReviewView = (props: ReviewViewProps) => {
   const palette = useMemo(() => diffPalette(colours, colourblind), [colours, colourblind]);
   const all = useMemo(() => props.summary?.findings ?? [], [props.summary]);
   const findings = useMemo(() => listedFindings(all), [all]);
-  const files = useMemo(() => props.files ?? [], [props.files]);
+  const files = filesOf(props.diff);
+  const section = useMemo(() => diffSectionOf(props.diff), [props.diff]);
   const counts = useMemo(() => tally(all), [all]);
   const pager = usePager(findings, scroll);
-  const overlays = useOverlays();
+  const overlays = useOverlays(files);
 
   const accept = useAcceptReview({
     scope: props.scope,
@@ -148,19 +189,28 @@ export const ReviewView = (props: ReviewViewProps) => {
       harnessName,
       sent,
       askToFix,
-      askReviewer: overlays.setAsking,
+      askReviewer: overlays.ask,
       verdict: onVerdict,
       openFile: overlays.setFile,
     }),
-    [harnessName, sent, askToFix, overlays.setAsking, onVerdict, overlays.setFile]
+    [harnessName, sent, askToFix, overlays.ask, onVerdict, overlays.setFile]
   );
 
-  const asking = overlays.asking;
+  const overlay = overlayOf({
+    state: overlays.state,
+    diff: props.diff,
+    summary: props.summary,
+    confirming: accept.confirming !== null,
+  });
+
+  const asking = SheetView.$is("Ask")(overlay.sheet) ? overlay.sheet.finding : null;
   const head = props.summary?.key.head.slice(0, 6);
+  const count = section.counts?.files ?? null;
+  const read = count === null ? "read" : `read ${count} ${count === 1 ? "file" : "files"}`;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={[styles.screen, { paddingTop: insets.top }]}>
-      <Header props={props} />
+      <Header props={props} counts={section.counts} />
       <View style={styles.body}>
         <ScrollView
           ref={scroll}
@@ -171,17 +221,17 @@ export const ReviewView = (props: ReviewViewProps) => {
           <View onLayout={(e) => pager.onHeroTop(e.nativeEvent.layout.y)}>
             <Hero
               summary={props.summary}
-              fileCount={files.length}
+              fileCount={count}
               counts={counts}
               positions={pager.positions}
               onPage={pager.onPage}
-              onWalkthrough={() => overlays.setWalkthrough(true)}
+              onWalkthrough={() => overlays.walkthrough(walkthroughRun(props.summary))}
               onReadoutLayout={pager.onReadoutBottom}
             />
           </View>
-          {props.diffProblem === null ? null : (
+          {section.problem === null ? null : (
             <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.problem}>
-              {props.diffProblem}
+              {section.problem}
             </Text>
           )}
           {findings.length === 0 ? null : <Kicker text={`Findings · ${findings.length}`} />}
@@ -215,13 +265,14 @@ export const ReviewView = (props: ReviewViewProps) => {
         bottomInset={insets.bottom}
         notice={props.notice}
         onAccept={accept.accept}
-        onSendBack={props.onSendBack}
+        reply={props.reply}
+        onReply={props.onReply}
       />
-      {overlays.file === null ? null : (
+      {overlay.file === null ? null : (
         <View style={StyleSheet.absoluteFill}>
           <FileDiffScreen
             files={files}
-            index={overlays.file}
+            index={overlay.file}
             onIndexChange={overlays.setFile}
             findings={findings}
             colourblind={colourblind}
@@ -232,7 +283,7 @@ export const ReviewView = (props: ReviewViewProps) => {
       )}
       <AskSheet
         finding={asking}
-        caption={`Turn ${props.turnNumber}${head === undefined ? "" : ` · read ${files.length} ${files.length === 1 ? "file" : "files"} at ${head}`}`}
+        caption={`Turn ${props.turnNumber}${head === undefined ? "" : ` · ${read} at ${head}`}`}
         asks={asking === null ? [] : props.asks.filter((a) => a.findingId === asking.id)}
         blocked={props.askBlocked}
         harnessName={harnessName}
@@ -240,15 +291,15 @@ export const ReviewView = (props: ReviewViewProps) => {
         onAsk={props.onAskReviewer}
         onAskToFix={askToFix}
         onVerdict={(finding, reason) => {
-          overlays.setAsking(null);
+          overlays.ask(null);
           onVerdict(finding, reason);
         }}
-        onClose={() => overlays.setAsking(null)}
+        onClose={() => overlays.ask(null)}
       />
       <WalkthroughSheet
-        groups={overlays.walkthrough ? (walkthroughLine(props.summary)?.groups ?? null) : null}
+        groups={SheetView.$is("Walkthrough")(overlay.sheet) ? overlay.sheet.groups : null}
         turnNumber={props.turnNumber}
-        onClose={() => overlays.setWalkthrough(false)}
+        onClose={() => overlays.walkthrough(null)}
       />
       <CriticalConfirmation
         confirming={accept.confirming}

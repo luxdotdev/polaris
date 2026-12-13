@@ -10,7 +10,8 @@
     "./endpoint": "./src/endpoint.ts",
     "./relay": "./src/relay/index.ts",
     "./relay/party": "./src/relay/party/index.ts",
-    "./relay/kem": "./src/relay/party/kem.ts"
+    "./relay/kem": "./src/relay/party/kem.ts",
+    "./tear-effect": "./src/tear/effectScheduler.testing.ts"
   },
   "scripts": {
     "typecheck": "bun check -p .",

@@ -9,8 +9,9 @@ import { CheckIcon, cn } from "@polaris/ui";
 import type { KeyboardEvent, ReactNode } from "react";
 import { acceptCardProposal, closeInlineCard, stopCard, submitCard } from "../actions.ts";
 import { HarnessChip } from "../../harness/index.ts";
-import { type CardSession, footerOf, isAnswer, isInlineHarness } from "../model/card.ts";
+import { type CardSession, footerOf } from "../model/card.ts";
 import { rangeLabel } from "../model/patch.ts";
+import { CardView, cardViewOf, isLocked, type ProposedPhase } from "../model/view.ts";
 import { patchCard, useCard } from "../store.ts";
 import { shortcutLabel } from "../../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../../shared/keymap.ts";
@@ -20,9 +21,12 @@ export interface CardProps {
   readonly id: number;
   readonly hostKey: string;
   readonly lines: { readonly first: number; readonly last: number };
-  /** Null when the Host can't propose (its Daemon predates `inline.propose`). */
+  /** The editor's card version, or null when it holds no card; a proposal applies only at its own. */
+  readonly version: number | null;
+  /** Null when the Host can propose; otherwise why not (its Daemon predates `inline.propose`). */
   readonly unsupported: string | null;
-  readonly onOpenAsSession: (session: CardSession) => void;
+  /** Gets the proposal the card shows, or null to start from the editor's current card. */
+  readonly onOpenAsSession: (proposal: ProposedPhase | null) => void;
 }
 
 const BUTTON =
@@ -64,26 +68,28 @@ const FooterRow = ({ children }: { readonly children: ReactNode }) => (
   </div>
 );
 
-const Running = ({ id, session }: { readonly id: number; readonly session: CardSession }) => {
-  const text = session.phase.kind === "running" ? session.phase.text.trim() : "";
+type Phase<K extends CardSession["phase"]["kind"]> = Extract<CardSession["phase"], { kind: K }>;
 
-  return (
-    <FooterRow>
-      <span className="text-caption text-text-subtle shrink-0">Working…</span>
-      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{text}</span>
-      <Button onClick={() => stopCard(id)} tone="secondary" testId="inline-stop">
-        Stop <Hint>esc</Hint>
-      </Button>
-    </FooterRow>
-  );
-};
+const Running = ({ id, phase }: { readonly id: number; readonly phase: Phase<"running"> }) => (
+  <FooterRow>
+    <span className="text-caption text-text-subtle shrink-0">Working…</span>
+    <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
+      {phase.text.trim()}
+    </span>
+    <Button onClick={() => stopCard(id)} tone="secondary" testId="inline-stop">
+      Stop <Hint>esc</Hint>
+    </Button>
+  </FooterRow>
+);
 
-const Proposed = (props: CardProps & { readonly session: CardSession }) => {
-  const { phase } = props.session;
-
-  if (phase.kind !== "proposed") return null;
+const Proposed = (
+  props: CardProps & {
+    readonly phase: Phase<"proposed">;
+    readonly answer: boolean;
+  }
+) => {
+  const { phase, answer } = props;
   const footer = footerOf(phase);
-  const answer = isAnswer(phase);
 
   return (
     <>
@@ -110,7 +116,7 @@ const Proposed = (props: CardProps & { readonly session: CardSession }) => {
           · {footer.thought}
         </span>
         <span className="flex-1" />
-        <Button onClick={() => props.onOpenAsSession(props.session)} testId="inline-open-session">
+        <Button onClick={() => props.onOpenAsSession(phase)} testId="inline-open-session">
           Open as agent session
         </Button>
         <Button
@@ -159,29 +165,18 @@ const Notice = (props: CardProps & { readonly text: string; readonly retry: bool
   </FooterRow>
 );
 
-const Footer = (props: CardProps & { readonly session: CardSession }) => {
-  const { phase } = props.session;
-
-  if (props.unsupported !== null && phase.kind === "draft")
-    return <Notice {...props} text={props.unsupported} retry={false} />;
-
-  switch (phase.kind) {
-    case "draft":
-      return isInlineHarness(props.session.harness) ? null : <Elsewhere {...props} />;
-    case "running":
-      return <Running id={props.id} session={props.session} />;
-    case "proposed":
-      return <Proposed {...props} />;
-    case "failed":
-      return <Notice {...props} text={phase.message} retry />;
-    case "stale":
-      return <Notice {...props} text="The file changed before the edit finished" retry />;
-  }
-};
-
-/** A draft in a Harness that can't edit inline: ↵ opens it as an agent session instead. */
-const elsewhere = (props: CardProps, session: CardSession) =>
-  session.phase.kind === "draft" && props.unsupported === null && !isInlineHarness(session.harness);
+const Footer = (
+  props: CardProps & { readonly session: CardSession; readonly cardView: CardView }
+) =>
+  CardView.$match(props.cardView, {
+    Draft: () => null,
+    Unsupported: ({ message }) => <Notice {...props} text={message} retry={false} />,
+    Elsewhere: () => <Elsewhere {...props} />,
+    Running: ({ phase }) => <Running id={props.id} phase={phase} />,
+    Proposed: ({ phase }) => <Proposed {...props} phase={phase} answer={false} />,
+    Answer: ({ phase }) => <Proposed {...props} phase={phase} answer />,
+    Retry: ({ text }) => <Notice {...props} text={text} retry />,
+  });
 
 /** "agy can't edit inline · Open as agy session": the closest it gets (ENG-1159). */
 const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
@@ -193,7 +188,7 @@ const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
         {name} doesn't support inline edits.
       </span>
       <Button
-        onClick={() => props.onOpenAsSession(props.session)}
+        onClick={() => props.onOpenAsSession(null)}
         tone="secondary"
         testId="inline-open-session"
       >
@@ -203,26 +198,31 @@ const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
   );
 };
 
-/** esc rejects, stops or closes; ⌘↵ accepts; ↵ in the prompt asks. Never reaches the editor. */
-const onKeys = (props: CardProps, session: CardSession) => (event: KeyboardEvent) => {
-  const { phase } = session;
+/** What ↵ (and ⌘↵) does in each view; esc stops a running request and closes otherwise. */
+const enterAction = (props: CardProps, view: CardView, meta: boolean) =>
+  CardView.$match(view, {
+    Draft: () => () => submitCard(props.view, props.id),
+    Retry: () => () => submitCard(props.view, props.id),
+    Elsewhere: () => () => props.onOpenAsSession(null),
+    Proposed: () => (meta ? () => acceptCardProposal(props.view, props.id) : null),
+    Unsupported: () => null,
+    Running: () => null,
+    Answer: () => null,
+  });
 
-  if (event.key === "Escape") {
-    if (phase.kind === "running") stopCard(props.id);
-    else closeInlineCard(props.view, props.id);
-  } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && phase.kind === "proposed")
-    acceptCardProposal(props.view, props.id);
-  else if (event.key === "Enter" && !event.shiftKey && elsewhere(props, session))
-    props.onOpenAsSession(session);
-  else if (
-    event.key === "Enter" &&
-    !event.shiftKey &&
-    phase.kind !== "running" &&
-    phase.kind !== "proposed" &&
-    props.unsupported === null
-  )
-    submitCard(props.view, props.id);
-  else return;
+/** esc rejects, stops or closes; ⌘↵ accepts; ↵ in the prompt asks. Never reaches the editor. */
+const onKeys = (props: CardProps, view: CardView) => (event: KeyboardEvent) => {
+  let action: (() => void) | null = null;
+
+  if (event.key === "Escape")
+    action = CardView.$is("Running")(view)
+      ? () => stopCard(props.id)
+      : () => closeInlineCard(props.view, props.id);
+  else if (event.key === "Enter" && !event.shiftKey)
+    action = enterAction(props, view, event.metaKey || event.ctrlKey);
+
+  if (action === null) return;
+  action();
   event.preventDefault();
   event.stopPropagation();
 };
@@ -231,7 +231,15 @@ export const Card = (props: CardProps) => {
   const session = useCard(props.id);
 
   if (session === undefined) return null;
-  const locked = session.phase.kind === "running" || session.phase.kind === "proposed";
+
+  const cardView = cardViewOf({
+    phase: session.phase,
+    harness: session.harness,
+    unsupported: props.unsupported,
+    version: props.version,
+  });
+
+  const locked = isLocked(cardView);
 
   return (
     <div
@@ -239,7 +247,8 @@ export const Card = (props: CardProps) => {
       aria-label="Edit or ask"
       data-testid="inline-card"
       data-phase={session.phase.kind}
-      onKeyDown={onKeys(props, session)}
+      data-view={cardView._tag}
+      onKeyDown={onKeys(props, cardView)}
       className="rounded-card border-hairline bg-surface-raised shadow-float flex w-full max-w-[760px] flex-col border font-sans"
     >
       <div className="gap-row-x py-row-x pl-row-x flex items-center pr-3">
@@ -272,7 +281,7 @@ export const Card = (props: CardProps) => {
           {rangeLabel(props.lines.first, props.lines.last)}
         </span>
       </div>
-      <Footer {...props} session={session} />
+      <Footer {...props} session={session} cardView={cardView} />
     </div>
   );
 };

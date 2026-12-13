@@ -12,7 +12,13 @@ import {
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
-import { rejection, type toolFactory, type BoundTool, type StartTarget } from "./shared.ts";
+import {
+  type ConstellationCommands,
+  rejection,
+  type toolFactory,
+  type BoundTool,
+  type StartTarget,
+} from "./shared.ts";
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 import { flatReceiptOf } from "./claimInput.ts";
@@ -26,6 +32,7 @@ import {
   restated,
   reviewed,
   stated,
+  withLeadDismissals,
 } from "./outcomes.ts";
 
 const C = ConstellationCommand.cases;
@@ -118,7 +125,8 @@ export const leadTools = (
   resolve: ReturnType<typeof resolvers>,
   status: BoundTool,
   start: StartTarget,
-  logbook: ReadonlyArray<BoundTool>
+  logbook: ReadonlyArray<BoundTool>,
+  leadDismissals?: ConstellationCommands["leadDismissals"]
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
@@ -251,19 +259,22 @@ export const leadTools = (
         }),
       });
 
-      return reviewed(
-        yield* submit(
-          C.Review.make({
-            constellationId: binding.constellationId,
-            attemptId,
-            revision,
-            action,
-          })
-        ),
-        input.task,
-        attemptId,
-        action
+      const result = yield* submit(
+        C.Review.make({
+          constellationId: binding.constellationId,
+          attemptId,
+          revision,
+          action,
+        })
       );
+
+      // Accepting the final Task completes the Constellation: the completion lists them too.
+      const dismissed =
+        result.constellation?.state === "completed" && leadDismissals !== undefined
+          ? yield* leadDismissals(binding.constellationId)
+          : [];
+
+      return withLeadDismissals(reviewed(result, input.task, attemptId, action), dismissed);
     }),
     { mutates: true }
   ),
@@ -432,10 +443,16 @@ export const leadTools = (
         }),
       });
 
-      return stated(
-        yield* submit(C.SetState.make({ constellationId: binding.constellationId, action })),
-        action
+      const result = yield* submit(
+        C.SetState.make({ constellationId: binding.constellationId, action })
       );
+
+      const dismissed =
+        SetConstellationStateAction.guards.Complete(action) && leadDismissals !== undefined
+          ? yield* leadDismissals(binding.constellationId)
+          : [];
+
+      return stated(result, action, dismissed);
     }),
     { mutates: true }
   ),

@@ -11,7 +11,7 @@ import {
   UsageStreamItem,
 } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { Effect, Stream } from "effect";
+import { Effect, Option, Stream } from "effect";
 import { useEffect, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { AccountsError } from "@polaris/client/accounts";
@@ -22,8 +22,17 @@ import type { HostConnection } from "../runtime/hostConnection.ts";
 import { InstrumentSheet, SheetHeader } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { harnessLogin, loginWarning } from "./login.ts";
+import { harnessLogin } from "./login.ts";
 import { roleWord } from "./model.ts";
+import {
+  editedShare,
+  runShare,
+  ShareStatus,
+  shareFormOf,
+  shareInputOf,
+  shareKeyOf,
+  useShare,
+} from "./shareForm.ts";
 import {
   invitedLine,
   loginOf,
@@ -73,9 +82,9 @@ const useShareCalls = (connection: HostConnection): ShareCalls => {
 /** How long the sheet listens for the Host's Plan Limits, which `usage.watch` sends first. */
 const LIMITS_MS = 1500;
 
-/** The Host's Plan Limits, once, for what the Harness login is; empty until they arrive. */
+/** The Host's Plan Limits, once, for what the Harness login is; null until they arrive. */
 const usePlanLimits = (connection: HostConnection) => {
-  const [limits, setLimits] = useState<ReadonlyArray<PlanLimit>>([]);
+  const [limits, setLimits] = useState<ReadonlyArray<PlanLimit> | null>(null);
 
   useEffect(() => {
     let open = true;
@@ -89,7 +98,8 @@ const usePlanLimits = (connection: HostConnection) => {
 
         if (open) setLimits(found);
       })
-      .catch(() => undefined);
+      // A Host that couldn't say leaves the login unknown, which warns as such.
+      .catch(() => open && setLimits([]));
 
     return () => {
       open = false;
@@ -139,9 +149,9 @@ const ShareForm = ({
   const calls = useShareCalls(connection);
   const [login, setLogin] = useState("");
   const [role, setRole] = useState<ShareRole>("contributor");
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
   const limits = usePlanLimits(connection);
+  const key = shareKeyOf(connection.hostId, sessionId);
+  const shared = useShare(key);
   const account = accounts.state?.accounts.find((held) => held.signedOutAt === null);
   const host = relay.hosts.find((linked) => linked.hostId === connection.hostId);
 
@@ -162,12 +172,29 @@ const ShareForm = ({
     );
 
   const named = loginOf(login);
-  const warning = loginWarning(role, harnessLogin(limits, harness), harness);
   const shown = named === "" ? "They" : `@${named}`;
+  const harnessLoginNow = limits === null ? null : harnessLogin(limits, harness);
+  const form = { named: named !== "", role, login: harnessLoginNow, harness };
+  const { status, warning } = shareFormOf(shareInputOf(form, shared));
+
+  const ready = ShareStatus.$match(status, {
+    Sharing: () => false,
+    Editing: (editing) => editing.ready,
+    Invited: (invited) => invited.ready,
+    Failed: (failed) => failed.ready,
+  });
+
+  const editLogin = (text: string) => {
+    setLogin(text);
+    editedShare(key);
+  };
+
+  const editRole = (next: ShareRole) => {
+    setRole(next);
+    editedShare(key);
+  };
 
   const share = async () => {
-    setBusy(true);
-
     const via = {
       name: host.hostName,
       relayAddress: host.hostAddress,
@@ -175,19 +202,14 @@ const ShareForm = ({
       relayUrl: host.relayUrl,
     };
 
-    try {
-      const person = await shareSession(
-        { account, host: via, sessionId, title, login, role },
-        calls
-      );
+    const outcome = await runShare(key, async () =>
+      invitedLine(
+        await shareSession({ account, host: via, sessionId, title, login, role }, calls),
+        role
+      )
+    );
 
-      setSaid(invitedLine(person, role));
-      setLogin("");
-    } catch (error) {
-      setSaid(error instanceof Error ? error.message : "The invite wasn't sent");
-    }
-
-    setBusy(false);
+    if (Option.isSome(outcome) && outcome.value.ok) setLogin("");
   };
 
   return (
@@ -195,7 +217,7 @@ const ShareForm = ({
       <TextInput
         style={styles.input}
         value={login}
-        onChangeText={setLogin}
+        onChangeText={editLogin}
         placeholder="GitHub login"
         placeholderTextColor={colours.textFaint}
         autoCapitalize="none"
@@ -208,7 +230,7 @@ const ShareForm = ({
             key={each}
             accessibilityRole="radio"
             accessibilityState={{ selected: each === role }}
-            onPress={() => setRole(each)}
+            onPress={() => editRole(each)}
             style={[styles.role, each === role ? styles.roleOn : null]}
           >
             <Text style={styles.roleLabel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
@@ -222,15 +244,20 @@ const ShareForm = ({
       ))}
       {warning === null ? null : <Warning text={warning} />}
       <Body text={`Sharing as @${account.login}. The invite lasts 7 days.`} />
-      {said === null ? null : <Body text={said} />}
+      {ShareStatus.$is("Invited")(status) ? <Body text={status.line} /> : null}
+      {ShareStatus.$is("Failed")(status) ? (
+        <Text style={styles.failure} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+          {status.message}
+        </Text>
+      ) : null}
       <Pressable
         accessibilityRole="button"
-        disabled={busy || named === ""}
+        disabled={!ready}
         onPress={() => void share()}
-        style={[styles.button, busy || named === "" ? styles.disabled : null]}
+        style={[styles.button, ready ? null : styles.disabled]}
       >
         <Text style={styles.buttonLabel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-          {busy ? "Sharing…" : "Share"}
+          {ShareStatus.$is("Sharing")(status) ? "Sharing…" : "Share"}
         </Text>
       </Pressable>
     </View>
@@ -265,6 +292,7 @@ export const ShareSheet = ({
 const useStyles = themedStyles((c) => ({
   form: { gap: 12, paddingHorizontal: 16, paddingBottom: 20 },
   body: { ...mobileType.callout, color: c.textDefault },
+  failure: { ...mobileType.callout, color: c.failedText },
   warning: {
     backgroundColor: c.panel,
     borderWidth: 1,

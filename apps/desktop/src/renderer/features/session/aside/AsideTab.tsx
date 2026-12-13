@@ -4,9 +4,9 @@ import type { SessionId } from "@polaris/protocol";
 import { hasCapability, useHost, useSession } from "../hooks.ts";
 import { uiKey } from "../state.ts";
 import { OutputTab } from "../ui/SubagentOutput.tsx";
-import { asideView } from "./model.ts";
 import { useAsideUi } from "./state.ts";
 import { pickAside } from "./requests.ts";
+import { useAsideView } from "./useView.ts";
 
 /** Whether the session's Output offers the Aside tab. */
 export const useAsideTabVisible = (hostKey: string, sessionId: SessionId): boolean => {
@@ -29,14 +29,15 @@ export const AsideOutputTab = ({
   readonly harness: TintHue;
 }) => {
   const visible = useAsideTabVisible(hostKey, sessionId);
-  const answering = asideView(useSession(hostKey, sessionId).asides ?? []).answering !== null;
+  // A dot only while the host streams the answer: held while it's away (`view.ts`).
+  const live = useAsideView(hostKey, sessionId).view.activity === "live";
 
   if (!visible) return null;
 
   return (
     <OutputTab id="aside" on={on} onClick={() => pickAside(hostKey, sessionId)}>
       Aside
-      {answering && !on ? (
+      {live && !on ? (
         <span
           className="size-1.5 shrink-0 rounded-full"
           style={{ backgroundColor: hueVar(harness) }}

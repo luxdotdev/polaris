@@ -15,7 +15,8 @@ import { type Measure, statsPanel } from "../model/statsPanel.ts";
 import { clock } from "../model/copy.ts";
 import type { ConstellationStatsView } from "../../../../shared/api.ts";
 import type { ConstellationRecord } from "../model/index.ts";
-import { type StatsState, useConstellationStats } from "../useStats.ts";
+import { shownStats, StatsView } from "../model/statsView.ts";
+import { type Stats, useConstellationStats } from "../useStats.ts";
 import { ConstellationMark } from "./glyphs.tsx";
 import {
   Lead,
@@ -29,17 +30,16 @@ import {
 } from "./statsCharts.tsx";
 import { useState } from "react";
 
-const Waiting = ({ state }: { readonly state: StatsState }) => {
-  if (state.kind === "ready") return null;
-
-  return (
-    <p className="text-body text-text-subtle py-6 text-center">
-      {state.kind === "loading"
-        ? "Reading the constellation's history…"
-        : `Couldn't read stats: ${state.error.message}`}
-    </p>
-  );
-};
+/** The wells' place while there are no stats to show: reading, or why they couldn't be read. */
+const Waiting = ({ view }: { readonly view: StatsView }) => (
+  <p className="text-body text-text-subtle py-6 text-center">
+    {StatsView.$match(view, {
+      Reading: () => "Reading the constellation's history…",
+      Ready: () => "Reading the constellation's history…",
+      Failed: ({ error }) => `Couldn't read stats: ${error.message}`,
+    })}
+  </p>
+);
 
 const titleOf = (record: ConstellationRecord) => (taskId: string) =>
   record.constellation.tasks.find((t) => t.id === taskId)?.title ?? taskId;
@@ -49,8 +49,24 @@ const MEASURES = [
   { value: "tokens", label: "Tokens" },
 ] as const;
 
-/** The footer's status line: when the stats were read. */
-const asOf = (view: ConstellationStatsView) => `As of ${clock(view.stats.asOf)}`;
+/** The footer: when the shown stats were read, whether newer ones are coming, and Retry. */
+const footerOf = ({ view, retry }: Stats) => {
+  const shown = shownStats(view);
+  const asOf = shown === null ? null : `As of ${clock(shown.stats.asOf)}`;
+
+  return StatsView.$match(view, {
+    Reading: () => undefined,
+    Ready: ({ refreshing }) => ({ status: refreshing ? `${asOf} · refreshing` : asOf }),
+    Failed: ({ error }) => ({
+      status: asOf === null ? null : `${asOf} · Couldn't refresh stats: ${error.message}`,
+      action: (
+        <Button size="xs" variant="ghost" onClick={retry}>
+          Retry
+        </Button>
+      ),
+    }),
+  });
+};
 
 const Notes = ({ view }: { readonly view: ConstellationStatsView }) => {
   const notes = statsCoverage(view);
@@ -78,9 +94,10 @@ export const StatsPopover = ({
   readonly onOpenChange: (open: boolean) => void;
 }) => {
   const c = record.constellation;
-  const state = useConstellationStats(hostKey, c.id, c.revision, open);
+  const stats = useConstellationStats(hostKey, c.id, c.revision, open);
   const [asked, setAsked] = useState<Measure>("cost");
-  const panel = state.kind === "ready" ? statsPanel(state.view, titleOf(record), asked) : null;
+  const shown = shownStats(stats.view);
+  const panel = shown === null ? null : statsPanel(shown, titleOf(record), asked);
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -110,16 +127,16 @@ export const StatsPopover = ({
             ),
         }}
         wells={
-          state.kind !== "ready" || panel === null
-            ? [<Waiting key="waiting" state={state} />]
+          shown === null || panel === null
+            ? [<Waiting key="waiting" view={stats.view} />]
             : [
                 <SpendWell key="spend" panel={panel} />,
                 <WorkWell key="work" panel={panel}>
-                  <Notes view={state.view} />
+                  <Notes view={shown} />
                 </WorkWell>,
               ]
         }
-        footer={state.kind === "ready" ? { status: asOf(state.view) } : undefined}
+        footer={footerOf(stats)}
       />
     </Popover>
   );
@@ -137,8 +154,9 @@ export const CompletionCard = ({
   readonly record: ConstellationRecord;
 }) => {
   const c = record.constellation;
-  const state = useConstellationStats(hostKey, c.id, c.revision, true);
-  const panel = state.kind === "ready" ? statsPanel(state.view, titleOf(record)) : null;
+  const stats = useConstellationStats(hostKey, c.id, c.revision, true);
+  const shown = shownStats(stats.view);
+  const panel = shown === null ? null : statsPanel(shown, titleOf(record));
 
   return (
     <InstrumentCard
@@ -152,8 +170,8 @@ export const CompletionCard = ({
         state: completionHeadline(completionTally(c.tasks, record.projections)),
       }}
       wells={
-        state.kind !== "ready" || panel === null
-          ? [<Waiting key="waiting" state={state} />]
+        shown === null || panel === null
+          ? [<Waiting key="waiting" view={stats.view} />]
           : [
               <Well key="spend" testId="completion-spend">
                 <SpendHeadline panel={panel} />
@@ -162,11 +180,11 @@ export const CompletionCard = ({
               <Well key="work" testId="completion-work">
                 <Workers workers={panel.workers} />
                 <Lead lead={panel.lead} harness={leadHarness(panel)} />
-                <Notes view={state.view} />
+                <Notes view={shown} />
               </Well>,
             ]
       }
-      footer={state.kind === "ready" ? { status: asOf(state.view) } : undefined}
+      footer={footerOf(stats)}
     />
   );
 };

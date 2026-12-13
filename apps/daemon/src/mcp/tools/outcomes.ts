@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { frameLine } from "../../constellation/delivery/framing.ts";
+import { leadDismissalLines, type ListedDismissal } from "../../constellation/loop/format.ts";
 import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
@@ -175,15 +176,32 @@ export const looped = (result: ConstellationResult, task: TaskId, action: LoopAc
   );
 
 /** `set_state`: the state the Constellation is in now, and what closed with it. */
-export const stated = (result: ConstellationResult, action: SetConstellationStateAction) =>
+export const stated = (
+  result: ConstellationResult,
+  action: SetConstellationStateAction,
+  leadDismissed: ReadonlyArray<ListedDismissal> = []
+) =>
   restated(
     result,
     Match.valueTags(action, {
       Pause: () => "Paused; Resume continues it.",
       Resume: () => "Resumed.",
-      Complete: () => "Completed. plan with start { name } begins the next Constellation.",
+      Complete: () =>
+        [
+          "Completed. plan with start { name } begins the next Constellation.",
+          ...leadDismissalLines(leadDismissed),
+        ].join("\n"),
       Archive: () => "Archived; every worker's tools are closed.",
       HandOver: () =>
         `Handed over to session ${result.constellation?.leadSessionId ?? "a new Lead"}; your Lead tools close.`,
     })
   );
+
+/** A result that completed the Constellation, however: its Lead's dismissals follow (ADR 0146). */
+export const withLeadDismissals = (
+  result: ConstellationResult,
+  leadDismissed: ReadonlyArray<ListedDismissal>
+) =>
+  leadDismissed.length === 0
+    ? result
+    : restated(result, [result.summary, ...leadDismissalLines(leadDismissed)].join("\n"));

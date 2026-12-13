@@ -65,6 +65,8 @@ const SETTLE_MS = 300;
 /** "Autosave after a short pause" (spec §3). */
 export const AUTOSAVE_MS = 1000;
 
+const DELETED = "This file was deleted on disk.";
+
 export interface OpenBuffer {
   languageLifetime: EditorLanguageLifetime | null;
   revision: number;
@@ -344,9 +346,12 @@ const mount = (buffer: OpenBuffer, disk: DiskText, readOnly: boolean, draft: Dra
 };
 
 const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => {
+  // The watch alone says whether the file is there, so a restore with the same bytes clears it too.
+  if (editorStore.getState().buffers[buffer.key]?.deleted !== (version === null))
+    patchBuffer(buffer.key, { deleted: version === null });
+
   if (version === null) {
     buffer.save?.invalidate();
-    patchBuffer(buffer.key, { deleted: true });
 
     return;
   }
@@ -355,12 +360,14 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
 
   if (model === null || buffer.view === null) return;
 
+  // The file is there again, so a save refused for its deletion no longer stands.
+  if (model.error === DELETED) setBufferModel(buffer.key, { ...model, error: null });
+
   if (model.version !== null && sameVersion(model.version, version)) return;
   buffer.save?.invalidate();
   const result = await need().files.read(buffer.target);
 
   if (result.kind !== "text" || buffer.view === null) return;
-  patchBuffer(buffer.key, { deleted: false });
   send(buffer, {
     kind: "disk",
     disk: result,
@@ -369,9 +376,7 @@ const onDiskChange = async (buffer: OpenBuffer, version: FileVersion | null) => 
   });
 };
 
-const watchUnreadable = (buffer: OpenBuffer, binary: boolean) => {
-  if (binary) patchBuffer(buffer.key, { draft: false });
-
+const watchUnreadable = (buffer: OpenBuffer) => {
   if (buffer.unwatch !== null) return;
   buffer.unwatch = need().files.watch(buffer.target, () => void load(buffer));
 };
@@ -396,8 +401,8 @@ const load = async (buffer: OpenBuffer) => {
     }
 
     if (result.kind !== "text") {
-      patchBuffer(buffer.key, { status: result, deleted: false });
-      watchUnreadable(buffer, result.kind === "binary");
+      patchBuffer(buffer.key, { status: result, deleted: false, draft: false });
+      watchUnreadable(buffer);
 
       return;
     }
@@ -429,7 +434,7 @@ const load = async (buffer: OpenBuffer) => {
     }
 
     if (buffer.onUnreadable === null)
-      patchBuffer(buffer.key, { status: { kind: "error", message } });
+      patchBuffer(buffer.key, { status: { kind: "error", message }, draft: false });
     else buffer.onUnreadable({ kind: "error", message });
   }
 };
@@ -565,13 +570,13 @@ const savingNow = async (buffer: OpenBuffer, view: EditorView, model: BufferMode
     if (result.kind === "unsupported") {
       // The banner says the Daemon can't save; the edits stay, unsaved.
       send(buffer, { kind: "save-failed", message: "" });
-      patchBuffer(buffer.key, { readOnly: true });
+      setReadOnly(buffer.key, true);
 
       return false;
     }
 
     if (result.current === null) {
-      send(buffer, { kind: "save-failed", message: "This file was deleted on disk." });
+      send(buffer, { kind: "save-failed", message: DELETED });
       patchBuffer(buffer.key, { deleted: true });
 
       return false;
@@ -894,14 +899,11 @@ export const moveBuffer = async (hostKey: string, from: string, to: string) => {
 
 /** Unsaved edits a close would lose: a dirty buffer, or a kept draft for a file not loaded yet. */
 export const hasUnsaved = (hostKey: string, path: string): boolean => {
-  const key = fileKey(hostKey, path);
-  const status = editorStore.getState().buffers[key]?.status;
+  const buffer = editorStore.getState().buffers[fileKey(hostKey, path)];
 
-  if (status?.kind === "ready") return status.model.dirty;
+  if (buffer === undefined) return drafts().has(hostKey, path);
 
-  if (status?.kind === "binary") return false;
-
-  return drafts().has(hostKey, path);
+  return buffer.status.kind === "ready" ? buffer.status.model.dirty : buffer.draft;
 };
 
 /** Closes a file's editor and forgets its unsaved edits ("Don't save"). */

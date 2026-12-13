@@ -8,6 +8,7 @@ import { c1Record, handedUpAttempts } from "../preview/graph.ts";
 import { Struct } from "effect";
 import { ReviewArea } from "./claim.tsx";
 import { placeOf } from "./claimActions.ts";
+import { ClaimCardView, claimCardViewOf, useClaimReview } from "./claimReview.ts";
 
 const refuse = () =>
   Promise.resolve<Outcome>({ ok: false, message: "Old claim refusal", fix: null });
@@ -41,6 +42,7 @@ const initial = merged(row.attempt, {
 
 const Fixture = () => {
   const [attempt, setAttempt] = useState(initial);
+  const snapshot = useClaimReview(attempt.id);
   Object.assign(window, {
     replaceClaim: (head: string | null, bump: boolean) =>
       setAttempt((a) =>
@@ -63,24 +65,36 @@ const Fixture = () => {
 
   if (claim == null) throw new Error("Missing Claim");
 
-  return (
-    <ReviewArea
-      form={{
-        hostKey: "fixture",
-        record,
-        task: fixtureTask,
-        attempt,
-        claim,
-        mode: "accept",
-        onMode: () => undefined,
-        onClose: () => undefined,
-        onOpenInReview: () => undefined,
-        place: placeOf(attempt, null),
-      }}
-      mode="accept"
-      facts={plainFacts()}
-    />
-  );
+  const view = claimCardViewOf(snapshot, {
+    attemptState: attempt.state,
+    claimHead: claim.head,
+    approvedByUser: attempt.approvedByUserAt != null,
+    handed: false,
+    paused: false,
+    requestedMode: "accept",
+  });
+
+  return ClaimCardView.$match(view, {
+    Reading: () => null,
+    ReviewForm: (form) => (
+      <ReviewArea
+        form={{
+          hostKey: "fixture",
+          record,
+          task: fixtureTask,
+          attempt,
+          claim,
+          mode: form.mode,
+          onMode: () => undefined,
+          onClose: () => undefined,
+          onOpenInReview: () => undefined,
+          place: placeOf(attempt, null),
+        }}
+        view={form}
+        facts={plainFacts()}
+      />
+    ),
+  });
 };
 
 createRoot(document.getElementById("root")!).render(<Fixture />);

@@ -25,6 +25,7 @@ import { AcceptingWorkCard } from "./AcceptBranch.tsx";
 import { ArchiveCard } from "./AutoArchive.tsx";
 import { HiddenWorkspaces } from "./HiddenWorkspaces.tsx";
 import { IdleCompactionCard } from "./IdleCompaction.tsx";
+import { ScheduleTimeReaderCard } from "./ScheduleTimeReader.tsx";
 import { SuggestedRepliesCard } from "./SuggestedReplies.tsx";
 import { TurnNotifications } from "./TurnNotifications.tsx";
 import { Visuals } from "./Visuals.tsx";
@@ -175,6 +176,7 @@ export const SessionsPage = () => {
       </SettingsGrid>
       <WhileSessionsRunCard />
       <SuggestedRepliesCard />
+      <ScheduleTimeReaderCard />
       <Visuals />
       <SettingsGrid>
         <IdleCompactionCard />

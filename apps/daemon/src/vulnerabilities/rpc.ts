@@ -4,6 +4,7 @@ import {
   VulnerabilityRefused,
   VulnerabilityRpcs,
   type CommandId,
+  type VulnerabilityBookKey,
   type VulnerabilityId,
   type WorkspaceId,
   type WorktreeId,
@@ -11,9 +12,14 @@ import {
 import { Effect } from "effect";
 import type { Rpc } from "effect/rpc";
 import { actorOf } from "../extensions/connection.ts";
-import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { actorOf as connectionActorOf } from "../transport/actor.ts";
+import {
+  patchVulnerability,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { pageList } from "./parts.ts";
 import { listOf, Vulnerabilities } from "./service.ts";
 
 const named = (book: VulnerabilityBook, id: VulnerabilityId) => {
@@ -47,6 +53,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
         readonly commandId: CommandId;
         readonly workspaceId: WorkspaceId;
         readonly worktreeId?: WorktreeId | undefined;
+        readonly book?: VulnerabilityBookKey | undefined;
       },
       command: VulnerabilityCommand,
       answer: VulnerabilityId
@@ -57,6 +64,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
         const book = yield* vulnerabilities.command({
           workspaceId: on.workspaceId,
           worktreeId: on.worktreeId,
+          book: on.book,
           caller,
           commandId: on.commandId,
           command,
@@ -66,14 +74,32 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
       }).pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
 
     return {
-      "vulnerabilities.list": ({ workspaceId, worktreeId }) =>
-        Effect.map(vulnerabilities.book(workspaceId, worktreeId), listOf),
-      "vulnerabilities.read": ({ workspaceId, worktreeId, vulnerabilityId }) =>
-        Effect.flatMap(vulnerabilities.book(workspaceId, worktreeId), (book) =>
-          named(book, vulnerabilityId)
-        ),
-      "vulnerabilities.watch": ({ workspaceId, worktreeId }) =>
-        vulnerabilities.watch(workspaceId, worktreeId),
+      "vulnerabilities.books": ({ workspaceId, cursor }) =>
+        vulnerabilities.books(workspaceId, cursor),
+      "vulnerabilities.list": ({ workspaceId, worktreeId, checkout, cursor }) =>
+        checkout === undefined
+          ? Effect.map(vulnerabilities.book(workspaceId, worktreeId), listOf)
+          : Effect.flatMap(vulnerabilities.selected(workspaceId, checkout), (selected) =>
+              pageList(selected, cursor)
+            ),
+      "vulnerabilities.read": ({ workspaceId, worktreeId, vulnerabilityId, checkout }) =>
+        checkout === undefined
+          ? Effect.flatMap(vulnerabilities.book(workspaceId, worktreeId), (book) =>
+              named(book, vulnerabilityId)
+            )
+          : Effect.flatMap(
+              vulnerabilities.selected(workspaceId, checkout),
+              ({ book, placements }) =>
+                Effect.map(named(book, vulnerabilityId), (found) => {
+                  const placement = placements.find((p) => p.vulnerabilityId === found.id);
+
+                  return placement === undefined ? found : patchVulnerability(found, { placement });
+                })
+            ),
+      "vulnerabilities.watch": ({ workspaceId, worktreeId, checkout }) =>
+        checkout === undefined
+          ? vulnerabilities.watch(workspaceId, worktreeId)
+          : vulnerabilities.watchSelected(workspaceId, checkout),
       "vulnerabilities.dismiss": (payload, { client }) =>
         change(
           client,

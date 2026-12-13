@@ -21,7 +21,7 @@ import { editStatements, type EditInput } from "./writeEdits.ts";
 import { checkEdits, readWritten, refuseFloatKeys } from "./writeEditCheck.ts";
 import type { LexicalMode } from "./guard.ts";
 import { cappedPreview } from "./writeDisplay.ts";
-import { writeParams, credentialColumn } from "./writeRedaction.ts";
+import { writeParams, credentialColumn, credentialTable } from "./writeRedaction.ts";
 import { writePreflight } from "./writePreflight.ts";
 import {
   identityRows,
@@ -327,9 +327,11 @@ export function writePreview(
 ) {
   const inserted = insert ? insertedPreview(insert.raw, input) : undefined;
 
+  const hidden = table !== undefined && credentialTable(table);
+
   const preview = inserted
-    ? cappedPreview({ ...inserted, rows: [] }, inserted.rows, input)
-    : cappedPreview(before, after.rows, input, after.changes);
+    ? cappedPreview({ ...inserted, rows: [] }, inserted.rows, input, undefined, hidden)
+    : cappedPreview(before, after.rows, input, after.changes, hidden);
 
   return {
     affected,
@@ -394,7 +396,8 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
   const triggers = await writePreflight(tx, input.source, table, plan.sql, mode);
 
   const noPreview = notPreviewedNote(plan.ddl, triggers);
-  const params = writeParams(plan, mode, input.params ?? [], knownCredentials(input.connection));
+  const known = knownCredentials(input.connection);
+  const params = writeParams(plan, mode, input.params ?? [], known, table);
 
   if (noPreview && input.dryRun)
     return {

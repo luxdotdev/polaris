@@ -26,6 +26,7 @@ import { mcpHttp } from "../http.ts";
 import { McpTokens } from "../tokens.ts";
 import { revokeMcpBindings } from "../revoke.ts";
 import { LEAD_TOOL_NAMES, WORKER_TOOL_NAMES } from "../testing.ts";
+import { leadDismissedLog } from "../../vulnerabilities/leadDismissed.testing.ts";
 import { CID, HOST, LEAD, WS, seed, runtime } from "./eval.fixture.ts";
 
 const layerFor = (root: string) =>
@@ -243,3 +244,75 @@ for (const kind of ["claude", "codex"] as const) {
     }
   }, 20000);
 }
+
+const Texts = Schema.Struct({ content: Schema.Array(Schema.Struct({ text: Schema.String })) });
+
+test("set_state Complete over MCP HTTP lists every Lead dismissal, one per line, notes cut", async () => {
+  const root = newTempDir("polaris-eng1623-", { short: true });
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* seed(root);
+          const commands = yield* Constellations;
+          const store = yield* EventStore;
+          const { origin } = yield* mcpHttp(commands);
+
+          const attachment = yield* attachConstellation(
+            McpBinding.cases.Plain.make({ sessionId: LEAD, constellationId: CID, workspaceId: WS }),
+            origin,
+            commands
+          );
+
+          const client = new Client({ name: "eng-1623", version: "1" });
+
+          // SAFETY: as in overHttp above.
+          const transport = new StreamableHTTPClientTransport(new URL(attachment.url)) as Transport;
+
+          yield* Effect.promise(() => client.connect(transport));
+
+          const text = (name: string, input: ToolInput) =>
+            Effect.promise(async () =>
+              Schema.decodeUnknownSync(Texts)(
+                await client.callTool({ name, arguments: asJson(input) })
+              )
+                .content.map((part) => part.text)
+                .join("\n")
+            );
+
+          yield* text("plan", { start: { name: "Phase 1", workspaceId: WS }, operations: [] });
+          const graph = [...(yield* store.model).constellations.values()][0]!.graph;
+          // Two notes that, joined on one line, went past the text cap and were dropped whole.
+          const notes = ["a".repeat(8000), "b".repeat(8000)];
+
+          yield* store.commit({
+            commandId: null,
+            decide: () => Effect.succeed(leadDismissedLog(WS, graph.id, LEAD, notes)),
+          });
+          yield* text("set_state", { action: A.Resume.make({}) });
+          const before = (yield* store.model).constellations.get(graph.id)!.graph.revision;
+
+          const completed = yield* text("set_state", { action: A.Complete.make({}) });
+
+          expect(completed).toContain("Completed.");
+          expect(completed).toContain("Dismissed by the lead, not the user (2):");
+          expect(completed).toMatch(/\n {2}V-1 \(High, False positive\): /);
+          expect(completed).toMatch(/\n {2}V-2 \(High, False positive\): /);
+          expect(completed).toContain("cut at 240 characters");
+          expect(completed).not.toContain("lines left out");
+
+          // What changed since, as the Lead and the Navigator's Watch read it, lists them too.
+          const since = yield* text("status", { since: before });
+
+          expect(since).toContain("Dismissed by the lead, not the user (2):");
+          expect(since).toMatch(/\n {2}V-2 \(High, False positive\): /);
+
+          yield* Effect.promise(() => client.close());
+        })
+      ).pipe(Effect.provide(layerFor(root)))
+    );
+  } finally {
+    removeTempDir(root);
+  }
+}, 20000);

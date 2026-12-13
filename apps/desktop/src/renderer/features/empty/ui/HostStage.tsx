@@ -15,6 +15,7 @@ import {
   SetupRow,
 } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
+import { Stage as ShellStage, stageOf } from "../../../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { useOnboardingState } from "../../onboarding/index.ts";
 import { useReadyLine } from "../hooks.ts";
@@ -25,15 +26,15 @@ import {
   noHostLine,
   stageKicker,
 } from "../model.ts";
+import { SetupView, setupViewOf } from "./setupCard.ts";
 import { Stage } from "./Stage.tsx";
 import { LocalMacOnboarding } from "../../computer-use/index.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { clientPlatform } from "../../../../shared/platform.ts";
 
 /** Opens the ⌘O dialog on this Host: the folder is browsed on the Host's own Daemon. */
-const AddWorkspaceRow = ({ host }: { readonly host: HostView }) => {
+const AddWorkspaceRow = ({ host, card }: { readonly host: HostView; readonly card: SetupView }) => {
   const { openFolder } = useShellActions();
-  const connected = host.status.state === "connected";
 
   return (
     <SetupRow
@@ -43,7 +44,7 @@ const AddWorkspaceRow = ({ host }: { readonly host: HostView }) => {
       action={
         <Button
           variant="primary"
-          disabled={!connected}
+          disabled={SetupView.$is("Locked")(card)}
           onClick={() => openFolder(host.key)}
           data-testid="add-workspace"
         >
@@ -73,36 +74,39 @@ const ConnectHostRow = ({ hostCount }: { readonly hostCount: number }) => {
   );
 };
 
-/** Not locked on a workspace: with none, New session registers the Host's home (onboarding). */
-const StartRow = ({ host }: { readonly host: HostView }) => {
+const StartButton = ({ starting }: { readonly starting: boolean }) => {
   const { startNewSession } = useShellActions();
-  const starting = useSelection().pane === "new-session";
-  const readyLine = useReadyLine(host);
 
-  if (host.status.host === null) {
-    return (
+  return (
+    <Button data-testid="setup-start-session" disabled={starting} onClick={startNewSession}>
+      {starting ? "Starting…" : "Start session"}
+    </Button>
+  );
+};
+
+/** The Harnesses ready on a live Host. */
+const ReadyCaption = ({ host }: { readonly host: HostView }) => <>{useReadyLine(host)}</>;
+
+/** Not locked on a workspace: with none, New session registers the Host's home (onboarding). */
+const StartRow = ({ host, card }: { readonly host: HostView; readonly card: SetupView }) =>
+  SetupView.$match(card, {
+    Live: ({ starting }) => (
       <SetupRow
         icon={<PixelSparkleIcon size={20} />}
         title="Start a session"
-        caption={readyLine}
+        caption={<ReadyCaption host={host} />}
+        action={<StartButton starting={starting} />}
+      />
+    ),
+    Locked: () => (
+      <SetupRow
+        icon={<PixelSparkleIcon size={20} />}
+        title="Start a session"
+        caption={`Once ${host.label} is connected`}
         locked="Needs a connected host"
       />
-    );
-  }
-
-  return (
-    <SetupRow
-      icon={<PixelSparkleIcon size={20} />}
-      title="Start a session"
-      caption={readyLine}
-      action={
-        <Button data-testid="setup-start-session" disabled={starting} onClick={startNewSession}>
-          {starting ? "Starting…" : "Start session"}
-        </Button>
-      }
-    />
-  );
-};
+    ),
+  });
 
 /**
  * No Host at all (a Windows PC has no local one): adding a host is the only step, the
@@ -159,8 +163,11 @@ const useStageHost = (hostKey: string | null) =>
 export const HostStage = ({ hostKey }: { readonly hostKey: string | null }) => {
   const host = useStageHost(hostKey);
   const hostCount = useApp((s) => s.hosts.length);
+  const stage = stageOf(useSelection());
+  const starting = ShellStage.$is("Setup")(stage) && stage.pending === "new-session";
 
   if (host === undefined) return <NoHostStage />;
+  const card = setupViewOf({ host, starting });
 
   return (
     <Stage
@@ -170,9 +177,9 @@ export const HostStage = ({ hostKey }: { readonly hostKey: string | null }) => {
       testId="host-stage"
     >
       <SetupCard className="shadow-float">
-        <AddWorkspaceRow host={host} />
+        <AddWorkspaceRow host={host} card={card} />
         <ConnectHostRow hostCount={hostCount} />
-        <StartRow host={host} />
+        <StartRow host={host} card={card} />
       </SetupCard>
       <div className="pt-6">
         <LocalMacOnboarding host={host} />

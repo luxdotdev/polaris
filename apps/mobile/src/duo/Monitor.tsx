@@ -5,13 +5,14 @@
  */
 import type { ApprovalRequest } from "@polaris/protocol";
 import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
-import { Match } from "effect";
-import { useMemo, useState } from "react";
+import { Match, Option } from "effect";
+import { useMemo, useSyncExternalStore } from "react";
 import { Platform, Pressable, ScrollView, Settings, Text, View } from "react-native";
 import { devHomeDataOn, useHomeHosts } from "../home/feed/useHomeHosts.ts";
 import { DevDataToggle } from "../home/ui/DevDataToggle.tsx";
 import { buildHome, type SessionRow } from "../home/model/home.ts";
 import { age, harnessName, shortHostName } from "../home/model/format.ts";
+import { answers, answerViewOf, isLive, sendAnswer, showsFailure } from "../home/model/answer.ts";
 import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
 import { type Reply, respond } from "../home/model/respond.ts";
 import { haptics } from "../motion/index.ts";
@@ -19,11 +20,15 @@ import { useHosts } from "../runtime/hosts.tsx";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles } from "../theme/index.ts";
 import {
+  Below,
+  belowOf,
   isNight,
+  onHomeLine,
   skyLine,
   starLimit,
   starsOf,
   moreLine,
+  targetKeyOf,
   targetsOf,
   wantsDetail,
   wantsLine,
@@ -70,29 +75,21 @@ const choicesOf = (approval: ApprovalRequest): ReadonlyArray<Choice> => {
       ];
 };
 
-/** Sends one reply at a time; a refusal says so under the buttons. */
-const useSend = (send: () => (reply: Reply) => Promise<void>) => {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+/** This request's answer, from Home's store keyed by the request (17-11, 18-1). */
+const useAnswer = (row: SessionRow, approval: ApprovalRequest | null, send: Send) => {
+  const key = approval === null ? "" : targetKeyOf(row, approval);
+  const action = useSyncExternalStore(answers.subscribe, () => answers.get(key)).value;
+  const view = answerViewOf({ action, connected: !row.stale });
 
   const go = (reply: Reply) => {
-    setBusy(true);
-    setFailed(false);
+    if (approval === null || !isLive(view)) return;
 
-    send()(reply).then(
-      () => {
-        setBusy(false);
-
-        if (reply.kind !== "deny") haptics.approve();
-      },
-      () => {
-        setBusy(false);
-        setFailed(true);
-      }
-    );
+    void sendAnswer(key, () => send(row, approval, reply)).then((outcome) => {
+      if (Option.isSome(outcome) && outcome.value.ok && reply.kind !== "deny") haptics.approve();
+    });
   };
 
-  return { busy, failed, go };
+  return { live: isLive(view), failed: showsFailure(view), go };
 };
 
 const Permission = ({
@@ -269,13 +266,9 @@ const Target = ({
   const styles = useStyles();
   const approval = row.approval;
 
-  const { busy, failed, go } = useSend(
-    () => (reply) =>
-      approval === null ? Promise.reject(new Error("answered")) : send(row, approval, reply)
-  );
+  const { live, failed, go } = useAnswer(row, approval, send);
 
   if (approval === null) return null;
-  const live = !row.stale && !busy;
 
   const Body = Match.value(approval.kind).pipe(
     Match.when("question", () => Question),
@@ -324,7 +317,13 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
   const footEdges = useEdgeInsets(bottom);
   const skyWidth = top.width - skyEdges.left - skyEdges.right;
   const stars = useMemo(() => starsOf(home, starLimit(skyWidth)), [home, skyWidth]);
-  const targets = targetsOf(home, 4);
+
+  const below = belowOf({
+    targets: targetsOf(home, 4),
+    needsYou: home.needsYou,
+    working: home.working,
+  });
+
   const night = DEV_NIGHT ?? isNight(now.getHours());
 
   const send: Send = (row, approval, reply) => {
@@ -350,32 +349,42 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
           },
         ]}
       >
-        {targets.length === 0 ? (
-          home.working === 0 ? null : (
-            <Text style={styles.calm}>Nothing needs you.</Text>
-          )
-        ) : (
-          <>
-            <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-              Needs you · {home.needsYou}
-            </SectionHeader>
-            {targets.map((row, index) => (
-              <Target
-                key={row.key}
-                row={row}
-                hero={index === 0}
-                now={now.getTime()}
-                send={send}
-                onReply={(r) => onReply(r.hostId, r.session.id)}
-              />
-            ))}
-            {home.needsYou > targets.length ? (
+        {Below.$match(below, {
+          Blank: () => null,
+          Calm: () => <Text style={styles.calm}>Nothing needs you.</Text>,
+          OnHome: ({ needsYou }) => (
+            <>
+              <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                Needs you · {needsYou}
+              </SectionHeader>
               <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.more}>
-                {moreLine(home.needsYou - targets.length)}
+                {onHomeLine(needsYou)}
               </Text>
-            ) : null}
-          </>
-        )}
+            </>
+          ),
+          Cards: ({ targets: cards, needsYou, more }) => (
+            <>
+              <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                Needs you · {needsYou}
+              </SectionHeader>
+              {cards.map((row, index) => (
+                <Target
+                  key={row.key}
+                  row={row}
+                  hero={index === 0}
+                  now={now.getTime()}
+                  send={send}
+                  onReply={(r) => onReply(r.hostId, r.session.id)}
+                />
+              ))}
+              {more > 0 ? (
+                <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.more}>
+                  {moreLine(more)}
+                </Text>
+              ) : null}
+            </>
+          ),
+        })}
       </ScrollView>
       <DevDataToggle bottom={footEdges.bottom + 8} />
     </View>

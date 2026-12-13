@@ -1,24 +1,18 @@
 /**
  * Restart daemon on one host page (HS-D4): Confirm only when something would be interrupted,
- * then Restarting until `machines.restartDaemon` answers Back or Failed. Local to the page:
- * leaving the page drops the Back note, and it goes on its own after an hour.
+ * then Restarting until `machines.restartDaemon` answers Back or Failed. Snapshots live in
+ * `restartStore` keyed by `hostKey` so an in-flight restart survives leaving the page. Leaving
+ * drops a preview, Confirm or the Back note; Back also clears on its own after an hour
+ * (ADR 0145, 07-1).
  */
 import { PixelFailedIcon, showToast } from "@polaris/ui";
-import { createElement, useCallback, useEffect, useState } from "react";
-import type { RestartDaemonResult, RestartPreviewView } from "../../../../shared/restart.ts";
+import { createElement, useCallback, useEffect, useSyncExternalStore } from "react";
+import type { RestartPreviewView } from "../../../../shared/restart.ts";
 import { call } from "../hooks.tsx";
-import { type Failed, needsConfirm } from "./model.ts";
+import { type RestartState, restartStateOf, restartStore } from "./machine.ts";
+import { needsConfirm } from "./model.ts";
 
-type Back = Extract<RestartDaemonResult, { readonly outcome: "back" }>;
-
-export type RestartState =
-  | { readonly step: "idle" }
-  | { readonly step: "confirm"; readonly preview: RestartPreviewView }
-  | { readonly step: "restarting"; readonly stoppedAt: number; readonly turns: number | null }
-  | { readonly step: "back"; readonly result: Back; readonly at: number }
-  | { readonly step: "failed"; readonly result: Failed };
-
-const IDLE: RestartState = { step: "idle" };
+export type { RestartState } from "./machine.ts";
 
 /** How long "Daemon restarted" stays when the user doesn't leave the page. */
 export const BACK_NOTE_MS = 60 * 60_000;
@@ -28,64 +22,144 @@ export interface Restart {
   /** Restart daemon…: asks first when something would be interrupted. */
   readonly begin: () => void;
   readonly confirm: () => void;
+  /** Closes an open Confirm panel; ignored while previewing or restarting. */
   readonly cancel: () => void;
+  /** Dismisses Failed or Back back to idle; ignored while previewing or restarting. */
+  readonly dismiss: () => void;
 }
 
 const workingCount = (preview: RestartPreviewView | null) =>
   preview?.interrupts?.workingSessions.length ?? null;
 
-export const useRestart = (hostKey: string): Restart => {
-  const [state, setState] = useState<RestartState>(IDLE);
+let attempts = 0;
 
-  const run = useCallback(
-    async (preview: RestartPreviewView | null) => {
-      setState({ step: "restarting", stoppedAt: Date.now(), turns: workingCount(preview) });
-      const result = await call("machines.restartDaemon", { hostKey });
+const executeRestart = async (hostKey: string, attempt: number) => {
+  try {
+    const result = await call("machines.restartDaemon", { hostKey });
 
-      if (result === null) return setState(IDLE);
+    if (result === null) {
+      restartStore.send(hostKey, { type: "abort", attempt });
 
-      switch (result.outcome) {
-        case "back":
-          return setState({ step: "back", result, at: Date.now() });
-        case "failed":
-          return setState({ step: "failed", result });
-        default:
-          // Refused, or another Polaris home holds the sign-in task: nothing ran.
+      return;
+    }
+
+    switch (result.outcome) {
+      case "back":
+        restartStore.send(hostKey, { type: "back", attempt, result, at: Date.now() });
+
+        return;
+      case "failed":
+        restartStore.send(hostKey, { type: "fail", attempt, result });
+
+        return;
+      default:
+        // Refused, or another Polaris home holds the sign-in task: nothing ran.
+        if (restartStore.send(hostKey, { type: "abort", attempt })) {
           showToast({
             source: "starlight",
             icon: createElement(PixelFailedIcon),
             title: "The daemon wasn't restarted",
             message: result.message,
           });
+        }
+    }
+  } catch {
+    restartStore.send(hostKey, { type: "abort", attempt });
+  }
+};
 
-          return setState(IDLE);
+export const beginRestart = (hostKey: string) => {
+  const attempt = ++attempts;
+
+  if (!restartStore.send(hostKey, { type: "begin", attempt })) return;
+
+  void call("machines.restartPreview", { hostKey })
+    .then((preview) => {
+      if (preview === null || !preview.available) {
+        restartStore.send(hostKey, { type: "previewCancel", attempt });
+
+        return;
       }
+
+      if (needsConfirm(preview)) {
+        restartStore.send(hostKey, { type: "previewConfirm", attempt, preview });
+
+        return;
+      }
+
+      const moved = restartStore.send(hostKey, {
+        type: "previewRun",
+        attempt,
+        stoppedAt: Date.now(),
+        turns: workingCount(preview),
+      });
+
+      if (moved) void executeRestart(hostKey, attempt);
+    })
+    .catch(() => {
+      restartStore.send(hostKey, { type: "previewCancel", attempt });
+    });
+};
+
+export const confirmRestart = (hostKey: string) => {
+  const snap = restartStore.get(hostKey);
+  const current = restartStateOf(snap);
+
+  if (current.step !== "confirm") return;
+  const attempt = ++attempts;
+
+  const moved = restartStore.send(hostKey, {
+    type: "confirm",
+    attempt,
+    stoppedAt: Date.now(),
+    turns: workingCount(current.preview),
+  });
+
+  if (moved) void executeRestart(hostKey, attempt);
+};
+
+export const cancelRestart = (hostKey: string) => {
+  restartStore.send(hostKey, { type: "cancel" });
+};
+
+export const dismissRestart = (hostKey: string) => {
+  restartStore.send(hostKey, { type: "dismiss" });
+};
+
+/** Clears every host's restart state; tests share this store. */
+export const resetDaemonRestarts = () => {
+  restartStore.clear();
+};
+
+export const useRestart = (hostKey: string): Restart => {
+  const snapshot = useSyncExternalStore(restartStore.subscribe, () => restartStore.get(hostKey));
+  const state = restartStateOf(snapshot);
+
+  // Leaving the page drops a preview, Confirm or the Back note; an in-flight restart survives.
+  useEffect(
+    () => () => {
+      restartStore.send(hostKey, { type: "leave" });
     },
     [hostKey]
   );
 
-  const begin = useCallback(() => {
-    void call("machines.restartPreview", { hostKey }).then((preview) => {
-      if (preview === null || !preview.available) return;
-
-      if (needsConfirm(preview)) setState({ step: "confirm", preview });
-      else void run(preview);
-    });
-  }, [hostKey, run]);
+  const backAt = state.step === "back" ? state.at : null;
 
   useEffect(() => {
-    if (state.step !== "back") return undefined;
-    const timer = setTimeout(() => setState(IDLE), BACK_NOTE_MS);
+    if (backAt === null) return undefined;
+
+    const timer = setTimeout(
+      () => restartStore.send(hostKey, { type: "dismissBack" }),
+      BACK_NOTE_MS
+    );
 
     return () => clearTimeout(timer);
-  }, [state]);
+  }, [hostKey, backAt]);
 
-  return {
-    state,
-    begin,
-    confirm: () => {
-      if (state.step === "confirm") void run(state.preview);
-    },
-    cancel: () => setState(IDLE),
-  };
+  const begin = useCallback(() => beginRestart(hostKey), [hostKey]);
+  const confirm = useCallback(() => confirmRestart(hostKey), [hostKey]);
+  const cancel = useCallback(() => cancelRestart(hostKey), [hostKey]);
+  const dismiss = useCallback(() => dismissRestart(hostKey), [hostKey]);
+
+  return { state, begin, confirm, cancel, dismiss };
 };

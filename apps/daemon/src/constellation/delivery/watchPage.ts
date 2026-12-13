@@ -7,6 +7,7 @@ import {
   type NavigatorSignal,
   type WatchSteerPrefix,
 } from "../../store/navigatorWatch.ts";
+import { leadDismissalLines, type ListedDismissal } from "../loop/format.ts";
 import { frameText } from "./framing.ts";
 import { watchPending, watchPrompt, watchQuestion, watchSignalText } from "./watch.ts";
 import { watchMessageExcerpt } from "./watchContent.ts";
@@ -46,9 +47,13 @@ type ReceiptEntry = string | number | WatchSteerPrefix["turnEnds"][number];
 const entryBytes = (text: string, receipt?: ReceiptEntry) =>
   encodedBytes(text) + (receipt === undefined ? 0 : Buffer.byteLength(JSON.stringify(receipt))) + 8;
 
-const clipStatus = (text: string, limit: number) => {
+const clipStatus = (text: string, limit: number, released = false) => {
   if (encodedBytes(text) <= limit) return text;
-  const marker = "\nMore graph history is in status.";
+
+  const marker = released
+    ? "\nEarlier graph history was cut to fit."
+    : "\nMore graph history is in status.";
+
   let low = 0;
   let high = Math.min(text.length, Math.max(0, limit));
 
@@ -70,6 +75,8 @@ interface PageInput {
   readonly message: (id: TurnId) => string | undefined;
   readonly status: string;
   readonly steered: boolean;
+  /** Completion Lead dismissals (ADR 0146): reserved in the budget and shown on the final page. */
+  readonly leadDismissed?: ReadonlyArray<ListedDismissal> | undefined;
   /** The privacy check renderLocalText hands the page; absent reads every author. */
   readonly workerText?: WorkerText | undefined;
 }
@@ -169,6 +176,8 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
       ? ""
       : `Navigator delivery ${watchMessageExcerpt(`${record.graph.id}:${recovery.revision}`)}: redelivered after a Daemon restart; ignore if already seen.`;
 
+  const finalDismissals = released ? leadDismissalLines(input.leadDismissed ?? []) : [];
+
   const scaffold = watchPrompt(record, {
     leadTurns: pending.turnEnds.length,
     lastMessage: "",
@@ -176,6 +185,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     steered,
     final: true,
     questionLines: [],
+    leadDismissals: finalDismissals,
   });
 
   // Reserve space for headings, wake labels and separators that vary with the selected entries.
@@ -222,6 +232,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     replyLines: fresh
       .filter((turn) => turn.reply && turn !== latest)
       .map(({ end, text }) => replyLine(end.turnId, text)),
+    leadDismissals: final ? finalDismissals : [],
     released,
     steered,
     final,
@@ -252,7 +263,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
 
   const status = `Graph status (context):\n${frameText(input.status)}`;
 
-  return { prefix, prompt: render(clipStatus(status, bytesLeft)), more, final };
+  return { prefix, prompt: render(clipStatus(status, bytesLeft, released)), more, final };
 };
 
 export type WatchPage = ReturnType<typeof watchPage>;

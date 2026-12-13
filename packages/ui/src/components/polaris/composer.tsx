@@ -275,6 +275,8 @@ export interface ComposerProps extends Omit<TextareaProps, "bare"> {
   readonly sendDisabled?: boolean;
   /** The new-session page's send: a round primary button (Paper artboard 4). */
   readonly prominentSend?: boolean;
+  /** A labelled send instead of the arrow: "Schedule" with its clock (Paper SC2). */
+  readonly sendAs?: { readonly label: string; readonly icon: ReactNode } | undefined;
   /** Replaces the textarea with another prompt (the Desktop App's editor); textarea props are then unused. */
   readonly input?: ReactNode;
 }
@@ -322,6 +324,7 @@ export function Composer({
   status,
   sendDisabled = false,
   prominentSend = false,
+  sendAs,
   input,
   className,
   placeholder,
@@ -393,20 +396,33 @@ export function Composer({
           )}
           {status}
         </div>
-        <Button
-          variant={prominentSend ? "primary" : "secondary"}
-          size="icon"
-          aria-label="Send"
-          disabled={sendDisabled}
-          className={cn(
-            "size-row shrink-0 rounded-full",
-            !prominentSend &&
-              "bg-starlight hover:bg-starlight/90 disabled:bg-fill-selected text-[light-dark(#ffffff,#0d1830)] disabled:text-text-subtle"
-          )}
-          onClick={onSend}
-        >
-          <ArrowUpIcon size={14} />
-        </Button>
+        {sendAs !== undefined ? (
+          <Button
+            variant="secondary"
+            data-testid="composer-send"
+            disabled={sendDisabled}
+            className="bg-starlight hover:bg-starlight/90 disabled:bg-fill-selected disabled:text-text-subtle h-8 shrink-0 gap-[7px] rounded-full pr-3 pl-2.5 font-medium text-[light-dark(#ffffff,#0d1830)]"
+            onClick={onSend}
+          >
+            {sendAs.icon}
+            {sendAs.label}
+          </Button>
+        ) : (
+          <Button
+            variant={prominentSend ? "primary" : "secondary"}
+            size="icon"
+            aria-label="Send"
+            disabled={sendDisabled}
+            className={cn(
+              "size-row shrink-0 rounded-full",
+              !prominentSend &&
+                "bg-starlight hover:bg-starlight/90 disabled:bg-fill-selected text-[light-dark(#ffffff,#0d1830)] disabled:text-text-subtle"
+            )}
+            onClick={onSend}
+          >
+            <ArrowUpIcon size={14} />
+          </Button>
+        )}
       </div>
     </div>
   );

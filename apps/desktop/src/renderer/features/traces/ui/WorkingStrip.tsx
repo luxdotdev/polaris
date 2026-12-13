@@ -70,7 +70,15 @@ const useRunning = (hostKey: string, sessionId: SessionId): Running | null => {
   );
 };
 
-const Strip = ({ at, running }: { readonly at: TracesSessionKey; readonly running: Running }) => {
+const Strip = ({
+  at,
+  running,
+  active,
+}: {
+  readonly at: TracesSessionKey;
+  readonly running: Running;
+  readonly active: boolean;
+}) => {
   const snapshot = useTraces(at);
   const follow = useFollow(at);
   const { harness, turn } = running;
@@ -87,13 +95,14 @@ const Strip = ({ at, running }: { readonly at: TracesSessionKey; readonly runnin
   const opened = useRef<string | null>(null);
 
   // Follow opens the newest trace once: turning it on opens the latest, then each new one.
+  // Under a Profile in the main area it waits, and opens the newest once the trace shows again.
   useEffect(() => {
     if (!follow) opened.current = null;
-    else if (newest !== null && newest !== opened.current) {
+    else if (active && newest !== null && newest !== opened.current) {
       opened.current = newest;
       selectTrace(at, newest);
     }
-  }, [at, follow, newest]);
+  }, [at, follow, newest, active]);
 
   const facts = [harnessHue(harness).name, `turn ${turn}`];
 
@@ -126,10 +135,16 @@ const Strip = ({ at, running }: { readonly at: TracesSessionKey; readonly runnin
 };
 
 /** Shows while the selected agent session is Working; never over Polaris's own traces. */
-export const WorkingStrip = ({ at }: TracesSlotProps) => {
+export const WorkingStrip = ({
+  at,
+  active = true,
+}: TracesSlotProps & {
+  /** False while a Profile owns the main area: Follow opens nothing under it. */
+  readonly active?: boolean;
+}) => {
   const running = useRunning(at.hostKey, at.sessionId);
 
   if (running === null || at.scope === "self") return null;
 
-  return <Strip at={at} running={running} />;
+  return <Strip at={at} running={running} active={active} />;
 };

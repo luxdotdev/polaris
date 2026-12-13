@@ -4,6 +4,7 @@
  */
 import type { HarnessKind, SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
+import { Option } from "effect";
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -12,10 +13,20 @@ import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { presenceFaces } from "./commands.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { CommentsSheet } from "./CommentsSheet.tsx";
-import { commenterNote, commentOnLabel, roleWord, type Viewer } from "./model.ts";
+import { commenterNote, commentOnLabel, roleWord } from "./model.ts";
 import { Avatar } from "./RowParts.tsx";
 import { ShareSheet } from "./ShareSheet.tsx";
-import type { CommentTarget, SharedThread } from "./useSharedThread.ts";
+import {
+  ComposerView,
+  composerInputOf,
+  composerViewOf,
+  editedComment,
+  SendBarView,
+  sendBarOf,
+  useCommentPost,
+  useCommentSend,
+} from "./commenting.ts";
+import type { SharedThread } from "./useSharedThread.ts";
 
 const FACES = 3;
 
@@ -90,34 +101,24 @@ export const HeaderSharing = ({
  * The composer while a Comment is written (SS6): what it is on, the text, and Comment. A
  * Commenter's always comments, and says why there are no Turns.
  */
-const CommentComposer = ({
-  viewer,
-  target,
-  onComment,
-  onCancel,
-}: {
-  readonly viewer: Viewer;
-  /** Null for a Commenter who hasn't picked a message yet. */
-  readonly target: CommentTarget | null;
-  /** Resolves with the Host's refusal, or null once it took the Comment. */
-  readonly onComment: (target: CommentTarget, body: string) => Promise<string | null>;
-  readonly onCancel: () => void;
-}) => {
+const CommentComposer = ({ shared }: { readonly shared: SharedThread }) => {
   const styles = useStyles();
   const { colours } = useTheme();
+  const { viewer, target } = shared;
   const [body, setBody] = useState("");
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const ready = target !== null && body.trim() !== "" && !sending;
+  const key = target === null ? "" : shared.commentKey(target);
+  const view = composerViewOf(composerInputOf(target !== null, body, useCommentPost(key)));
 
-  const submit = async () => {
-    if (target === null) return;
-    setSending(true);
-    const refused = await onComment(target, body);
-    setSending(false);
-    setFailure(refused);
+  const ready = ComposerView.$match(view, {
+    Picking: () => false,
+    Commenting: () => false,
+    Writing: (writing) => writing.ready,
+    Refused: (refused) => refused.ready,
+  });
 
-    if (refused === null) setBody("");
+  const edit = (text: string) => {
+    setBody(text);
+    editedComment(key);
   };
 
   return (
@@ -127,7 +128,7 @@ const CommentComposer = ({
           {target === null ? "Long-press a message to comment on it" : commentOnLabel(target.quote)}
         </Text>
         {target === null ? null : (
-          <Pressable onPress={onCancel} hitSlop={8} accessibilityRole="button">
+          <Pressable onPress={() => shared.setTarget(null)} hitSlop={8} accessibilityRole="button">
             <Text style={styles.cancel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
               Cancel
             </Text>
@@ -137,7 +138,7 @@ const CommentComposer = ({
       <TextInput
         style={styles.input}
         value={body}
-        onChangeText={setBody}
+        onChangeText={edit}
         editable={target !== null}
         multiline
         placeholder={target === null ? "" : "Add a comment"}
@@ -145,11 +146,11 @@ const CommentComposer = ({
         autoFocus={target !== null}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       />
-      {failure === null ? null : (
+      {ComposerView.$is("Refused")(view) ? (
         <Text style={styles.failure} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          {failure}
+          {view.failure}
         </Text>
-      )}
+      ) : null}
       <View style={styles.foot}>
         <Text style={styles.note} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
           {viewer.kind === "teammate" && viewer.role === "commenter"
@@ -159,11 +160,11 @@ const CommentComposer = ({
         <Pressable
           accessibilityRole="button"
           disabled={!ready}
-          onPress={() => void submit()}
+          onPress={() => target !== null && void shared.comment(target, body)}
           style={[styles.button, ready ? null : styles.disabled]}
         >
           <Text style={styles.buttonLabel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-            {sending ? "Commenting…" : "Comment"}
+            {ComposerView.$is("Commenting")(view) ? "Commenting…" : "Comment"}
           </Text>
         </Pressable>
       </View>
@@ -175,20 +176,11 @@ const CommentComposer = ({
 export const commenting = ({ viewer, target }: SharedThread) =>
   target !== null || (viewer.kind === "teammate" && viewer.role === "commenter");
 
-/** The Comment composer for `shared`'s target; a new target starts it afresh. */
+/** The Comment composer for `shared`'s target; another target starts it afresh. */
 export const SharedCommentComposer = ({ shared }: { readonly shared: SharedThread }) => (
   <CommentComposer
-    key={shared.target?.quote ?? ""}
-    viewer={shared.viewer}
-    target={shared.target}
-    onComment={async (target, body) => {
-      const refused = await shared.comment(target, body);
-
-      if (refused === null) shared.setTarget(null);
-
-      return refused;
-    }}
-    onCancel={() => shared.setTarget(null)}
+    key={shared.target === null ? "" : shared.commentKey(shared.target)}
+    shared={shared}
   />
 );
 
@@ -230,45 +222,47 @@ export const SharedSheets = ({
 );
 
 /** Over the composer while Comments wait: one Turn carries them all to the agent. */
-export const SendCommentsBar = ({
-  count,
-  onSend,
-}: {
-  readonly count: number;
-  readonly onSend: () => Promise<string | null>;
-}) => {
+export const SendCommentsBar = ({ shared }: { readonly shared: SharedThread }) => {
   const styles = useStyles();
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const send = useCommentSend(shared.sendKey);
 
-  if (count === 0) return null;
+  const view = sendBarOf({
+    unsent: shared.sendable.map((comment) => comment.id),
+    send: send.value,
+    failure: Option.getOrNull(send.context.error),
+  });
 
-  const send = async () => {
-    setSending(true);
-    setFailure(await onSend());
-    setSending(false);
-  };
+  if (SendBarView.$is("Hidden")(view)) return null;
+  const sending = SendBarView.$is("Sending")(view);
 
   return (
     <View style={styles.sendRow}>
       <Pressable
         accessibilityRole="button"
         disabled={sending}
-        onPress={() => void send()}
+        onPress={() => void shared.send()}
         style={({ pressed }) => [styles.sendChip, pressed && styles.disabled]}
       >
         <Text style={styles.sendLabel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-          {sending ? "Sending…" : `Send ${count} ${count === 1 ? "comment" : "comments"} as a turn`}
+          {SendBarView.$match(view, {
+            Hidden: () => "",
+            Sending: () => "Sending…",
+            Ready: ({ count }) => sendLabel(count),
+            Failed: ({ count }) => sendLabel(count),
+          })}
         </Text>
       </Pressable>
-      {failure === null ? null : (
+      {SendBarView.$is("Failed")(view) ? (
         <Text style={styles.failure} numberOfLines={2} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          {failure}
+          {view.failure}
         </Text>
-      )}
+      ) : null}
     </View>
   );
 };
+
+const sendLabel = (count: number) =>
+  `Send ${count} ${count === 1 ? "comment" : "comments"} as a turn`;
 
 const useStyles = themedStyles((c) => ({
   headerSharing: { flexDirection: "row", alignItems: "center", gap: 8 },

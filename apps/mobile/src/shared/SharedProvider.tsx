@@ -22,8 +22,7 @@ import { secureStoreKeychain } from "../accounts/keychain.ts";
 import { useRelay } from "../relay/RelayProvider.tsx";
 import type { HostTransport } from "../runtime/hostConnection.ts";
 import { useHostRegistry } from "../runtime/hosts.tsx";
-import type { InviteRow } from "./invites.ts";
-import { personName } from "./invites.ts";
+import { type InviteRow, type InvitesAnswer, nextInvites, personName } from "./invites.ts";
 import { type AcceptedShare, relayUrlOf, sharedHostKey, sharedStore } from "./store.ts";
 
 export interface Shared {
@@ -77,19 +76,17 @@ const relayTransport = (
   }),
 });
 
-/** Each signed-in Account's unanswered Invites; one whose server didn't answer has none. */
-const invitesOf = async (
+/** Each signed-in Account's unanswered Invites, or null where its server didn't answer. */
+const invitesOf = (
   accounts: ReadonlyArray<AccountRecord>,
   call: PolarisAccounts["call"]
-): Promise<ReadonlyMap<string, ReadonlyArray<PendingInvite>>> =>
-  new Map(
-    await Promise.all(
-      accounts.map(async (account) => {
-        const outcome = await call((a) => a.invites(account.id));
+): Promise<ReadonlyArray<InvitesAnswer>> =>
+  Promise.all(
+    accounts.map(async (account): Promise<InvitesAnswer> => {
+      const outcome = await call((a) => a.invites(account.id));
 
-        return [account.id, outcome.ok ? outcome.value : []] as const;
-      })
-    )
+      return [account.id, outcome.ok ? outcome.value : null];
+    })
   );
 
 /** One connection per owner's Host and Account, the first Share naming it giving its link. */
@@ -168,14 +165,16 @@ export const SharedProvider = ({ children }: { readonly children: ReactNode }) =
   }, [linked, signedIn, device, call, sharedHosts, addHost, removeHost]);
 
   const refresh = useCallback(async () => {
-    setInvites(await invitesOf(signedIn, call));
+    const answers = await invitesOf(signedIn, call);
+
+    setInvites((before) => nextInvites(before, answers));
   }, [signedIn, call]);
 
   useEffect(() => {
     let gone = false;
 
     void invitesOf(signedIn, call).then((found) => {
-      if (!gone) setInvites(found);
+      if (!gone) setInvites((before) => nextInvites(before, found));
     });
 
     return () => {
@@ -220,9 +219,11 @@ export const SharedProvider = ({ children }: { readonly children: ReactNode }) =
   const decline = useCallback(
     async (row: InviteRow) => {
       const outcome = await call((a) => a.decline(row.accountId, row.invite.inviteId));
+
+      if (!outcome.ok) return outcome.message;
       void refresh();
 
-      return outcome.ok ? null : outcome.message;
+      return null;
     },
     [call, refresh]
   );

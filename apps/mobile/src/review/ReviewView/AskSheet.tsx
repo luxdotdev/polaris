@@ -59,6 +59,13 @@ const Reply = ({ answer }: { readonly answer: Answer }) => {
 
   if (answer.kind === "answered") return <Markdown text={answer.text} />;
 
+  if (answer.kind === "away")
+    return (
+      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.step}>
+        The host is away. The answer shows when it’s back.
+      </Text>
+    );
+
   if (answer.kind === "failed")
     return (
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.failed}>

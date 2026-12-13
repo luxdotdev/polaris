@@ -24,6 +24,8 @@ export type HarnessLoad =
 
 export interface HarnessChoice {
   readonly load: HarnessLoad;
+  /** The Host `load` is for: it stays the previous Host's until the new one is asked. */
+  readonly loadedFor: string | null;
   readonly harness: HarnessKind | null;
   readonly setHarness: (harness: HarnessKind) => void;
   /** The Harness's Models; empty until they arrive or when it won't say. */
@@ -39,7 +41,14 @@ export interface HarnessChoice {
 }
 
 export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): HarnessChoice => {
-  const [load, setLoad] = useState<HarnessLoad>({ kind: "loading" });
+  const [answer, setAnswer] = useState<{
+    readonly hostId: string | null;
+    readonly load: HarnessLoad;
+  }>({
+    hostId: null,
+    load: { kind: "loading" },
+  });
+
   const [harness, setHarnessState] = useState<HarnessKind | null>(null);
   const [models, setModels] = useState<ReadonlyArray<Model>>([]);
   const [model, setModel] = useState<Model | null>(null);
@@ -58,6 +67,8 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
 
     if (host === null || !connected) return;
     let live = true;
+
+    const setLoad = (load: HarnessLoad) => setAnswer({ hostId: host.hostId, load });
 
     setLoad({ kind: "loading" });
 
@@ -114,7 +125,8 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
   const refresh = useCallback(() => setProbe((n) => n + 1), []);
 
   return {
-    load,
+    load: answer.load,
+    loadedFor: answer.hostId,
     harness,
     setHarness: setHarnessState,
     models,

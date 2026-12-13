@@ -8,6 +8,7 @@ import { useApp } from "../../../shell/hooks.ts";
 import { FilterWell } from "../../requests/ui/sidebar/FilterWell.tsx";
 import { useEnvironments } from "../data/hooks.tsx";
 import { frameworkLabel, isLocalOrigin, originLabel } from "../model/copy.ts";
+import { type ProbeScene, useProbingServices } from "../model/probe.ts";
 import { countService } from "../model/routes.ts";
 import { type ExposureAt, updateView, useExposureView } from "../model/store.ts";
 import { KICKER } from "./bits.tsx";
@@ -46,14 +47,16 @@ const serviceNote = (service: ExposureService, probing: boolean) => {
 
 const Services = ({
   at,
+  scene,
   services,
   selected,
 }: {
   readonly at: ExposureAt;
+  readonly scene: ProbeScene;
   readonly services: ReadonlyArray<ExposureService>;
   readonly selected: string | null;
 }) => {
-  const view = useExposureView(at);
+  const probing = useProbingServices(scene, services);
 
   return (
     <section className="flex flex-col gap-1" aria-label="Services">
@@ -81,7 +84,7 @@ const Services = ({
             </span>
           </span>
           <span className="text-caption text-text-subtle shrink-0">
-            {serviceNote(s, view.probing.includes(s.id))}
+            {serviceNote(s, probing.has(s.id))}
           </span>
         </button>
       ))}
@@ -150,12 +153,14 @@ export const ExposureSidebar = ({
   snapshot,
   selected,
   current,
+  scene,
 }: {
   readonly at: ExposureAt;
   readonly snapshot: ExposureSnapshot | null;
   readonly selected: ExposureService | null;
   /** The snapshot is the chosen environment's; until then no origin shows. */
   readonly current: boolean;
+  readonly scene: ProbeScene;
 }) => {
   const view = useExposureView(at);
   const services = snapshot?.services ?? [];
@@ -180,7 +185,7 @@ export const ExposureSidebar = ({
       </SidebarTop>
       <div className="px-panel flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
         {services.length === 0 ? null : (
-          <Services at={at} services={services} selected={selected?.id ?? null} />
+          <Services at={at} scene={scene} services={services} selected={selected?.id ?? null} />
         )}
         {selected === null ? null : <Origins at={at} service={selected} current={current} />}
       </div>

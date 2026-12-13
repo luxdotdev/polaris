@@ -55,7 +55,7 @@ const contextFor = Effect.fnUntraced(function* (
       private: isPrivate,
       local: hasTrustedStarter(model, sessionId),
       inspector: record.session.worker?.role === "inspector",
-      pairedSweep: hostRecordsHeld(model.constellations, sessionId, "Shared Memory") !== null,
+      pairedSweep: hostRecordsHeld(model, sessionId, "Shared Memory") !== null,
     })
   )
     return yield* ineligible();

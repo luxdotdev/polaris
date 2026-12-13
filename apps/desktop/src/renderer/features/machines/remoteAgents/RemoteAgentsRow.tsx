@@ -47,6 +47,8 @@ export interface RemoteAgentsRowProps {
   readonly onChoice: (choice: Choice) => void;
   readonly onSignIn: () => void;
   readonly onRevoke: (agentId: string) => void;
+  /** Reads the route again after a failed read. */
+  readonly onRetry: () => void;
 }
 
 const flowOf = (phase: Phase): Flow => {
@@ -130,13 +132,14 @@ const AgentRow = ({
   readonly agent: RemoteAgentView;
   readonly view: RemoteAgentsView;
   readonly now: number;
-  readonly onRevoke: (agentId: string) => void;
+  /** Null while the host is offline: the row is as last seen, with nothing to send. */
+  readonly onRevoke: ((agentId: string) => void) | null;
 }) => {
   const note = revokeNote(agent, view);
   const caption = agentCaption(agent, now);
   const id = agent.agentId;
 
-  if (note !== null || id === null)
+  if (note !== null || id === null || onRevoke === null)
     return (
       <SettingsRow
         title={agent.name}
@@ -167,7 +170,7 @@ const Agents = ({
 }: {
   readonly view: RemoteAgentsView;
   readonly now: number;
-  readonly onRevoke: (agentId: string) => void;
+  readonly onRevoke: ((agentId: string) => void) | null;
 }) => (
   <div
     className={LANE}
@@ -198,13 +201,16 @@ export const RemoteAgentsRow = ({
   onChoice,
   onSignIn,
   onRevoke,
+  onRetry,
 }: RemoteAgentsRowProps) => {
   const line = stateLine(phase);
   const note = noteOf(phase);
-  const view = phase.kind === "on" ? phase.view : null;
+  // Offline after being on, the agents stay as last seen, like the Grant.
+  const was = phase.kind === "offline" && phase.was?.state === "on" ? phase.was : null;
+  const view = phase.kind === "on" ? phase.view : was;
   const gateway = view?.gatewayLabel ?? "Polaris Cloud";
 
-  const grant = phase.kind !== "checking";
+  const grant = phase.kind !== "checking" && phase.kind !== "failed";
 
   return (
     <div
@@ -239,11 +245,18 @@ export const RemoteAgentsRow = ({
             Sign in to Polaris Cloud
           </SettingsButton>
         ) : null}
+        {phase.kind === "failed" ? (
+          <SettingsButton variant="ghost" className="h-6 px-2" onClick={onRetry}>
+            Retry
+          </SettingsButton>
+        ) : null}
       </div>
       {grant ? (
         <GrantRows choice={choice} disabled={busy || !editable(phase)} onChoice={onChoice} />
       ) : null}
-      {view === null ? null : <Agents view={view} now={now} onRevoke={onRevoke} />}
+      {view === null ? null : (
+        <Agents view={view} now={now} onRevoke={phase.kind === "on" ? onRevoke : null} />
+      )}
     </div>
   );
 };

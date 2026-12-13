@@ -202,11 +202,11 @@ export interface Client {
 /** The bench acts as the Desktop App: its fresh home enrols this key on first hello (ADR 0100). */
 const BENCH_USER_KEY = Redacted.make("b".repeat(64));
 
-const identity = (label: string) => ({
+const identity = (label: string, capabilities: ReadonlyArray<Capability> = []) => ({
   clientName: "polaris-bench",
   clientVersion: "0.0.0",
   deviceLabel: label,
-  capabilities: [],
+  capabilities: [...capabilities],
   userKey: BENCH_USER_KEY,
 });
 
@@ -214,7 +214,8 @@ const identity = (label: string) => ({
 export const connect = (
   daemon: Daemon,
   transport: TransportKind,
-  label = "bench"
+  label = "bench",
+  capabilities: ReadonlyArray<Capability> = []
 ): Effect.Effect<Client, unknown, Scope.Scope> =>
   Effect.gen(function* () {
     const t =
@@ -225,7 +226,7 @@ export const connect = (
     const connection = yield* connectRpc(t);
 
     const hello = yield* connection.client
-      .hello(identity(label))
+      .hello(identity(label, capabilities))
       .pipe(Effect.timeout(Duration.seconds(30)));
 
     return { connection, label, capabilities: hello.capabilities };

@@ -8,6 +8,7 @@ import { Commands, newSessionId } from "../../../../commands.ts";
 import { polaris } from "../../../bridge.ts";
 import { send } from "../../../session/dispatch.ts";
 import { askRoute, SETUP_PROMPT } from "../../model/agentSetup.ts";
+import type { SetUpSteps } from "./agentActions.ts";
 
 export interface SetupPlace {
   readonly hostKey: string;
@@ -17,13 +18,6 @@ export interface SetupPlace {
   /** Where a new session works: the shown session's checkout (agentSetup.ts placementOf). */
   readonly placement: SessionPlacement;
 }
-
-export type SetupProgress =
-  | { readonly kind: "idle" }
-  | { readonly kind: "installing" }
-  | { readonly kind: "starting" }
-  | { readonly kind: "started"; readonly sessionId: SessionId }
-  | { readonly kind: "failed"; readonly message: string; readonly fix: string | null };
 
 /** A new agent session beside the shown one with `prompt`; its id, or null after a refusal (toasted). */
 export const startAgent = async (place: SetupPlace, prompt: string): Promise<SessionId | null> => {
@@ -49,38 +43,20 @@ export const startAgent = async (place: SetupPlace, prompt: string): Promise<Ses
   return started ? sessionId : null;
 };
 
-/** Installs the Daemon's bundled skill for the session's Harness, then starts the agent session. */
-export const setUpTracing = async (
-  place: SetupPlace,
-  report: (progress: SetupProgress) => void
-): Promise<void> => {
-  report({ kind: "installing" });
-
-  const installed = await polaris().request("traces.installSkill", {
-    hostKey: place.hostKey,
-    harness: place.session.harness,
-  });
-
-  if (!installed.ok)
-    return report({
-      kind: "failed",
-      message: installed.error.message,
-      fix: installed.error.fix ?? null,
+/** Set up tracing's steps: install the Daemon's bundled skill for the session's Harness, then start. */
+export const setUpSteps = (place: SetupPlace): SetUpSteps => ({
+  install: async () => {
+    const installed = await polaris().request("traces.installSkill", {
+      hostKey: place.hostKey,
+      harness: place.session.harness,
     });
 
-  report({ kind: "starting" });
-  const sessionId = await startAgent(place, SETUP_PROMPT);
-
-  report(
-    sessionId === null
-      ? {
-          kind: "failed",
-          message: "The skill is installed, but the agent session didn't start",
-          fix: null,
-        }
-      : { kind: "started", sessionId }
-  );
-};
+    return installed.ok
+      ? { ok: true }
+      : { ok: false, message: installed.error.message, fix: installed.error.fix ?? null };
+  },
+  start: () => startAgent(place, SETUP_PROMPT),
+});
 
 export type Asked =
   | { readonly kind: "steered" | "sent" | "started"; readonly sessionId: SessionId }

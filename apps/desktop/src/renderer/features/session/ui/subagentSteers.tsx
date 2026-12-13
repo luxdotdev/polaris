@@ -5,27 +5,26 @@
  */
 import type { Harness } from "@polaris/ui";
 import type { SessionId } from "@polaris/protocol";
-import { Commands } from "../../../commands.ts";
+import { Predicate } from "effect";
+import { useEffect } from "react";
 import type { SessionModel } from "../../../store/sessionModel.ts";
+import { useConnection } from "../../../shell/hooks.ts";
 import { SentAttachments } from "../../attachments/index.ts";
-import { dispatch, refusalText } from "../dispatch.ts";
 import { isTurnPrompt } from "../model/polarisCard.ts";
-import { steerOutgoing } from "../model/outbox.ts";
-import { deliver, useSettle } from "../outbox.ts";
-import {
-  claimFailed,
-  dropOutgoing,
-  patchOutgoing,
-  patchSessionUi,
-  type StagedAttachment,
-  uiKey,
-  useSessionUi,
-} from "../state.ts";
+import { holdOutbox } from "../outboxRunner.ts";
+import { dropOutgoing, uiKey, useSessionUi } from "../state.ts";
 import { restoreSubagentDraft, subagentDraftKey } from "../subagentDrafts.ts";
 import type { UserItem } from "./entries.tsx";
 import { OutgoingMessage, Steered } from "./outgoing.tsx";
 import type { SentWhere } from "./sentBody.tsx";
 import type { SubagentGate } from "./subagentGate.ts";
+import {
+  retrySteer,
+  type SteerAt,
+  steerInto,
+  steerRetryOf,
+  type SubagentSendMode,
+} from "./subagentSend.ts";
 
 export interface SubagentSteers {
   /** Steers the Turn in flight; false when there is none to steer. */
@@ -41,32 +40,36 @@ export const useSubagentSteers = ({
   session,
   model,
   harness,
-  canSteer,
+  mode,
   gate,
 }: {
   readonly hostKey: string;
   readonly session: SessionId;
   readonly model: SessionModel;
   readonly harness: Harness | null;
-  /** A Turn is in flight that takes steers now. */
-  readonly canSteer: boolean;
+  /** What ↵ does now: the composer's mode, which a failed steer's button reads too. */
+  readonly mode: SubagentSendMode;
   /** The pane's readiness gate: a steer or retry goes only while it is open. */
   readonly gate: SubagentGate;
 }): SubagentSteers => {
   const key = uiKey(hostKey, session);
   const { outbox } = useSessionUi(key);
-  const live = model.turns.at(-1);
   const where: SentWhere = { hostKey, harness, cwd: model.session?.cwd ?? "" };
   const steers = outbox.filter((entry) => entry.kind === "steer");
+  const connection = useConnection();
+  const at: SteerAt = { connection, hostKey, key, session };
+  const retry = steerRetryOf(mode);
 
-  useSettle(key, model.turns, outbox);
+  // The session's outbox runner settles its steers as the feed changes, shown or not.
+  useEffect(() => {
+    return holdOutbox(connection, hostKey, key, session);
+  }, [connection, hostKey, key, session]);
 
   const steer = (text: string) => {
-    if (live === undefined || live.turn.status !== "working" || !gate.still()) return false;
-    const entry = steerOutgoing<StagedAttachment>(model.turns, live.turn.id, text);
+    const live = model.turns.at(-1);
 
-    patchSessionUi(key, (ui) => ({ outbox: [...ui.outbox, entry] }));
-    deliver(hostKey, key, entry, session);
+    if (mode.kind !== "steer" || live?.turn.status !== "working" || !gate.still()) return false;
+    steerInto(at, model.turns, live.turn.id, text);
 
     return true;
   };
@@ -76,49 +79,23 @@ export const useSubagentSteers = ({
     restoreSubagentDraft(subagentDraftKey(hostKey, session), text);
   };
 
-  // A steer whose Turn is over goes as its next Turn instead ("Send as next turn"). The row is
-  // claimed before anything is sent, so a second click finds it busy and sends nothing.
-  const retry = (id: string, text: string) => {
-    if (!gate.still()) return;
-
-    if (canSteer && live?.turn.status === "working") {
-      if (claimFailed(key, id, { status: "sending", error: null })) {
-        dropOutgoing(key, id);
-        steer(text);
-      }
-
-      return;
-    }
-
-    if (!claimFailed(key, id, { status: "sending", error: null, asTurn: true })) return;
-
-    const command = Commands.SendTurn({
-      sessionId: session,
-      prompt: text,
-      attachments: [],
-      queue: true,
-    });
-
-    void dispatch(hostKey, command).then((sent) => {
-      if (sent.ok) dropOutgoing(key, id);
-      else
-        patchOutgoing(key, id, () => ({
-          status: "failed",
-          error: refusalText(sent.error, hostKey),
-          asTurn: false,
-        }));
-    });
-  };
-
   const pending = steers.map((entry) => (
     <OutgoingMessage
       key={entry.id}
       entry={entry}
       where={where}
-      canSteer={canSteer}
+      canSteer={Predicate.isTagged(retry, "Steer")}
       held={null}
-      retryBlocked={gate.reason}
-      onRetry={() => retry(entry.id, entry.text)}
+      retryBlocked={Predicate.isTagged(retry, "Wait") ? retry.reason : null}
+      onRetry={() =>
+        retrySteer(at, {
+          retry,
+          id: entry.id,
+          text: entry.text,
+          turns: model.turns,
+          still: gate.still,
+        })
+      }
       onEdit={() => edit(entry.id, entry.text)}
     />
   ));

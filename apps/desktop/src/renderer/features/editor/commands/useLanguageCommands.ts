@@ -14,7 +14,7 @@ import { useCommands, useConnection } from "../../../shell/hooks.ts";
 import type { Connection } from "../../../store/store.ts";
 import { polaris } from "../../bridge.ts";
 import { canOpenLanguageLog, openLanguageLog } from "../intents/languageLog.ts";
-import { languageStore } from "../lsp/state.ts";
+import { languageStore, providersOf } from "../lsp/state.ts";
 import { fileKey } from "../model/drafts.ts";
 import { LANGUAGE_NAMES } from "../model/language.ts";
 import { canFormatFile } from "../formatting/bridge.ts";
@@ -79,7 +79,7 @@ const languageCommands = (commands: CommandRegistry, connection: Connection, pan
     return {
       path: active,
       language: state.language,
-      providers: state.providers,
+      providers: providersOf(state),
       status: trustOfFile(key)?.status ?? null,
       workspace: workspace(),
       canFormat: canFormatFile({ hostKey, workspaceId, path: active }),

@@ -13,6 +13,7 @@ import { RefactorCoordinator } from "./coordinator.ts";
 import type { DraftDocument, DraftGroup, GroupStore } from "./group.ts";
 import { draftReceipt } from "./group.ts";
 import { equal } from "./equality.ts";
+import { isBusy } from "./phase.ts";
 import { promoteTextProposal } from "./proposals.ts";
 
 export interface RuntimeRefactorContext extends EditorRefactorAuthority {
@@ -254,7 +255,8 @@ export const bindRuntimeRefactors = (ports: RuntimeRefactorPorts) => {
     };
 
     if (refactorFor(hostKey, context.checkout.path) === null) show();
-    void controller.restore().catch((cause) => controller.state.setState({ error: String(cause) }));
+    // The controller records a failed restore itself; the strip shows it.
+    void controller.restore().catch(() => undefined);
 
     return { authority: captured, api, controller, unbind: () => unbind(), show };
   };
@@ -307,7 +309,7 @@ export const bindRuntimeRefactors = (ports: RuntimeRefactorPorts) => {
       if (displayed !== binding.controller && displayed !== null) {
         const state = displayed.state.getState();
 
-        if (state.busy || state.preview !== null)
+        if (isBusy(state.phase) || state.preview !== null)
           throw new Error("Finish the current refactor preview first.");
       }
 

@@ -9,9 +9,10 @@ import { cn, harnessHue, Tile } from "@polaris/ui";
 import { type ReactNode, useRef } from "react";
 import { type PullDetailView, pullStatus, repoOfRow } from "../../../../shared/github.ts";
 import { BranchChip, StackChip, StatusPill } from "../../pulls/ui/StackParts.tsx";
-import { pickerOptions, type ReviewTurn, type TurnPick } from "../data/source.ts";
+import type { TurnPick } from "../data/source.ts";
 import { PullMenu } from "./pullMenu.tsx";
 import { ToolbarCompact, useToolbarFit } from "./toolbarFit.ts";
+import type { TurnOption, TurnPicker as PickerView } from "./turnPicker.ts";
 
 /** A pull request's header stacks toolbar, title and caption (X-G); an Agent Session's centres on its tile (R2). */
 const Shell = ({
@@ -31,11 +32,6 @@ const Shell = ({
     {children}
   </header>
 );
-
-interface TurnOption {
-  readonly value: string;
-  readonly label: string;
-}
 
 /** The Turn picker (Paper R2 249-0): a sunken well, the chosen Turn a raised segment. */
 const TurnPicker = ({
@@ -156,8 +152,8 @@ export interface SessionHeaderProps {
   readonly title: string;
   readonly harness: string;
   readonly caption: string;
-  readonly pending: ReadonlyArray<ReviewTurn>;
-  readonly pick: TurnPick;
+  /** The picker and what it checks (`turnPickerOf`). */
+  readonly picker: PickerView;
   readonly onPick: (pick: TurnPick) => void;
   readonly actions: ReactNode;
 }
@@ -166,40 +162,35 @@ export const SessionHeader = ({
   title,
   harness,
   caption,
-  pending,
-  pick,
+  picker,
   onPick,
   actions,
-}: SessionHeaderProps) => {
-  const options: ReadonlyArray<TurnOption> = pickerOptions(pending);
-
-  return (
-    <Shell centred>
-      <Tile hue={harness} size={36} aria-label={harnessHue(harness).name} />
-      <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
-        <h1
-          data-testid="session-review-title"
-          className="text-title text-text-strong truncate font-medium tracking-[-0.01em]"
-        >
-          {title}
-        </h1>
-        <p className="text-caption text-text-subtle truncate">{caption}</p>
-      </div>
-      {pending.length > 1 && (
-        <TurnPicker
-          value={pick.kind === "all" ? "all" : pick.turnId}
-          options={options}
-          onChange={(value) =>
-            onPick(
-              value === "all"
-                ? { kind: "all" }
-                : // SAFETY: every other option's value is one of `pending`'s Turn ids.
-                  { kind: "turn", turnId: value as TurnId }
-            )
-          }
-        />
-      )}
-      <div className="gap-gap flex shrink-0 items-center">{actions}</div>
-    </Shell>
-  );
-};
+}: SessionHeaderProps) => (
+  <Shell centred>
+    <Tile hue={harness} size={36} aria-label={harnessHue(harness).name} />
+    <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
+      <h1
+        data-testid="session-review-title"
+        className="text-title text-text-strong truncate font-medium tracking-[-0.01em]"
+      >
+        {title}
+      </h1>
+      <p className="text-caption text-text-subtle truncate">{caption}</p>
+    </div>
+    {picker.shown && (
+      <TurnPicker
+        value={picker.value}
+        options={picker.options}
+        onChange={(value) =>
+          onPick(
+            value === "all"
+              ? { kind: "all" }
+              : // SAFETY: every other option's value is a Turn id (`turnPickerOf`).
+                { kind: "turn", turnId: value as TurnId }
+          )
+        }
+      />
+    )}
+    <div className="gap-gap flex shrink-0 items-center">{actions}</div>
+  </Shell>
+);

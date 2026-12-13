@@ -6,6 +6,7 @@
 import type { StoreApi } from "zustand/vanilla";
 import type { PolarisApi } from "../../shared/api.ts";
 import type { NavState } from "../routes/selection.ts";
+import { Overlay } from "../routes/stage.ts";
 import { onSwitchTimed } from "../routes/switchTimer.ts";
 import type { AppState } from "../store/store.ts";
 import { createRecorder, milestonesIn, VIEW_FEATURES } from "./recorder.ts";
@@ -81,7 +82,10 @@ export const installClientTelemetry = ({ api, app, nav }: ClientTelemetryInput) 
       nav.subscribe((next, prev) => {
         if (next.mode !== prev.mode) touched(recorder.feature)(VIEW_FEATURES[next.mode]);
 
-        if (next.paletteOpen && !prev.paletteOpen) touched(recorder.feature)("command-palette");
+        const palette = Overlay.$is("Palette");
+
+        if (palette(next.overlay) && !palette(prev.overlay))
+          touched(recorder.feature)("command-palette");
       }),
       app.subscribe((next, prev) => {
         if (known >= ALL_MILESTONES) return;

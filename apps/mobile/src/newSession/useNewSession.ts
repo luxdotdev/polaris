@@ -28,6 +28,7 @@ import {
   type PermissionModeStore,
   usePermissionChoice,
 } from "./permissionModes.ts";
+import { chosenOf, StartView, startViewOf } from "./startView.ts";
 import { type HarnessChoice, useHarnessChoice } from "./useHarnessChoice.ts";
 
 export interface NewSessionInput {
@@ -52,6 +53,8 @@ export interface NewSession {
   readonly recents: ReadonlyArray<RecentChip>;
   readonly draft: Draft;
   readonly choice: HarnessChoice;
+  /** The sky, the model chip and whether a start can go, from one decision (18-3). */
+  readonly view: StartView;
   readonly permission: PermissionChoice;
   readonly newWorktree: boolean;
   readonly setNewWorktree: (on: boolean) => void;
@@ -66,22 +69,17 @@ export interface NewSession {
   readonly send: () => Promise<void>;
 }
 
-/** The Harness's state as one sentence while nothing can start; null once one can. */
-const harnessBlocker = (choice: HarnessChoice): string | null => {
-  if (choice.load.kind === "failed") return `Couldn't check harnesses: ${choice.load.message}`;
-
-  if (choice.load.kind === "loading") return "Checking harnesses…";
-
-  return choice.harness === null ? "No harness is ready on this host" : null;
-};
-
-const sendBlocker = (host: SheetHost | null, prompt: string, choice: HarnessChoice) => {
-  if (host === null) return "Add a workspace on the Mac first";
-
-  if (!host.connected) return `${host.hostName} isn't connected`;
-
-  return harnessBlocker(choice) ?? (prompt.trim() === "" ? "" : null);
-};
+/** Why nothing can start, as one sentence; null once the view is Ready. */
+const blockerOf = (view: StartView): string | null =>
+  StartView.$match(view, {
+    NoWorkspace: () => "Add a workspace on the Mac first",
+    HostAway: ({ hostName }) => `${hostName} isn't connected`,
+    Checking: () => "Checking harnesses…",
+    CheckFailed: ({ message }) => `Couldn't check harnesses: ${message}`,
+    NotReady: () => "No harness is ready on this host",
+    Ready: () => null,
+    Starting: () => "Starting…",
+  });
 
 export const useNewSession = (input: NewSessionInput): NewSession => {
   const { hosts, api } = input;
@@ -92,10 +90,12 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const draft = useDraft(target, input.draftStore);
   const choice = useHarnessChoice(api, host);
 
-  const chosen =
-    choice.load.kind === "loaded"
-      ? (choice.load.options.find((o) => o.kind === choice.harness) ?? null)
-      : null;
+  const chosen = chosenOf({
+    host,
+    load: choice.load,
+    loadedFor: choice.loadedFor,
+    harness: choice.harness,
+  });
 
   const permission = usePermissionChoice(host, chosen, input.permissionModeStore);
   const [newWorktree, setNewWorktree] = useState(false);
@@ -117,16 +117,25 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const attachments = useAttachments(stageTarget);
   const voice = useVoiceInput({ connection, text: draft.text, onText: draft.setText });
   const staging = attachments.staging ? "Attaching files…" : null;
-  const why = sendBlocker(host, draft.text, choice) ?? staging;
+
+  const view = startViewOf({
+    host,
+    load: choice.load,
+    loadedFor: choice.loadedFor,
+    harness: choice.harness,
+    busy,
+  });
+
+  const why = blockerOf(view) ?? (draft.text.trim() === "" ? "" : staging);
   const gitRepo = workspace?.isGitRepo ?? false;
 
   const send = async () => {
-    if (why !== null || target === null || choice.harness === null) return;
+    if (!StartView.$is("Ready")(view) || why !== null || target === null) return;
 
     const choices: StartChoices = {
       sessionId,
       workspaceId: WorkspaceId.make(target.workspaceId),
-      harness: choice.harness,
+      harness: view.harness,
       model: choice.model?.id ?? null,
       effort: choice.model === null ? null : choice.effort,
       prompt: takePrompt(voice, () => draft.text),
@@ -162,6 +171,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
     recents: recentChips(hosts, target),
     draft,
     choice,
+    view,
     permission,
     newWorktree: newWorktree && gitRepo,
     setNewWorktree,

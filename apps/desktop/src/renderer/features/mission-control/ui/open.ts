@@ -1,11 +1,12 @@
 /** Carrying out a row: go to it, or with ⌘↵ open a session in Review. */
-import type { WorkspaceId } from "@polaris/protocol";
+import type { ScheduleId, WorkspaceId } from "@polaris/protocol";
 import type { ShellActions } from "../../../routes/navigation.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import type { HostView } from "../../../../shared/api.ts";
 import type { MissionItem, PlaceItem } from "../model/types.ts";
 import { PLACES, type PlaceTarget, placeById } from "../places/index.ts";
-import { HOST_PLACE, WORKSPACE_PLACE } from "./items.ts";
+import { setEditing } from "../../schedule/index.ts";
+import { HOST_PLACE, SCHEDULE_PLACE, WORKSPACE_PLACE } from "./items.ts";
 
 export type OpenActions = Pick<
   ShellActions,
@@ -16,6 +17,7 @@ export type OpenActions = Pick<
   | "openSettings"
   | "setPaletteOpen"
   | "startNewSession"
+  | "openSchedules"
 >;
 
 export interface OpenContext {
@@ -30,6 +32,20 @@ const openTarget = (target: PlaceTarget, context: OpenContext) => {
   else if (target.kind === "settings") actions.openSettings(target.section);
   else if (target.kind === "review-tab") actions.setMode("review");
   // A deep-link place carries no ids and is never listed; `routes/deepLink.ts` opens OS links.
+};
+
+/** A Schedule's row: its page, with it loaded for editing; false for any other place. */
+const openSchedule = (hostKey: string, placeId: string, context: OpenContext) => {
+  const [kind, workspaceId, scheduleId] = placeId.split(":");
+
+  if (kind !== SCHEDULE_PLACE || workspaceId === undefined || scheduleId === undefined)
+    return false;
+  // SAFETY: items.ts writes the Schedule's Workspace id and its own id after the prefix.
+  setEditing(hostKey, workspaceId, scheduleId as ScheduleId);
+  // SAFETY: as above.
+  context.actions.openSchedules(hostKey, workspaceId as WorkspaceId);
+
+  return true;
 };
 
 const openPlace = (item: PlaceItem, context: OpenContext) => {
@@ -51,6 +67,8 @@ const openPlace = (item: PlaceItem, context: OpenContext) => {
 
     return;
   }
+
+  if (item.hostKey !== null && openSchedule(item.hostKey, item.placeId, context)) return;
 
   const place = placeById(PLACES, item.placeId);
 

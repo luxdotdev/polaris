@@ -246,6 +246,7 @@ describe("walkthrough persistence and controls", () => {
           return { sequence: null };
         }),
       requestSecret: () => Effect.die("unused"),
+      verifyLeadDismissCall: () => Effect.die("unused"),
       provideSecret: () => Effect.die("unused"),
       askUser: () => Effect.die("unused"),
       subscribeHost: () => Stream.empty,

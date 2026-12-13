@@ -165,7 +165,7 @@ export const sessionControl =
         () => import("../../constellation/sweeps/visibility.ts")
       );
 
-      const { sides, hidesSession } = pairingVisibility(model.constellations, caller);
+      const { sides, hidesSession } = pairingVisibility(model, caller);
       const reviews = sides.map((side) => side.review).join(", ");
 
       if (sides.length > 0 && (input.verb === "start" || hidesSession(input.sessionId)))

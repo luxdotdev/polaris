@@ -22,7 +22,10 @@ export interface ModelsState {
   readonly steersAttachments: boolean;
   /** The account's gated access (Daybreak, CVP); unknown until the Harness answers. */
   readonly access: AccessData;
+  /** Nothing was ever listed and the last ask failed. */
   readonly error: string | null;
+  /** The newest ask failed, but an earlier answer was kept: its Models and abilities stand. */
+  readonly refreshError: string | null;
   readonly loading: boolean;
 }
 
@@ -35,13 +38,42 @@ export const NO_MODELS: ModelsState = {
   steersAttachments: false,
   access: UNKNOWN_ACCESS,
   error: null,
+  refreshError: null,
   loading: true,
 };
 
+/** A listing nobody asked for (off, or read from an empty cache): nothing, and not loading. */
+export const NOT_ASKED: ModelsState = { ...NO_MODELS, loading: false };
+
 export const listingKey = (hostKey: string, harness: HarnessKind) => `${hostKey}\u0000${harness}`;
 
-/** The latest answer per Host and Harness; a refresh replaces it for everyone reading it. */
-export const listings = createStore<Readonly<Record<string, ModelsState>>>(() => ({}));
+/** One Host and Harness's listing: its last good answer, the last failure, and whether it's asked. */
+export interface ListingEntry {
+  /** The last good answer; a failed refresh keeps it. */
+  readonly last: ModelsState | null;
+  /** The newest answer's failure; cleared by a good one. */
+  readonly error: string | null;
+  /** A request is out (the first ask, an ask again after a failure, or a refresh). */
+  readonly asking: boolean;
+}
+
+/** Each listing per Host and Harness; a refresh replaces its answer for everyone reading it. */
+export const listings = createStore<Readonly<Record<string, ListingEntry>>>(() => ({}));
+
+/** Every reader's one view of an entry: the last good answer, with a newer failure beside it. */
+export const modelsStateOf = (entry: ListingEntry | undefined): ModelsState => {
+  if (entry === undefined) return NO_MODELS;
+  const { last, error } = entry;
+
+  if (last !== null) return { ...last, error: null, refreshError: error, loading: false };
+
+  return error === null ? NO_MODELS : { ...NO_MODELS, error, loading: false };
+};
+
+const setEntry = (key: string, patch: (entry: ListingEntry) => ListingEntry) =>
+  listings.setState((s) => ({
+    [key]: patch(s[key] ?? { last: null, error: null, asking: false }),
+  }));
 
 /** The latest request per Host and Harness, answered or not. */
 const requests = new Map<string, Promise<ModelsState>>();
@@ -64,20 +96,25 @@ export const fetchModels = (hostKey: string, harness: HarnessKind, refresh: bool
     .request("harness.models", { hostKey, harness, refresh })
     .then((result): ModelsState =>
       result.ok
-        ? { ...result.value, error: null, loading: false }
+        ? { ...result.value, error: null, refreshError: null, loading: false }
         : { ...NO_MODELS, error: result.error.message, loading: false }
     );
 
   void request.then((state) => {
     // An older request answering after a refresh doesn't overwrite the newer answer.
     if (requests.get(key) !== request) return;
-    listings.setState({ [key]: state });
+    setEntry(key, (entry) =>
+      state.error === null
+        ? { last: state, error: null, asking: false }
+        : { last: entry.last, error: state.error, asking: false }
+    );
 
     // A failure is asked again the next time a picker opens or a Model is sent.
     if (state.error === null) answered.set(key, state);
     else requests.delete(key);
   });
   requests.set(key, request);
+  setEntry(key, (entry) => ({ ...entry, asking: true }));
 
   return request;
 };
@@ -98,10 +135,18 @@ export const currentListing = async (hostKey: string, harness: HarnessKind): Pro
 
   for (;;) {
     const request = fetchModels(hostKey, harness, false);
-    const state = await request;
+    await request;
     const newest = requests.get(key);
 
     // A failed newest request is dropped, so there's nothing newer to wait for.
-    if (newest === request || newest === undefined) return listingOf(state);
+    if (newest === request || newest === undefined)
+      return listingOf(modelsStateOf(listings.getState()[key]));
   }
+};
+
+/** For tests: forgets every listing, request and answer. */
+export const resetListings = () => {
+  requests.clear();
+  answered.clear();
+  listings.setState(() => ({}), true);
 };

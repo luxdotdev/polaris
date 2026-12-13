@@ -159,3 +159,24 @@ test("suggested replies state the cost once, on the fallback's model", () => {
     )
   ).toBeTruthy();
 });
+
+test("Schedule times follows Suggested replies and states its cost on the picked model", () => {
+  settingsStore.setState({
+    sessions: {
+      ...DEFAULT_SESSION_PREFS,
+      scheduleTimeReader: { harness: "claude", model: "claude-haiku-5-5", effort: null },
+    },
+  });
+  mount();
+
+  const titles = screen.getAllByRole("heading").map((h) => h.textContent ?? "");
+  const after = titles.findIndex((t) => t.startsWith("Suggested replies")) + 1;
+  const reader = within(screen.getByTestId("schedule-time-reader"));
+
+  expect(titles[after]).toStartWith("Schedule times");
+  expect(
+    reader.getByText(
+      "Polaris reads typed times like “every sunday at noon” with one small request on Haiku 5.5. Presets and saved schedules never ask a model."
+    )
+  ).toBeTruthy();
+});

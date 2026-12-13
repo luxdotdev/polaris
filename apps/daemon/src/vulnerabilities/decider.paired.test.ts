@@ -71,7 +71,8 @@ describe("a record only a sibling pair found is not there for the other pair", (
     expect(s.record(SECOND, draft("Something else", "low", "src/other.ts"), 1)).toBe("E-UNKNOWN");
     expect(s.send(SECOND, update(1))).toBe("E-UNKNOWN");
     expect(s.finish(SECOND, [1])).toBe("E-UNKNOWN");
-    expect(s.send(SECOND, merge(1, 1))).toBe("E-UNKNOWN");
+    // A running pair's merge is refused before any id is read (V-411).
+    expect(s.send(SECOND, merge(1, 1))).toBe("E-SWEEP-INDEPENDENT");
     expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1"]);
   });
 
@@ -130,8 +131,8 @@ describe("while a paired review runs, its records are the finding pair's and the
     s.record(SECOND, draft("Open redirect on sign-in", "medium", "src/api/login.ts"));
 
     expect(s.send(OPUS, merge(2, 1))).toBe("E-SWEEP-INDEPENDENT");
-    // To the pair itself the other pair's record does not exist.
-    expect(s.send(FIRST, merge(2, 1))).toBe("E-UNKNOWN");
+    // The pair gets the one answer every running pair's merge gets, seen record or not (V-411).
+    expect(s.send(FIRST, merge(2, 1))).toBe("E-SWEEP-INDEPENDENT");
     expect(s.at(1).credits).toHaveLength(1);
     expect(s.send(USER, merge(2, 1))).toBeNull();
     expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);

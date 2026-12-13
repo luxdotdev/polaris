@@ -158,6 +158,23 @@ export const docGroups: readonly DocGroup[] = [
         ],
       },
       {
+        slug: "schedules",
+        title: "Schedules",
+        description:
+          "Send a message or start an agent session at a set time, once or repeating, with no app open: make one in the Desktop App or let an agent make one.",
+        keywords: [
+          "schedule",
+          "cron",
+          "timer",
+          "repeat",
+          "recurring",
+          "at a time",
+          "time zone",
+          "grace period",
+          "schedule grant",
+        ],
+      },
+      {
         slug: "subagents",
         title: "Subagents",
         description:
