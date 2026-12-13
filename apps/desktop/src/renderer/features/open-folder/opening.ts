@@ -215,13 +215,6 @@ export interface OpeningClient {
 /** The dialog's one key: there is one ⌘O dialog. */
 const DIALOG = "dialog";
 
-const isOpened = (e: { readonly type: string }): e is Extract<OpeningEmitted, { type: "opened" }> =>
-  e.type === "opened";
-
-const isNotice = (e: {
-  readonly type: string;
-}): e is Extract<OpeningEmitted, { type: "noRepository" }> => e.type === "noRepository";
-
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 export interface Opened {
@@ -274,7 +267,7 @@ export const createOpenings = (
         : { type: "shown", token, workspaceId: null, error: shown.error }
     );
 
-    return emitted.filter(isOpened)[0] ?? null;
+    return emitted.find((e) => e.type === "opened") ?? null;
   };
 
   const open = async (client: OpeningClient, hostKey: string, path: string) => {
@@ -300,7 +293,7 @@ export const createOpenings = (
 
       if (!initialized.changed) return null;
 
-      for (const notice of initialized.emitted.filter(isNotice)) notify(notice);
+      for (const notice of initialized.emitted) if (notice.type === "noRepository") notify(notice);
     }
 
     return show(client, token, hostKey, path, "created");

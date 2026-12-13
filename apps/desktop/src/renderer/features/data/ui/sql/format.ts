@@ -97,11 +97,6 @@ export const formats = createMachineStore(formatMachine);
 
 let attempts = 0;
 
-/** formatMachine's one emitted event, as its schemas type it. */
-const isApply = (e: {
-  readonly type: string;
-}): e is { readonly type: "apply"; readonly text: string } => e.type === "apply";
-
 /**
  * Formats `text` for `key` with `run`, then `apply`s the result only if `read` (the tab's text
  * now) is still `text`. Nothing runs while one is in flight for the key.
@@ -132,7 +127,7 @@ export const formatTab = async (
   // Only a failure has something to keep; an idle tab is the initial snapshot again.
   if (snapshot.value === "idle") formats.forget(key);
 
-  for (const e of emitted) if (isApply(e)) apply(e.text);
+  for (const e of emitted) apply(e.text);
 };
 
 /** The tab's text changed: a problem shown for the old text goes. */

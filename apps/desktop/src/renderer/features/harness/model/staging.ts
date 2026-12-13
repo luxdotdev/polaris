@@ -102,10 +102,6 @@ export type StagingSnapshot = ReturnType<typeof stagingMachine.resolveState>;
 /** One machine per open card, keyed by the card; a card forgets its key when it unmounts. */
 export const stagings = createMachineStore(stagingMachine);
 
-/** The machine emits only `send`; its store types what a step emitted loosely. */
-export const isSend = (event: { readonly type: string }): event is StagingSend =>
-  event.type === "send";
-
 /** What the card shows: each staged field over the session's own. */
 export const shownOf = (staged: Staged, current: Required<Staged>): Required<Staged> => ({
   model: staged.model === undefined ? current.model : staged.model,

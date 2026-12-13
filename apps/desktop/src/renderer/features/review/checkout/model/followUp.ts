@@ -39,9 +39,6 @@ export const FollowUpEffect = Schema.Union([
 
 export type FollowUpEffect = typeof FollowUpEffect.Type;
 
-/** `step`'s emitted events come back untyped; each is read through this. */
-export const isFollowUpEffect = Schema.is(FollowUpEffect);
-
 const NOTHING: Seen = { state: "ready", head: null, during: null, updatedAt: "" };
 
 const IDLE: FollowUpContext = { after: null, token: 0, since: NOTHING, fetched: false, seen: null };
