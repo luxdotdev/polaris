@@ -4,14 +4,14 @@
  */
 import type { RiskFinding } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
+  type LayoutChangeEvent,
   type ListRenderItem,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -35,6 +35,7 @@ import {
 } from "./chrome.tsx";
 import { FilePage, type FilePageHandle } from "./FilePage.tsx";
 import { useLandscapeWhileOpen } from "./orientation.ts";
+import { pageAt, pagerGeometry } from "./pager.ts";
 import type { FileDiffScreenProps } from "./types.ts";
 
 const NO_FINDINGS: ReadonlyArray<RiskFinding> = [];
@@ -138,10 +139,6 @@ const LandscapeHeader = ({
   );
 };
 
-/** Which page a pager scrolled `x` points across shows. */
-export const pageAt = (x: number, width: number, count: number): number =>
-  Math.min(Math.max(0, Math.round(x / Math.max(1, width))), Math.max(0, count - 1));
-
 export const FileDiffScreen = ({
   files,
   index,
@@ -154,14 +151,13 @@ export const FileDiffScreen = ({
   const styles = useStyles();
   const { colours } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const layout = width > height ? "split" : "unified";
+  // The pane this screen fills, which on an unfolded Duo is one half of the window.
+  const [pane, setPane] = useState({ width: 0, height: 0 });
+  const { layout, side, pageWidth } = pagerGeometry(pane, insets);
   const palette = useMemo(() => diffPalette(colours, colourblind), [colours, colourblind]);
   const pager = useRef<FlatList<DiffFileInput>>(null);
   const current = useRef<FilePageHandle>(null);
   const shown = useRef(index);
-  const side = layout === "split" ? Math.max(insets.left, insets.right, 16) : 0;
-  const pageWidth = width - side * 2;
   const file = files[index];
 
   useLandscapeWhileOpen();
@@ -206,10 +202,18 @@ export const FileDiffScreen = ({
     [index, findings, palette, layout, pageWidth, bottomInset, actions]
   );
 
-  if (file === undefined) return <View style={styles.screen} />;
+  const measure = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+
+    setPane((was) => (was.width === width && was.height === height ? was : { width, height }));
+  };
+
+  if (file === undefined || pane.width === 0)
+    return <View style={styles.screen} onLayout={measure} />;
 
   return (
     <View
+      onLayout={measure}
       style={[
         styles.screen,
         { paddingTop: layout === "split" ? 0 : insets.top, paddingHorizontal: side },
@@ -236,7 +240,8 @@ export const FileDiffScreen = ({
         </>
       )}
       <FlatList
-        key={layout}
+        // A new pane size lays the pages out again, back on the file shown.
+        key={`${layout}:${pageWidth}`}
         ref={pager}
         data={files}
         horizontal
