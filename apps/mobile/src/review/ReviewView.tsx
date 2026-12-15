@@ -214,6 +214,7 @@ export const ReviewView = (props: ReviewViewProps) => {
         turnNumber={props.turnNumber}
         criticals={openCriticals(all).length}
         bottomInset={insets.bottom}
+        sideInsets={{ left: insets.left, right: insets.right }}
         notice={props.notice}
         onAccept={accept.accept}
         onSendBack={props.onSendBack}
