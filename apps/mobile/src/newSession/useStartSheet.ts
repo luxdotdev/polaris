@@ -33,11 +33,12 @@ export const useStartSheet = (
     label: modelLabel(harness, choice.models, choice.model),
     effort: choice.effort,
     change: { kind: "set" },
-    note: permission.note,
+    // The permission chip beside it owns the mode and its note (MR-4a).
+    note: null,
     forkTo: options.filter((o) => o.kind !== harness && o.startable),
     harnessPick: "choose",
     permission: permission.mode,
-    permissions: permission.offered,
+    permissions: [],
     error: null,
     pickModel: (model, effort) => {
       choice.setModel(model);
