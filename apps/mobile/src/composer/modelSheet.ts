@@ -259,3 +259,9 @@ export const forkCommand = (fork: {
     fork.daybreak === undefined ? command : { ...command, daybreak: fork.daybreak }
   );
 };
+
+/** Whether a tap on `model` picks it: any other Model, or the shown one when it's only a default. */
+export const tapPicks = (
+  input: { readonly model: Model | null; readonly reselect?: boolean },
+  model: Model
+): boolean => model.id !== input.model?.id || input.reselect === true;

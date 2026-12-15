@@ -9,7 +9,14 @@ import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { InstrumentSheet, SheetHeader, SheetKicker, Well } from "../sheet";
 import { useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
-import { DaybreakChoice, effortFor, ModelSection, modelSectionOf, picks } from "./modelSheet.ts";
+import {
+  DaybreakChoice,
+  effortFor,
+  ModelSection,
+  modelSectionOf,
+  picks,
+  tapPicks,
+} from "./modelSheet.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 
 const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
@@ -116,7 +123,7 @@ const Models = ({ input }: { readonly input: ModelSheetInput }) =>
             on={model.id === input.model?.id}
             disabled={locked}
             onPress={() => {
-              if (model.id !== input.model?.id) input.pickModel(model, input.effort);
+              if (tapPicks(input, model)) input.pickModel(model, input.effort);
             }}
           />
         ))}

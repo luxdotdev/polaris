@@ -51,6 +51,8 @@ export interface ModelSheetInput {
   /** The Harness's Models, in its order; empty while loading or when it won't say. */
   readonly models: ReadonlyArray<Model>;
   readonly model: Model | null;
+  /** The shown Model is only a displayed default, so a tap on it still picks it (pins it). */
+  readonly reselect?: boolean;
   /** The chip's words: the Model's name, else its id, else "Default". */
   readonly label: string;
   readonly effort: ReasoningEffort | null;

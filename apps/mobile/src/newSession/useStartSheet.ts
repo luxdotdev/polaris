@@ -6,6 +6,7 @@ import type { Capability, HarnessKind } from "@polaris/protocol";
 import { useState } from "react";
 import { daybreakChoiceOf, ModelChange } from "../composer/modelSheet.ts";
 import type { ModelSheetInput } from "../composer/useModelSheet.ts";
+import { daybreakPin } from "./startSheetPin.ts";
 import { modelLabel, shortlist } from "./harness.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
 import type { HarnessChoice } from "./useHarnessChoice.ts";
@@ -32,6 +33,7 @@ export const useStartSheet = (
     harness,
     models: choice.models,
     model: shown,
+    reselect: choice.model === null,
     label: modelLabel(harness, choice.models, choice.model),
     effort: choice.effort,
     change: ModelChange.Set(),
@@ -46,7 +48,12 @@ export const useStartSheet = (
       choice.setModel(model);
       choice.setEffort(effort);
     },
-    setDaybreak: choice.setDaybreak,
+    setDaybreak: (on) => {
+      const pin = daybreakPin({ on, chosen: choice.model, shown });
+
+      if (pin !== null) choice.setModel(pin);
+      choice.setDaybreak(on);
+    },
     pickPermission: permission.pick,
     forkOn: choice.setHarness,
   };
