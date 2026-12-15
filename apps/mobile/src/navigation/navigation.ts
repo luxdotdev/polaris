@@ -10,7 +10,7 @@ import {
 } from "expo-router";
 import { useMemo, useState } from "react";
 import { type HomeTab, routeKey, routeOfFocus, tabOfFocus } from "./href.ts";
-import { type Moves, movesOver, whileFocused } from "./moves.ts";
+import { type Moves, type ScreenMoves, movesOver, screenMoves } from "./moves.ts";
 import type { Route } from "./route.ts";
 
 export type { HomeTab, Route };
@@ -60,14 +60,9 @@ export const useNavigation = (): Navigation => {
   );
 };
 
-/** In a route's screen: wraps a late callback so it runs only while this screen is in front. */
-export const useWhileFocused = () => {
+/** In a route's screen: its Back, and its late moves, which do nothing once it was left. */
+export const useScreenMoves = (): ScreenMoves => {
   const screen = useScreen();
 
-  return useMemo(
-    () =>
-      <Args extends ReadonlyArray<unknown>>(go: (...args: Args) => void) =>
-        whileFocused(() => screen.isFocused(), go),
-    [screen]
-  );
+  return useMemo(() => screenMoves(screen, moves.back), [screen]);
 };

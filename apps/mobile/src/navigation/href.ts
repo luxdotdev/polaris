@@ -55,6 +55,57 @@ export const hrefOf = (route: Route): string => {
   }
 };
 
+/** A screen on the root stack: its route file's name and the params that file reads. */
+export interface StackScreen {
+  readonly name: string;
+  readonly params: Readonly<Record<string, string>>;
+}
+
+const given = (params: Readonly<Record<string, string | null | undefined>>) =>
+  Object.fromEntries(
+    Object.entries(params).flatMap(([name, value]) => (value == null ? [] : [[name, value]]))
+  );
+
+/** The root stack's screen for `route`, for an action that names it instead of resolving an href. */
+export const screenOf = (route: Route): StackScreen => {
+  switch (route.screen) {
+    case "tabs":
+      return { name: "(tabs)", params: {} };
+    case "thread":
+      return {
+        name: "thread/[hostId]/[sessionId]",
+        params: given({
+          hostId: route.hostId,
+          sessionId: route.sessionId,
+          rise: route.rise === true ? "1" : null,
+        }),
+      };
+    case "newSession":
+      return {
+        name: "new-session",
+        params: given({ workspaceId: route.workspaceId, hostId: route.hostId }),
+      };
+    case "constellation":
+      return {
+        name: "constellation/[hostId]/[constellationId]",
+        params: { hostId: route.hostId, constellationId: route.constellationId },
+      };
+    case "review":
+      return {
+        name: "session-review/[hostId]/[sessionId]",
+        params: given({
+          hostId: route.hostId,
+          sessionId: route.sessionId,
+          turnId: route.turnId,
+        }),
+      };
+    case "link":
+      return { name: "link", params: {} };
+    case "telemetry":
+      return { name: "telemetry", params: {} };
+  }
+};
+
 /** The router's params: one value, or several when a name repeats. */
 export type RouteParams = Readonly<Record<string, string | ReadonlyArray<string> | undefined>>;
 
