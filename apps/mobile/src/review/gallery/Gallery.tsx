@@ -154,8 +154,7 @@ const Shown = ({ part, data }: { readonly part: Part; readonly data: GalleryData
     chooseDevHomeData(data === "demo" ? "paper" : data);
   }, [data]);
 
-  if (part === "queue")
-    return <ReviewTab tabBarHeight={0} onOpen={noop} onLink={noop} onHosts={noop} />;
+  if (part === "queue") return <ReviewTab onOpen={noop} onLink={noop} onHosts={noop} />;
 
   if (part === "review") return <Review data={data} />;
 

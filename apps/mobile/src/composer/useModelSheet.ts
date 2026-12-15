@@ -13,7 +13,7 @@ import type {
   TurnId,
 } from "@polaris/protocol";
 import { useEffect, useState } from "react";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { type HarnessOption, harnessOptions } from "../newSession/harness.ts";
 import { newSessionId, type PermissionOption } from "../newSession/model.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";

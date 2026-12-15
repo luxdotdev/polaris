@@ -1,27 +1,18 @@
 /**
- * The Mobile App's shell: the Hosts (one HostConnection each), the navigation stack, the tabs
- * (Sessions, Review, Settings with Hosts) and New, and the screen on top, in the chosen theme.
+ * The Mobile App's shell around the router's screens (`src/app`, ADR 0145): the Hosts (one
+ * HostConnection each), push, the sheets and the Duo's arrangement, in the chosen theme.
  */
-import { Match } from "effect";
+import { Schema } from "effect";
+import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { StyleSheet, View } from "react-native";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { NavigationProvider, type Route, useNavigation } from "./app/navigation.tsx";
-import {
-  ConstellationRoute,
-  NewSessionRoute,
-  ReviewRoute,
-  ReviewTab,
-  ThreadRoute,
-} from "./app/routes.tsx";
-import { SwipeBack } from "./app/SwipeBack.tsx";
-import { TabBar } from "./app/TabBar.tsx";
+import { Platform, Settings, StyleSheet, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { LaunchRoute, launchHrefs } from "./navigation/href.ts";
+import { openRoute } from "./navigation/navigation.ts";
 import { DuoShell } from "./duo/DuoShell.tsx";
 import { FollowedHostsProvider } from "./home/feed/useFollowedHosts.ts";
-import { useHomeHosts } from "./home/feed/useHomeHosts.ts";
-import { HomeScreen } from "./home/HomeScreen.tsx";
 import { SharedProvider, useShared } from "./shared/SharedProvider.tsx";
 import { ComposerGallery, composerGalleryOn } from "./composer/Gallery.tsx";
 import {
@@ -29,9 +20,7 @@ import {
   constellationGalleryOn,
 } from "./constellation/ConstellationScreen/Gallery.tsx";
 import { galleryOn, RowGallery } from "./home/ui/Gallery.tsx";
-import { HorizonScreen } from "./horizon";
 import { InboxProvider } from "./inbox/index.ts";
-import { HostsScreen } from "./hosts/HostsScreen.tsx";
 import { NewSessionGallery, newSessionGalleryOn } from "./newSession/Gallery.tsx";
 import { LinkGallery, linkGalleryOn } from "./link/Gallery.tsx";
 import { LinkScreen } from "./link/LinkScreen.tsx";
@@ -45,88 +34,16 @@ import { ReviewGallery, reviewGalleryOn } from "./review/gallery/Gallery.tsx";
 import { SheetDemo, SheetHost } from "./sheet/index.tsx";
 import { CheckAlive } from "./runtime/CheckAlive.tsx";
 import { HostsProvider } from "./runtime/hosts.tsx";
-import { useReadyToReview } from "./review/index.ts";
-import { ProductTelemetryScreen, SettingsScreen } from "./settings/index.ts";
 import { ContextGallery, contextGalleryOn } from "./duo/ContextGallery.tsx";
 import { StarChartGallery, starChartGalleryOn } from "./starChart/Gallery.tsx";
 import { StatesGallery, statesGalleryOn } from "./states/index.ts";
 import { ThreadGallery, threadGalleryOn } from "./thread/ThreadGallery.tsx";
-import { useWidgetLinks } from "./widgets/useWidgetLinks.ts";
 import { WidgetSync } from "./widgets/WidgetSync.ts";
 import { SelfTraceSync } from "./selfTraces/SelfTraceSync.ts";
 import { ThemeProvider, themedStyles } from "./theme/index.ts";
 
-const TAB_BAR = 58;
-
-/** MX-C: the pill's foot sits 30pt up on a 34pt home-indicator inset, a little into it. */
-const INTO_INSET = 4;
-
-const Tabs = () => {
-  const styles = useStyles();
-  const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
-  const bottom = Math.max(insets.bottom - INTO_INSET, 20);
-  const readyCount = useReadyToReview().rows.length;
-  const noHosts = useHomeHosts().length === 0;
-  const tabBarHeight = TAB_BAR + bottom;
-  const { openHosts } = navigation;
-
-  return (
-    <View style={styles.fill}>
-      {Match.value(navigation.tab).pipe(
-        Match.when("sessions", () => (
-          <HomeScreen
-            tabBarHeight={tabBarHeight}
-            actions={{
-              openSession: (hostId, sessionId) =>
-                navigation.push({ screen: "thread", hostId, sessionId }),
-              openConstellation: (hostId, constellationId) =>
-                navigation.push({ screen: "constellation", hostId, constellationId }),
-              openHosts,
-              link: () => navigation.push({ screen: "link" }),
-            }}
-          />
-        )),
-        Match.when("review", () => (
-          <ReviewTab
-            tabBarHeight={tabBarHeight}
-            onOpen={(hostId, sessionId) =>
-              navigation.push({ screen: "review", hostId, sessionId, turnId: null })
-            }
-            onLink={() => navigation.push({ screen: "link" })}
-            onHosts={openHosts}
-          />
-        )),
-        // Hosts is a Settings sub-route, so the tab pill stays on it (MX-AD, ENG-567).
-        Match.when("settings", () =>
-          navigation.settings === "hosts" ? (
-            <HostsScreen onBack={navigation.closeHosts} />
-          ) : (
-            <HorizonScreen>
-              <SettingsScreen
-                tabBarHeight={tabBarHeight}
-                onHosts={openHosts}
-                onTelemetry={() => navigation.push({ screen: "telemetry" })}
-              />
-            </HorizonScreen>
-          )
-        ),
-        Match.exhaustive
-      )}
-      <TabBar
-        active={navigation.tab}
-        reviewCount={readyCount}
-        bottom={bottom}
-        onSelect={navigation.selectTab}
-        onNew={() => navigation.openNewSession()}
-        newDimmed={noHosts}
-      />
-    </View>
-  );
-};
-
-const Screen = () => {
-  const navigation = useNavigation();
+/** A release build has no other route to a Host, so a fresh phone links before anything else. */
+const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
   const relay = useRelay();
   const shared = useShared();
   const [first] = relay.hosts;
@@ -139,45 +56,10 @@ const Screen = () => {
     if (mustLink) setPairing(true);
   }, [mustLink]);
 
-  // A release build has no other route to a Host, so a fresh phone links first; the screen stays
-  // through "Linked this iPhone" and moves on by itself.
+  // The screen stays through "Linked this iPhone" and moves on by itself.
   if (mustLink || pairing) return <LinkScreen onLinked={() => setPairing(false)} />;
 
-  const render = (route: Route) =>
-    Match.value(route).pipe(
-      Match.discriminatorsExhaustive("screen")({
-        tabs: () => <Tabs />,
-        thread: ({ hostId, sessionId, rise }) => (
-          <ThreadRoute hostId={hostId} sessionId={sessionId} rise={rise} onBack={navigation.back} />
-        ),
-        newSession: ({ workspaceId, hostId }) => (
-          <NewSessionRoute
-            workspaceId={workspaceId}
-            {...(hostId === undefined ? {} : { hostId })}
-            onBack={navigation.back}
-          />
-        ),
-        constellation: ({ hostId, constellationId }) => (
-          <ConstellationRoute
-            hostId={hostId}
-            constellationId={constellationId}
-            onBack={navigation.back}
-          />
-        ),
-        review: ({ hostId, sessionId, turnId }) => (
-          <ReviewRoute
-            hostId={hostId}
-            sessionId={sessionId}
-            turnId={turnId}
-            onBack={navigation.back}
-          />
-        ),
-        link: () => <LinkScreen onLinked={navigation.back} onCancel={navigation.back} />,
-        telemetry: () => <ProductTelemetryScreen onBack={navigation.back} />,
-      })
-    );
-
-  return <SwipeBack layers={navigation.layers} render={render} onBack={navigation.back} />;
+  return children;
 };
 
 /** Registers for push and the Live Activity with each linked Host, and answers from both. */
@@ -189,12 +71,23 @@ const Push = () => {
   return null;
 };
 
-const Shell = () => {
-  const styles = useStyles();
-  const navigation = useNavigation();
+/** A development build's `-polarisDevRoute`: where it opens, for screenshots. */
+const useLaunchRoute = () => {
+  useEffect(() => {
+    if (!__DEV__ || Platform.OS !== "ios") return;
+    const route: unknown = Settings.get("polarisDevRoute");
 
-  useWidgetLinks(navigation.open);
-  usePushLinks(navigation.open);
+    if (!Schema.is(LaunchRoute)(route)) return;
+
+    for (const href of launchHrefs(route)) router.navigate(href);
+  }, []);
+};
+
+const Shell = ({ children }: { readonly children: ReactNode }) => {
+  const styles = useStyles();
+
+  usePushLinks(openRoute);
+  useLaunchRoute();
 
   if (galleryOn()) return <RowGallery />;
 
@@ -264,7 +157,7 @@ const Shell = () => {
       <InboxProvider>
         <View style={styles.fill}>
           <DuoShell>
-            <Screen />
+            <LinkFirst>{children}</LinkFirst>
           </DuoShell>
           {__DEV__ ? <SheetDemo /> : null}
           {__DEV__ ? <AcceptDemo /> : null}
@@ -274,7 +167,8 @@ const Shell = () => {
   );
 };
 
-export const App = () => {
+/** Everything around the router's screens; `children` is the root layout's stack. */
+export const App = ({ children }: { readonly children: ReactNode }) => {
   useEffect(() => {
     if (!__DEV__) return;
     void runSelfCheck().then((results) => {
@@ -302,9 +196,7 @@ export const App = () => {
                     <SelfTraceSync />
                     <CheckAlive />
                     <Push />
-                    <NavigationProvider>
-                      <Shell />
-                    </NavigationProvider>
+                    <Shell>{children}</Shell>
                   </FollowedHostsProvider>
                 </SharedProvider>
               </AccountsProvider>

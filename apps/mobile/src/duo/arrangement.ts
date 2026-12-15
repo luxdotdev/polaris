@@ -3,7 +3,7 @@
  * never changes with the posture: folding, half-folding and unfolding only rearrange it, so the
  * focus stays where it was. Pure.
  */
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 import type { Posture, Rect } from "./posture.ts";
 
 export type Arrangement =

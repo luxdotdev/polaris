@@ -99,6 +99,18 @@ export const UnreachablePanel = ({
   return <StatePanel {...panel} reconnecting="Polaris keeps trying" />;
 };
 
+/** Sessions' search found nothing: a well on the ground, as Home's other quiet empties. */
+export const NoMatches = () => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.empty}>
+      <Text style={styles.title}>No matches</Text>
+      <Text style={styles.body}>No agent session's title, workspace or host has that.</Text>
+    </View>
+  );
+};
+
 export const EmptyHome = ({
   empty,
   unreachable,

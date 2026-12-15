@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 import { arrangementOf, composerMinHeight } from "./arrangement.ts";
 import { FOLDED, type Posture } from "./posture.ts";
 

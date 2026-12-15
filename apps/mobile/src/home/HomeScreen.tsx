@@ -45,6 +45,7 @@ import {
   pageIndex,
 } from "./model/hero.ts";
 import { buildHome, type HomeRow, type SessionRow as Row, unreachableOf } from "./model/home.ts";
+import { searchHome } from "./model/search.ts";
 import {
   constellationsOnScreen,
   type HomeSection,
@@ -53,7 +54,7 @@ import {
 } from "./model/sections.ts";
 import { useConstellationProgress } from "./ui/constellationProgress.ts";
 import { DevDataToggle } from "./ui/DevDataToggle.tsx";
-import { EmptyHome, raisesHorizon } from "./ui/EmptyHome.tsx";
+import { EmptyHome, NoMatches, raisesHorizon } from "./ui/EmptyHome.tsx";
 import { NeedsYouStar } from "./ui/glyphs.tsx";
 import { Header } from "./ui/Header.tsx";
 import { NeedsYouCard, titleOf } from "./ui/NeedsYouCard.tsx";
@@ -81,6 +82,8 @@ const useStyles = themedStyles((c) => ({
   screen: { flex: 1 },
   list: { flex: 1 },
   content: { paddingHorizontal: 10 },
+  // The head spans the screen; the list pads its rows by 10.
+  head: { marginHorizontal: -10 },
   sectionHead: { paddingTop: 16, paddingBottom: 8, paddingHorizontal: 8 },
   gap: { height: 6 },
   navigated: { gap: 6 },
@@ -431,12 +434,16 @@ const Gap = () => <View style={useStyles().gap} />;
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 1 } as const;
 
+/** How far above the foot the development data toggle sits, clear of the system tab bar. */
+const DEV_TOGGLE_BOTTOM = 64;
+
 export const HomeScreen = ({
   actions,
-  tabBarHeight,
+  search = "",
 }: {
   readonly actions: HomeActions;
-  readonly tabBarHeight: number;
+  /** What the header's search field holds: the rows are narrowed to it. */
+  readonly search?: string;
 }) => {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -446,7 +453,8 @@ export const HomeScreen = ({
   const onMenu = useMenuActions();
   const inbox = useInbox();
 
-  const home = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
+  const all = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
+  const { home, noMatches } = useMemo(() => searchHome(all, search), [all, search]);
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
 
   const hero: HeroActions = {
@@ -467,20 +475,13 @@ export const HomeScreen = ({
 
   return (
     <HorizonScreen foot={!raisesHorizon(home.empty)}>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <Header
-          home={home}
-          selected={workspace}
-          onSelect={setWorkspace}
-          onHosts={actions.openHosts}
-          onInbox={inbox.open}
-        />
+      <View style={styles.screen}>
+        {/* The first scroll view under the screen: the large title collapses as it moves. */}
         <SectionList<HomeRow, HomeSection>
           style={styles.list}
-          contentContainerStyle={[
-            styles.content,
-            { paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 16) },
-          ]}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={[styles.content, { paddingBottom: HORIZON_INSET }]}
           sections={home.empty === null ? sections : []}
           keyExtractor={(row) => row.key}
           stickySectionHeadersEnabled={false}
@@ -489,12 +490,27 @@ export const HomeScreen = ({
           viewabilityConfig={VIEWABILITY}
           onViewableItemsChanged={onViewable}
           ListHeaderComponent={
-            home.sections.needsYou.length > 0 ? (
-              <NeedsYouHero rows={home.sections.needsYou} actions={hero} />
-            ) : undefined
+            <>
+              <View style={styles.head}>
+                <Header
+                  home={all}
+                  selected={workspace}
+                  onSelect={setWorkspace}
+                  onHosts={actions.openHosts}
+                  onInbox={inbox.open}
+                />
+              </View>
+              {home.sections.needsYou.length > 0 ? (
+                <NeedsYouHero rows={home.sections.needsYou} actions={hero} />
+              ) : null}
+            </>
           }
           ListEmptyComponent={
-            home.empty === null ? undefined : (
+            home.empty === null ? (
+              noMatches ? (
+                <NoMatches />
+              ) : undefined
+            ) : (
               <EmptyHome
                 empty={home.empty}
                 unreachable={unreachable}
@@ -520,7 +536,7 @@ export const HomeScreen = ({
           )}
         />
       </View>
-      <DevDataToggle bottom={tabBarHeight + 8} />
+      <DevDataToggle bottom={insets.bottom + DEV_TOGGLE_BOTTOM} />
     </HorizonScreen>
   );
 };

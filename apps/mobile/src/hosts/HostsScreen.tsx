@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BackBar } from "../app/BackBar.tsx";
+import { BackBar } from "../navigation/BackBar.tsx";
 import { type FollowedHostState, useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../horizon";
 import { LINK_ANOTHER_COPY, ScanSheet } from "../link/ScanSheet.tsx";

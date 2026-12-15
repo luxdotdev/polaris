@@ -4,7 +4,7 @@
  */
 import { ApprovalDecision, Command, CommandId, RequestId, SessionId } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 
 export const PushAction = {
   approve: "polaris.approve",
