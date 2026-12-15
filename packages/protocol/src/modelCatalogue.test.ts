@@ -5,6 +5,7 @@ import {
   canonicalModelId,
   isCatalogueModel,
   MODEL_CATALOGUE,
+  RETIRED_MODEL_IDS,
 } from "./modelCatalogue.ts";
 
 describe("MODEL_CATALOGUE and canonicalModelId", () => {
@@ -66,5 +67,13 @@ describe("MODEL_CATALOGUE and canonicalModelId", () => {
 
     for (const id of ["custom-finetune", "claude-unknown", ""])
       expect(isCatalogueModel(id)).toBe(false);
+  });
+
+  test("the retired Daybreak ids are offered by no Harness but still known for past Usage", () => {
+    for (const id of RETIRED_MODEL_IDS) {
+      for (const models of Object.values(MODEL_CATALOGUE)) expect(models).not.toContain(id);
+      expect(CATALOGUE_MODELS).toContain(id);
+      expect(isCatalogueModel(id)).toBe(true);
+    }
   });
 });
