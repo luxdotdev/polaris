@@ -14,7 +14,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { HORIZON_INSET } from "../horizon";
 import { useMotionPreference, useTheme } from "../theme";
@@ -154,15 +153,12 @@ const chooseNotifications = (on: boolean) =>
   );
 
 export const SettingsScreen = ({
-  tabBarHeight,
   onHosts,
   onTelemetry,
 }: {
-  readonly tabBarHeight: number;
   readonly onHosts: () => void;
   readonly onTelemetry: () => void;
 }) => {
-  const insets = useSafeAreaInsets();
   const { colours } = useTheme();
   const { motion, setMotion } = useMotionPreference();
   const constellations = useConstellationNotifications();
@@ -182,21 +178,13 @@ export const SettingsScreen = ({
   const panel = { backgroundColor: colours.panel, borderColor: colours.hairline };
 
   return (
+    // The first scroll view under the screen: the system's large title collapses as it moves.
     <ScrollView
-      style={[styles.fill, { marginTop: insets.top }]}
-      contentContainerStyle={{
-        paddingTop: 6,
-        paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 24),
-      }}
+      style={styles.fill}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.content}
     >
-      <View style={styles.titleRow}>
-        <Text
-          style={[styles.large, { color: colours.textStrong }]}
-          accessibilityRole="header"
-          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-        >
-          Settings
-        </Text>
+      <View style={styles.badgeRow}>
         <InboxBadge />
       </View>
       <View style={styles.panels}>
@@ -245,13 +233,9 @@ export const SettingsScreen = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    paddingRight: 16,
-  },
-  large: { ...mobileType.largeTitle, flexShrink: 1, paddingHorizontal: 16, paddingBottom: 14 },
+  content: { paddingTop: 2, paddingBottom: HORIZON_INSET },
+  // Empty, and so no height, while nothing needs you.
+  badgeRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 16 },
   panels: { paddingHorizontal: 10, gap: 10 },
   panel: { borderRadius: 22, borderWidth: 1 },
   appearance: { gap: 12, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 16 },

@@ -1,7 +1,8 @@
 import "./src/sodium/webCrypto.ts";
 import { Predicate } from "effect";
 import { registerRootComponent } from "expo";
-import { App } from "./src/App.tsx";
+// The router's root over `src/app` (ADR 0145); `src/app/_layout.tsx` draws the app's shell.
+import { App } from "expo-router/build/qualified-entry";
 import { celestialPreviewRoot } from "./src/celestial/dev.tsx";
 import { diffPreviewRoot } from "./src/diff/dev.tsx";
 import { diffBenchRoot } from "./src/review/dev.tsx";

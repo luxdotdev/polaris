@@ -1,6 +1,6 @@
 /**
- * The review queue's head (Paper MX-K): the large title with the needs you badge and hosts pill,
- * "1 critical · 4 turns to review", and workspace chips.
+ * The review queue's head (Paper MX-K) under the system's large title (ADR 0145): "1 critical ·
+ * 4 turns to review" beside the needs you badge and hosts pill, and workspace chips.
  */
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -86,19 +86,12 @@ export const QueueHeader = ({
   return (
     <View style={styles.header}>
       <View style={styles.titleRow}>
-        <Text
-          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-          style={styles.title}
-          accessibilityRole="header"
-        >
-          Review
-        </Text>
+        {queue === null || queue.total === 0 ? null : <Summary queue={queue} />}
         <View style={styles.pills}>
           <InboxBadge />
           {hostCount > 0 ? <HostsPill count={hostCount} onPress={onHosts} /> : null}
         </View>
       </View>
-      {queue === null || queue.total === 0 ? null : <Summary queue={queue} />}
       {workspaces.length > 1 ? (
         <ScrollView
           horizontal
@@ -128,18 +121,23 @@ export const QueueHeader = ({
 };
 
 const useStyles = themedStyles((c) => ({
-  header: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 14, gap: 8 },
+  header: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14, gap: 10 },
   titleRow: {
-    minHeight: 41,
+    minHeight: 32,
     flexDirection: "row",
     flexWrap: "wrap",
     rowGap: 8,
+    columnGap: 12,
     alignItems: "center",
     justifyContent: "space-between",
   },
-  title: { ...mobileType.largeTitle, color: c.textStrong },
-  pills: { flexDirection: "row", gap: 8 },
-  summary: { ...mobileType.callout, lineHeight: 20, fontVariant: ["tabular-nums"] },
+  pills: { flexDirection: "row", gap: 8, marginLeft: "auto" },
+  summary: {
+    ...mobileType.callout,
+    lineHeight: 20,
+    fontVariant: ["tabular-nums"],
+    flexShrink: 1,
+  },
   critical: { fontWeight: mobileWeight.medium, color: c.severityCriticalText },
   rest: { color: c.textSubtle },
   chipsScroll: { marginHorizontal: -16 },

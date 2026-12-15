@@ -62,7 +62,8 @@
         {
           "initialOrientation": "PORTRAIT_UP"
         }
-      ]
+      ],
+      "expo-router"
     ]
   }
 }

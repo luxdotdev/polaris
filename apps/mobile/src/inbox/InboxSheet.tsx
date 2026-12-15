@@ -5,7 +5,7 @@
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import type { SessionRow } from "../home/model/home.ts";
 import { NeedsYouStar } from "../home/ui/glyphs.tsx";
 import { NeedsYouCard } from "../home/ui/NeedsYouCard.tsx";

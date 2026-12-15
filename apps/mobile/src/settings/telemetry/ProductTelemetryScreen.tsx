@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BackBar } from "../../app/BackBar.tsx";
+import { BackBar } from "../../navigation/BackBar.tsx";
 import { useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../../horizon";
 import { themedStyles, useTheme } from "../../theme/index.ts";

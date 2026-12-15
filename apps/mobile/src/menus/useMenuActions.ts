@@ -6,7 +6,7 @@ import { Command, SessionId } from "@polaris/protocol";
 import { Effect, Match } from "effect";
 import { useCallback } from "react";
 import { Alert } from "react-native";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { newCommandId } from "../home/model/respond.ts";
 import { NotConnected } from "../runtime/hostConnection.ts";

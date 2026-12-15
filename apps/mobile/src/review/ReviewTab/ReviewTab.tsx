@@ -7,7 +7,6 @@
 import { Match } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, SectionList, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettledHosts } from "../../home/feed/settled.ts";
 import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
@@ -111,15 +110,13 @@ const Empty = ({
   );
 
 export interface ReviewTabProps {
-  readonly tabBarHeight: number;
   readonly onOpen: (hostId: string, sessionId: string) => void;
   readonly onLink: () => void;
   readonly onHosts: () => void;
 }
 
-export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabProps) => {
+export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const { hosts, ready } = useReady();
   const now = useNow();
   const onMenu = useMenuActions();
@@ -154,29 +151,35 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
 
   const lanes = useMemo(() => queueLanes(queue), [queue]);
 
+  const head = (
+    <QueueHeader
+      queue={ready.empty === null ? queue : null}
+      hostCount={hosts.length}
+      workspaces={workspaces}
+      selected={shown}
+      onSelect={setWorkspace}
+      onHosts={onHosts}
+    />
+  );
+
   return (
     <HorizonScreen foot={ready.empty === null}>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        {dev === null ? read.loaders : null}
-        <QueueHeader
-          queue={ready.empty === null ? queue : null}
-          hostCount={hosts.length}
-          workspaces={workspaces}
-          selected={shown}
-          onSelect={setWorkspace}
-          onHosts={onHosts}
-        />
+      <View style={styles.screen}>
+        {/* The first scroll view under the screen: the large title collapses as it moves. */}
         {ready.empty === null ? (
           // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
           <SectionList<QueueItem, QueueLane>
             style={styles.list}
-            contentContainerStyle={[
-              styles.content,
-              { paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 16) },
-            ]}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={[styles.content, { paddingBottom: HORIZON_INSET }]}
             sections={lanes}
             keyExtractor={keyOfItem}
-            ListHeaderComponent={<ReviewHero pages={queue.pages} actions={actions} />}
+            ListHeaderComponent={
+              <>
+                <View style={styles.head}>{head}</View>
+                <ReviewHero pages={queue.pages} actions={actions} />
+              </>
+            }
             renderSectionHeader={({ section }) => (
               <View style={laneStyle}>
                 <LaneHead label={section.label} />
@@ -198,11 +201,14 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
         ) : (
           <ScrollView
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: tabBarHeight + 16 }}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.emptyContent}
           >
+            {head}
             <Empty empty={ready.empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
           </ScrollView>
         )}
+        {dev === null ? read.loaders : null}
       </View>
     </HorizonScreen>
   );
@@ -221,4 +227,7 @@ const useStyles = themedStyles(() => ({
   screen: { flex: 1 },
   list: { flex: 1 },
   content: { paddingHorizontal: 10 },
+  // The head spans the screen; the list pads its wells by 10.
+  head: { marginHorizontal: -10 },
+  emptyContent: { paddingBottom: 16 },
 }));
