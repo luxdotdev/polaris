@@ -57,8 +57,24 @@ them. An approval whose command runs past four lines is answered in the agent se
 inline. `scripts/home.daemon.slow.test.ts` approves, denies and answers against a real Daemon.
 `src/hosts/` is Paper M7: each Host's Connection State and route, read only.
 
-The shell is `src/App.tsx` with `src/app/` (navigation, tab bar, back bar). `src/app/routes.tsx`
-holds the routes for the thread, Review, New agent session and Link screens.
+## Navigation
+
+Expo Router (ADR 0145): `src/app/` holds only route files, and every file there is a route.
+
+- **Routes.** `_layout.tsx` is a native stack inside the shell (`src/App.tsx`: the providers, the
+  sheets, `DuoShell`, the Link-first gate of a release build). Its first screen is `(tabs)`, the
+  system tab bar (`NativeTabs`): Sessions, Review and Settings, each its own stack under a large
+  title (`src/navigation/TabStack.tsx`), with Hosts on the Settings tab's stack so the tab bar
+  stays. The thread, New agent session, the constellation, a Turn's review, Link and Product
+  telemetry are pushed over the tabs and keep their own headers for now. Sessions has the system's
+  search and the New agent session button in its header.
+- **The adapter.** Screens still push a `Route` (`src/navigation/route.ts`). `href.ts` turns a
+  Route into its path and the router's focused segments back into the Route on top, which
+  `useNavigation` (`navigation.ts`) hands to `DuoShell` and the inbox. Both are pure and tested.
+- **Links.** `src/app/+native-intent.ts` maps the widgets' links (`intent.ts`); a notification's
+  tap goes through `usePushLinks`. Both land on Sessions with the route on top.
+- **Entry.** `index.ts` registers the router's root, or a development preview root.
+- `-polarisDevRoute hosts|review|settings|telemetry` opens a development build there.
 
 ## Long-press menus
 
@@ -129,7 +145,7 @@ devDependency, its config plugin only) adds to the Xcode project at prebuild.
   lists a needs you push newer than the snapshot's `writtenAt` until the app writes again.
   `refreshWidgets()` in `src/widgets/WidgetSync.ts` reloads them from JavaScript after a wake.
 - **Links.** `polaris://home` opens Home; `polaris://session/<hostId>/<sessionId>` opens the
-  agent session (`src/widgets/links.ts`, handled by `useWidgetLinks`). W2's rows each link to
+  agent session (`src/widgets/links.ts`, handled by `src/app/+native-intent.ts`). W2's rows each link to
   their agent session, the rest of the widget to Home; W1 opens Home.
 - **Checks.** `scripts/widgets.swift.slow.test.ts` compiles `Snapshot.swift` with `swiftc` and feeds
   it the app's real snapshot, so the Swift reader, its merge of pushes, its ages and its links

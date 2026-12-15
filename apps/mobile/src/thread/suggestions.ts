@@ -5,7 +5,7 @@
  * "Open review" once the latest Turn finished.
  */
 import type { RiskFinding, SessionState, TurnStatus } from "@polaris/protocol";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 
 export type Suggestion =
   | { readonly kind: "fix"; readonly label: string; readonly finding: RiskFinding }

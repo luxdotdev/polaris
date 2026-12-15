@@ -17,7 +17,7 @@ import {
   View,
 } from "react-native";
 import { PaneSafeArea } from "../duo/PaneSafeArea.tsx";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { TelemetryNotice } from "../settings/telemetry/TelemetryNotice.tsx";
 import { Celestial, sessionCelestial } from "../celestial";
 import { useAttachments } from "../composer/useAttachments.ts";

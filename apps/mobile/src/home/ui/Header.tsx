@@ -1,6 +1,6 @@
 /**
- * Home's head (MX-C): the large title, the needs you badge and hosts pill, the summary in
- * tabular numerals, and workspace chips as panels on the ground.
+ * Home's head (MX-C) under the system's large title (ADR 0145): the summary in tabular numerals
+ * beside the needs you badge and hosts pill, and workspace chips as panels on the ground.
  */
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -12,17 +12,17 @@ import { NeedsYouBadge } from "./NeedsYouBadge.tsx";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 
 const useStyles = themedStyles((c) => ({
-  header: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 14, gap: 8 },
+  header: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14, gap: 10 },
   titleRow: {
-    minHeight: 41,
+    minHeight: 32,
     flexDirection: "row",
     flexWrap: "wrap",
     rowGap: 8,
+    columnGap: 12,
     alignItems: "center",
     justifyContent: "space-between",
   },
-  title: { ...mobileType.largeTitle, color: c.textStrong },
-  pills: { flexDirection: "row", gap: 8 },
+  pills: { flexDirection: "row", gap: 8, marginLeft: "auto" },
   pill: {
     minHeight: 32,
     flexDirection: "row",
@@ -36,7 +36,12 @@ const useStyles = themedStyles((c) => ({
   },
   pillDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.textFaint },
   pillLabel: { ...mobileType.subhead, fontWeight: mobileWeight.medium, color: c.textDefault },
-  summary: { ...mobileType.callout, lineHeight: 20, fontVariant: ["tabular-nums"] },
+  summary: {
+    ...mobileType.callout,
+    lineHeight: 20,
+    fontVariant: ["tabular-nums"],
+    flexShrink: 1,
+  },
   needsYou: { fontWeight: mobileWeight.medium, color: c.needsYouText },
   rest: { color: c.textSubtle },
   chipsScroll: { marginHorizontal: -16 },
@@ -200,19 +205,12 @@ export const Header = ({
   return (
     <View style={styles.header}>
       <View style={styles.titleRow}>
-        <Text
-          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-          style={styles.title}
-          accessibilityRole="header"
-        >
-          Sessions
-        </Text>
+        {home.hostCount > 0 ? <Summary home={home} /> : null}
         <View style={styles.pills}>
           <NeedsYouBadge count={home.needsYou} onPress={onInbox} />
           {home.hostCount > 0 ? <HostsPill count={home.hostCount} onPress={onHosts} /> : null}
         </View>
       </View>
-      {home.hostCount > 0 ? <Summary home={home} /> : null}
       {home.workspaceCount > 0 ? (
         <Chips home={home} selected={selected} onSelect={onSelect} />
       ) : null}

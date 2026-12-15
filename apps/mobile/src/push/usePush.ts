@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { PolarisPush } from "../../modules/polaris-push/index.ts";
 import { useHosts } from "../runtime/hosts.tsx";
 import { refreshWidgets } from "../widgets/WidgetSync.ts";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 import { answerOf, PUSH_CATEGORIES, routeOf } from "./answer.ts";
 import { answerHost, deliverAnswer, unsentNotice } from "./deliver.ts";
 import { useConstellationNotifications } from "./constellations.ts";
@@ -191,7 +191,7 @@ export const usePush = (
   useRegistrations(identity, linked);
 };
 
-/** Mount under NavigationProvider: tapping a notification opens its session or Constellation. */
+/** Mount under the router's root: tapping a notification opens its session or Constellation. */
 export const usePushLinks = (open: (route: Route) => void) => {
   useEffect(() => {
     const follow = (response: Notifications.NotificationResponse | null) => {

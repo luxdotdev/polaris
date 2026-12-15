@@ -22,7 +22,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
 import { type Arrangement, arrangementOf, composerMinHeight } from "./arrangement.ts";

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import type { Hinge } from "expo-hinge";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 import { arrangementOf } from "./arrangement.ts";
 import {
   devReport,

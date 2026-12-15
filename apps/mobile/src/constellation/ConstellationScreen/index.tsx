@@ -8,7 +8,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutAnimation, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useNavigation } from "../../app/navigation.tsx";
+import { useNavigation } from "../../navigation/navigation.ts";
 import { shortHostName } from "../../home/model/format.ts";
 import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
 import { useHost, useHostStatus } from "../../runtime/hosts.tsx";

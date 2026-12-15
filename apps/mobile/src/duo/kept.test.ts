@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 import { chosen, claimKey, typed, type Unsent, unsentFor } from "../constellation/unsent.ts";
 import { arrangementOf } from "./arrangement.ts";
 import { constellationKey, keptStore, type LeadInput, leadComposing, taskKey } from "./kept.ts";

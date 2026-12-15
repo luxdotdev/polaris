@@ -1251,10 +1251,6 @@
     "apps/mobile/src/App.tsx": {
       "react/set-state-in-effect": 1
     },
-    "apps/mobile/src/app/SwipeBack.tsx": {
-      "react-hooks/exhaustive-deps": 1,
-      "react/refs": 8
-    },
     "apps/mobile/src/composer/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
