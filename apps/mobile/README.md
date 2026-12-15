@@ -254,14 +254,24 @@ Home opens Review (the `review` route) from a session row that reads "Ready to r
 
 ## iPhone Duo
 
-`modules/polaris-hinge` is a Swift Expo module over iOS 27.1's hinge API. It adds a
-`UIHingeInteraction` to the key window (status and angle) and reads the window's `division`
-reserved regions (the 40pt fold). It reports both as JSON, and `src/duo/posture.ts` parses that
-into a posture:
+The Duo is laid out from the window's metrics, not its hinge (ADR 0146). `modules/polaris-hinge`
+is a Swift Expo view (`PolarisLayoutMetricsView`, adapted from T3 Code) that `DuoShell` stretches
+over the window: on every layout, safe-area and trait change it reports the window's size,
+horizontal size class, safe area, vertical bar edge and its `division` and `occlusion` reserved
+regions (the 40pt fold), and whether the device has a hinge (sticky; 0.25 s of silence means none).
+The first screen waits for the first report, at most 1 s. `src/duo/posture.ts` turns it into a
+posture, with `expo-hinge`'s status only to tell a half fold:
 
-- **Folded:** a closed hinge, no division, or before iOS 27.1. The iPhone app is unchanged.
-- **Unfolded:** two halves either side of the division.
-- **Half-folded:** partly open over a horizontal fold, a top half and a bottom half.
+- **Two panes (unfolded):** a regular-width window with at least 600pt of usable width. The first
+  pane ends at the fold; unfolded in portrait the Duo reports no fold, so the halves meet in the
+  middle. Any window that wide gets them, a Duo with a silent hinge included.
+- **Half-folded:** `partiallyOpen` over a lying fold: a top half and a bottom half.
+- **Single:** anything else, such as the compact cover display. The iPhone app is unchanged.
+
+A window with a hinge turns with the device (`src/duo/orientation.ts` unlocks
+`expo-screen-orientation`); every other iPhone stays portrait. Each pane gets the safe-area insets of
+the window edges it touches, and the thread reads them from context (`PaneSafeArea`), so landscape
+keeps it clear of the side bar.
 
 `DuoShell` (`src/duo/`) keeps the screen on top mounted in one place and only moves it, so
 folding never navigates and the focus stays put. `arrangement.ts` decides what it draws:
@@ -276,7 +286,9 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
 - **D8:** half-folded Home is the monitor: sky, time and stars above the fold, and needs you as
   56pt targets below it, dimmed from 22:00 to 6:00. "Reply…" opens that session as the laptop.
 
-`__DEV__` builds log each report as `POLARIS_POSTURE {json}`.
+`__DEV__` builds log each report as `POLARIS_POSTURE {"posture":…,"metrics":…,"hinge":…}`.
+`-polarisDevPosture unfolded|halfFolded` fakes the metrics and hinge on a simulator without them; the
+iPhone Duo simulator (Xcode 27.1+) reports the real ones.
 
 ## Push
 

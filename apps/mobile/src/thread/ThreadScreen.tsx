@@ -16,7 +16,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { PaneSafeArea } from "../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../app/navigation.tsx";
 import { TelemetryNotice } from "../settings/telemetry/TelemetryNotice.tsx";
 import { Celestial, sessionCelestial } from "../celestial";
@@ -486,7 +486,7 @@ export const ThreadScreen = ({
   };
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
+    <PaneSafeArea style={styles.screen}>
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
         {header ?? (
           <Header
@@ -647,7 +647,7 @@ export const ThreadScreen = ({
           harness={session.harness}
         />
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </PaneSafeArea>
   );
 };
 
@@ -717,7 +717,7 @@ const Missing = ({
   const styles = useStyles();
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <PaneSafeArea style={styles.screen}>
       {header ?? (
         <Header
           title=""
@@ -729,7 +729,7 @@ const Missing = ({
       )}
       {belowHeader}
       <Text style={styles.missing}>{text}</Text>
-    </SafeAreaView>
+    </PaneSafeArea>
   );
 };
 

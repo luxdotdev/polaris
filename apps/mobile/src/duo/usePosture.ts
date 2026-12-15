@@ -1,25 +1,15 @@
 /**
- * The posture as React state, from `modules/polaris-hinge`: its first answer, then each change,
- * each a JSON report parsed here. Off a Duo, off iOS 27.1, or in older builds, it stays folded.
- * A development build launched with `-polarisDevPosture unfolded|halfFolded` fakes the hinge.
+ * The posture as React state, laid out from the window's metrics (ADR 0146), with `expo-hinge`'s
+ * status only to tell a half fold. Until the first metrics arrive, or 1 s passes, it is not
+ * ready. A development build launched with `-polarisDevPosture unfolded|halfFolded` fakes both.
  */
 import { Schema } from "effect";
-import { type NativeModule, requireOptionalNativeModule } from "expo";
+import { useHinge } from "expo-hinge";
 import { useEffect, useMemo, useState } from "react";
 import { Platform, Settings, useWindowDimensions } from "react-native";
-import { DevPosture, devReport, FOLDED, type Posture, postureOf, readReport } from "./posture.ts";
-
-interface PostureEvent {
-  readonly json: string;
-}
-
-declare class PolarisHingeModule extends NativeModule<{
-  onPosture: (event: PostureEvent) => void;
-}> {
-  current(): Promise<string>;
-}
-
-const native = requireOptionalNativeModule<PolarisHingeModule>("PolarisHinge");
+import { FIRST_METRICS_TIMEOUT_MS, metricsObservable } from "./layoutMetrics.tsx";
+import { restOrientation } from "./orientation.ts";
+import { DevPosture, devReport, type LayoutMetrics, type Posture, postureOf } from "./posture.ts";
 
 const launched = (): DevPosture | null => {
   if (!__DEV__ || Platform.OS !== "ios") return null;
@@ -30,34 +20,58 @@ const launched = (): DevPosture | null => {
 
 const DEV_POSTURE = launched();
 
-export const usePosture = (): Posture => {
-  const [posture, setPosture] = useState<Posture>(FOLDED);
-  const { width, height } = useWindowDimensions();
+export interface PostureState {
+  readonly posture: Posture;
+  /** False while the first screen waits for the first metrics. */
+  readonly ready: boolean;
+  /** Feeds `LayoutMetricsObserver`'s reports in. */
+  readonly observe: (metrics: LayoutMetrics) => void;
+}
 
-  const forced = useMemo(
-    () => (DEV_POSTURE === null ? null : postureOf(devReport(DEV_POSTURE, { width, height }))),
-    [width, height]
-  );
+const useFirstMetricsDeadline = (waiting: boolean) => {
+  const [expired, setExpired] = useState(!metricsObservable);
 
   useEffect(() => {
-    if (native === null || DEV_POSTURE !== null) return;
-    let gone = false;
+    if (!waiting) return;
+    const timeout = setTimeout(() => setExpired(true), FIRST_METRICS_TIMEOUT_MS);
 
-    const take = (json: string) => {
-      if (__DEV__) console.log(`POLARIS_POSTURE ${json}`);
+    return () => clearTimeout(timeout);
+  }, [waiting]);
 
-      if (!gone) setPosture(postureOf(readReport(json)));
-    };
+  return expired;
+};
 
-    const subscription = native.addListener("onPosture", (event) => take(event.json));
+export const usePosture = (): PostureState => {
+  const [metrics, setMetrics] = useState<LayoutMetrics | null>(null);
+  const hinge = useHinge();
+  const { width, height } = useWindowDimensions();
+  const expired = useFirstMetricsDeadline(metrics === null && DEV_POSTURE === null);
 
-    void native.current().then(take, () => undefined);
+  const posture = useMemo(() => {
+    if (DEV_POSTURE !== null) {
+      const dev = devReport(DEV_POSTURE, { width, height });
 
-    return () => {
-      gone = true;
-      subscription.remove();
-    };
-  }, []);
+      return postureOf(dev.metrics, dev.hinge);
+    }
 
-  return forced ?? posture;
+    return postureOf(metrics, hinge);
+  }, [metrics, hinge, width, height]);
+
+  useEffect(() => {
+    if (__DEV__ && metrics !== null)
+      console.log(`POLARIS_POSTURE ${JSON.stringify({ posture: posture.kind, metrics, hinge })}`);
+  }, [metrics, hinge, posture.kind]);
+
+  const hasHinge = metrics?.hasHinge === true;
+
+  // A window with a hinge turns with the device; every other iPhone stays portrait.
+  useEffect(() => {
+    if (hasHinge) restOrientation();
+  }, [hasHinge]);
+
+  return {
+    posture,
+    ready: DEV_POSTURE !== null || metrics !== null || expired,
+    observe: setMetrics,
+  };
 };

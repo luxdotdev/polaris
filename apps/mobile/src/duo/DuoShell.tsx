@@ -29,8 +29,9 @@ import { type Arrangement, arrangementOf, composerMinHeight } from "./arrangemen
 import { ConstellationSpan } from "./ConstellationSpan.tsx";
 import { ContextPane } from "./ContextPane.tsx";
 import { Monitor } from "./Monitor.tsx";
-import type { Rect } from "./posture.ts";
+import type { Posture, Rect } from "./posture.ts";
 import { edgeInsets } from "./edges.ts";
+import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
 import { usePosture } from "./usePosture.ts";
 
@@ -82,7 +83,12 @@ const SecondHalf = ({ rect, children }: { readonly rect: Rect; readonly children
       style={[
         placed(rect),
         styles.second,
-        { paddingTop: edges.top, paddingRight: edges.right, paddingBottom: edges.bottom },
+        {
+          paddingTop: edges.top,
+          paddingRight: edges.right,
+          paddingBottom: edges.bottom,
+          paddingLeft: edges.left,
+        },
       ]}
     >
       {children}
@@ -140,10 +146,16 @@ const Aside = () => {
   );
 };
 
-export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
+/** The screen on top and the second half, as the posture arranges them. */
+const Arranged = ({
+  posture,
+  children,
+}: {
+  readonly posture: Posture;
+  readonly children: ReactNode;
+}) => {
   const styles = useStyles();
   const navigation = useNavigation();
-  const posture = usePosture();
   const keyboard = useKeyboardHeight();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
@@ -235,6 +247,19 @@ export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
           />
         </View>
       ) : null}
+    </View>
+  );
+};
+
+export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
+  const styles = useStyles();
+  const { posture, ready, observe } = usePosture();
+
+  // The first screen waits (up to 1 s) for the window's metrics, so a Duo opens unfolded.
+  return (
+    <View style={styles.fill}>
+      <LayoutMetricsObserver onChange={observe} />
+      {ready ? <Arranged posture={posture}>{children}</Arranged> : null}
     </View>
   );
 };
