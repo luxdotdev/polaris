@@ -17,7 +17,7 @@ export interface InboxControls {
 
 const InboxContext = createContext<InboxControls | null>(null);
 
-/** Under the router's root: opening an agent session from the sheet closes it. */
+/** Under the router's root: the sheet closes when the screen in front changes under it. */
 export const InboxProvider = ({ children }: { readonly children: ReactNode }) => {
   const shown = useHomeHosts();
   const inbox = useMemo(() => inboxOf(shown), [shown]);

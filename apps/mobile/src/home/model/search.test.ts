@@ -12,7 +12,7 @@ import {
   workspace,
 } from "../fixtures.testing.ts";
 import { buildHome, type HomeHost, type HomeRow } from "./home.ts";
-import { searchHome } from "./search.ts";
+import { matcherOf, searchHome, searchShared, workspaceOfRow } from "./search.ts";
 
 const host = (name: string, items: ReadonlyArray<HostStreamItem>): HomeHost => ({
   hostId: name,
@@ -84,4 +84,63 @@ test("an empty Home keeps its own empty state under a query", () => {
   const none = buildHome([], null);
 
   expect(searchHome(none, "relay")).toEqual({ home: none, noMatches: false });
+});
+
+test("a constellation with no Navigator is found by its Workspace, which its row carries only by id", () => {
+  const hosts = [
+    host("Mac Studio", [
+      snapshot({
+        workspaces: [workspace("w1", "polaris"), workspace("w3", "atlas")],
+        sessions: [
+          summary(session({ id: "docs", title: "Docs pass" })),
+          summary(
+            session({ id: "lead", title: "Migration lead", workspaceId: "w3", state: "working" })
+          ),
+        ],
+        constellations: [constellation("migrate", "lead", "w3")],
+      }),
+      synchronized(),
+    ]),
+  ];
+
+  const searched = searchHome(buildHome(hosts, null), "atlas", {
+    workspaceOf: workspaceOfRow(hosts),
+    sharedMatches: 0,
+  });
+
+  expect(keys(searched.home.sections.working)).toEqual(["migrate"]);
+  expect(searched.noMatches).toBe(false);
+});
+
+const invites = [{ title: "Relay hardening", owner: "Maya Okafor" }];
+
+const groups = [
+  { owner: "Maya Okafor", rows: [{ title: "Billing export" }, { title: "Relay bench" }] },
+  { owner: "Tomas Reyes", rows: [{ title: "Onboarding copy" }] },
+];
+
+test("Shared with you is narrowed by the same query, by title or by owner", () => {
+  expect(searchShared(invites, groups, matcherOf("relay"))).toEqual({
+    invites,
+    groups: [{ owner: "Maya Okafor", rows: [{ title: "Relay bench" }] }],
+    count: 2,
+  });
+
+  expect(searchShared(invites, groups, matcherOf("tomas")).groups).toEqual([
+    { owner: "Tomas Reyes", rows: [{ title: "Onboarding copy" }] },
+  ]);
+});
+
+test("without a query Shared with you is whole", () => {
+  expect(searchShared(invites, groups, matcherOf(" "))).toEqual({ invites, groups, count: 4 });
+});
+
+test("a query only Shared with you matches is not No matches", () => {
+  const scope = (query: string) => ({
+    workspaceOf: () => "",
+    sharedMatches: searchShared(invites, groups, matcherOf(query)).count,
+  });
+
+  expect(searchHome(home, "onboarding", scope("onboarding")).noMatches).toBe(false);
+  expect(searchHome(home, "zebra", scope("zebra")).noMatches).toBe(true);
 });

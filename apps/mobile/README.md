@@ -71,6 +71,10 @@ Expo Router (ADR 0145): `src/app/` holds only route files, and every file there 
 - **The adapter.** Screens still push a `Route` (`src/navigation/route.ts`). `href.ts` turns a
   Route into its path and the router's focused segments back into the Route on top, which
   `useNavigation` (`navigation.ts`) hands to `DuoShell` and the inbox. Both are pure and tested.
+- **Moves.** `moves.ts` holds what the app does with the router (open a link's route over
+  Sessions, Hosts over Settings, a late callback only while its screen is in front) over a small
+  port. Its tests (`moves.test.ts`) run it over Expo Router's own resolver and stack reducer, with
+  the route tree read from the files in `src/app` (`router.testing.ts`).
 - **Links.** `src/app/+native-intent.ts` maps the widgets' links (`intent.ts`); a notification's
   tap goes through `usePushLinks`. Both land on Sessions with the route on top.
 - **Entry.** `index.ts` registers the router's root, or a development preview root.
