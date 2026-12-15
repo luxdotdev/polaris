@@ -18,14 +18,18 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
-import { standInBridge } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../../session/state.ts";
-import { settingsStore } from "../../settings/store.ts";
+import { connectSettings } from "../../settings/store.ts";
 import { setEditing } from "../data/editing.ts";
 import { fixtureSchedule } from "../preview/fixtures.ts";
 import { NewSchedulePage } from "./NewSchedulePage.tsx";
 
+let disconnect: (() => void) | null = null;
+
 afterEach(() => {
+  disconnect?.();
+  disconnect = null;
   cleanup();
   standInBridge(null);
 });
@@ -97,17 +101,15 @@ const mount = async (
       access: { daybreak: "granted", cvp: "unknown" },
       fetchedAt: "2026-12-10T00:00:00.000Z",
     });
-    settingsStore.setState((s) => ({
-      sessionDefaults: {
-        ...s.sessionDefaults,
-        [hostKey]: {
-          codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "supervised" },
-        },
-      },
-    }));
+    // Through the settings bridge, so one another file left connected can't answer instead.
+    bridge.answerOk("settings.getSessionDefaults", {
+      codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "supervised" },
+    });
   }
 
   bridge.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
+
+  if (codex) disconnect = connectSettings(polaris());
   bridge.answer("schedules.create", ({ scheduleId }) => ({
     ok: true,
     value: fixtureSchedule(99, { id: scheduleId }),

@@ -12,12 +12,16 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
-import { standInBridge } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { harnessGroups, type ProbedHost } from "../model/harnesses.ts";
-import { settingsStore } from "../store.ts";
+import { connectSettings, settingsStore } from "../store.ts";
 import { HarnessesPage, installedSomewhere, readiness, signInKinds } from "./HarnessesPage.tsx";
 
+let disconnect: (() => void) | null = null;
+
 afterEach(() => {
+  disconnect?.();
+  disconnect = null;
   cleanup();
   standInBridge(null);
   settingsStore.setState({ sessionDefaults: {} });
@@ -183,17 +187,15 @@ test("a saved retired Daybreak Blue default reads as GPT-6-Sol with Daybreak", a
     daybreak: "available" as const,
   };
 
-  settingsStore.setState({
-    sessionDefaults: {
-      "defaults-host": {
-        codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "supervised" },
-      },
-    },
-  });
-
   const { page } = await mount([availability("codex", "ready")], {
     capabilities: ["session.daybreak"],
     prepare: (fake) => {
+      // Through the settings bridge, so one another file left connected can't answer instead.
+      fake.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
+      fake.answerOk("settings.getSessionDefaults", {
+        codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "supervised" },
+      });
+      disconnect = connectSettings(polaris());
       fake.answerOk("harness.models", {
         harness: "codex",
         models: [sol],
