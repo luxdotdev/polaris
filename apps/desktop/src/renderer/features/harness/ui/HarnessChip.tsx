@@ -51,6 +51,8 @@ export interface HarnessChipProps {
   readonly serviceTier?: "default" | "priority" | null;
   /** The session's Daybreak (ADR 0147); off when unset. */
   readonly daybreak?: boolean | undefined;
+  /** What this pick starts can't carry Daybreak yet (Schedules, inline edits): no row, none sent. */
+  readonly withoutDaybreak?: boolean | undefined;
   readonly fastAvailable?: boolean | undefined;
   readonly working?: boolean;
   /** The session's Celestial; unset on a new session, which shows the Harness tile. */
@@ -159,8 +161,12 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const settable = props.modelBlocked === undefined && refusal(listing, shownModel) === null;
   const version = options.find((o) => o.kind === harness)?.version ?? null;
   const cvp = chipBadge(findModel(models.models, model), models.access);
+
   // Daybreak is offered, and sent, only to a Daemon that honours it (ADR 0147).
-  const capable = harness === "codex" && hasCapability(host, "session.daybreak");
+  const capable =
+    harness === "codex" &&
+    hasCapability(host, "session.daybreak") &&
+    props.withoutDaybreak !== true;
 
   const marks: ChipMarks = {
     cvp: cvp !== null,

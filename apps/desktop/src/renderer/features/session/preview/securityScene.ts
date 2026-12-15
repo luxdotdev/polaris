@@ -15,6 +15,7 @@ export const SECURITY_SCENES = [
   "security-denied",
   "daybreak",
   "daybreak-denied",
+  "fork-daybreak",
 ] as const;
 
 export type SecurityScene = (typeof SECURITY_SCENES)[number];
@@ -49,12 +50,7 @@ const gateOf = (id: string) => {
 };
 
 /** Codex Models that take Daybreak, as `model/list` reported them on 2026-12-15 (ADR 0147). */
-const TAKES_DAYBREAK: ReadonlySet<string> = new Set([
-  "gpt-6.1-sol",
-  "gpt-6-sol",
-  "gpt-6-luna",
-  "gpt-5.6-sol",
-]);
+const TAKES_DAYBREAK: ReadonlySet<string> = new Set(["gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol"]);
 
 /** A Daemon after ADR 0147: no alias row, and each Model says whether it takes Daybreak. */
 const perModel = (granted: boolean) =>
@@ -67,11 +63,11 @@ const perModel = (granted: boolean) =>
     });
 
 const isDaybreakScene = (scene: SecurityScene) =>
-  scene === "daybreak" || scene === "daybreak-denied";
+  scene === "daybreak" || scene === "daybreak-denied" || scene === "fork-daybreak";
 
 /** The Daybreak scenes' shots name only synthetic places: this Workspace, and the Host below. */
 export const daybreakFolder = (scene: string): Workspace | null =>
-  scene === "daybreak" || scene === "daybreak-denied"
+  isSecurityScene(scene) && isDaybreakScene(scene)
     ? new Workspace({
         id: workspace.id,
         isGitRepo: workspace.isGitRepo,
@@ -83,9 +79,34 @@ export const daybreakFolder = (scene: string): Workspace | null =>
       })
     : null;
 
-export const daybreakHost = (state: AppState): AppState => ({
+const daybreakHost = (state: AppState): AppState => ({
   ...state,
   hosts: state.hosts.map((h) => ({ ...h, label: "Studio Mini" })),
+});
+
+/** `fork-daybreak`: the shown session runs with Daybreak, so its Fork dialog starts with it on. */
+const withDaybreakOn = (state: AppState, sessionId: string): AppState => ({
+  ...state,
+  hostModels: Object.fromEntries(
+    Object.entries(state.hostModels).map(([key, host]) => {
+      const entry = host.sessions.get(sessionId);
+
+      if (entry === undefined) return [key, host];
+      const sessions = new Map(host.sessions);
+
+      sessions.set(sessionId, { ...entry, session: { ...entry.session, daybreak: true } });
+
+      return [key, { ...host, sessions }];
+    })
+  ),
+  sessions: Object.fromEntries(
+    Object.entries(state.sessions).map(([key, model]) => [
+      key,
+      model.session?.id === sessionId
+        ? { ...model, session: { ...model.session, daybreak: true } }
+        : model,
+    ])
+  ),
 });
 
 /** The scene's `harness.models` answer: its Models flagged, and the account's access. */
@@ -108,3 +129,9 @@ export const securityModels = (scene: SecurityScene, harness: "claude" | "codex"
       : { daybreak: "notGranted" as const, cvp: "unknown" as const },
   };
 };
+
+/** A Daybreak scene's store: its synthetic Host, and on `fork-daybreak` the shown session on Daybreak. */
+export const daybreakState = (scene: string, state: AppState, shown: string | undefined) =>
+  scene === "fork-daybreak" && shown !== undefined
+    ? withDaybreakOn(daybreakHost(state), shown)
+    : daybreakHost(state);

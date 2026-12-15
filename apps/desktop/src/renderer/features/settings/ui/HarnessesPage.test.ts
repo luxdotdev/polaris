@@ -1,7 +1,7 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
-import type { HarnessAvailability } from "@polaris/protocol";
+import type { Capability, HarnessAvailability } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { createElement } from "react";
 import { createStore } from "zustand/vanilla";
@@ -11,14 +11,20 @@ import { hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
-import { installFakeBridge } from "../../../test/bridge.testing.ts";
-import { standInBridge } from "../../bridge.ts";
+import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { harnessGroups, type ProbedHost } from "../model/harnesses.ts";
+import { connectSettings, settingsStore } from "../store.ts";
 import { HarnessesPage, installedSomewhere, readiness, signInKinds } from "./HarnessesPage.tsx";
 
+let disconnect: (() => void) | null = null;
+
 afterEach(() => {
+  disconnect?.();
+  disconnect = null;
   cleanup();
   standInBridge(null);
+  settingsStore.setState({ sessionDefaults: {} });
 });
 
 const availability = (
@@ -71,7 +77,16 @@ test("only harnesses on some host get a defaults card", () => {
   expect(groups.filter(installedSomewhere).map((g) => g.kind)).toEqual(["claude", "codex"]);
 });
 
-const mount = async (harnesses: ReadonlyArray<Plain<HarnessAvailability>>) => {
+interface MountOptions {
+  readonly capabilities?: ReadonlyArray<Capability>;
+  /** Answers the test adds over the fixture's (a Models listing, saved defaults). */
+  readonly prepare?: (fake: FakeBridge) => void;
+}
+
+const mount = async (
+  harnesses: ReadonlyArray<Plain<HarnessAvailability>>,
+  { capabilities = [], prepare }: MountOptions = {}
+) => {
   const fake = installFakeBridge();
   const local = hostView("defaults-host");
   const away = hostView("offline-host", "offline");
@@ -79,13 +94,17 @@ const mount = async (harnesses: ReadonlyArray<Plain<HarnessAvailability>>) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: [
-      { ...local, status: { ...local.status, capabilities: ["harness.availability"] } },
+      {
+        ...local,
+        status: { ...local.status, capabilities: ["harness.availability", ...capabilities] },
+      },
       away,
     ],
   }));
 
   fake.answerOk("harness.availability", { harnesses, checkedAt: "2026-10-30T00:00:00Z" });
   fake.refuse("harness.models", { code: "Unavailable", message: "No models from this fixture" });
+  prepare?.(fake);
 
   const page = render(
     createElement(
@@ -153,4 +172,51 @@ test("unknown sign-in shows defaults but only opening Model requests a listing",
   expect(fake.sent("harness.models")).toEqual([
     { hostKey: "defaults-host", harness: "fx", refresh: false },
   ]);
+});
+
+test("a saved retired Daybreak Blue default reads as GPT-6-Sol with Daybreak", async () => {
+  const sol = {
+    id: "gpt-6-sol",
+    name: "GPT-6-Sol",
+    description: null,
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    isDefault: true,
+    security: false,
+    gate: null,
+    daybreak: "available" as const,
+  };
+
+  const { page } = await mount([availability("codex", "ready")], {
+    capabilities: ["session.daybreak"],
+    prepare: (fake) => {
+      // Through the settings bridge, so one another file left connected can't answer instead.
+      fake.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
+      fake.answerOk("settings.getSessionDefaults", {
+        codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "supervised" },
+      });
+      disconnect = connectSettings(polaris());
+      fake.answerOk("harness.models", {
+        harness: "codex",
+        models: [sol],
+        switchesModel: true,
+        backgroundsCommands: false,
+        stopsSubagents: false,
+        runsShellCommands: false,
+        steersAttachments: false,
+        access: { daybreak: "granted", cvp: "unknown" },
+        fetchedAt: "2026-12-15T00:00:00.000Z",
+      });
+    },
+  });
+
+  await act(async () => {
+    await Bun.sleep(10);
+  });
+
+  const codex = within(page.getByLabelText("Codex"));
+
+  expect(codex.getByRole("combobox", { name: "Model" }).textContent).toBe(
+    "GPT-6-Sol with Daybreak"
+  );
 });

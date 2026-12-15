@@ -14,7 +14,7 @@ export interface SavedChoice {
 }
 
 /** A saved retired Daybreak Blue id reads as gpt-6-sol with Daybreak on (ADR 0147). */
-const forward = (model: string, effort: string | null): SavedChoice => {
+export const forwardSaved = (model: string, effort: string | null): SavedChoice => {
   if (!isLegacyDaybreakId(model)) return { model, effort };
   const pick = normalizeDaybreak({ model });
 
@@ -41,7 +41,7 @@ export const withSavedModels = <
       : [
           [
             kind,
-            daybreak ? forward(d.model, d.effort) : { model: d.model, effort: d.effort },
+            daybreak ? forwardSaved(d.model, d.effort) : { model: d.model, effort: d.effort },
           ] as const,
         ]
   );

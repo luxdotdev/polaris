@@ -1,6 +1,7 @@
 import "../../test/dom.testing.ts";
 import {
   type AgentSession,
+  type Capability,
   type Command,
   type DaybreakAccess,
   ModelId,
@@ -8,6 +9,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -17,7 +19,7 @@ import { type AppState, initialState } from "../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
 import { openAsSession } from "../editor-inline/data/openAsSession.ts";
-import { send } from "../session/dispatch.ts";
+import { dispatch } from "../session/dispatch.ts";
 import { forkCommand } from "../session/model/intent.ts";
 import { startAgent } from "../traces/ui/setup/actions.ts";
 import { fetchModels } from "./listings.ts";
@@ -29,7 +31,14 @@ afterEach(() => {
   resetLive();
   standInBridge(null);
   connectModelGate(null);
+
+  // Traces setup and Open as session toast their refusals; Sonner keeps them, numbered from 1.
+  for (let id = 1; id <= 200; id++) dismissToast(id);
 });
+
+/** The send boundary without the toast `send` shows: whether the command went out. */
+const send = async (hostKey: string, command: Command, _title: string) =>
+  (await dispatch(hostKey, command)).ok;
 
 const DAYBREAK = "gpt-daybreak-blue-latest";
 
@@ -61,7 +70,12 @@ const listing = (harness: string, daybreak: DaybreakAccess, cvp: "granted" | "un
 let hosts = 0;
 
 /** A Host with one Codex session on `model`, its Models answering with `daybreak` access. */
-const host = (daybreak: DaybreakAccess, model: string | null = DAYBREAK, onDaybreak = false) => {
+const host = (
+  daybreak: DaybreakAccess,
+  model: string | null = DAYBREAK,
+  onDaybreak = false,
+  capabilities: ReadonlyArray<Capability> = []
+) => {
   hosts += 1;
   const hostKey = `boundary-${hosts}`;
   const bridge = installFakeBridge();
@@ -84,10 +98,12 @@ const host = (daybreak: DaybreakAccess, model: string | null = DAYBREAK, onDaybr
   }));
   bridge.answerOk("dispatch", { sequence: null });
 
+  const view = hostView(hostKey);
+
   connectModelGate(
     createStore<AppState>(() => ({
       ...initialState,
-      hosts: [hostView(hostKey)],
+      hosts: [{ ...view, status: { ...view.status, capabilities: [...capabilities] } }],
       hostModels: {
         [hostKey]: { ...base, sessions: new Map([["s1", { ...entry, session }]]) },
       },
@@ -282,8 +298,11 @@ test("a send waiting on a listing that a refresh supersedes decides on the refre
 });
 
 /** A Host whose Codex lists Daybreak per Model (ADR 0147); its session `s1` runs with Daybreak. */
-const daybreakHost = (daybreak: DaybreakAccess) => {
-  const { hostKey, bridge } = host(daybreak, "gpt-6-sol", true);
+const daybreakHost = (
+  daybreak: DaybreakAccess,
+  capabilities: ReadonlyArray<Capability> = ["session.daybreak"]
+) => {
+  const { hostKey, bridge, session } = host(daybreak, "gpt-6-sol", true, capabilities);
 
   bridge.answer("harness.models", (input) => ({
     ok: true,
@@ -300,10 +319,10 @@ const daybreakHost = (daybreak: DaybreakAccess) => {
     },
   }));
 
-  return { hostKey, bridge };
+  return { hostKey, bridge, session };
 };
 
-const start = (hostKey: string, daybreak: boolean) =>
+const start = (hostKey: string, daybreak: boolean, model = "gpt-6-sol") =>
   send(
     hostKey,
     Commands.StartSession({
@@ -312,7 +331,7 @@ const start = (hostKey: string, daybreak: boolean) =>
       harness: "codex",
       placement: Placement.InPlace(),
       permissionMode: "supervised",
-      model: ModelId.make("gpt-6-sol"),
+      model: ModelId.make(model),
       effort: null,
       prompt: "hi",
       attachments: [],
@@ -346,4 +365,41 @@ test("a switch without a Daybreak keeps the session's, so a Model that doesn't t
     await send(hostKey, Commands.SetModel({ ...astra, daybreak: false }), "Couldn't switch")
   ).toBe(true);
   expect(dispatched(bridge)).toEqual([["SetModel", "gpt-6.3-astra"]]);
+});
+
+test.each([
+  ["a Daybreak Red id", "gpt-daybreak-red-latest", "granted"],
+  [
+    "a provider-prefixed Daybreak Blue id, without access",
+    "openai/gpt-daybreak-blue-latest",
+    "notGranted",
+  ],
+  ["a Daybreak Blue id in another case, without access", "Daybreak-Blue", "notGranted"],
+] as const)("%s is checked before it is sent, and refused", async (_, model, access) => {
+  const { hostKey, bridge } = daybreakHost(access);
+
+  expect(await start(hostKey, false, model)).toBe(false);
+  expect(dispatched(bridge)).toEqual([]);
+});
+
+test("Daybreak is never sent to a Host whose Daemon doesn't take it", async () => {
+  const { hostKey, bridge } = daybreakHost("granted", []);
+
+  expect(await start(hostKey, true)).toBe(false);
+  expect(await start(hostKey, false)).toBe(true);
+  expect(
+    bridge.sent("dispatch").map(({ command }) => "daybreak" in command && command.daybreak)
+  ).toEqual([false]);
+});
+
+test("Traces setup copies the shown session's Daybreak into the new session", async () => {
+  const { hostKey, bridge, session } = daybreakHost("granted");
+
+  await startAgent(
+    { hostKey, workspaceId: "w1", session, placement: Placement.InPlace() },
+    "Set up tracing"
+  );
+  expect(
+    bridge.sent("dispatch").map(({ command }) => ("daybreak" in command ? command.daybreak : null))
+  ).toEqual([true]);
 });

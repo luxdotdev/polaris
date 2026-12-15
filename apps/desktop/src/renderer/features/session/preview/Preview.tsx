@@ -89,7 +89,7 @@ import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import {
   daybreakFolder,
-  daybreakHost,
+  daybreakState,
   isSecurityScene,
   SECURITY_SCENES,
   securityModels,
@@ -630,7 +630,7 @@ const modelScene = (scene: Scene): Scene => {
 
   if (scene === "security") return "markdown";
 
-  if (scene === "daybreak" || scene === "daybreak-denied") return "failed";
+  if (daybreakFolder(scene) !== null) return "failed";
 
   if (isSharingScene(scene)) return "shared";
 
@@ -686,7 +686,7 @@ const sceneState = (
 
   if (scene === "scheduled") return withSchedules(base, HOST);
 
-  if (daybreakFolder(scene) !== null) return daybreakHost(base);
+  if (daybreakFolder(scene) !== null) return daybreakState(scene, base, shown?.session?.id);
 
   return scene === "shared-teammate" && shown !== undefined
     ? teammateState(base, shown, host)

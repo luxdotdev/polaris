@@ -5,7 +5,7 @@
  */
 import {
   DAYBREAK_UNAVAILABLE_ON_MODEL,
-  LEGACY_DAYBREAK_BLUE_IDS,
+  isLegacyDaybreakId,
   MODEL_ACCESS_DENIED,
   type ModelAccess,
   type ModelGate,
@@ -63,12 +63,15 @@ export const chipBadge = (model: ModelData | undefined, access: AccessData): str
     ? "CVP"
     : null;
 
-/** The access program a Model id needs, listed or not, as the Daemon names them (`gateOf`). */
+/**
+ * The access program a Model id needs, listed or not, as the Daemon names them (`gateOf`). Every
+ * retired Daybreak id, Red too and with a provider prefix, is held by Daybreak.
+ */
 export const gateOfId = (id: string | null): ModelGate | null => {
   if (id === null) return null;
   const base = id.replace(/\[[^\]]*\]$/, "");
 
-  if (LEGACY_DAYBREAK_BLUE_IDS.includes(base.toLowerCase())) return "daybreak";
+  if (isLegacyDaybreakId(base)) return "daybreak";
 
   return base === "mythos" || base.startsWith("claude-mythos-") ? "mythos" : null;
 };
@@ -81,12 +84,16 @@ export interface Listing {
   readonly state: "loading" | "answered" | "failed";
 }
 
-/** Why Daybreak can't run on `row`: the account lacks it, or the Model doesn't take it. */
+/**
+ * Why Daybreak can't run on `row`: the Model doesn't take it (said first, whatever the account
+ * has), or the account lacks it.
+ */
 const daybreakRefusal = (listing: Listing, row: ModelData | undefined): string | null => {
-  if (listing.access.daybreak === "notGranted" || row?.daybreak === "enrollmentRequired")
-    return MODEL_ACCESS_DENIED.daybreak;
+  if (row?.daybreak === "unavailable") return DAYBREAK_UNAVAILABLE_ON_MODEL;
 
-  return row?.daybreak === "unavailable" ? DAYBREAK_UNAVAILABLE_ON_MODEL : null;
+  return listing.access.daybreak === "notGranted" || row?.daybreak === "enrollmentRequired"
+    ? MODEL_ACCESS_DENIED.daybreak
+    : null;
 };
 
 /**
@@ -104,14 +111,16 @@ export const refusal = (
 
   if (Result.isFailure(pick)) return pick.failure.message;
   const row = findModel(listing.models, model);
-  const gate = row?.gate ?? gateOfId(model);
 
-  if (gate === "daybreak")
+  // An older Daemon lists the retired alias as a gated row of its own.
+  if (row?.gate === "daybreak")
     return listing.access.daybreak === "notGranted" ? MODEL_ACCESS_DENIED.daybreak : null;
 
-  if (daybreak) return daybreakRefusal(listing, row);
+  // The effective pick: a retired id reads as gpt-6-sol with Daybreak on.
+  if (pick.success.daybreak)
+    return daybreakRefusal(listing, findModel(listing.models, pick.success.model));
 
-  if (gate === "mythos")
+  if ((row?.gate ?? gateOfId(model)) === "mythos")
     return listing.state === "answered" && listing.access.cvp !== "granted"
       ? MODEL_ACCESS_DENIED.mythos
       : null;

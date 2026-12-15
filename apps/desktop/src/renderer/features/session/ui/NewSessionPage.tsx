@@ -235,12 +235,51 @@ export const NewPageScene = ({
   </Scene>
 );
 
+/** State that belongs to one Host: another Host starts from `initial` (no pick it can't take). */
+const useHostScoped = <T,>(hostKey: string, initial: T) => {
+  const [state, setState] = useState<{ readonly hostKey: string; readonly value: T }>({
+    hostKey,
+    value: initial,
+  });
+
+  const value = state.hostKey === hostKey ? state.value : initial;
+
+  return [value, (next: T) => setState({ hostKey, value: next })] as const;
+};
+
+const NO_MODELS: Models = {};
+
+interface Stripped {
+  readonly models: Models;
+  /** Some pick had Daybreak on. */
+  readonly dropped: boolean;
+}
+
+/** Every pick with Daybreak turned off. */
+const withoutDaybreak = (models: Models): Stripped => {
+  const off: Record<string, ModelChoice | null | undefined> = {};
+
+  for (const [kind, m] of Object.entries(models))
+    if (m?.daybreak === true) off[kind] = { ...m, daybreak: false };
+
+  return { models: { ...models, ...off }, dropped: Object.keys(off).length > 0 };
+};
+
+export interface StartOptions {
+  /** What this page starts can carry Daybreak; Schedules can't yet (ENG-1654). */
+  readonly daybreak?: boolean;
+}
+
 /** What a new page starts with: the Harness, its Model and effort, and the permission mode. */
-export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = null) => {
+export const useStartChoices = (
+  hostKey: string,
+  fork: ForkSourceValue | null = null,
+  { daybreak = true }: StartOptions = {}
+) => {
   const host = useHost(hostKey);
   const hostModel = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
   const [picked, setPicked] = useState<HarnessChoice | null>(null);
-  const [models, setModels] = useState<Models>({});
+  const [models, setModels] = useHostScoped<Models>(hostKey, NO_MODELS);
   const { options, check } = useAvailability(hostKey);
   const signIn = useSignIn(hostKey);
   const [permissionPick, setPermissionMode] = useState<PermissionMode | null>(null);
@@ -262,9 +301,17 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
 
   const chosen = harnessOfView(view);
 
-  const saved = withSavedModels(models, defaults, {
+  const forwarded = withSavedModels(models, defaults, {
     daybreak: hasCapability(host, "session.daybreak"),
   });
+
+  // A page that can't carry Daybreak shows a migrated Daybreak default off, and says so.
+  const stripped = daybreak ? { models: forwarded, dropped: false } : withoutDaybreak(forwarded);
+
+  const saved = stripped.models;
+
+  const droppedDaybreak =
+    chosen !== null && stripped.dropped && forwarded[chosen]?.daybreak === true;
 
   // A saved Model the account can't run (a gated one, ENG-1084) starts on the default instead.
   const gated = useGrantedChoice(hostKey, chosen, chosen === null ? null : (saved[chosen] ?? null));
@@ -298,6 +345,10 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
     models: startModels,
     setModels: (next: Models) => setModels(next),
     gated,
+    /** The page can carry Daybreak. */
+    daybreak,
+    /** A saved default had Daybreak on, and this page starts it without. */
+    droppedDaybreak,
     offeredModes,
     starting,
     setPermissionMode,
@@ -334,6 +385,7 @@ export const StartPicker = ({
         effort={models[harness]?.effort ?? null}
         serviceTier={models[harness]?.serviceTier ?? null}
         daybreak={models[harness]?.daybreak}
+        withoutDaybreak={!start.daybreak}
         fastAvailable={hasCapability(host, "session.service-tier")}
         disabled={!start.startable}
         onModel={(next) => start.setModels({ ...models, [harness]: next })}
@@ -372,6 +424,11 @@ export const StartNotes = ({
         {start.starting.note}, so {noun} starts on {permissionLabel(start.starting.mode)}.
       </p>
     )}
+    {start.droppedDaybreak ? (
+      <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="daybreak-note">
+        {`Daybreak can't be scheduled yet, so ${noun} starts without it.`}
+      </p>
+    ) : null}
     {start.gated.note === null ? null : (
       <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="model-note">
         {start.gated.note}

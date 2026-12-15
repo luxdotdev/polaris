@@ -381,6 +381,8 @@ const DaybreakRow = ({
 
   if (DaybreakView.$is("Hidden")(view)) return null;
   const reason = DaybreakView.$is("Refused")(view) ? view.reason : null;
+  // A session that lost access while on Daybreak can still turn it off, and only off.
+  const on = view.on;
 
   return (
     <label
@@ -393,10 +395,10 @@ const DaybreakRow = ({
       <input
         type="checkbox"
         role="switch"
-        aria-checked={DaybreakView.$is("Offered")(view) && view.on}
+        aria-checked={on}
         className="accent-text-strong size-3.5 shrink-0"
-        checked={DaybreakView.$is("Offered")(view) && view.on}
-        disabled={reason !== null}
+        checked={on}
+        disabled={reason !== null && !on}
         aria-describedby={reason === null ? undefined : reasonId}
         onChange={(event) => onToggle(event.currentTarget.checked)}
         data-testid="daybreak-toggle"

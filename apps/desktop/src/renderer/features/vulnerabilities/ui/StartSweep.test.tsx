@@ -12,12 +12,16 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { updateView } from "../model/store.ts";
 import { resetSweepStarts } from "../model/sweepStart.ts";
 import { UNKNOWN_ACCESS } from "../../harness/model/security.ts";
+import { connectModelGate } from "../../harness/sendGate.ts";
 import { AT, installVulnerabilitiesLayout, mount } from "./mount.testing.tsx";
 import { StartSweepButton } from "./StartSweep.tsx";
 
 installVulnerabilitiesLayout();
 
-afterEach(() => resetSweepStarts());
+afterEach(() => {
+  resetSweepStarts();
+  connectModelGate(null);
+});
 
 type Answer = Result<RequestOutput<"dispatch">>;
 
@@ -265,4 +269,59 @@ test("the header's form starts nothing while its button is off", async () => {
 
   await screen.findByTestId("start-sweep");
   expect(primary().disabled).toBe(true);
+});
+
+test("a Sweep copying a session that runs with Daybreak shows it and starts with it", async () => {
+  const { store } = mount(fixtureVulnerabilitiesApi(), null, (s) => ({
+    ...s,
+    hosts: s.hosts.map((h) =>
+      h.key === AT.hostKey
+        ? {
+            ...h,
+            status: { ...h.status, capabilities: [...h.status.capabilities, "session.daybreak"] },
+          }
+        : h
+    ),
+    hostModels: Object.fromEntries(
+      Object.entries(s.hostModels).map(([k, m]): [string, typeof m] => [
+        k,
+        k === AT.hostKey
+          ? {
+              ...m,
+              sessions: new Map(
+                [...m.sessions].map(([id, entry]) => [
+                  id,
+                  {
+                    ...entry,
+                    session: {
+                      ...entry.session,
+                      harness: "codex",
+                      model: "gpt-6-sol",
+                      daybreak: true,
+                    },
+                  },
+                ])
+              ),
+            }
+          : m,
+      ])
+    ),
+  }));
+
+  connectModelGate(store);
+  const bridge = bridgeWithModels();
+
+  bridge.answerOk("dispatch", { sequence: null });
+  fireEvent.click(await screen.findByTestId("vulnerabilities-start-sweep"));
+
+  await waitFor(() =>
+    expect(screen.getByTestId("model-picker").getAttribute("aria-label")).toContain("Daybreak on")
+  );
+  fireEvent.click(primary());
+  await waitFor(() => expect(bridge.sent("dispatch").length).toBe(1));
+
+  const { command } = bridge.sent("dispatch")[0] ?? {};
+
+  expect(command?._tag).toBe("StartSession");
+  expect(command !== undefined && "daybreak" in command ? command.daybreak : null).toBe(true);
 });

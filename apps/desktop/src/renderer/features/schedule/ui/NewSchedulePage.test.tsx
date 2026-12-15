@@ -18,13 +18,18 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { schedulesFromSnapshot } from "../../../store/hostSchedules.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
-import { standInBridge } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../../session/state.ts";
+import { connectSettings } from "../../settings/store.ts";
 import { setEditing } from "../data/editing.ts";
 import { fixtureSchedule } from "../preview/fixtures.ts";
 import { NewSchedulePage } from "./NewSchedulePage.tsx";
 
+let disconnect: (() => void) | null = null;
+
 afterEach(() => {
+  disconnect?.();
+  disconnect = null;
   cleanup();
   standInBridge(null);
 });
@@ -41,10 +46,13 @@ const mount = async (
     state = "connected",
     sessions = [],
     editing = null,
+    codex = false,
   }: {
     readonly state?: "connected" | "offline" | "reconnecting";
     readonly sessions?: ReadonlyArray<SessionSpec>;
     readonly editing?: Schedule["id"] | null;
+    /** Codex alone, on a Daemon with `session.daybreak`, its saved default the retired alias. */
+    readonly codex?: boolean;
   } = {}
 ) => {
   hosts += 1;
@@ -54,7 +62,7 @@ const mount = async (
   bridge.answerOk("harness.availability", {
     harnesses: [
       {
-        harness: "claude",
+        harness: codex ? "codex" : "claude",
         status: "ready",
         version: "3.0.0",
         minVersion: "2.0.0",
@@ -68,7 +76,40 @@ const mount = async (
     checkedAt: "2026-12-10T00:00:00.000Z",
   });
   bridge.refuse("harness.models", { code: "Unsupported", message: "not in this test" });
+
+  if (codex) {
+    bridge.answerOk("harness.models", {
+      harness: "codex",
+      models: [
+        {
+          id: "gpt-6-sol",
+          name: "GPT-6-Sol",
+          description: null,
+          efforts: [],
+          defaultEffort: null,
+          isDefault: true,
+          security: false,
+          gate: null,
+          daybreak: "available",
+        },
+      ],
+      switchesModel: true,
+      backgroundsCommands: false,
+      stopsSubagents: false,
+      runsShellCommands: false,
+      steersAttachments: false,
+      access: { daybreak: "granted", cvp: "unknown" },
+      fetchedAt: "2026-12-10T00:00:00.000Z",
+    });
+    // Through the settings bridge, so one another file left connected can't answer instead.
+    bridge.answerOk("settings.getSessionDefaults", {
+      codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "supervised" },
+    });
+  }
+
   bridge.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
+
+  if (codex) disconnect = connectSettings(polaris());
   bridge.answer("schedules.create", ({ scheduleId }) => ({
     ok: true,
     value: fixtureSchedule(99, { id: scheduleId }),
@@ -81,7 +122,17 @@ const mount = async (
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: [
-      { ...view, status: { ...view.status, capabilities: ["harness.availability", "schedules"] } },
+      {
+        ...view,
+        status: {
+          ...view.status,
+          capabilities: [
+            "harness.availability",
+            "schedules",
+            ...(codex ? (["session.daybreak"] as const) : []),
+          ],
+        },
+      },
     ],
     hostModels: {
       [hostKey]: {
@@ -276,4 +327,44 @@ test("editing names itself, and New schedule leaves it for a blank one", async (
   expect(send(screen).textContent).toBe("Schedule");
   expect(screen.getByRole("textbox", { name: "Prompt" }).textContent).toBe("");
   expect(screen.queryByTestId("schedule-new")).toBeNull();
+});
+
+test("a saved Daybreak default starts a Schedule on GPT-6-Sol without it, and says so", async () => {
+  const { screen, bridge } = await mount([], "Audit the auth module", { codex: true });
+  const chip = screen.getByTestId("model-picker");
+
+  expect(chip.getAttribute("aria-label")).toContain("GPT-6-Sol");
+  expect(chip.getAttribute("aria-label")).not.toContain("Daybreak on");
+  expect(screen.getByTestId("daybreak-note").textContent).toBe(
+    "Daybreak can't be scheduled yet, so each session starts without it."
+  );
+
+  await act(async () => {
+    fireEvent.click(chip);
+    await Bun.sleep(10);
+  });
+  expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
+  await act(async () => {
+    fireEvent.click(chip);
+    await Bun.sleep(10);
+  });
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("when"));
+    await Bun.sleep(10);
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Weekdays 9:00" }));
+    await Bun.sleep(10);
+  });
+  await act(async () => {
+    fireEvent.click(send(screen));
+    await Bun.sleep(10);
+  });
+
+  const [created] = bridge.sent("schedules.create");
+
+  expect(
+    Predicate.isTagged(created?.target, "NewSession") ? created.target.start.model : null
+  ).toBe("gpt-6-sol");
 });

@@ -226,6 +226,8 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
       harness: forkHarness,
       model: session.model,
       effort: session.effort,
+      serviceTier: session.serviceTier ?? null,
+      daybreak: session.daybreak === true,
     });
 
     return true;

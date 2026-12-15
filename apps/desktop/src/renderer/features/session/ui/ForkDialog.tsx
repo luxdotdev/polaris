@@ -35,6 +35,9 @@ export interface ForkTarget {
   readonly harness: Harness;
   readonly model: string | null;
   readonly effort: string | null;
+  readonly serviceTier?: "default" | "priority" | null;
+  /** The parent runs with Daybreak (ADR 0147). */
+  readonly daybreak?: boolean;
 }
 
 export interface ForkDialogProps {
@@ -54,6 +57,15 @@ const ForkForm = ({
   const [choice, setChoice] = useState<ModelChoice | null>(null);
   const [busy, setBusy] = useState(false);
   const sameHarness = harness === target.harness;
+
+  // What the Fork runs on: the staged pick, else the parent's on its own Harness.
+  const shown: ModelChoice = choice ?? {
+    model: sameHarness ? target.model : null,
+    effort: sameHarness ? target.effort : null,
+    serviceTier: sameHarness ? (target.serviceTier ?? null) : null,
+    daybreak: sameHarness && target.daybreak === true,
+  };
+
   const { options } = useAvailability(hostKey);
   const signIn = useSignIn(hostKey);
   // Ready or needing sign-in (the rest are under "Other harnesses"); the session's own stays.
@@ -79,6 +91,9 @@ const ForkForm = ({
         harness,
         model: choice?.model ?? null,
         effort: choice?.effort ?? null,
+        serviceTier: choice?.serviceTier ?? null,
+        // A pick's Daybreak is sent as it is, off included; no pick keeps the parent's.
+        daybreak: choice?.daybreak,
       }),
       "Couldn't fork"
     ).then((ok) => {
@@ -113,8 +128,10 @@ const ForkForm = ({
           <HarnessChip
             hostKey={hostKey}
             harness={harness}
-            model={choice?.model ?? (sameHarness ? target.model : null)}
-            effort={choice?.effort ?? (sameHarness ? target.effort : null)}
+            model={shown.model}
+            effort={shown.effort}
+            serviceTier={shown.serviceTier ?? null}
+            daybreak={shown.daybreak}
             disabled={blocked}
             onModel={setChoice}
           />

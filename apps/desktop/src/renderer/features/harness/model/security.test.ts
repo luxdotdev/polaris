@@ -6,6 +6,7 @@ import {
   chipBadge,
   awaitingAccess,
   filterModels,
+  gateOfId,
   grantedChoice,
   type Listing,
   refusal,
@@ -209,6 +210,13 @@ describe("Daybreak as a session option (ADR 0147)", () => {
       "Daybreak access isn't granted for this ChatGPT account",
     ],
     ["off, on an account without it", "notGranted", sol6.id, false, null],
+    [
+      "on a Model that doesn't take it, on an account without it",
+      "notGranted",
+      astra.id,
+      true,
+      "Daybreak isn't available on this Model. Turn Daybreak off or choose another Model.",
+    ],
   ] as const)("Daybreak %s: %p", (_, daybreak, id, on, expected) => {
     expect(refusal(listed(daybreak), id, on)).toBe(expected);
   });
@@ -217,6 +225,16 @@ describe("Daybreak as a session option (ADR 0147)", () => {
     expect(refusal(listed("granted"), "gpt-daybreak-red-latest")).toBe(
       "Polaris doesn't run Daybreak Red. Choose gpt-6-sol with Daybreak on instead."
     );
+  });
+
+  test.each([
+    ["with a provider prefix", "openai/gpt-daybreak-blue-latest"],
+    ["in another case", "Daybreak-Blue"],
+  ])("a retired Daybreak Blue id %s is checked as gpt-6-sol with Daybreak", (_, id) => {
+    expect(refusal(listed("notGranted"), id)).toBe(
+      "Daybreak access isn't granted for this ChatGPT account"
+    );
+    expect(gateOfId(id)).toBe("daybreak");
   });
 
   test("a Model that takes Daybreak is badged when granted and kept by the Security filter", () => {

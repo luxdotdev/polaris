@@ -7,6 +7,7 @@ import { Match } from "effect";
 import { Commands, newSessionId } from "../../../../commands.ts";
 import { polaris } from "../../../bridge.ts";
 import { send } from "../../../session/dispatch.ts";
+import { withDaybreak } from "../../../harness/model/daybreak.ts";
 import { askRoute, SETUP_PROMPT } from "../../model/agentSetup.ts";
 import type { SetUpSteps } from "./agentActions.ts";
 
@@ -26,17 +27,23 @@ export const startAgent = async (place: SetupPlace, prompt: string): Promise<Ses
 
   const started = await send(
     place.hostKey,
-    Commands.StartSession({
-      sessionId,
-      workspaceId: session.workspaceId,
-      harness: session.harness,
-      placement: place.placement,
-      permissionMode: session.permissionMode,
-      model: session.model,
-      effort: session.effort,
-      prompt,
-      attachments: [],
-    }),
+    // The copy runs as the shown session does, Daybreak included (ADR 0147).
+    Commands.StartSession(
+      withDaybreak(
+        {
+          sessionId,
+          workspaceId: session.workspaceId,
+          harness: session.harness,
+          placement: place.placement,
+          permissionMode: session.permissionMode,
+          model: session.model,
+          effort: session.effort,
+          prompt,
+          attachments: [],
+        },
+        session.daybreak
+      )
+    ),
     "Couldn't start the agent session"
   );
 
