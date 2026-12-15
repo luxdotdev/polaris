@@ -2,6 +2,7 @@
 import { Result } from "effect";
 import {
   type DomainEvent,
+  isLegacyDaybreakId,
   normalizeDaybreak,
   AgentSession,
   QueuedTurn,
@@ -148,20 +149,25 @@ export const patchQueuedTurn = (
 };
 
 // Fold retired picks into the session, not historical Turns: Usage prices those by their original id.
-const replayPick = (model: string | null, daybreak: boolean) => {
+const replayPick = (harness: string, model: string | null, daybreak: boolean) => {
+  if (harness !== "codex")
+    return { model, daybreak: daybreak && (model === null || !isLegacyDaybreakId(model)) };
   const pick = normalizeDaybreak({ model, daybreak });
 
   return Result.isSuccess(pick) ? pick.success : { model, daybreak };
 };
 
 export const createdSession = (session: AgentSession, starter: AgentSession["starter"]) =>
-  patchSession(session, { starter, ...replayPick(session.model, session.daybreak) });
+  patchSession(session, {
+    starter,
+    ...replayPick(session.harness, session.model, session.daybreak),
+  });
 
 export const changedModel = (
   session: AgentSession,
   event: Extract<DomainEvent, { _tag: "SessionModelChanged" }>
 ): SessionPatch => ({
-  ...replayPick(event.model, event.daybreak ?? session.daybreak),
+  ...replayPick(session.harness, event.model, event.daybreak ?? session.daybreak),
   effort: event.effort,
   serviceTier: event.serviceTier ?? session.serviceTier,
 });

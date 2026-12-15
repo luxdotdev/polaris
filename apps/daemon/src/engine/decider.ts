@@ -8,7 +8,7 @@
  * Everything that moves a Session State goes through the session lifecycle
  * machine (`session.ts`); this module builds its inputs and maps its output.
  */
-import { forkPick, sessionPick } from "./session.model.ts";
+import { turnPickRefusal, forkPick, sessionPick } from "./session.model.ts";
 import { basename, join } from "node:path";
 import {
   type Actor,
@@ -214,6 +214,9 @@ const deciding = (model: ReadModel, ctx: DecideContext): Deciding => {
       return record === undefined ? notFound("session", sessionId) : f(record);
     },
     lifecycle: (record, input) => {
+      const invalid = turnPickRefusal(record, input);
+
+      if (invalid !== null) return reject(invalid);
       const decision = decideSession(record, input);
 
       if (

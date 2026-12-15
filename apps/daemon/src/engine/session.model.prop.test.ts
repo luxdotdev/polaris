@@ -33,3 +33,36 @@ propTest(
     }
   })
 );
+
+propTest(
+  "a replayed Blue Model change enables Daybreak only on Codex",
+  property(
+    gen.constantFrom("fx", "codex", "opencode"),
+    gen.constantFrom(true, false),
+    (harness, daybreak) => {
+      const session = newSession(harness, "idle");
+      const model = "openai/daybreak-blue";
+
+      const record = foldSession(
+        session.id,
+        undefined,
+        [
+          DomainEvent.cases.SessionCreated.make({ session, starter: session.starter }),
+          DomainEvent.cases.SessionModelChanged.make({
+            sessionId: session.id,
+            model,
+            effort: null,
+            daybreak,
+          }),
+        ],
+        AT
+      )!;
+
+      expect(record.session).toMatchObject(
+        harness === "codex"
+          ? { model: "openai/gpt-6-sol", daybreak: true }
+          : { model, daybreak: false }
+      );
+    }
+  )
+);
