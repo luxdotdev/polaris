@@ -47,6 +47,7 @@ export class TurnStartGuard {
 /** What every Turn of one session starts with. */
 export interface TurnStartBase {
   readonly threadId: string;
+  readonly experimentalApi: boolean;
   readonly readOnly: boolean | undefined;
 }
 
@@ -69,7 +70,8 @@ export const turnStartParams = (base: TurnStartBase, request: TurnStartRequest) 
   };
 
   // Kept in `older` too: a Daybreak Turn is refused rather than run without it.
-  if (pick.daybreak === true) params.cyberAccessProgram = "daybreakBlue";
+  if (base.experimentalApi)
+    params.cyberAccessProgram = pick.daybreak === true ? "daybreakBlue" : "standard";
 
   // A legacy policy here would replace a read-only thread's profile for good.
   if (base.readOnly !== true) params.sandboxPolicy = sandboxPolicyFor(policy.sandbox);

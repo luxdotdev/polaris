@@ -28,6 +28,7 @@ type CodexTurnError = { readonly message: string; readonly codexErrorInfo?: unkn
 /** Why a Turn failed, as `TurnEnded` carries it. */
 export interface TurnFailure {
   readonly message: string;
+  readonly recheckDaybreak?: boolean;
   readonly denied?: ModelAccessDenied;
 }
 
@@ -42,7 +43,7 @@ export const turnFailure = (
     P.isForbidden(error.codexErrorInfo) &&
     error.message.includes("Daybreak isn't available for this model")
   )
-    return { message: DAYBREAK_UNAVAILABLE_ON_MODEL };
+    return { message: DAYBREAK_UNAVAILABLE_ON_MODEL, recheckDaybreak: true };
   const said = readableError(error.message);
 
   if (error.codexErrorInfo !== "cyberPolicy") return { message: said };
@@ -56,7 +57,7 @@ export const turnFailure = (
 
 /** `turn/start` with codex 0.172's experimental `cyberAccessProgram`. */
 export type DaybreakTurnStart = P.ClientParams["turn/start"] & {
-  cyberAccessProgram?: Extract<CyberAccessProgram, "daybreakBlue">;
+  cyberAccessProgram?: Extract<CyberAccessProgram, "daybreakBlue" | "standard">;
 };
 
 export const chosenFor = (input: Chosen, daybreak: boolean): Chosen => ({
@@ -69,7 +70,7 @@ export const chosenFor = (input: Chosen, daybreak: boolean): Chosen => ({
 export const turnPick = Effect.fnUntraced(function* (
   conn: RpcConnection,
   requested: Chosen,
-  previous: Chosen,
+  previous: Chosen | null,
   current: string | null,
   call: HarnessCall | null
 ) {
@@ -81,7 +82,7 @@ export const turnPick = Effect.fnUntraced(function* (
       "Codex's /review can't run with Daybreak. Start the review in a session without Daybreak."
     );
 
-  if (pick.daybreak && (!previous.daybreak || previous.model !== model))
+  if (pick.daybreak && (!previous?.daybreak || previous.model !== model))
     yield* requireDaybreak(conn, model);
 
   return { ...requested, ...pick };

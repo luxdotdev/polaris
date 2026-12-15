@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   Command,
+  DomainEvent,
   DAYBREAK_UNAVAILABLE_ON_MODEL,
   Model,
   SessionId,
@@ -9,6 +10,8 @@ import {
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { EventStore } from "../store/EventStore.ts";
+import { patchSession, patchTurn } from "../store/model.ts";
+import { newSession, newTurn, SESSION } from "./session.testing.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -128,6 +131,62 @@ test("Daybreak survives a Turn and same-Model Fork, and a refused switch leaves 
       expect(codex.latest(sessionId)?.turns.map((t) => t.daybreak)).toEqual([true, false]);
       yield* set(sol, true);
       expect((yield* store.model).sessions.get(sessionId)?.session.daybreak).toBe(true);
+    }).pipe(Effect.provide(layer))
+  );
+});
+
+const red = "gpt-daybreak-red-latest";
+
+const blue = "gpt-daybreak-blue-latest";
+
+const refusedRed = "Polaris doesn't run Daybreak Red. Choose gpt-6-sol with Daybreak on instead.";
+
+test.each([
+  [blue, blue, "Daybreak is only available for Codex"],
+  [red, red, refusedRed],
+  [sol, red, refusedRed],
+  [red, sol, refusedRed],
+] as const)("fx replay: session %s, interrupted Turn %s", async (model, prior, reason) => {
+  const fx = makeFakeDriver("fx");
+
+  const layer = engineLayer({
+    filename: join(tempDir(), "state.sqlite"),
+    fakes: makeFakes(),
+    drivers: [fx],
+  });
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const store = yield* EventStore;
+      const session = patchSession(newSession("fx", "idle"), { model });
+      const turn = patchTurn(newTurn("old", 0), { model: prior, status: "interrupted" });
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionCreated.make({ session, starter: session.starter }),
+            DomainEvent.cases.TurnStarted.make({ turn }),
+          ]),
+      });
+      const record = () => Effect.map(store.model, (m) => m.sessions.get(SESSION)!);
+
+      expect((yield* record()).session).toMatchObject({ model, daybreak: false });
+
+      const refuse = (command: Command) =>
+        Effect.flip(engine.dispatch({ commandId: cid(), command, deviceLabel: "test" }));
+
+      if (model !== sol)
+        expect(
+          yield* refuse(
+            Command.cases.SendTurn.make({ sessionId: SESSION, prompt: "next", attachments: [] })
+          )
+        ).toMatchObject({ reason });
+      expect(yield* refuse(Command.cases.Continue.make({ sessionId: SESSION }))).toMatchObject({
+        reason,
+      });
+      expect((yield* record()).turns).toMatchObject([{ model: prior, status: "interrupted" }]);
+      expect(fx.latest(SESSION)).toBeUndefined();
     }).pipe(Effect.provide(layer))
   );
 });

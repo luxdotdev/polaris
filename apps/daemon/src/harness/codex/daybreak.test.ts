@@ -11,6 +11,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Exit, Option, Schema } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { turnStartParams } from "./turnStart.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import type { Json } from "./protocol.ts";
 import { toModel, listCodexModelAccess } from "./models.ts";
@@ -145,6 +146,23 @@ describe("Daybreak access from model/list", () => {
 });
 
 describe("Daybreak Blue sessions", () => {
+  test.each([false, true])(
+    "a stable connection omits the experimental program on both requests (Daybreak: %s)",
+    (daybreak) => {
+      const { params, older } = turnStartParams(
+        { threadId: THREAD, readOnly: false, experimentalApi: false },
+        {
+          input: [],
+          permissionMode: "supervised",
+          pick: { model: SOL, effort: null, daybreak },
+        }
+      );
+
+      for (const request of [params, older])
+        expect(request).not.toHaveProperty("cyberAccessProgram");
+    }
+  );
+
   test("only a Daybreak Blue Turn requests daybreakBlue, and daybreakRed is never sent", async () => {
     const { server } = await sessionWith(makeCodexDriver)(
       completeTurns(GRANTED),
@@ -167,7 +185,7 @@ describe("Daybreak Blue sessions", () => {
     expect(starts.map((p) => [p.model, p.cyberAccessProgram])).toEqual([
       [SOL, "daybreakBlue"],
       [SOL, "daybreakBlue"],
-      [SOL, undefined],
+      [SOL, "standard"],
     ]);
     expect(JSON.stringify(server.received)).not.toContain("daybreakRed");
   });
@@ -282,23 +300,34 @@ describe("Daybreak Blue sessions", () => {
     expect(server.requests("turn/start")).toHaveLength(0);
   });
 
-  test("a stale available row and the Model-specific 403 do not imply missing enrollment", async () => {
+  test("a Model-specific 403 rechecks availability before Retry without denying enrollment", async () => {
     const error = {
       message: `unexpected status 403 Forbidden: {"detail":"Daybreak isn't available for this model. Turn off Daybreak or choose another model."}`,
       codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 403 } },
       additionalDetails: null,
     };
 
-    const { events, server } = await sessionWith(makeCodexDriver)(
-      completeTurns(GRANTED, error),
+    const rows = [...GRANTED];
+
+    const { events, server, result } = await sessionWith(makeCodexDriver)(
+      completeTurns(rows, error),
       ({ session, waitFor }) =>
         Effect.gen(function* () {
           yield* session.sendTurn({ ...send(1, SOL), daybreak: true });
           yield* waitFor("TurnEnded");
+          rows[0] = row(SOL, { cyber: ["standard"], daybreakAvailability: "unavailableForModel" });
+
+          return yield* Effect.exit(session.sendTurn({ ...send(2, SOL), daybreak: true }));
         }),
       { model: SOL, daybreak: false }
     );
 
+    expect(server.requests("model/list")).toHaveLength(2);
+    expect(server.requests("turn/start")).toHaveLength(1);
+    expect(Option.getOrThrow(Exit.findErrorOption(result))).toMatchObject({
+      message: DAYBREAK_UNAVAILABLE_ON_MODEL,
+      notSubmitted: true,
+    });
     expect(server.requests("turn/start")[0]?.params).toMatchObject({
       model: SOL,
       cyberAccessProgram: "daybreakBlue",

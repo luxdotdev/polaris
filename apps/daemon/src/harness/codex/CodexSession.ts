@@ -145,11 +145,13 @@ export const openSession = (
     const conn = yield* config.appServer.connect;
     const startup = startupMemory(options);
 
+    const experimentalApi = true;
+
     const initialized = yield* conn.request("initialize", {
       clientInfo: { name: "polaris", title: "Polaris", version: config.clientVersion },
       capabilities: {
         // SetModel can enable Daybreak between Turns on this same connection.
-        experimentalApi: true,
+        experimentalApi,
         requestAttestation: false,
       },
     } satisfies P.ClientParams["initialize"]);
@@ -256,6 +258,7 @@ export const openSession = (
     const threadModel = thread.model ?? null;
     /** The Model and effort of the latest Turn Polaris sent; answers to async questions reuse them. */
     let chosen = chosenFor(options, options.daybreak);
+    let checked: Chosen | null = chosen;
 
     let modelNow = threadModel ?? options.model; // What a Turn naming no Model runs on.
     yield* logStart(
@@ -531,6 +534,7 @@ export const openSession = (
         ? turnFailure(p.turn.error, chosen.model ?? modelNow, chosen.daybreak === true)
         : null;
 
+      if (failure?.recheckDaybreak) checked = null;
       emit(
         HarnessEvent.TurnEnded({
           turnId,
@@ -761,7 +765,7 @@ export const openSession = (
     const alreadyInProgress = () =>
       unsubmitted(codexError("A Turn is already in progress; steer or interrupt it"));
 
-    const startBase = { threadId, readOnly: options.readOnly };
+    const startBase = { threadId, experimentalApi, readOnly: options.readOnly };
 
     /** Starts a Turn with the Model and effort captured for it, whatever later Turns ask for. */
     const startTurn = (turn: TurnStartInput, requested: Chosen, delivery?: TurnDelivery) =>
@@ -772,7 +776,7 @@ export const openSession = (
 
         const call = harnessCallOf(prompt, threadId);
 
-        const pick = yield* turnPick(conn, requested, chosen, modelNow, call).pipe(
+        const pick = yield* turnPick(conn, requested, checked, modelNow, call).pipe(
           Effect.mapError(unsubmitted)
         );
 
@@ -785,6 +789,7 @@ export const openSession = (
           .apply(mode, model, pick.effort, pick.daybreak)
           .pipe(Effect.mapError(unsubmitted));
         chosen = pick;
+        checked = pick;
 
         // A Turn started elsewhere (the TUI) while this one was being prepared wins.
         if (call !== null)
