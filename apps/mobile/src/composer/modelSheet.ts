@@ -8,6 +8,7 @@ import {
   Command,
   type HarnessKind,
   type Model,
+  MODEL_ACCESS_DENIED,
   type ModelId,
   type PermissionMode,
   type ReasoningEffort,
@@ -179,12 +180,63 @@ export const permissionModesFor = (
 export const setPermissionCommand = (sessionId: SessionId, permissionMode: PermissionMode) =>
   Command.cases.SetPermissionMode.make({ sessionId, permissionMode });
 
+export type DaybreakChoice = Data.TaggedEnum<{
+  /** Not Codex, a Host without `session.daybreak`, or a Model that reports nothing. */
+  Hidden: Record<never, never>;
+  Offered: { readonly on: boolean };
+  /** Shown off, with why. */
+  Refused: { readonly reason: string };
+}>;
+
+export const DaybreakChoice = Data.taggedEnum<DaybreakChoice>();
+
+export const NOT_ON_THIS_MODEL = "Not available on this model";
+
+/** Daybreak for the session (ADR 0147), as the Desktop App's picker offers it. */
+export const daybreakChoiceOf = (input: {
+  readonly harness: HarnessKind;
+  readonly capabilities: ReadonlyArray<Capability>;
+  readonly model: Model | null;
+  readonly on: boolean;
+}): DaybreakChoice => {
+  const { model } = input;
+
+  if (
+    input.harness !== "codex" ||
+    !input.capabilities.includes("session.daybreak") ||
+    model?.daybreak == null
+  )
+    return DaybreakChoice.Hidden();
+
+  if (model.daybreak === "available") return DaybreakChoice.Offered({ on: input.on });
+
+  return DaybreakChoice.Refused({
+    reason:
+      model.daybreak === "enrollmentRequired" ? MODEL_ACCESS_DENIED.daybreak : NOT_ON_THIS_MODEL,
+  });
+};
+
+/**
+ * Daybreak a pick sends: on only for a Model that takes it, so a switch away turns it off; left
+ * out for a Host without `session.daybreak`.
+ */
+export const daybreakFor = (
+  capabilities: ReadonlyArray<Capability>,
+  model: Model,
+  wanted: boolean
+): boolean | undefined =>
+  capabilities.includes("session.daybreak") ? wanted && model.daybreak === "available" : undefined;
+
 export const setModelCommand = (
   sessionId: SessionId,
   model: Model,
-  chosen: ReasoningEffort | null
-): Command =>
-  Command.cases.SetModel.make({ sessionId, model: model.id, effort: effortFor(model, chosen) });
+  chosen: ReasoningEffort | null,
+  daybreak?: boolean
+): Command => {
+  const set = { sessionId, model: model.id, effort: effortFor(model, chosen) };
+
+  return Command.cases.SetModel.make(daybreak === undefined ? set : { ...set, daybreak });
+};
 
 /** A Fork from the last finished Turn, on another Harness or another Model of this one. */
 export const forkCommand = (fork: {
@@ -194,12 +246,19 @@ export const forkCommand = (fork: {
   readonly harness: HarnessKind;
   readonly model: Model | null;
   readonly effort: ReasoningEffort | null;
-}): Command =>
-  Command.cases.ForkSession.make({
+  /** Left out keeps the parent's for the same Harness and Model. */
+  readonly daybreak?: boolean | undefined;
+}): Command => {
+  const command = {
     sessionId: fork.sessionId,
     fromSessionId: fork.fromSessionId,
     fromTurnId: fork.fromTurnId,
     harness: fork.harness,
     model: fork.model?.id ?? null,
     effort: fork.model === null ? null : effortFor(fork.model, fork.effort),
-  });
+  };
+
+  return Command.cases.ForkSession.make(
+    fork.daybreak === undefined ? command : { ...command, daybreak: fork.daybreak }
+  );
+};

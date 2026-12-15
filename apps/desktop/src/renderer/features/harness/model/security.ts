@@ -1,16 +1,30 @@
 /**
  * Gated security Models in the picker (ENG-1084, DESIGN.md Harness picker): the Security
- * filter, the access badges, and why a gated Model can't be picked. `access` is the Harness
- * account's, as `harness.models` reports it; `daybreak` comes from Codex, `cvp` from Claude.
+ * filter, the access badges, and why a gated Model or Daybreak (ADR 0147) can't be picked.
+ * `access` is the Harness account's, as `harness.models` reports it.
  */
-import { MODEL_ACCESS_DENIED, type ModelAccess, type ModelGate } from "@polaris/protocol";
+import {
+  DAYBREAK_UNAVAILABLE_ON_MODEL,
+  LEGACY_DAYBREAK_BLUE_IDS,
+  MODEL_ACCESS_DENIED,
+  type ModelAccess,
+  type ModelGate,
+  normalizeDaybreak,
+} from "@polaris/protocol";
+import { Result } from "effect";
 import type { Plain } from "../../../../shared/api.ts";
 import { defaultChoice, findModel, type ModelChoice, type ModelData } from "./models.ts";
 
 export type AccessData = Plain<ModelAccess>;
 
-/** Codex's Daybreak Blue, the one Model the Daybreak program gates. */
+/** Codex's retired Daybreak Blue alias, still a gated row on Daemons before ADR 0147. */
 export const DAYBREAK_BLUE = "gpt-daybreak-blue-latest";
+
+/** The Model takes Daybreak as a session option (ADR 0147). */
+export const takesDaybreak = (model: ModelData | undefined) => model?.daybreak === "available";
+
+/** A security Model, or one that takes Daybreak: what the Security filter keeps. */
+const isSecurity = (model: ModelData) => model.security || takesDaybreak(model);
 
 export const UNKNOWN_ACCESS: AccessData = { daybreak: "unknown", cvp: "unknown" };
 
@@ -20,21 +34,25 @@ export type ModelFilter = "all" | "security";
 export const filterModels = (
   filter: ModelFilter,
   models: ReadonlyArray<ModelData>
-): ReadonlyArray<ModelData> => (filter === "security" ? models.filter((m) => m.security) : models);
+): ReadonlyArray<ModelData> => (filter === "security" ? models.filter(isSecurity) : models);
 
 /** Whether the Security filter is worth offering: the Harness lists a security Model. */
-export const offersSecurity = (models: ReadonlyArray<ModelData>) => models.some((m) => m.security);
+export const offersSecurity = (models: ReadonlyArray<ModelData>) => models.some(isSecurity);
 
 /** The badge on a Model's row: only for access the account has been granted. */
 export const accessBadge = (model: ModelData, access: AccessData): string | null => {
-  if (model.gate === "daybreak") return access.daybreak === "granted" ? "Daybreak access" : null;
+  if (model.gate === "daybreak" || takesDaybreak(model))
+    return access.daybreak === "granted" ? "Daybreak access" : null;
 
   return model.security && access.cvp === "granted" ? "CVP: Defense Access" : null;
 };
 
 /** The short badge beside the selected Model in the composer chip. */
 export const chipBadge = (model: ModelData | undefined, access: AccessData): string | null =>
-  model !== undefined && model.gate !== "daybreak" && accessBadge(model, access) !== null
+  model !== undefined &&
+  model.gate !== "daybreak" &&
+  !takesDaybreak(model) &&
+  accessBadge(model, access) !== null
     ? "CVP"
     : null;
 
@@ -43,7 +61,7 @@ export const gateOfId = (id: string | null): ModelGate | null => {
   if (id === null) return null;
   const base = id.replace(/\[[^\]]*\]$/, "");
 
-  if (base === DAYBREAK_BLUE) return "daybreak";
+  if (LEGACY_DAYBREAK_BLUE_IDS.includes(base.toLowerCase())) return "daybreak";
 
   return base === "mythos" || base.startsWith("claude-mythos-") ? "mythos" : null;
 };
@@ -56,16 +74,35 @@ export interface Listing {
   readonly state: "loading" | "answered" | "failed";
 }
 
+/** Why Daybreak can't run on `row`: the account lacks it, or the Model doesn't take it. */
+const daybreakRefusal = (listing: Listing, row: ModelData | undefined): string | null => {
+  if (listing.access.daybreak === "notGranted" || row?.daybreak === "enrollmentRequired")
+    return MODEL_ACCESS_DENIED.daybreak;
+
+  return row?.daybreak === "unavailable" ? DAYBREAK_UNAVAILABLE_ON_MODEL : null;
+};
+
 /**
- * Why the account can't run `model`, or null when nothing says so. Daybreak is refused when
- * not granted; Mythos when the Harness listed its Models without granting CVP (it lists
- * Mythos only for accounts that have it). Unknown access is left to the Daemon.
+ * Why the account can't run `model` (with Daybreak when `daybreak`), or null when nothing says
+ * so. Daybreak is refused when not granted or the Model doesn't take it; Mythos when the
+ * Harness listed its Models without granting CVP (it lists Mythos only for accounts that have
+ * it); Daybreak Red always. Unknown access is left to the Daemon.
  */
-export const refusal = (listing: Listing, model: string | null): string | null => {
-  const gate = findModel(listing.models, model)?.gate ?? gateOfId(model);
+export const refusal = (
+  listing: Listing,
+  model: string | null,
+  daybreak = false
+): string | null => {
+  const pick = normalizeDaybreak({ model, daybreak });
+
+  if (Result.isFailure(pick)) return pick.failure.message;
+  const row = findModel(listing.models, model);
+  const gate = row?.gate ?? gateOfId(model);
 
   if (gate === "daybreak")
     return listing.access.daybreak === "notGranted" ? MODEL_ACCESS_DENIED.daybreak : null;
+
+  if (daybreak) return daybreakRefusal(listing, row);
 
   if (gate === "mythos")
     return listing.state === "answered" && listing.access.cvp !== "granted"
@@ -76,8 +113,8 @@ export const refusal = (listing: Listing, model: string | null): string | null =
 };
 
 /** Whether a send of `model` must wait: it is gated and the listing that decides isn't in. */
-export const awaitingAccess = (listing: Listing, model: string | null) =>
-  listing.state === "loading" && gateOfId(model) !== null;
+export const awaitingAccess = (listing: Listing, model: string | null, daybreak = false) =>
+  listing.state === "loading" && (daybreak || gateOfId(model) !== null);
 
 /** Why a listed Model's row can't be picked, or null when it can. */
 export const unavailableReason = (model: ModelData, access: AccessData): string | null =>
@@ -98,7 +135,7 @@ export const grantedChoice = (
   choice: ModelChoice | null,
   listing: Listing
 ): GrantedChoice => {
-  const reason = choice === null ? null : refusal(listing, choice.model);
+  const reason = choice === null ? null : refusal(listing, choice.model, choice.daybreak === true);
 
   if (reason === null) return { choice, note: null };
 

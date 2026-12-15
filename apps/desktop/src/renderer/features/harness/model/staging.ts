@@ -14,6 +14,7 @@ export interface Staged {
   readonly model?: string | null;
   readonly effort?: string | null;
   readonly serviceTier?: ServiceTier;
+  readonly daybreak?: boolean;
 }
 
 export interface StagingContext {
@@ -38,7 +39,10 @@ export interface StagingSend {
 }
 
 const isEmpty = (staged: Staged) =>
-  staged.model === undefined && staged.effort === undefined && staged.serviceTier === undefined;
+  staged.model === undefined &&
+  staged.effort === undefined &&
+  staged.serviceTier === undefined &&
+  staged.daybreak === undefined;
 
 const NOTHING: Staged = {};
 
@@ -111,6 +115,7 @@ export const shownOf = (staged: Staged, current: Required<Staged>): Required<Sta
   model: staged.model === undefined ? current.model : staged.model,
   effort: staged.effort === undefined ? current.effort : staged.effort,
   serviceTier: staged.serviceTier === undefined ? current.serviceTier : staged.serviceTier,
+  daybreak: staged.daybreak ?? current.daybreak,
 });
 
 /** The open card's picks; nothing once it is closed. */

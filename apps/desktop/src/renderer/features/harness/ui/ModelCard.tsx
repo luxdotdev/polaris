@@ -25,6 +25,7 @@ import {
   shortDuration,
   windowName,
 } from "../model/limits.ts";
+import { DaybreakRow as DaybreakView } from "../model/daybreak.ts";
 import { ModelsView } from "../model/listing.ts";
 import { effortFor, effortNote, type ModelData, shortlist } from "../model/models.ts";
 import {
@@ -348,6 +349,62 @@ const FastRow = ({
   );
 };
 
+/** A shield: Daybreak, Codex's security access program. */
+const DaybreakIcon = () => (
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    aria-hidden="true"
+  >
+    <path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z" />
+  </svg>
+);
+
+/** Daybreak for the session: a switch on a Model that takes it, else off with why. */
+const DaybreakRow = ({
+  view,
+  onToggle,
+}: {
+  readonly view: DaybreakView;
+  readonly onToggle: (on: boolean) => void;
+}) => {
+  const reasonId = useId();
+
+  if (DaybreakView.$is("Hidden")(view)) return null;
+  const reason = DaybreakView.$is("Refused")(view) ? view.reason : null;
+
+  return (
+    <label
+      className={cn(
+        DASHED,
+        "flex items-center gap-2.5 px-3.5 py-2.5",
+        reason === null ? "text-text-default" : "text-text-faint"
+      )}
+    >
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={DaybreakView.$is("Offered")(view) && view.on}
+        className="accent-text-strong size-3.5 shrink-0"
+        checked={DaybreakView.$is("Offered")(view) && view.on}
+        disabled={reason !== null}
+        aria-describedby={reason === null ? undefined : reasonId}
+        onChange={(event) => onToggle(event.currentTarget.checked)}
+        data-testid="daybreak-toggle"
+      />
+      <DaybreakIcon />
+      <span className="text-body flex-1">Daybreak</span>
+      <span id={reasonId} className="text-caption text-text-subtle min-w-0 text-right">
+        {reason ?? "Security access for this session"}
+      </span>
+    </label>
+  );
+};
+
 const TICKS = 48;
 
 /** A window's share left as ticks, each fifth taller, the edge marked: full ones are what's left. */
@@ -441,10 +498,12 @@ export interface SettingsWellProps {
   readonly fast: boolean;
   readonly onEffort: (effort: string) => void;
   readonly onFast: (on: boolean) => void;
+  readonly daybreak: DaybreakView;
+  readonly onDaybreak: (on: boolean) => void;
   readonly onSend: () => void;
 }
 
-/** Effort, fast mode and the Plan Limits; what isn't there for this Harness is left out. */
+/** Effort, fast mode, Daybreak and the Plan Limits; what isn't there for this Harness is left out. */
 export const SettingsWell = (props: SettingsWellProps) => {
   const { model } = props;
   const effort = model !== undefined && model.efforts.length > 0;
@@ -466,6 +525,7 @@ export const SettingsWell = (props: SettingsWellProps) => {
         on={props.fast}
         onToggle={props.onFast}
       />
+      <DaybreakRow view={props.daybreak} onToggle={props.onDaybreak} />
       <Limits hostKey={props.hostKey} harness={props.harness} />
     </div>
   );
