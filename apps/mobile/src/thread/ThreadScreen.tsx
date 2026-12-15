@@ -1,17 +1,25 @@
 /**
- * The agent session thread (MX-E): the header with the session's celestial, the transcript as a
- * virtualized list on the open ground, every Turn in order, older ones paged in on scrolling up,
- * the inline Critical finding, suggested chips and the composer; no horizon. Data comes from the
- * Host's shared connection.
+ * The agent session thread (MX-E, MR-1a to MR-1d): the transcript as a virtualized list on the
+ * open ground under floating chrome that hides on scrolling back, every Turn in order, older ones
+ * paged in on scrolling up, the inline Critical finding, suggested chips and the composer; no
+ * horizon. Data comes from the Host's shared connection.
  */
-import type { CelestialBody, HarnessKind, RiskFinding, SessionId, Turn } from "@polaris/protocol";
+import type { RiskFinding, SessionId, Turn } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AppState,
   FlatList,
   KeyboardAvoidingView,
-  type LayoutRectangle,
+  type LayoutChangeEvent,
   Pressable,
   Text,
   View,
@@ -19,7 +27,7 @@ import {
 import { PaneSafeArea } from "../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../navigation/navigation.ts";
 import { TelemetryNotice } from "../settings/telemetry/TelemetryNotice.tsx";
-import { Celestial, sessionCelestial } from "../celestial";
+import { sessionCelestial } from "../celestial";
 import { useAttachments } from "../composer/useAttachments.ts";
 import { steersAttachmentsFor } from "../composer/modelNames.ts";
 import { sheetContextOf } from "../composer/useModelSheet.ts";
@@ -36,7 +44,9 @@ import { latestSecretOutcome } from "./fold.ts";
 import { hostThreadSource } from "./hostSource.ts";
 import { useMenuActions } from "../menus/index.ts";
 import { type MobileColours, themedStyles } from "../theme/index.ts";
-import { RiseHorizon, RiseLayer, SLOT_SIZE, useRise } from "./Rise.tsx";
+import { RiseHorizon, RiseLayer, useRise } from "./Rise.tsx";
+import { type MoreItem, type SlotNode, StateLine, ThreadHeader } from "./chrome/ThreadHeader.tsx";
+import { CHROME_AT_LATEST, chromeScroll, chromeArrangement } from "./chrome/visibility.ts";
 import { Diamond, Row, type RowSession, type ThreadFocus } from "./Row.tsx";
 import {
   clockOf,
@@ -55,7 +65,6 @@ import {
 } from "./suggestions.ts";
 import { threadKey, threads } from "./threads.ts";
 import { useAfter } from "../runtime/useAfter.ts";
-import { InboxBadge } from "../inbox/index.ts";
 import * as Shared from "../shared/ThreadParts.tsx";
 import { useSharedThread } from "../shared/useSharedThread.ts";
 import { ReconnectingLine } from "../states/thread.tsx";
@@ -73,16 +82,12 @@ export interface ThreadScreenProps {
   readonly focusedKey?: string | null;
   /** The iPhone Duo (D7): a minimum height that keeps the chips and composer below the fold. */
   readonly composerSlot?: "inline" | { readonly minHeight: number };
-  /** Takes the place of the session's header: a constellation's status above its lead's thread. */
-  readonly header?: ReactNode;
-  /** Drawn under the header, above the transcript: a constellation's star chart panel. */
-  readonly belowHeader?: ReactNode;
+  /** Takes the place of the state line: a Lead's constellation, which opens its Tasks (MR-2a). */
+  readonly subtitle?: (line: HeaderLine) => ReactNode;
   /** After the newest Turn, in the transcript: a constellation's completion card, given that Turn. */
   readonly atLatest?: ((last: Turn | null) => ReactNode) | undefined;
   /** Over the suggestions and composer: the lead's notice of a claim handed to the user. */
   readonly aboveComposer?: ReactNode;
-  /** The transcript's distance from its newest end as it scrolls: a constellation folds its chart. */
-  readonly onScrollOffset?: (offset: number) => void;
   /** Just started from New session: the celestial rises off the horizon into the header (MX-AS). */
   readonly rise?: boolean;
 }
@@ -157,107 +162,6 @@ const useController = (connection: HostConnection | null, sessionId: SessionId):
   return { controller, live: live !== null, lostAt };
 };
 
-/** The session's look in the header: its celestial, working while a Turn runs. */
-interface HeaderBody {
-  readonly body: CelestialBody;
-  readonly harness: HarnessKind;
-  readonly working: boolean;
-}
-
-const Header = ({
-  title,
-  line,
-  celestial,
-  criticals,
-  onBack,
-  onReview,
-  rising = false,
-  away = false,
-  onSlot,
-  sharing,
-  aside,
-}: {
-  readonly title: string;
-  readonly line: HeaderLine;
-  readonly celestial: HeaderBody | null;
-  readonly criticals: number;
-  readonly onBack: () => void;
-  /** Opens the session's Review; absent until a Turn has ended. */
-  readonly onReview?: (() => void) | undefined;
-  /** The celestial is still on its way up (MX-AS): its slot stays empty. */
-  readonly rising?: boolean;
-  /** The Host is reconnecting (MX-AV): the celestial dims and stills; the line says "as of". */
-  readonly away?: boolean;
-  /** The slot's place in the header, for the rise to land in. */
-  readonly onSlot?: (slot: LayoutRectangle) => void;
-  /** Who is watching, and the role chip or Share (SS6). */
-  readonly sharing?: ReactNode;
-  /** The way back to the session's open Aside. */
-  readonly aside?: ReactNode;
-}) => {
-  const styles = useStyles();
-
-  return (
-    <View style={styles.header}>
-      <Pressable
-        style={styles.back}
-        onPress={onBack}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Back"
-      >
-        <Text style={styles.backGlyph} allowFontScaling={false}>
-          ‹
-        </Text>
-      </Pressable>
-      {celestial === null ? null : (
-        <View
-          style={rising ? styles.slotEmpty : away ? styles.slotAway : null}
-          onLayout={({ nativeEvent }) => onSlot?.(nativeEvent.layout)}
-        >
-          <Celestial
-            body={celestial.body}
-            harness={celestial.harness}
-            size={SLOT_SIZE}
-            working={celestial.working}
-          />
-        </View>
-      )}
-      <View style={styles.titles}>
-        <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          {title}
-        </Text>
-        <Text style={styles.subtitle} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          <Text style={styles.subtitleState}>{line.state}</Text>
-          {line.rest === "" ? "" : ` · ${line.rest}`}
-        </Text>
-      </View>
-      {criticals === 0 ? null : (
-        <View style={styles.pill}>
-          <Diamond />
-          <Text style={styles.pillLabel}>{criticals} critical</Text>
-        </View>
-      )}
-      {onReview === undefined ? null : (
-        <Pressable
-          style={styles.pill}
-          onPress={onReview}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Open review"
-        >
-          <Text style={styles.pillLabel} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-            Review
-          </Text>
-        </Pressable>
-      )}
-      {aside}
-      {sharing}
-      <InboxBadge />
-    </View>
-  );
-};
-
 const FindingRow = ({
   finding,
   onPress,
@@ -292,11 +196,9 @@ export const ThreadScreen = ({
   onFocus,
   focusedKey = null,
   composerSlot = "inline",
-  header,
-  belowHeader,
+  subtitle,
   atLatest,
   aboveComposer,
-  onScrollOffset,
   rise: risen = false,
 }: ThreadScreenProps) => {
   const connection = useHost(hostId);
@@ -314,6 +216,23 @@ export const ThreadScreen = ({
   const workspace = useWorkspace(controller, workspaceId);
   const shared = useSharedThread(connection, sessionId, fold);
   const [sharingOpen, setSharingOpen] = useState(false);
+  const listRef = useRef<FlatList<ThreadRow>>(null);
+  const baseRef = useRef<SlotNode>(null);
+  const chrome = useChrome(listRef);
+  const onRiseSlot = rise.onSlot;
+
+  // The slot is measured against the transcript's frame, at the top of the screen.
+  const landRise = useCallback(
+    (node: SlotNode) => {
+      const to = baseRef.current;
+
+      if (to !== null)
+        node.measureLayout(to, (x: number, y: number, width: number, height: number) =>
+          onRiseSlot({ x, y, width, height })
+        );
+    },
+    [onRiseSlot]
+  );
 
   const stageTarget = useMemo(
     () =>
@@ -438,24 +357,10 @@ export const ThreadScreen = ({
   }, []);
 
   if (connection === null)
-    return (
-      <Missing
-        onBack={onBack}
-        header={header}
-        belowHeader={belowHeader}
-        text="This host isn't linked to this iPhone"
-      />
-    );
+    return <Missing onBack={onBack} text="This host isn't linked to this iPhone" />;
 
   if (state === null || fold === null)
-    return (
-      <Missing
-        onBack={onBack}
-        header={header}
-        belowHeader={belowHeader}
-        text={state?.failure ?? (slowToOpen ? "Connecting…" : "")}
-      />
-    );
+    return <Missing onBack={onBack} text={state?.failure ?? (slowToOpen ? "Connecting…" : "")} />;
 
   const { session } = fold;
   const last = fold.turns.at(-1)?.turn ?? null;
@@ -478,6 +383,13 @@ export const ThreadScreen = ({
       ? navigation.push({ screen: "review", hostId, sessionId, turnId: null })
       : onOpenReview();
 
+  const more = moreItems(
+    shared.viewer.kind === "owner",
+    canReview(fold.turns.map(({ turn }) => turn.status)),
+    openReview,
+    () => setSharingOpen(true)
+  );
+
   const pick = (chip: Suggestion) => {
     const action = chipAction(chip, hostId, sessionId);
 
@@ -488,38 +400,20 @@ export const ThreadScreen = ({
   return (
     <PaneSafeArea style={styles.screen}>
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
-        {header ?? (
-          <Header
-            title={session.title === "" ? "Untitled" : session.title}
-            line={headerLine(session, workspace?.name ?? null, asOf)}
-            celestial={{
-              body: sessionCelestial(session.celestial),
-              harness: session.harness,
-              working: !away && (session.state === "working" || session.state === "starting"),
-            }}
-            criticals={criticals.length}
-            onBack={onBack}
-            onReview={
-              shared.viewer.kind === "owner" && canReview(fold.turns.map(({ turn }) => turn.status))
-                ? openReview
-                : undefined
-            }
-            sharing={<Shared.HeaderSharing shared={shared} onShare={() => setSharingOpen(true)} />}
-            aside={aside.pill}
-            away={away}
-            rising={rise.rising}
-            onSlot={rise.onSlot}
-          />
-        )}
-        {belowHeader}
+        {/* At the top of the screen, so the rise reads the same frame against it as before. */}
         <View
+          ref={baseRef}
           style={styles.list}
-          onLayout={({ nativeEvent }) => rise.onTranscript(nativeEvent.layout)}
+          onLayout={(event) => {
+            rise.onTranscript(event.nativeEvent.layout);
+            chrome.onLayout(event);
+          }}
         >
           <RiseHorizon rise={rise} />
           <FlatList
+            ref={listRef}
             style={styles.list}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[styles.listContent, { paddingBottom: chrome.height + 12 }]}
             data={rows}
             inverted
             keyExtractor={keyOf}
@@ -562,9 +456,31 @@ export const ThreadScreen = ({
             onViewableItemsChanged={onViewable.current}
             viewabilityConfig={VIEWABILITY}
             keyboardDismissMode="interactive"
-            onScroll={({ nativeEvent }) => onScrollOffset?.(nativeEvent.contentOffset.y)}
+            onScroll={({ nativeEvent }) => chrome.onScroll(nativeEvent.contentOffset.y)}
             scrollEventThrottle={32}
           />
+          <ThreadHeader
+            arrangement={chrome.arrangement}
+            shown={chrome.shown}
+            title={session.title === "" ? "Untitled" : session.title}
+            subtitle={(subtitle ?? stateLine)(headerLine(session, workspace?.name ?? null, asOf))}
+            celestial={{
+              body: sessionCelestial(session.celestial),
+              harness: session.harness,
+              working: !away && (session.state === "working" || session.state === "starting"),
+            }}
+            criticals={criticals.length}
+            onBack={onBack}
+            onCompose={() => navigation.openNewSession(workspaceId ?? undefined)}
+            more={more}
+            sharing={<Shared.HeaderSharing shared={shared} onShare={() => setSharingOpen(true)} />}
+            aside={aside.pill}
+            away={away}
+            rising={rise.rising}
+            onSlot={landRise}
+            onHeight={chrome.setHeight}
+          />
+          {chrome.shown ? null : <JumpToLatest onPress={chrome.toLatest} />}
         </View>
         <View
           style={[
@@ -703,34 +619,84 @@ const OlderNote = ({ loading }: { readonly loading: boolean }) => {
   return loading ? <Text style={styles.older}>Loading earlier turns…</Text> : null;
 };
 
-const Missing = ({
-  text,
-  onBack,
-  header,
-  belowHeader,
-}: {
-  readonly text: string;
-  readonly onBack: () => void;
-  readonly header: ReactNode;
-  readonly belowHeader: ReactNode;
-}) => {
+const Missing = ({ text, onBack }: { readonly text: string; readonly onBack: () => void }) => {
   const styles = useStyles();
+  const [height, setHeight] = useState(0);
 
   return (
     <PaneSafeArea style={styles.screen}>
-      {header ?? (
-        <Header
+      <View style={styles.screen}>
+        <Text style={[styles.missing, { paddingTop: height + 16 }]}>{text}</Text>
+        <ThreadHeader
+          arrangement="buttons"
+          shown
           title=""
-          line={{ state: "", rest: "" }}
+          subtitle={null}
           celestial={null}
           criticals={0}
           onBack={onBack}
+          more={[]}
+          onHeight={setHeight}
         />
-      )}
-      {belowHeader}
-      <Text style={styles.missing}>{text}</Text>
+      </View>
     </PaneSafeArea>
   );
+};
+
+const stateLine = (line: HeaderLine) => <StateLine line={line} />;
+
+/** MR-1b: back to the newest Turn while the chrome is away. */
+const JumpToLatest = ({ onPress }: { readonly onPress: () => void }) => {
+  const styles = useStyles();
+
+  return (
+    <Pressable
+      style={styles.jump}
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel="Jump to latest"
+    >
+      <Text style={styles.jumpGlyph} allowFontScaling={false}>
+        ↓
+      </Text>
+    </Pressable>
+  );
+};
+
+/** More's items (ENG-1660): the owner's Review, once a Turn has ended, and Share. */
+const moreItems = (
+  owner: boolean,
+  reviewable: boolean,
+  onReview: () => void,
+  onShare: () => void
+): ReadonlyArray<MoreItem> =>
+  owner
+    ? [
+        ...(reviewable ? [{ label: "Open review", onPress: onReview }] : []),
+        { label: "Share…", onPress: onShare },
+      ]
+    : [];
+
+/** The floating chrome's state: shown or away as the list scrolls, its arrangement and its height. */
+const useChrome = (listRef: RefObject<FlatList<ThreadRow> | null>) => {
+  const [shown, setShown] = useState(true);
+  const [height, setHeight] = useState(0);
+  const [arrangement, setArrangement] = useState<"buttons" | "pill">("buttons");
+  const scroll = useRef(CHROME_AT_LATEST);
+
+  const onScroll = useCallback((offset: number) => {
+    scroll.current = chromeScroll(scroll.current, offset);
+    setShown(scroll.current.shown);
+  }, []);
+
+  const onLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    setArrangement(chromeArrangement(nativeEvent.layout.width, nativeEvent.layout.height));
+  }, []);
+
+  const toLatest = useCallback(() => listRef.current?.scrollToOffset({ offset: 0 }), [listRef]);
+
+  return { shown, height, setHeight, arrangement, onScroll, onLayout, toLatest };
 };
 
 // The arrow defers `makeStyles`, defined just below.
@@ -739,35 +705,6 @@ const useStyles = themedStyles((colours) => makeStyles(colours));
 const makeStyles = (colours: MobileColours) =>
   ({
     screen: { flex: 1, backgroundColor: colours.ground },
-    header: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-      paddingTop: 4,
-      paddingBottom: 12,
-      paddingLeft: 14,
-      paddingRight: 16,
-    },
-    back: { width: 20, height: 36, justifyContent: "center" },
-    slotEmpty: { opacity: 0 },
-    slotAway: { opacity: 0.35 },
-    backGlyph: { fontSize: 32, lineHeight: 34, color: colours.starlight },
-    titles: { flex: 1, minWidth: 0, gap: 2 },
-    title: { ...mobileType.title, fontWeight: "600", color: colours.textStrong },
-    subtitle: { ...mobileType.index, color: colours.textSubtle },
-    subtitleState: { fontWeight: "500", color: colours.textDefault },
-    pill: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      height: 30,
-      paddingHorizontal: 10,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: colours.hairline,
-      backgroundColor: colours.panel,
-    },
-    pillLabel: { ...mobileType.footnote, fontWeight: "500", color: colours.textDefault },
     list: { flex: 1 },
     listContent: { paddingHorizontal: 12, paddingTop: 16, paddingBottom: 12 },
     finding: {
@@ -793,4 +730,18 @@ const makeStyles = (colours: MobileColours) =>
     noTurns: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 12 },
     older: { ...mobileType.footnote, color: colours.textFaint, textAlign: "center", padding: 12 },
     missing: { ...mobileType.callout, color: colours.textSubtle, padding: 16 },
+    jump: {
+      position: "absolute",
+      bottom: 12,
+      alignSelf: "center",
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: colours.hairline,
+      backgroundColor: colours.panel,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    jumpGlyph: { fontSize: 20, lineHeight: 24, color: colours.textStrong },
   }) as const;

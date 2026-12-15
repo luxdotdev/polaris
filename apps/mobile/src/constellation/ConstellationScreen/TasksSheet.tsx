@@ -1,22 +1,41 @@
 /**
- * "View all tasks" (Paper MX-X): every task as the rail's rows in an instrument sheet, where a
- * handed-up claim keeps its Accept and Send back; tapping a task opens its task sheet.
+ * The Lead's Tasks sheet (Paper MR-2b, MR-2c; ENG-1660), from the thread's subtitle: it opens at
+ * medium on the name, the summary, the star chart and the first Tasks, and drags to large for the
+ * full list grouped as the rail groups it. A handed-up claim keeps its Accept and Send back;
+ * tapping a Task opens its Task sheet; a star opens the same.
  */
+import { mobileType } from "@polaris/ui/tokens";
+import { useState } from "react";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { claimChoices, taskKey, useKept } from "../../duo/kept.ts";
 import { InstrumentSheet, SheetHeader } from "../../sheet/index.tsx";
+import { StarChart, StarLegend } from "../../starChart/index.ts";
+import { themedStyles } from "../../theme/index.ts";
+import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationView } from "../model.ts";
 import { GroupHeader, TaskRowView } from "../rows.tsx";
 import type { Verdicts } from "../useVerdicts.ts";
+import { chartFit } from "./fit.ts";
+import { TASKS_SHEET_DETENTS } from "./subtitle.ts";
+import type { StarChartData } from "./stars.ts";
+
+/** The chart's share of the window inside the sheet; past it waves compress to dots. */
+const CHART_SHARE = 0.26;
 
 export interface TasksSheetProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly view: ConstellationView;
+  readonly chart: StarChartData;
+  /** "5 of 12 accepted · 2 working · $4.82 · 1h 12m" (`subtitle.ts`). */
+  readonly summary: string;
+  readonly selectedTaskId: string | null;
   readonly verdicts: Verdicts;
   readonly hostId: string;
   readonly constellationId: string;
   readonly onToggleGroup: (group: string, open: boolean) => void;
   readonly onPressTask: (taskId: string) => void;
+  readonly onOpenStats: () => void;
 }
 
 const Rail = ({
@@ -59,24 +78,89 @@ const Rail = ({
   });
 };
 
+/** The star chart in its well, with its legend; whole bands only, the list has the rest. */
+const ChartWell = ({
+  chart,
+  selectedTaskId,
+  onPressTask,
+}: Pick<TasksSheetProps, "chart" | "selectedTaskId" | "onPressTask">) => {
+  const styles = useStyles();
+  const { height } = useWindowDimensions();
+  const [width, setWidth] = useState<number | null>(null);
+  const fit = width === null ? null : chartFit(chart, width, height * CHART_SHARE);
+
+  return (
+    <View style={styles.well}>
+      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+        {fit === null ? null : (
+          <StarChart
+            tasks={fit.tasks}
+            bands={chart.bands}
+            compact={fit.compact}
+            selectedTaskId={selectedTaskId}
+            onPressTask={onPressTask}
+          />
+        )}
+      </View>
+      <StarLegend tasks={chart.tasks} compact={fit?.compact ?? false} />
+    </View>
+  );
+};
+
 export const TasksSheet = ({
   open,
   onClose,
   view,
+  chart,
+  summary,
+  selectedTaskId,
   verdicts,
   hostId,
   constellationId,
   onToggleGroup,
   onPressTask,
-}: TasksSheetProps) => (
-  <InstrumentSheet open={open} onClose={onClose} detents={["large"]}>
-    <SheetHeader title="All tasks" kicker={view.bar.total} onClose={onClose} />
-    <Rail
-      view={view}
-      verdicts={verdicts}
-      keyOf={(taskId) => taskKey(hostId, constellationId, taskId)}
-      onToggleGroup={onToggleGroup}
-      onPressTask={onPressTask}
-    />
-  </InstrumentSheet>
-);
+  onOpenStats,
+}: TasksSheetProps) => {
+  const styles = useStyles();
+
+  return (
+    <InstrumentSheet open={open} onClose={onClose} detents={TASKS_SHEET_DETENTS}>
+      <SheetHeader title={view.name} onClose={onClose} />
+      <Pressable
+        onPress={onOpenStats}
+        accessibilityRole="button"
+        accessibilityLabel={`${summary}. Stats`}
+        style={({ pressed }) => [styles.summaryRow, pressed ? styles.pressed : null]}
+      >
+        <Text style={styles.summary} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+          {summary}
+        </Text>
+      </Pressable>
+      <ChartWell chart={chart} selectedTaskId={selectedTaskId} onPressTask={onPressTask} />
+      <Rail
+        view={view}
+        verdicts={verdicts}
+        keyOf={(taskId) => taskKey(hostId, constellationId, taskId)}
+        onToggleGroup={onToggleGroup}
+        onPressTask={onPressTask}
+      />
+    </InstrumentSheet>
+  );
+};
+
+const useStyles = themedStyles((colours) => ({
+  summaryRow: { paddingHorizontal: 20, marginTop: -6, marginBottom: 10 },
+  summary: { ...mobileType.index, color: colours.textSubtle },
+  well: {
+    marginHorizontal: 12,
+    marginBottom: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    gap: 10,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colours.hairline,
+    backgroundColor: colours.panel,
+  },
+  pressed: { opacity: 0.6 },
+}));
