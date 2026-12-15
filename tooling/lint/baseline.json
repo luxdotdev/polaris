@@ -1341,8 +1341,7 @@
       "react-hooks/exhaustive-deps": 1
     },
     "apps/mobile/src/newSession/useHarnessChoice.ts": {
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
+      "react/refs": 1
     },
     "apps/mobile/src/newSession/useNewSession.ts": {
       "react-hooks/exhaustive-deps": 1
