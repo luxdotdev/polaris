@@ -357,7 +357,7 @@ describe("V-360: per-field caps on StartSweep and FinishSweep", () => {
 
 test("V-360: a paired worker's StartSweep and FinishSweep budget refusals omit byte counts", () => {
   const s = new Scenario();
-  const first = agent(ONE, "codex", "daybreak-blue");
+  const first = agent(ONE, "codex", "gpt-6-sol");
   const caller = agent(TWO, "claude", "claude-mythos-5-2");
 
   s.start(OPUS);

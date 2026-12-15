@@ -17,6 +17,7 @@ interface HarnessSelectionFields {
   harness?: NonNullable<HarnessSelection["harness"]>;
   model?: NonNullable<HarnessSelection["model"]>;
   effort?: NonNullable<HarnessSelection["effort"]>;
+  daybreak?: boolean;
   serviceTier?: Exclude<HarnessSelection["serviceTier"], undefined>;
 }
 
@@ -39,6 +40,8 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
     if (model !== undefined) fields.model = model;
 
     if (input.effort !== undefined) fields.effort = input.effort;
+
+    if (input.daybreak !== undefined) fields.daybreak = input.daybreak;
 
     if (input.serviceTier !== undefined) fields.serviceTier = input.serviceTier;
 

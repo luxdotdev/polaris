@@ -8,7 +8,7 @@ import { graphData } from "../data.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { graphsOf, ONE } from "./testing.ts";
 
-const PAIR = agent(ONE, "codex", "daybreak-blue");
+const PAIR = agent(ONE, "codex", "gpt-6-sol");
 
 const FIXER = agent(LEAD, "claude", "claude-opus-5-5");
 

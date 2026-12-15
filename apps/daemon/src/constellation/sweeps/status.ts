@@ -40,7 +40,7 @@ const disagreement = (agreement: SweepAgreement, entry: AgreementEntry) =>
     .map((find) => {
       const side = agreement.sides.find((s) => s.worker === find.worker);
 
-      return `${side === undefined ? find.worker : `${side.harness} ${frameInline(side.model)}`}: ${find.severity}`;
+      return `${side === undefined ? find.worker : `${side.harness} ${frameInline(side.model)}${side.daybreak ? " · Daybreak" : ""}`}: ${find.severity}`;
     })
     .join(", ")})`;
 

@@ -3,6 +3,7 @@
  * projection, authoritative stored rows are consulted only here, refusing any hidden divergence
  * with the single generic `E-WRITE-UNAVAILABLE` that names nothing hidden.
  */
+import { sameSelection } from "../constellation/daybreak.ts";
 import type { Sweep, SweepPairing, Vulnerability, VulnerabilityRefused } from "@polaris/protocol";
 import { Effect } from "effect";
 import {
@@ -21,7 +22,8 @@ export const samePair = (a: SweepPairing | null | undefined, b: SweepPairing | n
     : a.constellationId === b.constellationId &&
       a.taskId === b.taskId &&
       a.worker === b.worker &&
-      a.round === b.round;
+      a.round === b.round &&
+      sameSelection(a, b);
 
 /** The running review Tasks whose paired Sweeps found `v` in `book`. */
 export const runningReviews = (d: Deciding, v: Vulnerability, book: VulnerabilityBook = d.book) => [

@@ -7,6 +7,7 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import type { GraphCommand } from "../engine/constellation.inputs.ts";
+import { plannedSelection, plannedSweep } from "./daybreak.ts";
 import { validateFinal } from "./final.ts";
 import { declaredTaskData, patchedTaskData, taskData } from "./data.ts";
 import { stampRounds, validateLoops } from "./loop/plan.ts";
@@ -187,7 +188,13 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
             `Edit ${id} at revision ${current.revision}.`
           );
         else {
-          const declared = new Task({ ...taskData(task), revision: 0, canceled: false });
+          const declared = new Task({
+            ...taskData(task),
+            suggested: plannedSelection(d, task.suggested),
+            sweep: plannedSweep(task.sweep),
+            revision: 0,
+            canceled: false,
+          });
 
           declare(d, candidate, declared);
 
@@ -212,7 +219,15 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
         else
           candidate.set(
             id,
-            new Task({ ...patchedTaskData(current, task), revision: revision + 1, canceled: false })
+            new Task({
+              ...patchedTaskData(current, task),
+              suggested:
+                task.suggested === undefined
+                  ? current.suggested
+                  : plannedSelection(d, task.suggested),
+              revision: revision + 1,
+              canceled: false,
+            })
           );
       },
       Cancel: ({ revision }) => {

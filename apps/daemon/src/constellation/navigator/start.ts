@@ -27,6 +27,7 @@ import { foldSession, type ReadModel } from "../../store/model.ts";
 import { constellationRoleFinding, finding, GraphDecision, refusal } from "../decision.ts";
 import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
+import { daybreakFinding, normalizedPick } from "../daybreak.ts";
 import { plan } from "../plan.ts";
 import { driverCapabilities } from "../../harness/capabilities.ts";
 import { defaultLeadBrief, NAVIGATED_LEAD_QUESTIONS } from "./brief.ts";
@@ -75,7 +76,11 @@ const leadSession = (
     id,
     workspaceId: navigator.workspaceId,
     harness,
-    model: selectedModel,
+    ...normalizedPick({
+      model: selectedModel,
+      daybreak:
+        selection?.daybreak ?? (selection?.model === undefined && sameModel && navigator.daybreak),
+    }),
     effort: selection?.effort ?? (sameModel ? navigator.effort : null),
     serviceTier:
       selection?.serviceTier === undefined
@@ -156,7 +161,7 @@ export const decideNavigatorStart = (
   if (d.findings.length > 0) return { events: [], rejection: refusal(undefined, d.findings) };
 
   const session = leadSession(model, command, navigator, ctx.now, selection);
-  const role = constellationRoleFinding(session.harness, "Lead");
+  const role = daybreakFinding(session) ?? constellationRoleFinding(session.harness, "Lead");
   const mode = driverCapabilities(session.harness).refusedModes?.[session.permissionMode];
 
   if (role !== null) return { events: [], rejection: refusal(undefined, [role]) };

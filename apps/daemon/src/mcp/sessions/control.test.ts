@@ -22,6 +22,16 @@ import type { StartEngine } from "./start.ts";
 
 const workspaceId = WorkspaceId.make("ws");
 
+test("an MCP start keeps Daybreak on the requested Codex model", () => {
+  const command = sessionStartCommand(
+    { workspaceId, harness: "codex" },
+    { prompt: "Work", model: "gpt-6-sol", daybreak: true },
+    safeSessionDefaults
+  );
+
+  expect(command).toMatchObject({ model: "gpt-6-sol", daybreak: true });
+});
+
 const fromClient = () =>
   sessionStartCommand({ workspaceId, harness: "codex" }, { prompt: "Work" }, safeSessionDefaults)
     .permissionMode;

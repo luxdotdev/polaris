@@ -136,7 +136,7 @@ const pairSweep = (events: ReadonlyArray<DomainEvent>): Sweep => {
   const s = new Scenario();
 
   s.graphs = graphsOf(foldDecision(undefined, events));
-  s.start(agent(ONE, "codex", "daybreak-blue"));
+  s.start(agent(ONE, "codex", "gpt-6-sol"));
 
   return [...s.book.sweeps.values()][0]!;
 };

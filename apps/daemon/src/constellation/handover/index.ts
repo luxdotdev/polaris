@@ -22,6 +22,7 @@ import { journalContext } from "../delivery/journal.ts";
 import { newTurn, startedTurn, waitForBoundary } from "../delivery/turns.ts";
 import { renderLocalText } from "../delivery/renderText.ts";
 import { withholdTransfer } from "../delivery/privateResults.ts";
+import { daybreakFinding } from "../daybreak.ts";
 import { handoverHeader } from "./header.ts";
 import { handoverPrompt } from "./prompt.ts";
 
@@ -47,7 +48,11 @@ export const withHandoverPreparation = (
       const unsupported =
         record === undefined || harness === undefined
           ? null
-          : constellationRoleFinding(harness, "Lead");
+          : (daybreakFinding({
+              model: command.action.selection?.model ?? null,
+              daybreak: command.action.selection?.daybreak ?? false,
+              harness,
+            }) ?? constellationRoleFinding(harness, "Lead"));
 
       if (unsupported !== null) return yield* refusal(record, [unsupported]);
 
@@ -182,6 +187,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
 
           const session = patchSession(old.session, {
             ...selection,
+            daybreak: selection.daybreak ?? false,
             ...leadStarter(graph.graph),
             id: to,
             title: `${graph.graph.name} · Lead`,
