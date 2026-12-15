@@ -109,5 +109,8 @@ export const harnessColour = (
 ): string => {
   const token = harnessHueToken(harness);
 
-  return (token === null ? undefined : new Map(Object.entries(colours)).get(token)) ?? neutral;
+  return (
+    (token === null ? undefined : new Map<string, string>(Object.entries(colours)).get(token)) ??
+    neutral
+  );
 };
