@@ -6,8 +6,8 @@ import {
   chromeArrangement,
 } from "./visibility.ts";
 
-const scroll = (offsets: ReadonlyArray<number>): ChromeScroll =>
-  offsets.reduce(chromeScroll, CHROME_AT_LATEST);
+const scroll = (offsets: ReadonlyArray<number>, end = Infinity): ChromeScroll =>
+  offsets.reduce((was, offset) => chromeScroll(was, offset, end), CHROME_AT_LATEST);
 
 describe("the thread's floating chrome (MR-1a, MR-1b)", () => {
   test("shows at the latest turn", () => {
@@ -28,6 +28,10 @@ describe("the thread's floating chrome (MR-1a, MR-1b)", () => {
 
   test("hides again when scrolling back after it returned", () => {
     expect(scroll([0, 800, 700, 720, 760]).shown).toBe(false);
+  });
+
+  test("the bounce past the oldest end doesn't bring it back", () => {
+    expect(scroll([0, 400, 900, 960, 900], 900).shown).toBe(false);
   });
 
   test("always shows within reach of the latest turn", () => {

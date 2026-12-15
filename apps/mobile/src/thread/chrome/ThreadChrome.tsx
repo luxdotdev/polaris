@@ -98,12 +98,15 @@ const Titles = ({
 };
 
 /** The fade behind the chrome: the ground at the top, clear where the transcript shows through. */
+/** How far the fade runs past the chrome, so text never sits under the subtitle. */
+const FADE_TAIL = 24;
+
 const EdgeFade = ({ colours }: { readonly colours: MobileColours }) => (
   <Svg style={useStyles().fade} width="100%" height="100%" preserveAspectRatio="none">
     <Defs>
       <LinearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
         <Stop offset="0" stopColor={colours.ground} stopOpacity={1} />
-        <Stop offset="0.6" stopColor={colours.ground} stopOpacity={0.85} />
+        <Stop offset="0.8" stopColor={colours.ground} stopOpacity={1} />
         <Stop offset="1" stopColor={colours.ground} stopOpacity={0} />
       </LinearGradient>
     </Defs>
@@ -200,7 +203,7 @@ const BUTTON = 44;
 
 const useStyles = themedStyles((colours) => ({
   chrome: { position: "absolute", top: 0, left: 0, right: 0, paddingBottom: 18 },
-  fade: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  fade: { position: "absolute", top: 0, left: 0, right: 0, bottom: -FADE_TAIL },
   row: {
     flexDirection: "row",
     alignItems: "center",

@@ -19,8 +19,10 @@ export interface ChromeScroll {
 
 export const CHROME_AT_LATEST: ChromeScroll = { shown: true, anchor: 0, offset: 0 };
 
-/** The chrome after the list reports `offset`. */
-export const chromeScroll = (was: ChromeScroll, offset: number): ChromeScroll => {
+/** The chrome after the list reports `reported`; a bounce past the oldest end (`end`) isn't travel. */
+export const chromeScroll = (was: ChromeScroll, reported: number, end = Infinity): ChromeScroll => {
+  const offset = Math.min(reported, Math.max(end, 0));
+
   if (offset <= SHOWN_WITHIN) return { shown: true, anchor: offset, offset };
 
   const back = offset > was.offset;

@@ -456,7 +456,12 @@ export const ThreadScreen = ({
             onViewableItemsChanged={onViewable.current}
             viewabilityConfig={VIEWABILITY}
             keyboardDismissMode="interactive"
-            onScroll={({ nativeEvent }) => chrome.onScroll(nativeEvent.contentOffset.y)}
+            onScroll={({ nativeEvent }) =>
+              chrome.onScroll(
+                nativeEvent.contentOffset.y,
+                nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height
+              )
+            }
             scrollEventThrottle={32}
           />
           <ThreadHeader
@@ -691,8 +696,8 @@ const useChrome = (listRef: RefObject<FlatList<ThreadRow> | null>) => {
   const [arrangement, setArrangement] = useState<"buttons" | "pill">("buttons");
   const scroll = useRef(CHROME_AT_LATEST);
 
-  const onScroll = useCallback((offset: number) => {
-    scroll.current = chromeScroll(scroll.current, offset);
+  const onScroll = useCallback((offset: number, end: number) => {
+    scroll.current = chromeScroll(scroll.current, offset, end);
     setShown(scroll.current.shown);
   }, []);
 
