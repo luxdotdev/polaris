@@ -53,12 +53,17 @@ export class Collaboration {
     private readonly server: { readonly appServer: AppServer; readonly clientVersion: string },
     private readonly threadId: string,
     initial: ModeKind | undefined,
-    private readonly options: { readonly readOnly?: boolean | undefined; readonly strict: boolean }
+    private readonly options: { readonly readOnly?: boolean | undefined }
   ) {
     this.mode = initial ?? "default";
   }
 
-  apply(permissionMode: PermissionMode, model: string | null, effort: string | null) {
+  apply(
+    permissionMode: PermissionMode,
+    model: string | null,
+    effort: string | null,
+    strict = false
+  ) {
     const mode = collaborationFor(permissionMode, this.options.readOnly);
 
     if ((mode === "default" && this.mode === "default") || model === null) return Effect.void;
@@ -72,7 +77,7 @@ export class Collaboration {
     }).pipe(
       Effect.andThen(Effect.sync(() => (this.mode = mode))),
       Effect.catch((error) =>
-        this.options.strict
+        strict
           ? Effect.fail(error)
           : Effect.logWarning(`codex: couldn't set the ${mode} collaboration mode`, error.message)
       )

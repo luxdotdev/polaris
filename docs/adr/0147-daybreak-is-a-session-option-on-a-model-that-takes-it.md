@@ -116,6 +116,11 @@ none is available, unknown when none reports it.
   `ModelAccessDenied`, since the account has access.
 - Daybreak Red: `DaybreakRedRefused` from the normalizer.
 
+Codex's native `/review` and `/compact` do not use `turn/start` and cannot request a program.
+With Daybreak on, Polaris refuses `/review` rather than run a review without it. `/compact`
+can still summarize the thread, as automatic compaction does. If Codex stops compaction with
+`cyberPolicy`, the Turn reports that error without retrying.
+
 ### One normalizer reads the retired ids
 
 `normalizeDaybreak({ model, daybreak })` in `packages/protocol/src/daybreak.ts` is the only

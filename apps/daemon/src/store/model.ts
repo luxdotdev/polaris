@@ -60,6 +60,8 @@ import {
   childStopPatch,
   patchSession,
   patchTurn,
+  createdSession,
+  changedModel,
   withTurnAttempt,
   type SessionPatch,
 } from "./patch.ts";
@@ -557,7 +559,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
       ),
     }),
   SessionCreated: (event) =>
-    createSession({ ...event, session: patchSession(event.session, { starter: event.starter }) }),
+    createSession({ session: createdSession(event.session, event.starter) }),
   SessionGrantRemembered: (event) => (fold) => {
     if (event.scope === "session")
       return updateSession(fold, event.sessionId, (r) => ({
@@ -625,11 +627,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     })),
   SessionModelChanged: (event) => (fold) =>
     updateSession(fold, event.sessionId, (record) => ({
-      session: {
-        model: event.model,
-        effort: event.effort,
-        serviceTier: event.serviceTier ?? record.session.serviceTier,
-      },
+      session: changedModel(record.session, event),
     })),
   SessionSetupChanged: (event) => (fold) =>
     updateSession(fold, event.sessionId, () => ({ session: { worktreeSetup: event.setup } })),

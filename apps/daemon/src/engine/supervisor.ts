@@ -232,6 +232,7 @@ const make = (
         model: record.session.model,
         effort: record.session.effort,
         serviceTier: record.session.serviceTier,
+        daybreak: record.session.daybreak,
         resumeCursor: record.session.harnessCursor,
         delivery,
         readOnly,
@@ -719,6 +720,7 @@ const make = (
             model: turn.model,
             effort: turn.effort,
             serviceTier: turn.serviceTier,
+            daybreak: turn.daybreak,
           };
 
           if (yield* blocksDelivery(rt, entry, input, delivery, wasLive)) return true;

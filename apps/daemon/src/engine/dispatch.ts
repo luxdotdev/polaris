@@ -13,6 +13,7 @@ import {
   CommandRejected,
   DomainEvent,
   NotFound,
+  normalizeDaybreak,
   type NotGranted,
   type Grant,
   type SessionId,
@@ -34,8 +35,10 @@ import {
   Match,
   Option,
   Predicate,
+  Result,
   Semaphore,
 } from "effect";
+import { daybreakRefusal } from "../harness/codex/models.ts";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
@@ -313,6 +316,33 @@ const make = Effect.gen(function* () {
 
       return Option.isSome(driver) && driver.value.capabilities[can] === true;
     });
+
+  const daybreakCheck = Effect.fnUntraced(function* (command: Command) {
+    if (!Command.guards.SetModel(command)) return;
+    const session = (yield* store.model).sessions.get(command.sessionId)?.session;
+
+    if (session?.harness !== "codex") return;
+
+    const pick = normalizeDaybreak({
+      model: command.model,
+      daybreak: command.daybreak ?? session.daybreak,
+    });
+
+    if (Result.isFailure(pick) || !pick.success.daybreak) return;
+    const driver = yield* rt.registry.get(session.harness).pipe(Effect.option);
+    const listing = Option.getOrUndefined(driver)?.listModels;
+
+    if (!listing) return;
+
+    return yield* listing.pipe(
+      Effect.match({
+        onFailure: (error) => ({ refusal: error.message }),
+        onSuccess: (models) => ({
+          refusal: daybreakRefusal(models, pick.success.model)?.message ?? null,
+        }),
+      })
+    );
+  });
 
   const permissionSettings = (command: Command) =>
     Effect.gen(function* () {
@@ -621,6 +651,7 @@ const make = Effect.gen(function* () {
       pathProbe: Predicate.isTagged(command, "RegisterWorkspace") ? probePath(command.path) : null,
       canSteer: yield* driverCan(command, "Steer", "steer"),
       canSteerAttachments: yield* driverCan(command, "Steer", "steerAttachments"),
+      daybreakCheck: yield* daybreakCheck(command),
       canSwitchModel: yield* driverCan(command, "SetModel", "switchModel"),
       canStopBackground: yield* driverCan(command, "StopBackgroundTasks", "stopBackground"),
       canBackgroundCommand: yield* driverCan(command, "BackgroundCommand", "backgroundCommand"),

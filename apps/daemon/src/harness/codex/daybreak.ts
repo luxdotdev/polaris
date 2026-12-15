@@ -1,20 +1,27 @@
-/**
- * Daybreak Blue on Codex (ENG-1084): the program a Turn requests, the session's opt-in and
- * access check (access itself is read in `models.ts`), and the copy for `cyberPolicy`.
- * `daybreakRed` is never requested: the only program this module produces is `daybreakBlue`.
- */
-import { type ModelAccessDenied, modelAccessDenied } from "@polaris/protocol";
-import type { CyberAccessProgram } from "./generated/v2/CyberAccessProgram.ts";
-import { Effect } from "effect";
-import { readableError } from "./mapping.ts";
-import type * as P from "./protocol.ts";
-import { codexError, type RpcConnection } from "./RpcConnection.ts";
-import { DAYBREAK_BLUE, gateOf } from "../modelAccess.ts";
+/** A Daybreak refusal never substitutes a different Model or program (ADR 0147). */
+import { Effect, Result } from "effect";
 import { requireDaybreak } from "./models.ts";
+import type { HarnessCall } from "./slash.ts";
+import type { Chosen } from "./turnStart.ts";
+import { type RpcConnection, codexError } from "./RpcConnection.ts";
+import {
+  normalizeDaybreak,
+  DAYBREAK_UNAVAILABLE_ON_MODEL,
+  type ModelAccessDenied,
+  modelAccessDenied,
+} from "@polaris/protocol";
+import type { CyberAccessProgram } from "./generated/v2/CyberAccessProgram.ts";
+import { readableError } from "./mapping.ts";
+import * as P from "./protocol.ts";
 
-/** The program a Turn on `model` requests; null leaves Codex's automatic choice. */
-export const cyberProgramFor = (model: string | null): CyberAccessProgram | null =>
-  model === DAYBREAK_BLUE ? "daybreakBlue" : null;
+/** Also covers an old log or a direct driver caller, outside the command decider. */
+export const codexPick = (model: string | null, daybreak?: boolean) => {
+  const pick = normalizeDaybreak({ model, daybreak });
+
+  return Result.isFailure(pick)
+    ? Effect.fail(codexError(pick.failure.message))
+    : Effect.succeed(pick.success);
+};
 
 type CodexTurnError = { readonly message: string; readonly codexErrorInfo?: unknown };
 
@@ -25,12 +32,22 @@ export interface TurnFailure {
 }
 
 /** Why a Turn failed: Codex's `cyberPolicy` on Daybreak Blue is a typed `ModelAccessDenied`. */
-export const turnFailure = (error: CodexTurnError, model: string | null): TurnFailure => {
+export const turnFailure = (
+  error: CodexTurnError,
+  model: string | null,
+  daybreak: boolean
+): TurnFailure => {
+  if (
+    daybreak &&
+    P.isForbidden(error.codexErrorInfo) &&
+    error.message.includes("Daybreak isn't available for this model")
+  )
+    return { message: DAYBREAK_UNAVAILABLE_ON_MODEL };
   const said = readableError(error.message);
 
   if (error.codexErrorInfo !== "cyberPolicy") return { message: said };
 
-  if (model !== DAYBREAK_BLUE)
+  if (!daybreak || model === null)
     return { message: `OpenAI's cybersecurity policy stopped this Turn. Codex said: ${said}` };
   const denied = modelAccessDenied("codex", model, "daybreak");
 
@@ -39,33 +56,36 @@ export const turnFailure = (error: CodexTurnError, model: string | null): TurnFa
 
 /** `turn/start` with codex 0.172's experimental `cyberAccessProgram`. */
 export type DaybreakTurnStart = P.ClientParams["turn/start"] & {
-  cyberAccessProgram?: CyberAccessProgram;
+  cyberAccessProgram?: Extract<CyberAccessProgram, "daybreakBlue">;
 };
 
-const needsOwnSession = () =>
-  codexError(
-    "Daybreak Blue needs its own agent session. Start a new session on Daybreak Blue; this one keeps its Model."
-  );
+export const chosenFor = (input: Chosen, daybreak: boolean): Chosen => ({
+  model: input.model,
+  effort: input.effort,
+  serviceTier: input.serviceTier ?? null,
+  daybreak: input.daybreak ?? daybreak,
+});
 
-/**
- * A session's Daybreak: `cyberAccessProgram` is experimental in app-server, so only a session
- * opened on Daybreak Blue opts its connection in, checks access at open, and sends the program.
- */
-export const daybreakSession = (model: string | null) => {
-  const optedIn = gateOf(model) === "daybreak";
+export const turnPick = Effect.fnUntraced(function* (
+  conn: RpcConnection,
+  requested: Chosen,
+  previous: Chosen,
+  current: string | null,
+  call: HarnessCall | null
+) {
+  const pick = yield* codexPick(requested.model, requested.daybreak);
+  const model = pick.model ?? current;
 
-  return {
-    optedIn,
-    /** Refuses the session when the account's catalog says Daybreak isn't granted. */
-    check: (conn: RpcConnection) =>
-      optedIn && model !== null ? requireDaybreak(conn, model) : Effect.void,
-    /** The program a Turn on `turnModel` sends; a switch to Daybreak Blue here is refused. */
-    programFor: (turnModel: string | null) => {
-      const program = cyberProgramFor(turnModel);
+  if (pick.daybreak && call?.method === "review/start")
+    return yield* codexError(
+      "Codex's /review can't run with Daybreak. Start the review in a session without Daybreak."
+    );
 
-      return program !== null && !optedIn
-        ? Effect.fail(needsOwnSession())
-        : Effect.succeed(program);
-    },
-  };
-};
+  if (pick.daybreak && (!previous.daybreak || previous.model !== model))
+    yield* requireDaybreak(conn, model);
+
+  return { ...requested, ...pick };
+});
+
+export const checkOpen = (conn: RpcConnection, options: Chosen) =>
+  options.daybreak ? requireDaybreak(conn, options.model) : Effect.void;

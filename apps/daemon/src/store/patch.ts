@@ -1,5 +1,12 @@
 /** Copies of a session or a Turn with some fields changed, for the fold and the deciders. */
-import { AgentSession, QueuedTurn, Turn } from "@polaris/protocol";
+import { Result } from "effect";
+import {
+  type DomainEvent,
+  normalizeDaybreak,
+  AgentSession,
+  QueuedTurn,
+  Turn,
+} from "@polaris/protocol";
 
 export type SessionPatch = Partial<typeof AgentSession.Type>;
 
@@ -21,6 +28,7 @@ export const patchSession = (session: AgentSession, patch: SessionPatch): AgentS
     state: session.state,
     permissionMode: session.permissionMode,
     model: session.model,
+    daybreak: session.daybreak,
     effort: session.effort,
     serviceTier: session.serviceTier,
     celestial: session.celestial,
@@ -83,6 +91,7 @@ export const patchTurn = (turn: Turn, patch: TurnPatch): Turn => {
     model: turn.model,
     effort: turn.effort,
     serviceTier: turn.serviceTier,
+    daybreak: turn.daybreak,
     status: turn.status,
     feedback: turn.feedback,
     actor: turn.actor,
@@ -137,3 +146,22 @@ export const patchQueuedTurn = (
       : { ...fields, commentIds: queued.commentIds, ...patch }
   );
 };
+
+// Fold retired picks into the session, not historical Turns: Usage prices those by their original id.
+const replayPick = (model: string | null, daybreak: boolean) => {
+  const pick = normalizeDaybreak({ model, daybreak });
+
+  return Result.isSuccess(pick) ? pick.success : { model, daybreak };
+};
+
+export const createdSession = (session: AgentSession, starter: AgentSession["starter"]) =>
+  patchSession(session, { starter, ...replayPick(session.model, session.daybreak) });
+
+export const changedModel = (
+  session: AgentSession,
+  event: Extract<DomainEvent, { _tag: "SessionModelChanged" }>
+): SessionPatch => ({
+  ...replayPick(event.model, event.daybreak ?? session.daybreak),
+  effort: event.effort,
+  serviceTier: event.serviceTier ?? session.serviceTier,
+});

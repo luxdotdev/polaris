@@ -220,6 +220,7 @@ export interface OpenOptions {
   /** The session's Model and effort; null for the Harness's and the Model's defaults. */
   readonly model: ModelId | null;
   readonly effort: ReasoningEffort | null;
+  readonly daybreak?: boolean;
   readonly serviceTier?: "default" | "priority" | null;
   /** Resume an existing Harness-native session; null starts a fresh one. */
   readonly resumeCursor: string | null;
@@ -265,6 +266,7 @@ export interface TurnInput {
    */
   readonly model: ModelId | null;
   readonly effort: ReasoningEffort | null;
+  readonly daybreak?: boolean;
   readonly serviceTier?: "default" | "priority" | null;
   /** The user's shell command the Daemon ran for this Turn (`shellCommand` drivers); it stands for `prompt`. */
   readonly shellCommand?: ShellCommandRun;
