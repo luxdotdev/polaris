@@ -1,0 +1,202 @@
+/**
+ * A `RouterPort` over Expo Router's own code, for tests: the route tree is built from the files in
+ * `src/app`, hrefs are resolved by its resolver, and the root stack is reduced by its StackRouter.
+ * The tabs' and Settings' own navigators are not run: `entered` is what the resolver asked of them.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Glob } from "bun";
+import { getLinkingConfig } from "expo-router/build/getLinkingConfig.js";
+import { getRoutes } from "expo-router/build/getRoutes.js";
+import { getNavigateAction } from "expo-router/build/global-state/getNavigationAction.js";
+import {
+  type NavigationState,
+  type PartialState,
+  StackRouter,
+} from "expo-router/build/react-navigation/routers/index.js";
+import { Predicate, Schema } from "effect";
+import { type RouteParams, routeOfFocus } from "./href.ts";
+import type { RouterPort } from "./moves.ts";
+import type { Route } from "./route.ts";
+
+const APP = join(import.meta.dir, "../app");
+
+const FILES = [...new Glob("**/*.{ts,tsx}").scanSync(APP)].map((file) => `./${file}`);
+
+/** A layout's `unstable_settings` anchor, read from its source: the modules need React Native. */
+const anchorOf = (file: string): string | undefined =>
+  /unstable_settings\s*=\s*\{\s*anchor:\s*"([^"]+)"/u.exec(
+    readFileSync(join(APP, file), "utf8")
+  )?.[1];
+
+const loadRoute = (file: string) => {
+  const anchor = anchorOf(file);
+  const screen = { default: () => null };
+
+  return anchor === undefined ? screen : { ...screen, unstable_settings: { anchor } };
+};
+
+const context = Object.assign(loadRoute, { keys: () => FILES, resolve: String, id: APP });
+
+const Params = Schema.Record(Schema.String, Schema.String);
+
+interface Entered {
+  readonly name: string;
+  readonly params: RouteParams;
+  /** The route names the resolver put on each navigator under this route, outermost first. */
+  readonly under: ReadonlyArray<ReadonlyArray<string>>;
+}
+
+const underOf = (
+  state: PartialState<NavigationState> | NavigationState | undefined
+): ReadonlyArray<ReadonlyArray<string>> => {
+  if (state === undefined) return [];
+  const focused = state.routes[state.index ?? state.routes.length - 1];
+
+  return [state.routes.map((route) => route.name), ...underOf(focused?.state)];
+};
+
+export interface TestRouter extends RouterPort {
+  /** The root stack's Routes, bottom first. */
+  readonly stack: () => ReadonlyArray<Route>;
+  /** The key of the root stack's top route: a screen instance. */
+  readonly topKey: () => string;
+  readonly isFocused: (key: string) => boolean;
+  /** What the last `navigate` asked of the navigators under the root stack. */
+  readonly entered: () => ReadonlyArray<ReadonlyArray<string>>;
+  /** Actions the root stack refused, e.g. a Back with nothing under it. */
+  readonly unhandled: () => ReadonlyArray<string>;
+}
+
+export const testRouter = (): TestRouter => {
+  const routeNode = getRoutes(context, { ignoreEntryPoints: true, platform: "ios" });
+
+  if (routeNode === null) throw new Error("src/app has no routes");
+
+  const linking = getLinkingConfig(routeNode, context, {
+    metaOnly: false,
+    skipGenerated: false,
+    sitemap: true,
+    notFound: true,
+  });
+
+  const names = routeNode.children.map((child) => child.route);
+  const root = StackRouter({ initialRouteName: "(tabs)" });
+  const options = { routeNames: names, routeGetIdList: {} };
+
+  let state = root.getStateForDeclaredRoutes(
+    {
+      type: "stack",
+      key: "root",
+      index: 0,
+      routeNames: [],
+      routes: [],
+      routeKeySeq: 0,
+      stale: false,
+    },
+    names
+  );
+
+  let entered: ReadonlyArray<ReadonlyArray<string>> = [];
+  const unhandled: Array<string> = [];
+
+  const reduce = (action: Parameters<typeof root.getStateForAction>[1]) => {
+    const result = root.getStateForAction(state, action, options);
+
+    if (Predicate.isString(result) || result === null) unhandled.push(action.type);
+    else state = result.state;
+  };
+
+  /** The root route an href resolves to, as Expo Router's `router.navigate` works it out. */
+  const resolve = (href: string, withAnchor: boolean | undefined): Entered => {
+    const container: NavigationState = {
+      type: "stack",
+      key: "container",
+      index: 0,
+      routeNames: ["__root"],
+      routes: [{ key: "__root", name: "__root", state }],
+      routeKeySeq: 0,
+      stale: false,
+    };
+
+    const resolved = getNavigateAction(
+      href,
+      {},
+      { registry: new Map(), routeNode, linking },
+      "NAVIGATE",
+      withAnchor,
+      undefined,
+      undefined,
+      container
+    );
+
+    if (resolved.status !== "action")
+      throw new Error(`${href} resolves to nothing (${resolved.status})`);
+
+    const target = Schema.decodeUnknownSync(
+      Schema.Struct({
+        payload: Schema.Struct({
+          state: Schema.Struct({
+            routes: Schema.NonEmptyArray(
+              Schema.Struct({
+                name: Schema.String,
+                params: Schema.optional(Schema.Unknown),
+                state: Schema.optional(Schema.Unknown),
+              })
+            ),
+          }),
+        }),
+      })
+    )(resolved.action).payload.state.routes.at(-1);
+
+    if (target === undefined) throw new Error(`${href} names no route`);
+
+    return {
+      name: target.name,
+      params: Schema.is(Params)(target.params) ? target.params : {},
+      // SAFETY: the resolver builds this nested state; only its route names are read.
+      under: underOf(target.state as PartialState<NavigationState> | undefined),
+    };
+  };
+
+  const top = () => {
+    const route = state.routes[state.index];
+
+    if (route === undefined) throw new Error("the root stack is empty");
+
+    return route;
+  };
+
+  return {
+    canDismiss: () => state.index > 0,
+    canGoBack: () => state.index > 0,
+    dismissAll: () => reduce({ type: "POP_TO_TOP" }),
+    back: () => reduce({ type: "GO_BACK" }),
+    navigate: (href, navigateOptions) => {
+      const target = resolve(href, navigateOptions?.withAnchor);
+
+      entered = target.under;
+      reduce({ type: "NAVIGATE", payload: { name: target.name, params: target.params } });
+    },
+    push: (href) => {
+      const target = resolve(href, undefined);
+
+      reduce({ type: "PUSH", payload: { name: target.name, params: target.params } });
+    },
+    replace: (href) => {
+      const target = resolve(href, undefined);
+
+      reduce({ type: "REPLACE", payload: { name: target.name, params: target.params } });
+    },
+    stack: () =>
+      state.routes
+        .slice(0, state.index + 1)
+        .map((route) =>
+          routeOfFocus(route.name.split("/"), Schema.is(Params)(route.params) ? route.params : {})
+        ),
+    topKey: () => top().key,
+    isFocused: (key) => top().key === key,
+    entered: () => entered,
+    unhandled: () => unhandled,
+  };
+};

@@ -3,7 +3,6 @@ import { arrangementOf } from "../duo/arrangement.ts";
 import type { Posture } from "../duo/posture.ts";
 import { Schema } from "effect";
 import {
-  HOSTS_HREF,
   hrefOf,
   LaunchRoute,
   launchHrefs,
@@ -96,10 +95,6 @@ describe("a Route and the router's path", () => {
     expect(routeOfFocus(["thread", "[hostId]", "[sessionId]"], { hostId: "h" })).toEqual({
       screen: "tabs",
     });
-  });
-
-  test("Hosts is on the Settings tab's stack, so the tab bar stays", () => {
-    expect(HOSTS_HREF.startsWith(`${hrefOf({ screen: "tabs" })}settings/`)).toBe(true);
   });
 
   test("a Route keeps one key while only the router's objects change", () => {

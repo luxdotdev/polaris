@@ -21,6 +21,7 @@ import {
 } from "../sheet/index.tsx";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import type { FooterHost, Inbox } from "./model.ts";
+import { openRequest } from "./open.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
 
 const DETENTS = ["medium", "large"] as const;
@@ -57,7 +58,13 @@ const Empty = ({ working }: { readonly working: string | null }) => {
   );
 };
 
-const Card = ({ item, now }: { readonly item: SessionRow; readonly now: number }) => {
+interface CardProps {
+  readonly item: SessionRow;
+  readonly now: number;
+  readonly onClose: () => void;
+}
+
+const Card = ({ item, now, onClose }: CardProps) => {
   const navigation = useNavigation();
   const onMenu = useMenuActions();
 
@@ -67,14 +74,23 @@ const Card = ({ item, now }: { readonly item: SessionRow; readonly now: number }
       hostId={item.hostId}
       now={now}
       onOpen={() =>
-        navigation.push({ screen: "thread", hostId: item.hostId, sessionId: item.session.id })
+        openRequest(
+          { close: onClose, show: navigation.show },
+          { hostId: item.hostId, sessionId: item.session.id }
+        )
       }
       menu={{ menu: sessionMenu(item), onAction: onMenu }}
     />
   );
 };
 
-const Requests = ({ inbox, now }: { readonly inbox: Inbox; readonly now: number }) => {
+interface RequestsProps {
+  readonly inbox: Inbox;
+  readonly now: number;
+  readonly onClose: () => void;
+}
+
+const Requests = ({ inbox, now, onClose }: RequestsProps) => {
   const [first, ...rest] = inbox.items;
 
   if (first === undefined) return <Empty working={inbox.working} />;
@@ -82,12 +98,12 @@ const Requests = ({ inbox, now }: { readonly inbox: Inbox; readonly now: number 
   return (
     <>
       <HeroWell>
-        <Card key={first.key} item={first} now={now} />
+        <Card key={first.key} item={first} now={now} onClose={onClose} />
       </HeroWell>
       {rest.length === 0 ? null : <SheetKicker parts={["Up next", rest.length]} />}
       {rest.map((item) => (
         <Well key={item.key}>
-          <Card item={item} now={now} />
+          <Card item={item} now={now} onClose={onClose} />
         </Well>
       ))}
     </>
@@ -122,7 +138,7 @@ export const InboxSheet = ({
         mark={<NeedsYouStar size={13} />}
         onClose={onClose}
       />
-      <Requests inbox={inbox} now={now} />
+      <Requests inbox={inbox} now={now} onClose={onClose} />
       <StatusFooter {...(inbox.away ? { note: "answer when it's back" } : {})}>
         {inbox.hosts.map((host) => (
           <StatusItem

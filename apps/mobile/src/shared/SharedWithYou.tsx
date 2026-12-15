@@ -11,6 +11,7 @@ import { useHostRegistry } from "../runtime/hosts.tsx";
 import { themedStyles } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type InviteRow, inviteRows, type SharedRow, sharedGroups } from "./invites.ts";
+import { type Matcher, searchShared } from "../home/model/search.ts";
 import { useShared } from "./SharedProvider.tsx";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
@@ -147,8 +148,11 @@ const useOfflineHosts = (connections: ReadonlyArray<HostConnection>) => {
 
 export const SharedWithYou = ({
   onOpen,
+  matches = null,
 }: {
   readonly onOpen: (hostKey: string, sessionId: string) => void;
+  /** Sessions' search: only the rows it keeps are shown. */
+  readonly matches?: Matcher | null;
 }) => {
   const styles = useStyles();
   const shared = useShared();
@@ -156,8 +160,11 @@ export const SharedWithYou = ({
 
   const offline = useOfflineHosts(connections);
 
-  const invites = inviteRows(shared.accounts, shared.invites);
-  const groups = sharedGroups(shared.accepted, shared.accounts, offline);
+  const { invites, groups } = searchShared(
+    inviteRows(shared.accounts, shared.invites),
+    sharedGroups(shared.accepted, shared.accounts, offline),
+    matches
+  );
 
   if (invites.length === 0 && groups.length === 0) return null;
 

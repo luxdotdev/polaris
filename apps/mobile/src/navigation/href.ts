@@ -136,6 +136,16 @@ export const tabOfFocus = (segments: ReadonlyArray<string>): HomeTab => {
 /** One value for a Route, so an effect that depends on the Route on top runs only when it changes. */
 export const routeKey = (route: Route): string => hrefOf(route);
 
+/** A thread is its agent session, whether or not it rose in from a new one. */
+const settled = (route: Route): Route =>
+  route.screen === "thread"
+    ? { screen: "thread", hostId: route.hostId, sessionId: route.sessionId }
+    : route;
+
+/** Whether `route` is the screen already in front, so opening it again would stack a copy. */
+export const inFront = (top: Route, route: Route): boolean =>
+  routeKey(settled(top)) === routeKey(settled(route));
+
 /** A development build's `-polarisDevRoute`: where it opens, for screenshots. */
 export const LaunchRoute = Schema.Literals(["hosts", "review", "settings", "telemetry"]);
 
