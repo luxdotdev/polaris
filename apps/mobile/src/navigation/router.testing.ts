@@ -2,6 +2,7 @@
  * A `RouterPort` over Expo Router's own code, for tests: the route tree is built from the files in
  * `src/app`, hrefs are resolved by its resolver, and the root stack is reduced by its StackRouter.
  * The tabs' and Settings' own navigators are not run: `entered` is what the resolver asked of them.
+ * Expo Router queues every action and reduces the queue in an effect; `hold` and `drain` stand for that.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import {
 } from "expo-router/build/react-navigation/routers/index.js";
 import { Predicate, Schema } from "effect";
 import { type RouteParams, routeOfFocus } from "./href.ts";
-import type { RouterPort } from "./moves.ts";
+import type { RouterPort, ScreenPort } from "./moves.ts";
 import type { Route } from "./route.ts";
 
 const APP = join(import.meta.dir, "../app");
@@ -62,6 +63,12 @@ export interface TestRouter extends RouterPort {
   /** The key of the root stack's top route: a screen instance. */
   readonly topKey: () => string;
   readonly isFocused: (key: string) => boolean;
+  /** The navigation object of the screen instance `key`, as `useNavigation` hands it out. */
+  readonly screen: (key: string) => ScreenPort;
+  /** From here on actions wait in the queue, as they do until Expo Router's drain effect runs. */
+  readonly hold: () => void;
+  /** The drain effect: reduces the queued actions in order, each against the state before it. */
+  readonly drain: () => void;
   /** What the last `navigate` asked of the navigators under the root stack. */
   readonly entered: () => ReadonlyArray<ReadonlyArray<string>>;
   /** Actions the root stack refused, e.g. a Back with nothing under it. */
@@ -100,11 +107,25 @@ export const testRouter = (): TestRouter => {
   let entered: ReadonlyArray<ReadonlyArray<string>> = [];
   const unhandled: Array<string> = [];
 
+  const queue: Array<() => void> = [];
+  let held = false;
+
+  const drain = () => {
+    for (const run of queue.splice(0)) run();
+  };
+
+  const enqueue = (run: () => void) => {
+    queue.push(run);
+
+    if (!held) drain();
+  };
+
   const reduce = (action: Parameters<typeof root.getStateForAction>[1]) => {
     const result = root.getStateForAction(state, action, options);
 
-    if (Predicate.isString(result) || result === null) unhandled.push(action.type);
-    else state = result.state;
+    if (!Predicate.isString(result) && result !== null) state = result.state;
+    // An action addressed to this stack that it refuses is a no-op, as in reduceNavigationTree.
+    else if (!("target" in action) || action.target !== state.key) unhandled.push(action.type);
   };
 
   /** The root route an href resolves to, as Expo Router's `router.navigate` works it out. */
@@ -170,24 +191,36 @@ export const testRouter = (): TestRouter => {
   return {
     canDismiss: () => state.index > 0,
     canGoBack: () => state.index > 0,
-    dismissAll: () => reduce({ type: "POP_TO_TOP" }),
-    back: () => reduce({ type: "GO_BACK" }),
-    navigate: (href, navigateOptions) => {
-      const target = resolve(href, navigateOptions?.withAnchor);
+    dismissAll: () => enqueue(() => reduce({ type: "POP_TO_TOP" })),
+    back: () => enqueue(() => reduce({ type: "GO_BACK" })),
+    navigate: (href, navigateOptions) =>
+      enqueue(() => {
+        const target = resolve(href, navigateOptions?.withAnchor);
 
-      entered = target.under;
-      reduce({ type: "NAVIGATE", payload: { name: target.name, params: target.params } });
-    },
-    push: (href) => {
-      const target = resolve(href, undefined);
+        entered = target.under;
+        reduce({ type: "NAVIGATE", payload: { name: target.name, params: target.params } });
+      }),
+    push: (href) =>
+      enqueue(() => {
+        const target = resolve(href, undefined);
 
-      reduce({ type: "PUSH", payload: { name: target.name, params: target.params } });
-    },
-    replace: (href) => {
-      const target = resolve(href, undefined);
+        reduce({ type: "PUSH", payload: { name: target.name, params: target.params } });
+      }),
+    replace: (href) =>
+      enqueue(() => {
+        const target = resolve(href, undefined);
 
-      reduce({ type: "REPLACE", payload: { name: target.name, params: target.params } });
+        reduce({ type: "REPLACE", payload: { name: target.name, params: target.params } });
+      }),
+    screen: (key) => ({
+      isFocused: () => top().key === key,
+      getState: () => state,
+      dispatch: (action) => enqueue(() => reduce({ ...action, source: key })),
+    }),
+    hold: () => {
+      held = true;
     },
+    drain,
     stack: () =>
       state.routes
         .slice(0, state.index + 1)

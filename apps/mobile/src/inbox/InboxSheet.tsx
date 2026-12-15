@@ -21,7 +21,7 @@ import {
 } from "../sheet/index.tsx";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import type { FooterHost, Inbox } from "./model.ts";
-import { openRequest } from "./open.ts";
+import { type InboxExit, menuInSheet, openRequest } from "./open.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
 
 const DETENTS = ["medium", "large"] as const;
@@ -67,19 +67,15 @@ interface CardProps {
 const Card = ({ item, now, onClose }: CardProps) => {
   const navigation = useNavigation();
   const onMenu = useMenuActions();
+  const exit: InboxExit = { close: onClose, show: navigation.show };
 
   return (
     <NeedsYouCard
       item={item}
       hostId={item.hostId}
       now={now}
-      onOpen={() =>
-        openRequest(
-          { close: onClose, show: navigation.show },
-          { hostId: item.hostId, sessionId: item.session.id }
-        )
-      }
-      menu={{ menu: sessionMenu(item), onAction: onMenu }}
+      onOpen={() => openRequest(exit, { hostId: item.hostId, sessionId: item.session.id })}
+      menu={{ menu: sessionMenu(item), onAction: menuInSheet(exit, onMenu) }}
     />
   );
 };

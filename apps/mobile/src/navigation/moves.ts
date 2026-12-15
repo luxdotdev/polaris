@@ -2,7 +2,16 @@
  * The app's moves over a router (ADR 0145), apart from the router itself: the same code runs over
  * Expo Router in the app and over its reducers in tests.
  */
-import { type LaunchRoute, HOSTS_HREF, hrefOf, inFront, launchHrefs, TAB_HREFS } from "./href.ts";
+import {
+  type LaunchRoute,
+  type StackScreen,
+  HOSTS_HREF,
+  hrefOf,
+  inFront,
+  launchHrefs,
+  screenOf,
+  TAB_HREFS,
+} from "./href.ts";
 import type { Route } from "./route.ts";
 
 /** What the moves need of Expo Router's `router`. */
@@ -28,7 +37,8 @@ export interface Moves {
   readonly show: (top: Route, route: Route) => void;
   /** Swaps the top screen for `route`. */
   readonly replace: (route: Route) => void;
-  readonly back: () => void;
+  /** Sends Back when there is a screen to go back to, and says whether it did. */
+  readonly back: () => boolean;
   readonly openNewSession: (workspaceId?: string) => void;
 }
 
@@ -52,19 +62,57 @@ export const movesOver = (router: RouterPort): Moves => {
     },
     replace: (route) => router.replace(hrefOf(route)),
     back: () => {
-      if (router.canGoBack()) router.back();
+      const sent = router.canGoBack();
+
+      if (sent) router.back();
+
+      return sent;
     },
     openNewSession: (workspaceId) =>
       push({ screen: "newSession", workspaceId: workspaceId ?? null }),
   };
 };
 
+/** A replace addressed to one screen instance: its stack swaps that screen, or nothing. */
+export interface ReplaceScreen {
+  readonly type: "REPLACE";
+  readonly payload: StackScreen;
+  /** The stack's key; with it the stack replaces the action's source, not whatever is on top. */
+  readonly target: string;
+}
+
+/** What a screen's late moves need of its own navigation object (Expo Router's `useNavigation`). */
+export interface ScreenPort {
+  readonly isFocused: () => boolean;
+  /** The stack this screen is on. */
+  readonly getState: () => { readonly key: string } | undefined;
+  /** Queues an action with this screen as its source. */
+  readonly dispatch: (action: ReplaceScreen) => void;
+}
+
+export interface ScreenMoves {
+  /** The screen's Back: once it is sent, `replace` does nothing. */
+  readonly back: () => void;
+  /** Swaps this screen for `route` while it is in front and Back was not sent from it. */
+  readonly replace: (route: Route) => void;
+}
+
 /**
- * `go`, for a screen's late callbacks: it runs only while that screen is still the one in front.
- * A new agent session that starts after its screen was left must not replace what came after.
+ * One screen's late moves (ENG-1658). A new agent session that starts after its screen was left
+ * replaces nothing: not the tabs under a Back still in the router's queue, nor what came after.
  */
-export const whileFocused =
-  <Args extends ReadonlyArray<unknown>>(isFocused: () => boolean, go: (...args: Args) => void) =>
-  (...args: Args): void => {
-    if (isFocused()) go(...args);
+export const screenMoves = (screen: ScreenPort, back: Moves["back"]): ScreenMoves => {
+  let left = false;
+
+  return {
+    back: () => {
+      if (back()) left = true;
+    },
+    replace: (route) => {
+      const stack = screen.getState();
+
+      if (left || stack === undefined || !screen.isFocused()) return;
+      screen.dispatch({ type: "REPLACE", payload: screenOf(route), target: stack.key });
+    },
   };
+};
