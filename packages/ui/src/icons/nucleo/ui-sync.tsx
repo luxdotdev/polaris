@@ -377,3 +377,103 @@ export function AlarmClockIcon({ size = 16, strokeWidth = STROKE, ...props }: Nu
     </svg>
   );
 }
+
+/** Nucleo UI outline `Sunrise2Outline18`. */
+export function SunriseIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <line
+        x1="1.75"
+        y1="12.25"
+        x2="16.25"
+        y2="12.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="3.75"
+        y1="15.25"
+        x2="14.25"
+        y2="15.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="1.75"
+        y1="9.25"
+        x2="3"
+        y2="9.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="3.873"
+        y1="4.124"
+        x2="4.757"
+        y2="5.007"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="14.126"
+        y1="4.124"
+        x2="13.243"
+        y2="5.007"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="16.25"
+        y1="9.25"
+        x2="15"
+        y2="9.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="9"
+        y1="2"
+        x2="9"
+        y2="3.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <path
+        d="m5.5,9.25c0-1.933,1.567-3.5,3.5-3.5s3.5,1.567,3.5,3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></path>
+    </svg>
+  );
+}

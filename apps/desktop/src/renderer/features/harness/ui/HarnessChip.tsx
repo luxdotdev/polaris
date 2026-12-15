@@ -41,7 +41,7 @@ import { chipBadge, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
-import { AccessBadge, FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
+import { AccessBadge, DaybreakBadge, FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
 
 export interface HarnessChipProps {
   readonly hostKey: string;
@@ -118,7 +118,7 @@ const chipSuffix = ({ cvp, marks }: { readonly cvp: string | null; readonly mark
   cvp === null && !marks.daybreak && !marks.fast ? undefined : (
     <>
       {cvp === null ? null : <AccessBadge>{cvp}</AccessBadge>}
-      {marks.daybreak ? <AccessBadge>Daybreak</AccessBadge> : null}
+      {marks.daybreak ? <DaybreakBadge>Daybreak</DaybreakBadge> : null}
       {marks.fast ? <FastIcon /> : null}
     </>
   );

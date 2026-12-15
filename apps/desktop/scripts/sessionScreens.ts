@@ -55,6 +55,7 @@ const SHOT_SCENES = new Map([
   ["daybreak-on", "daybreak"],
   ["daybreak-off", "daybreak"],
   ["daybreak-denied-picker", "daybreak-denied"],
+  ["daybreak-security", "daybreak"],
   ["availability", "new"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
@@ -537,6 +538,8 @@ const openDaybreak = async (page: Page, scene: string) => {
   if (scene === "daybreak-on") await page.getByTestId("daybreak-toggle").click();
 
   if (scene === "daybreak-off") await page.getByText("GPT-6-Astra", { exact: true }).click();
+
+  if (scene === "daybreak-security") await page.getByRole("radio", { name: "Security" }).click();
 };
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
@@ -595,6 +598,22 @@ const setTheme = (theme: string) =>
 
 /** The open card's bottom edge: a popover must stay 12px clear of the window (rule/popover-fits-window). */
 const cardBottom = `(() => { const card = document.querySelector('[data-slot="instrument-card"]'); return card === null ? null : Math.round(card.getBoundingClientRect().bottom); })()`;
+
+/** Anything inside the card scrolled sideways (a focus scrolls even an overflow-hidden box), and what sticks out. */
+const cardScroll = `(() => {
+  const card = document.querySelector('[data-slot="instrument-card"]');
+  if (card === null) return null;
+  const edge = card.getBoundingClientRect();
+  const scrolled = [card, ...card.querySelectorAll("*")]
+    .filter((el) => el.scrollLeft > 0)
+    .map((el) => (el.getAttribute("data-slot") ?? el.getAttribute("data-testid") ?? el.tagName) + " scrollLeft " + el.scrollLeft + " of " + (el.scrollWidth - el.clientWidth));
+  const out = [...card.querySelectorAll("*")]
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && (r.right > edge.right + 0.5 || r.left < edge.left - 0.5))
+    .slice(0, 6)
+    .map(({ el, r }) => el.tagName + "." + String(el.className).slice(0, 80) + " [" + Math.round(r.left) + "," + Math.round(r.right) + "]");
+  return { scrolled, out };
+})()`;
 
 const home = mkdtempSync(join(tmpdir(), "polaris-screens-"));
 
@@ -721,6 +740,14 @@ try {
 
         await page.screenshot({ path });
         const bottom = await page.evaluate<number | null>(cardBottom);
+
+        const sideways = await page.evaluate<{
+          scrolled: ReadonlyArray<string>;
+          out: ReadonlyArray<string>;
+        } | null>(cardScroll);
+
+        if (sideways !== null && sideways.scrolled.length > 0)
+          throw new Error(`${scene}: the card is scrolled sideways: ${JSON.stringify(sideways)}`);
 
         console.log(
           `screens: ${path}${bottom === null ? "" : ` · card bottom ${bottom} of ${height}`}`

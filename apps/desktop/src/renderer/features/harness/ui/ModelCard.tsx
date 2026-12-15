@@ -12,6 +12,7 @@ import {
   harnessHue,
   KICKER,
   SegmentedControl,
+  SunriseIcon,
 } from "@polaris/ui";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
@@ -31,6 +32,7 @@ import { effortFor, effortNote, type ModelData, shortlist } from "../model/model
 import {
   accessBadge,
   type AccessData,
+  DAYBREAK_ACCESS,
   filterModels,
   type ModelFilter,
   unavailableReason,
@@ -59,6 +61,24 @@ export const AccessBadge = ({ children }: { readonly children: string }) => (
     {children}
   </Badge>
 );
+
+/** Daybreak's badge: the rising sun (as Codex marks it), then its words. */
+export const DaybreakBadge = ({ children }: { readonly children: string }) => (
+  <Badge className="border-hairline gap-1 border bg-transparent" data-testid="access-badge">
+    <SunriseIcon size={12} />
+    {children}
+  </Badge>
+);
+
+const badgeOf = (badge: string | null) => {
+  if (badge === null) return null;
+
+  return badge === DAYBREAK_ACCESS ? (
+    <DaybreakBadge>{badge}</DaybreakBadge>
+  ) : (
+    <AccessBadge>{badge}</AccessBadge>
+  );
+};
 
 const ModelRow = ({
   model,
@@ -111,7 +131,7 @@ const ModelRow = ({
         {model.name}
       </span>
       {model.isDefault ? <span className={KICKER}>default</span> : null}
-      {badge === null ? null : <AccessBadge>{badge}</AccessBadge>}
+      {badgeOf(badge)}
       <span className="flex w-4 shrink-0 justify-center">
         {checked ? <CheckIcon size={14} /> : null}
       </span>
@@ -349,21 +369,6 @@ const FastRow = ({
   );
 };
 
-/** A shield: Daybreak, Codex's security access program. */
-const DaybreakIcon = () => (
-  <svg
-    width="14"
-    height="14"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    aria-hidden="true"
-  >
-    <path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z" />
-  </svg>
-);
-
 /** Daybreak for the session: a switch on a Model that takes it, else off with why. */
 const DaybreakRow = ({
   view,
@@ -396,7 +401,7 @@ const DaybreakRow = ({
         onChange={(event) => onToggle(event.currentTarget.checked)}
         data-testid="daybreak-toggle"
       />
-      <DaybreakIcon />
+      <SunriseIcon size={14} />
       <span className="text-body flex-1">Daybreak</span>
       <span id={reasonId} className="text-caption text-text-subtle min-w-0 text-right">
         {reason ?? "Security access for this session"}

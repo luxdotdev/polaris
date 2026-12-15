@@ -87,7 +87,13 @@ import { background, waitingSidebar } from "./background.ts";
 import { MODELS, PATCH } from "./fixtureData.ts";
 import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
-import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
+import {
+  daybreakFolder,
+  daybreakHost,
+  isSecurityScene,
+  SECURITY_SCENES,
+  securityModels,
+} from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
 import { isUsage, LIMITS, LOW_USAGE_SCENES, lowUsageLimits, usageLimits } from "./usageScene.ts";
 import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
@@ -667,7 +673,7 @@ const sceneState = (
         hidden: false,
         registeredAt: workspace.registeredAt,
       })
-    : workspace;
+    : (daybreakFolder(scene) ?? workspace);
 
   const base = stateFor(
     scene.startsWith("new-docs") ? [] : models,
@@ -679,6 +685,8 @@ const sceneState = (
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
 
   if (scene === "scheduled") return withSchedules(base, HOST);
+
+  if (daybreakFolder(scene) !== null) return daybreakHost(base);
 
   return scene === "shared-teammate" && shown !== undefined
     ? teammateState(base, shown, host)

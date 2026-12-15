@@ -222,7 +222,9 @@ describe("Daybreak as a session option (ADR 0147)", () => {
   test("a Model that takes Daybreak is badged when granted and kept by the Security filter", () => {
     expect(accessBadge(sol6, access("granted", "unknown"))).toBe("Daybreak access");
     expect(accessBadge(sol6, access("unknown", "unknown"))).toBeNull();
-    expect(filterModels("security", [astra, sol6])).toEqual([sol6]);
+    const enrolling = model("gpt-6-luna", { daybreak: "enrollmentRequired" });
+
+    expect(filterModels("security", [astra, sol6, enrolling])).toEqual([sol6, enrolling]);
   });
 
   test("a send with Daybreak waits for the listing; one without it doesn't", () => {

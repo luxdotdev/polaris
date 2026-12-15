@@ -23,8 +23,15 @@ export const DAYBREAK_BLUE = "gpt-daybreak-blue-latest";
 /** The Model takes Daybreak as a session option (ADR 0147). */
 export const takesDaybreak = (model: ModelData | undefined) => model?.daybreak === "available";
 
-/** A security Model, or one that takes Daybreak: what the Security filter keeps. */
-const isSecurity = (model: ModelData) => model.security || takesDaybreak(model);
+/** The badge on a Model that takes Daybreak, when the account has it. */
+export const DAYBREAK_ACCESS = "Daybreak access";
+
+/**
+ * What the Security filter keeps: a security Model, or one that takes Daybreak, granted or
+ * awaiting enrolment (as the old Daybreak Blue row counted either way).
+ */
+const isSecurity = (model: ModelData) =>
+  model.security || takesDaybreak(model) || model.daybreak === "enrollmentRequired";
 
 export const UNKNOWN_ACCESS: AccessData = { daybreak: "unknown", cvp: "unknown" };
 
@@ -42,7 +49,7 @@ export const offersSecurity = (models: ReadonlyArray<ModelData>) => models.some(
 /** The badge on a Model's row: only for access the account has been granted. */
 export const accessBadge = (model: ModelData, access: AccessData): string | null => {
   if (model.gate === "daybreak" || takesDaybreak(model))
-    return access.daybreak === "granted" ? "Daybreak access" : null;
+    return access.daybreak === "granted" ? DAYBREAK_ACCESS : null;
 
   return model.security && access.cvp === "granted" ? "CVP: Defense Access" : null;
 };

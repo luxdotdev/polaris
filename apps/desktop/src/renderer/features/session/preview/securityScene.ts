@@ -4,7 +4,10 @@
  * the latter on accounts without Daybreak (and so without Mythos listed). "daybreak" and
  * "daybreak-denied" are a Codex session whose Models report Daybreak per Model (ADR 0147).
  */
+import { Workspace } from "@polaris/protocol";
+import type { AppState } from "../../../store/store.ts";
 import { MODELS } from "./fixtureData.ts";
+import { workspace } from "./fixtures.ts";
 
 export const SECURITY_SCENES = [
   "security",
@@ -65,6 +68,25 @@ const perModel = (granted: boolean) =>
 
 const isDaybreakScene = (scene: SecurityScene) =>
   scene === "daybreak" || scene === "daybreak-denied";
+
+/** The Daybreak scenes' shots name only synthetic places: this Workspace, and the Host below. */
+export const daybreakFolder = (scene: string): Workspace | null =>
+  scene === "daybreak" || scene === "daybreak-denied"
+    ? new Workspace({
+        id: workspace.id,
+        isGitRepo: workspace.isGitRepo,
+        hidden: workspace.hidden,
+        registeredAt: workspace.registeredAt,
+        name: "lighthouse",
+        path: "/Users/sam/code/lighthouse",
+        worktreeRoot: "/Users/sam/code/lighthouse.worktrees",
+      })
+    : null;
+
+export const daybreakHost = (state: AppState): AppState => ({
+  ...state,
+  hosts: state.hosts.map((h) => ({ ...h, label: "Studio Mini" })),
+});
 
 /** The scene's `harness.models` answer: its Models flagged, and the account's access. */
 export const securityModels = (scene: SecurityScene, harness: "claude" | "codex") => {
