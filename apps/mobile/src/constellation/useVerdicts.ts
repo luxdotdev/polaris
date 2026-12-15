@@ -4,13 +4,56 @@ import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { SendVerdict } from "./claim.tsx";
 import type { TaskRow } from "./model.ts";
-import { type Delivery, deliveryKey, hostSteps, verdictOutbox } from "./outbox.ts";
+import {
+  type Delivery,
+  deliveryKey,
+  hostSteps,
+  verdictOutbox,
+  type VerdictOutbox,
+  type VerdictSteps,
+} from "./outbox.ts";
 
 export interface Verdicts {
   readonly find: (row: TaskRow) => Delivery | null;
   readonly send: (row: TaskRow) => SendVerdict;
   readonly cancel: (row: TaskRow) => void;
 }
+
+/** A constellation's verdicts through an outbox to a Host's steps; the hook passes the app's. */
+export const verdictsOf = (
+  outbox: VerdictOutbox,
+  steps: VerdictSteps,
+  constellationId: string
+): Verdicts => {
+  const find = (row: TaskRow) => outbox.find(constellationId, row.id, row.handed);
+
+  return {
+    find,
+    send:
+      ({ id, handed }) =>
+      (verdict, reply) => {
+        const pending = outbox.find(constellationId, id, handed);
+        // Once the claim leaves the user, its delivery holds the claim it was for.
+        const claim = handed ?? pending?.input;
+
+        if (claim === undefined) return;
+        void outbox.submit(steps, {
+          verdict,
+          constellationId,
+          taskId: id,
+          attemptId: claim.attemptId,
+          revision: claim.revision,
+          head: claim.head,
+          reply,
+        });
+      },
+    cancel: (row) => {
+      const d = find(row);
+
+      if (d !== null) outbox.cancel(deliveryKey(d.input));
+    },
+  };
+};
 
 export const useVerdicts = (connection: HostConnection, constellationId: string): Verdicts => {
   // Re-renders the screen as deliveries move; rows read them through find.
@@ -22,34 +65,5 @@ export const useVerdicts = (connection: HostConnection, constellationId: string)
     if (live !== null) verdictOutbox.retryLost(steps, constellationId);
   }, [live, steps, constellationId]);
 
-  return useMemo(() => {
-    const find = (row: TaskRow) => verdictOutbox.find(constellationId, row.id, row.handed);
-
-    return {
-      find,
-      send:
-        ({ id, handed }) =>
-        (verdict, reply) => {
-          const pending = verdictOutbox.find(constellationId, id, handed);
-          // Once the claim leaves the user, its delivery holds the claim it was for.
-          const claim = handed ?? pending?.input;
-
-          if (claim === undefined) return;
-          void verdictOutbox.submit(steps, {
-            verdict,
-            constellationId,
-            taskId: id,
-            attemptId: claim.attemptId,
-            revision: claim.revision,
-            head: claim.head,
-            reply,
-          });
-        },
-      cancel: (row) => {
-        const d = find(row);
-
-        if (d !== null) verdictOutbox.cancel(deliveryKey(d.input));
-      },
-    };
-  }, [constellationId, steps]);
+  return useMemo(() => verdictsOf(verdictOutbox, steps, constellationId), [constellationId, steps]);
 };

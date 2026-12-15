@@ -125,14 +125,14 @@ describe("DuoShell arranges by the router's focused route", () => {
 
   const thread = [["thread", "[hostId]", "[sessionId]"], { hostId: "h", sessionId: "s" }] as const;
 
-  test("unfolded: a thread gets its context, a constellation spans, a tab keeps the first half", () => {
-    expect(kindOn(unfolded, ...thread)).toBe("context");
+  test("unfolded: a thread gets its Output, any other screen keeps the first pane", () => {
+    expect(kindOn(unfolded, ...thread)).toBe("output");
     expect(
       kindOn(unfolded, ["constellation", "[hostId]", "[constellationId]"], {
         hostId: "h",
         constellationId: "c",
       })
-    ).toBe("span");
+    ).toBe("aside");
     expect(kindOn(unfolded, ["(tabs)", "settings", "hosts"])).toBe("aside");
   });
 

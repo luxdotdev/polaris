@@ -1,6 +1,6 @@
 /**
- * Paper MX-AG's constellation: twelve tasks over four bands and four waves, B3's claim handed to
- * you and C3's waiting too. The span's tests read it, and `-polarisDevSpan paper` shows it.
+ * A synthetic running constellation: twelve tasks over four groups, B3's claim handed to you and
+ * C3's waiting too. The Output's tests read it, and `-polarisDevOutput lead|worker` shows it.
  */
 import {
   Attempt,
@@ -11,6 +11,8 @@ import {
   Constellation,
   ConstellationId,
   ConstellationSettings,
+  ExitCondition,
+  Loop,
   HarnessSelection,
   HostId,
   SessionId,
@@ -19,9 +21,9 @@ import {
   TaskProjection,
   WorkspaceId,
 } from "@polaris/protocol";
-import type { ConstellationSource } from "../constellation/model.ts";
+import type { ConstellationSource } from "../model.ts";
 
-/** B3's claim, as MX-AG's pane shows it. */
+/** B3's claim summary. */
 export const B3_SUMMARY =
   "Hosts render as instrument rows with round trip, route and connection state. Reconnecting and offline hosts sort first.";
 
@@ -67,7 +69,7 @@ const bandOf = (id: string): string | null =>
 const stateOf = (id: string): TaskProjection["state"] | null =>
   Object.entries(STATES).find(([task]) => task === id)?.[1] ?? null;
 
-const task = ([id, title, deps]: (typeof TASKS)[number]) =>
+const task = ([id, title, deps]: (typeof TASKS)[number], parent: string | null) =>
   new Task({
     id: TaskId.make(id),
     title,
@@ -78,7 +80,7 @@ const task = ([id, title, deps]: (typeof TASKS)[number]) =>
     criteria: [],
     suggested: new HarnessSelection({ harness: id === "B3" ? "codex" : "claude" }),
     group: bandOf(id),
-    parent: null,
+    parent: parent === null ? null : TaskId.make(parent),
     revision: 0,
     canceled: false,
   });
@@ -132,7 +134,48 @@ const handed = (id: string, now: number, summary: string, revision: number) =>
   });
 
 /** `lostLast` lists B3's lost first attempt after its handed one, as a Host may order them. */
-export const paperSpan = (now: number, lostLast = false): ConstellationSource => {
+/** S1, a Loop declared third whose Round 2 of 3 runs B2; `withLoop` adds it. */
+const loopTask = () =>
+  new Task({
+    id: TaskId.make("S1"),
+    title: "Relay pairing",
+    kind: "task",
+    brief: "",
+    deps: [],
+    area: [],
+    criteria: [],
+    suggested: null,
+    group: null,
+    parent: null,
+    revision: 0,
+    canceled: false,
+  });
+
+const relayLoop = () =>
+  new Loop({
+    taskId: TaskId.make("S1"),
+    until: ExitCondition.cases.Checks.make({}),
+    cap: 3,
+    round: 2,
+    status: "running",
+    rounds: [],
+    endedBy: null,
+    endedReason: null,
+    handedUpAt: null,
+    handedUpReason: null,
+  });
+
+const tasksOf = (withLoop: boolean) => {
+  const tasks = TASKS.map((t) => task(t, withLoop && t[0] === "B2" ? "S1" : null));
+
+  return withLoop ? [...tasks.slice(0, 2), loopTask(), ...tasks.slice(2)] : tasks;
+};
+
+export const paperConstellation = (
+  now: number,
+  lostLast = false,
+  withLoop = false
+): ConstellationSource => {
   const lost = attempt("B3", now, { revision: 0, state: "lost" });
 
   const attempts = [
@@ -154,7 +197,8 @@ export const paperSpan = (now: number, lostLast = false): ConstellationSource =>
     state: "running",
     revision: 12,
     settings: new ConstellationSettings({}),
-    tasks: TASKS.map(task),
+    tasks: tasksOf(withLoop),
+    loops: withLoop ? [relayLoop()] : [],
     attempts,
     pendingNotifications: [],
     createdAt: ago(now, 72),

@@ -9,7 +9,7 @@ import {
   parsePermissionModes,
   type SheetHost,
 } from "./model.ts";
-import { type PermissionPick, permissionChoiceOf } from "./permissionChoice.ts";
+import { type PermissionPick, permissionControl } from "./permissionChoice.ts";
 
 const KEY = "polaris.newSession.permissionModes";
 
@@ -67,13 +67,17 @@ export const usePermissionChoice = (
 ): PermissionChoice => {
   const remembered = useRememberedModes(store);
   const [picked, setPicked] = useState<PermissionPick | null>(null);
-  const choice = permissionChoiceOf({ host, harness, picked, remembered: remembered.modes });
+
+  const choice = permissionControl({
+    host,
+    harness,
+    picked,
+    remembered: remembered.modes,
+    setPicked,
+  });
 
   return {
     ...choice,
-    pick: (next) => {
-      if (host !== null) setPicked({ hostId: host.hostId, mode: next });
-    },
     keep: () => {
       // Best effort: the session has started either way.
       if (host !== null) void remembered.remember(host.hostId, choice.mode).catch(() => undefined);

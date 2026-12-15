@@ -1,7 +1,6 @@
-/** The chosen Host's Harnesses and the chosen Harness's Models, loaded when the Host changes. */
+/** The chosen Host's Harnesses, loaded when the Host changes, and the chosen Harness's Model. */
 import type { HarnessKind, Model, ReasoningEffort } from "@polaris/protocol";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { rememberModels } from "../composer/modelNames.ts";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NewSessionApi } from "./api.ts";
 import {
   defaultHarness,
@@ -11,6 +10,7 @@ import {
   notReadyHarnesses,
 } from "./harness.ts";
 import { failureText, lastUsedHarnesses, lastUsedModel, type SheetHost } from "./model.ts";
+import { awaitingModel, type ModelListing, type ModelPick, startModel } from "./modelListing.ts";
 
 export type HarnessLoad =
   | { readonly kind: "loading" }
@@ -31,6 +31,11 @@ export interface HarnessChoice {
   /** Null: the Harness's default. Opens on the Model the Host's last session on it ran. */
   readonly model: Model | null;
   readonly setModel: (model: Model | null) => void;
+  /** Each Harness's Models and the one it starts on, as its card shows (the chosen one's pick). */
+  readonly modelsOf: (kind: HarnessKind) => ReadonlyArray<Model>;
+  readonly modelFor: (kind: HarnessKind) => Model | null;
+  /** Its last-used Model may yet be listed: Send waits rather than start on the default. */
+  readonly awaitingModel: boolean;
   /** Null: the Model's default. */
   readonly effort: ReasoningEffort | null;
   readonly setEffort: (effort: ReasoningEffort | null) => void;
@@ -38,12 +43,23 @@ export interface HarnessChoice {
   readonly refresh: () => void;
 }
 
-export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): HarnessChoice => {
+export const useHarnessChoice = (
+  api: NewSessionApi,
+  host: SheetHost | null,
+  listing: ModelListing,
+  /** Opens on this Harness when the Host lists it, ready or not; else the default. */
+  opensOn?: HarnessKind
+): HarnessChoice => {
   const [load, setLoad] = useState<HarnessLoad>({ kind: "loading" });
   const [harness, setHarnessState] = useState<HarnessKind | null>(null);
-  const [models, setModels] = useState<ReadonlyArray<Model>>([]);
-  const [model, setModel] = useState<Model | null>(null);
-  const [effort, setEffort] = useState<ReasoningEffort | null>(null);
+
+  // The sheet's pick holds only for the Host and Harness it was made on.
+  const [picked, setPicked] = useState<{
+    readonly on: string;
+    readonly model: ModelPick;
+    readonly effort: ReasoningEffort | null;
+  }>({ on: "", model: undefined, effort: null });
+
   // 0 reads the Daemon's cache; each "Check again" bumps it and asks for a fresh probe.
   const [probe, setProbe] = useState(0);
   const hostId = host?.hostId ?? null;
@@ -52,6 +68,7 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
   const latestHost = useRef(host);
 
   latestHost.current = host;
+  const opening = useRef(opensOn);
 
   useEffect(() => {
     const host = latestHost.current;
@@ -68,11 +85,16 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
 
         if (!live) return;
         setLoad({ kind: "loaded", options, notReady: notReadyHarnesses(report, host.hostName) });
-        setHarnessState((chosen) =>
-          chosen !== null && options.some((o) => o.kind === chosen && o.startable)
+        const opens = options.find((o) => o.kind === opening.current)?.kind;
+
+        opening.current = undefined;
+        setHarnessState((chosen) => {
+          if (opens !== undefined) return opens;
+
+          return chosen !== null && options.some((o) => o.kind === chosen && o.startable)
             ? chosen
-            : defaultHarness(options, lastUsedHarnesses(host))
-        );
+            : defaultHarness(options, lastUsedHarnesses(host));
+        });
       } catch (failure) {
         if (live) setLoad({ kind: "failed", message: failureText(failure) });
       }
@@ -85,31 +107,29 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
     };
   }, [api, hostId, connected, probe]);
 
-  useEffect(() => {
-    if (hostId === null || harness === null) return;
-    let live = true;
+  useSyncExternalStore(listing.subscribe, listing.version);
 
-    setModels([]);
-    setModel(null);
-    setEffort(null);
-    const last = latestHost.current === null ? null : lastUsedModel(latestHost.current, harness);
+  const on = `${hostId ?? ""}/${harness ?? ""}`;
+  const pick = picked.on === on ? picked.model : undefined;
+  const effort = picked.on === on ? picked.effort : null;
 
-    // A Harness that won't list its Models still starts on its default.
-    void api
-      .models(hostId, harness)
-      .then((listed) => {
-        rememberModels(hostId, harness, listed.models);
+  const setModel = (model: Model | null) =>
+    setPicked((was) => ({ on, model, effort: was.on === on ? was.effort : null }));
 
-        if (!live) return;
-        setModels(listed.models);
-        setModel(listed.models.find((m) => m.id === last) ?? null);
-      })
-      .catch(() => undefined);
+  const setEffort = (next: ReasoningEffort | null) =>
+    setPicked((was) => ({ on, model: was.on === on ? was.model : undefined, effort: next }));
 
-    return () => {
-      live = false;
-    };
-  }, [api, hostId, harness]);
+  const lastOf = (kind: HarnessKind) => (host === null ? null : lastUsedModel(host, kind));
+  const listed = (kind: HarnessKind) => (hostId === null ? null : listing.get(hostId, kind));
+  const modelsOf = (kind: HarnessKind) => listed(kind)?.models ?? [];
+
+  const modelFor = (kind: HarnessKind) => {
+    const of = listed(kind);
+
+    return of === null ? null : startModel(of, lastOf(kind), kind === harness ? pick : undefined);
+  };
+
+  const chosenListing = harness === null ? null : listed(harness);
 
   const refresh = useCallback(() => setProbe((n) => n + 1), []);
 
@@ -117,9 +137,15 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
     load,
     harness,
     setHarness: setHarnessState,
-    models,
-    model,
+    models: harness === null ? [] : modelsOf(harness),
+    model: harness === null ? null : modelFor(harness),
     setModel,
+    modelsOf,
+    modelFor,
+    awaitingModel:
+      harness !== null &&
+      chosenListing !== null &&
+      awaitingModel(chosenListing, lastOf(harness), pick),
     effort,
     setEffort,
     refresh,

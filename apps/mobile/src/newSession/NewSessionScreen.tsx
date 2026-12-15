@@ -17,7 +17,9 @@ import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { harnessName } from "../thread/labels.ts";
+import { Blocker } from "./Blocker.tsx";
 import { HarnessChoice } from "./HarnessChoice.tsx";
+import { permissionChipProps } from "./permissionChoice.ts";
 import { type NewSession, type NewSessionInput, useNewSession } from "./useNewSession.ts";
 import { useStartSheet } from "./useStartSheet.ts";
 import { CompactTitle, type Where, WhereLine } from "./WhereLine.tsx";
@@ -26,6 +28,8 @@ import { cardColumns } from "./cards.ts";
 
 export interface NewSessionScreenProps extends NewSessionInput {
   readonly onBack: () => void;
+  /** The field takes focus on open, the keyboard up. */
+  readonly autoFocus?: boolean;
 }
 
 const PLACEHOLDER = "Describe the change";
@@ -61,11 +65,7 @@ const StartChips = ({
         onPress={() => sheet.setOpen(true)}
       />
       <ModelSheet input={sheet} />
-      <PermissionChip
-        mode={session.permission.mode}
-        options={session.permission.offered}
-        onPick={session.permission.pick}
-      />
+      <PermissionChip {...permissionChipProps(session.permission)} />
     </>
   );
 };
@@ -102,7 +102,7 @@ const Notes = ({ session }: { readonly session: NewSession }) => {
   ));
 };
 
-export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) => {
+export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScreenProps) => {
   const styles = useStyles();
   const session = useNewSession(input);
   const [placing, setPlacing] = useState(false);
@@ -146,6 +146,7 @@ export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) =>
                 control={<StartChips session={session} wide={columns === 2} />}
                 placeholder={PLACEHOLDER}
                 unstarted
+                autoFocus={autoFocus === true}
                 canSend={session.why === null && !session.busy}
                 onChange={session.draft.setText}
                 attach={session.attachments.input}
@@ -156,9 +157,13 @@ export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) =>
                 onStop={() => undefined}
               />
               <Notes session={session} />
-              {typing ? null : (
-                <HarnessChoice session={session} columns={columns} api={input.api} />
-              )}
+              <Blocker
+                blocker={session.blocker}
+                typing={typing}
+                onCheckAgain={session.choice.refresh}
+                onPlace={place}
+              />
+              {typing ? null : <HarnessChoice session={session} columns={columns} />}
             </View>
           </ScrollView>
         </KeyboardAvoidingView>

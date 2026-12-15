@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { openRequest } from "../inbox/open.ts";
+import { session } from "../home/fixtures.testing.ts";
+import type { SessionRow } from "../home/model/home.ts";
+import { type InboxExit, menuInSheet, openRequest } from "../inbox/open.ts";
+import { type MenuAction, sessionMenu } from "../menus/model.ts";
 import { LaunchRoute } from "./href.ts";
-import { movesOver, whileFocused } from "./moves.ts";
+import { movesOver, screenMoves } from "./moves.ts";
 import { testRouter } from "./router.testing.ts";
 import type { Route } from "./route.ts";
 
@@ -20,6 +23,10 @@ const app = () => {
 
   return { router, moves: movesOver(router) };
 };
+
+/** The moves of the screen instance in front, as its route gets them from `useScreenMoves`. */
+const screenInFront = ({ router, moves }: ReturnType<typeof app>) =>
+  screenMoves(router.screen(router.topKey()), moves.back);
 
 describe("every Route has a route file the router resolves its href to", () => {
   const ROUTES: Array<Route> = [
@@ -41,6 +48,15 @@ describe("every Route has a route file the router resolves its href to", () => {
 
     expect(router.stack()).toEqual([TABS, route]);
     expect(router.unhandled()).toEqual([]);
+  });
+
+  test.each(ROUTES)("$screen takes the place of the screen that replaces itself", (route) => {
+    const shell = app();
+
+    shell.moves.openNewSession("w0");
+    screenInFront(shell).replace(route);
+
+    expect(shell.router.stack()).toEqual([TABS, route]);
   });
 });
 
@@ -103,25 +119,30 @@ describe("back and reset on the root stack", () => {
   });
 });
 
-describe("a new agent session that starts after its screen was left (RV1)", () => {
-  /** The route's `onStarted`, bound to the screen instance in front when it was made. */
-  const startedFrom = ({ router, moves }: ReturnType<typeof app>) => {
-    const key = router.topKey();
+describe("a new agent session that starts after its screen was left (RV1, RVF1)", () => {
+  const started: Route = { ...thread, rise: true };
 
-    return whileFocused(
-      () => router.isFocused(key),
-      (started: Route) => moves.replace(started)
-    );
-  };
+  test("Send, then the Host answers: the thread takes the screen's place", () => {
+    const shell = app();
+
+    shell.moves.openNewSession();
+    const screen = screenInFront(shell);
+
+    shell.router.hold();
+    screen.replace(started);
+    shell.router.drain();
+
+    expect(shell.router.stack()).toEqual([TABS, started]);
+  });
 
   test("Send, Back, then the Host answers: the tabs stay and nothing is replaced", () => {
     const shell = app();
 
     shell.moves.openNewSession();
-    const onStarted = startedFrom(shell);
+    const screen = screenInFront(shell);
 
-    shell.moves.back();
-    onStarted({ ...thread, rise: true });
+    screen.back();
+    screen.replace(started);
 
     expect(shell.router.stack()).toEqual([TABS]);
 
@@ -132,21 +153,81 @@ describe("a new agent session that starts after its screen was left (RV1)", () =
     expect(shell.router.unhandled()).toEqual([]);
   });
 
+  test("the Host answers while Back is still in the router's queue: the tabs stay", () => {
+    const shell = app();
+
+    shell.moves.openNewSession();
+    const port = shell.router.screen(shell.router.topKey());
+    const sent: Array<string> = [];
+
+    const screen = screenMoves(
+      {
+        ...port,
+        dispatch: (action) => {
+          sent.push(action.type);
+          port.dispatch(action);
+        },
+      },
+      shell.moves.back
+    );
+
+    shell.router.hold();
+    screen.back();
+    // Nothing was reduced yet, so the screen is still the one in front.
+    expect(shell.router.stack()).toEqual([TABS, newSession]);
+    screen.replace(started);
+    shell.router.drain();
+
+    expect(sent).toEqual([]);
+    expect(shell.router.stack()).toEqual([TABS]);
+    expect(shell.router.canGoBack()).toBe(false);
+    expect(shell.router.unhandled()).toEqual([]);
+  });
+
+  /** Ways the screen goes that are not its own Back, each still queued when the Host answers. */
+  const REMOVALS: Array<{
+    readonly by: string;
+    readonly remove: (shell: ReturnType<typeof app>) => void;
+    readonly left: ReadonlyArray<Route>;
+  }> = [
+    { by: "a swipe back", remove: ({ router }) => router.back(), left: [TABS] },
+    {
+      by: "a link to another thread",
+      remove: ({ moves }) => moves.openRoute(other),
+      left: [TABS, other],
+    },
+  ];
+
+  test.each(REMOVALS)("queued behind $by, its replace finds no screen", ({ remove, left }) => {
+    const shell = app();
+
+    shell.moves.openNewSession();
+    const screen = screenInFront(shell);
+
+    shell.router.hold();
+    remove(shell);
+    screen.replace(started);
+    shell.router.drain();
+
+    expect(shell.router.stack()).toEqual(left);
+    expect(shell.router.unhandled()).toEqual([]);
+  });
+
   test("it does not replace another new agent session opened meanwhile", () => {
     const shell = app();
 
     shell.moves.openNewSession();
-    const first = startedFrom(shell);
+    const first = screenInFront(shell);
 
-    shell.moves.back();
+    first.back();
     shell.moves.openNewSession("w2");
-    const second = startedFrom(shell);
+    const second = screenInFront(shell);
 
-    first({ ...thread, rise: true });
+    first.replace(started);
 
     expect(shell.router.stack()).toEqual([TABS, { screen: "newSession", workspaceId: "w2" }]);
 
-    second({ ...other, rise: true });
+    second.replace({ ...other, rise: true });
 
     expect(shell.router.stack()).toEqual([TABS, { ...other, rise: true }]);
   });
@@ -155,13 +236,23 @@ describe("a new agent session that starts after its screen was left (RV1)", () =
     const shell = app();
 
     shell.moves.openNewSession();
-    const onStarted = startedFrom(shell);
+    const screen = screenInFront(shell);
 
-    shell.moves.back();
+    screen.back();
     shell.moves.push(other);
-    onStarted({ ...thread, rise: true });
+    screen.replace(started);
 
     expect(shell.router.stack()).toEqual([TABS, other]);
+  });
+
+  test("Back with nothing under the screen is not sent, so a late start still opens its thread", () => {
+    const shell = app();
+    const screen = screenInFront(shell);
+
+    screen.back();
+    screen.replace(started);
+
+    expect(shell.router.stack()).toEqual([started]);
   });
 });
 
@@ -198,18 +289,45 @@ describe("opening a request from the needs you sheet", () => {
 
     if (top.screen !== "tabs") shell.moves.push(top);
 
-    const open = (request: { readonly hostId: string; readonly sessionId: string }) =>
-      openRequest(
-        {
-          close: () => {
-            sheet.open = false;
-          },
-          show: (route) => shell.moves.show(shell.router.stack().at(-1) ?? TABS, route),
-        },
-        request
-      );
+    const exit: InboxExit = {
+      close: () => {
+        sheet.open = false;
+      },
+      show: (route) => shell.moves.show(shell.router.stack().at(-1) ?? TABS, route),
+    };
 
-    return { ...shell, sheet, open };
+    const open = (request: { readonly hostId: string; readonly sessionId: string }) =>
+      openRequest(exit, request);
+
+    /** What the sheet's long-press menu handed on to the app's own menu actions. */
+    const ran: Array<MenuAction> = [];
+    const onMenu = menuInSheet(exit, (action) => ran.push(action));
+
+    return { ...shell, sheet, open, onMenu, ran };
+  };
+
+  /** The request's row in the sheet, for the thread `other`. */
+  const row: SessionRow = {
+    kind: "session",
+    key: "h2/s2",
+    hostId: "h2",
+    hostName: "Tidepool",
+    workspaceName: "polaris",
+    session: session({ id: "s2", state: "needs-you" }),
+    approval: null,
+    replyPreview: null,
+    since: 0,
+    stale: false,
+  };
+
+  const chosen = (id: string): MenuAction => {
+    const item = sessionMenu(row)
+      .flat()
+      .find((candidate) => candidate.id === id);
+
+    if (item === undefined) throw new Error(`the request's menu has no ${id}`);
+
+    return item.action;
   };
 
   test("from Sessions: the sheet closes and the thread opens", () => {
@@ -239,5 +357,38 @@ describe("opening a request from the needs you sheet", () => {
     open({ hostId: "h2", sessionId: "s2" });
 
     expect(router.stack()).toEqual([TABS, thread, other]);
+  });
+
+  test.each([other, { ...other, rise: true }])(
+    "long-press, Open agent session over that same thread: the sheet closes, no second copy",
+    (top) => {
+      const { router, sheet, onMenu, ran } = sheetOver(top);
+
+      onMenu(chosen("open-session"));
+
+      expect(sheet.open).toBe(false);
+      expect(router.stack()).toEqual([TABS, top]);
+      expect(ran).toEqual([]);
+    }
+  );
+
+  test("long-press, Open agent session from Sessions: the sheet closes and the thread opens", () => {
+    const { router, sheet, onMenu } = sheetOver(TABS);
+
+    onMenu(chosen("open-session"));
+
+    expect(sheet.open).toBe(false);
+    expect(router.stack()).toEqual([TABS, other]);
+  });
+
+  test("a menu choice that goes nowhere runs as anywhere, and the sheet stays", () => {
+    const { router, sheet, onMenu, ran } = sheetOver(other);
+    const copy = chosen("copy-id");
+
+    onMenu(copy);
+
+    expect(sheet.open).toBe(true);
+    expect(ran).toEqual([copy]);
+    expect(router.stack()).toEqual([TABS, other]);
   });
 });
