@@ -32,6 +32,7 @@ import {
   addedNullable,
   ServiceTier,
   ModelId,
+  addedDaybreak,
   optionalNullable,
   optionalArray,
   ReasoningEffort,
@@ -251,6 +252,8 @@ export class AgentSession extends Schema.Class<AgentSession>("AgentSession")({
   /** The reasoning effort the next Turn runs with; null for the Model's default. */
   effort: addedNullable(ReasoningEffort),
   serviceTier: optionalNullable(ServiceTier),
+  /** Daybreak for the next Turn (ADR 0147); false from before it. Changed by `SetModel`. */
+  daybreak: addedDaybreak,
   /** Its Celestial: a planet the Daemon picks at creation, fixed for the session's life. */
   celestial: optionalNullable(CelestialBody),
   /** Set when this session is a Fork. */
@@ -346,6 +349,8 @@ export class Turn extends Schema.Class<Turn>("Turn")({
   model: addedNullable(ModelId),
   effort: addedNullable(ReasoningEffort),
   serviceTier: optionalNullable(ServiceTier),
+  /** The Turn ran with Daybreak, as the session had it; false from before it. */
+  daybreak: addedDaybreak,
   status: TurnStatus,
   /** Immutable TurnStarted owner: Attempt id for a worker, null for standalone, absent only on legacy Turns. */
   workerAttemptId: Schema.optionalKey(Schema.NullOr(AttemptId)),

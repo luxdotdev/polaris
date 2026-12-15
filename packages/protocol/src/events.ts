@@ -124,6 +124,8 @@ export const DomainEvent = Schema.TaggedUnion({
     model: Schema.NullOr(ModelId),
     effort: Schema.NullOr(ReasoningEffort),
     serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+    /** Absent keeps the session's Daybreak, as in events from before it (ADR 0147). */
+    daybreak: Schema.optionalKey(Schema.Boolean),
   },
 
   /** The Harness reported how full the context window is (see `AgentSession.contextUsage`). */

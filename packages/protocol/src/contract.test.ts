@@ -109,11 +109,13 @@ describe("contract compatibility", () => {
       effort: null,
       contextUsage: null,
       backgroundTasks: [],
+      daybreak: false,
     });
     expect(Predicate.isTagged(started, "TurnStarted") && started.turn).toMatchObject({
       model: null,
       effort: null,
       trigger: null,
+      daybreak: false,
     });
   });
 

@@ -116,6 +116,8 @@ export class HarnessSelection extends Schema.Class<HarnessSelection>("HarnessSel
   effort: Schema.optionalKey(ReasoningEffort),
   /** Codex's service tier (`priority` is fast mode); a Harness without tiers ignores it (ENG-475). */
   serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+  /** Daybreak on the worker's session (ADR 0147); absent is off, and only Codex takes it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /**
@@ -325,6 +327,8 @@ export const SweepPair = Schema.Struct({
   harness: HarnessKind,
   model: ModelId.check(Schema.isMinLength(1)),
   effort: Schema.optionalKey(ReasoningEffort),
+  /** Daybreak on this pair's sessions (ADR 0147); absent is off. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
   /** This pair's part of the scope, when the Task partitions it; absent for all of it. */
   scope: Schema.optionalKey(SweepScope),
 });
@@ -345,6 +349,8 @@ export const TaskSweep = Schema.TaggedUnion({
     harness: HarnessKind,
     model: ModelId,
     effort: Schema.NullOr(ReasoningEffort),
+    /** The pair's Daybreak; absent, as in logs from before it, is off. */
+    daybreak: Schema.optionalKey(Schema.Boolean),
   },
 });
 

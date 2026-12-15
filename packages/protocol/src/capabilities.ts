@@ -160,6 +160,11 @@ export const Capability = Schema.Literals([
   /** The `SetModel` command. */
   "session.set-model",
   "session.service-tier",
+  /**
+   * Daybreak as a session option (ADR 0147): `daybreak` on `StartSession`, `SetModel` and
+   * `ForkSession`, and `Model.daybreak`. A Client offers Daybreak only to a Daemon with it.
+   */
+  "session.daybreak",
   "session.terminal-handoff",
   /** `session.terminalCommand`: the argv, cwd and env of the Harness TUI for "Open in terminal". */
   "session.terminal-command",
