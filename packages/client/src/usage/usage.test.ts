@@ -10,6 +10,7 @@ import {
   SessionId,
   TokenCounts,
   UsageBucket,
+  RETIRED_MODEL_IDS,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { bucketCost } from "./cost.ts";
@@ -394,6 +395,35 @@ describe("PriceBook", () => {
     const after = await run(Effect.flatMap(PriceBook, (book) => book.current));
     expect(after.models["vendor-model"]?.source).toBe("models.dev");
     expect(after.fetchedAt).not.toBe(bundledPrices().fetchedAt);
+  });
+
+  test("retired Daybreak Blue and Red stay priced after a refresh and a cache load that lack them", async () => {
+    const { cacheFile, run } = setup(async (url) => (url === LITELLM_URL ? bigList() : MODELS_DEV));
+
+    const refreshed = await run(Effect.flatMap(PriceBook, (book) => book.refresh));
+    expect(refreshed.fetchedAt).not.toBe(bundledPrices().fetchedAt);
+
+    for (const id of RETIRED_MODEL_IDS) {
+      expect(resolvePrice(refreshed, id)).toEqual(resolvePrice(bundledPrices(), id));
+      expect(resolvePrice(refreshed, id)).not.toBeNull();
+    }
+
+    const reloaded = await run(Effect.flatMap(PriceBook, (book) => book.current));
+    expect(existsSync(cacheFile)).toBe(true);
+    expect(resolvePrice(reloaded, "gpt-daybreak-red-latest")).not.toBeNull();
+    expect(auditCataloguePrices(reloaded).missing).not.toContain("gpt-daybreak-blue-latest");
+  });
+
+  test("the price audit reports a retired Model that lost its price", () => {
+    const bundled = bundledPrices();
+
+    const models = Object.fromEntries(
+      Object.entries(bundled.models).filter(([id]) => !id.includes("daybreak"))
+    );
+
+    const dropped = new PriceTable({ fetchedAt: bundled.fetchedAt, models });
+
+    expect(auditCataloguePrices(dropped).missing).toEqual([...RETIRED_MODEL_IDS]);
   });
 
   test("a broken download fails the refresh and keeps the table; models.dev is optional", async () => {

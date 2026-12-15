@@ -7,6 +7,7 @@ import {
   type CatalogueModelId,
   canonicalModelId,
   MODEL_CATALOGUE,
+  RETIRED_MODEL_IDS,
   MODEL_ID_ALIASES,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
@@ -449,7 +450,7 @@ export const auditCataloguePrices = (table: PriceTable): CataloguePriceAudit => 
   const newlyPriced: Array<CatalogueModelId> = [];
   const seen = new Set<CatalogueModelId>();
 
-  for (const models of Object.values(MODEL_CATALOGUE)) {
+  for (const models of [...Object.values(MODEL_CATALOGUE), RETIRED_MODEL_IDS]) {
     for (const model of models) {
       if (seen.has(model)) continue;
       seen.add(model);
