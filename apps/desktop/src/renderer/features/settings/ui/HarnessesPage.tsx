@@ -27,6 +27,7 @@ import {
   type ProbedHost,
 } from "../model/harnesses.ts";
 import { sectionInfo } from "../model/sections.ts";
+import { forwardSaved } from "../model/defaults.ts";
 import { setSessionDefault, useSessionDefault } from "../store.ts";
 import { GLYPHS } from "./harnessRow.tsx";
 import { useHostProbes } from "./hostProbes.ts";
@@ -275,6 +276,9 @@ const NONE: SessionDefault = {
   permissionMode: DEFAULT_PERMISSION_MODE,
 };
 
+const savedLabel = (name: string | null, daybreak: boolean) =>
+  daybreak ? `${name} with Daybreak` : (name ?? "");
+
 /** Model, effort and permissions new sessions start with, saved for the new-session page. */
 const Defaults = ({
   harness,
@@ -291,7 +295,20 @@ const Defaults = ({
   const current = useSessionDefault(harness, modelHost) ?? NONE;
   const listing = useHarnessModels(modelHost, harness, ready ? true : "cached");
   const models = listing.models.filter((m) => m.id !== DEFAULT);
-  const model = models.find((m) => m.id === current.model);
+
+  const capable = useApp(
+    (s) =>
+      s.hosts.find((h) => h.key === modelHost)?.status.capabilities.includes("session.daybreak") ??
+      false
+  );
+
+  // A saved retired Daybreak id reads as the new-session picker starts it (ADR 0147).
+  const starts =
+    current.model !== null && capable
+      ? forwardSaved(current.model, current.effort)
+      : { model: current.model, effort: current.effort };
+
+  const model = models.find((m) => m.id === starts.model);
   const efforts = model?.efforts ?? [];
 
   const save = (patch: Partial<SessionDefault>) =>
@@ -304,7 +321,14 @@ const Defaults = ({
   const modelOptions = [
     { value: DEFAULT, label: "Default" },
     ...top.map((m) => ({ value: m.id, label: m.name })),
-    ...(saved === null ? [] : [{ value: saved, label: model?.name ?? saved }]),
+    ...(saved === null
+      ? []
+      : [
+          {
+            value: saved,
+            label: savedLabel(model?.name ?? starts.model, starts.daybreak === true),
+          },
+        ]),
   ];
 
   return (

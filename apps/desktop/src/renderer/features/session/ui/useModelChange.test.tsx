@@ -43,14 +43,30 @@ const DAYBREAK = {
 let hosts = 0;
 
 /** An idle Codex session on `model`, on a Host that can switch Models and set the tier. */
-const mount = async (model: string, daybreak: DaybreakAccess, listsDaybreak: boolean) => {
+const mount = async (
+  model: string,
+  daybreak: DaybreakAccess,
+  listsDaybreak: boolean,
+  /** The session runs with Daybreak on a Model that reports it (ADR 0147). */
+  onDaybreak = false
+) => {
   hosts += 1;
   const hostKey = `change-${hosts}`;
   const bridge = installFakeBridge();
 
   bridge.answerOk("harness.models", {
     harness: "codex",
-    models: listsDaybreak ? [SOL, DAYBREAK] : [SOL],
+    models: onDaybreak
+      ? [
+          {
+            ...SOL,
+            id: model,
+            daybreak: daybreak === "granted" ? "available" : "enrollmentRequired",
+          },
+        ]
+      : listsDaybreak
+        ? [SOL, DAYBREAK]
+        : [SOL],
     switchesModel: true,
     backgroundsCommands: false,
     stopsSubagents: false,
@@ -65,7 +81,7 @@ const mount = async (model: string, daybreak: DaybreakAccess, listsDaybreak: boo
   const listed = [...host.sessions.values()][0]?.session;
 
   if (listed === undefined) throw new Error("the fixture has a session");
-  const session = { ...listed, harness: "codex", model, effort: "high" };
+  const session = { ...listed, harness: "codex", model, effort: "high", daybreak: onDaybreak };
 
   const store = createStore<AppState>(() => ({
     ...initialState,
@@ -165,4 +181,11 @@ test("a session on a refused Model can still switch to one the account can run",
     await Bun.sleep(5);
   });
   expect(setModels(bridge)).toEqual([{ model: "gpt-6.1-sol", tier: undefined }]);
+});
+
+test("/fast isn't offered on a session whose Daybreak the account lost", async () => {
+  const { hook, bridge } = await mount("gpt-6-sol", "notGranted", false, true);
+
+  expect(hook.result.current.fast(true)).toBeUndefined();
+  expect(setModels(bridge)).toEqual([]);
 });

@@ -27,6 +27,7 @@ import {
 import { send } from "../../session/dispatch.ts";
 import { hasCapability, useHost } from "../../session/hooks.ts";
 import { permissionModesOn, startingMode } from "../../session/model/intent.ts";
+import { withDaybreak } from "../../harness/model/daybreak.ts";
 import { withSavedModels } from "../../settings/index.ts";
 import { useHostSessionDefaults } from "../../settings/store.ts";
 import { sweepPrompt, WHOLE_WORKSPACE } from "../model/coverage.ts";
@@ -151,7 +152,9 @@ export const StartSweepForm = ({
     sweeps,
     picked: harness,
     models,
-    saved: withSavedModels<Models>({}, defaults),
+    saved: withSavedModels<Models>({}, defaults, {
+      daybreak: hasCapability(host, "session.daybreak"),
+    }),
     fallback,
   });
 
@@ -169,18 +172,23 @@ export const StartSweepForm = ({
   const startSweep = (chosen: SweepRunner) => {
     const sessionId = newSessionId();
 
-    const command = Commands.StartSession({
-      sessionId,
-      workspaceId: at.workspaceId,
-      harness: chosen.harness,
-      placement: Placement.InPlace(),
-      permissionMode,
-      model: chosen.model?.model ?? null,
-      effort: chosen.model?.effort ?? null,
-      serviceTier: chosen.model?.serviceTier ?? null,
-      prompt: sweepPrompt(scope.trim() === "" ? WHOLE_WORKSPACE : scope.trim()),
-      attachments: [],
-    });
+    const command = Commands.StartSession(
+      withDaybreak(
+        {
+          sessionId,
+          workspaceId: at.workspaceId,
+          harness: chosen.harness,
+          placement: Placement.InPlace(),
+          permissionMode,
+          model: chosen.model?.model ?? null,
+          effort: chosen.model?.effort ?? null,
+          serviceTier: chosen.model?.serviceTier ?? null,
+          prompt: sweepPrompt(scope.trim() === "" ? WHOLE_WORKSPACE : scope.trim()),
+          attachments: [],
+        },
+        chosen.model?.daybreak
+      )
+    );
 
     void runSweepStart(at, async () =>
       (await send(at.hostKey, command, "Couldn't start the agent session"))
@@ -227,6 +235,7 @@ export const StartSweepForm = ({
             model={runner.model?.model ?? null}
             effort={runner.model?.effort ?? null}
             serviceTier={runner.model?.serviceTier ?? null}
+            daybreak={runner.model?.daybreak}
             fastAvailable={hasCapability(host, "session.service-tier")}
             onModel={(next) => {
               setModels({ ...models, [runner.harness]: next });

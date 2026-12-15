@@ -94,7 +94,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
     fast: (available: boolean) =>
       fastToggle(
         available,
-        blocked ?? access.refusal(session.model) ?? undefined,
+        blocked ?? access.refusal(session.model, session.daybreak === true) ?? undefined,
         session,
         onModel
       ),

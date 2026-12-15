@@ -257,6 +257,7 @@ export const Card = (props: CardProps) => {
           harness={session.harness}
           model={session.model}
           effort={session.effort}
+          withoutDaybreak
           disabled={locked}
           onModel={(choice) =>
             patchCard(props.id, () => ({ model: choice.model, effort: choice.effort }))

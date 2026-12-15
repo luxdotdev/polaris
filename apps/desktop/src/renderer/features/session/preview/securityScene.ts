@@ -49,12 +49,7 @@ const gateOf = (id: string) => {
 };
 
 /** Codex Models that take Daybreak, as `model/list` reported them on 2026-12-15 (ADR 0147). */
-const TAKES_DAYBREAK: ReadonlySet<string> = new Set([
-  "gpt-6.1-sol",
-  "gpt-6-sol",
-  "gpt-6-luna",
-  "gpt-5.6-sol",
-]);
+const TAKES_DAYBREAK: ReadonlySet<string> = new Set(["gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol"]);
 
 /** A Daemon after ADR 0147: no alias row, and each Model says whether it takes Daybreak. */
 const perModel = (granted: boolean) =>

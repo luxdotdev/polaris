@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import type { Capability, HarnessKind } from "@polaris/protocol";
-import { TooltipProvider } from "@polaris/ui";
+import { dismissToast, TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -25,6 +25,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+
+  // A refused send toasts; Sonner keeps toasts across files, numbered from 1.
+  for (let id = 1; id <= 200; id++) dismissToast(id);
   resetLive();
   standInBridge(null);
   localStorage.removeItem(MODEL_FILTER_KEY);
@@ -71,7 +74,9 @@ interface Mount {
 }
 
 /** What a later render changes: the session's own values, a Turn, or a parent holding `open`. */
-type Later = Partial<Pick<HarnessChipProps, "harness" | "effort" | "modelBlocked" | "open">> & {
+type Later = Partial<
+  Pick<HarnessChipProps, "harness" | "effort" | "modelBlocked" | "open" | "withoutDaybreak">
+> & {
   readonly onOpenChange?: (open: boolean) => void;
 };
 
@@ -544,4 +549,54 @@ test("the Security filter keeps a Model that takes Daybreak", async () => {
     fireEvent.click(screen.getByRole("radio", { name: "Security" }));
   });
   expect(shownModels(screen)).toEqual(["GPT-6-SoldefaultDaybreak access"]);
+});
+
+test("a session that lost Daybreak keeps it through a fast change, and can only turn it off", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: [row("gpt-6-sol", "GPT-6-Sol", { isDefault: true, daybreak: "enrollmentRequired" })],
+    access: { daybreak: "notGranted", cvp: "unknown" },
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+    daybreak: true,
+    fastAvailable: true,
+  });
+
+  open(screen);
+  expect([toggle(screen).checked, toggle(screen).disabled]).toEqual([true, false]);
+  // Fast mode still changes, but never by sending the session off Daybreak behind the user's back.
+  act(() => {
+    fireEvent.click(screen.getByTestId("fast-mode-toggle"));
+  });
+  open(screen);
+  expect(picked).toEqual([]);
+  open(screen);
+  act(() => {
+    fireEvent.click(toggle(screen));
+  });
+  open(screen);
+  expect(picked).toEqual([
+    { model: "gpt-6-sol", effort: null, serviceTier: null, daybreak: false },
+  ]);
+});
+
+test("a surface that can't carry Daybreak shows no switch and sends none", async () => {
+  const { screen, picked } = await mount(
+    {
+      harness: "codex",
+      models: TAKES_DAYBREAK,
+      access: GRANTED,
+      model: "gpt-6-sol",
+      capabilities: DAYBREAK,
+    },
+    { withoutDaybreak: true }
+  );
+
+  open(screen);
+  expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
+  act(() => {
+    fireEvent.click(screen.getByText("GPT-6.3-Astra"));
+  });
+  open(screen);
+  expect(picked).toEqual([{ model: "gpt-6.3-astra", effort: null, serviceTier: null }]);
 });
