@@ -1,6 +1,6 @@
 /**
  * A development screen of a new session's states from fixtures, for screenshots: launch a
- * development build with `-polarisDevNewSession <ao|aq|ar|as>` (and `-polarisDevTheme`,
+ * development build with `-polarisDevNewSession <ao|aq|ar|as|away|signin>` (and `-polarisDevTheme`,
  * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` for Muse setup).
  */
 import {
@@ -29,7 +29,7 @@ import type { SheetHost } from "./model.ts";
 import { NewSessionScreen } from "./NewSessionScreen.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
 
-const GalleryState = Schema.Literals(["ao", "aq", "ar", "as"]);
+const GalleryState = Schema.Literals(["ao", "aq", "ar", "as", "away", "signin"]);
 
 type GalleryState = typeof GalleryState.Type;
 
@@ -187,6 +187,10 @@ const HOSTS: Readonly<Record<GalleryState, ReadonlyArray<SheetHost>>> = {
   // The Pi was the last used: it opens there, with nothing ready on it.
   ar: [{ ...STUDIO, sessions: [used("polaris", 9)] }, RPI],
   as: [],
+  // Opens on mac-studio, which drops to Reconnecting once its cards are up.
+  away: [STUDIO, RPI],
+  // Opens on OpenCode, which needs sign-in, with the keyboard up.
+  signin: [STUDIO, RPI],
 };
 
 const availability = (
@@ -284,11 +288,29 @@ export const NewSessionGallery = () => {
   const { setTheme } = useTheme();
   const state: GalleryState = STATE ?? "ao";
 
-  const [hosts] = useState(() => {
+  const [hosts, setHosts] = useState(() => {
     if (museSetup(state) !== null) return [MUSE_HOST];
 
     return DEV_DATA === "worst" && state !== "as" ? worstHosts(state) : HOSTS[state];
   });
+
+  useEffect(() => {
+    if (state !== "away") return;
+
+    const timer = setTimeout(
+      () =>
+        setHosts((was) =>
+          was.map((h) =>
+            h.hostId === "studio"
+              ? { ...h, connected: false, state: "reconnecting", latencyMs: null }
+              : h
+          )
+        ),
+      2500
+    );
+
+    return () => clearTimeout(timer);
+  }, [state]);
 
   const [fake] = useState(() => api(state));
   const [placing, setPlacing] = useState(false);
@@ -319,6 +341,7 @@ export const NewSessionGallery = () => {
         onStarted={() => undefined}
         onBack={() => undefined}
         draftStore={NO_DRAFTS}
+        {...(state === "signin" ? { harness: "opencode", autoFocus: true } : {})}
       />
       <WorkspaceSheet
         open={placing}

@@ -37,3 +37,36 @@ export const permissionChoiceOf = (input: {
 
   return { ...startingMode({ wanted, offered, harnessName: harness?.name ?? "" }), offered };
 };
+
+/** The chip's and Start's view of the mode: what's chosen, what's offered, and the pick. */
+export interface PermissionControl {
+  readonly mode: PermissionMode;
+  readonly offered: ReadonlyArray<PermissionOption>;
+  readonly note: string | null;
+  readonly pick: (mode: PermissionMode) => void;
+}
+
+/** The mode for `host`, with a pick that holds for that Host; `setPicked` keeps it. */
+export const permissionControl = (input: {
+  readonly host: SheetHost | null;
+  readonly harness: Pick<HarnessOption, "name" | "permissionModes"> | null;
+  readonly picked: PermissionPick | null;
+  readonly remembered: PermissionModes;
+  readonly setPicked: (pick: PermissionPick) => void;
+}): PermissionControl => {
+  const { host, setPicked } = input;
+
+  return {
+    ...permissionChoiceOf(input),
+    pick: (mode) => {
+      if (host !== null) setPicked({ hostId: host.hostId, mode });
+    },
+  };
+};
+
+/** The permission chip's props beside the model chip. */
+export const permissionChipProps = (control: PermissionControl) => ({
+  mode: control.mode,
+  options: control.offered,
+  onPick: control.pick,
+});

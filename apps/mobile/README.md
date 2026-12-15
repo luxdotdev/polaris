@@ -108,7 +108,7 @@ the phone, one per Host and Workspace, until the send. Once started, the thread 
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`
 where the Host announces `session.plan-mode`, and sends `supervised` where it doesn't
 (`permissionModeFor`, ENG-466). `scripts/newSession.test.ts` starts a real session on a test Daemon
-through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as>` (with `-polarisDevTheme`, and
+through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as|away|signin>` (with `-polarisDevTheme`, and
 `-polarisDevSlowRise 10` to slow the rise) opens the states from fixtures in a development build.
 
 ## Attach and the mic

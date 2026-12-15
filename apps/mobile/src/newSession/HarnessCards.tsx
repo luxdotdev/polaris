@@ -81,9 +81,10 @@ export interface HarnessCardsProps {
   readonly options: ReadonlyArray<HarnessOption>;
   readonly chosen: HarnessKind | null;
   readonly columns: 1 | 2;
-  /** Each card's Models, as far as they are known; the chosen one's pick is `picked`. */
+  /** Each card's Models, as far as they are known. */
   readonly models: (kind: HarnessKind) => ReadonlyArray<Model>;
-  readonly picked: Model | null;
+  /** The Model a tap on the card selects and Send dispatches; null for the default. */
+  readonly modelFor: (kind: HarnessKind) => Model | null;
   readonly onChoose: (kind: HarnessKind) => void;
 }
 
@@ -92,7 +93,7 @@ export const HarnessCards = ({
   chosen,
   columns,
   models,
-  picked,
+  modelFor,
   onChoose,
 }: HarnessCardsProps) => {
   const styles = useStyles();
@@ -104,11 +105,7 @@ export const HarnessCards = ({
         <View key={option.kind} style={grid ? styles.cell : null}>
           <Card
             option={option}
-            caption={cardCaption(
-              option,
-              models(option.kind),
-              option.kind === chosen ? picked : null
-            )}
+            caption={cardCaption(option, models(option.kind), modelFor(option.kind))}
             selected={option.kind === chosen}
             boxed={grid}
             onSelect={() => onChoose(option.kind)}
