@@ -61,7 +61,7 @@ const listing = (harness: string, daybreak: DaybreakAccess, cvp: "granted" | "un
 let hosts = 0;
 
 /** A Host with one Codex session on `model`, its Models answering with `daybreak` access. */
-const host = (daybreak: DaybreakAccess, model: string | null = DAYBREAK) => {
+const host = (daybreak: DaybreakAccess, model: string | null = DAYBREAK, onDaybreak = false) => {
   hosts += 1;
   const hostKey = `boundary-${hosts}`;
   const bridge = installFakeBridge();
@@ -69,7 +69,14 @@ const host = (daybreak: DaybreakAccess, model: string | null = DAYBREAK) => {
   const entry = base.sessions.get("s1");
 
   if (entry === undefined) throw new Error("the fixture has a session");
-  const session: AgentSession = { ...entry.session, harness: "codex", model, effort: "high" };
+
+  const session: AgentSession = {
+    ...entry.session,
+    harness: "codex",
+    model,
+    effort: "high",
+    daybreak: onDaybreak,
+  };
 
   bridge.answer("harness.models", (input) => ({
     ok: true,
@@ -272,4 +279,71 @@ test("a send waiting on a listing that a refresh supersedes decides on the refre
 
   expect(await sending).toBe(false);
   expect(dispatched(bridge)).toEqual([]);
+});
+
+/** A Host whose Codex lists Daybreak per Model (ADR 0147); its session `s1` runs with Daybreak. */
+const daybreakHost = (daybreak: DaybreakAccess) => {
+  const { hostKey, bridge } = host(daybreak, "gpt-6-sol", true);
+
+  bridge.answer("harness.models", (input) => ({
+    ok: true,
+    value: {
+      ...listing(input.harness, daybreak, "unknown"),
+      models: [
+        {
+          ...SOL,
+          id: "gpt-6-sol",
+          daybreak: daybreak === "granted" ? "available" : "enrollmentRequired",
+        },
+        { ...SOL, id: "gpt-6.3-astra", isDefault: false, daybreak: "unavailable" },
+      ],
+    },
+  }));
+
+  return { hostKey, bridge };
+};
+
+const start = (hostKey: string, daybreak: boolean) =>
+  send(
+    hostKey,
+    Commands.StartSession({
+      sessionId: newSessionId(),
+      workspaceId: WorkspaceId.make("w1"),
+      harness: "codex",
+      placement: Placement.InPlace(),
+      permissionMode: "supervised",
+      model: ModelId.make("gpt-6-sol"),
+      effort: null,
+      prompt: "hi",
+      attachments: [],
+      daybreak,
+    }),
+    "Couldn't start the session"
+  );
+
+test.each([
+  ["notGranted", true, []],
+  ["notGranted", false, [["StartSession", "gpt-6-sol"]]],
+  ["granted", true, [["StartSession", "gpt-6-sol"]]],
+] as const)("a start on %s with Daybreak %p sends %j", async (access, daybreak, sent) => {
+  const { hostKey, bridge } = daybreakHost(access);
+
+  await start(hostKey, daybreak);
+  expect(dispatched(bridge)).toEqual(sent);
+});
+
+test("a switch without a Daybreak keeps the session's, so a Model that doesn't take it is refused", async () => {
+  const { hostKey, bridge } = daybreakHost("granted");
+
+  const astra = {
+    sessionId: SessionId.make("s1"),
+    model: ModelId.make("gpt-6.3-astra"),
+    effort: null,
+  };
+
+  expect(await send(hostKey, Commands.SetModel(astra), "Couldn't switch")).toBe(false);
+  expect(
+    await send(hostKey, Commands.SetModel({ ...astra, daybreak: false }), "Couldn't switch")
+  ).toBe(true);
+  expect(dispatched(bridge)).toEqual([["SetModel", "gpt-6.3-astra"]]);
 });

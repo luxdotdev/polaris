@@ -12,6 +12,7 @@ import {
   harnessHue,
   KICKER,
   SegmentedControl,
+  SunriseIcon,
 } from "@polaris/ui";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
@@ -25,11 +26,13 @@ import {
   shortDuration,
   windowName,
 } from "../model/limits.ts";
+import { DaybreakRow as DaybreakView } from "../model/daybreak.ts";
 import { ModelsView } from "../model/listing.ts";
 import { effortFor, effortNote, type ModelData, shortlist } from "../model/models.ts";
 import {
   accessBadge,
   type AccessData,
+  DAYBREAK_ACCESS,
   filterModels,
   type ModelFilter,
   unavailableReason,
@@ -58,6 +61,24 @@ export const AccessBadge = ({ children }: { readonly children: string }) => (
     {children}
   </Badge>
 );
+
+/** Daybreak's badge: the rising sun (as Codex marks it), then its words. */
+export const DaybreakBadge = ({ children }: { readonly children: string }) => (
+  <Badge className="border-hairline gap-1 border bg-transparent" data-testid="access-badge">
+    <SunriseIcon size={12} />
+    {children}
+  </Badge>
+);
+
+const badgeOf = (badge: string | null) => {
+  if (badge === null) return null;
+
+  return badge === DAYBREAK_ACCESS ? (
+    <DaybreakBadge>{badge}</DaybreakBadge>
+  ) : (
+    <AccessBadge>{badge}</AccessBadge>
+  );
+};
 
 const ModelRow = ({
   model,
@@ -110,7 +131,7 @@ const ModelRow = ({
         {model.name}
       </span>
       {model.isDefault ? <span className={KICKER}>default</span> : null}
-      {badge === null ? null : <AccessBadge>{badge}</AccessBadge>}
+      {badgeOf(badge)}
       <span className="flex w-4 shrink-0 justify-center">
         {checked ? <CheckIcon size={14} /> : null}
       </span>
@@ -348,6 +369,47 @@ const FastRow = ({
   );
 };
 
+/** Daybreak for the session: a switch on a Model that takes it, else off with why. */
+const DaybreakRow = ({
+  view,
+  onToggle,
+}: {
+  readonly view: DaybreakView;
+  readonly onToggle: (on: boolean) => void;
+}) => {
+  const reasonId = useId();
+
+  if (DaybreakView.$is("Hidden")(view)) return null;
+  const reason = DaybreakView.$is("Refused")(view) ? view.reason : null;
+
+  return (
+    <label
+      className={cn(
+        DASHED,
+        "flex items-center gap-2.5 px-3.5 py-2.5",
+        reason === null ? "text-text-default" : "text-text-faint"
+      )}
+    >
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={DaybreakView.$is("Offered")(view) && view.on}
+        className="accent-text-strong size-3.5 shrink-0"
+        checked={DaybreakView.$is("Offered")(view) && view.on}
+        disabled={reason !== null}
+        aria-describedby={reason === null ? undefined : reasonId}
+        onChange={(event) => onToggle(event.currentTarget.checked)}
+        data-testid="daybreak-toggle"
+      />
+      <SunriseIcon size={14} />
+      <span className="text-body flex-1">Daybreak</span>
+      <span id={reasonId} className="text-caption text-text-subtle min-w-0 text-right">
+        {reason ?? "Security access for this session"}
+      </span>
+    </label>
+  );
+};
+
 const TICKS = 48;
 
 /** A window's share left as ticks, each fifth taller, the edge marked: full ones are what's left. */
@@ -441,10 +503,12 @@ export interface SettingsWellProps {
   readonly fast: boolean;
   readonly onEffort: (effort: string) => void;
   readonly onFast: (on: boolean) => void;
+  readonly daybreak: DaybreakView;
+  readonly onDaybreak: (on: boolean) => void;
   readonly onSend: () => void;
 }
 
-/** Effort, fast mode and the Plan Limits; what isn't there for this Harness is left out. */
+/** Effort, fast mode, Daybreak and the Plan Limits; what isn't there for this Harness is left out. */
 export const SettingsWell = (props: SettingsWellProps) => {
   const { model } = props;
   const effort = model !== undefined && model.efforts.length > 0;
@@ -466,6 +530,7 @@ export const SettingsWell = (props: SettingsWellProps) => {
         on={props.fast}
         onToggle={props.onFast}
       />
+      <DaybreakRow view={props.daybreak} onToggle={props.onDaybreak} />
       <Limits hostKey={props.hostKey} harness={props.harness} />
     </div>
   );

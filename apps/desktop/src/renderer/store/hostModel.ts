@@ -470,9 +470,14 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
         onSession(sessionId, patch({ resumeAtReset })),
       SessionCursorUpdated: ({ sessionId, harnessCursor }) =>
         onSession(sessionId, patch({ harnessCursor })),
-      SessionModelChanged: ({ sessionId, model, effort, serviceTier }) =>
+      SessionModelChanged: ({ sessionId, model, effort, serviceTier, daybreak }) =>
         onSession(sessionId, (entry) =>
-          patch({ model, effort, serviceTier: serviceTier ?? entry.session.serviceTier })(entry)
+          patch({
+            model,
+            effort,
+            serviceTier: serviceTier ?? entry.session.serviceTier,
+            daybreak: daybreak ?? entry.session.daybreak,
+          })(entry)
         ),
       SessionPermissionModeChanged: ({ sessionId, permissionMode }) =>
         onSession(sessionId, patch({ permissionMode })),

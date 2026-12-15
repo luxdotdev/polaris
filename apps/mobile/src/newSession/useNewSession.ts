@@ -138,6 +138,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
       harness: view.harness,
       model: choice.model?.id ?? null,
       effort: choice.model === null ? null : choice.effort,
+      daybreak: choice.daybreak && choice.model?.daybreak === "available",
       prompt: takePrompt(voice, () => draft.text),
       newWorktree: newWorktree && gitRepo,
       permissionMode: permission.mode,

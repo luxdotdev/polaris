@@ -261,7 +261,11 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
   });
 
   const chosen = harnessOfView(view);
-  const saved = withSavedModels(models, defaults);
+
+  const saved = withSavedModels(models, defaults, {
+    daybreak: hasCapability(host, "session.daybreak"),
+  });
+
   // A saved Model the account can't run (a gated one, ENG-1084) starts on the default instead.
   const gated = useGrantedChoice(hostKey, chosen, chosen === null ? null : (saved[chosen] ?? null));
 
@@ -329,6 +333,7 @@ export const StartPicker = ({
         model={models[harness]?.model ?? null}
         effort={models[harness]?.effort ?? null}
         serviceTier={models[harness]?.serviceTier ?? null}
+        daybreak={models[harness]?.daybreak}
         fastAvailable={hasCapability(host, "session.service-tier")}
         disabled={!start.startable}
         onModel={(next) => start.setModels({ ...models, [harness]: next })}

@@ -36,6 +36,9 @@ export interface HarnessChoice {
   /** Null: the Model's default. */
   readonly effort: ReasoningEffort | null;
   readonly setEffort: (effort: ReasoningEffort | null) => void;
+  /** Daybreak for the session (ADR 0147); sent only on a Model that takes it. */
+  readonly daybreak: boolean;
+  readonly setDaybreak: (on: boolean) => void;
   /** Asks the Host to probe its Harnesses again ("Check again"). */
   readonly refresh: () => void;
 }
@@ -53,6 +56,7 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
   const [models, setModels] = useState<ReadonlyArray<Model>>([]);
   const [model, setModel] = useState<Model | null>(null);
   const [effort, setEffort] = useState<ReasoningEffort | null>(null);
+  const [daybreak, setDaybreak] = useState(false);
   // 0 reads the Daemon's cache; each "Check again" bumps it and asks for a fresh probe.
   const [probe, setProbe] = useState(0);
   const hostId = host?.hostId ?? null;
@@ -103,6 +107,7 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
     setModels([]);
     setModel(null);
     setEffort(null);
+    setDaybreak(false);
     const last = latestHost.current === null ? null : lastUsedModel(latestHost.current, harness);
 
     // A Harness that won't list its Models still starts on its default.
@@ -134,6 +139,8 @@ export const useHarnessChoice = (api: NewSessionApi, host: SheetHost | null): Ha
     setModel,
     effort,
     setEffort,
+    daybreak,
+    setDaybreak,
     refresh,
   };
 };

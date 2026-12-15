@@ -28,7 +28,7 @@ const showDenied = (title: string, message: string) =>
 export const gateModel =
   (listing: Listing, title: string, send: (choice: ModelChoice) => void) =>
   (choice: ModelChoice) => {
-    const denied = refusal(listing, choice.model);
+    const denied = refusal(listing, choice.model, choice.daybreak === true);
 
     if (denied === null) send(choice);
     else showDenied(title, denied);
@@ -67,6 +67,6 @@ export const useGrantedChoice = (
 
   return {
     ...grantedChoice(harness, choice, listing),
-    waiting: choice !== null && awaitingAccess(listing, choice.model),
+    waiting: choice !== null && awaitingAccess(listing, choice.model, choice.daybreak === true),
   };
 };

@@ -9,7 +9,7 @@ import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { InstrumentSheet, SheetHeader, SheetKicker, Well } from "../sheet";
 import { useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
-import { effortFor, ModelSection, modelSectionOf, picks } from "./modelSheet.ts";
+import { DaybreakChoice, effortFor, ModelSection, modelSectionOf, picks } from "./modelSheet.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 
 const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
@@ -127,6 +127,28 @@ const Models = ({ input }: { readonly input: ModelSheetInput }) =>
     Unchecked: ({ line }) => <Note line={line} />,
   });
 
+/** Daybreak for the session (ADR 0147): on a Model that takes it, else off with why. */
+const Daybreak = ({ input }: { readonly input: ModelSheetInput }) =>
+  DaybreakChoice.$match(input.daybreak, {
+    Hidden: () => null,
+    Offered: ({ on }) => (
+      <Section title="Daybreak">
+        <Option
+          title="Daybreak"
+          detail="Security access for this session"
+          on={on}
+          disabled={!picks(input.change)}
+          onPress={() => input.setDaybreak(!on)}
+        />
+      </Section>
+    ),
+    Refused: ({ reason }) => (
+      <Section title="Daybreak">
+        <Option title="Daybreak" detail={reason} on={false} disabled onPress={() => undefined} />
+      </Section>
+    ),
+  });
+
 export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
   const close = () => input.setOpen(false);
 
@@ -159,6 +181,7 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
           <Efforts input={input} model={input.model} />
         </Section>
       )}
+      <Daybreak input={input} />
       <Section title="Permissions">
         {input.permissions.map((option) => (
           <Option

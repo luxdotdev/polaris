@@ -451,6 +451,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
             model={session.model}
             effort={session.effort}
             serviceTier={session.serviceTier}
+            daybreak={session.daybreak}
             fastAvailable={fastAvailable}
             working={stoppable}
             celestial={sessionCelestial(session.celestial, lead)}

@@ -119,14 +119,20 @@ describe("stagingMachine graph walk (06-12)", () => {
 });
 
 describe("what the card shows (06-12)", () => {
-  const current = { model: "gpt-6.2-sol", effort: "medium", serviceTier: "default" } as const;
+  const current = {
+    model: "gpt-6.2-sol",
+    effort: "medium",
+    serviceTier: "default",
+    daybreak: false,
+  } as const;
 
   test("each staged field shows over the session's own, a null one included", () => {
     expect(shownOf({ effort: "high" }, current)).toEqual({ ...current, effort: "high" });
-    expect(shownOf({ model: null, serviceTier: "priority" }, current)).toEqual({
+    expect(shownOf({ model: null, serviceTier: "priority", daybreak: true }, current)).toEqual({
       model: null,
       effort: "medium",
       serviceTier: "priority",
+      daybreak: true,
     });
   });
 

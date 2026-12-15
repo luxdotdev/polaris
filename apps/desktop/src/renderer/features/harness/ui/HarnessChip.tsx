@@ -13,7 +13,7 @@ import {
   PopoverTrigger,
 } from "@polaris/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useHost } from "../../session/hooks.ts";
+import { hasCapability, useHost } from "../../session/hooks.ts";
 import { gateModel } from "../granted.ts";
 import { fetchModels, listingOf } from "../listings.ts";
 import { useAvailability, useHarnessModels } from "../live.ts";
@@ -26,6 +26,7 @@ import {
   modelLabel,
 } from "../model/models.ts";
 import type { AvailabilityCheck } from "../model/check.ts";
+import { daybreakFor, daybreakRowOf } from "../model/daybreak.ts";
 import { modelsViewOf } from "../model/listing.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
 import {
@@ -40,7 +41,7 @@ import { chipBadge, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
 import { HarnessSwitch } from "./HarnessSwitch.tsx";
-import { AccessBadge, FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
+import { AccessBadge, DaybreakBadge, FastIcon, ModelsWell, SettingsWell } from "./ModelCard.tsx";
 
 export interface HarnessChipProps {
   readonly hostKey: string;
@@ -48,6 +49,8 @@ export interface HarnessChipProps {
   readonly model: string | null;
   readonly effort: string | null;
   readonly serviceTier?: "default" | "priority" | null;
+  /** The session's Daybreak (ADR 0147); off when unset. */
+  readonly daybreak?: boolean | undefined;
   readonly fastAvailable?: boolean | undefined;
   readonly working?: boolean;
   /** The session's Celestial; unset on a new session, which shows the Harness tile. */
@@ -73,12 +76,52 @@ export interface HarnessChipProps {
 const changed = (next: Required<Staged>, current: Required<Staged>) =>
   next.model !== current.model ||
   next.effort !== current.effort ||
-  next.serviceTier !== current.serviceTier;
+  next.serviceTier !== current.serviceTier ||
+  next.daybreak !== current.daybreak;
 
-const chipLabel = (name: string, label: string, cvp: boolean, fast: boolean) =>
-  [name, label, cvp ? "CVP: Defense Access" : null, fast ? "fast mode on" : null]
+/** What the card sends: Daybreak only to a Daemon with `session.daybreak` (ADR 0147). */
+const sentChoice = (
+  picked: ModelData | undefined,
+  next: Required<Staged>,
+  capable: boolean
+): ModelChoice => {
+  const choice: ModelChoice = {
+    ...(picked === undefined
+      ? { model: next.model, effort: next.effort }
+      : choose(picked, next.effort)),
+    serviceTier: next.serviceTier,
+  };
+
+  if (!capable) return choice;
+
+  return { ...choice, daybreak: daybreakFor(picked, next.daybreak) };
+};
+
+interface ChipMarks {
+  readonly cvp: boolean;
+  readonly daybreak: boolean;
+  readonly fast: boolean;
+}
+
+const chipLabel = (name: string, label: string, marks: ChipMarks) =>
+  [
+    name,
+    label,
+    marks.cvp ? "CVP: Defense Access" : null,
+    marks.daybreak ? "Daybreak on" : null,
+    marks.fast ? "fast mode on" : null,
+  ]
     .filter((p) => p !== null)
     .join(", ");
+
+const chipSuffix = ({ cvp, marks }: { readonly cvp: string | null; readonly marks: ChipMarks }) =>
+  cvp === null && !marks.daybreak && !marks.fast ? undefined : (
+    <>
+      {cvp === null ? null : <AccessBadge>{cvp}</AccessBadge>}
+      {marks.daybreak ? <DaybreakBadge>Daybreak</DaybreakBadge> : null}
+      {marks.fast ? <FastIcon /> : null}
+    </>
+  );
 
 const footerStatus = (name: string, version: string | null, host: string | undefined) =>
   [version === null ? name : `${name} ${version}`, host].filter((p) => p !== undefined).join(" · ");
@@ -100,7 +143,14 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const filterable = offersSecurity(models.models);
   const remembered = useModelFilter();
   const filter = filterable ? remembered : "all";
-  const current = { model, effort, serviceTier: props.serviceTier ?? null };
+
+  const current = {
+    model,
+    effort,
+    serviceTier: props.serviceTier ?? null,
+    daybreak: props.daybreak === true,
+  };
+
   const shown = shownOf(stagedOf(staging), current);
   const { model: shownModel, effort: shownEffort, serviceTier: shownTier } = shown;
   const selected = findModel(models.models, shownModel);
@@ -109,7 +159,22 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const settable = props.modelBlocked === undefined && refusal(listing, shownModel) === null;
   const version = options.find((o) => o.kind === harness)?.version ?? null;
   const cvp = chipBadge(findModel(models.models, model), models.access);
-  const fast = harness === "codex" && props.serviceTier === "priority";
+  // Daybreak is offered, and sent, only to a Daemon that honours it (ADR 0147).
+  const capable = harness === "codex" && hasCapability(host, "session.daybreak");
+
+  const marks: ChipMarks = {
+    cvp: cvp !== null,
+    daybreak: capable && props.daybreak === true,
+    fast: harness === "codex" && props.serviceTier === "priority",
+  };
+
+  const daybreakRow = daybreakRowOf({
+    harness,
+    capable,
+    model: settable ? selected : undefined,
+    access: models.access,
+    on: shown.daybreak,
+  });
 
   // Each opening asks again for a listing that failed; an answered one is read from the cache.
   useEffect(() => {
@@ -124,16 +189,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
     const picked = models.models.find((m) => m.id === next.model);
 
     if (!changed(next, current)) return;
-    gateModel(
-      listing,
-      "Couldn't switch",
-      props.onModel
-    )({
-      ...(picked === undefined
-        ? { model: next.model, effort: next.effort }
-        : choose(picked, next.effort)),
-      serviceTier: next.serviceTier,
-    });
+    gateModel(listing, "Couldn't switch", props.onModel)(sentChoice(picked, next, capable));
   };
 
   const step = (event: StagingEvent) => {
@@ -183,20 +239,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
           <HarnessPicker
             harness={harness}
             model={modelLabel(models.models, model, effort)}
-            aria-label={chipLabel(
-              name,
-              modelLabel(models.models, model, effort),
-              cvp !== null,
-              fast
-            )}
-            suffix={
-              cvp === null && !fast ? undefined : (
-                <>
-                  {cvp === null ? null : <AccessBadge>{cvp}</AccessBadge>}
-                  {fast ? <FastIcon /> : null}
-                </>
-              )
-            }
+            aria-label={chipLabel(name, modelLabel(models.models, model, effort), marks)}
+            suffix={chipSuffix({ cvp, marks })}
             working={working}
             celestial={props.celestial}
             data-testid="model-picker"
@@ -260,6 +304,8 @@ export const HarnessChip = (props: HarnessChipProps) => {
               fast={shownTier === "priority"}
               onEffort={(next) => stage({ effort: next })}
               onFast={(on) => stage({ serviceTier: on ? "priority" : "default" })}
+              daybreak={daybreakRow}
+              onDaybreak={(on) => stage({ daybreak: on })}
               onSend={() => onOpenChange(false)}
             />,
           ]}

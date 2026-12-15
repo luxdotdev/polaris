@@ -61,6 +61,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
       model: choice?.model ?? null,
       effort: choice?.effort ?? null,
       serviceTier: choice?.serviceTier ?? null,
+      daybreak: choice?.daybreak,
     });
 
     void send(hostKey, command, "Couldn't fork").then((ok) => {

@@ -180,3 +180,59 @@ describe("a saved Model the account can't run", () => {
     ).toBe(sol.id);
   });
 });
+
+describe("Daybreak as a session option (ADR 0147)", () => {
+  const sol6 = model("gpt-6-sol", { daybreak: "available" });
+  const astra = model("gpt-6.3-astra", { daybreak: "unavailable" });
+
+  const listed = (daybreak: AccessData["daybreak"]): Listing => ({
+    models: [sol6, astra],
+    access: access(daybreak, "unknown"),
+    state: "answered",
+  });
+
+  test.each([
+    ["on a Model that takes it", "granted", sol6.id, true, null],
+    ["off, on a Model that doesn't take it", "granted", astra.id, false, null],
+    [
+      "on a Model that doesn't take it",
+      "granted",
+      astra.id,
+      true,
+      "Daybreak isn't available on this Model. Turn Daybreak off or choose another Model.",
+    ],
+    [
+      "on an account without it",
+      "notGranted",
+      sol6.id,
+      true,
+      "Daybreak access isn't granted for this ChatGPT account",
+    ],
+    ["off, on an account without it", "notGranted", sol6.id, false, null],
+  ] as const)("Daybreak %s: %p", (_, daybreak, id, on, expected) => {
+    expect(refusal(listed(daybreak), id, on)).toBe(expected);
+  });
+
+  test("a Daybreak Red id is refused whatever the account has", () => {
+    expect(refusal(listed("granted"), "gpt-daybreak-red-latest")).toBe(
+      "Polaris doesn't run Daybreak Red. Choose gpt-6-sol with Daybreak on instead."
+    );
+  });
+
+  test("a Model that takes Daybreak is badged when granted and kept by the Security filter", () => {
+    expect(accessBadge(sol6, access("granted", "unknown"))).toBe("Daybreak access");
+    expect(accessBadge(sol6, access("unknown", "unknown"))).toBeNull();
+    const enrolling = model("gpt-6-luna", { daybreak: "enrollmentRequired" });
+
+    expect(filterModels("security", [astra, sol6, enrolling])).toEqual([sol6, enrolling]);
+  });
+
+  test("a send with Daybreak waits for the listing; one without it doesn't", () => {
+    const loading: Listing = { models: [], access: UNKNOWN_ACCESS, state: "loading" };
+
+    expect([awaitingAccess(loading, sol6.id, true), awaitingAccess(loading, sol6.id)]).toEqual([
+      true,
+      false,
+    ]);
+  });
+});

@@ -524,12 +524,13 @@ const fold = (event: DomainEvent): Fold =>
         (m) =>
           patchSession(m, { harnessCursor }),
       SessionModelChanged:
-        ({ model, effort, serviceTier }): Fold =>
+        ({ model, effort, serviceTier, daybreak }): Fold =>
         (m) =>
           patchSession(m, {
             model,
             effort,
             serviceTier: serviceTier ?? m.session?.serviceTier ?? null,
+            daybreak: daybreak ?? m.session?.daybreak ?? false,
           }),
       SessionPermissionModeChanged:
         ({ permissionMode }): Fold =>
