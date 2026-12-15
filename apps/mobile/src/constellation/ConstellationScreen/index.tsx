@@ -93,12 +93,15 @@ const ConstellationLine = ({
       accessibilityLabel={`${line.state}. ${progress.name}, ${progress.accepted} of ${progress.total} accepted${needs}. Tasks`}
       style={({ pressed }) => [styles.line, pressed ? styles.pressed : null]}
     >
-      <Text style={styles.lineText} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+      <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
         <Text style={styles.lineState}>{line.state}</Text>
-        {" · "}
-        <Text style={styles.lineName}>
-          {progress.name} {progress.progress}
-        </Text>
+        {" ·"}
+      </Text>
+      <Text style={styles.lineName} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        {progress.name}
+      </Text>
+      <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        {progress.progress}
       </Text>
       {progress.needsYou === 0 ? null : <View style={styles.needsYou} />}
       <Text style={styles.lineText} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
@@ -312,10 +315,11 @@ const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, backgroundColor: colours.ground },
   meta: { ...mobileType.footnote, padding: 20, color: colours.textSubtle },
   latest: { paddingHorizontal: 4, paddingVertical: 8 },
-  line: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" },
+  line: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1, maxWidth: "100%" },
   lineText: { ...mobileType.index, color: colours.textSubtle, flexShrink: 1 },
   lineState: { fontWeight: "500", color: colours.textDefault },
-  lineName: { color: colours.textDefault },
+  lineFixed: { ...mobileType.index, color: colours.textSubtle, flexShrink: 0 },
+  lineName: { ...mobileType.index, color: colours.textDefault, flexShrink: 1 },
   needsYou: { width: 7, height: 7, borderRadius: 4, backgroundColor: colours.needsYou },
   pressed: { opacity: 0.6 },
 }));

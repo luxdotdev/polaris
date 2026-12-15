@@ -149,7 +149,7 @@ export const TasksSheet = ({
 };
 
 const useStyles = themedStyles((colours) => ({
-  summaryRow: { paddingHorizontal: 20, marginTop: -6, marginBottom: 10 },
+  summaryRow: { paddingHorizontal: 20, paddingTop: 2, marginBottom: 12 },
   summary: { ...mobileType.index, color: colours.textSubtle },
   well: {
     marginHorizontal: 12,

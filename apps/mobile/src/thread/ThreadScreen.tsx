@@ -473,7 +473,12 @@ export const ThreadScreen = ({
             onBack={onBack}
             onCompose={() => navigation.openNewSession(workspaceId ?? undefined)}
             more={more}
-            sharing={<Shared.HeaderSharing shared={shared} onShare={() => setSharingOpen(true)} />}
+            sharing={
+              // Share lives in More; who is watching, or a Teammate's role, still shows here.
+              shared.shown || shared.viewer.kind === "teammate" ? (
+                <Shared.HeaderSharing shared={shared} onShare={() => setSharingOpen(true)} />
+              ) : undefined
+            }
             aside={aside.pill}
             away={away}
             rising={rise.rising}
