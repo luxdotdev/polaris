@@ -7,7 +7,7 @@ import {
   type TurnStatus,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { type ComposerMode, composerMode, submitCommand } from "./composer.ts";
+import { type ComposerMode, composerMode, composerRests, submitCommand } from "./composer.ts";
 import { at, finding, request, sessionId, turn } from "./daemon.testing.ts";
 import { type Suggestion, suggestions } from "./suggestions.ts";
 
@@ -111,5 +111,23 @@ describe("suggested chips appear only in the states DESIGN.md allows", () => {
     ["interrupted: nothing", "idle", "interrupted", [], []],
   ])("%s", (_, state, lastTurn, findings, kinds) => {
     expect(suggestions({ state, lastTurn, findings }).map((chip) => chip.kind)).toEqual(kinds);
+  });
+});
+
+describe("the one-line composer in folded landscape (MR-1c)", () => {
+  const rest = { oneLine: true, focused: false, text: "", requests: 0 };
+
+  test("rests on one line until the field has focus", () => {
+    expect(composerRests(rest)).toBe(true);
+    expect(composerRests({ ...rest, focused: true })).toBe(false);
+  });
+
+  test("a draft or an open request keeps it open", () => {
+    expect(composerRests({ ...rest, text: "Now the timeline" })).toBe(false);
+    expect(composerRests({ ...rest, requests: 1 })).toBe(false);
+  });
+
+  test("portrait and a regular iPhone keep the full composer", () => {
+    expect(composerRests({ ...rest, oneLine: false })).toBe(false);
   });
 });

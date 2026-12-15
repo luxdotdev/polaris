@@ -544,6 +544,7 @@ export const ThreadScreen = ({
                 if (controller?.queue(held.attachments) === true) held.done();
               }}
               onStop={() => void controller?.interrupt()}
+              oneLine={chrome.arrangement === "pill"}
             />
           )}
         </View>
