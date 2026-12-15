@@ -120,6 +120,7 @@ export const DiffList = forwardRef<FlatList<DiffRow>, DiffListProps>(function Di
   ref
 ) {
   const styles = useStyles();
+  const { scheme } = useTheme();
 
   const render = useCallback<ListRenderItem<DiffRow>>(
     ({ item }) => {
@@ -164,7 +165,7 @@ export const DiffList = forwardRef<FlatList<DiffRow>, DiffListProps>(function Di
       onScroll={onScroll}
       scrollEventThrottle={16}
       contentContainerStyle={{ paddingBottom: bottomInset }}
-      indicatorStyle="white"
+      indicatorStyle={scheme === "light" ? "black" : "white"}
     />
   );
 });

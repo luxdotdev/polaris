@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { ScrollView, type ScrollViewInstance, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { type AppearanceStore, ThemeName, ThemeProvider, useTheme } from "../theme";
-import { serializeAppearance } from "../theme/appearance.ts";
+import { defaultAppearance, holdTheme, serializeAppearance } from "../theme/appearance.ts";
 import { displayBudget, frameStats, statsLine } from "../review/bench/frames.ts";
 import { Celestial } from "./Celestial.tsx";
 
@@ -18,7 +18,7 @@ const HARNESSES = ["claude", "codex", "opencode", "antigravity"] as const;
 
 /** A store that always answers one theme, so each half of the sheet is a real ThemeProvider. */
 const fixed = (theme: ThemeName): AppearanceStore => ({
-  read: () => serializeAppearance({ theme, motion: "full" }),
+  read: () => serializeAppearance({ ...defaultAppearance, ...holdTheme(theme), motion: "full" }),
   write: async () => undefined,
 });
 

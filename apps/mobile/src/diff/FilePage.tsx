@@ -53,7 +53,7 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
   ref
 ) {
   const styles = useStyles();
-  const { colours } = useTheme();
+  const { colours, scheme } = useTheme();
   const { fontScale } = useWindowDimensions();
   const list = useRef<FlatList<ScreenRow>>(null);
   const top = useRef(0);
@@ -137,7 +137,7 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
             paddingTop: layout === "split" ? 0 : 8,
             paddingBottom: bottomInset,
           }}
-          indicatorStyle="white"
+          indicatorStyle={scheme === "light" ? "black" : "white"}
           ListEmptyComponent={
             <Text style={styles.empty} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
               {noLinesNote(file.diff)}

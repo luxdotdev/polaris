@@ -40,7 +40,8 @@ import {
   useConstellationNotifications,
 } from "../push/constellations.ts";
 import { useDeveloperMode } from "./useDeveloperMode.ts";
-import { ThemeCard } from "./ThemeCard.tsx";
+import { LightCard, ThemeCard } from "./ThemeCard.tsx";
+import { ThemeSourcePicker } from "./ThemeSourcePicker.tsx";
 import { ACCESSIBILITY_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { InboxBadge } from "../inbox/index.ts";
 import { usePolarisAccounts } from "../accounts/index.ts";
@@ -190,11 +191,13 @@ export const SettingsScreen = ({
       <View style={styles.panels}>
         <View style={[styles.panel, styles.appearance, panel]}>
           <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
-          <View style={styles.cards} accessibilityRole="radiogroup">
+          <ThemeSourcePicker />
+          <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel="Dark theme">
             {THEME_CARDS.map((card) => (
               <ThemeCard key={card.name} {...card} />
             ))}
           </View>
+          <LightCard />
         </View>
         <View style={[styles.panel, styles.links, panel]}>
           <Row

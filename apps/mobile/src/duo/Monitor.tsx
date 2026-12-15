@@ -33,11 +33,6 @@ import type { Rect } from "./posture.ts";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
-/** MX-AF's hero edge and lift, as Home's (MX-C). */
-const HERO_EDGE = "#ffffff1f";
-
-const HERO_SHADOW = "#000000a0";
-
 /** A development build launched with `-polarisDevNight 1|0` forces the night dimming on or off. */
 const DEV_NIGHT: boolean | null = (() => {
   if (!__DEV__ || Platform.OS !== "ios") return null;
@@ -399,9 +394,9 @@ const useStyles = themedStyles((c) => ({
     padding: 18,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
-    shadowColor: HERO_SHADOW,
+    shadowColor: c.floatShadow,
     shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 16 },
@@ -446,7 +441,7 @@ const useStyles = themedStyles((c) => ({
     paddingHorizontal: 10,
   },
   approve: { flexBasis: 112, backgroundColor: c.textStrong },
-  outline: { borderWidth: 1, borderColor: HERO_EDGE, backgroundColor: c.well },
+  outline: { borderWidth: 1, borderColor: c.edge, backgroundColor: c.well },
   deny: { flexBasis: 96 },
   pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
   approveLabel: { ...sans(17, 22, true), color: c.panel },
@@ -458,7 +453,7 @@ const useStyles = themedStyles((c) => ({
     paddingHorizontal: 16,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
   },
   chipLabel: { ...sans(15, 20, true), color: c.textStrong },
