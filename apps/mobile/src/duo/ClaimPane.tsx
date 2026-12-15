@@ -14,8 +14,6 @@ import { themedStyles, useTheme } from "../theme/index.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 import type { ClaimPane as Pane } from "./span.ts";
 
-const EDGE = "#ffffff1f";
-
 /** What the pane needs to send a verdict on the chosen task's handed claim. */
 export interface PaneVerdicts {
   readonly delivery: Delivery | null;
@@ -307,7 +305,7 @@ const useStyles = themedStyles((c) => ({
     justifyContent: "center",
     paddingHorizontal: 12,
   },
-  sendBack: { borderWidth: 1, borderColor: EDGE, backgroundColor: c.raised },
+  sendBack: { borderWidth: 1, borderColor: c.edge, backgroundColor: c.raised },
   accept: { backgroundColor: c.textStrong },
   pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
   sendBackLabel: { ...mobileType.label, color: c.textDefault },

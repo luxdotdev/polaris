@@ -85,6 +85,17 @@ export interface SkyPalette {
 
 /** MX-AF's sky in each theme; Moonlit's is lifted toward its ground. */
 export const SKY_PALETTES: Readonly<Record<ThemeName, SkyPalette>> = {
+  // From the light ground to the dawn foot scene's sky, with no stars.
+  light: {
+    stops: [
+      [0, "#f1f2f5"],
+      [0.75, "#f2fbff"],
+      [1, "#fffaec"],
+    ],
+    ridge: "#e4fadd",
+    ridgeEdge: "#00000012",
+    stars: 0,
+  },
   midnight: {
     stops: [
       [0, "#000000"],

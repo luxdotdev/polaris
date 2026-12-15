@@ -32,10 +32,10 @@ const STARS: ReadonlyArray<readonly [number, number, number, number]> = [
 
 const STARS_TOP = 60;
 
-/** The still stars' light; Moonlit dims them to 70%. */
+/** The still stars' light; Moonlit dims them to 70%, and a dawn sky has none. */
 const STAR_FILL = "#BCD3FF";
 
-const STAR_OPACITY = { midnight: 1, moonlit: 0.7 } as const;
+const STAR_OPACITY = { light: 0, midnight: 1, moonlit: 0.7 } as const;
 
 const PAPER_WIDTH = 393;
 

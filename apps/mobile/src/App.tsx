@@ -185,7 +185,8 @@ export const App = ({ children }: { readonly children: ReactNode }) => {
     <ThemeProvider>
       <GestureHandlerRootView style={rootStyles.root}>
         <SafeAreaProvider>
-          <StatusBar style="light" />
+          {/* "auto" follows the app's appearance, which ThemeProvider sets when a theme is held. */}
+          <StatusBar style="auto" />
           <HostsProvider>
             <RelayProvider>
               <AccountsProvider>

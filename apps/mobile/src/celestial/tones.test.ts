@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { CELESTIAL_LASER } from "@polaris/ui/celestial";
-import { midnight } from "@polaris/ui/tokens";
+import { themes } from "../theme/appearance.ts";
 import { celestialPalette, harnessColour, mixOklab, TONE_MIX } from "./tones.ts";
+
+const { midnight } = themes;
 
 const css = readFileSync(
   new URL("../../../../packages/ui/src/styles/celestial.css", import.meta.url).pathname,

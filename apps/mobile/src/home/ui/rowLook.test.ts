@@ -1,5 +1,5 @@
 import type { ApprovalRequest } from "@polaris/protocol";
-import { midnight } from "@polaris/ui/tokens";
+import { themes } from "../../theme/appearance.ts";
 import { describe, expect, test } from "bun:test";
 import {
   commandApproval,
@@ -11,6 +11,8 @@ import {
 } from "../fixtures.testing.ts";
 import type { SessionRow } from "../model/home.ts";
 import { badgeCount, celestialLook, harnessHue, type MetaLine, metaLine } from "./rowLook.ts";
+
+const { midnight } = themes;
 
 const row = (
   input: SessionInput,

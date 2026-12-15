@@ -15,7 +15,11 @@ import {
 
 const SCENES = join(import.meta.dir, "../../../../design/assets/scenes");
 
-const FILES = { midnight: "scene-midnight-foot.png", moonlit: "scene-night-foot.png" } as const;
+const FILES = {
+  light: "scene-dawn-foot.png",
+  midnight: "scene-midnight-foot.png",
+  moonlit: "scene-night-foot.png",
+} as const;
 
 /** The PNG's compressed image data: its IDAT chunks, joined and inflated. */
 const imageData = (file: Buffer): Buffer => {
@@ -81,9 +85,11 @@ const readPng = (path: string) => {
   return { width, rows };
 };
 
-describe.each(Object.entries(FILES))("%s's foot scene", (theme, file) => {
+describe.each(
+  (["light", "midnight", "moonlit"] as const).map((theme) => [theme, FILES[theme]] as const)
+)("%s's foot scene", (theme, file) => {
   const { width, rows } = readPng(join(SCENES, file));
-  const hills = HILLS[theme === "midnight" ? "midnight" : "moonlit"];
+  const hills = HILLS[theme];
   const isHill = (colour: string) => colour === hills.far || colour === hills.near;
 
   test("is the size the horizon lays out", () => {
@@ -103,8 +109,10 @@ describe.each(Object.entries(FILES))("%s's foot scene", (theme, file) => {
 
     // Each is one of the scene's main colours, not a stray pixel.
     expect(Math.min(count(hills.sky), count(hills.far), count(hills.near))).toBeGreaterThan(5000);
-    // The foot is the nearest hill, the whole width.
-    expect(new Set(rows.at(-1))).toEqual(new Set([hills.near]));
+    // The foot is the nearest hill across the width; dawn's has a few flowers in it.
+    const foot = rows.at(-1) ?? [];
+
+    expect(foot.filter((c) => c === hills.near).length / foot.length).toBeGreaterThan(0.95);
   });
 });
 

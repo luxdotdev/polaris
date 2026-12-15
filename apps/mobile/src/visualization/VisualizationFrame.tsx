@@ -8,7 +8,7 @@ import { type StyleProp, type ViewStyle } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useTheme } from "../theme/index.ts";
 import {
-  FRAME_SCHEME,
+  frameScheme,
   frameTokens,
   hostMessageScript,
   LOCKDOWN_SCRIPT,
@@ -47,18 +47,18 @@ export const VisualizationFrame = ({
   const { id, html, title } = visualization;
 
   // The document is built once per frame; theme changes go in as `pv:theme` below.
-  const document = useMemo(
-    () =>
-      buildFrameDocument({
-        html,
-        title,
-        mode,
-        tokens: frameTokens(themeAtMount.current),
-        scheme: FRAME_SCHEME,
-        state: store.read(id),
-      }),
-    [html, title, mode, id, store]
-  );
+  const document = useMemo(() => {
+    const initial = themeAtMount.current;
+
+    return buildFrameDocument({
+      html,
+      title,
+      mode,
+      tokens: frameTokens(initial),
+      scheme: frameScheme(initial),
+      state: store.read(id),
+    });
+  }, [html, title, mode, id, store]);
 
   const handlers = useRef({ onHeight, onOpenLink });
   const bridge = useRef<FrameBridge | null>(null);
@@ -89,7 +89,7 @@ export const VisualizationFrame = ({
     const message = HostMessage.make({
       type: "pv:theme",
       tokens: frameTokens(theme),
-      scheme: FRAME_SCHEME,
+      scheme: frameScheme(theme),
     });
 
     view.current?.injectJavaScript(hostMessageScript(message));
