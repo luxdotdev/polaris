@@ -288,7 +288,11 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
 
 `__DEV__` builds log each report as `POLARIS_POSTURE {"posture":…,"metrics":…,"hinge":…}`.
 `-polarisDevPosture unfolded|halfFolded` fakes the metrics and hinge on a simulator without them; the
-iPhone Duo simulator (Xcode 27.1+) reports the real ones.
+iPhone Duo simulator (Xcode 27.1+) reports the real ones, and agent-device poses it without the
+Simulator app: `agent-device fold closed|half-open|open` and `agent-device orientation
+portrait|landscape-left|landscape-right` (unfolded, `portrait` is the wide window and
+`landscape-left` the tall one). A debug build has no development client; point it at your Metro
+with `xcrun simctl spawn <udid> defaults write dev.lux.polaris.mobile RCT_jsLocation 127.0.0.1:<port>`.
 
 ## Push
 
