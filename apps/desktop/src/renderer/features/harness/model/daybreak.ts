@@ -8,16 +8,14 @@ import type { ModelData } from "./models.ts";
 import { type AccessData, takesDaybreak } from "./security.ts";
 
 export type DaybreakRow = Data.TaggedEnum<{
-  /** Not Codex, a Daemon without `session.daybreak`, or a Model that reports nothing. */
+  /** Not Codex, no `session.daybreak`, or a Model that doesn't take Daybreak or says nothing. */
   Hidden: Record<never, never>;
   Offered: { readonly on: boolean };
-  /** Shown switched off, with why. */
+  /** The account isn't granted Daybreak: shown off, with the Daemon's words. */
   Refused: { readonly reason: string };
 }>;
 
 export const DaybreakRow = Data.taggedEnum<DaybreakRow>();
-
-export const NOT_ON_THIS_MODEL = "Not available on this model";
 
 export interface DaybreakRowInput {
   readonly harness: string;
@@ -34,9 +32,10 @@ export const daybreakRowOf = ({ harness, capable, model, access, on }: DaybreakR
 
   if (takesDaybreak(model)) return DaybreakRow.Offered({ on });
 
-  const denied = model.daybreak === "enrollmentRequired" || access.daybreak === "notGranted";
-
-  return DaybreakRow.Refused({ reason: denied ? MODEL_ACCESS_DENIED.daybreak : NOT_ON_THIS_MODEL });
+  // ADR 0147, Refusals: only the account's missing access is said; another Model just has none.
+  return model.daybreak === "enrollmentRequired" || access.daybreak === "notGranted"
+    ? DaybreakRow.Refused({ reason: MODEL_ACCESS_DENIED.daybreak })
+    : DaybreakRow.Hidden();
 };
 
 /**

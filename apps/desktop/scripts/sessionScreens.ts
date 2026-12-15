@@ -52,6 +52,9 @@ const scrollFrames = `new Promise((resolve) => {
 const SHOT_SCENES = new Map([
   ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
+  ["daybreak-on", "daybreak"],
+  ["daybreak-off", "daybreak"],
+  ["daybreak-denied-picker", "daybreak-denied"],
   ["availability", "new"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
@@ -526,6 +529,16 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["scheduled-confirm", confirmScheduled],
 ]);
 
+/** Daybreak on GPT-6.1-Sol, off with why on GPT-6-Astra, or off with the Daemon's words. */
+const openDaybreak = async (page: Page, scene: string) => {
+  await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("daybreak-toggle").waitFor();
+
+  if (scene === "daybreak-on") await page.getByTestId("daybreak-toggle").click();
+
+  if (scene === "daybreak-off") await page.getByText("GPT-6-Astra", { exact: true }).click();
+};
+
 /** Opens what a shot shows, again after each theme or density change closes it. */
 const open = async (page: Page, scene: string) => {
   // Close what's open first; esc elsewhere would leave the new-session page.
@@ -537,6 +550,8 @@ const open = async (page: Page, scene: string) => {
   if (scene === "picker") {
     await page.getByTestId("model-picker").first().click();
     await page.getByTestId("plan-limits").waitFor();
+  } else if (scene.startsWith("daybreak-")) {
+    await openDaybreak(page, scene);
   } else if (scene === "availability") {
     await page.getByTestId("other-harnesses").first().click();
     await page.getByTestId("availability-sheet").waitFor();

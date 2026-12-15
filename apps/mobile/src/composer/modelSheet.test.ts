@@ -195,7 +195,8 @@ describe("Daybreak (ADR 0147)", () => {
           on: true,
         });
 
-        const shown = harness === "codex" && capable && row !== null && row !== "unlisted";
+        const shown =
+          harness === "codex" && capable && (row === "available" || row === "enrollmentRequired");
 
         expect(DaybreakChoice.$is("Hidden")(choice)).toBe(!shown);
         expect(DaybreakChoice.$is("Offered")(choice)).toBe(shown && row === "available");

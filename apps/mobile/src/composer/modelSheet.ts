@@ -181,16 +181,14 @@ export const setPermissionCommand = (sessionId: SessionId, permissionMode: Permi
   Command.cases.SetPermissionMode.make({ sessionId, permissionMode });
 
 export type DaybreakChoice = Data.TaggedEnum<{
-  /** Not Codex, a Host without `session.daybreak`, or a Model that reports nothing. */
+  /** Not Codex, no `session.daybreak`, or a Model that doesn't take Daybreak or says nothing. */
   Hidden: Record<never, never>;
   Offered: { readonly on: boolean };
-  /** Shown off, with why. */
+  /** The account isn't enrolled: shown off, with the Daemon's words. */
   Refused: { readonly reason: string };
 }>;
 
 export const DaybreakChoice = Data.taggedEnum<DaybreakChoice>();
-
-export const NOT_ON_THIS_MODEL = "Not available on this model";
 
 /** Daybreak for the session (ADR 0147), as the Desktop App's picker offers it. */
 export const daybreakChoiceOf = (input: {
@@ -210,10 +208,9 @@ export const daybreakChoiceOf = (input: {
 
   if (model.daybreak === "available") return DaybreakChoice.Offered({ on: input.on });
 
-  return DaybreakChoice.Refused({
-    reason:
-      model.daybreak === "enrollmentRequired" ? MODEL_ACCESS_DENIED.daybreak : NOT_ON_THIS_MODEL,
-  });
+  return model.daybreak === "enrollmentRequired"
+    ? DaybreakChoice.Refused({ reason: MODEL_ACCESS_DENIED.daybreak })
+    : DaybreakChoice.Hidden();
 };
 
 /**

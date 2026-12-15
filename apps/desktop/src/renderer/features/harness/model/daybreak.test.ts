@@ -1,7 +1,7 @@
 import { MODEL_ACCESS_DENIED } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
-import { DaybreakRow, daybreakFor, daybreakRowOf, NOT_ON_THIS_MODEL } from "./daybreak.ts";
+import { DaybreakRow, daybreakFor, daybreakRowOf } from "./daybreak.ts";
 import type { ModelData } from "./models.ts";
 import type { AccessData } from "./security.ts";
 
@@ -21,7 +21,7 @@ const DAYBREAKS = ["available", "enrollmentRequired", "unavailable", null] as co
 
 const ACCESS = ["granted", "notGranted", "unknown"] as const;
 
-test("the switch is offered only on Codex, to a Daemon that takes it, on a Model that does", () => {
+test("the switch is offered on a Model that takes Daybreak, shown off only when access is missing", () => {
   forEveryCombination(
     {
       harness: ["codex", "claude"],
@@ -39,7 +39,11 @@ test("the switch is offered only on Codex, to a Daemon that takes it, on a Model
         on,
       });
 
-      const shown = harness === "codex" && capable && daybreak !== "unlisted" && daybreak !== null;
+      const reports =
+        harness === "codex" && capable && daybreak !== "unlisted" && daybreak !== null;
+
+      const denied = daybreak === "enrollmentRequired" || access === "notGranted";
+      const shown = reports && (daybreak === "available" || denied);
 
       expect(DaybreakRow.$is("Hidden")(view)).toBe(!shown);
       expect(DaybreakRow.$is("Offered")(view)).toBe(shown && daybreak === "available");
@@ -52,8 +56,7 @@ test("the switch is offered only on Codex, to a Daemon that takes it, on a Model
 test.each([
   ["a Model that needs enrolment", "enrollmentRequired", "unknown", MODEL_ACCESS_DENIED.daybreak],
   ["an account without Daybreak", "unavailable", "notGranted", MODEL_ACCESS_DENIED.daybreak],
-  ["a Model that doesn't take it", "unavailable", "granted", NOT_ON_THIS_MODEL],
-] as const)("the switch is off on %s, and says why", (_, daybreak, access, reason) => {
+] as const)("the switch is off for %s, with the Daemon's words", (_, daybreak, access, reason) => {
   const view = daybreakRowOf({
     harness: "codex",
     capable: true,
@@ -71,4 +74,16 @@ test("a pick carries Daybreak only onto a Model that takes it, or one the Daemon
   expect(daybreakFor(row(null), true)).toBe(false);
   expect(daybreakFor(undefined, true)).toBe(true);
   expect(daybreakFor(row("available"), false)).toBe(false);
+});
+
+test("a Model that doesn't take Daybreak, on an account that has it, shows no switch", () => {
+  expect(
+    daybreakRowOf({
+      harness: "codex",
+      capable: true,
+      model: row("unavailable"),
+      access: { daybreak: "granted", cvp: "unknown" },
+      on: true,
+    })
+  ).toEqual(DaybreakRow.Hidden());
 });

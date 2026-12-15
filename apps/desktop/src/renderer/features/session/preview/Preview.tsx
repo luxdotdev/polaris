@@ -624,6 +624,8 @@ const modelScene = (scene: Scene): Scene => {
 
   if (scene === "security") return "markdown";
 
+  if (scene === "daybreak" || scene === "daybreak-denied") return "approval";
+
   if (isSharingScene(scene)) return "shared";
 
   if (isSteerRecallScene(scene)) return "steer";

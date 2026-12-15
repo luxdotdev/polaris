@@ -460,7 +460,7 @@ test("Daybreak is a switch on a Model that takes it, and the pick carries it", a
   expect(picked).toEqual([{ model: "gpt-6-sol", effort: null, serviceTier: null, daybreak: true }]);
 });
 
-test("a Model that doesn't take Daybreak shows it off with why, and a switch to it turns it off", async () => {
+test("a Model that doesn't take Daybreak shows no switch, and a switch to it turns it off", async () => {
   const { screen, picked } = await mount({
     harness: "codex",
     models: TAKES_DAYBREAK,
@@ -475,9 +475,7 @@ test("a Model that doesn't take Daybreak shows it off with why, and a switch to 
   act(() => {
     fireEvent.click(screen.getByText("GPT-6.3-Astra"));
   });
-  expect(toggle(screen).disabled).toBe(true);
-  expect(toggle(screen).checked).toBe(false);
-  expect(screen.getByTestId("model-card").textContent).toContain("Not available on this model");
+  expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
   open(screen);
   expect(picked.map((p) => [p.model, p.daybreak])).toEqual([["gpt-6.3-astra", false]]);
 });
