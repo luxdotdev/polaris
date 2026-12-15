@@ -63,7 +63,6 @@ struct HomeWidgetView: View {
   private func tone(_ tone: String) -> Color {
     switch tone {
     case "needs-you": palette.needsYouText.color
-    case "faint": palette.textFaint.color
     default: palette.textSubtle.color
     }
   }
@@ -90,8 +89,7 @@ struct RowView: View {
   private var trailingColor: Color {
     switch row.glyph {
     case "needs-you": palette.needsYouText.color
-    case "working", "starting": palette.textSubtle.color
-    default: palette.textFaint.color
+    default: palette.textSubtle.color
     }
   }
 }

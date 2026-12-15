@@ -62,6 +62,6 @@ const useStyles = themedStyles((colours) => ({
     paddingHorizontal: 14,
     paddingTop: 4,
     paddingBottom: 8,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
 }));

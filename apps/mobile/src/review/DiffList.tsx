@@ -192,7 +192,7 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 22,
     height: 22,
     paddingHorizontal: 14,
-    color: colours.textFaint,
+    color: colours.textSubtle,
     backgroundColor: colours.ground,
   },
   line: {
@@ -203,7 +203,7 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.panel,
   },
   markLane: { width: 14, height: 16, alignItems: "center", justifyContent: "center" },
-  number: { ...mono, width: 30, textAlign: "right", color: colours.textFaint },
+  number: { ...mono, width: 30, textAlign: "right", color: colours.textSubtle },
   sign: { ...mono, width: 22, textAlign: "center" },
   code: { ...mono, flex: 1, paddingRight: 12, color: colours.textDefault },
   rule: { position: "absolute", left: 0, top: 0, bottom: 0, width: 2 },

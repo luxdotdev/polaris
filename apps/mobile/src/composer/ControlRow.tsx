@@ -180,7 +180,7 @@ export const ContextRing = ({
       </Svg>
       {words ? (
         <Text
-          style={[styles.ringWords, { color: colours.textFaint }]}
+          style={[styles.ringWords, { color: colours.textSubtle }]}
           maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
         >
           {ring.words}

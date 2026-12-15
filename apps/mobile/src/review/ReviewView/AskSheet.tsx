@@ -246,7 +246,7 @@ const useStyles = themedStyles((colours) => ({
   findingRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   findingTitle: { ...mobileType.label, lineHeight: 20, flex: 1, color: colours.textStrong },
   meta: { ...mobileType.index, fontSize: 11, color: colours.textSubtle },
-  place: { ...mobileType.index, lineHeight: 17, paddingLeft: 16, color: colours.textFaint },
+  place: { ...mobileType.index, lineHeight: 17, paddingLeft: 16, color: colours.textSubtle },
   exchange: { gap: 14, paddingTop: 4 },
   questionRow: { flexDirection: "row", justifyContent: "flex-end" },
   bubble: {
@@ -273,7 +273,7 @@ const useStyles = themedStyles((colours) => ({
   },
   thinking: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colours.textSubtle },
-  step: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textFaint },
+  step: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textSubtle },
   failed: { ...mobileType.subhead, color: colours.failedText },
   composer: { flex: 1, gap: 10 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

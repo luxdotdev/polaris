@@ -1,9 +1,9 @@
-// The app's two themes for its extensions (widgets, a Live Activity): Midnight, the default, and
-// Moonlit. Values are @polaris/ui's tokens and the foot scene's hills; widgets.theme.test.ts checks.
+// The app's three themes for its extensions (widgets, a Live Activity): Midnight, the default,
+// Moonlit and Light. Values are @polaris/ui's tokens and the foot scene's hills; widgets.theme.test.ts checks.
 import Foundation
 import SwiftUI
 
-/// The theme the app last wrote to the App Group (`src/widgets/theme.ts`): "midnight" or "moonlit".
+/// The theme the app last wrote to the App Group (`src/widgets/theme.ts`): "midnight", "moonlit" or "light".
 let themeKey = "polaris.theme"
 
 /// A token as sRGB hex and an alpha, so the values read the same as in TypeScript.
@@ -55,6 +55,7 @@ struct ThemePalette: Equatable {
 enum PolarisTheme: String {
   case midnight
   case moonlit
+  case light
 
   /// The app's choice, from the App Group's defaults; Midnight until the app has written one.
   static func current(_ defaults: UserDefaults?) -> PolarisTheme {
@@ -65,6 +66,7 @@ enum PolarisTheme: String {
     switch self {
     case .midnight: .midnight
     case .moonlit: .moonlit
+    case .light: .light
     }
   }
 }
@@ -124,5 +126,33 @@ extension ThemePalette {
     hillSky: ThemeColour(0x1C2542),
     hillFar: ThemeColour(0x141A2C),
     hillNear: ThemeColour(0x0B0F1E)
+  )
+
+  static let light = ThemePalette(
+    ground: ThemeColour(0xF1F2F5),
+    panel: ThemeColour(0xFFFFFF),
+    raised: ThemeColour(0xFFFFFF),
+    well: ThemeColour(0xF6F7F9),
+    hairline: ThemeColour(0x000000, alpha: 0x12),
+    textStrong: ThemeColour(0x17181A),
+    textDefault: ThemeColour(0x333438),
+    textSubtle: ThemeColour(0x66686F),
+    textFaint: ThemeColour(0xA4A6AC),
+    starlight: ThemeColour(0x4F82E8),
+    needsYou: ThemeColour(0xB98A00),
+    needsYouText: ThemeColour(0x856300),
+    failed: ThemeColour(0xD23B30),
+    failedText: ThemeColour(0xBF3228),
+    harnessClaudeCode: ThemeColour(0xC4562F),
+    harnessCodex: ThemeColour(0x1E8A5C),
+    harnessOpencode: ThemeColour(0xB8466A),
+    harnessAntigravity: ThemeColour(0x1880A0),
+    harnessCursor: ThemeColour(0x6E47CC),
+    harnessFx: ThemeColour(0x000000),
+    harnessCopilot: ThemeColour(0x5E7A12),
+    harnessMuse: ThemeColour(0x0866FF),
+    hillSky: ThemeColour(0xFFFAEC),
+    hillFar: ThemeColour(0xF1FCE8),
+    hillNear: ThemeColour(0xE4FADD)
   )
 }

@@ -318,7 +318,7 @@ const useStyles = themedStyles((colours) => ({
   label: { ...mobileType.footnote, fontWeight: "500", color: colours.textStrong },
   open: { ...mobileType.footnote, color: colours.textSubtle },
   diff: { flex: 1, paddingHorizontal: 12 },
-  empty: { ...mobileType.callout, color: colours.textFaint, textAlign: "center", padding: 40 },
+  empty: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 40 },
   failure: { ...mobileType.footnote, color: colours.failedText, paddingHorizontal: 20 },
   also: {
     marginHorizontal: 20,

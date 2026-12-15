@@ -152,7 +152,7 @@ const Earlier = ({ props }: { readonly props: AsideSheetProps }) => {
 
   return props.view.earlier.map((aside) => (
     <View key={aside.id} style={styles.earlier}>
-      <SectionHeader color={colours.textFaint} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+      <SectionHeader color={colours.textSubtle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         {clearedLine(aside)}
       </SectionHeader>
       {aside.entries.map((entry) => (

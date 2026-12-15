@@ -193,6 +193,6 @@ const useStyles = themedStyles((c) => ({
   count: { flexDirection: "row", alignItems: "center", gap: 4 },
   countGap: { marginLeft: 6 },
   countText: { ...mono, fontVariant: ["tabular-nums"] },
-  note: { ...mono, color: c.textFaint },
+  note: { ...mono, color: c.textSubtle },
   head: { paddingTop: 12, paddingBottom: 4, paddingHorizontal: 8 },
 }));

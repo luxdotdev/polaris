@@ -230,7 +230,7 @@ const useStyles = themedStyles((colours) => ({
     paddingTop: 6,
   },
   hostName: { flex: 1, flexShrink: 1 },
-  readout: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14, color: colours.textFaint },
+  readout: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14, color: colours.textSubtle },
   well: { paddingVertical: 0, paddingHorizontal: 0, gap: 0 },
   dim: { opacity: 0.55 },
   row: {
@@ -244,10 +244,10 @@ const useStyles = themedStyles((colours) => ({
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colours.hairline },
   rowText: { flex: 1, minWidth: 0, gap: 3 },
   name: { ...mobileType.heading, fontWeight: "500", color: colours.textStrong },
-  path: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14, color: colours.textFaint },
+  path: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14, color: colours.textSubtle },
   caption: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 15, color: colours.textSubtle },
   check: { ...mobileType.label, color: colours.textStrong },
   hidden: { opacity: 0 },
-  empty: { ...mobileType.footnote, color: colours.textFaint, padding: 14 },
+  empty: { ...mobileType.footnote, color: colours.textSubtle, padding: 14 },
   worktree: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 6 },
 }));

@@ -284,5 +284,5 @@ const useStyles = themedStyles((colours) => ({
     borderLeftColor: colours.hairline,
     backgroundColor: colours.panel,
   },
-  asideText: { ...mobileType.callout, color: colours.textFaint, textAlign: "center" },
+  asideText: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center" },
 }));

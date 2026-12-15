@@ -735,11 +735,11 @@ const makeStyles = (colours: MobileColours) =>
       color: colours.textStrong,
       flex: 1,
     },
-    findingWhere: { ...mobileType.index, color: colours.textFaint },
+    findingWhere: { ...mobileType.index, color: colours.textSubtle },
     // MX-E: the composer's foot sits on the home-indicator inset, with nothing added.
     bottom: { gap: 10, paddingHorizontal: 10, paddingTop: 4 },
     noTurns: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 12 },
-    older: { ...mobileType.footnote, color: colours.textFaint, textAlign: "center", padding: 12 },
+    older: { ...mobileType.footnote, color: colours.textSubtle, textAlign: "center", padding: 12 },
     missing: { ...mobileType.callout, color: colours.textSubtle, padding: 16 },
     jump: {
       position: "absolute",

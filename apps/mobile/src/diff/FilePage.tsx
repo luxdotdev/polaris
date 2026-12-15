@@ -208,7 +208,7 @@ const useStyles = themedStyles((colours) => ({
     paddingHorizontal: 14,
     paddingTop: 4,
     paddingBottom: 8,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   empty: { ...mobileType.footnote, padding: 16, color: colours.textSubtle },
   sides: { flexDirection: "row", gap: 1, backgroundColor: colours.hairline },
@@ -219,7 +219,7 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 14,
     paddingVertical: 7,
     paddingHorizontal: 10,
-    color: colours.textFaint,
+    color: colours.textSubtle,
     backgroundColor: colours.panel,
   },
 }));

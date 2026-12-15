@@ -1,6 +1,6 @@
 /** Names and hues the thread shows for a session: its Harness, Model and working time. */
 import { harnessEntry, type HarnessKind } from "@polaris/protocol";
-import { harnessColour } from "../celestial/tones.ts";
+import { harnessColour, harnessTextColour } from "../celestial/tones.ts";
 import type { MobileColours } from "../theme/index.ts";
 
 /** The Harness's product name ("Claude Code"), or its kind when this build doesn't list it. */
@@ -9,6 +9,10 @@ export const harnessName = (kind: HarnessKind): string => harnessEntry(kind)?.na
 /** A hued Harness's colour; the others read in plain text (DESIGN.md, Harness hue). */
 export const harnessHue = (colours: MobileColours, kind: HarnessKind): string =>
   harnessColour(colours, kind, colours.textDefault);
+
+/** The Harness's hue for words ("Claude Code is working"): its text variant, which clears 4.5:1. */
+export const harnessWordHue = (colours: MobileColours, kind: HarnessKind): string =>
+  harnessTextColour(colours, kind, colours.textDefault);
 
 /** "1m 12s", "45s", "1h 3m": how long the Turn in flight has worked. */
 export const elapsed = (ms: number): string => {

@@ -342,5 +342,5 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     backgroundColor: colours.panel,
   },
-  kicker: { ...kicker, color: colours.textFaint },
+  kicker: { ...kicker, color: colours.textSubtle },
 }));

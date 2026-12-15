@@ -282,7 +282,7 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     backgroundColor: colours.ground,
   },
-  path: { ...mobileType.index, fontSize: 11, color: colours.textFaint, padding: 14 },
+  path: { ...mobileType.index, fontSize: 11, color: colours.textSubtle, padding: 14 },
   actions: {
     flexDirection: "row",
     alignItems: "center",

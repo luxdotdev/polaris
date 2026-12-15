@@ -358,8 +358,8 @@ const useStyles = themedStyles((colours) => ({
     color: colours.textDefault,
     fontVariant: ["tabular-nums"],
   },
-  faint: { color: colours.textFaint },
-  route: { ...mobileType.tab, fontWeight: "400", lineHeight: 15, color: colours.textFaint },
+  faint: { color: colours.textSubtle },
+  route: { ...mobileType.tab, fontWeight: "400", lineHeight: 15, color: colours.textSubtle },
   linkAnother: { gap: 8, paddingTop: 6 },
   plus: {
     width: 28,
@@ -376,8 +376,8 @@ const useStyles = themedStyles((colours) => ({
     ...mobileType.footnote,
     fontSize: 12,
     lineHeight: 16,
-    color: colours.textFaint,
+    color: colours.textSubtle,
     paddingHorizontal: 14,
   },
-  note: { ...mobileType.footnote, color: colours.textFaint, paddingHorizontal: 14 },
+  note: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 14 },
 }));

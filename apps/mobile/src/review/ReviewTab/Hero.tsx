@@ -329,7 +329,7 @@ const useStyles = themedStyles((c) => ({
   meta: { ...mobileType.footnote, lineHeight: 18, color: c.textSubtle, flexShrink: 1 },
   added: { ...mono, color: c.diffAddedText },
   removed: { ...mono, color: c.diffRemovedText },
-  note: { ...mono, color: c.textFaint },
+  note: { ...mono, color: c.textSubtle },
   finding: {
     gap: 4,
     paddingVertical: 10,

@@ -249,7 +249,7 @@ const useStyles = themedStyles((c) => ({
   fill: { flex: 1 },
   content: { gap: 14, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 14 },
   empty: { justifyContent: "center", padding: 40 },
-  emptyText: { ...mobileType.callout, color: c.textFaint, textAlign: "center" },
+  emptyText: { ...mobileType.callout, color: c.textSubtle, textAlign: "center" },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   kicker: { flexGrow: 1, flexShrink: 1 },
   pill: {
@@ -293,7 +293,7 @@ const useStyles = themedStyles((c) => ({
   headText: { ...mono(12, 16), color: c.textSubtle },
   question: { ...sans(14, 20), color: c.textDefault },
   foot: { gap: 14, paddingHorizontal: 20, paddingBottom: 24 },
-  next: { ...sans(12, 16), color: c.textFaint },
+  next: { ...sans(12, 16), color: c.textSubtle },
   /** Side by side when both fit at their label size; stacked full width when not. */
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   button: {

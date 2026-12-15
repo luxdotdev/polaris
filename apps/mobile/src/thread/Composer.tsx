@@ -50,7 +50,7 @@ export const Suggestions = ({
   return items.length === 0 ? null : (
     <View style={styles.suggested}>
       <Text
-        style={[styles.suggestedLabel, { color: colours.textFaint }]}
+        style={[styles.suggestedLabel, { color: colours.textSubtle }]}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       >
         Suggested
