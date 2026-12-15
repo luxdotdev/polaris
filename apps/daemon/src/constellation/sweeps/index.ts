@@ -5,6 +5,7 @@ export {
   pairOf,
   pairTasks,
   validateSweepAdd,
+  validateSweepDispatch,
   validateSweeps,
 } from "./declare.ts";
 

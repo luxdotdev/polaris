@@ -27,7 +27,7 @@ import { foldSession, type ReadModel } from "../../store/model.ts";
 import { constellationRoleFinding, finding, GraphDecision, refusal } from "../decision.ts";
 import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
-import { daybreakFinding, normalizedPick } from "../daybreak.ts";
+import { daybreakFinding, normalizedPick, requestedHarness } from "../daybreak.ts";
 import { plan } from "../plan.ts";
 import { driverCapabilities } from "../../harness/capabilities.ts";
 import { defaultLeadBrief, NAVIGATED_LEAD_QUESTIONS } from "./brief.ts";
@@ -64,7 +64,7 @@ const leadSession = (
   selection: HarnessSelection | null
 ) => {
   const id = navigatorLeadId(command.constellationId);
-  const harness = selection?.harness ?? navigator.harness;
+  const harness = requestedHarness(selection) ?? navigator.harness;
 
   const selectedModel =
     selection?.model ?? (harness === navigator.harness ? navigator.model : null);

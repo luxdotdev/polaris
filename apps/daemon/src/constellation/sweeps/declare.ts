@@ -1,6 +1,6 @@
 /** Paired Sweeps at Plan (ENG-1088): the worker Tasks a review Task stands for, and their rules. */
 import {
-  canonicalModel,
+  compareModels,
   type HarnessKind,
   HarnessSelection,
   type ModelId,
@@ -102,25 +102,29 @@ export const validateSweepAdd = (d: GraphDecision, task: Pick<Task, "id" | "swee
 };
 
 const validatePaired = (d: GraphDecision, task: Task, sweep: Paired) => {
-  const seen = new Set<string>();
+  const seen: SweepPair[] = [];
 
   for (const raw of sweep.pairs) {
     const pair = normalizedPick(raw);
     const problem = daybreakFinding(pair);
 
     if (problem !== null) d.reject(problem.code, problem.message, problem.fix);
-    const key = JSON.stringify([pair.harness, canonicalModel(pair.model)]);
 
-    if (seen.has(key)) {
+    const conflict = seen.find(
+      (other) =>
+        other.harness === pair.harness && compareModels(other.model, pair.model) !== "distinct"
+    );
+
+    if (conflict !== undefined) {
       d.reject(
         "E-SWEEP-PAIRS",
-        `${task.id} repeats ${pair.harness} ${pair.model}.`,
-        "Choose a different Harness or Model for each pair. Daybreak alone doesn't distinguish them."
+        `${task.id} needs distinct Models on ${pair.harness}: ${conflict.model} and ${pair.model} cannot be distinguished.`,
+        "Declare the review with different Harnesses or distinct versioned Models. Daybreak alone doesn't distinguish them."
       );
       break;
     }
 
-    seen.add(key);
+    seen.push(pair);
   }
 
   if (task.kind === "gate")
@@ -191,7 +195,21 @@ const validateIndependent = (
     );
 };
 
+/** Check each selected review once, including direct and automatic worker Dispatch. */
+export const validateSweepDispatch = (d: GraphDecision, ids: readonly TaskId[]) => {
+  const byId = new Map(d.record.graph.tasks.map((task) => [task.id, task]));
+  const reviews = new Set(ids.map((id) => pairOf(byId.get(id))?.of ?? id));
+
+  for (const id of reviews) {
+    const task = byId.get(id);
+    const paired = pairedOf(task);
+
+    if (task !== undefined && paired !== null) validatePaired(d, task, paired);
+  }
+};
+
 export const validateSweeps = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
+  const original = new Map(d.record.graph.tasks.map((task) => [task.id, task.revision]));
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks) {
@@ -200,7 +218,7 @@ export const validateSweeps = (d: GraphDecision, tasks: ReadonlyArray<Task>) => 
     const paired = pairedOf(task);
     const pair = pairOf(task);
 
-    if (paired !== null) validatePaired(d, task, paired);
+    if (paired !== null && original.get(task.id) !== task.revision) validatePaired(d, task, paired);
 
     if (pair !== null) validateIndependent(d, byId, task, pair);
 

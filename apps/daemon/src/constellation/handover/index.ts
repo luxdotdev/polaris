@@ -22,7 +22,7 @@ import { journalContext } from "../delivery/journal.ts";
 import { newTurn, startedTurn, waitForBoundary } from "../delivery/turns.ts";
 import { renderLocalText } from "../delivery/renderText.ts";
 import { withholdTransfer } from "../delivery/privateResults.ts";
-import { daybreakFinding } from "../daybreak.ts";
+import { daybreakFinding, requestedHarness } from "../daybreak.ts";
 import { handoverHeader } from "./header.ts";
 import { handoverPrompt } from "./prompt.ts";
 
@@ -43,7 +43,7 @@ export const withHandoverPreparation = (
       const lead =
         record === undefined ? undefined : model.sessions.get(record.graph.leadSessionId);
 
-      const harness = command.action.selection?.harness ?? lead?.session.harness;
+      const harness = requestedHarness(command.action.selection) ?? lead?.session.harness;
 
       const unsupported =
         record === undefined || harness === undefined

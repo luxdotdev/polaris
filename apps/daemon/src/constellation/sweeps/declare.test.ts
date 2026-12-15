@@ -6,11 +6,14 @@ import {
   PlanOperation,
   ReviewAction,
   SessionId,
+  Task,
+  Constellation,
   TaskDefinition,
   TaskId,
   TaskSweep,
   WorkerPlacement,
 } from "@polaris/protocol";
+import { Struct } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
 import {
   A,
@@ -24,6 +27,7 @@ import {
   task,
 } from "../../engine/constellation.testing.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { pairTasks } from "./declare.ts";
 import { pairSelection } from "./pairing.ts";
 import { selectWorker } from "../../harness/constellation/worker.ts";
 import { projectTask } from "../projections.ts";
@@ -86,6 +90,78 @@ const dispatchReview = (
   );
 
 describe("a paired Sweeps review Task at Plan", () => {
+  test("Dispatch can turn off Daybreak on an inherited retired Model", () => {
+    const legacy = new HarnessSelection({ model: "daybreak-blue" });
+    const off = new HarnessSelection({ daybreak: false });
+    const lead = { harness: "claude", model: null, effort: null };
+
+    for (const choice of [
+      selectWorker(off, legacy, null, lead),
+      selectWorker(off, null, legacy, lead),
+    ]) {
+      expect(choice).toMatchObject({ harness: "codex", model: "gpt-6-sol" });
+      expect(choice.daybreak).not.toBe(true);
+    }
+  });
+
+  const legacyReview = () => {
+    const record = planned([review()]);
+
+    const sweep = review([
+      { harness: "codex", model: "daybreak-blue" },
+      { harness: "codex", model: "gpt-6-sol" },
+    ]).sweep;
+
+    const parent = new Task(Struct.assign(taskOf(record, SR)!, { sweep }));
+
+    return {
+      ...record,
+      graph: new Constellation(
+        Struct.assign(record.graph, { tasks: [parent, ...pairTasks(parent)] })
+      ),
+    };
+  };
+
+  test("a stored duplicate pair does not block unrelated Plan operations", () => {
+    const record = apply(legacyReview(), add(task(A)));
+    expect(taskOf(record, A)?.id).toBe(A);
+
+    const edit = C.Plan.make({
+      constellationId: CID,
+      operations: [
+        PlanOperation.cases.Edit.make({ taskId: SR, revision: 0, task: { brief: "Again" } }),
+      ],
+    });
+
+    expect(codes(record, edit)).toContain("E-SWEEP-PAIRS");
+  });
+
+  test.each([SR, SR1, null])("Dispatch refuses a stored duplicate pair via %s", (taskId) => {
+    const command = C.Dispatch.make({
+      constellationId: CID,
+      tasks: taskId === null ? [] : [{ taskId, worker: NEW }],
+    });
+
+    const result = decideConstellation(
+      legacyReview(),
+      command,
+      ctx({ attempts: [worker(SR1, "w1"), worker(SR2, "w2")] })
+    );
+
+    expect(result.rejection?.findings.map((f) => f.code)).toEqual(["E-SWEEP-PAIRS"]);
+    expect(result.rejection?.findings[0]?.message).toContain("SR");
+  });
+
+  test("provider prefixes cannot distinguish a retired Model from Sol", () => {
+    const alias = { harness: "codex", model: "openai/daybreak-blue" };
+    expect(
+      codes(planned([]), add(review([alias, { harness: "codex", model: "gpt-6-sol" }])))
+    ).toContain("E-SWEEP-PAIRS");
+    expect(
+      codes(planned([]), add(review([alias, { harness: "codex", model: "gpt-6-luna" }])))
+    ).toEqual([]);
+  });
+
   test("dispatch reads stored legacy pairs and suggestions even with an effort override", () => {
     const alias = { harness: "codex", model: "daybreak-blue" };
 

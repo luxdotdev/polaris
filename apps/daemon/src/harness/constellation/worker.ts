@@ -3,7 +3,6 @@ import {
   type Claim,
   type ConstellationId,
   HarnessSelection,
-  normalizeDaybreak,
   type HarnessKind,
   type ModelId,
   type PermissionMode,
@@ -12,7 +11,8 @@ import {
   type TaskDefinition,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { type Effect, Predicate, Result } from "effect";
+import { normalizedPick, requestedHarness } from "../../constellation/daybreak.ts";
+import { type Effect, Predicate } from "effect";
 import type { HarnessError } from "../HarnessDriver.ts";
 import { McpBinding } from "../../mcp/binding.ts";
 import type { ConstellationAttachment } from "./attachment.ts";
@@ -38,14 +38,6 @@ interface SelectionFields {
   serviceTier?: ServiceTier | null;
 }
 
-/** A Daybreak request with no Harness can't inherit an unrelated Host or Lead default. */
-const requestedHarness = (choice: HarnessSelection | null) => {
-  if (choice === null || choice.harness !== undefined) return choice?.harness;
-  const pick = normalizeDaybreak({ model: choice.model ?? null, daybreak: choice.daybreak });
-
-  return Result.isSuccess(pick) && pick.success.daybreak ? "codex" : undefined;
-};
-
 export const selectWorker = (
   dispatch: HarnessSelection | null,
   task: HarnessSelection | null,
@@ -63,7 +55,11 @@ export const selectWorker = (
   if (user.effort !== null) fallback.effort = user.effort;
 
   if (user.serviceTier != null) fallback.serviceTier = user.serviceTier;
-  const choices = [dispatch, task, defaults, new HarnessSelection(fallback)];
+
+  const choices = [dispatch, task, defaults, new HarnessSelection(fallback)].map((choice) =>
+    choice === null ? null : normalizedPick(choice)
+  );
+
   const harness = choices.map(requestedHarness).find((kind) => kind !== undefined) ?? user.harness;
 
   const compatible = choices.filter(
@@ -80,18 +76,14 @@ export const selectWorker = (
     (choice) => choice?.model !== undefined || choice?.daybreak !== undefined
   )?.daybreak;
 
-  const pick = normalizeDaybreak({ model, daybreak });
-
   const selected = {
     harness,
-    model: Result.isSuccess(pick) ? pick.success.model : model,
+    model,
     effort: compatible.find((choice) => choice?.effort !== undefined)?.effort ?? null,
     serviceTier: hasServiceTier(harness) ? serviceTier : null,
   };
 
-  return Result.isSuccess(pick) && pick.success.daybreak
-    ? { ...selected, daybreak: true }
-    : selected;
+  return daybreak ? { ...selected, daybreak: true } : selected;
 };
 
 /** The tier the Lead asked for that the chosen Harness can't run: the dispatch result names it. */

@@ -47,6 +47,13 @@ export const normalizedPick = <T extends PickFields>(choice: T) => {
   return { ...choice, model: result.success.model, daybreak: true };
 };
 
+/** A Daybreak request cannot inherit an unrelated Host or Lead default. */
+export const requestedHarness = (choice: HarnessSelection | null | undefined) => {
+  if (choice == null || choice.harness !== undefined) return choice?.harness;
+
+  return normalizedPick(choice).daybreak ? "codex" : undefined;
+};
+
 export const sameSelection = (a: PickFields, b: PickFields) => {
   const first = normalizedPick(a);
   const second = normalizedPick(b);
