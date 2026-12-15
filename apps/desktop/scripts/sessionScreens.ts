@@ -56,6 +56,7 @@ const SHOT_SCENES = new Map([
   ["daybreak-off", "daybreak"],
   ["daybreak-denied-picker", "daybreak-denied"],
   ["daybreak-security", "daybreak"],
+  ["schedule-daybreak-picker", "schedule-daybreak"],
   ["availability", "new"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
@@ -501,7 +502,27 @@ const escapeTodos = async (page: Page) => {
   console.log("screens: checklist escape returns focus to its line; Stop still shown");
 };
 
+/** The Fork dialog on a session running with Daybreak, its picker open. */
+const forkDaybreak = async (page: Page) => {
+  await page
+    .getByText("Reply with the single word: pong", { exact: true })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fork…" }).click();
+  await page.getByRole("dialog").getByTestId("model-picker").click();
+  await page.getByTestId("daybreak-toggle").waitFor();
+};
+
+/** A Schedule from a saved retired Daybreak default: GPT-6-Sol, no Daybreak row, and the note. */
+const scheduleDaybreak = async (page: Page) => {
+  await page.getByTestId("daybreak-note").waitFor();
+  await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("model-card").waitFor();
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["fork-daybreak", forkDaybreak],
+  ["schedule-daybreak-picker", scheduleDaybreak],
   ["todos-long-keys", keyTodos],
   ["todos-long-escaped", escapeTodos],
   ["todos-antigravity-open", openTodos],
@@ -658,15 +679,16 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = ["schedule", "schedule-empty", "schedule-offline"].includes(base)
-      ? "new-schedule"
-      : base.startsWith("usage-")
-        ? "plan-meter"
-        : base === "no-host"
-          ? "no-host-stage"
-          : isNew
-            ? "new-session"
-            : "session-panel";
+    const ready =
+      base === "schedule" || base.startsWith("schedule-")
+        ? "new-schedule"
+        : base.startsWith("usage-")
+          ? "plan-meter"
+          : base === "no-host"
+            ? "no-host-stage"
+            : isNew
+              ? "new-session"
+              : "session-panel";
 
     await page.getByTestId(ready).first().waitFor();
 
