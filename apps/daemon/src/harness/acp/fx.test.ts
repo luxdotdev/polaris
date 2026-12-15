@@ -6,7 +6,7 @@ import { Effect, Option, Schema } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { FX } from "./harnesses.ts";
-import { toModels } from "./models.ts";
+import { choices, toModels } from "./models.ts";
 import { allowOnce, autoAllowed } from "./permissions.ts";
 import * as P from "./protocol.ts";
 import { newTranslator } from "./translate.ts";
@@ -99,6 +99,21 @@ test("fx lists only the current provider's Models from the recorded configuratio
   expect(models.map((model) => model.id)).not.toContain("codex");
   expect(models.map((model) => model.id)).not.toContain("true");
   expect(models[0]?.defaultEffort).toBe("medium");
+});
+
+test("fx never lists a retired Daybreak id, though its live configuration still offers one", () => {
+  const id = ask.find(({ message }) => message.method === "session/new")?.message.id;
+
+  const result = ask.find((frame) => frame.from === "agent" && frame.message.id === id)?.message
+    .result;
+
+  const session = Schema.decodeUnknownSync(P.NewSessionResponse)(result);
+  const offered = (session.configOptions ?? []).flatMap((option) => choices(option));
+
+  expect(offered.map((choice) => choice.value)).toContain("gpt-daybreak-blue-latest");
+  expect(
+    toModels(session.configOptions ?? [], FX.modelOptionId).map((model) => model.id)
+  ).not.toContain("gpt-daybreak-blue-latest");
 });
 
 test("fx ask requests approval and Polaris answers only for its injected pre-approved tools", () => {
