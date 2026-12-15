@@ -10,6 +10,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { ContextRing, ModelChip, SendButton, SubagentMoons } from "../composer/ControlRow.tsx";
+import { Celestial, sessionCelestial } from "../celestial";
 import { ModelControl } from "../composer/ModelControl.tsx";
 import {
   contextRing,
@@ -32,7 +33,7 @@ import { usePastedImages } from "../composer/usePastedImages.ts";
 import { haptics } from "../motion";
 import { useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { type ComposerMode, placeholderFor } from "./composer.ts";
+import { type ComposerMode, composerRests, placeholderFor } from "./composer.ts";
 import { PendingRequests, type PendingRequestsProps } from "./PendingRequests.tsx";
 import { Diamond } from "./Row.tsx";
 import type { Suggestion } from "./suggestions.ts";
@@ -111,6 +112,8 @@ export interface ComposerProps {
   /** False keeps Send off though there is text: a new session with nowhere to start yet. */
   readonly canSend?: boolean;
   readonly autoFocus?: boolean;
+  /** Folded landscape (MR-1c): rest on one line until the field has focus. */
+  readonly oneLine?: boolean;
   readonly onChange: (text: string) => void;
   readonly onSend: () => void;
   readonly onQueue: () => void;
@@ -210,6 +213,53 @@ const useSend = (stop: boolean, props: Pick<ComposerProps, "onSend" | "onStop">)
   };
 };
 
+/** MR-1c: the celestial alone, the field on one line, attach, the mic and send. */
+const RestingComposer = ({
+  props,
+  onFocus,
+}: {
+  readonly props: ComposerProps;
+  readonly onFocus: () => void;
+}) => {
+  const { colours } = useTheme();
+  const { attach = null, voice = null } = props;
+
+  return (
+    <View
+      style={[
+        styles.box,
+        styles.resting,
+        { backgroundColor: colours.panel, borderColor: colours.hairline },
+      ]}
+    >
+      <View
+        style={[styles.body, { backgroundColor: colours.raised, borderColor: colours.hairline }]}
+      >
+        <Celestial
+          body={sessionCelestial(props.celestial ?? null)}
+          harness={props.harness}
+          size={16}
+          working={props.workingSince !== null && props.asOf == null}
+        />
+      </View>
+      <TextInput
+        style={[styles.input, styles.restingInput, { color: colours.textStrong }]}
+        value={props.text}
+        onChangeText={props.onChange}
+        onFocus={onFocus}
+        placeholder={props.placeholder ?? placeholderFor(props.mode)}
+        placeholderTextColor={colours.textFaint}
+        editable={props.mode.kind !== "blocked"}
+        accessibilityLabel="Message"
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+      />
+      {attach === null ? null : <AttachButton onPress={attach.pick} compact />}
+      {voice === null ? null : <MicButton voice={voice} large />}
+      <SendButton stop={false} disabled label="Send" onPress={() => undefined} />
+    </View>
+  );
+};
+
 export const Composer = (props: ComposerProps) => {
   const { colours } = useTheme();
   const { mode, text, harness, workingSince, attach = null, voice = null } = props;
@@ -228,6 +278,16 @@ export const Composer = (props: ComposerProps) => {
   });
 
   const send = useSend(stop, props);
+  const [focused, setFocused] = useState(false);
+
+  const rests = composerRests({
+    oneLine: props.oneLine === true,
+    focused,
+    text,
+    requests: props.requests?.requests.length ?? 0,
+  });
+
+  if (rests) return <RestingComposer props={props} onFocus={() => setFocused(true)} />;
 
   return (
     <View style={[styles.box, { backgroundColor: colours.panel, borderColor: colours.hairline }]}>
@@ -252,7 +312,9 @@ export const Composer = (props: ComposerProps) => {
           placeholder={props.placeholder ?? placeholderFor(mode)}
           placeholderTextColor={colours.textFaint}
           editable={!blocked}
-          autoFocus={props.autoFocus}
+          autoFocus={props.autoFocus === true || focused}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           multiline
           accessibilityLabel="Message"
           nativeID={fieldId}
@@ -307,5 +369,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
   },
   row: { flexDirection: "row", alignItems: "center", gap: 6 },
+  resting: { flexDirection: "row", alignItems: "center", gap: 8 },
+  body: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  restingInput: { flex: 1, minHeight: 36, maxHeight: 36 },
   spring: { flex: 1 },
 });

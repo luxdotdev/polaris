@@ -1,32 +1,34 @@
 /**
- * The constellation view on iPhone (Paper MX-W, MX-X; DESIGN.md Mobile chrome redesign · phase
- * 2): the lead's thread under the star chart panel. A star opens its task sheet (MX-Z); past
- * about 30 tasks "View all tasks" opens the list; the stats chip opens the stats sheet.
+ * The constellation view on iPhone (Paper MR-2a to MR-2c; ENG-1660): the Lead's thread, its
+ * constellation folded into the title's subtitle ("Working · Mobile redesign 5/12 ●"). Tapping it
+ * opens the Tasks sheet at medium; a star or a Task opens its Task sheet (MX-Z); the summary, the
+ * stats sheet.
  */
 import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutAnimation, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useEffect, useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../../navigation/navigation.ts";
 import { shortHostName } from "../../home/model/format.ts";
 import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
 import { useHost, useHostStatus } from "../../runtime/hosts.tsx";
 import { useAfter } from "../../runtime/useAfter.ts";
-import { themedStyles, useReducedMotion } from "../../theme/index.ts";
+import { themedStyles } from "../../theme/index.ts";
+import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ThreadScreen } from "../../thread/index.ts";
+import type { HeaderLine } from "../../thread/rows.ts";
 import { elapsed } from "../copy.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
 import { CompletionCardContent, reportedPrice, useConstellationStats } from "../stats/index.ts";
 import { useConstellation } from "../useConstellation.ts";
 import { useVerdicts } from "../useVerdicts.ts";
-import { ChartPanel } from "./ChartPanel.tsx";
 import { ClaimNotice } from "./ClaimNotice.tsx";
-import { headerCollapsed } from "./collapse.ts";
 import { taskDetail } from "./detail.ts";
 import { type OpenSheet, renderClaimSheet, renderStatsSheet } from "./sheets.tsx";
 import { starChartOf } from "./stars.ts";
 import { TaskSheet } from "./TaskSheet.tsx";
+import { type LeadProgress, leadProgress, tasksSummary } from "./subtitle.ts";
 import { TasksSheet } from "./TasksSheet.tsx";
 import { chipReading, claimNotice, completes, reviewTurnOf } from "./wiring.ts";
 
@@ -70,26 +72,43 @@ const runTime = (source: ConstellationSource, now: number): string => {
   return elapsed(Date.parse(c.createdAt), until);
 };
 
-/** Folds the header as the thread scrolls back (`collapse.ts`), easing the change unless reduced. */
-const useCollapse = () => {
-  const reduced = useReducedMotion();
-  const [collapsed, setCollapsed] = useState(false);
-  const held = useRef(false);
+/** "Working · Mobile redesign 5/12 ● ›": the Lead's state, then its constellation (MR-2a). */
+const ConstellationLine = ({
+  line,
+  progress,
+  onPress,
+}: {
+  readonly line: HeaderLine;
+  readonly progress: LeadProgress;
+  readonly onPress: () => void;
+}) => {
+  const styles = useStyles();
+  const needs = progress.needsYou === 0 ? "" : `, ${progress.needsYou} needs you`;
 
-  const onScrollOffset = useCallback(
-    (offset: number) => {
-      const next = headerCollapsed(held.current, offset);
-
-      if (next === held.current) return;
-      held.current = next;
-
-      if (!reduced) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      setCollapsed(next);
-    },
-    [reduced]
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`${line.state}. ${progress.name}, ${progress.accepted} of ${progress.total} accepted${needs}. Tasks`}
+      style={({ pressed }) => [styles.line, pressed ? styles.pressed : null]}
+    >
+      <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        <Text style={styles.lineState}>{line.state}</Text>
+        {" ·"}
+      </Text>
+      <Text style={styles.lineName} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        {progress.name}
+      </Text>
+      <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        {progress.progress}
+      </Text>
+      {progress.needsYou === 0 ? null : <View style={styles.needsYou} />}
+      <Text style={styles.lineText} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        ›
+      </Text>
+    </Pressable>
   );
-
-  return { collapsed, onScrollOffset };
 };
 
 export interface ChartedThreadProps {
@@ -99,7 +118,7 @@ export interface ChartedThreadProps {
   readonly onBack: (() => void) | undefined;
 }
 
-/** The lead's thread under the star chart panel, and the sheets the panel opens. */
+/** The Lead's thread with its constellation in the subtitle, and the sheets that opens. */
 export const ChartedThread = ({
   connection,
   constellationId,
@@ -120,7 +139,8 @@ export const ChartedThread = ({
   const statsRevision = useThrottled(c.revision, now);
   const stats = useConstellationStats(connection, constellationId, statsRevision);
   const read = stats.kind === "ready" ? stats.stats : null;
-  const { collapsed, onScrollOffset } = useCollapse();
+  const progress = useMemo(() => leadProgress(source, now), [source, now]);
+  const chip = chipReading(runTime(source, now), read, reportedPrice);
 
   const close = () => setSheet(null);
   const openTask = (taskId: string) => setSheet({ kind: "task", taskId });
@@ -173,18 +193,13 @@ export const ChartedThread = ({
         hostId={connection.hostId}
         sessionId={SessionId.make(view.leadSessionId)}
         onBack={onBack ?? (() => undefined)}
-        onScrollOffset={onScrollOffset}
-        belowHeader={
-          <ChartPanel
-            chart={chart}
-            collapsed={collapsed}
-            stats={chipReading(runTime(source, now), read, reportedPrice)}
-            selectedTaskId={selected}
-            onPressTask={openTask}
-            onOpenStats={() => setSheet({ kind: "stats" })}
-            onViewAll={() => setSheet({ kind: "tasks" })}
+        subtitle={(line) => (
+          <ConstellationLine
+            line={line}
+            progress={progress}
+            onPress={() => setSheet({ kind: "tasks" })}
           />
-        }
+        )}
         aboveComposer={
           notice === null ? undefined : <ClaimNotice notice={notice} onOpen={openClaim} />
         }
@@ -207,6 +222,10 @@ export const ChartedThread = ({
         open={sheet?.kind === "tasks"}
         onClose={close}
         view={view}
+        chart={chart}
+        summary={tasksSummary(progress, chip)}
+        selectedTaskId={selected}
+        onOpenStats={() => setSheet({ kind: "stats" })}
         verdicts={verdicts}
         hostId={connection.hostId}
         constellationId={constellationId}
@@ -266,9 +285,9 @@ const Waiting = ({ text }: { readonly text: string }) => {
   const styles = useStyles();
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
+    <PaneSafeArea style={styles.screen}>
       <Text style={styles.meta}>{text}</Text>
-    </SafeAreaView>
+    </PaneSafeArea>
   );
 };
 
@@ -296,4 +315,11 @@ const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, backgroundColor: colours.ground },
   meta: { ...mobileType.footnote, padding: 20, color: colours.textSubtle },
   latest: { paddingHorizontal: 4, paddingVertical: 8 },
+  line: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1, maxWidth: "100%" },
+  lineText: { ...mobileType.index, color: colours.textSubtle, flexShrink: 1 },
+  lineState: { fontWeight: "500", color: colours.textDefault },
+  lineFixed: { ...mobileType.index, color: colours.textSubtle, flexShrink: 0 },
+  lineName: { ...mobileType.index, color: colours.textDefault, flexShrink: 1 },
+  needsYou: { width: 7, height: 7, borderRadius: 4, backgroundColor: colours.needsYou },
+  pressed: { opacity: 0.6 },
 }));

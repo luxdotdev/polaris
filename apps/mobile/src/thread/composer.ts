@@ -125,3 +125,14 @@ export const followUpCommand = (sessionId: SessionId, followUp: FollowUp): Comma
     prompt: followUp.text.trim(),
     attachments: followUp.attachments.map((attachment) => attachment.id),
   });
+
+/**
+ * Folded landscape (MR-1c): the composer rests on one line, the celestial, the field and send,
+ * and opens to its full rows once the field has focus or holds a draft or an open request.
+ */
+export const composerRests = (input: {
+  readonly oneLine: boolean;
+  readonly focused: boolean;
+  readonly text: string;
+  readonly requests: number;
+}): boolean => input.oneLine && !input.focused && input.text.trim() === "" && input.requests === 0;
