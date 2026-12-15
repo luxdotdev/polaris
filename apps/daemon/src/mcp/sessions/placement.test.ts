@@ -405,7 +405,7 @@ describe("a refused start names the field and the shape it takes", () => {
     expect(results.map((r) => r.text.split("\n").slice(0, 2).join("\n"))).toEqual([
       "E-INPUT: Invalid input for session_control: placement.path is missing; expected a string.\nFix: Add placement.path: a string. The tool's input schema lists every field.",
       'E-INPUT: Invalid input for session_control: placement._tag got a string of 8 characters; expected one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout".\nFix: Set placement._tag to one of "InPlace", "NewWorktree", "ExistingWorktree", "ReviewCheckout". The tool\'s input schema lists every field.',
-      "E-INPUT: Invalid input for session_control: workdir is not a field here; expected one of the fields workspaceId?, harness?, placement?, permissionMode?, model?, effort?, prompt, cwd?, verb.\nFix: Remove workdir; the fields here are workspaceId?, harness?, placement?, permissionMode?, model?, effort?, prompt, cwd?, verb. The tool's input schema lists every field.",
+      "E-INPUT: Invalid input for session_control: workdir is not a field here; expected one of the fields workspaceId?, harness?, placement?, permissionMode?, model?, effort?, daybreak?, prompt, cwd?, verb.\nFix: Remove workdir; the fields here are workspaceId?, harness?, placement?, permissionMode?, model?, effort?, daybreak?, prompt, cwd?, verb. The tool's input schema lists every field.",
       "E-INPUT: Invalid input for session_control: sessionId got a number; expected a string.\nFix: Send sessionId as a string. The tool's input schema lists every field.",
     ]);
   });
