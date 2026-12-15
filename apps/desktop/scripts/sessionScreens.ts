@@ -529,7 +529,7 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["scheduled-confirm", confirmScheduled],
 ]);
 
-/** Daybreak on GPT-6.1-Sol, off with why on GPT-6-Astra, or off with the Daemon's words. */
+/** Daybreak on GPT-6-Luna, none on GPT-6-Astra, or off with the Daemon's words. */
 const openDaybreak = async (page: Page, scene: string) => {
   await page.getByTestId("model-picker").first().click();
   await page.getByTestId("daybreak-toggle").waitFor();
