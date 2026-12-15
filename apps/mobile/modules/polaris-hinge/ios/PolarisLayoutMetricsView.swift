@@ -14,9 +14,11 @@ final class PolarisLayoutMetricsView: ExpoView {
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     isUserInteractionEnabled = false
-    registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) {
-      (view: PolarisLayoutMetricsView, _: UITraitCollection) in
-      view.publishMetrics()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) {
+        (view: PolarisLayoutMetricsView, _: UITraitCollection) in
+        view.publishMetrics()
+      }
     }
     // The hinge and vertical-bar APIs ship in the iOS 27.1 SDK, whose UIKit is 9127.0.85.
     #if canImport(UIKit, _version: 9127.0.85)
@@ -58,6 +60,12 @@ final class PolarisLayoutMetricsView: ExpoView {
   override func layoutSubviews() {
     super.layoutSubviews()
     publishMetrics()
+  }
+
+  /// Before iOS 17 there is no trait registration; the size classes arrive here.
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if #unavailable(iOS 17.0) { publishMetrics() }
   }
 
   override func safeAreaInsetsDidChange() {
