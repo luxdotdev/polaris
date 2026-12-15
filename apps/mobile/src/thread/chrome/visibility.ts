@@ -25,6 +25,9 @@ export const chromeScroll = (was: ChromeScroll, reported: number, end = Infinity
 
   if (offset <= SHOWN_WITHIN) return { shown: true, anchor: offset, offset };
 
+  // A repeated offset is no travel either way: it must not turn a run around.
+  if (offset === was.offset) return was;
+
   const back = offset > was.offset;
   const turned = was.offset !== was.anchor && back !== was.offset > was.anchor;
   const anchor = turned ? was.offset : was.anchor;
@@ -38,5 +41,14 @@ export const chromeScroll = (was: ChromeScroll, reported: number, end = Infinity
 /** Folded landscape (MR-1c): too short for two rows of chrome, so one pill carries it all. */
 export const ONE_PILL_BELOW = 500;
 
-export const chromeArrangement = (width: number, height: number): "buttons" | "pill" =>
-  width > height && height < ONE_PILL_BELOW ? "pill" : "buttons";
+export interface PaneSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The arrangement for the pane the thread fills, as laid out before the keyboard: its frame, not
+ * the transcript's, which the keyboard and the composer resize. Unmeasured, the buttons.
+ */
+export const chromeArrangement = (pane: PaneSize | null): "buttons" | "pill" =>
+  pane !== null && pane.width > pane.height && pane.height < ONE_PILL_BELOW ? "pill" : "buttons";

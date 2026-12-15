@@ -40,3 +40,36 @@ export const chartFit = (chart: StarChartData, width: number, budget: number): C
     hiddenBands: rows.length - kept,
   };
 };
+
+/** The sheet above its body: padding, the grabber, the header row and the gaps between them. */
+export const SHEET_TOP = 8 + 9 + 10 + 32 + 10;
+
+/** Before anything is measured: the chart's old share of the window. */
+const UNMEASURED_SHARE = 0.26;
+
+export interface MediumMeasure {
+  /** The medium detent's height. */
+  readonly medium: number;
+  /** The sheet's padding under its body. */
+  readonly bottomPad: number;
+  /** The chart's drawn height, and the first Task row's bottom, in the body's coordinates. */
+  readonly chartHeight: number;
+  readonly firstTaskBottom: number;
+}
+
+/**
+ * The chart's budget at medium (MR-2b): what's left once everything down to the first Task row
+ * fits, so that row shows whole. Unmeasured, a share of the window.
+ */
+export const mediumChartBudget = (window: number, measured: MediumMeasure | null): number =>
+  measured === null
+    ? window * UNMEASURED_SHARE
+    : Math.max(
+        0,
+        Math.floor(
+          measured.medium -
+            SHEET_TOP -
+            measured.bottomPad -
+            (measured.firstTaskBottom - measured.chartHeight)
+        )
+      );

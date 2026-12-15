@@ -482,17 +482,18 @@ describe("the thread header", () => {
   test("says the state, then the turn and where it runs", () => {
     expect(
       headerLine({ state: "working", turnCount: 24, currentUserTurn: null }, "polaris")
-    ).toEqual({ state: "Working", rest: "turn 24 · polaris" });
+    ).toEqual({ state: "Working", rest: "turn 24 · polaris", asOf: null });
     expect(headerLine({ state: "idle", turnCount: 0, currentUserTurn: null }, null)).toEqual({
       state: "Idle",
       rest: "",
+      asOf: null,
     });
   });
 
   test("while the host is away, the last known state says when it was known", () => {
     expect(
       headerLine({ state: "working", turnCount: 24, currentUserTurn: null }, "polaris", "11:42")
-    ).toEqual({ state: "Working", rest: "as of 11:42 · turn 24 · polaris" });
+    ).toEqual({ state: "Working", rest: "as of 11:42 · turn 24 · polaris", asOf: "11:42" });
   });
 
   test("a turn's menu heading names it and when it started, in the phone's time", () => {

@@ -3,6 +3,7 @@
  * redesign 5/12 ●", and the Tasks sheet it opens: its detents and summary (MR-2b, MR-2c). Pure.
  */
 import type { Detent } from "../../sheet/detents.ts";
+import type { HeaderLine } from "../../thread/rows.ts";
 import { type ConstellationSource, constellationView, type TaskRow } from "../model.ts";
 
 /** The sheet the subtitle opens: medium on the chart and first Tasks, large on the full list. */
@@ -51,3 +52,19 @@ export const tasksSummary = (progress: LeadProgress, chip: string): string =>
   ]
     .filter((part) => part !== null && part !== "")
     .join(" · ");
+
+/**
+ * The Lead's subtitle as shown and announced: while the Host is away the counts are the last ones
+ * known, so "as of 11:42" rides with the state and is said first after it (MX-AV, ENG-550).
+ */
+export const leadLine = (line: HeaderLine, progress: LeadProgress) => {
+  const asOf = line.asOf === null ? null : `as of ${line.asOf}`;
+  const needs = progress.needsYou === 0 ? "" : `, ${progress.needsYou} needs you`;
+  const counts = `${progress.name}, ${progress.accepted} of ${progress.total} accepted${needs}`;
+
+  return {
+    state: line.state,
+    asOf,
+    label: `${asOf === null ? line.state : `${line.state}, ${asOf}`}. ${counts}. Tasks`,
+  };
+};

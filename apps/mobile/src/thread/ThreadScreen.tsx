@@ -43,10 +43,16 @@ import { openThread, type ThreadController } from "./controller.ts";
 import { latestSecretOutcome } from "./fold.ts";
 import { hostThreadSource } from "./hostSource.ts";
 import { useMenuActions } from "../menus/index.ts";
-import { type MobileColours, themedStyles } from "../theme/index.ts";
+import { type MobileColours, themedStyles, useReducedMotion } from "../theme/index.ts";
 import { RiseHorizon, RiseLayer, useRise } from "./Rise.tsx";
-import { type MoreItem, type SlotNode, StateLine, ThreadHeader } from "./chrome/ThreadHeader.tsx";
-import { CHROME_AT_LATEST, chromeScroll, chromeArrangement } from "./chrome/visibility.ts";
+import { jumpToLatest, moreMenu } from "./chrome/more.ts";
+import { type SlotNode, StateLine, ThreadHeader } from "./chrome/ThreadHeader.tsx";
+import {
+  CHROME_AT_LATEST,
+  chromeScroll,
+  chromeArrangement,
+  type PaneSize,
+} from "./chrome/visibility.ts";
 import { Diamond, Row, type RowSession, type ThreadFocus } from "./Row.tsx";
 import {
   clockOf,
@@ -383,7 +389,7 @@ export const ThreadScreen = ({
       ? navigation.push({ screen: "review", hostId, sessionId, turnId: null })
       : onOpenReview();
 
-  const more = moreItems(
+  const more = moreMenu(
     shared.viewer.kind === "owner",
     canReview(fold.turns.map(({ turn }) => turn.status)),
     openReview,
@@ -399,14 +405,14 @@ export const ThreadScreen = ({
 
   return (
     <PaneSafeArea style={styles.screen}>
-      <KeyboardAvoidingView style={styles.screen} behavior="padding">
+      {/* Its frame is the pane's: the keyboard pads inside it, so the arrangement holds (MR-1c). */}
+      <KeyboardAvoidingView style={styles.screen} behavior="padding" onLayout={chrome.onLayout}>
         {/* At the top of the screen, so the rise reads the same frame against it as before. */}
         <View
           ref={baseRef}
           style={styles.list}
           onLayout={(event) => {
             rise.onTranscript(event.nativeEvent.layout);
-            chrome.onLayout(event);
           }}
         >
           <RiseHorizon rise={rise} />
@@ -646,7 +652,7 @@ const Missing = ({ text, onBack }: { readonly text: string; readonly onBack: () 
           celestial={null}
           criticals={0}
           onBack={onBack}
-          more={[]}
+          more={null}
           onHeight={setHeight}
         />
       </View>
@@ -675,25 +681,12 @@ const JumpToLatest = ({ onPress }: { readonly onPress: () => void }) => {
   );
 };
 
-/** More's items (ENG-1660): the owner's Review, once a Turn has ended, and Share. */
-const moreItems = (
-  owner: boolean,
-  reviewable: boolean,
-  onReview: () => void,
-  onShare: () => void
-): ReadonlyArray<MoreItem> =>
-  owner
-    ? [
-        ...(reviewable ? [{ label: "Open review", onPress: onReview }] : []),
-        { label: "Share…", onPress: onShare },
-      ]
-    : [];
-
 /** The floating chrome's state: shown or away as the list scrolls, its arrangement and its height. */
 const useChrome = (listRef: RefObject<FlatList<ThreadRow> | null>) => {
   const [shown, setShown] = useState(true);
   const [height, setHeight] = useState(0);
-  const [arrangement, setArrangement] = useState<"buttons" | "pill">("buttons");
+  const [pane, setPane] = useState<PaneSize | null>(null);
+  const reduced = useReducedMotion();
   const scroll = useRef(CHROME_AT_LATEST);
 
   const onScroll = useCallback((offset: number, end: number) => {
@@ -702,12 +695,25 @@ const useChrome = (listRef: RefObject<FlatList<ThreadRow> | null>) => {
   }, []);
 
   const onLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
-    setArrangement(chromeArrangement(nativeEvent.layout.width, nativeEvent.layout.height));
+    const { width, height: tall } = nativeEvent.layout;
+
+    setPane((was) => (was?.width === width && was.height === tall ? was : { width, height: tall }));
   }, []);
 
-  const toLatest = useCallback(() => listRef.current?.scrollToOffset({ offset: 0 }), [listRef]);
+  const toLatest = useCallback(
+    () => listRef.current?.scrollToOffset(jumpToLatest(reduced)),
+    [listRef, reduced]
+  );
 
-  return { shown, height, setHeight, arrangement, onScroll, onLayout, toLatest };
+  return {
+    shown,
+    height,
+    setHeight,
+    arrangement: chromeArrangement(pane),
+    onScroll,
+    onLayout,
+    toLatest,
+  };
 };
 
 // The arrow defers `makeStyles`, defined just below.

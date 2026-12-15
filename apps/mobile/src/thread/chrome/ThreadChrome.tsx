@@ -28,7 +28,8 @@ export interface ThreadChromeProps {
   readonly onBack: () => void;
   /** Starts a new Agent Session; absent where there is none to start (a worker). */
   readonly onCompose?: (() => void) | undefined;
-  readonly onMore: () => void;
+  /** Opens More; absent when it holds nothing, so there is no More. */
+  readonly onMore?: (() => void) | undefined;
   /** Rare marks that ride under the right buttons: a Critical count, the Aside, who is watching. */
   readonly extras?: ReactNode | undefined;
   /** The chrome's height, for the transcript to scroll clear of it. */
@@ -161,16 +162,20 @@ export const ThreadChrome = ({
             <Glyph>‹</Glyph>
           </Pressable>
           <Titles title={title} leading={leading} subtitle={subtitle} inline />
-          <View style={styles.pillRule} />
-          <Pressable
-            onPress={onMore}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel="More"
-            style={styles.pillBack}
-          >
-            <Glyph>•••</Glyph>
-          </Pressable>
+          {onMore === undefined ? null : (
+            <>
+              <View style={styles.pillRule} />
+              <Pressable
+                onPress={onMore}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="More"
+                style={styles.pillBack}
+              >
+                <Glyph>•••</Glyph>
+              </Pressable>
+            </>
+          )}
         </View>
       ) : (
         <View style={styles.row}>
@@ -181,16 +186,20 @@ export const ThreadChrome = ({
           </View>
           <Titles title={title} leading={leading} subtitle={subtitle} inline={false} />
           <View style={styles.right}>
-            <View style={styles.capsule}>
-              {onCompose === undefined ? null : (
-                <Glass label="New session" onPress={onCompose}>
-                  <Glyph>✎</Glyph>
-                </Glass>
-              )}
-              <Glass label="More" onPress={onMore}>
-                <Glyph>•••</Glyph>
-              </Glass>
-            </View>
+            {onCompose === undefined && onMore === undefined ? null : (
+              <View style={styles.capsule}>
+                {onCompose === undefined ? null : (
+                  <Glass label="New session" onPress={onCompose}>
+                    <Glyph>✎</Glyph>
+                  </Glass>
+                )}
+                {onMore === undefined ? null : (
+                  <Glass label="More" onPress={onMore}>
+                    <Glyph>•••</Glyph>
+                  </Glass>
+                )}
+              </View>
+            )}
           </View>
         </View>
       )}

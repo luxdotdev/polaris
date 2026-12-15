@@ -28,7 +28,7 @@ import { taskDetail } from "./detail.ts";
 import { type OpenSheet, renderClaimSheet, renderStatsSheet } from "./sheets.tsx";
 import { starChartOf } from "./stars.ts";
 import { TaskSheet } from "./TaskSheet.tsx";
-import { type LeadProgress, leadProgress, tasksSummary } from "./subtitle.ts";
+import { type LeadProgress, leadLine, leadProgress, tasksSummary } from "./subtitle.ts";
 import { TasksSheet } from "./TasksSheet.tsx";
 import { chipReading, claimNotice, completes, reviewTurnOf } from "./wiring.ts";
 
@@ -83,19 +83,19 @@ const ConstellationLine = ({
   readonly onPress: () => void;
 }) => {
   const styles = useStyles();
-  const needs = progress.needsYou === 0 ? "" : `, ${progress.needsYou} needs you`;
+  const copy = leadLine(line, progress);
 
   return (
     <Pressable
       onPress={onPress}
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel={`${line.state}. ${progress.name}, ${progress.accepted} of ${progress.total} accepted${needs}. Tasks`}
+      accessibilityLabel={copy.label}
       style={({ pressed }) => [styles.line, pressed ? styles.pressed : null]}
     >
       <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-        <Text style={styles.lineState}>{line.state}</Text>
-        {" ·"}
+        <Text style={styles.lineState}>{copy.state}</Text>
+        {copy.asOf === null ? " ·" : ` · ${copy.asOf} ·`}
       </Text>
       <Text style={styles.lineName} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
         {progress.name}
