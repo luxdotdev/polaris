@@ -3,6 +3,7 @@ import { Attachment, AttachmentId, DomainEvent, SessionId, TurnItem } from "@pol
 import { applySessionItem, type SessionFold } from "./fold.ts";
 import {
   headerLine,
+  stepSubject,
   newestEndedOnScreen,
   outgoingRows,
   threadRows,
@@ -187,8 +188,8 @@ describe("thread rows", () => {
     const before = foldOf([snapshot(turns)]);
     const rowsBefore = threadRows(before?.turns ?? [], new Set());
 
-    // Each Turn: its prompt, its 30 edits as one run, and its receipt once finished.
-    expect(rowsBefore.length).toBe(1000 * 3 - 1);
+    // Each Turn: its prompt and its 30 edits as one run; no ending line (ENG-1660).
+    expect(rowsBefore.length).toBe(1000 * 2);
 
     const after = applySessionItem(
       before,
@@ -317,7 +318,7 @@ describe("read position", () => {
   });
 });
 
-describe("a finished turn's receipt (MX-E)", () => {
+describe("how a finished turn ends (ENG-1660: no ending line, as the Desktop App)", () => {
   const finished = (items: ReadonlyArray<TurnItem>, fields: Parameters<typeof turn>[1] = {}) =>
     threadRows(
       foldOf([
@@ -335,7 +336,23 @@ describe("a finished turn's receipt (MX-E)", () => {
       new Set()
     );
 
-  test("sits under the turn's last reply: each file once, its commands, how long it took", () => {
+  test("a completed turn ends on its last reply: no files-and-time line under it", () => {
+    const rows = finished([
+      reply("a", "Looking at the planning page."),
+      edit("b", "src/planning.tsx"),
+      command("e", "bun run build", 0),
+      reply("g", "Split the planning page into three sections."),
+    ]);
+
+    expect(rows.at(-1)).toMatchObject({
+      kind: "reply",
+      text: "Split the planning page into three sections.",
+    });
+    expect(rows.at(-1)).not.toHaveProperty("receipt");
+    expect(rows.some((row) => row.kind === "quiet")).toBe(false);
+  });
+
+  test("its long-press menu still heads with what the turn did, as the Desktop App's hover does", () => {
     const rows = finished([
       reply("a", "Looking at the planning page."),
       edit("b", "src/planning.tsx"),
@@ -346,28 +363,28 @@ describe("a finished turn's receipt (MX-E)", () => {
       reply("g", "Split the planning page into three sections."),
     ]);
 
-    expect(rows.flatMap((row) => (row.kind === "reply" ? [row.receipt] : []))).toEqual([
-      null,
-      "2 files · 2 commands · 1m 41s",
-    ]);
+    expect(rows.find((row) => row.kind === "reply")).toMatchObject({
+      turn: { receipt: "2 files · 2 commands · 1m 41s" },
+    });
   });
 
-  test("leaves out what the turn didn't do, and stands alone when no reply ends the turn", () => {
+  test("a turn with no reply ends on its last step", () => {
     const rows = finished([read("a", "Read the README")], {
       endedAt: "2026-10-27T12:00:12.000Z",
     });
 
-    expect(rows.at(-1)).toMatchObject({ kind: "receipt", text: "12s" });
+    expect(rows.at(-1)?.kind).toBe("step");
   });
 
-  test("a completed turn with no prompt and nothing back shows no receipt to long-press", () => {
+  test("a completed turn with no prompt and nothing back shows nothing", () => {
     expect(finished([], { prompt: "" })).toEqual([]);
   });
 
   test("a stopped turn with nothing back still says it stopped", () => {
     expect(finished([], { prompt: "", status: "interrupted" }).at(-1)).toMatchObject({
-      kind: "receipt",
-      text: "Stopped · 1m 41s",
+      kind: "quiet",
+      text: "Stopped",
+      ends: true,
     });
   });
 
@@ -377,8 +394,7 @@ describe("a finished turn's receipt (MX-E)", () => {
       new Set()
     );
 
-    expect(rows.map((row) => row.kind)).not.toContain("receipt");
-    expect(rows.find((row) => row.kind === "reply")).toMatchObject({ turn: null, receipt: null });
+    expect(rows.find((row) => row.kind === "reply")).toMatchObject({ turn: null });
   });
 
   test("copy takes every reply of the turn as Markdown, a blank line apart", () => {
@@ -419,7 +435,7 @@ describe("a finished turn's receipt (MX-E)", () => {
       "reply: Running the integration suite now.",
       "01 bun test |",
       "error: Claude Code exited with code 137",
-      "receipt: Failed · 1 command · 1m 41s",
+      "quiet: Failed",
     ]);
   });
 
@@ -444,7 +460,7 @@ describe("a finished turn's receipt (MX-E)", () => {
       ["Updated the plan", "done", "1 of 2"],
       ["bun run backfill", "failed", "stopped"],
     ]);
-    expect(rows.at(-1)).toMatchObject({ kind: "receipt", text: "Stopped · 1 command · 1m 41s" });
+    expect(rows.at(-1)).toMatchObject({ kind: "quiet", text: "Stopped" });
   });
 
   test("groups thousands in its counts", () => {
@@ -457,7 +473,7 @@ describe("a finished turn's receipt (MX-E)", () => {
     });
 
     expect(finished([bulk, reply("b", "Backfilled.")]).at(-1)).toMatchObject({
-      receipt: "1,284 files · 1m 41s",
+      turn: { receipt: "1,284 files · 1m 41s" },
     });
   });
 });
@@ -568,7 +584,7 @@ describe("a Turn Polaris began with Subagent reports", () => {
     }
   );
 
-  test("shares one receipt and Turn menu with the Turn before it, as the Desktop App groups them", () => {
+  test("shares one Turn menu with the Turn before it, as the Desktop App groups them", () => {
     const opening = {
       turn: turn(0, {
         prompt: "Audit the parser",
@@ -587,8 +603,10 @@ describe("a Turn Polaris began with Subagent reports", () => {
     const rows = threadRows(foldOf([snapshot([opening, later])])?.turns ?? [], new Set());
     const replies = rows.flatMap((row) => (row.kind === "reply" ? [row] : []));
 
-    expect(rows.map((row) => row.kind)).not.toContain("receipt");
-    expect(replies.map((row) => row.receipt)).toEqual([null, "2 commands · 1m 41s"]);
+    expect(replies.map((row) => row.turn?.receipt)).toEqual([
+      "2 commands · 1m 41s",
+      "2 commands · 1m 41s",
+    ]);
     expect(replies.map((row) => [row.turn?.turnId, row.turn?.number])).toEqual([
       [TurnId.make("t-1"), 1],
       [TurnId.make("t-1"), 1],
@@ -617,9 +635,8 @@ describe("a Turn Polaris began with Subagent reports", () => {
         "quiet: A subagent reported",
         "reply: Both agree: fix the tokenizer",
       ]);
-      expect(rows.flatMap((row) => (row.kind === "reply" ? [row.receipt] : []))).toEqual([
-        null,
-        "0s",
+      expect(rows.flatMap((row) => (row.kind === "reply" ? [row.turn?.number] : []))).toEqual([
+        1, 1,
       ]);
     }
   );
@@ -648,20 +665,34 @@ describe("a Turn Polaris began with Subagent reports", () => {
         "quiet: A subagent reported",
         "reply: Both agree",
       ]);
-      expect(
-        rows.flatMap((row) => (row.kind === "reply" ? [[row.receipt, row.turn]] : []))
-      ).toEqual([
-        [null, null],
-        [null, null],
-      ]);
+      expect(rows.flatMap((row) => (row.kind === "reply" ? [row.turn] : []))).toEqual([null, null]);
     }
   );
 
-  test("with no Turn before it listed, it ends on a receipt of its own", () => {
+  test("with no Turn before it listed, it carries a Turn menu of its own", () => {
     const rows = threadRows(foldOf([snapshot([reported(["neon"])])])?.turns ?? [], new Set());
 
     const shown = rows.find((row) => row.kind === "reply");
 
-    expect([shown?.receipt, shown?.turn?.turnId]).toEqual(["0s", TurnId.make("t-1")]);
+    expect([shown?.turn?.receipt, shown?.turn?.turnId]).toEqual(["0s", TurnId.make("t-1")]);
+  });
+});
+
+describe("activity rows draw the verb apart from what it touched (ENG-1660, Desktop App)", () => {
+  const steps = (items: ReadonlyArray<TurnItem>) =>
+    threadRows(foldOf([working(items)])?.turns ?? [], new Set()).flatMap((row) =>
+      row.kind === "step" ? [[row.verb, stepSubject(row)]] : []
+    );
+
+  test("a file edit, a command and the plan", () => {
+    expect(
+      steps([
+        edit("a", "src/hosts/HostRow.tsx", "running"),
+        command("b", "bun test apps/mobile", 1, "failed"),
+      ])
+    ).toEqual([
+      ["Writing", "HostRow.tsx"],
+      ["Ran", "bun test apps/mobile"],
+    ]);
   });
 });

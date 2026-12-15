@@ -283,14 +283,23 @@ const toolSubject = (call: ToolCall): string => {
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
 
-/** A tool row's label: its verb, then what it touched ("Read serve.ts", "Called Linear save issue"). */
-export const toolLabel = (call: ToolCall): string => {
-  const verb = toolVerb(call, call.status === "running");
-  const subject = firstLine(toolSubject(call));
+/** A tool row's verb and what it touched, drawn apart as the Desktop App's activity rows are. */
+export interface ToolParts {
+  readonly verb: string;
+  readonly subject: string;
+}
 
+export const toolParts = (call: ToolCall): ToolParts => {
   // A Harness's own title already says what happened ("Read the Orchestrator notes").
   if (call.title != null && mcpName(call) === null && polarisTool(call.name) === null)
-    return firstLine(call.title);
+    return { verb: firstLine(call.title), subject: "" };
+
+  return { verb: toolVerb(call, call.status === "running"), subject: firstLine(toolSubject(call)) };
+};
+
+/** A tool row's label: its verb, then what it touched ("Read serve.ts", "Called Linear save issue"). */
+export const toolLabel = (call: ToolCall): string => {
+  const { verb, subject } = toolParts(call);
 
   return subject === "" ? verb : `${verb} ${subject}`;
 };
