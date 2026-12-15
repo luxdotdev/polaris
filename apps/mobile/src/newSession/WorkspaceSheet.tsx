@@ -1,6 +1,6 @@
 /**
- * The workspace sheet (Paper MX-AQ): workspaces grouped by Host, each Host with its Connection
- * State dot and round trip, a Host that isn't connected dimmed; then New worktree.
+ * The workspace sheet (Paper MX-AQ, MR-4): the recent workspaces, then workspaces grouped by Host,
+ * each Host with its Connection State dot and round trip, one not connected dimmed; then New worktree.
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Match } from "effect";
@@ -10,7 +10,7 @@ import { StateDot, stateLineColour } from "../hosts/StateDot.tsx";
 import { InstrumentSheet, SheetHeader, Well } from "../sheet";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { displayPath, type SheetHost, type Target } from "./model.ts";
+import { displayPath, type RecentChip, type SheetHost, type Target } from "./model.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** "4 ms" while connected; otherwise the state, as Hosts words it. */
@@ -86,12 +86,63 @@ export const HostGroup = ({
   );
 };
 
+/** The workspaces of the newest sessions, above the Hosts (MR-4 moved them here from a row). */
+export const RecentGroup = ({
+  recents,
+  hosts,
+  onPick,
+}: {
+  readonly recents: ReadonlyArray<RecentChip>;
+  readonly hosts: ReadonlyArray<SheetHost>;
+  readonly onPick: (target: Target) => void;
+}) => {
+  const styles = useStyles();
+
+  if (recents.length === 0) return null;
+
+  return (
+    <View style={styles.group} testID="recent-workspaces">
+      <View style={styles.kicker}>
+        <SectionHeader style={styles.hostName}>Recent</SectionHeader>
+      </View>
+      <Well style={styles.well}>
+        {recents.map((chip, i) => {
+          const host = hosts.find((h) => h.hostId === chip.target.hostId);
+          const workspace = host?.workspaces.find((w) => w.id === chip.target.workspaceId);
+
+          const path =
+            workspace === undefined ? "" : displayPath(workspace.path, host?.homeDir ?? null);
+
+          return (
+            <Pressable
+              key={`${chip.target.hostId}/${chip.target.workspaceId}`}
+              style={[styles.row, i === 0 ? null : styles.rule]}
+              onPress={() => onPick(chip.target)}
+              accessibilityRole="button"
+            >
+              <View style={styles.rowText}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {chip.name}
+                </Text>
+                <Text style={styles.path} numberOfLines={1} ellipsizeMode="middle">
+                  {host === undefined ? path : `${host.hostName} · ${path}`}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </Well>
+    </View>
+  );
+};
+
 export const WorkspaceSheet = ({
   open,
   onClose,
   hosts,
   target,
   onPick,
+  recents = [],
   worktree,
 }: {
   readonly open: boolean;
@@ -99,6 +150,8 @@ export const WorkspaceSheet = ({
   readonly hosts: ReadonlyArray<SheetHost>;
   readonly target: Target | null;
   readonly onPick: (target: Target) => void;
+  /** The recent workspaces, leaving out the chosen one; listed first. */
+  readonly recents?: ReadonlyArray<RecentChip>;
   /** New worktree for the chosen workspace; null when none is chosen. */
   readonly worktree: {
     readonly on: boolean;
@@ -118,6 +171,14 @@ export const WorkspaceSheet = ({
   return (
     <InstrumentSheet open={open} onClose={onClose} detents={["large"]}>
       <SheetHeader title="Workspace" onClose={onClose} />
+      <RecentGroup
+        recents={recents}
+        hosts={hosts}
+        onPick={(next) => {
+          onPick(next);
+          onClose();
+        }}
+      />
       {hosts.map((host) => (
         <HostGroup
           key={host.hostId}

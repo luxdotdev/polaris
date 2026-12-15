@@ -72,7 +72,10 @@ const harnessBlocker = (choice: HarnessChoice): string | null => {
 
   if (choice.load.kind === "loading") return "Checking harnesses…";
 
-  return choice.harness === null ? "No harness is ready on this host" : null;
+  if (choice.harness === null) return "No harness is ready on this host";
+  const chosen = choice.load.options.find((o) => o.kind === choice.harness);
+
+  return chosen === undefined || chosen.startable ? null : `${chosen.name} can't start yet`;
 };
 
 const sendBlocker = (host: SheetHost | null, prompt: string, choice: HarnessChoice) => {
