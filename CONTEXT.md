@@ -523,7 +523,7 @@ The view for writing the Requests in the selected Agent Session's checkout, send
 _Avoid_: API client, Postman, HTTP tab
 
 **Output**:
-The third pane of an Agent Session, beside its conversation, holding what its work produced and the tools the user and its agents share: Changes (or Constellation), Data, Traces, Browser, Simulator and Subagents.
+The third pane of an Agent Session, beside its conversation, holding what its work produced and the tools the user and its agents share: Changes (or Constellation), Data, Traces, Browser, Simulator and Subagents. The Mobile App shows it as the second pane when the window is wide enough (an unfolded iPhone Duo); a Lead's opens on its Constellation tab.
 _Avoid_: Output window, right pane, side panel
 
 **Browser**:
