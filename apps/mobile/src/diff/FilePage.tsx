@@ -4,8 +4,16 @@
  */
 import type { RiskFinding } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { FlatList, type ListRenderItem, Text, useWindowDimensions, View } from "react-native";
+import type { RefObject } from "react";
 import type { DiffFileInput } from "../review/diffRows.ts";
 import type { DiffPalette } from "../review/palette.ts";
 import { severityColour } from "../review/severity.tsx";
@@ -48,6 +56,36 @@ export const nextHunk = (
 ): number | undefined =>
   direction === 1 ? starts.find((s) => s > top) : [...starts].reverse().find((s) => s < top);
 
+/**
+ * The row at the top when the page changes width, read before the rows reflow and scrolled back to
+ * on the next frame: wrapped lines change height, so the old offset would land elsewhere.
+ */
+const useWidthAnchor = (
+  list: RefObject<FlatList<ScreenRow> | null>,
+  top: RefObject<number>,
+  width: number
+) => {
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+
+      return;
+    }
+
+    const index = top.current;
+
+    if (index <= 0) return;
+
+    const frame = requestAnimationFrame(() =>
+      list.current?.scrollToIndex({ index, animated: false })
+    );
+
+    return () => cancelAnimationFrame(frame);
+  }, [list, top, width]);
+};
+
 export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FilePage(
   { file, findings, palette, layout, width, bottomInset, actions },
   ref
@@ -60,6 +98,7 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
   const rows = useMemo(() => fileRows(file.diff, findings, layout), [file, findings, layout]);
   const starts = useMemo(() => hunkStarts(rows), [rows]);
   const gutter = gutterWidth(largestNumber(file.diff)) * Math.min(fontScale, 2);
+  useWidthAnchor(list, top, width);
 
   useImperativeHandle(
     ref,
