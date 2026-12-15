@@ -6,6 +6,7 @@ import {
   type Task,
   type TaskId,
 } from "@polaris/protocol";
+import { Struct } from "effect";
 import { pairedOf, pairOf, partitioned, selectionOf } from "./declare.ts";
 import { pairWorkers } from "./dispatch.ts";
 
@@ -26,6 +27,7 @@ export const sweepPairingOf = (
     worker,
     harness: pair.harness,
     model: pair.model,
+    ...Struct.pick(pair, ["daybreak"]),
     pairs: pairWorkers(graph.tasks, pair.of).length,
     partitioned: partitioned(review),
   };
