@@ -25,8 +25,8 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area
 import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
-import { type Arrangement, arrangementOf, composerMinHeight } from "./arrangement.ts";
-import { ConstellationSpan } from "./ConstellationSpan.tsx";
+import { OutputPane, type OutputTab } from "../constellation/output/OutputPane.tsx";
+import { type Arrangement, arrangementOf, composerMinHeight, stacked } from "./arrangement.ts";
 import { ContextPane } from "./ContextPane.tsx";
 import { Monitor } from "./Monitor.tsx";
 import type { Posture, Rect } from "./posture.ts";
@@ -35,7 +35,7 @@ import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
 import { usePosture } from "./usePosture.ts";
 
-/** What the thread route takes from the Duo; all absent when folded. */
+/** What the thread route takes from the Duo; all absent with one pane. */
 export interface DuoThread {
   readonly onFocus?: (focus: ThreadFocus) => void;
   readonly focusedKey?: string | null;
@@ -100,14 +100,13 @@ const HIDDEN: ViewStyle = { display: "none" };
 
 /** Where the screen on top stands when it shares the window with a second half. */
 const primaryRect = (arrangement: Arrangement): Rect | null =>
-  arrangement.kind === "context" || arrangement.kind === "aside" ? arrangement.first : null;
+  arrangement.kind === "output" || arrangement.kind === "aside" ? arrangement.first : null;
 
 const primaryStyle = (arrangement: Arrangement): ViewStyle | null => {
   switch (arrangement.kind) {
-    case "context":
+    case "output":
     case "aside":
       return placed(arrangement.first);
-    case "span":
     case "monitor":
       return HIDDEN;
     default:
@@ -115,14 +114,24 @@ const primaryStyle = (arrangement: Arrangement): ViewStyle | null => {
   }
 };
 
-/** Focus per agent session, kept above the screens so a posture change never drops it. */
+/** Focus and Output tab per agent session, kept above the screens so a posture change keeps them. */
 const useFocus = () => {
   const [chosen, setChosen] = useState<ReadonlyMap<string, ThreadFocus>>(new Map());
   const [shown, setShown] = useState<ReadonlyMap<string, string>>(new Map());
+  const [tabs, setTabs] = useState<ReadonlyMap<string, OutputTab>>(new Map());
 
-  const choose = useCallback(
-    (session: string, focus: ThreadFocus) => setChosen((m) => new Map(m).set(session, focus)),
+  const tab = useCallback(
+    (session: string, next: OutputTab) => setTabs((m) => new Map(m).set(session, next)),
     []
+  );
+
+  // What the thread focuses shows in Changes.
+  const choose = useCallback(
+    (session: string, focus: ThreadFocus) => {
+      setChosen((m) => new Map(m).set(session, focus));
+      tab(session, "changes");
+    },
+    [tab]
   );
 
   const show = useCallback(
@@ -131,14 +140,14 @@ const useFocus = () => {
     []
   );
 
-  return { chosen, shown, choose, show };
+  return { chosen, shown, choose, show, tabs, tab };
 };
 
-const Aside = () => {
+const Aside = ({ below }: { readonly below: boolean }) => {
   const styles = useStyles();
 
   return (
-    <View style={styles.aside}>
+    <View style={[styles.aside, below ? styles.asideBelow : styles.asideBeside]}>
       <Text style={styles.asideText}>
         Open an agent session, and what you tap in it shows here.
       </Text>
@@ -167,7 +176,7 @@ const Arranged = ({
   const thread = useMemo<DuoThread>(() => {
     if (session === null) return {};
 
-    if (arrangement.kind === "context")
+    if (arrangement.kind === "output")
       return {
         onFocus: (f: ThreadFocus) => focus.choose(session, f),
         focusedKey: focus.shown.get(session) ?? null,
@@ -200,40 +209,49 @@ const Arranged = ({
           <DuoThreadContext.Provider value={thread}>{children}</DuoThreadContext.Provider>
         </SafeAreaInsetsContext.Provider>
       </View>
-      {arrangement.kind === "context" && top.screen === "thread" && session !== null ? (
+      {arrangement.kind === "output" && top.screen === "thread" && session !== null ? (
         <SecondHalf rect={arrangement.second}>
-          <ContextPane
+          <OutputPane
             hostId={top.hostId}
             sessionId={top.sessionId}
-            focus={focus.chosen.get(session) ?? null}
-            onFocus={(f) => focus.choose(session, f)}
-            onShown={(key) => focus.show(session, key)}
-            onOpenReview={(turnId) =>
+            tab={focus.tabs.get(session) ?? null}
+            onTab={(next) => focus.tab(session, next)}
+            compact={stacked(arrangement.first, arrangement.second)}
+            onOpenReview={() =>
               navigation.push({
                 screen: "review",
                 hostId: top.hostId,
                 sessionId: top.sessionId,
-                turnId,
+                turnId: null,
               })
+            }
+            onOpenSession={(sessionId) =>
+              navigation.push({ screen: "thread", hostId: top.hostId, sessionId })
+            }
+            changes={
+              <ContextPane
+                hostId={top.hostId}
+                sessionId={top.sessionId}
+                focus={focus.chosen.get(session) ?? null}
+                onFocus={(f) => focus.choose(session, f)}
+                onShown={(key) => focus.show(session, key)}
+                onOpenReview={(turnId) =>
+                  navigation.push({
+                    screen: "review",
+                    hostId: top.hostId,
+                    sessionId: top.sessionId,
+                    turnId,
+                  })
+                }
+              />
             }
           />
         </SecondHalf>
       ) : null}
       {arrangement.kind === "aside" ? (
         <SecondHalf rect={arrangement.second}>
-          <Aside />
+          <Aside below={stacked(arrangement.first, arrangement.second)} />
         </SecondHalf>
-      ) : null}
-      {arrangement.kind === "span" && top.screen === "constellation" ? (
-        <View style={StyleSheet.absoluteFill}>
-          <ConstellationSpan
-            hostId={top.hostId}
-            constellationId={top.constellationId}
-            first={arrangement.first}
-            second={arrangement.second}
-            onBack={navigation.back}
-          />
-        </View>
       ) : null}
       {arrangement.kind === "monitor" ? (
         <View style={StyleSheet.absoluteFill}>
@@ -267,13 +285,8 @@ export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
 const useStyles = themedStyles((colours) => ({
   fill: { flex: 1, backgroundColor: colours.ground },
   second: { backgroundColor: colours.panel },
-  aside: {
-    flex: 1,
-    justifyContent: "center",
-    padding: 40,
-    borderLeftWidth: 1,
-    borderLeftColor: colours.hairline,
-    backgroundColor: colours.panel,
-  },
+  aside: { flex: 1, justifyContent: "center", padding: 40, backgroundColor: colours.panel },
+  asideBeside: { borderLeftWidth: 1, borderLeftColor: colours.hairline },
+  asideBelow: { borderTopWidth: 1, borderTopColor: colours.hairline },
   asideText: { ...mobileType.callout, color: colours.textFaint, textAlign: "center" },
 }));

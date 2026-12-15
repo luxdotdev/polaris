@@ -1,9 +1,9 @@
 // Portions adapted from pingdotgg/t3code@9422b58c8e340a8db3316451be6dd67af7e23b96 (MIT)
 // apps/mobile/src/lib/layout.ts (deriveLayout) and apps/mobile/src/lib/reserved-regions.ts
 /**
- * The iPhone Duo's posture (DESIGN.md, iPhone Duo): one pane, two halves side by side (D6, D9),
- * or half-folded with a top and a bottom half (D7, D8). Pure, and laid out from the window's
- * metrics (ADR 0146); the hinge's status only tells a half fold from an open one.
+ * The iPhone Duo's posture (DESIGN.md, iPhone Duo): one pane, two halves (side by side when wide,
+ * stacked when tall), or half-folded with a top and a bottom half (D7, D8). Pure, and laid out
+ * from the window's metrics (ADR 0146); the hinge's status only tells a half fold from an open one.
  */
 import type { Hinge } from "expo-hinge";
 import { Schema } from "effect";
@@ -114,8 +114,22 @@ const split = (metrics: LayoutMetrics, division: Rect) => {
   return { vertical, before, after, fits };
 };
 
-/** Two halves either side of the middle of the usable width, with no gap. */
+/**
+ * Two halves meeting in the middle, with no gap: side by side across the usable width of a wide
+ * window, one above the other in a tall one, where the crease runs across (MR-3b).
+ */
 const halves = (metrics: LayoutMetrics): Posture => {
+  if (metrics.height > metrics.width) {
+    const middle = Math.round(metrics.height / 2);
+
+    return {
+      kind: "unfolded",
+      first: { x: 0, y: 0, width: metrics.width, height: middle },
+      second: { x: 0, y: middle, width: metrics.width, height: metrics.height - middle },
+      division: { x: 0, y: middle, width: metrics.width, height: 0 },
+    };
+  }
+
   const middle = Math.round(metrics.safeArea.left + usableWidth(metrics) / 2);
 
   return {
@@ -129,7 +143,7 @@ const halves = (metrics: LayoutMetrics): Posture => {
 /**
  * Half-folded over a lying fold: the top and bottom halves. Otherwise two panes wherever a
  * regular-width window has 600pt of usable width, the first ending at the fold if there is one;
- * unfolded in portrait the Duo reports no fold, so the halves meet in the middle. Else one pane.
+ * the Duo reports no fold when open, so the halves meet in the middle. Else one pane.
  */
 export const postureOf = (metrics: LayoutMetrics | null, hinge: Hinge | null): Posture => {
   if (metrics === null) return FOLDED;

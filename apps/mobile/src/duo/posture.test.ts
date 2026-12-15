@@ -51,7 +51,7 @@ describe("postureOf", () => {
     const silent = metrics(wide, { reservedRegions: [verticalFold] });
 
     expect(arrangementOf(postureOf(silent, null), thread)).toEqual({
-      kind: "context",
+      kind: "output",
       first: { x: 0, y: 0, width: 455.5, height: 669 },
       second: { x: 495.5, y: 0, width: 455.5, height: 669 },
     });
@@ -63,12 +63,37 @@ describe("postureOf", () => {
     expect(postureOf(noHinge, null).kind).toBe("unfolded");
   });
 
-  test("with no fold reported, a regular window 600pt wide splits down the middle", () => {
-    expect(postureOf(metrics(tall, { hasHinge: true }), open)).toEqual({
+  test("with no fold reported, a wide regular window splits down the middle, side by side", () => {
+    expect(postureOf(metrics(wide, { hasHinge: true }), open)).toEqual({
       kind: "unfolded",
-      first: { x: 0, y: 0, width: 335, height: 951 },
-      second: { x: 335, y: 0, width: 334, height: 951 },
-      division: { x: 335, y: 0, width: 0, height: 951 },
+      first: { x: 0, y: 0, width: 476, height: 669 },
+      second: { x: 476, y: 0, width: 475, height: 669 },
+      division: { x: 476, y: 0, width: 0, height: 669 },
+    });
+  });
+
+  test("a tall one stacks, the first pane ending where the crease runs across (MR-3b)", () => {
+    // The Duo simulator's open inner display held tall, as it reported it (ENG-1657).
+    const reported = metrics(tall, {
+      hasHinge: true,
+      safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
+      reservedRegions: [{ kind: "occlusion", x: 525, y: 0, width: 144, height: 82 }],
+    });
+
+    expect(arrangementOf(postureOf(reported, open), thread)).toEqual({
+      kind: "output",
+      first: { x: 0, y: 0, width: 669, height: 476 },
+      second: { x: 0, y: 476, width: 669, height: 475 },
+    });
+  });
+
+  test("fully open over a lying fold, the thread pane ends at the fold and its Output is below", () => {
+    const flat = metrics(tall, { hasHinge: true, reservedRegions: [horizontalFold] });
+
+    expect(arrangementOf(postureOf(flat, open), thread)).toEqual({
+      kind: "output",
+      first: { x: 0, y: 0, width: 669, height: 455.5 },
+      second: { x: 0, y: 495.5, width: 669, height: 455.5 },
     });
   });
 
