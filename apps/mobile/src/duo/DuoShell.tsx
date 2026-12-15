@@ -29,11 +29,10 @@ import { OutputPane, type OutputTab } from "../constellation/output/OutputPane.t
 import { type Arrangement, arrangementOf, composerMinHeight, stacked } from "./arrangement.ts";
 import { ContextPane } from "./ContextPane.tsx";
 import { Monitor } from "./Monitor.tsx";
-import type { Posture, Rect } from "./posture.ts";
-import { edgeInsets } from "./edges.ts";
+import { paneInsets, type Posture, type Rect } from "./posture.ts";
 import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
-import { usePosture } from "./usePosture.ts";
+import { OcclusionsContext, usePosture } from "./usePosture.ts";
 
 /** What the thread route takes from the Duo; all absent with one pane. */
 export interface DuoThread {
@@ -97,6 +96,13 @@ const SecondHalf = ({ rect, children }: { readonly rect: Rect; readonly children
 };
 
 const HIDDEN: ViewStyle = { display: "none" };
+
+const windowRect = (window: { readonly width: number; readonly height: number }): Rect => ({
+  x: 0,
+  y: 0,
+  width: window.width,
+  height: window.height,
+});
 
 /** Where the screen on top stands when it shares the window with a second half. */
 const primaryRect = (arrangement: Arrangement): Rect | null =>
@@ -169,6 +175,7 @@ const Arranged = ({
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const focus = useFocus();
+  const occlusions = useContext(OcclusionsContext);
   const { top } = navigation;
   const arrangement = arrangementOf(posture, top);
   const session = top.screen === "thread" ? `${top.hostId}/${top.sessionId}` : null;
@@ -204,7 +211,7 @@ const Arranged = ({
       <View style={[styles.fill, primaryStyle(arrangement)]}>
         {/* A half sees only the insets of the window edges it touches, not the other half's cutout. */}
         <SafeAreaInsetsContext.Provider
-          value={primary === null ? insets : edgeInsets(primary, window, insets)}
+          value={paneInsets(primary ?? windowRect(window), window, insets, occlusions)}
         >
           <DuoThreadContext.Provider value={thread}>{children}</DuoThreadContext.Provider>
         </SafeAreaInsetsContext.Provider>
@@ -271,13 +278,15 @@ const Arranged = ({
 
 export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
   const styles = useStyles();
-  const { posture, ready, observe } = usePosture();
+  const { posture, ready, occlusions, observe } = usePosture();
 
   // The first screen waits (up to 1 s) for the window's metrics, so a Duo opens unfolded.
   return (
     <View style={styles.fill}>
       <LayoutMetricsObserver onChange={observe} />
-      {ready ? <Arranged posture={posture}>{children}</Arranged> : null}
+      <OcclusionsContext.Provider value={occlusions}>
+        {ready ? <Arranged posture={posture}>{children}</Arranged> : null}
+      </OcclusionsContext.Provider>
     </View>
   );
 };

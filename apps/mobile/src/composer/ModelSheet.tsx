@@ -19,7 +19,8 @@ const Section = ({ title, children }: { readonly title: string; readonly childre
   </>
 );
 
-const Option = ({
+/** One choice in a sheet's well: its title, a line of detail, and a check when on. */
+export const SheetOption = ({
   title,
   detail,
   on,
@@ -126,9 +127,14 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
     <InstrumentSheet open={input.open} onClose={close} detents={["medium", "large"]}>
       <SheetHeader title={input.label} onClose={close} />
       <Section title="Harness">
-        <Option title={harnessName(input.harness)} detail={null} on onPress={() => undefined} />
+        <SheetOption
+          title={harnessName(input.harness)}
+          detail={null}
+          on
+          onPress={() => undefined}
+        />
         {input.forkTo.map((option) => (
-          <Option
+          <SheetOption
             key={option.kind}
             title={option.name}
             detail={input.harnessPick === "fork" ? `Fork on ${option.name}` : null}
@@ -144,7 +150,7 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
           </Text>
         ) : (
           input.models.map((model) => (
-            <Option
+            <SheetOption
               key={model.id}
               title={model.name}
               detail={model.description}
@@ -163,17 +169,20 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
           <Efforts input={input} model={input.model} />
         </Section>
       )}
-      <Section title="Permissions">
-        {input.permissions.map((option) => (
-          <Option
-            key={option.mode}
-            title={option.label}
-            detail={option.detail}
-            on={option.mode === input.permission}
-            onPress={() => input.pickPermission(option.mode)}
-          />
-        ))}
-      </Section>
+      {/* A new session's permission mode has its own chip (MR-4a), so its sheet leaves it out. */}
+      {input.permissions.length === 0 ? null : (
+        <Section title="Permissions">
+          {input.permissions.map((option) => (
+            <SheetOption
+              key={option.mode}
+              title={option.label}
+              detail={option.detail}
+              on={option.mode === input.permission}
+              onPress={() => input.pickPermission(option.mode)}
+            />
+          ))}
+        </Section>
+      )}
     </InstrumentSheet>
   );
 };

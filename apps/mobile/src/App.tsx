@@ -3,14 +3,13 @@
  * HostConnection each), push, the sheets and the Duo's arrangement, in the chosen theme.
  */
 import { Schema } from "effect";
-import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { type ReactNode, useEffect, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Settings, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { LaunchRoute, launchHrefs } from "./navigation/href.ts";
-import { openRoute } from "./navigation/navigation.ts";
+import { LaunchRoute } from "./navigation/href.ts";
+import { openLaunchRoute, openRoute } from "./navigation/navigation.ts";
 import { DuoShell } from "./duo/DuoShell.tsx";
 import { FollowedHostsProvider } from "./home/feed/useFollowedHosts.ts";
 import { SharedProvider, useShared } from "./shared/SharedProvider.tsx";
@@ -79,7 +78,7 @@ const useLaunchRoute = () => {
 
     if (!Schema.is(LaunchRoute)(route)) return;
 
-    for (const href of launchHrefs(route)) router.navigate(href);
+    openLaunchRoute(route);
   }, []);
 };
 
@@ -186,7 +185,8 @@ export const App = ({ children }: { readonly children: ReactNode }) => {
     <ThemeProvider>
       <GestureHandlerRootView style={rootStyles.root}>
         <SafeAreaProvider>
-          <StatusBar style="light" />
+          {/* "auto" follows the app's appearance, which ThemeProvider sets when a theme is held. */}
+          <StatusBar style="auto" />
           <HostsProvider>
             <RelayProvider>
               <AccountsProvider>

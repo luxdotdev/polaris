@@ -53,7 +53,15 @@ if (__DEV__)
     launched("polarisDevVisuals", Schema.Literals(["loan", "revised", "probe"])) ?? "all"
   );
 
-const MOONLIT = THEME === "moonlit" || launched("polarisDevTheme", ThemeName) === "moonlit";
+/** The theme toggle steps through every theme. */
+const NEXT_THEME: Readonly<Record<ThemeName, ThemeName>> = {
+  midnight: "moonlit",
+  moonlit: "light",
+  light: "midnight",
+};
+
+const LAUNCH_THEME: ThemeName =
+  launched("polarisDevTheme", ThemeName) ?? (THEME === "moonlit" ? "moonlit" : "midnight");
 
 /** Plays the launched state: the Host drops, then a message goes into it, or its answer is lost. */
 const useScript = (host: GalleryHost | null, setOffline: (offline: boolean) => void) =>
@@ -163,7 +171,7 @@ export const ThreadGallery = () => {
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(MOONLIT ? "moonlit" : "midnight");
+    setTheme(LAUNCH_THEME);
   }, []);
   useEffect(() => {
     host?.setLive(!offline);
@@ -190,11 +198,7 @@ export const ThreadGallery = () => {
         <Toggle label="320" on={narrow} onPress={() => setNarrow(!narrow)} />
         <Toggle label="Offline" on={offline} onPress={() => setOffline(!offline)} />
         <Toggle label="Drop" on={false} onPress={() => host?.dropNextAnswer()} />
-        <Toggle
-          label={name}
-          on={false}
-          onPress={() => setTheme(name === "midnight" ? "moonlit" : "midnight")}
-        />
+        <Toggle label={name} on={false} onPress={() => setTheme(NEXT_THEME[name])} />
       </View>
       <View style={{ flex: 1, width: narrow ? 320 : "100%", alignSelf: "center" }}>
         {host === null ? null : (

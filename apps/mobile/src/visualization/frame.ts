@@ -5,8 +5,9 @@
 import { FRAME_TOKEN_THEMES, type HostMessage } from "@polaris/visualization";
 import type { ThemeName } from "../theme/index.ts";
 
-/** Both phone themes are dark. */
-export const FRAME_SCHEME = "dark";
+/** The frame's color-scheme for the app's theme. */
+export const frameScheme = (theme: ThemeName): "light" | "dark" =>
+  theme === "light" ? "light" : "dark";
 
 /** The kit's tokens for the app's theme, from V9's table (DESIGN.md, Visualizations → the kit). */
 export const frameTokens = (theme: ThemeName) => FRAME_TOKEN_THEMES[theme];

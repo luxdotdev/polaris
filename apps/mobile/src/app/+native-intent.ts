@@ -12,6 +12,8 @@ export const redirectSystemPath = ({
   const intent = intentOf(path, initial);
 
   if (intent.kind === "path") return intent.path;
+
+  if (intent.kind === "stay") return null;
   // Opened here, so whatever was over Sessions closes first; the router has nothing left to do.
   openRoute(intent.route);
 

@@ -30,11 +30,6 @@ import { AskToFix, QueueAccept } from "./actions.tsx";
 import { heroKicker, heroMeta, type QueueItem, riskNote } from "./queue.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
 
-/** MX-K's hero edge and lift, the same in both themes. */
-const HERO_EDGE = "#ffffff1f";
-
-const HERO_SHADOW = "#000000a0";
-
 /** Beyond this many pages the kicker's "3 of 12" carries the place alone. */
 const MAX_DOTS = 7;
 
@@ -300,9 +295,9 @@ const useStyles = themedStyles((c) => ({
     gap: 12,
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
-    shadowColor: HERO_SHADOW,
+    shadowColor: c.floatShadow,
     shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 16 },

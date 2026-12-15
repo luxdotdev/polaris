@@ -23,8 +23,17 @@ test("the Home widget's link opens Sessions: its path at launch, a reset when ru
   expect(intentOf(HOME_LINK, false)).toEqual({ kind: "open", route: { screen: "tabs" } });
 });
 
-test("a link in our scheme that names nothing opens Sessions, not the router's not-found", () => {
-  expect(intentOf("polaris://session/only-a-host", false)).toEqual({ kind: "path", path: "/" });
+test("a link in our scheme that names nothing launches into Sessions, not the router's not-found", () => {
+  expect(intentOf("polaris://session/only-a-host", true)).toEqual({ kind: "path", path: "/" });
+});
+
+test.each([
+  "polaris://dev/theme/moonlit",
+  "polaris://dev/motion/reduced",
+  "polaris://dev/sheet",
+  "polaris://session/only-a-host",
+])("%s with the app running leaves the screen in front where it is", (url) => {
+  expect(intentOf(url, false)).toEqual({ kind: "stay" });
 });
 
 test.each(["polaris:///", "/", "/settings/hosts"])("%s is left to the router", (path) => {

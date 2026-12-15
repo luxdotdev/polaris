@@ -3,7 +3,7 @@
  * pattern (MX-AV) naming the Host, Reconnecting or Offline, or why the Turn can't be found.
  */
 import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { type StateAction, StatePanel } from "../../states/StatePanel.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { BackButton } from "../ReviewView/Back.tsx";
@@ -65,15 +65,15 @@ export const ReviewGateScreen = ({
   readonly onRetry: () => void;
 }) => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
 
+  // Every edge, the loading wells too: nothing sits at the bottom to keep clear of it instead.
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
+    <PaneSafeArea style={styles.screen}>
       <View style={styles.header}>
         {onBack === undefined ? null : <BackButton onPress={onBack} />}
       </View>
       <Panel gate={gate} onRetry={onRetry} />
-    </View>
+    </PaneSafeArea>
   );
 };
 

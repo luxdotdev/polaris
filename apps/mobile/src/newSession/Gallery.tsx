@@ -8,6 +8,8 @@ import {
   HarnessModels,
   type HarnessStatus,
   HostHarnesses,
+  Model,
+  ModelId,
   SessionId,
   Timestamp,
   Workspace,
@@ -205,7 +207,11 @@ const availability = (
   });
 
 const READY = HostHarnesses.make({
-  harnesses: [availability("claude", "ready", "2.1.4"), availability("codex", "ready", "0.9.0")],
+  harnesses: [
+    availability("claude", "ready", "2.1.4"),
+    availability("codex", "ready", "0.9.0"),
+    availability("opencode", "needs-sign-in", "1.2.0"),
+  ],
   checkedAt: "2026-10-29T09:00:00Z",
 });
 
@@ -224,7 +230,7 @@ const api = (state: GalleryState): NewSessionApi => ({
     Promise.resolve(
       HarnessModels.make({
         harness,
-        models: GALLERY_MODELS,
+        models: harness === "codex" ? CODEX_MODELS : GALLERY_MODELS,
         switchesModel: true,
         backgroundsCommands: false,
         runsShellCommands: true,
@@ -233,6 +239,17 @@ const api = (state: GalleryState): NewSessionApi => ({
     ),
   dispatch: () => Promise.reject(new Error("the gallery starts nothing")),
 });
+
+const CODEX_MODELS = [
+  Model.make({
+    id: ModelId.make("gpt-6.3"),
+    name: "GPT-6.3",
+    description: null,
+    efforts: [],
+    defaultEffort: null,
+    isDefault: true,
+  }),
+];
 
 const NO_DRAFTS: DraftStore = { load: () => Promise.resolve(null), save: () => Promise.resolve() };
 

@@ -20,9 +20,6 @@ import { reviewSlot } from "../submissions.ts";
 import { useReviewSubmissions } from "../useSubmissions.ts";
 import { openCriticals, type QueueItem, queueAcceptState } from "./queue.ts";
 
-/** MX-K's outline edge, the same in both themes. */
-const EDGE = "#ffffff1f";
-
 const harnessName = (item: QueueItem): string =>
   harnessEntry(item.row.session.harness)?.name ?? item.row.session.harness;
 
@@ -210,7 +207,7 @@ const useStyles = themedStyles((c) => ({
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: EDGE,
+    borderColor: c.edge,
   },
   off: { opacity: 0.55 },
   pressed: { opacity: 0.7 },

@@ -7,6 +7,7 @@
  */
 import type { Hinge } from "expo-hinge";
 import { Schema } from "effect";
+import { type Edges, edgeInsets } from "./edges.ts";
 
 export interface Rect {
   readonly x: number;
@@ -168,48 +169,77 @@ export const DevPosture = Schema.Literals(["unfolded", "halfFolded"]);
 
 export type DevPosture = typeof DevPosture.Type;
 
-/** The metrics and hinge a Duo would give at this window size, folded across the middle. */
-export const devReport = (
+/**
+ * The posture a development build forces at this window size: two halves side by side, or a top
+ * and a bottom half, whatever the width, so a narrow simulator shows them too.
+ */
+export const devPosture = (
   posture: DevPosture,
   size: { readonly width: number; readonly height: number }
-): { readonly metrics: LayoutMetrics; readonly hinge: Hinge } => {
-  const base = {
-    ...size,
-    hasHinge: true,
-    horizontalSizeClass: "regular",
-    verticalBarEdge: "none",
-    safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
-  } as const;
+): Posture => {
+  if (posture === "unfolded") {
+    const middle = Math.round(size.width / 2);
 
-  return posture === "unfolded"
-    ? {
-        metrics: {
-          ...base,
-          reservedRegions: [
-            {
-              kind: "division",
-              x: Math.round(size.width / 2),
-              y: 0,
-              width: 0,
-              height: size.height,
-            },
-          ],
-        },
-        hinge: { status: "fullyOpen", angle: 180 },
-      }
-    : {
-        metrics: {
-          ...base,
-          reservedRegions: [
-            {
-              kind: "division",
-              x: 0,
-              y: Math.round(size.height / 2),
-              width: size.width,
-              height: 0,
-            },
-          ],
-        },
-        hinge: { status: "partiallyOpen", angle: 110 },
-      };
+    return {
+      kind: "unfolded",
+      first: { x: 0, y: 0, width: middle, height: size.height },
+      second: { x: middle, y: 0, width: size.width - middle, height: size.height },
+      division: { x: middle, y: 0, width: 0, height: size.height },
+    };
+  }
+
+  const middle = Math.round(size.height / 2);
+
+  return {
+    kind: "halfFolded",
+    top: { x: 0, y: 0, width: size.width, height: middle },
+    bottom: { x: 0, y: middle, width: size.width, height: size.height - middle },
+    division: { x: 0, y: middle, width: size.width, height: 0 },
+  };
 };
+
+/** The sensor housings and other occlusions the window reports. */
+export const occlusionsOf = (metrics: LayoutMetrics | null): ReadonlyArray<Rect> =>
+  (metrics?.reservedRegions ?? [])
+    .filter((region) => region.kind === "occlusion")
+    .map(({ x, y, width, height }) => ({ x, y, width, height }));
+
+/** Under half a point of overlap is rounding, not an occlusion. */
+const SLIVER = 0.5;
+
+const clearOf = (rect: Rect, edges: Edges, occlusion: Rect): Edges => {
+  const left = Math.max(rect.x + edges.left, occlusion.x);
+  const right = Math.min(rect.x + rect.width - edges.right, occlusion.x + occlusion.width);
+  const top = Math.max(rect.y + edges.top, occlusion.y);
+  const bottom = Math.min(rect.y + rect.height - edges.bottom, occlusion.y + occlusion.height);
+
+  if (right - left <= SLIVER || bottom - top <= SLIVER) return edges;
+
+  // Grow the one edge that clears the overlap for the least area lost.
+  const grow = [
+    { edge: "top", by: bottom - rect.y, across: rect.width },
+    { edge: "bottom", by: rect.y + rect.height - top, across: rect.width },
+    { edge: "left", by: right - rect.x, across: rect.height },
+    { edge: "right", by: rect.x + rect.width - left, across: rect.height },
+  ] as const;
+
+  const lost = (g: (typeof grow)[number]) => (g.by - edges[g.edge]) * g.across;
+  const least = grow.reduce((a, b) => (lost(b) < lost(a) ? b : a));
+
+  return { ...edges, [least.edge]: Math.ceil(least.by) };
+};
+
+/**
+ * The insets a pane keeps clear of: the window's safe area on the edges it touches, grown past
+ * any occlusion still inside it (the safe area doesn't always cover a rotated sensor housing).
+ */
+export const paneInsets = (
+  rect: Rect,
+  window: { readonly width: number; readonly height: number },
+  insets: Edges,
+  occlusions: ReadonlyArray<Rect>
+): Edges =>
+  occlusions.reduce(
+    (edges, occlusion) => clearOf(rect, edges, occlusion),
+    edgeInsets(rect, window, insets)
+  );

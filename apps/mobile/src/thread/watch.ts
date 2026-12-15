@@ -50,7 +50,6 @@ const messageRows = (entry: TurnEntry): ReadonlyArray<ThreadRow> => {
             itemId: item.id,
             text,
             turn: null,
-            receipt: null,
           },
         ];
   });

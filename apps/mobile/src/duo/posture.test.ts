@@ -4,10 +4,12 @@ import type { Hinge } from "expo-hinge";
 import type { Route } from "../navigation/route.ts";
 import { arrangementOf } from "./arrangement.ts";
 import {
-  devReport,
-  type LayoutMetrics,
-  postureOf,
   decodeMetrics,
+  devPosture,
+  type LayoutMetrics,
+  occlusionsOf,
+  paneInsets,
+  postureOf,
   type ReservedRegion,
 } from "./posture.ts";
 
@@ -61,6 +63,11 @@ describe("postureOf", () => {
     const noHinge = metrics(wide, { hasHinge: false, reservedRegions: [verticalFold] });
 
     expect(postureOf(noHinge, null).kind).toBe("unfolded");
+  });
+
+  test("a regular window exactly 600pt wide is two panes, and 599pt is one", () => {
+    expect(postureOf(metrics({ width: 600, height: 900 }), open).kind).toBe("unfolded");
+    expect(postureOf(metrics({ width: 599, height: 900 }), open).kind).toBe("folded");
   });
 
   test("with no fold reported, a wide regular window splits down the middle, side by side", () => {
@@ -161,11 +168,9 @@ describe("decodeMetrics", () => {
   });
 });
 
-describe("devReport", () => {
+describe("devPosture", () => {
   test("unfolded splits the window into two halves side by side", () => {
-    const dev = devReport("unfolded", wide);
-
-    expect(postureOf(dev.metrics, dev.hinge)).toEqual({
+    expect(devPosture("unfolded", wide)).toEqual({
       kind: "unfolded",
       first: { x: 0, y: 0, width: 476, height: 669 },
       second: { x: 476, y: 0, width: 475, height: 669 },
@@ -173,9 +178,99 @@ describe("devReport", () => {
     });
   });
 
-  test("half-folded splits it into a top and a bottom half", () => {
-    const dev = devReport("halfFolded", tall);
+  test("unfolded on a narrow 402pt simulator still gives two halves", () => {
+    expect(devPosture("unfolded", cover)).toEqual({
+      kind: "unfolded",
+      first: { x: 0, y: 0, width: 201, height: 874 },
+      second: { x: 201, y: 0, width: 201, height: 874 },
+      division: { x: 201, y: 0, width: 0, height: 874 },
+    });
+  });
 
-    expect(postureOf(dev.metrics, dev.hinge).kind).toBe("halfFolded");
+  test("half-folded splits it into a top and a bottom half, the thread on the laptop", () => {
+    expect(arrangementOf(devPosture("halfFolded", cover), thread)).toEqual({
+      kind: "laptop",
+      bottom: { x: 0, y: 437, width: 402, height: 437 },
+      division: { x: 0, y: 437, width: 402, height: 0 },
+    });
+  });
+});
+
+// Reports the iPhone Duo simulator gave (P0's posture log), in window points.
+const inner = { width: 951, height: 669 };
+
+const innerInsets = { top: 0, bottom: 34, left: 0, right: 84 };
+
+describe("paneInsets", () => {
+  test("a sensor housing the safe area leaves uncovered grows the nearest edge past it", () => {
+    const housing = { x: 827, y: 585, width: 124, height: 84 };
+    const second = { x: 476, y: 0, width: 475, height: 669 };
+
+    expect(paneInsets(second, inner, innerInsets, [housing])).toEqual({
+      top: 0,
+      right: 84,
+      bottom: 84,
+      left: 0,
+    });
+  });
+
+  test("a housing inside the safe area changes nothing", () => {
+    const housing = { x: 867, y: 0, width: 84, height: 124 };
+    const second = { x: 476, y: 0, width: 475, height: 669 };
+
+    expect(paneInsets(second, inner, innerInsets, [housing])).toEqual({
+      top: 0,
+      right: 84,
+      bottom: 34,
+      left: 0,
+    });
+  });
+
+  test("a pane away from the housing keeps only its own edges", () => {
+    const housing = { x: 827, y: 585, width: 124, height: 84 };
+    const first = { x: 0, y: 0, width: 476, height: 669 };
+
+    expect(paneInsets(first, inner, innerInsets, [housing])).toEqual({
+      top: 0,
+      right: 0,
+      bottom: 34,
+      left: 0,
+    });
+  });
+
+  test("the portrait housing below the top inset pads the top", () => {
+    const tallInsets = { top: 82, bottom: 34, left: 0, right: 0 };
+    const housing = { x: 585, y: 0, width: 84, height: 124 };
+    const window = { x: 0, y: 0, width: 669, height: 951 };
+
+    expect(paneInsets(window, tall, tallInsets, [housing]).top).toBe(124);
+  });
+
+  test("the left-bar cover in landscape: the housing sits inside the left inset", () => {
+    const coverLandscape = { width: 678, height: 466 };
+    const coverInsets = { top: 0, bottom: 34, left: 84, right: 0 };
+
+    const report = metrics(coverLandscape, {
+      horizontalSizeClass: "compact",
+      verticalBarEdge: "left",
+      safeArea: coverInsets,
+      reservedRegions: [
+        { kind: "occlusion", x: 29.33, y: 29.33, width: 37, height: 37 },
+        { kind: "occlusion", x: 0, y: 0, width: 84, height: 82 },
+      ],
+    });
+
+    expect(
+      paneInsets(
+        { x: 0, y: 0, ...coverLandscape },
+        coverLandscape,
+        coverInsets,
+        occlusionsOf(report)
+      )
+    ).toEqual(coverInsets);
+  });
+
+  test("divisions are not occlusions", () => {
+    expect(occlusionsOf(metrics(wide, { reservedRegions: [verticalFold] }))).toEqual([]);
   });
 });

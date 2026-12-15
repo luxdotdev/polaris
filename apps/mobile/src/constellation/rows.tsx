@@ -11,9 +11,6 @@ import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { GateDeps, GroupGlyph, TaskGlyph } from "./glyphs.tsx";
 import type { GroupRow, SecondLine, TaskRow, Tone } from "./model.ts";
 
-/** DESIGN.md, Rail glyphs: rail lines are white at ~14%. */
-const RAIL = "#ffffff24";
-
 const idColour = (colours: MobileColours, tone: Tone): string => {
   const byTone: Readonly<Record<Tone, string>> = {
     "needs-you": colours.needsYouText,
@@ -237,7 +234,7 @@ const useStyles = themedStyles((colours) => ({
     top: 0,
     bottom: 0,
     width: 1.5,
-    backgroundColor: RAIL,
+    backgroundColor: colours.rail,
   },
   railEnd: { bottom: "50%" },
   group: { flexDirection: "row", alignItems: "center", gap: 12, height: 36 },

@@ -20,7 +20,7 @@ import { useReducedMotion, useTheme } from "../theme";
 import { DEFAULT_DETENTS, detentHeights, maxHeight } from "./detents.ts";
 import { useSheetGesture } from "./gesture.ts";
 import type { InstrumentSheetProps } from "./host.tsx";
-import { GRABBER, SCRIM, SHEET_EDGE, sections } from "./layout.tsx";
+import { sections } from "./layout.tsx";
 import { type SheetMotion, useSheetMotion } from "./motion.ts";
 import { type KeyboardFrame, useKeyboard } from "./useKeyboard.ts";
 
@@ -61,6 +61,8 @@ const Grabber = ({ motion, count }: { readonly motion: SheetMotion; readonly cou
     if (next >= 0 && next < count) motion.goTo(next);
   };
 
+  const { colours } = useTheme();
+
   return (
     <View
       style={styles.grabberRow}
@@ -71,7 +73,7 @@ const Grabber = ({ motion, count }: { readonly motion: SheetMotion; readonly cou
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={onAction}
     >
-      <View style={styles.grabber} />
+      <View style={[styles.grabber, { backgroundColor: colours.grabber }]} />
     </View>
   );
 };
@@ -86,7 +88,7 @@ export const SheetFrame = ({
   onDetentChange,
   children,
 }: InstrumentSheetProps) => {
-  const { colours, name } = useTheme();
+  const { colours } = useTheme();
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
@@ -137,7 +139,7 @@ export const SheetFrame = ({
             accessible={false}
             importantForAccessibility="no"
             onPress={onClose}
-            style={[StyleSheet.absoluteFill, { backgroundColor: SCRIM[name] }]}
+            style={[StyleSheet.absoluteFill, { backgroundColor: colours.sheetScrim }]}
           />
         </Animated.View>
       ) : null}
@@ -147,7 +149,12 @@ export const SheetFrame = ({
           onAccessibilityEscape={onClose}
           style={[
             styles.sheet,
-            { height: frameHeight, backgroundColor: colours.panel },
+            {
+              height: frameHeight,
+              backgroundColor: colours.panel,
+              borderColor: colours.sheetEdge,
+              shadowColor: colours.floatShadow,
+            },
             sheetStyle,
           ]}
         >
@@ -196,15 +203,13 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     borderTopWidth: 1,
-    borderColor: SHEET_EDGE,
-    shadowColor: "#000000",
-    shadowOpacity: 0.6,
+    shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: -12 },
   },
   content: { paddingTop: 8, paddingHorizontal: 10, gap: 10 },
   grabberRow: { alignItems: "center", paddingBottom: 4 },
-  grabber: { width: 36, height: 5, borderRadius: 3, backgroundColor: GRABBER },
+  grabber: { width: 36, height: 5, borderRadius: 3 },
   body: { flex: 1, marginHorizontal: -10 },
   bodyContent: { gap: 10, paddingHorizontal: 10 },
 });

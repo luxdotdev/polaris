@@ -33,6 +33,8 @@ import Svg, { Path } from "react-native-svg";
 import { Celestial, sessionCelestial } from "../celestial/index.tsx";
 import { HORIZON_INSET, HorizonScreen } from "../horizon/index.tsx";
 import { constellationMenu, type MenuAction, sessionMenu, useMenuActions } from "../menus/index.ts";
+import { inviteRows, sharedGroups } from "../shared/invites.ts";
+import { useShared } from "../shared/SharedProvider.tsx";
 import { SharedWithYou } from "../shared/SharedWithYou.tsx";
 import { themedStyles, useReducedMotion, useTheme } from "../theme/index.ts";
 import { useHomeHosts } from "./feed/useHomeHosts.ts";
@@ -45,7 +47,7 @@ import {
   pageIndex,
 } from "./model/hero.ts";
 import { buildHome, type HomeRow, type SessionRow as Row, unreachableOf } from "./model/home.ts";
-import { searchHome } from "./model/search.ts";
+import { matcherOf, searchHome, searchShared, workspaceOfRow } from "./model/search.ts";
 import {
   constellationsOnScreen,
   type HomeSection,
@@ -70,11 +72,6 @@ export interface HomeActions {
   readonly link: () => void;
 }
 
-/** MX-C's hero edge and lift, the same in both themes. */
-const HERO_EDGE = "#ffffff1f";
-
-const HERO_SHADOW = "#000000a0";
-
 /** Beyond this many pages the kicker's "3 of 12" carries the place alone. */
 const MAX_DOTS = 7;
 
@@ -95,9 +92,9 @@ const useStyles = themedStyles((c) => ({
     gap: 10,
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
-    shadowColor: HERO_SHADOW,
+    shadowColor: c.floatShadow,
     shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 16 },
@@ -454,7 +451,23 @@ export const HomeScreen = ({
   const inbox = useInbox();
 
   const all = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
-  const { home, noMatches } = useMemo(() => searchHome(all, search), [all, search]);
+  const shared = useShared();
+  const matches = useMemo(() => matcherOf(search), [search]);
+
+  const { home, noMatches } = useMemo(
+    () =>
+      searchHome(all, search, {
+        workspaceOf: workspaceOfRow(shownHosts),
+        // Offline or not, a shared row counts: only whether the query keeps it matters here.
+        sharedMatches: searchShared(
+          inviteRows(shared.accounts, shared.invites),
+          sharedGroups(shared.accepted, shared.accounts, () => false),
+          matches
+        ).count,
+      }),
+    [all, search, shownHosts, shared, matches]
+  );
+
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
 
   const hero: HeroActions = {
@@ -521,7 +534,7 @@ export const HomeScreen = ({
               />
             )
           }
-          ListFooterComponent={<SharedWithYou onOpen={actions.openSession} />}
+          ListFooterComponent={<SharedWithYou onOpen={actions.openSession} matches={matches} />}
           renderSectionHeader={({ section }) => <SectionHead section={section} />}
           ItemSeparatorComponent={Gap}
           renderItem={({ item }) => (

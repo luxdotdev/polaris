@@ -1,7 +1,7 @@
 /**
  * The thread as flat rows for a virtualized list (MX-E): every Turn in order, its prompt,
  * replies and numbered tool steps; finished calls in a row fold into a run until opened
- * (`steps.ts`), and a finished Turn ends on its receipt. A Turn's rows are cached on its
+ * (`steps.ts`); a stopped or failed Turn ends on that word. A Turn's rows are cached on its
  * entry, so text streaming into the latest Turn rebuilds only that Turn's rows.
  */
 import type {
@@ -19,7 +19,7 @@ import { compactionLine } from "./idleCompaction.ts";
 import { elapsed } from "./labels.ts";
 import type { OutgoingSteer } from "./outbox.ts";
 import type { OutgoingSend } from "./sends.ts";
-import { runKind, runSummary, toolLabel } from "./steps.ts";
+import { runKind, runSummary, toolLabel, toolParts } from "./steps.ts";
 import { reportsLine, type SubagentLine, subagentLine } from "./subagents.ts";
 import { type Visualization, visualizationOf } from "../visualization/model.ts";
 import { turnGroups } from "./turnGroups.ts";
@@ -32,7 +32,7 @@ export interface TurnFacts {
   readonly number: number;
   /** When the Turn started (ISO). */
   readonly startedAt: string;
-  /** "4 files · 2 commands · 1m 41s"; empty when there is nothing to say. */
+  /** "4 files · 2 commands · 1m 41s": heads the Turn's menu only, never a line in the thread. */
   readonly receipt: string;
   /** Every reply as Markdown, a blank line apart: what Copy puts on the pasteboard. */
   readonly output: string;
@@ -97,16 +97,14 @@ export type ThreadRow = RowBase &
         readonly text: string;
         /** Its finished Turn, for the long-press menu; null while the Turn works. */
         readonly turn: TurnFacts | null;
-        /** The receipt line under it: only on a finished Turn's last reply, its summary. */
-        readonly receipt: string | null;
       }
-    /** A finished Turn's receipt where it has no reply to sit under. */
-    | { readonly kind: "receipt"; readonly text: string; readonly turn: TurnFacts }
     | {
         readonly kind: "step";
         /** Two digits, counted within its Turn: "01". */
         readonly index: string;
         readonly label: string;
+        /** The label's verb ("Read", "Ran"), drawn apart from what it touched. */
+        readonly verb: string;
         readonly detail: string;
         readonly tone: StepTone;
         /** Files it touched, to mark the one a Critical finding is in. */
@@ -169,6 +167,7 @@ const fileStep = (item: Extract<TurnItem, { _tag: "FileChange" }>): Step => {
   return {
     kind: "step",
     label,
+    verb: only === undefined ? label : label.slice(0, label.indexOf(" ")),
     detail: failedDetail(item.status),
     tone: toneOf(item.status),
     paths,
@@ -185,6 +184,7 @@ const failedDetail = (status: "running" | "completed" | "failed" | "declined") =
 const commandStep = (item: Extract<TurnItem, { _tag: "CommandExecution" }>): Step => ({
   kind: "step",
   label: firstLine(item.command),
+  verb: item.status === "running" ? "Running" : "Ran",
   detail:
     item.status === "failed" && item.exitCode !== null
       ? `exit ${item.exitCode}`
@@ -196,6 +196,7 @@ const commandStep = (item: Extract<TurnItem, { _tag: "CommandExecution" }>): Ste
 const toolStep = (item: Extract<TurnItem, { _tag: "ToolCall" }>): Step => ({
   kind: "step",
   label: toolLabel(item),
+  verb: toolParts(item).verb,
   detail: failedDetail(item.status),
   tone: toneOf(item.status),
   paths: [],
@@ -207,6 +208,7 @@ const planStep = (item: Extract<TurnItem, { _tag: "Plan" }>): Step => {
   return {
     kind: "step",
     label: "Updated the plan",
+    verb: "Updated the plan",
     detail: item.steps.length === 0 ? "" : `${done} of ${item.steps.length}`,
     tone: done === item.steps.length ? "done" : "active",
     paths: [],
@@ -394,7 +396,7 @@ const openRows = (
 
     rows.push(
       piece.row === "reply"
-        ? { kind: "reply", key, turnId: turn.id, itemId: id, text, turn: null, receipt: null }
+        ? { kind: "reply", key, turnId: turn.id, itemId: id, text, turn: null }
         : { kind: piece.row, key, turnId: turn.id, text }
     );
   };
@@ -490,40 +492,24 @@ const factsOf = (
   output: rows.flatMap((row) => (row.kind === "reply" ? [row.text.trim()] : [])).join("\n\n"),
 });
 
-/** The group's last rows: every reply carries its facts, and the receipt ends them. */
+/**
+ * The group's last rows: every reply carries its facts; a Turn that was stopped or failed ends on
+ * that word, as the Desktop App's does. A completed Turn ends on its last item (ENG-1660).
+ */
 const endWith = (
   last: TurnEntry,
   rows: ReadonlyArray<ThreadRow>,
   turn: TurnFacts
-): ReadonlyArray<ThreadRow> => {
-  // The receipt ends the group: under its last reply only when nothing follows that reply.
-  const summary = rows.at(-1)?.kind === "reply" ? rows.length - 1 : -1;
-
-  const out: Array<ThreadRow> = rows.map((row, index) =>
-    row.kind === "reply"
-      ? { ...row, turn, receipt: index === summary && turn.receipt !== "" ? turn.receipt : null }
-      : row
-  );
-
-  if (summary !== -1 || turn.receipt === "") return out;
-
-  return [
-    ...out,
-    {
-      kind: "receipt",
-      key: `${last.turn.id}:receipt`,
-      turnId: last.turn.id,
-      text: turn.receipt,
-      turn,
-    },
-  ];
-};
+): ReadonlyArray<ThreadRow> => [
+  ...rows.map((row) => (row.kind === "reply" ? { ...row, turn } : row)),
+  ...boundary(last, true),
+];
 
 /**
  * A finished group of Turns (`turnGroups.ts`), each member's rows: replies carry the group's facts
- * for the Turn menu, and only the last member ends on the receipt.
+ * for the Turn menu, and only the last member says how the group ended.
  */
-const withReceipt = (
+const withEnding = (
   members: ReadonlyArray<TurnEntry>,
   rowsOf: ReadonlyArray<ReadonlyArray<ThreadRow>>
 ): ReadonlyArray<ReadonlyArray<ThreadRow>> => {
@@ -532,7 +518,7 @@ const withReceipt = (
 
   if (opening === undefined || last === undefined) return rowsOf;
 
-  // A working tail holds back the facts, menu and receipt; earlier endings still show.
+  // A working tail holds back the facts and menu; earlier endings still show.
   if (last.turn.status === "working")
     return rowsOf.map((rows, n) =>
       n === rowsOf.length - 1 ? rows : [...rows, ...boundary(members[n])]
@@ -547,20 +533,20 @@ const withReceipt = (
     n === rowsOf.length - 1
       ? endWith(last, rows, turn)
       : [
-          ...rows.map((row) => (row.kind === "reply" ? { ...row, turn, receipt: null } : row)),
+          ...rows.map((row) => (row.kind === "reply" ? { ...row, turn } : row)),
           ...boundary(members[n]),
         ]
   );
 };
 
-/** An earlier member that was stopped or failed says so where it ended; the receipt has the last. */
-const boundary = (member: TurnEntry | undefined): ReadonlyArray<ThreadRow> => {
+/** A member that was stopped or failed says so where it ended; `ends` when it closes the group. */
+const boundary = (member: TurnEntry | undefined, ends = false): ReadonlyArray<ThreadRow> => {
   const ending = member === undefined ? null : ENDINGS[member.turn.status];
 
   if (member === undefined || ending === null) return [];
   const { id } = member.turn;
 
-  return [{ kind: "quiet", key: `${id}:ending`, turnId: id, text: ending, ends: false }];
+  return [{ kind: "quiet", key: `${id}:ending`, turnId: id, text: ending, ends }];
 };
 
 export type StepRow = Extract<ThreadRow, { kind: "step" }>;
@@ -573,7 +559,7 @@ const opened = new WeakMap<
   TurnEntry,
   {
     readonly runs: string;
-    /** Its rows before any receipt, for a group to end. */
+    /** Its rows before any ending, for a group to end. */
     readonly bare: ReadonlyArray<ThreadRow>;
     /** Its rows as a Turn of its own. */
     readonly rows: ReadonlyArray<ThreadRow>;
@@ -596,7 +582,7 @@ const cachedOpen = (entry: TurnEntry, expanded: ReadonlySet<string>, inspectFold
 
   // Idle compaction belongs to the Turn before it: no receipt or Turn menu of its own.
   const rows =
-    compactionLine(entry.turn) === null ? (withReceipt([entry], [bare])[0] ?? bare) : bare;
+    compactionLine(entry.turn) === null ? (withEnding([entry], [bare])[0] ?? bare) : bare;
 
   const fresh = { runs, bare, rows };
   opened.set(entry, fresh);
@@ -624,7 +610,7 @@ const cachedGroup = (
   const held = joined.get(opening);
 
   if (held !== undefined && sameRows(held.bare, bare)) return held.rows;
-  const rows = withReceipt(members, bare);
+  const rows = withEnding(members, bare);
   joined.set(opening, { bare, rows });
 
   return rows;
@@ -770,4 +756,11 @@ export const turnHeading = (facts: Pick<TurnFacts, "number" | "startedAt">): str
   return [`Turn ${facts.number}`, clockOf(new Date(facts.startedAt))]
     .filter((part) => part !== null)
     .join(" · ");
+};
+
+/** What a step touched, after its verb: "serve.ts" of "Read serve.ts"; a command is all subject. */
+export const stepSubject = (row: Pick<StepRow, "label" | "verb">): string => {
+  if (row.label === row.verb) return "";
+
+  return row.label.startsWith(`${row.verb} `) ? row.label.slice(row.verb.length + 1) : row.label;
 };
