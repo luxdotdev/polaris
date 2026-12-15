@@ -422,6 +422,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.steer-attachments",
   "session.recall-steer",
   "session.fork",
+  "session.daybreak",
   "session.terminal-handoff",
   "session.terminal-command",
   "workspace.setup",

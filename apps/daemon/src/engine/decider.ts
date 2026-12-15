@@ -8,6 +8,7 @@
  * Everything that moves a Session State goes through the session lifecycle
  * machine (`session.ts`); this module builds its inputs and maps its output.
  */
+import { forkPick, sessionPick } from "./session.model.ts";
 import { basename, join } from "node:path";
 import {
   type Actor,
@@ -22,6 +23,7 @@ import {
   NotGranted,
   DomainEvent,
   isKnownHarness,
+  DAYBREAK_UNAVAILABLE_ON_MODEL,
   NotFound,
   type PermissionMode,
   type RiskSummary,
@@ -103,6 +105,7 @@ export interface DecideContext {
   readonly canSteerAttachments?: boolean;
   /** For SetModel: whether the session's Harness can change Model mid-session. */
   readonly canSwitchModel: boolean;
+  readonly daybreakCheck?: { readonly refusal: string | null } | undefined;
   /** For StopBackgroundTasks: whether the session's Harness can stop its background tasks. */
   readonly canStopBackground: boolean;
   /** For BackgroundCommand: whether the Harness can, and the ids of the commands running now. */
@@ -389,6 +392,10 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
 
   if (Result.isFailure(placed)) return placed.failure;
 
+  const pick = sessionPick(command.harness, command.model, command.daybreak);
+
+  if (Result.isFailure(pick)) return d.reject(pick.failure);
+
   const fields: ConstructorParameters<typeof AgentSession>[0] = {
     starter:
       d.ctx.agentSessionId !== undefined
@@ -404,7 +411,7 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
     worktreeId: placed.success.worktreeId,
     state: "starting",
     permissionMode: command.permissionMode,
-    model: command.model,
+    ...pick.success,
     effort: command.effort,
     serviceTier: command.harness === "codex" ? (command.serviceTier ?? null) : null,
     celestial: pickCelestial(d.model.sessions.values(), {
@@ -464,7 +471,9 @@ const forkSession = (d: Deciding, command: CommandOf<"ForkSession">): Decision =
       if (d.model.worktrees.has(worktreeId)) return d.reject(`a Worktree already exists at ${cwd}`);
     }
 
-    const inherits = parent.session.harness === command.harness;
+    const pick = forkPick(parent.session, command);
+
+    if (Result.isFailure(pick)) return d.reject(pick.failure);
 
     const session = new AgentSession({
       id: command.sessionId,
@@ -476,12 +485,7 @@ const forkSession = (d: Deciding, command: CommandOf<"ForkSession">): Decision =
       state: "dormant",
       permissionMode: parent.session.permissionMode,
       // The Model the Fork asks for, else the parent's for the same Harness.
-      model: command.model ?? (inherits ? parent.session.model : null),
-      effort: command.effort ?? (command.model === null && inherits ? parent.session.effort : null),
-      serviceTier:
-        command.harness === "codex"
-          ? (command.serviceTier ?? (inherits ? parent.session.serviceTier : null))
-          : null,
+      ...pick.success,
       celestial: pickCelestial(d.model.sessions.values(), {
         id: command.sessionId,
         workspaceId: parent.session.workspaceId,
@@ -510,9 +514,20 @@ const setModel = (d: Deciding, command: CommandOf<"SetModel">): Decision =>
     if (command.model !== null && command.model.trim() === "")
       return d.reject("a Model cannot be empty");
 
+    const pick = sessionPick(
+      record.session.harness,
+      command.model,
+      command.daybreak ?? record.session.daybreak
+    );
+
+    if (Result.isFailure(pick)) return d.reject(pick.failure);
+
     return d.lifecycle(record, {
       type: "model.set",
-      model: command.model,
+      ...pick.success,
+      daybreakRefusal: pick.success.daybreak
+        ? (d.ctx.daybreakCheck ?? { refusal: DAYBREAK_UNAVAILABLE_ON_MODEL }).refusal
+        : null,
       effort: command.effort,
       serviceTier: command.serviceTier ?? record.session.serviceTier,
       canSwitchModel: d.ctx.canSwitchModel,
