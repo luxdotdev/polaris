@@ -61,7 +61,8 @@ const NEXT_THEME: Readonly<Record<ThemeName, ThemeName>> = {
 };
 
 const LAUNCH_THEME: ThemeName =
-  launched("polarisDevTheme", ThemeName) ?? (THEME === "moonlit" ? "moonlit" : "midnight");
+  launched("polarisDevTheme", ThemeName) ??
+  (THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
 
 /** Plays the launched state: the Host drops, then a message goes into it, or its answer is lost. */
 const useScript = (host: GalleryHost | null, setOffline: (offline: boolean) => void) =>
