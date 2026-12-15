@@ -85,7 +85,11 @@ describe("postureOf", () => {
 
   test.each([
     ["the compact cover display", metrics(cover, { horizontalSizeClass: "compact" }), open],
-    ["a compact window however wide", metrics(wide, { horizontalSizeClass: "compact" }), open],
+    [
+      "a compact window, even over a fold",
+      metrics(wide, { horizontalSizeClass: "compact", reservedRegions: [verticalFold] }),
+      open,
+    ],
     ["a regular window under 600pt", metrics({ width: 599, height: 900 }), null],
     [
       "600pt less the safe area",
