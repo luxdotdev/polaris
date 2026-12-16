@@ -62,7 +62,7 @@ const harness = () => {
   };
 };
 
-test("a Daemon crash names its Host, its signature and whether crash reports are on", async () => {
+test("a Daemon crash names its Host, its signature and whether telemetry is on", async () => {
   const { toastTitled, disconnect, show } = harness();
 
   try {
@@ -73,7 +73,7 @@ test("a Daemon crash names its Host, its signature and whether crash reports are
         "Polaris restarted it. If you tell us what you were doing, we can fix it sooner."
       )
     ).not.toBeNull();
-    expect(toast.getByText(/7F3A·C21E/i).textContent).toContain("crash reports off");
+    expect(toast.getByText(/7F3A·C21E/i).textContent).toContain("telemetry off");
   } finally {
     disconnect();
   }

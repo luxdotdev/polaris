@@ -21,7 +21,7 @@ export const crashPromptCopy = (prompt: CrashPrompt) => ({
     prompt.process === "daemon"
       ? "Polaris restarted it. If you tell us what you were doing, we can fix it sooner."
       : "If you tell us what you were doing, we can fix it sooner.",
-  kicker: `crash ${formatCrashSignature(prompt.signature)} · crash reports ${prompt.crashReports ? "on" : "off"}`,
+  kicker: `crash ${formatCrashSignature(prompt.signature)} · telemetry ${prompt.crashReports ? "on" : "off"}`,
 });
 
 export const showCrashPrompt = (
