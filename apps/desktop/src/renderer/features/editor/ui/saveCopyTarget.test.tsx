@@ -61,6 +61,7 @@ test("⇧⌘S and the palette save the shown file, never one hidden under a log"
   expect(bridge.sent("files.saveCopy")).toEqual([]);
 
   act(() => closeLogTab("pi", WORKSPACE, logTabId(SCOPE)));
+  await waitFor(() => expect(commands.enabled("editor.saveCopy")).toBe(true));
   act(() => void commands.handleKey(SAVE_COPY));
   await waitFor(() =>
     expect(bridge.sent("files.saveCopy").map((input) => input.path)).toEqual([FILE])

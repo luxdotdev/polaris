@@ -98,6 +98,9 @@ const INPUT = {
   suggestedName: "trace-export.parquet",
 };
 
+/** The toast holding `text`; Sonner may still be unmounting another file's toast. */
+const toastOf = (text: string) => screen.getByText(text).closest('[data-slot="toast"]');
+
 /** Sonner unmounts a dismissed toast after its exit; waitFor's polling starves that timer. */
 const gone = async (text: string) => {
   for (let i = 0; i < 100 && screen.queryByText(text) !== null; i++)
@@ -129,11 +132,11 @@ describe("transfer toasts", () => {
     const bar = screen.getByRole("progressbar", { name: "Saving trace-export.parquet" });
 
     expect(bar.getAttribute("aria-valuenow")).toBe("23");
-    const toast = screen.getByRole("status");
+    const toast = toastOf("Saving trace-export.parquet");
 
     push(event({ bytesDone: 90 * MB }));
     expect(await screen.findByText("From Pi Lab · 90 of 180 MB")).not.toBeNull();
-    expect(screen.getByRole("status")).toBe(toast);
+    expect(toastOf("From Pi Lab · 90 of 180 MB")).toBe(toast);
 
     push(event({ state: "saved", bytesDone: 180 * MB, localPath: "/Users/sam/Downloads/x" }));
     expect(await screen.findByText("Saved trace-export.parquet")).not.toBeNull();
@@ -234,7 +237,7 @@ describe("transfer toasts", () => {
     mountApp(null);
 
     expect(await act(() => saveCopy(INPUT))).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/trace-export\.parquet/)).toBeNull();
 
     bridge.refuse("files.saveCopy", {
       code: "SaveUnavailable",
