@@ -43,6 +43,7 @@ describe("effort", () => {
     expect(effortFor(model({ defaultEffort: "high" }), null)).toBe("high");
     expect(effortFor(model(), "low")).toBe("low");
     expect(effortFor(model({ efforts: [] }), "low")).toBeNull();
+    expect(effortFor(model({ efforts: ["low"], defaultEffort: "high" }), null)).toBe("low");
   });
 
   test("a fork onto another harness keeps that harness's defaults", () => {

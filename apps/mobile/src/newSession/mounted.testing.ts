@@ -98,7 +98,7 @@ void mock.module("../theme/index.ts", () => ({
 
 const { useNewSession } = await import("./useNewSession.ts");
 
-const { useStartSheet } = await import("./useStartSheet.ts");
+const { StartChips } = await import("./StartChips.tsx");
 
 const { HarnessChoice } = await import("./HarnessChoice.tsx");
 
@@ -124,6 +124,8 @@ interface Props {
   readonly model?: Model;
   readonly input?: object;
   readonly title?: string;
+  readonly label?: string;
+  readonly harness?: string;
   readonly caption?: string;
   readonly open?: boolean;
   readonly on?: boolean;
@@ -312,12 +314,19 @@ export const open = (input: Screen) =>
       permissionModeStore: memoryStore,
     });
 
-    const sheet = useStartSheet(session.choice, session.permission);
+    const controls = visible(StartChips({ session, wide: false }));
+    const modelChip = controls.find((e) => e.props.harness !== undefined)?.props;
+    const element = controls.find((e) => e.type === ModelSheet);
+
+    const sheet = isValidElement<Parameters<typeof ModelSheet>[0]>(element)
+      ? element.props.input
+      : null;
+
     const chip = PermissionChip(permissionChipProps(session.permission));
     // Last: it has an effect, and a null sheet renders none.
     const modelSheet = sheet === null ? null : ModelSheet({ input: sheet });
 
-    return { session, sheet, chip, modelSheet };
+    return { session, sheet, chip, modelChip, modelSheet };
   });
 
 export type Mounted = ReturnType<typeof open>;
@@ -360,7 +369,7 @@ export const effortPills = (screen: Mounted) => {
       effort: wordsIn(e),
       model: section.props.model,
       selected: e.props.accessibilityState?.selected === true,
-      press: e.props.onPress,
+      press: e.props.disabled === true ? undefined : e.props.onPress,
     }));
 };
 

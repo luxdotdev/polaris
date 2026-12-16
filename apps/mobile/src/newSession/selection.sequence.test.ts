@@ -4,7 +4,7 @@
  * replaced Host API. After every event, Send dispatches what the screen shows; a failure names its seed.
  */
 import { expect, test } from "bun:test";
-import type { HostHarnesses, Model } from "@polaris/protocol";
+import type { HostHarnesses, Model, PermissionMode } from "@polaris/protocol";
 import { modelsFor, rememberModels } from "../composer/modelNames.ts";
 import type { NewSessionApi } from "./api.ts";
 import {
@@ -27,36 +27,24 @@ import {
 } from "./mounted.testing.ts";
 import { PERMISSION_MODES, type SheetHost } from "./model.ts";
 
-/** Sonnet takes three efforts and runs on high; GPT takes two and names no default; the rest none. */
 const SONNET = model("sonnet", "Sonnet 5.5", false, ["low", "medium", "high"], "high");
 
-const GPT = model("gpt", "GPT 6.3", true, ["low", "medium"]);
+const GPT = model("openai/gpt-5.5", "GPT 5.5", true, ["low", "high"]);
+
+const INCONSISTENT = model("quick", "Quick", true, ["low", "medium"], "high");
 
 const LUNA = model("luna", "GPT Luna");
 
-const MODELS = new Map<string, ReadonlyArray<Model>>([
-  ["claude", [OPUS, SONNET]],
-  ["codex", [GPT, LUNA]],
-  ["opencode", []],
-]);
-
-/** Codex's default as another screen was listed it before; this Host no longer lists it. */
-const PREVIOUS = model("previous", "Previous", true, ["high"]);
+const PREVIOUS = model("previous", "Previous", true, ["high"], "high");
 
 /** What an ask answers once its connection is gone: nothing the screen may show or keep. */
 const STALE = model("stale", "Stale", true);
 
-const ALL = [...[...MODELS.values()].flat(), PREVIOUS];
+const ALL = [OPUS, SONNET, GPT, INCONSISTENT, LUNA, PREVIOUS];
 
 const NAMES = ALL.map((m) => m.name);
 
-const PENDING = "Checking models…";
-
-/** The chip's words for a Model id Send carried; null (the default) reads as its name or "Default". */
-const labelsFor = (harness: string, id: string | null): ReadonlyArray<string> =>
-  id === null
-    ? ["Default", ...(MODELS.get(harness) ?? []).filter((m) => m.isDefault).map((m) => m.name)]
-    : ALL.flatMap((m) => (m.id === id ? [m.name] : []));
+const HARNESSES = ["claude", "codex", "opencode"];
 
 /** mulberry32: the same seed gives the same run. */
 const random = (seed: number) => {
@@ -84,9 +72,24 @@ const world = (seed: number) => {
   const pick = <T>(from: ReadonlyArray<T>): T | undefined => from[Math.floor(next() * from.length)];
   const ids = [`seq-${seed}-a`, `seq-${seed}-b`] as const;
 
+  // OpenCode offers variants without a default effort; another Harness can name an unsupported one.
+  const listing = (harness: string): ReadonlyArray<Model> => {
+    if (harness === "claude") return pick([[OPUS, SONNET], [SONNET], []]) ?? [];
+
+    if (harness === "opencode") return pick([[GPT], []]) ?? [];
+
+    return pick([[INCONSISTENT, LUNA], [GPT, LUNA], [LUNA], []]) ?? [];
+  };
+
   // The second Host has no plan mode: its chip never offers Plan.
   const hosts = new Map<string, SheetHost>([
-    [ids[0], host(ids[0])],
+    [
+      ids[0],
+      {
+        ...host(ids[0]),
+        sessions: seed % 2 === 0 ? [] : [ran(ids[0], "codex", null, "2026-12-14T09:00:00Z")],
+      },
+    ],
     [ids[1], { ...host(ids[1]), capabilities: [] }],
   ]);
 
@@ -116,8 +119,10 @@ const world = (seed: number) => {
       if (models === "throw") throw new Error("No connection");
       const asked = epochOf(hostId);
 
+      const rows = listing(harness);
+
       return answered(models, listings, () =>
-        listed(harness, epochOf(hostId) === asked ? (MODELS.get(harness) ?? []) : [STALE])
+        listed(harness, epochOf(hostId) === asked ? rows : [STALE])
       );
     },
   });
@@ -141,7 +146,7 @@ const world = (seed: number) => {
     asked: {
       harness: new Map<string, string>(),
       model: new Map<string, string>(),
-      permission: new Map<string, string>(),
+      permission: new Map<string, PermissionMode>(),
     },
     checkAgains: new Map<string, number>(),
     swapApi: () => {
@@ -161,8 +166,8 @@ const world = (seed: number) => {
       change(hostId, (was) => ({ ...was, connected, state: connected ? "connected" : "offline" }));
     },
     ranOn: (hostId: string) => {
-      const harness = pick([...MODELS.keys()]) ?? "claude";
-      const id = pick([null, ...(MODELS.get(harness) ?? []).map((m) => String(m.id))]) ?? null;
+      const harness = pick(HARNESSES) ?? "claude";
+      const id = pick([null, ...listing(harness).map((m) => String(m.id))]) ?? null;
 
       clock += 1;
       const at = `2026-12-15T10:${String(clock).padStart(2, "0")}:00Z`;
@@ -176,7 +181,9 @@ const world = (seed: number) => {
 };
 
 /** A permission mode by its label on the chip and in its sheet. */
-const MODE_OF = new Map<string | undefined, string>(PERMISSION_MODES.map((p) => [p.label, p.mode]));
+const MODE_OF = new Map<string | undefined, PermissionMode>(
+  PERMISSION_MODES.map((p) => [p.label, p.mode])
+);
 
 const LABEL_OF = new Map<string, string>(PERMISSION_MODES.map((p) => [p.mode, p.label]));
 
@@ -270,7 +277,7 @@ const EVENTS: ReadonlyArray<(w: World, screen: Mounted) => string | null> = [
   },
   (w, screen) => {
     const { session, sheet } = screen.current();
-    const pill = w.pick(effortPills(screen));
+    const pill = w.pick(effortPills(screen).filter((option) => option.press !== undefined));
 
     if (session.host === null || sheet === null || pill?.model === undefined) return null;
     pill.press?.();
@@ -298,12 +305,12 @@ const EVENTS: ReadonlyArray<(w: World, screen: Mounted) => string | null> = [
 /** A retired ask's answer reached the Models kept for other screens. */
 const keptStale = (w: World) =>
   w.ids.some((hostId) =>
-    [...MODELS.keys()].some((harness) => modelsFor(hostId, harness, []).includes(STALE))
+    HARNESSES.some((harness) => modelsFor(hostId, harness, []).includes(STALE))
   );
 
 /** What the card, the chip and the sheet show now, read before Send runs. */
 const shownOn = (screen: Mounted) => {
-  const { session, sheet } = screen.current();
+  const { session, modelChip } = screen.current();
   const selected = cardsOf(session).filter((card) => card.props.selected === true);
   const [card] = selected;
 
@@ -311,8 +318,8 @@ const shownOn = (screen: Mounted) => {
     hostId: session.host?.hostId ?? null,
     why: session.why,
     loaded: session.choice.load.kind === "loaded",
-    harness: sheet?.harness ?? null,
-    label: sheet?.label ?? null,
+    harness: modelChip?.harness ?? null,
+    label: modelChip?.label ?? null,
     selected: selected.map((c) => c.props.option?.kind),
     caption: card?.props.option?.startable === true ? card.props.caption : undefined,
     checked: modelRows(screen, NAMES)
@@ -328,84 +335,52 @@ const shownOn = (screen: Mounted) => {
 
 type Shown = ReturnType<typeof shownOn>;
 
-/** What the screen shows disagreeing with itself or with the taps; empty when it holds together. */
-const showsWrong = (w: World, shown: Shown): ReadonlyArray<string> => {
+/** Compare the entire rendered choice to the command, including the absence of a check or pill. */
+const checkSelection = (w: World, shown: Shown, sent: ReturnType<typeof startedWith>) => {
   const wanted = shown.hostId === null ? undefined : w.asked.harness.get(shown.hostId);
 
-  return [
-    shown.selected.length > 1 ? `two cards selected: ${shown.selected.join(", ")}` : null,
-    shown.selected.some((kind) => kind !== shown.harness)
-      ? `the card is ${shown.selected.join()} but the chip is ${shown.harness}`
-      : null,
-    shown.caption !== undefined && shown.caption !== shown.label
-      ? `the card says ${shown.caption} but the chip says ${shown.label}`
-      : null,
-    shown.label === PENDING && shown.checked.length > 0
-      ? `${shown.checked.join()} is checked while Models are being listed`
-      : null,
-    shown.loaded && wanted !== undefined && shown.harness !== wanted
-      ? `${wanted} was tapped but the chip is ${shown.harness}`
-      : null,
-    shown.stale || shown.label === STALE.name || shown.caption === STALE.name
-      ? "a Models answer from a connection since dropped is shown"
-      : null,
-    shown.efforts.length > 1 ? `two efforts selected: ${shown.efforts.join(", ")}` : null,
-    keptStale(w)
-      ? "a Models answer from a connection since dropped is kept for other screens"
-      : null,
-  ].filter((line) => line !== null);
-};
+  expect(shown.stale || keptStale(w)).toBe(false);
+  expect(shown.label).not.toBe(STALE.name);
+  expect(shown.selected).toEqual(shown.harness === null ? [] : [shown.harness]);
 
-/** What Send dispatched as effort and permission mode disagreeing with the sheet's pill and the chip. */
-const sentAsideWrong = (
-  w: World,
-  shown: Shown,
-  sent: NonNullable<ReturnType<typeof startedWith>>
-) => {
-  const mode = shown.hostId === null ? undefined : w.asked.permission.get(shown.hostId);
-  // With the default Model none is sent: the pill is that Model's own default.
-  const effortShown = sent.model === null ? [] : shown.efforts;
+  if (shown.loaded && wanted !== undefined) expect(shown.harness).toBe(wanted);
 
-  const effortOff =
-    sent.effort === null ? effortShown.length > 0 : effortShown.join() !== sent.effort;
+  if (shown.caption !== undefined) expect(shown.label).toBe(shown.caption);
 
-  return [
-    effortOff
-      ? `sent effort ${sent.effort ?? "none"} on ${sent.model ?? "the default"}, the sheet selected ${shown.efforts.join() || "none"}`
-      : null,
-    shown.permission !== `Permissions: ${LABEL_OF.get(sent.permissionMode)}`
-      ? `sent ${sent.permissionMode}, the chip said ${shown.permission}`
-      : null,
-    mode !== undefined && sent.permissionMode !== mode
-      ? `sent ${sent.permissionMode}, but ${mode} was tapped on this Host`
-      : null,
-  ].filter((line) => line !== null);
-};
+  if (shown.label === "Checking models…") expect(shown.checked).toEqual([]);
 
-/** What Send dispatched disagreeing with what was shown when it was tapped. */
-const sentWrong = (w: World, shown: Shown, sent: ReturnType<typeof startedWith>) => {
-  if (sent === null)
-    return shown.why === null
-      ? ["Send was on, the prompt written, and nothing was dispatched"]
-      : [];
+  if (shown.why !== null) {
+    expect(sent).toBeNull();
 
-  const names = labelsFor(sent.harness, sent.model);
+    return;
+  }
+
+  if (sent === null) throw new Error("Send was on but dispatched nothing");
+  const name = sent.model === null ? null : ALL.find((m) => m.id === sent.model)?.name;
   const tapped = w.asked.model.get(`${shown.hostId}/${sent.harness}`);
+  const mode = shown.hostId === null ? undefined : w.asked.permission.get(shown.hostId);
 
-  return [
-    shown.why !== null ? `Send was off (${shown.why}) yet it dispatched` : null,
-    sent.harness !== shown.harness ? `sent ${sent.harness}, the chip was ${shown.harness}` : null,
-    shown.label === null || !names.includes(shown.label)
-      ? `sent ${sent.model ?? "the default"}, the chip said ${shown.label}`
-      : null,
-    shown.checked.some((name) => name === undefined || !names.includes(name))
-      ? `sent ${sent.model ?? "the default"}, the sheet checked ${shown.checked.join()}`
-      : null,
-    tapped !== undefined && sent.model !== tapped
-      ? `sent ${sent.model ?? "the default"}, but ${tapped} was tapped`
-      : null,
-    ...sentAsideWrong(w, shown, sent),
-  ].filter((line) => line !== null);
+  if (name === undefined) throw new Error(`Unexpected Model: ${sent.model}`);
+
+  if (tapped !== undefined) expect(sent.model).toBe(tapped);
+
+  if (mode !== undefined) expect(sent.permissionMode).toBe(mode);
+
+  expect({
+    harness: shown.harness,
+    caption: shown.caption,
+    chip: shown.label,
+    checked: shown.checked,
+    efforts: shown.efforts,
+    permission: shown.permission,
+  }).toEqual({
+    harness: sent.harness,
+    caption: name ?? "Default",
+    chip: name ?? "Default",
+    checked: name === null ? [] : [name],
+    efforts: sent.effort === null ? [] : [sent.effort],
+    permission: `Permissions: ${LABEL_OF.get(sent.permissionMode)}`,
+  });
 };
 
 /** A fresh probe that no Check again on that Host asked for. */
@@ -418,26 +393,34 @@ const probedWrong = (w: World): ReadonlyArray<string> =>
   });
 
 /** Looks at the screen, then taps Send, and says what disagreed. */
-const look = async (w: World, screen: Mounted): Promise<ReadonlyArray<string>> => {
+const look = async (w: World, screen: Mounted, seen: Set<string>) => {
   if (screen.current().session.draft.text === "") {
     screen.current().session.draft.setText("Fix the relay");
     await flush();
   }
 
-  if (screen.current().sheet?.open === false) screen.current().sheet?.setOpen(true);
+  if (screen.current().sheet?.open === false) screen.current().modelChip?.onPress?.();
   const shown = shownOn(screen);
+
+  if (shown.why === null && shown.label !== null) seen.add(shown.label);
+
+  if (
+    screen.current().session.choice.chosen?.status === "unlisted" &&
+    modelRows(screen, [PREVIOUS.name]).length > 0
+  )
+    seen.add("empty with cache");
   const before = w.fake.started.length;
 
   await screen.current().session.send();
   const sent = w.fake.started.length > before ? startedWith(w.fake.started.at(-1)) : null;
 
-  return [...showsWrong(w, shown), ...sentWrong(w, shown, sent), ...probedWrong(w)];
+  checkSelection(w, shown, sent);
+  expect(probedWrong(w)).toEqual([]);
 };
 
 const STEPS = 40;
 
-/** One run; null when everything held, else the seed, the events so far and what disagreed. */
-const run = async (seed: number): Promise<string | null> => {
+const run = async (seed: number, seen: Set<string>) => {
   const w = world(seed);
   const trace: Array<string> = [];
 
@@ -445,6 +428,7 @@ const run = async (seed: number): Promise<string | null> => {
   if (w.next() < 0.5) rememberModels(w.ids[0], "claude", [OPUS]);
 
   rememberModels(w.ids[0], "codex", [PREVIOUS, LUNA]);
+  rememberModels(w.ids[1], "opencode", [PREVIOUS]);
 
   // Half the runs open on a Host API that is already slow or failing.
   if (w.next() < 0.5) w.mood();
@@ -453,30 +437,26 @@ const run = async (seed: number): Promise<string | null> => {
   for (let step = 0; step < STEPS; step += 1) {
     const did = w.pick(EVENTS)?.(w, screen) ?? null;
 
-    if (did === null) continue;
-    trace.push(did);
+    trace.push(did ?? "wait");
     screen.rerender();
 
     if (w.next() < 0.6) await flush();
-    const wrong = await look(w, screen);
 
-    if (wrong.length > 0) return `seed ${seed}: ${trace.join(" → ")}: ${wrong.join("; ")}`;
+    try {
+      await look(w, screen, seen);
+    } catch (cause) {
+      throw new Error(`seed ${seed}: ${trace.join(" → ")}`, { cause });
+    }
   }
-
-  return null;
 };
 
-/** Each run's seed. To replay a failure, leave only the seed its message names. */
 const SEEDS = Array.from({ length: 60 }, (_, i) => i + 1);
 
 test("across random event orders, Send dispatches the Harness, Model, effort and permission mode the screen shows", async () => {
-  const failures: Array<string> = [];
+  const seen = new Set<string>();
 
-  for (const seed of SEEDS) {
-    const failed = await run(seed);
+  for (const seed of SEEDS) await run(seed, seen);
 
-    if (failed !== null) failures.push(failed);
-  }
-
-  expect(failures).toEqual([]);
+  for (const scenario of ["empty with cache", GPT.name, INCONSISTENT.name])
+    expect([...seen]).toContain(scenario);
 });

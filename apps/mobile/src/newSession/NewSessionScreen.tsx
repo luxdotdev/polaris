@@ -6,9 +6,6 @@
 import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, Text, View } from "react-native";
-import { ModelChip, QuietChip } from "../composer/ControlRow.tsx";
-import { ModelSheet } from "../composer/ModelSheet.tsx";
-import { PermissionChip } from "../composer/PermissionChip.tsx";
 import { BackButton } from "../diff/chrome.tsx";
 import { PaneSafeArea } from "../duo/PaneSafeArea.tsx";
 import { Horizon } from "../horizon";
@@ -16,12 +13,10 @@ import { useKeyboard } from "./useKeyboard.ts";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { Composer } from "../thread/Composer.tsx";
-import { harnessName } from "../thread/labels.ts";
+import { StartChips } from "./StartChips.tsx";
 import { Blocker } from "./Blocker.tsx";
 import { HarnessChoice } from "./HarnessChoice.tsx";
-import { permissionChipProps } from "./permissionChoice.ts";
 import { type NewSession, type NewSessionInput, useNewSession } from "./useNewSession.ts";
-import { useStartSheet } from "./useStartSheet.ts";
 import { CompactTitle, type Where, WhereLine } from "./WhereLine.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
 import { cardColumns } from "./cards.ts";
@@ -33,42 +28,6 @@ export interface NewSessionScreenProps extends NewSessionInput {
 }
 
 const PLACEHOLDER = "Describe the change";
-
-/** The model chip ("Claude Code · Opus 5.5" when wide) and the permission chip beside it. */
-const StartChips = ({
-  session,
-  wide,
-}: {
-  readonly session: NewSession;
-  readonly wide: boolean;
-}) => {
-  const sheet = useStartSheet(session.choice, session.permission);
-
-  if (sheet === null)
-    return (
-      <QuietChip
-        label={
-          session.choice.load.kind === "loading" && session.host !== null
-            ? "Checking…"
-            : "No harness"
-        }
-      />
-    );
-
-  return (
-    <>
-      <ModelChip
-        harness={sheet.harness}
-        celestial={null}
-        label={wide ? `${harnessName(sheet.harness)} · ${sheet.label}` : sheet.label}
-        working={false}
-        onPress={() => sheet.setOpen(true)}
-      />
-      <ModelSheet input={sheet} />
-      <PermissionChip {...permissionChipProps(session.permission)} />
-    </>
-  );
-};
 
 const Heading = ({ where, onPlace }: { readonly where: Where; readonly onPlace: () => void }) => {
   const styles = useStyles();

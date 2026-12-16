@@ -6,13 +6,7 @@ import {
   ModelId,
   type HarnessStatus,
 } from "@polaris/protocol";
-import {
-  defaultHarness,
-  harnessOptions,
-  modelLabel,
-  notReadyHarnesses,
-  shortlist,
-} from "./harness.ts";
+import { defaultHarness, harnessOptions, notReadyHarnesses, shortlist } from "./harness.ts";
 
 const availability = (
   harness: string,
@@ -119,14 +113,6 @@ describe("the model shortlist", () => {
     ];
 
     expect(shortlist("codex", codex).top.map((m) => m.id)).toEqual(["a", "b", "c", "e"]);
-  });
-
-  test("the chip names the picked model, else the default, else 'Default'", () => {
-    const codex = [model("a", "GPT-6.1-Sol", true)];
-
-    expect(modelLabel("codex", codex, model("x", "GPT-6-Luna"))).toBe("GPT-6-Luna");
-    expect(modelLabel("codex", codex, null)).toBe("GPT-6.1-Sol");
-    expect(modelLabel("claude", claude, null)).toBe("Default");
   });
 });
 

@@ -154,9 +154,9 @@ const onListing = (state: Selection, event: Of<"listed"> | Of<"listing-failed">)
   const was = state.listings.get(key);
 
   if (was === undefined || was.request !== event.request) return state;
-  const models = event.type === "listed" && event.models.length > 0 ? event.models : was.models;
-
-  const answered: Listing["status"] = models.length > 0 ? "listed" : "unlisted";
+  const rows = event.type === "listed" ? event.models : [];
+  const models = rows.length > 0 ? rows : was.models;
+  const answered = rows.length > 0 ? "listed" : "unlisted";
   const status = event.type === "listed" ? answered : "failed";
 
   return {

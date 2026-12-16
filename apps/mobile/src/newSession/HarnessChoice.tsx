@@ -31,7 +31,7 @@ export const HarnessChoice = ({
       options={cards}
       chosen={choice.harness}
       columns={columns}
-      labelFor={(kind) => choice.modelOf(kind).label}
+      labelFor={(kind) => choice.modelOf(kind).sheet.label}
       onChoose={choice.setHarness}
     />
   );

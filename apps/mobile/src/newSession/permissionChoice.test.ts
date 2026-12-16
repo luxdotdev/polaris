@@ -72,7 +72,7 @@ const newSession = (harness: Driver = claude, remembered: PermissionModes = {}) 
         sessionId: SessionId.make("s1"),
         target: { hostId: on.hostId, workspaceId: "w1" },
         host: on,
-        choice: { harness: "claude", chosen: { model: null, effort: null } },
+        choice: { harness: "claude", chosen: { command: { model: null, effort: null } } },
         permission: control(),
         prompt: "Fix the relay",
         newWorktree: false,

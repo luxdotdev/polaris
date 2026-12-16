@@ -2,10 +2,10 @@
  * What the screen reads of the selection: a Host's Harness, its cards, and each Harness's Model as
  * its card, the chip, the sheet and Send all show it. Pure; nothing here is kept anywhere else.
  */
-import type { HarnessKind, Model, ReasoningEffort } from "@polaris/protocol";
-import { effortFor } from "../../composer/modelSheet.ts";
+import type { HarnessKind, ModelId, ReasoningEffort } from "@polaris/protocol";
+import type { ModelSheetInput } from "../../composer/useModelSheet.ts";
 import { cardOptions, MODEL_PENDING } from "../cards.ts";
-import { type HarnessOption, modelLabel, shortlist } from "../harness.ts";
+import { type HarnessOption, shortlist } from "../harness.ts";
 import {
   type HarnessLoad,
   keyOf,
@@ -64,18 +64,10 @@ export const listedOn = (state: Selection, hostId: string): ReadonlyArray<Harnes
 /** One Harness's Model on a Host, for its card, the chip, the sheet and StartSession alike. */
 export interface ModelView {
   readonly status: ListingStatus;
-  /** The sheet's rows: the Models listed, else the ones this Host listed last. */
-  readonly models: ReadonlyArray<Model>;
-  /** The Model Send carries: the pick, else the last-used one when listed; null is the default. */
-  readonly model: Model | null;
-  /** The effort Send carries and the sheet selects: one `model` takes; null with the default Model. */
-  readonly effort: ReasoningEffort | null;
-  /** Send waits: the last-used Model may yet be listed, and starting on the default would differ. */
+  /** Send waits while the Host may yet list the last-used Model. */
   readonly awaiting: boolean;
-  /** The card's caption and the chip's words. */
-  readonly label: string;
-  /** The row the sheet checks, the one `label` names; null while awaiting or while it reads "Default". */
-  readonly checked: Model | null;
+  readonly sheet: Pick<ModelSheetInput, "models" | "model" | "label" | "effort">;
+  readonly command: { readonly model: ModelId | null; readonly effort: ReasoningEffort | null };
 }
 
 const ANSWERED: ReadonlySet<ListingStatus> = new Set(["listed", "unlisted", "failed"]);
@@ -93,26 +85,31 @@ export const modelOn = (
   const status = listing?.status ?? "unknown";
   const models = listing?.models ?? [];
 
-  // A row picked from an earlier listing is the Model of that id as the Host lists it now.
   const picked = pick.model ?? null;
   const wanted = pick.model === undefined ? lastUsed : (picked?.id ?? null);
-  const model = models.find((m) => m.id === wanted) ?? picked;
+  const row = models.find((m) => m.id === wanted);
 
   const awaiting =
-    pick.model === undefined && !ANSWERED.has(status) && lastUsed !== null && model === null;
+    pick.model === undefined && !ANSWERED.has(status) && lastUsed !== null && row === undefined;
 
-  // Send carries null for the default, so only a listing this Host just gave may name it.
-  const named = status === "listed" ? models : [];
+  // Cached rows can identify a last-used Model or a pick, but cannot confirm either default.
+  const listed = status === "listed" ? models : [];
+  const model = row ?? picked ?? shortlist(harness, listed).top.find((m) => m.isDefault) ?? null;
+  const confirmed = model !== null && listed.includes(model) ? model.defaultEffort : null;
+
+  const effort =
+    [pick.effort, confirmed].find((e) => e !== null && model?.efforts.includes(e)) ?? null;
 
   return {
     status,
-    models,
-    model,
-    effort: model === null ? null : effortFor(model, pick.effort),
     awaiting,
-    label: awaiting ? MODEL_PENDING : modelLabel(harness, named, model),
-    checked: awaiting
-      ? null
-      : (model ?? shortlist(harness, named).top.find((m) => m.isDefault) ?? null),
+    sheet: {
+      // A row tapped while waiting stays checked even if the reply omits it.
+      models: picked !== null && row === undefined ? [picked, ...models] : models,
+      model,
+      label: awaiting ? MODEL_PENDING : (model?.name ?? "Default"),
+      effort,
+    },
+    command: { model: model?.id ?? null, effort },
   };
 };
