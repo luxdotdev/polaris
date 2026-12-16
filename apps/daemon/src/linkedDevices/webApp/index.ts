@@ -25,7 +25,7 @@ import {
   valid,
   watchIssuer,
 } from "./issuer.ts";
-import { StatementVerifier } from "./statement.ts";
+import type { StatementVerifier } from "./statement.ts";
 import { removals, secretKey } from "./removals.ts";
 import type { WebAppStore } from "./store.ts";
 
@@ -246,6 +246,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
     if (Option.isNone(capability)) return;
 
+    const { StatementVerifier } = yield* Effect.promise(() => import("./statement.ts"));
     yield* start(
       account,
       capability.value,
@@ -261,6 +262,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       if (!valid(account.issuer)) return yield* invalid();
 
       if (!options.enabled()) return yield* relayOff();
+      const { StatementVerifier } = yield* Effect.promise(() => import("./statement.ts"));
       const verifier = new StatementVerifier(account.issuer, request, Date.now);
       yield* Effect.tryPromise({ try: () => verifier.prime(), catch: unreachable });
 
