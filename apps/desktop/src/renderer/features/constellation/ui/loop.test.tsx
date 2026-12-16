@@ -14,12 +14,15 @@ import {
 import { loopCappedRecord, loopExitedRecord } from "../preview/loops.ts";
 import { patchLeadUi, useLeadUi } from "../state.ts";
 import { type LoopHandlers, LoopRowView } from "./loop.tsx";
+import { standInBridge } from "../../bridge.ts";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 
 const KEY = "loop-test";
 
 afterEach(() => {
   cleanup();
   patchLeadUi(KEY, () => ({ endConfirm: null }));
+  standInBridge(null);
 });
 
 const noop = () => undefined;
@@ -78,6 +81,16 @@ const Harness = ({
 
   return <LoopRowView row={loopRow(record, rounds)} on={on} step={12} tally={null} />;
 };
+
+test.each(CLIENTS)(
+  "a capped Loop offers End, Raise cap and Check again only in the Desktop App (%s)",
+  (client) => {
+    actAs(client);
+    render(<Harness record={loopCappedRecord()} ended={[]} />);
+
+    expect(screen.queryByRole("button", { name: "End loop" }) === null).toBe(client === "Web App");
+  }
+);
 
 test("a confirm left open when the Loop runs again goes, and End can't be sent (02-7)", () => {
   const ended: Array<string> = [];

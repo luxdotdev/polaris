@@ -18,6 +18,8 @@ import { B1_QUESTION, C1 } from "../../sessions/preview/fixtures.ts";
 import { startedRecord } from "../model/fold.ts";
 import { questionAnswers } from "./questionAnswer.ts";
 import { LeadQuestions } from "./questions.tsx";
+import { standInBridge } from "../../bridge.ts";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 
 const sent: Array<{ readonly hostKey: string; readonly input: AnswerInput }> = [];
 
@@ -49,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   questionAnswers.clear();
+  standInBridge(null);
   installConstellationClient(ipcConstellationClient);
 });
 
@@ -88,6 +91,14 @@ test("the Lead chat shows only the questions addressed to the user, named by the
   expect(shown[0]?.textContent).toContain("B1 asks you");
   expect(screen.getByText(B1_QUESTION.text)).not.toBeNull();
   expect(screen.queryByText("Which base should I use?")).toBeNull();
+});
+
+test.each(CLIENTS)("the %s shows the question; only the Desktop App offers Answer", (client) => {
+  actAs(client);
+  render(<LeadQuestions hostKey="local" record={record()} />);
+
+  expect(screen.getByText(B1_QUESTION.text)).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Answer" }) === null).toBe(client === "Web App");
 });
 
 test("an answer goes to the Lead's Host as the user's answer to that question", async () => {

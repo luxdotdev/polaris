@@ -33,10 +33,10 @@ import {
   type ViewPresetId,
   type ViewsSetting,
 } from "../../../../shared/views.ts";
-import { hasClientCapability } from "../../bridge.ts";
 import { sectionInfo } from "../model/sections.ts";
 import {
   customCaption,
+  desktopOnlyViewsNote,
   offeredViews,
   PRESET_NAMES,
   presetCaption,
@@ -228,7 +228,8 @@ export const ViewsPage = () => {
   const keybindings = useSettings((s) => s.keybindings);
   const shortcuts = viewShortcuts(views, keybindings, currentKeyPlatform());
   const info = sectionInfo("views");
-  const available = VIEW_IDS.filter((id) => id !== "edit" || hasClientCapability("editor"));
+  const available = offeredViews(VIEW_IDS);
+  const elsewhere = desktopOnlyViewsNote();
   const shown = visibleViews(views).filter((id) => available.includes(id)).length;
 
   return (
@@ -244,7 +245,11 @@ export const ViewsPage = () => {
       <SettingsCard
         title="Views"
         aside={`${shown} of ${available.length} in the title bar`}
-        status="Hidden views stay available to agents"
+        status={
+          elsewhere === null
+            ? "Hidden views stay available to agents"
+            : `Hidden views stay available to agents. ${elsewhere}`
+        }
         action={
           isCustom(views) ? (
             <SettingsButton onClick={() => save(applyPreset(views.preset))}>

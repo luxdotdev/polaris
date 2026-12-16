@@ -19,6 +19,7 @@ import {
   useChoice,
 } from "./fixtures.testing.tsx";
 import { TelemetryPage } from "./TelemetryPage.tsx";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 
 let fake: FakeBridge;
 
@@ -247,6 +248,20 @@ test("a switch saves every tier as an explicit choice, starting from the channel
   ]);
   expect(card("What's sent").textContent).toContain("Your choices");
 });
+
+test.each(CLIENTS)(
+  "the %s shows each Host's Installation IDs; only the Desktop App resets them",
+  async (client) => {
+    useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+    actAs(client);
+    await mount([STUDIO], { studio: { ids: ["3f9a"] } });
+
+    const ids = within(card("Installation IDs"));
+
+    expect(ids.getByText("Mac Studio")).not.toBeNull();
+    expect(ids.queryByRole("button", { name: "Reset IDs" }) === null).toBe(client === "Web App");
+  }
+);
 
 test("Reset IDs confirms in place, cancels with esc, and then replaces each host's IDs", async () => {
   useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });

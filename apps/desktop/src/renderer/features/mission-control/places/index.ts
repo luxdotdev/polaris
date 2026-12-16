@@ -10,7 +10,7 @@ import { hasClientCapability } from "../../bridge.ts";
 import type { SettingsSection } from "../../../routes/selection.ts";
 import { PULL_TABS, TAB_LABELS, type TabId } from "../../review/overview/model/tabs.ts";
 import { SECTION_GROUPS, sectionInfo } from "../../settings/model/sections.ts";
-import { VIEW_COPY } from "../../settings/model/views.ts";
+import { VIEW_COPY, viewOffered } from "../../settings/model/views.ts";
 
 export type PlaceKind = "view" | "settings" | "review-tab" | "deep-link";
 
@@ -63,7 +63,20 @@ const SECTION_CAPABILITY: Partial<Readonly<Record<SettingsSection, ClientCapabil
   terminal: "terminal",
   hosts: "machines",
   github: "github",
+  // Their RPCs are Desktop App only (ENG-1705).
+  traces: "localHostRpcs",
+  memory: "localHostRpcs",
+  constellations: "localHostRpcs",
+  usage: "localHostRpcs",
+  attachments: "localHostRpcs",
+  extensions: "localHostRpcs",
+  voice: "localHostRpcs",
+  reviewer: "localHostRpcs",
 };
+
+/** A section the Web App leaves to the Desktop App: its deep link says so instead of landing on About. */
+export const sectionInDesktopApp = (section: SettingsSection): boolean =>
+  SECTION_CAPABILITY[section] === "localHostRpcs" && !hasClientCapability("localHostRpcs");
 
 /** Whether this Client offers a Settings section; the Web App hides main-only ones. */
 export const sectionEnabled = (section: SettingsSection): boolean => {
@@ -79,8 +92,7 @@ const viewPlaces = (): ReadonlyArray<Place> =>
     name: VIEW_COPY[view].name,
     aliases: uniq([VIEW_COPY[view].label, view], VIEW_COPY[view].name),
     target: { kind: "view", view },
-    visible: (context) =>
-      (view !== "edit" || hasClientCapability("editor")) && context.visibleViews.includes(view),
+    visible: (context) => viewOffered(view) && context.visibleViews.includes(view),
     group: null,
   }));
 

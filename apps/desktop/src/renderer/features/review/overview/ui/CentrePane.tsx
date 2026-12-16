@@ -38,6 +38,8 @@ import { Conversation } from "./Conversation.tsx";
 import { PullOverview, SessionOverview } from "./OverviewTab.tsx";
 import { TabBar } from "./TabBar.tsx";
 import type { WalkthroughActions } from "./Walkthrough.tsx";
+import { hasClientCapability } from "../../../bridge.ts";
+import { walkthroughActionsFor } from "../model/walkthroughClient.ts";
 import type { PromptTurn } from "../model/prompts.ts";
 
 export interface SessionInfo {
@@ -179,7 +181,7 @@ const useWalkthroughModel = (
   const run = request === null ? null : () => void runRiskSummary(subjectKey, request, true);
   const ran = risk.kind === "ready" ? { hostKey: risk.hostKey, summaryId: risk.summary.id } : null;
 
-  const actionsOf: WalkthroughActions = {
+  const all: WalkthroughActions = {
     onRun: run,
     onNotNow: () => setNotNow(walkthroughs.full?.head ?? ""),
     onStop: ran === null ? null : () => void stopWalkthrough(ran.hostKey, ran.summaryId),
@@ -191,6 +193,7 @@ const useWalkthroughModel = (
     onReviewChanges: () => pick("changes"),
   };
 
+  const actionsOf = walkthroughActionsFor(all, hasClientCapability("localHostRpcs"));
   const asked = walkthroughs.full?.state === "waiting" && walkthroughs.full.head === notNow;
 
   return { ...actionsOf, walkthroughs: asked ? { ...walkthroughs, full: null } : walkthroughs };

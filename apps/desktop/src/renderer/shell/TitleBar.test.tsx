@@ -13,6 +13,8 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
 import { applyPreset, DEFAULT_VIEWS } from "../../shared/views.ts";
 import { saveViews } from "../features/settings/index.ts";
+import { standInBridge } from "../features/bridge.ts";
+import { actAs, CLIENTS } from "../test/client.testing.ts";
 import { TitleBar } from "./TitleBar.tsx";
 import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
@@ -172,6 +174,38 @@ describe("views (Settings → Views)", () => {
     expect(navigation.store.getState().mode).toBe("vulnerabilities");
     act(() => void commands.handleKey(press(6)));
     expect(navigation.store.getState().mode).toBe("vulnerabilities");
+  });
+
+  describe.each(CLIENTS)("in the %s, All-in", (client) => {
+    afterEach(() => standInBridge(null));
+
+    test("shows only the views this Client offers, and their commands open nothing else", () => {
+      const web = client === "Web App";
+
+      actAs(client);
+      const { navigation, commands } = onHost(["traces"]);
+
+      act(() => void saveViews(applyPreset("all-in")));
+      expect(tabs().map((tab) => tab.textContent)).toEqual(
+        web
+          ? ["Orchestrate", "Review"]
+          : [
+              "Orchestrate",
+              "Review",
+              "Edit",
+              "Data",
+              "Traces",
+              "Requests",
+              "Vulnerabilities",
+              "Exposure",
+            ]
+      );
+
+      for (const view of ["data", "traces", "requests", "vulnerabilities", "exposure"] as const) {
+        act(() => void commands.run(`view.${view}`));
+        expect(navigation.store.getState().mode).toBe(web ? "orchestrate" : view);
+      }
+    });
   });
 
   test("the palette still opens a hidden view, dashed at the end until the user leaves it", () => {

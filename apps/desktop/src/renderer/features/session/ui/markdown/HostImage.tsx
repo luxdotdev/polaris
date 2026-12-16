@@ -27,6 +27,7 @@ const reasonCopy = (reason: Reason): string =>
     Match.when("offline", () => "Host offline"),
     Match.when("busy", () => "Too many images open"),
     Match.when("unreadable", () => "Couldn't be read"),
+    Match.when("desktop-only", () => "Shown in the Desktop App"),
     Match.exhaustive
   );
 
