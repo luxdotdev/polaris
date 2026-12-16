@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   fstatSync,
@@ -17,6 +17,7 @@ import { tempDir, write } from "../../git/testing.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { handleArchive, handleReadFile } from "../FilesRpcs.ts";
 import { makeFakeBlobChannel } from "../testing.ts";
+import { scanFolder } from "./tree.ts";
 
 const collect = (path: string) => Effect.runPromise(Stream.runCollect(handleArchive({ path })));
 
@@ -132,6 +133,56 @@ const openDescriptors = (path: string) => {
       }
     });
 };
+
+test("the scan preserves non-ASCII names and exact file sizes", async () => {
+  const path = tempDir();
+  write(path, "世界/λ", "hello");
+  const { entries } = await scanFolder(path, new AbortController().signal);
+  expect(entries.map(({ name, size }) => [name, size])).toEqual([
+    ["世界/", 0],
+    ["世界/λ", 5],
+  ]);
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a directory that can be opened for search but not listed reports EACCES",
+  async () => {
+    const path = tempDir();
+    chmodSync(path, 0o100);
+
+    try {
+      expect(await failure(path)).toMatchObject({ code: "EACCES", path });
+    } finally {
+      chmodSync(path, 0o700);
+    }
+  }
+);
+
+posixTest("/dev/fd and Unix symlinks")(
+  "cancellation during a skipped-only scan interrupts enumeration and closes its directory",
+  async () => {
+    const path = tempDir();
+
+    for (let i = 0; i < 1024; i++) symlinkSync("missing", join(path, String(i)));
+    const stop = new AbortController();
+    let finished = false;
+    const checks = spyOn(stop.signal, "throwIfAborted");
+
+    const walk = scanFolder(path, stop.signal).finally(() => {
+      finished = true;
+    });
+
+    // Wait for the scanner to consume entries, not just for an in-flight open or read.
+    while (!finished && checks.mock.calls.length < 32) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    expect(openDescriptors(path)).toHaveLength(1);
+    stop.abort();
+    expect(await walk.catch((cause: unknown) => cause)).toBe(stop.signal.reason);
+    expect(openDescriptors(path)).toEqual([]);
+  }
+);
 
 posixTest("/dev/fd")(
   "downstream cancellation after one pull closes the file without reading ahead",
