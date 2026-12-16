@@ -7,6 +7,34 @@ import { webAppStore } from "./store.ts";
 const run = <E>(effect: Effect.Effect<void, E, Scope.Scope>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
 
+test("enable repairs a relay change after prepare, retrying a 503 without another change", async () => {
+  const { db, build, enable, state, puts, listings } = listingFixture();
+  using _database = db;
+  await run(
+    Effect.gen(function* () {
+      const route = yield* build;
+
+      const change = Effect.gen(function* () {
+        state.relay = "wss://second.test";
+        state.put = 503;
+        yield* route.relayChanged;
+      });
+
+      expect(yield* enable(route, "one", change)).toMatchObject({ state: "on", connected: true });
+      yield* settle;
+      expect(listings.get("one")?.relay).toBe("wss://first.test");
+      state.put = 204;
+      yield* TestClock.adjust(999);
+      expect(puts).toHaveLength(1);
+      yield* TestClock.adjust(1);
+      yield* settle;
+      expect(listings.get("one")?.relay).toBe(state.relay);
+      yield* TestClock.adjust(120000);
+      expect(puts).toHaveLength(2);
+    })
+  );
+});
+
 test("a relay change retries a 503 with a fresh signature; replacing and disabling cancel retries", async () => {
   const { db, build, enable, state, puts, listings, signals } = listingFixture();
   using _database = db;
@@ -14,30 +42,34 @@ test("a relay change retries a 503 with a fresh signature; replacing and disabli
     Effect.gen(function* () {
       const route = yield* build;
       yield* enable(route, "one");
+      yield* settle;
       state.relay = "wss://next.test";
       state.put = 503;
       yield* route.relayChanged;
       yield* settle;
-      expect(puts).toHaveLength(1);
+      expect(puts).toHaveLength(2);
       expect(listings.get("one")?.relay).toBe("wss://first.test");
       state.put = 204;
       yield* Effect.promise(() => Bun.sleep(2));
       yield* TestClock.adjust(1000);
       yield* settle;
       expect(listings.get("one")?.relay).toBe(state.relay);
-      expect(puts[1]?.sig).not.toBe(puts[0]?.sig);
+      expect(puts[2]?.sig).not.toBe(puts[1]?.sig);
       state.put = 503;
       yield* route.relayChanged;
       yield* settle;
+      state.put = 204;
       yield* enable(route, "two");
+      yield* settle;
       yield* TestClock.adjust(60000);
-      expect(puts).toHaveLength(3);
+      expect(puts).toHaveLength(5);
+      state.put = 503;
       yield* route.relayChanged;
       yield* settle;
       yield* route.disable;
       yield* TestClock.adjust(60000);
-      expect(puts).toHaveLength(4);
-      expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true, true]);
+      expect(puts).toHaveLength(6);
+      expect(signals.filter((signal) => signal.aborted)).toHaveLength(6);
     })
   );
 });

@@ -171,11 +171,13 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
     capability,
   });
 
-  const start = (
+  const scope = yield* Effect.scope;
+
+  const start = Effect.fnUntraced(function* (
     account: WebAppAccount,
     capability: Redacted.Redacted<string>,
     verifier: StatementVerifier
-  ) => {
+  ) {
     const active = {
       verifier,
       endpoint: endpoint(account, capability),
@@ -194,10 +196,18 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       browsers.feed(feed.browsers);
     });
 
-    return active;
-  };
+    // Enable receives a capability, not the relay the Desktop App posted. It may have changed since prepare.
+    const registration = yield* sign(account).pipe(
+      Effect.flatMap((signed) =>
+        Effect.tryPromise(() => updateListing(active.endpoint, signed, active.cancel.signal))
+      ),
+      Effect.retry(backoff),
+      Effect.forkIn(scope)
+    );
 
-  const scope = yield* Effect.scope;
+    const cancelRegistration = () => registration.interruptUnsafe();
+    active.cancel.signal.addEventListener("abort", cancelRegistration, { once: true });
+  });
 
   const restore = Effect.gen(function* () {
     stop();
@@ -214,23 +224,11 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
     if (Option.isNone(capability)) return;
 
-    const active = start(
+    yield* start(
       account,
       capability.value,
       new StatementVerifier(account.issuer, request, Date.now)
     );
-
-    // Re-register on restart (including upgrades and renames) and after changing relays.
-    const registration = yield* sign(account).pipe(
-      Effect.flatMap((signed) =>
-        Effect.tryPromise(() => updateListing(active.endpoint, signed, active.cancel.signal))
-      ),
-      Effect.retry(backoff),
-      Effect.forkIn(scope)
-    );
-
-    const cancelRegistration = () => registration.interruptUnsafe();
-    active.cancel.signal.addEventListener("abort", cancelRegistration, { once: true });
   });
 
   const relayChanged = lock.withPermit(restore);
@@ -258,7 +256,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       browsers.sweep();
 
       if (options.enabled()) {
-        start(account, capability, verifier);
+        yield* start(account, capability, verifier);
         issuerSeenAt = new Date().toISOString();
       }
 
