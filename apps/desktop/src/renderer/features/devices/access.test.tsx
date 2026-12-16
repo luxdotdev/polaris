@@ -1,11 +1,23 @@
 import "../../test/dom.testing.ts";
-import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
 import type { UserAccessView } from "../../../shared/userAccessContract.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
-import { resetWebAppAccess } from "../settings/webAppAccess/index.tsx";
+import {
+  resetWebAppAccess,
+  useWebAppAccess,
+  WebAppAccess,
+} from "../settings/webAppAccess/index.tsx";
 import { setUserAccess } from "../userAccess/store.ts";
 import { DeviceRow } from "./DeviceRow.tsx";
 import { Devices } from "./DevicesPage.tsx";
@@ -49,6 +61,8 @@ const safari = (over: Partial<LinkedDeviceView> = {}) =>
   });
 
 const ON = await route("on");
+
+const safariLink = await safari();
 
 const ready = (key: string, label: string, devices: ReadonlyArray<LinkedDeviceView>) =>
   ({ key, label, kind: "ready", route: ON, devices }) satisfies HostRelay;
@@ -178,8 +192,84 @@ describe("a browser's bound Account", () => {
     },
   });
 
-  const rowOf = async (refresh: string) => {
-    const device = devicesOf([ready("studio", "Mac Studio", [await safari()])])[0];
+  test("a new connection supersedes a pending Host read without leaving the page", async () => {
+    setUserAccess("studio", standing("held"));
+    const first = Promise.withResolvers<ReturnType<typeof status>>();
+    fake.answer("webAppAccess.status", () => first.promise);
+
+    const ui = renderHook((epoch) => useWebAppAccess("studio", true, undefined, true, epoch), {
+      initialProps: 1,
+    });
+
+    fake.answer("webAppAccess.status", () => status("ops"));
+    await act(async () => ui.rerender(2));
+    await act(async () => first.resolve(status("rvale")));
+    expect(ui.result.current.phase).toMatchObject({
+      kind: "on",
+      view: { account: { login: "ops" } },
+    });
+    expect(ui.result.current.busy).toBe(false);
+  });
+
+  test("a transport failure offers Retry instead of a live switch", async () => {
+    fake.answer("webAppAccess.status", () => Promise.reject(new Error("disconnected")));
+    const ui = render(<WebAppAccess hostKey="studio" hostLabel="Mac Studio" online />);
+    await ui.findByRole("button", { name: "Retry" });
+    expect(ui.getByRole("switch").hasAttribute("disabled")).toBe(true);
+    expect(ui.container.textContent).toContain("disconnected");
+  });
+
+  test("Devices cannot confirm the Host switch on return, even if the new read fails", async () => {
+    setUserAccess("studio", standing("held"));
+    fake.answerOk("relayRoute.status", ON);
+    fake.answerOk("devices.list", [await safari()]);
+    fake.answer("webAppAccess.status", () => status("rvale"));
+    const page = <WebAppAccess hostKey="studio" hostLabel="Mac Studio" online />;
+    const ui = render(page);
+    const toggle = () => ui.getByRole("switch", { name: "Web App access" });
+    await ui.findByText("On · bound to @rvale");
+    expect(toggle().hasAttribute("disabled")).toBe(false);
+
+    ui.rerender(
+      <Devices
+        hosts={[host("studio", "Mac Studio", "connected", ENROLS)]}
+        onOpenHosts={() => undefined}
+      />
+    );
+    await ui.findByText("· Web App · signed in as @rvale");
+    const reply = Promise.withResolvers<void>();
+    fake.answer("webAppAccess.status", async () => {
+      await reply.promise;
+
+      return { ok: false, error: { code: "Failed", message: "away" } };
+    });
+    ui.rerender(page);
+    expect(toggle().hasAttribute("disabled")).toBe(true);
+    expect(ui.container.textContent).not.toContain("@rvale");
+    await act(async () => reply.resolve());
+    expect(ui.getByText("Couldn't check · away")).toBeTruthy();
+    expect(toggle().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(toggle());
+    expect(fake.sent("webAppAccess.disable")).toEqual([]);
+
+    fake.answer("webAppAccess.status", () => status("ops"));
+    fireEvent.click(ui.getByRole("button", { name: "Retry" }));
+    await ui.findByText("On · bound to @ops");
+    expect(toggle().hasAttribute("disabled")).toBe(false);
+    expect(ui.getByRole("switch", { description: "On · bound to @ops" })).toBe(toggle());
+    expect(fake.sent("webAppAccess.status")).toHaveLength(4);
+    fake.answerOk("webAppAccess.disable", {
+      state: "off",
+      account: null,
+      accountId: null,
+      connected: false,
+    });
+    await act(async () => fireEvent.click(toggle()));
+    expect(fake.sent("webAppAccess.disable")).toEqual([{ hostKey: "studio" }]);
+  });
+
+  const rowOf = (refresh: string, link = safariLink) => {
+    const device = devicesOf([ready("studio", "Mac Studio", [link])])[0];
 
     if (device === undefined) throw new Error("no device");
     const reach = unlinkReachOf([], device);
@@ -198,16 +288,39 @@ describe("a browser's bound Account", () => {
     );
   };
 
+  test("a pending Safari read never labels Firefox, even on the same Host connection", async () => {
+    const safariReply = Promise.withResolvers<ReturnType<typeof status>>();
+    fake.answer("webAppAccess.status", () => safariReply.promise);
+    const ui = render(rowOf("same"));
+    fake.answer("webAppAccess.status", () => status("ops"));
+    const firefox = rowOf("same", await safari({ name: "Firefox", noiseKey: noiseKey() }));
+    await act(async () => ui.rerender(firefox));
+    await act(async () => safariReply.resolve(status("rvale")));
+    expect(ui.container.textContent).not.toContain("@rvale");
+    expect(ui.container.textContent).toContain("Firefox · Web App · signed in as @ops");
+  });
+
+  test("a refused browser read shows no login from an earlier link", async () => {
+    fake.answer("webAppAccess.status", () => status("rvale"));
+    const ui = render(rowOf("a"));
+    await ui.findByText("· Web App · signed in as @rvale");
+    fake.refuse("webAppAccess.status", { code: "Failed", message: "away" });
+    const firefox = rowOf("b", await safari({ name: "Firefox", noiseKey: noiseKey() }));
+    await act(async () => ui.rerender(firefox));
+    expect(ui.container.textContent).toContain("Firefox · Web App");
+    expect(ui.container.textContent).not.toContain("signed in as");
+  });
+
   test("is read again on each visit, so a rebind shows", async () => {
     let login = "rvale";
     fake.answer("webAppAccess.status", () => status(login));
 
-    const first = render(await rowOf("a"));
+    const first = render(rowOf("a"));
     await first.findByText("· Web App · signed in as @rvale");
     first.unmount();
 
     login = "ops";
-    const second = render(await rowOf("a"));
+    const second = render(rowOf("a"));
 
     await second.findByText("· Web App · signed in as @ops");
   });
@@ -216,11 +329,11 @@ describe("a browser's bound Account", () => {
     let login = "rvale";
     fake.answer("webAppAccess.status", () => status(login));
 
-    const ui = render(await rowOf("studio:d1:1"));
+    const ui = render(rowOf("studio:d1:1"));
     await ui.findByText("· Web App · signed in as @rvale");
 
     login = "ops";
-    ui.rerender(await rowOf("studio:d1:2"));
+    ui.rerender(rowOf("studio:d1:2"));
 
     await ui.findByText("· Web App · signed in as @ops");
   });

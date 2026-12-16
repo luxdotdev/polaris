@@ -67,7 +67,7 @@ const ANSWERS = new Map<string, WebAppAccessView | RelayRouteStatus>([
   ["relayRoute.status", ROUTE],
 ]);
 
-const bridge: PolarisApi = {
+export const bridge: PolarisApi = {
   request: (method) => {
     const value = ANSWERS.get(method);
 

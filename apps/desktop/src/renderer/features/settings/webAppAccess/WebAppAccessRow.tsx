@@ -16,6 +16,7 @@ import {
   SettingsButton,
   Switch,
 } from "@polaris/ui";
+import { useId } from "react";
 import type { PolarisAccountView } from "../../../../shared/accountsContract.ts";
 import { type Flow, FlowLine } from "../../machines/page/FlowLine.tsx";
 import {
@@ -175,6 +176,7 @@ const RowNotes = ({ phase, onRetry, onAccountSettings, onAddAccount }: WebAppAcc
 export const WebAppAccessRow = (props: WebAppAccessRowProps) => {
   const { phase, busy, onSwitch } = props;
   const line = stateLine(phase);
+  const description = useId();
 
   const well =
     phase.kind === "on" || phase.kind === "off" || phase.kind === "turning-on" || offlineWas(phase);
@@ -189,6 +191,7 @@ export const WebAppAccessRow = (props: WebAppAccessRowProps) => {
           </span>
           <span
             className="text-text-subtle truncate font-mono text-[10px] leading-[14px] uppercase"
+            id={description}
             title={line}
           >
             {line}
@@ -196,6 +199,7 @@ export const WebAppAccessRow = (props: WebAppAccessRowProps) => {
         </div>
         <Switch
           aria-label="Web App access"
+          aria-describedby={description}
           checked={phase.kind === "on" || phase.kind === "turning-on" || offlineWas(phase)}
           disabled={!switchable(phase, busy)}
           onCheckedChange={onSwitch}

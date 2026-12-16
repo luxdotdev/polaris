@@ -86,7 +86,8 @@ describe("the Web App access row", () => {
         c.view?.state === "off" &&
         c.userAccess &&
         !c.turningOn &&
-        (c.readFailure === null || c.confirmed) &&
+        c.readFailure === null &&
+        c.confirmed &&
         c.accounts.length > 0 &&
         c.chosenId !== null;
 

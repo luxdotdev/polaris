@@ -186,7 +186,9 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
   const mayUnlink = (device: DeviceSummary, hostKey: string) => {
     if (device.kind === "app") return true;
     const host = current.current.find((h) => h.key === hostKey);
-    const enrols = host?.status.state === "connected" && enrolsOf(host.status.capabilities);
+
+    if (host?.status.state !== "connected") return false;
+    const enrols = enrolsOf(host.status.capabilities);
 
     return actsOn(hostAccessOf(enrols, userAccess.getState()[hostKey]));
   };
@@ -198,12 +200,16 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
   const unlink = (device: DeviceSummary, reach: UnlinkReach) =>
     act(`unlink:${device.noiseKey}`, `Couldn't unlink ${device.name}`, async () => {
       const results = await Promise.all(
-        reach.targets
-          .filter(({ hostKey }) => mayUnlink(device, hostKey))
-          .map(async ({ hostKey, id }) => ({
-            ...(await polaris().request("devices.unlink", { hostKey, id })),
-            title: `Couldn't unlink ${device.name} on ${labelOf(hostKey)}`,
-          }))
+        reach.targets.flatMap(({ hostKey, id }) => {
+          if (!mayUnlink(device, hostKey)) return [];
+
+          return polaris()
+            .request("devices.unlink", { hostKey, id })
+            .then((result) => ({
+              ...result,
+              title: `Couldn't unlink ${device.name} on ${labelOf(hostKey)}`,
+            }));
+        })
       );
 
       if (reach.unseen.length > 0)

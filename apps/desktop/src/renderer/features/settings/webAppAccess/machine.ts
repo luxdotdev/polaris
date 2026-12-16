@@ -5,7 +5,10 @@
  */
 import { createMachineStore } from "@polaris/view-state";
 import { createMachine, types } from "xstate";
-import type { WebAppAccessView } from "../../../../shared/webAppAccessContract.ts";
+import type {
+  WebAppAccessView,
+  WebAppAccountView,
+} from "../../../../shared/webAppAccessContract.ts";
 import type { Failure } from "./model.ts";
 
 export interface WebAppContext {
@@ -28,12 +31,13 @@ type Attempted = { readonly attempt: number };
 
 export type WebAppEvent =
   | { readonly type: "read" }
+  | { readonly type: "poll" }
   | ({ readonly type: "answered"; readonly view: WebAppAccessView } & Attempted)
   | ({ readonly type: "readFailed"; readonly message: string } & Attempted)
   | { readonly type: "choose"; readonly accountId: string }
   | { readonly type: "turnOn" }
   | ({ readonly type: "turnOnFailed"; readonly failure: Failure } & Attempted)
-  | { readonly type: "turnOff" }
+  | { readonly type: "turnOff"; readonly binding: WebAppAccountView | null }
   /** A switch's answer: the route, or null for a refusal that toasted. */
   | ({ readonly type: "changed"; readonly view: WebAppAccessView | null } & Attempted)
   | { readonly type: "leave" };
@@ -89,8 +93,18 @@ const turnOn = ({ context }: { readonly context: WebAppContext }) =>
     ? { target: "turningOn" as const, context: { ...begin(context), failure: null } }
     : undefined;
 
-const turnOff = ({ context }: { readonly context: WebAppContext }) =>
-  context.confirmed && context.view?.state === "on"
+/** A stale handler cannot turn off a binding other than the one its row named. */
+const turnOff = ({
+  context,
+  event,
+}: {
+  readonly context: WebAppContext;
+  readonly event: { readonly binding: WebAppAccountView | null };
+}) =>
+  context.confirmed &&
+  context.view?.state === "on" &&
+  event.binding !== null &&
+  context.view.account === event.binding
     ? { target: "turningOff" as const, context: begin(context) }
     : undefined;
 
@@ -111,18 +125,25 @@ const unconfirm =
     context: { ...context, confirmed: false },
   });
 
+/** Only a connecting poll may retain this visit's confirmation while it is in flight. */
+const read = ({ context }: { readonly context: WebAppContext }) => ({
+  target: "reading" as const,
+  context: { ...begin(context), confirmed: false, readFailure: null },
+});
+
 export const webAppAccessMachine = createMachine({
   id: "webAppAccess",
   schemas: {
     context: types<WebAppContext>(),
     events: {
       read: types<Record<string, never>>(),
+      poll: types<Record<string, never>>(),
       answered: types<Attempted & { readonly view: WebAppAccessView }>(),
       readFailed: types<Attempted & { readonly message: string }>(),
       choose: types<{ readonly accountId: string }>(),
       turnOn: types<Record<string, never>>(),
       turnOnFailed: types<Attempted & { readonly failure: Failure }>(),
-      turnOff: types<Record<string, never>>(),
+      turnOff: types<{ readonly binding: WebAppAccountView | null }>(),
       changed: types<Attempted & { readonly view: WebAppAccessView | null }>(),
       leave: types<Record<string, never>>(),
     },
@@ -132,10 +153,9 @@ export const webAppAccessMachine = createMachine({
   states: {
     idle: {
       on: {
-        read: ({ context }) => ({
-          target: "reading",
-          context: { ...begin(context), readFailure: null },
-        }),
+        read,
+        poll: ({ context }) =>
+          context.confirmed ? { target: "reading", context: begin(context) } : undefined,
         choose: choose("idle"),
         turnOn,
         turnOff,
@@ -144,13 +164,17 @@ export const webAppAccessMachine = createMachine({
     },
     reading: {
       on: {
+        read,
         answered: ({ context, event }) =>
           mine(context, event)
             ? { target: "idle", context: { ...kept(context, event.view), confirmed: true } }
             : undefined,
         readFailed: ({ context, event }) =>
           mine(context, event)
-            ? { target: "idle", context: { ...context, readFailure: event.message } }
+            ? {
+                target: "idle",
+                context: { ...context, confirmed: false, readFailure: event.message },
+              }
             : undefined,
         choose: choose("reading"),
         // A switch supersedes the read; it waits for this visit's first read to answer.

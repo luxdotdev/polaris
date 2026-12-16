@@ -32,7 +32,8 @@ import {
   unlinkFailedLine,
 } from "../../../devices/webApp/model.ts";
 import { setHostWebApp, webAppHosts } from "../../../devices/webApp/store.ts";
-import { webAppAccessRoutes } from "../machine.ts";
+import { bridge, mountWebAppHostPreview } from "./HostPagePreview.tsx";
+import { standInBridge } from "../../../bridge.ts";
 import type { Phase } from "../model.ts";
 import { WebAppAccessRow } from "../WebAppAccessRow.tsx";
 
@@ -193,15 +194,6 @@ const HOSTS: ReadonlyArray<HostRelay> = [
 ];
 
 const seed = () => {
-  for (const key of ["studio", "build"]) {
-    webAppAccessRoutes.send(key, { type: "read" });
-    webAppAccessRoutes.send(key, {
-      type: "answered",
-      attempt: webAppAccessRoutes.get(key).context.attempt,
-      view: ON,
-    });
-  }
-
   for (const [key, label, id] of [
     ["studio", "Mac Studio", "d2"],
     ["build", "build-box", "d4"],
@@ -280,11 +272,12 @@ const Toast = () => {
 
 export const mountWebAppPreview = (root: HTMLElement) => {
   if (location.hash.startsWith("#web-app/host")) {
-    void import("./HostPagePreview.tsx").then((m) => m.mountWebAppHostPreview(root));
+    mountWebAppHostPreview(root);
 
     return () => undefined;
   }
 
+  standInBridge(bridge);
   seed();
   createRoot(root).render(
     <TooltipProvider>

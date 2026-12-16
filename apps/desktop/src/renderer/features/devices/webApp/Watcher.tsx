@@ -51,8 +51,13 @@ let openDevices: () => void = () => undefined;
 
 type OnHost = { readonly hostKey: string; readonly label: string };
 
-const accessOn = ({ hostKey }: OnHost): HostAccess =>
-  hostAccessOf(webAppHosts().get(hostKey)?.enrols ?? false, userAccess.getState()[hostKey]);
+const accessOn = ({ hostKey }: OnHost): HostAccess => {
+  const host = webAppHosts().get(hostKey);
+
+  return host === undefined
+    ? "unknown"
+    : hostAccessOf(host.enrols ?? false, userAccess.getState()[hostKey]);
+};
 
 /** Unlink and acknowledging go only where this app holds user access, or its Daemon enrols none. */
 const withAccess = <T extends OnHost>(on: ReadonlyArray<T>) =>
@@ -81,34 +86,41 @@ const acknowledge = async (
   on: ReadonlyArray<OnHost & { readonly announcementId: string }>
 ): Promise<string | null> => {
   const results = await Promise.all(
-    on.map(({ hostKey, announcementId }) =>
-      polaris().request("webAppAccess.acknowledge", { hostKey, id: announcementId })
-    )
+    on.map(async (o) => {
+      if (!actsOn(accessOn(o))) return [];
+
+      const result = await polaris().request("webAppAccess.acknowledge", {
+        hostKey: o.hostKey,
+        id: o.announcementId,
+      });
+
+      return result.ok ? [] : [o.label];
+    })
   );
 
-  const refused = on.flatMap((o, i) => (results[i]?.ok === true ? [] : [o.label]));
+  const refused = results.flat();
 
   return refused.length === 0 ? null : acknowledgeFailedLine(refused);
 };
 
-/** Unlinks the browser on each Host that admitted it, then acknowledges what was unlinked. */
+/** The Daemon removes the notice in the Unlink transaction; no second request is needed. */
 export const unlinkNewBrowser = async (browser: NewBrowser): Promise<string | null> => {
-  const on = withAccess(browser.on);
-
   const results = await Promise.all(
-    on.map((o) => polaris().request("devices.unlink", { hostKey: o.hostKey, id: o.deviceId }))
+    browser.on.map(async (o) => {
+      if (!actsOn(accessOn(o))) return [];
+
+      const result = await polaris().request("devices.unlink", {
+        hostKey: o.hostKey,
+        id: o.deviceId,
+      });
+
+      return result.ok ? [] : [{ ...o, message: result.error.message }];
+    })
   );
 
-  const failed = on.flatMap((o, i) => {
-    const result = results[i];
+  const failed = results.flat();
 
-    return result === undefined || result.ok ? [] : [{ ...o, message: result.error.message }];
-  });
-
-  const unlinked = on.filter((o) => !failed.some((f) => f.hostKey === o.hostKey));
-  const ackFailure = await acknowledge(unlinked);
-
-  return failed.length === 0 ? ackFailure : unlinkFailedLine(failed);
+  return failed.length === 0 ? null : unlinkFailedLine(failed);
 };
 
 type Replaces = { readonly id?: string };
