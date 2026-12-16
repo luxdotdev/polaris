@@ -17,6 +17,9 @@ export const SCROLL_EDGE_TAIL = 24;
 
 const DURATION = 0.22;
 
+/** How far the band's glass runs past the clip on every side, so its rim is never drawn. */
+const RIM = 32;
+
 export interface ScrollEdgeProps {
   /** Glass dissolves natively as the chrome hides, rather than fading with its parent. */
   readonly shown?: boolean;
@@ -33,16 +36,19 @@ export const ScrollEdge = ({ shown = true, tail = SCROLL_EDGE_TAIL }: ScrollEdge
   return (
     <View style={styles.edge} pointerEvents="none" accessible={false}>
       {glass ? (
-        <GlassView
-          style={StyleSheet.absoluteFill}
-          glassEffectStyle={{
-            style: shown ? "regular" : "none",
-            animate: !reduced,
-            animationDuration: DURATION,
-          }}
-          colorScheme={scheme}
-          isInteractive={false}
-        />
+        // Oversized and clipped: Liquid Glass draws a rim at its edges, which would show as a line.
+        <View style={styles.clip}>
+          <GlassView
+            style={styles.glass}
+            glassEffectStyle={{
+              style: shown ? "regular" : "none",
+              animate: !reduced,
+              animationDuration: DURATION,
+            }}
+            colorScheme={scheme}
+            isInteractive={false}
+          />
+        </View>
       ) : null}
       <View style={glass ? styles.tint : styles.solid} />
       <Svg
@@ -65,6 +71,8 @@ export const ScrollEdge = ({ shown = true, tail = SCROLL_EDGE_TAIL }: ScrollEdge
 
 const useStyles = themedStyles((colours) => ({
   edge: { ...StyleSheet.absoluteFill },
+  clip: { ...StyleSheet.absoluteFill, overflow: "hidden" },
+  glass: { position: "absolute", top: -RIM, left: -RIM, right: -RIM, bottom: -RIM },
   tint: { ...StyleSheet.absoluteFill, backgroundColor: `${colours.ground}f5` },
   solid: { ...StyleSheet.absoluteFill, backgroundColor: colours.ground },
   tail: { position: "absolute", left: 0, right: 0 },
