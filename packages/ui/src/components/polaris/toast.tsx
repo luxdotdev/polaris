@@ -245,7 +245,7 @@ export function showToast({
   );
 }
 
-/** Takes down a toast `showToast` returned, when what it asked was answered somewhere else. */
-export const dismissToast = (id: string | number) => {
+/** Takes down a toast `showToast` returned, or every toast showing when `id` is left out. */
+export const dismissToast = (id?: string | number) => {
   sonner.dismiss(id);
 };

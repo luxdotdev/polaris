@@ -14,7 +14,7 @@ import {
   Worktree,
   WorktreeId,
 } from "@polaris/protocol";
-import { TooltipProvider } from "@polaris/ui";
+import { dismissToast, TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
@@ -172,6 +172,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // An Archive's toast outlives its test in sonner's history; a later Toaster would show it.
+  dismissToast();
   standInBridge(null);
   settingsStore.setState((s) => ({ sessions: { ...s.sessions, deleteMergedBranch: false } }));
 });
