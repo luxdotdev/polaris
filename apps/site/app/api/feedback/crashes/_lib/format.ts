@@ -4,10 +4,15 @@ import {
   type CrashSignature,
   type LinearIssueIdentifier,
 } from "@polaris/feedback";
-import type { CrashFrame, TelemetryChannel } from "@polaris/telemetry";
+import type { TelemetryChannel } from "@polaris/telemetry";
 import { signatureLine } from "../../_lib/linear/search";
 import { compareVersions, parseVersion, type Version } from "../../../update/_lib/version";
-import type { CrashBreakdown, DailyCrashSummary } from "./axiom";
+import type {
+  CrashBreakdown,
+  DailyCrashBucket,
+  RollingCrashSummary,
+  VersionCrashCount,
+} from "./axiom";
 
 export type LinearWorkflowStateType =
   | "triage"
@@ -31,7 +36,6 @@ export interface TrackedCrashIssue {
     readonly type: LinearWorkflowStateType;
   };
   readonly labels: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-  readonly isDuplicate: boolean;
   readonly comments: ReadonlyArray<{
     readonly id: string;
     readonly body: string;
@@ -39,10 +43,19 @@ export interface TrackedCrashIssue {
   }>;
 }
 
+export interface DailyWatermark {
+  readonly commentId: string | null;
+  readonly crashes: number;
+  readonly affectedHosts: number;
+  readonly lastSeen: string | null;
+  readonly versions: ReadonlySet<string>;
+  readonly regressionBanner: string | null;
+}
+
 /** Linear priority scale: 1 Urgent, 2 High, 3 Medium, 4 Low. */
 export type CrashPriority = 1 | 2 | 3 | 4;
 
-/** Maps distinct affected Hosts on a UTC day to a Linear priority (1=Urgent .. 4=Low). */
+/** Maps distinct affected Hosts to a Linear priority (1=Urgent .. 4=Low). */
 export function priorityForHosts(affectedHosts: number): CrashPriority {
   if (affectedHosts >= 25) return 1;
 
@@ -89,38 +102,24 @@ export const crashCommentUuid = (issueId: string, day: string): string =>
 export const isClosedIssue = (issue: TrackedCrashIssue): boolean =>
   issue.state.type === "completed" || issue.state.type === "canceled";
 
-const isDuplicateIssue = (issue: TrackedCrashIssue): boolean =>
-  issue.isDuplicate || issue.state.name.toLowerCase() === "duplicate";
-
-/** Picks the canonical non-duplicate ENG issue: oldest open, or most recently closed. */
-export function selectCanonicalIssue(
-  issues: ReadonlyArray<TrackedCrashIssue>
-): TrackedCrashIssue | null {
-  const candidates = issues.filter((issue) => !isDuplicateIssue(issue));
-
-  if (candidates.length === 0) return null;
-
-  const open = candidates.filter((issue) => !isClosedIssue(issue));
-
-  if (open.length > 0) {
-    return [...open].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0] ?? null;
-  }
-
-  const closedAt = (issue: TrackedCrashIssue) =>
-    Date.parse(issue.completedAt ?? issue.canceledAt ?? issue.createdAt);
-
-  return [...candidates].sort((a, b) => closedAt(b) - closedAt(a))[0] ?? null;
-}
-
 const DIAGNOSTICS_INTRO = "Anonymous Diagnostics crash counts (no Feedback attached).";
+
+const DAILY_HEADING_PATTERN =
+  /^Daily crash counts · (\d{4}-\d{2}-\d{2})(?:\s+\(reopened as Regression\))?$/;
 
 const S3_VERSION_LINE = /^- Versions:\s*(.+)$/gm;
 
-const S2_CONTEXT_BLOCK = /```\n([^`]+)\n```\n\n\[Open Feedback in admin\]\(/;
-
-const S2_APP_VERSION_LINE = /^appVersion:\s*(\S+)$/m;
-
 const VERSION_TOKEN = /\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?/g;
+
+const DAY_LINE = /^- Day:\s*(\d{4}-\d{2}-\d{2})$/m;
+
+const HOSTS_LINE = /^- Affected Hosts:\s*(\d+)$/m;
+
+const CRASHES_LINE = /^- Crashes:\s*(\d+)$/m;
+
+const LAST_SEEN_LINE = /^- Last seen:\s*(\S+)$/m;
+
+const REGRESSION_BANNER_LINE = /^(Reappeared in newer released version .+)$/m;
 
 function parseS3Versions(text: string): ReadonlyArray<Version> {
   const found: Array<Version> = [];
@@ -138,25 +137,35 @@ function parseS3Versions(text: string): ReadonlyArray<Version> {
   return found;
 }
 
-function parseDescriptionVersions(description: string): ReadonlyArray<Version> {
-  if (description.includes(DIAGNOSTICS_INTRO)) return parseS3Versions(description);
-
-  // Only read the server-written context fence on Feedback issues, never untrusted Feedback prose.
-  const context = S2_CONTEXT_BLOCK.exec(description)?.[1];
-  const rawVersion = context ? S2_APP_VERSION_LINE.exec(context)?.[1] : undefined;
-  const parsed = rawVersion ? parseVersion(rawVersion) : null;
-
-  return parsed ? [parsed] : [];
+function isDeterministicDiagnosticsIssue(
+  signature: CrashSignature,
+  issue: TrackedCrashIssue
+): boolean {
+  return (
+    issue.id === crashIssueUuid(signature) &&
+    Boolean(issue.description?.includes(DIAGNOSTICS_INTRO))
+  );
 }
 
-/** Collects every valid Polaris version recorded in trusted issue metadata and daily crash comments. */
-export function extractRecordedVersions(issue: TrackedCrashIssue): ReadonlyArray<Version> {
+/**
+ * Collects trusted Polaris versions recorded on the issue.
+ * Ignores Feedback descriptions and forwarded root descriptions; trusts only the deterministic
+ * Diagnostics issue description and cron daily comments.
+ */
+export function extractRecordedVersions(
+  signature: CrashSignature,
+  issue: TrackedCrashIssue
+): ReadonlyArray<Version> {
   const versions: Array<Version> = [];
 
-  if (issue.description) versions.push(...parseDescriptionVersions(issue.description));
+  if (isDeterministicDiagnosticsIssue(signature, issue) && issue.description) {
+    versions.push(...parseS3Versions(issue.description));
+  }
 
   for (const comment of issue.comments) {
-    if (comment.body.startsWith("Daily crash counts · ")) {
+    const firstLine = comment.body.split(/\r?\n/, 1)[0] ?? "";
+
+    if (DAILY_HEADING_PATTERN.test(firstLine)) {
       versions.push(...parseS3Versions(comment.body));
     }
   }
@@ -177,31 +186,69 @@ export function highestVersion(versions: ReadonlyArray<Version>): Version | null
 
 export const dailyHeading = (day: string): string => `Daily crash counts · ${day}`;
 
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function parseWatermarkFields(body: string, commentId: string | null): DailyWatermark {
+  const crashes = Number(CRASHES_LINE.exec(body)?.[1] ?? "0");
+  const affectedHosts = Number(HOSTS_LINE.exec(body)?.[1] ?? "0");
+  const lastSeen = LAST_SEEN_LINE.exec(body)?.[1] ?? null;
+  const versions = new Set(parseS3Versions(body).map((version) => version.text));
+  const regressionBanner = REGRESSION_BANNER_LINE.exec(body)?.[1] ?? null;
 
-/** True when `day`'s counts were already recorded on the issue description or a daily comment. */
-export function hasDailyCount(issue: TrackedCrashIssue, day: string): boolean {
-  if (
-    issue.description &&
-    issue.description.includes(DIAGNOSTICS_INTRO) &&
-    new RegExp(`^- Day: ${escapeRegExp(day)}$`, "m").test(issue.description)
-  ) {
+  return { commentId, crashes, affectedHosts, lastSeen, versions, regressionBanner };
+}
+
+/** Extracts per-day watermarks from cron daily comments (and legacy deterministic issue description). */
+export function extractDailyWatermarks(
+  signature: CrashSignature,
+  issue: TrackedCrashIssue
+): ReadonlyMap<string, DailyWatermark> {
+  const watermarks = new Map<string, DailyWatermark>();
+
+  if (isDeterministicDiagnosticsIssue(signature, issue) && issue.description) {
+    const legacyDay = DAY_LINE.exec(issue.description)?.[1];
+
+    if (legacyDay) {
+      watermarks.set(legacyDay, parseWatermarkFields(issue.description, null));
+    }
+  }
+
+  for (const comment of issue.comments) {
+    const firstLine = comment.body.split(/\r?\n/, 1)[0] ?? "";
+    const match = DAILY_HEADING_PATTERN.exec(firstLine);
+
+    if (match?.[1]) {
+      watermarks.set(match[1], parseWatermarkFields(comment.body, comment.id));
+    }
+  }
+
+  return watermarks;
+}
+
+/** True when `bucket` contains newly arrived counts, timestamps or versions beyond `watermark`. */
+export function needsDayReconciliation(
+  bucket: DailyCrashBucket,
+  watermark: DailyWatermark | undefined
+): boolean {
+  if (!watermark) return true;
+
+  if (bucket.crashes > watermark.crashes || bucket.affectedHosts > watermark.affectedHosts) {
     return true;
   }
 
-  const heading = dailyHeading(day);
+  if (watermark.lastSeen !== null && bucket.lastSeen > watermark.lastSeen) return true;
 
-  return issue.comments.some((comment) => comment.body.startsWith(heading));
+  return bucket.breakdowns.some((row) => !watermark.versions.has(row.appVersion));
 }
 
 function uniqueSorted(values: ReadonlyArray<string>): ReadonlyArray<string> {
   return [...new Set(values)].sort((a, b) => a.localeCompare(b));
 }
 
-function formatVersionSummary(breakdowns: ReadonlyArray<CrashBreakdown>): string {
+function formatVersionSummary(
+  entries: ReadonlyArray<Pick<VersionCrashCount, "appVersion" | "channel">>
+): string {
   const byVersion = new Map<string, Set<TelemetryChannel>>();
 
-  for (const row of breakdowns) {
+  for (const row of entries) {
     const channels = byVersion.get(row.appVersion) ?? new Set<TelemetryChannel>();
 
     channels.add(row.channel);
@@ -221,6 +268,19 @@ function formatVersionSummary(breakdowns: ReadonlyArray<CrashBreakdown>): string
     .join(", ");
 }
 
+function formatVersionTable(versions: ReadonlyArray<VersionCrashCount>): string {
+  const header = [
+    "| Version | Channel | Affected Hosts | Crashes |",
+    "| --- | --- | ---: | ---: |",
+  ];
+
+  const rows = versions.map(
+    (row) => `| ${row.appVersion} | ${row.channel} | ${row.affectedHosts} | ${row.crashes} |`
+  );
+
+  return [...header, ...rows].join("\n");
+}
+
 function formatBreakdownTable(breakdowns: ReadonlyArray<CrashBreakdown>): string {
   const header = [
     "| Version | Channel | Process | Tag | Affected Hosts | Crashes |",
@@ -235,91 +295,102 @@ function formatBreakdownTable(breakdowns: ReadonlyArray<CrashBreakdown>): string
   return [...header, ...rows].join("\n");
 }
 
-function formatSummaryBullets(
-  day: string | null,
-  summary: DailyCrashSummary
-): ReadonlyArray<string> {
-  const processes = uniqueSorted(summary.breakdowns.map((row) => row.processKind));
-  const tags = uniqueSorted(summary.breakdowns.map((row) => row.tag));
+function allBreakdowns(summary: RollingCrashSummary): ReadonlyArray<CrashBreakdown> {
+  return summary.days.flatMap((bucket) => bucket.breakdowns);
+}
 
-  return [
-    ...(day ? [`- Day: ${day}`] : []),
+/** Formats the Linear issue title for a newly discovered Crash Signature (no stack frames). */
+export function formatCrashTitle(summary: RollingCrashSummary): string {
+  const short = formatCrashSignature(summary.signature);
+  const breakdowns = allBreakdowns(summary);
+  const processes = uniqueSorted(breakdowns.map((row) => row.processKind));
+  const tags = uniqueSorted(breakdowns.map((row) => row.tag));
+
+  if (processes.length === 1 && tags.length === 1) {
+    return `Crash ${short} (${processes[0]} · ${tags[0]})`;
+  }
+
+  if (processes.length === 1) return `Crash ${short} (${processes[0]})`;
+
+  if (tags.length === 1) return `Crash ${short} (${tags[0]})`;
+
+  return `Crash ${short}`;
+}
+
+/** Formats a newly opened ENG Triage crash issue (line 1 matches S2 dedupe; zero stack frames). */
+export function formatNewIssueDescription(
+  windowStartDay: string,
+  windowEndDay: string,
+  summary: RollingCrashSummary
+): string {
+  const breakdowns = allBreakdowns(summary);
+  const processes = uniqueSorted(breakdowns.map((row) => row.processKind));
+  const tags = uniqueSorted(breakdowns.map((row) => row.tag));
+
+  const bullets = [
+    `- Window: ${windowStartDay}..${windowEndDay}`,
     `- Affected Hosts: ${summary.affectedHosts}`,
     `- Crashes: ${summary.crashes}`,
-    `- Versions: ${formatVersionSummary(summary.breakdowns)}`,
+    `- First seen: ${summary.firstSeen}`,
+    `- Last seen: ${summary.lastSeen}`,
+    `- Versions: ${formatVersionSummary(summary.versions)}`,
     `- Processes: ${processes.join(", ")}`,
     `- Tags: ${tags.join(", ")}`,
   ];
-}
 
-function polarisFrames(
-  frames: ReadonlyArray<typeof CrashFrame.Type>
-): ReadonlyArray<typeof CrashFrame.Type> {
-  return frames.filter((frame) => frame.package !== "external");
-}
-
-/** Formats the Linear issue title for a newly discovered Crash Signature. */
-export function formatCrashTitle(
-  summary: DailyCrashSummary,
-  frames: ReadonlyArray<typeof CrashFrame.Type>
-): string {
-  const short = formatCrashSignature(summary.signature);
-  const top = polarisFrames(frames)[0];
-
-  if (top) return `Crash ${short}: ${top.package} ${top.file} (${top.fn})`;
-
-  const primary = summary.breakdowns[0];
-
-  return primary ? `Crash ${short} (${primary.processKind} · ${primary.tag})` : `Crash ${short}`;
-}
-
-/** Formats the description of a newly opened ENG Triage crash issue (line 1 matches S2 dedupe). */
-export function formatNewIssueDescription(
-  day: string,
-  summary: DailyCrashSummary,
-  frames: ReadonlyArray<typeof CrashFrame.Type>
-): string {
-  const sections = [
+  return [
     signatureLine(summary.signature),
     DIAGNOSTICS_INTRO,
-    formatSummaryBullets(day, summary).join("\n"),
-    `### Breakdown\n\n${formatBreakdownTable(summary.breakdowns)}`,
-  ];
-
-  const own = polarisFrames(frames);
-
-  if (own.length > 0) {
-    const stack = own
-      .slice(0, 16)
-      .map((frame) => `${frame.package} ${frame.file}:${frame.line}:${frame.column} ${frame.fn}`)
-      .join("\n");
-
-    sections.push(`### Scrubbed stack (Polaris frames)\n\n\`\`\`\n${stack}\n\`\`\``);
-  }
-
-  return sections.join("\n\n");
+    bullets.join("\n"),
+    `### Versions\n\n${formatVersionTable(summary.versions)}`,
+  ].join("\n\n");
 }
 
-/** Formats the daily count comment for an open Crash Signature issue. */
-export function formatDailyComment(day: string, summary: DailyCrashSummary): string {
+function formatDayBullets(bucket: DailyCrashBucket): string {
+  const processes = uniqueSorted(bucket.breakdowns.map((row) => row.processKind));
+  const tags = uniqueSorted(bucket.breakdowns.map((row) => row.tag));
+
   return [
-    dailyHeading(day),
-    formatSummaryBullets(null, summary).join("\n"),
-    formatBreakdownTable(summary.breakdowns),
-  ].join("\n\n");
+    `- Affected Hosts: ${bucket.affectedHosts}`,
+    `- Crashes: ${bucket.crashes}`,
+    `- First seen: ${bucket.firstSeen}`,
+    `- Last seen: ${bucket.lastSeen}`,
+    `- Versions: ${formatVersionSummary(bucket.breakdowns)}`,
+    `- Processes: ${processes.join(", ")}`,
+    `- Tags: ${tags.join(", ")}`,
+  ].join("\n");
+}
+
+/** Formats the daily count comment for an open Crash Signature issue (no stack frames). */
+export function formatDailyComment(
+  day: string,
+  bucket: DailyCrashBucket,
+  regressionBanner?: string | null
+): string {
+  const heading = regressionBanner
+    ? `${dailyHeading(day)} (reopened as Regression)`
+    : dailyHeading(day);
+
+  const sections = [
+    heading,
+    ...(regressionBanner ? [regressionBanner] : []),
+    formatDayBullets(bucket),
+    formatBreakdownTable(bucket.breakdowns),
+  ];
+
+  return sections.join("\n\n");
 }
 
 /** Formats the daily count comment added when a closed issue reopens as a Regression. */
 export function formatRegressionComment(
   day: string,
-  summary: DailyCrashSummary,
+  bucket: DailyCrashBucket,
   newestVersion: string,
   previousVersion: string
 ): string {
-  return [
-    `${dailyHeading(day)} (reopened as Regression)`,
-    `Reappeared in newer released version ${newestVersion} (previously seen through ${previousVersion}).`,
-    formatSummaryBullets(null, summary).join("\n"),
-    formatBreakdownTable(summary.breakdowns),
-  ].join("\n\n");
+  return formatDailyComment(
+    day,
+    bucket,
+    `Reappeared in newer released version ${newestVersion} (previously seen through ${previousVersion}).`
+  );
 }

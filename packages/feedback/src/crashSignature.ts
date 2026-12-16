@@ -5,7 +5,7 @@
  */
 import { sha3_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
-import { isCrashFile, type CrashFrame } from "@polaris/telemetry/crash";
+import { isCrashFile, normalizeCrashFunctionName, type CrashFrame } from "@polaris/telemetry/crash";
 import { Schema } from "effect";
 import { CRASH_SIGNATURE_MAX_FRAMES } from "./constants.ts";
 
@@ -54,33 +54,13 @@ const POLARIS_PACKAGE_SET = new Set<string>(POLARIS_CRASH_PACKAGES);
 export const NormalizedCrashFrame = Schema.Struct({
   package: Schema.Literals(POLARIS_CRASH_PACKAGES),
   file: Schema.String.check(Schema.makeFilter(isCrashFile)),
-  fn: Schema.String.check(
-    Schema.isPattern(/^[A-Za-z_$][A-Za-z0-9_$]{0,119}(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,119})?$/)
-  ),
+  fn: Schema.String.check(Schema.isPattern(/^[A-Za-z_$][A-Za-z0-9_$]{0,119}$/)),
 });
 
 export type NormalizedCrashFrame = typeof NormalizedCrashFrame.Type;
 
 /** Minimal frame shape accepted by `crashSignatureFromFrames` (matches `@polaris/telemetry`'s `CrashFrame`). */
 export type CrashSignatureFrameInput = Pick<typeof CrashFrame.Type, "package" | "file" | "fn">;
-
-const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]{0,119}(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,119})?$/;
-
-const ANONYMOUS_NAMES = new Set(["", "anonymous", "<anonymous>", "(anonymous)", "?", "eval"]);
-
-const normalizeFunctionName = (raw: string): string => {
-  const cleaned = raw
-    .trim()
-    .replace(/\s+\[as [^\]]+\]$/, "")
-    .replace(/\b0x[0-9a-fA-F]+\b/g, "")
-    .replace(/^(?:async\s+|new\s+|get\s+|set\s+|bound\s+)+/, "")
-    .replace(/^(?:Object|Module|exports)\./, "")
-    .trim();
-
-  if (ANONYMOUS_NAMES.has(cleaned)) return "anonymous";
-
-  return IDENTIFIER_PATTERN.test(cleaned) ? cleaned : "anonymous";
-};
 
 const stripBundleHash = (file: string): string => {
   if (!file.startsWith("out/")) return file;
@@ -252,7 +232,7 @@ export const extractPolarisFrames = (stack: string): ReadonlyArray<NormalizedCra
     frames.push({
       package: location.package,
       file: location.file,
-      fn: normalizeFunctionName(parsed.fn),
+      fn: normalizeCrashFunctionName(parsed.fn),
     });
   }
 
@@ -293,7 +273,7 @@ export const crashSignatureFromFrames = (
     normalized.push({
       package: pkg,
       file,
-      fn: normalizeFunctionName(frame.fn),
+      fn: normalizeCrashFunctionName(frame.fn),
     });
   }
 

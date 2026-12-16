@@ -1,11 +1,28 @@
 import { describe, expect, test } from "bun:test";
-import { EXTERNAL_CRASH_FRAME, type CrashFrame } from "@polaris/telemetry/crash";
+import {
+  CrashFrame,
+  crashSourceLocation,
+  EXTERNAL_CRASH_FRAME,
+  scrubCrashStack,
+  type ResolveCrashPosition,
+} from "@polaris/telemetry/crash";
+import { Schema } from "effect";
 import {
   crashSignatureFromFrames,
   crashSignatureFromStack,
   extractPolarisFrames,
   formatCrashSignature,
 } from "./crashSignature.ts";
+
+const repoLocate: ResolveCrashPosition = (location, position) => {
+  const normalized = location.replace(/^file:\/\//, "").replaceAll("\\", "/");
+  const match = /(?:^|\/)((?:apps|packages)\/[a-z0-9-]+\/src\/.+)$/.exec(normalized);
+
+  if (match?.[1] === undefined) return null;
+  const mapped = crashSourceLocation(match[1]);
+
+  return mapped === null ? null : { ...mapped, ...position };
+};
 
 describe("Crash Signature", () => {
   test("produces the exact same signature across Hosts, home dirs, user names, line numbers and third-party frames", () => {
@@ -83,37 +100,53 @@ describe("Crash Signature", () => {
     ]);
   });
 
-  test("matches the Crash Signature computed from @polaris/telemetry scrubbed CrashFrames", () => {
-    const rawStack = [
-      "Error: store failure",
+  test("produces the same Crash Signature through the real @polaris/telemetry scrubber for V8 dotted, bound, aliased and anonymous names", () => {
+    const message = "store failure";
+
+    const plainStack = [
+      `Error: ${message}`,
       "    at dispatch (/Users/alice/code/polaris/apps/daemon/src/engine/session.ts:81:4)",
       "    at thirdParty (/Users/alice/code/polaris/node_modules/some-lib/index.js:10:2)",
-      "    at commit (/Users/alice/code/polaris/apps/daemon/src/store/events.ts:144:8)",
+      "    at runTurn (/Users/alice/code/polaris/apps/daemon/src/engine/turns.ts:204:9)",
+      "    at /Users/alice/code/polaris/apps/daemon/src/store/events.ts:144:8",
     ].join("\n");
 
-    const scrubbedFrames: ReadonlyArray<typeof CrashFrame.Type> = [
-      {
-        package: "@polaris/daemon",
-        file: "src/engine/session.ts",
-        line: 81,
-        column: 4,
-        fn: "dispatch",
-      },
-      EXTERNAL_CRASH_FRAME,
-      {
-        package: "@polaris/daemon",
-        file: "src/store/events.ts",
-        line: 144,
-        column: 8,
-        fn: "commit",
-      },
-    ];
+    const v8VariantStack = [
+      `Error: ${message}`,
+      "    at Object.dispatch (/home/bob/work/polaris/apps/daemon/src/engine/session.ts:95:12)",
+      "    at runFiber (/home/bob/work/polaris/node_modules/effect/dist/esm/Fiber.js:512:19)",
+      "    at async SessionEngine.runTurn [as exec] (/home/bob/work/polaris/apps/daemon/src/engine/turns.ts:250:3)",
+      "    at Object.<anonymous> (/home/bob/work/polaris/apps/daemon/src/store/events.ts:199:1)",
+    ].join("\n");
 
-    const fromStack = crashSignatureFromStack(rawStack);
-    const fromFrames = crashSignatureFromFrames(scrubbedFrames);
+    const boundVariantStack = [
+      `Error: ${message}`,
+      "    at bound dispatch (/Users/carol/polaris/apps/daemon/src/engine/session.ts:12:1)",
+      "    at bound runTurn (/Users/carol/polaris/apps/daemon/src/engine/turns.ts:18:2)",
+      "    at <anonymous> (/Users/carol/polaris/apps/daemon/src/store/events.ts:20:3)",
+    ].join("\n");
 
-    expect(fromStack).not.toBeNull();
-    expect(fromFrames).toBe(fromStack);
+    const scrubbedPlain = scrubCrashStack({ stack: plainStack, message }, repoLocate);
+    const scrubbedV8 = scrubCrashStack({ stack: v8VariantStack, message }, repoLocate);
+    const scrubbedBound = scrubCrashStack({ stack: boundVariantStack, message }, repoLocate);
+
+    const decodeFrame = Schema.decodeUnknownSync(CrashFrame, { onExcessProperty: "error" });
+
+    for (const frame of [...scrubbedPlain, ...scrubbedV8, ...scrubbedBound]) {
+      expect(decodeFrame(frame)).toEqual(frame);
+    }
+
+    expect(scrubbedPlain[1]).toEqual(EXTERNAL_CRASH_FRAME);
+    expect(scrubbedV8[1]).toEqual(EXTERNAL_CRASH_FRAME);
+
+    const expected = crashSignatureFromStack(plainStack);
+
+    expect(expected).not.toBeNull();
+    expect(crashSignatureFromFrames(scrubbedPlain)).toBe(expected);
+    expect(crashSignatureFromStack(v8VariantStack)).toBe(expected);
+    expect(crashSignatureFromFrames(scrubbedV8)).toBe(expected);
+    expect(crashSignatureFromStack(boundVariantStack)).toBe(expected);
+    expect(crashSignatureFromFrames(scrubbedBound)).toBe(expected);
   });
 
   test("hashes distinct faults differently", () => {
