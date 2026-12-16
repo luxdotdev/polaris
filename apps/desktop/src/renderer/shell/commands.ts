@@ -12,6 +12,7 @@ import { harnessBackgroundsCommands } from "../features/harness/index.ts";
 import { tracesUnavailable } from "../features/traces/index.ts";
 import { approve, deny } from "../features/needs-you/respond.ts";
 import { archiveSession } from "../features/session/archive.ts";
+import { mayDispatchKind } from "../features/session/deviceGrants.ts";
 import { runInBackground, send } from "../features/session/dispatch.ts";
 import { foregroundCommands } from "../features/session/model/running.ts";
 import { toggleOutput } from "../features/session/index.ts";
@@ -173,6 +174,7 @@ export const shellCommands = ({
     const turn = app().sessions[sessionKey(s.hostKey, id)]?.turns.at(-1);
 
     return host?.status.capabilities.includes("session.background-command") === true &&
+      mayDispatchKind("BackgroundCommand") &&
       harnessBackgroundsCommands(s.hostKey, harness) &&
       foregroundCommands(turn).length > 0
       ? { hostKey: s.hostKey, sessionId: id }
@@ -297,7 +299,7 @@ export const shellCommands = ({
     "workspace.add": {
       // The ⌘O dialog, on the selected Host; any Host can be picked in it.
       run: () => actions.openFolder(navigation.current().hostKey),
-      enabled: () => app().hosts.length > 0,
+      enabled: () => app().hosts.length > 0 && mayDispatchKind("RegisterWorkspace"),
     },
     "tab.close": { run: () => window.close() },
     "window.close": { run: () => window.close() },

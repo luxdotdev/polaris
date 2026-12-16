@@ -19,8 +19,15 @@ import { isWindowsHost } from "../../../shell/hostPlatform.ts";
 import { useApp, useConnection, useShellActions } from "../../../shell/hooks.ts";
 import { modelLabel, useHarnessModels } from "../../harness/index.ts";
 import { InTerminalBar } from "../../terminal/index.ts";
+import { mayDispatchKind } from "../deviceGrants.ts";
 import { send } from "../dispatch.ts";
-import { useHost, useHostAway, useSession, hasCapability } from "../hooks.ts";
+import {
+  canFork as hostCanFork,
+  useHost,
+  useHostAway,
+  useSession,
+  hasCapability,
+} from "../hooks.ts";
 import { waitingFor } from "../model/background.ts";
 import { approvalSession } from "../model/polarisSubagent.ts";
 import { subagentRoster } from "../model/subagents.ts";
@@ -210,7 +217,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     harness: forkHarness,
     rawHarness: session?.harness ?? "",
     finished: lastDone !== undefined,
-    capable: hasCapability(host, "session.fork"),
+    capable: hostCanFork(host),
   });
 
   const canFork = ForkAbility.$is("Can")(forkAbility);
@@ -290,12 +297,14 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
         ? {
             resetsAt: session.limitResetsAt ?? null,
             resumeAtReset: session.resumeAtReset,
-            onSetResumeAtReset: (on) =>
-              void send(
-                hostKey,
-                resumeAtResetCommand(sessionId, on),
-                on ? "Couldn't turn on Resume at reset" : "Couldn't turn off Resume at reset"
-              ),
+            onSetResumeAtReset: mayDispatchKind("SetResumeAtReset")
+              ? (on) =>
+                  void send(
+                    hostKey,
+                    resumeAtResetCommand(sessionId, on),
+                    on ? "Couldn't turn on Resume at reset" : "Couldn't turn off Resume at reset"
+                  )
+              : null,
           }
         : null,
     onRetry: () => void send(hostKey, retryCommand(sessionId), "Couldn't retry"),

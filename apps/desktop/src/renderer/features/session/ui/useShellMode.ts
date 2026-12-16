@@ -6,6 +6,7 @@
 import type { HarnessKind, SessionId } from "@polaris/protocol";
 import { isShellDraft, leaveShell, shellCommandOf } from "../../composer/index.ts";
 import { useHarnessModels } from "../../harness/index.ts";
+import { mayDispatchKind } from "../deviceGrants.ts";
 import { send } from "../dispatch.ts";
 import { hasCapability, useHost } from "../hooks.ts";
 import { type ComposerMode, queuedCommand } from "../model/intent.ts";
@@ -50,6 +51,7 @@ export const useShellMode = (input: ShellModeInput): ShellMode => {
     !input.elsewhere &&
     TAKES_SHELL.has(mode.kind) &&
     hasCapability(host, "session.shell-command") &&
+    mayDispatchKind("RunShellCommand") &&
     runsShellCommands;
 
   const active = isShellDraft(draft, canRunShell);

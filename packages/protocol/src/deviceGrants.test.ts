@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Command, SessionPlacement } from "./commands.ts";
 import { SetConstellationStateAction } from "./constellation/commands.ts";
-import { decideDeviceAccess } from "./deviceGrants.ts";
+import { decideDeviceAccess, isDevicePlacement } from "./deviceGrants.ts";
 import { ReviewCheckoutId, SessionId, WorkspaceId } from "./ids.ts";
 
 const outcome = (rpc: string, tag: string | null, command: Command | null = null) =>
@@ -104,6 +104,17 @@ test.each<[string, Partial<StartSession>]>([
   ],
 ])("a Linked Device is refused a session with %s", (_, fields) => {
   expect(start(fields)).toBe("dispatch:StartSession");
+});
+
+// ENG-1705: the Web App asks before offering a placement; its answer is the gate's.
+test.each([
+  SessionPlacement.cases.InPlace.make({}),
+  newWorktree,
+  SessionPlacement.cases.NewWorktree.make({ ...newWorktree, baseRef: "main" }),
+  SessionPlacement.cases.ExistingWorktree.make({ path: "/etc" }),
+  SessionPlacement.cases.ReviewCheckout.make({ checkoutId: ReviewCheckoutId.make("c1") }),
+])("a Linked Device is offered a $_tag placement only where it may start there", (placement) => {
+  expect(isDevicePlacement(placement)).toBe(start({ placement }) === "allowed");
 });
 
 test("a StartSession the gate couldn't decode is refused", () => {

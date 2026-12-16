@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type Command, WorkspaceId } from "@polaris/protocol";
 import type { ShowToastOptions } from "@polaris/ui";
 import { createStore } from "zustand/vanilla";
@@ -6,6 +6,8 @@ import { createCommandRegistry, type FollowUp } from "../routes/commands.ts";
 import { hostModel, hostView } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
 import { barHosts } from "../routes/topBar.ts";
+import { standInBridge } from "../features/bridge.ts";
+import { actAs, CLIENTS } from "../test/client.testing.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { afterHiding, createVisibility, hideCommand, workspaceCommands } from "./visibility.ts";
 
@@ -129,24 +131,24 @@ describe("hiding a Workspace", () => {
   });
 });
 
+const palette = (s: ReturnType<typeof setup>) => {
+  const registry = createCommandRegistry({ platform: "mac" });
+  const followUps: Array<FollowUp> = [];
+
+  registry.provide(() => {
+    const { workspaceId, topBar } = s.navigation.current();
+
+    return workspaceId === null
+      ? { values: { workspaceList: topBar === "workspaces" ? "top bar" : "sidebar" } }
+      : { keys: ["workspace"], values: { workspace: workspaceId, workspaceList: "top bar" } };
+  });
+  registry.contribute(workspaceCommands({ ...s.input, visibility: s.visibility }));
+  registry.onFollowUp((f) => void followUps.push(f));
+
+  return { registry, followUps, titles: () => registry.palette().map((r) => r.title) };
+};
+
 describe("the Command Palette's Workspace commands", () => {
-  const palette = (s: ReturnType<typeof setup>) => {
-    const registry = createCommandRegistry({ platform: "mac" });
-    const followUps: Array<FollowUp> = [];
-
-    registry.provide(() => {
-      const { workspaceId, topBar } = s.navigation.current();
-
-      return workspaceId === null
-        ? { values: { workspaceList: topBar === "workspaces" ? "top bar" : "sidebar" } }
-        : { keys: ["workspace"], values: { workspace: workspaceId, workspaceList: "top bar" } };
-    });
-    registry.contribute(workspaceCommands({ ...s.input, visibility: s.visibility }));
-    registry.onFollowUp((f) => void followUps.push(f));
-
-    return { registry, followUps, titles: () => registry.palette().map((r) => r.title) };
-  };
-
   test("hide the open Workspace, or show it when it's a hidden one", () => {
     const s = setup({ hiddenB: true });
     const { titles, registry } = palette(s);
@@ -186,5 +188,41 @@ describe("the Command Palette's Workspace commands", () => {
     expect(followUps[0]?.choices.map((c) => c.title)).toEqual(["b"]);
     followUps[0]?.choices[0]?.run();
     expect(s.sent[0]).toMatchObject({ hostKey: "local", command: hiding("b", false) });
+  });
+});
+
+// ENG-1705: Workspace edits are local-only; a Linked Device is refused before anything moves.
+describe.each(CLIENTS)("in the %s", (client) => {
+  const web = client === "Web App";
+
+  beforeEach(() => actAs(client));
+  afterEach(() => standInBridge(null));
+
+  test("hiding the open Workspace leaves it open where the Client can't hide", async () => {
+    const { visibility, sent, navigation } = setup();
+    const target = { hostKey: "local", workspaceId: ws("b") };
+
+    navigation.actions.selectWorkspace(target);
+
+    expect(await visibility.hide(target)).toBe(!web);
+    expect(navigation.current().workspaceId).toEqual(ws(web ? "b" : "c"));
+    expect(sent).toHaveLength(web ? 0 : 1);
+  });
+
+  test("showing a hidden Workspace sends nothing where the Client can't", async () => {
+    const { visibility, sent } = setup({ hiddenB: true });
+
+    expect(await visibility.show({ hostKey: "local", workspaceId: ws("b") })).toBe(!web);
+    expect(sent).toHaveLength(web ? 0 : 1);
+  });
+
+  test("the palette offers Hide and Show only where the Client can send them", () => {
+    const s = setup({ hiddenB: true });
+    const { titles } = palette(s);
+
+    s.navigation.actions.selectWorkspace({ hostKey: "local", workspaceId: ws("a") });
+
+    for (const title of ["Hide a from the top bar", "Show hidden workspaces…"])
+      expect(titles().includes(title)).toBe(!web);
   });
 });

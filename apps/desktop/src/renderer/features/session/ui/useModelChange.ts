@@ -17,7 +17,7 @@ import {
 } from "../../harness/index.ts";
 import type { SessionId } from "@polaris/protocol";
 import { send } from "../dispatch.ts";
-import { hasCapability, useHost } from "../hooks.ts";
+import { canFork, hasCapability, useHost } from "../hooks.ts";
 import { forkCommand } from "../model/intent.ts";
 
 export interface ModelChangeInput {
@@ -44,7 +44,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
   const change = modelChange({
     switchesModel,
     canSetModel: hasCapability(host, "session.set-model"),
-    canFork: hasCapability(host, "session.fork"),
+    canFork: canFork(host),
     turnInFlight: model.turns.at(-1)?.turn.status === "working",
     hasFinishedTurn: lastDone !== undefined,
   });
@@ -99,7 +99,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
         onModel
       ),
     harnesses:
-      lastDone !== undefined && hasCapability(host, "session.fork")
+      lastDone !== undefined && canFork(host)
         ? {
             onPick,
             verb: (o: HarnessOption) =>

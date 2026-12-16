@@ -21,6 +21,7 @@ import { barHosts } from "../../../routes/topBar.ts";
 import { plural } from "../../../shell/copy.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { stateWords } from "../../../shell/hostCopy.ts";
+import { mayDispatchKind } from "../deviceGrants.ts";
 import { tildePath } from "../model/format.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
@@ -138,15 +139,19 @@ export const WorkspaceMenu = (props: WhereMenuProps & { readonly path: string })
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          needsInput
-          onSelect={() => openFolder(props.hostKey)}
-          data-testid="where-open-folder"
-        >
-          Open folder…
-          <DropdownMenuShortcut>{commandShortcut("workspace.add")}</DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {mayDispatchKind("RegisterWorkspace") ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              needsInput
+              onSelect={() => openFolder(props.hostKey)}
+              data-testid="where-open-folder"
+            >
+              Open folder…
+              <DropdownMenuShortcut>{commandShortcut("workspace.add")}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

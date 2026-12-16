@@ -15,6 +15,7 @@ import {
 import { useEffect } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
+import { mayDeleteMergedBranch } from "../../session/deviceGrants.ts";
 import { showRefusal } from "../../session/dispatch.ts";
 import { hasCapability } from "../../session/hooks.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
@@ -123,11 +124,13 @@ export const ArchiveCard = () => {
         {hosts.map((host) => (
           <HostAutoArchive key={host.key} host={host} />
         ))}
-        <SettingsToggleRow
-          title="Delete merged branches"
-          checked={deleteMerged}
-          onCheckedChange={(on) => setSessionPrefs({ deleteMergedBranch: on })}
-        />
+        {mayDeleteMergedBranch() ? (
+          <SettingsToggleRow
+            title="Delete merged branches"
+            checked={deleteMerged}
+            onCheckedChange={(on) => setSessionPrefs({ deleteMergedBranch: on })}
+          />
+        ) : null}
       </SettingsWell>
     </SettingsCard>
   );
