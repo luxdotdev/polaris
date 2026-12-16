@@ -16,7 +16,8 @@ import { type RowMenu, titleOf } from "./NeedsYouCard.tsx";
 import { staleMark } from "../../review/ReviewTab/stale.ts";
 import { SwipeRow } from "./SwipeRow.tsx";
 import { swipeActions } from "./swipe.ts";
-import { celestialLook, harnessHue, type MetaTone, metaLine, offlineLabel } from "./rowLook.ts";
+import { awayLabel } from "../model/away.ts";
+import { celestialLook, harnessHue, type MetaTone, metaLine } from "./rowLook.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
 const WASH_WIDTH = 168;
@@ -149,6 +150,8 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
         <View style={styles.text}>
           <Top title={titleOf(row.session.title)} since={row.since} now={now} />
           <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.meta} numberOfLines={1}>
+            {line.away}
+            {line.away !== null && (line.lead !== null || line.rest !== "") ? " · " : null}
             {line.lead === null ? null : (
               <Text
                 maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -218,6 +221,7 @@ export const ConstellationListRow = ({
 }) => {
   const styles = useStyles();
   const harness = row.lead?.harness ?? "";
+  const away = awayLabel(row.connection, null);
 
   return (
     <Well onOpen={onOpen} menu={menu}>
@@ -239,7 +243,7 @@ export const ConstellationListRow = ({
               style={[styles.meta, styles.progressLabel]}
               numberOfLines={1}
             >
-              {row.stale ? `${offlineLabel(null)} · ` : ""}
+              {away === null ? "" : `${away} · `}
               {progressLine(progress, row.lead?.state)}
             </Text>
           </View>

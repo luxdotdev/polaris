@@ -46,6 +46,6 @@ const useStyles = themedStyles((colours) => ({
     fontFamily: mobileFont.mono,
     fontSize: 11,
     lineHeight: 14,
-    color: colours.severityCritical,
+    color: colours.severityCriticalText,
   },
 }));

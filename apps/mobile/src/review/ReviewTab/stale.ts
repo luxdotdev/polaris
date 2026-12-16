@@ -3,7 +3,7 @@
  * opacity, and its meta line says the Host is offline (queue.ts).
  */
 export const STALE = {
-  /** The Celestial and severity glyphs. */
+  /** The Celestial only: Severity shapes name their counts and stay whole (WCAG 1.4.11). */
   markOpacity: 0.55,
   /** Every Text in the row: anything under 1 drops text-subtle below 4.5:1. */
   textOpacity: 1,

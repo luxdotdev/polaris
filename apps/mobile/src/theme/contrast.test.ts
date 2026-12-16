@@ -8,11 +8,14 @@ import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { diffPalette } from "../review/palette.ts";
-import { STALE } from "../review/ReviewTab/stale.ts";
+import { ACCEPT_PAIRS } from "../review/accept/colourPairs.ts";
+import { REVIEW_TAB_PAIRS } from "../review/ReviewTab/colourPairs.ts";
+import { HOME_PAIRS } from "../home/ui/colourPairs.ts";
 import { harnessWordHue } from "../thread/labels.ts";
 import { themes } from "./appearance.ts";
+import { coloursUsed, GUARDED_FILES, SRC } from "./colourUse.testing.ts";
 import { contrast, TEXT_CONTRAST } from "./contrast.ts";
-import type { MobileColours } from "./appearance.ts";
+import { type ColourPair, MINIMUM, measure, type PairKind } from "./pairs.ts";
 
 const THEMES = Object.entries(themes);
 
@@ -39,70 +42,63 @@ describe("information text", () => {
   );
 });
 
-/** `fg` (its own alpha too) at `alpha` over opaque `bg`, as the compositor blends a faded view. */
-const over = (fg: string, bg: string, alpha: number): string => {
-  const own = fg.length === 9 ? Number.parseInt(fg.slice(7), 16) / 255 : 1;
+/** Every pair the guarded components draw, declared beside them. */
+const REGISTRY: ReadonlyArray<ColourPair> = [...REVIEW_TAB_PAIRS, ...ACCEPT_PAIRS, ...HOME_PAIRS];
 
-  const blend = (at: number) =>
-    Math.round(
-      alpha * own * Number.parseInt(fg.slice(at, at + 2), 16) +
-        (1 - alpha * own) * Number.parseInt(bg.slice(at, at + 2), 16)
-    )
-      .toString(16)
-      .padStart(2, "0");
+describe("the colour-pair registry", () => {
+  test.each(THEMES)("every registered pair clears its minimum in %s", (_name, colours) => {
+    const failing = REGISTRY.flatMap((pair) => {
+      const ratio = measure(colours, pair);
 
-  return `#${[1, 3, 5].map(blend).join("")}`;
-};
+      if (ratio === null) return [`${pair.file} ${pair.where}: ${pair.on} needs an \`under\``];
 
-describe("a stale Review row (its Host offline)", () => {
-  /** Each surface a stale row's text sits on, over what shows through it, and that text's tokens. */
-  const pairs = (c: MobileColours) => {
-    const severities = [
-      c.severityCriticalText,
-      c.severityHighText,
-      c.severityMediumText,
-      c.severityLowText,
-    ];
-
-    return [
-      {
-        where: "hero on raised",
-        surface: c.raised,
-        under: c.raised,
-        texts: [c.textStrong, c.textSubtle, c.diffAddedText, c.diffRemovedText],
-      },
-      {
-        where: "hero well",
-        surface: c.wellRaised,
-        under: c.raised,
-        texts: [c.textStrong, c.textSubtle, ...severities],
-      },
-      {
-        where: "critical cell",
-        surface: c.severityCriticalFill,
-        under: c.raised,
-        texts: [c.severityCriticalText],
-      },
-      {
-        where: "well on ground",
-        surface: c.well,
-        under: c.ground,
-        texts: [c.textStrong, c.textSubtle, ...severities],
-      },
-    ];
-  };
-
-  test.each(THEMES)("its text, as composed, clears 4.5:1 in %s", (_name, colours) => {
-    const failing = pairs(colours).flatMap(({ where, surface, under, texts }) => {
-      const ground = over(surface, under, STALE.textOpacity);
-
-      return texts
-        .map((text) => contrast(over(text, ground, STALE.textOpacity), ground))
-        .filter((ratio) => ratio < TEXT_CONTRAST)
-        .map((ratio) => `${where} ${ratio.toFixed(2)}`);
+      return ratio < MINIMUM[pair.kind]
+        ? [`${pair.file} ${pair.where}: ${pair.fg} on ${pair.on} ${ratio.toFixed(2)}`]
+        : [];
     });
 
     expect(failing).toEqual([]);
+  });
+
+  test("an exempt pair says why", () => {
+    expect(REGISTRY.filter((p) => p.kind === "exempt" && !p.reason)).toEqual([]);
+  });
+
+  test.each([...GUARDED_FILES])("%s draws no colour the registry lacks", (file) => {
+    const used = coloursUsed(readFileSync(join(SRC, file), "utf8"));
+    const mine = REGISTRY.filter((pair) => pair.file === file);
+
+    const drawn = (kinds: ReadonlyArray<PairKind>) =>
+      new Set<string>(mine.flatMap((pair) => (kinds.includes(pair.kind) ? [pair.fg] : [])));
+
+    const asText = drawn(["text", "large-text", "exempt"]);
+    const asMark = drawn(["symbol", "exempt"]);
+
+    const grounds = new Set<string>(
+      mine.flatMap((pair) => [pair.fg, pair.on, ...(pair.under === undefined ? [] : [pair.under])])
+    );
+
+    expect({
+      texts: [...used.texts].filter((paint) => !asText.has(paint)),
+      marks: [...used.marks].filter((paint) => !asMark.has(paint)),
+      backgrounds: [...used.backgrounds].filter((paint) => !grounds.has(paint)),
+    }).toEqual({ texts: [], marks: [], backgrounds: [] });
+  });
+
+  test("names only files that exist", () => {
+    expect(REGISTRY.filter((pair) => !GUARDED_FILES.includes(pair.file))).toEqual([]);
+  });
+});
+
+describe("a stale Review row (its Host away)", () => {
+  test("keeps its Severity shapes whole: no stale mark wraps a SeverityGlyph", () => {
+    const root = join(SRC, "review/ReviewTab");
+
+    const faded = [...new Glob("*.tsx").scanSync(root)].filter((file) =>
+      /staleMark\([^)]*\)\}>\s*<SeverityGlyph/.test(readFileSync(join(root, file), "utf8"))
+    );
+
+    expect(faded).toEqual([]);
   });
 
   test("fades only its marks: no Review row view takes a stale opacity of its own", () => {
