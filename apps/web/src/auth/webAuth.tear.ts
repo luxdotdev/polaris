@@ -10,7 +10,7 @@ type Act = "open" | "sign-out" | "request";
 
 const make = () => {
   const devices = deviceStore(new IDBFactory());
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(generation?: string) => void>();
   let generation = 0;
   let issuedAfterLogout = false;
   let wrongKey = false;
@@ -42,7 +42,12 @@ const make = () => {
         return result;
       },
       request: async (path, body) => {
-        if (path === "hosts") return Response.json({ account: "one", handle: "rvale", hosts: [] });
+        const headers = { "x-polaris-session": String(generation) };
+
+        if (path === "session") return new Response(null, { status: 204, headers });
+
+        if (path === "hosts")
+          return Response.json({ account: "one", handle: "rvale", hosts: [] }, { headers });
 
         if (path === "logout") {
           generation++;
@@ -57,10 +62,13 @@ const make = () => {
         if (used.has(key) && used.get(key) !== generation) wrongKey = true;
         used.set(key, generation);
 
-        return Response.json({
-          jwt: `proof-${generation}`,
-          expiresAt: new Date(Date.now() + 900_000).toISOString(),
-        });
+        return Response.json(
+          {
+            jwt: `proof-${generation}`,
+            expiresAt: new Date(Date.now() + 900_000).toISOString(),
+          },
+          { headers }
+        );
       },
       listen: (listener) => {
         localStorage.set("feedback", generation);
@@ -69,8 +77,8 @@ const make = () => {
 
         return () => listeners.delete(listener);
       },
-      broadcast: () => {
-        for (const listener of listeners) listener();
+      broadcast: (scope) => {
+        for (const listener of listeners) listener(scope);
       },
     };
   });
@@ -85,9 +93,12 @@ const make = () => {
   });
 
   const openTab = async () => {
+    const before = generation;
     const session = await auth.open(() => {});
 
     if ("needs" in session) {
+      if (session.needs === "sign-in" && before !== generation) return;
+
       if (session.needs !== "other-tab") throw new Error(`Unexpected gap: ${session.needs}`);
 
       return;

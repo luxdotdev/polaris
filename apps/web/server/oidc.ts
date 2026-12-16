@@ -4,31 +4,29 @@ import { type NextRequest, NextResponse } from "next/server";
 import * as oidc from "openid-client";
 import { requestAccount, type Settings } from "./config.ts";
 
+import {
+  account,
+  clear,
+  cookie,
+  generation,
+  handleCookie,
+  lifetime,
+  namesFor,
+  scopeOf,
+  sessionOf,
+  setTokens,
+  type SignIn,
+} from "./session.ts";
+
 const clientId = "polaris-web-app";
 
 const acr = "urn:polaris:acr:passkey";
 
 const maxAge = 300;
 
-const lifetime = 30 * 24 * 3600;
-
 const callbackPath = "/api/auth/callback";
 
 const transaction = "__Host-polaris-login";
-
-const refresh = "__Host-polaris-refresh";
-
-const idToken = "__Host-polaris-id";
-
-export const access = "__Host-polaris-access";
-
-export const handleCookie = "__Host-polaris-handle";
-
-export const account = "__Host-polaris-account";
-
-export const ceremony = "__Host-polaris-ceremony";
-
-const cookie = { path: "/", secure: true, httpOnly: true, sameSite: "strict" } as const;
 
 const discover = async (config: Settings) => {
   if (!config.secret) throw new Error("WEB_APP_CLIENT_SECRET is required");
@@ -68,11 +66,12 @@ const decodeLogin = Schema.decodeUnknownSync(
       state: Schema.NonEmptyString,
       nonce: Schema.NonEmptyString,
       verifier: Schema.NonEmptyString,
+      previous: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w-]{43}$/))),
     })
   )
 );
 
-export const login = async (config: Settings) => {
+export const login = async (config: Settings, request: NextRequest) => {
   const client = await discover(config);
   const verifier = oidc.randomPKCECodeVerifier();
   const state = oidc.randomState();
@@ -93,35 +92,42 @@ export const login = async (config: Settings) => {
 
   const response = NextResponse.redirect(url, 303);
   // Only this short-lived cookie must survive a cross-site top-level callback.
-  response.cookies.set(transaction, JSON.stringify({ state, nonce, verifier }), {
-    ...cookie,
-    sameSite: "lax",
-    maxAge: 600,
-  });
+  response.cookies.set(
+    transaction,
+    JSON.stringify({ state, nonce, verifier, previous: sessionOf(request)?.scope }),
+    {
+      ...cookie,
+      sameSite: "lax",
+      maxAge: 600,
+    }
+  );
 
   return response;
 };
 
-const setTokens = (response: NextResponse, tokens: oidc.TokenEndpointResponse) => {
-  if (!tokens.refresh_token || tokens.token_type.toLowerCase() !== "bearer")
-    throw new Error("Expected a rotating refresh token and bearer access token");
+const rotation = (tokens: oidc.TokenEndpointResponse) => {
+  if (!tokens.refresh_token || !tokens.id_token || tokens.token_type.toLowerCase() !== "bearer")
+    throw new Error("Expected a rotating refresh token, ID token and bearer access token");
 
-  if (tokens.id_token)
-    response.cookies.set(idToken, tokens.id_token, { ...cookie, maxAge: lifetime });
-  response.cookies.set(refresh, tokens.refresh_token, { ...cookie, maxAge: lifetime });
-  response.cookies.set(access, tokens.access_token, {
-    ...cookie,
-    maxAge: Math.max(0, Math.min(tokens.expires_in ?? 900, 900) - 30),
-  });
+  return {
+    refresh_token: tokens.refresh_token,
+    id_token: tokens.id_token,
+    access_token: tokens.access_token,
+    expires_in: tokens.expires_in ?? 900,
+  };
 };
 
-export const clear = (response: NextResponse, name: string) => {
-  response.cookies.set(name, "", { ...cookie, maxAge: 0 });
-};
+const accountKey = (claims: { iss: string; sub: string; sid?: unknown }) =>
+  createHash("sha256")
+    .update(JSON.stringify([claims.iss, claims.sub, claims.sid]))
+    .digest("base64url");
 
 export const callback = async (config: Settings, request: NextRequest) => {
   try {
-    const { state, nonce, verifier } = decodeLogin(request.cookies.get(transaction)?.value);
+    const { state, nonce, verifier, previous } = decodeLogin(
+      request.cookies.get(transaction)?.value
+    );
+
     const url = new URL(config.app + callbackPath);
     url.search = request.nextUrl.search;
 
@@ -152,15 +158,15 @@ export const callback = async (config: Settings, request: NextRequest) => {
     )
       throw new Error("Expected a recent passkey ceremony");
     const response = NextResponse.redirect(config.app, 303);
-    setTokens(response, tokens);
+    const key = accountKey(claims);
+    const scope = scopeOf(nonce, key, claims.preferred_username);
 
-    const key = createHash("sha256")
-      .update(JSON.stringify([claims.iss, claims.sub, claims.sid]))
-      .digest("base64url");
-
+    if (previous) for (const name of Object.values(namesFor(previous))) clear(response, name);
+    setTokens(response, scope, rotation(tokens));
+    response.cookies.set(generation, nonce, { ...cookie, maxAge: lifetime });
     response.cookies.set(handleCookie, claims.preferred_username, { ...cookie, maxAge: lifetime });
     response.cookies.set(account, key, { ...cookie, maxAge: lifetime });
-    response.cookies.set(ceremony, "1", { ...cookie, maxAge });
+    response.cookies.set(namesFor(scope).ceremony, "1", { ...cookie, maxAge });
     clear(response, transaction);
 
     return response;
@@ -172,23 +178,21 @@ export const callback = async (config: Settings, request: NextRequest) => {
   }
 };
 
-export const accessToken = async (config: Settings, request: NextRequest) => {
-  const token = request.cookies.get(refresh)?.value;
+export const accessToken = async (config: Settings, request: NextRequest, session: SignIn) => {
+  const cached = request.cookies.get(session.names.access)?.value;
 
-  if (!token) return null;
-  const cached = request.cookies.get(access)?.value;
-
-  if (cached) return { bearer: cached, commit: () => {} };
+  if (cached) return { bearer: cached, tokens: undefined };
 
   try {
-    const tokens = await oidc.refreshTokenGrant(await discover(config), token, {
+    const tokens = await oidc.refreshTokenGrant(await discover(config), session.refresh, {
       resource: config.issuer,
     });
 
-    return {
-      bearer: tokens.access_token,
-      commit: (response: NextResponse) => setTokens(response, tokens),
-    };
+    const claims = tokens.claims();
+
+    if (!claims || accountKey(claims) !== session.key) return null;
+
+    return { bearer: tokens.access_token, tokens: rotation(tokens) };
   } catch (error) {
     if (error instanceof oidc.ResponseBodyError && error.error === "invalid_grant") return null;
     throw error;
@@ -196,7 +200,8 @@ export const accessToken = async (config: Settings, request: NextRequest) => {
 };
 
 export const logout = async (config: Settings, request: NextRequest) => {
-  const hint = request.cookies.get(idToken)?.value;
+  const current = sessionOf(request);
+  const hint = current && request.cookies.get(current.names.id)?.value;
   let status = 204;
 
   try {
@@ -219,8 +224,9 @@ export const logout = async (config: Settings, request: NextRequest) => {
 
   const response = new NextResponse(null, { status });
 
-  for (const name of [transaction, refresh, access, account, handleCookie, ceremony, idToken])
-    clear(response, name);
+  for (const { name } of request.cookies.getAll()) {
+    if (name.startsWith("__Host-polaris-")) clear(response, name);
+  }
 
   return response;
 };

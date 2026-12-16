@@ -2,17 +2,8 @@ import { WebAppHostListing } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { type NextRequest, NextResponse } from "next/server";
 import { requestAccount, type Settings } from "./config.ts";
-import {
-  handleCookie,
-  access,
-  accessToken,
-  account,
-  callback,
-  ceremony,
-  clear,
-  login,
-  logout,
-} from "./oidc.ts";
+import { accessToken, callback, login, logout } from "./oidc.ts";
+import { confirm, sessionOf, stage } from "./session.ts";
 
 const empty = (status: number) => new NextResponse(null, { status });
 
@@ -37,7 +28,8 @@ const statement = async (
   config: Settings,
   request: NextRequest,
   key: string,
-  authorization: string
+  authorization: string,
+  register: boolean
 ) => {
   const input = Option.getOrNull(decodeDevice(await request.json()));
 
@@ -45,7 +37,6 @@ const statement = async (
 
   if (input.account !== key) return empty(401);
   const { noiseKey, relayAddress, deviceName } = input;
-  const register = request.cookies.has(ceremony);
 
   const upstream = await requestAccount(
     config,
@@ -66,13 +57,7 @@ const statement = async (
   if (!upstream.ok) return empty(502);
   const data: unknown = await upstream.json();
 
-  const response = NextResponse.json(
-    register ? decodeRegistered(data).statement : decodeStatement(data)
-  );
-
-  if (register) clear(response, ceremony);
-
-  return response;
+  return NextResponse.json(register ? decodeRegistered(data).statement : decodeStatement(data));
 };
 
 const decodeHosts = Schema.decodeUnknownSync(Schema.Array(WebAppHostListing));
@@ -87,6 +72,34 @@ const hosts = async (config: Settings, key: string, authorization: string, handl
   return NextResponse.json({ account: key, handle, hosts: decodeHosts(await upstream.json()) });
 };
 
+const authenticated = async (config: Settings, request: NextRequest) => {
+  const path = request.nextUrl.pathname;
+  const session = sessionOf(request);
+
+  if (!session) return empty(401);
+
+  if (path === "/api/auth/session") return confirm(config, request, session);
+
+  if (path !== "/api/auth/hosts" && path !== "/api/auth/statement") return empty(404);
+  const expected = request.headers.get("x-polaris-session");
+
+  if (expected !== session.scope) return empty(401);
+  const token = await accessToken(config, request, session);
+
+  if (!token) return empty(401);
+  const authorization = `Bearer ${token.bearer}`;
+  const register = path === "/api/auth/statement" && request.cookies.has(session.names.ceremony);
+
+  const response = await (
+    path === "/api/auth/hosts"
+      ? hosts(config, session.key, authorization, session.handle)
+      : statement(config, request, session.key, authorization, register)
+  ).catch(() => empty(502));
+
+  // Preserve a rotation even on upstream failure, but never write cookies from this request.
+  return stage(config, session, response, token.tokens, register && response.ok);
+};
+
 const serve = async (config: Settings, request: NextRequest) => {
   const path = request.nextUrl.pathname;
 
@@ -95,7 +108,7 @@ const serve = async (config: Settings, request: NextRequest) => {
   if (request.method === "GET" && path === "/api/auth/login") {
     if (request.headers.get("sec-fetch-site") !== "same-origin") return empty(403);
 
-    return login(config);
+    return login(config, request);
   }
 
   if (
@@ -107,28 +120,7 @@ const serve = async (config: Settings, request: NextRequest) => {
 
   if (path === "/api/auth/logout") return logout(config, request);
 
-  if (path !== "/api/auth/hosts" && path !== "/api/auth/statement") return empty(404);
-  const key = request.cookies.get(account)?.value;
-  const handle = request.cookies.get(handleCookie)?.value;
-
-  if (!key || !handle) return empty(401);
-  const token = await accessToken(config, request);
-
-  if (!token) return empty(401);
-  const authorization = `Bearer ${token.bearer}`;
-
-  // Commit a rotated refresh token even if the following Account Server request failed.
-  const response = await (
-    path === "/api/auth/hosts"
-      ? hosts(config, key, authorization, handle)
-      : statement(config, request, key, authorization)
-  ).catch(() => empty(502));
-
-  token.commit(response);
-
-  if (response.status === 401) clear(response, access);
-
-  return response;
+  return authenticated(config, request);
 };
 
 export const handle = async (config: Settings, request: NextRequest) => {

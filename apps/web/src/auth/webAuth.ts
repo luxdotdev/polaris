@@ -7,6 +7,7 @@ import {
   type WebRelayCredentials,
 } from "../bridge/credentials.ts";
 import type { WebAuth, ExpiredReason } from "../ui/auth.ts";
+import { checkedRequest, currentSignIn, type RequestAuth } from "./signIn.ts";
 import { reserveRelayTab, type RequestTabLock } from "./relayTab.ts";
 import { BrowserUnsupported, deviceKeys, deviceStore } from "./device.ts";
 
@@ -43,11 +44,11 @@ const signIn = () => window.location.assign("/api/auth/login");
 interface Browser {
   readonly storage: Record<"localStorage" | "sessionStorage", Pick<Storage, "clear">>;
   readonly devices: ReturnType<typeof deviceStore>;
-  readonly request: (path: string, body?: Readonly<Record<string, string>>) => Promise<Response>;
+  readonly request: RequestAuth;
   readonly requestTabLock: RequestTabLock;
   readonly exclusive: <A>(run: () => Promise<A>) => Promise<A>;
-  readonly listen: (expire: () => void, refresh: () => void) => () => void;
-  readonly broadcast: () => void;
+  readonly listen: (change: (generation?: string) => void, refresh: () => void) => () => void;
+  readonly broadcast: (generation?: string) => void;
 }
 
 const browser = (): Browser => {
@@ -57,33 +58,39 @@ const browser = (): Browser => {
   return {
     storage: window,
     devices: deviceStore(indexedDB),
-    request: (path, body = {}) =>
+    request: (path, body = {}, generation) =>
       fetch(`/api/auth/${path}`, {
         method: "POST",
         credentials: "same-origin",
         mode: "same-origin",
         cache: "no-store",
         redirect: "error",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(generation && { "x-polaris-session": generation }),
+        },
         body: JSON.stringify(body),
       }),
     requestTabLock: (name, options, hold) => navigator.locks.request(name, options, hold),
     // Every refresh consumes the old cookie. Serialize across Hosts AND tabs, through Set-Cookie.
     exclusive: (run) => navigator.locks.request(channelName, run),
-    listen: (expire, refresh) => {
+    listen: (change, refresh) => {
       const channel = new BroadcastChannel(channelName);
-      channel.onmessage = expire;
+      channel.onmessage = (event: MessageEvent<unknown>) =>
+        change(Schema.is(Schema.String)(event.data) ? event.data : undefined);
+      window.addEventListener("pageshow", refresh);
 
       window.addEventListener("focus", refresh);
 
       return () => {
         channel.close();
+        window.removeEventListener("pageshow", refresh);
         window.removeEventListener("focus", refresh);
       };
     },
-    broadcast: () => {
+    broadcast: (generation) => {
       const channel = new BroadcastChannel(channelName);
-      channel.postMessage("signed-out");
+      channel.postMessage(generation ?? null);
       channel.close();
     },
   };
@@ -100,16 +107,30 @@ const clearRendererState = (env: Browser) => {
   }
 };
 
+interface SignedIn extends Browser {
+  readonly current: () => Promise<boolean>;
+}
+
+const watch = (env: SignedIn, expire: () => void, refresh?: () => void) => {
+  const check = () => {
+    void env.current().then((same) => {
+      if (!same) expire();
+    }, expire);
+  };
+
+  return env.listen((generation) => {
+    if (!generation) expire();
+    else check();
+  }, refresh ?? check);
+};
+
 // An inactive tab or one waiting for a passkey has no live Host session but still owns its session storage.
-const waitForSignOut = (env: Browser, onExpired: Expired) => {
-  const stop = env.listen(
-    () => {
-      stop();
-      clearRendererState(env);
-      onExpired("signed-out");
-    },
-    () => {}
-  );
+const waitForSignOut = (env: SignedIn, onExpired: Expired) => {
+  const stop = watch(env, () => {
+    stop();
+    clearRendererState(env);
+    onExpired("signed-out");
+  });
 
   return stop;
 };
@@ -124,7 +145,7 @@ const loadHosts = async (env: Browser) => {
   return decodeHosts(await response.json());
 };
 
-const open = async (env: Browser, onExpired: Expired) => {
+const open = async (env: SignedIn, onExpired: Expired) => {
   const listing = await loadHosts(env);
 
   if (listing === null) return { needs: "sign-in" } as const;
@@ -147,10 +168,11 @@ const open = async (env: Browser, onExpired: Expired) => {
   const issue = async () => {
     if (!active) return "signed-out";
 
-    if (proof && Date.parse(proof.expiresAt) > Date.now() + 11 * 60_000) return proof;
+    if (proof && Date.parse(proof.expiresAt) > Date.now() + 11 * 60_000)
+      return (await env.current()) && active ? proof : "signed-out";
     const response = await env.request("statement", input);
 
-    if (response.status === 401) return "signed-out";
+    if (!active || response.status === 401) return "signed-out";
 
     if (response.status === 403) return "passkey";
 
@@ -158,7 +180,7 @@ const open = async (env: Browser, onExpired: Expired) => {
     proof = decodeProof(await response.json());
     await env.devices.save(device);
 
-    return proof;
+    return active ? proof : "signed-out";
   };
 
   const initial = await issue();
@@ -208,7 +230,8 @@ const open = async (env: Browser, onExpired: Expired) => {
       hosts.setHosts(latest.hosts.map(descriptor));
     });
 
-  const stop = env.listen(
+  const stop = watch(
+    env,
     () => expire("signed-out"),
     () => {
       // Keep the last listing when the Account Server is offline; retry on the next focus.
@@ -250,7 +273,30 @@ export const createWebAuth = (getBrowser: () => Browser) => ({
   open: async (onExpired: Expired) => {
     const env = getBrowser();
 
-    return env.exclusive(() => open(env, onExpired));
+    const generation = await currentSignIn(env.request);
+
+    if (!generation) return { needs: "sign-in" } as const;
+    env.broadcast(generation);
+    const current = async () => (await currentSignIn(env.request)) === generation;
+    const signed = { ...env, current, request: checkedRequest(env.request, generation) };
+
+    return env.exclusive(async () => {
+      const result = await open(signed, onExpired);
+
+      if ("needs" in result) return result;
+
+      try {
+        if (await current()) return result;
+      } catch (error) {
+        result.close();
+        throw error;
+      }
+
+      result.close();
+      clearRendererState(env);
+
+      return { needs: "sign-in" } as const;
+    });
   },
   signOut: () => {
     const env = getBrowser();

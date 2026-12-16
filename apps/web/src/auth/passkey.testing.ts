@@ -63,13 +63,18 @@ export const enroll = async (accounts: Accounts, id: number) => {
       fetch: accounts.request,
     };
 
-    const visit = async (url: string, body?: Readonly<Record<string, string>>) => {
+    const visit = async (
+      url: string,
+      body?: Readonly<Record<string, string>>,
+      generation?: string
+    ) => {
       const response = await handle(
         config,
         new NextRequest(url, {
           headers: {
             cookie: cookies.header(),
             origin: config.app,
+            ...(generation && { "x-polaris-session": generation }),
             "sec-fetch-site": "same-origin",
             "content-type": "application/json",
           },
@@ -108,7 +113,8 @@ export const enroll = async (accounts: Accounts, id: number) => {
       storage: { localStorage: new Map(), sessionStorage: new Map() },
       requestTabLock: tabLocks(),
       devices: deviceStore(new IDBFactory()),
-      request: (path, body = {}) => visit(`${config.app}/api/auth/${path}`, body),
+      request: (path, body = {}, generation) =>
+        visit(`${config.app}/api/auth/${path}`, body, generation),
       exclusive: (run) => run(),
       listen: () => () => {},
       broadcast: () => {},

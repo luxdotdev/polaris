@@ -8,6 +8,7 @@ import { createRelayBridge } from "../bridge/index.ts";
 import { RelaySocketPool } from "../bridge/hostConnection.ts";
 import { BrowserUnsupported, deviceStore } from "./device.ts";
 import { tabLocks } from "./relayTab.testing.ts";
+import { checkedRequest } from "./signIn.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 const setup = async () => {
@@ -32,11 +33,12 @@ const setup = async () => {
     ],
   };
 
+  let generation = "original";
   const devices = deviceStore(new IDBFactory());
   let status = 200;
   let logout = 204;
   let lastInput: object | undefined;
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(generation?: string) => void>();
 
   const localStorage = new Map<string, string>();
 
@@ -51,14 +53,18 @@ const setup = async () => {
       requestTabLock,
       exclusive: (run) => run(),
       request: async (path, body) => {
-        if (path === "hosts") return Response.json(listing);
+        const headers = { "x-polaris-session": generation };
+
+        if (path === "session") return new Response(null, { status: 204, headers });
+
+        if (path === "hosts") return Response.json(listing, { headers });
 
         if (path === "logout") return new Response(null, { status: logout });
         lastInput = body;
 
         return Response.json(
           { jwt: "proof", expiresAt: new Date(Date.now() + 900_000).toISOString() },
-          { status }
+          { status, headers }
         );
       },
       listen: (listener) => {
@@ -66,8 +72,8 @@ const setup = async () => {
 
         return () => listeners.delete(listener);
       },
-      broadcast: () => {
-        for (const listener of listeners) listener();
+      broadcast: (scope) => {
+        for (const listener of listeners) listener(scope);
       },
     }));
 
@@ -81,6 +87,12 @@ const setup = async () => {
     host,
     devices,
     lastInput: () => lastInput,
+    replace: () => {
+      generation = "next";
+      listing.account = "two";
+      listing.handle = "briar";
+      listing.hosts = [];
+    },
     stepUp: () => {
       status = 403;
     },
@@ -258,6 +270,63 @@ test("two tabs sharing IndexedDB never displace each other's Relay socket, and r
   } finally {
     for (const pool of pools) pool.close();
     globalThis.WebSocket = original;
+    await host.close();
+  }
+});
+
+test("a Host response is checked after its body arrives, not just its headers", async () => {
+  let generation = "old";
+  const headersSent = Promise.withResolvers<void>();
+  const finishBody = Promise.withResolvers<void>();
+
+  const request = checkedRequest(async (path) => {
+    const headers = { "x-polaris-session": generation };
+
+    if (path === "session") return new Response(null, { status: 204, headers });
+
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        headersSent.resolve();
+        await finishBody.promise;
+        controller.enqueue(new TextEncoder().encode("old directory"));
+        controller.close();
+      },
+    });
+
+    return new Response(body, { headers });
+  }, generation);
+
+  const pending = request("hosts");
+  await headersSent.promise;
+  await Bun.sleep(0);
+  generation = "new";
+  finishBody.resolve();
+  const response = await pending;
+  expect(response.status).toBe(401);
+  expect(await response.text()).toBe("");
+});
+
+test("a replacement sign-in in another tab closes the old Host without a focus event", async () => {
+  const { auth, tab, replace, host, sessionStorage } = await setup();
+  const expired: string[] = [];
+
+  try {
+    const first = await auth.open((reason) => expired.push(reason));
+
+    if ("needs" in first) throw new Error(first.needs);
+    expect(first.hosts.hosts()).toHaveLength(1);
+    sessionStorage.set("navigation", "old");
+    replace();
+    const second = await tab().auth.open(() => {});
+    expect(expired).toEqual(["signed-out"]);
+    expect(first.hosts.hosts()).toEqual([]);
+    expect(sessionStorage.size).toBe(0);
+    expect(await first.credentials.statement?.("host").catch(() => null)).toBeNull();
+
+    if ("needs" in second) throw new Error(second.needs);
+    expect(second.account).toEqual({ handle: "briar", hostCount: 0 });
+    second.close();
+  } finally {
     await host.close();
   }
 });
