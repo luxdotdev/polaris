@@ -15,6 +15,7 @@ import { createNavigation } from "../../../../routes/navigation.ts";
 import { AppProvider } from "../../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../../store/store.ts";
 import { standInBridge } from "../../../bridge.ts";
+import { setUserAccess } from "../../../userAccess/store.ts";
 import { HostPage } from "../../../machines/page/HostPage.tsx";
 
 const NOW = Date.parse("2026-12-16T09:45:00.000Z");
@@ -126,9 +127,24 @@ const machine: MachineView = {
   install: null,
 };
 
+/** `#web-app/host-access-unknown` and `-missing`: a Daemon that enrols desktop apps, before its answer or refusing. */
+const accessVariant = () => {
+  const variant = /^#web-app\/host-access-(unknown|missing)$/.exec(location.hash)?.[1];
+
+  if (variant === undefined) return host;
+
+  if (variant === "missing")
+    setUserAccess("studio", { standing: "none", code: null, enrolled: [], requests: [] });
+
+  return {
+    ...host,
+    status: { ...status, capabilities: [...status.capabilities, "user-access.enrolment" as const] },
+  };
+};
+
 export const mountWebAppHostPreview = (root: HTMLElement) => {
   standInBridge(bridge);
-  const store = createStore<AppState>(() => ({ ...initialState, hosts: [host] }));
+  const store = createStore<AppState>(() => ({ ...initialState, hosts: [accessVariant()] }));
 
   createRoot(root).render(
     <TooltipProvider>
