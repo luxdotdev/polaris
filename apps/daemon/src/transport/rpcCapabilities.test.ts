@@ -51,18 +51,8 @@ const previewServed = new Set<string>(
 /** What `hello` announces: the transport's own capabilities with `serve.ts`'s. */
 const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
-/** Web App access is a frozen contract with typed stubs: announced once ENG-1703 serves it. */
-const contractOnly = new Set<string>(
-  Object.entries(RPC_CAPABILITIES).flatMap(([tag, need]) =>
-    need === WEB_APP_ACCESS_CAPABILITY ? [tag] : []
-  )
-);
-
 const conditional = (tag: string) =>
-  languageServed.has(tag) ||
-  simulatorServed.has(tag) ||
-  previewServed.has(tag) ||
-  contractOnly.has(tag);
+  languageServed.has(tag) || simulatorServed.has(tag) || previewServed.has(tag);
 
 test("this Daemon announces the capability of every RPC it serves, so no Client guard refuses it", () => {
   const refused = [...DaemonRpcs.requests.values()].flatMap(({ _tag: tag }) =>
@@ -72,8 +62,8 @@ test("this Daemon announces the capability of every RPC it serves, so no Client 
   expect(refused).toEqual([]);
 });
 
-test("the Web App access stubs are not announced, so no Client offers the route yet", () => {
-  expect(announced).not.toContain(WEB_APP_ACCESS_CAPABILITY);
+test("this Daemon announces Web App access even while the route is off", () => {
+  expect(announced).toContain(WEB_APP_ACCESS_CAPABILITY);
 });
 
 test("production announces Shared Memory; a server using only the defaults does not supply it", async () => {

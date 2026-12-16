@@ -62,6 +62,34 @@ Push to Linked Devices (`devices.registerPush`, `wake`) is in `../push/README.md
 A link is used once and expires after five minutes (`LINK_TTL_MS`). `devices.add` links a
 device another Host already linked, from its relay address and Noise key.
 
+## Web App access (ADR 0148)
+
+`webApp/index.ts` owns one optional binding per Host. With the Relay route on, a Desktop App
+with User access calls `webAppAccess.prepare`, posts the signed registration to the Account
+Server, and passes `webAppAccess.enable` the Account and Host capability. Only the capability
+goes in HostSecrets. On restart or a relay change, the Host signs a fresh registration for
+`PUT`. Disable closes every browser locally before attempting `DELETE`.
+
+`webApp/issuer.ts` keeps one conditional long-poll for browser addresses and passkeys. The
+addresses only let the relay deliver frames. A browser must prove its Noise key and present a
+signed statement in its init. `webApp/statement.ts` verifies it synchronously against the pinned
+issuer's cached JWKS. A miss refuses the handshake and schedules a bounded refetch. After the
+hybrid handshake succeeds, `webApp/browsers.ts` records the browser and starts a Linked Device
+connection. Only a later statement for that same connection can extend its deadline. The
+connection never gets User access and cannot acknowledge announcements.
+
+`webApp/store.ts` keeps browsers apart from permanent links in the same SQLite file. First
+admission and each passkey change (including all passkeys at binding) enqueue announcements
+for Desktop and Mobile Apps and trigger a sealed push. Explicit unlink permanently blocks the
+Noise key on the Host, even across bindings. After 14 days unused, the key can return only
+with a passkey ceremony later than that deadline. Disable alone does not block a key.
+
+With Web App access off there is no issuer traffic or timer. While on there is one JWKS
+refresh timer, one long-poll with backoff, one timer for the next idle expiry and one per
+open statement. Suspending the Relay route leaves only the next idle expiry armed.
+`webApp/model.slow.test.ts` checks SQLite against the model in `packages/spec/web-app-access.qnt`;
+`webApp.slow.test.ts` exercises real relay handshakes and RPCs with an in-process Account Server.
+
 ## Lifecycle and cost
 
 The route is off by default and costs nothing then: no socket, no timers, keys not read.

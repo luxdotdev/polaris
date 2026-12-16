@@ -46,6 +46,8 @@ const MAX_BUFFERED_BYTES = 1024 * 1024;
 /** What a handshake from `source` is, decided by the Linked Devices and the open links. */
 export type Admission =
   | { readonly kind: "device"; readonly deviceId: string }
+  // Record a verified browser only once the rest of the hybrid handshake succeeds.
+  | { readonly kind: "web-app"; readonly commit: () => ((session: DeviceSession) => void) | null }
   | { readonly kind: "link"; readonly complete: () => void }
   /** A peer that is no Linked Device: a Teammate's device (`RelayGuests`). */
   | { readonly kind: "guest"; readonly guestId: string }
@@ -297,6 +299,7 @@ export class RelayLink {
   private onInit(source: RelayAddress, init: Uint8Array): void {
     const decided: Decision = { admission: null };
     let accepted: { session: RelaySession; reply: Uint8Array };
+    let serveBrowser: ((session: DeviceSession) => void) | null | undefined;
 
     try {
       accepted = acceptHandshake(this.options.noise, init, (deviceKey, payload) => {
@@ -304,14 +307,16 @@ export class RelayLink {
 
         return decided.admission !== null;
       });
+
+      if (decided.admission?.kind === "web-app") serveBrowser = decided.admission.commit();
     } catch {
-      // Unknown or unlinked keys get no reply at all.
+      // Unknown keys, failed proofs and browsers we couldn't record get no reply.
       return;
     }
 
     const admitted = decided.admission;
 
-    if (admitted === null) return;
+    if (admitted === null || serveBrowser === null) return;
     const replied = this.sendRecords(source, [accepted.reply]);
 
     if (admitted.kind === "link") {
@@ -344,6 +349,7 @@ export class RelayLink {
     this.sessions.set(source, held);
 
     if (admitted.kind === "device") this.options.serve(session, admitted.deviceId);
+    else if (admitted.kind === "web-app") serveBrowser?.(session);
     else if (admitted.kind === "gateway")
       (this.options.serveGateway ?? ((open: DeviceSession) => open.end()))(session);
     else if (this.options.serveGuest === undefined) session.end();

@@ -1,17 +1,19 @@
-import { WebAppAccessNotImplemented, WebAppAccessRpcs } from "@polaris/protocol";
+import { WebAppAccessRpcs } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
+import { deviceOf } from "../../linkedDevices/connection.ts";
+import { WebAppAccess } from "../../linkedDevices/webApp/index.ts";
 
-const notImplemented = (rpc: string) => new WebAppAccessNotImplemented({ rpc });
-
-/** Typed stubs for the Web App access contract (ADR 0148); ENG-1703 mounts the real handlers. */
 export const webAppAccessDefaults = WebAppAccessRpcs.toLayer({
-  "webAppAccess.status": () => Effect.fail(notImplemented("webAppAccess.status")),
-  "webAppAccess.prepare": () => Effect.fail(notImplemented("webAppAccess.prepare")),
-  "webAppAccess.enable": () => Effect.fail(notImplemented("webAppAccess.enable")),
-  "webAppAccess.disable": () => Effect.fail(notImplemented("webAppAccess.disable")),
-  "webAppAccess.refreshStatement": () =>
-    Effect.fail(notImplemented("webAppAccess.refreshStatement")),
+  "webAppAccess.status": () => Effect.flatMap(WebAppAccess, (route) => route.status),
+  "webAppAccess.prepare": (account) =>
+    Effect.flatMap(WebAppAccess, (route) => route.prepare(account)),
+  "webAppAccess.enable": ({ account, hostCapability }) =>
+    Effect.flatMap(WebAppAccess, (route) => route.enable(account, hostCapability)),
+  "webAppAccess.disable": () => Effect.flatMap(WebAppAccess, (route) => route.disable),
+  "webAppAccess.refreshStatement": ({ statement }, { client }) =>
+    Effect.flatMap(WebAppAccess, (route) => route.refresh(deviceOf(client), statement)),
   "webAppAccess.watchAnnouncements": () =>
-    Stream.fail(notImplemented("webAppAccess.watchAnnouncements")),
-  "webAppAccess.acknowledge": () => Effect.fail(notImplemented("webAppAccess.acknowledge")),
+    Stream.unwrap(Effect.map(WebAppAccess, (route) => route.watch)),
+  "webAppAccess.acknowledge": ({ id }, { client }) =>
+    Effect.flatMap(WebAppAccess, (route) => route.acknowledge(id, deviceOf(client))),
 });
