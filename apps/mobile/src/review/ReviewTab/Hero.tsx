@@ -28,6 +28,7 @@ import { highest, isDismissed, SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { AskToFix, QueueAccept } from "./actions.tsx";
 import { heroKicker, heroMeta, type QueueItem, riskNote } from "./queue.ts";
+import { staleMark } from "./stale.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
 
 /** Beyond this many pages the kicker's "3 of 12" carries the place alone. */
@@ -104,18 +105,20 @@ const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: H
   const note = riskNote(item);
 
   return (
-    <View style={[styles.page, item.row.stale ? styles.stale : null]}>
+    <View style={styles.page}>
       <LongPressMenu menu={sessionMenu(item.row)} onAction={actions.onMenu}>
         <Pressable
           accessibilityRole="button"
           onPress={() => actions.open(item)}
           style={({ pressed }) => [styles.head, pressed ? styles.pressed : null]}
         >
-          <Celestial
-            body={sessionCelestial(session.celestial)}
-            harness={session.harness}
-            size={24}
-          />
+          <View style={staleMark(item.row.stale)}>
+            <Celestial
+              body={sessionCelestial(session.celestial)}
+              harness={session.harness}
+              size={24}
+            />
+          </View>
           <View style={styles.headText}>
             <View style={styles.titleRow}>
               <Text
@@ -192,7 +195,9 @@ const Readout = ({ item }: { readonly item: QueueItem }) => {
             accessibilityLabel={`${count} ${severityLabel[severity].toLowerCase()}`}
             style={[styles.cell, tinted ? styles.criticalCell : null]}
           >
-            <SeverityGlyph severity={severity} size={9} />
+            <View style={staleMark(item.row.stale)}>
+              <SeverityGlyph severity={severity} size={9} />
+            </View>
             <Text
               maxFontSizeMultiplier={CHROME_TEXT_SCALE}
               style={[styles.cellCount, { color: severityText(colours, severity) }]}
@@ -308,7 +313,6 @@ const useStyles = themedStyles((c) => ({
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
   dotActive: { width: 14, backgroundColor: c.textStrong, opacity: 1 },
   page: { gap: 12 },
-  stale: { opacity: 0.55 },
   pressed: { opacity: 0.7 },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   headText: { flex: 1, minWidth: 0, gap: 2 },

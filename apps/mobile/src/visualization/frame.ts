@@ -66,11 +66,13 @@ export const LOCKDOWN_SCRIPT = `(function () {
 
 /**
  * Which theme the frame shows, and when the app must send it: a document embeds one theme, and a
- * `pv:theme` sent while it loads may land before the kit listens, so a finished load replays.
+ * `pv:theme` sent while it loads may land before the kit listens or not at all, so a load that
+ * injected any theme ends by sending the current one.
  */
 export const frameThemeSync = (embedded: ThemeName) => {
   let shown = embedded;
   let loading = true;
+  let injected = false;
 
   const send = (theme: ThemeName): ThemeName | null => {
     if (theme === shown) return null;
@@ -84,15 +86,26 @@ export const frameThemeSync = (embedded: ThemeName) => {
     reloading: () => {
       shown = embedded;
       loading = true;
+      injected = false;
     },
     /** The app's theme changed: the theme to send now, or null when the frame already shows it. */
-    changed: (theme: ThemeName): ThemeName | null =>
-      loading ? (theme === shown ? null : theme) : send(theme),
-    /** The document finished loading: the theme to send when the app's moved on from it. */
+    changed: (theme: ThemeName): ThemeName | null => {
+      const next = send(theme);
+
+      if (loading && next !== null) injected = true;
+
+      return next;
+    },
+    /** The document finished loading: the theme to send when the frame may not show the app's. */
     loaded: (theme: ThemeName): ThemeName | null => {
       loading = false;
 
-      return send(theme);
+      if (!injected) return send(theme);
+
+      injected = false;
+      shown = theme;
+
+      return theme;
     },
   };
 };

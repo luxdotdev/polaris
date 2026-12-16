@@ -19,13 +19,12 @@ struct HomeWidgetView: View {
           ForEach(snapshot.rows, id: \.link) { row in
             if linked {
               Link(destination: URL(string: row.link) ?? URL(string: homeLink)!) {
-                RowView(row: row, now: date, palette: palette)
+                RowView(row: row, now: date, palette: palette, stale: snapshot.stale)
               }
             } else {
-              RowView(row: row, now: date, palette: palette)
+              RowView(row: row, now: date, palette: palette, stale: snapshot.stale)
             }
           }
-          .opacity(snapshot.stale ? 0.55 : 1)
           if let empty = snapshot.empty {
             Text(empty).font(.system(size: 13)).foregroundStyle(palette.textSubtle.color)
           }
@@ -72,10 +71,12 @@ struct RowView: View {
   let row: WidgetRow
   let now: Date
   let palette: ThemePalette
+  /// Every Host offline: the glyph dims, the text keeps its colour, and the summary says so.
+  var stale = false
 
   var body: some View {
     HStack(spacing: 10) {
-      Glyph(row: row, palette: palette).frame(width: 14, height: 20)
+      Glyph(row: row, palette: palette).frame(width: 14, height: 20).opacity(stale ? 0.55 : 1)
       Text(row.title)
         .font(.system(size: 15, weight: .medium)).foregroundStyle(palette.textStrong.color)
         .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
