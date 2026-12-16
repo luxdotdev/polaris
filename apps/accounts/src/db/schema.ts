@@ -201,6 +201,9 @@ export const webHost = pgTable(
     noiseKey: text("noise_key").notNull(),
     protocolVersion: integer("protocol_version").notNull(),
     daemonVersion: text("daemon_version").notNull(),
+    boundAt: at("bound_at")
+      .notNull()
+      .default(sql`clock_timestamp()`),
     registeredAt: at("registered_at").notNull().defaultNow(),
     lastSeenAt: at("last_seen_at"),
     capabilityHash: text("capability_hash").notNull().unique(),
@@ -214,6 +217,7 @@ export const webPasskey = pgTable(
     id: text("id").primaryKey(),
     userId: owner(),
     name: text("name").notNull(),
+    recovery: boolean("recovery").notNull().default(false),
     credentialId: text("credential_id").notNull().unique(),
     publicKey: text("public_key").notNull(),
     lastUsedAt: at("last_used_at"),
@@ -221,6 +225,26 @@ export const webPasskey = pgTable(
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [index("web_passkey_user_idx").on(t.userId)]
+);
+
+// Keep starts until expiry even after sign-out or consumption: the limit belongs to the Account.
+export const webRecovery = pgTable(
+  "web_recovery",
+  {
+    challenge: text("challenge").primaryKey(),
+    userId: owner(),
+    sessionId: text("session_id").references(() => session.id, { onDelete: "set null" }),
+    codeHash: text("code_hash").notNull(),
+    issuedAt: at("issued_at")
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    expiresAt: at("expires_at").notNull(),
+    approvedBy: text("approved_by"),
+  },
+  (t) => [
+    uniqueIndex("web_recovery_code_idx").on(t.userId, t.codeHash),
+    index("web_recovery_expiry_idx").on(t.expiresAt),
+  ]
 );
 
 export const webBrowser = pgTable(

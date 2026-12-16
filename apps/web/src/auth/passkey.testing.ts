@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { createHash } from "node:crypto";
 import { PersonId, WebAppAccount } from "@polaris/protocol";
 import { Schema } from "effect";
 import { IDBFactory } from "fake-indexeddb";
@@ -41,6 +42,7 @@ export const enroll = async (accounts: Accounts, id: number) => {
       response?: ReturnType<typeof key.register | typeof key.assert>;
       name?: string;
       continue?: string;
+      bindHost?: string;
     } = {}
   ) =>
     accounts.call("POST", `/v1/account/passkeys/${path}`, {
@@ -130,5 +132,26 @@ export const enroll = async (accounts: Accounts, id: number) => {
     return opened;
   };
 
-  return { account, token, signIn };
+  const approveBinding = async (registration: string) => {
+    const bindHost = createHash("sha256").update(registration).digest("hex");
+    const assertion = await readJson(await post("assert-options", { bindHost }), challenge);
+    expect((await post("assert", { response: key.assert(assertion.challenge) })).status).toBe(200);
+  };
+
+  const recover = async () => {
+    const { code, options } = await readJson(
+      await post("recovery-start"),
+      Schema.Struct({ code: Schema.String, options: challenge })
+    );
+
+    const finish = () =>
+      post("recover", {
+        response: fakeAuthenticator(accounts.origin).register(options.challenge),
+        name: "Recovered",
+      });
+
+    return { code, finish };
+  };
+
+  return { account, token, signIn, approveBinding, recover };
 };

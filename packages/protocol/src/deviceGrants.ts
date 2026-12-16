@@ -106,6 +106,7 @@ export const DEVICE_RPCS = {
   "remoteAgents.setGrant": "local",
   "webAppAccess.status": "local",
   "webAppAccess.prepare": "local",
+  "webAppAccess.approveRecovery": "local",
   "webAppAccess.enable": "local",
   "webAppAccess.disable": "local",
   "webAppAccess.refreshStatement": "device",

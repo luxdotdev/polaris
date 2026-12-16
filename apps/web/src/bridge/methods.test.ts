@@ -116,6 +116,7 @@ describe("apps/web/METHODS.md classification", () => {
   test("managing browser access and announcements stays Desktop App only", () => {
     for (const classification of [
       REQUEST_CLASSIFICATION["webAppAccess.acknowledge"],
+      REQUEST_CLASSIFICATION["webAppAccess.approveRecovery"],
       REQUEST_CLASSIFICATION["webAppAccess.disable"],
       REQUEST_CLASSIFICATION["webAppAccess.enable"],
       REQUEST_CLASSIFICATION["webAppAccess.status"],

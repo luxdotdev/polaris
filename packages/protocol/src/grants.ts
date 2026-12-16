@@ -115,6 +115,7 @@ export const RPC_GRANTS = {
   "remoteAgents.setGrant": "client",
   "webAppAccess.status": "client",
   "webAppAccess.prepare": "client",
+  "webAppAccess.approveRecovery": "client",
   "webAppAccess.enable": "client",
   "webAppAccess.disable": "client",
   "webAppAccess.refreshStatement": "client",

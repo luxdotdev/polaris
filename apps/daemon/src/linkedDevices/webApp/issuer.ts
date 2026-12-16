@@ -3,6 +3,10 @@ import {
   PROTOCOL_VERSION,
   type SignedWebAppHostRegistration,
   WEB_APP_MAX_BROWSERS,
+  WEB_APP_RECOVERY_LIFETIME_S,
+  WebAppRecoveryChallenge,
+  WebAppRecoveryApproval,
+  webAppRecoveryMessage,
   type WebAppAccount,
   WebAppHostFeed,
   WebAppHostRegistration,
@@ -69,6 +73,72 @@ const hostUrl = (endpoint: Endpoint) =>
   `${endpoint.issuer}/v1/hosts/${encodeURIComponent(endpoint.hostId)}`;
 
 const auth = (endpoint: Endpoint) => `Capability ${Redacted.value(endpoint.capability)}`;
+
+const challengeOf = Schema.decodeUnknownSync(Schema.fromJsonString(WebAppRecoveryChallenge));
+
+const approvalOf = Schema.encodeSync(Schema.fromJsonString(WebAppRecoveryApproval));
+
+/** A code goes only to the pinned issuer. Sign the local Account and Host, not fields from the response. */
+export const approveRecovery = async (
+  endpoint: Endpoint,
+  account: WebAppAccount,
+  host: HostInfo,
+  keys: HostRelayKeys,
+  code: Redacted.Redacted<string>,
+  cancel: AbortSignal
+) => {
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(10_000)]);
+
+  const post = async (path: string, body: Record<string, string>) => {
+    signal.throwIfAborted();
+
+    const reply = await endpoint.request(`${hostUrl(endpoint)}/recovery${path}`, {
+      method: "POST",
+      redirect: "error",
+      signal,
+      body: JSON.stringify(body),
+      headers: { Authorization: auth(endpoint), "Content-Type": "application/json" },
+    });
+
+    if (!fromIssuer(reply, endpoint.issuer) || reply.status >= 500)
+      throw new Error("Unexpected account server response");
+
+    return reply;
+  };
+
+  const result = await post("", { code: Redacted.value(code) });
+
+  if (result.status !== 200) {
+    await result.body?.cancel();
+
+    return false;
+  }
+
+  const { challenge, exp } = challengeOf(await readCapped(result, 1024));
+  const now = Math.floor(Date.now() / 1000);
+
+  if (exp <= now || exp > now + WEB_APP_RECOVERY_LIFETIME_S) return false;
+  const { signEd25519 } = await import("@polaris/protocol/relay/party");
+  signal.throwIfAborted();
+
+  const approval = approvalOf({
+    issuer: account.issuer,
+    personId: account.personId,
+    hostId: host.hostId,
+    challenge,
+    exp,
+  });
+
+  const reply = await post("/approve", {
+    approval,
+    key: toBase64Url(keys.identity.publicKey),
+    sig: toBase64Url(signEd25519(keys.identity, webAppRecoveryMessage(approval))),
+  });
+
+  await reply.body?.cancel();
+
+  return reply.status === 204;
+};
 
 // The Desktop App posts the initial registration. Only this Host's capability goes on later requests.
 export const updateListing = async (

@@ -321,6 +321,11 @@ test("a signed browser is announced as a Linked Device, cannot grant access or h
         expect(yield* outcome(waiting["webAppAccess.disable"]())).toBe(
           "UserAccessRequired:webAppAccess.disable"
         );
+        expect(
+          yield* outcome(
+            waiting["webAppAccess.approveRecovery"]({ code: Redacted.make("A012345678") })
+          )
+        ).toBe("UserAccessRequired:webAppAccess.approveRecovery");
         const other = yield* Effect.promise(makeDevice);
         expect(
           yield* outcome(
@@ -463,6 +468,14 @@ test("a phone can unlink a browser; a browser can unlink only itself and gets it
         expect(yield* mobile.client["shares.list"]({ target: null })).toEqual([]);
         // Desktop Apps hold User access, not links. Their user key is never a device id.
         const desktopId = LinkedDeviceId.make(DESKTOP_KEY);
+
+        for (const { client } of [mobile, web]) {
+          expect(
+            yield* outcome(
+              client["webAppAccess.approveRecovery"]({ code: Redacted.make("A012345678") })
+            )
+          ).toBe("NotGranted:webAppAccess.approveRecovery");
+        }
 
         for (const id of [own.id, another.id, desktopId]) {
           expect(yield* outcome(mobile.client["devices.unlink"]({ id }))).toBe(

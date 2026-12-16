@@ -244,6 +244,31 @@ export type SignedWebAppHostRegistration = typeof SignedWebAppHostRegistration.T
 export const webAppHostRegistrationMessage = (registration: string): Uint8Array =>
   new TextEncoder().encode(`${WEB_APP_HOST_REGISTRATION_CONTEXT}${registration}`);
 
+/** Account Settings shows this code; only the bound Host exchanges it for a challenge. */
+export const WebAppRecoveryCode = Schema.String.check(Schema.isPattern(/^[0-9A-F]{10}$/));
+
+export const WEB_APP_RECOVERY_LIFETIME_S = 10 * 60;
+
+/** The challenge is the WebAuthn registration challenge; exp is in Unix seconds. */
+export const WebAppRecoveryChallenge = Schema.Struct({ challenge: Key, exp: Schema.Int });
+
+export const WebAppRecoveryApproval = Schema.Struct({
+  ...WebAppRecoveryChallenge.fields,
+  issuer: Schema.String,
+  personId: PersonId,
+  hostId: HostId,
+});
+
+export const SignedWebAppRecoveryApproval = Schema.Struct({
+  approval: Schema.String.check(Schema.isMaxLength(4096)),
+  key: Key,
+  sig: Signature,
+});
+
+/** Domain-separated from both Host registration and relay authentication. */
+export const webAppRecoveryMessage = (approval: string): Uint8Array =>
+  new TextEncoder().encode(`polaris-web-app/1 recover\0${approval}`);
+
 /** A Host as the Account Server lists it to the Web App (`GET /v1/hosts`). */
 export class WebAppHostListing extends Schema.Class<WebAppHostListing>("WebAppHostListing")({
   hostId: HostId,
@@ -269,6 +294,8 @@ export class WebAppBrowser extends Schema.Class<WebAppBrowser>("WebAppBrowser")(
 
 /** A passkey on the bound Account, as the Account Server names it to a bound Host. */
 export class WebAppPasskey extends Schema.Class<WebAppPasskey>("WebAppPasskey")({
+  /** Present only for the replacement credential enrolled through a bound Host. */
+  recovery: Schema.optionalKey(Schema.Literal(true)),
   passkeyId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
   /** What the person or their authenticator called it, e.g. "iCloud Keychain". */
   name: DeviceName,
@@ -307,10 +334,12 @@ export class WebAppAccessError extends Schema.TaggedError<WebAppAccessError>()(
      * `issuer-unreachable`: the pinned issuer's keys could not be fetched over TLS.
      * `relay-off`: Web App access needs the Relay route on. `route-off`: the call needs Web App
      * access on. `web-app-browser`: a Web App browser's connection may not make this call.
+     * `recovery-refused`: the Account Server refused the recovery code or approval.
      * `failed`: the Host's relay keys can't be read or made.
      */
     reason: Schema.Literals([
       "invalid-account",
+      "recovery-refused",
       "issuer-unreachable",
       "relay-off",
       "route-off",
@@ -332,6 +361,12 @@ export class WebAppAccessNotImplemented extends Schema.TaggedError<WebAppAccessN
 }
 
 const routeError = Schema.Union([WebAppAccessError, WebAppAccessNotImplemented, Unsupported]);
+
+/** The Daemon sends the signed approval directly to its pinned issuer. User access only. */
+export const ApproveWebAppRecovery = Rpc.make("webAppAccess.approveRecovery", {
+  payload: { code: Schema.RedactedFromValue(WebAppRecoveryCode) },
+  error: routeError,
+});
 
 /** The route as it stands. */
 export const GetWebAppAccess = Rpc.make("webAppAccess.status", {
@@ -435,6 +470,7 @@ export const AcknowledgeWebAppAnnouncement = Rpc.make("webAppAccess.acknowledge"
 export class WebAppAccessRpcs extends RpcGroup.make(
   GetWebAppAccess,
   PrepareWebAppAccess,
+  ApproveWebAppRecovery,
   EnableWebAppAccess,
   DisableWebAppAccess,
   RefreshWebAppStatement,
@@ -450,6 +486,7 @@ type WebAppAccessTag = RpcGroup.Rpcs<typeof WebAppAccessRpcs>["_tag"];
  */
 export const WEB_APP_ACCESS_RPC_ACCESS = {
   "webAppAccess.status": { grant: "client", user: "any", device: "local" },
+  "webAppAccess.approveRecovery": { grant: "client", user: "user", device: "local" },
   "webAppAccess.prepare": { grant: "client", user: "user", device: "local" },
   "webAppAccess.enable": { grant: "client", user: "user", device: "local" },
   "webAppAccess.disable": { grant: "client", user: "user", device: "local" },

@@ -6,6 +6,7 @@ import {
   Actor,
   ApprovalDecision,
   type LinkedDevice,
+  WebAppAnnouncement,
   Command,
   DomainEvent,
   HostStreamItem,
@@ -125,6 +126,10 @@ const bind = Effect.fnUntraced(function* (
   const { account, token } = owner;
   const { issuer, personId } = account;
   const body = yield* desktop["webAppAccess.prepare"]({ issuer, personId });
+
+  const pending = yield* Effect.promise(() => accounts.call("POST", "/v1/hosts", { token, body }));
+  expect(pending.status).toBe(403);
+  yield* Effect.promise(() => owner.approveBinding(body.registration));
 
   const registration = yield* Effect.promise(async () =>
     readJson(
@@ -305,3 +310,59 @@ const exercise = Effect.fnUntraced(function* () {
 test("a passkey opens a bound Host for Turns and approvals; older Hosts, another person and Desktop unlink stop access", async () => {
   await Effect.runPromise(Effect.scoped(exercise()));
 }, 180000);
+
+test("only a Desktop App can approve the code and the Host announces the replacement passkey", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const accounts = yield* Effect.acquireRelease(
+          Effect.promise(() => startAccounts({ webApp: true, secureOrigin: true })),
+          (server) => Effect.promise(server.stop)
+        );
+
+        const owner = yield* Effect.promise(() => enroll(accounts, 303));
+
+        const relay = yield* Effect.acquireRelease(
+          Effect.promise(() => startRelay()),
+          (running) => Effect.promise(running.stop)
+        );
+
+        const { desktop } = yield* bind(accounts, owner, relay.url, false);
+        yield* desktop["webAppAccess.watchAnnouncements"]().pipe(
+          Stream.filter((items) => items.some(WebAppAnnouncement.guards.PasskeyAdded)),
+          Stream.runHead,
+          Effect.timeout("10 seconds")
+        );
+        const r = yield* Effect.promise(owner.recover);
+        const code = Redacted.make(r.code);
+        yield* desktop["webAppAccess.approveRecovery"]({ code });
+        expect(yield* Effect.flip(desktop["webAppAccess.approveRecovery"]({ code }))).toMatchObject(
+          { reason: "recovery-refused" }
+        );
+        expect((yield* Effect.promise(r.finish)).status).toBe(200);
+
+        const announcements = yield* desktop["webAppAccess.watchAnnouncements"]().pipe(
+          Stream.filter((items) =>
+            items.some(
+              (item) => WebAppAnnouncement.guards.PasskeyAdded(item) && item.passkey.recovery
+            )
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("10 seconds")
+        );
+
+        expect(
+          announcements.filter(WebAppAnnouncement.guards.PasskeyAdded).map((a) => a.passkey.name)
+        ).toContain("Recovered");
+        expect(
+          announcements.filter(WebAppAnnouncement.guards.PasskeyRemoved).map((a) => a.passkey.name)
+        ).toEqual(["Laptop"]);
+        yield* desktop["webAppAccess.disable"]();
+        expect(yield* Effect.flip(desktop["webAppAccess.approveRecovery"]({ code }))).toMatchObject(
+          { reason: "route-off" }
+        );
+      })
+    )
+  );
+}, 60000);

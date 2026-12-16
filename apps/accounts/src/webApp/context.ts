@@ -32,7 +32,9 @@ export const digest = (value: string) => new Bun.CryptoHasher("sha256").update(v
 
 export const seconds = () => Math.floor(Date.now() / 1000);
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+export type Person = NonNullable<Awaited<ReturnType<typeof sessionOf>>>;
 
 /** Serialize enrollment, removal and each person's two limits across server instances. */
 export const lockPerson = async (tx: Transaction, userId: string) => {

@@ -18,6 +18,7 @@ import type { HostRelayKeys } from "../keys.ts";
 import type { Admission } from "../link.ts";
 import { Browsers, type BrowserEvents } from "./browsers.ts";
 import {
+  approveRecovery as sendRecoveryApproval,
   backoff,
   type Endpoint,
   signRegistration,
@@ -62,7 +63,10 @@ const pushOf = (host: HostInfo, notice: WebAppAnnouncement): PushMessage => ({
           600
         ),
       }),
-      PasskeyAdded: ({ passkey }) => ({ title: "Passkey added", body: passkey.name }),
+      PasskeyAdded: ({ passkey }) => ({
+        title: passkey.recovery ? "Passkey added through account recovery" : "Passkey added",
+        body: passkey.name,
+      }),
       PasskeyRemoved: ({ passkey }) => ({ title: "Passkey removed", body: passkey.name }),
     })
   ),
@@ -172,6 +176,43 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
     yield* cleanup.beforePost;
 
     return yield* sign(account);
+  });
+
+  const approveRecovery = Effect.fn("WebAppAccess.approveRecovery")(function* (
+    code: Redacted.Redacted<string>
+  ) {
+    const active = running;
+    const account = binding?.account;
+
+    if (!active || !account || !options.enabled())
+      return yield* new WebAppAccessError({
+        reason: "route-off",
+        message: "Turn on web app access on this host first",
+      });
+    const keys = yield* Effect.mapError(options.keys, failed);
+
+    const accepted = yield* Effect.tryPromise({
+      try: (signal) =>
+        sendRecoveryApproval(
+          active.endpoint,
+          account,
+          host,
+          keys,
+          code,
+          AbortSignal.any([signal, active.cancel.signal])
+        ),
+      catch: () =>
+        new WebAppAccessError({
+          reason: "issuer-unreachable",
+          message: "Could not reach the account server",
+        }),
+    });
+
+    if (!accepted)
+      return yield* new WebAppAccessError({
+        reason: "recovery-refused",
+        message: "Check the recovery code or start again in account settings",
+      });
   });
 
   const endpoint = (account: WebAppAccount, capability: Redacted.Redacted<string>): Endpoint => ({
@@ -395,6 +436,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
   return {
     status,
     prepare,
+    approveRecovery,
     enable,
     disable,
     refresh,

@@ -7,6 +7,8 @@ export const webAppAccessDefaults = WebAppAccessRpcs.toLayer({
   "webAppAccess.status": () => Effect.flatMap(WebAppAccess, (route) => route.status),
   "webAppAccess.prepare": (account) =>
     Effect.flatMap(WebAppAccess, (route) => route.prepare(account)),
+  "webAppAccess.approveRecovery": ({ code }) =>
+    Effect.flatMap(WebAppAccess, (route) => route.approveRecovery(code)),
   "webAppAccess.enable": ({ account, hostCapability }) =>
     Effect.flatMap(WebAppAccess, (route) => route.enable(account, hostCapability)),
   "webAppAccess.disable": () => Effect.flatMap(WebAppAccess, (route) => route.disable),

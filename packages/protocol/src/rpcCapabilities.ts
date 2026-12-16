@@ -223,6 +223,7 @@ export const RPC_CAPABILITIES = {
   "remoteAgents.setGrant": "remote-agents",
   "webAppAccess.status": "web-app-access",
   "webAppAccess.prepare": "web-app-access",
+  "webAppAccess.approveRecovery": "web-app-access",
   "webAppAccess.enable": "web-app-access",
   "webAppAccess.disable": "web-app-access",
   "webAppAccess.refreshStatement": "web-app-access",
