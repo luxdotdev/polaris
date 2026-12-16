@@ -5,7 +5,7 @@
 import type { SessionId } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { useEffect, useRef } from "react";
-import { polaris } from "../bridge.ts";
+import { hasClientCapability, polaris } from "../bridge.ts";
 import { stepBar, tabsSeen } from "./bar.ts";
 import { applyBrowserEvents, browserUi } from "./state.ts";
 
@@ -21,6 +21,7 @@ export const useBrowserFeed = (
   agentOpened.current = onAgentOpened;
 
   useEffect(() => {
+    if (!hasClientCapability("browser")) return;
     const key = browserKey(hostKey, sessionId);
 
     return polaris().subscribe(

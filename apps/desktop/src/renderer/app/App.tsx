@@ -31,6 +31,7 @@ import { CheckoutPublisher } from "../features/review/checkout/Publisher.tsx";
 import { writeClipboard } from "../features/clipboard.ts";
 import { PaneBoundary } from "../features/crash/index.ts";
 import { UserAccessWatcher } from "../features/userAccess/index.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 import { Shell } from "./Shell.tsx";
 
 export interface AppProps {
@@ -59,14 +60,22 @@ export const App = ({ value, onboarding = settled }: AppProps) => (
               <ScheduleTimeReaderPublisher />
               <DeveloperModePublisher />
               <ProductTelemetryPublisher />
-              <PullsPublisher />
-              <CheckoutPublisher />
-              <LinkedPullsPublisher />
+              {hasClientCapability("github") ? (
+                <>
+                  <PullsPublisher />
+                  <CheckoutPublisher />
+                  <LinkedPullsPublisher />
+                </>
+              ) : null}
               <ConstellationFeeds />
-              <BrowserForget />
-              <BrowserWorking />
-              <UpgradeStatusPublisher />
-              <UserAccessWatcher />
+              {hasClientCapability("browser") ? (
+                <>
+                  <BrowserForget />
+                  <BrowserWorking />
+                </>
+              ) : null}
+              {hasClientCapability("machines") ? <UpgradeStatusPublisher /> : null}
+              {hasClientCapability("accounts") ? <UserAccessWatcher /> : null}
               <Toaster />
             </TooltipProvider>
           </CopyProvider>

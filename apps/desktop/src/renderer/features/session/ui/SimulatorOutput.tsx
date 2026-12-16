@@ -8,7 +8,7 @@ import { type Harness, hueVar } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { stageFile, thumbnail } from "../../attachments/stage.ts";
 import { keepThumbnail } from "../../attachments/useUploads.ts";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import {
   SimulatorPane,
   tabVisible,
@@ -23,7 +23,8 @@ import { OutputTab } from "./SubagentOutput.tsx";
 
 /** Whether the session's Host shows the Simulator tab and rail row at all. */
 export const useSimulatorTab = (hostKey: string) => {
-  const capable = hasCapability(useHost(hostKey), "simulator");
+  const host = useHost(hostKey);
+  const capable = hasClientCapability("simulator") && hasCapability(host, "simulator");
 
   return tabVisible(useHostSimulators(hostKey, capable)?.support ?? null);
 };

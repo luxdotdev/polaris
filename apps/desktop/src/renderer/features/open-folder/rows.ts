@@ -2,6 +2,7 @@
 import { useMemo } from "react";
 import type { HostView } from "../../../shared/api.ts";
 import { clientCopy } from "../../../shared/clientCopy.ts";
+import { hasClientCapability } from "../bridge.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { joinPath } from "../../../shared/hostPath.ts";
 import { browseOf, folderRows, listError, START, tilde } from "./model.ts";
@@ -109,7 +110,7 @@ export const buildGroups = (input: RowsInput): ReadonlyArray<Group> => {
       : null;
 
   const finder: Group | null =
-    input.host.kind === "local"
+    hasClientCapability("fileDialogs") && input.host.kind === "local"
       ? {
           heading: input.host.label,
           rows: [

@@ -5,6 +5,7 @@
  * builders and reach its composer through its test id, without editing it.
  */
 import type { SessionId } from "@polaris/protocol";
+import { hasClientCapability, polaris } from "../features/bridge.ts";
 import { Commands } from "../commands.ts";
 import { harnessBackgroundsCommands } from "../features/harness/index.ts";
 import { tracesUnavailable } from "../features/traces/index.ts";
@@ -182,7 +183,10 @@ export const shellCommands = ({
   return {
     "view.orchestrate": { run: () => actions.setMode("orchestrate") },
     "view.review": { run: () => actions.setMode("review") },
-    "view.edit": { run: () => actions.setMode("edit") },
+    "view.edit": {
+      run: () => actions.setMode("edit"),
+      enabled: () => hasClientCapability("editor"),
+    },
     "view.data": { run: () => actions.setMode("data") },
     "view.traces": {
       run: () => actions.setMode("traces"),
@@ -266,6 +270,7 @@ export const shellCommands = ({
         }
       },
       enabled: () => {
+        if (!hasClientCapability("terminal")) return false;
         const s = selected();
         const host = s === null ? undefined : app().hosts.find((h) => h.key === s.hostKey);
 
@@ -288,16 +293,17 @@ export const shellCommands = ({
         setSessionPrefs({
           editorInlineDiagnostics: !settingsStore.getState().sessions.editorInlineDiagnostics,
         }),
+      enabled: () => hasClientCapability("editor"),
     },
     "editor.toggleInlineBlame": {
       run: () =>
         setSessionPrefs({
           editorInlineBlame: !settingsStore.getState().sessions.editorInlineBlame,
         }),
+      enabled: () => hasClientCapability("editor"),
     },
     "theme.toggle": {
-      run: () =>
-        void window.polaris.request("settings.setTheme", { theme: dark() ? "light" : "dark" }),
+      run: () => void polaris().request("settings.setTheme", { theme: dark() ? "light" : "dark" }),
     },
   };
 };

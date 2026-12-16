@@ -5,6 +5,7 @@
  */
 import { cn, EditorIcon, IconButton } from "@polaris/ui";
 import type { MouseEvent, ReactNode } from "react";
+import { hasClientCapability } from "../bridge.ts";
 import type { EditorLocation } from "../../routes/editor.ts";
 import { type EditorPlace, useEditorPlace } from "./place.ts";
 import { useOpenInEditor } from "./useOpenInEditor.ts";
@@ -36,7 +37,7 @@ const useOpenTarget = (target: FileTarget): ((event: MouseEvent) => void) | null
   const open = useOpenInEditor();
   const location = locationOf(target, useEditorPlace());
 
-  if (location === null) return null;
+  if (!hasClientCapability("editor") || location === null) return null;
 
   return (event) => {
     event.stopPropagation();

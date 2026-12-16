@@ -5,6 +5,7 @@
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { type Harness, hueVar } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { BrowserPane, useBrowserUi } from "../../browser/index.ts";
 import { hasCapability, useHost } from "../hooks.ts";
 import { pickBrowser } from "../output/browser.ts";
@@ -23,6 +24,8 @@ export const BrowserOutputTab = ({
   readonly harness: Harness | null;
 }) => {
   const { dot } = useBrowserUi(uiKey(hostKey, sessionId));
+
+  if (!hasClientCapability("browser")) return null;
 
   return (
     <OutputTab id="browser" on={on} onClick={() => pickBrowser(hostKey, sessionId)}>
@@ -52,6 +55,8 @@ export const SessionBrowser = ({
 }) => {
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "the host");
   const canAttach = hasCapability(useHost(hostKey), "attachments.stage");
+
+  if (!hasClientCapability("browser")) return null;
 
   return (
     <BrowserPane

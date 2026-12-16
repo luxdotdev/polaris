@@ -1,0 +1,2 @@
+[test]
+preload = ["../../tooling/test/tmpdir.ts", "../desktop/scripts/test-preload.ts"]

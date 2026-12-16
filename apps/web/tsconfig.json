@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "ESNext.TypedArrays", "ESNext.Temporal", "DOM", "DOM.Iterable"],
+    "types": ["bun", "vite/client"],
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../desktop/src/renderer/global.d.ts",
+    "../../packages/command-completion/src/vendored.d.ts"
+  ]
+}

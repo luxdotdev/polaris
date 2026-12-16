@@ -1,6 +1,9 @@
 import type { SaveCopyEvent, SaveCopyId } from "./saveCopyContract.ts";
+import type { ClientCapabilities } from "./clientCapabilities.ts";
 import type { SettingsView } from "./settingsView.ts";
 import type { InstallFlowView } from "./installFlowView.ts";
+
+export * from "./clientCapabilities.ts";
 
 export type { SettingsView } from "./settingsView.ts";
 
@@ -759,6 +762,8 @@ export interface SpellingApi {
 }
 
 export interface PolarisApi {
+  /** Capabilities of this Client; absent means the full Desktop App set. */
+  readonly capabilities?: Partial<ClientCapabilities>;
   /** The Client's OS from `process.platform`; read it through `clientPlatform()` (shared/platform.ts). */
   readonly platform?: string;
   readonly languages?: LanguageApi;

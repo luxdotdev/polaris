@@ -35,14 +35,15 @@ import { shellCommands, shellContext } from "./shell/commands.ts";
 import { workspaceCommands } from "./shell/visibility.ts";
 import { send } from "./features/session/dispatch.ts";
 import { connect } from "./store/store.ts";
-import { actionTraces, connectSelfTraces, traceRequests } from "./features/selfTraces/index.ts";
+import { polaris, rawBridge } from "./features/bridge.ts";
+import { actionTraces, connectSelfTraces } from "./features/selfTraces/index.ts";
 import { installCrashReporting } from "./features/crash/index.ts";
 import { installClientTelemetry } from "./telemetry/index.ts";
 
 installCrashReporting();
 
 /** Requests join the user action that caused them (features/selfTraces/actions.ts). */
-const api = traceRequests(window.polaris);
+const api = polaris();
 
 const connection = connect(api);
 
@@ -207,9 +208,11 @@ installClientTelemetry({ api, app: connection.store, nav: navigation.store });
 connectUpdates(api);
 
 // Warnings in the window join the open action Span, else become polaris.log Spans (ENG-754).
-connectSelfTraces(window.polaris, actionTraces.active);
+const raw = rawBridge();
 
-window.polaris.onAppEvent((event) => {
+if (raw !== null) connectSelfTraces(raw, actionTraces.active);
+
+api.onAppEvent((event) => {
   if (event.kind === "command") commands.run(event.id);
   else if (event.kind === "needs-you")
     onNeedsYouEvent(

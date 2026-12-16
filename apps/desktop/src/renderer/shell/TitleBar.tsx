@@ -17,13 +17,14 @@ import { useTracesUnavailable } from "../features/traces/index.ts";
 import { MISSION_CONTROL_COPY } from "../features/mission-control/index.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { useSelection, useShellActions } from "./hooks.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 import { preloadEditor } from "../features/editor/preload.ts";
 import { modeWarmup } from "../app/warmModes.ts";
 import { OfflineIndicator } from "./HostState.tsx";
 import { AppMenuButton, CaptionSpace } from "./windowsChrome.tsx";
 
 const reachForModes = () => {
-  preloadEditor();
+  if (hasClientCapability("editor")) preloadEditor();
   modeWarmup.now();
 };
 
@@ -36,7 +37,9 @@ const reachForModes = () => {
  * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
  */
 export const TitleBar = () => {
-  const windows = isWindows();
+  const nativeMenus = hasClientCapability("nativeMenus");
+  const windows = nativeMenus && isWindows();
+  const editorEnabled = hasClientCapability("editor");
   const selection = useSelection();
   const { mode, hostKey } = selection;
   const stage = stageOf(selection);
@@ -92,8 +95,8 @@ export const TitleBar = () => {
     exposure: { value: "exposure", label: VIEW_COPY.exposure.label },
   };
 
-  const shown = visibleViews(views);
-  const visiting = !inSettings && !shown.includes(mode);
+  const shown = visibleViews(views).filter((id) => id !== "edit" || editorEnabled);
+  const visiting = !inSettings && !shown.includes(mode) && (mode !== "edit" || editorEnabled);
   const modes = shown.map((id) => all[id]);
 
   if (visiting) modes.push({ ...all[mode], dashed: true });
@@ -107,7 +110,7 @@ export const TitleBar = () => {
       ) : (
         <>
           {/* The native traffic lights sit here (window.ts); fixed, never density-scaled. */}
-          <span className="w-[60px] shrink-0" aria-hidden />
+          {nativeMenus ? <span className="w-[60px] shrink-0" aria-hidden /> : null}
           <Wordmark />
         </>
       )}

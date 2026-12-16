@@ -27,6 +27,7 @@ import { useNav, useSelection, useShellActions } from "../shell/hooks.ts";
 import { Sidebar } from "../shell/sidebar/Sidebar.tsx";
 import { TitleBar } from "../shell/TitleBar.tsx";
 import { TopBar } from "../shell/TopBar.tsx";
+import { hasClientCapability } from "../features/bridge.ts";
 import { slots } from "./slots.tsx";
 import { warmModes } from "./warmModes.ts";
 
@@ -85,7 +86,7 @@ const Body = () => {
 
   if (Stage.$is("Review")(stage)) return <Review key="review" />;
 
-  if (Stage.$is("View")(stage)) {
+  if (Stage.$is("View")(stage) && (stage.mode !== "edit" || hasClientCapability("editor"))) {
     const View = MODE_VIEWS[stage.mode];
 
     return (
@@ -170,17 +171,21 @@ export const Shell = () => {
       )}
     >
       <TitleBar />
-      <CommandInstallSetup />
+      {hasClientCapability("machines") ? <CommandInstallSetup /> : null}
       <Body />
       <slots.MissionControl open={jumpOpen} onOpenChange={setJumpOpen} />
       <CommandPalette />
       <Arcade />
       <slots.OpenFolder />
       <ShortcutHelp />
-      <FileFinder />
-      <WorkspaceSearch />
-      <InlineInEdit />
-      <EditorRequests />
+      {hasClientCapability("editor") ? (
+        <>
+          <FileFinder />
+          <WorkspaceSearch />
+          <InlineInEdit />
+          <EditorRequests />
+        </>
+      ) : null}
       <WarmModes />
     </div>
   );

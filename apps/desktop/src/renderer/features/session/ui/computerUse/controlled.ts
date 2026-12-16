@@ -5,7 +5,7 @@
 import type { ControlledApp, SessionId } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { useSyncExternalStore } from "react";
-import { polaris } from "../../../bridge.ts";
+import { hasClientCapability, polaris } from "../../../bridge.ts";
 
 interface HostWatch {
   apps: ReadonlyArray<ControlledApp>;
@@ -45,6 +45,8 @@ const open = (hostKey: string): HostWatch => {
 const subscribers = new Map<string, (listener: () => void) => () => void>();
 
 const subscribeTo = (hostKey: string) => (listener: () => void) => {
+  if (!hasClientCapability("computerUse")) return () => {};
+
   const watch = watches.get(hostKey) ?? open(hostKey);
 
   watches.set(hostKey, watch);
