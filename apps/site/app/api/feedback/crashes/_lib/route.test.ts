@@ -533,7 +533,8 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
 
     for (const { apl } of aplQueries.slice(0, 2)) {
       expect(apl).toContain('["telemetry-reports"]');
-      expect(apl).toContain("establishedHosts = dcountif(host, established == 1)");
+      expect(apl).toContain("| extend established = host in (Established)");
+      expect(apl).not.toContain("join");
     }
 
     const window = {

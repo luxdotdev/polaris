@@ -166,7 +166,7 @@ export function establishedHostsApl(reportsDataset: string, endDay: string): str
     `| where isnotnull(registeredDay) and registeredDay <= ${aplDay(latestRegistration)} and todatetime(receiptDay) >= registeredDay and todatetime(receiptDay) <= ${aplDay(`${endDay}T00:00:00Z`)}`,
     `| summarize receiptDays = dcount(receiptDay) by host = tostring(${aplColumn("installationId")})`,
     `| where receiptDays >= ${ESTABLISHED_MIN_ACTIVE_DAYS}`,
-    "| project host, established = 1;",
+    "| project host;",
   ].join("\n");
 }
 
@@ -187,8 +187,8 @@ export function rollingCrashCountsApl(
     ...crashRows(dataset, window, ""),
     `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host)`,
     `| summarize ts = min(_time) by signature, crashReportId, host`,
-    `| join kind=leftouter (Established) on host`,
-    `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established == 1), firstSeen = min(ts), lastSeen = max(ts) by signature`,
+    `| extend established = host in (Established)`,
+    `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established), firstSeen = min(ts), lastSeen = max(ts) by signature`,
     `| order by establishedHosts desc, affectedHosts desc, crashes desc`,
     `| limit ${SUMMARY_LIMIT}`,
   ].join("\n");
@@ -211,8 +211,8 @@ export function rollingCrashVersionsApl(
     signatureFilter(signatures),
     `| where isnotempty(crashReportId) and isnotempty(host) and isnotempty(appVersion)`,
     `| summarize by signature, crashReportId, host, appVersion, channel`,
-    `| join kind=leftouter (Established) on host`,
-    `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established == 1) by signature, appVersion, channel`,
+    `| extend established = host in (Established)`,
+    `| summarize crashes = count(), affectedHosts = dcount(host), establishedHosts = dcountif(host, established) by signature, appVersion, channel`,
     `| order by signature asc, establishedHosts desc, affectedHosts desc, crashes desc`,
     `| limit ${BREAKDOWN_LIMIT}`,
   ].join("\n");
