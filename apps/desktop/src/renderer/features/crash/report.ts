@@ -1,4 +1,5 @@
 /** Renderer-local crash details and the structured signal sent to main. */
+import { crashSignatureFromStack } from "@polaris/feedback/crashSignature";
 import { scrubCrashStack } from "@polaris/telemetry/crash";
 import {
   clip,
@@ -79,7 +80,11 @@ export const reportCrash: CrashReporter = (report) => {
         ? 0
         : scrubCrashStack({ stack, message }, () => null).length;
 
-    preload()?.reportCrash?.({ kind, externalFrames });
+    const signature = stack === undefined ? null : crashSignatureFromStack(stack);
+
+    preload()?.reportCrash?.(
+      signature === null ? { kind, externalFrames } : { kind, externalFrames, signature }
+    );
   } catch {
     // Reporting must never be what crashes the window.
   }

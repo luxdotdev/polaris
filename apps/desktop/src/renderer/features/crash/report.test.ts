@@ -1,0 +1,59 @@
+import "../../test/dom.testing.ts";
+import { afterEach, expect, test } from "bun:test";
+import { Option } from "effect";
+import { decodeRendererCrash, type RendererCrash } from "../../../shared/crash.ts";
+import { reportCrash } from "./report.ts";
+
+const sent: Array<RendererCrash> = [];
+
+afterEach(() => {
+  sent.length = 0;
+  Reflect.deleteProperty(window, "polaris");
+});
+
+const withBridge = () =>
+  Object.defineProperty(window, "polaris", {
+    configurable: true,
+    value: { reportCrash: (report: RendererCrash) => sent.push(report) },
+  });
+
+const polarisStack = [
+  "TypeError: x is undefined",
+  "    at renderDiff (file:///Applications/Polaris.app/Contents/Resources/app.asar/out/renderer/assets/index-3fa9c1d2.js:10:5)",
+  "    at commitRoot (file:///Applications/Polaris.app/Contents/Resources/app.asar/node_modules/react-dom/index.js:1:1)",
+].join("\n");
+
+test("a crash in Polaris code carries a Crash Signature main can decode", () => {
+  withBridge();
+  reportCrash({ kind: "error", message: "x is undefined", stack: polarisStack });
+
+  const [report] = sent;
+
+  expect(report?.signature).toMatch(/^[0-9a-f]{32}$/);
+  expect(Option.isSome(decodeRendererCrash(report))).toBe(true);
+});
+
+test("the same crash from another install, at other lines, has the same signature", () => {
+  withBridge();
+  reportCrash({ kind: "error", message: "a", stack: polarisStack });
+  reportCrash({
+    kind: "error",
+    message: "a",
+    stack: polarisStack
+      .replaceAll("/Applications/Polaris.app", "/Users/sam/Apps/Polaris.app")
+      .replace(":10:5", ":88:12"),
+  });
+
+  expect(sent[0]?.signature).toBe(sent[1]?.signature);
+});
+
+test("a crash with no Polaris frames sends no signature", () => {
+  withBridge();
+  reportCrash({
+    kind: "unhandledrejection",
+    message: "boom",
+    stack: "Error: boom\n    at x (https://cdn.example.dev/lib.js:1:1)",
+  });
+
+  expect(sent).toEqual([{ kind: "unhandledrejection", externalFrames: 1 }]);
+});
