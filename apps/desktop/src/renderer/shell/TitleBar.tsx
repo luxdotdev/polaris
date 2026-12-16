@@ -137,7 +137,9 @@ export const TitleBar = () => {
         <span className="flex-1 truncate text-left">{MISSION_CONTROL_COPY.field}</span>
         <Kbd>K</Kbd>
       </button>
-      <FeedbackButton view={inSettings ? "settings" : mode} />
+      {hasClientCapability("clientTelemetry") && (
+        <FeedbackButton view={inSettings ? "settings" : mode} />
+      )}
       {/* Review has no New session (Paper R1); ⌘N still starts one. */}
       {!Stage.$is("Review")(stage) && (
         // Starlight fills New session and Send, nothing else (DESIGN.md, Chrome redesign: Controls).

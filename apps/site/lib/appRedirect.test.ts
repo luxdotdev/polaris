@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import config from "../next.config";
+import { siteConfig as config } from "../next.config";
 
 type Redirect = { source: string; destination: string; permanent: boolean };
 

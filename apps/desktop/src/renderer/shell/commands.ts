@@ -233,7 +233,10 @@ export const shellCommands = ({
     "jump.open": { run: actions.openJump },
     "palette.open": { run: () => actions.setPaletteOpen(true) },
     "help.shortcuts": { run: () => actions.setHelpOpen(true) },
-    "feedback.open": { run: () => openFeedback() },
+    "feedback.open": {
+      run: () => openFeedback(),
+      enabled: () => hasClientCapability("clientTelemetry"),
+    },
     "session.new": {
       run: actions.startNewSession,
       // With no Workspace, onboarding starts it in the Host's home directory.

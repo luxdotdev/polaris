@@ -350,6 +350,12 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "remoteAccess.status": forwardedHidden("Daemon `remoteAccess.status`", "machines"),
   "remoteAccess.enable": forwardedHidden("Daemon `remoteAccess.enable`", "machines"),
   "remoteAccess.disable": forwardedHidden("Daemon `remoteAccess.disable`", "machines"),
+  "crashPrompt.optOut": mainHidden("Main crash prompt settings", "clientTelemetry"),
+  "feedback.context": mainHidden(
+    "Main feedback context (app version, diagnostics)",
+    "clientTelemetry"
+  ),
+  "feedback.send": mainHidden("Main feedback sender to Polaris", "clientTelemetry"),
   "diagnostics.export": mainHidden(
     "Main zip export combining Host bundle + local crash log + save dialog",
     "machines"
