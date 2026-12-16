@@ -4,9 +4,9 @@ import { ReviewAction } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import type { TaskRow } from "../model.ts";
-import { createVerdictOutbox, hostSteps } from "../outbox.ts";
+import { createVerdictOutbox, hostSteps, type VerdictSteps } from "../outbox.ts";
 import { verdictsOf } from "../useVerdicts.ts";
-import { outputView } from "./model.ts";
+import { outputView, verdictShown } from "./model.ts";
 import { paperConstellation } from "./paper.testing.ts";
 import { paneVerdictsOf } from "./verdicts.ts";
 
@@ -113,4 +113,66 @@ test("Send back tells the lead only, with the user's reason", async () => {
   expect(sent.map((s) => [s.rpc, textOf(s)])).toEqual([
     ["constellation.message", "Send back C3 (claim 4c19e2a): Tint by severity first"],
   ]);
+});
+
+test("an approved Accept whose message to the lead failed stays on its own row, with retry bound to that claim", async () => {
+  const outbox = createVerdictOutbox();
+  const told: Array<string> = [];
+  let tells = 0;
+
+  const steps: VerdictSteps = {
+    approve: () => Promise.resolve(),
+    tell: (input) => {
+      told.push(input.attemptId);
+      tells += 1;
+
+      return tells === 1 ? Promise.reject(new Error("no answer")) : Promise.resolve();
+    },
+  };
+
+  const pane = paneVerdictsOf(
+    verdictsOf(outbox, steps, "paper"),
+    (r) => r.id,
+    new Map(),
+    () => undefined
+  );
+
+  const lead = { role: "lead", sessionId: "lead", taskId: null } as const;
+
+  await new Promise<void>((resolve) => {
+    outbox.subscribe(
+      () => outbox.find("paper", "B3", rowOf("B3").handed)?.state === "failed" && resolve()
+    );
+    pane(rowOf("B3")).send("accept", "Ship it");
+  });
+
+  // The Host recorded the approval: B3 is no longer handed, and Needs you moves to C3.
+  const after = outputView(
+    paperConstellation(NOW, false, false, { approved: ["B3-a2"] }),
+    lead,
+    null,
+    NOW
+  );
+
+  const b3 = after.rows.find((r) => r.kind === "task" && r.id === "B3");
+
+  if (b3?.kind !== "task") throw new Error("no row B3");
+  const delivery = pane(b3).delivery;
+
+  expect(b3.handed).toBeNull();
+  expect(after.initial).toBe("C3");
+  expect(delivery).toMatchObject({ state: "failed", approved: true });
+  expect(verdictShown(b3, false, delivery)).toBe(true);
+
+  // The failed run settles before the user can tap Retry.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  pane(b3).send("accept", "Ship it");
+  await new Promise<void>((resolve) => {
+    const check = () => outbox.find("paper", "B3", null) === null && resolve();
+
+    outbox.subscribe(check);
+    check();
+  });
+
+  expect(told).toEqual(["B3-a2", "B3-a2"]);
 });

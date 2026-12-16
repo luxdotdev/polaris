@@ -1,6 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { claimOf, outputView, taskDetail, type Viewer } from "./model.ts";
-import { B3_SUMMARY, paperConstellation } from "./paper.testing.ts";
+import { AttemptId, ConstellationQuestion, OpenQuestion } from "@polaris/protocol";
+import { indexBuilds } from "./graphIndex.ts";
+import {
+  askOf,
+  checksMark,
+  claimOf,
+  outputView,
+  reuseRows,
+  reveal,
+  rowIndexOf,
+  stripOf,
+  taskDetail,
+  type Viewer,
+} from "./model.ts";
+import { B3_SUMMARY, largeConstellation, paperConstellation } from "./paper.testing.ts";
 
 const NOW = Date.parse("2026-12-15T14:00:00Z");
 
@@ -48,8 +61,21 @@ describe("outputView", () => {
     const folded = outputView(source, lead, null, NOW, new Map([["settings", false]]));
 
     expect(folded.rows.some((r) => r.kind === "task" && r.id === "A1")).toBe(false);
-    expect(folded.segments.map((s) => s.id)).toContain("A1");
-    expect(folded.segments).toHaveLength(12);
+    const ids = folded.strip.kind === "segments" ? folded.strip.segments.map((s) => s.id) : [];
+
+    expect(ids).toContain("A1");
+    expect(ids).toHaveLength(12);
+  });
+
+  test("a gate whose dependencies no longer block it reads ready, not after them", () => {
+    const view = outputView(
+      paperConstellation(NOW, false, false, { ready: ["C4"] }),
+      lead,
+      null,
+      NOW
+    );
+
+    expect(taskRow(view, "C4").stateWord).toBe("ready");
   });
 
   test("a Loop is a row where it was declared, with its round", () => {
@@ -86,5 +112,104 @@ describe("an open row", () => {
       { label: "Branch", value: "A3" },
       { label: "Unblocks", value: "A4" },
     ]);
+  });
+});
+
+describe("a narrow row's checks mark", () => {
+  const check = (result: "passed" | "failed" | "reported") => ({ label: result, result });
+
+  test.each([
+    ["every check passed", [check("passed"), check("passed")], "passed"],
+    ["one only reported", [check("passed"), check("reported")], "reported"],
+    ["all reported without an exit code", [check("reported")], "reported"],
+    ["none at all", [], "reported"],
+    ["one failed", [check("passed"), check("reported"), check("failed")], "failed"],
+  ] as const)("%s", (_, checks, mark) => {
+    expect(checksMark(checks)).toBe(mark);
+  });
+});
+
+const withQuestion = (attemptId: string, text: string) =>
+  paperConstellation(NOW, false, false, {
+    openQuestions: [
+      new OpenQuestion({
+        attemptId: AttemptId.make(attemptId),
+        question: new ConstellationQuestion({ id: "q1", to: "user", text, blocking: true }),
+        askedAt: new Date(NOW).toISOString(),
+      }),
+    ],
+  });
+
+describe("Needs you", () => {
+  test("a jump into a folded group unfolds it, so the target has a row to scroll to", () => {
+    const folded = new Map([["hosts", false]]);
+
+    expect(rowIndexOf(outputView(source, lead, null, NOW, folded).rows, "B3")).toBe(-1);
+    const opened = reveal(source, folded, "B3");
+
+    expect(rowIndexOf(outputView(source, lead, null, NOW, opened).rows, "B3")).toBeGreaterThan(0);
+  });
+
+  test("a worker's question to the user is the chip, and its open row says what it asks and where", () => {
+    const asked = withQuestion("A3-a1", "Which base should I use?");
+    const view = outputView(asked, lead, null, NOW);
+
+    expect(view.attention).toEqual({ taskId: "A3", text: "A3 asks you" });
+    expect(askOf(asked, "A3")).toEqual({
+      text: "Which base should I use?",
+      sessionId: "A3-worker",
+    });
+    expect(askOf(asked, "C3")).toBeNull();
+  });
+});
+
+describe("a large rail", () => {
+  test("224 Tasks index the graph once and aggregate the strip into a bar", () => {
+    const big = largeConstellation(224, NOW);
+    const before = indexBuilds();
+    const view = outputView(big, lead, null, NOW, new Map([["none", false]]));
+
+    taskDetail(big, "T100", lead);
+    claimOf(big, taskRow(view, "T100"));
+    askOf(big, "T100");
+    reveal(big, new Map(), "T100");
+
+    expect(indexBuilds() - before).toBe(1);
+    expect(view.rows).toHaveLength(224);
+    expect(view.strip.kind).toBe("bar");
+    expect(view.strip.kind === "bar" ? view.strip.parts : []).toEqual([
+      { tone: "working", share: 1 },
+    ]);
+  });
+
+  test("up to 40 Tasks keep a segment each", () => {
+    const strip = stripOf(
+      outputView(largeConstellation(40, NOW), lead, null, NOW).rows.flatMap((r) =>
+        r.kind === "task" ? [r] : []
+      )
+    );
+
+    expect(strip.kind === "segments" && strip.segments.length).toBe(40);
+  });
+
+  test("an update rebuilds only the rows it changed; the rest keep their objects", () => {
+    const first = outputView(source, lead, null, NOW).rows;
+
+    const next = outputView(
+      paperConstellation(NOW, false, false, { approved: ["B3-a2"] }),
+      lead,
+      null,
+      NOW
+    ).rows;
+
+    const kept = reuseRows(first, next);
+
+    const find = (rows: typeof kept, id: string) =>
+      rows.find((r) => r.kind === "task" && r.id === id);
+
+    for (const id of ["A3", "C3", "D3"]) expect(find(kept, id)).toBe(find(first, id));
+
+    expect(find(kept, "B3")).not.toBe(find(first, "B3"));
+    expect(find(kept, "B3")).toEqual(find(next, "B3"));
   });
 });

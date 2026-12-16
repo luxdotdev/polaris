@@ -108,6 +108,8 @@ export interface ConstellationView {
   readonly leadSessionId: string;
   readonly bar: TaskBar;
   readonly rows: ReadonlyArray<RailRow>;
+  /** Every task's row in declaration order, folded groups included. */
+  readonly tasks: ReadonlyArray<TaskRow>;
   /** The task whose claim the lead is reviewing, if any ("Reviewing B2's claim"). */
   readonly reviewing: string | null;
 }
@@ -434,6 +436,7 @@ export const constellationView = (
     leadSessionId: c.leadSessionId,
     bar: taskBar(rows),
     rows: railRows(c, rows, opened),
+    tasks: rows,
     reviewing: reviewingTask(rows),
   };
 };

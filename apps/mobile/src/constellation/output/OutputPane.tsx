@@ -5,14 +5,15 @@
  */
 import { mobileType } from "@polaris/ui/tokens";
 import { Option, Schema } from "effect";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, Settings, Text, View } from "react-native";
 import { useHost } from "../../runtime/hosts.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ConstellationTab, ConstellationTabView } from "./ConstellationTab.tsx";
 import { claimChoices, useKept } from "../../duo/kept.ts";
-import type { Verdicts } from "../useVerdicts.ts";
+import { createVerdictOutbox, type VerdictSteps } from "../outbox.ts";
+import { verdictsOf } from "../useVerdicts.ts";
 import { paperConstellation } from "./paper.testing.ts";
 import { paneVerdictsOf } from "./verdicts.ts";
 import type { OutputSubject } from "./subject.ts";
@@ -36,7 +37,7 @@ const devSubject = (role: "lead" | "worker"): OutputSubject => ({
   leadSessionId: "lead",
 });
 
-/** The synthetic constellation; its verdicts go nowhere, its choices are kept. */
+/** The synthetic constellation: Accept approves, then telling the lead fails, as when its Host drops. */
 const DevConstellation = ({
   role,
   compact,
@@ -44,22 +45,36 @@ const DevConstellation = ({
   readonly role: "lead" | "worker";
   readonly compact: boolean;
 }) => {
-  const [source] = useState(() => paperConstellation(Date.now()));
-  const [choices, setChoice] = useKept(claimChoices);
+  const [start] = useState(Date.now);
+  const [approved, setApproved] = useState<ReadonlyArray<string>>([]);
 
-  const nowhere: Verdicts = {
-    find: () => null,
-    send: () => () => undefined,
-    cancel: () => undefined,
-  };
+  const source = useMemo(
+    () => paperConstellation(start, false, false, { approved }),
+    [start, approved]
+  );
+
+  const [choices, setChoice] = useKept(claimChoices);
+  const [outbox] = useState(createVerdictOutbox);
+
+  useSyncExternalStore(outbox.subscribe, outbox.version);
+
+  const verdicts = useMemo(() => {
+    const steps: VerdictSteps = {
+      approve: async (input) => setApproved((ids) => [...ids, input.attemptId]),
+      tell: () => Promise.reject(new Error("the lead's Host didn't answer")),
+    };
+
+    return verdictsOf(outbox, steps, "paper");
+  }, [outbox]);
 
   return (
     <ConstellationTabView
       source={source}
       subject={devSubject(role)}
       compact={compact}
-      verdictsFor={paneVerdictsOf(nowhere, (row) => row.id, choices, setChoice)}
+      verdictsFor={paneVerdictsOf(verdicts, (row) => row.id, choices, setChoice)}
       onOpenLead={null}
+      onOpenSession={null}
     />
   );
 };
@@ -169,6 +184,7 @@ export const OutputPane = (props: OutputPaneProps) => {
                 ? null
                 : () => props.onOpenSession(subject.hostId, subject.leadSessionId)
             }
+            onOpenSession={props.onOpenSession}
           />
         ) : null}
         {shown === "changes" ? props.changes : null}
