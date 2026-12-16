@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { HostId } from "@polaris/protocol";
 import { Effect, Fiber, ManagedRuntime, Option, Stream } from "effect";
 import type { SaveCopyEvent, SaveCopyInput } from "../../shared/saveCopyContract.ts";
-import { SaveCopies } from "./index.ts";
+import { SaveCopies, snapshotDestination } from "./index.ts";
 import type { Source } from "./source.ts";
 
 export const input: SaveCopyInput = {
@@ -46,12 +46,12 @@ export const fixture = async () => {
           Effect.map(Option.getOrThrow)
         )
       ),
-    start: (source: Partial<Source>, kind: SaveCopyInput["kind"] = "file") =>
+    start: async (source: Partial<Source>, kind: SaveCopyInput["kind"] = "file") =>
       Effect.runPromise(
         copies.start({
           input: { ...input, kind },
           hostLabel: "Studio",
-          destination,
+          destination: await snapshotDestination(destination),
           connect: Effect.succeed({
             stat: () => Effect.succeed({ kind: "file", size: 0, modifiedAt: "a" }),
             read: () => Effect.die("unexpected read"),

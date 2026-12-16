@@ -1,10 +1,10 @@
 import { choice, expect, host, test } from "@anomaly/tear/mbt";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { FileContent } from "@polaris/protocol";
 import { Effect } from "effect";
 import { fixture } from "./saveCopy.testing.ts";
 
-type Act = "cancel" | "drop" | "finish" | "race" | "compete";
+type Act = "cancel" | "drop" | "finish" | "race" | "compete" | "replace";
 
 const openCopy = async () => {
   const app = await fixture();
@@ -30,7 +30,13 @@ const openCopy = async () => {
   return { app, id, connection, release, first: "" };
 };
 
-type Snapshot = { first: string; terminal: string[]; contents: string; files: string[] };
+type Snapshot = {
+  first: string;
+  terminal: string[];
+  contents: string;
+  files: string[];
+  canReveal: boolean;
+};
 
 const transfer = host<Awaited<ReturnType<typeof openCopy>>, Act, null, Snapshot>({
   open: openCopy,
@@ -46,6 +52,13 @@ const transfer = host<Awaited<ReturnType<typeof openCopy>>, Act, null, Snapshot>
       const owner = app.nextTerminal();
       release.resolve();
       await owner;
+    }
+
+    if (!state.first && act === "replace") {
+      const incoming = `${app.destination}.new`;
+      writeFileSync(incoming, "other");
+      renameSync(incoming, app.destination);
+      release.resolve();
     }
 
     state.first ||= act;
@@ -65,6 +78,7 @@ const transfer = host<Awaited<ReturnType<typeof openCopy>>, Act, null, Snapshot>
       terminal: app.events.filter((e) => e.state !== "saving").map((e) => e.error ?? e.state),
       contents: readFileSync(app.destination, "utf8"),
       files: readdirSync(app.root),
+      canReveal: app.copies.hasSaved(app.destination),
     };
   },
   close: ({ app }) => app.close(),
@@ -80,12 +94,15 @@ export default test<Act, undefined, { transfer: typeof transfer }>({
     choice<Act>("finish"),
     choice<Act>("race"),
     choice<Act>("compete"),
+    choice<Act>("replace"),
   ],
   act(w, action) {
     w.hosts.transfer.send(action);
   },
   check(w) {
-    const { first, terminal, contents, files } = w.snapshots.transfer;
+    const { first, terminal, contents, files, canReveal } = w.snapshots.transfer;
+
+    expect(canReveal, "only-completed-saves-reveal").toEqual(terminal.includes("saved"));
 
     if (!first) return;
     expect(files, "no-partials").toEqual(["chosen"]);
@@ -98,6 +115,14 @@ export default test<Act, undefined, { transfer: typeof transfer }>({
     }
 
     expect(terminal.length, "single-terminal-event").toEqual(1);
+
+    if (first === "replace") {
+      expect(terminal, "replacement-refused").toEqual(["write-failed"]);
+      expect(contents, "replacement-preserved").toEqual("other");
+
+      return;
+    }
+
     expect(contents, "only-success-replaces").toEqual(terminal[0] === "saved" ? "new" : "old");
 
     if (first === "cancel") expect(terminal, "cancel-wins").toEqual(["cancelled"]);

@@ -300,6 +300,65 @@ test("IPC retains the known Host label while Reconnecting", async () => {
   }
 });
 
+for (const [change, remaining] of [
+  ["created", ["chosen"]],
+  ["replaced", ["chosen", "old"]],
+  ["removed", ["old"]],
+] as const) {
+  test(`commit refuses a destination ${change} during transfer and removes the partial`, async () => {
+    const app = await fixture();
+
+    try {
+      if (change !== "created") writeFileSync(app.destination, "original");
+      await app.start({
+        read: () => {
+          if (change !== "created") renameSync(app.destination, join(app.root, "old"));
+
+          if (change !== "removed") writeFileSync(app.destination, "other", { flag: "wx" });
+
+          return Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) });
+        },
+      });
+      expect(await app.done).toMatchObject({ state: "failed", error: "write-failed" });
+
+      if (change !== "removed") expect(readFileSync(app.destination, "utf8")).toBe("other");
+      expect(readdirSync(app.root).sort()).toEqual([...remaining]);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test("IPC reveals only completed destinations from this run", async () => {
+  const app = await fixture();
+  const revealed: string[] = [];
+
+  const handlers = saveCopyHandlers({
+    choosePath: async () => app.destination,
+    reveal: (path) => revealed.push(path),
+  });
+
+  const reveal = (localPath: string) =>
+    Effect.runPromise(
+      handlers["files.revealSaved"]({ localPath }).pipe(
+        Effect.provideService(SaveCopies, app.copies)
+      )
+    );
+
+  try {
+    await reveal(app.destination);
+    await app.start({
+      read: () => Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) }),
+    });
+    expect(await app.done).toMatchObject({ state: "saved" });
+    await reveal(join(app.root, "other"));
+    await reveal(app.destination);
+    expect(revealed).toEqual([app.destination]);
+  } finally {
+    await app.close();
+  }
+});
+
 test("failed rename removes the temp file", async () => {
   const app = await fixture();
 

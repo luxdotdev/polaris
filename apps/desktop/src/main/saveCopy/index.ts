@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, rename, unlink } from "node:fs/promises";
+import { link, lstat, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve, win32 } from "node:path";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Stream } from "effect";
 import type { SaveCopyEvent, SaveCopyInput } from "../../shared/saveCopyContract.ts";
@@ -20,10 +20,43 @@ export const defaultName = ({ suggestedName, kind }: SaveCopyInput) => {
   return kind === "folder" && !/\.zip$/iu.test(name) ? `${name}.zip` : name;
 };
 
+type Destination = {
+  path: string;
+  original: "absent" | "unavailable" | { dev: bigint; ino: bigint };
+};
+
+export const snapshotDestination = async (path: string): Promise<Destination> => {
+  try {
+    const { dev, ino } = await lstat(path, { bigint: true });
+
+    return { path, original: { dev, ino } };
+  } catch (error) {
+    const absent = error instanceof Error && "code" in error && error.code === "ENOENT";
+
+    return { path, original: absent ? "absent" : "unavailable" };
+  }
+};
+
+const commit = async (temp: string, { path, original }: Destination) => {
+  if (original === "absent") {
+    await link(temp, path);
+    await unlink(temp);
+
+    return;
+  }
+
+  const current = await lstat(path, { bigint: true });
+
+  if (original === "unavailable" || current.dev !== original.dev || current.ino !== original.ino)
+    throw new Error("Destination changed");
+
+  await rename(temp, path);
+};
+
 type Transfer = {
   input: SaveCopyInput;
   hostLabel: string;
-  destination: string;
+  destination: Destination;
   connect: Effect.Effect<Source, "host-offline" | "read-failed">;
 };
 
@@ -31,12 +64,14 @@ const disk = <A>(work: () => Promise<A>) =>
   Effect.tryPromise({ try: work, catch: () => "write-failed" as const });
 
 const run = Effect.fn("saveCopy.run")(function* (
-  { input, hostLabel, destination, connect }: Transfer,
+  { input, hostLabel, destination: chosen, connect }: Transfer,
   id: string,
   events: PubSub.PubSub<SaveCopyEvent>,
   destinations: Set<string>,
+  saved: Set<string>,
   retire: () => void
 ) {
+  const destination = chosen.path;
   const temp = join(dirname(destination), `.polaris-${randomUUID()}.part`);
 
   let progress: SaveCopyEvent = {
@@ -67,6 +102,8 @@ const run = Effect.fn("saveCopy.run")(function* (
 
   const transfer = Effect.gen(function* () {
     yield* PubSub.publish<SaveCopyEvent>(events, progress);
+
+    if (chosen.original === "unavailable") return yield* Effect.fail("write-failed" as const);
     const source = yield* connect;
     yield* Effect.acquireUseRelease(
       disk(() => open(temp, "wx", 0o600)),
@@ -89,11 +126,12 @@ const run = Effect.fn("saveCopy.run")(function* (
             })
           );
           yield* Effect.uninterruptible(disk(() => file.close()));
-          // Rename is the commit point. Cancellation after it starts cannot undo a replacement.
+          // Cancellation cannot undo a commit once it starts.
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
               retire();
-              yield* disk(() => rename(temp, destination));
+              yield* disk(() => commit(temp, chosen));
+              saved.add(destination);
               committed = true;
             })
           );
@@ -153,6 +191,7 @@ export class SaveCopies extends Context.Service<
   SaveCopies,
   {
     start: (transfer: Transfer) => Effect.Effect<string>;
+    hasSaved: (path: string) => boolean;
     cancel: (id: string) => Effect.Effect<void>;
     events: Stream.Stream<SaveCopyEvent>;
   }
@@ -163,15 +202,17 @@ export class SaveCopies extends Context.Service<
       const scope = yield* Effect.scope;
       const events = yield* PubSub.unbounded<SaveCopyEvent>();
       const destinations = new Set<string>();
+      const saved = new Set<string>();
       const active = new Map<string, Fiber.Fiber<void>>();
 
       return SaveCopies.of({
         events: Stream.fromPubSub(events),
+        hasSaved: (path) => saved.has(path),
         start: Effect.fn("saveCopy.start")(function* (transfer) {
           const id = randomUUID();
 
           const fiber = yield* Effect.forkIn(
-            run(transfer, id, events, destinations, () => active.delete(id)),
+            run(transfer, id, events, destinations, saved, () => active.delete(id)),
             scope,
             { startImmediately: true }
           );

@@ -2,7 +2,7 @@ import { Effect, SubscriptionRef } from "effect";
 import type { SaveCopyInput } from "../../shared/saveCopyContract.ts";
 import type { DiagnosticsSaver } from "../diagnostics/index.ts";
 import { HostDirectory } from "../hosts.ts";
-import { SaveCopies, defaultName } from "../saveCopy/index.ts";
+import { SaveCopies, defaultName, snapshotDestination } from "../saveCopy/index.ts";
 import { sourceOf } from "../saveCopy/source.ts";
 
 const unavailable = { code: "SaveUnavailable", message: "Could not open the save panel" };
@@ -12,7 +12,11 @@ export const saveCopyHandlers = (panel?: Pick<DiagnosticsSaver, "choosePath" | "
     if (!panel) return yield* Effect.fail(unavailable);
 
     const destination = yield* Effect.tryPromise({
-      try: () => panel.choosePath(defaultName(input)),
+      try: async () => {
+        const path = await panel.choosePath(defaultName(input));
+
+        return path ? snapshotDestination(path) : null;
+      },
       catch: () => unavailable,
     });
 
@@ -50,5 +54,7 @@ export const saveCopyHandlers = (panel?: Pick<DiagnosticsSaver, "choosePath" | "
   }),
   "files.cancelSaveCopy": ({ id }: { id: string }) => SaveCopies.use((copies) => copies.cancel(id)),
   "files.revealSaved": ({ localPath }: { localPath: string }) =>
-    Effect.sync(() => panel?.reveal(localPath)),
+    SaveCopies.useSync((copies) => {
+      if (copies.hasSaved(localPath)) panel?.reveal(localPath);
+    }),
 });
