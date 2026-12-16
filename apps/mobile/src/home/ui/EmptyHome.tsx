@@ -3,6 +3,7 @@
  * (`StatePanel`); the first snapshot on its way, no agent sessions, or none in a workspace as
  * MX-C's wells on the ground.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import { mobileType } from "@polaris/ui/tokens";
 import { Match } from "effect";
 import { Pressable, Text, View } from "react-native";
@@ -62,7 +63,7 @@ const Loading = ({ styles }: { readonly styles: ReturnType<typeof useStyles> }) 
     accessibilityLabel="Loading agent sessions"
   >
     {[1, 0.6, 0.3].map((opacity) => (
-      <View key={opacity} style={[styles.ghost, { opacity }]} />
+      <Decoration key={opacity} alpha={opacity} style={styles.ghost} />
     ))}
   </View>
 );

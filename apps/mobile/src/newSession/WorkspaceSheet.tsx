@@ -51,7 +51,7 @@ export const HostGroup = ({
           {hostReadout(host)}
         </Text>
       </View>
-      <Well style={[styles.well, off ? styles.dim : null]}>
+      <Well style={styles.well}>
         {workspaces.length === 0 ? (
           <Text style={styles.empty}>No workspaces on {host.hostName}</Text>
         ) : (
@@ -68,7 +68,7 @@ export const HostGroup = ({
                 accessibilityState={{ selected: on, disabled: off }}
               >
                 <View style={styles.rowText}>
-                  <Text style={styles.name} numberOfLines={1}>
+                  <Text style={[styles.name, off && styles.dim]} numberOfLines={1}>
                     {w.name}
                   </Text>
                   <Text style={styles.path} numberOfLines={1} ellipsizeMode="middle">
@@ -232,7 +232,7 @@ const useStyles = themedStyles((colours) => ({
   hostName: { flex: 1, flexShrink: 1 },
   readout: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14, color: colours.textSubtle },
   well: { paddingVertical: 0, paddingHorizontal: 0, gap: 0 },
-  dim: { opacity: 0.55 },
+  dim: { color: colours.textSubtle },
   row: {
     flexDirection: "row",
     alignItems: "center",

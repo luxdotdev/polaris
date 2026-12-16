@@ -2,6 +2,7 @@
  * The review queue's hero (Paper MX-K): the turn most in need of you, Criticals first, with a
  * pager through the rest; its tally, its top finding, and Open review beside Accept.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import type { RiskFinding } from "@polaris/protocol";
 import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
@@ -29,7 +30,6 @@ import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { AskToFix, QueueAccept } from "./actions.tsx";
 import { HeroMeta } from "./HeroMeta.tsx";
 import { heroKicker, type QueueItem, riskNote } from "./queue.ts";
-import { staleMark } from "./stale.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
 
 /** Beyond this many pages the kicker's "3 of 12" carries the place alone. */
@@ -50,7 +50,11 @@ const PageDots = ({ count, index }: { readonly count: number; readonly index: nu
   return (
     <View style={styles.dots}>
       {Array.from({ length: count }, (_, n) => (
-        <View key={n} style={[styles.dot, n === index ? styles.dotActive : null]} />
+        <Decoration
+          key={n}
+          alpha={n === index ? 1 : 0.6}
+          style={[styles.dot, n === index ? styles.dotActive : null]}
+        />
       ))}
     </View>
   );
@@ -112,13 +116,12 @@ const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: H
           onPress={() => actions.open(item)}
           style={({ pressed }) => [styles.head, pressed ? styles.pressed : null]}
         >
-          <View style={staleMark(item.row.stale)}>
-            <Celestial
-              body={sessionCelestial(session.celestial)}
-              harness={session.harness}
-              size={24}
-            />
-          </View>
+          <Celestial
+            stale={item.row.stale}
+            body={sessionCelestial(session.celestial)}
+            harness={session.harness}
+            size={24}
+          />
           <View style={styles.headText}>
             <View style={styles.titleRow}>
               <Text
@@ -289,10 +292,10 @@ const useStyles = themedStyles((c) => ({
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   kicker: { flex: 1 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
-  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
-  dotActive: { width: 14, backgroundColor: c.textStrong, opacity: 1 },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint },
+  dotActive: { width: 14, backgroundColor: c.textStrong },
   page: { gap: 12 },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   headText: { flex: 1, minWidth: 0, gap: 2 },
   titleRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },

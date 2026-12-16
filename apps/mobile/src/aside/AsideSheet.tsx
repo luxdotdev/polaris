@@ -24,8 +24,8 @@ export interface AsideSheetProps {
   readonly state: AsideState;
   readonly sessionHarness: HarnessKind;
   readonly host: string;
-  /** The Host is reconnecting: nothing can be asked, stopped or cleared. */
-  readonly away: boolean;
+  /** The actual Connection State while an ask, stop or clear cannot reach the Host. */
+  readonly awayLabel: string | null;
   readonly onType: (text: string) => void;
   readonly onAsk: () => void;
   readonly onStop: (entry: AsideEntry) => void;
@@ -64,14 +64,12 @@ const Chip = ({
 const Notice = ({ props }: { readonly props: AsideSheetProps }) => {
   const styles = useStyles();
   const { failure } = props.state;
-  let text: string | null = failure === null ? null : failureLine(failure, props.host);
-
-  if (props.away) text = `Reconnecting to ${props.host}…`;
+  const text = props.awayLabel ?? (failure === null ? null : failureLine(failure, props.host));
 
   return text === null ? null : (
     <Text
       maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-      style={props.away ? styles.away : styles.failed}
+      style={props.awayLabel !== null ? styles.away : styles.failed}
       accessibilityLiveRegion="polite"
     >
       {text}
@@ -90,7 +88,8 @@ const Foot = ({
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const { view, state, away } = props;
+  const { view, state } = props;
+  const away = props.awayLabel !== null;
   const answering = view.answering;
   const editable = !away && answering === null && !state.asking;
   const ready = editable && state.draft.trim() !== "";
@@ -213,7 +212,6 @@ const useStyles = themedStyles((colours) => ({
     marginBottom: 4,
     borderBottomWidth: 1,
     borderBottomColor: colours.hairline,
-    opacity: 0.75,
   },
   foot: { flex: 1, gap: 10 },
   away: { ...mobileType.footnote, color: colours.textSubtle },

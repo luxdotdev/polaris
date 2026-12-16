@@ -16,6 +16,7 @@ const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as M
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  Settings: { get: () => undefined },
   ActivityIndicator: Stub,
   Linking: { openURL: async () => undefined },
   ScrollView: Stub,
@@ -35,6 +36,7 @@ void mock.module("../hosts/StateDot.tsx", () => ({ StateDot: Stub, stateLineColo
 void mock.module("../sheet", () => ({
   // Its own stub: a test tells a sheet from a View to see whether it is open.
   FormSheet: (): null => null,
+  StatusFooter: "StatusFooter",
   SheetHeader: Stub,
   SheetKicker: Stub,
   Well: Stub,

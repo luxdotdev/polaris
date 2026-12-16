@@ -126,7 +126,7 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.severityCriticalFill,
     borderColor: `${colours.severityCritical}40`,
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   countRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   count: { ...mobileType.label, fontWeight: "600", fontVariant: ["tabular-nums"] },
   pillCount: {

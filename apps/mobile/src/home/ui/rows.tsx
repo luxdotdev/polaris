@@ -13,7 +13,6 @@ import { age } from "../model/format.ts";
 import type { ConstellationRow, SessionRow as Row } from "../model/home.ts";
 import { type ConstellationProgress, progressLine, sevenSegments } from "../model/taskBar.ts";
 import { type RowMenu, titleOf } from "./NeedsYouCard.tsx";
-import { staleMark } from "../../review/ReviewTab/stale.ts";
 import { SwipeRow } from "./SwipeRow.tsx";
 import { swipeActions } from "./swipe.ts";
 import { awayLabel } from "../model/away.ts";
@@ -138,8 +137,9 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
     <Well onOpen={onOpen} menu={menu}>
       {look.working ? <WorkingWash color={harnessHue(colours, row.session.harness)} /> : null}
       <View style={styles.inner}>
-        <View style={[styles.mark, staleMark(row.stale)]}>
+        <View style={styles.mark}>
           <Celestial
+            stale={row.stale}
             body={sessionCelestial(row.session.celestial)}
             harness={row.session.harness}
             size={24}
@@ -226,8 +226,9 @@ export const ConstellationListRow = ({
   return (
     <Well onOpen={onOpen} menu={menu}>
       <View style={styles.inner}>
-        <View style={[styles.mark, staleMark(row.stale)]}>
+        <View style={styles.mark}>
           <Celestial
+            stale={row.stale}
             body={leadStar(row.lead?.celestial)}
             harness={harness}
             size={24}

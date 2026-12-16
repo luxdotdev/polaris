@@ -147,7 +147,7 @@ export interface OutputPaneProps {
   readonly sessionId: string;
   readonly tab: OutputTab | null;
   readonly onTab: (tab: OutputTab) => void;
-  /** Stacked under the thread (a tall window): a short pane drops state words and "led by". */
+  /** Stacked under the thread (a tall window): a short pane moves state words below titles and drops "led by". */
   readonly compact: boolean;
   /** The Changes tab: what the thread focuses (`ContextPane`). */
   readonly changes: ReactNode;

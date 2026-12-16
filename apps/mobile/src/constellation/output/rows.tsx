@@ -1,7 +1,7 @@
 /**
  * The Constellation tab's rows (Desktop App rows.tsx, narrowed): glyph, id, title, "← deps" and
  * the state word, a caption line, and an open row's claim or facts (MR-3a, MR-3c). In a narrow
- * pane the state word drops and the glyph carries state; checks collapse to "2 checks passed".
+ * pane the state word moves below the title; checks collapse to "2 checks passed".
  * Each row is its own slice of the card, so the tab can virtualise them.
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
@@ -226,6 +226,11 @@ const TaskRowView = ({
         )}
       </Pressable>
       <View style={styles.indent}>
+        {narrow && !handed ? (
+          <Text style={[styles.caption, { color: wordColour(colours, row.tone) }]}>
+            {row.stateWord}
+          </Text>
+        ) : null}
         <Caption row={row} />
       </View>
       {open ? (

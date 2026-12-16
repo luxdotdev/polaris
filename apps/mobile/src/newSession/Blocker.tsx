@@ -103,6 +103,6 @@ const useStyles = themedStyles((colours) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   actionLabel: { ...mobileType.subhead, fontWeight: "500", color: colours.textStrong },
 }));

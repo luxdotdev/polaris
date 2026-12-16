@@ -7,6 +7,7 @@ const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` });
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  Settings: { get: () => undefined },
   ActivityIndicator: Text,
   Keyboard: { dismiss: () => undefined },
   Linking: { openURL: async () => undefined },

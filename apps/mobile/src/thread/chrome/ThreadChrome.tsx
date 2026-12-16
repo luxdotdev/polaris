@@ -328,7 +328,7 @@ const useStyles = themedStyles((colours) => ({
     alignItems: "center",
   },
   glyphButton: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
-  pressed: { opacity: 0.6 },
+  pressed: { transform: [{ scale: 0.97 }] },
   titles: { flex: 1, minWidth: 0, alignItems: "center", gap: 1 },
   titleCapsule: {
     maxWidth: "100%",

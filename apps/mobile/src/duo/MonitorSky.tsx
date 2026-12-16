@@ -50,7 +50,15 @@ const LEAD_SIZE = 16;
 /** The labels' foot sits this far above the sky's, under the ridge. */
 const LABEL_RISE = 32;
 
-const Scene = ({ width, height }: { readonly width: number; readonly height: number }) => {
+const Scene = ({
+  width,
+  height,
+  night,
+}: {
+  readonly width: number;
+  readonly height: number;
+  readonly night: boolean;
+}) => {
   const { name } = useTheme();
   const palette = SKY_PALETTES[name];
   const k = width / SKY_FRAME.width;
@@ -65,7 +73,7 @@ const Scene = ({ width, height }: { readonly width: number; readonly height: num
         </LinearGradient>
       </Defs>
       <Rect width={width} height={height} fill="url(#duo-sky)" />
-      <G opacity={palette.stars}>
+      <G opacity={night ? palette.stars * 0.55 : palette.stars}>
         {SKY_STARS.map(([x, y, r, opacity]) => (
           <Circle key={`${x},${y}`} cx={x * k} cy={y} r={r} fill="#ffffff" opacity={opacity} />
         ))}
@@ -125,6 +133,7 @@ const StarView = ({
 };
 
 export interface MonitorSkyProps {
+  readonly night: boolean;
   readonly rect: Box;
   readonly stars: ReadonlyArray<Star>;
   readonly now: Date;
@@ -133,7 +142,7 @@ export interface MonitorSkyProps {
   readonly edges: Edges;
 }
 
-export const MonitorSky = ({ rect, stars, now, line, edges }: MonitorSkyProps) => {
+export const MonitorSky = ({ rect, stars, now, line, edges, night }: MonitorSkyProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const calm = line.working === "" && line.needsYou === "";
@@ -145,7 +154,7 @@ export const MonitorSky = ({ rect, stars, now, line, edges }: MonitorSkyProps) =
         { height: rect.height, paddingLeft: edges.left, paddingRight: edges.right },
       ]}
     >
-      <Scene width={rect.width} height={rect.height} />
+      <Scene night={night} width={rect.width} height={rect.height} />
       <Text style={styles.time} accessibilityRole="header" maxFontSizeMultiplier={1}>
         {clock(now)}
       </Text>

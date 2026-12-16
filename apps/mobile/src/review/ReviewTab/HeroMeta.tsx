@@ -1,6 +1,6 @@
 /**
  * The hero's meta line: a stale row's away state in its own Text, so a long Host or a huge diff
- * truncates the Turn and file counts, never the Connection State.
+ * wraps the counts instead of squeezing the Connection State.
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Text, View } from "react-native";
@@ -24,7 +24,7 @@ export const HeroMeta = ({
   const { away, detail } = heroLine(item, withHost);
 
   return (
-    <View style={[styles.row, wraps ? styles.wraps : null]}>
+    <View style={styles.row}>
       {away === null ? null : (
         <Text
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -41,7 +41,7 @@ export const HeroMeta = ({
         numberOfLines={wraps ? 2 : 1}
         ellipsizeMode="middle"
       >
-        {away === null ? detail : `· ${detail}`}
+        {detail}
       </Text>
       {files === null ? null : (
         <>
@@ -60,12 +60,11 @@ export const HeroMeta = ({
 const mono = { fontFamily: mobileFont.mono, fontSize: 12, lineHeight: 16 } as const;
 
 const useStyles = themedStyles((c) => ({
-  row: { flexDirection: "row", alignItems: "center", gap: 6 },
-  wraps: { flexWrap: "wrap" },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2 },
   whole: { width: "100%" },
   meta: { ...mobileType.footnote, lineHeight: 18, color: c.textSubtle },
   /** Never shrinks below its words; a very long Host loses its head, the state word stays. */
-  away: { flexShrink: 0, maxWidth: "60%" },
+  away: { flexShrink: 0, width: "100%" },
   detail: { flexShrink: 1 },
   added: { ...mono, color: c.diffAddedText },
   removed: { ...mono, color: c.diffRemovedText },

@@ -208,5 +208,5 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     backgroundColor: colours.panel,
   },
-  pressed: { opacity: 0.6 },
+  pressed: { transform: [{ scale: 0.97 }] },
 }));

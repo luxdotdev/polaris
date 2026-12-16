@@ -14,6 +14,7 @@ const HOST = "build-mac-in-the-long-hallway-by-the-north-window";
 
 interface Style {
   readonly flexShrink?: number;
+  readonly width?: string;
 }
 
 interface TextProps {
@@ -47,7 +48,7 @@ const shrinkOf = (props: TextProps | undefined): number | undefined =>
     .flat()
     .reduce<number | undefined>((shrink, style) => style?.flexShrink ?? shrink, undefined);
 
-const render = (connection: ConnectionState, stale: boolean) =>
+const render = (connection: ConnectionState, stale: boolean, wraps = false) =>
   textsOf(
     expand(
       createElement(HeroMeta, {
@@ -73,7 +74,7 @@ const render = (connection: ConnectionState, stale: boolean) =>
           }
         ),
         withHost: true,
-        wraps: false,
+        wraps,
       })
     )
   );
@@ -88,8 +89,14 @@ describe("the hero's meta line on a long Host and a huge diff", () => {
 
     expect(words(away?.children)).toBe(`${HOST} ${word}`);
     expect(shrinkOf(away)).toBe(0);
-    expect(away?.ellipsizeMode).not.toBe("middle");
-    expect(words(detail?.children)).toBe("· Turn 9999 · 1,284 files");
+    expect(away?.ellipsizeMode).toBe("head");
+
+    for (const large of [false, true]) {
+      const [line] = render(connection, true, large);
+      expect([line?.style].flat().some((style) => style?.width === "100%")).toBe(true);
+    }
+
+    expect(words(detail?.children)).toBe("Turn 9999 · 1,284 files");
     expect(detail?.ellipsizeMode).toBe("middle");
     expect(counts.map((count) => words(count.children))).toEqual(["+123,456", "−98,765"]);
   });

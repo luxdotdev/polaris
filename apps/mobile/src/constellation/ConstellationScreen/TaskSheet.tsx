@@ -253,7 +253,7 @@ const useStyles = themedStyles((colours) => ({
     justifyContent: "center",
     backgroundColor: colours.raised,
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   rows: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,

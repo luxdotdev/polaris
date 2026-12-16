@@ -229,7 +229,8 @@ const launchTheme = (): ThemeName | null => {
 
 const noop = () => undefined;
 
-const Preview = () => {
+/** The preview, drawn by the shell over the router's stack so its sheets can present (RV5). */
+export const ReviewPreview = () => {
   const { setTheme } = useTheme();
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [asks, setAsks] = useState<ReadonlyArray<AskEntry>>([]);
@@ -292,6 +293,3 @@ export const reviewPreviewOn = (): boolean => {
 
   return __DEV__ && Predicate.isString(env) && env !== "";
 };
-
-/** The preview, drawn by the shell over the router's stack so its sheets can present (RV5). */
-export const ReviewPreview = Preview;

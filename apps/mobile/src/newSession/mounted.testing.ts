@@ -34,6 +34,7 @@ const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as M
 void mock.module("react", () => fakeReact);
 
 void mock.module("react-native", () => ({
+  Settings: { get: () => undefined },
   ActivityIndicator: Stub,
   Linking: { openURL: async () => undefined },
   Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
@@ -48,7 +49,15 @@ void mock.module("react-native", () => ({
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 
-void mock.module("react-native-svg", () => ({ default: Stub, Path: Stub }));
+void mock.module("react-native-svg", () => ({
+  default: Stub,
+  Path: Stub,
+  Circle: Stub,
+  Rect: Stub,
+  LinearGradient: Stub,
+  Defs: Stub,
+  Stop: Stub,
+}));
 
 void mock.module("expo-secure-store", () => ({
   getItemAsync: async () => null,
@@ -76,6 +85,7 @@ void mock.module("../composer/ControlRow.tsx", () => ({
 void mock.module("../sheet", () => ({
   // Its own stub: a test tells a sheet from a View to see whether it is open.
   FormSheet: (): null => null,
+  StatusFooter: "StatusFooter",
   SheetHeader: Stub,
   SheetKicker: Stub,
   Well: Stub,

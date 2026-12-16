@@ -11,7 +11,6 @@ import { themedStyles } from "../../theme/index.ts";
 import { age } from "../model/format.ts";
 import type { SessionRow } from "../model/home.ts";
 import { type Reply, respond } from "../model/respond.ts";
-import { staleMark } from "../../review/ReviewTab/stale.ts";
 import { cardWhere } from "./rowLook.ts";
 import { ApprovalActions, OpenToAnswer } from "./ApprovalActions.tsx";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
@@ -58,8 +57,9 @@ export const NeedsYouPage = ({ item, now, onOpen, onReply, menu }: NeedsYouPageP
 
   return (
     <View style={styles.page}>
-      <View style={[styles.mark, staleMark(item.stale)]}>
+      <View style={styles.mark}>
         <Celestial
+          stale={item.stale}
           body={sessionCelestial(item.session.celestial)}
           harness={item.session.harness}
           size={24}
@@ -116,7 +116,7 @@ const useStyles = themedStyles((colours) => ({
   mark: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   text: { flex: 1, minWidth: 0 },
   head: { gap: 2 },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   top: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   title: {
     flex: 1,

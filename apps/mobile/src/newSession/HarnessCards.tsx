@@ -57,9 +57,12 @@ const Card = ({
         pressed ? styles.pressed : null,
       ]}
     >
-      <View style={option.startable ? null : styles.muted}>
-        <Celestial body={sessionCelestial(null)} harness={option.kind} size={24} />
-      </View>
+      <Celestial
+        body={sessionCelestial(null)}
+        harness={option.kind}
+        size={24}
+        dormant={!option.startable}
+      />
       <View style={styles.text}>
         <Text
           style={[styles.title, selected ? styles.titleOn : null]}
@@ -141,8 +144,7 @@ const useStyles = themedStyles((colours) => ({
   },
   boxedOn: { borderColor: colours.textFaint },
   rowOn: { backgroundColor: colours.raised },
-  pressed: { opacity: 0.7 },
-  muted: { opacity: 0.45 },
+  pressed: { transform: [{ scale: 0.97 }] },
   text: { flex: 1, minWidth: 0, gap: 2 },
   title: { ...mobileType.heading, fontWeight: "500", color: colours.textDefault },
   titleOn: { color: colours.textStrong },

@@ -120,7 +120,11 @@ const Answer = ({
       disabled={!live}
       onPress={onPress}
       hitSlop={6}
-      style={[styles.answer, filled ? { backgroundColor: colours.textStrong } : styles.quiet]}
+      style={[
+        styles.answer,
+        !live && styles.waiting,
+        filled ? { backgroundColor: colours.textStrong } : styles.quiet,
+      ]}
     >
       <Text
         style={[styles.answerLabel, { color: filled ? colours.bg : colours.textSubtle }]}
@@ -181,7 +185,7 @@ const Permission = ({
   );
 
   return (
-    <View style={[styles.column, card.live ? null : styles.waiting]}>
+    <View style={styles.column}>
       <View style={[styles.row, styles.tight]}>
         {notice.moon === null ? (
           <Spark colour={colours.needsYou} />
@@ -278,7 +282,7 @@ const Questions = ({
               </Text>
               {question.question}
             </Text>
-            <View style={[styles.chips, live ? null : styles.waiting]}>
+            <View style={styles.chips}>
               {question.options.map((option) => {
                 const chosen = (picks[index] ?? []).includes(option.label);
 
@@ -293,6 +297,7 @@ const Questions = ({
                     }
                     style={[
                       styles.choice,
+                      !live && styles.waiting,
                       chosen
                         ? { backgroundColor: colours.textStrong, borderColor: colours.textStrong }
                         : { borderColor: colours.hairline },
@@ -314,7 +319,7 @@ const Questions = ({
           </View>
         ))}
       </ScrollView>
-      <View style={[styles.buttons, ready ? null : styles.waiting]}>
+      <View style={styles.buttons}>
         <Answer
           label="Send answers"
           filled

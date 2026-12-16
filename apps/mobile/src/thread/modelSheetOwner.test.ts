@@ -18,6 +18,7 @@ void mock.module("react", () => fakeReact);
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  Settings: { get: () => undefined },
   ActivityIndicator: "ActivityIndicator",
   Keyboard: { dismiss: () => undefined },
   Linking: { openURL: async () => undefined },

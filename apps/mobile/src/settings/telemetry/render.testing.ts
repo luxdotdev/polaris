@@ -26,9 +26,22 @@ const HOSTS = [
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
 
 /** Mocks React Native and the theme; call before importing the component under test. */
-export const mockNative = () => {
+export const mockNative = (
+  palette: () => MobileColours = () => colours,
+  setting: (key: string) => string | undefined = () => undefined
+) => {
+  void mock.module("react-native-svg", () => ({
+    default: "Svg",
+    Path: "Path",
+    Circle: "Circle",
+    Defs: "Defs",
+    LinearGradient: "Gradient",
+    Rect: "Rect",
+    Stop: "Stop",
+  }));
   void mock.module("react-native", () => ({
     ...Object.fromEntries(HOSTS.map((name) => [name, name])),
+    Settings: { get: setting },
     Keyboard: { dismiss: () => undefined },
     Linking: { openURL: async () => undefined },
     Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
@@ -39,8 +52,8 @@ export const mockNative = () => {
     themedStyles:
       <T>(factory: (c: MobileColours) => T) =>
       () =>
-        factory(colours),
-    useTheme: () => ({ colours }),
+        factory(palette()),
+    useTheme: () => ({ colours: palette() }),
   }));
 };
 

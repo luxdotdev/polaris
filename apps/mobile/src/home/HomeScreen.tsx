@@ -2,6 +2,7 @@
  * Home (Paper MX-C): every Host's agent sessions, needs you as a raised hero card with a pager,
  * then working and recent rows as wells on the ground, over the horizon.
  */
+import { Decoration } from "../theme/Decoration.tsx";
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import {
   type ComponentRef,
@@ -102,8 +103,8 @@ const useStyles = themedStyles((c) => ({
   heroHead: { flexDirection: "row", alignItems: "center", gap: 7 },
   heroKicker: { flex: 1 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
-  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
-  dotActive: { width: 14, backgroundColor: c.needsYou, opacity: 1 },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint },
+  dotActive: { width: 14, backgroundColor: c.needsYou },
   nextUp: {
     flexDirection: "row",
     alignItems: "center",
@@ -158,7 +159,11 @@ const PageDots = ({ count, index }: { readonly count: number; readonly index: nu
   return (
     <View style={styles.dots}>
       {Array.from({ length: count }, (_, n) => (
-        <View key={n} style={[styles.dot, n === index ? styles.dotActive : null]} />
+        <Decoration
+          key={n}
+          alpha={n === index ? 1 : 0.6}
+          style={[styles.dot, n === index ? styles.dotActive : null]}
+        />
       ))}
     </View>
   );

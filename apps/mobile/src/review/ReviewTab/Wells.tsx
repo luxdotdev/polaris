@@ -16,7 +16,6 @@ import { SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityText } from "../severity.tsx";
 import { QueueAccept } from "./actions.tsx";
 import { type QueueItem, riskNote, wellMeta } from "./queue.ts";
-import { staleMark } from "./stale.ts";
 
 export interface WellActions {
   readonly now: number;
@@ -73,13 +72,12 @@ const Well = ({
         onPress={() => actions.open(item)}
         style={({ pressed }) => [styles.well, pressed ? styles.pressed : null]}
       >
-        <View style={staleMark(item.row.stale)}>
-          <Celestial
-            body={sessionCelestial(item.row.session.celestial)}
-            harness={item.row.session.harness}
-            size={24}
-          />
-        </View>
+        <Celestial
+          stale={item.row.stale}
+          body={sessionCelestial(item.row.session.celestial)}
+          harness={item.row.session.harness}
+          size={24}
+        />
         {children}
       </Pressable>
     </LongPressMenu>
@@ -168,7 +166,7 @@ const useStyles = themedStyles((c) => ({
     borderColor: c.hairline,
     backgroundColor: c.well,
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   text: { flex: 1, minWidth: 0, gap: 2 },
   line: { flexDirection: "row", alignItems: "center", gap: 10 },
   title: {

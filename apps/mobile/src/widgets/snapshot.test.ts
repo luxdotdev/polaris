@@ -157,6 +157,18 @@ describe("the widget snapshot", () => {
     }
   );
 
+  test("the warning names the shown Host, not an aggregate that includes hidden Hosts", () => {
+    const name = "build-mac-in-the-long-hallway-by-the-north-window";
+
+    const result = snapshotOf([
+      host(name, studioItems, "needs-attention"),
+      host("garden-pi", null, "offline"),
+      host("desk", null),
+    ]);
+
+    expect(result.summary.at(-1)?.text).toBe(`${name} needs attention`);
+  });
+
   test.each([
     { hosts: [], summary: "No hosts yet", empty: "Link this iPhone from Polaris on your Mac" },
     {

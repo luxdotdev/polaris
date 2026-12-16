@@ -1,7 +1,7 @@
 /**
  * The half-folded Duo idle (Paper MX-AF, after D8): a monitor. Above the fold the sky with the
  * time and agent sessions as celestials on the horizon; below it the needs you items, the first
- * as a raised hero, dimmed at night. "Reply…" opens that agent session as the laptop (D7).
+ * as a raised hero. At night only the sky dims. "Reply…" opens that agent session as the laptop (D7).
  */
 import type { ApprovalRequest } from "@polaris/protocol";
 import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
@@ -11,6 +11,7 @@ import { Platform, Pressable, ScrollView, Settings, Text, View } from "react-nat
 import { devHomeDataOn, useHomeHosts } from "../home/feed/useHomeHosts.ts";
 import { DevDataToggle } from "../home/ui/DevDataToggle.tsx";
 import { buildHome, type SessionRow } from "../home/model/home.ts";
+import { awayLabel } from "../home/model/away.ts";
 import { age, harnessName, shortHostName } from "../home/model/format.ts";
 import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
 import { type Reply, respond } from "../home/model/respond.ts";
@@ -118,7 +119,7 @@ const Permission = ({
           {wantsDetail(detail?.text ?? approval.title)}
         </Text>
       </View>
-      <View style={[styles.buttons, live ? null : styles.waiting]}>
+      <View style={styles.buttons}>
         {choices.map((choice, index) => (
           <Pressable
             key={choice.label}
@@ -127,6 +128,7 @@ const Permission = ({
             onPress={() => go(choice.reply)}
             style={({ pressed }) => [
               styles.button,
+              !live && styles.waiting,
               index === 0 ? styles.approve : styles.outline,
               pressed ? styles.pressed : null,
             ]}
@@ -161,6 +163,7 @@ const Permission = ({
             styles.button,
             styles.outline,
             styles.deny,
+            !live && styles.waiting,
             pressed ? styles.pressed : null,
           ]}
         >
@@ -193,14 +196,18 @@ const Question = ({
         <Text style={styles.wants}>Asks </Text>
         {quick?.text ?? approval.title}
       </Text>
-      <View style={[styles.chips, live ? null : styles.waiting]}>
+      <View style={styles.chips}>
         {choicesOf(approval).map((choice) => (
           <Pressable
             key={choice.label}
             accessibilityRole="button"
             disabled={!live}
             onPress={() => go(choice.reply)}
-            style={({ pressed }) => [styles.chip, pressed ? styles.pressed : null]}
+            style={({ pressed }) => [
+              styles.chip,
+              !live && styles.waiting,
+              pressed ? styles.pressed : null,
+            ]}
           >
             <Text
               maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
@@ -270,6 +277,7 @@ const Target = ({
   );
 
   if (approval === null) return null;
+  const away = awayLabel(row.connection, row.hostName);
   const live = !row.stale && !busy;
 
   const Body = Match.value(approval.kind).pipe(
@@ -288,10 +296,10 @@ const Target = ({
         >
           {row.session.title === "" ? "Untitled agent session" : row.session.title}
         </Text>
-        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} numberOfLines={1} style={styles.meta}>
+        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.meta}>
           {[
             harnessName(row.session.harness),
-            shortHostName(row.hostName),
+            away ?? shortHostName(row.hostName),
             age(row.since, now),
           ].join(" · ")}
         </Text>
@@ -332,10 +340,17 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
 
   return (
     <View style={styles.monitor}>
-      <MonitorSky rect={top} stars={stars} now={now} line={skyLine(home)} edges={skyEdges} />
+      <MonitorSky
+        night={night}
+        rect={top}
+        stars={stars}
+        now={now}
+        line={skyLine(home)}
+        edges={skyEdges}
+      />
       <View style={{ height: division.height }} />
       <ScrollView
-        style={[{ height: bottom.height }, night ? styles.night : null]}
+        style={{ height: bottom.height }}
         contentContainerStyle={[
           styles.bottom,
           {
@@ -386,7 +401,6 @@ const sans = (fontSize: number, lineHeight: number, medium = false) => ({
 
 const useStyles = themedStyles((c) => ({
   monitor: { flex: 1, backgroundColor: c.ground },
-  night: { opacity: 0.55 },
   bottom: { gap: 12, paddingHorizontal: 24, paddingTop: 28, paddingBottom: 32 },
   calm: { ...mobileType.callout, color: c.textSubtle, alignSelf: "center", paddingTop: 80 },
   hero: {
@@ -443,7 +457,7 @@ const useStyles = themedStyles((c) => ({
   approve: { flexBasis: 112, backgroundColor: c.textStrong },
   outline: { borderWidth: 1, borderColor: c.edge, backgroundColor: c.well },
   deny: { flexBasis: 96 },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
+  pressed: { transform: [{ scale: 0.97 }] },
   approveLabel: { ...sans(17, 22, true), color: c.panel },
   buttonLabel: { ...sans(17, 22, true), color: c.textDefault },
   quietLabel: { ...sans(17, 22, true), color: c.textSubtle },

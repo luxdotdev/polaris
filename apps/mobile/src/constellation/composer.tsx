@@ -1,4 +1,5 @@
 /** The composer at the foot of the constellation (Paper C2): addressed to the lead. */
+import { Decoration } from "../theme/Decoration.tsx";
 import type { HarnessKind } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
@@ -48,7 +49,7 @@ export const LeadComposer = ({
       )}
       <View style={styles.foot}>
         <View style={styles.chip}>
-          <View style={[styles.avatar, { backgroundColor: hue }]} />
+          <Decoration alpha={0.6} style={[styles.avatar, { backgroundColor: hue }]} />
           <Text style={[styles.chipText, { color: hue }]}>@lead</Text>
           {model === null ? null : <Text style={styles.chipText}>{model}</Text>}
         </View>
@@ -95,7 +96,7 @@ const useStyles = themedStyles((colours) => ({
     borderWidth: 1,
     borderColor: colours.hairline,
   },
-  avatar: { width: 22, height: 22, borderRadius: 6, opacity: 0.6 },
+  avatar: { width: 22, height: 22, borderRadius: 6 },
   chipText: { ...mobileType.footnote, lineHeight: 16, color: colours.textSubtle },
   spacer: { flex: 1 },
   send: {

@@ -276,7 +276,7 @@ const useStyles = themedStyles(
         borderColor: colours.hairline,
         backgroundColor: colours.raised,
       },
-      pressed: { opacity: 0.7 },
+      pressed: { transform: [{ scale: 0.97 }] },
       head: {
         flexDirection: "row",
         alignItems: "center",

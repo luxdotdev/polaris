@@ -271,11 +271,11 @@ const Bubble = ({
   const styles = useStyles();
 
   return (
-    <View style={[styles.promptLine, faded ? styles.faded : null]}>
+    <View style={styles.promptLine}>
       <Thumbnails hostId={hostId} attachments={attachments} />
       {text.trim() === "" ? null : (
         <View style={styles.prompt}>
-          <Text style={styles.promptText} selectable>
+          <Text style={[styles.promptText, faded && styles.faded]} selectable>
             {text}
           </Text>
         </View>
@@ -348,11 +348,14 @@ const SendBubble = ({
   const treatment = useBubbleTreatment(state);
 
   return (
-    <View style={[styles.promptLine, waiting === null ? styles.faded : null]}>
+    <View style={styles.promptLine}>
       <Thumbnails hostId={hostId} attachments={row.attachments} />
       {row.text.trim() === "" ? null : (
         <View style={[styles.prompt, treatment.view]}>
-          <Text style={[styles.promptText, treatment.text]} selectable>
+          <Text
+            style={[styles.promptText, waiting === null && styles.faded, treatment.text]}
+            selectable
+          >
             {row.text}
           </Text>
         </View>
@@ -577,7 +580,7 @@ const makeStyles = (colours: MobileColours) =>
       transform: [{ rotate: "45deg" }],
     },
     promptLine: { alignItems: "flex-end", gap: 4, paddingLeft: 56, marginBottom: TURN_GAP },
-    faded: { opacity: 0.6 },
+    faded: { color: colours.textSubtle },
     note: { ...mobileType.footnote, color: colours.textSubtle, marginHorizontal: 4 },
     noteFailed: { color: colours.failedText },
     prompt: {

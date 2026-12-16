@@ -33,12 +33,15 @@ const CommentItem = ({
   const resolved = comment.resolvedAt != null;
 
   return (
-    <View style={[styles.comment, resolved ? styles.resolved : null]}>
+    <View style={styles.comment}>
       <Text style={styles.head} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         <Text style={styles.author}>{authorName(comment.author, sharing.viewer)}</Text>
         {marks.length === 0 ? "" : ` · ${marks.join(" · ")}`}
       </Text>
-      <Text style={styles.body} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+      <Text
+        style={[styles.body, resolved && styles.resolved]}
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+      >
         {comment.body}
       </Text>
       {mayResolve(comment, sharing.viewer) ? (
@@ -149,7 +152,7 @@ const useStyles = themedStyles((c) => ({
     padding: 10,
   },
   comment: { gap: 4, paddingVertical: 4 },
-  resolved: { opacity: 0.6 },
+  resolved: { color: c.textSubtle },
   head: { ...mobileType.footnote, color: c.textSubtle },
   author: { fontWeight: "500", color: c.textDefault },
   body: { ...mobileType.callout, color: c.textStrong },

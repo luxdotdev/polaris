@@ -198,7 +198,7 @@ const useStyles = themedStyles((colours) => ({
   acceptText: { ...mobileType.heading, lineHeight: 20, flexShrink: 1 },
   acceptTextOn: { color: colours.ground },
   acceptTextOff: { color: colours.textSubtle },
-  pressed: { opacity: 0.8 },
+  pressed: { transform: [{ scale: 0.97 }] },
   reply: { flexDirection: "row", alignItems: "center", gap: 8 },
   input: {
     ...mobileType.callout,

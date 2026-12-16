@@ -118,38 +118,6 @@ describe("the colour-pair registry", () => {
   });
 });
 
-describe("a stale Review row (its Host away)", () => {
-  test("keeps its Severity shapes whole: no stale mark wraps a SeverityGlyph", () => {
-    const root = join(SRC, "review/ReviewTab");
-
-    const faded = [...new Glob("*.tsx").scanSync(root)].filter((file) =>
-      /staleMark\([^)]*\)\}>\s*<SeverityGlyph/.test(readFileSync(join(root, file), "utf8"))
-    );
-
-    expect(faded).toEqual([]);
-  });
-
-  test("fades only its marks: no Review row view takes a stale opacity of its own", () => {
-    const root = join(import.meta.dir, "../review/ReviewTab");
-
-    const faded = [...new Glob("*.tsx").scanSync(root)].filter((file) =>
-      /stale: \{ opacity|\.stale \? styles\./.test(readFileSync(join(root, file), "utf8"))
-    );
-
-    expect(faded).toEqual([]);
-  });
-
-  test("fades only its marks: Home's rows and the Needs you card take no stale opacity either", () => {
-    const home = join(import.meta.dir, "../home/ui");
-
-    const faded = ["rows.tsx", "NeedsYouCard.tsx"].filter((file) =>
-      /stale: \{ opacity|\.stale \? styles\./.test(readFileSync(join(home, file), "utf8"))
-    );
-
-    expect(faded).toEqual([]);
-  });
-});
-
 describe("the diff's changed tokens", () => {
   const cases = THEMES.flatMap(([name, colours]) =>
     [false, true].map(

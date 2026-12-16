@@ -85,11 +85,6 @@ export const REVIEW_TAB_PAIRS: ReadonlyArray<ColourPair> = [
       [ground],
       { caller }
     ),
-    ...pairsOf(ACTIONS, "Accept, disabled", "exempt", ["textStrong"], [ground], {
-      opacity: 0.55,
-      reason: "a disabled control (WCAG 1.4.3's exception)",
-      caller,
-    }),
   ]),
   ...onAnySurface(HEADER, "summary", "text", ["severityCriticalText", "textSubtle"]),
   ...pairsOf(

@@ -246,5 +246,5 @@ const useStyles = themedStyles((colours) => ({
   anywayText: { ...mobileType.body, fontWeight: SEMIBOLD, color: colours.severityCriticalText },
   cancel: { height: 40, alignItems: "center", justifyContent: "center" },
   cancelText: { ...mobileType.heading, color: colours.textSubtle },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
 }));

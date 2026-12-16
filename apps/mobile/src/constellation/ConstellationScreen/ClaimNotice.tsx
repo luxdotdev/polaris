@@ -51,7 +51,7 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.raised,
     borderColor: colours.hairline,
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colours.needsYou },
   text: {
     ...mobileType.footnote,

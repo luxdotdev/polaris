@@ -255,7 +255,7 @@ export const SendCommentsBar = ({
         accessibilityRole="button"
         disabled={sending}
         onPress={() => void send()}
-        style={({ pressed }) => [styles.sendChip, pressed && styles.disabled]}
+        style={({ pressed }) => [styles.sendChip, pressed && styles.pressed]}
       >
         <Text style={styles.sendLabel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
           {sending ? "Sending…" : `Send ${count} ${count === 1 ? "comment" : "comments"} as a turn`}
@@ -324,6 +324,7 @@ const useStyles = themedStyles((c) => ({
     backgroundColor: c.starlightText,
     justifyContent: "center",
   },
+  pressed: { transform: [{ scale: 0.97 }] },
   disabled: { opacity: 0.45 },
   buttonLabel: { ...mobileType.label, color: c.ground },
   failure: { ...mobileType.footnote, color: c.failedText },

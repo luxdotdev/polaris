@@ -527,5 +527,5 @@ const useStyles = themedStyles((colours) => ({
   primaryText: { ...mobileType.heading, fontWeight: "600", color: colours.panel },
   textButton: { alignSelf: "center", paddingVertical: 2 },
   textButtonText: { ...mobileType.label, lineHeight: 20, color: colours.textSubtle },
-  pressedText: { opacity: 0.6 },
+  pressedText: { transform: [{ scale: 0.97 }] },
 }));

@@ -2,6 +2,7 @@
  * Home's glyphs: the section marks drawn with Views (Paper H4) and the needs you star (MX-C).
  * Celestials are src/celestial, the Working dither src/dither.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import { View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../../theme/index.ts";
@@ -21,7 +22,8 @@ const Pixels = ({
 }) => (
   <View style={{ width: size, height: size }}>
     {rects.map(([x, y, width, height, alpha = 1]) => (
-      <View
+      <Decoration
+        alpha={alpha}
         key={`${x}:${y}:${width}:${height}`}
         style={{
           position: "absolute",
@@ -30,7 +32,6 @@ const Pixels = ({
           width: width * unit,
           height: height * unit,
           backgroundColor: color,
-          opacity: alpha,
         }}
       />
     ))}

@@ -42,20 +42,33 @@ struct HomeWidgetView: View {
   }
 
   private var header: some View {
-    HStack(spacing: 7) {
-      StarMark(palette: palette).frame(width: 11, height: 11)
-      summaryText.font(.system(size: 13)).lineLimit(1)
+    HStack(alignment: .top, spacing: 7) {
+      StarMark(palette: palette).frame(width: 11, height: 11).padding(.top, 2)
+      if let warning = snapshot?.summary.first(where: { $0.tone == "faint" }) {
+        let state = Text(warning.text).foregroundStyle(palette.textSubtle.color)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 7) { state; summaryText }
+          VStack(alignment: .leading, spacing: 0) {
+            state.truncationMode(.head)
+            summaryText
+          }
+        }
+      } else {
+        summaryText
+      }
     }
+    .font(.system(size: 13)).lineLimit(1)
   }
 
   private var summaryText: Text {
-    guard let parts = snapshot?.summary, let first = parts.first else {
+    guard let parts = snapshot?.summary.filter({ $0.tone != "faint" }), let first = parts.first else {
       return Text("Polaris").foregroundStyle(palette.textSubtle.color)
     }
     return parts.dropFirst().reduce(Text(first.text).foregroundStyle(tone(first.tone))) {
       line, part in
-      line + Text(" · ").foregroundStyle(palette.textSubtle.color)
-        + Text(part.text).foregroundStyle(tone(part.tone))
+      let separator = Text(" · ").foregroundStyle(palette.textSubtle.color)
+      let next = Text(part.text).foregroundStyle(tone(part.tone))
+      return Text("\(line)\(separator)\(next)")
     }
   }
 

@@ -71,14 +71,13 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
         accessibilityState={{ disabled: !enabled, busy: sending }}
         disabled={!enabled}
         onPress={review.accept}
-        style={({ pressed }) => [
-          styles.accept,
-          !enabled ? styles.off : null,
-          pressed ? styles.pressed : null,
-        ]}
+        style={({ pressed }) => [styles.accept, pressed ? styles.pressed : null]}
       >
         <AcceptChip count={critical} />
-        <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.label}>
+        <Text
+          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+          style={[styles.label, !enabled && styles.off]}
+        >
           {sending ? "Accepting…" : "Accept"}
         </Text>
       </Pressable>
@@ -209,8 +208,8 @@ const useStyles = themedStyles((c) => ({
     borderWidth: 1,
     borderColor: c.edge,
   },
-  off: { opacity: 0.55 },
-  pressed: { opacity: 0.7 },
+  off: { color: c.textSubtle },
+  pressed: { transform: [{ scale: 0.97 }] },
   label: { ...mobileType.subhead, fontWeight: mobileWeight.medium, color: c.textStrong },
   notice: { ...mobileType.footnote, color: c.failedText, maxWidth: 220 },
   ghost: { height: 34, justifyContent: "center", paddingHorizontal: 15, borderRadius: 999 },

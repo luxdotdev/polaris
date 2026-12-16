@@ -71,10 +71,10 @@ import {
   suggestions,
 } from "./suggestions.ts";
 import { threadKey, threads } from "./threads.ts";
-import { useAfter } from "../runtime/useAfter.ts";
+import { useThreadConnection } from "./useThreadConnection.ts";
 import * as Shared from "../shared/ThreadParts.tsx";
 import { useSharedThread } from "../shared/useSharedThread.ts";
-import { ReconnectingLine } from "../states/thread.tsx";
+import { AwayLine } from "../states/thread.tsx";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { liveVisualizations, revisedIds } from "../visualization/index.ts";
 import { cardRow } from "./TranscriptCards.tsx";
@@ -380,14 +380,18 @@ export const ThreadScreen = ({
     }
   );
 
-  // Brief reconnects (the app coming back, a network change) stay quiet.
-  const away = useAfter(!live);
+  const { label, line, openingText } = useThreadConnection(
+    connection,
+    state === null || fold === null,
+    state?.failure
+  );
+
+  const away = line !== null;
   const asOf = away ? lostAt : null;
-  const slowToOpen = useAfter(state === null || fold === null);
 
   const aside = useThreadAside(controller, fold, {
     host: connection?.name ?? "",
-    away,
+    awayLabel: label,
     harness: fold?.session.harness ?? "claude",
   });
 
@@ -402,8 +406,7 @@ export const ThreadScreen = ({
   if (connection === null)
     return <Missing onBack={onBack} text="This host isn't linked to this iPhone" />;
 
-  if (state === null || fold === null)
-    return <Missing onBack={onBack} text={state?.failure ?? (slowToOpen ? "Connecting…" : "")} />;
+  if (state === null || fold === null) return <Missing onBack={onBack} text={openingText} />;
 
   const { session } = fold;
   const last = fold.turns.at(-1)?.turn ?? null;
@@ -545,7 +548,7 @@ export const ThreadScreen = ({
               : { minHeight: composerSlot.minHeight, justifyContent: "flex-end" },
           ]}
         >
-          {away ? <ReconnectingLine host={connection.name} onRetry={connection.retryNow} /> : null}
+          {line === null ? null : <AwayLine label={line} onRetry={connection.retryNow} />}
           {aboveComposer}
           <TelemetryNotice
             connection={connection}

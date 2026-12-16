@@ -114,5 +114,5 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.raised,
   },
   bringInText: { ...mobileType.footnote, fontWeight: "500", color: colours.textDefault },
-  pressed: { opacity: 0.6 },
+  pressed: { transform: [{ scale: 0.97 }] },
 }));

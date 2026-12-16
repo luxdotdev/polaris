@@ -2,6 +2,7 @@
  * A Review that can't open yet (ENG-582): quiet wells while the session loads, else the states
  * pattern (MX-AV) naming the Host, Reconnecting or Offline, or why the Turn can't be found.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import { View } from "react-native";
 import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { type StateAction, StatePanel } from "../../states/StatePanel.tsx";
@@ -30,7 +31,7 @@ const Panel = ({ gate, onRetry }: { readonly gate: Closed; readonly onRetry: () 
         accessibilityLabel="Loading the review"
       >
         {[1, 0.6, 0.3].map((opacity) => (
-          <View key={opacity} style={[styles.ghost, { opacity }]} />
+          <Decoration key={opacity} alpha={opacity} style={styles.ghost} />
         ))}
       </View>
     );

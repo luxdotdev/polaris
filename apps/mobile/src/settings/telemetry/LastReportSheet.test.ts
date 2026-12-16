@@ -6,6 +6,7 @@ mockNative();
 
 void mock.module("../../sheet/index.tsx", () => ({
   FormSheet: "FormSheet",
+  StatusFooter: "StatusFooter",
   SheetHeader: "SheetHeader",
   Well: "Well",
 }));
