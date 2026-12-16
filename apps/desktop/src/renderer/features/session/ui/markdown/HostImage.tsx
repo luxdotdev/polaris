@@ -4,7 +4,7 @@
  * loads or when it can't show, a quiet line in its place: the alt text and the reason. A click opens
  * it whole in the image viewer. Tool rows use it too, for an image the agent viewed.
  */
-import { ArrowDownIcon, IconButton } from "@polaris/ui";
+import { DownloadIcon, IconButton } from "@polaris/ui";
 import { Match } from "effect";
 import { useEffect, useState } from "react";
 import { useEditorPlace } from "../../../editor-links/index.ts";
@@ -83,7 +83,7 @@ const SaveOverlay = ({ hostKey, path }: { readonly hostKey: string; readonly pat
       <IconButton
         size="sm"
         label={saveCopyLabel()}
-        icon={<ArrowDownIcon size={16} />}
+        icon={<DownloadIcon size={16} />}
         className="rounded-full"
         data-testid="image-save-copy"
         onClick={start}

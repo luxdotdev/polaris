@@ -19,6 +19,7 @@ import { cancelDraft, commitDraft, deleteEntry, type Place, startDraft } from ".
 import { type Draft, patchExplorer, toggleFolder } from "../data/store.ts";
 import type { TabsView } from "../../index.ts";
 import { TREE_CHORDS, treeKey } from "../model/keys.ts";
+import { useShownFile } from "../../ui/shownFile.ts";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { saveCopyLabel, startSaveFor, useHostView } from "../../../save-copy/index.ts";
 import { suggestedNameOf } from "../../../save-copy/model.ts";
@@ -92,7 +93,7 @@ const saveCopyEntry = (
       label: saveCopyLabel(),
       needsInput: true,
       detail: entry === "folder" ? `Saves as ${suggestedNameOf(row.path, entry)}` : undefined,
-      // ⇧⌘S acts on the open file, so the menu shows it only on that file's row.
+      // ⇧⌘S acts on the file on screen, so the menu shows it only on that file's row.
       shortcut: row.path === active ? commandShortcut("editor.saveCopy") : undefined,
       onSelect: start,
       testId: "menu-save-copy",
@@ -117,6 +118,7 @@ export const Tree = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const density = useApp((s) => s.density);
   const host = useHostView(place.hostKey);
+  const shown = useShownFile(place.hostKey, place.workspaceId, tabs.active);
   const [confirming, setConfirming] = useState<string | null>(null);
   const items = itemsOf(rows, draft);
   const target = rows.find((r) => r.path === focused);
@@ -214,7 +216,7 @@ export const Tree = ({
           copyEntry("Copy relative path", relative(target.path, place.root)),
           revealInFinderEntry(place.hostKey, target.path),
           MENU_SEPARATOR_ENTRY,
-          saveCopyEntry(host, target, tabs.active),
+          saveCopyEntry(host, target, shown),
           MENU_SEPARATOR_ENTRY,
           editable && {
             kind: "item",

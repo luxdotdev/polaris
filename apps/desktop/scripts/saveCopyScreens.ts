@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Screenshots of Save a copy (ENG-1671) on the explorer's fixtures against Paper DL1–DL4, both
- * themes: the breadcrumb button and tooltip, the tree's menu on a folder and a file, and toasts.
+ * themes: the breadcrumb button and tooltip, the tree's menu on a folder and a file, toasts, and
+ * the transcript's image action and link menu (DL5).
  *
  *   node scripts/saveCopyScreens.ts --out <dir> [--build]
  */
@@ -52,7 +53,10 @@ const theme = async (page: Page, name: string) => {
 const open = async (page: Page, scene: string) => {
   await page.evaluate(`location.hash = "#explorer/${scene}"`);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByTestId("explorer").waitFor();
+  await page
+    .getByTestId(scene === "save-transcript" ? "file-link" : "explorer")
+    .first()
+    .waitFor();
   await page.waitForTimeout(800);
 };
 
@@ -99,6 +103,22 @@ const SHOTS: ReadonlyArray<readonly [string, string, Shot]> = [
     "toast-failed",
     "save-failed",
     async (page) => await page.getByText("Couldn't save trace-export.parquet").waitFor(),
+  ],
+  [
+    "transcript-image",
+    "save-transcript",
+    async (page) => {
+      await page.getByRole("img", { name: "Flame graph" }).hover();
+      await page.getByTestId("image-save-copy").hover();
+    },
+  ],
+  [
+    "transcript-menu",
+    "save-transcript",
+    async (page) => {
+      await page.getByTestId("file-link").first().click({ button: "right" });
+      await page.getByTestId("menu-save-copy").waitFor();
+    },
   ],
 ];
 

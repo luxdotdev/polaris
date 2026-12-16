@@ -2,7 +2,7 @@
  * The Editor breadcrumbs' save button (Paper DL1): a 28px icon button, only for a file on a
  * remote Host, whose tooltip names the action, ⇧⌘S, and where the file comes from with its size.
  */
-import { ArrowDownIcon, Button, Kbd, Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
+import { Button, DownloadIcon, Kbd, Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
 import { useState } from "react";
 import { commandShortcut } from "../../../shared/keymap.ts";
 import { formatSize } from "../attachments/model.ts";
@@ -48,15 +48,22 @@ export const SaveCopyButton = ({ hostKey, path }: SaveCopyButtonProps) => {
           data-testid="save-copy-button"
           onClick={start}
         >
-          <ArrowDownIcon size={16} />
+          <DownloadIcon size={16} />
         </Button>
       </TooltipTrigger>
-      <TooltipContent className="h-auto flex-col items-start gap-0.5 py-1.5">
-        <span className="flex items-center gap-2">
+      {/* Aligned to the button's end: the breadcrumbs' right edge would clip the shortcut. */}
+      <TooltipContent
+        align="end"
+        collisionPadding={8}
+        className="h-auto max-w-none flex-col items-start gap-0.5 py-1.5"
+      >
+        <span className="flex items-center gap-2 whitespace-nowrap">
           {label}
-          <Kbd variant="plain">{commandShortcut("editor.saveCopy")}</Kbd>
+          <Kbd variant="plain" className="shrink-0">
+            {commandShortcut("editor.saveCopy")}
+          </Kbd>
         </span>
-        <span className="text-text-subtle">{from}</span>
+        <span className="text-text-subtle whitespace-nowrap">{from}</span>
       </TooltipContent>
     </Tooltip>
   );
