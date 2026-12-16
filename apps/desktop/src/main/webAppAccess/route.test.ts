@@ -12,7 +12,14 @@ import { createHash } from "node:crypto";
 import { Deferred, Effect, ManagedRuntime, Redacted, Schema } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import { toIpcError } from "../hosts.ts";
-import { disable, enable, finishEnable, type PendingBind, type WebAppHost } from "./route.ts";
+import {
+  approvalDelay,
+  disable,
+  enable,
+  finishEnable,
+  type PendingBind,
+  type WebAppHost,
+} from "./route.ts";
 
 const Posted = Schema.Struct({ registration: Schema.String });
 
@@ -351,4 +358,12 @@ test("a route the Account Server no longer recognises reads as binding gone", as
   const result = await run(viewOf(status));
 
   expect(result.ok && result.value.bindingGone).toBe(true);
+});
+
+test("waiting for a passkey approval backs off from two seconds to ten, never a tight loop", () => {
+  const delays = Array.from({ length: 12 }, (_, n) => approvalDelay(n));
+
+  expect(delays[0]).toBe(2_000);
+  expect(delays.every((d, n) => n === 0 || d >= (delays[n - 1] ?? 0))).toBe(true);
+  expect(Math.max(...delays)).toBe(10_000);
 });

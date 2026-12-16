@@ -114,6 +114,10 @@ const HOST_APPROVAL_REQUIRED = "HostApprovalRequired";
 /** How often a bind waiting for its approval asks again. */
 export const APPROVAL_POLL_MS = 2_000;
 
+/** Waits before ask `n` (from 0): from `pollMs`, half again each time, up to five times `pollMs`. */
+export const approvalDelay = (n: number, pollMs: number = APPROVAL_POLL_MS): number =>
+  Math.min(pollMs * 1.5 ** n, pollMs * 5);
+
 /** A bind waiting for a passkey in Account Settings: it retries this exact signed registration. */
 export interface PendingBind {
   readonly accountId: string;
@@ -219,7 +223,7 @@ const expired = (login: string): IpcError => ({
   message: `The passkey approval for @${login} wasn't given within five minutes. Turn Web App access on to try again.`,
 });
 
-/** Asks again every `pollMs` with the same registration until bound, refused, expired or cancelled. */
+/** Asks again, backing off from `pollMs`, with the same registration until bound, refused, expired or cancelled. */
 export const finishEnable = Effect.fn("WebAppAccess.finishEnable")(function* (
   host: WebAppHost,
   pending: PendingBind,
@@ -227,22 +231,25 @@ export const finishEnable = Effect.fn("WebAppAccess.finishEnable")(function* (
 ) {
   const account = yield* signedIn(pending.accountId);
 
-  const wait: Effect.Effect<BoundWebAppHost, IpcError, Accounts> = Effect.gen(function* () {
-    if (Date.now() >= pending.expiresAt.getTime())
-      return yield* Effect.fail(expired(account.login));
-    const bound = yield* bindOnce(account, pending.signed);
+  const wait = (n: number): Effect.Effect<BoundWebAppHost, IpcError, Accounts> =>
+    Effect.gen(function* () {
+      if (Date.now() >= pending.expiresAt.getTime())
+        return yield* Effect.fail(expired(account.login));
 
-    if (Option.isSome(bound)) return bound.value;
-    yield* Effect.sleep(pollMs);
+      const bound = yield* bindOnce(account, pending.signed);
 
-    return yield* wait;
-  });
+      if (Option.isSome(bound)) return bound.value;
+
+      yield* Effect.sleep(approvalDelay(n, pollMs));
+
+      return yield* wait(n + 1);
+    });
 
   const cancelled = Effect.flatMap(Deferred.await(pending.cancelled), () =>
     Effect.fail<IpcError>({ code: APPROVAL_CANCELLED, message: "Cancelled." })
   );
 
-  const bound = yield* Effect.raceFirst(wait, cancelled);
+  const bound = yield* Effect.raceFirst(wait(0), cancelled);
 
   return yield* turnOn(host, account, bound);
 });
