@@ -1,5 +1,4 @@
 /** An open handed claim's verdict controls: its delivery, Accept and Send back, the kept choice. */
-import { useMemo } from "react";
 import { claimChoices, taskKey, useKept } from "../../duo/kept.ts";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import type { SendVerdict } from "../claim.tsx";
@@ -7,13 +6,12 @@ import type { TaskRow } from "../model.ts";
 import {
   type ClaimIdentity,
   type Delivery,
-  hostSteps,
   verdictOutbox,
   type VerdictOutbox,
   type VerdictSteps,
 } from "../outbox.ts";
 import type { Unsent } from "../unsent.ts";
-import { useVerdicts } from "../useVerdicts.ts";
+import { useVerdictSteps } from "../useVerdicts.ts";
 
 export interface PaneVerdicts {
   readonly delivery: Delivery | null;
@@ -101,9 +99,8 @@ export const usePaneVerdicts = (
   constellationId: string
 ): TabVerdicts => {
   // Subscribes to the outbox and retries lost deliveries on reconnect.
-  useVerdicts(connection, constellationId);
+  const steps = useVerdictSteps(connection, constellationId);
   const [choices, setChoice] = useKept(claimChoices);
-  const steps = useMemo(() => hostSteps(connection), [connection]);
 
   return {
     forRow: paneVerdictsOf(

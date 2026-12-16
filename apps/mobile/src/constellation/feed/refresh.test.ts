@@ -4,6 +4,7 @@ import {
   AttemptId,
   Constellation,
   ConstellationEvent,
+  ConstellationRejected,
   ConstellationResult,
   ConstellationStreamItem,
   Revision,
@@ -70,9 +71,9 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-const advance = async () => {
+const advance = async (ms = 200) => {
   await flush();
-  jest.advanceTimersByTime(200);
+  jest.advanceTimersByTime(ms);
   await flush();
 };
 
@@ -81,22 +82,27 @@ const remote = (session = (id: SessionId) => Stream.make(sessionSnapshot([], { i
   const stream = Effect.runSync(Queue.unbounded<ConstellationStreamItem>());
   const send = (item: ConstellationStreamItem) => Queue.offerUnsafe(stream, item);
   const reads: Array<(source: ConstellationSource) => void> = [];
+  const failures: Array<() => void> = [];
   const feeds: Array<Extract<ConstellationFeed, { kind: "live" }>> = [];
 
   const status = () =>
-    Effect.promise(async () => {
-      const pending = Promise.withResolvers<ConstellationSource>();
-      reads.push(pending.resolve);
-      const source = await pending.promise;
+    Effect.tryPromise({
+      catch: () => new ConstellationRejected({ findings: [], graph: null, revision }),
+      try: async () => {
+        const pending = Promise.withResolvers<ConstellationSource>();
+        reads.push(pending.resolve);
+        failures.push(() => pending.reject(new Error("status unavailable")));
+        const source = await pending.promise;
 
-      return new ConstellationResult({
-        ...source,
-        summary: "",
-        next: "",
-        revision: source.constellation.revision,
-        sequence: null,
-        proposals: [],
-      });
+        return new ConstellationResult({
+          ...source,
+          summary: "",
+          next: "",
+          revision: source.constellation.revision,
+          sequence: null,
+          proposals: [],
+        });
+      },
     });
 
   const subscribe = ({ sessionId }: { sessionId: SessionId }) => session(sessionId);
@@ -128,8 +134,56 @@ const remote = (session = (id: SessionId) => Stream.make(sessionSnapshot([], { i
     return constellationView(feed.source, now).tasks.find((t) => t.id === "B3")?.handed;
   };
 
-  return { close, send, reads, feeds, handed };
+  return { close, send, reads, feeds, handed, failures };
 };
+
+test("an unanswered status times out and backs off even with more events", async () => {
+  const { close, send, reads, handed } = remote();
+
+  try {
+    await advance();
+    send(change(13));
+    await advance(10_000);
+    send(change(14));
+    await advance();
+    expect(reads).toHaveLength(1);
+    await advance(1000);
+    expect(reads).toHaveLength(2);
+    reads[1]?.(approved);
+    await flush();
+    reads[0]?.(original);
+    await advance(30_000);
+    expect(handed()).toBeNull();
+    expect(reads).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+test("failed reads retry without events, back off, and stop on close", async () => {
+  const { close, reads, failures } = remote();
+
+  try {
+    await advance();
+    failures[0]?.();
+    await advance(500);
+    expect(reads).toHaveLength(1);
+    await advance(500);
+    expect(reads).toHaveLength(2);
+    failures[1]?.();
+    await advance(1000);
+    expect(reads).toHaveLength(2);
+    await advance(1000);
+    expect(reads).toHaveLength(3);
+    failures[2]?.();
+    await flush();
+  } finally {
+    close();
+  }
+
+  await advance(60_000);
+  expect(reads).toHaveLength(3);
+});
 
 test("events faster than a round trip converge with one trailing status read", async () => {
   const { close, send, reads, handed } = remote();

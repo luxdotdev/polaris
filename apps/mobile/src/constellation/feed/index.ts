@@ -111,9 +111,10 @@ const completed = (state: FeedState, source: ConstellationSource | null): FeedSt
 
   if (read === null) return state;
 
+  if (source === null) return { ...state, read: null, dirty: true };
+
   if (
     read === "superseded" ||
-    source === null ||
     (state.source !== null && source.constellation.revision < state.source.constellation.revision)
   ) {
     return { ...state, read: null };

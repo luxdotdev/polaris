@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import type { TaskRow } from "../model.ts";
 import { createVerdictOutbox, type Delivery, hostSteps, type VerdictSteps } from "../outbox.ts";
+import { verdictsOf } from "../useVerdicts.ts";
 import { type VerdictInput, VerdictRefused } from "../verdict.ts";
 import { claimIdentityOf, outputView, strayOf, verdictShown } from "./model.ts";
 import { largeConstellation, paperConstellation } from "./paper.testing.ts";
@@ -302,6 +303,10 @@ test("a refused verdict whose claim was re-claimed stays labelled on its own cla
 
   expect(b3.handed).toBeNull();
   expect(pane(b3, reclaimed).delivery).toBeNull();
+
+  const sheets = verdictsOf(outbox, steps, "paper", reclaimed);
+  expect(sheets.find(b3)).toBeNull();
+  sheets.cancel(b3);
 
   const strays = strayOf(
     strayVerdictsOf(outbox, steps, "paper"),

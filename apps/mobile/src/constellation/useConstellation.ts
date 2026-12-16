@@ -43,8 +43,13 @@ export type ConstellationFeed =
 /** Events arrive in bursts (a claim, then its digest): one re-read per burst. */
 const REFRESH_MS = 150;
 
+const RETRY_MS = 1000;
+
+const MAX_RETRY_MS = 30_000;
+
 const readStatus = (client: DaemonClient, constellationId: ConstellationId) =>
   client["constellation.status"]({ constellationId, json: true }).pipe(
+    Effect.timeout("10 seconds"),
     Effect.map((result) =>
       result.constellation == null
         ? null
@@ -87,6 +92,7 @@ export const follow = (
   let state = initialFeed;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let open = true;
+  let retryMs = RETRY_MS;
 
   const set = (feed: ConstellationFeed) => {
     if (open) publishTo(feed);
@@ -107,6 +113,13 @@ export const follow = (
     }
   };
 
+  const schedule = (delay: number) => {
+    timer = setTimeout(() => {
+      timer = null;
+      void refresh();
+    }, delay);
+  };
+
   const refresh = async () => {
     while (open && state.dirty) {
       dispatch({ kind: "start" });
@@ -118,9 +131,18 @@ export const follow = (
       if (!open) return;
       const before = state.leadRequest;
       dispatch({ kind: "status", source });
+
+      if (source === null) {
+        schedule(retryMs);
+        retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
+
+        return;
+      }
+
+      retryMs = RETRY_MS;
       const { leadRequest: request } = state;
 
-      if (source !== null && request !== before) {
+      if (request !== before) {
         void Effect.runPromise(leadOf(client, source.constellation.leadSessionId)).then((lead) => {
           if (open) dispatch({ kind: "lead", request, lead });
         });
@@ -133,10 +155,7 @@ export const follow = (
       dispatch({ kind: "item", item });
 
       if (state.dirty && state.read === null && timer === null) {
-        timer = setTimeout(() => {
-          timer = null;
-          void refresh();
-        }, REFRESH_MS);
+        schedule(REFRESH_MS);
       }
     });
 

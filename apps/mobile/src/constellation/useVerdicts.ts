@@ -3,7 +3,8 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { SendVerdict } from "./claim.tsx";
-import type { TaskRow } from "./model.ts";
+import { claimIdentityOf } from "./output/model.ts";
+import type { ConstellationSource, TaskRow } from "./model.ts";
 import {
   type Delivery,
   deliveryKey,
@@ -23,30 +24,32 @@ export interface Verdicts {
 export const verdictsOf = (
   outbox: VerdictOutbox,
   steps: VerdictSteps,
-  constellationId: string
+  constellationId: string,
+  source: ConstellationSource
 ): Verdicts => {
-  const find = (row: TaskRow) => outbox.find(constellationId, row.id, row.handed);
+  const find = (row: TaskRow) =>
+    row.handed === null
+      ? outbox.ofClaim(constellationId, row.id, claimIdentityOf(source, row.id))
+      : outbox.find(constellationId, row.id, row.handed);
 
   return {
     find,
-    send:
-      ({ id, handed }) =>
-      (verdict, reply) => {
-        const pending = outbox.find(constellationId, id, handed);
-        // Once the claim leaves the user, its delivery holds the claim it was for.
-        const claim = handed ?? pending?.input;
+    send: (row) => (verdict, reply) => {
+      const { id, handed } = row;
+      // Once the claim leaves the user, its delivery holds the claim it was for.
+      const claim = handed ?? find(row)?.input;
 
-        if (claim === undefined) return;
-        void outbox.submit(steps, {
-          verdict,
-          constellationId,
-          taskId: id,
-          attemptId: claim.attemptId,
-          revision: claim.revision,
-          head: claim.head,
-          reply,
-        });
-      },
+      if (claim === undefined) return;
+      void outbox.submit(steps, {
+        verdict,
+        constellationId,
+        taskId: id,
+        attemptId: claim.attemptId,
+        revision: claim.revision,
+        head: claim.head,
+        reply,
+      });
+    },
     cancel: (row) => {
       const d = find(row);
 
@@ -55,7 +58,7 @@ export const verdictsOf = (
   };
 };
 
-export const useVerdicts = (connection: HostConnection, constellationId: string): Verdicts => {
+export const useVerdictSteps = (connection: HostConnection, constellationId: string) => {
   // Re-renders the screen as deliveries move; rows read them through find.
   useSyncExternalStore(verdictOutbox.subscribe, verdictOutbox.version);
   const live = useLiveHost(connection);
@@ -65,5 +68,18 @@ export const useVerdicts = (connection: HostConnection, constellationId: string)
     if (live !== null) verdictOutbox.retryLost(steps, constellationId);
   }, [live, steps, constellationId]);
 
-  return useMemo(() => verdictsOf(verdictOutbox, steps, constellationId), [constellationId, steps]);
+  return steps;
+};
+
+export const useVerdicts = (
+  connection: HostConnection,
+  constellationId: string,
+  source: ConstellationSource
+): Verdicts => {
+  const steps = useVerdictSteps(connection, constellationId);
+
+  return useMemo(
+    () => verdictsOf(verdictOutbox, steps, constellationId, source),
+    [constellationId, steps, source]
+  );
 };
