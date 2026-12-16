@@ -53,6 +53,25 @@ describe("composer mode", () => {
     expect(command?._tag).toBe("RespondToApproval");
   });
 
+  test("a text answer waits for staged files to be removed", () => {
+    const input = {
+      mode: { kind: "answer" as const, request: question },
+      text: "main",
+      working: true,
+      holding: false,
+      away: true,
+    };
+
+    expect(sendControl({ ...input, staged: true })).toMatchObject({
+      disabled: true,
+      notice: "Remove the attachments to send a text answer",
+    });
+    expect(sendControl({ ...input, staged: false })).toMatchObject({
+      disabled: false,
+      notice: null,
+    });
+  });
+
   test("a Polaris Subagent's question shown in its parent's thread is answered to the Subagent", () => {
     const child = SessionId.make("s-child");
 

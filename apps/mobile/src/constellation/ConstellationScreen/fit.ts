@@ -2,7 +2,14 @@
  * How the star chart fits the header's budget without cutting a band: waves while they fit,
  * else MX-X's dots, showing whole bands until the budget runs out; none when not one band fits.
  */
-import { chartLayout, COMPRESS_PAST, DOTS, dotRowHeight, dotRows } from "../../starChart/layout.ts";
+import {
+  chartLayout,
+  COMPRESS_PAST,
+  DOTS,
+  dotRowHeight,
+  dotRows,
+  isCompact,
+} from "../../starChart/layout.ts";
 import type { StarTask } from "../../starChart/types.ts";
 import type { StarChartData } from "./stars.ts";
 
@@ -38,6 +45,21 @@ export const chartFit = (chart: StarChartData, width: number, budget: number): C
     compact: true,
     tasks: chart.tasks.filter((t) => shown.has(t.id)),
     hiddenBands: rows.length - kept,
+  };
+};
+
+/** The Tasks sheet's chart and its legend, including the first layout before width is known. */
+export const sheetChart = (chart: StarChartData, width: number | null, budget: number) => {
+  const fit = width === null ? null : chartFit(chart, width, budget);
+
+  return {
+    stars:
+      fit === null || fit.tasks.length === 0
+        ? null
+        : { tasks: fit.tasks, bands: chart.bands, compact: fit.compact },
+    // The budget already reserves the legend and gap. Neither can change as bands come and go.
+    legend:
+      chart.tasks.length === 0 ? null : { tasks: chart.tasks, compact: isCompact(chart.tasks) },
   };
 };
 

@@ -17,7 +17,7 @@ import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationView } from "../model.ts";
 import { GroupHeader, TaskRowView } from "../rows.tsx";
 import type { Verdicts } from "../useVerdicts.ts";
-import { chartFit, mediumChartBudget } from "./fit.ts";
+import { mediumChartBudget, sheetChart } from "./fit.ts";
 import { TASKS_SHEET_DETENTS } from "./subtitle.ts";
 import type { StarChartData } from "./stars.ts";
 
@@ -126,7 +126,7 @@ const ChartWell = ({
 }) => {
   const styles = useStyles();
   const [width, setWidth] = useState<number | null>(null);
-  const fit = width === null ? null : chartFit(chart, width, budget);
+  const { stars, legend } = sheetChart(chart, width, budget);
 
   return (
     <View style={styles.well}>
@@ -136,19 +136,11 @@ const ChartWell = ({
           onHeight(event.nativeEvent.layout.height);
         }}
       >
-        {fit === null || fit.tasks.length === 0 ? null : (
-          <StarChart
-            tasks={fit.tasks}
-            bands={chart.bands}
-            compact={fit.compact}
-            selectedTaskId={selectedTaskId}
-            onPressTask={onPressTask}
-          />
+        {stars === null ? null : (
+          <StarChart {...stars} selectedTaskId={selectedTaskId} onPressTask={onPressTask} />
         )}
       </View>
-      {fit !== null && fit.tasks.length === 0 ? null : (
-        <StarLegend tasks={chart.tasks} compact={fit?.compact ?? false} />
-      )}
+      {legend === null ? null : <StarLegend {...legend} />}
     </View>
   );
 };

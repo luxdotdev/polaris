@@ -127,8 +127,13 @@ export interface ComposerProps {
 }
 
 /** What's said over the field: an error, a dictation or attach problem, or a draft not saved. */
-const noticeOf = (props: ComposerProps): { text: string; failed: boolean } | null => {
+const noticeOf = (
+  props: ComposerProps,
+  sendNotice: string | null
+): { text: string; failed: boolean } | null => {
   if (props.error !== null) return { text: props.error, failed: true };
+
+  if (sendNotice !== null) return { text: sendNotice, failed: false };
   const failure = props.voice?.failure ?? null;
 
   if (failure !== null) return { text: failure, failed: true };
@@ -361,6 +366,7 @@ const ComposerLayout = ({
     text,
     working,
     holding: props.attaching === true || props.canSend === false,
+    staged: attach?.chips.some((chip) => chip.attachment !== null) ?? false,
     away: props.live === false || props.asOf != null,
   });
 
@@ -381,7 +387,7 @@ const ComposerLayout = ({
   // A sheet from the chip takes the keyboard; collapsing would unmount the sheet's owner.
   const sheetOpen = useSheetOpen();
 
-  const notice = noticeOf(props);
+  const notice = noticeOf(props, control.notice);
 
   const rests = composerRests({
     oneLine: props.oneLine === true,

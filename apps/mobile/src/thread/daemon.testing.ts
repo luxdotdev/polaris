@@ -4,7 +4,6 @@
  * read positions like the Daemon (F3), records dispatched commands, and
  * answers cached Risk Summaries by head. It has no `review.runRiskSummary`.
  */
-import type { LiveSource } from "@polaris/client/resume";
 import {
   AgentSession,
   CommandRejected,
@@ -46,7 +45,7 @@ import {
 import { Deferred, Effect, Layer, PubSub, Queue, Redacted, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
-import { type ThreadClient, ThreadRpcs } from "./source.ts";
+import { type ThreadClient, type ThreadLiveSource, ThreadRpcs } from "./source.ts";
 import { type FakeAsides, fakeAsides } from "./asideHost.testing.ts";
 
 export const at = "2026-10-27T12:00:00.000Z";
@@ -177,7 +176,7 @@ export const summaryAt = (head: string, findings: ReadonlyArray<RiskFinding>) =>
   });
 
 export interface FakeHost extends FakeAsides {
-  readonly live: LiveSource<ThreadClient>;
+  readonly live: ThreadLiveSource;
   /** Sends an item down the session's feed. */
   readonly push: (item: SessionStreamItem) => Effect.Effect<void>;
   /** Another Client saves a draft. */
@@ -422,6 +421,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
 
   const host: FakeHost = {
     live: {
+      current: () => (back === null ? lossy : null),
       next: () =>
         Effect.suspend(() =>
           Effect.as(back === null ? Effect.void : Deferred.await(back), { epoch, client: lossy })

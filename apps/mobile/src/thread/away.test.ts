@@ -2,11 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { Attachment, AttachmentId } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { attachAccess, attachmentsOf, attachmentStore } from "../composer/attach.ts";
-import { cantStop, type ThreadController, type ThreadState, openThread } from "./controller.ts";
+import {
+  cantStop,
+  lostAnswer,
+  type ThreadController,
+  type ThreadState,
+  openThread,
+} from "./controller.ts";
 import {
   ended,
   type FakeHost,
   makeFakeHost,
+  request,
   sessionId,
   snapshot,
   started,
@@ -33,7 +40,13 @@ const withThread = (run: (host: FakeHost, thread: ThreadController) => Effect.Ef
     Effect.scoped(
       Effect.gen(function* () {
         const host = yield* makeFakeHost();
-        const capabilities = new Set(["session.steer", "session.continuity"]);
+
+        const capabilities = new Set([
+          "session.steer",
+          "session.steer-attachments",
+          "session.continuity",
+        ]);
+
         const source = daemonThreadSource({ live: host.live, capabilities });
         const thread = openThread(source, sessionId, { draftDelayMs: 10, hostName: "lucas-rpi" });
 
@@ -57,6 +70,68 @@ describe("staged files while the host is away (MX-AV)", () => {
     width: null,
     height: null,
   });
+
+  test("a steer before the away effect fails with its files and only a manual retry reaches the Host", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        yield* host.push(snapshot([{ turn: working }], { state: "working" }));
+        yield* until(thread, (s) => s.fold !== null);
+        thread.type("Check the report");
+        host.goAway();
+        const sending = thread.submit([report], true);
+        thread.hostLive(false);
+        yield* settle;
+        const failed = thread.get().steers[0];
+
+        yield* host.comeBack();
+        thread.hostLive(true);
+        yield* Effect.promise(() => sending);
+        expect(host.commands).toEqual([]);
+        expect(failed).toMatchObject({ status: "failed", error: lostAnswer("lucas-rpi") });
+
+        const files = thread.editSteer(failed?.id ?? "");
+        yield* Effect.promise(() => thread.submit(files, true));
+        const [retried] = host.commands;
+        expect(Predicate.isTagged(retried, "Steer") && retried).toMatchObject({
+          text: "Check the report",
+          attachments: [report.id],
+        });
+      })
+    ));
+
+  test("a text answer can't consume an unsent file, even across reconnect", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const question = request({ kind: "question", title: "Where are the results?" });
+        yield* host.push(snapshot([{ turn: working }], { state: "needs-you" }, [question]));
+        yield* until(thread, (s) => s.fold !== null);
+        const store = attachmentStore(() => Promise.resolve(report));
+        store.restore([report]);
+        host.goAway();
+        thread.hostLive(false);
+        thread.type("See the report");
+        const away = attachmentsOf(store, store.chips(), attachAccess(null, true), () => undefined);
+        const sent = away.submission();
+        const sending = thread.submit(sent.attachments);
+
+        yield* host.comeBack();
+        thread.hostLive(true);
+
+        if (yield* Effect.promise(() => sending)) sent.done();
+
+        expect(store.submission().ids).toEqual([report.id]);
+        expect(thread.get().text).toBe("See the report");
+        expect(host.commands).toEqual([]);
+
+        store.clear();
+        expect(yield* Effect.promise(() => thread.submit(store.submission().attachments))).toBe(
+          true
+        );
+        expect(host.commands).toMatchObject([
+          { requestId: question.id, decision: { text: "See the report" } },
+        ]);
+      })
+    ));
 
   test("stay with the text they were staged for; only a new pick waits for the host", () =>
     withThread((host, thread) =>
@@ -105,26 +180,31 @@ describe("staged files while the host is away (MX-AV)", () => {
 });
 
 describe("Stop while the host is away (MX-AV)", () => {
-  test("never reaches the Host after it is back, where it could stop a later Turn", () =>
+  test.each(["before", "after"])("a press %s the away effect never stops a later Turn", (timing) =>
     withThread((host, thread) =>
       Effect.gen(function* () {
         yield* host.push(snapshot([{ turn: working }]));
         yield* until(thread, (s) => s.fold !== null);
         host.goAway();
-        thread.hostLive(false);
-        void thread.interrupt();
-        yield* settle;
 
-        yield* host.comeBack();
-        thread.hostLive(true);
+        if (timing === "after") thread.hostLive(false);
+        const stopping = thread.interrupt();
+
+        if (timing === "before") thread.hostLive(false);
+        yield* settle;
+        const errorWhileAway = thread.get().error;
+
         yield* host.push(ended(2, turn(1)));
         yield* host.push(started(3, turn(2, { status: "working", endedAt: null })));
-        yield* settle;
+        yield* host.comeBack();
+        thread.hostLive(true);
+        yield* Effect.promise(() => stopping);
         expect(host.commands.filter((c) => Predicate.isTagged(c, "Interrupt"))).toEqual([]);
-        expect(thread.get().error).toBe(cantStop("lucas-rpi"));
+        expect(errorWhileAway).toBe(cantStop("lucas-rpi"));
 
         yield* Effect.promise(() => thread.interrupt());
         expect(host.commands.filter((c) => Predicate.isTagged(c, "Interrupt")).length).toBe(1);
       })
-    ));
+    )
+  );
 });

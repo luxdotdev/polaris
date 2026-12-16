@@ -38,6 +38,10 @@ const blocked = (reason: string): ComposerMode => ({ kind: "blocked", reason });
 
 const ANSWER_FIRST = "Answer the request above to go on";
 
+/** A question takes text only. Keep its draft and chips together until the user removes the files. */
+const answerNotice = (mode: ComposerMode, staged: boolean) =>
+  mode.kind === "answer" && staged ? "Remove the attachments to send a text answer" : null;
+
 /** The first open question, when every open request is a question. */
 const openQuestion = (pending: ReadonlyArray<ApprovalRequest>): ApprovalRequest | null =>
   pending.length > 0 && pending.every((r) => r.kind === "question") ? (pending[0] ?? null) : null;
@@ -100,6 +104,8 @@ export const submitCommand = (
   if (text === "" || mode.kind === "blocked" || sendQueues(mode, attachments, steersAttachments))
     return null;
 
+  if (answerNotice(mode, attachments.length > 0) !== null) return null;
+
   if (mode.kind === "steer")
     return Command.cases.Steer.make(
       attachments.length === 0
@@ -157,15 +163,18 @@ export const sendControl = (input: {
   readonly working: boolean;
   /** Attachments are still on their way, or there is nowhere to start yet. */
   readonly holding: boolean;
+  readonly staged?: boolean;
   /** The Host is away: Stop can't reach it. */
   readonly away: boolean;
 }) => {
   const empty = input.text.trim() === "";
   const stop = input.working && empty;
-  const blocked = input.mode.kind === "blocked";
+  const notice = answerNotice(input.mode, input.staged === true);
+  const blocked = input.mode.kind === "blocked" || notice !== null;
 
   return {
     stop,
+    notice,
     disabled: sendDisabled({ stop, empty: empty || input.holding, blocked, away: input.away }),
     label: input.mode.kind === "queue" ? "Queue a follow-up" : "Send",
   };
