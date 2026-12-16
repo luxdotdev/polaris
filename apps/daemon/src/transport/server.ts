@@ -684,8 +684,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
               })
             );
 
-          // A Teammate's connection is as bounded as an Extension's.
-          const limited = tokenRequired || teammate !== null;
+          // Linked Devices and Teammates arrive over the Relay without an Extension token.
+          const limited = tokenRequired || device !== null || teammate !== null;
 
           const wireOptions = limited ? { ...options.wire, ...GATEWAY_WIRE_LIMITS } : options.wire;
 
