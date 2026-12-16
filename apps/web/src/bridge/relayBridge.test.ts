@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
-  type Capability,
-  DEVELOPER_MODE_CAPABILITY,
   DeveloperMode,
   decodeWebAppInit,
   BlobId,
@@ -58,7 +56,6 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 4_000): Promise<voi
 const setupBridge = async (options: {
   readonly protocolVersion?: number;
   readonly omitWebAccess?: boolean;
-  readonly extraCapabilities?: ReadonlyArray<Capability>;
   readonly statement?: () => Promise<string | null>;
   readonly onRequest?: (req: HostRequest) => Promise<void> | void;
 }) => {
@@ -67,7 +64,6 @@ const setupBridge = async (options: {
     label: "Alpha Studio",
     protocolVersion: options.protocolVersion,
     omitWebAccess: options.omitWebAccess ?? false,
-    extraCapabilities: options.extraCapabilities,
     onRequest: options.onRequest,
   });
 
@@ -498,7 +494,6 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
     const encodeMode = Schema.encodeSync(Schema.toCodecJson(DeveloperMode));
 
     const { descriptor, bridge } = await setupBridge({
-      extraCapabilities: [DEVELOPER_MODE_CAPABILITY],
       onRequest: async ({ id, tag, wire }) => {
         if (tag !== "developerMode.watch") return;
         await Effect.runPromise(
@@ -538,9 +533,8 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
     }
   });
 
-  test("a grant refusal sent by the Host reaches the subscription as NotGranted", async () => {
+  test("a Host refusal reaches requests and subscriptions as NotGranted without retrying", async () => {
     const { fakeHost, descriptor, bridge } = await setupBridge({
-      extraCapabilities: ["session.continuity"],
       onRequest: async ({ tag, id, wire }) => {
         await Effect.runPromise(wire.sendJson(encodeRefusal(id, tag)));
       },
@@ -548,6 +542,20 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
 
     try {
       await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
+
+      const result = await bridge.request("harness.availability", {
+        hostKey: descriptor.key,
+        refresh: false,
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          code: "NotGranted",
+          message: "harness.availability is not available in the Web App",
+        },
+      });
+
       const ended: string[] = [];
       bridge.subscribe(
         "continuity",
@@ -559,6 +567,9 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
       );
       await waitFor(() => ended.length > 0);
       expect(ended).toEqual(["NotGranted"]);
+      expect(
+        fakeHost.recordedRequests.filter(({ tag }) => tag === "harness.availability")
+      ).toHaveLength(1);
     } finally {
       await bridge.close();
       await fakeHost.close();
@@ -566,9 +577,7 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
   });
 
   test("local-only RPCs and their IPC aliases stay off the wire even on a capable Host", async () => {
-    const { fakeHost, descriptor, bridge } = await setupBridge({
-      extraCapabilities: ["files.read", "usage", "session.accept", "constellation", "data"],
-    });
+    const { fakeHost, descriptor, bridge } = await setupBridge({});
 
     try {
       await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
@@ -586,6 +595,19 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
         expect(result).toMatchObject({ ok: false, error: { code: "Unsupported" } });
       }
 
+      for (const method of ["session.acceptPlan", "session.draftAccept"] as const) {
+        const result = await bridge.request(method, {
+          hostKey,
+          sessionId: SessionId.make("s"),
+          throughTurnId: TurnId.make("t"),
+        });
+
+        expect(result).toEqual({
+          ok: false,
+          error: { code: "Unsupported", message: `${method} is not available in the Web App` },
+        });
+      }
+
       const ended: string[] = [];
 
       for (const kind of ["harness.availability", "plan-limits", "usage"] as const) {
@@ -601,7 +623,10 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
 
       await waitFor(() => ended.length === 3);
       expect(ended).toEqual(["Unsupported", "Unsupported", "Unsupported"]);
-      expect(fakeHost.recordedRequests.map((request) => request.tag)).toEqual(["hello"]);
+      expect(fakeHost.recordedRequests.map((request) => request.tag)).toEqual([
+        "hello",
+        "developerMode.watch",
+      ]);
     } finally {
       await bridge.close();
       await fakeHost.close();
