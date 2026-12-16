@@ -22,6 +22,10 @@ export interface WebHostDescriptor {
   readonly hostNoiseKey: string;
   /** Last registered hint, used only when the Host does not answer. */
   readonly protocolVersion?: number;
+  /** The Account Server's last registered Daemon version; `hello` supersedes it. */
+  readonly daemonVersion?: string | null;
+  /** When the Host last reached the Account Server (ms); a hint while it hasn't answered here. */
+  readonly lastSeenAt?: number | null;
 }
 
 /**

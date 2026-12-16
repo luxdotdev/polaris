@@ -93,11 +93,22 @@ describe("Web App client capability flag hiding", () => {
     expect(sections).not.toContain("workspaces");
     expect(sections).not.toContain("terminal");
 
+    // Their RPCs are Desktop App only (WCU, ENG-1705).
+    for (const local of [
+      "traces",
+      "memory",
+      "constellations",
+      "usage",
+      "attachments",
+      "extensions",
+      "voice",
+      "reviewer",
+    ] as const)
+      expect(sections).not.toContain(local);
+
     expect(sections).toContain("appearance");
     expect(sections).toContain("sessions");
     expect(sections).toContain("harnesses");
-    expect(sections).toContain("constellations");
-    expect(sections).toContain("reviewer");
     expect(sections).toContain("about");
 
     const places = visiblePlaces(PLACES, {

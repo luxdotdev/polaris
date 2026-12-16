@@ -28,7 +28,7 @@ const setup = async () => {
         protocolVersion: PROTOCOL_VERSION,
         daemonVersion: "1.0.0",
         registeredAt: new Date().toISOString(),
-        lastSeenAt: null,
+        lastSeenAt: "2026-12-16T10:00:00.000Z",
       },
     ],
   };
@@ -95,6 +95,9 @@ const setup = async () => {
     },
     stepUp: () => {
       status = 403;
+    },
+    fillBrowsers: () => {
+      status = 409;
     },
     failLogout: () => {
       logout = 502;
@@ -197,6 +200,27 @@ test("step-up keeps the browser key and failed remote logout still removes it", 
     await auth.signOut().catch((error) => (error instanceof Error ? error : null))
   ).toBeInstanceOf(Error);
   expect((await devices.load("one")).publicKey).not.toEqual(device.publicKey);
+});
+
+test("a 17th browser is sent to revoke one in Account Settings, not told the network failed", async () => {
+  const { auth, fillBrowsers } = await setup();
+  fillBrowsers();
+  expect(await auth.open(() => {})).toEqual({
+    needs: "browser-limit",
+    account: { handle: "rvale", hostCount: 1 },
+  });
+});
+
+test("the listing's Daemon version and last-seen time reach the Host source", async () => {
+  const { auth } = await setup();
+  const opened = await auth.open(() => {});
+
+  if (!("hosts" in opened)) throw new Error("expected a session");
+  expect(opened.hosts.hosts()[0]).toMatchObject({
+    daemonVersion: "1.0.0",
+    lastSeenAt: Date.parse("2026-12-16T10:00:00.000Z"),
+  });
+  opened.close?.();
 });
 
 test("two tabs sharing IndexedDB never displace each other's Relay socket, and retry takes over after close", async () => {

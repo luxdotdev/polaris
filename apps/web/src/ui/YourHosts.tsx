@@ -143,7 +143,7 @@ export const YourHosts = ({ handle, server, rows, now, onOpen, onSignOut }: Your
     {rows.length === 0 ? (
       <div className="border-hairline bg-surface-raised text-body text-text-default rounded-card mt-6 border px-4 py-5">
         Turn on Web App access for a host in the Desktop App: Settings › Hosts › Remote access. It
-        shows here as soon as it&apos;s on.
+        shows here when you come back to this tab.
       </div>
     ) : (
       <ul className="border-hairline bg-surface-raised rounded-card [&>*+*]:border-hairline mt-6 border px-4 [&>*+*]:border-t">
@@ -158,7 +158,7 @@ export const YourHosts = ({ handle, server, rows, now, onOpen, onSignOut }: Your
       </Button>
       {rows.length === 0 ? null : (
         <p className="text-caption text-text-subtle">
-          Missing a host? Turn on its Web App access in the Desktop App.
+          Missing a host? Turn on its Web App access in the Desktop App, then come back to this tab.
         </p>
       )}
     </div>

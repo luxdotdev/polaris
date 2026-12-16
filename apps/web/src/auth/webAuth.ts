@@ -23,6 +23,12 @@ const decodeProof = Schema.decodeUnknownSync(
   Schema.Struct({ jwt: Schema.NonEmptyString, expiresAt: Schema.String })
 );
 
+const seenAt = (at: string | null) => {
+  const ms = at === null ? NaN : Date.parse(at);
+
+  return Number.isNaN(ms) ? null : ms;
+};
+
 const descriptor = (host: WebAppHostListing): WebHostDescriptor => ({
   key: host.hostId,
   hostId: host.hostId,
@@ -31,6 +37,8 @@ const descriptor = (host: WebAppHostListing): WebHostDescriptor => ({
   relayUrl: host.relayUrl,
   hostNoiseKey: host.noiseKey,
   protocolVersion: host.protocolVersion,
+  daemonVersion: host.daemonVersion,
+  lastSeenAt: seenAt(host.lastSeenAt),
 });
 
 type Expired = (reason: ExpiredReason) => void;
@@ -176,6 +184,8 @@ const open = async (env: SignedIn, onExpired: Expired) => {
 
     if (response.status === 403) return "passkey";
 
+    if (response.status === 409) return "browser-limit";
+
     if (!response.ok) throw new Error("Could not renew access to hosts.");
     proof = decodeProof(await response.json());
     await env.devices.save(device);
@@ -187,7 +197,7 @@ const open = async (env: SignedIn, onExpired: Expired) => {
 
   if (initial === "signed-out") return { needs: "sign-in" } as const;
 
-  if (initial === "passkey") {
+  if (initial === "passkey" || initial === "browser-limit") {
     waitForSignOut(env, onExpired);
 
     return { needs: initial, account } as const;
@@ -245,6 +255,8 @@ const open = async (env: SignedIn, onExpired: Expired) => {
     statement: () =>
       env.exclusive(async () => {
         const result = await issue();
+
+        if (result === "browser-limit") throw new Error("Revoke a browser to reach this host.");
 
         if (result === "signed-out" || result === "passkey") {
           expire(result);

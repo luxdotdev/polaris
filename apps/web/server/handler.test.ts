@@ -17,6 +17,8 @@ type Claims = Readonly<Record<string, string | number | boolean | null | readonl
 
 const PasskeyRequired = Schema.TaggedStruct("PasskeyRequired", {});
 
+const BrowserLimit = Schema.TaggedStruct("BrowserLimit", {});
+
 const json = (value: Claims) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
 const keys = generateKeyPairSync("ed25519");
@@ -30,7 +32,8 @@ const jwt = (claims: Claims) => {
 const setup = (
   overrides: Claims = {},
   offlineAtLogout = false,
-  jar = new Map<string, string>()
+  jar = new Map<string, string>(),
+  fullBrowsers = false
 ) => {
   const paused = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
@@ -142,6 +145,9 @@ const setup = (
       }
 
       if (path === "/v1/hosts") return Response.json([]);
+
+      if (path === "/v1/web-app/browsers" && fullBrowsers)
+        return Response.json(BrowserLimit.make({}), { status: 409 });
 
       if (path === "/v1/web-app/browsers") {
         registered = true;
@@ -386,4 +392,19 @@ test("a new sign-in to the same Account cannot reuse the previous browser regist
   });
 
   expect(stale.status).toBe(401);
+});
+
+test("a 17th browser keeps the Account Server's BrowserLimit instead of a gateway failure", async () => {
+  const { login, jar, send } = setup({}, false, new Map(), true);
+  await login();
+
+  const response = await send("statement", {
+    account: jar.get("__Host-polaris-account"),
+    noiseKey: "n".repeat(43),
+    relayAddress: "r".repeat(22),
+    deviceName: "Browser",
+  });
+
+  expect(response.status).toBe(409);
+  expect(Schema.is(BrowserLimit)(await response.json())).toBe(true);
 });

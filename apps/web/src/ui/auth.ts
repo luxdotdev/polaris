@@ -27,6 +27,8 @@ export type WebAuthGap =
   | { readonly needs: "other-tab"; readonly close?: () => void }
   /** Signed in without a passkey ceremony: the step-up opens the Hosts. */
   | { readonly needs: "passkey"; readonly account: WebAccount }
+  /** The Account already holds its most live browsers; one is revoked in Account Settings first. */
+  | { readonly needs: "browser-limit"; readonly account: WebAccount }
   /** The Account has no passkey yet; one is added in Account Settings first. */
   | { readonly needs: "add-passkey"; readonly account: WebAccount };
 
@@ -45,7 +47,7 @@ export interface WebAuth {
   readonly server: {
     /** "Polaris Cloud", or the self-hosted Account Server's name. */
     readonly label: string;
-    /** Account Settings (`{iss}/account`), where passkeys are added. */
+    /** Account Settings (`{iss}/account`), where passkeys are added and browsers revoked. */
     readonly settingsUrl: string;
   };
 }

@@ -3,12 +3,21 @@
  * Desktop App's renderer over the Relay with Your hosts laid over its stage once.
  */
 import { Schema } from "effect";
-import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createRelayBridge, type WebRelayBridge } from "../bridge/index.ts";
 import { type MountedWebApp, mountWebApp } from "../mount.tsx";
 import {
   AddPasskeyCard,
+  BrowserLimitCard,
   OpeningCard,
   PasskeyCard,
   SignInCard,
@@ -17,7 +26,7 @@ import {
 import { type ExpiredReason, type WebAuth, type WebSession } from "./auth.ts";
 import { FirstRun, FirstRunEvent, firstRunAt, type OpenFailure, stepFirstRun } from "./firstRun.ts";
 import type { HostRow } from "./hostRows.ts";
-import { hostRowsOf } from "./liveRows.ts";
+import { directoryHintsOf, hostRowsOf } from "./liveRows.ts";
 import { YourHosts } from "./YourHosts.tsx";
 
 export interface OpenedApp {
@@ -78,6 +87,8 @@ export const HostsOverlay = ({
 }: HostsOverlayProps) => {
   const store = app.connection.store;
   const state = useSyncExternalStore(store.subscribe, store.getState);
+  const directory = useSyncExternalStore(session.hosts.subscribe, session.hosts.hosts);
+  const hints = useMemo(() => directoryHintsOf(directory), [directory]);
 
   // Your hosts tells time from when it opened; its rows move with the store, not a clock.
   const [now] = useState(Date.now);
@@ -92,7 +103,7 @@ export const HostsOverlay = ({
         <YourHosts
           handle={session.account.handle}
           server={server}
-          rows={rows ?? hostRowsOf(state.hosts, state.hostModels)}
+          rows={rows ?? hostRowsOf(state.hosts, state.hostModels, hints)}
           now={now}
           onSignOut={onSignOut}
           onOpen={() => {
@@ -235,6 +246,15 @@ export const FirstRunView = (props: FirstRunViewProps) => {
     ),
     AddPasskey: ({ account }) => (
       <AddPasskeyCard
+        server={server}
+        settingsUrl={auth.server.settingsUrl}
+        account={account}
+        onCheckAgain={() => dispatch(FirstRunEvent.Retry())}
+        onSignOut={signOut}
+      />
+    ),
+    BrowserLimit: ({ account }) => (
+      <BrowserLimitCard
         server={server}
         settingsUrl={auth.server.settingsUrl}
         account={account}

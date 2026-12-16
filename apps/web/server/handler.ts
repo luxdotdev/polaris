@@ -24,6 +24,10 @@ const decodeStatement = Schema.decodeUnknownSync(Statement);
 
 const passkeyRequired = Schema.is(Schema.Struct({ _tag: Schema.Literal("PasskeyRequired") }));
 
+const BrowserLimit = Schema.TaggedStruct("BrowserLimit", {});
+
+const browserLimit = Schema.is(BrowserLimit);
+
 const statement = async (
   config: Settings,
   request: NextRequest,
@@ -53,6 +57,10 @@ const statement = async (
   if (!register && upstream.status === 404) return empty(403);
 
   if (upstream.status === 403 && passkeyRequired(await upstream.json())) return empty(403);
+
+  // The 17th live browser: the person revokes one in Account Settings, so keep the reason.
+  if (register && upstream.status === 409 && browserLimit(await upstream.json()))
+    return NextResponse.json(BrowserLimit.make({}), { status: 409 });
 
   if (!upstream.ok) return empty(502);
   const data: unknown = await upstream.json();

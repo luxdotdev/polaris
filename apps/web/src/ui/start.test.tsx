@@ -83,6 +83,21 @@ describe("the first run's screens", () => {
     expect(await screen.findByRole("heading", { name: "Sign in to Polaris" })).not.toBeNull();
   });
 
+  test("a 17th browser links to Account Settings to revoke one, then checks again", async () => {
+    let full = true;
+    view(authWith(async () => (full ? { needs: "browser-limit", account } : { needs: "sign-in" })));
+
+    await screen.findByRole("heading", { name: "Revoke a browser first" });
+    expect(screen.queryByText("Couldn't reach Polaris Cloud")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open Account Settings" }).getAttribute("href")).toBe(
+      "https://auth.example.test/account"
+    );
+
+    full = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("heading", { name: "Sign in to Polaris" })).not.toBeNull();
+  });
+
   test("sign-in leaves once: both buttons lock while the page goes to the Account Server", async () => {
     const auth = authWith(async () => ({ needs: "sign-in" }));
 
