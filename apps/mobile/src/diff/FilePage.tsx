@@ -50,34 +50,13 @@ export interface FilePageProps {
 
 const keyOf = (row: ScreenRow) => row.key;
 
-/** The hunk header after (or before) the first row in view, if there is one. */
-export const nextHunk = (
-  starts: ReadonlyArray<number>,
-  top: number,
-  direction: 1 | -1
-): number | undefined =>
-  direction === 1 ? starts.find((s) => s > top) : [...starts].reverse().find((s) => s < top);
-
 /** Ties the page's row anchor to its list: rows first, so a restore never outlives its rows. */
 const useRowAnchor = (
   list: RefObject<FlatList<ScreenRow> | null>,
   rows: ReadonlyArray<ScreenRow>,
   width: number
 ) => {
-  const [anchor] = useState(() =>
-    rowAnchor(
-      {
-        scrollTo: (index) => list.current?.scrollToIndex({ index, animated: false }),
-        frame: (run) => {
-          const frame = requestAnimationFrame(run);
-
-          return () => cancelAnimationFrame(frame);
-        },
-      },
-      rows.length
-    )
-  );
-
+  const [anchor] = useState(() => rowAnchor(list));
   const mounted = useRef(false);
 
   useLayoutEffect(() => {
@@ -114,17 +93,10 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
   const gutter = gutterWidth(largestNumber(file.diff)) * Math.min(fontScale, 2);
   const anchor = useRowAnchor(list, rows, width);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      step: (direction) => {
-        const index = nextHunk(starts, anchor.top(), direction);
-
-        if (index !== undefined) list.current?.scrollToIndex({ index, animated: true });
-      },
-    }),
-    [starts, anchor]
-  );
+  useImperativeHandle(ref, () => ({ step: (direction) => anchor.step(starts, direction) }), [
+    starts,
+    anchor,
+  ]);
 
   const onViewable = useCallback(
     ({
@@ -181,10 +153,7 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
           maxToRenderPerBatch={40}
           windowSize={9}
           onViewableItemsChanged={onViewable}
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
-            list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-            setTimeout(() => list.current?.scrollToIndex({ index, animated: true }), 50);
-          }}
+          onScrollToIndexFailed={anchor.failed}
           contentContainerStyle={{
             paddingTop: layout === "split" ? 0 : 8,
             paddingBottom: bottomInset,

@@ -21,7 +21,7 @@ import type { HeaderLine } from "../../thread/rows.ts";
 import { elapsed } from "../copy.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
 import { CompletionCardContent, reportedPrice, useConstellationStats } from "../stats/index.ts";
-import { useConstellation } from "../useConstellation.ts";
+import { type DigestLedger, useConstellation } from "../useConstellation.ts";
 import { useVerdicts } from "../useVerdicts.ts";
 import { ClaimNotice } from "./ClaimNotice.tsx";
 import { taskDetail } from "./detail.ts";
@@ -121,10 +121,14 @@ const ConstellationLine = ({
   );
 };
 
+const LEAD = { role: "lead" } as const;
+
 export interface ChartedThreadProps {
   readonly connection: HostConnection;
   readonly constellationId: string;
   readonly source: ConstellationSource;
+  /** The Lead's digests, for the transcript's update cards; a gallery may have none. */
+  readonly ledger?: DigestLedger;
   readonly onBack: (() => void) | undefined;
   /** The graph is from a connection since lost ("11:42"), the new one's Snapshot not yet in. */
   readonly staleSince?: string | null;
@@ -135,6 +139,7 @@ export const ChartedThread = ({
   connection,
   constellationId,
   source,
+  ledger,
   onBack,
   staleSince = null,
 }: ChartedThreadProps) => {
@@ -146,6 +151,12 @@ export const ChartedThread = ({
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [lastClaim, setLastClaim] = useState<string | null>(null);
   const view = useMemo(() => constellationView(source, now, opened), [source, now, opened]);
+
+  const transcript = useMemo(
+    () => (ledger === undefined ? undefined : { source, ledger, as: LEAD }),
+    [source, ledger]
+  );
+
   const chart = useMemo(() => starChartOf(source), [source]);
   const notice = useMemo(() => claimNotice(source, chart, now), [source, chart, now]);
   const c = source.constellation;
@@ -213,6 +224,7 @@ export const ChartedThread = ({
         hostId={connection.hostId}
         sessionId={SessionId.make(view.leadSessionId)}
         onBack={onBack ?? (() => undefined)}
+        constellation={transcript}
         subtitle={(line) => (
           <ConstellationLine
             line={line.asOf === null && staleSince !== null ? { ...line, asOf: staleSince } : line}
@@ -296,6 +308,7 @@ const Live = ({
       connection={connection}
       constellationId={constellationId}
       source={feed.source}
+      ledger={feed.ledger}
       onBack={onBack}
       // Back, but the graph is still the old connection's: "as of" until its Snapshot.
       staleSince={status.state === "connected" ? feed.asOf : null}

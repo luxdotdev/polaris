@@ -6,7 +6,7 @@ import type { Model } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { type ReactNode, useEffect } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
-import { InstrumentSheet, SheetHeader, SheetKicker, Well } from "../sheet";
+import { FormSheet, SheetHeader, SheetKicker, Well } from "../sheet";
 import { type MobileColours, useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
 import { effortFor } from "./modelSheet.ts";
@@ -124,7 +124,7 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
   }, [input.open]);
 
   return (
-    <InstrumentSheet open={input.open} onClose={close} detents={["medium", "large"]}>
+    <FormSheet open={input.open} onClose={close} detents={["medium", "large"]}>
       <SheetHeader title={input.label} onClose={close} />
       <Section title="Harness">
         <SheetOption
@@ -183,7 +183,7 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
           ))}
         </Section>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

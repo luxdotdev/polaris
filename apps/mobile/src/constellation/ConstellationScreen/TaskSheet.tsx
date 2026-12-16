@@ -6,7 +6,7 @@ import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { harnessColour } from "../../celestial/tones.ts";
-import { InstrumentSheet } from "../../sheet/index.tsx";
+import { FormSheet } from "../../sheet/index.tsx";
 import type { StarState } from "../../starChart/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { type MobileColours, themedStyles, useTheme } from "../../theme/index.ts";
@@ -220,7 +220,7 @@ export interface TaskSheetProps {
 }
 
 export const TaskSheet = ({ detail, onClose, onOpenWorker, onReviewClaim }: TaskSheetProps) => (
-  <InstrumentSheet open={detail !== null} onClose={onClose} detents={["medium", "large"]}>
+  <FormSheet open={detail !== null} onClose={onClose} detents={["medium", "large"]}>
     {detail === null ? null : (
       <Body
         detail={detail}
@@ -229,7 +229,7 @@ export const TaskSheet = ({ detail, onClose, onOpenWorker, onReviewClaim }: Task
         onReviewClaim={() => onReviewClaim(detail.taskId)}
       />
     )}
-  </InstrumentSheet>
+  </FormSheet>
 );
 
 const mono = { fontFamily: mobileFont.mono } as const;

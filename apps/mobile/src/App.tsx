@@ -30,7 +30,7 @@ import { AccountsProvider } from "./accounts/index.ts";
 import { runSelfCheck } from "./runtime/selfCheck.ts";
 import { AcceptDemo } from "./review/accept/index.ts";
 import { ReviewGallery, reviewGalleryOn } from "./review/gallery/Gallery.tsx";
-import { SheetDemo, SheetHost } from "./sheet/index.tsx";
+import { SheetDemo } from "./sheet/index.tsx";
 import { CheckAlive } from "./runtime/CheckAlive.tsx";
 import { HostsProvider } from "./runtime/hosts.tsx";
 import { ContextGallery, contextGalleryOn } from "./duo/ContextGallery.tsx";
@@ -43,6 +43,7 @@ import { ThemeProvider, themedStyles } from "./theme/index.ts";
 
 /** A release build has no other route to a Host, so a fresh phone links before anything else. */
 const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
+  const styles = useStyles();
   const relay = useRelay();
   const shared = useShared();
   const [first] = relay.hosts;
@@ -55,10 +56,26 @@ const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
     if (mustLink) setPairing(true);
   }, [mustLink]);
 
-  // The screen stays through "Linked this iPhone" and moves on by itself.
-  if (mustLink || pairing) return <LinkScreen onLinked={() => setPairing(false)} />;
+  // The screen stays through "Linked this iPhone" and moves on by itself. The stack stays mounted
+  // under it, the same tree either way: its sheet is presented by the router.
+  const gated = mustLink || pairing;
 
-  return children;
+  return (
+    <View style={styles.fill}>
+      <View
+        style={styles.fill}
+        importantForAccessibility={gated ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={gated}
+      >
+        {children}
+      </View>
+      {gated ? (
+        <View style={StyleSheet.absoluteFill}>
+          <LinkScreen onLinked={() => setPairing(false)} />
+        </View>
+      ) : null}
+    </View>
+  );
 };
 
 /** Registers for push and the Live Activity with each linked Host, and answers from both. */
@@ -82,6 +99,50 @@ const useLaunchRoute = () => {
   }, []);
 };
 
+/** A screenshot gallery whose sheets present: they need the router's stack, kept out of sight. */
+const galleryOf = (): ReactNode => {
+  if (threadGalleryOn()) return <ThreadGallery />;
+
+  if (constellationGalleryOn()) return <ConstellationGallery />;
+
+  if (reviewGalleryOn()) return <ReviewGallery />;
+
+  if (newSessionGalleryOn()) return <NewSessionGallery />;
+
+  if (linkGalleryOn()) return <LinkGallery />;
+
+  if (statesGalleryOn()) return <StatesGallery />;
+
+  if (composerGalleryOn()) return <ComposerGallery />;
+
+  return null;
+};
+
+/** The gallery over the router's stack, which stays mounted so a sheet can be presented over it. */
+const OverStack = ({
+  stack,
+  children,
+}: {
+  readonly stack: ReactNode;
+  readonly children: ReactNode;
+}) => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.fill}>
+      <View
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+      >
+        {stack}
+      </View>
+      <View style={[StyleSheet.absoluteFill, styles.fill]}>{children}</View>
+    </View>
+  );
+};
+
 const Shell = ({ children }: { readonly children: ReactNode }) => {
   const styles = useStyles();
 
@@ -94,75 +155,25 @@ const Shell = ({ children }: { readonly children: ReactNode }) => {
 
   if (contextGalleryOn()) return <ContextGallery />;
 
-  if (threadGalleryOn())
-    return (
-      <SheetHost>
-        <InboxProvider>
-          <ThreadGallery />
-        </InboxProvider>
-      </SheetHost>
-    );
+  const gallery = galleryOf();
 
-  if (constellationGalleryOn())
+  if (gallery !== null)
     return (
-      <SheetHost>
-        <InboxProvider>
-          <ConstellationGallery />
-        </InboxProvider>
-      </SheetHost>
-    );
-
-  if (reviewGalleryOn())
-    return (
-      <SheetHost>
-        <InboxProvider>
-          <ReviewGallery />
-        </InboxProvider>
-      </SheetHost>
-    );
-
-  if (newSessionGalleryOn())
-    return (
-      <SheetHost>
-        <InboxProvider>
-          <NewSessionGallery />
-        </InboxProvider>
-      </SheetHost>
-    );
-
-  if (linkGalleryOn())
-    return (
-      <SheetHost>
-        <LinkGallery />
-      </SheetHost>
-    );
-
-  if (statesGalleryOn())
-    return (
-      <SheetHost>
-        <StatesGallery />
-      </SheetHost>
-    );
-
-  if (composerGalleryOn())
-    return (
-      <SheetHost>
-        <ComposerGallery />
-      </SheetHost>
+      <InboxProvider>
+        <OverStack stack={children}>{gallery}</OverStack>
+      </InboxProvider>
     );
 
   return (
-    <SheetHost>
-      <InboxProvider>
-        <View style={styles.fill}>
-          <DuoShell>
-            <LinkFirst>{children}</LinkFirst>
-          </DuoShell>
-          {__DEV__ ? <SheetDemo /> : null}
-          {__DEV__ ? <AcceptDemo /> : null}
-        </View>
-      </InboxProvider>
-    </SheetHost>
+    <InboxProvider>
+      <View style={styles.fill}>
+        <DuoShell>
+          <LinkFirst>{children}</LinkFirst>
+        </DuoShell>
+        {__DEV__ ? <SheetDemo /> : null}
+        {__DEV__ ? <AcceptDemo /> : null}
+      </View>
+    </InboxProvider>
   );
 };
 

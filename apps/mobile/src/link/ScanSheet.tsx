@@ -10,7 +10,7 @@ import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Dither } from "../dither/index.ts";
-import { InstrumentSheet, SheetHeader, SheetKicker } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, SheetKicker } from "../sheet/index.tsx";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { hostsLine, type LinkOutcome, type LinkStep, type Linking, linking } from "./linking.ts";
@@ -392,7 +392,7 @@ export const ScanSheetView = ({
   })();
 
   return (
-    <InstrumentSheet
+    <FormSheet
       open={open}
       onClose={onClose ?? noop}
       dismissible={onClose !== undefined}
@@ -410,7 +410,7 @@ export const ScanSheetView = ({
       >
         {content}
       </View>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

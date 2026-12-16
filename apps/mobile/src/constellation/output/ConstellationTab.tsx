@@ -4,11 +4,12 @@
  * A worker's Output opens on its own Task; its "led by {lead}" goes back to the Lead.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
+import { HandedClaimActions } from "../claim.tsx";
 import { segmentColour } from "../glyphs.tsx";
 import type { ConstellationSource } from "../model.ts";
 import { useConstellation } from "../useConstellation.ts";
@@ -20,15 +21,16 @@ import {
   outputView,
   reuseRows,
   reveal,
-  rowIndexOf,
   rowKey,
+  strayOf,
   taskDetail,
   type Viewer,
 } from "./model.ts";
 import { RowView } from "./rows.tsx";
+import { type AnswerQuestion, answerOn } from "./answer.ts";
+import { createJumper, type Jumper, realTimers } from "./jump.ts";
 import { ownTask, type OutputSubject } from "./subject.ts";
-import { type PaneVerdicts, usePaneVerdicts } from "./verdicts.ts";
-import type { TaskRow } from "../model.ts";
+import { type StrayVerdict, type TabVerdicts, usePaneVerdicts } from "./verdicts.ts";
 
 const useNow = () => {
   const [now, setNow] = useState(Date.now);
@@ -130,14 +132,43 @@ const Header = ({ view, role, compact, onLead, onAttention }: HeaderProps) => {
   );
 };
 
+/** Verdicts whose row moved on or is folded away, each on the claim it was for. */
+const Undelivered = ({ strays }: { readonly strays: ReadonlyArray<StrayVerdict> }) => {
+  const styles = useStyles();
+
+  if (strays.length === 0) return null;
+
+  return (
+    <View style={styles.strays}>
+      {strays.map(({ delivery, send, cancel }) => (
+        <View key={delivery.key} style={styles.stray}>
+          <Text style={styles.strayTitle} numberOfLines={1}>
+            {delivery.input.taskId} · claim {delivery.input.head}
+          </Text>
+          <HandedClaimActions
+            bare
+            claim={null}
+            delivery={delivery}
+            onVerdict={send}
+            onCancel={cancel}
+          />
+        </View>
+      ))}
+    </View>
+  );
+};
+
 interface LiveProps {
   readonly source: ConstellationSource;
   readonly subject: OutputSubject;
   readonly compact: boolean;
-  readonly verdictsFor: ((row: TaskRow) => PaneVerdicts) | null;
+  /** Null where there's no Host to answer. */
+  readonly verdicts: TabVerdicts | null;
+  /** Answers a worker's question on the graph's Host. */
+  readonly onAnswer: AnswerQuestion | null;
   readonly onOpenLead: (() => void) | null;
-  /** Opens an Agent Session on this Host: where a worker's question is answered. */
-  readonly onOpenSession: ((sessionId: string) => void) | null;
+  /** Opens an Agent Session on its own Host: a Worker's may not be the graph's. */
+  readonly onOpenSession: ((hostId: string, sessionId: string) => void) | null;
 }
 
 const edgeOf = (n: number, count: number) => {
@@ -156,36 +187,36 @@ interface Kept {
   readonly rows: ReadonlyArray<OutputRow>;
 }
 
-const scrollTo = (list: RefObject<FlatList<OutputRow> | null>, at: number) =>
-  list.current?.scrollToIndex({ index: at, viewPosition: 0.3, animated: true });
+/** Scrolls to a Task's row by id, through every fold and row change (jump.ts). */
+const useJump = (
+  list: { readonly current: FlatList<OutputRow> | null },
+  rows: ReadonlyArray<OutputRow>
+) => {
+  const shown = useRef(rows);
+  const made = useRef<Jumper | null>(null);
 
-/** Scrolls to a Task's row: now if it is there, else once a reveal has unfolded it. */
-const useJump = (list: RefObject<FlatList<OutputRow> | null>, rows: ReadonlyArray<OutputRow>) => {
-  const pending = useRef<string | null>(null);
+  // Made on first use, from handlers and effects only.
+  const jumper = useCallback(
+    () => (made.current ??= createJumper(list, shown, realTimers)),
+    [list]
+  );
 
   useEffect(() => {
-    const id = pending.current;
-    const at = id === null ? -1 : rowIndexOf(rows, id);
+    shown.current = rows;
+    made.current?.rowsChanged();
+  }, [rows]);
+  useEffect(() => () => made.current?.cancel(), []);
 
-    if (at < 0) return;
-    pending.current = null;
-    scrollTo(list, at);
-  }, [list, rows]);
-
-  return (id: string) => {
-    const at = rowIndexOf(rows, id);
-
-    if (at >= 0) scrollTo(list, at);
-    else pending.current = id;
-  };
+  return jumper;
 };
 
-/** The tab on a live constellation; `verdictsFor` is null where there's no Host to answer. */
+/** The tab on a live constellation. */
 export const ConstellationTabView = ({
   source,
   subject,
   compact,
-  verdictsFor,
+  verdicts: tabVerdicts,
+  onAnswer,
   onOpenLead,
   onOpenSession,
 }: LiveProps) => {
@@ -220,7 +251,7 @@ export const ConstellationTabView = ({
   const onAttention = (taskId: string) => {
     setOpened((m) => reveal(source, m, taskId));
     setPicked(taskId);
-    jump(taskId);
+    jump().jump(taskId);
   };
 
   const onOpen = useCallback(
@@ -248,7 +279,7 @@ export const ConstellationTabView = ({
     if (item.kind === "loop")
       return <RowView kind="loop" row={item} narrow={compact} edge={edge} />;
     const open = openId === item.id;
-    const verdicts = verdictsFor === null ? null : verdictsFor(item);
+    const verdicts = tabVerdicts === null ? null : tabVerdicts.forRow(item);
     const ask = open ? askOf(source, item.id) : null;
 
     return (
@@ -264,10 +295,16 @@ export const ConstellationTabView = ({
         verdicts={open || verdicts?.delivery != null ? verdicts : null}
         ask={ask}
         here={ask !== null && ask.sessionId === subject.viewer.sessionId}
+        onAnswer={onAnswer}
         onOpenSession={onOpenSession}
       />
     );
   };
+
+  const strays =
+    tabVerdicts === null
+      ? NONE
+      : strayOf(tabVerdicts.undelivered, rows, (row) => tabVerdicts.forRow(row).delivery);
 
   return (
     <FlatList
@@ -282,21 +319,21 @@ export const ConstellationTabView = ({
       windowSize={9}
       ListHeaderComponentStyle={styles.headerGap}
       ListHeaderComponent={
-        <Header
-          view={view}
-          role={subject.viewer.role}
-          compact={compact}
-          onLead={lead}
-          onAttention={onAttention}
-        />
+        <View style={styles.header}>
+          <Header
+            view={view}
+            role={subject.viewer.role}
+            compact={compact}
+            onLead={lead}
+            onAttention={onAttention}
+          />
+          <Undelivered strays={strays} />
+        </View>
       }
       ListEmptyComponent={
         <Text style={styles.note}>No tasks yet. The lead maps them before it dispatches.</Text>
       }
-      onScrollToIndexFailed={(info) => {
-        list.current?.scrollToOffset({ offset: info.averageItemLength * info.index });
-        setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.3 }), 50);
-      }}
+      onScrollToIndexFailed={(info) => jump().failed(info)}
     />
   );
 };
@@ -304,11 +341,18 @@ export const ConstellationTabView = ({
 const Live = ({
   connection,
   ...props
-}: Omit<LiveProps, "source" | "verdictsFor"> & { readonly connection: HostConnection }) => {
+}: Omit<LiveProps, "source" | "verdicts" | "onAnswer"> & {
+  readonly connection: HostConnection;
+}) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const feed = useConstellation(connection, props.subject.constellationId);
-  const verdictsFor = usePaneVerdicts(connection, props.subject.constellationId);
+  const verdicts = usePaneVerdicts(connection, props.subject.constellationId);
+
+  const onAnswer = useMemo(
+    () => answerOn(connection, props.subject.constellationId),
+    [connection, props.subject.constellationId]
+  );
 
   if (feed.kind === "failed") return <Text style={styles.note}>{feed.message}</Text>;
 
@@ -320,7 +364,9 @@ const Live = ({
       </View>
     );
 
-  return <ConstellationTabView source={feed.source} verdictsFor={verdictsFor} {...props} />;
+  return (
+    <ConstellationTabView source={feed.source} verdicts={verdicts} onAnswer={onAnswer} {...props} />
+  );
 };
 
 export interface ConstellationTabProps {
@@ -328,7 +374,8 @@ export interface ConstellationTabProps {
   readonly subject: OutputSubject;
   readonly compact: boolean;
   readonly onOpenLead: (() => void) | null;
-  readonly onOpenSession: ((sessionId: string) => void) | null;
+  /** Opens an Agent Session on its Host: a Worker's own, the Lead's from the subject. */
+  readonly onOpenSession: ((hostId: string, sessionId: string) => void) | null;
 }
 
 /** The thread beside it keeps Back, so every state here is content only (RV0 finding 3). */
@@ -368,6 +415,16 @@ const useStyles = themedStyles((c) => ({
   },
   chipDot: { width: 6, height: 6, borderRadius: 3 },
   chipText: { ...mobileType.subhead, color: c.needsYouText, flexShrink: 1 },
+  strays: { gap: 8 },
+  stray: {
+    gap: 6,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: c.hairline,
+    backgroundColor: c.panel,
+  },
+  strayTitle: { ...mobileType.label, color: c.textStrong },
   note: { ...mobileType.footnote, color: c.textSubtle, padding: 16 },
   waiting: { flexDirection: "row", alignItems: "center", paddingLeft: 16 },
 }));

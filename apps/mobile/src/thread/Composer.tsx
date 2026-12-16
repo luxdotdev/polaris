@@ -34,6 +34,7 @@ import {
 } from "../composer/useModelSheet.ts";
 import { usePastedImages } from "../composer/usePastedImages.ts";
 import { haptics } from "../motion";
+import { useSheetOpen } from "../sheet/useSheetOpen.ts";
 import { useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type ComposerMode, composerRests, placeholderFor, sendControl } from "./composer.ts";
@@ -377,12 +378,14 @@ const ComposerLayout = ({
 
   const send = useSend(stop, props);
   const [focused, setFocused] = useState(false);
+  // A sheet from the chip takes the keyboard; collapsing would unmount the sheet's owner.
+  const sheetOpen = useSheetOpen();
 
   const notice = noticeOf(props);
 
   const rests = composerRests({
     oneLine: props.oneLine === true,
-    focused,
+    focused: focused || sheetOpen,
     text,
     requests: props.requests?.requests.length ?? 0,
     attachments: attach?.chips.length ?? 0,

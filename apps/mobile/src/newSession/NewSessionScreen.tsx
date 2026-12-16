@@ -12,7 +12,7 @@ import { PermissionChip } from "../composer/PermissionChip.tsx";
 import { BackButton } from "../diff/chrome.tsx";
 import { PaneSafeArea } from "../duo/PaneSafeArea.tsx";
 import { Horizon } from "../horizon";
-import { useKeyboard } from "../sheet/useKeyboard.ts";
+import { useKeyboard } from "./useKeyboard.ts";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { Composer } from "../thread/Composer.tsx";

@@ -15,7 +15,7 @@ import { claimChoices, useKept } from "../../duo/kept.ts";
 import { createVerdictOutbox, type VerdictSteps } from "../outbox.ts";
 import { verdictsOf } from "../useVerdicts.ts";
 import { paperConstellation } from "./paper.testing.ts";
-import { paneVerdictsOf } from "./verdicts.ts";
+import { paneVerdictsOf, strayVerdictsOf } from "./verdicts.ts";
 import type { OutputSubject } from "./subject.ts";
 import { useOutputSubject } from "./useOutputSubject.ts";
 
@@ -58,21 +58,26 @@ const DevConstellation = ({
 
   useSyncExternalStore(outbox.subscribe, outbox.version);
 
-  const verdicts = useMemo(() => {
-    const steps: VerdictSteps = {
+  const steps = useMemo(
+    (): VerdictSteps => ({
       approve: async (input) => setApproved((ids) => [...ids, input.attemptId]),
       tell: () => Promise.reject(new Error("the lead's Host didn't answer")),
-    };
+    }),
+    []
+  );
 
-    return verdictsOf(outbox, steps, "paper");
-  }, [outbox]);
+  const verdicts = useMemo(() => verdictsOf(outbox, steps, "paper"), [outbox, steps]);
 
   return (
     <ConstellationTabView
       source={source}
       subject={devSubject(role)}
       compact={compact}
-      verdictsFor={paneVerdictsOf(verdicts, (row) => row.id, choices, setChoice)}
+      verdicts={{
+        forRow: paneVerdictsOf(verdicts, (row) => row.id, choices, setChoice),
+        undelivered: strayVerdictsOf(outbox, steps, "paper"),
+      }}
+      onAnswer={null}
       onOpenLead={null}
       onOpenSession={null}
     />

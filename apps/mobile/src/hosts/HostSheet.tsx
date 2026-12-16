@@ -5,7 +5,7 @@
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Alert, Pressable, Switch, Text, View } from "react-native";
 import { hostNotifications, useHostNotifications } from "../push/hostNotifications.ts";
-import { InstrumentSheet, SheetHeader, Well } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, Well } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { shortHostName } from "../home/model/format.ts";
@@ -100,7 +100,7 @@ export const HostSheet = ({
   const { colours } = useTheme();
 
   return (
-    <InstrumentSheet open={details !== null} onClose={onClose}>
+    <FormSheet open={details !== null} onClose={onClose}>
       {details === null ? null : (
         <>
           <SheetHeader title={details.name} titleLines={2} onClose={onClose} />
@@ -153,7 +153,7 @@ export const HostSheet = ({
           )}
         </>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

@@ -8,7 +8,7 @@ import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Celestial } from "../celestial";
-import { InstrumentSheet, SheetHeader } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../sheet/index.tsx";
 import { maxHeight } from "../sheet/detents.ts";
 import type { CelestialBody, HarnessKind } from "@polaris/protocol";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
@@ -112,7 +112,7 @@ const ExpandedSheet = ({
     Math.max(insets.bottom, 16);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={["large"]}>
+    <FormSheet open={open} onClose={onClose} detents={["large"]}>
       <SheetHeader
         title={visualization.title}
         mark={<Glyph />}
@@ -133,7 +133,7 @@ const ExpandedSheet = ({
           />
         ) : null}
       </View>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

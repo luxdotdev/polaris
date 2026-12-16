@@ -136,7 +136,7 @@ const isHanded = (attempt: Attempt | null, state: TaskState): attempt is Attempt
   attempt.approvedByUserAt == null &&
   attempt.claim != null;
 
-const TONE_OF_STATE: Readonly<Record<TaskState, Tone>> = {
+export const TONE_OF_STATE: Readonly<Record<TaskState, Tone>> = {
   waiting: "waiting",
   ready: "waiting",
   working: "working",
@@ -166,7 +166,7 @@ const reportedResult = (exitCode: number | null | undefined): Check["result"] =>
   return exitCode === 0 ? "passed" : "failed";
 };
 
-const checkOf = (receipt: CheckReceipt): Check =>
+export const checkOf = (receipt: CheckReceipt): Check =>
   Match.value(receipt).pipe(
     Match.tag("Verified", (r) => ({ label: r.label, result: "passed" as const })),
     Match.tag("Reported", (r) => ({ label: r.label, result: reportedResult(r.exitCode) })),

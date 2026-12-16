@@ -1,7 +1,8 @@
 /** The chrome's surface on this device, following Reduce Transparency live (ENG-1660). */
 import { isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { AccessibilityInfo, Platform } from "react-native";
+import { reduceTransparencyStore } from "./reduceTransparency.ts";
 import { type ChromeSurface, chromeSurface } from "./surface.ts";
 
 const ios = Platform.OS === "ios";
@@ -12,29 +13,18 @@ const built = {
   glassApi: ios && isGlassEffectAPIAvailable(),
 };
 
-const useReduceTransparency = (): boolean => {
-  const [enabled, setEnabled] = useState(false);
+const store = reduceTransparencyStore({
+  read: () => AccessibilityInfo.isReduceTransparencyEnabled(),
+  listen: (onChange) => {
+    const subscription = AccessibilityInfo.addEventListener("reduceTransparencyChanged", onChange);
 
-  useEffect(() => {
-    let live = true;
-
-    void AccessibilityInfo.isReduceTransparencyEnabled().then((value) => {
-      if (live) setEnabled(value);
-    });
-
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceTransparencyChanged",
-      setEnabled
-    );
-
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, []);
-
-  return enabled;
-};
+    return () => subscription.remove();
+  },
+});
 
 export const useChromeSurface = (): ChromeSurface =>
-  chromeSurface({ platform: Platform.OS, ...built, reduceTransparency: useReduceTransparency() });
+  chromeSurface({
+    platform: Platform.OS,
+    ...built,
+    reduceTransparency: useSyncExternalStore(store.subscribe, store.snapshot),
+  });

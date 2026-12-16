@@ -72,7 +72,7 @@ void mock.module("../composer/ControlRow.tsx", () => ({
 
 void mock.module("../composer/ModelSheet.tsx", () => ({ SheetOption: Stub, ModelSheet: Stub }));
 
-void mock.module("../sheet", () => ({ InstrumentSheet: Stub, SheetHeader: Stub, Well: Stub }));
+void mock.module("../sheet", () => ({ FormSheet: Stub, SheetHeader: Stub, Well: Stub }));
 
 // The real cells, so later files in the same run still find every export; only the drawing is stubbed.
 void mock.module("../celestial", () => ({

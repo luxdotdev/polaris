@@ -4,11 +4,12 @@ import { ReviewAction } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import type { TaskRow } from "../model.ts";
-import { createVerdictOutbox, hostSteps, type VerdictSteps } from "../outbox.ts";
+import { createVerdictOutbox, type Delivery, hostSteps, type VerdictSteps } from "../outbox.ts";
 import { verdictsOf } from "../useVerdicts.ts";
-import { outputView, verdictShown } from "./model.ts";
+import { VerdictRefused } from "../verdict.ts";
+import { outputView, strayOf, verdictShown } from "./model.ts";
 import { paperConstellation } from "./paper.testing.ts";
-import { paneVerdictsOf } from "./verdicts.ts";
+import { paneVerdictsOf, strayVerdictsOf } from "./verdicts.ts";
 
 type ReviewInput = Parameters<DaemonClient["constellation.review"]>[0];
 
@@ -175,4 +176,118 @@ test("an approved Accept whose message to the lead failed stays on its own row, 
   });
 
   expect(told).toEqual(["B3-a2", "B3-a2"]);
+});
+
+/** Steps whose approval the Host refuses `refusals` times, recording each claim it approves. */
+const refusingHost = (refusals: number) => {
+  const approved: Array<string> = [];
+  let left = refusals;
+
+  const steps: VerdictSteps = {
+    approve: (input) => {
+      if (left > 0) {
+        left -= 1;
+
+        return Promise.reject(new VerdictRefused([]));
+      }
+
+      approved.push(`${input.attemptId}@${input.head}`);
+
+      return Promise.resolve();
+    },
+    tell: () => Promise.resolve(),
+  };
+
+  return { steps, approved };
+};
+
+const settled = (outbox: ReturnType<typeof createVerdictOutbox>, state: Delivery["state"]) =>
+  new Promise<void>((resolve) => {
+    const check = () => outbox.undelivered("paper").some((d) => d.state === state) && resolve();
+
+    outbox.subscribe(check);
+    check();
+  });
+
+test("a refused verdict stays visible with Retry on its own claim after a replacement claim is handed", async () => {
+  const outbox = createVerdictOutbox();
+  const { steps, approved } = refusingHost(1);
+
+  const pane = paneVerdictsOf(
+    verdictsOf(outbox, steps, "paper"),
+    (r) => r.id,
+    new Map(),
+    () => undefined
+  );
+
+  const b3 = rowOf("B3");
+
+  pane(b3).send("accept", "Ship it");
+  await settled(outbox, "failed");
+
+  // The lead hands a new claim on B3: its row now carries that claim, with no delivery of its own.
+  const handed = b3.handed;
+
+  if (handed === null) throw new Error("B3 isn't handed");
+
+  const replaced: TaskRow = {
+    ...b3,
+    handed: { ...handed, attemptId: "B3-a3", revision: 3, head: "abcdef0" },
+  };
+
+  expect(pane(replaced).delivery).toBeNull();
+
+  const strays = strayOf(
+    strayVerdictsOf(outbox, steps, "paper"),
+    [{ ...replaced, stateWord: "Claim" }],
+    (r) => pane(r).delivery
+  );
+
+  expect(strays.map((s) => [s.delivery.input.attemptId, s.delivery.failure?.refused])).toEqual([
+    ["B3-a2", true],
+  ]);
+
+  // The refused run settles before the user can tap Retry.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  strays[0]?.send("accept", "Ship it");
+  await new Promise<void>((resolve) => {
+    const check = () => outbox.undelivered("paper").length === 0 && resolve();
+
+    outbox.subscribe(check);
+    check();
+  });
+
+  expect(approved).toEqual([`B3-a2@${handed.head}`]);
+});
+
+test("an undelivered verdict stays visible while its group is folded, and only once when it isn't", async () => {
+  const outbox = createVerdictOutbox();
+
+  const steps: VerdictSteps = {
+    approve: () => Promise.resolve(),
+    tell: () => Promise.reject(new VerdictRefused([])),
+  };
+
+  const pane = paneVerdictsOf(
+    verdictsOf(outbox, steps, "paper"),
+    (r) => r.id,
+    new Map(),
+    () => undefined
+  );
+
+  const lead = { role: "lead", sessionId: "lead", taskId: null } as const;
+
+  pane(rowOf("B3")).send("accept", "Ship it");
+  await settled(outbox, "failed");
+
+  const after = paperConstellation(NOW, false, false, { approved: ["B3-a2"] });
+  const folded = outputView(after, lead, null, NOW, new Map([["hosts", false]])).rows;
+  const open = outputView(after, lead, null, NOW, new Map([["hosts", true]])).rows;
+  const all = strayVerdictsOf(outbox, steps, "paper");
+  const deliveryOf = (r: TaskRow) => pane(r).delivery;
+
+  expect(folded.some((r) => r.kind === "task" && r.id === "B3")).toBe(false);
+  expect(strayOf(all, folded, deliveryOf).map((s) => s.delivery.input.taskId)).toEqual(["B3"]);
+  // Unfolded, B3's own row carries it, so it isn't shown twice.
+  expect(strayOf(all, open, deliveryOf)).toEqual([]);
 });

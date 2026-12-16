@@ -179,6 +179,8 @@ export interface PaperOptions {
   /** Tasks the Host projects as ready, nothing blocking them. */
   readonly ready?: ReadonlyArray<string>;
   readonly openQuestions?: ReadonlyArray<OpenQuestion>;
+  /** A3 or D3 (the working Tasks) with its Worker on another Host than the graph's. */
+  readonly workerHosts?: Readonly<Record<string, string>>;
 }
 
 const graph = (
@@ -247,11 +249,17 @@ export const paperConstellation = (
       : a;
   };
 
+  const hostOf = (id: string) => {
+    const hostId = options.workerHosts?.[id];
+
+    return hostId === undefined ? {} : { hostId: HostId.make(hostId) };
+  };
+
   const attempts = [
     ...(lostLast ? [] : [lost]),
     handedUp("B3", B3_SUMMARY, 2),
     handedUp("C3", "The findings pager moves between findings, tinted by severity.", 1),
-    ...["A3", "D3"].map((id) => attempt(id, now, {})),
+    ...["A3", "D3"].map((id) => attempt(id, now, hostOf(id))),
     ...(lostLast ? [lost] : []),
   ];
 

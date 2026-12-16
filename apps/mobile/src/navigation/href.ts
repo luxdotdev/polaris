@@ -218,3 +218,25 @@ export const launchHrefs = (route: LaunchRoute): ReadonlyArray<string> => {
 
 /** Whether a thread's params say it just started from a new agent session (MX-AS). */
 export const risesIn = Schema.is(Schema.Struct({ rise: Schema.Literal("1") }));
+
+/** What is in front: the Route DuoShell arranges by, and the tab. */
+export interface Focus {
+  readonly top: Route;
+  readonly tab: HomeTab;
+}
+
+/**
+ * The focus after the router's focus moves to `segments`. A sheet (`sheet/[id]`) presented over
+ * the screen in front leaves `previous` as it was, so DuoShell keeps its arrangement under it.
+ */
+export const focusOf = (
+  previous: Focus,
+  segments: ReadonlyArray<string>,
+  params: RouteParams
+): Focus => {
+  if (segments[0] === "sheet") return previous;
+  const top = routeOfFocus(segments, params);
+  const tab = tabOfFocus(segments);
+
+  return routeKey(top) === routeKey(previous.top) && tab === previous.tab ? previous : { top, tab };
+};
