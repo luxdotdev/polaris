@@ -18,6 +18,7 @@ import { type CodeLocation, locationLabel } from "../../model/span/code.ts";
 import { spanDataSource, spanTable } from "../../model/span/dataSource.ts";
 import { fieldText } from "../../model/span/fields.ts";
 import { Pill } from "./parts.tsx";
+import { hasClientCapability } from "../../../bridge.ts";
 
 /** Rendered only for a span with `db.*` attributes, so other spans never watch Data Sources. */
 const OpenInData = ({ at, span }: { readonly at: TracesSessionKey; readonly span: Span }) => {
@@ -83,7 +84,9 @@ export const SpanActions = ({
   const openInEditor = useOpenInEditor();
   const profiled = useProfiledPart(at, span);
 
-  if (!isDatabase(span) && location === null && profiled === null) return null;
+  const code = hasClientCapability("editor") ? location : null;
+
+  if (!isDatabase(span) && code === null && profiled === null) return null;
 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3.5">
@@ -98,7 +101,7 @@ export const SpanActions = ({
         </Pill>
       )}
       {isDatabase(span) ? <OpenInData at={at} span={span} /> : null}
-      {location === null ? null : (
+      {code === null ? null : (
         <Pill
           mono
           onClick={() =>
@@ -106,15 +109,15 @@ export const SpanActions = ({
               hostKey: at.hostKey,
               root: span.polaris.checkout,
               workspaceId: span.polaris.workspaceId,
-              path: location.path,
-              line: location.line,
-              column: location.column,
+              path: code.path,
+              line: code.line,
+              column: code.column,
             })
           }
-          title={`Open ${location.path} in the editor`}
+          title={`Open ${code.path} in the editor`}
           testId="span-open-code"
         >
-          {locationLabel(location)}
+          {locationLabel(code)}
         </Pill>
       )}
     </div>

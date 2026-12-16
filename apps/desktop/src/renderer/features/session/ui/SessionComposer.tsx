@@ -70,6 +70,7 @@ import { deleteSchedule } from "../../schedule/data/api.ts";
 import { useSchedules } from "../../schedule/data/feed.ts";
 import { scheduledNotice } from "../model/scheduledTurns.ts";
 import { useAway } from "./subagentLive.ts";
+import { workspaceCopyTarget } from "../../attachments/copyTarget.ts";
 
 export interface SessionComposerProps {
   readonly hostKey: string;
@@ -245,7 +246,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       hostKey,
       workspaceId: session.workspaceId,
       sessionId: session.id,
-      copyTo: { path: session.cwd, shown: shownCwd },
+      copyTo: workspaceCopyTarget(session.cwd, shownCwd),
     },
     (staged) => patchSessionUi(uiKey, (u) => ({ attachments: [...u.attachments, staged] }))
   );
@@ -502,7 +503,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       shell={shell.cue}
       attachments={ui.attachments}
       uploads={uploads}
-      copyTo={shownCwd}
+      copyTo={workspaceCopyTarget(session.cwd, shownCwd)?.shown ?? null}
       onFiles={hasCapability(host, "attachments.stage") ? upload : undefined}
       onRemoveAttachment={(a) =>
         patchSessionUi(uiKey, (u) => ({ attachments: u.attachments.filter((x) => x !== a) }))

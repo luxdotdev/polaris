@@ -118,7 +118,7 @@ const Body = () => {
 export const useInEdit = () => {
   const stage = stageOf(useSelection());
 
-  return Stage.$is("View")(stage) && stage.mode === "edit";
+  return Stage.$is("View")(stage) && stage.mode === "edit" && hasClientCapability("editor");
 };
 
 export const useEditToastInset = () => {

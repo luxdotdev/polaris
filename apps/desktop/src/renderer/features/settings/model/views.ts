@@ -6,6 +6,7 @@ import {
 } from "../../../../shared/keybindingResolution.ts";
 import { defaultKeymapFor } from "../../../../shared/keymap.ts";
 import { VIEW_COMMANDS } from "../../../../shared/keymapView.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import {
   isCustom,
   VIEW_IDS,
@@ -76,15 +77,19 @@ const names = (views: ReadonlyArray<ViewId>) => views.map((id) => VIEW_COPY[id].
 const spoken = (items: ReadonlyArray<string>) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
+/** The views this Client can show: the Web App has no Editor (ENG-1705). */
+export const offeredViews = (ids: ReadonlyArray<ViewId>): ReadonlyArray<ViewId> =>
+  ids.filter((id) => id !== "edit" || hasClientCapability("editor"));
+
 /** A preset tile's list of its views. */
 export const presetCaption = (preset: ViewPresetId) =>
-  preset === "all-in" ? "Every view" : names(VIEW_PRESETS[preset]).join(", ");
+  preset === "all-in" ? "Every view" : names(offeredViews(VIEW_PRESETS[preset])).join(", ");
 
 /** The Custom tile's caption: how to get there, or what changed from its origin. */
 export const customCaption = (setting: ViewsSetting): string => {
   if (!isCustom(setting)) return "Change any view below";
-  const origin = VIEW_PRESETS[setting.preset];
-  const shown = visibleViews(setting);
+  const origin = offeredViews(VIEW_PRESETS[setting.preset]);
+  const shown = offeredViews(visibleViews(setting));
   const added = shown.filter((id) => !origin.includes(id));
   const removed = origin.filter((id) => !shown.includes(id));
   const parts = [`From ${PRESET_NAMES[setting.preset]}`];

@@ -25,6 +25,13 @@ const globals = globalThis as {
   readonly process?: { readonly platform?: string };
 };
 
+let bridgePlatform: () => string | undefined = () => undefined;
+
+/** The renderer reads its installed bridge's platform (the Web App's stand-in has one too). */
+export const readPlatformFrom = (read: () => string | undefined) => {
+  bridgePlatform = read;
+};
+
 let override: ClientPlatform | null = null;
 
 let testBase: ClientPlatform | null = null;
@@ -35,7 +42,7 @@ export const clientPlatform = (): ClientPlatform => {
 
   if (testBase !== null) return testBase;
 
-  const platform = globals.polaris?.platform ?? globals.process?.platform;
+  const platform = bridgePlatform() ?? globals.polaris?.platform ?? globals.process?.platform;
 
   return platform === undefined ? "linux" : toClientPlatform(platform);
 };

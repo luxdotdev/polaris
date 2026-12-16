@@ -22,7 +22,7 @@ import type {
   Result,
 } from "../../../desktop/src/shared/api.ts";
 import { PREVIEW_IMAGE_MAX_BYTES } from "../../../desktop/src/shared/languages.ts";
-import { admitRaster } from "../../../desktop/src/shared/raster/index.ts";
+import { imageAdmission } from "../../../desktop/src/main/imageAdmission.ts";
 import {
   constellationError,
   ImageUnavailableError,
@@ -106,19 +106,16 @@ const readImage = (live: LiveRelayHost, path: string) =>
 
     const bytes = content.kind === "text" ? new TextEncoder().encode(content.text) : content.bytes;
 
-    const raster = admitRaster(bytes);
+    // The Desktop App's own admission: rasters, then SVG, BMP and ICO measured before decoding.
+    const measure = yield* Effect.try({
+      try: () => imageAdmission(bytes, read.mimeType),
+      catch: (error) =>
+        new ImageUnavailableError({
+          message: error instanceof Error ? error.message : "Polaris can't preview this image",
+        }),
+    });
 
-    if (raster.kind !== "admitted")
-      return yield* Effect.fail(
-        new ImageUnavailableError({ message: "Polaris can't preview this image" })
-      );
-
-    return {
-      bytes,
-      mimeType: raster.measure.mimeType,
-      width: raster.measure.width,
-      height: raster.measure.height,
-    };
+    return { bytes, mimeType: measure.mimeType, width: measure.width, height: measure.height };
   });
 
 export const coreDaemonHandlers = (

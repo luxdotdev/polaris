@@ -6,7 +6,7 @@ import type { WorkspaceId } from "@polaris/protocol";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import type { PolarisApi } from "../../../shared/api.ts";
+import { type PolarisApi, resolveClientCapabilities } from "../../../shared/api.ts";
 import type { AppStore } from "../../store/store.ts";
 import { createEnsureWorkspace, type Ensured, type EnsureWorkspace } from "./ensureWorkspace.ts";
 import type { Welcome } from "./model.ts";
@@ -46,9 +46,11 @@ export const createOnboarding = ({ api, store }: OnboardingInput): Onboarding =>
     state.setState({ welcome: result.ok && result.value.welcomeSeen ? "seen" : "show" });
   });
 
-  void api.request("onboarding.found", {}).then((result) => {
-    if (result.ok) state.setState(result.value);
-  });
+  // The SSH config scan and the app's version come from main; the Web App has neither.
+  if (resolveClientCapabilities(api.capabilities).machines)
+    void api.request("onboarding.found", {}).then((result) => {
+      if (result.ok) state.setState(result.value);
+    });
 
   const ensureWorkspace = createEnsureWorkspace({ api, store });
 

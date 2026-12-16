@@ -24,6 +24,7 @@ import { activityOf, age } from "../copy.ts";
 import { SessionGlyph, SessionTile } from "../glyphs.tsx";
 import { sessionKey } from "../../store/store.ts";
 import { useApp, useSelection, useShellActions } from "../hooks.ts";
+import { hasClientCapability } from "../../features/bridge.ts";
 
 export interface SessionRowProps {
   readonly hostKey: string;
@@ -150,7 +151,7 @@ const HoverFor = ({
 const useLivePeekRow = (hostKey: string, entry: SessionEntry, lead: boolean) => {
   const peek = useSpacePeek();
   const run = useLiveRun(hostKey, entry.session.id);
-  const on = !lead && run !== null;
+  const on = !lead && run !== null && hasClientCapability("computerUse");
 
   return {
     rowProps: (onKeyDown: (event: KeyboardEvent<HTMLElement>) => void) =>

@@ -20,6 +20,7 @@ import { hostSentence, isSlowLink } from "./hostCopy.ts";
 import { useApp, useShellActions } from "./hooks.ts";
 import { clockLabel, elapsedLabel, type OfflineRow, offlineView } from "./offline.ts";
 import { cardOpen, cardTakesFocus, createCardDriver } from "./offlineCard.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 
 export { clockLabel, elapsedLabel };
 
@@ -113,7 +114,7 @@ export const HostStateNote = ({ host }: { readonly host: HostView }) => {
   return (
     <div className="flex flex-col items-start gap-2" data-testid="host-state-note">
       <p className="text-caption text-text-subtle">{hostSentence(host, since)}</p>
-      {host.status.state === "needs-attention" ? (
+      {host.status.state === "needs-attention" && hasClientCapability("machines") ? (
         <Button size="sm" onClick={() => openSettings("hosts")}>
           Fix in Settings
         </Button>
@@ -200,16 +201,18 @@ const HostRow = ({ row }: { readonly row: OfflineRow }) => {
         <span className="text-body text-text-default truncate">{row.label}</span>
         <span className="text-caption text-text-subtle tabular truncate">{row.caption}</span>
       </span>
-      <Button
-        variant="ghost"
-        size="xs"
-        className="shrink-0"
-        onClick={() =>
-          attention ? openSettings("hosts") : void call("host.retryNow", { hostKey: row.key })
-        }
-      >
-        {attention ? "Open" : "Retry"}
-      </Button>
+      {attention && !hasClientCapability("machines") ? null : (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="shrink-0"
+          onClick={() =>
+            attention ? openSettings("hosts") : void call("host.retryNow", { hostKey: row.key })
+          }
+        >
+          {attention ? "Open" : "Retry"}
+        </Button>
+      )}
     </div>
   );
 };

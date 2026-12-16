@@ -29,6 +29,7 @@ import { useHostResources, WorkersFact, workersFactOf } from "../resources.ts";
 import { setSessionPrefs, useSessionDefault, useSettings } from "../store.ts";
 import { ReviewerChoice } from "./ReviewerChoice.tsx";
 import { useModelHost } from "./ReviewerPage.tsx";
+import { hasClientCapability } from "../../bridge.ts";
 
 type Role = "backend" | "ui";
 
@@ -390,7 +391,11 @@ const WorkersAtOnce = () => {
       title="Workers at once"
       aside="Set per host"
       status={answered.length === 0 ? undefined : capTotals(answered)}
-      action={<SettingsButton onClick={() => openSettings("hosts")}>Hosts…</SettingsButton>}
+      action={
+        hasClientCapability("machines") ? (
+          <SettingsButton onClick={() => openSettings("hosts")}>Hosts…</SettingsButton>
+        ) : undefined
+      }
       data-testid="workers-at-once"
     >
       <SettingsWell>

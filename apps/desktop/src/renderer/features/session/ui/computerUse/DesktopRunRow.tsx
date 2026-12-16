@@ -21,6 +21,7 @@ import type { ItemView } from "../../model/items.ts";
 import { type SessionTarget, useSessionTarget } from "../polarisTool/target.ts";
 import { LiveView } from "./LiveView.tsx";
 import { useLatestThumbnail } from "./usePreview.ts";
+import { hasClientCapability } from "../../../bridge.ts";
 
 export const RunThumbnail = ({
   target,
@@ -122,7 +123,9 @@ export const DesktopRunRow = ({ id, run, items, renderItem }: DesktopRunRowProps
             <DisclosureChevron open={open} className="text-text-faint" />
           </span>
         </button>
-        {target !== null && latest ? <RunThumbnail target={target} run={run} /> : null}
+        {target !== null && latest && hasClientCapability("computerUse") ? (
+          <RunThumbnail target={target} run={run} />
+        ) : null}
       </div>
       {open ? (
         <div className="border-hairline mt-1 ml-1.5 flex flex-col gap-1.5 border-l pl-3.5">

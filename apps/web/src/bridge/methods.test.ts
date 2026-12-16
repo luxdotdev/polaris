@@ -65,6 +65,28 @@ describe("apps/web/METHODS.md classification", () => {
     );
   });
 
+  test("each METHODS.md row names the same origin as its classification", () => {
+    const origins = { "daemon-forwarded": "Daemon-forwarded", "main-computed": "Computed in main" };
+
+    const rows = new Map(
+      [...methodsDoc.matchAll(/^\| `([^`]+)` \| ([^|]+) \|/gm)].map((m) => [m[1], m[2]?.trim()])
+    );
+
+    const wrong = Object.entries({ ...REQUEST_CLASSIFICATION, ...SUBSCRIPTION_CLASSIFICATION })
+      .filter(([method, c]) => rows.get(method) !== origins[c.origin])
+      .map(([method]) => method);
+
+    expect(wrong).toEqual([]);
+  });
+
+  test("revoking a Remote Agent is computed in main, through the Account", () => {
+    expect(REQUEST_CLASSIFICATION["remoteAgents.revoke"]).toMatchObject({
+      origin: "main-computed",
+      web: "hidden",
+      hiddenBy: "machines",
+    });
+  });
+
   test("managing browser access and announcements stays Desktop App only", () => {
     for (const classification of [
       REQUEST_CLASSIFICATION["webAppAccess.acknowledge"],

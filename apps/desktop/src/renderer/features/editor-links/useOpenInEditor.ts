@@ -4,6 +4,7 @@ import { createElement, useCallback } from "react";
 import { type EditorLocation, openInEditor } from "../../routes/editor.ts";
 import { useConnection, useNavigation } from "../../shell/hooks.ts";
 import { commandShortcut } from "../../../shared/keymap.ts";
+import { hasClientCapability } from "../bridge.ts";
 
 export type OpenInEditor = (location: EditorLocation) => boolean;
 
@@ -14,6 +15,8 @@ export const useOpenInEditor = (): OpenInEditor => {
 
   return useCallback(
     (location) => {
+      if (!hasClientCapability("editor")) return false;
+
       const app = store.getState();
       const selection = navigation.current();
 

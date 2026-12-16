@@ -192,7 +192,16 @@ export const toExposureIpcError = (error: TaggedFailure): IpcError => {
   return toIpcError(error);
 };
 
-export const toMemoryIpcError = (error: TaggedFailure): IpcError => ({
-  code: Schema.is(SharedMemoryError)(error) ? `memory.${error.reason}` : error._tag,
-  message: "The host refused the shared memory request.",
-});
+/** As main's `ipc/memory.ts`: the bridge's own failures keep their words, a Host's refusal is generic. */
+export const toMemoryIpcError = (error: TaggedFailure): IpcError => {
+  if (Schema.is(Unsupported)(error))
+    return { code: "Unsupported", message: "Shared memory needs a newer daemon on this host." };
+
+  if (error instanceof HostChangedError || error instanceof InvalidSettingError)
+    return { code: error._tag, message: error.message };
+
+  return {
+    code: Schema.is(SharedMemoryError)(error) ? `memory.${error.reason}` : error._tag,
+    message: "The host refused the shared memory request.",
+  };
+};

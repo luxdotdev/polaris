@@ -263,7 +263,7 @@ const useReleaseOnOpen = () => {
 export const TelemetryPage = () => {
   const info = sectionInfo("telemetry");
   const hosts = useTelemetryHosts();
-  const withApp = [...hosts, useClientTelemetry()];
+  const withApp = [...hosts, ...useClientTelemetry()];
   const rails = reportedRails(withApp);
   const settings = useSettings((s) => s.productTelemetry);
   const tiers = effectiveTiers(settings, useChannel());

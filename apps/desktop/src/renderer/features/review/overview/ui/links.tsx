@@ -9,6 +9,7 @@ import { revealInDiff, surfaceOf, surfaceStore, updateSurface } from "../../surf
 import type { ReviewLink } from "../model/markdown.ts";
 import { useEditorPlace, useOpenInEditor } from "../../../editor-links/index.ts";
 import { modifierLabel } from "../../../../../shared/chord.ts";
+import { hasClientCapability } from "../../../bridge.ts";
 
 const TINT = {
   critical: "bg-[color-mix(in_oklab,var(--color-severity-critical)_12%,transparent)]",
@@ -69,7 +70,8 @@ export const PathLink = ({
   readonly line: number | null;
   readonly children: ReactNode;
 }) => {
-  const place = useEditorPlace();
+  const editable = useEditorPlace();
+  const place = hasClientCapability("editor") ? editable : null;
   const openEditor = useOpenInEditor();
   const where = line === null ? path : `${path}:${line}`;
 

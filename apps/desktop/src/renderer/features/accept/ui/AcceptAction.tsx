@@ -41,6 +41,7 @@ import {
 import { pullUrl } from "../model/linked.ts";
 import { AcceptPanel } from "./AcceptPanel.tsx";
 import { useAcceptPanel } from "./useAcceptPanel.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 const Chevron = () => (
   <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true">
@@ -208,9 +209,11 @@ const SessionAccept = ({ subject }: { readonly subject: SessionSubject }) => {
               {pullRef !== null && (
                 <>
                   {pending.length > 1 && <DropdownMenuSeparator />}
-                  <DropdownMenuItem onSelect={() => void sendComments()}>
-                    Send review comments to {harnessHue(session.harness).name}
-                  </DropdownMenuItem>
+                  {hasClientCapability("github") ? (
+                    <DropdownMenuItem onSelect={() => void sendComments()}>
+                      Send review comments to {harnessHue(session.harness).name}
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem
                     onSelect={() => window.open(pullUrl(pullRef), "_blank", "noopener")}
                   >

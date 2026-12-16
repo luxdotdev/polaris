@@ -329,7 +329,10 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
     "Main zip export combining Host bundle + local crash log + save dialog",
     "machines"
   ),
-  "remoteAgents.status": forwardedHidden("Daemon `remoteAgents.status`", "machines"),
+  "remoteAgents.status": forwardedHidden(
+    "Daemon `remoteAgents.status`, enriched in main with the Account's agent ids",
+    "machines"
+  ),
   "remoteAgents.enable": mainHidden(
     "Main DesktopAccounts Gateway registration + Daemon `remoteAgents.enable`",
     "machines"
@@ -338,8 +341,14 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
     "Main DesktopAccounts Gateway deregistration + Daemon `remoteAgents.disable`",
     "machines"
   ),
-  "remoteAgents.setGrant": forwardedHidden("Daemon `remoteAgents.setGrant`", "machines"),
-  "remoteAgents.revoke": forwardedHidden("Daemon `remoteAgents.revoke`", "machines"),
+  "remoteAgents.setGrant": forwardedHidden(
+    "Daemon `remoteAgents.setGrant`, enriched in main with the Account's agent ids",
+    "machines"
+  ),
+  "remoteAgents.revoke": mainHidden(
+    "Main DesktopAccounts removes the agent through the Gateway; the Daemon is only read",
+    "machines"
+  ),
   "relayRoute.status": forwardedHidden("Daemon `relayRoute.status`", "accounts"),
   "relayRoute.enable": forwardedHidden("Daemon `relayRoute.enable`", "accounts"),
   "relayRoute.setUrl": forwardedHidden("Daemon `relayRoute.setUrl`", "accounts"),

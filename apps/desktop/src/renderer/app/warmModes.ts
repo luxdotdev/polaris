@@ -4,6 +4,7 @@
  * modifier key, loads the rest back to back. Only imports: each mode's open effects run on render.
  */
 import { dataChunk } from "../features/data/index.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 import { editChunk } from "../features/editor/explorer/index.ts";
 import { requestsChunk } from "../features/requests/index.ts";
 import { reviewChunk } from "../features/review/index.ts";
@@ -61,8 +62,13 @@ export const createWarmup = (chunks: ReadonlyArray<Warmable>, idle: Idle) => {
 // A deadline, so a renderer that is never idle (a busy stream) still warms within seconds.
 const IDLE_DEADLINE_MS = 10_000;
 
+/** The Editor's chunk only where the Client has an Editor. */
+const editWarmable: Warmable = {
+  load: () => (hasClientCapability("editor") ? editChunk.load() : Promise.resolve({})),
+};
+
 export const modeWarmup = createWarmup(
-  [reviewChunk, editChunk, dataChunk, tracesChunk, requestsChunk],
+  [reviewChunk, editWarmable, dataChunk, tracesChunk, requestsChunk],
   (run) => requestIdleCallback(run, { timeout: IDLE_DEADLINE_MS })
 );
 
