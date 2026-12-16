@@ -13,6 +13,12 @@
       "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 15552000 } }
     },
     {
+      "id": "Triage results",
+      "enabled": true,
+      "conditions": { "prefix": "triage/v1/" },
+      "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 15465600 } }
+    },
+    {
       "id": "Diagnostics",
       "enabled": true,
       "conditions": { "prefix": "diagnostics/v1/" },

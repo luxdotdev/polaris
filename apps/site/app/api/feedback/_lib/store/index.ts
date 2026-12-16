@@ -6,12 +6,14 @@ import {
   feedbackAccountIndexR2Key,
   feedbackRecordExpiresAt,
   feedbackRecordR2Key,
-  type FeedbackRecord,
   type FeedbackRequest,
   type StoredFeedbackSender,
   type StoredDiagnosticsRef,
 } from "@polaris/feedback";
 import type { FeedbackBucket } from "./r2";
+import { nextTriage, readWithTriage, triageKey, type TriageResult } from "./triage";
+
+export type { TriageResult } from "./triage";
 
 export {
   feedbackBucket,
@@ -61,7 +63,12 @@ export async function saveFeedback(
     if (
       !(await bucket.put(
         index,
-        JSON.stringify({ id, r2Key: recordKey(id), diagnosticsKey: diagnostics?.r2Key ?? null }),
+        JSON.stringify({
+          id,
+          r2Key: recordKey(id),
+          triageKey: triageKey(recordKey(id)),
+          diagnosticsKey: diagnostics?.r2Key ?? null,
+        }),
         "create"
       ))
     )
@@ -73,7 +80,7 @@ export async function saveFeedback(
 }
 
 export async function loadFeedback(bucket: FeedbackBucket, id: FeedbackId) {
-  const object = await bucket.get(recordKey(id));
+  const object = await readWithTriage(bucket.getRaw ?? bucket.get.bind(bucket), recordKey(id));
 
   if (!object) return null;
   const record = decodeFeedbackRecordJson(object.text);
@@ -83,27 +90,19 @@ export async function loadFeedback(bucket: FeedbackBucket, id: FeedbackId) {
   return { record, etag: object.etag };
 }
 
-export type TriageResult = Pick<FeedbackRecord, "issueDraft" | "linear"> & {
-  classification: NonNullable<FeedbackRecord["classification"]>;
-};
-
 export async function recordTriage(bucket: FeedbackBucket, id: FeedbackId, result: TriageResult) {
   const current = await loadFeedback(bucket, id);
 
-  if (!current || current.record.status !== "received") return;
-  let status: FeedbackRecord["status"] = "classified";
+  if (!current) return;
+  const next = nextTriage(current.record, result);
 
-  if (result.classification.spam) status = "dropped-spam";
-  else if (result.linear) status = "filed";
+  if (!next) return;
 
-  const record = decodeFeedbackRecord({
-    ...current.record,
-    classification: result.classification,
-    issueDraft: result.issueDraft,
-    linear: result.linear,
-    status,
-  });
+  // The sidecar ages out in 179 days. Allow 23 hours for retries and leave an hour for clock skew.
+  if (Date.now() - Date.parse(current.record.receivedAt) >= 23 * 3600_000)
+    throw new Error("Feedback triage window expired");
+  const condition = current.record.status === "received" ? "create" : { etag: current.etag };
 
-  if (!(await bucket.put(recordKey(id), JSON.stringify(record), { etag: current.etag })))
+  if (!(await bucket.put(triageKey(recordKey(id)), JSON.stringify(next), condition)))
     throw new Error("Feedback changed during triage");
 }

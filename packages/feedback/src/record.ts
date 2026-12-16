@@ -8,7 +8,6 @@ import { EngAreaLabel, FeedbackClassification, FeedbackIssueDraft } from "./clas
 import {
   FEEDBACK_DIAGNOSTICS_RETENTION_DAYS,
   FEEDBACK_MAX_DIAGNOSTICS_BYTES,
-  FEEDBACK_MAX_RECENT_CRASH_SIGNATURES,
   FEEDBACK_RETENTION_DAYS,
   FEEDBACK_SCHEMA_VERSION,
 } from "./constants.ts";
@@ -60,9 +59,6 @@ export const StoredDiagnosticsRef = Schema.Struct({
     Schema.isBetween({ minimum: 1, maximum: FEEDBACK_MAX_DIAGNOSTICS_BYTES })
   ),
   expiresAt: IsoTimestamp,
-  recentCrashSignatures: Schema.optionalKey(
-    Schema.Array(CrashSignature).check(Schema.isMaxLength(FEEDBACK_MAX_RECENT_CRASH_SIGNATURES))
-  ),
 });
 
 export type StoredDiagnosticsRef = typeof StoredDiagnosticsRef.Type;

@@ -9,7 +9,9 @@ import {
   type FeedbackId,
 } from "@polaris/feedback";
 import { memoryStore } from "../../../email/_lib/limiter";
-import { recordKey, recordTriage, type FeedbackBucket } from "../../_lib/store";
+import { loadFeedback, recordKey, recordTriage, type FeedbackBucket } from "../../_lib/store";
+import { lookupBundle, saveBundle } from "../../_lib/store/bundles";
+import { CrashSignature, DiagnosticsBundleId } from "@polaris/feedback";
 import { routes } from "./ingest";
 
 // Fixed solved stamps keep real 17-bit verification in the fast tier.
@@ -196,6 +198,24 @@ test("only a matching upload is linked, idempotently and separately from Feedbac
   expect((await read(await api.feedback(post(attached, "192.0.2.4")))).diagnostics).toBeNull();
 });
 
+test("the 180-day reference contains only lookup metadata, never bundle content", async () => {
+  const { live } = fixture();
+
+  const ref = {
+    ...diagnostics,
+    bundleId: DiagnosticsBundleId.make(bundleId),
+    recentCrashSignatures: [CrashSignature.make("a".repeat(32))],
+  };
+
+  await saveBundle(live.bucket, "sender", ref, submittedAt, bundle);
+  const linked = await lookupBundle(live.bucket, "sender", ref, submittedAt);
+  expect(linked).toEqual({
+    ...diagnostics,
+    r2Key: linked?.r2Key,
+    expiresAt: "2030-02-14T12:00:00.000Z",
+  });
+});
+
 test("the workflow receives just the persisted id; record saves classification and Linear link", async () => {
   const { api, live, read, objects, started } = fixture();
   const record = await read(await api.feedback(post(anonymous)));
@@ -207,8 +227,19 @@ test("the workflow receives just the persisted id; record saves classification a
     diagnostics: null,
   });
   expect(started).toEqual([record.id]);
-  await recordTriage(live.bucket, record.id, {
+  const before = objects.get(recordKey(record.id));
+
+  const classified = {
     classification: { kind: "Bug", area: null, severity: "high", spam: false },
+    issueDraft: null,
+    linear: null,
+  } as const;
+
+  await recordTriage(live.bucket, record.id, classified);
+  expect(objects.get(recordKey(record.id))).toBe(before);
+  expect((await loadFeedback(live.bucket, record.id))?.record.status).toBe("classified");
+  await recordTriage(live.bucket, record.id, {
+    classification: { kind: "Other", area: null, severity: "low", spam: false },
     issueDraft: null,
     linear: {
       issueId: "ENG-12",
@@ -219,7 +250,9 @@ test("the workflow receives just the persisted id; record saves classification a
       filedAt: submittedAt,
     },
   });
-  expect(decodeFeedbackRecordJson(objects.get(recordKey(record.id)))).toMatchObject({
+  await recordTriage(live.bucket, record.id, classified);
+  expect(objects.get(recordKey(record.id))).toBe(before);
+  expect((await loadFeedback(live.bucket, record.id))?.record).toMatchObject({
     text: "Slow diff",
     status: "filed",
     classification: { kind: "Bug" },

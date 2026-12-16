@@ -51,7 +51,6 @@ const baseRecord: FeedbackRecord = {
     sha256Hex: "b".repeat(64),
     byteLength: 4096,
     expiresAt: feedbackDiagnosticsExpiresAt(RECEIVED_AT),
-    recentCrashSignatures: [CRASH_SIG],
   },
   classification: {
     kind: "Crash",
@@ -96,6 +95,10 @@ describe("Stored FeedbackRecord (R2)", () => {
     for (const invalid of [
       { ...baseRecord, installationId: "191fde5f4722ef0743d1b6afc9feed70" },
       { ...baseRecord, sender: { ...baseRecord.sender, statement: "a.b.c" } },
+      {
+        ...baseRecord,
+        diagnostics: { ...baseRecord.diagnostics, recentCrashSignatures: [CRASH_SIG] },
+      },
       {
         ...baseRecord,
         linear: { ...baseRecord.linear, duplicateOf: "ENG-1680", duplicateMatch: null },
