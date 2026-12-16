@@ -27,6 +27,8 @@ export interface SheetEntry {
 
 export interface SheetRegistry {
   readonly get: (id: string) => SheetEntry | undefined;
+  /** Whether any sheet is open: presenting one takes the keyboard, so a field loses focus. */
+  readonly anyOpen: () => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   /** Opens the sheet (a new generation) and says which, for its route. */
   readonly open: (id: string, entry: Omit<SheetEntry, "generation" | "open">) => number;
@@ -59,6 +61,7 @@ export const sheetRegistry = (): SheetRegistry => {
 
   return {
     get: (id) => entries.get(id),
+    anyOpen: () => [...entries.values()].some((entry) => entry.open),
     subscribe: (listener) => {
       listeners.add(listener);
 

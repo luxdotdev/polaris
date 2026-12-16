@@ -26,8 +26,10 @@ const Action = ({
   const styles = useStyles();
 
   return (
+    // VoiceOver reaches it through the row's actions rotor: drawn behind every row, it stays hidden.
     <Pressable
-      accessibilityRole="button"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       onPress={() => onPress(item)}
       style={({ pressed }) => [styles.action, pressed ? styles.pressed : null]}
     >

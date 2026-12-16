@@ -6,6 +6,8 @@ export { FormSheet, type FormSheetProps } from "./FormSheet.tsx";
 
 export { type Detent } from "./detents.ts";
 
+export { useSheetOpen } from "./useSheetOpen.ts";
+
 export {
   HeroWell,
   SheetHeader,

@@ -66,6 +66,15 @@ describe("a sheet's openings and the screens that present them", () => {
     expect(registry.get("a")?.generation).toBe(2);
     expect(heard).toBe(1);
   });
+
+  test("a sheet counts as open from its opening until it closes, so the composer stays up", () => {
+    const { registry, generation } = opened();
+    const before = registry.anyOpen();
+
+    registry.dismissed("a", generation);
+
+    expect([before, registry.anyOpen()]).toEqual([true, false]);
+  });
 });
 
 test("a sheet open at launch waits for the root layout's stack, not the linking's first guess", () => {
