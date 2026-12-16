@@ -9,6 +9,7 @@ import { RelaySocketPool } from "../bridge/hostConnection.ts";
 import { BrowserUnsupported, deviceStore } from "./device.ts";
 import { tabLocks } from "./relayTab.testing.ts";
 import { checkedRequest } from "./signIn.ts";
+import { RendererStorage } from "./storage.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 const setup = async () => {
@@ -35,17 +36,18 @@ const setup = async () => {
 
   let generation = "original";
   const devices = deviceStore(new IDBFactory());
+  let unauthorized: string | undefined;
   let status = 200;
   let logout = 204;
   let lastInput: object | undefined;
   const listeners = new Set<(generation?: string) => void>();
 
-  const localStorage = new Map<string, string>();
+  const localStorage = new RendererStorage();
 
   const requestTabLock = tabLocks();
 
   const tab = () => {
-    const sessionStorage = new Map<string, string>();
+    const sessionStorage = new RendererStorage();
 
     const auth = createWebAuth(() => ({
       storage: { localStorage, sessionStorage },
@@ -53,6 +55,7 @@ const setup = async () => {
       requestTabLock,
       exclusive: (run) => run(),
       request: async (path, body) => {
+        if (path === unauthorized) return new Response(null, { status: 401 });
         const headers = { "x-polaris-session": generation };
 
         if (path === "session") return new Response(null, { status: 204, headers });
@@ -87,6 +90,9 @@ const setup = async () => {
     host,
     devices,
     lastInput: () => lastInput,
+    lose: (path: string) => {
+      unauthorized = path;
+    },
     replace: () => {
       generation = "next";
       listing.account = "two";
@@ -104,6 +110,89 @@ const setup = async () => {
     },
   };
 };
+
+const draft = "polaris.review.feedback.v1";
+
+const settings = "polaris.web.settings.v1";
+
+test.each(["session", "hosts", "statement"])(
+  "fresh load clears renderer storage when %s reports no sign-in",
+  async (path) => {
+    const { auth, localStorage, sessionStorage, lose, host } = await setup();
+
+    try {
+      localStorage.set(draft, "quoted code");
+      localStorage.set(
+        settings,
+        JSON.stringify({ appearance: { theme: "dark" }, sessions: { private: true } })
+      );
+      sessionStorage.set("polaris.recents", "workspace");
+      lose(path);
+      expect(await auth.open(() => {})).toEqual({ needs: "sign-in" });
+      expect(localStorage.has(draft)).toBe(false);
+      expect(sessionStorage.size).toBe(0);
+      expect(localStorage.get(settings)).toBe(JSON.stringify({ appearance: { theme: "dark" } }));
+    } finally {
+      await host.close();
+    }
+  }
+);
+
+test("a refused sign-in clears drafts only if the browser lost its session", async () => {
+  const { auth, localStorage, lose, host } = await setup();
+
+  try {
+    localStorage.set(draft, "my notes");
+    await auth.checkRefusedSignIn();
+    expect(localStorage.get(draft)).toBe("my notes");
+    lose("session");
+    await auth.checkRefusedSignIn();
+    expect(localStorage.has(draft)).toBe(false);
+  } finally {
+    await host.close();
+  }
+});
+
+test("opening another Account after the old tab closed clears its review drafts", async () => {
+  const { auth, localStorage, replace, host } = await setup();
+
+  try {
+    const first = await auth.open(() => {});
+
+    if ("needs" in first) throw new Error(first.needs);
+    localStorage.set(draft, "quoted code");
+    first.close();
+    replace();
+    const next = await auth.open(() => {});
+
+    if ("needs" in next) throw new Error(next.needs);
+    expect(localStorage.has(draft)).toBe(false);
+    next.close();
+  } finally {
+    await host.close();
+  }
+});
+
+test("a live Account keeps its own drafts on reload but never adopts unowned drafts", async () => {
+  const { auth, localStorage, host } = await setup();
+
+  try {
+    localStorage.set(draft, "unowned");
+    const first = await auth.open(() => {});
+
+    if ("needs" in first) throw new Error(first.needs);
+    expect(localStorage.has(draft)).toBe(false);
+    localStorage.set(draft, "my notes");
+    first.close();
+    const next = await auth.open(() => {});
+
+    if ("needs" in next) throw new Error(next.needs);
+    expect(localStorage.get(draft)).toBe("my notes");
+    next.close();
+  } finally {
+    await host.close();
+  }
+});
 
 test("sign-out clears renderer storage in this tab and after another tab flushes navigation", async () => {
   const { auth, localStorage, sessionStorage, tab, failLogout, host } = await setup();
@@ -133,9 +222,8 @@ test("a tab waiting for a passkey clears its own session storage on sign-out els
 
   try {
     stepUp();
-    other.sessionStorage.set("recents", "session");
     await other.auth.open(() => {});
-    expect(other.sessionStorage.size).toBe(1);
+    other.sessionStorage.set("recents", "session");
     await auth.signOut();
     expect(other.sessionStorage.size).toBe(0);
   } finally {

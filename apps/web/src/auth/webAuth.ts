@@ -1,6 +1,7 @@
 import { WebAppHostListing } from "@polaris/protocol";
 import { toBase64Url } from "@polaris/protocol/relay";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
+import { AppearancePatch } from "../../../desktop/src/shared/contract.ts";
 import {
   createHostSource,
   type WebHostDescriptor,
@@ -50,7 +51,10 @@ const channelName = "polaris-web-session";
 const signIn = () => window.location.assign("/api/auth/login");
 
 interface Browser {
-  readonly storage: Record<"localStorage" | "sessionStorage", Pick<Storage, "clear">>;
+  readonly storage: Record<
+    "localStorage" | "sessionStorage",
+    Pick<Storage, "clear" | "getItem" | "setItem">
+  >;
   readonly devices: ReturnType<typeof deviceStore>;
   readonly request: RequestAuth;
   readonly requestTabLock: RequestTabLock;
@@ -104,15 +108,41 @@ const browser = (): Browser => {
   };
 };
 
-// This origin is dedicated to the Web App (ADR 0149). Either storage getter may be blocked.
-const clearRendererState = (env: Browser) => {
+const ownerKey = "polaris.web.owner.v1";
+
+const settingsKey = "polaris.web.settings.v1";
+
+const readAppearance = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ appearance: AppearancePatch }))
+);
+
+// This origin is dedicated to the Web App (ADR 0149). A tab's session storage can outlive a change
+// of owner in shared local storage, so each store needs its own marker.
+const clearRendererState = (env: Browser, account?: string) => {
   for (const name of ["localStorage", "sessionStorage"] as const) {
     try {
-      env.storage[name].clear();
+      const store = env.storage[name];
+
+      if (account && store.getItem(ownerKey) === account) continue;
+
+      const appearance =
+        name === "localStorage" ? readAppearance(store.getItem(settingsKey)) : Option.none();
+
+      store.clear();
+
+      if (account) store.setItem(ownerKey, account);
+
+      if (Option.isSome(appearance)) store.setItem(settingsKey, JSON.stringify(appearance.value));
     } catch {
-      // Still clear the other store and end the sign-in.
+      // Either storage getter may be blocked. Still clear the other store.
     }
   }
+};
+
+const signedOut = (env: Browser) => {
+  clearRendererState(env);
+
+  return { needs: "sign-in" } as const;
 };
 
 interface SignedIn extends Browser {
@@ -156,7 +186,8 @@ const loadHosts = async (env: Browser) => {
 const open = async (env: SignedIn, onExpired: Expired) => {
   const listing = await loadHosts(env);
 
-  if (listing === null) return { needs: "sign-in" } as const;
+  if (listing === null) return signedOut(env);
+  clearRendererState(env, listing.account);
   const account = { handle: listing.handle, hostCount: listing.hosts.length };
   const device = await env.devices.load(listing.account);
   const keys = await deviceKeys(device);
@@ -195,7 +226,7 @@ const open = async (env: SignedIn, onExpired: Expired) => {
 
   const initial = await issue();
 
-  if (initial === "signed-out") return { needs: "sign-in" } as const;
+  if (initial === "signed-out") return signedOut(env);
 
   if (initial === "passkey" || initial === "browser-limit") {
     waitForSignOut(env, onExpired);
@@ -282,12 +313,17 @@ export const createWebAuth = (getBrowser: () => Browser) => ({
   },
   signIn: (_method: "passkey" | "github") => signIn(),
   stepUp: signIn,
+  checkRefusedSignIn: async () => {
+    const env = getBrowser();
+
+    if (!(await currentSignIn(env.request))) clearRendererState(env);
+  },
   open: async (onExpired: Expired) => {
     const env = getBrowser();
 
     const generation = await currentSignIn(env.request);
 
-    if (!generation) return { needs: "sign-in" } as const;
+    if (!generation) return signedOut(env);
     env.broadcast(generation);
     const current = async () => (await currentSignIn(env.request)) === generation;
     const signed = { ...env, current, request: checkedRequest(env.request, generation) };
@@ -305,9 +341,8 @@ export const createWebAuth = (getBrowser: () => Browser) => ({
       }
 
       result.close();
-      clearRendererState(env);
 
-      return { needs: "sign-in" } as const;
+      return signedOut(env);
     });
   },
   signOut: () => {

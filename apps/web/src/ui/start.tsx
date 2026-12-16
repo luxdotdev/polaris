@@ -13,8 +13,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createRelayBridge, type WebRelayBridge } from "../bridge/index.ts";
-import { type MountedWebApp, mountWebApp } from "../mount.tsx";
+import { webAuth } from "../auth/webAuth.ts";
+import type { MountedWebApp } from "../mount.tsx";
 import {
   AddPasskeyCard,
   BrowserLimitCard,
@@ -36,23 +36,6 @@ export interface OpenedApp {
 
 /** Mounts the renderer for a session; tests and previews pass their own bridge. */
 export type OpenApp = (element: HTMLElement, session: WebSession, signOut: () => void) => OpenedApp;
-
-export const openRelayApp: OpenApp = (element, session, signOut) => {
-  const bridge: WebRelayBridge = createRelayBridge({
-    credentials: session.credentials,
-    hosts: session.hosts,
-  });
-
-  const app = mountWebApp(element, bridge, signOut);
-
-  return {
-    app,
-    close: () => {
-      app.unmount();
-      void bridge.close();
-    },
-  };
-};
 
 /** What moves the user on from Your hosts: any change of place, a new session or Settings. */
 const movedOn = (app: MountedWebApp, onMove: () => void) =>
@@ -118,7 +101,7 @@ export const HostsOverlay = ({
 
 export interface FirstRunViewProps {
   readonly auth: WebAuth;
-  readonly openApp: OpenApp;
+  readonly openApp: OpenApp | undefined;
   readonly appElement: HTMLElement;
   readonly overlayElement: HTMLElement;
   /** Preview only: start in this state instead of asking the Account Server. */
@@ -185,20 +168,33 @@ const useOpenSession = (
 
   useEffect(() => {
     if (!FirstRun.$is("Open")(state) || opened.current !== null) return;
-    const app = props.openApp(props.appElement, state.session, signOut);
-    const overlay = createRoot(props.overlayElement);
+    let live = true;
 
-    opened.current = { app, overlay };
-    overlay.render(
-      <HostsOverlay
-        app={app.app}
-        session={state.session}
-        server={props.auth.server.label}
-        rows={props.previewRows}
-        onSignOut={signOut}
-        onDone={() => overlay.render(null)}
-      />
-    );
+    const mount = (openApp: OpenApp) => {
+      if (!live) return;
+      const app = openApp(props.appElement, state.session, signOut);
+      const overlay = createRoot(props.overlayElement);
+
+      opened.current = { app, overlay };
+      overlay.render(
+        <HostsOverlay
+          app={app.app}
+          session={state.session}
+          server={props.auth.server.label}
+          rows={props.previewRows}
+          onSignOut={signOut}
+          onDone={() => overlay.render(null)}
+        />
+      );
+    };
+
+    // Renderer stores read persisted drafts at module initialization, not just at mount.
+    if (props.openApp) mount(props.openApp);
+    else void import("../mount.tsx").then(({ openRelayApp }) => mount(openRelayApp));
+
+    return () => {
+      live = false;
+    };
   }, [state, props, signOut]);
 
   useEffect(() => close, [close]);
@@ -275,6 +271,9 @@ export interface StartOptions {
 
 /** Mounts the Web App in `root`: the first run, then the app beside it. */
 export const startWebApp = (root: HTMLElement, options: StartOptions): (() => void) => {
+  // A refused callback bypasses Opening. The query string alone cannot establish session loss.
+  if (options.auth === webAuth && FirstRun.$is("SignIn")(firstRunAt(location.search)))
+    void webAuth.checkRefusedSignIn().catch(() => {});
   const first = document.createElement("div");
   const app = document.createElement("div");
   const overlay = document.createElement("div");
@@ -288,7 +287,7 @@ export const startWebApp = (root: HTMLElement, options: StartOptions): (() => vo
   reactRoot.render(
     <FirstRunView
       auth={options.auth}
-      openApp={options.openApp ?? openRelayApp}
+      openApp={options.openApp}
       appElement={app}
       overlayElement={overlay}
       initial={options.initial}

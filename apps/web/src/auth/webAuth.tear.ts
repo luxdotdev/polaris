@@ -3,6 +3,7 @@ import { toBase64Url } from "@polaris/protocol/relay";
 import { IDBFactory } from "fake-indexeddb";
 import { deviceStore } from "./device.ts";
 import { tabLocks } from "./relayTab.testing.ts";
+import { RendererStorage } from "./storage.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 // A cached statement must not outlive logout, even in a second tab or after signing back in.
@@ -19,13 +20,13 @@ const make = () => {
 
   let queue = Promise.resolve();
 
-  const localStorage = new Map<string, number>();
-  const sessionStores = new Set<Map<string, number>>();
+  const localStorage = new RendererStorage();
+  const sessionStores = new Set<RendererStorage>();
 
   const requestTabLock = tabLocks();
 
   const auth = createWebAuth(() => {
-    const sessionStorage = new Map<string, number>();
+    const sessionStorage = new RendererStorage();
     sessionStores.add(sessionStorage);
 
     return {
@@ -71,8 +72,8 @@ const make = () => {
         );
       },
       listen: (listener) => {
-        localStorage.set("feedback", generation);
-        sessionStorage.set("navigation", generation);
+        localStorage.set("feedback", String(generation));
+        sessionStorage.set("navigation", String(generation));
         listeners.add(listener);
 
         return () => listeners.delete(listener);
@@ -88,7 +89,7 @@ const make = () => {
     issuedAfterLogout,
     wrongKey,
     staleStorage: [localStorage, ...sessionStores].some((store) =>
-      [...store.values()].some((value) => value < generation)
+      [...store.values()].some((value) => Number(value) < generation)
     ),
   });
 
