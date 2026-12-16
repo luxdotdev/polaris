@@ -1,48 +1,59 @@
 import { describe, expect, test } from "bun:test";
 import { rowAnchor } from "./anchor.ts";
 
-/**
- * A list that checks scrollToIndex as React Native 0.88's VirtualizedList does (an invariant
- * that throws before onScrollToIndexFailed), and frames that run when the test says.
- */
-const harness = (initialCount: number) => {
-  const scrolled: number[] = [];
-  const list = { count: initialCount, scrolled };
-  const frames = new Map<number, () => void>();
-  let nextFrame = 0;
+const queue = () => {
+  const work = new Set<() => void>();
 
-  const anchor = rowAnchor(
-    {
-      scrollTo: (index) => {
-        if (index < 0 || list.count < 1 || index >= list.count) {
-          throw new Error(`scrollToIndex out of range: requested index ${index}`);
-        }
+  const schedule = (run: () => void) => {
+    work.add(run);
 
-        list.scrolled.push(index);
-      },
-      frame: (run) => {
-        const id = nextFrame++;
-        frames.set(id, run);
-
-        return () => frames.delete(id);
-      },
-    },
-    initialCount
-  );
-
-  const flush = () => {
-    const due = [...frames.values()];
-    frames.clear();
-
-    for (const run of due) run();
+    return () => work.delete(run);
   };
 
+  // Once dequeued, even a cancelled callback can run.
+  const take = () => {
+    const due = [...work];
+    work.clear();
+
+    return () => {
+      for (const run of due) run();
+    };
+  };
+
+  return { schedule, take, flush: () => take()(), size: () => work.size };
+};
+
+const harness = (initialCount: number, measured = initialCount - 1) => {
+  const scrolled: number[] = [];
+  const offsets: number[] = [];
+  const frames = queue();
+  const retries = queue();
+
+  const list = {
+    props: { data: { length: initialCount } },
+    measured,
+    scrolled,
+    offsets,
+    scrollToIndex: ({ index }: { index: number }) => {
+      // RN 0.88 checks bounds before reporting a missing measurement, synchronously.
+      if (index < 0 || index >= list.props.data.length) {
+        throw new Error(`scrollToIndex out of range: requested index ${index}`);
+      }
+
+      if (index > list.measured) anchor.failed({ index, averageItemLength: 20 });
+      else scrolled.push(index);
+    },
+    scrollToOffset: ({ offset }: { offset: number }) => offsets.push(offset),
+  };
+
+  const anchor = rowAnchor({ current: list }, { frame: frames.schedule, retry: retries.schedule });
+
   const setRows = (count: number) => {
-    list.count = count;
+    list.props.data = { length: count };
     anchor.rows(count);
   };
 
-  return { anchor, list, flush, setRows };
+  return { anchor, list, flush: frames.flush, frames, retries, setRows };
 };
 
 const viewable = (from: number, to: number) =>
@@ -57,7 +68,8 @@ describe("rowAnchor", () => {
     flush();
 
     expect(list.scrolled).toEqual([120]);
-    expect(anchor.top()).toBe(120);
+    anchor.step([0, 100, 160], 1);
+    expect(list.scrolled).toEqual([120, 160]);
   });
 
   test("rows shrinking under a pending restore drop it instead of scrolling past the end", () => {
@@ -103,6 +115,108 @@ describe("rowAnchor", () => {
     anchor.resize();
     anchor.resize();
     flush();
+
+    expect(list.scrolled).toEqual([80]);
+  });
+
+  test("a reflow report before the frame doesn't move the requested anchor", () => {
+    const { anchor, list, flush } = harness(100);
+    anchor.seen([60]);
+    anchor.resize();
+    anchor.seen([40]);
+    flush();
+
+    expect(list.scrolled).toEqual([60]);
+  });
+
+  test("a hunk retry after an empty report and fewer rows can't scroll past the end", () => {
+    const { anchor, list, retries, setRows } = harness(135, 40);
+    anchor.step([0, 133], 1);
+    expect(list.offsets).toEqual([2660]);
+    const retry = retries.take();
+    anchor.seen([]);
+    setRows(133);
+
+    expect(retry).not.toThrow();
+    expect(list.scrolled).toEqual([]);
+  });
+
+  test("a newer hunk step supersedes an unmeasured jump even after its retry dequeues", () => {
+    const { anchor, list, retries } = harness(100, 30);
+    anchor.seen([20]);
+    anchor.step([10, 80], 1);
+    const retry = retries.take();
+    anchor.step([10, 80], -1);
+    list.measured = 99;
+    retry();
+
+    expect(list.scrolled).toEqual([10]);
+  });
+
+  test("a hunk step supersedes a pending restore and a resize supersedes its retry", () => {
+    const { anchor, list, frames, retries } = harness(100, 30);
+    anchor.seen([20]);
+    anchor.resize();
+    const restore = frames.take();
+    anchor.step([0, 80], 1);
+    restore();
+    anchor.seen([25]);
+    anchor.resize();
+    list.measured = 99;
+    retries.flush();
+    frames.flush();
+
+    expect(list.scrolled).toEqual([25]);
+  });
+
+  test("unmount cancels a pending measurement retry", () => {
+    const { anchor, list, retries } = harness(100, 30);
+    anchor.step([0, 80], 1);
+    expect(retries.size()).toBe(1);
+    anchor.dispose();
+    list.measured = 99;
+    expect(retries.size()).toBe(0);
+    retries.flush();
+
+    expect(list.scrolled).toEqual([]);
+  });
+
+  test("replacing rows invalidates a queued retry even with the same number of rows", () => {
+    const { anchor, list, retries, setRows } = harness(100, 30);
+    anchor.step([0, 80], 1);
+    const retry = retries.take();
+    setRows(100);
+    list.measured = 99;
+    retry();
+
+    expect(list.scrolled).toEqual([]);
+  });
+
+  test("the retry checks the list's current bounds even before a row replacement is reported", () => {
+    const { anchor, list, retries } = harness(100, 30);
+    anchor.step([0, 80], 1);
+    list.props.data = { length: 80 };
+
+    expect(retries.flush).not.toThrow();
+    expect(list.scrolled).toEqual([]);
+  });
+
+  test("a restore that stays unmeasured stops at the estimate instead of retrying forever", () => {
+    const { anchor, list, frames, retries } = harness(100, 30);
+    anchor.seen([80]);
+    anchor.resize();
+    frames.flush();
+    retries.flush();
+
+    expect(list.offsets).toEqual([1600]);
+    expect(retries.size()).toBe(0);
+  });
+
+  test("an unmeasured hunk lands on its header once measured", () => {
+    const { anchor, list, retries } = harness(100, 30);
+    anchor.step([0, 80], 1);
+    list.measured = 99;
+    retries.flush();
 
     expect(list.scrolled).toEqual([80]);
   });
