@@ -93,7 +93,8 @@ const open = () => {
       }
 
       case "unlink": {
-        const existing = store.active().find((item) => item.noiseKey === noise(key));
+        // A list or notification can still name an older admission of the same key.
+        const existing = store.list(now).find((item) => item.noiseKey === noise(key));
 
         if (existing) store.unlink(existing.id, now);
         break;
@@ -128,22 +129,25 @@ const open = () => {
   };
 
   const snapshot = () => ({
-    account: store.current()?.account,
-    rejection,
+    listed: store.list(now).map((item) => item.noiseKey),
     blocked: keys.filter((key) => store.blocked(noise(key))),
-    active: store
-      .active()
-      .map((item) => item.noiseKey)
-      .sort(),
-    pending: store.pending().map((item) =>
-      Match.value(item).pipe(
-        Match.tagsExhaustive({
-          BrowserAdmitted: ({ device }) => device.name,
-          PasskeyAdded: ({ passkey }) => `+${passkey.passkeyId}`,
-          PasskeyRemoved: ({ passkey }) => `-${passkey.passkeyId}`,
-        })
-      )
-    ),
+    lifecycle: {
+      account: store.current()?.account,
+      rejection,
+      active: store
+        .active()
+        .map((item) => item.noiseKey)
+        .sort(),
+      pending: store.pending().map((item) =>
+        Match.value(item).pipe(
+          Match.tagsExhaustive({
+            BrowserAdmitted: ({ device }) => device.name,
+            PasskeyAdded: ({ passkey }) => `+${passkey.passkeyId}`,
+            PasskeyRemoved: ({ passkey }) => `-${passkey.passkeyId}`,
+          })
+        )
+      ),
+    },
   });
 
   return { step, snapshot, close: () => db.close() };
@@ -195,7 +199,7 @@ const advance = (state: History, weeks: number) => {
   }
 };
 
-const update = (state: History, { op, key }: Action) => {
+const update = (state: History, { op, key }: Action, listed: readonly string[]) => {
   state.rejection = null;
 
   switch (op) {
@@ -206,7 +210,7 @@ const update = (state: History, { op, key }: Action) => {
       admit(state, key, state.weeks - 2);
       break;
     case "unlink":
-      if (state.deadlines[key] !== undefined) {
+      if (listed.includes(noise(key)) && !state.blocked.includes(key)) {
         state.blocked.push(key);
         remove(state, key);
       }
@@ -255,14 +259,16 @@ export default test<Action, History, { sqlite: typeof sqlite }>({
   }),
   choices: () => actions,
   act(w, action) {
-    update(w.state, action);
+    update(w.state, action, w.snapshots.sqlite.listed);
     w.hosts.sqlite.send(action);
   },
   check({ state, snapshots }) {
-    expect(snapshots.sqlite, "sqlite-matches-lifecycle-history").toEqual({
+    expect(snapshots.sqlite.blocked, "explicit-unlink-permanently-blocks-listed-keys").toEqual(
+      [...state.blocked].sort((a, b) => a - b)
+    );
+    expect(snapshots.sqlite.lifecycle, "sqlite-matches-lifecycle-history").toEqual({
       account: account(state.login),
       rejection: state.rejection,
-      blocked: [...state.blocked].sort((a, b) => a - b),
       active: keys
         .flatMap((key) => (state.deadlines[key] === undefined ? [] : [noise(key)]))
         .sort(),

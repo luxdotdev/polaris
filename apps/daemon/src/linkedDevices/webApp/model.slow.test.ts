@@ -67,7 +67,10 @@ test("an explicit unlink survives disabling, restarting and binding another Acco
   const browser = accepted(store.admit(first, claims(first, 1, start, start), start));
   accepted(store.admit(first, claims(first, 2, start, start), start));
   store.unlink(browser.id, start);
-  store.bind(null, start, "host");
+  expect(
+    store.admit(first, claims(first, 1, start + 1000, start + 1000), start + 1000)
+  ).toMatchObject({ reason: "unlinked" });
+  store.bind(null, start + 1000, "host");
   expect(store.pending()).toMatchObject([
     { device: { id: browser.id } },
     { device: { name: "browser-2" } },
@@ -84,11 +87,62 @@ test("an explicit unlink survives disabling, restarting and binding another Acco
   }
 });
 
-test("a self-unlink tombstones now but keeps its relay peer across a feed until the reply is written", () => {
-  using db = new Database(":memory:");
-  const store = webAppStore(db);
-  const now = Math.floor(Date.now() / 1000) * 1000;
-  bind(store, first, now);
+test.each(["disable", "idle", "binding gone", "Account switch"])(
+  "unlinking a disconnected browser after %s blocks its key for good",
+  (cause) => {
+    using db = new Database(":memory:");
+    const store = webAppStore(db);
+    bind(store, first, start);
+    const browser = accepted(store.admit(first, claims(first, 1, start, start), start));
+    const now = start + (cause === "idle" ? 15 : 1) * day;
+
+    switch (cause) {
+      case "disable":
+        store.bind(null, now, "host");
+        bind(store, first, now);
+        break;
+      case "idle":
+        store.expire(now);
+        break;
+      case "binding gone": {
+        const prior = store.current();
+
+        if (!prior) throw new Error("missing binding");
+        store.gone(prior, now);
+        bind(store, first, now);
+        break;
+      }
+
+      case "Account switch":
+        bind(store, second, now);
+        break;
+    }
+
+    const [removed] = store.list(now);
+
+    if (!removed?.unlinkedAt) throw new Error("expected an inactive browser");
+    expect(store.unlink(browser.id, now + 500)).toEqual(removed);
+
+    const refused = (current: WebAppStore, person: WebAppAccount, at: number) => {
+      expect(current.admit(person, claims(person, 1, at, at), at)).toMatchObject({
+        reason: "unlinked",
+      });
+    };
+
+    refused(store, cause === "Account switch" ? second : first, now + 1000);
+    store.bind(null, now + day, "host");
+    bind(store, first, now + day);
+    refused(store, first, now + day);
+    expect(store.list(now + 15 * day)).toEqual([]);
+    using reopened = Database.deserialize(db.serialize());
+    const restored = webAppStore(reopened);
+    refused(restored, first, now + 15 * day);
+    bind(restored, second, now + 16 * day);
+    refused(restored, second, now + 16 * day);
+  }
+);
+
+const openBrowser = (store: WebAppStore, now: number) => {
   const statement = claims(first, 1, now, now);
   const { relayAddress, noiseKey } = statement.cnf;
   const served: LinkedDevice[] = [];
@@ -109,25 +163,49 @@ test("a self-unlink tombstones now but keeps its relay peer across a feed until 
     ended: (ended) => browsers.ended(ended),
   });
 
-  try {
-    browsers.feed([{ relayAddress, noiseKey, deviceName: statement.deviceName }]);
-    browsers.commit(first, statement)?.(session);
-    const [caller] = served;
+  browsers.feed([{ relayAddress, noiseKey, deviceName: statement.deviceName }]);
+  browsers.commit(first, statement)?.(session);
+  const [caller] = served;
 
-    if (!caller) throw new Error("browser was not served");
-    expect(browsers.unlink(caller.id, caller)?.unlinkedAt).toBeString();
-    expect(store.blocked(noiseKey)).toBe(true);
-    expect(store.pending()).toMatchObject([{ device: { id: caller.id } }]);
-    expect(browsers.commit(first, statement)).toBeNull();
-    browsers.feed([]);
-    expect(session.isClosed).toBe(false);
-    expect(peers.at(-1)).toEqual([relayAddress]);
-    session.end();
-    expect(peers.at(-1)).toEqual([]);
-  } finally {
-    browsers.stop();
-    session.end();
-  }
+  if (!caller) throw new Error("browser was not served");
+
+  return { browsers, caller, statement, session, peers, [Symbol.dispose]: () => browsers.stop() };
+};
+
+test("unlinking an old device id cuts off the same key's new session after a fresh ceremony", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const then = now - 15 * day;
+  bind(store, first, then);
+  const old = accepted(store.admit(first, claims(first, 1, then, then), then));
+  store.expire(now - day);
+  using open = openBrowser(store, now);
+  expect(open.caller.id).not.toBe(old.id);
+  expect(open.browsers.unlink(old.id)?.id).toBe(old.id);
+  expect(open.session.isClosed).toBe(true);
+  expect(open.peers.at(-1)).toEqual([]);
+  expect(store.active()).toEqual([]);
+  expect(store.admit(first, claims(first, 1, now, now), now)).toMatchObject({ reason: "unlinked" });
+});
+
+test("a self-unlink tombstones now but keeps its relay peer across a feed until the reply is written", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  bind(store, first, now);
+  using open = openBrowser(store, now);
+  const { browsers, caller, statement, session, peers } = open;
+  const { relayAddress, noiseKey } = statement.cnf;
+  expect(browsers.unlink(caller.id, caller)?.unlinkedAt).toBeString();
+  expect(store.blocked(noiseKey)).toBe(true);
+  expect(store.pending()).toMatchObject([{ device: { id: caller.id } }]);
+  expect(browsers.commit(first, statement)).toBeNull();
+  browsers.feed([]);
+  expect(session.isClosed).toBe(false);
+  expect(peers.at(-1)).toEqual([relayAddress]);
+  session.end();
+  expect(peers.at(-1)).toEqual([]);
 });
 
 test("a late sweep requires a ceremony strictly after the idle deadline, not after the sweep", () => {
