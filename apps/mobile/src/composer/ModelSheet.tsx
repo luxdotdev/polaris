@@ -10,7 +10,6 @@ import { MODEL_PENDING } from "../newSession/cards.ts";
 import { FormSheet, SheetHeader, SheetKicker, Well } from "../sheet";
 import { type MobileColours, useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
-import { effortFor } from "./modelSheet.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 
 const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
@@ -61,13 +60,12 @@ export const SheetOption = ({
 
 const Efforts = ({ input, model }: { readonly input: ModelSheetInput; readonly model: Model }) => {
   const { colours } = useTheme();
-  const current = effortFor(model, input.effort);
   const locked = input.change.kind === "blocked";
 
   return (
     <View style={styles.efforts}>
       {model.efforts.map((effort) => {
-        const on = effort === current;
+        const on = effort === input.effort;
 
         return (
           <Pressable

@@ -345,9 +345,9 @@ describe("Model listings", () => {
 
 describe("the Model a Harness starts on", () => {
   const view = (state: Selection) => {
-    const { status, model: starts, awaiting, label, checked } = modelOn(state, "a", "claude");
+    const { status, command, awaiting, sheet } = modelOn(state, "a", "claude");
 
-    return [status, starts?.id ?? null, awaiting, label, checked?.id ?? null];
+    return [status, command.model, awaiting, sheet.label, sheet.model?.id ?? null];
   };
 
   test("unanswered, with a last-used Model not yet listed: Send waits and no row is checked", () => {
@@ -389,7 +389,7 @@ describe("the Model a Harness starts on", () => {
 
     expect([view(listed), view(defaulted)]).toEqual([
       ["listed", "sonnet", false, "Sonnet 5.5", "sonnet"],
-      ["listed", null, false, "Opus 5.5", "opus"],
+      ["listed", "opus", false, "Opus 5.5", "opus"],
     ]);
   });
 
@@ -435,9 +435,9 @@ describe("the Model and effort shown are the ones Send carries", () => {
   };
 
   const shown = (state: Selection) => {
-    const { model: starts, label, checked } = modelOn(state, "a", "claude");
+    const { command, sheet } = modelOn(state, "a", "claude");
 
-    return [starts?.id ?? null, label, checked?.id ?? null];
+    return [command.model, sheet.label, sheet.model?.id ?? null];
   };
 
   test("until this Host lists its Models, an earlier listing's default is neither named nor checked", () => {
@@ -457,26 +457,43 @@ describe("the Model and effort shown are the ones Send carries", () => {
     expect([shown(state), shown(failed), shown(listed)]).toEqual([
       [null, "Default", null],
       [null, "Default", null],
-      [null, "Opus 5.5", "opus"],
+      ["opus", "Opus 5.5", "opus"],
     ]);
   });
 
-  test("an effort carried to a Model that doesn't take it becomes that Model's own", () => {
-    const state = after([pick(DEEP, "high"), pick(QUICK, "high")], unused([DEEP, QUICK]));
-    const carried = modelOn(state, "a", "claude").effort;
+  const answered = () => {
+    const state = unused([]);
 
-    expect([carried, modelOn(after([pick(DEEP, carried)], state), "a", "claude").effort]).toEqual([
-      "medium",
-      "medium",
-    ]);
+    return after(
+      [
+        {
+          type: "listed",
+          hostId: "a",
+          harness: "claude",
+          request: askOf(state, "a", "claude"),
+          models: [DEEP, QUICK],
+        },
+      ],
+      state
+    );
+  };
+
+  test("an unsupported effort is dropped; switching back uses the confirmed default", () => {
+    const state = after([pick(DEEP, "high"), pick(QUICK, "high")], answered());
+    const carried = modelOn(state, "a", "claude").command.effort;
+
+    expect([
+      carried,
+      modelOn(after([pick(DEEP, carried)], state), "a", "claude").command.effort,
+    ]).toEqual([null, "high"]);
   });
 
   test("with no effort picked a Model carries its own; the Harness's default Model carries none", () => {
-    const state = unused([DEEP, QUICK]);
+    const state = answered();
 
     expect([
-      modelOn(after([pick(DEEP, null)], state), "a", "claude").effort,
-      modelOn(after([pick(null, "high")], state), "a", "claude").effort,
+      modelOn(after([pick(DEEP, null)], state), "a", "claude").command.effort,
+      modelOn(after([pick(null, "high")], state), "a", "claude").command.effort,
     ]).toEqual(["high", null]);
   });
 
@@ -497,7 +514,7 @@ describe("the Model and effort shown are the ones Send carries", () => {
       state
     );
 
-    expect(modelOn(listed, "a", "claude").effort).toBe("low");
+    expect(modelOn(listed, "a", "claude").command.effort).toBe("low");
   });
 });
 
@@ -549,9 +566,10 @@ describe("the Harness", () => {
       state
     );
 
-    expect([modelOn(picked, "a", "claude").model?.id, modelOn(picked, "a", "codex").model]).toEqual(
-      [ModelId.make("opus"), null]
-    );
+    expect([
+      modelOn(picked, "a", "claude").command.model,
+      modelOn(picked, "a", "codex").command.model,
+    ]).toEqual([ModelId.make("opus"), null]);
   });
 
   test("the Harness the screen was opened on applies on its first Host only", () => {

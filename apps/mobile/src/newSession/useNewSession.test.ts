@@ -353,6 +353,92 @@ describe("the selection holds through reconnects and late answers (RVF4b)", () =
   });
 });
 
+describe("the Host must confirm a default before New session offers it (RVF4d)", () => {
+  test("an empty reply leaves a cached Model tappable, not checked or sent by default", async () => {
+    const previous = model("previous", "Previous", true, ["high"], "high");
+    rememberModels("empty-list", "codex", [previous]);
+
+    const fake = fakeApi({
+      availability: async () => report({ codex: "ready" }),
+      refuseStart: true,
+    });
+
+    const screen = open({
+      hosts: () => [{ ...host("empty-list"), sessions: [] }],
+      api: () => fake.api,
+    });
+
+    await screen.settle();
+    screen.current().sheet?.setOpen(true);
+    const { session, sheet } = screen.current();
+    const [row] = modelRows(screen, [previous.name]);
+
+    expect([
+      session.choice.chosen?.status,
+      captions(session).get("codex"),
+      sheet?.label,
+      row?.props.on,
+      effortPills(screen),
+    ]).toEqual(["unlisted", "Default", "Default", false, []]);
+    await typeAndSend(screen);
+    expect(startedWith(fake.started[0])).toMatchObject({ model: null, effort: null });
+
+    tapModel(screen, previous.name);
+    await screen.current().session.send();
+    expect(startedWith(fake.started[1])).toMatchObject({ model: "previous", effort: null });
+  });
+
+  test.each([
+    model("openai/gpt-5.5", "GPT 5.5", true, ["low", "high"]),
+    model("inconsistent", "Inconsistent", true, ["low", "medium"], "high"),
+  ])(
+    "a listed default with unknown or unsupported effort leaves every pill tappable: $name",
+    async (listedModel) => {
+      const fake = fakeApi({
+        availability: async () => report({ opencode: "ready" }),
+        models: async (_, harness) => listed(harness, [listedModel]),
+        refuseStart: true,
+      });
+
+      const screen = open({
+        hosts: () => [{ ...host(listedModel.name), sessions: [] }],
+        api: () => fake.api,
+      });
+
+      await screen.settle();
+      screen.current().sheet?.setOpen(true);
+
+      const pills = effortPills(screen);
+      const [row] = modelRows(screen, [listedModel.name]);
+      await typeAndSend(screen);
+
+      tapModel(screen, listedModel.name);
+      await screen.current().session.send();
+      expect({
+        label: screen.current().modelChip?.label,
+        checked: row?.props.on,
+        available: pills
+          .filter((pill) => !pill.selected && pill.press !== undefined)
+          .map((pill) => pill.effort),
+        sent: fake.started.map(startedWith),
+      }).toMatchObject({
+        label: listedModel.name,
+        checked: true,
+        available: listedModel.efforts,
+        sent: [
+          { model: listedModel.id, effort: null },
+          { model: listedModel.id, effort: null },
+        ],
+      });
+      effortPills(screen)
+        .find((pill) => pill.effort === "low")
+        ?.press?.();
+      await screen.current().session.send();
+      expect(startedWith(fake.started[2])).toMatchObject({ model: listedModel.id, effort: "low" });
+    }
+  );
+});
+
 describe("what is shown is what Send dispatches (RVF4c)", () => {
   const rowsChecked = (screen: ReturnType<typeof open>, names: ReadonlyArray<string>) =>
     modelRows(screen, names)
@@ -361,12 +447,13 @@ describe("what is shown is what Send dispatches (RVF4c)", () => {
 
   test("while a Host with no session behind it lists its Models, the chip reads Default and no earlier default is checked", async () => {
     const previous = model("previous", "Previous", true);
-    const current = model("current", "Current", true);
+    const current = model("current", "Current", true, ["low", "high"], "high");
     const models = holding();
 
     const fake = fakeApi({
       availability: async () => report({ codex: "ready" }),
       models: (_, harness) => models.hold(() => listed(harness, [current, previous])),
+      refuseStart: true,
     });
 
     rememberModels("unconfirmed", "codex", [previous]);
@@ -390,6 +477,8 @@ describe("what is shown is what Send dispatches (RVF4c)", () => {
     models.release();
     await screen.settle();
 
+    await screen.current().session.send();
+    expect(startedWith(fake.started[1])).toMatchObject({ model: "current", effort: "high" });
     expect([pending, startedWith(fake.started[0])?.model, shown()]).toEqual([
       ["Default", []],
       null,
@@ -400,7 +489,7 @@ describe("what is shown is what Send dispatches (RVF4c)", () => {
   test("an effort picked on one Model, carried to a Model that doesn't take it, is sent as the effort the sheet selects", async () => {
     const deep = model("deep", "Deep 1", true, ["low", "medium", "high"], "medium");
 
-    const quick = model("quick", "Quick 1", false, ["low", "medium"]);
+    const quick = model("quick", "Quick 1", false, ["low", "medium"], "medium");
 
     const fake = fakeApi({
       availability: async () => report({ codex: "ready" }),

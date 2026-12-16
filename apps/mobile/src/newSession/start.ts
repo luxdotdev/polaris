@@ -104,7 +104,7 @@ export const startChoicesOf = (input: {
   readonly host: SheetHost | null;
   /** The Harness and its Model, as the chip shows them. */
   readonly choice: Pick<HarnessChoice, "harness"> & {
-    readonly chosen: Pick<ModelView, "model" | "effort"> | null;
+    readonly chosen: Pick<ModelView, "command"> | null;
   };
   readonly permission: Pick<PermissionChoice, "mode">;
   readonly prompt: string;
@@ -119,8 +119,7 @@ export const startChoicesOf = (input: {
     sessionId: input.sessionId,
     workspaceId: WorkspaceId.make(input.target.workspaceId),
     harness,
-    model: chosen.model?.id ?? null,
-    effort: chosen.effort,
+    ...chosen.command,
     prompt: input.prompt,
     newWorktree: input.newWorktree,
     permissionMode: input.permission.mode,

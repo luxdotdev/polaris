@@ -33,12 +33,8 @@ export const useStartSheet = (
     open,
     setOpen,
     harness,
-    // Rows it listed last stay tappable while it answers; none is checked until one is the pick.
-    models: chosen.models,
-    model: chosen.checked,
-    label: chosen.label,
+    ...chosen.sheet,
     listing: LISTING[chosen.status],
-    effort: chosen.effort,
     change: { kind: "set" },
     // The permission chip beside it owns the mode and its note (MR-4a).
     note: null,
