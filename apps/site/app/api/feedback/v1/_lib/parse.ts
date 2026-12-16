@@ -1,5 +1,6 @@
 import {
   DiagnosticsBundleId,
+  FEEDBACK_CHALLENGE_LIFETIME_MS,
   FEEDBACK_MAX_DIAGNOSTICS_BYTES,
   FEEDBACK_MAX_REQUEST_BYTES,
   FEEDBACK_TEXT_MAX_LENGTH,
@@ -21,7 +22,7 @@ const proof = Schema.decodeUnknownSync(Schema.fromJsonString(FeedbackProofOfWork
   onExcessProperty: "error",
 });
 
-export async function parseFeedback(request: Request, now: number) {
+export async function parseFeedback(request: Request, now: number, challenge: string) {
   const body = await readBody(request, FEEDBACK_MAX_REQUEST_BYTES);
 
   if (body instanceof Response) return body;
@@ -35,7 +36,10 @@ export async function parseFeedback(request: Request, now: number) {
     if (!Schema.is(FeedbackProofOfWork)(pow)) return badProof();
     const data = decodeFeedbackRequest(raw);
 
-    if (Math.abs(now - Date.parse(data.submittedAt)) > 900_000 || !verifyFeedbackProofOfWork(data))
+    if (
+      Math.abs(now - Date.parse(data.submittedAt)) > FEEDBACK_CHALLENGE_LIFETIME_MS ||
+      !verifyFeedbackProofOfWork(data, challenge)
+    )
       return badProof();
 
     return data;
@@ -44,7 +48,12 @@ export async function parseFeedback(request: Request, now: number) {
   }
 }
 
-export async function parseBundle(request: Request, id: string) {
+export async function parseBundle(
+  request: Request,
+  id: string,
+  challenge: string,
+  statement: string | null
+) {
   const body = await readBody(request, FEEDBACK_MAX_DIAGNOSTICS_BYTES);
 
   if (body instanceof Response) return body;
@@ -56,7 +65,7 @@ export async function parseBundle(request: Request, id: string) {
   try {
     const stamp = proof(request.headers.get("feedback-proof"));
 
-    if (!verifyDiagnosticsBundleProofOfWork(ref, stamp)) return badProof();
+    if (!verifyDiagnosticsBundleProofOfWork(ref, stamp, challenge, statement)) return badProof();
   } catch {
     return badProof();
   }

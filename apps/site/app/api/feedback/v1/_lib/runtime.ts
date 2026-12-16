@@ -5,8 +5,9 @@ import { feedbackIntake } from "../../_lib/workflow";
 import { routes } from "./ingest";
 import { unavailable } from "./http";
 
-export function liveRoutes(env: LimitEnv) {
+export function liveRoutes(env: LimitEnv, dry = false) {
   const disabled = {
+    challenge: async (_request: Request) => unavailable(),
     feedback: async (_request: Request) => unavailable(),
     diagnostics: async (_request: Request, _id: string) => unavailable(),
   };
@@ -16,7 +17,7 @@ export function liveRoutes(env: LimitEnv) {
 
   if (
     env.VERCEL !== "1" ||
-    env.FEEDBACK_INGEST_ENABLED !== "1" ||
+    (!dry && env.FEEDBACK_INGEST_ENABLED !== "1") ||
     !redis ||
     !secret ||
     secret.length < 32 ||
@@ -25,10 +26,14 @@ export function liveRoutes(env: LimitEnv) {
   )
     return disabled;
 
+  const limits = upstashStore(redis.url, redis.token);
+
+  if (dry) return routes({ dry: true, limits, secret });
+
   try {
     return routes({
       bucket: feedbackBucket(env),
-      limits: upstashStore(redis.url, redis.token),
+      limits,
       secret,
       start: async (id) => {
         await start(feedbackIntake, [id]);
@@ -40,3 +45,5 @@ export function liveRoutes(env: LimitEnv) {
 }
 
 export const live = liveRoutes(process.env);
+
+export const dryRun = liveRoutes(process.env, true);
