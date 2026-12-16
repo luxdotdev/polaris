@@ -30,13 +30,18 @@ import {
   verifyPushTicket,
   type WakeOutcome,
 } from "@polaris/protocol/relay";
-import { Context, Deferred, Effect, Layer, Option, Queue, Semaphore, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Queue, Semaphore, Stream, Struct } from "effect";
 import { HostSecrets } from "../secrets/index.ts";
+import type { Fetch } from "../shares/jwks.ts";
+import { WebAppAccess } from "./webApp/index.ts";
+import { GatewayPeer } from "./gateway.ts";
 import type { HostRelayKeys } from "./keys.ts";
 import type { Admission, RelayLink } from "./link.ts";
 import type { DeviceSession } from "./session.ts";
 import { isRelayUrl, readSetting, writeSetting } from "./settings.ts";
 import { LinkedDevices, type LiveTarget, type PushTarget } from "./store.ts";
+
+export { GatewayPeer, type GatewayLink } from "./gateway.ts";
 
 /** How long a self-unlinking device's session outlives the answer to it. */
 const SELF_UNLINK_DROP = "300 millis";
@@ -103,53 +108,6 @@ export class RelayGuests extends Context.Service<
     readonly watch: (listener: () => void) => () => void;
   }
 >()("polaris/daemon/linkedDevices/RelayGuests") {}
-
-/** The Polaris Gateway's end of its Host link: where it dials from and the key it proves. */
-export interface GatewayLink {
-  readonly relayAddress: RelayAddress;
-  readonly noiseKey: string;
-}
-
-/**
- * The Polaris Gateway as a relay peer while Remote Agents are on (ADR 0124,
- * `../remoteAgents/`): the route keeps its socket open for it even with the Relay route off.
- */
-export class GatewayPeer extends Context.Service<
-  GatewayPeer,
-  {
-    /** The link to list and admit; null while Remote Agents are off. */
-    readonly current: () => GatewayLink | null;
-    readonly set: (link: GatewayLink | null) => void;
-    readonly serve: (session: DeviceSession) => void;
-    /** Who serves the gateway's sessions; until set, they are ended. */
-    readonly setServe: (serve: (session: DeviceSession) => void) => void;
-    /** Calls `listener` whenever `current` changes; returns the unsubscribe. */
-    readonly watch: (listener: () => void) => () => void;
-  }
->()("polaris/daemon/linkedDevices/GatewayPeer") {
-  static readonly layer = Layer.sync(GatewayPeer, () => {
-    let current: GatewayLink | null = null;
-    let serve = (session: DeviceSession) => session.end();
-    const listeners = new Set<() => void>();
-
-    return GatewayPeer.of({
-      current: () => current,
-      set: (link) => {
-        current = link;
-        listeners.forEach((listener) => listener());
-      },
-      serve: (session) => serve(session),
-      setServe: (next) => {
-        serve = next;
-      },
-      watch: (listener) => {
-        listeners.add(listener);
-
-        return () => listeners.delete(listener);
-      },
-    });
-  });
-}
 
 /** The Host's relay identity and socket, as Remote Agents' route reports them. */
 export interface RelayLinkInfo {
@@ -230,10 +188,11 @@ export class RelayRoute extends Context.Service<
     readonly root: string;
     readonly hostInfo: HostInfo;
     readonly links?: LinkTiming | undefined;
+    readonly webAppFetch?: Fetch | undefined;
     /** The relay with none stored; Polaris Cloud's. Tests give a local one. */
     readonly defaultUrl?: string | undefined;
   }) {
-    return Layer.effect(RelayRoute, makeRelayRoute(options));
+    return Layer.effectContext(makeRelayRoute(options));
   }
 }
 
@@ -252,6 +211,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
   readonly root: string;
   readonly hostInfo: HostInfo;
   readonly links?: LinkTiming | undefined;
+  readonly webAppFetch?: Fetch | undefined;
   readonly defaultUrl?: string | undefined;
 }) {
   const store = yield* LinkedDevices;
@@ -281,18 +241,11 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
   const devicesChanged = () => deviceListeners.forEach((listener) => listener());
 
   const withPresence = (devices: ReadonlyArray<LinkedDevice>) =>
-    devices.map(
-      ({ id, name, relayAddress, noiseKey, createdAt, lastUsedAt, unlinkedAt }) =>
-        new LinkedDevice({
-          id,
-          name,
-          relayAddress,
-          noiseKey,
-          createdAt,
-          lastUsedAt,
-          unlinkedAt,
-          connectedSince: connected.get(id)?.since ?? null,
-        })
+    [...devices, ...store.webApp.list()].map(
+      (device) =>
+        new LinkedDevice(
+          Struct.assign(device, { connectedSince: connected.get(device.id)?.since ?? null })
+        )
     );
 
   const list = Effect.map(Effect.orDie(store.list), withPresence);
@@ -389,6 +342,41 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       );
     });
 
+  const wake: RelayRoute["Service"]["wake"] = ({ device, registration }, message) =>
+    Effect.gen(function* () {
+      const outcome = yield* wakePeer(device.relayAddress, registration, message);
+
+      // APNs no longer knows the token; a registration made since then stays (RV4).
+      if (outcome === "unregistered")
+        yield* store
+          .clearPush(device.id, registration)
+          .pipe(Effect.ignore, Effect.andThen(Effect.sync(pushChanged)));
+
+      return outcome;
+    });
+
+  const serveDevice = (session: DeviceSession, device: LinkedDevice) => {
+    connected.set(device.id, { session, since: new Date().toISOString() });
+    devicesChanged();
+    runFork(connections.serve(session, device));
+  };
+
+  const web = yield* WebAppAccess.build({
+    host: options.hostInfo,
+    store: store.webApp,
+    keys,
+    relayUrl,
+    request: options.webAppFetch,
+    enabled: () => setting.enabled,
+    connected: () => link?.connected ?? false,
+    serve: serveDevice,
+    changed: devicesChanged,
+    peersChanged: () => link?.peersChanged(),
+    push: (message) => {
+      for (const target of store.pushTargets()) runFork(wake(target, message));
+    },
+  });
+
   // The socket runs while either route is on; each route lists and admits only its own peers.
   const wanted = () => setting.enabled || gateway?.current() != null;
 
@@ -404,7 +392,10 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
   const peers = (): ReadonlyArray<RelayAddress> => {
     const link = gateway?.current();
 
-    return [...new Set([...routePeers(), ...(link == null ? [] : [link.relayAddress])])];
+    const base = [...routePeers(), ...(link == null ? [] : [link.relayAddress])];
+    // Web App peers must not push existing routes over the relay’s peer limit.
+
+    return [...new Set([...base, ...(setting.enabled ? web.browsers.peers() : [])])].slice(0, 64);
   };
 
   const log = (message: string) => runFork(Effect.logInfo(`relay route: ${message}`));
@@ -474,6 +465,9 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       .find((candidate) => candidate.noiseKey === noiseKey && candidate.relayAddress === source);
 
     if (device !== undefined) return { kind: "device", deviceId: device.id };
+    const browser = web.admit(source, noiseKey, payload);
+
+    if (browser !== null) return browser;
     const guestId = guests?.admit(source, noiseKey, payload) ?? null;
 
     return guestId === null ? null : { kind: "guest", guestId };
@@ -488,17 +482,13 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       return;
     }
 
-    connected.set(device.id, { session, since: new Date().toISOString() });
-    runFork(
-      Effect.ignore(store.touch(device.id)).pipe(
-        Effect.tap(() => Effect.sync(devicesChanged)),
-        Effect.andThen(connections.serve(session, device))
-      )
-    );
+    runFork(Effect.ignore(store.touch(device.id)));
+    serveDevice(session, device);
   };
 
   const ended = (session: DeviceSession) => {
     guests?.ended(session);
+    web.browsers.ended(session);
 
     for (const [id, open] of connected)
       if (open.session === session) {
@@ -597,7 +587,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       link?.peersChanged();
     }).pipe((effect) => linkLock.withPermit(effect));
 
-  return RelayRoute.of({
+  const route = RelayRoute.of({
     status,
     linkInfo: Effect.map(keys, (loaded) => ({
       address: loaded.address,
@@ -609,6 +599,7 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       url === undefined || isRelayUrl(url)
         ? save({ enabled: true, url: url === undefined ? setting.url : stored(url) }).pipe(
             Effect.andThen(start),
+            Effect.andThen(web.relayChanged),
             Effect.andThen(status)
           )
         : Effect.fail(invalidUrl()),
@@ -616,11 +607,13 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       url === null || isRelayUrl(url)
         ? save({ enabled: setting.enabled, url: stored(url) }).pipe(
             Effect.andThen(start),
+            Effect.andThen(web.relayChanged),
             Effect.andThen(status)
           )
         : Effect.fail(invalidUrl()),
     disable: save({ enabled: false, url: setting.url }).pipe(
       Effect.andThen(start),
+      Effect.andThen(web.relayChanged),
       Effect.andThen(status)
     ),
     startLink: Effect.gen(function* () {
@@ -708,6 +701,9 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       { bufferSize: 1, strategy: "sliding" }
     ).pipe(Stream.mapEffect(() => list)),
     unlink: Effect.fn("RelayRoute.unlink")(function* (id: LinkedDeviceId) {
+      const browser = web.browsers.unlink(id);
+
+      if (browser !== null) return browser;
       const device = yield* Effect.orDie(store.unlink(id));
 
       if (device === null) return yield* new NotFound({ what: "linked device", id });
@@ -720,6 +716,9 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       return device;
     }, Effect.uninterruptible),
     unlinkSelf: Effect.fn("RelayRoute.unlinkSelf")(function* (id: LinkedDeviceId) {
+      const browser = web.browsers.unlink(id);
+
+      if (browser !== null) return browser;
       const device = yield* Effect.orDie(store.unlink(id));
 
       if (device === null) return yield* new NotFound({ what: "linked device", id });
@@ -798,17 +797,8 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       return () => pushListeners.delete(listener);
     },
     wakePeer,
-    wake: ({ device, registration }, message) =>
-      Effect.gen(function* () {
-        const outcome = yield* wakePeer(device.relayAddress, registration, message);
-
-        // APNs no longer knows the token; a registration made since then stays (RV4).
-        if (outcome === "unregistered")
-          yield* store
-            .clearPush(device.id, registration)
-            .pipe(Effect.ignore, Effect.andThen(Effect.sync(pushChanged)));
-
-        return outcome;
-      }),
+    wake,
   });
+
+  return Context.make(RelayRoute, route).pipe(Context.add(WebAppAccess, web));
 });

@@ -20,6 +20,24 @@ export interface SessionSink {
 
 export class DeviceSession implements ByteTransport {
   private closed = false;
+  private deadline = Infinity;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** A Web App statement expires even if a sleeping Host resumes before its timer runs. */
+  extendUntil(deadline: number): void {
+    if (this.closed) return;
+    clearTimeout(this.timer);
+    this.deadline = deadline;
+    const expireStatement = () => this.end();
+    this.timer = setTimeout(expireStatement, Math.max(0, deadline - Date.now()));
+  }
+
+  private live(): boolean {
+    if (this.deadline !== Infinity && Date.now() >= this.deadline) this.end();
+
+    return !this.closed;
+  }
+
   private queuedBytes = 0;
   private readonly queue = Effect.runSync(Queue.unbounded<Uint8Array, Cause.Done>());
 
@@ -48,7 +66,7 @@ export class DeviceSession implements ByteTransport {
 
   /** Opens a data record from the device; a record that fails ends the session (ADR 0083). */
   receive(record: Uint8Array): void {
-    if (this.closed) return;
+    if (!this.live()) return;
     let plaintext: Uint8Array;
 
     try {
@@ -72,7 +90,7 @@ export class DeviceSession implements ByteTransport {
 
   readonly write = (bytes: Uint8Array): Effect.Effect<void, TransportError> =>
     Effect.suspend(() => {
-      if (this.closed)
+      if (!this.live())
         return Effect.fail(new TransportError({ message: "the Linked Device's session ended" }));
       let records: ReadonlyArray<Uint8Array>;
 
@@ -98,6 +116,7 @@ export class DeviceSession implements ByteTransport {
   end(): void {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.timer);
     Queue.endUnsafe(this.queue);
     this.sink.ended(this);
   }

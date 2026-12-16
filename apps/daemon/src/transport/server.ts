@@ -68,6 +68,7 @@ import {
 import { shareGateFor } from "../shares/gate.ts";
 import { RemoteAgentRoute } from "../remoteAgents/route.ts";
 import type { Fetch } from "../shares/jwks.ts";
+import type { WebAppAccess } from "../linkedDevices/webApp/index.ts";
 import { Shares, type SharesOptions } from "../shares/service.ts";
 import type { ShareNotifications } from "../shares/notifications.ts";
 import { lazyShares } from "./lazyShares.ts";
@@ -146,6 +147,8 @@ export interface ServeOptions<ROut, E, RIn> {
   readonly remoteAgents?: { readonly fetch?: Fetch; readonly now?: () => number } | undefined;
   /** For tests: link lifetime and a hold on link completion (`RelayRoute`). */
   readonly relayLinks?: LinkTiming | undefined;
+  /** For tests: the Account Server's HTTP boundary for Web App access. */
+  readonly webAppFetch?: Fetch | undefined;
   /** The relay a Host without one stored dials; Polaris Cloud's. Tests give a local relay. */
   readonly relayDefaultUrl?: string | undefined;
   /** For tests: a shorter presence lease (`HostPresence`). */
@@ -225,6 +228,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
       | LanguageConnectionLifetime
       | ConnectionActor
       | RelayRoute
+      | WebAppAccess
       | LinkedDevices
       | HostSecrets
       | DeviceConnections
@@ -346,6 +350,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
             root,
             hostInfo,
             links: options.relayLinks,
+            webAppFetch: options.webAppFetch,
             defaultUrl: options.relayDefaultUrl,
           })
         ),

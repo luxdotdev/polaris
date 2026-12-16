@@ -1,0 +1,155 @@
+import {
+  type HostInfo,
+  PROTOCOL_VERSION,
+  type SignedWebAppHostRegistration,
+  WEB_APP_MAX_BROWSERS,
+  type WebAppAccount,
+  WebAppHostFeed,
+  WebAppHostRegistration,
+  webAppHostRegistrationMessage,
+} from "@polaris/protocol";
+import { toBase64Url } from "@polaris/protocol/relay";
+import { Redacted, Schema } from "effect";
+import { fromIssuer, readCapped } from "../../shares/body.ts";
+import type { Fetch } from "../../shares/jwks.ts";
+import type { HostRelayKeys } from "../keys.ts";
+
+const encode = Schema.encodeSync(Schema.fromJsonString(WebAppHostRegistration));
+
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(WebAppHostFeed));
+
+const MAX_FEED_BYTES = 128 * 1024;
+
+const WAIT_SECONDS = 60;
+
+export const signRegistration = async (
+  account: Pick<WebAppAccount, "issuer" | "personId">,
+  host: HostInfo,
+  relayUrl: string,
+  keys: HostRelayKeys
+): Promise<SignedWebAppHostRegistration> => {
+  const { signEd25519 } = await import("@polaris/protocol/relay/party");
+
+  const registration = encode({
+    v: 1,
+    hostId: host.hostId,
+    name: host.hostname.slice(0, 100),
+    relayUrl,
+    relayAddress: keys.address,
+    noiseKey: toBase64Url(keys.noise.publicKey),
+    issuer: account.issuer,
+    personId: account.personId,
+    protocolVersion: PROTOCOL_VERSION,
+    daemonVersion: host.daemonVersion,
+    issuedAt: new Date().toISOString(),
+  });
+
+  return {
+    registration,
+    key: toBase64Url(keys.identity.publicKey),
+    sig: toBase64Url(signEd25519(keys.identity, webAppHostRegistrationMessage(registration))),
+  };
+};
+
+export interface Endpoint {
+  readonly issuer: string;
+  readonly hostId: string;
+  readonly capability: Redacted.Redacted<string>;
+  readonly request: Fetch;
+}
+
+const hostUrl = (endpoint: Endpoint) =>
+  `${endpoint.issuer}/v1/hosts/${encodeURIComponent(endpoint.hostId)}`;
+
+const auth = (endpoint: Endpoint) => `Capability ${Redacted.value(endpoint.capability)}`;
+
+// The Desktop App posts the initial registration. Only this Host's capability goes on later requests.
+export const updateListing = async (
+  endpoint: Endpoint,
+  signed: SignedWebAppHostRegistration | null,
+  signal?: AbortSignal
+) => {
+  const timeout = AbortSignal.timeout(10_000);
+
+  const response = await endpoint.request(hostUrl(endpoint), {
+    redirect: "error",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { Authorization: auth(endpoint), "Content-Type": "application/json" },
+    ...(signed === null ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify(signed) }),
+  });
+
+  await response.body?.cancel();
+
+  if (!fromIssuer(response, endpoint.issuer) || !response.ok)
+    throw new Error("Could not update the host listing");
+};
+
+const poll = async (endpoint: Endpoint, signal: AbortSignal, etag: string | null) => {
+  const headers = new Headers({ Authorization: auth(endpoint) });
+
+  if (etag !== null) headers.set("If-None-Match", etag);
+
+  const response = await endpoint.request(`${hostUrl(endpoint)}/browsers?wait=${WAIT_SECONDS}`, {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout((WAIT_SECONDS + 10) * 1000)]),
+  });
+
+  if (!fromIssuer(response, endpoint.issuer)) throw new Error("Unexpected account server");
+
+  if (response.status === 304 && etag !== null) return { etag, feed: null };
+
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    throw new Error("Could not list browsers");
+  }
+
+  const feed = decode(await readCapped(response, MAX_FEED_BYTES));
+
+  if (
+    feed.browsers.length > WEB_APP_MAX_BROWSERS ||
+    new Set(feed.passkeys.map((p) => p.passkeyId)).size !== feed.passkeys.length
+  )
+    throw new Error("Invalid account device list");
+
+  return { etag: response.headers.get("etag"), feed };
+};
+
+/** One outstanding request. The signal also fences a late answer after disable or a change of Account. */
+export const watchIssuer = (
+  endpoint: Endpoint,
+  signal: AbortSignal,
+  apply: (feed: WebAppHostFeed | null) => void
+) => {
+  let etag: string | null = null;
+  let backoff = 1000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const next = async () => {
+    const started = Date.now();
+
+    try {
+      const answer = await poll(endpoint, signal, etag);
+
+      if (signal.aborted) return;
+      apply(answer.feed);
+      etag = answer.etag;
+      backoff = 1000;
+      // A server that ignores wait or If-None-Match must not turn this into a busy loop.
+      timer = setTimeout(next, Math.max(0, 1000 - (Date.now() - started)));
+    } catch {
+      if (signal.aborted) return;
+      timer = setTimeout(next, backoff);
+      backoff = Math.min(60_000, backoff * 2);
+    }
+  };
+
+  signal.addEventListener(
+    "abort",
+    function cancelPoll() {
+      clearTimeout(timer);
+    },
+    { once: true }
+  );
+  void next();
+};
