@@ -35,7 +35,11 @@ Client power, once its Noise key is linked here (ADR 0083). The relay's contract
   or a new Worktree off the default base. The check names every field, so a new one fails
   typecheck until it is decided; a payload that doesn't decode as a Command is refused.
 - `devices.unlink` marks the device unlinked, sends `peers` without it and ends its session:
-  the Wire's input ends and the connection's finalizers run.
+  the Wire's input ends and the connection's finalizers run. A phone can target only a browser;
+  a browser cannot call it successfully, even on its own id.
+- `devices.unlinkSelf` takes its caller from the connection. For a browser, the Host blocks the
+  key immediately but keeps its relay address until the Wire writes that request's reply and
+  closes the session. A feed arriving during that write cannot withdraw the address.
 
 ## Presence
 

@@ -162,7 +162,7 @@ export const UnlinkDevice = Rpc.make("devices.unlink", {
 });
 
 /**
- * The calling Mobile App unlinks itself (Unlink on the phone, RX1-3): its key stops
+ * The calling Mobile App or Web App unlinks itself: its key stops
  * working here. NotFound on a connection that isn't a Linked Device's.
  */
 export const UnlinkSelf = Rpc.make("devices.unlinkSelf", {

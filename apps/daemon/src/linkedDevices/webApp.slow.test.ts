@@ -411,7 +411,7 @@ test("the Host ends the session whose statement lapses but keeps the browser tha
   );
 }, 60_000);
 
-test("only a linked phone can unlink a browser, cutting off the session and tombstoning its key", async () => {
+test("a phone can unlink a browser; a browser can unlink only itself and gets its reply before cutoff", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -459,9 +459,6 @@ test("only a linked phone can unlink a browser, cutting off the session and tomb
         }
 
         expect(
-          yield* outcome(web.client["devices.unlinkSelf"]().pipe(Effect.timeout("2 seconds")))
-        ).toBe("NotFound:linked device");
-        expect(
           (yield* desktop["devices.list"]()).filter((d) => d.unlinkedAt === null)
         ).toHaveLength(4);
         const removed = yield* mobile.client["devices.unlink"]({ id: browser.id });
@@ -477,6 +474,33 @@ test("only a linked phone can unlink a browser, cutting off the session and tomb
             .filter((d) => d.unlinkedAt === null)
             .map((d) => d.id)
         ).toEqual(listed.filter((d) => d.id !== browser.id).map((d) => d.id));
+
+        const signedOut = yield* web.client["devices.unlinkSelf"]().pipe(
+          Effect.timeout("2 seconds")
+        );
+
+        expect(signedOut).toMatchObject({
+          id: caller.id,
+          kind: "web-app",
+          noiseKey: caller.noiseKey,
+        });
+        expect(signedOut.unlinkedAt).not.toBeNull();
+
+        const after = yield* desktop["devices.watch"]().pipe(
+          Stream.filter((devices) =>
+            devices.some((d) => d.id === caller.id && d.connectedSince === null)
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("2 seconds")
+        );
+
+        expect(after.find((d) => d.id === caller.id)?.unlinkedAt).toBe(signedOut.unlinkedAt);
+        expect(after.filter((d) => d.unlinkedAt === null).map((d) => d.id)).toEqual([
+          own.id,
+          another.id,
+        ]);
+        expect(yield* web.open(bound.statement(secondBrowser))).toBeNull();
         yield* desktop["webAppAccess.disable"]();
       })
     )
