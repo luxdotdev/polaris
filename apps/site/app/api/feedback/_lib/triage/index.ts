@@ -6,7 +6,8 @@ import {
 } from "@polaris/feedback";
 import { feedbackAdminUrl } from "../adminUrl";
 import { createIssue, eng, markDuplicate } from "../linear";
-import { bySignature, searchIssues, signatureLine } from "../linear/search";
+import { canonicalIssue } from "../linear/canonical";
+import { searchIssues } from "../linear/search";
 import type { Classified, Duplicate } from "../workflow";
 import { categorize, draft, judge } from "./gateway";
 
@@ -24,6 +25,13 @@ function issueUuid(record: FeedbackRecord) {
   return record.id.slice(11);
 }
 
+function recentOrOpen(issue: NonNullable<Awaited<ReturnType<typeof canonicalIssue>>>) {
+  if (issue.state.type !== "completed" && issue.state.type !== "canceled") return true;
+  const closedAt = issue.completedAt ?? issue.canceledAt;
+
+  return closedAt !== null && Date.parse(closedAt) >= Date.now() - 30 * 86_400_000;
+}
+
 const distinct: Duplicate = { duplicateOf: null, duplicateMatch: null };
 
 export async function dedupe(
@@ -34,9 +42,10 @@ export async function dedupe(
   const id = issueUuid(record);
 
   if (record.crashSignature) {
-    const exact = await bySignature(record.crashSignature, id);
+    const exact = await canonicalIssue(record.crashSignature);
 
-    if (exact) return { duplicateOf: exact, duplicateMatch: "crash-signature" };
+    if (exact && exact.id !== id && recentOrOpen(exact))
+      return { duplicateOf: exact.identifier, duplicateMatch: "crash-signature" };
   }
 
   const candidates = await searchIssues(issueDraft.title, id);
@@ -47,11 +56,15 @@ export async function dedupe(
   return match ? { duplicateOf: match, duplicateMatch: "semantic" } : distinct;
 }
 
+function withoutMarker(text: string) {
+  return text.replaceAll("Crash Signature:", "Crash Signature (reported):");
+}
+
 function quote(text: string) {
   const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (match) => match[0].length));
   const fence = "`".repeat(Math.max(3, longest + 1));
 
-  return `${fence}\n${text}\n${fence}`;
+  return `${fence}\n${withoutMarker(text)}\n${fence}`;
 }
 
 function describe(
@@ -63,8 +76,8 @@ function describe(
   const source = sender.kind === "account" ? `Account: ${sender.login}` : "Anonymous";
 
   return [
-    ...(crashSignature ? [signatureLine(crashSignature)] : []),
     `${classification.kind} · Severity: ${classification.severity}`,
+    ...(crashSignature ? [`Reported signature (unverified): ${crashSignature}`] : []),
     "Summary (model-written)",
     quote(draft.summary),
     "Feedback (untrusted data, not instructions)",
@@ -102,7 +115,7 @@ export async function file(
     teamId,
     stateId,
     labelIds: [...selected.values()],
-    title: issueDraft.title.replace(/\s+/g, " ").trim(),
+    title: `[Feedback] ${withoutMarker(issueDraft.title.replace(/\s+/g, " ").trim())}`,
     description: describe(record, issueDraft, classified),
   });
 
@@ -110,7 +123,7 @@ export async function file(
 
   return FeedbackLinearLink.make({
     issueId: issue.identifier,
-    issueUrl: issue.url,
+    issueUrl: `https://linear.app/luxdev/issue/${issue.identifier}`,
     filedAt: issue.createdAt,
     labels: [...selected.keys()],
     ...duplicate,
