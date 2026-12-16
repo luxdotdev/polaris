@@ -237,7 +237,7 @@ call's output and finds the earlier ones a later call `replaces` (they collapse 
 
 A frame nested in the fragment (even inside a closed shadow root) loads `about:srcdoc`, which the
 policy refuses, so the card stops. `live.ts` caps live WebViews at three, the ones nearest the
-screen; the others keep their height without a WebView. Expand opens an `InstrumentSheet` (RN's
+screen; the others keep their height without a WebView. Expand opens a `FormSheet` (RN's
 `Modal` doesn't present here) with the frame at `mode: expanded`; the inline frame unmounts while
 it is open and reads the saved state when it closes.
 

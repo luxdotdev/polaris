@@ -42,11 +42,16 @@ export interface SheetRegistry {
   readonly dismissed: (id: string, generation: number) => void;
   /** The owner unmounted. */
   readonly remove: (id: string) => void;
+  /** A screen presenting the opening `generation` mounted; `dismissed` says it went. */
+  readonly shown: (id: string, generation: number) => void;
+  /** Whether a presented screen is on its way out: its sheet closed or opened again since. */
+  readonly leaving: () => boolean;
 }
 
 export const sheetRegistry = (): SheetRegistry => {
   const entries = new Map<string, SheetEntry>();
   const listeners = new Set<() => void>();
+  const screens = new Map<string, { readonly id: string; readonly generation: number }>();
   let generations = 0;
 
   const changed = () => listeners.forEach((listener) => listener());
@@ -84,8 +89,14 @@ export const sheetRegistry = (): SheetRegistry => {
     close,
     dismissed: (id, generation) => {
       const entry = entries.get(id);
+      const wasShown = screens.delete(`${id}:${generation}`);
 
-      if (entry === undefined || !entry.open || entry.generation !== generation) return;
+      if (entry === undefined || !entry.open || entry.generation !== generation) {
+        if (wasShown) changed();
+
+        return;
+      }
+
       close(id);
       entry.onClose();
     },
@@ -93,6 +104,15 @@ export const sheetRegistry = (): SheetRegistry => {
       close(id);
       entries.delete(id);
     },
+    shown: (id, generation) => {
+      screens.set(`${id}:${generation}`, { id, generation });
+    },
+    leaving: () =>
+      [...screens.values()].some(({ id, generation }) => {
+        const entry = entries.get(id);
+
+        return entry === undefined || !entry.open || entry.generation !== generation;
+      }),
   };
 };
 
@@ -104,6 +124,40 @@ export const SHEET_ROUTE = "sheet/[id]";
 
 export const sheetHref = (id: string, generation: number): string =>
   `/sheet/${encodeURIComponent(id)}?generation=${generation}`;
+
+/**
+ * Presents an opened sheet once no other sheet's screen is leaving (F5b): a sheet that takes
+ * another's place waits for that screen to go, so the native stack never holds both.
+ */
+export const presentSheet = (
+  registry: SheetRegistry,
+  id: string,
+  generation: number,
+  push: (href: string) => void,
+  defer: (run: () => void) => void = queueMicrotask
+): void => {
+  let done = false;
+  let unsubscribe = (): void => undefined;
+
+  const attempt = () => {
+    if (done) return;
+    const entry = registry.get(id);
+    const stale = entry === undefined || !entry.open || entry.generation !== generation;
+
+    if (!stale && registry.leaving()) return;
+    done = true;
+    unsubscribe();
+
+    if (!stale) push(sheetHref(id, generation));
+  };
+
+  // Deferred past the commit: a sibling closing in the same commit is seen as leaving.
+  defer(() => {
+    if (done) return;
+    unsubscribe = registry.subscribe(attempt);
+    attempt();
+  });
+};
 
 /** A sheet route's params: the id of the `FormSheet` it presents. */
 export const isSheetParams = Schema.is(Schema.Struct({ id: Schema.String }));
