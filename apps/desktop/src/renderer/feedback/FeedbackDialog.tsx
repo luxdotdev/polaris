@@ -86,7 +86,7 @@ const WhatsSent = ({
           {rows.map((row) => (
             <div key={row.label} className="contents">
               <dt className={`${MONO} text-text-subtle`}>{row.label}</dt>
-              <dd className={`${MONO} text-text-default min-w-0 truncate`}>{row.value}</dd>
+              <dd className={`${MONO} text-text-default min-w-0 break-words`}>{row.value}</dd>
             </div>
           ))}
         </dl>
