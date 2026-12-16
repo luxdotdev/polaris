@@ -11,6 +11,8 @@ import { themedStyles } from "../../theme/index.ts";
 import { age } from "../model/format.ts";
 import { type SessionRow, whereLine } from "../model/home.ts";
 import { type Reply, respond } from "../model/respond.ts";
+import { staleMark } from "../../review/ReviewTab/stale.ts";
+import { offlineLabel } from "./rowLook.ts";
 import { ApprovalActions, OpenToAnswer } from "./ApprovalActions.tsx";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
@@ -49,14 +51,14 @@ export const NeedsYouPage = ({ item, now, onOpen, onReply, menu }: NeedsYouPageP
         </Text>
       </View>
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.where} numberOfLines={1}>
-        {whereLine(item)}
+        {item.stale ? `${offlineLabel(null)} · ${whereLine(item)}` : whereLine(item)}
       </Text>
     </Pressable>
   );
 
   return (
-    <View style={[styles.page, item.stale ? styles.stale : null]}>
-      <View style={styles.mark}>
+    <View style={styles.page}>
+      <View style={[styles.mark, staleMark(item.stale)]}>
         <Celestial
           body={sessionCelestial(item.session.celestial)}
           harness={item.session.harness}
@@ -111,7 +113,6 @@ export const NeedsYouCard = ({ item, hostId, now, onOpen, menu }: NeedsYouCardPr
 
 const useStyles = themedStyles((colours) => ({
   page: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 2 },
-  stale: { opacity: 0.55 },
   mark: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   text: { flex: 1, minWidth: 0 },
   head: { gap: 2 },

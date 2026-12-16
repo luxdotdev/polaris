@@ -7,6 +7,7 @@ import { Match } from "effect";
 import { harnessColour } from "../../celestial/tones.ts";
 import type { MobileColours } from "../../theme/index.ts";
 import type { SessionRow } from "../model/home.ts";
+import { shortHostName } from "../model/format.ts";
 import { approvalDetail, askLine, hasUnreviewedTurns, quickQuestion } from "../model/lines.ts";
 
 /** `default` is a done row's state word: text-default, not a signal. */
@@ -57,8 +58,20 @@ const needsYouLine = (row: SessionRow, host: string | null): MetaLine => {
 
 const plain = (rest: string): MetaLine => ({ lead: null, rest });
 
+/** What a stale row says first, so truncation keeps it: "mac-studio offline", or "Host offline". */
+export const offlineLabel = (hostName: string | null): string =>
+  `${hostName === null ? "Host" : shortHostName(hostName)} offline`;
+
 /** The line under a row's title; `withHost` adds the Host when there are several. */
 export const metaLine = (row: SessionRow, withHost: boolean): MetaLine => {
+  const line = liveMetaLine(row, withHost);
+
+  return row.stale
+    ? { ...line, rest: join(offlineLabel(withHost ? row.hostName : null), line.rest) }
+    : line;
+};
+
+const liveMetaLine = (row: SessionRow, withHost: boolean): MetaLine => {
   const { session } = row;
   const host = withHost ? row.hostName : null;
   const turn = turnWord(row);

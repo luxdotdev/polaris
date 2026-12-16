@@ -88,6 +88,13 @@ describe("metaLine (MX-I)", () => {
     expect(metaLine(input, false)).toEqual(expected);
   });
 
+  test("a stale row leads its rest with the offline Host, named only with several Hosts", () => {
+    const stale = { ...row({ id: "s", state: "failed", lastError: "boom" }), stale: true };
+
+    expect(metaLine(stale, true).rest).toBe("mac-studio offline · boom · mac-studio");
+    expect(metaLine(stale, false).rest).toBe("Host offline · boom");
+  });
+
   test("never names the Harness; names the Host only when there are several", () => {
     const failed = row({ id: "s", state: "failed", lastError: "boom" });
 
