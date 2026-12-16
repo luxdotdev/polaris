@@ -21,6 +21,7 @@ const STATES = [
   FirstRun.Passkey({ account, leaving: false }),
   FirstRun.Passkey({ account, leaving: true }),
   FirstRun.AddPasskey({ account }),
+  FirstRun.BrowserLimit({ account }),
   FirstRun.Open({ session }),
 ];
 
@@ -65,6 +66,7 @@ describe("the Web App's first run", () => {
       const hasAccount =
         FirstRun.$is("Passkey")(state) ||
         FirstRun.$is("AddPasskey")(state) ||
+        FirstRun.$is("BrowserLimit")(state) ||
         FirstRun.$is("Open")(state);
 
       expect(lapsed._tag).toBe(hasAccount ? "Passkey" : "SignIn");
@@ -89,6 +91,13 @@ describe("the Web App's first run", () => {
     expect(open({ needs: "sign-in" })).toBe("SignIn");
     expect(open({ needs: "passkey", account })).toBe("Passkey");
     expect(open({ needs: "add-passkey", account })).toBe("AddPasskey");
+    expect(open({ needs: "browser-limit", account })).toBe("BrowserLimit");
+  });
+
+  test("a browser over the limit checks again after revoking one, not after a network retry", () => {
+    const full = FirstRun.BrowserLimit({ account });
+
+    expect(stepFirstRun(full, FirstRunEvent.Retry())).toEqual(FirstRun.Opening());
   });
 
   test("a refused sign-in comes back to the sign-in card, not to opening", () => {

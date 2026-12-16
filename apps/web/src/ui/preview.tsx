@@ -1,6 +1,6 @@
 /**
  * Dev-only preview scenes for screenshots (`#preview/sign-in`, `/passkey`, `/add-passkey`,
- * `/hosts`): the real screens and the real renderer, on synthetic data.
+ * `/browser-limit`, `/hosts`, `/no-hosts`): the real screens and the real renderer, on synthetic data.
  */
 import { createHostSource } from "../bridge/index.ts";
 import { createFakeCredentials } from "../fakeCredentials.ts";
@@ -63,10 +63,14 @@ export const previewOptions = (hash: string): StartOptions | null => {
       return { auth, initial: FirstRun.Passkey({ account: ACCOUNT, leaving: false }) };
     case "add-passkey":
       return { auth, initial: FirstRun.AddPasskey({ account: ACCOUNT }) };
+    case "browser-limit":
+      return { auth, initial: FirstRun.BrowserLimit({ account: ACCOUNT }) };
     case "unsupported":
       return { auth, initial: FirstRun.Unreachable({ reason: "unsupported" }) };
     case "hosts":
       return { auth, initial: FirstRun.Open({ session: session() }), previewRows: PREVIEW_ROWS };
+    case "no-hosts":
+      return { auth, initial: FirstRun.Open({ session: session() }), previewRows: [] };
     default:
       return null;
   }

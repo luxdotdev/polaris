@@ -395,8 +395,12 @@ export const openRelayHostConnection = (
 
         const support = webAppHostSupport(hello);
 
-        if (!Predicate.isTagged(support, "Supported"))
+        if (!Predicate.isTagged(support, "Supported")) {
+          // Your hosts shows its real Daemon version; the Host stays Needs Attention.
+          if (hello.host.hostId === descriptor.hostId) host = hello.host;
+
           return yield* mismatch(hello.protocolVersion);
+        }
 
         const abort = new AbortController();
 

@@ -136,7 +136,7 @@ export const PasskeyCard = ({
   </Frame>
 );
 
-export interface AddPasskeyCardProps {
+export interface SettingsStepProps {
   readonly server: string;
   readonly settingsUrl: string;
   readonly account: WebAccount;
@@ -144,18 +144,17 @@ export interface AddPasskeyCardProps {
   readonly onSignOut: () => void;
 }
 
-export const AddPasskeyCard = ({
+/** A step finished in Account Settings, in another tab; Check again asks once more. */
+const SettingsStep = ({
   server,
   settingsUrl,
-  account,
   onCheckAgain,
   onSignOut,
-}: AddPasskeyCardProps) => (
+  title,
+  line,
+}: SettingsStepProps & { readonly title: string; readonly line: string }) => (
   <Frame foot={`Account Server · ${server}`}>
-    <Heading
-      title="Add a passkey first"
-      line={`Signed in as @${account.handle}. Hosts open only for an account with a passkey. Add one in Account Settings, then come back.`}
-    />
+    <Heading title={title} line={line} />
     <Button variant="primary" className={`${WIDE} mt-6`} asChild>
       <a href={settingsUrl} target="_blank" rel="noreferrer">
         Open Account Settings
@@ -180,6 +179,22 @@ export const AddPasskeyCard = ({
     </p>
     <Steps at={2} />
   </Frame>
+);
+
+export const AddPasskeyCard = (props: SettingsStepProps) => (
+  <SettingsStep
+    {...props}
+    title="Add a passkey first"
+    line={`Signed in as @${props.account.handle}. Hosts open only for an account with a passkey. Add one in Account Settings, then come back.`}
+  />
+);
+
+export const BrowserLimitCard = (props: SettingsStepProps) => (
+  <SettingsStep
+    {...props}
+    title="Revoke a browser first"
+    line={`Signed in as @${props.account.handle}. Your account already has the most browsers it can hold. Revoke one you no longer use in Account Settings, then check again.`}
+  />
 );
 
 export const OpeningCard = ({ server }: { readonly server: string }) => (

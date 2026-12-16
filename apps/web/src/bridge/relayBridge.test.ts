@@ -424,6 +424,9 @@ describe("Web App Relay bridge over real relay session code", () => {
         expect(view?.status.state).toBe("needs-attention");
         expect(view?.status.failure?.reason).toBe("protocol-mismatch");
         expect(view?.status.failure?.older).toBe("daemon");
+        // Your hosts names the version the Host said, without offering anything on it.
+        expect(view?.status.host?.daemonVersion).toBe("0.14.0");
+        expect(view?.status.capabilities).toEqual([]);
       } finally {
         await bridge.close();
         await fakeHost.close();

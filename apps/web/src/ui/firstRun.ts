@@ -24,6 +24,8 @@ export type FirstRun = Data.TaggedEnum<{
   };
   Passkey: { readonly account: WebAccount; readonly leaving: boolean };
   AddPasskey: { readonly account: WebAccount };
+  /** This browser would be one too many; Check again after revoking one in Account Settings. */
+  BrowserLimit: { readonly account: WebAccount };
   Open: { readonly session: WebSession };
 }>;
 
@@ -64,6 +66,8 @@ const gapState = (gap: WebAuthGap): FirstRun => {
       return FirstRun.Passkey({ account: gap.account, leaving: false });
     case "add-passkey":
       return FirstRun.AddPasskey({ account: gap.account });
+    case "browser-limit":
+      return FirstRun.BrowserLimit({ account: gap.account });
   }
 };
 
@@ -77,6 +81,7 @@ const accountOf = (state: FirstRun): WebAccount | null =>
     SignIn: () => null,
     Passkey: (s) => s.account,
     AddPasskey: (s) => s.account,
+    BrowserLimit: (s) => s.account,
     Open: (s) => s.session.account,
   });
 
@@ -97,7 +102,9 @@ export const stepFirstRun = (state: FirstRun, event: FirstRunEvent): FirstRun =>
     Opened: ({ result }) => whileOpening(state, () => opened(result)),
     OpenFailed: ({ reason }) => whileOpening(state, () => FirstRun.Unreachable({ reason })),
     Retry: () =>
-      FirstRun.$is("Unreachable")(state) || FirstRun.$is("AddPasskey")(state)
+      FirstRun.$is("Unreachable")(state) ||
+      FirstRun.$is("AddPasskey")(state) ||
+      FirstRun.$is("BrowserLimit")(state)
         ? FirstRun.Opening()
         : state,
     SignIn: ({ method }) =>
