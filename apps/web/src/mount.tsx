@@ -30,12 +30,12 @@ import {
   installKeyboard,
   installMouseButtons,
 } from "../../desktop/src/renderer/routes/keyboard.ts";
-import { createNavigation } from "../../desktop/src/renderer/routes/navigation.ts";
+import { createNavigation, type Navigation } from "../../desktop/src/renderer/routes/navigation.ts";
 import { onOpenPullEvent, onOpenReviewEvent } from "../../desktop/src/renderer/routes/review.ts";
 import { exposeSwitchTimes } from "../../desktop/src/renderer/routes/switchTimer.ts";
 import { shellCommands, shellContext } from "../../desktop/src/renderer/shell/commands.ts";
 import { workspaceCommands } from "../../desktop/src/renderer/shell/visibility.ts";
-import { connect } from "../../desktop/src/renderer/store/store.ts";
+import { type Connection, connect } from "../../desktop/src/renderer/store/store.ts";
 
 const safeStorage = (): Storage | null => {
   try {
@@ -46,6 +46,8 @@ const safeStorage = (): Storage | null => {
 };
 
 export interface MountedWebApp {
+  readonly connection: Connection;
+  readonly navigation: Navigation;
   readonly unmount: () => void;
 }
 
@@ -144,6 +146,8 @@ export const mountWebApp = (rootElement: HTMLElement, bridge: PolarisApi): Mount
   root.render(createElement(App, { value: { connection, navigation, commands }, onboarding }));
 
   return {
+    connection,
+    navigation,
     unmount: () => {
       root.unmount();
       stopKeyboard();
@@ -152,6 +156,7 @@ export const mountWebApp = (rootElement: HTMLElement, bridge: PolarisApi): Mount
       stopDevModes();
       stopSettings();
       unsubAppearance();
+      navigation.dispose();
       standInBridge(null);
     },
   };

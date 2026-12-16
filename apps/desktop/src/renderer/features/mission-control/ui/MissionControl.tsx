@@ -156,6 +156,8 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   const focused = rows.find((row) => row.id === focus.focusedId) ?? null;
 
   const open = (row: Row, review: boolean) => {
+    // A Desktop App only row runs nothing here: its preview says where it runs.
+    if (row.item.kind === "desktop-only") return;
     onClose();
     noteRecent(row.item.id, Date.now());
 

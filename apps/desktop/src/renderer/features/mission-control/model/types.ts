@@ -127,7 +127,21 @@ export interface DeadEndItem extends ItemBase {
   readonly query: string;
 }
 
-export type MissionItem = SessionItem | LeadItem | PlaceItem | ActionItem | DeadEndItem;
+export type DesktopOnlyFeature = "terminal" | "editor";
+
+/** A command this Client can't run, shown dimmed under `>` (the Web App, ENG-1705). */
+export interface DesktopOnlyItem extends ItemBase {
+  readonly kind: "desktop-only";
+  readonly feature: DesktopOnlyFeature;
+}
+
+export type MissionItem =
+  | SessionItem
+  | LeadItem
+  | PlaceItem
+  | ActionItem
+  | DeadEndItem
+  | DesktopOnlyItem;
 
 export type MissionItemKind = MissionItem["kind"];
 

@@ -50,6 +50,14 @@ const placeGlyph = (item: Extract<MissionItem, { kind: "place" }>) => {
 
 const GLYPH: Partial<Record<MissionItem["kind"], string>> = { action: ">", "dead-end": "+" };
 
+const DESKTOP_ONLY_GLYPH = { terminal: ">_", editor: "{}" } as const;
+
+const glyphOf = (item: MissionItem) => {
+  if (item.kind === "place") return placeGlyph(item);
+
+  return item.kind === "desktop-only" ? DESKTOP_ONLY_GLYPH[item.feature] : "";
+};
+
 const Mark = ({ item }: { readonly item: MissionItem }) => {
   if (item.kind === "session" || item.kind === "lead") {
     return (
@@ -57,7 +65,7 @@ const Mark = ({ item }: { readonly item: MissionItem }) => {
     );
   }
 
-  const glyph = GLYPH[item.kind] ?? (item.kind === "place" ? placeGlyph(item) : "");
+  const glyph = GLYPH[item.kind] ?? glyphOf(item);
 
   return (
     <span className="text-text-subtle flex size-4 shrink-0 items-center justify-center font-mono text-[12px] leading-4">
@@ -151,7 +159,11 @@ const RowView = ({ row, focused, number, query, now, onHover, onOpen }: RowProps
       )}
       <span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
         <span
-          className={cn("text-body truncate", focused ? "text-text-strong" : "text-text-default")}
+          className={cn(
+            "text-body truncate",
+            focused ? "text-text-strong" : "text-text-default",
+            item.kind === "desktop-only" && "opacity-(--opacity-dimmed)"
+          )}
         >
           <Title text={title} query={query} />
         </span>

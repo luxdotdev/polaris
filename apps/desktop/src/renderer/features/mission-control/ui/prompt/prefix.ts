@@ -2,6 +2,7 @@
  * Prefixes (DESIGN.md, Mission Control: Footer): a first character that narrows the prompt to
  * one kind and becomes an inverse chip. `@` hosts, `#` workspaces, `>` commands, `?` all keys.
  */
+import { desktopOnlyItems } from "../../model/desktopOnly.ts";
 import { itemScore } from "../../model/ranking.ts";
 import type { ActionItem, MissionItem, PlaceItem } from "../../model/types.ts";
 import { HOST_PLACE, WORKSPACE_PLACE } from "../items.ts";
@@ -90,7 +91,7 @@ export const scopedResults = (
     case "workspace":
       return ranked(items.filter(isWorkspace), text);
     case "commands":
-      return [commandsAction(text)];
+      return [commandsAction(text), ...desktopOnlyItems(text)];
     case "keys":
       return [];
   }

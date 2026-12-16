@@ -3,6 +3,7 @@
  * in place, the Lead preview, or one Task's Claim with Approve / Send back / Open in Review.
  */
 import type { MissionItem, NeedsYouWorker } from "../model/types.ts";
+import { DesktopOnlyPreviewPane } from "./preview/desktopOnly.tsx";
 import { LeadPreviewPane } from "./preview/lead.tsx";
 import { SessionPreviewPane } from "./preview/session.tsx";
 import { TaskPreviewPane, type TaskTarget } from "./preview/task.tsx";
@@ -48,6 +49,8 @@ export const Preview = (props: PreviewProps) => {
       />
     );
   }
+
+  if (item?.kind === "desktop-only") return <DesktopOnlyPreviewPane item={item} />;
 
   if (item?.kind === "session")
     return <SessionPreviewPane key={item.id} item={item} onClose={onClose} />;

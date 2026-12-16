@@ -1,18 +1,16 @@
 /**
- * Entry point for `@polaris/web`: creates a Relay bridge with injected credentials (currently a
- * dev fake until W2 supplies the real OIDC/BFF + WebCrypto credentials) and mounts the renderer.
+ * Entry point for `@polaris/web`: the first run (sign-in, the passkey step, Your hosts), then the
+ * Desktop App's renderer over the Relay. The Account Server is a dev fake until W2's client lands.
  */
 import "./styles.css";
-import { createHostSource, createRelayBridge } from "./bridge/index.ts";
-import { createFakeCredentials } from "./fakeCredentials.ts";
-import { mountWebApp } from "./mount.tsx";
+import { createFakeAuth } from "./ui/fakeAuth.ts";
+import { previewOptions } from "./ui/preview.tsx";
+import { startWebApp } from "./ui/start.tsx";
 
 const root = document.getElementById("root");
 
 if (root !== null) {
-  const hosts = createHostSource();
-  const credentials = createFakeCredentials();
-  const bridge = createRelayBridge({ credentials, hosts });
+  const preview = import.meta.env.DEV ? previewOptions(location.hash) : null;
 
-  mountWebApp(root, bridge);
+  startWebApp(root, preview ?? { auth: createFakeAuth() });
 }

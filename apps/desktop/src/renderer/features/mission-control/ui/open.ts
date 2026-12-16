@@ -101,5 +101,8 @@ export const openItem = (item: MissionItem, review: boolean, context: OpenContex
       return;
     case "dead-end":
       if (item.action === "new-session") actions.startNewSession();
+
+      return;
+    case "desktop-only":
   }
 };
