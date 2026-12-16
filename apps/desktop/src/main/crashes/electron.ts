@@ -1,6 +1,5 @@
 /** The crash prompt in the running app (ADR 0145, ENG-1674): its state file, consent and windows. */
 import { app, BrowserWindow } from "electron";
-import { Effect } from "effect";
 import { type AppEvent, CHANNELS } from "../../shared/api.ts";
 import type { RendererCrash } from "../../shared/crash.ts";
 import { LOCAL_HOST_KEY } from "../hosts.ts";
@@ -44,16 +43,3 @@ export const startCrashPrompts = (settings: () => Settings, dev: boolean): AppCr
     },
   };
 };
-
-/** What the `crashPrompt.*` requests read; absent in tests that don't build it. */
-export interface CrashPromptsContext {
-  readonly crashPrompts?: Pick<CrashPrompts, "optOut">;
-}
-
-export const crashPromptHandlers = (ctx: CrashPromptsContext) => ({
-  "crashPrompt.optOut": () =>
-    Effect.as(
-      Effect.sync(() => ctx.crashPrompts?.optOut()),
-      null
-    ),
-});
