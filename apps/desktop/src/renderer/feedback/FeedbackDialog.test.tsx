@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { PolarisApi } from "../../shared/api.ts";
 import type { FeedbackContextView } from "../../shared/feedbackContract.ts";
 import { standInBridge } from "../features/bridge.ts";
-import { FeedbackDialog } from "./FeedbackDialog.tsx";
+import { FeedbackDialog, sentMessage } from "./FeedbackDialog.tsx";
 import { clearFeedback, feedbackStore, openFeedback } from "./store.ts";
 
 afterEach(() => {
@@ -25,6 +25,7 @@ const signedIn: FeedbackContextView = {
     performanceClass: "high",
   },
   account: { label: "sam@example.dev" },
+  diagnosticsFit: true,
 };
 
 type Answer =
@@ -66,7 +67,10 @@ const type = (text: string) =>
   fireEvent.change(screen.getByLabelText("Feedback"), { target: { value: text } });
 
 test("What's sent follows the choices as they change", async () => {
-  bridge(signedIn, () => ({ ok: true, value: { id: "x", replyTo: null } }));
+  bridge(signedIn, () => ({
+    ok: true,
+    value: { id: "x", replyTo: null, diagnosticsMissing: null },
+  }));
   await mount();
   type("Diffs jump.");
 
@@ -86,7 +90,10 @@ test("What's sent follows the choices as they change", async () => {
 });
 
 test("signed out, it says it is sent anonymously and offers no choice", async () => {
-  bridge({ ...signedIn, account: null }, () => ({ ok: true, value: { id: "x", replyTo: null } }));
+  bridge({ ...signedIn, account: null }, () => ({
+    ok: true,
+    value: { id: "x", replyTo: null, diagnosticsMissing: null },
+  }));
   await mount();
 
   expect(screen.getByText("Sent anonymously; sign in to get a reply")).not.toBeNull();
@@ -117,7 +124,7 @@ test("a failed send keeps the text, says why, and Send becomes Try again", async
 test("⌘↵ sends what was written with the crash it opened from, then clears it", async () => {
   const sent = bridge(signedIn, () => ({
     ok: true,
-    value: { id: "x", replyTo: "sam@example.dev" },
+    value: { id: "x", replyTo: "sam@example.dev", diagnosticsMissing: null },
   }));
 
   act(() =>
@@ -146,9 +153,39 @@ test("⌘↵ sends what was written with the crash it opened from, then clears i
 });
 
 test("Send is disabled while there's nothing written", async () => {
-  bridge(signedIn, () => ({ ok: true, value: { id: "x", replyTo: null } }));
+  bridge(signedIn, () => ({
+    ok: true,
+    value: { id: "x", replyTo: null, diagnosticsMissing: null },
+  }));
   await mount();
   type("   ");
 
   expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
+});
+
+test("a send whose diagnostics couldn't go says so in the sent toast", () => {
+  expect(
+    sentMessage({
+      id: "x",
+      replyTo: "sam@example.dev",
+      diagnosticsMissing: "polaris.lux.dev answered 503",
+    })
+  ).toBe(
+    "If we need more, we'll write to sam@example.dev. Diagnostics weren't attached: polaris.lux.dev answered 503."
+  );
+  expect(sentMessage({ id: "x", replyTo: null, diagnosticsMissing: null })).toBeUndefined();
+});
+
+test("ticking diagnostics too large to send says they won't be attached", async () => {
+  bridge({ ...signedIn, diagnosticsFit: false }, () => ({
+    ok: true,
+    value: { id: "x", replyTo: null, diagnosticsMissing: null },
+  }));
+  await mount();
+  type("Slow.");
+  act(() => {
+    fireEvent.click(screen.getByLabelText(/Include diagnostics/));
+  });
+
+  expect(sentRows().diagnostics).toBe("not attached: over 2 MB");
 });

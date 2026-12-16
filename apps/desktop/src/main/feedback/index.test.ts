@@ -7,11 +7,17 @@ import {
   type DiagnosticsBundle,
   FEEDBACK_SCHEMA_VERSION,
   FeedbackRateLimitedError,
+  FEEDBACK_MAX_DIAGNOSTICS_BYTES,
+  FeedbackProofOfWork,
   FeedbackUnavailableError,
+  DiagnosticsBundleId,
+  decodeDiagnosticsBundle,
+  solveDiagnosticsBundleProofOfWork,
   solveFeedbackProofOfWork,
+  verifyDiagnosticsBundleProofOfWork,
   verifyFeedbackProofOfWork,
 } from "@polaris/feedback";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 import {
   type FeedbackContextView,
   type FeedbackDraft,
@@ -34,6 +40,7 @@ const VIEW: FeedbackContextView = {
     performanceClass: "high",
   },
   account: { label: "sam@example.dev" },
+  diagnosticsFit: true,
 };
 
 const BUNDLE: DiagnosticsBundle = {
@@ -98,6 +105,7 @@ const harness = (
     bundlesRead: () => bundlesRead,
     run: (draft: FeedbackDraft) => Effect.runPromiseExit(submit(draft)),
     error: (draft: FeedbackDraft) => Effect.runPromise(Effect.flip(submit(draft))),
+    sent_: (draft: FeedbackDraft) => Effect.runPromise(submit(draft)),
   };
 };
 
@@ -252,5 +260,91 @@ describe("failures", () => {
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(h.sent).toHaveLength(0);
+  });
+});
+
+describe("the server's checks", () => {
+  const decodeProof = Schema.decodeUnknownSync(Schema.fromJsonString(FeedbackProofOfWork), {
+    onExcessProperty: "error",
+  });
+
+  // Mirrors apps/site/app/api/feedback/v1/_lib/parse.ts (parseBundle and parseFeedback).
+  test("an upload and a request built for real pass what the ingest route verifies", async () => {
+    const at = new Date();
+
+    const h = harness(undefined, {
+      now: () => at,
+      solve: (payload) => solveFeedbackProofOfWork(payload),
+      solveBundle: (ref) => solveDiagnosticsBundleProofOfWork(ref),
+    });
+
+    await h.sent_(draft({ includeDiagnostics: true }));
+    const [upload, posted] = h.sent;
+    const sha256Hex = createHash("sha256").update(upload!.body).digest("hex");
+    const bundleId = new URL(upload!.url).pathname.split("/").at(-1)!;
+
+    expect(bundleId).toBe(sha256Hex.slice(0, 32));
+    expect(JSON.stringify(JSON.parse(upload!.body))).toBe(upload!.body);
+    expect(decodeDiagnosticsBundle(JSON.parse(upload!.body))).toEqual(BUNDLE);
+
+    const ref = {
+      bundleId: DiagnosticsBundleId.make(bundleId),
+      sha256Hex,
+      byteLength: Buffer.byteLength(upload!.body),
+    };
+
+    expect(
+      verifyDiagnosticsBundleProofOfWork(ref, decodeProof(upload!.headers["feedback-proof"]))
+    ).toBe(true);
+
+    const request = decodeFeedbackRequestJson(posted!.body);
+
+    expect(request.diagnostics).toMatchObject(ref);
+    expect(verifyFeedbackProofOfWork(request)).toBe(true);
+    expect(Date.parse(request.submittedAt)).toBe(at.getTime());
+  });
+});
+
+describe("diagnostics that can't be attached", () => {
+  const huge: DiagnosticsBundle = {
+    ...BUNDLE,
+    logTail: Array.from({ length: 500 }, () => "\u0001".repeat(800)),
+  };
+
+  test("over 2 MB, it's left out, the Feedback still goes, and the dialog said so", async () => {
+    expect(new TextEncoder().encode(JSON.stringify(huge)).byteLength).toBeGreaterThan(
+      FEEDBACK_MAX_DIAGNOSTICS_BYTES
+    );
+    const h = harness(undefined, { diagnostics: () => huge });
+
+    const sent = await h.sent_(draft({ includeDiagnostics: true }));
+
+    expect(h.sent).toHaveLength(1);
+    expect(requestOf(h).diagnostics).toBeUndefined();
+    expect(sent.diagnosticsMissing).toBe("over 2 MB");
+
+    const preview = whatsSent(
+      previewSource(draft({ includeDiagnostics: true }), { ...VIEW, diagnosticsFit: false }),
+      VIEW.account
+    );
+
+    expect(preview.find((r) => r.label === "diagnostics")?.value).toBe("not attached: over 2 MB");
+  });
+
+  test("a failed upload still sends the Feedback, without diagnostics, and says why", async () => {
+    const h = harness((url) =>
+      url.includes("/diagnostics/")
+        ? new Response("busy", { status: 503 })
+        : Response.json({ id: "fb_0123456789" }, { status: 202 })
+    );
+
+    const sent = await h.sent_(draft({ includeDiagnostics: true }));
+
+    expect(h.sent).toHaveLength(2);
+    expect(requestOf(h).diagnostics).toBeUndefined();
+    expect(sent).toMatchObject({
+      id: "fb_0123456789",
+      diagnosticsMissing: "polaris.lux.dev answered 503",
+    });
   });
 });

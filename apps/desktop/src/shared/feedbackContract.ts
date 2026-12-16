@@ -23,6 +23,9 @@ export const FeedbackDraft = Schema.Struct({
 
 export type FeedbackDraft = typeof FeedbackDraft.Type;
 
+/** Why an over-cap diagnostics bundle is left out, in the dialog's and the toast's words. */
+export const DIAGNOSTICS_TOO_LARGE = "over 2 MB";
+
 export const FeedbackRequestInputs = {
   "feedback.context": Schema.Struct({}),
   "feedback.send": FeedbackDraft,
@@ -37,12 +40,16 @@ export interface FeedbackAccountView {
 export interface FeedbackContextView {
   readonly context: Omit<FeedbackContext, "view">;
   readonly account: FeedbackAccountView | null;
+  /** Whether the diagnostics bundle fits the 2 MB cap now; over it, it is left out. */
+  readonly diagnosticsFit: boolean;
 }
 
 /** Sent: the Feedback's id, and the Account a reply goes to (null when anonymous). */
 export interface FeedbackSent {
   readonly id: string;
   readonly replyTo: string | null;
+  /** Why ticked diagnostics weren't attached (too large, or the upload failed); null otherwise. */
+  readonly diagnosticsMissing: string | null;
 }
 
 export type FeedbackRequestOutputs = {
@@ -54,6 +61,8 @@ export type FeedbackRequestOutputs = {
 export type WhatsSentSource = Pick<FeedbackPowPayload, "text" | "context" | "crashSignature"> & {
   readonly sender: { readonly kind: "anonymous" | "account" };
   readonly diagnostics?: unknown;
+  /** Ticked, but left out: the reason the row gives. */
+  readonly diagnosticsLeftOut?: string;
 };
 
 export interface WhatsSentRow {
@@ -110,6 +119,9 @@ export const whatsSent = (
   if (payload.diagnostics !== undefined)
     rows.push({ label: "diagnostics", value: "recent logs and crash signatures, paths removed" });
 
+  if (payload.diagnosticsLeftOut !== undefined)
+    rows.push({ label: "diagnostics", value: `not attached: ${payload.diagnosticsLeftOut}` });
+
   rows.push({
     label: "account",
     value: payload.sender.kind === "account" && account !== null ? account.label : "anonymous",
@@ -129,5 +141,9 @@ export const previewSource = (draft: FeedbackDraft, view: FeedbackContextView): 
   const { crashSignature } = draft;
   const crashed = crashSignature === undefined ? preview : { ...preview, crashSignature };
 
-  return draft.includeDiagnostics ? { ...crashed, diagnostics: true } : crashed;
+  if (!draft.includeDiagnostics) return crashed;
+
+  return view.diagnosticsFit
+    ? { ...crashed, diagnostics: true }
+    : { ...crashed, diagnosticsLeftOut: DIAGNOSTICS_TOO_LARGE };
 };

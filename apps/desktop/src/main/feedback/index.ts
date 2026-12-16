@@ -25,15 +25,17 @@ import {
   type FeedbackSenderIdentity,
   FeedbackUnavailableError,
   decodeFeedbackRequest,
+  FEEDBACK_MAX_DIAGNOSTICS_BYTES,
+  solveDiagnosticsBundleProofOfWork,
   solveFeedbackProofOfWork,
 } from "@polaris/feedback";
-import { Effect, Option, Schema } from "effect";
-import type {
-  FeedbackAccountView,
-  FeedbackDraft,
-  FeedbackSent,
+import { Effect, Option, Predicate, Schema } from "effect";
+import {
+  DIAGNOSTICS_TOO_LARGE,
+  type FeedbackAccountView,
+  type FeedbackDraft,
+  type FeedbackSent,
 } from "../../shared/feedbackContract.ts";
-import { solveDiagnosticsBundleProofOfWork } from "./bundlePow.ts";
 
 /** The signed-in Account: what the dialog calls it, and a fresh statement to sign with. */
 export interface FeedbackAccount extends FeedbackAccountView {
@@ -95,6 +97,17 @@ const post = (
     catch: unreachable,
   });
 
+/** A development build may post to a local site (`POLARIS_DESKTOP_FEEDBACK_ORIGIN`); releases never. */
+export const feedbackOrigin = (development: boolean, env: NodeJS.ProcessEnv): string =>
+  (development ? env.POLARIS_DESKTOP_FEEDBACK_ORIGIN : undefined) ?? FEEDBACK_ORIGIN;
+
+const encodeBundle = (bundle: DiagnosticsBundle) =>
+  new TextEncoder().encode(JSON.stringify(bundle));
+
+/** Whether the bundle is under the 2 MB the server accepts. */
+export const bundleFits = (bundle: DiagnosticsBundle) =>
+  encodeBundle(bundle).byteLength <= FEEDBACK_MAX_DIAGNOSTICS_BYTES;
+
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 export const bundleRef = (bytes: Uint8Array, bundle: DiagnosticsBundle): DiagnosticsBundleRef => {
@@ -127,10 +140,14 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       catch: () => new FeedbackUnavailableError({ message: "Polaris couldn't sign you in" }),
     });
 
+  /** The uploaded bundle's ref, or why it wasn't attached; a failed upload never fails the send. */
   const uploadDiagnostics = (statement: string | null) =>
     Effect.gen(function* () {
       const bundle = deps.diagnostics();
-      const bytes = new TextEncoder().encode(JSON.stringify(bundle));
+      // The server keeps only bodies that equal `JSON.stringify` of what it parses.
+      const bytes = encodeBundle(bundle);
+
+      if (bytes.byteLength > FEEDBACK_MAX_DIAGNOSTICS_BYTES) return DIAGNOSTICS_TOO_LARGE;
       const ref = bundleRef(bytes, bundle);
 
       const pow = yield* Effect.tryPromise({
@@ -148,7 +165,7 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       if (!response.ok) return yield* Effect.promise(() => errorOf(response)).pipe(Effect.flip);
 
       return ref;
-    });
+    }).pipe(Effect.catch((error) => Effect.succeed(error.message)));
 
   /** `FeedbackSender`: posts one built request. */
   const sender: FeedbackSender = {
@@ -176,7 +193,8 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       const account = draft.anonymous ? null : deps.account();
       const sender_ = yield* signedAs(account);
       const statement = sender_.kind === "account" ? sender_.statement : null;
-      const diagnostics = draft.includeDiagnostics ? yield* uploadDiagnostics(statement) : null;
+      const upload = draft.includeDiagnostics ? yield* uploadDiagnostics(statement) : null;
+      const diagnostics = Predicate.isString(upload) ? null : upload;
 
       const base_: FeedbackPowPayload = {
         schemaVersion: FEEDBACK_SCHEMA_VERSION,
@@ -197,7 +215,11 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
 
       const accepted: FeedbackAccepted = yield* sender.send({ ...payload, pow });
 
-      return { id: accepted.id, replyTo: account?.label ?? null };
+      return {
+        id: accepted.id,
+        replyTo: account?.label ?? null,
+        diagnosticsMissing: Predicate.isString(upload) ? upload : null,
+      };
     });
 
   return { sender, submit };

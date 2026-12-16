@@ -146,6 +146,7 @@ describe("Windows and Linux keys", () => {
       "session.previous": "Ctrl+Page Up / Ctrl+Shift+Tab",
       "tab.closeOthers": "",
       "git.writeMessage": "Ctrl+Shift+G",
+      "feedback.open": "Ctrl+Shift+/",
     });
     expect(table("linux")).toEqual(table("windows"));
   });

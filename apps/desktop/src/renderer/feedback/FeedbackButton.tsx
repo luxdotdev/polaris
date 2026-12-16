@@ -12,10 +12,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@polaris/ui";
+import { formatChord, parseChord } from "../../shared/chord.ts";
+import { bindingOf } from "../../shared/keymap.ts";
 import { FeedbackDialog } from "./FeedbackDialog.tsx";
 import { closeFeedback, openFeedback, useFeedback } from "./store.ts";
 
-export const FEEDBACK_SHORTCUT = "⇧⌘/";
+/** The tooltip's chord, from the keymap so it follows a rebinding's default. */
+export const feedbackShortcut = () => {
+  const key = bindingOf("feedback.open")?.keys[0];
+
+  return key === undefined ? undefined : formatChord(parseChord(key));
+};
 
 export const FeedbackButton = ({ view }: { readonly view: FeedbackView }) => {
   const open = useFeedback((s) => s.open);
@@ -36,7 +43,7 @@ export const FeedbackButton = ({ view }: { readonly view: FeedbackView }) => {
             </button>
           </TooltipTrigger>
         </PopoverAnchor>
-        <TooltipContent shortcut={FEEDBACK_SHORTCUT}>Send feedback</TooltipContent>
+        <TooltipContent shortcut={feedbackShortcut()}>Send feedback</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" sideOffset={8} className="w-[420px] p-0">
         <FeedbackDialog view={view} onClose={closeFeedback} />

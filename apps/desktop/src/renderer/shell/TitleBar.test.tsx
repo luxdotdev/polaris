@@ -213,7 +213,7 @@ describe("Send feedback", () => {
     }
   );
 
-  test("⇧⌘/ opens the dialog", () => {
+  test("⌥⌘/ opens the dialog", () => {
     const { commands } = mount();
 
     act(() => {
@@ -221,8 +221,8 @@ describe("Send feedback", () => {
         code: "Slash",
         metaKey: true,
         ctrlKey: false,
-        altKey: false,
-        shiftKey: true,
+        altKey: true,
+        shiftKey: false,
         typing: false,
       });
     });

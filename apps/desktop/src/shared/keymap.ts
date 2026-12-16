@@ -521,7 +521,7 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
     id: "feedback.open",
     title: "Send feedback…",
     needsInput: true,
-    keys: ["CmdOrCtrl+Shift+/"],
+    keys: ["CmdOrCtrl+Alt+/"],
     menu: "Help",
     palette: SETTINGS(["feedback", "bug", "report", "idea"]),
   },
@@ -604,7 +604,7 @@ export const RESERVED: ReadonlyArray<string> = [
   "CmdOrCtrl+`",
   "CmdOrCtrl+R",
   "CmdOrCtrl+Alt+I",
-  // ⇧⌘/ (Help search) is Send feedback's, per DESIGN.md Feedback; Help stays a click away.
+  "CmdOrCtrl+Shift+/",
   "CmdOrCtrl+Shift+3",
   "CmdOrCtrl+Shift+4",
   "CmdOrCtrl+Shift+5",
@@ -658,6 +658,7 @@ export const PC_KEYS: Partial<Record<CommandId, ReadonlyArray<string>>> = {
   "session.previous": ["CmdOrCtrl+PageUp", "Ctrl+Shift+Tab"],
   "tab.closeOthers": [],
   "git.writeMessage": ["CmdOrCtrl+Shift+G"],
+  "feedback.open": ["CmdOrCtrl+Shift+/"],
 };
 
 /** The keymap with a platform's own keys; the views take ⌘1–⌘n by place in the switch. */

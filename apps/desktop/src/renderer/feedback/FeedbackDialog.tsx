@@ -2,6 +2,7 @@
  * The Feedback dialog (DESIGN.md, Feedback; Paper F2): one textarea, two choices, a live
  * "What's sent" and Send. A failed send keeps the text and says why; nothing is queued.
  */
+import { Predicate } from "effect";
 import { FEEDBACK_TEXT_MAX_LENGTH } from "@polaris/feedback/constants";
 import type { FeedbackView } from "@polaris/feedback/schema";
 import { Button, DisclosureChevron, Kbd, PixelCheckIcon, showToast } from "@polaris/ui";
@@ -9,6 +10,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "
 import {
   type FeedbackContextView,
   type FeedbackDraft,
+  type FeedbackSent,
   previewSource,
   whatsSent,
 } from "../../shared/feedbackContract.ts";
@@ -117,12 +119,23 @@ const Footer = ({ phase, send, empty }: { phase: Phase; send: () => void; empty:
   </footer>
 );
 
-const sentToast = (replyTo: string | null) =>
+export const sentMessage = (sent: FeedbackSent): string | undefined => {
+  const lines = [
+    sent.replyTo === null ? null : `If we need more, we'll write to ${sent.replyTo}.`,
+    sent.diagnosticsMissing === null
+      ? null
+      : `Diagnostics weren't attached: ${sent.diagnosticsMissing}.`,
+  ].filter(Predicate.isNotNull);
+
+  return lines.length === 0 ? undefined : lines.join(" ");
+};
+
+const sentToast = (sent: FeedbackSent) =>
   showToast({
     source: "starlight",
     icon: <PixelCheckIcon />,
     title: "Feedback sent. Thank you.",
-    message: replyTo === null ? undefined : `If we need more, we'll write to ${replyTo}.`,
+    message: sentMessage(sent),
   });
 
 const useContextView = () => {
@@ -171,7 +184,7 @@ export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNod
 
     if (!result.ok) return setPhase({ kind: "failed", reason: result.error.message });
     clearFeedback();
-    sentToast(result.value.replyTo);
+    sentToast(result.value);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {

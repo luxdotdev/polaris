@@ -17,7 +17,12 @@ import type { RequestInput } from "../../shared/contract.ts";
 import type { FeedbackContextView } from "../../shared/feedbackContract.ts";
 import { clientTelemetryBuild } from "../telemetry/consent.ts";
 import { diagnosticsBundle } from "../feedback/diagnostics.ts";
-import { createFeedbackSender, type FeedbackAccount } from "../feedback/index.ts";
+import {
+  bundleFits,
+  createFeedbackSender,
+  type FeedbackAccount,
+  feedbackOrigin,
+} from "../feedback/index.ts";
 import type { InternetFetch } from "../net.ts";
 import type { RequestContext } from "./requests.ts";
 
@@ -101,6 +106,7 @@ export const feedbackHandlers = (ctx: FeedbackIpcContext) => ({
     Effect.map(currentAccount, ({ record }): FeedbackContextView => ({
       context: contextOf(ctx),
       account: record === null ? null : { label: record.commitEmail || record.login },
+      diagnosticsFit: bundleFits(diagnosticsBundle(ctx.diagnostics ?? NO_LOGS)),
     })),
   "feedback.send": (draft: RequestInput<"feedback.send">) =>
     Effect.gen(function* () {
@@ -112,6 +118,7 @@ export const feedbackHandlers = (ctx: FeedbackIpcContext) => ({
         diagnostics: () => diagnosticsBundle(ctx.diagnostics ?? NO_LOGS),
         fetch: internet,
         development: ctx.developmentBuild,
+        origin: feedbackOrigin(ctx.developmentBuild, process.env),
       });
 
       return yield* submit(draft).pipe(Effect.mapError(feedbackFailure));

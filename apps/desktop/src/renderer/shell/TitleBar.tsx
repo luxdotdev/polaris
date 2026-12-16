@@ -31,7 +31,7 @@ const reachForModes = () => {
  * The title bar (DESIGN.md, Titlebar; Chrome redesign): on the ground with no fill. On macOS
  * the lockup after the traffic lights; on Windows the lockup as the app menu, with the native
  * caption buttons over the right end. Then the mode pill tabs (⌘1–6), the offline indicator,
- * Mission Control's field (K), Send feedback (⇧⌘/, every mode) and, outside Review, New session
+ * Mission Control's field (K), Send feedback (⌥⌘/, every mode) and, outside Review, New session
  * (⌘N) in Starlight. While Settings is open
  * no mode is selected; picking one leaves Settings for it. The switch holds the views Settings →
  * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
