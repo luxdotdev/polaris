@@ -39,10 +39,15 @@ const useWords = (
   device: DeviceSummary,
   hostLabels: ReadonlyArray<string>,
   reach: UnlinkReach,
-  now: number
+  now: number,
+  refresh: string
 ) => {
   const webApp = useWebAppHosts();
-  const login = useBoundLogin(device.kind === "app" ? [] : device.on.map((o) => o.hostKey));
+
+  const login = useBoundLogin(
+    device.kind === "app" ? [] : device.on.map((o) => o.hostKey),
+    refresh
+  );
 
   if (device.kind === "app")
     return {
@@ -73,6 +78,7 @@ export const DeviceRow = ({
   reach,
   onUnlink,
   onRetry,
+  refresh = "",
 }: {
   readonly device: DeviceSummary;
   /** The labels of the Hosts it is linked on, in `device.on`'s order. */
@@ -82,9 +88,11 @@ export const DeviceRow = ({
   readonly reach: UnlinkReach;
   readonly onUnlink: () => void;
   readonly onRetry: () => void;
+  /** Changes with its links and their Hosts' connections: the bound Account is read again. */
+  readonly refresh?: string;
 }) => {
   const held = busy ?? unlinkHeld(reach);
-  const words = useWords(device, hostLabels, reach, now);
+  const words = useWords(device, hostLabels, reach, now, refresh);
 
   return (
     <div data-testid="device-row" data-kind={device.kind}>

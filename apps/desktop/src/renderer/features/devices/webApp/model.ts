@@ -7,13 +7,15 @@ import { Predicate } from "effect";
 import type { LinkedDeviceView } from "../../../../shared/linkedDevicesContract.ts";
 import type { WebAppAnnouncementView } from "../../../../shared/webAppAccessContract.ts";
 import type { DeviceSummary, UnlinkReach } from "../model.ts";
-import { day, lastSeenLine, names } from "../model.ts";
+import { day, lastSeenLine, names, noAccessLine } from "../model.ts";
+
+export { noAccessLine };
 
 export const WEB_APP_CAPABILITY = "web-app-access";
 
-/** Said on a notice for Hosts where this app lacks user access, which Unlink and acknowledging need. */
-export const noAccessLine = (labels: ReadonlyArray<string>) =>
-  `This Desktop App needs user access on ${names(labels)} to unlink it or mark it seen. You can also unlink it from the Mobile App.`;
+/** Said on a notice while this app's user access on some Hosts hasn't answered yet. */
+export const checkingAccessLine = (labels: ReadonlyArray<string>) =>
+  `Checking this Desktop App's user access on ${names(labels)}.`;
 
 /** A refused Unlink, said on the notice it came from until a Client acknowledges it. */
 export const unlinkFailedLine = (
@@ -28,6 +30,8 @@ export const acknowledgeFailedLine = (labels: ReadonlyArray<string>) =>
 /** One Host's unacknowledged announcements and the login it is bound to, as the watcher last read them. */
 export interface HostWebApp {
   readonly label: string;
+  /** Whether its Daemon enrols desktop apps: then Unlink and acknowledging need user access. */
+  readonly enrols?: boolean;
   readonly announcements: ReadonlyArray<WebAppAnnouncementView>;
 }
 
@@ -171,13 +175,22 @@ export const browserKind = (login: string | undefined) =>
 export const BROWSER_REVOKE_HINT =
   "To keep it from signing in again, revoke it in Account Settings.";
 
-/** What Unlink does to a browser: now on its Hosts, and where to stop it signing in again. */
+/** What Unlink does to a browser: now on its Hosts, where it can't, and where to stop it signing in again. */
 export const browserUnlinkConsequence = (reach: UnlinkReach): string => {
-  const cut = `Unlinking cuts this browser off from ${names(reach.reaches)} now.`;
-  const again = BROWSER_REVOKE_HINT;
+  const parts = [`Unlinking cuts this browser off from ${names(reach.reaches)} now.`];
 
-  if (reach.unseen.length === 0) return `${cut} ${again}`;
-  const verb = reach.unseen.length === 1 ? "isn't" : "aren't";
+  if (reach.excluded.length > 0)
+    parts.push(
+      `It stays open on ${names(reach.excluded)}: this Desktop App needs user access there to unlink it. You can also unlink it from the Mobile App.`
+    );
 
-  return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App. ${again}`;
+  if (reach.unseen.length > 0) {
+    const verb = reach.unseen.length === 1 ? "isn't" : "aren't";
+
+    parts.push(
+      `${names(reach.unseen)} ${verb} connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App.`
+    );
+  }
+
+  return [...parts, BROWSER_REVOKE_HINT].join(" ");
 };

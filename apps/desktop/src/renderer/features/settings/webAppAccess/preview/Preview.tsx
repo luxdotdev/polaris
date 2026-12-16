@@ -24,7 +24,13 @@ import type { PolarisAccountView } from "../../../../../shared/accountsContract.
 import type { WebAppAccessView } from "../../../../../shared/webAppAccessContract.ts";
 import { DeviceRow } from "../../../devices/DeviceRow.tsx";
 import { devicesOf, type HostRelay, unlinkReachOf } from "../../../devices/model.ts";
-import { newBrowserBody, newBrowsersOf, newBrowserTitle } from "../../../devices/webApp/model.ts";
+import {
+  newBrowserBody,
+  newBrowsersOf,
+  newBrowserTitle,
+  noAccessLine,
+  unlinkFailedLine,
+} from "../../../devices/webApp/model.ts";
 import { setHostWebApp, webAppHosts } from "../../../devices/webApp/store.ts";
 import { webAppAccessRoutes } from "../machine.ts";
 import type { Phase } from "../model.ts";
@@ -231,7 +237,7 @@ const Devices = () => (
             hostLabels={d.on.map((o) => labelOf(o.hostKey))}
             now={NOW}
             busy={null}
-            reach={unlinkReachOf(HOSTS, d)}
+            reach={unlinkReachOf(HOSTS, d, (key) => (key === "build" ? "missing" : "held"))}
             onUnlink={noop}
             onRetry={noop}
           />
@@ -255,7 +261,14 @@ const Toast = () => {
       source: "starlight",
       icon: createElement(PixelSparkleIcon, { size: 16 }),
       title: newBrowserTitle(browser),
-      message: newBrowserBody(browser),
+      // As the watcher says it after build-box refused an Unlink, with Mac Studio still announcing.
+      message: [
+        unlinkFailedLine([{ label: "build-box", message: "relay away" }]),
+        noAccessLine(["Raspberry Pi 4"]),
+        newBrowserBody(browser),
+      ].join(" "),
+      wrapMessage: true,
+      keepOnAction: true,
       duration: Number.POSITIVE_INFINITY,
       action: { label: "Open devices", onAction: noop },
       secondaryAction: { label: "Unlink", emphasis: "secondary", onAction: noop },

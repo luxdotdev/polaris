@@ -75,18 +75,29 @@ const admitted = (id: string, device: LinkedDeviceView): WebAppAnnouncementView 
     ["device", device],
   ]) as WebAppAnnouncementView;
 
-const host = (key: string, label: string): HostView => {
+const host = (key: string, label: string, enrols = false): HostView => {
   const base = hostView(key);
+  const capabilities = ["linked-devices", "web-app-access"] as const;
 
   // SAFETY: the test names capabilities as the Daemon announces them.
   return {
     ...base,
     label,
-    status: { ...base.status, capabilities: ["linked-devices", "web-app-access"], epoch: 1 },
+    status: {
+      ...base.status,
+      capabilities: enrols ? [...capabilities, "user-access.enrolment" as const] : capabilities,
+      epoch: 1,
+    },
   };
 };
 
 const STUDIO = host("studio", "Mac Studio");
+
+/** Mac Studio on a Daemon that enrols desktop apps: acting there needs user access. */
+const ENROLLING = host("studio", "Mac Studio", true);
+
+const access = (standing: "held" | "none") =>
+  act(() => setUserAccess("studio", { standing, code: null, enrolled: [], requests: [] }));
 
 const BUILD = host("build", "build-box");
 
@@ -239,27 +250,107 @@ describe("a new Web App browser", () => {
     );
   });
 
-  test("without user access on its Host it offers no Unlink, acknowledges nothing and says why", async () => {
-    act(() =>
-      setUserAccess("studio", { standing: "none", code: null, enrolled: [], requests: [] })
-    );
-    watch([STUDIO]);
+  /** The live toast's message, under its title. */
+  const liveMessage = (title: string) =>
+    waitFor(() => {
+      const live = screen
+        .getAllByText(title)
+        .filter((t) => t.closest("[data-sonner-toast]")?.getAttribute("data-removed") !== "true");
+
+      expect(live).toHaveLength(1);
+
+      return live[0]?.nextElementSibling?.textContent ?? "";
+    });
+
+  /** Unlink buttons on toasts still up. */
+  const liveUnlinks = () =>
+    screen
+      .queryAllByRole("button", { name: "Unlink" })
+      .filter((b) => b.closest("[data-sonner-toast]")?.getAttribute("data-removed") !== "true");
+
+  const settled = () => act(async () => await new Promise((r) => setTimeout(r, 50)));
+
+  test("without user access on its Host it offers no Unlink, acknowledges nothing, says why and stays", async () => {
+    access("none");
+    watch([ENROLLING]);
     push("studio", [admitted("an-1", browser("d1"))]);
 
     expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
       "This Desktop App needs user access on Mac Studio to unlink it or mark it seen. You can also unlink it from the Mobile App."
     );
-    expect(
-      screen
-        .queryAllByRole("button", { name: "Unlink" })
-        .filter((b) => b.closest("[data-sonner-toast]")?.getAttribute("data-removed") !== "true")
-    ).toHaveLength(0);
+    expect(liveUnlinks()).toHaveLength(0);
 
     const open = await liveButton("Open devices");
     act(() => open.click());
-    await act(async () => await Promise.resolve());
+    await settled();
 
     expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
+    expect(await liveToast("Web App signed in: Safari, macOS")).toContain("needs user access");
+  });
+
+  test("user access not yet answered is not held: no Unlink or acknowledgement until it is", async () => {
+    watch([ENROLLING]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+
+    expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
+      "Checking this Desktop App's user access on Mac Studio."
+    );
+    expect(liveUnlinks()).toHaveLength(0);
+
+    const open = await liveButton("Open devices");
+    act(() => open.click());
+    await settled();
+    expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
+
+    access("held");
+
+    expect(await liveButton("Unlink")).toBeTruthy();
+    expect(await liveToast("Web App signed in: Safari, macOS")).not.toContain("Checking");
+  });
+
+  test("a refusal on one Host keeps the notice up, its reason first, after the other Host clears", async () => {
+    fake.answer("devices.unlink", ({ hostKey }) =>
+      hostKey === "build"
+        ? { ok: false, error: { code: "NotConnected", message: "away" } }
+        : { ok: true, value: browser("d1", { unlinkedAt: "2026-12-16T09:46:00" }) }
+    );
+    watch([STUDIO, BUILD]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+    push("build", [admitted("an-2", browser("d2"))]);
+
+    act(() => void liveButton("Unlink").then((b) => b.click()));
+    await waitFor(() => expect(fake.sent("webAppAccess.acknowledge")).toHaveLength(1));
+
+    // Mac Studio's acknowledgement lands: its feed clears while build-box still announces it.
+    push("studio", []);
+    await settled();
+
+    const text = await liveMessage("Web App signed in: Safari, macOS");
+
+    expect(text).toStartWith("Couldn't unlink it on build-box (away): it is still linked there.");
+    expect(text).toContain("@rvale can now open build-box from it.");
+    expect(await liveButton("Unlink")).toBeTruthy();
+  });
+
+  test("a refused acknowledgement keeps its toast up and replays don't hide the reason", async () => {
+    fake.answer("webAppAccess.acknowledge", () => ({
+      ok: false,
+      error: { code: "Failed", message: "busy" },
+    }));
+    watch([STUDIO]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+
+    act(() => void liveButton("Open devices").then((b) => b.click()));
+    await waitFor(async () =>
+      expect(await liveMessage("Web App signed in: Safari, macOS")).toStartWith(
+        "Couldn't mark it seen on Mac Studio. Try again."
+      )
+    );
+
+    push("studio", [admitted("an-1", browser("d1"))]);
+    await settled();
+
+    expect(await liveToast("Web App signed in: Safari, macOS")).toContain("Try again.");
   });
 
   test("Open devices opens Settings → Devices and acknowledges it", async () => {
@@ -357,7 +448,13 @@ describe("a Web App browser in Devices", () => {
 
   test("Unlink says it cuts the browser off now and where to stop it signing in again", () => {
     expect(
-      browserUnlinkConsequence({ reaches: ["Mac Studio"], targets: [], checking: [], unseen: [] })
+      browserUnlinkConsequence({
+        reaches: ["Mac Studio"],
+        targets: [],
+        checking: [],
+        unseen: [],
+        excluded: [],
+      })
     ).toBe(
       "Unlinking cuts this browser off from Mac Studio now. To keep it from signing in again, revoke it in Account Settings."
     );
@@ -375,7 +472,7 @@ describe("a Web App browser in Devices", () => {
     }));
 
     const device = summary([ready("studio", "Mac Studio", [browser("d1")])]);
-    const reach = { reaches: ["Mac Studio"], targets: [], checking: [], unseen: [] };
+    const reach = { reaches: ["Mac Studio"], targets: [], checking: [], unseen: [], excluded: [] };
 
     const ui = render(
       <DeviceRow
@@ -414,6 +511,7 @@ describe("a Web App browser in Devices", () => {
         targets: [],
         checking: [],
         unseen: ["build-box"],
+        excluded: [],
       })
     ).toBe(
       "Unlinking cuts this browser off from Mac Studio now. build-box isn't connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App. To keep it from signing in again, revoke it in Account Settings."

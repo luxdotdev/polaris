@@ -9,9 +9,13 @@ import type { HostView, IpcError } from "../../../shared/api.ts";
 import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
 import { polaris } from "../bridge.ts";
 import { showFailure, showRefusal } from "../session/dispatch.ts";
+import { userAccess } from "../userAccess/store.ts";
 import {
+  actsOn,
   CAPABILITY,
   type DeviceSummary,
+  enrolsOf,
+  hostAccessOf,
   type HostAnswer,
   hostRelayOf,
   names,
@@ -178,6 +182,15 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
 
   const labelOf = (key: string) => current.current.find((h) => h.key === key)?.label ?? key;
 
+  /** Whether a browser's Unlink may go to `hostKey` now: access may have changed since it was confirmed. */
+  const mayUnlink = (device: DeviceSummary, hostKey: string) => {
+    if (device.kind === "app") return true;
+    const host = current.current.find((h) => h.key === hostKey);
+    const enrols = host?.status.state === "connected" && enrolsOf(host.status.capabilities);
+
+    return actsOn(hostAccessOf(enrols, userAccess.getState()[hostKey]));
+  };
+
   /**
    * Unlinks the device on each Host the confirmation named; each refusal toasts with its Host,
    * and a Host this app can't see is named as one it may still be linked on (V-340).
@@ -185,10 +198,12 @@ export const useDevices = (hosts: ReadonlyArray<HostView>) => {
   const unlink = (device: DeviceSummary, reach: UnlinkReach) =>
     act(`unlink:${device.noiseKey}`, `Couldn't unlink ${device.name}`, async () => {
       const results = await Promise.all(
-        reach.targets.map(async ({ hostKey, id }) => ({
-          ...(await polaris().request("devices.unlink", { hostKey, id })),
-          title: `Couldn't unlink ${device.name} on ${labelOf(hostKey)}`,
-        }))
+        reach.targets
+          .filter(({ hostKey }) => mayUnlink(device, hostKey))
+          .map(async ({ hostKey, id }) => ({
+            ...(await polaris().request("devices.unlink", { hostKey, id })),
+            title: `Couldn't unlink ${device.name} on ${labelOf(hostKey)}`,
+          }))
       );
 
       if (reach.unseen.length > 0)

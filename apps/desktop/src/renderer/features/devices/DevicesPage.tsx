@@ -10,7 +10,9 @@ import {
   SettingsWell,
 } from "@polaris/ui";
 import type { HostView } from "../../../shared/api.ts";
+import { useStore } from "zustand";
 import { useApp, useShellActions } from "../../shell/hooks.ts";
+import { userAccess } from "../userAccess/store.ts";
 import { useNow } from "../../shell/useNow.ts";
 import { sectionInfo } from "../settings/model/sections.ts";
 import { DeviceRow } from "./DeviceRow.tsx";
@@ -20,6 +22,8 @@ import { Match } from "effect";
 import {
   type DeviceSummary,
   devicesOf,
+  enrolsOf,
+  hostAccessOf,
   type LinkedBody,
   linkedBodyOf,
   takesDevices,
@@ -46,6 +50,7 @@ const Row = ({
   actions,
   onUnlink,
   onRetry,
+  refresh,
 }: {
   readonly device: DeviceSummary;
   readonly hostLabels: ReadonlyArray<string>;
@@ -54,6 +59,7 @@ const Row = ({
   readonly actions: ReturnType<typeof useDevices>["actions"];
   readonly onUnlink: () => void;
   readonly onRetry: () => void;
+  readonly refresh: string;
 }) => (
   <DeviceRow
     device={device}
@@ -61,6 +67,7 @@ const Row = ({
     now={now}
     busy={useDeviceBusy(actions, device)}
     reach={reach}
+    refresh={refresh}
     onUnlink={onUnlink}
     onRetry={onRetry}
   />
@@ -89,6 +96,16 @@ export const Devices = ({
   const info = sectionInfo("devices");
   const devices = devicesOf(relays);
   const labelOf = (key: string) => hosts.find((h) => h.key === key)?.label ?? key;
+  const access = useStore(userAccess);
+
+  const accessOf = (key: string) => {
+    const host = hosts.find((h) => h.key === key);
+    const enrols = host?.status.state === "connected" && enrolsOf(host.status.capabilities);
+
+    return hostAccessOf(enrols, access[key]);
+  };
+
+  const epochOf = (key: string) => hosts.find((h) => h.key === key)?.status.epoch ?? 0;
 
   const colourOf = (key: string) =>
     hosts.find((h) => h.key === key)?.colour ?? "var(--color-text-subtle)";
@@ -139,7 +156,10 @@ export const Devices = ({
                   device={device}
                   hostLabels={device.on.map((o) => labelOf(o.hostKey))}
                   now={now}
-                  reach={unlinkReachOf(relays, device)}
+                  reach={unlinkReachOf(relays, device, accessOf)}
+                  refresh={device.on
+                    .map((o) => `${o.hostKey}:${o.id}:${epochOf(o.hostKey)}`)
+                    .join("|")}
                   actions={actions}
                   unlink={unlink}
                   onRetry={() => share(device)}

@@ -8,6 +8,8 @@ import { PASSKEY_REQUIRED } from "../../../../shared/webAppAccessContract.ts";
 import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { showFailure } from "../../session/dispatch.ts";
+import { useApp, useInApp } from "../../../shell/hooks.ts";
+import { actsOn, enrolsOf, hostAccessOf } from "../../devices/model.ts";
 import { useUserAccess } from "../../userAccess/store.ts";
 import { switchReady, wantsRead, webAppAccessRoutes } from "./machine.ts";
 import { accountSettingsUrl, bindable, phaseOf } from "./model.ts";
@@ -85,20 +87,38 @@ const boundLoginOf = (hostKeys: ReadonlyArray<string>) =>
     .map((h) => webAppAccessRoutes.get(h).context.view?.account?.login)
     .find((login) => login !== undefined);
 
-/** The Account a Web App browser signed in as: the one its Hosts are bound to, read if unknown. */
-export const useBoundLogin = (hostKeys: ReadonlyArray<string>): string | undefined => {
+/**
+ * The Account a Web App browser signed in as: the one its Hosts are bound to, read again on each
+ * visit and whenever `refresh` changes (a new link or connection), so a rebind shows.
+ */
+export const useBoundLogin = (
+  hostKeys: ReadonlyArray<string>,
+  refresh = ""
+): string | undefined => {
   const login = useSyncExternalStore(webAppAccessRoutes.subscribe, () => boundLoginOf(hostKeys));
   const key = hostKeys.join("\u0000");
 
   useEffect(() => {
-    for (const hostKey of key === "" ? [] : key.split("\u0000"))
-      if (webAppAccessRoutes.get(hostKey).context.view === null) read(hostKey);
-  }, [key]);
+    for (const hostKey of key === "" ? [] : key.split("\u0000")) read(hostKey);
+  }, [key, refresh]);
 
   return login;
 };
 
-export const useWebAppAccess = (hostKey: string, online: boolean, pollMs = connectingPollMs) => {
+/** Whether a Host's Daemon enrols desktop apps, from the roster. */
+const useEnrols = (hostKey: string) =>
+  useApp((s) => {
+    const host = s.hosts.find((h) => h.key === hostKey);
+
+    return host?.status.state === "connected" && enrolsOf(host.status.capabilities);
+  });
+
+export const useWebAppAccess = (
+  hostKey: string,
+  online: boolean,
+  pollMs = connectingPollMs,
+  enrols = true
+) => {
   const snapshot = useSyncExternalStore(webAppAccessRoutes.subscribe, () =>
     webAppAccessRoutes.get(hostKey)
   );
@@ -133,7 +153,8 @@ export const useWebAppAccess = (hostKey: string, online: boolean, pollMs = conne
 
   const phase = phaseOf({
     online,
-    userAccess: access === undefined || access.standing === "held",
+    // An enrolling Host that hasn't answered yet grants nothing; one that enrols no apps needs none.
+    userAccess: actsOn(hostAccessOf(enrols, access)),
     view,
     confirmed,
     readFailure,
@@ -165,17 +186,28 @@ export const useWebAppAccess = (hostKey: string, online: boolean, pollMs = conne
   };
 };
 
-export const WebAppAccess = ({
-  hostKey,
-  hostLabel,
-  online,
-  pollMs,
-}: {
+type WebAppAccessProps = {
   readonly hostKey: string;
   readonly hostLabel: string;
   readonly online: boolean;
   readonly pollMs?: number;
-}) => <WebAppAccessRow hostLabel={hostLabel} {...useWebAppAccess(hostKey, online, pollMs)} />;
+};
+
+const Row = ({
+  hostKey,
+  hostLabel,
+  online,
+  pollMs,
+  enrols,
+}: WebAppAccessProps & { readonly enrols: boolean }) => (
+  <WebAppAccessRow hostLabel={hostLabel} {...useWebAppAccess(hostKey, online, pollMs, enrols)} />
+);
+
+const InApp = (props: WebAppAccessProps) => <Row {...props} enrols={useEnrols(props.hostKey)} />;
+
+/** Mounted alone (a preview, a test) there is no roster: its Host is taken to enrol desktop apps. */
+export const WebAppAccess = (props: WebAppAccessProps) =>
+  useInApp() ? <InApp {...props} /> : <Row {...props} enrols />;
 
 /** Tests share this store. */
 export const resetWebAppAccess = () => webAppAccessRoutes.clear();

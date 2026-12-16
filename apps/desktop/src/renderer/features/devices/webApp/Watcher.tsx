@@ -1,8 +1,8 @@
 /**
  * Mounted once in the app (ENG-1704): watches Web App announcements on every connected Host with
  * `web-app-access`, and shows a toast that stays for each new browser and passkey change until a
- * Client acknowledges it. Open devices and Unlink acknowledge it on every Host that announced it
- * where this app holds user access; one refused there is shown again, saying what failed.
+ * Client acknowledges it. Its actions leave it up: only the feed clearing takes it down, so a
+ * refusal on one Host is said in place, first, and Open devices without user access acks nothing.
  */
 import {
   dismissToast,
@@ -16,8 +16,10 @@ import type { HostView } from "../../../../shared/api.ts";
 import { polaris } from "../../bridge.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { userAccess } from "../../userAccess/store.ts";
+import { actsOn, enrolsOf, type HostAccess, hostAccessOf } from "../model.ts";
 import {
   acknowledgeFailedLine,
+  checkingAccessLine,
   type NewBrowser,
   newBrowserBody,
   newBrowsersOf,
@@ -36,30 +38,43 @@ import { resetWebAppHosts, setHostWebApp, subscribeWebApp, webAppHosts } from ".
 /** The toast up for each browser or passkey change, and what it said: a feed's repeats don't show it twice. */
 const shown = new Map<string, { readonly id: string; readonly said: string }>();
 
-/** What the last action on a notice failed to do, said when it is shown again. */
+/** What the last action on a notice failed to do, said first until one succeeds or it goes. */
 const failures = new Map<string, string>();
+
+/** Notices with an action out: a second press waits for the first. */
+const pending = new Set<string>();
+
+/** Each new toast takes a fresh id, so it never lands on one sonner is still taking down. */
+let generation = 0;
 
 let openDevices: () => void = () => undefined;
 
 type OnHost = { readonly hostKey: string; readonly label: string };
 
-/** Unlink and acknowledging need user access; an unenrolling Daemon has none to hold. */
-const held = ({ hostKey }: { readonly hostKey: string }) => {
-  const access = userAccess.getState()[hostKey];
+const accessOn = ({ hostKey }: OnHost): HostAccess =>
+  hostAccessOf(webAppHosts().get(hostKey)?.enrols ?? false, userAccess.getState()[hostKey]);
 
-  return access === undefined || access.standing === "held";
+/** Unlink and acknowledging go only where this app holds user access, or its Daemon enrols none. */
+const withAccess = <T extends OnHost>(on: ReadonlyArray<T>) =>
+  on.filter((o) => actsOn(accessOn(o)));
+
+const labelsWith = (on: ReadonlyArray<OnHost>, access: HostAccess) =>
+  on.flatMap((o) => (accessOn(o) === access ? [o.label] : []));
+
+/** A notice's action ended: a failure is said in place; a success waits for the feed to clear it. */
+const settle = (key: string, failure: string | null) => {
+  pending.delete(key);
+
+  if (failure === null) failures.delete(key);
+  else failures.set(key, failure);
+  sync();
 };
 
-const withAccess = <T extends OnHost>(on: ReadonlyArray<T>) => on.filter(held);
-
-const withoutAccess = (on: ReadonlyArray<OnHost>) => on.flatMap((o) => (held(o) ? [] : [o.label]));
-
-/** A notice's action ended: a failure shows it again, now saying what failed. */
-const settle = (key: string, failure: string | null) => {
-  if (failure === null) return;
-  failures.set(key, failure);
-  shown.delete(key);
-  sync();
+/** Runs `action` for the notice `key` unless one is already out for it. */
+const once = (key: string, action: () => Promise<string | null>) => {
+  if (pending.has(key)) return;
+  pending.add(key);
+  void action().then((failure) => settle(key, failure));
 };
 
 const acknowledge = async (
@@ -98,17 +113,22 @@ export const unlinkNewBrowser = async (browser: NewBrowser): Promise<string | nu
 
 type Replaces = { readonly id?: string };
 
-/** The body, then what the last action failed to do, then where this app can't act. */
+/** What the last action failed to do and where this app can't act, then the body: the clamp can't cut a reason. */
 const body = (key: string, said: string, on: ReadonlyArray<OnHost>) => {
-  const without = withoutAccess(on);
+  const missing = labelsWith(on, "missing");
+  const unknown = labelsWith(on, "unknown");
 
-  return [said, failures.get(key), without.length === 0 ? undefined : noAccessLine(without)]
+  return [
+    failures.get(key),
+    missing.length === 0 ? undefined : noAccessLine(missing),
+    unknown.length === 0 ? undefined : checkingAccessLine(unknown),
+    said,
+  ]
     .filter((line) => line !== undefined)
     .join(" ");
 };
 
 const showBrowser = (browser: NewBrowser, replaces: Replaces) => {
-  const actable = withAccess(browser.on);
   const key = browser.noiseKey;
 
   const options: ShowToastOptions = {
@@ -117,25 +137,30 @@ const showBrowser = (browser: NewBrowser, replaces: Replaces) => {
     icon: createElement(PixelSparkleIcon, { size: 16 }),
     title: newBrowserTitle(browser),
     message: body(key, newBrowserBody(browser), browser.on),
+    wrapMessage: true,
+    keepOnAction: true,
     duration: Number.POSITIVE_INFINITY,
     action: {
       label: "Open devices",
       onAction: () => {
         openDevices();
-        void acknowledge(actable).then((failure) => settle(key, failure));
+        const actable = withAccess(browser.on);
+
+        // Without user access anywhere it marks nothing seen: the notice stays for a Client that can.
+        if (actable.length > 0) once(key, () => acknowledge(actable));
       },
     },
   };
 
   // Unlink is offered only where this app holds user access to do it.
-  if (actable.length === 0) return showToast(options);
+  if (withAccess(browser.on).length === 0) return showToast(options);
 
   return showToast({
     ...options,
     secondaryAction: {
       label: "Unlink",
       emphasis: "secondary",
-      onAction: () => void unlinkNewBrowser(browser).then((failure) => settle(key, failure)),
+      onAction: () => once(key, () => unlinkNewBrowser(browser)),
     },
   });
 };
@@ -147,24 +172,27 @@ const showPasskey = (change: PasskeyChange, replaces: Replaces) =>
     icon: createElement(PixelKeyIcon, { size: 16 }),
     title: passkeyTitle(change),
     message: body(change.key, passkeyBody(change), change.on),
+    wrapMessage: true,
+    keepOnAction: true,
     duration: Number.POSITIVE_INFINITY,
     action: {
       label: "OK",
       emphasis: "secondary",
-      onAction: () =>
-        void acknowledge(withAccess(change.on)).then((failure) => settle(change.key, failure)),
+      onAction: () => {
+        const actable = withAccess(change.on);
+
+        if (actable.length > 0) once(change.key, () => acknowledge(actable));
+      },
     },
   });
 
 type Wanted = { readonly said: string; readonly show: (replaces: Replaces) => string | number };
 
-/** Every toast is shown under a string id, so a change can replace it in place. */
-const idOf = (key: string) => `web-app\u0000${key}`;
+/** What decides a toast's words besides its announcements: its failure and where this app may act. */
+const stateOf = (key: string, on: ReadonlyArray<OnHost>) =>
+  [failures.get(key) ?? "", ...on.map(accessOn)].join("\u0000");
 
-/** What decides a toast's words besides its announcements: where this app may act. */
-const accessOf = (on: ReadonlyArray<OnHost>) => withoutAccess(on).join("\u0000");
-
-/** A toast for each group still announced; one acknowledged anywhere goes, one that grew is said again in place. */
+/** A toast for each group still announced; one acknowledged anywhere goes, one that changed is said again in place. */
 function sync() {
   const hosts = webAppHosts();
 
@@ -174,7 +202,7 @@ function sync() {
         [
           b.noiseKey,
           {
-            said: `${toastKey(b)}\u0001${accessOf(b.on)}`,
+            said: `${toastKey(b)}\u0001${stateOf(b.noiseKey, b.on)}`,
             show: (r: Replaces) => showBrowser(b, r),
           },
         ] as const
@@ -184,7 +212,7 @@ function sync() {
         [
           c.key,
           {
-            said: `${JSON.stringify(c.on)}\u0001${accessOf(c.on)}`,
+            said: `${JSON.stringify(c.on)}\u0001${stateOf(c.key, c.on)}`,
             show: (r: Replaces) => showPasskey(c, r),
           },
         ] as const
@@ -203,8 +231,10 @@ function sync() {
     const up = shown.get(key);
 
     if (up?.said === said) continue;
-    show({ id: up?.id ?? idOf(key) });
-    shown.set(key, { id: up?.id ?? idOf(key), said });
+    const id = up?.id ?? `web-app\u0000${key}\u0000${++generation}`;
+
+    show({ id });
+    shown.set(key, { id, said });
   }
 }
 
@@ -216,6 +246,7 @@ export const resetWebAppWatcher = () => {
   for (const toast of shown.values()) dismissToast(toast.id);
   shown.clear();
   failures.clear();
+  pending.clear();
   resetWebAppHosts();
 };
 
@@ -224,10 +255,12 @@ const HostWatch = ({
   hostKey,
   label,
   epoch,
+  enrols,
 }: {
   readonly hostKey: string;
   readonly label: string;
   readonly epoch: number;
+  readonly enrols: boolean;
 }) => {
   useEffect(() => {
     const stop = polaris().subscribe(
@@ -237,7 +270,7 @@ const HostWatch = ({
         items: (items) => {
           const last = items.at(-1);
 
-          if (last !== undefined) setHostWebApp(hostKey, { label, announcements: last });
+          if (last !== undefined) setHostWebApp(hostKey, { label, enrols, announcements: last });
         },
         end: () => setHostWebApp(hostKey, null),
       }
@@ -247,7 +280,7 @@ const HostWatch = ({
       stop();
       setHostWebApp(hostKey, null);
     };
-  }, [hostKey, label, epoch]);
+  }, [hostKey, label, epoch, enrols]);
 
   return null;
 };
@@ -265,5 +298,13 @@ export const WebAppWatcher = () => {
 
   return hosts
     .filter(watched)
-    .map((h) => <HostWatch key={h.key} hostKey={h.key} label={h.label} epoch={h.status.epoch} />);
+    .map((h) => (
+      <HostWatch
+        key={h.key}
+        hostKey={h.key}
+        label={h.label}
+        epoch={h.status.epoch}
+        enrols={h.status.state === "connected" && enrolsOf(h.status.capabilities)}
+      />
+    ));
 };

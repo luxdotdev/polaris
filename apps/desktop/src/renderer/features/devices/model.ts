@@ -5,7 +5,9 @@
 import { Match } from "effect";
 import type { HostView } from "../../../shared/api.ts";
 import type { LinkedDeviceView, RelayRouteView } from "../../../shared/linkedDevicesContract.ts";
+import type { UserAccessView } from "../../../shared/userAccessContract.ts";
 import { timeAgo } from "../settings/model/github.ts";
+import { CAPABILITY as USER_ACCESS_CAPABILITY } from "../userAccess/model.ts";
 
 export const CAPABILITY = "linked-devices";
 
@@ -163,6 +165,26 @@ export const names = (labels: ReadonlyArray<string>) =>
     ? labels.join(" and ")
     : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
 
+/**
+ * This app's user access on a Host, which a browser's Unlink needs: `open` on a Daemon that
+ * enrols no desktop apps, `unknown` until `userAccess.watch` first answers (or after it ends).
+ */
+export type HostAccess = "held" | "missing" | "unknown" | "open";
+
+export const hostAccessOf = (enrols: boolean, view: UserAccessView | undefined): HostAccess => {
+  if (!enrols) return "open";
+
+  if (view === undefined) return "unknown";
+
+  return view.standing === "held" ? "held" : "missing";
+};
+
+/** Whether a Host's Daemon enrols desktop apps, from the capabilities it announced. */
+export const enrolsOf = (capabilities: ReadonlyArray<string>) =>
+  capabilities.includes(USER_ACCESS_CAPABILITY);
+
+export const actsOn = (access: HostAccess) => access === "held" || access === "open";
+
 /** Who an Unlink pressed now reaches (V-340): it never claims a Host it can't see. */
 export interface UnlinkReach {
   /** Each Host it is linked on that answered on this connection: the Hosts Unlink reaches. */
@@ -173,22 +195,32 @@ export interface UnlinkReach {
   readonly checking: ReadonlyArray<string>;
   /** Hosts this app can't read now (offline, or a failed answer): it may stay linked there. */
   readonly unseen: ReadonlyArray<string>;
+  /** Hosts a browser is linked on where this app lacks user access: Unlink leaves it there. */
+  readonly excluded: ReadonlyArray<string>;
 }
 
+/** A browser's Unlink goes only where this app holds user access; an app's goes everywhere. */
 export const unlinkReachOf = (
   hosts: ReadonlyArray<HostRelay>,
-  device: DeviceSummary
+  device: DeviceSummary,
+  accessOf: (hostKey: string) => HostAccess = () => "open"
 ): UnlinkReach => {
   const labels = (keep: (h: HostRelay) => boolean) =>
     hosts.flatMap((h) => (keep(h) ? [h.label] : []));
 
-  const targets = device.on.filter((o) => hosts.some((h) => h.key === o.hostKey));
+  const access = (key: string) => (device.kind === "web-app" ? accessOf(key) : "open");
+  const linked = (h: HostRelay) => device.on.some((o) => o.hostKey === h.key);
+
+  const targets = device.on.filter(
+    (o) => hosts.some((h) => h.key === o.hostKey) && actsOn(access(o.hostKey))
+  );
 
   return {
     reaches: labels((h) => targets.some((o) => o.hostKey === h.key)),
     targets,
-    checking: labels((h) => h.kind === "loading"),
+    checking: labels((h) => h.kind === "loading" || (linked(h) && access(h.key) === "unknown")),
     unseen: labels((h) => h.kind === "offline" || h.kind === "failed"),
+    excluded: labels((h) => linked(h) && access(h.key) === "missing"),
   };
 };
 
@@ -199,11 +231,21 @@ export const reachKey = (reach: UnlinkReach): string =>
     reach.reaches,
     reach.checking,
     reach.unseen,
+    reach.excluded,
   ]);
 
-/** Why Unlink waits, or null when it can go: "Checking Raspberry Pi 4…". */
-export const unlinkHeld = (reach: UnlinkReach): string | null =>
-  reach.checking.length === 0 ? null : `Checking ${names(reach.checking)}…`;
+/** Said where Unlink can't go for want of user access, on the row and on its notice. */
+export const noAccessLine = (labels: ReadonlyArray<string>) =>
+  `This Desktop App needs user access on ${names(labels)} to unlink it or mark it seen. You can also unlink it from the Mobile App.`;
+
+/** Why Unlink waits or can't go, or null when it can: "Checking Raspberry Pi 4…". */
+export const unlinkHeld = (reach: UnlinkReach): string | null => {
+  if (reach.checking.length > 0) return `Checking ${names(reach.checking)}…`;
+
+  return reach.targets.length === 0 && reach.excluded.length > 0
+    ? noAccessLine(reach.excluded)
+    : null;
+};
 
 /** What Unlink does, said before it happens, naming each Host it can't reach. */
 export const unlinkConsequence = (reach: UnlinkReach): string => {
