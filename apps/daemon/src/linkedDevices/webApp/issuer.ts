@@ -10,8 +10,8 @@ import {
 } from "@polaris/protocol";
 import { toBase64Url } from "@polaris/protocol/relay";
 import { Redacted, Schedule, Schema } from "effect";
-import { fromIssuer, readCapped } from "../../shares/body.ts";
-import { type Fetch, isIssuerUrl } from "../../shares/jwks.ts";
+import { isIssuerUrl } from "../../shares/issuerUrl.ts";
+import type { Fetch } from "../../shares/jwks.ts";
 import type { HostRelayKeys } from "../keys.ts";
 
 const encode = Schema.encodeSync(Schema.fromJsonString(WebAppHostRegistration));
@@ -87,6 +87,7 @@ export const updateListing = async (
   });
 
   await response.body?.cancel();
+  const { fromIssuer } = await import("../../shares/body.ts");
 
   if (!fromIssuer(response, endpoint.issuer)) throw new Error("Unexpected account server");
 
@@ -105,6 +106,8 @@ const poll = async (endpoint: Endpoint, signal: AbortSignal, etag: string | null
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout((WAIT_SECONDS + 10) * 1000)]),
   });
+
+  const { fromIssuer, readCapped } = await import("../../shares/body.ts");
 
   if (!fromIssuer(response, endpoint.issuer)) throw new Error("Unexpected account server");
 
