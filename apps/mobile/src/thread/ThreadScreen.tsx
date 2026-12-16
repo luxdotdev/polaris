@@ -76,6 +76,8 @@ import { useSharedThread } from "../shared/useSharedThread.ts";
 import { ReconnectingLine } from "../states/thread.tsx";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { liveVisualizations, revisedIds } from "../visualization/index.ts";
+import { cardRow } from "./TranscriptCards.tsx";
+import { type GivenConstellation, useTranscriptCards } from "./useTranscriptCards.ts";
 
 export interface ThreadScreenProps {
   readonly hostId: string;
@@ -96,6 +98,8 @@ export interface ThreadScreenProps {
   readonly aboveComposer?: ReactNode;
   /** Just started from New session: the celestial rises off the horizon into the header (MX-AS). */
   readonly rise?: boolean;
+  /** The Constellation this transcript belongs to, when the screen holds it: its cards' source. */
+  readonly constellation?: GivenConstellation | undefined;
 }
 
 interface HeldThread {
@@ -206,6 +210,7 @@ export const ThreadScreen = ({
   atLatest,
   aboveComposer,
   rise: risen = false,
+  constellation,
 }: ThreadScreenProps) => {
   const connection = useHost(hostId);
   const unfoldWatch = useUnfoldWatch(connection);
@@ -268,6 +273,23 @@ export const ThreadScreen = ({
     [fold?.turns, expanded, unfoldWatch, steers, queued, sends]
   );
 
+  const cardTurns = useMemo(
+    () => (fold?.turns ?? []).map(({ turn }) => ({ id: turn.id, startedAt: turn.startedAt })),
+    [fold?.turns]
+  );
+
+  // Oldest first, as the steers landed: the cards pair them with steered digests in order.
+  const steered = useMemo(
+    () =>
+      rows
+        .flatMap((r) =>
+          r.kind === "steered" ? [{ key: r.key, turnId: r.turnId, text: r.text }] : []
+        )
+        .reverse(),
+    [rows]
+  );
+
+  const cards = useTranscriptCards(hostId, sessionId, cardTurns, steered, constellation);
   const revised = useMemo(() => revisedIds(fold?.turns ?? []), [fold?.turns]);
   const [onScreen, setOnScreen] = useState<ReadonlyArray<number>>([]);
   const liveFrames = useMemo(() => liveVisualizations(rows, onScreen), [rows, onScreen]);
@@ -423,25 +445,27 @@ export const ThreadScreen = ({
             data={rows}
             inverted
             keyExtractor={keyOf}
-            renderItem={({ item }) => (
-              <Row
-                row={item}
-                criticalPaths={criticalPaths}
-                onToggle={toggle}
-                onFocus={onFocus}
-                focused={item.key === focusedKey}
-                onEditSteer={editSteer}
-                onSendAgain={sendAgain}
-                hostId={hostId}
-                hostName={connection.name}
-                session={rowSession}
-                onMenuAction={onMenuAction}
-                revised={revised}
-                liveFrames={liveFrames}
-                sharing={shared.rows}
-                away={away}
-              />
-            )}
+            renderItem={({ item }) =>
+              cardRow(cards, item) ?? (
+                <Row
+                  row={item}
+                  criticalPaths={criticalPaths}
+                  onToggle={toggle}
+                  onFocus={onFocus}
+                  focused={item.key === focusedKey}
+                  onEditSteer={editSteer}
+                  onSendAgain={sendAgain}
+                  hostId={hostId}
+                  hostName={connection.name}
+                  session={rowSession}
+                  onMenuAction={onMenuAction}
+                  revised={revised}
+                  liveFrames={liveFrames}
+                  sharing={shared.rows}
+                  away={away}
+                />
+              )
+            }
             ListHeaderComponent={
               <Latest
                 empty={session.turnCount === 0 && rows.length === 0}
