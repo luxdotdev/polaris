@@ -15,7 +15,7 @@ import {
   useSettingsConfirm,
 } from "@polaris/ui";
 import { useEffect, useRef, useState } from "react";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { writeClipboard } from "../../clipboard.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { useSettings } from "../store.ts";
@@ -202,7 +202,8 @@ const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHos
         }
       }}
       action={
-        asking ? (
+        // Resetting Installation IDs is Desktop App only (ENG-1705); the IDs still show.
+        !hasClientCapability("localHostRpcs") ? undefined : asking ? (
           <span className="flex items-center gap-2" data-slot="settings-confirm-row" data-asking="">
             <SettingsButton ref={cancel} variant="ghost" onClick={stop}>
               Cancel

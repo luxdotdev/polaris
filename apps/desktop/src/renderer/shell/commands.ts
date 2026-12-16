@@ -6,6 +6,7 @@
  */
 import type { SessionId } from "@polaris/protocol";
 import { hasClientCapability, polaris } from "../features/bridge.ts";
+import { viewOffered } from "../features/settings/model/views.ts";
 import { Commands } from "../commands.ts";
 import { harnessBackgroundsCommands } from "../features/harness/index.ts";
 import { tracesUnavailable } from "../features/traces/index.ts";
@@ -187,18 +188,30 @@ export const shellCommands = ({
       run: () => actions.setMode("edit"),
       enabled: () => hasClientCapability("editor"),
     },
-    "view.data": { run: () => actions.setMode("data") },
+    "view.data": { run: () => actions.setMode("data"), enabled: () => viewOffered("data") },
     "view.traces": {
       run: () => actions.setMode("traces"),
       enabled: () => {
         const { hostKey } = navigation.current();
 
-        return tracesUnavailable(app().hosts.find((h) => h.key === hostKey)) === null;
+        return (
+          viewOffered("traces") &&
+          tracesUnavailable(app().hosts.find((h) => h.key === hostKey)) === null
+        );
       },
     },
-    "view.requests": { run: () => actions.setMode("requests") },
-    "view.vulnerabilities": { run: () => actions.setMode("vulnerabilities") },
-    "view.exposure": { run: () => actions.setMode("exposure") },
+    "view.requests": {
+      run: () => actions.setMode("requests"),
+      enabled: () => viewOffered("requests"),
+    },
+    "view.vulnerabilities": {
+      run: () => actions.setMode("vulnerabilities"),
+      enabled: () => viewOffered("vulnerabilities"),
+    },
+    "view.exposure": {
+      run: () => actions.setMode("exposure"),
+      enabled: () => viewOffered("exposure"),
+    },
     "view.wordWrap": {
       run: () => setAppearance({ wordWrap: !settingsStore.getState().appearance.wordWrap }),
     },

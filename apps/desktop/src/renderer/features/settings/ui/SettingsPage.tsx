@@ -35,9 +35,12 @@ import {
   type PlaceRegistry,
   placeById,
   sectionEnabled,
+  sectionInDesktopApp,
   settingsNav,
 } from "../../mission-control/places/index.ts";
 import { useSettings } from "../store.ts";
+import { InDesktopApp } from "../../desktop-only/InDesktopApp.tsx";
+import { sectionInfo } from "../model/sections.ts";
 import { AttachmentsPage } from "../../attachments/index.ts";
 import { DevicesPage } from "../../devices/index.ts";
 import { ExtensionsPage } from "../../extensions/index.ts";
@@ -332,7 +335,9 @@ const PAGE = cn(
 
 /** A section this Client hides (a deep link, a stale route) lands on About instead. */
 const shownRoute = (route: SettingsRoute): SettingsRoute =>
-  sectionEnabled(route.section) ? route : { section: "about", adding: false };
+  sectionEnabled(route.section) || sectionInDesktopApp(route.section)
+    ? route
+    : { section: "about", adding: false };
 
 export const SettingsPage = ({ route: requested }: { readonly route: SettingsRoute }) => {
   const { closeSettings } = useShellActions();
@@ -348,7 +353,11 @@ export const SettingsPage = ({ route: requested }: { readonly route: SettingsRou
       <SettingsNav current={route.section} />
       <Panel className="mb-2 min-w-0 flex-1">
         <div className={PAGE} data-section={route.section}>
-          <Page route={route} />
+          {sectionInDesktopApp(route.section) ? (
+            <InDesktopApp className="py-24" surface={sectionInfo(route.section).title} />
+          ) : (
+            <Page route={route} />
+          )}
         </div>
       </Panel>
       <Horizon />

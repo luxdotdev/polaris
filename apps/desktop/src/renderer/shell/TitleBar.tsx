@@ -10,6 +10,7 @@ import {
 import type { Route } from "../../shared/api.ts";
 import { visibleViews } from "../../shared/views.ts";
 import { useSettings, VIEW_COPY } from "../features/settings/index.ts";
+import { offeredViews, viewOffered } from "../features/settings/model/views.ts";
 import { isWindows } from "../../shared/platform.ts";
 import { useRequestedCount } from "../features/pulls/store.ts";
 import { NeedsYouPopover, useNeedsYouCount } from "../features/needs-you/index.ts";
@@ -39,7 +40,6 @@ const reachForModes = () => {
 export const TitleBar = () => {
   const nativeMenus = hasClientCapability("nativeMenus");
   const windows = nativeMenus && isWindows();
-  const editorEnabled = hasClientCapability("editor");
   const selection = useSelection();
   const { mode, hostKey } = selection;
   const stage = stageOf(selection);
@@ -95,8 +95,8 @@ export const TitleBar = () => {
     exposure: { value: "exposure", label: VIEW_COPY.exposure.label },
   };
 
-  const shown = visibleViews(views).filter((id) => id !== "edit" || editorEnabled);
-  const visiting = !inSettings && !shown.includes(mode) && (mode !== "edit" || editorEnabled);
+  const shown = offeredViews(visibleViews(views));
+  const visiting = !inSettings && !shown.includes(mode) && viewOffered(mode);
   const modes = shown.map((id) => all[id]);
 
   if (visiting) modes.push({ ...all[mode], dashed: true });

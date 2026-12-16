@@ -19,6 +19,7 @@ import {
   rowsLine,
   unavailableReason,
 } from "./copy.ts";
+import { viewOffered } from "../../settings/model/views.ts";
 import { tableLines } from "./lines.ts";
 import { currentName, FOLD_AFTER, tableName } from "./model.ts";
 import { SchemaLineRow, SIGN, TEXT } from "./SchemaLineRow.tsx";
@@ -82,17 +83,20 @@ const TableCard = ({
             partial
           </Badge>
         )}
-        {onOpenTable !== undefined && table.kind !== "removed" && current !== null && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0"
-            onClick={() => onOpenTable(current)}
-            title={shortcut === "" ? undefined : `Data ${shortcut}`}
-          >
-            Open in Data
-          </Button>
-        )}
+        {onOpenTable !== undefined &&
+          viewOffered("data") &&
+          table.kind !== "removed" &&
+          current !== null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              onClick={() => onOpenTable(current)}
+              title={shortcut === "" ? undefined : `Data ${shortcut}`}
+            >
+              Open in Data
+            </Button>
+          )}
       </header>
       {(lines.length > 0 || table.detailsTruncated === true) && (
         <div className="px-row-pad py-gap flex flex-col gap-1">

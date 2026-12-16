@@ -181,6 +181,9 @@ const acceptPreview = location.hash.startsWith("#accept/");
 // `#web-app/states`: Web App access, browsers in Devices and the new-browser toast (ENG-1704).
 const webAppPreview = location.hash.startsWith("#web-app/");
 
+// `#desktop-only/states`: the Web App without Desktop App only surfaces (ENG-1705).
+const desktopOnlyPreview = location.hash.startsWith("#desktop-only/");
+
 // `#settings/<scene>`: Settings on worst-case fixtures (features/settings/preview).
 const settingsPreview = location.hash.startsWith("#settings/");
 
@@ -355,6 +358,10 @@ if (root !== null && preview) {
 } else if (root !== null && acceptPreview) {
   void import("./features/accept/preview/Preview.tsx").then((m) => {
     setPreviewDensity = m.mountAcceptPreview(root);
+  });
+} else if (root !== null && desktopOnlyPreview) {
+  void import("./features/desktop-only/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountDesktopOnlyPreview(root);
   });
 } else if (root !== null && webAppPreview) {
   void import("./features/settings/webAppAccess/preview/Preview.tsx").then((m) => {

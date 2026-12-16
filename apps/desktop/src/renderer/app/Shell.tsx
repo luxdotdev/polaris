@@ -28,6 +28,8 @@ import { Sidebar } from "../shell/sidebar/Sidebar.tsx";
 import { TitleBar } from "../shell/TitleBar.tsx";
 import { TopBar } from "../shell/TopBar.tsx";
 import { hasClientCapability } from "../features/bridge.ts";
+import { InDesktopApp } from "../features/desktop-only/InDesktopApp.tsx";
+import { VIEW_COPY, viewOffered } from "../features/settings/model/views.ts";
 import { slots } from "./slots.tsx";
 import { warmModes } from "./warmModes.ts";
 
@@ -86,13 +88,22 @@ const Body = () => {
 
   if (Stage.$is("Review")(stage)) return <Review key="review" />;
 
-  if (Stage.$is("View")(stage) && (stage.mode !== "edit" || hasClientCapability("editor"))) {
+  if (Stage.$is("View")(stage) && viewOffered(stage.mode)) {
     const View = MODE_VIEWS[stage.mode];
 
     return (
       <PaneBoundary key={stage.mode} pane={stage.mode}>
         <View />
       </PaneBoundary>
+    );
+  }
+
+  // A Desktop App only view reached by a link or saved selection says where it is (ENG-1705).
+  if (Stage.$is("View")(stage) && stage.mode !== "edit") {
+    return (
+      <main className="grid min-h-0 flex-1 place-items-center">
+        <InDesktopApp surface={VIEW_COPY[stage.mode].name} />
+      </main>
     );
   }
 
