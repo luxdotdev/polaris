@@ -6,12 +6,12 @@ Classification of every request method and subscription kind in `apps/desktop/sr
 
 | Surface | Total | Daemon-forwarded (enabled) | Daemon-forwarded (hidden v1) | Computed in main (browser-local) | Computed in main (hidden / unsupported) |
 |---|---:|---:|---:|---:|---:|
-| Requests (`RequestInputs`) | 331 | 140 | 37 | 20 | 134 |
+| Requests (`RequestInputs`) | 331 | 140 | 36 | 20 | 135 |
 | Subscriptions (`SubscriptionInputs`) | 51 | 25 | 9 | 1 | 16 |
 | Optional `PolarisApi.languages` requests | 44 | 0 | 44 | 0 | 0 |
 | Optional `PolarisApi.languages` subscriptions | 5 | 0 | 5 | 0 | 0 |
 
-Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**211** Daemon-forwarded: 165 active over Relay, 46 hidden in Web App v1; **171** computed in main: 21 browser-local, 150 hidden/unsupported).
+Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** Daemon-forwarded: 165 active over Relay, 45 hidden in Web App v1; **172** computed in main: 21 browser-local, 151 hidden/unsupported).
 
 ## Requests (`RequestInputs`, 331)
 
@@ -235,9 +235,9 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**211** D
 | `remoteAccess.status` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAccess.status` |
 | `remoteAgents.disable` | Computed in main | Hidden (`machines`) | Main DesktopAccounts Gateway deregistration + Daemon `remoteAgents.disable` |
 | `remoteAgents.enable` | Computed in main | Hidden (`machines`) | Main DesktopAccounts Gateway registration + Daemon `remoteAgents.enable` |
-| `remoteAgents.revoke` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.revoke` |
-| `remoteAgents.setGrant` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.setGrant` |
-| `remoteAgents.status` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.status` |
+| `remoteAgents.revoke` | Computed in main | Hidden (`machines`) | Main DesktopAccounts removes the agent through the Gateway; the Daemon is only read |
+| `remoteAgents.setGrant` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.setGrant`, enriched in main with the Account's agent ids |
+| `remoteAgents.status` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.status`, enriched in main with the Account's agent ids |
 | `requests.curl.format` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.curl.format` |
 | `requests.curl.parse` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.curl.parse` |
 | `requests.save` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.save` |

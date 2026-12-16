@@ -9,6 +9,7 @@ import { Match } from "effect";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { FRAMEWORKS, RECOGNISED } from "../model/copy.ts";
 import { ageOf, Kicker, LINK, useNow } from "./bits.tsx";
+import { hasClientCapability } from "../../bridge.ts";
 
 export const NoServices = ({ workspace }: { readonly workspace: string }) => (
   <div className="grid flex-1 place-items-center p-6" data-testid="exposure-no-services">
@@ -48,10 +49,12 @@ export const NoRoutes = ({
           ? "No HTTP routes. It serves no requests, so nothing in it is reachable from outside. If it starts listening, its routes show up here."
           : "No routes found in its code, so nothing in it is reachable from outside as far as Polaris can tell."}
       </p>
-      <button type="button" className={`${LINK} self-start`} onClick={onOpenFolder}>
-        Open {service.id} in Edit
-        <Kbd variant="plain">{commandShortcut("view.edit")}</Kbd>
-      </button>
+      {hasClientCapability("editor") ? (
+        <button type="button" className={`${LINK} self-start`} onClick={onOpenFolder}>
+          Open {service.id} in Edit
+          <Kbd variant="plain">{commandShortcut("view.edit")}</Kbd>
+        </button>
+      ) : null}
     </div>
   </div>
 );
@@ -110,9 +113,11 @@ export const HostAway = ({
           {awayHeading(connection, host)}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <Button size="sm" variant="ghost" onClick={onHostsSettings}>
-            Hosts settings
-          </Button>
+          {hasClientCapability("machines") ? (
+            <Button size="sm" variant="ghost" onClick={onHostsSettings}>
+              Hosts settings
+            </Button>
+          ) : null}
           <Button size="sm" onClick={onReconnect}>
             Reconnect
           </Button>
@@ -155,9 +160,11 @@ export const HostAwayPanel = ({
         fact={awayPanelFact(connection, host, workspace)}
       />
       <div className="flex items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={onHostsSettings}>
-          Hosts settings
-        </Button>
+        {hasClientCapability("machines") ? (
+          <Button size="sm" variant="ghost" onClick={onHostsSettings}>
+            Hosts settings
+          </Button>
+        ) : null}
         <Button size="sm" onClick={onReconnect}>
           Reconnect
         </Button>

@@ -5,6 +5,7 @@
  */
 import {
   type ByteTransport,
+  type Capability,
   WEB_APP_REQUIRED_CAPABILITIES,
   Hello,
   HostId,
@@ -77,6 +78,8 @@ export interface FakeHostOptions {
   readonly label?: string | undefined;
   readonly protocolVersion?: number | undefined;
   readonly omitWebAccess?: boolean;
+  /** Capabilities announced beyond the Web App's required set. */
+  readonly extraCapabilities?: ReadonlyArray<Capability> | undefined;
   readonly onRequest?: ((request: HostRequest) => Promise<void> | void) | undefined;
 }
 
@@ -286,6 +289,7 @@ export class FakeRelayHost implements SessionSocket {
           "git.show",
           "harness.availability",
           "attachments.stage",
+          ...(this.options.extraCapabilities ?? []),
         ],
       });
 

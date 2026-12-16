@@ -33,6 +33,7 @@ import { MINIMAP, ProfileBody } from "./ProfileBody.tsx";
 import { ProfileHeader } from "./ProfileHeader.tsx";
 import { Away, Failed, Reading, Recording } from "./ProfileStates.tsx";
 import { ProfileBodyView, profileBodyOf } from "./bodyView.ts";
+import { hasClientCapability } from "../../../bridge.ts";
 
 /** The checkout the session works in, for paths the Editor opens. */
 const useCheckout = (at: TracesSessionKey) =>
@@ -152,7 +153,7 @@ const Shown = ({
   const open = (fn: ProfileFunction) => {
     const path = functionPath(fn, checkout);
 
-    if (path !== null)
+    if (path !== null && hasClientCapability("editor"))
       openInEditor({
         hostKey: at.hostKey,
         root: checkout,

@@ -28,6 +28,8 @@ export interface ClientCapabilities {
   readonly editor: boolean;
   /** Embedded PTY terminal drawer and terminal hand-off (v1-excluded on Web App). */
   readonly terminal: boolean;
+  /** This app's own Product telemetry (Reports, Installation IDs) kept in main. */
+  readonly clientTelemetry: boolean;
 }
 
 export type ClientCapability = keyof ClientCapabilities;
@@ -46,6 +48,7 @@ export const DESKTOP_CLIENT_CAPABILITIES: ClientCapabilities = {
   accounts: true,
   editor: true,
   terminal: true,
+  clientTelemetry: true,
 };
 
 /** The Web App v1 capability set (ENG-1701, ENG-1705). */
@@ -62,6 +65,7 @@ export const WEB_CLIENT_CAPABILITIES: ClientCapabilities = {
   accounts: false,
   editor: false,
   terminal: false,
+  clientTelemetry: false,
 };
 
 export const resolveClientCapabilities = (

@@ -12,7 +12,7 @@ import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../../shared/api.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { useApp } from "../../../shell/hooks.ts";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import type { HostTelemetry, TelemetryHost } from "./model.ts";
 
 const store = createStore<Readonly<Record<string, HostTelemetry>>>(() => ({}));
@@ -77,6 +77,7 @@ export const CLIENT_KEY = "\u0000client";
 
 /** Reads this app's own status, last report and Installation ID from main. */
 export const loadClientTelemetry = async () => {
+  if (!hasClientCapability("clientTelemetry")) return;
   const api = polaris();
 
   const answer = await runRead(CLIENT_KEY, () =>
@@ -229,18 +230,23 @@ export const useTelemetryHosts = (): ReadonlyArray<TelemetryHost> => {
   );
 };
 
-/** This app, as a row of its own: "This Mac · app" (process kind `client`). */
-export const useClientTelemetry = (): TelemetryHost => {
+/** This app, as a row of its own: "This Mac · app" (process kind `client`); none without one. */
+export const useClientTelemetry = (): ReadonlyArray<TelemetryHost> => {
   const telemetry = useStore(store, (s) => s[CLIENT_KEY]);
 
   return useMemo(
-    () => ({
-      key: CLIENT_KEY,
-      name: clientCopy().localHost,
-      colour: "var(--color-text-faint)",
-      app: true,
-      telemetry: telemetry ?? { kind: "loading" },
-    }),
+    () =>
+      hasClientCapability("clientTelemetry")
+        ? [
+            {
+              key: CLIENT_KEY,
+              name: clientCopy().localHost,
+              colour: "var(--color-text-faint)",
+              app: true,
+              telemetry: telemetry ?? { kind: "loading" },
+            },
+          ]
+        : [],
     [telemetry]
   );
 };

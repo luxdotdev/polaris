@@ -37,6 +37,7 @@ import { hasClientCapability } from "../../bridge.ts";
 import { sectionInfo } from "../model/sections.ts";
 import {
   customCaption,
+  offeredViews,
   PRESET_NAMES,
   presetCaption,
   VIEW_COPY,
@@ -148,7 +149,7 @@ const PresetTiles = ({ views }: { readonly views: ViewsSetting }) => {
             <TileBody
               name={PRESET_NAMES[preset]}
               caption={presetCaption(preset)}
-              count={VIEW_PRESETS[preset].length}
+              count={offeredViews(VIEW_PRESETS[preset]).length}
               selected={selected}
               {...(preset === "full-stack" ? { kicker: "Default" } : {})}
             />
@@ -166,7 +167,7 @@ const PresetTiles = ({ views }: { readonly views: ViewsSetting }) => {
         <TileBody
           name="Custom"
           caption={customCaption(views)}
-          count={visibleViews(views).length}
+          count={offeredViews(visibleViews(views)).length}
           selected={custom}
           radio={custom}
         />

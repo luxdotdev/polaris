@@ -65,7 +65,8 @@ const SECTION_CAPABILITY: Partial<Readonly<Record<SettingsSection, ClientCapabil
   github: "github",
 };
 
-const sectionEnabled = (section: SettingsSection): boolean => {
+/** Whether this Client offers a Settings section; the Web App hides main-only ones. */
+export const sectionEnabled = (section: SettingsSection): boolean => {
   const cap = SECTION_CAPABILITY[section];
 
   return cap === undefined || hasClientCapability(cap);

@@ -20,7 +20,7 @@ import { resolvePath } from "../../../routes/editor.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { copyWithToast } from "../../../shell/menu/index.ts";
 import { sessionKey } from "../../../store/store.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, hasClientCapability } from "../../bridge.ts";
 import { revealInExplorer } from "../../editor/explorer/index.ts";
 import { type EditorPlace, useEditorPlace, useOpenInEditor } from "../../editor-links/index.ts";
 import { completedItemView, type ItemView } from "../model/items.ts";
@@ -88,9 +88,10 @@ const fileEntries = (subject: Subject, files: FileActions): ReadonlyArray<MenuEn
   const { place } = files;
 
   if (path === null || place === null) return [];
+  const editor = hasClientCapability("editor");
 
   return [
-    {
+    editor && {
       kind: "item",
       label: "Open in Editor",
       onSelect: () =>
@@ -111,7 +112,11 @@ const fileEntries = (subject: Subject, files: FileActions): ReadonlyArray<MenuEn
       label: "Copy path",
       onSelect: () => copyWithToast(resolvePath(path, place.root), "path"),
     },
-    { kind: "item", label: "Reveal in file tree", onSelect: () => files.revealInTree(path) },
+    editor && {
+      kind: "item",
+      label: "Reveal in file tree",
+      onSelect: () => files.revealInTree(path),
+    },
     MENU_SEPARATOR_ENTRY,
   ];
 };

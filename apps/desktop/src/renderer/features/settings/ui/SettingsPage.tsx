@@ -34,6 +34,7 @@ import {
   PLACES,
   type PlaceRegistry,
   placeById,
+  sectionEnabled,
   settingsNav,
 } from "../../mission-control/places/index.ts";
 import { useSettings } from "../store.ts";
@@ -329,8 +330,13 @@ const PAGE = cn(
   "[--color-surface-sunken:var(--color-well)] [--color-bg:var(--color-panel)]"
 );
 
-export const SettingsPage = ({ route }: { readonly route: SettingsRoute }) => {
+/** A section this Client hides (a deep link, a stale route) lands on About instead. */
+const shownRoute = (route: SettingsRoute): SettingsRoute =>
+  sectionEnabled(route.section) ? route : { section: "about", adding: false };
+
+export const SettingsPage = ({ route: requested }: { readonly route: SettingsRoute }) => {
   const { closeSettings } = useShellActions();
+  const route = shownRoute(requested);
 
   useEscapeCloses(closeSettings);
 

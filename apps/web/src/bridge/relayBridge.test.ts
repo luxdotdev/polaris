@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
+  type Capability,
+  DEVELOPER_MODE_CAPABILITY,
+  DeveloperMode,
+  FileContent,
   decodeWebAppInit,
   BlobId,
   Command,
@@ -15,7 +19,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema, Stream } from "effect";
-import type { HostView as DesktopHostView } from "../../../desktop/src/shared/api.ts";
+import type { AppEvent, HostView as DesktopHostView } from "../../../desktop/src/shared/api.ts";
 import { createFakeCredentials } from "../fakeCredentials.ts";
 import { createHostSource, createRelayBridge } from "./index.ts";
 import { encodeChunk, encodeOk, FakeRelayHost, type HostRequest } from "./fakeHost.testing.ts";
@@ -29,6 +33,8 @@ const decodeHelloPayload = Schema.decodeUnknownSync(
 const decodeSubscribeHostPayload = Schema.decodeUnknownSync(
   Schema.Struct({ afterSequence: Schema.NullOr(Schema.Int) })
 );
+
+const encodeFileContent = Schema.encodeSync(Schema.toCodecJson(FileContent));
 
 const encodeHostItem = Schema.encodeSync(Schema.toCodecJson(HostStreamItem));
 
@@ -46,6 +52,7 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 4_000): Promise<voi
 const setupBridge = async (options: {
   readonly protocolVersion?: number;
   readonly omitWebAccess?: boolean;
+  readonly extraCapabilities?: ReadonlyArray<Capability>;
   readonly statement?: () => Promise<string | null>;
   readonly onRequest?: (req: HostRequest) => Promise<void> | void;
 }) => {
@@ -54,6 +61,7 @@ const setupBridge = async (options: {
     label: "Alpha Studio",
     protocolVersion: options.protocolVersion,
     omitWebAccess: options.omitWebAccess ?? false,
+    extraCapabilities: options.extraCapabilities,
     onRequest: options.onRequest,
   });
 
@@ -507,6 +515,86 @@ describe("Web App Relay bridge over real relay session code", () => {
     } finally {
       await bridge.close();
       await fakeHost.close();
+    }
+  });
+});
+
+describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
+  test("each Host's Developer Mode is watched, listed and sent as an AppEvent", async () => {
+    const encodeMode = Schema.encodeSync(Schema.toCodecJson(DeveloperMode));
+
+    const { descriptor, bridge } = await setupBridge({
+      extraCapabilities: [DEVELOPER_MODE_CAPABILITY],
+      onRequest: async ({ id, tag, wire }) => {
+        if (tag !== "developerMode.watch") return;
+        await Effect.runPromise(
+          wire.sendJson(
+            encodeChunk(id, [
+              encodeMode(
+                DeveloperMode.make({
+                  stored: true,
+                  leases: 0,
+                  fromSource: false,
+                  effective: true,
+                  polarisWorkspaceId: null,
+                  polarisWorkspaceSource: null,
+                })
+              ),
+            ])
+          )
+        );
+      },
+    });
+
+    const events: Array<AppEvent> = [];
+    const stop = bridge.onAppEvent((event) => events.push(event));
+
+    try {
+      await waitFor(() => events.some((e) => e.kind === "developer-mode"));
+      const hosts = await bridge.request("developerMode.hosts", {});
+
+      expect(hosts.ok && hosts.value[descriptor.key]?.effective).toBe(true);
+      expect(events.find((e) => e.kind === "developer-mode")).toMatchObject({
+        hostKey: descriptor.key,
+        mode: { effective: true, stored: true },
+      });
+    } finally {
+      stop();
+      await bridge.close();
+    }
+  });
+
+  test("images.read admits an SVG as the Desktop App does", async () => {
+    const { descriptor, bridge } = await setupBridge({
+      onRequest: async ({ id, tag, wire }) => {
+        if (tag !== "files.read") return;
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"/>';
+
+        await Effect.runPromise(
+          wire.sendJson(
+            encodeOk(id, {
+              size: svg.length,
+              mimeType: "image/svg+xml",
+              content: encodeFileContent(FileContent.cases.Inline.make({ text: svg })),
+            })
+          )
+        );
+      },
+    });
+
+    try {
+      await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
+
+      const image = await bridge.request("images.read", {
+        hostKey: descriptor.key,
+        path: "/repo/logo.svg",
+      });
+
+      expect(
+        image.ok ? [image.value.mimeType, image.value.width, image.value.height] : image
+      ).toEqual(["image/svg+xml", 10, 20]);
+    } finally {
+      await bridge.close();
     }
   });
 });

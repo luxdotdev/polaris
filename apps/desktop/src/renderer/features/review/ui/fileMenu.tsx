@@ -14,6 +14,7 @@ import type { ReactElement } from "react";
 import { resolvePath } from "../../../routes/editor.ts";
 import { copyEntry } from "../../../shell/menu/index.ts";
 import { useEditorPlace, useOpenInEditor } from "../../editor-links/index.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 export interface ReviewFileMenuProps {
   /** As the diff names it: relative to the repository. */
@@ -50,7 +51,8 @@ export const ReviewFileMenu = ({
     },
     MENU_SEPARATOR_ENTRY,
     place !== null &&
-      !deleted && {
+      !deleted &&
+      hasClientCapability("editor") && {
         kind: "item",
         label: "Open in Editor",
         onSelect: () =>

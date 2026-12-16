@@ -4,15 +4,14 @@
  * `@polaris/client/relay`, and implements Client Settings locally in the browser.
  */
 import type { ReconnectPolicy } from "@polaris/client/connection";
-import type { DeveloperMode } from "@polaris/protocol";
 import {
   type ClientCapabilities,
   type HostView,
-  type Plain,
   type PolarisApi,
   WEB_CLIENT_CAPABILITIES,
 } from "../../../desktop/src/shared/api.ts";
 import type { WebHostDescriptor, WebHostSource, WebRelayCredentials } from "./credentials.ts";
+import { createRelayDeveloperModes } from "./developerModes.ts";
 import { createFeedSubscriber } from "./feeds.ts";
 import {
   openRelayHostConnection,
@@ -21,6 +20,7 @@ import {
   WEB_CLIENT_VERSION,
 } from "./hostConnection.ts";
 import { createBrowserLocalState } from "./localState.ts";
+import { browserPlatform } from "./platform.ts";
 import { createRequestHandler } from "./requests.ts";
 
 export {
@@ -40,6 +40,8 @@ export interface RelayBridgeOptions {
   readonly pingIntervalMs?: number;
   readonly version?: string;
   readonly welcomeSeen?: boolean;
+  /** The browser's OS; read from `navigator` when absent. */
+  readonly platform?: string;
 }
 
 export interface WebRelayBridge extends PolarisApi {
@@ -65,9 +67,13 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
     welcomeSeen: options.welcomeSeen,
   });
 
-  const connections = new Map<string, { connection: RelayHostConnection; unsub: () => void }>();
+  const connections = new Map<
+    string,
+    { connection: RelayHostConnection; unsub: () => void; unwatch: () => void }
+  >();
+
   const hostListeners = new Set<(views: ReadonlyArray<HostView>) => void>();
-  const devModes = new Map<string, Plain<DeveloperMode>>();
+  const devModes = createRelayDeveloperModes(local.emit);
 
   const hostViews = (): ReadonlyArray<HostView> =>
     [...connections.values()].map((entry) => entry.connection.view());
@@ -86,8 +92,8 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
 
       if (target === undefined || !sameHostTransport(entry.connection.descriptor, target)) {
         entry.unsub();
+        entry.unwatch();
         connections.delete(key);
-        devModes.delete(key);
         void entry.connection.close();
       }
     }
@@ -105,8 +111,9 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
       });
 
       const unsub = connection.subscribeStatus(() => emitHosts());
+      const unwatch = devModes.watch(descriptor.key, connection);
 
-      connections.set(descriptor.key, { connection, unsub });
+      connections.set(descriptor.key, { connection, unsub, unwatch });
     }
 
     emitHosts();
@@ -120,7 +127,7 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
   const request = createRequestHandler({
     lookup,
     local,
-    developerModes: () => Object.fromEntries(devModes),
+    developerModes: devModes.all,
     version,
   });
 
@@ -140,6 +147,8 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
 
   return {
     capabilities: { ...WEB_CLIENT_CAPABILITIES, ...options.capabilities },
+    platform:
+      options.platform ?? browserPlatform(typeof navigator === "undefined" ? undefined : navigator),
     request,
     subscribe,
     onAppEvent: local.onAppEvent,
@@ -150,6 +159,7 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
 
       const closing = [...connections.values()].map((entry) => {
         entry.unsub();
+        entry.unwatch();
 
         return entry.connection.close();
       });

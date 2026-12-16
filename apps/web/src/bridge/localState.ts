@@ -2,10 +2,7 @@
  * Browser-local state for the Web App bridge: Client Settings in localStorage (appearance, views,
  * keybindings, sessions, telemetry), cached Host snapshots, clipboard, external links and AppEvents.
  */
-import {
-  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
-  type ProductTelemetrySettings,
-} from "@polaris/protocol";
+import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS, ProductTelemetrySettings } from "@polaris/protocol";
 import { Option, Predicate, Schema } from "effect";
 import type {
   AppEvent,
@@ -71,6 +68,10 @@ const readStored = (storage: Storage | null, welcomeSeen: boolean): StoredSettin
     const viewsOpt = Schema.decodeUnknownOption(ViewsSetting)(parsed.views);
     const keybindingsOpt = Schema.decodeUnknownOption(KeybindingOverrides)(parsed.keybindings);
 
+    const telemetryOpt = Schema.decodeUnknownOption(ProductTelemetrySettings)(
+      parsed.productTelemetry
+    );
+
     return {
       appearance: Predicate.isObject(parsed.appearance)
         ? { ...base.appearance, ...parsed.appearance }
@@ -81,7 +82,7 @@ const readStored = (storage: Storage | null, welcomeSeen: boolean): StoredSettin
       welcomeSeen: Predicate.isBoolean(parsed.welcomeSeen) ? parsed.welcomeSeen : base.welcomeSeen,
       views: Option.isSome(viewsOpt) ? viewsOpt.value : base.views,
       keybindings: Option.isSome(keybindingsOpt) ? keybindingsOpt.value : base.keybindings,
-      productTelemetry: base.productTelemetry,
+      productTelemetry: Option.isSome(telemetryOpt) ? telemetryOpt.value : base.productTelemetry,
     };
   } catch {
     return base;

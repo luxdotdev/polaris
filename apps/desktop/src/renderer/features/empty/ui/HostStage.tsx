@@ -31,6 +31,7 @@ import { Stage } from "./Stage.tsx";
 import { LocalMacOnboarding } from "../../computer-use/index.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { clientPlatform } from "../../../../shared/platform.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 /** Opens the ⌘O dialog on this Host: the folder is browsed on the Host's own Daemon. */
 const AddWorkspaceRow = ({ host, card }: { readonly host: HostView; readonly card: SetupView }) => {
@@ -69,7 +70,9 @@ const ConnectHostRow = ({ hostCount }: { readonly hostCount: number }) => {
       icon={<PixelServerIcon size={20} />}
       title="Connect a host"
       caption={caption}
-      action={<Button onClick={browse}>Browse hosts</Button>}
+      action={
+        hasClientCapability("machines") ? <Button onClick={browse}>Browse hosts</Button> : undefined
+      }
     />
   );
 };
@@ -130,13 +133,15 @@ const NoHostStage = () => {
           title="Add a host"
           caption={firstHostCaption(windows, sshHosts)}
           action={
-            <Button
-              variant="primary"
-              onClick={() => openSettings("hosts", { adding: true })}
-              data-testid="add-first-host"
-            >
-              Add host
-            </Button>
+            hasClientCapability("machines") ? (
+              <Button
+                variant="primary"
+                onClick={() => openSettings("hosts", { adding: true })}
+                data-testid="add-first-host"
+              >
+                Add host
+              </Button>
+            ) : undefined
           }
         />
         <SetupRow

@@ -12,13 +12,13 @@ import {
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Predicate } from "effect";
 import { createElement } from "react";
-import type { Result } from "../../../../shared/api.ts";
+import { type Result, WEB_CLIENT_CAPABILITIES } from "../../../../shared/api.ts";
 import type { RepoAccessView } from "../../../../shared/github.ts";
 import { Commands } from "../../../commands.ts";
 import type { Plain } from "../../../store/plain.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { pullList } from "../../../test/github.testing.ts";
-import { standInBridge } from "../../bridge.ts";
+import { rawBridge, standInBridge } from "../../bridge.ts";
 import { pullsStore } from "../../pulls/store.ts";
 import { branchFromPrompt } from "../../session/model/newSession.ts";
 import { settingsStore } from "../../settings/store.ts";
@@ -279,6 +279,19 @@ describe("the branch and where accepting ends", () => {
     const { result } = await ready(newSession());
 
     expect(result.current.end).toBe(end);
+  });
+
+  test("a Client without GitHub (the Web App) pushes and never opens a pull request", async () => {
+    const api = rawBridge();
+
+    if (api === null) throw new Error("expected the fake bridge");
+    standInBridge({ ...api, capabilities: WEB_CLIENT_CAPABILITIES });
+    const hook = await ready(newSession());
+
+    expect(hook.result.current.end).toBe("push");
+    await submit(hook);
+    expect(bridge.sent("github.pull.create")).toEqual([]);
+    expect(bridge.sent("github.pull.detail")).toEqual([]);
   });
 
   test("a session that already has a pull request only pushes", async () => {

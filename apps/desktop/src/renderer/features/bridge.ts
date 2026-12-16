@@ -8,6 +8,7 @@ import {
   type PolarisApi,
   resolveClientCapabilities,
 } from "../../shared/api.ts";
+import { readPlatformFrom } from "../../shared/platform.ts";
 import { traceRequests } from "./selfTraces/actions.ts";
 
 let standIn: PolarisApi | null = null;
@@ -16,6 +17,8 @@ let standIn: PolarisApi | null = null;
 export const rawBridge = (): PolarisApi | null =>
   standIn ??
   (typeof window !== "undefined" && "polaris" in window ? (window.polaris ?? null) : null);
+
+readPlatformFrom(() => rawBridge()?.platform);
 
 /** Its requests join the user action in progress, if any (selfTraces/actions.ts). */
 export const polaris = (): PolarisApi => traceRequests(standIn ?? window.polaris);

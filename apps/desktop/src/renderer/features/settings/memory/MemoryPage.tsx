@@ -12,7 +12,7 @@ import { type ReactNode, useCallback, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { useApp, useConnection, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { stateWords } from "../../../shell/hostCopy.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, hasClientCapability } from "../../bridge.ts";
 import { useUserAccess } from "../../userAccess/store.ts";
 import { HostPicker, pickable } from "../editor/HostPicker.tsx";
 import { sectionInfo } from "../model/sections.ts";
@@ -28,6 +28,10 @@ import {
   showsFiles,
   showsWriteFailure,
 } from "./view.ts";
+
+/** Open hosts, where this Client manages Hosts (not the Web App). */
+const offersHosts = (view: Parameters<typeof needsHosts>[0]) =>
+  needsHosts(view) && hasClientCapability("machines");
 
 const HOST_ONLY = "*host-only";
 
@@ -136,7 +140,7 @@ const HostMemory = ({
             : undefined
         }
         action={
-          needsHosts(view) ? (
+          offersHosts(view) ? (
             <SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>
           ) : undefined
         }
