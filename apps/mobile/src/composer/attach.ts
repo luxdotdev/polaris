@@ -193,3 +193,79 @@ export const attachmentStore = (
     clear: () => set([]),
   };
 };
+
+/** What a composer needs to offer Attach; given only where the Host stages attachments. */
+export interface AttachInput {
+  readonly chips: ReadonlyArray<Chip>;
+  /** "Attaching 2 files…", or why one failed; null when quiet. */
+  readonly caption: string | null;
+  /** Opens the picker; null while the Host is away, though staged chips stay. */
+  readonly pick: (() => void) | null;
+  /** Stages images that came another way, such as a paste into the composer's field. */
+  readonly add: (picks: ReadonlyArray<Picked>) => void;
+  readonly remove: (key: string) => void;
+}
+
+/** What a composer's attachments can do now: staged chips outlive a dropped connection. */
+export interface AttachAccess {
+  /** The Host stages files: the chips and what Send carries show. */
+  readonly able: boolean;
+  /** Connected now: new files can be picked or pasted. */
+  readonly pick: boolean;
+}
+
+/** `capabilities`: the live connection's, null while away; `known`: whether the last one staged. */
+export const attachAccess = (
+  capabilities: ReadonlyArray<string> | null,
+  known: boolean
+): AttachAccess => {
+  const able = capabilities === null ? known : capabilities.includes("attachments.stage");
+
+  return { able, pick: able && capabilities !== null };
+};
+
+export interface Attachments {
+  /** Pass to the composer; null hides Attach and the chips. */
+  readonly input: AttachInput | null;
+  /** What Send or Start carries. */
+  readonly ids: ReadonlyArray<AttachmentId>;
+  /** Some are still on their way: Send and Start wait. */
+  readonly staging: boolean;
+  /** What one Send or Queue carries, so its success removes only those chips. */
+  readonly submission: () => Submission;
+  readonly clear: () => void;
+  /** Puts files already staged back as chips. */
+  readonly restore: (attachments: ReadonlyArray<Attachment>) => void;
+}
+
+const NONE: ReadonlyArray<never> = [];
+
+const NOTHING: Submission = { ids: NONE, attachments: NONE, done: () => undefined };
+
+/** A store's `chips` as the composer sees them under `access`; `pick` opens the picker. */
+export const attachmentsOf = (
+  store: AttachmentStore | null,
+  chips: ReadonlyArray<Chip>,
+  access: AttachAccess,
+  pick: () => void
+): Attachments => {
+  const able = store !== null && access.able;
+
+  return {
+    input:
+      store === null || !able
+        ? null
+        : {
+            chips,
+            caption: attachCaption(chips),
+            pick: access.pick ? pick : null,
+            add: store.add,
+            remove: store.remove,
+          },
+    ids: able ? stagedIds(chips) : NONE,
+    staging: able && chips.some((chip) => chip.status === "staging"),
+    submission: () => (able ? store.submission() : NOTHING),
+    clear: () => store?.clear(),
+    restore: (attachments) => store?.restore(attachments),
+  };
+};

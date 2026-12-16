@@ -2,7 +2,8 @@
  * One constellation as React state, over the Host's shared connection: the stream's Snapshot,
  * then a fresh `constellation.status` read after its events (the Host folds the graph, so this
  * app doesn't), and liveness patched in as it arrives. Resubscribes on every new connection;
- * every read is scoped to its source, so one from a previous Host or graph never publishes.
+ * every read is scoped to its source and connection epoch, so one from a previous Host, graph or
+ * connection never publishes, and the last feed reads "as of" until the new one's Snapshot.
  */
 import type { DaemonClient } from "@polaris/client/rpc";
 import {
@@ -17,6 +18,7 @@ import {
 import { Effect, Fiber, Match, Option, Stream } from "effect";
 import { useEffect, useState } from "react";
 import type { HostConnection } from "../runtime/hostConnection.ts";
+import { clockOf } from "../thread/rows.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { ConstellationSource } from "./model.ts";
 
@@ -34,6 +36,8 @@ export type ConstellationFeed =
       readonly kind: "live";
       readonly source: ConstellationSource;
       readonly lead: LeadSession | null;
+      /** From a connection since lost: when, in the phone's time ("11:42"); null while fresh. */
+      readonly asOf: string | null;
     }
   | { readonly kind: "failed"; readonly message: string };
 
@@ -116,7 +120,7 @@ export const follow = (
   const publish = () => {
     const current = source;
 
-    if (current !== null) set({ kind: "live", source: current, lead });
+    if (current !== null) set({ kind: "live", source: current, lead, asOf: null });
   };
 
   const refresh = () => {
@@ -189,20 +193,48 @@ export const follow = (
 export const sourceKey = (hostId: string, constellationId: string) =>
   `${hostId}\u0000${constellationId}`;
 
-/** A feed with the source it came from. */
+/** A feed with the source and connection epoch it came from. */
 export interface Scoped {
   readonly key: string | null;
+  readonly epoch: number | null;
+  /** When that epoch's connection was lost ("11:42"); null while it holds. */
+  readonly lostAt: string | null;
   readonly feed: ConstellationFeed;
 }
 
+export const EMPTY: Scoped = { key: null, epoch: null, lostAt: null, feed: { kind: "connecting" } };
+
 const CONNECTING: ConstellationFeed = { kind: "connecting" };
 
+/** A publication from `key`'s follow on connection `epoch`. */
+export const published = (key: string, epoch: number, feed: ConstellationFeed): Scoped => ({
+  key,
+  epoch,
+  lostAt: null,
+  feed,
+});
+
+/** `epoch`'s connection ended at `at`: its feed is no longer current. */
+export const lost = (scoped: Scoped, key: string, epoch: number, at: string | null): Scoped =>
+  scoped.key === key && scoped.epoch === epoch ? { ...scoped, lostAt: at } : scoped;
+
 /**
- * The feed for the source asked for: another source's feed reads as connecting. With no source
- * asked for (`key` null, e.g. a row scrolled away), the last feed stays.
+ * The feed for the source asked for on connection `epoch`: another source's feed reads as
+ * connecting, and one from an earlier connection reads "as of" when it was lost. With no source
+ * asked for (`key` null, a row scrolled away), the last feed stays.
  */
-export const feedFor = (scoped: Scoped, key: string | null): ConstellationFeed =>
-  key === null || scoped.key === key ? scoped.feed : CONNECTING;
+export const feedFor = (
+  scoped: Scoped,
+  key: string | null,
+  epoch: number | null
+): ConstellationFeed => {
+  if (key !== null && scoped.key !== key) return CONNECTING;
+  const { feed } = scoped;
+
+  if (key === null || feed.kind !== "live" || scoped.epoch === epoch) return feed;
+
+  return { ...feed, asOf: scoped.lostAt };
+};
 
 export const useConstellation = (
   connection: HostConnection | null,
@@ -210,15 +242,21 @@ export const useConstellation = (
 ): ConstellationFeed => {
   const live = useLiveHost(connection);
   const key = connection === null ? null : sourceKey(connection.hostId, constellationId);
-  const [scoped, setScoped] = useState<Scoped>({ key: null, feed: CONNECTING });
+  const [scoped, setScoped] = useState<Scoped>(EMPTY);
 
   useEffect(() => {
     if (live === null || key === null) return;
+    const { epoch } = live;
 
-    return follow(live.client, ConstellationId.make(constellationId), (feed) =>
-      setScoped({ key, feed })
+    const close = follow(live.client, ConstellationId.make(constellationId), (feed) =>
+      setScoped(published(key, epoch, feed))
     );
+
+    return () => {
+      close();
+      setScoped((held) => lost(held, key, epoch, clockOf(new Date())));
+    };
   }, [live, key, constellationId]);
 
-  return feedFor(scoped, key);
+  return feedFor(scoped, key, live?.epoch ?? null);
 };

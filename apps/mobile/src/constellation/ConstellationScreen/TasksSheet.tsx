@@ -136,7 +136,7 @@ const ChartWell = ({
           onHeight(event.nativeEvent.layout.height);
         }}
       >
-        {fit === null ? null : (
+        {fit === null || fit.tasks.length === 0 ? null : (
           <StarChart
             tasks={fit.tasks}
             bands={chart.bands}
@@ -146,7 +146,9 @@ const ChartWell = ({
           />
         )}
       </View>
-      <StarLegend tasks={chart.tasks} compact={fit?.compact ?? false} />
+      {fit !== null && fit.tasks.length === 0 ? null : (
+        <StarLegend tasks={chart.tasks} compact={fit?.compact ?? false} />
+      )}
     </View>
   );
 };

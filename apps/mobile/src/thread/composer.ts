@@ -130,7 +130,7 @@ export const followUpCommand = (sessionId: SessionId, followUp: FollowUp): Comma
 /**
  * Folded landscape (MR-1c): the composer rests on one line, the celestial, the field and send,
  * and opens to its full rows once the field has focus or holds a draft, an open request, an
- * attachment or a notice (attaching, an error, a draft not saved).
+ * attachment, a notice (attaching, an error, a draft not saved) or a settled Secret Request's line.
  */
 export const composerRests = (input: {
   readonly oneLine: boolean;
@@ -139,13 +139,16 @@ export const composerRests = (input: {
   readonly requests: number;
   readonly attachments: number;
   readonly notice: boolean;
+  /** A Secret Request just saved, declined or withdrawn: its line shows until the next Turn. */
+  readonly settled: boolean;
 }): boolean =>
   input.oneLine &&
   !input.focused &&
   input.text.trim() === "" &&
   input.requests === 0 &&
   input.attachments === 0 &&
-  !input.notice;
+  !input.notice &&
+  !input.settled;
 
 /** Send, or Stop while a Turn works and the field is empty; the same at rest and open. */
 export const sendControl = (input: {

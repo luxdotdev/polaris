@@ -11,7 +11,6 @@ import { type ReactNode, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { ContextRing, ModelChip, SendButton, SubagentMoons } from "../composer/ControlRow.tsx";
 import { Celestial, sessionCelestial } from "../celestial";
-import { ModelControl } from "../composer/ModelControl.tsx";
 import {
   contextRing,
   fitControlRow,
@@ -28,7 +27,11 @@ import {
   type VoiceInput,
 } from "../composer/controls.tsx";
 import { ModelSheet } from "../composer/ModelSheet.tsx";
-import { type ModelSheetContext, useModelSheet } from "../composer/useModelSheet.ts";
+import {
+  type ModelSheetContext,
+  type ModelSheetInput,
+  useModelSheet,
+} from "../composer/useModelSheet.ts";
 import { usePastedImages } from "../composer/usePastedImages.ts";
 import { haptics } from "../motion";
 import { useTheme } from "../theme";
@@ -85,8 +88,10 @@ export interface ComposerProps {
   readonly celestial?: CelestialBody | null | undefined;
   /** When the Turn in flight started; null when none is working. */
   readonly workingSince: string | null;
-  /** While the Host is away, when its state was last known ("11:42"): Stop can't reach it. */
+  /** While the Host is away, when its state was last known ("11:42"). */
   readonly asOf?: string | null;
+  /** False the moment the Host's connection drops, before `asOf`'s grace: Stop can't reach it. */
+  readonly live?: boolean;
   readonly draftStatus: DraftStatus | null;
   readonly error: string | null;
   /** The session's open requests, for the notice strip; null shows none. */
@@ -164,27 +169,36 @@ const Tools = ({
 }) => (
   <>
     {fit.ring ? <ContextRing ring={contextRing(usage)} words={fit.ringWords} /> : null}
-    {attach === null ? null : <AttachButton onPress={attach.pick} compact />}
+    {attach?.pick == null ? null : <AttachButton onPress={attach.pick} compact />}
     {voice === null || !fit.mic ? null : <MicButton voice={voice} large />}
   </>
 );
 
-/** The session's model chip, opening its sheet where the Host can change it. */
-const SessionChip = (props: ComposerProps & { readonly working: boolean }) => {
-  const celestial = props.celestial ?? null;
+/** The model sheet's state, owned above both layouts so a blur that rests the composer keeps it. */
+type Model = ModelSheetInput | null;
 
-  return props.sheet == null ? (
-    <ModelChip
-      harness={props.harness}
-      celestial={celestial}
-      label={props.model ?? "Default"}
-      working={props.working}
-      onPress={null}
-    />
-  ) : (
-    <ModelControl context={props.sheet} celestial={celestial} working={props.working} />
-  );
-};
+/** What tapping the model chip does: opens the sheet while the Host is connected. */
+const openSheet = (props: ComposerProps, model: Model): (() => void) | null =>
+  model === null || props.sheet?.connection == null ? null : () => model.setOpen(true);
+
+/** The session's model chip, opening its sheet where the Host can change it. */
+const SessionChip = ({
+  props,
+  model,
+  working,
+}: {
+  readonly props: ComposerProps;
+  readonly model: Model;
+  readonly working: boolean;
+}) => (
+  <ModelChip
+    harness={model?.harness ?? props.harness}
+    celestial={props.celestial ?? null}
+    label={model?.label ?? props.model ?? "Default"}
+    working={working}
+    onPress={openSheet(props, model)}
+  />
+);
 
 /** What the control row has room for, at its measured width and the text size. */
 const useRowFit = (parts: RowParts) => {
@@ -247,39 +261,17 @@ const CelestialChip = ({
   );
 };
 
-const SheetCelestialChip = ({
-  props,
-  context,
-  working,
-}: {
-  readonly props: ComposerProps;
-  readonly context: ModelSheetContext;
-  readonly working: boolean;
-}) => {
-  const sheet = useModelSheet(context);
-
-  return (
-    <>
-      <CelestialChip
-        props={props}
-        working={working}
-        label={sheet.label}
-        onPress={context.connection === null ? null : () => sheet.setOpen(true)}
-      />
-      <ModelSheet input={sheet} />
-    </>
-  );
-};
-
 type Send = ReturnType<typeof sendControl> & { readonly onPress: () => void };
 
 /** MR-1c: the celestial as the model chip, the field on one line, attach, the mic and Send or Stop. */
 const RestingComposer = ({
   props,
+  model,
   send,
   onFocus,
 }: {
   readonly props: ComposerProps;
+  readonly model: Model;
   readonly send: Send;
   readonly onFocus: () => void;
 }) => {
@@ -297,16 +289,12 @@ const RestingComposer = ({
         { backgroundColor: colours.panel, borderColor: colours.hairline },
       ]}
     >
-      {props.sheet == null ? (
-        <CelestialChip
-          props={props}
-          working={working}
-          label={props.model ?? "Default"}
-          onPress={null}
-        />
-      ) : (
-        <SheetCelestialChip props={props} context={props.sheet} working={working} />
-      )}
+      <CelestialChip
+        props={props}
+        working={working}
+        label={model?.label ?? props.model ?? "Default"}
+        onPress={openSheet(props, model)}
+      />
       <TextInput
         style={[styles.input, styles.restingInput, { color: colours.textStrong }]}
         value={props.text}
@@ -318,7 +306,7 @@ const RestingComposer = ({
         accessibilityLabel="Message"
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       />
-      {attach === null ? null : <AttachButton onPress={attach.pick} compact />}
+      {attach?.pick == null ? null : <AttachButton onPress={attach.pick} compact />}
       {voice === null ? null : <MicButton voice={voice} large />}
       <SendButton
         stop={send.stop}
@@ -330,7 +318,38 @@ const RestingComposer = ({
   );
 };
 
-export const Composer = (props: ComposerProps) => {
+/** Owns the model sheet over both layouts; only the chip's face changes as the composer rests. */
+const WithModelSheet = ({
+  props,
+  context,
+}: {
+  readonly props: ComposerProps;
+  readonly context: ModelSheetContext;
+}) => {
+  const model = useModelSheet(context);
+
+  return (
+    <>
+      <ComposerLayout props={props} model={model} />
+      <ModelSheet input={model} />
+    </>
+  );
+};
+
+export const Composer = (props: ComposerProps) =>
+  props.sheet == null ? (
+    <ComposerLayout props={props} model={null} />
+  ) : (
+    <WithModelSheet props={props} context={props.sheet} />
+  );
+
+const ComposerLayout = ({
+  props,
+  model,
+}: {
+  readonly props: ComposerProps;
+  readonly model: Model;
+}) => {
   const { colours } = useTheme();
   const { mode, text, harness, workingSince, attach = null, voice = null } = props;
   const blocked = mode.kind === "blocked";
@@ -341,7 +360,7 @@ export const Composer = (props: ComposerProps) => {
     text,
     working,
     holding: props.attaching === true || props.canSend === false,
-    away: props.asOf != null,
+    away: props.live === false || props.asOf != null,
   });
 
   const { stop } = control;
@@ -368,12 +387,14 @@ export const Composer = (props: ComposerProps) => {
     requests: props.requests?.requests.length ?? 0,
     attachments: attach?.chips.length ?? 0,
     notice: notice !== null || props.attaching === true,
+    settled: props.requests?.settled != null,
   });
 
   if (rests)
     return (
       <RestingComposer
         props={props}
+        model={model}
         send={{ ...control, onPress: send }}
         onFocus={() => setFocused(true)}
       />
@@ -412,7 +433,9 @@ export const Composer = (props: ComposerProps) => {
         />
       </View>
       <View style={styles.row} onLayout={({ nativeEvent }) => measure(nativeEvent.layout.width)}>
-        {props.control ?? <SessionChip {...props} working={working && props.asOf == null} />}
+        {props.control ?? (
+          <SessionChip props={props} model={model} working={working && props.asOf == null} />
+        )}
         <SubagentMoons harness={harness} moons={moons} shown={fit.moons} />
         <View style={styles.spring} />
         <Tools

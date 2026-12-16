@@ -48,12 +48,16 @@ test("dots past the budget show only whole bands and count the rest", () => {
   expect(new Set(fit.tasks.map((t) => t.band)).size).toBe(kept);
 });
 
-test("a budget smaller than one band still shows the first band", () => {
-  const fit = chartFit(chartOf("worst"), WIDTH, 1);
+test.each([0, 1])(
+  "a budget of %ppt, smaller than one band, draws no chart and leaves every band to the list",
+  (budget) => {
+    const chart = chartOf("worst");
+    const fit = chartFit(chart, WIDTH, budget);
 
-  expect(fit.tasks.length).toBeGreaterThan(0);
-  expect(new Set(fit.tasks.map((t) => t.band)).size).toBe(1);
-});
+    expect(fit.tasks).toEqual([]);
+    expect(fit.hiddenBands).toBe(dotRows(chart.tasks, chart.bands).length);
+  }
+);
 
 describe("the chart at the Tasks sheet's medium detent (MR-2b)", () => {
   // A folded iPhone Duo: 874pt tall, 62pt over and 34pt under; medium is 554pt.

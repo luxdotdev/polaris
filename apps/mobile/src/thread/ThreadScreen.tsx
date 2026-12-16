@@ -539,6 +539,7 @@ export const ThreadScreen = ({
               sheet={sheetContextOf(connection, live, fold)}
               workingSince={last?.status === "working" ? last.startedAt : null}
               asOf={asOf}
+              live={live}
               draftStatus={state.draftStatus}
               error={state.error}
               onChange={(text) => controller?.type(text)}

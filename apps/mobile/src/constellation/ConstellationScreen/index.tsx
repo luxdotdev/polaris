@@ -7,7 +7,7 @@
 import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Keyboard, Pressable, Text, View } from "react-native";
 import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../../navigation/navigation.ts";
 import { shortHostName } from "../../home/model/format.ts";
@@ -126,6 +126,8 @@ export interface ChartedThreadProps {
   readonly constellationId: string;
   readonly source: ConstellationSource;
   readonly onBack: (() => void) | undefined;
+  /** The graph is from a connection since lost ("11:42"), the new one's Snapshot not yet in. */
+  readonly staleSince?: string | null;
 }
 
 /** The Lead's thread with its constellation in the subtitle, and the sheets that opens. */
@@ -134,6 +136,7 @@ export const ChartedThread = ({
   constellationId,
   source,
   onBack,
+  staleSince = null,
 }: ChartedThreadProps) => {
   const styles = useStyles();
   const verdicts = useVerdicts(connection, constellationId);
@@ -153,6 +156,13 @@ export const ChartedThread = ({
   const chip = chipReading(runTime(source, now), read, reportedPrice);
 
   const close = () => setSheet(null);
+
+  // The chart's budget is the window's medium detent: a keyboard left up would take that room.
+  const openTasks = () => {
+    Keyboard.dismiss();
+    setSheet({ kind: "tasks" });
+  };
+
   const openTask = (taskId: string) => setSheet({ kind: "task", taskId });
 
   const openClaim = (taskId: string) => {
@@ -205,9 +215,9 @@ export const ChartedThread = ({
         onBack={onBack ?? (() => undefined)}
         subtitle={(line) => (
           <ConstellationLine
-            line={line}
+            line={line.asOf === null && staleSince !== null ? { ...line, asOf: staleSince } : line}
             progress={progress}
-            onPress={() => setSheet({ kind: "tasks" })}
+            onPress={openTasks}
           />
         )}
         aboveComposer={
@@ -221,7 +231,7 @@ export const ChartedThread = ({
                     source={source}
                     stats={read}
                     {...reviewButton(reviewTurnOf(last))}
-                    onViewAllTasks={() => setSheet({ kind: "tasks" })}
+                    onViewAllTasks={openTasks}
                   />
                 </View>
               )
@@ -287,6 +297,8 @@ const Live = ({
       constellationId={constellationId}
       source={feed.source}
       onBack={onBack}
+      // Back, but the graph is still the old connection's: "as of" until its Snapshot.
+      staleSince={status.state === "connected" ? feed.asOf : null}
     />
   );
 };

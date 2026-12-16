@@ -1,6 +1,6 @@
 /**
  * How the star chart fits the header's budget without cutting a band: waves while they fit,
- * else MX-X's dots, showing whole bands until the budget runs out.
+ * else MX-X's dots, showing whole bands until the budget runs out; none when not one band fits.
  */
 import { chartLayout, COMPRESS_PAST, DOTS, dotRowHeight, dotRows } from "../../starChart/layout.ts";
 import type { StarTask } from "../../starChart/types.ts";
@@ -28,7 +28,7 @@ export const chartFit = (chart: StarChartData, width: number, budget: number): C
   for (const row of rows) {
     used += DOTS.rowGap + dotRowHeight(row.tasks.length, width);
 
-    if (used > budget && kept > 0) break;
+    if (used > budget) break;
     kept += 1;
   }
 

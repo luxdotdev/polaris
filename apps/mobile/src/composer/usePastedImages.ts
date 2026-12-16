@@ -25,7 +25,7 @@ export const usePastedImages = (attach: AttachInput | null, able = true): string
   const fieldId = `composer-${useId()}`;
   const add = useRef(attach?.add);
   add.current = attach?.add;
-  const enabled = able && attach !== null;
+  const enabled = able && attach !== null && attach.pick !== null;
 
   useEffect(() => {
     if (native === null || !enabled) return;
