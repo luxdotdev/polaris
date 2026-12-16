@@ -32,6 +32,8 @@ export interface ClientCapabilities {
   readonly terminal: boolean;
   /** This app's own Product telemetry (Reports, Installation IDs) kept in main. */
   readonly clientTelemetry: boolean;
+  /** Visualization frames on main's own origin (ADR 0101); the Web App's CSP blocks `srcdoc` ones. */
+  readonly visualizationFrames: boolean;
 }
 
 export type ClientCapability = keyof ClientCapabilities;
@@ -52,6 +54,7 @@ export const DESKTOP_CLIENT_CAPABILITIES: ClientCapabilities = {
   editor: true,
   terminal: true,
   clientTelemetry: true,
+  visualizationFrames: true,
 };
 
 /** The Web App v1 capability set (ENG-1701, ENG-1705). */
@@ -70,6 +73,7 @@ export const WEB_CLIENT_CAPABILITIES: ClientCapabilities = {
   editor: false,
   terminal: false,
   clientTelemetry: false,
+  visualizationFrames: false,
 };
 
 export const resolveClientCapabilities = (

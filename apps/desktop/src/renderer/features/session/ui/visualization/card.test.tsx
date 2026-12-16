@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { LINK_CONFIRM_COOLDOWN_MS } from "@polaris/visualization";
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { installFakeBridge } from "../../../../test/bridge.testing.ts";
+import { actAs, CLIENTS } from "../../../../test/client.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
 import { type VisualizationScope, VisualizationScopeContext } from "./context.ts";
 import { clearCards, sendCard } from "./card.ts";
@@ -261,4 +262,41 @@ test("a new document in a mounted frame is not a second page; a second load of o
   expect(stops).toBe(0);
   fireEvent.load(screen.getByTestId("visualization-frame"));
   expect(stops).toBe(1);
+});
+
+/** Every card on screen, so a Client that can frame it takes its inline frame live. */
+const withOnScreen = async (run: () => Promise<void>) => {
+  const saved = globalThis.IntersectionObserver;
+
+  observeAs(OnScreen);
+
+  try {
+    await run();
+  } finally {
+    observeAs(saved);
+  }
+};
+
+test.each(CLIENTS)("in the %s, a Visualization draws or says where it draws", async (client) => {
+  actAs(client);
+
+  await withOnScreen(async () => {
+    render(card(false));
+    await settle();
+  });
+
+  const frames = screen.queryAllByTestId("visualization-frame");
+  const unavailable = screen.queryByTestId("visualization-unavailable");
+
+  if (client === "Desktop App") {
+    expect(frames).toHaveLength(1);
+    expect(unavailable).toBeNull();
+    expect(screen.queryByTestId("visualization-expand")).not.toBeNull();
+  } else {
+    // The Web App's CSP leaves a `srcdoc` frame inert, so none is mounted.
+    expect(frames).toHaveLength(0);
+    expect(unavailable?.textContent).toContain("Visualizations are in the Desktop App");
+    expect(screen.queryByTestId("visualization-expand")).toBeNull();
+    expect(screen.getByText("Latency by region")).not.toBeNull();
+  }
 });
