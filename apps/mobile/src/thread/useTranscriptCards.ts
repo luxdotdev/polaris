@@ -5,7 +5,9 @@
  */
 import { useMemo } from "react";
 import type { ConstellationSource } from "../constellation/model.ts";
-import { useOutputSubject } from "../constellation/output/useOutputSubject.ts";
+import type { SessionWorker } from "@polaris/protocol";
+import { type HostFeed, outputSubject } from "../constellation/output/subject.ts";
+import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { type DigestLedger, useConstellation } from "../constellation/useConstellation.ts";
 import { useHost } from "../runtime/hosts.tsx";
 import {
@@ -33,11 +35,24 @@ export const useTranscriptCards = (
   sessionId: string,
   turns: ReadonlyArray<{ readonly id: string; readonly startedAt: string }>,
   steers: ReadonlyArray<Steer>,
-  given: GivenConstellation | undefined
+  given: GivenConstellation | undefined,
+  /** The thread's own worker mark: workers are left out of their Host's feed. */
+  worker: SessionWorker | null
 ): TranscriptCards => {
-  const subject = useOutputSubject(hostId, sessionId);
+  const hosts = useFollowedHosts();
+
+  const feeds = useMemo<ReadonlyArray<HostFeed>>(
+    () => hosts.map((h) => ({ hostId: h.connection.hostId, feed: h.followed.state })),
+    [hosts]
+  );
+
+  const subject = useMemo(
+    () => (given === undefined ? outputSubject(feeds, hostId, sessionId, worker) : null),
+    [given, feeds, hostId, sessionId, worker]
+  );
+
   const owner = useHost(subject?.hostId ?? hostId);
-  const follows = subject !== null && given === undefined;
+  const follows = subject !== null;
   const feed = useConstellation(follows ? owner : null, subject?.constellationId ?? "");
 
   const role = useMemo((): CardsRole | null => {

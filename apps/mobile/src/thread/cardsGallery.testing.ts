@@ -94,25 +94,19 @@ export const leadData = (): GalleryData => ({
   live: [],
   turns: [
     {
-      turn: timed(0, 1, { prompt: "Polaris digest: 3 updates" }),
+      turn: timed(0, 0, { prompt: "Hand C3 to me when it's ready" }),
       items: [
-        reply(
-          "a",
-          "C3's claim checks out. D3 waits on A3's contract; B3 hit a usage limit, so I'll redispatch it after the reset."
-        ),
-      ],
-    },
-    {
-      turn: timed(1, 18, { prompt: "Hand C3 to me when it's ready" }),
-      items: [
-        reply("a", "Reading C3's diff."),
         TurnItem.cases.UserMessage.make({
           id: "s1",
           text: `${STEERED_DIGEST_OPENING}\n\nB3: approved by you.`,
-          startedAt: iso(20),
+          startedAt: iso(1),
         }),
-        reply("b", "Merging B3's head now, then C3 is yours to review."),
+        reply("b", "Merging B3's head, then C3 is yours."),
       ],
+    },
+    {
+      turn: timed(1, 20, { prompt: "Polaris digest: 3 updates" }),
+      items: [reply("a", "C3 checks out. D3 waits on A3; B3 resumes after the reset.")],
     },
   ],
 });
@@ -208,8 +202,8 @@ export const leadCards = (): GivenConstellation => {
   const source = paperConstellation(START + 30 * 60_000);
 
   const digests = [
-    digest("t-0", 0, [NOTES.claimed, NOTES.blocked, NOTES.failed]),
-    digest("t-1", 20, [NOTES.approved], true),
+    digest("t-0", 1, [NOTES.approved], true),
+    digest("t-1", 20, [NOTES.claimed, NOTES.blocked, NOTES.failed]),
   ];
 
   return {

@@ -92,7 +92,7 @@ export const DigestCard = ({ card }: { readonly card: DigestCardModel }) => {
     <View style={styles.card} testID="digest-card">
       <View style={styles.head}>
         <ConstellationMark />
-        <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        <Text style={styles.title} numberOfLines={2} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
           {card.name}
           <Text style={styles.titleRest}> · {card.count}</Text>
         </Text>
@@ -104,7 +104,7 @@ export const DigestCard = ({ card }: { readonly card: DigestCardModel }) => {
         {card.lines.map((line) => (
           <View key={line.key} style={styles.line}>
             <View style={styles.glyph}>
-              <TaskGlyph tone={line.glyph} harness={null} gate={false} />
+              <TaskGlyph tone={line.glyph} harness={null} gate={false} onCard />
             </View>
             <Text
               style={[styles.id, { color: lookColour(colours, line.idLook) }]}

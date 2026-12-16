@@ -289,7 +289,15 @@ export const ThreadScreen = ({
     [rows]
   );
 
-  const cards = useTranscriptCards(hostId, sessionId, cardTurns, steered, constellation);
+  const cards = useTranscriptCards(
+    hostId,
+    sessionId,
+    cardTurns,
+    steered,
+    constellation,
+    fold?.session.worker ?? null
+  );
+
   const revised = useMemo(() => revisedIds(fold?.turns ?? []), [fold?.turns]);
   const [onScreen, setOnScreen] = useState<ReadonlyArray<number>>([]);
   const liveFrames = useMemo(() => liveVisualizations(rows, onScreen), [rows, onScreen]);
