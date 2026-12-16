@@ -29,6 +29,7 @@ const DEV_OUTPUT =
     : null;
 
 const devSubject = (role: "lead" | "worker"): OutputSubject => ({
+  hostId: "paper",
   constellationId: "paper",
   viewer: { role, sessionId: role === "lead" ? "lead" : "A3-worker", taskId: null },
   leadTitle: "Release train",
@@ -134,14 +135,15 @@ export interface OutputPaneProps {
   /** The Changes tab: what the thread focuses (`ContextPane`). */
   readonly changes: ReactNode;
   readonly onOpenReview: () => void;
-  readonly onOpenSession: (sessionId: string) => void;
+  /** Opens an agent session's thread on its Host: the Lead's may be on another Host. */
+  readonly onOpenSession: (hostId: string, sessionId: string) => void;
 }
 
 export const OutputPane = (props: OutputPaneProps) => {
   const styles = useStyles();
-  const connection = useHost(props.hostId);
   const live = useOutputSubject(props.hostId, props.sessionId);
   const subject = DEV_OUTPUT === null ? live : devSubject(DEV_OUTPUT);
+  const connection = useHost(subject?.hostId ?? props.hostId);
   const shown = shownTab(props.tab, subject !== null);
 
   const tabs: ReadonlyArray<OutputTab> =
@@ -158,11 +160,14 @@ export const OutputPane = (props: OutputPaneProps) => {
         ) : null}
         {shown === "constellation" && DEV_OUTPUT === null && subject !== null ? (
           <ConstellationTab
+            key={`${subject.hostId}/${subject.constellationId}/${subject.viewer.sessionId}`}
             connection={connection}
             subject={subject}
             compact={props.compact}
             onOpenLead={
-              subject.leadSessionId === "" ? null : () => props.onOpenSession(subject.leadSessionId)
+              subject.leadSessionId === ""
+                ? null
+                : () => props.onOpenSession(subject.hostId, subject.leadSessionId)
             }
           />
         ) : null}
