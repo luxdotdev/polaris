@@ -18,7 +18,7 @@ import { StatePanel } from "../../states/StatePanel.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { type ReadyEmpty, type ReadyToReview, readyToReview } from "../ready.ts";
 import { QueueHeader } from "./Header.tsx";
-import { paperQueueHosts, paperQueueTurns } from "./paperQueue.testing.ts";
+import { paperQueueHosts, paperQueueOfflineHosts, paperQueueTurns } from "./paperQueue.testing.ts";
 import { devQueues, type DevQueue } from "./worstQueue.testing.ts";
 import { type HeroActions, ReviewHero } from "./Hero.tsx";
 import {
@@ -40,6 +40,7 @@ interface Ready {
 const DEV_QUEUES = {
   ...devQueues,
   paper: { hosts: paperQueueHosts, turns: paperQueueTurns },
+  offline: { hosts: paperQueueOfflineHosts, turns: paperQueueTurns },
 } satisfies Record<string, DevQueue>;
 
 /** The queue a development build's data toggle chose, or null for the live Hosts. */

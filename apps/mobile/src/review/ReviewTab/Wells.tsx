@@ -16,6 +16,7 @@ import { SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityText } from "../severity.tsx";
 import { QueueAccept } from "./actions.tsx";
 import { type QueueItem, riskNote, wellMeta } from "./queue.ts";
+import { staleMark } from "./stale.ts";
 
 export interface WellActions {
   readonly now: number;
@@ -41,7 +42,9 @@ const Counts = ({ item }: { readonly item: QueueItem }) => {
     <View style={styles.counts}>
       {shown.map((severity, n) => (
         <View key={severity} style={[styles.count, n > 0 ? styles.countGap : null]}>
-          <SeverityGlyph severity={severity} size={severity === "high" ? 9 : 7} />
+          <View style={staleMark(item.row.stale)}>
+            <SeverityGlyph severity={severity} size={severity === "high" ? 9 : 7} />
+          </View>
           <Text
             maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
             style={[styles.countText, { color: severityText(colours, severity) }]}
@@ -70,17 +73,15 @@ const Well = ({
       <Pressable
         accessibilityRole="button"
         onPress={() => actions.open(item)}
-        style={({ pressed }) => [
-          styles.well,
-          pressed ? styles.pressed : null,
-          item.row.stale ? styles.stale : null,
-        ]}
+        style={({ pressed }) => [styles.well, pressed ? styles.pressed : null]}
       >
-        <Celestial
-          body={sessionCelestial(item.row.session.celestial)}
-          harness={item.row.session.harness}
-          size={24}
-        />
+        <View style={staleMark(item.row.stale)}>
+          <Celestial
+            body={sessionCelestial(item.row.session.celestial)}
+            harness={item.row.session.harness}
+            size={24}
+          />
+        </View>
         {children}
       </Pressable>
     </LongPressMenu>
@@ -170,7 +171,6 @@ const useStyles = themedStyles((c) => ({
     backgroundColor: c.well,
   },
   pressed: { opacity: 0.7 },
-  stale: { opacity: 0.55 },
   text: { flex: 1, minWidth: 0, gap: 2 },
   line: { flexDirection: "row", alignItems: "center", gap: 10 },
   title: {

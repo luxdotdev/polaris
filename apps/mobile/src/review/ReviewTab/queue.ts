@@ -155,17 +155,30 @@ const turnLabel = (item: QueueItem): string =>
 const parts = (...all: ReadonlyArray<string | null>) =>
   all.filter((part): part is string => part !== null).join(" · ");
 
-/** The hero's line: "Turn 24 · mac-studio · 3 files". */
+const hostLabel = (item: QueueItem, withHost: boolean): string | null =>
+  withHost ? shortHostName(item.row.hostName) : null;
+
+/** A stale row leads with its offline Host, so the label survives truncation. */
+const offline = (item: QueueItem, withHost: boolean): string | null =>
+  item.row.stale ? `${hostLabel(item, withHost) ?? "Host"} offline` : null;
+
+/** The hero's line: "Turn 24 · mac-studio · 3 files"; a stale one "mac-studio offline · Turn 24 · 3 files". */
 export const heroMeta = (item: QueueItem, withHost: boolean): string =>
-  parts(turnLabel(item), withHost ? shortHostName(item.row.hostName) : null, filesLabel(item.turn));
+  parts(
+    offline(item, withHost),
+    turnLabel(item),
+    item.row.stale ? null : hostLabel(item, withHost),
+    filesLabel(item.turn)
+  );
 
 /** A well's line: "Turn 3 · 2 files · lucas-rpi"; a clean one says "no findings" before the host. */
 export const wellMeta = (item: QueueItem, withHost: boolean): string =>
   parts(
+    offline(item, withHost),
     turnLabel(item),
     filesLabel(item.turn),
     isClean(item) ? "no findings" : null,
-    withHost ? shortHostName(item.row.hostName) : null
+    item.row.stale ? null : hostLabel(item, withHost)
   );
 
 /** What a well shows where its tally would be when there is none to show. */
