@@ -7,9 +7,13 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { Platform, ScrollView, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { leaveScreen } from "../navigation/moves.ts";
 import { useTheme } from "../theme/index.ts";
+import { sheetBottomPadding } from "./keyboard.ts";
 import { sections } from "./layout.tsx";
+import { formSheetOptions } from "./options.ts";
 import { type SheetPresentation, sheets } from "./registry.ts";
+import { useKeyboardOverlap } from "./useKeyboardOverlap.ts";
 
 /** Room above the content for the system grabber: its 5pt bar sits 5pt below the sheet's top. */
 export const SHEET_TOP = 27;
@@ -18,17 +22,8 @@ export const SHEET_TOP = 27;
 const GLASS = Platform.OS === "ios" && Number.parseInt(String(Platform.Version), 10) >= 26;
 
 /** Expo Router's `formSheet` options for a sheet's presentation, on `panel` before Liquid Glass. */
-export const sheetOptions = (presentation: SheetPresentation | undefined, panel: string) => ({
-  presentation: "formSheet" as const,
-  headerShown: false,
-  sheetGrabberVisible: true,
-  sheetAllowedDetents: presentation === undefined ? [1] : [...presentation.detents],
-  sheetInitialDetentIndex: presentation?.initialIndex ?? 0,
-  sheetLargestUndimmedDetentIndex:
-    presentation?.scrim === false ? ("last" as const) : ("none" as const),
-  gestureEnabled: presentation?.dismissible ?? true,
-  contentStyle: { backgroundColor: GLASS ? "transparent" : panel },
-});
+export const sheetOptions = (presentation: SheetPresentation | undefined, panel: string) =>
+  formSheetOptions(presentation, GLASS ? "transparent" : panel);
 
 const param = (value: string | string[] | undefined): string =>
   (Array.isArray(value) ? value[0] : value) ?? "";
@@ -43,12 +38,13 @@ export const SheetScreen = () => {
   const entry = useSyncExternalStore(sheets.subscribe, () => sheets.get(id));
   const current = entry !== undefined && entry.open && entry.generation === generation;
   const left = useRef(false);
+  const { probeRef, onLayout: onProbeLayout, overlap } = useKeyboardOverlap();
 
   // The owner closed it, or opened it again under a newer screen: this one goes.
   useEffect(() => {
     if (current || left.current) return;
     left.current = true;
-    navigation.goBack();
+    leaveScreen(navigation);
   }, [current, navigation]);
 
   const options = current ? sheetOptions(entry.presentation, colours.panel) : null;
@@ -77,13 +73,21 @@ export const SheetScreen = () => {
       style={[
         styles.sheet,
         // The sheet spans the window: its sides clear a cutout as the screen's do (MR-2c).
+        // The keyboard lifts the whole layout, so the pinned footer and its field stay above it.
         {
           paddingLeft: 10 + insets.left,
           paddingRight: 10 + insets.right,
-          paddingBottom: Math.max(insets.bottom, 16),
+          paddingBottom: sheetBottomPadding(overlap, insets.bottom),
         },
       ]}
     >
+      {/* Spans the sheet, so it reads the sheet's bottom edge in the window. */}
+      <View
+        ref={probeRef}
+        onLayout={onProbeLayout}
+        pointerEvents="none"
+        style={StyleSheet.absoluteFill}
+      />
       {header}
       <ScrollView
         style={styles.body}

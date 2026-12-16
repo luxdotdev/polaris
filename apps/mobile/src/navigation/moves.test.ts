@@ -3,8 +3,9 @@ import { session } from "../home/fixtures.testing.ts";
 import type { SessionRow } from "../home/model/home.ts";
 import { type InboxExit, menuInSheet, openRequest } from "../inbox/open.ts";
 import { type MenuAction, sessionMenu } from "../menus/model.ts";
-import { LaunchRoute } from "./href.ts";
-import { movesOver, screenMoves } from "./moves.ts";
+import { sheetHref } from "../sheet/registry.ts";
+import { focusAt, focusOf, LaunchRoute } from "./href.ts";
+import { leaveScreen, movesOver, screenMoves } from "./moves.ts";
 import { testRouter } from "./router.testing.ts";
 import type { Route } from "./route.ts";
 
@@ -390,6 +391,93 @@ describe("opening a request from the needs you sheet", () => {
 
     expect(sheet.open).toBe(true);
     expect(ran).toEqual([copy]);
+    expect(router.stack()).toEqual([TABS, other]);
+  });
+});
+
+describe("a sheet that closes removes itself only (RV5)", () => {
+  /** A sheet presented over `under`, and its screen's own close, as `SheetScreen` sends it. */
+  const sheetOver = (under: Route, id = "a") => {
+    const shell = app();
+
+    if (under.screen !== "tabs") shell.moves.push(under);
+    shell.router.push(sheetHref(id, 1));
+    const port = shell.router.screen(shell.router.topKey());
+
+    return { ...shell, leave: () => leaveScreen(port) };
+  };
+
+  test("sheet → thread: the thread pushed before the close lands stays on top", () => {
+    const { router, moves, leave } = sheetOver(TABS);
+
+    // Expo Router reduces its queue later: the push is queued before the sheet's close.
+    router.hold();
+    moves.push(other);
+    leave();
+    router.drain();
+
+    expect(router.names()).toEqual(["(tabs)", "thread/[hostId]/[sessionId]"]);
+    expect(router.stack()).toEqual([TABS, other]);
+  });
+
+  test("sheet → sheet: the next sheet presented before the close lands stays up", () => {
+    const { router, leave } = sheetOver(thread);
+
+    router.hold();
+    router.push(sheetHref("b", 2));
+    leave();
+    router.drain();
+
+    expect(router.names()).toEqual(["(tabs)", "thread/[hostId]/[sessionId]", "sheet/[id] b"]);
+  });
+
+  test("a close after the sheet was dragged away and a thread opened leaves the thread", () => {
+    const { router, moves, leave } = sheetOver(TABS);
+
+    router.back();
+    moves.push(other);
+    leave();
+
+    expect(router.stack()).toEqual([TABS, other]);
+    expect(router.unhandled()).toEqual([]);
+  });
+
+  test("on its own, the close returns to the screen under the sheet", () => {
+    const { router, leave } = sheetOver(thread);
+
+    leave();
+
+    expect(router.stack()).toEqual([TABS, thread]);
+  });
+});
+
+describe("a card first mounted in a sheet knows the screen under it (RV5)", () => {
+  /** The focus `useNavigation` starts with in a card mounted inside the sheet. */
+  const cardFocus = (router: ReturnType<typeof app>["router"]) => {
+    const segments = ["sheet", "[id]"];
+    const params = { id: "a", generation: "1" };
+    const stack = router.rootStack();
+
+    return focusOf(focusAt(segments, params, stack), segments, params, stack);
+  };
+
+  test("opening the thread under the sheet pushes no second copy", () => {
+    const { router, moves } = app();
+
+    moves.push(other);
+    router.push(sheetHref("a", 1));
+    const sheet = router.screen(router.topKey());
+    const focus = cardFocus(router);
+
+    expect(focus.top).toEqual(other);
+
+    router.hold();
+    openRequest(
+      { close: () => leaveScreen(sheet), show: (route) => moves.show(focus.top, route) },
+      { hostId: "h2", sessionId: "s2" }
+    );
+    router.drain();
+
     expect(router.stack()).toEqual([TABS, other]);
   });
 });

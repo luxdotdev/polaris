@@ -16,7 +16,8 @@ import {
   StackRouter,
 } from "expo-router/build/react-navigation/routers/index.js";
 import { Predicate, Schema } from "effect";
-import { type RouteParams, routeOfFocus } from "./href.ts";
+import { isSheetParams } from "../sheet/registry.ts";
+import { type RootStack, type RouteParams, routeOfFocus } from "./href.ts";
 import type { RouterPort, ScreenPort } from "./moves.ts";
 import type { Route } from "./route.ts";
 
@@ -60,6 +61,10 @@ const underOf = (
 export interface TestRouter extends RouterPort {
   /** The root stack's Routes, bottom first. */
   readonly stack: () => ReadonlyArray<Route>;
+  /** The root stack's route names, bottom first; a sheet is `sheet/[id]` with its id. */
+  readonly names: () => ReadonlyArray<string>;
+  /** The root stack as `useRootNavigationState` holds it under the root. */
+  readonly rootStack: () => RootStack;
   /** The key of the root stack's top route: a screen instance. */
   readonly topKey: () => string;
   readonly isFocused: (key: string) => boolean;
@@ -227,6 +232,13 @@ export const testRouter = (): TestRouter => {
         .map((route) =>
           routeOfFocus(route.name.split("/"), Schema.is(Params)(route.params) ? route.params : {})
         ),
+    names: () =>
+      state.routes
+        .slice(0, state.index + 1)
+        .map((route) =>
+          isSheetParams(route.params) ? `${route.name} ${route.params.id}` : route.name
+        ),
+    rootStack: () => state,
     topKey: () => top().key,
     isFocused: (key) => top().key === key,
     entered: () => entered,
