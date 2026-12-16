@@ -1,6 +1,7 @@
 import { Context, Layer } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
+import { accountUi } from "../../ui/index.ts";
 import { AccountsApi } from "../api/definition.ts";
 import { HandlersLive } from "../api/handlers.ts";
 import { AUTH_BASE_PATH, type AuthOptions, authFor } from "../auth/index.ts";
@@ -46,6 +47,12 @@ export const accountServer = (config: AccountsConfig, db: Database, options: Aut
 
     if (!remoteOn && path.startsWith("/v1/remote-agents"))
       return new Response("Not Found", { status: 404 });
+
+    if (path === "/account" || path.startsWith("/account/")) {
+      const ui = await accountUi(request, { origin: config.origin });
+
+      if (ui) return ui;
+    }
 
     const answered = (await page(request)) ?? (remoteOn ? await remotePage(request) : undefined);
 

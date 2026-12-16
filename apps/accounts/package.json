@@ -7,7 +7,7 @@
   "scripts": {
     "start": "bun src/main.ts",
     "migrate": "bun src/migrate.ts",
-    "typecheck": "bun check -p .",
+    "typecheck": "bun check -p . && bun check -p ui",
     "test": "bun ../../tooling/test/watchdog.ts"
   },
   "dependencies": {
