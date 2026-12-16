@@ -219,6 +219,7 @@ const Arranged = ({
       {arrangement.kind === "output" && top.screen === "thread" && session !== null ? (
         <SecondHalf rect={arrangement.second}>
           <OutputPane
+            key={session}
             hostId={top.hostId}
             sessionId={top.sessionId}
             tab={focus.tabs.get(session) ?? null}
@@ -232,8 +233,8 @@ const Arranged = ({
                 turnId: null,
               })
             }
-            onOpenSession={(sessionId) =>
-              navigation.push({ screen: "thread", hostId: top.hostId, sessionId })
+            onOpenSession={(hostId, sessionId) =>
+              navigation.push({ screen: "thread", hostId, sessionId })
             }
             changes={
               <ContextPane
