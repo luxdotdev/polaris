@@ -121,13 +121,16 @@
     ]
   },
   "shortcuts-that-differ-on-windows": {
-    "hash": "ed570d366efcae27",
+    "hash": "f5730d55694d3867",
     "questions": [
-      "how do I switch agents on Windows?",
-      "Windows shortcut to restart the language server",
-      "how do I accept one word of a completion on Windows?",
-      "what replaces command 1 on Windows?",
-      "can I close all other editor tabs with a Windows hotkey?"
+      "keyboard shortcuts for windows",
+      "what is the windows equivalent of cmd",
+      "alt instead of option on windows",
+      "how do i switch views with the keyboard on windows",
+      "shortcut to hide the output panel on pc",
+      "next session hotkey windows",
+      "windows shortcut for commit message",
+      "why doesn't ⌘1 work on my pc"
     ]
   }
 }

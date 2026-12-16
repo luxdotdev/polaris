@@ -52,7 +52,8 @@ import { gitHandlers } from "./git.ts";
 import { closeTerminal } from "./terminalClose.ts";
 import { constellationHandlers, resourceHandlers } from "./constellation.ts";
 import { remoteAccessHandlers } from "./remoteAccess.ts";
-import { diagnosticsHandlers } from "./diagnostics.ts";
+import { supportHandlers } from "./support.ts";
+import type { CrashPromptsContext } from "../crashes/ipc.ts";
 import type { DiagnosticsSaver } from "../diagnostics/index.ts";
 import { remoteAgentsHandlers } from "../remoteAgents/ipc.ts";
 import type { PickedApp } from "../../shared/computerUseContract.ts";
@@ -86,7 +87,7 @@ import type { PredictionBridge } from "../prediction/bridge.ts";
 import { DEFAULT_VIEWS } from "../../shared/views.ts";
 
 /** What the handlers need from the app outside the Client runtime. */
-export interface RequestContext {
+export interface RequestContext extends CrashPromptsContext {
   readonly media?: {
     readonly open: (input: { hostKey: string; path: string }) => Promise<{ url: string }>;
     readonly revoke: (url: string) => void;
@@ -333,7 +334,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...constellationHandlers,
   ...resourceHandlers,
   ...remoteAccessHandlers,
-  ...diagnosticsHandlers(ctx.diagnostics),
+  ...supportHandlers(ctx),
   ...remoteAgentsHandlers,
   ...computerUseHandlers,
   ...linkedDevicesHandlers,

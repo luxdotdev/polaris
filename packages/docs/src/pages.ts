@@ -124,6 +124,21 @@ export const docGroups: readonly DocGroup[] = [
         description: "The shortcuts that save the most time, by view.",
         keywords: ["shortcuts", "keys", "keymap", "command palette"],
       },
+      {
+        slug: "sending-feedback",
+        title: "Sending feedback",
+        description:
+          "Send a message, crash context or opt-in diagnostics to the Polaris team from the Desktop App, and see what is sent.",
+        keywords: [
+          "feedback",
+          "⌥⌘/",
+          "crash prompt",
+          "crash signature",
+          "diagnostics",
+          "send anonymously",
+          "what's sent",
+        ],
+      },
     ],
   },
   {

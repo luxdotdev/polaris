@@ -21,6 +21,7 @@ import { preloadEditor } from "../features/editor/preload.ts";
 import { modeWarmup } from "../app/warmModes.ts";
 import { OfflineIndicator } from "./HostState.tsx";
 import { AppMenuButton, CaptionSpace } from "./windowsChrome.tsx";
+import { FeedbackButton } from "../feedback/index.ts";
 
 const reachForModes = () => {
   preloadEditor();
@@ -31,7 +32,8 @@ const reachForModes = () => {
  * The title bar (DESIGN.md, Titlebar; Chrome redesign): on the ground with no fill. On macOS
  * the lockup after the traffic lights; on Windows the lockup as the app menu, with the native
  * caption buttons over the right end. Then the mode pill tabs (⌘1–6), the offline indicator,
- * Mission Control's field (K) and, outside Review, New session (⌘N) in Starlight. While Settings is open
+ * Mission Control's field (K), Send feedback (⌥⌘/, every mode) and, outside Review, New session
+ * (⌘N) in Starlight. While Settings is open
  * no mode is selected; picking one leaves Settings for it. The switch holds the views Settings →
  * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
  */
@@ -132,6 +134,7 @@ export const TitleBar = () => {
         <span className="flex-1 truncate text-left">{MISSION_CONTROL_COPY.field}</span>
         <Kbd>K</Kbd>
       </button>
+      <FeedbackButton view={inSettings ? "settings" : mode} />
       {/* Review has no New session (Paper R1); ⌘N still starts one. */}
       {!Stage.$is("Review")(stage) && (
         // Starlight fills New session and Send, nothing else (DESIGN.md, Chrome redesign: Controls).

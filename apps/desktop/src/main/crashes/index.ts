@@ -2,10 +2,12 @@
  * Crash evidence (ENG-757): renderer crashes and the window's own signals go to the crash log
  * (log.ts) and, while Developer Mode is on, become failed Self-Trace Spans.
  */
-import { basename } from "node:path";
-import { Effect, type Tracer } from "effect";
+import { basename, join } from "node:path";
+import type { CrashSignature } from "@polaris/feedback/crashSignature";
+import { Effect, Option, Schema, type Tracer } from "effect";
 import type { Event as ElectronEvent } from "electron";
 import type { RendererCrash } from "../../shared/crash.ts";
+import { readPrivateFile, replacePrivateFile } from "../telemetry/diagnostics/files.ts";
 import { type CrashEntry, type CrashLog, createCrashLog } from "./log.ts";
 
 export { type CrashEntry, type CrashLog, createCrashLog };
@@ -62,12 +64,71 @@ export const crashRecorder = (...sinks: ReadonlyArray<CrashSink>): CrashSink =>
     for (const sink of sinks) sink(entry);
   });
 
-export const rendererCrashEntry = (report: RendererCrash): CrashEntry => ({
-  process: "renderer",
-  kind: report.kind,
-  message: `Renderer crash (${report.kind})`,
-  externalFrames: report.externalFrames,
-});
+export const rendererCrashEntry = (report: RendererCrash): CrashEntry => {
+  const entry: CrashEntry = {
+    process: "renderer",
+    kind: report.kind,
+    message: `Renderer crash (${report.kind})`,
+    externalFrames: report.externalFrames,
+  };
+
+  return report.signature === undefined ? entry : { ...entry, signature: report.signature };
+};
+
+export const CRASH_SIGNATURES_FILE = "crash-signatures.json";
+
+/** As many as a diagnostics bundle carries (`FEEDBACK_MAX_RECENT_CRASH_SIGNATURES`). */
+const MAX_SIGNATURES = 16;
+
+// Typed to `@polaris/feedback`'s CrashSignature without loading its hashing into main's startup.
+const SignatureList: Schema.Codec<
+  ReadonlyArray<CrashSignature>,
+  ReadonlyArray<string>
+> = Schema.Array(
+  Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(Schema.brand("CrashSignature"))
+);
+
+const decodeSignatures = Schema.decodeUnknownOption(Schema.fromJsonString(SignatureList));
+
+/** The Crash Signatures this app saw (its own and its Daemons'), newest first; never a stack. */
+export interface CrashSignatures {
+  readonly add: (signature: CrashSignature) => void;
+  readonly recent: () => ReadonlyArray<CrashSignature>;
+}
+
+/** A bounded list kept in `dir`; a write that fails keeps it in memory only. */
+export const createCrashSignatures = (dir: string, max = MAX_SIGNATURES): CrashSignatures => {
+  const path = join(dir, CRASH_SIGNATURES_FILE);
+  let list: ReadonlyArray<CrashSignature> | undefined;
+
+  const load = () => {
+    if (list !== undefined) return list;
+    let raw: string | undefined;
+
+    try {
+      raw = readPrivateFile(path, 4096);
+    } catch {
+      raw = undefined;
+    }
+
+    list = raw === undefined ? [] : Option.getOrElse(decodeSignatures(raw), () => []).slice(0, max);
+
+    return list;
+  };
+
+  return {
+    add: (signature) => {
+      list = [signature, ...load().filter((s) => s !== signature)].slice(0, max);
+
+      try {
+        replacePrivateFile(path, JSON.stringify(list));
+      } catch {
+        // A full disk loses the list across a restart, not the app.
+      }
+    },
+    recent: load,
+  };
+};
 
 interface ConsoleDetails {
   readonly level: string;

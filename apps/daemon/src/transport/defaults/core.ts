@@ -16,6 +16,7 @@ import {
   GitStatus,
   Grep,
   HarnessAvailabilityQuery,
+  HostInfo,
   InlineError,
   InlinePropose,
   LanguageIdentityError,
@@ -49,7 +50,7 @@ import {
   WatchUsage,
   decideProtocol,
 } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
+import { Effect, Stream, Struct } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { ClientCapabilities, DeviceLabel, ClientName } from "../../engine/rpc.ts";
 import { admissionOf, rejectConnection } from "../../extensions/admission.ts";
@@ -172,14 +173,19 @@ export const coreDefaults = (options: DefaultOptions) =>
         admissionOf(client).protocolReady = true;
 
         // Extensions, Linked Devices and Teammates have their own gates; only a token-less Client holds a key.
+        const owner = pairing === null && deviceOf(client) === null && teammate === null;
+
         const userAccess =
-          pairing === null &&
-          deviceOf(client) === null &&
-          teammate === null &&
-          options.userAccess.present(client, { key: userKey, label: deviceLabel });
+          owner && options.userAccess.present(client, { key: userKey, label: deviceLabel });
+
+        const recentCrashes = userAccess ? options.recentCrashes : undefined;
+
+        const info = recentCrashes?.length
+          ? new HostInfo(Struct.assign(options.hostInfo, { recentCrashes }))
+          : options.hostInfo;
 
         const host = {
-          ...helloHost(options.hostInfo, capabilities),
+          ...helloHost(info, capabilities),
           capabilities: options.capabilities,
           userAccess,
         };

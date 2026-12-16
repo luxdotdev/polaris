@@ -603,7 +603,7 @@ const scroll = async (page: Page) => {
   const input = page.getByTestId("composer-input");
 
   await input.fill(turn);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
 
   for (let i = 0; i < turns; i++) {

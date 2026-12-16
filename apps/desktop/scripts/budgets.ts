@@ -140,7 +140,7 @@ const startSession = async (page: Page, name: string, prompt: string) => {
     .locator('[role="radiogroup"][aria-label="Harness"] [aria-checked="true"]')
     .waitFor({ timeout: 30_000 });
   await page.getByTestId("composer-input").fill(prompt);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
 };
 

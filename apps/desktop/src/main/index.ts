@@ -68,6 +68,8 @@ import { createDesktopSelfTraces } from "./selfTraces/index.ts";
 import { connectSelfTraces } from "./selfTraces/electron.ts";
 import { developerModeSource } from "./selfTraces/adapter.ts";
 import { rendererCrashEntry, watchWindowCrashes } from "./crashes/index.ts";
+import { followDaemonCrashes } from "./feedback/daemonCrashes.ts";
+import { startCrashPrompts } from "./crashes/electron.ts";
 import { diagnosticsSaver } from "./diagnostics/saver.ts";
 import { type Browsers, createBrowsers } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
@@ -515,6 +517,7 @@ const start = async () => {
 
   settingsRelay.diagnostics = diag.syncSettings;
   const { recordCrash } = diag;
+  const crashPrompts = startCrashPrompts(() => settings, dev);
 
   runtime = startClientRuntime(
     {
@@ -645,7 +648,7 @@ const start = async () => {
     runtime,
     trusted,
     selfTraces,
-    crashes: (report) => recordCrash(rendererCrashEntry(report)),
+    crashes: crashPrompts.recording((report) => recordCrash(rendererCrashEntry(report))),
     context: {
       commandInstaller: createCommandInstaller({
         path: () => env.PATH ?? "",
@@ -666,6 +669,7 @@ const start = async () => {
       predictionBridge,
       chooseFolder,
       diagnostics: diagnosticsSaver(),
+      crashPrompts,
       settings: () => settings,
       cache,
       prices: openPrices(app.getPath("userData")),
@@ -736,6 +740,8 @@ const start = async () => {
   });
 
   watchWindowCrashes(win.webContents, recordCrash);
+  const daemonCrashes = followDaemonCrashes(crashPrompts.offer);
+  win.webContents.once("did-finish-load", () => clientRuntime.runFork(daemonCrashes));
 
   // The renderer holds Hosts for the cache up to 30 s; leaving the window writes them now.
   const flushCache = () =>

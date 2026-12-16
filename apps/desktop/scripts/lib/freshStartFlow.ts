@@ -66,7 +66,7 @@ export const freshStartFlow = async (options: {
 
     await page.getByTestId("composer-input").fill("A first Turn, right after launch");
 
-    if (await page.getByRole("button", { name: "Send" }).isDisabled())
+    if (await page.getByRole("button", { name: "Send", exact: true }).isDisabled())
       throw new Error("fresh launch: Send stayed disabled");
 
     options.step(`fresh launch: ${pickedId} ready ${Date.now() - connectedAt} ms after connect`);

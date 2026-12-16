@@ -6,7 +6,7 @@ import { HostId, Timestamp } from "./ids.ts";
 const base = {
   hostId: "host-1",
   hostname: "pi",
-  platform: "linux-arm64",
+  platform: "linux-arm64" as const,
   daemonVersion: "0.1.0",
   homeDir: "/home/pi",
   startedAt: "2026-10-13T00:00:00Z",
@@ -20,6 +20,22 @@ const OlderHostInfo = Schema.Struct({
   daemonVersion: Schema.String,
   homeDir: Schema.String,
   startedAt: Timestamp,
+});
+
+test("HostInfo round-trips only bounded crash fingerprints and older Clients ignore them", () => {
+  const crash = { at: 1_800_000_000_000, signature: "0123456789abcdef".repeat(2) };
+  const decode = Schema.decodeUnknownSync(HostInfo);
+
+  const wire = Schema.encodeSync(HostInfo)(
+    decode({ ...base, recentCrashes: [{ ...crash, stack: "private" }] })
+  );
+
+  expect(Schema.encodeSync(HostInfo)(decode(wire)).recentCrashes).toEqual([crash]);
+  expect(Schema.encodeSync(OlderHostInfo)(Schema.decodeUnknownSync(OlderHostInfo)(wire))).toEqual(
+    base
+  );
+  expect(() => decode({ ...base, recentCrashes: [{ ...crash, signature: "private" }] })).toThrow();
+  expect(() => decode({ ...base, recentCrashes: Array(5).fill(crash) })).toThrow();
 });
 
 describe("HostInfo.libc on the wire", () => {

@@ -20,7 +20,7 @@ export const runSubagent = async (page: Page, step: (m: string) => void) => {
   await page
     .getByTestId("composer-input")
     .fill(`bench:${JSON.stringify({ items: 2, subagents: 1 })}`);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-state").filter({ hasText: /^Idle/ }).waitFor({ timeout: 30_000 });
   await reportShown(page);
   step("a Subagent's report stays under its card after it and its Turn end");

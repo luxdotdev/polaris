@@ -92,6 +92,8 @@ import type { ConstellationDefaultsMethod, ConstellationMethod } from "./constel
 import type { ResourceRequestOutputs } from "./resourcesContract.ts";
 import type { RemoteAccessRequestOutputs } from "./remoteAccessContract.ts";
 import type { DiagnosticsRequestOutputs } from "./diagnosticsContract.ts";
+import type { CrashPromptRequestOutputs } from "./crashPrompt.ts";
+import type { FeedbackRequestOutputs } from "./feedbackContract.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "./restart.ts";
 import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SessionRequestOutputs } from "./sessionContract.ts";
@@ -407,6 +409,8 @@ export interface RequestOutputs
     ResourceRequestOutputs,
     RemoteAccessRequestOutputs,
     DiagnosticsRequestOutputs,
+    FeedbackRequestOutputs,
+    CrashPromptRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
     TelemetryRequestOutputs,
@@ -686,6 +690,8 @@ export type AppEvent =
     }
   /** A command from the native menu (`shared/keymap.ts`); the renderer runs it. */
   | { readonly kind: "command"; readonly id: CommandId }
+  /** A crash to offer Feedback for (ADR 0148); main has already throttled it. */
+  | { readonly kind: "crash-prompt"; readonly prompt: import("./crashPrompt.ts").CrashPrompt }
   | { readonly kind: "appearance"; readonly appearance: Appearance }
   | { readonly kind: "updates"; readonly updates: AppUpdateView }
   /** A Host's Developer Mode changed; null when it is no longer known (ENG-709). */

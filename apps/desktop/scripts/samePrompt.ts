@@ -89,7 +89,7 @@ const startOne = async (page: Page, where: RegExp, shot: string | null) => {
   await page.getByTestId("composer-input").fill(PROMPT);
 
   if (shot !== null) await shoot(page, shot);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
 };
 
