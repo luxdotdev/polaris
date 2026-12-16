@@ -36,32 +36,43 @@ const setup = async () => {
   let lastInput: object | undefined;
   const listeners = new Set<() => void>();
 
-  const auth = createWebAuth(() => ({
-    devices,
-    exclusive: (run) => run(),
-    request: async (path, body) => {
-      if (path === "hosts") return Response.json(listing);
+  const localStorage = new Map<string, string>();
 
-      if (path === "logout") return new Response(null, { status: logout });
-      lastInput = body;
+  const tab = () => {
+    const sessionStorage = new Map<string, string>();
 
-      return Response.json(
-        { jwt: "proof", expiresAt: new Date(Date.now() + 900_000).toISOString() },
-        { status }
-      );
-    },
-    listen: (listener) => {
-      listeners.add(listener);
+    const auth = createWebAuth(() => ({
+      storage: { localStorage, sessionStorage },
+      devices,
+      exclusive: (run) => run(),
+      request: async (path, body) => {
+        if (path === "hosts") return Response.json(listing);
 
-      return () => listeners.delete(listener);
-    },
-    broadcast: () => {
-      for (const listener of listeners) listener();
-    },
-  }));
+        if (path === "logout") return new Response(null, { status: logout });
+        lastInput = body;
+
+        return Response.json(
+          { jwt: "proof", expiresAt: new Date(Date.now() + 900_000).toISOString() },
+          { status }
+        );
+      },
+      listen: (listener) => {
+        listeners.add(listener);
+
+        return () => listeners.delete(listener);
+      },
+      broadcast: () => {
+        for (const listener of listeners) listener();
+      },
+    }));
+
+    return { auth, sessionStorage };
+  };
 
   return {
-    auth,
+    ...tab(),
+    tab,
+    localStorage,
     host,
     devices,
     lastInput: () => lastInput,
@@ -73,6 +84,44 @@ const setup = async () => {
     },
   };
 };
+
+test("sign-out clears renderer storage in this tab and after another tab flushes navigation", async () => {
+  const { auth, localStorage, sessionStorage, tab, failLogout, host } = await setup();
+  const other = tab();
+
+  try {
+    await other.auth.open(() => {
+      // Closing the renderer flushes pending navigation in the tab receiving the broadcast.
+      localStorage.set("navigation", "workspace");
+    });
+    localStorage.set("feedback", "unsent review");
+    sessionStorage.set("recents", "session");
+    other.sessionStorage.set("banner", "message");
+    failLogout();
+    expect(
+      await auth.signOut().catch((error) => (error instanceof Error ? error : null))
+    ).toBeInstanceOf(Error);
+    expect([localStorage.size, sessionStorage.size, other.sessionStorage.size]).toEqual([0, 0, 0]);
+  } finally {
+    await host.close();
+  }
+});
+
+test("a tab waiting for a passkey clears its own session storage on sign-out elsewhere", async () => {
+  const { auth, tab, stepUp, host } = await setup();
+  const other = tab();
+
+  try {
+    stepUp();
+    other.sessionStorage.set("recents", "session");
+    await other.auth.open(() => {});
+    expect(other.sessionStorage.size).toBe(1);
+    await auth.signOut();
+    expect(other.sessionStorage.size).toBe(0);
+  } finally {
+    await host.close();
+  }
+});
 
 test("IndexedDB retains an unexportable X25519 key; it proves the registered identity in the encrypted init", async () => {
   const { auth, host, devices, lastInput } = await setup();

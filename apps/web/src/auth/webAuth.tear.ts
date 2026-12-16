@@ -18,49 +18,66 @@ const make = () => {
 
   let queue = Promise.resolve();
 
-  const auth = createWebAuth(() => ({
-    devices,
-    exclusive: (run) => {
-      const result = queue.then(run);
-      queue = result.then(
-        () => {},
-        () => {}
-      );
+  const localStorage = new Map<string, number>();
+  const sessionStores = new Set<Map<string, number>>();
 
-      return result;
-    },
-    request: async (path, body) => {
-      if (path === "hosts") return Response.json({ account: "one", handle: "rvale", hosts: [] });
+  const auth = createWebAuth(() => {
+    const sessionStorage = new Map<string, number>();
+    sessionStores.add(sessionStorage);
 
-      if (path === "logout") {
-        generation++;
+    return {
+      storage: { localStorage, sessionStorage },
+      devices,
+      exclusive: (run) => {
+        const result = queue.then(run);
+        queue = result.then(
+          () => {},
+          () => {}
+        );
 
-        return new Response(null, { status: 204 });
-      }
+        return result;
+      },
+      request: async (path, body) => {
+        if (path === "hosts") return Response.json({ account: "one", handle: "rvale", hosts: [] });
 
-      const key = body?.noiseKey;
+        if (path === "logout") {
+          generation++;
 
-      if (!key) throw new Error("No key in registration");
+          return new Response(null, { status: 204 });
+        }
 
-      if (used.has(key) && used.get(key) !== generation) wrongKey = true;
-      used.set(key, generation);
+        const key = body?.noiseKey;
 
-      return Response.json({
-        jwt: `proof-${generation}`,
-        expiresAt: new Date(Date.now() + 900_000).toISOString(),
-      });
-    },
-    listen: (listener) => {
-      listeners.add(listener);
+        if (!key) throw new Error("No key in registration");
 
-      return () => listeners.delete(listener);
-    },
-    broadcast: () => {
-      for (const listener of listeners) listener();
-    },
-  }));
+        if (used.has(key) && used.get(key) !== generation) wrongKey = true;
+        used.set(key, generation);
 
-  const observe = () => ({ issuedAfterLogout, wrongKey });
+        return Response.json({
+          jwt: `proof-${generation}`,
+          expiresAt: new Date(Date.now() + 900_000).toISOString(),
+        });
+      },
+      listen: (listener) => {
+        localStorage.set("feedback", generation);
+        sessionStorage.set("navigation", generation);
+        listeners.add(listener);
+
+        return () => listeners.delete(listener);
+      },
+      broadcast: () => {
+        for (const listener of listeners) listener();
+      },
+    };
+  });
+
+  const observe = () => ({
+    issuedAfterLogout,
+    wrongKey,
+    staleStorage: [localStorage, ...sessionStores].some((store) =>
+      [...store.values()].some((value) => value < generation)
+    ),
+  });
 
   const act = async (action: Act) => {
     if (action === "open") {
@@ -127,5 +144,6 @@ export default test<Act, undefined, { browser: typeof browser }>({
       "Closed tab returned a statement"
     );
     assert(!w.snapshots.browser.wrongKey, "no-key-reuse", "Sign-out retained the Noise key");
+    assert(!w.snapshots.browser.staleStorage, "no-stale-storage", "A tab retained renderer data");
   },
 });

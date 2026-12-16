@@ -473,7 +473,6 @@ export const WEB_APP_MAX_PROTOCOL_VERSION = PROTOCOL_VERSION;
  */
 export const WEB_APP_REQUIRED_CAPABILITIES: ReadonlyArray<Capability> = [
   "linked-devices",
-  "actor.linked-device",
   "web-app-access",
 ];
 

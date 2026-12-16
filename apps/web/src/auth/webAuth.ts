@@ -40,6 +40,7 @@ const channelName = "polaris-web-session";
 const signIn = () => window.location.assign("/api/auth/login");
 
 interface Browser {
+  readonly storage: Record<"localStorage" | "sessionStorage", Pick<Storage, "clear">>;
   readonly devices: ReturnType<typeof deviceStore>;
   readonly request: (path: string, body?: Readonly<Record<string, string>>) => Promise<Response>;
   readonly exclusive: <A>(run: () => Promise<A>) => Promise<A>;
@@ -52,6 +53,7 @@ const browser = (): Browser => {
     throw new BrowserUnsupported();
 
   return {
+    storage: window,
     devices: deviceStore(indexedDB),
     request: (path, body = {}) =>
       fetch(`/api/auth/${path}`, {
@@ -82,6 +84,29 @@ const browser = (): Browser => {
       channel.close();
     },
   };
+};
+
+// This origin is dedicated to the Web App (ADR 0149). Either storage getter may be blocked.
+const clearRendererState = (env: Browser) => {
+  for (const name of ["localStorage", "sessionStorage"] as const) {
+    try {
+      env.storage[name].clear();
+    } catch {
+      // Still clear the other store and end the sign-in.
+    }
+  }
+};
+
+// A tab waiting for a passkey has no live Host session but still owns its session storage.
+const waitForSignOut = (env: Browser, onExpired: Expired) => {
+  const stop = env.listen(
+    () => {
+      stop();
+      clearRendererState(env);
+      onExpired("signed-out");
+    },
+    () => {}
+  );
 };
 
 const loadHosts = async (env: Browser) => {
@@ -135,14 +160,25 @@ const open = async (env: Browser, onExpired: Expired) => {
 
   if (initial === "signed-out") return { needs: "sign-in" } as const;
 
-  if (initial === "passkey") return { needs: initial, account } as const;
+  if (initial === "passkey") {
+    waitForSignOut(env, onExpired);
+
+    return { needs: initial, account } as const;
+  }
 
   const expire = (reason: ExpiredReason) => {
     if (!active) return;
     active = false;
     stop();
     hosts.setHosts([]);
-    onExpired(reason);
+
+    try {
+      onExpired(reason);
+    } finally {
+      // Renderer teardown can flush a pending navigation write.
+      if (reason === "signed-out") clearRendererState(env);
+      else waitForSignOut(env, onExpired);
+    }
   };
 
   const refreshHosts = () =>
@@ -199,6 +235,7 @@ export const createWebAuth = (getBrowser: () => Browser) => ({
   },
   signOut: () => {
     const env = getBrowser();
+    clearRendererState(env);
 
     return env.exclusive(async () => {
       env.broadcast();
