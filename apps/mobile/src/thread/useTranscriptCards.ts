@@ -12,6 +12,7 @@ import { type DigestLedger, useConstellation } from "../constellation/useConstel
 import { useHost } from "../runtime/hosts.tsx";
 import {
   type CardsRole,
+  type CardTurn,
   NO_CARDS,
   type TranscriptCards,
   transcriptCards,
@@ -33,7 +34,7 @@ interface Steer {
 export const useTranscriptCards = (
   hostId: string,
   sessionId: string,
-  turns: ReadonlyArray<{ readonly id: string; readonly startedAt: string }>,
+  turns: ReadonlyArray<CardTurn>,
   steers: ReadonlyArray<Steer>,
   given: GivenConstellation | undefined,
   /** The thread's own worker mark: workers are left out of their Host's feed. */

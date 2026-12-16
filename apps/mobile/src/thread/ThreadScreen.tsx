@@ -275,7 +275,13 @@ export const ThreadScreen = ({
   );
 
   const cardTurns = useMemo(
-    () => (fold?.turns ?? []).map(({ turn }) => ({ id: turn.id, startedAt: turn.startedAt })),
+    () =>
+      (fold?.turns ?? []).map(({ turn }) => ({
+        id: turn.id,
+        index: turn.index,
+        startedAt: turn.startedAt,
+        prompt: turn.prompt,
+      })),
     [fold?.turns]
   );
 
