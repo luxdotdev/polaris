@@ -8,12 +8,14 @@ import { feedStart } from "@polaris/view-state";
 import { Match } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, SectionList, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettledHosts } from "../../home/feed/settled.ts";
 import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
 import { type HomeHost, type SessionRow, unreachableOf } from "../../home/model/home.ts";
 import { UnreachablePanel } from "../../home/ui/EmptyHome.tsx";
-import { HORIZON_INSET, HorizonScreen } from "../../horizon/index.tsx";
+import { Horizon } from "../../horizon/index.tsx";
+import { useTabFoot } from "../../horizon/tab.tsx";
 import { useMenuActions } from "../../menus/index.ts";
 import { StatePanel } from "../../states/StatePanel.tsx";
 import { themedStyles } from "../../theme/index.ts";
@@ -161,6 +163,10 @@ export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
 
   const lanes = useMemo(() => queueLanes(queue), [queue]);
   const empty = queueEmptyOf(ready.empty, queue, shown !== null);
+  const insets = useSafeAreaInsets();
+  const foot = useTabFoot(empty === null);
+  // The wells keep clear of a side cutout (the Duo's cover display); the ground runs under it.
+  const sides = { paddingLeft: insets.left, paddingRight: insets.right };
 
   const head = (
     <QueueHeader
@@ -174,54 +180,54 @@ export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
   );
 
   return (
-    <HorizonScreen foot={empty === null}>
-      <View style={styles.screen}>
-        {/* The first scroll view under the screen: the large title collapses as it moves. */}
-        {empty === null ? (
-          // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
-          <SectionList<QueueItem, QueueLane>
-            style={styles.list}
-            contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={[styles.content, { paddingBottom: HORIZON_INSET }]}
-            sections={lanes}
-            keyExtractor={keyOfItem}
-            ListHeaderComponent={
-              <>
-                <View style={styles.head}>{head}</View>
-                <ReviewHero pages={queue.pages} actions={actions} />
-              </>
-            }
-            renderSectionHeader={({ section }) => (
-              <View style={laneStyle}>
-                <LaneHead label={section.label} />
-              </View>
-            )}
-            renderItem={({ item, section }) =>
-              section.kind === "clean" ? (
-                <CleanWell item={item} actions={actions} />
-              ) : (
-                <QueueWell item={item} actions={actions} />
-              )
-            }
-            ItemSeparatorComponent={Gap}
-            stickySectionHeadersEnabled={false}
-            initialNumToRender={12}
-            maxToRenderPerBatch={10}
-            windowSize={7}
-          />
-        ) : (
-          <ScrollView
-            style={styles.list}
-            contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={styles.emptyContent}
-          >
-            {head}
-            <Empty empty={empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
-          </ScrollView>
-        )}
-        {dev === null ? read.loaders : null}
-      </View>
-    </HorizonScreen>
+    <>
+      {/* The screen's first native child, or the large title won't collapse and the content
+            under the header gets no scroll edge (ENG-1693). */}
+      {empty === null ? (
+        // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
+        <SectionList<QueueItem, QueueLane>
+          style={styles.list}
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.content, sides, { paddingBottom: foot.contentBottom }]}
+          sections={lanes}
+          keyExtractor={keyOfItem}
+          ListHeaderComponent={
+            <>
+              <View style={styles.head}>{head}</View>
+              <ReviewHero pages={queue.pages} actions={actions} />
+            </>
+          }
+          renderSectionHeader={({ section }) => (
+            <View style={laneStyle}>
+              <LaneHead label={section.label} />
+            </View>
+          )}
+          renderItem={({ item, section }) =>
+            section.kind === "clean" ? (
+              <CleanWell item={item} actions={actions} />
+            ) : (
+              <QueueWell item={item} actions={actions} />
+            )
+          }
+          ItemSeparatorComponent={Gap}
+          stickySectionHeadersEnabled={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+        />
+      ) : (
+        <ScrollView
+          style={styles.list}
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.emptyContent, sides]}
+        >
+          {head}
+          <Empty empty={empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
+        </ScrollView>
+      )}
+      {foot.scene === "over" ? <Horizon /> : null}
+      {dev === null ? read.loaders : null}
+    </>
   );
 };
 
@@ -235,7 +241,6 @@ const gapStyle = { height: 6 } as const;
 const laneStyle = { paddingVertical: 6 } as const;
 
 const useStyles = themedStyles(() => ({
-  screen: { flex: 1 },
   list: { flex: 1 },
   content: { paddingHorizontal: 10 },
   // The head spans the screen; the list pads its wells by 10.
