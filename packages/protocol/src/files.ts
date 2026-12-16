@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Effect, Schema, SchemaGetter, SchemaParser } from "effect";
+import { Base64 } from "effect/encoding";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { BlobId } from "./ids.ts";
 
@@ -7,6 +8,58 @@ export class FileError extends Schema.TaggedError<FileError>()("FileError", {
   code: Schema.String,
   message: Schema.String,
 }) {}
+
+// Native encoding avoids building a string one character at a time for every fragment. Hermes may lack either method.
+const encodeArchive = (bytes: Uint8Array & { toBase64?: () => string }) =>
+  bytes.toBase64?.() ?? Base64.encode(bytes);
+
+const decodePortable = SchemaParser.decodeUnknownEffect(Schema.Uint8ArrayFromBase64);
+
+const decodeArchive = (text: string) => {
+  const runtime: typeof Uint8Array & { fromBase64?: (text: string) => Uint8Array } = Uint8Array;
+
+  // Native decoders also accept whitespace and missing padding. Leave noncanonical inputs to Effect.
+  if (runtime.fromBase64 && text.length % 4 === 0 && !/\s/u.test(text)) {
+    try {
+      return Effect.succeed(runtime.fromBase64(text));
+    } catch {
+      // Let the portable codec supply the usual schema issue.
+    }
+  }
+
+  return decodePortable(text);
+};
+
+const ArchiveBytes = Schema.String.annotate({ format: "byte", contentEncoding: "base64" }).pipe(
+  Schema.decodeTo(Schema.Uint8Array, {
+    decode: SchemaGetter.transformEffect(decodeArchive),
+    encode: SchemaGetter.transform(encodeArchive),
+  })
+);
+
+const ArchiveCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** One ordered ZIP fragment. Counts are cumulative through this fragment; bytesDone counts ZIP bytes. */
+export const ArchiveChunk = Schema.Struct({
+  bytes: ArchiveBytes,
+  entriesDone: ArchiveCount,
+  entriesTotal: ArchiveCount,
+  bytesDone: ArchiveCount,
+});
+
+export type ArchiveChunk = typeof ArchiveChunk.Type;
+
+/**
+ * Stream a folder as a ZIP. Send bounded fragments (one per RPC chunk) so stream acknowledgements
+ * backpressure the producer and cancellation stops it. Unlike a single ReadFile BlobId, this keeps
+ * progress with its bytes and lets the Client write each fragment without assembling the archive.
+ */
+export const FilesArchive = Rpc.make("files.archive", {
+  payload: { path: Schema.String },
+  success: ArchiveChunk,
+  error: FileError,
+  stream: true,
+});
 
 export const SearchPaths = Rpc.make("files.searchPaths", {
   payload: { root: Schema.String, query: Schema.String, limit: Schema.Int },
