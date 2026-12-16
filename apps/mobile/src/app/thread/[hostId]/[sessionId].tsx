@@ -1,7 +1,7 @@
 /** The thread; on an unfolded or half-folded Duo it also takes the Duo's focus and composer. */
 import { SessionId } from "@polaris/protocol";
 import { Redirect, useLocalSearchParams } from "expo-router";
-import { useDuoThread } from "../../../duo/DuoShell.tsx";
+import { useDuoThread } from "../../../duo/duoThread.ts";
 import { routeOfFocus, TAB_HREFS } from "../../../navigation/href.ts";
 import { useNavigation } from "../../../navigation/navigation.ts";
 import { ThreadScreen } from "../../../thread/index.ts";

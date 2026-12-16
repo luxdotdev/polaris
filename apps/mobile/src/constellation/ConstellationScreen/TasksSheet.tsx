@@ -1,7 +1,8 @@
 /**
  * The Lead's Tasks sheet (Paper MR-2b, MR-2c; ENG-1660), from the thread's subtitle: it opens at
  * medium on the name, the summary, the star chart (compacted so the first Task row shows) and the
- * first Tasks, and drags to large for the full list grouped as the rail groups it. A handed-up claim keeps its Accept and Send back;
+ * first Tasks, and drags to large for the full list grouped as the rail groups it, under a pinned
+ * Needs you group (Q36, `sheetRows.ts`). A handed-up claim keeps its Accept and Send back;
  * tapping a Task opens its Task sheet; a star opens the same.
  */
 import { mobileType } from "@polaris/ui/tokens";
@@ -15,9 +16,10 @@ import { StarChart, StarLegend } from "../../starChart/index.ts";
 import { themedStyles } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationView } from "../model.ts";
-import { GroupHeader, TaskRowView } from "../rows.tsx";
+import { GroupHeader, NeedsYouHeader, TaskRowView } from "../rows.tsx";
 import type { Verdicts } from "../useVerdicts.ts";
 import { mediumChartBudget, sheetChart } from "./fit.ts";
+import { sheetRows } from "./sheetRows.ts";
 import { TASKS_SHEET_DETENTS } from "./subtitle.ts";
 import type { StarChartData } from "./stars.ts";
 
@@ -51,9 +53,12 @@ const Rail = ({
   readonly onFirstTask: (bottom: number) => void;
 }) => {
   const [choices, setChoice] = useKept(claimChoices);
-  const first = view.rows.findIndex((row) => row.kind === "task");
+  const rows = sheetRows(view, (row) => verdicts.find(row)?.state === "failed");
+  const first = rows.findIndex((row) => row.kind === "task");
 
-  return view.rows.map((row, i) => {
+  return rows.map((row, i) => {
+    if (row.kind === "needs-you") return <NeedsYouHeader key="needs-you" count={row.count} />;
+
     if (row.kind === "group")
       return (
         <GroupHeader
@@ -63,14 +68,14 @@ const Rail = ({
         />
       );
 
-    const previous = view.rows[i - 1];
+    const previous = rows[i - 1];
 
     const task = (
       <TaskRowView
         key={row.id}
         row={row}
-        first={previous === undefined || previous.kind === "group"}
-        last={i === view.rows.length - 1}
+        first={previous === undefined || previous.kind !== "task"}
+        last={i === rows.length - 1}
         delivery={verdicts.find(row)}
         onVerdict={verdicts.send(row)}
         onCancel={() => verdicts.cancel(row)}

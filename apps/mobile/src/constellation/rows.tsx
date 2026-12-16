@@ -98,6 +98,27 @@ export const GroupHeader = ({
   );
 };
 
+/** The Tasks sheet's pinned group (Q36): "Needs you" and its count, in the Desktop App's needs-you text. */
+export const NeedsYouHeader = ({ count }: { readonly count: number }) => {
+  const styles = useStyles();
+  const { colours } = useTheme();
+
+  return (
+    <View
+      style={styles.group}
+      accessibilityRole="header"
+      accessibilityLabel={`Needs you, ${count}`}
+    >
+      <View style={styles.rail} />
+      <GroupGlyph finished={false} needsYou />
+      <Text style={[styles.groupName, { color: colours.needsYouText }]} numberOfLines={1}>
+        Needs you
+      </Text>
+      <Text style={[styles.groupCount, { color: colours.needsYouText }]}>{count}</Text>
+    </View>
+  );
+};
+
 const Second = ({
   second,
   worker,
