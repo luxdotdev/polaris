@@ -1,6 +1,6 @@
 /**
  * A development screen of a new session's states from fixtures, for screenshots: launch a
- * development build with `-polarisDevNewSession <ao|aq|ar|as|away|signin>` (and `-polarisDevTheme`,
+ * development build with `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (and `-polarisDevTheme`,
  * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` for Muse setup).
  */
 import {
@@ -29,7 +29,16 @@ import type { SheetHost } from "./model.ts";
 import { NewSessionScreen } from "./NewSessionScreen.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
 
-const GalleryState = Schema.Literals(["ao", "aq", "ar", "as", "away", "signin"]);
+const GalleryState = Schema.Literals([
+  "ao",
+  "aq",
+  "ar",
+  "as",
+  "away",
+  "signin",
+  "pending",
+  "failed",
+]);
 
 type GalleryState = typeof GalleryState.Type;
 
@@ -191,6 +200,10 @@ const HOSTS: Readonly<Record<GalleryState, ReadonlyArray<SheetHost>>> = {
   away: [STUDIO, RPI],
   // Opens on OpenCode, which needs sign-in, with the keyboard up.
   signin: [STUDIO, RPI],
+  // Claude Code's last-used Model is never listed: its card and chip say it's being checked.
+  pending: [STUDIO, RPI],
+  // mac-studio's harness check times out: the reason, with Check again.
+  failed: [STUDIO, RPI],
 };
 
 const availability = (
@@ -229,18 +242,22 @@ const NONE = HostHarnesses.make({
 
 const api = (state: GalleryState): NewSessionApi => ({
   availability: (hostId) =>
-    Promise.resolve(state === "ar" && hostId === "rpi" ? (museSetup(state) ?? NONE) : READY),
+    state === "failed"
+      ? Promise.reject(new Error("timed out"))
+      : Promise.resolve(state === "ar" && hostId === "rpi" ? (museSetup(state) ?? NONE) : READY),
   models: (_, harness) =>
-    Promise.resolve(
-      HarnessModels.make({
-        harness,
-        models: harness === "codex" ? CODEX_MODELS : GALLERY_MODELS,
-        switchesModel: true,
-        backgroundsCommands: false,
-        runsShellCommands: true,
-        fetchedAt: "2026-10-29T09:00:00Z",
-      })
-    ),
+    state === "pending" && harness === "claude"
+      ? new Promise(() => undefined)
+      : Promise.resolve(
+          HarnessModels.make({
+            harness,
+            models: harness === "codex" ? CODEX_MODELS : GALLERY_MODELS,
+            switchesModel: true,
+            backgroundsCommands: false,
+            runsShellCommands: true,
+            fetchedAt: "2026-10-29T09:00:00Z",
+          })
+        ),
   dispatch: () => Promise.reject(new Error("the gallery starts nothing")),
 });
 

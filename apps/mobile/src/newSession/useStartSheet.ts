@@ -5,6 +5,7 @@
 import type { HarnessKind } from "@polaris/protocol";
 import { useState } from "react";
 import type { ModelSheetInput } from "../composer/useModelSheet.ts";
+import { MODEL_PENDING } from "./cards.ts";
 import { modelLabel, shortlist } from "./harness.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
 import type { HarnessChoice } from "./useHarnessChoice.ts";
@@ -30,7 +31,7 @@ export const useStartSheet = (
     harness,
     models: choice.models,
     model: shown,
-    label: modelLabel(harness, choice.models, choice.model),
+    label: choice.awaitingModel ? MODEL_PENDING : modelLabel(harness, choice.models, choice.model),
     effort: choice.effort,
     change: { kind: "set" },
     // The permission chip beside it owns the mode and its note (MR-4a).

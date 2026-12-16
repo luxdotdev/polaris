@@ -69,7 +69,7 @@ describe("a blocked Send says why beside the composer", () => {
     expect(blocker(host(state), ready, "claude")).toEqual({ kind: "host", line });
   });
 
-  test("every other reason Send is off is shown as a line", () => {
+  test("every other reason Send is off is shown as a line; a failed check offers Check again", () => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
 
     expect([
@@ -79,7 +79,7 @@ describe("a blocked Send says why beside the composer", () => {
       blocker(host(), ready, "claude", true),
     ]).toEqual([
       { kind: "line", line: "Checking harnesses…" },
-      { kind: "line", line: "Couldn't check harnesses: timed out" },
+      { kind: "failed", line: "Couldn't check harnesses: timed out" },
       { kind: "none-ready", line: "No harness is ready on mac-studio" },
       { kind: "line", line: "Attaching files…" },
     ]);
