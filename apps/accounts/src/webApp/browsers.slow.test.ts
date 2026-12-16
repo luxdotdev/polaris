@@ -260,6 +260,24 @@ test("idle keys and expired sign-ins leave both lists and stop receiving stateme
   expect(await liveBrowsers(accounts.db, access.userId)).toEqual([]);
 });
 
+test("an idle key can return only after a ceremony newer than the expiry", async () => {
+  const { token } = await signIn(110);
+  const time = now();
+  const earlier = await testGrant(accounts, token, { authTime: time - 120 });
+  const body = browser();
+  const { browserId } = await readJson(await register(earlier.token, body), Registered);
+  await accounts.db
+    .update(webBrowser)
+    .set({ lastStatementAt: new Date((time - 60 - 14 * day) * 1000) })
+    .where(eq(webBrowser.id, browserId));
+  await refused(register(earlier.token, body), 404, "BrowserNotFound");
+  const current = await testGrant(accounts, token);
+  const updated = await readJson(await register(current.token, body), Registered);
+  expect(updated.browserId).toBe(browserId);
+  expect((await verify(updated.statement)).auth_time).toBeGreaterThan(time - 60);
+  expect((await renew(current.token, body.noiseKey)).status).toBe(200);
+});
+
 test("two sign-ins racing for the last slot cannot exceed 16 live keys per Account", async () => {
   const { token } = await signIn(108);
   const a = await testGrant(accounts, token);

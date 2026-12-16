@@ -357,7 +357,9 @@ With the Web App's access token as `Authorization: Bearer`:
   `relayAddress` its relay address, `deviceName` 1 to 100 characters ("Chrome on macOS"). A
   person holds at most 16 live browser keys (`BrowserLimit`). Registering the same key again
   under the same sign-in is fine: it takes the new name and the token's `auth_time`, which is
-  how a key whose ceremony grew too old is made good again.
+  how a key whose ceremony grew too old is made good again. After 14 days without a statement,
+  the key leaves the live list. Registering it again needs a ceremony newer than that expiry;
+  a new ceremony never undoes an explicit revocation.
 - **A statement** is issued without a new ceremony, to the sign-in (`sid`) that registered the
   key, while the key is neither revoked nor expired; else 404 `BrowserNotFound`. Once the key's
   passkey ceremony is **30 days** old it is 403 `PasskeyRequired` instead: the Web App sends the

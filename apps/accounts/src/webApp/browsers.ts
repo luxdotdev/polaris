@@ -7,7 +7,7 @@ import {
   WebAppBrowser,
   webAppPasskeyStale,
 } from "@polaris/protocol";
-import { and, desc, eq, gt, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { Option, Schema } from "effect";
 import type { Database } from "../db/index.ts";
 import { session, webBrowser, webPasskey } from "../db/schema.ts";
@@ -136,8 +136,22 @@ const register = async (ctx: WebContext, grant: Grant, body: WebAppBrowser) => {
       .onConflictDoUpdate({
         target: [webBrowser.userId, webBrowser.noiseKey],
         set: fields,
-        // A fresh ceremony may renew a live binding, never take it over or undo revocation.
-        setWhere: sql`${usable(userId, now)} and ${webBrowser.sessionId} = ${sessionId}`,
+        // Only a ceremony after idle expiry can restore that key. Revocation is final.
+        setWhere:
+          and(
+            eq(webBrowser.sessionId, sessionId),
+            isNull(webBrowser.revokedAt),
+            or(
+              gt(
+                webBrowser.lastStatementAt,
+                new Date(now.getTime() - WEB_APP_BROWSER_IDLE_EXPIRY_MS)
+              ),
+              lt(
+                webBrowser.lastStatementAt,
+                new Date(authTime * 1000 - WEB_APP_BROWSER_IDLE_EXPIRY_MS)
+              )
+            )
+          ) ?? sql`false`,
       })
       .returning();
 
