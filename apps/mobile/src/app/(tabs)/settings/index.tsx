@@ -7,6 +7,7 @@ const Settings = () => {
   return (
     <SettingsScreen
       onHosts={navigation.openHosts}
+      onDevices={() => navigation.push({ screen: "devices" })}
       onTelemetry={() => navigation.push({ screen: "telemetry" })}
     />
   );

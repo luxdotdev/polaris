@@ -32,7 +32,7 @@ describe("devices", () => {
 
   test("revoking another browser warns of the 15-minute tail on hosts, in the mockup's words", () => {
     expect(byName("Firefox, Linux").confirm).toEqual({
-      text: "Firefox, Linux can't sign in again. On your hosts it ends within 15 minutes; to cut it off now, unlink it from the Desktop App.",
+      text: "Firefox, Linux can't sign in again. On your hosts it ends within 15 minutes; to cut it off now, unlink it from the Desktop App or Mobile App.",
       label: "Revoke Firefox, Linux",
     });
     expect(byName("Firefox, Linux").act).toEqual(Act.RevokeBrowser({ id: "br-firefox" }));

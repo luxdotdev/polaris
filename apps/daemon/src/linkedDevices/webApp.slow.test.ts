@@ -6,6 +6,7 @@ import {
   encodeWebAppInit,
   ExtensionDaemonRpcs,
   PersonId,
+  LinkedDeviceId,
   WEB_APP_BROWSER_IDLE_EXPIRY_MS,
   WEB_APP_PASSKEY_AMR,
   WEB_APP_STATEMENT_LIFETIME_S,
@@ -231,10 +232,10 @@ const boundHost = Effect.fnUntraced(function* (devices: ReadonlyArray<TestDevice
 
 type BoundHost = Effect.Success<ReturnType<typeof boundHost>>;
 
-const openBrowser = Effect.fnUntraced(function* (
+const openPeer = Effect.fnUntraced(function* (
   { host, statement }: BoundHost,
   device: TestDevice,
-  exp?: number
+  exp?: number | "phone"
 ) {
   const socket = yield* Effect.acquireRelease(
     Effect.promise(() => DeviceSocket.connect(host.relayUrl, device.identity)),
@@ -252,11 +253,11 @@ const openBrowser = Effect.fnUntraced(function* (
       )
     );
 
-  const transport = yield* open(statement(device, exp));
+  const transport = yield* open(exp === "phone" ? undefined : statement(device, exp));
 
-  if (transport === null) throw new Error("the Host refused the signed Web App init");
+  if (transport === null) throw new Error("the Host refused the relay peer");
   const { client } = yield* connectRpcWith(ExtensionDaemonRpcs, transport);
-  // Even presenting the enrolled app's test key cannot give a browser User access.
+  // Even presenting the enrolled app's test key cannot give a Linked Device User access.
   expect((yield* client.hello(hello(DESKTOP_KEY, "Browser"))).userAccess).toBe(false);
 
   return { client, open };
@@ -271,7 +272,7 @@ test("a signed browser is announced as a Linked Device, cannot grant access or h
         const { desktop, announcements } = bound;
         expect(yield* desktop["devices.list"]()).toEqual([]);
         const added = yield* announcements((items) => items.length > 0).pipe(Effect.forkScoped);
-        const { client, open } = yield* openBrowser(bound, device);
+        const { client, open } = yield* openPeer(bound, device);
         const [linked] = yield* client["devices.list"]();
 
         if (linked === undefined) throw new Error("the admitted browser isn't listed");
@@ -357,8 +358,8 @@ test("the Host ends the session whose statement lapses but keeps the browser tha
         const lapsing = yield* Effect.promise(makeDevice);
         const bound = yield* boundHost([renewing, lapsing]);
         const exp = nowS() + 5;
-        const kept = yield* openBrowser(bound, renewing, exp);
-        const left = yield* openBrowser(bound, lapsing, exp);
+        const kept = yield* openPeer(bound, renewing, exp);
+        const left = yield* openPeer(bound, lapsing, exp);
         const connected = yield* left.client["devices.list"]();
         expect(connected.filter((item) => item.connectedSince != null)).toHaveLength(2);
 
@@ -409,3 +410,75 @@ test("the Host ends the session whose statement lapses but keeps the browser tha
     )
   );
 }, 60_000);
+
+test("only a linked phone can unlink a browser, cutting off the session and tombstoning its key", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browserPeer = yield* Effect.promise(makeDevice);
+        const secondBrowser = yield* Effect.promise(makeDevice);
+        const bound = yield* boundHost([browserPeer, secondBrowser]);
+        const { desktop } = bound;
+        const phone = yield* Effect.promise(makeDevice);
+        const other = yield* Effect.promise(makeDevice);
+
+        const add = (peer: TestDevice) =>
+          desktop["devices.add"]({
+            name: "Phone",
+            relayAddress: peer.address,
+            noiseKey: toBase64Url(peer.noise.publicKey),
+          });
+
+        const own = yield* add(phone);
+        const another = yield* add(other);
+        const mobile = yield* openPeer(bound, phone, "phone");
+        const target = yield* openPeer(bound, browserPeer);
+        const web = yield* openPeer(bound, secondBrowser);
+        const listed = yield* mobile.client["devices.list"]();
+        const browser = listed.find((d) => d.relayAddress === browserPeer.address);
+
+        const caller = listed.find((d) => d.relayAddress === secondBrowser.address);
+
+        if (!browser || !caller) throw new Error("browser missing");
+        // Desktop Apps hold User access, not links. Their user key is never a device id.
+        const desktopId = LinkedDeviceId.make(DESKTOP_KEY);
+
+        for (const id of [own.id, another.id, desktopId]) {
+          expect(yield* outcome(mobile.client["devices.unlink"]({ id }))).toBe(
+            "NotGranted:devices.unlink"
+          );
+          expect(yield* outcome(web.client["devices.unlink"]({ id }))).toBe(
+            "NotGranted:devices.unlink"
+          );
+        }
+
+        for (const id of [browser.id, caller.id]) {
+          expect(yield* outcome(web.client["devices.unlink"]({ id }))).toBe(
+            "NotGranted:devices.unlink"
+          );
+        }
+
+        expect(
+          yield* outcome(web.client["devices.unlinkSelf"]().pipe(Effect.timeout("2 seconds")))
+        ).toBe("NotFound:linked device");
+        expect(
+          (yield* desktop["devices.list"]()).filter((d) => d.unlinkedAt === null)
+        ).toHaveLength(4);
+        const removed = yield* mobile.client["devices.unlink"]({ id: browser.id });
+        expect(removed.unlinkedAt).not.toBeNull();
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(target.client["devices.list"]().pipe(Effect.timeout("2 seconds")))
+          )
+        ).toBe(true);
+        expect(yield* target.open(bound.statement(browserPeer))).toBeNull();
+        expect(
+          (yield* web.client["devices.list"]())
+            .filter((d) => d.unlinkedAt === null)
+            .map((d) => d.id)
+        ).toEqual(listed.filter((d) => d.id !== browser.id).map((d) => d.id));
+        yield* desktop["webAppAccess.disable"]();
+      })
+    )
+  );
+}, 30_000);

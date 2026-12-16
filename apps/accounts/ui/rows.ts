@@ -83,7 +83,7 @@ const browserRows = (account: Account, clock: Clock): ReadonlyArray<Row> =>
       tag: "Web App",
       button: "Revoke",
       confirm: {
-        text: `${browser.deviceName} can't sign in again. On your hosts it ends within 15 minutes; to cut it off now, unlink it from the Desktop App.`,
+        text: `${browser.deviceName} can't sign in again. On your hosts it ends within 15 minutes; to cut it off now, unlink it from the Desktop App or Mobile App.`,
         label: `Revoke ${browser.deviceName}`,
       },
       act: Act.RevokeBrowser({ id: browser.browserId }),

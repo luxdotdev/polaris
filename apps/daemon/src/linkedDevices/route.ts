@@ -13,6 +13,7 @@ import {
   LinkedDevice,
   type LinkedDeviceId,
   NotFound,
+  NotGranted,
   POLARIS_CLOUD_RELAY_URL,
   PushRegistrationError,
   RelayRouteError,
@@ -141,7 +142,10 @@ export class RelayRoute extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<LinkedDevice>>;
     /** `list` now, then again on every link, unlink, and session opened or closed. */
     readonly watch: Stream.Stream<ReadonlyArray<LinkedDevice>>;
-    readonly unlink: (id: LinkedDeviceId) => Effect.Effect<LinkedDevice, NotFound>;
+    readonly unlink: (
+      id: LinkedDeviceId,
+      caller: LinkedDevice | null
+    ) => Effect.Effect<LinkedDevice, NotFound | NotGranted>;
     /** Unlinks the device whose own session asks; that session ends once its answer is out. */
     readonly unlinkSelf: (id: LinkedDeviceId) => Effect.Effect<LinkedDevice, NotFound>;
     /** Stores `device`'s push registration once its ticket signs this Host's relay address. */
@@ -700,10 +704,24 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
         ),
       { bufferSize: 1, strategy: "sliding" }
     ).pipe(Stream.mapEffect(() => list)),
-    unlink: Effect.fn("RelayRoute.unlink")(function* (id: LinkedDeviceId) {
+    unlink: Effect.fn("RelayRoute.unlink")(function* (
+      id: LinkedDeviceId,
+      caller: LinkedDevice | null
+    ) {
+      const denied = () => new NotGranted({ what: "devices.unlink", needed: null });
+
+      // A phone may have unlinked itself while its last reply is still in flight.
+      if (
+        caller !== null &&
+        (caller.kind !== "app" || !store.linked().some((d) => d.id === caller.id))
+      )
+        return yield* denied();
       const browser = web.browsers.unlink(id);
 
       if (browser !== null) return browser;
+
+      // Only the Desktop App may fall through to permanent links.
+      if (caller !== null) return yield* denied();
       const device = yield* Effect.orDie(store.unlink(id));
 
       if (device === null) return yield* new NotFound({ what: "linked device", id });
@@ -716,9 +734,6 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
       return device;
     }, Effect.uninterruptible),
     unlinkSelf: Effect.fn("RelayRoute.unlinkSelf")(function* (id: LinkedDeviceId) {
-      const browser = web.browsers.unlink(id);
-
-      if (browser !== null) return browser;
       const device = yield* Effect.orDie(store.unlink(id));
 
       if (device === null) return yield* new NotFound({ what: "linked device", id });

@@ -10,8 +10,9 @@ import { PolarisPush } from "../../modules/polaris-push/index.ts";
 import { useHosts } from "../runtime/hosts.tsx";
 import { refreshWidgets } from "../widgets/WidgetSync.ts";
 import type { Route } from "../navigation/route.ts";
-import { answerOf, PUSH_CATEGORIES, routeOf } from "./answer.ts";
-import { answerHost, deliverAnswer, unsentNotice } from "./deliver.ts";
+import { unlinkKey } from "../devices/unlink.ts";
+import { answerOf, browserUnlinkOf, PUSH_CATEGORIES, routeOf } from "./answer.ts";
+import { answerHost, deliverAnswer, unlinkNotice, unsentNotice } from "./deliver.ts";
 import { useConstellationNotifications } from "./constellations.ts";
 import { hostNotifications, useHostNotificationsKey } from "./hostNotifications.ts";
 import { type PushDevice, registerPush } from "./registration.ts";
@@ -75,32 +76,45 @@ const useAnswers = (loaded: boolean) => {
   const current = useRef(hosts);
   current.current = hosts;
   const ready = useLoaded(loaded);
+  const pending = useRef(new Set<string>());
 
   useEffect(() => {
     const answer = async (response: Notifications.NotificationResponse) => {
-      const found = answerOf({
+      const input = {
         actionIdentifier: response.actionIdentifier,
         category: response.notification.request.content.categoryIdentifier,
         userInfo: userInfoOf(response),
-      });
+      };
+
+      const found = answerOf(input) ?? browserUnlinkOf(input);
 
       if (found === null) return;
-      const id = String(found.dispatch.commandId);
-      await PolarisPush.beginAnswer(id);
+
+      const id =
+        "deviceId" in found
+          ? `unlink:${unlinkKey(found.hostId, found.deviceId)}`
+          : String(found.dispatch.commandId);
+
+      // A cold launch can deliver the same action to both the listener and the last-response read.
+      if (pending.current.has(id)) return;
+      pending.current.add(id);
 
       try {
+        await PolarisPush.beginAnswer(id);
         const hosts = () => current.current.map(answerHost);
         const outcome = await deliverAnswer(ready, hosts, found);
 
         // An answered approval leaves the widgets' needs you count once the feeds catch up.
-        if (outcome === "sent") refreshWidgets();
+        if (outcome === "sent" && "dispatch" in found) refreshWidgets();
 
         const host = current.current.find((h) => h.hostId === found.hostId);
-        const notice = unsentNotice(outcome, host?.name ?? null);
+        const notify = "deviceId" in found ? unlinkNotice : unsentNotice;
+        const notice = notify(outcome, host?.name ?? null);
 
         if (notice !== null)
           await Notifications.scheduleNotificationAsync({ content: notice, trigger: null });
       } finally {
+        pending.current.delete(id);
         await PolarisPush.endAnswer(id);
         Notifications.clearLastNotificationResponse();
       }

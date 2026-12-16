@@ -41,13 +41,15 @@ class NotificationService: UNNotificationServiceExtension {
     // The app reads these to answer: the sealed payload itself is dropped.
     var info = content.userInfo
     info.removeValue(forKey: "p")
-    info["polaris"] = [
+    var target: [String: Any] = [
       "kind": message.kind,
       "hostId": message.hostId,
       "sessionId": message.sessionId,
       "constellationId": message.constellationId as Any,
       "requestId": message.requestId as Any,
     ]
+    if let id = message.deviceId { target["deviceId"] = id }
+    info["polaris"] = target
     content.userInfo = info
   }
 }

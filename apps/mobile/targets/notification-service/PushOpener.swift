@@ -11,6 +11,7 @@ struct PushMessage: Decodable {
   let sessionId: String
   let constellationId: String?
   let requestId: String?
+  let deviceId: String?
   let category: String?
   let title: String
   let subtitle: String

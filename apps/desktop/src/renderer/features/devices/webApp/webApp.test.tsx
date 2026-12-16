@@ -247,7 +247,7 @@ describe("a new Web App browser", () => {
     push("studio", [admitted("an-1", browser("d1"))]);
 
     expect(await liveToast("Web App signed in: Safari, macOS")).toContain(
-      "Only a desktop app with user access on Mac Studio can unlink it or mark it seen there."
+      "This Desktop App needs user access on Mac Studio to unlink it or mark it seen. You can also unlink it from the Mobile App."
     );
     expect(
       screen
@@ -416,7 +416,7 @@ describe("a Web App browser in Devices", () => {
         unseen: ["build-box"],
       })
     ).toBe(
-      "Unlinking cuts this browser off from Mac Studio now. build-box isn't connected to this app: if this browser is linked there, it stays open there until you unlink it. To keep it from signing in again, revoke it in Account Settings."
+      "Unlinking cuts this browser off from Mac Studio now. build-box isn't connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App. To keep it from signing in again, revoke it in Account Settings."
     );
   });
 });

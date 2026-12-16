@@ -45,7 +45,16 @@ const pushOf = (host: HostInfo, notice: WebAppAnnouncement): PushMessage => ({
   at: notice.at,
   ...Match.value(notice).pipe(
     Match.tagsExhaustive({
-      BrowserAdmitted: ({ device }) => ({ title: "New browser linked", body: device.name }),
+      BrowserAdmitted: ({ device, account }) => ({
+        category: "web-app-access" as const,
+        deviceId: device.id,
+        title: `Web App signed in: ${device.name}`.slice(0, 120),
+        subtitle: "",
+        body: `A new browser signed in as @${account.login} and can open ${host.hostname}. Not you? Unlink it in Devices.`.slice(
+          0,
+          600
+        ),
+      }),
       PasskeyAdded: ({ passkey }) => ({ title: "Passkey added", body: passkey.name }),
       PasskeyRemoved: ({ passkey }) => ({ title: "Passkey removed", body: passkey.name }),
     })
