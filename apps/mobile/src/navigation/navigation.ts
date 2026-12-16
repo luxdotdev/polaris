@@ -6,10 +6,11 @@ import {
   router,
   useGlobalSearchParams,
   useNavigation as useScreen,
+  useRootNavigationState,
   useSegments,
 } from "expo-router";
 import { useMemo, useState } from "react";
-import { type HomeTab, routeKey, routeOfFocus, tabOfFocus } from "./href.ts";
+import { focusAt, focusOf, type HomeTab } from "./href.ts";
 import { type Moves, type ScreenMoves, movesOver, screenMoves } from "./moves.ts";
 import type { Route } from "./route.ts";
 
@@ -38,12 +39,17 @@ export const openLaunchRoute = moves.launch;
 export const useNavigation = (): Navigation => {
   const segments = useSegments();
   const params = useGlobalSearchParams();
-  const focused = routeOfFocus(segments, params);
-  const tab = tabOfFocus(segments);
-  // Kept while its path is the same: the router hands out new segments and params each render.
-  const [top, setTop] = useState(focused);
+  // Under a sheet, the screen it covers is in front: a card first mounted in a sheet sees it too.
+  const stack = useRootNavigationState()?.routes[0]?.state;
 
-  if (routeKey(top) !== routeKey(focused)) setTop(focused);
+  // Kept while its path is the same: the router hands out new segments and params each render.
+  const [focus, setFocus] = useState(() => focusAt(segments, params, stack));
+
+  const next = focusOf(focus, segments, params, stack);
+
+  if (next !== focus) setFocus(next);
+
+  const { top, tab } = next;
 
   return useMemo(
     () => ({

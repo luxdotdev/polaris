@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { AttemptId, ConstellationQuestion, OpenQuestion } from "@polaris/protocol";
+import {
+  AttemptId,
+  ConstellationQuestion,
+  OpenQuestion,
+  TurnId,
+  WorkerActivity,
+  WorkerLiveness,
+} from "@polaris/protocol";
+import { withLiveness } from "../useConstellation.ts";
 import { indexBuilds } from "./graphIndex.ts";
 import {
   askOf,
@@ -129,16 +137,15 @@ describe("a narrow row's checks mark", () => {
   });
 });
 
-const withQuestion = (attemptId: string, text: string) =>
-  paperConstellation(NOW, false, false, {
-    openQuestions: [
-      new OpenQuestion({
-        attemptId: AttemptId.make(attemptId),
-        question: new ConstellationQuestion({ id: "q1", to: "user", text, blocking: true }),
-        askedAt: new Date(NOW).toISOString(),
-      }),
-    ],
+const question = (attemptId: string, text: string) =>
+  new OpenQuestion({
+    attemptId: AttemptId.make(attemptId),
+    question: new ConstellationQuestion({ id: "q1", to: "user", text, blocking: true }),
+    askedAt: new Date(NOW).toISOString(),
   });
+
+const withQuestion = (attemptId: string, text: string) =>
+  paperConstellation(NOW, false, false, { openQuestions: [question(attemptId, text)] });
 
 describe("Needs you", () => {
   test("a jump into a folded group unfolds it, so the target has a row to scroll to", () => {
@@ -157,9 +164,25 @@ describe("Needs you", () => {
     expect(view.attention).toEqual({ taskId: "A3", text: "A3 asks you" });
     expect(askOf(asked, "A3")).toEqual({
       text: "Which base should I use?",
+      attemptId: "A3-a1",
+      questionId: "q1",
       sessionId: "A3-worker",
+      hostId: "mac-studio",
     });
     expect(askOf(asked, "C3")).toBeNull();
+  });
+
+  test("a remote Worker's question opens its session on the Worker's own Host, not the graph's", () => {
+    const asked = paperConstellation(NOW, false, false, {
+      openQuestions: [question("A3-a1", "Which base should I use?")],
+      workerHosts: { A3: "linux-box" },
+    });
+
+    expect(String(asked.constellation.hostId)).toBe("mac-studio");
+
+    const ask = askOf(asked, "A3");
+
+    expect([ask?.sessionId, ask?.hostId]).toEqual(["A3-worker", "linux-box"]);
   });
 });
 
@@ -180,6 +203,43 @@ describe("a large rail", () => {
     expect(view.strip.kind === "bar" ? view.strip.parts : []).toEqual([
       { tone: "working", share: 1 },
     ]);
+  });
+
+  test("a liveness update on 1,000 Tasks reuses the graph and unchanged rows", () => {
+    const big = largeConstellation(1000, NOW);
+    let reads = 0;
+
+    big.constellation.attempts.forEach((attempt, i, attempts) => {
+      Object.defineProperty(attempts, i, {
+        get() {
+          reads++;
+
+          return attempt;
+        },
+      });
+    });
+
+    const before = indexBuilds();
+    const first = outputView(big, lead, null, NOW);
+
+    const liveness = new WorkerLiveness({
+      current: new WorkerActivity({
+        itemId: "i1",
+        turnId: TurnId.make("turn"),
+        command: "bun test",
+        startedAt: NOW,
+      }),
+      lastOutputAt: null,
+      contextPercent: null,
+      queuedInput: 0,
+    });
+
+    const next = outputView(withLiveness(big, "T500-a1", { liveness }), lead, null, NOW);
+
+    expect(taskRow(next, "T500").second).toMatchObject({ command: "bun test" });
+    expect(reads).toBeLessThanOrEqual(2 * big.projections.length);
+    expect(indexBuilds() - before).toBe(1);
+    expect(next.rows.filter((r, i) => r !== first.rows[i])).toHaveLength(1);
   });
 
   test("up to 40 Tasks keep a segment each", () => {

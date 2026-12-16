@@ -10,7 +10,7 @@ import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { claimChoices, taskKey, useKept } from "../../duo/kept.ts";
 import { detentHeights } from "../../sheet/detents.ts";
-import { InstrumentSheet, SheetHeader } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../../sheet/index.tsx";
 import { StarChart, StarLegend } from "../../starChart/index.ts";
 import { themedStyles } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
@@ -136,7 +136,7 @@ const ChartWell = ({
           onHeight(event.nativeEvent.layout.height);
         }}
       >
-        {fit === null ? null : (
+        {fit === null || fit.tasks.length === 0 ? null : (
           <StarChart
             tasks={fit.tasks}
             bands={chart.bands}
@@ -146,7 +146,9 @@ const ChartWell = ({
           />
         )}
       </View>
-      <StarLegend tasks={chart.tasks} compact={fit?.compact ?? false} />
+      {fit !== null && fit.tasks.length === 0 ? null : (
+        <StarLegend tasks={chart.tasks} compact={fit?.compact ?? false} />
+      )}
     </View>
   );
 };
@@ -169,7 +171,7 @@ export const TasksSheet = ({
   const medium = useMediumBudget();
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={TASKS_SHEET_DETENTS}>
+    <FormSheet open={open} onClose={onClose} detents={TASKS_SHEET_DETENTS}>
       <SheetHeader title={view.name} onClose={onClose} />
       <Pressable
         onPress={onOpenStats}
@@ -196,7 +198,7 @@ export const TasksSheet = ({
         onPressTask={onPressTask}
         onFirstTask={medium.onFirstTask}
       />
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

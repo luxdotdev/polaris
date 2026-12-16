@@ -12,7 +12,7 @@ import { NeedsYouCard } from "../home/ui/NeedsYouCard.tsx";
 import { sessionMenu, useMenuActions } from "../menus/index.ts";
 import {
   HeroWell,
-  InstrumentSheet,
+  FormSheet,
   SheetHeader,
   SheetKicker,
   StatusFooter,
@@ -127,7 +127,7 @@ export const InboxSheet = ({
   const now = useNow(open);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={DETENTS}>
+    <FormSheet open={open} onClose={onClose} detents={DETENTS}>
       <SheetHeader
         title="Needs you"
         {...(inbox.count === 0 ? {} : { kicker: inbox.count })}
@@ -144,7 +144,7 @@ export const InboxSheet = ({
           />
         ))}
       </StatusFooter>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

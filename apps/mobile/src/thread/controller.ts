@@ -156,6 +156,10 @@ export const droppedSend = (hostName = "the host") =>
 /** `/btw` while the Aside still answers: the question stays in the composer. */
 export const ASIDE_BUSY = "The aside is still answering: stop it or wait, then ask again";
 
+/** Stop while the Host is away: nothing is held to stop a later Turn once it is back. */
+export const cantStop = (hostName = "the host") =>
+  `Couldn't stop: lost the connection to ${hostName}. Stop again once it's back.`;
+
 /** A steer, interrupt or follow-up whose answer was lost: never the transport's own words. */
 export const lostAnswer = (hostName = "the host") => `Lost the connection to ${hostName}`;
 
@@ -483,7 +487,14 @@ export const openThread = (
     return error === null;
   };
 
+  // Away, an Interrupt would wait for the next connection and could stop a later Turn.
   const interrupt = async () => {
+    if (away) {
+      set({ error: cantStop(options.hostName) });
+
+      return;
+    }
+
     const error = await send("interrupt", Command.cases.Interrupt.make({ sessionId }));
 
     if (error !== null) set({ error });

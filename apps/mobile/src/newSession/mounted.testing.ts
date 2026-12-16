@@ -3,6 +3,7 @@
  * and PermissionChip over a fake Host API, with only the native boundaries stubbed.
  */
 import { mock } from "bun:test";
+import * as celestialCells from "@polaris/ui/celestial";
 import {
   type Command,
   type CommandId,
@@ -41,7 +42,9 @@ void mock.module("react-native", () => ({
   Pressable: Stub,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
   Text: Stub,
+  TextInput: Stub,
   View: Stub,
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 
 void mock.module("react-native-svg", () => ({ default: Stub, Path: Stub }));
@@ -58,18 +61,31 @@ void mock.module("../composer/useAttachments.ts", () => ({
 
 void mock.module("../composer/useVoiceInput.ts", () => ({ useVoiceInput: () => null }));
 
-void mock.module("../composer/ControlRow.tsx", () => ({ Chevron: Stub }));
+// Every export: a later file in the same run links against this set.
+void mock.module("../composer/ControlRow.tsx", () => ({
+  Chevron: Stub,
+  ContextRing: Stub,
+  ModelChip: Stub,
+  QuietChip: Stub,
+  SendButton: Stub,
+  SubagentMoons: Stub,
+}));
 
 // The first mock of a module wins in one process: WorkspaceSheet.test.ts lists the same exports.
 void mock.module("../sheet", () => ({
   // Its own stub: a test tells a sheet from a View to see whether it is open.
-  InstrumentSheet: (): null => null,
+  FormSheet: (): null => null,
   SheetHeader: Stub,
   SheetKicker: Stub,
   Well: Stub,
 }));
 
-void mock.module("../celestial", () => ({ Celestial: Stub, sessionCelestial: () => null }));
+// The real cells, so later files in the same run still find every export; only the drawing is stubbed.
+void mock.module("../celestial", () => ({
+  ...celestialCells,
+  Celestial: Stub,
+  sessionCelestial: () => null,
+}));
 
 void mock.module("../theme/index.ts", () => ({
   themedStyles:
@@ -93,7 +109,7 @@ const { ModelSheet } = await import("../composer/ModelSheet.tsx");
 
 const { permissionChipProps } = await import("./permissionChoice.ts");
 
-const { InstrumentSheet } = await import("../sheet");
+const { FormSheet } = await import("../sheet");
 
 export const { Blocker } = await import("./Blocker.tsx");
 
@@ -116,7 +132,7 @@ interface Props {
 export const visible = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
   if (!isValidElement<Props>(node)) return [];
 
-  if (node.type === InstrumentSheet && node.props.open !== true) return [];
+  if (node.type === FormSheet && node.props.open !== true) return [];
 
   return [node, ...Children.toArray(node.props.children).flatMap(visible)];
 };

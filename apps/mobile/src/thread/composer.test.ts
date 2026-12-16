@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalRequest,
+  DomainEvent,
   RequestId,
   SessionId,
   type SessionState,
@@ -14,7 +15,8 @@ import {
   sendControl,
   submitCommand,
 } from "./composer.ts";
-import { at, finding, request, sessionId, turn } from "./daemon.testing.ts";
+import { at, event, finding, request, sessionId, snapshot, turn } from "./daemon.testing.ts";
+import { applySessionItem, latestSecretOutcome, type SessionFold } from "./fold.ts";
 import { type Suggestion, suggestions } from "./suggestions.ts";
 
 const question = new ApprovalRequest({
@@ -128,6 +130,7 @@ describe("the one-line composer in folded landscape (MR-1c)", () => {
     requests: 0,
     attachments: 0,
     notice: false,
+    settled: false,
   };
 
   test("rests on one line until the field has focus", () => {
@@ -143,6 +146,33 @@ describe("the one-line composer in folded landscape (MR-1c)", () => {
   test("an attachment or a notice opens it, so neither hides at rest", () => {
     expect(composerRests({ ...rest, attachments: 1 })).toBe(false);
     expect(composerRests({ ...rest, notice: true })).toBe(false);
+  });
+
+  test("the last Secret Request settling keeps its line open, though nothing is pending", () => {
+    const secret = request({ kind: "secret", title: "Tailscale auth key", detail: "To join" });
+    const working = turn(1, { status: "working" });
+
+    const settled = [
+      snapshot([{ turn: working }], {}, [secret]),
+      event(
+        2,
+        DomainEvent.cases.ApprovalWithdrawn.make({
+          sessionId,
+          requestId: secret.id,
+          withdrawnBy: "daemon",
+          reason: "timed out",
+        })
+      ),
+    ].reduce<SessionFold | null>(applySessionItem, null);
+
+    expect(settled?.pendingApprovals).toEqual([]);
+    expect(
+      composerRests({
+        ...rest,
+        requests: settled?.pendingApprovals.length ?? 0,
+        settled: settled !== null && latestSecretOutcome(settled) !== null,
+      })
+    ).toBe(false);
   });
 
   test("portrait and a regular iPhone keep the full composer", () => {

@@ -42,9 +42,7 @@ const Counts = ({ item }: { readonly item: QueueItem }) => {
     <View style={styles.counts}>
       {shown.map((severity, n) => (
         <View key={severity} style={[styles.count, n > 0 ? styles.countGap : null]}>
-          <View style={staleMark(item.row.stale)}>
-            <SeverityGlyph severity={severity} size={severity === "high" ? 9 : 7} />
-          </View>
+          <SeverityGlyph severity={severity} size={severity === "high" ? 9 : 7} />
           <Text
             maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
             style={[styles.countText, { color: severityText(colours, severity) }]}

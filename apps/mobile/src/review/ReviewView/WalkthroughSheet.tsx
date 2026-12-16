@@ -6,7 +6,7 @@ import type { IntentGroup } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Text, View } from "react-native";
 import { MarkdownLine } from "../../markdown/index.ts";
-import { InstrumentSheet, SheetHeader } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SeverityGlyph, severityText } from "../severity.tsx";
@@ -71,7 +71,7 @@ const Group = ({ group, number }: { readonly group: IntentGroup; readonly number
 };
 
 export const WalkthroughSheet = ({ groups, turnNumber, onClose }: WalkthroughSheetProps) => (
-  <InstrumentSheet open={groups !== null} onClose={onClose}>
+  <FormSheet open={groups !== null} onClose={onClose}>
     <SheetHeader
       title="Walkthrough"
       subtitle={walkthroughCaption(turnNumber, groups ?? [])}
@@ -80,7 +80,7 @@ export const WalkthroughSheet = ({ groups, turnNumber, onClose }: WalkthroughShe
     {(groups ?? []).map((group, i) => (
       <Group key={group.key} group={group} number={i + 1} />
     ))}
-  </InstrumentSheet>
+  </FormSheet>
 );
 
 const useStyles = themedStyles((colours) => ({

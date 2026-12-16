@@ -7,7 +7,7 @@
 import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Keyboard, Pressable, Text, View } from "react-native";
 import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../../navigation/navigation.ts";
 import { shortHostName } from "../../home/model/format.ts";
@@ -21,7 +21,7 @@ import type { HeaderLine } from "../../thread/rows.ts";
 import { elapsed } from "../copy.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
 import { CompletionCardContent, reportedPrice, useConstellationStats } from "../stats/index.ts";
-import { useConstellation } from "../useConstellation.ts";
+import { type DigestLedger, useConstellation } from "../useConstellation.ts";
 import { useVerdicts } from "../useVerdicts.ts";
 import { ClaimNotice } from "./ClaimNotice.tsx";
 import { taskDetail } from "./detail.ts";
@@ -121,11 +121,17 @@ const ConstellationLine = ({
   );
 };
 
+const LEAD = { role: "lead" } as const;
+
 export interface ChartedThreadProps {
   readonly connection: HostConnection;
   readonly constellationId: string;
   readonly source: ConstellationSource;
+  /** The Lead's digests, for the transcript's update cards; a gallery may have none. */
+  readonly ledger?: DigestLedger;
   readonly onBack: (() => void) | undefined;
+  /** The graph is from a connection since lost ("11:42"), the new one's Snapshot not yet in. */
+  readonly staleSince?: string | null;
 }
 
 /** The Lead's thread with its constellation in the subtitle, and the sheets that opens. */
@@ -133,7 +139,9 @@ export const ChartedThread = ({
   connection,
   constellationId,
   source,
+  ledger,
   onBack,
+  staleSince = null,
 }: ChartedThreadProps) => {
   const styles = useStyles();
   const verdicts = useVerdicts(connection, constellationId);
@@ -143,6 +151,12 @@ export const ChartedThread = ({
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [lastClaim, setLastClaim] = useState<string | null>(null);
   const view = useMemo(() => constellationView(source, now, opened), [source, now, opened]);
+
+  const transcript = useMemo(
+    () => (ledger === undefined ? undefined : { source, ledger, as: LEAD }),
+    [source, ledger]
+  );
+
   const chart = useMemo(() => starChartOf(source), [source]);
   const notice = useMemo(() => claimNotice(source, chart, now), [source, chart, now]);
   const c = source.constellation;
@@ -153,6 +167,13 @@ export const ChartedThread = ({
   const chip = chipReading(runTime(source, now), read, reportedPrice);
 
   const close = () => setSheet(null);
+
+  // The chart's budget is the window's medium detent: a keyboard left up would take that room.
+  const openTasks = () => {
+    Keyboard.dismiss();
+    setSheet({ kind: "tasks" });
+  };
+
   const openTask = (taskId: string) => setSheet({ kind: "task", taskId });
 
   const openClaim = (taskId: string) => {
@@ -203,11 +224,12 @@ export const ChartedThread = ({
         hostId={connection.hostId}
         sessionId={SessionId.make(view.leadSessionId)}
         onBack={onBack ?? (() => undefined)}
+        constellation={transcript}
         subtitle={(line) => (
           <ConstellationLine
-            line={line}
+            line={line.asOf === null && staleSince !== null ? { ...line, asOf: staleSince } : line}
             progress={progress}
-            onPress={() => setSheet({ kind: "tasks" })}
+            onPress={openTasks}
           />
         )}
         aboveComposer={
@@ -221,7 +243,7 @@ export const ChartedThread = ({
                     source={source}
                     stats={read}
                     {...reviewButton(reviewTurnOf(last))}
-                    onViewAllTasks={() => setSheet({ kind: "tasks" })}
+                    onViewAllTasks={openTasks}
                   />
                 </View>
               )
@@ -286,7 +308,10 @@ const Live = ({
       connection={connection}
       constellationId={constellationId}
       source={feed.source}
+      ledger={feed.ledger}
       onBack={onBack}
+      // Back, but the graph is still the old connection's: "as of" until its Snapshot.
+      staleSince={status.state === "connected" ? feed.asOf : null}
     />
   );
 };

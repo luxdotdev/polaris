@@ -195,9 +195,7 @@ const Readout = ({ item }: { readonly item: QueueItem }) => {
             accessibilityLabel={`${count} ${severityLabel[severity].toLowerCase()}`}
             style={[styles.cell, tinted ? styles.criticalCell : null]}
           >
-            <View style={staleMark(item.row.stale)}>
-              <SeverityGlyph severity={severity} size={9} />
-            </View>
+            <SeverityGlyph severity={severity} size={9} />
             <Text
               maxFontSizeMultiplier={CHROME_TEXT_SCALE}
               style={[styles.cellCount, { color: severityText(colours, severity) }]}

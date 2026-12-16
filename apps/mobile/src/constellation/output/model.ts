@@ -3,13 +3,7 @@
  * Desktop App's tab: the header ("led by this session · running"), the progress strip, the next
  * thing that needs you, and the rail rows with loops and gates. Pure; `ConstellationTab` draws it.
  */
-import {
-  AttemptCause,
-  type Constellation,
-  type HarnessKind,
-  liveQuestions,
-  waitsOnUser,
-} from "@polaris/protocol";
+import { AttemptCause, type Constellation, type HarnessKind } from "@polaris/protocol";
 import { Match } from "effect";
 import { elapsed, idRanges } from "../copy.ts";
 import {
@@ -19,6 +13,7 @@ import {
   type GroupRow,
   type RailRow,
   type TaskRow,
+  taskRow,
   type Tone,
 } from "../model.ts";
 import type { Delivery } from "../outbox.ts";
@@ -223,6 +218,78 @@ const withLoops = (
 const ledByOf = (viewer: Viewer, leadTitle: string | null) =>
   viewer.role === "lead" ? "led by this session" : `led by ${leadTitle ?? "the lead"}`;
 
+type Rail = Pick<OutputView, "accepted" | "strip" | "attention" | "rows">;
+
+interface CachedRail {
+  readonly now: number;
+  readonly opened: ReadonlyMap<string, boolean>;
+  readonly projection: GraphIndex["projection"];
+  readonly rail: Rail;
+}
+
+const rails = new WeakMap<Constellation, CachedRail>();
+
+// State and Attempt determine tones, group counts, gate dependencies and attention.
+const sameLayout = (
+  before: CachedRail,
+  index: GraphIndex,
+  now: number,
+  opened: ReadonlyMap<string, boolean>
+) => {
+  if (
+    before.now !== now ||
+    opened.size !== before.opened.size ||
+    index.projection.size !== before.projection.size
+  )
+    return false;
+
+  for (const [name, open] of opened) if (before.opened.get(name) !== open) return false;
+
+  for (const [id, p] of index.projection) {
+    const old = before.projection.get(id);
+
+    if (old?.state !== p.state || old.latestAttemptId !== p.latestAttemptId) return false;
+  }
+
+  return true;
+};
+
+const updateRail = (c: Constellation, index: GraphIndex, before: CachedRail): Rail => ({
+  ...before.rail,
+  rows: before.rail.rows.map((row) => {
+    if (row.kind !== "task" || before.projection.get(row.id) === index.projection.get(row.id))
+      return row;
+    const task = index.task.get(row.id);
+
+    if (task === undefined) return row;
+    const next = taskRow(c, task, index.projection, before.now);
+
+    return next === null
+      ? row
+      : { ...row, second: secondOf(next), stateWord: stateWord(index, next, before.now) };
+  }),
+});
+
+const buildRail = (
+  source: ConstellationSource,
+  index: GraphIndex,
+  now: number,
+  opened: ReadonlyMap<string, boolean>
+): Rail => {
+  const view = constellationView(source, now, opened);
+
+  const rows = view.rows.map((r): OutputRow =>
+    r.kind === "group" ? r : { ...r, second: secondOf(r), stateWord: stateWord(index, r, now) }
+  );
+
+  return {
+    accepted: `${view.bar.done}/${view.bar.total} accepted`,
+    strip: stripOf(view.tasks),
+    attention: attentionOf(view.tasks),
+    rows: withLoops(source.constellation, index, rows, view.rows),
+  };
+};
+
 export const outputView = (
   source: ConstellationSource,
   viewer: Viewer,
@@ -232,26 +299,23 @@ export const outputView = (
 ): OutputView => {
   const c = source.constellation;
   const index = graphIndex(source);
-  const view = constellationView(source, now, opened);
-  const all = view.tasks;
+  const before = rails.get(c);
 
-  const rows = view.rows.map((r): OutputRow =>
-    r.kind === "group" ? r : { ...r, second: secondOf(r), stateWord: stateWord(index, r, now) }
-  );
+  const rail =
+    before !== undefined && sameLayout(before, index, now, opened)
+      ? updateRail(c, index, before)
+      : buildRail(source, index, now, opened);
 
-  const attention = attentionOf(all);
+  rails.set(c, { now, opened: new Map(opened), projection: index.projection, rail });
   const own = viewer.role === "worker" ? viewer.taskId : null;
 
   return {
     name: c.name,
     ledBy: ledByOf(viewer, leadTitle),
     state: c.state,
-    accepted: `${view.bar.done}/${view.bar.total} accepted`,
+    ...rail,
     runtime: elapsed(Date.parse(c.createdAt), now),
-    strip: stripOf(all),
-    attention,
-    rows: withLoops(c, index, rows, view.rows),
-    initial: own ?? attention?.taskId ?? null,
+    initial: own ?? rail.attention?.taskId ?? null,
   };
 };
 
@@ -306,10 +370,8 @@ export const taskDetail = (
 export const claimOf = (source: ConstellationSource, row: TaskRow): ClaimView | null => {
   const index = graphIndex(source);
   const id = row.handed?.attemptId ?? null;
-  const attempts = index.attempts.get(row.id) ?? [];
 
-  const attempt =
-    id === null ? (index.latest.get(row.id) ?? null) : (attempts.find((a) => a.id === id) ?? null);
+  const attempt = id === null ? (index.latest.get(row.id) ?? null) : (index.byId.get(id) ?? null);
 
   if (attempt?.claim == null || (row.handed === null && row.tone !== "review")) return null;
 
@@ -338,23 +400,33 @@ export const reveal = (
 export const rowIndexOf = (rows: ReadonlyArray<OutputRow>, taskId: string): number =>
   rows.findIndex((r) => r.kind === "task" && r.id === taskId);
 
-/** A worker's open question to the user and the Agent Session it is answered in. */
+/** A worker's open question to the user: what answers it, and the Worker's own session. */
 export interface Ask {
   readonly text: string;
+  readonly attemptId: string;
+  readonly questionId: string;
   readonly sessionId: string;
+  /** The Host the Worker runs on, which need not be the graph's. */
+  readonly hostId: string;
 }
 
 export const askOf = (source: ConstellationSource, taskId: string): Ask | null => {
-  const c = source.constellation;
-  const attempt = graphIndex(source).latest.get(taskId);
+  const index = graphIndex(source);
+  const attempt = index.latest.get(taskId);
 
   if (attempt === undefined) return null;
 
-  const open = liveQuestions(c.openQuestions, c.attempts).find(
-    (q) => q.attemptId === attempt.id && waitsOnUser(q)
-  );
+  const open = index.question.get(attempt.id);
 
-  return open === undefined ? null : { text: open.question.text, sessionId: attempt.sessionId };
+  return open === undefined
+    ? null
+    : {
+        text: open.question.text,
+        attemptId: attempt.id,
+        questionId: open.question.id,
+        sessionId: attempt.sessionId,
+        hostId: attempt.hostId,
+      };
 };
 
 /**
@@ -363,6 +435,21 @@ export const askOf = (source: ConstellationSource, taskId: string): Ask | null =
  */
 export const verdictShown = (row: TaskRow, open: boolean, delivery: Delivery | null): boolean =>
   delivery !== null || (open && row.handed !== null);
+
+/** Undelivered verdicts no visible row carries: a replacement claim or a fold would hide them. */
+export const strayOf = <T extends { readonly delivery: Delivery }>(
+  undelivered: ReadonlyArray<T>,
+  rows: ReadonlyArray<OutputRow>,
+  deliveryOf: (row: TaskRow) => Delivery | null
+): ReadonlyArray<T> => {
+  if (undelivered.length === 0) return undelivered;
+
+  const shown = new Set(
+    rows.flatMap((r) => (r.kind === "task" ? [deliveryOf(r)?.key ?? null] : []))
+  );
+
+  return undelivered.filter((s) => !shown.has(s.delivery.key));
+};
 
 export const rowKey = (row: OutputRow): string =>
   `${row.kind}:${row.kind === "group" ? row.name : row.id}`;
@@ -376,6 +463,8 @@ export const reuseRows = (
 
   return next.map((r) => {
     const old = before.get(rowKey(r));
+
+    if (old === r) return r;
 
     // Rows are plain data, so equal JSON is an equal row.
     return old !== undefined && JSON.stringify(old) === JSON.stringify(r) ? old : r;

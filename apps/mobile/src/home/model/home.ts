@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import type { FollowedHost } from "../feed/follow.ts";
 import type { ConstellationListing, Session, SessionEntry } from "../feed/fold.ts";
+import { AWAY_WORD } from "./away.ts";
 import { counted, harnessName, shortHostName } from "./format.ts";
 
 export interface HomeHost {
@@ -57,6 +58,8 @@ export interface SessionRow {
   readonly since: number;
   /** The Host isn't connected: the row is as last seen and can't be acted on. */
   readonly stale: boolean;
+  /** Its Host's Connection State, which names a stale row's state (away.ts). */
+  readonly connection: ConnectionState;
 }
 
 export interface ConstellationRow {
@@ -70,6 +73,7 @@ export interface ConstellationRow {
   readonly navigator: SessionRow | null;
   readonly since: number;
   readonly stale: boolean;
+  readonly connection: ConnectionState;
 }
 
 export type HomeRow = SessionRow | ConstellationRow;
@@ -119,17 +123,11 @@ const ACTIVE_CONSTELLATION: ReadonlySet<ConstellationListing["state"]> = new Set
   "paused",
 ]);
 
-const stateWord: Record<Exclude<ConnectionState, "connected">, string> = {
-  reconnecting: "reconnecting",
-  "needs-attention": "needs attention",
-  offline: "offline",
-};
-
 const attentionLine = (hosts: ReadonlyArray<HomeHost>): string | null => {
   const words = hosts.flatMap((host) =>
     host.connection === "connected"
       ? []
-      : [{ name: shortHostName(host.name), word: stateWord[host.connection] }]
+      : [{ name: shortHostName(host.name), word: AWAY_WORD[host.connection] }]
   );
 
   const [first] = words;
@@ -186,6 +184,7 @@ const sessionRow = ({ host, entry, workspaceName, quietLead }: Placed): SessionR
     replyPreview: entry.replyPreview,
     since: Date.parse(approval?.openedAt ?? entry.session.updatedAt),
     stale: host.connection !== "connected",
+    connection: host.connection,
   };
 };
 
@@ -233,6 +232,7 @@ const constellationRows = (
             navigator === null ? leadSince : Date.parse(navigator.session.updatedAt)
           ),
           stale: host.connection !== "connected",
+          connection: host.connection,
         },
       ];
     })
@@ -340,7 +340,7 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
 };
 
 /** "Codex · Mac Studio · polaris": who, where, which workspace. */
-export const whereLine = (row: SessionRow): string =>
-  [harnessName(row.session.harness), row.hostName, row.workspaceName]
+export const whereLine = (row: SessionRow, withHost = true): string =>
+  [harnessName(row.session.harness), withHost ? row.hostName : "", row.workspaceName]
     .filter((part) => part !== "")
     .join(" · ");

@@ -12,7 +12,15 @@ interface Props {
   readonly onPress?: () => void;
 }
 
-const HOSTS = ["View", "Text", "Pressable", "ScrollView", "Switch", "ActivityIndicator"] as const;
+const HOSTS = [
+  "View",
+  "Text",
+  "TextInput",
+  "Pressable",
+  "ScrollView",
+  "Switch",
+  "ActivityIndicator",
+] as const;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
@@ -21,8 +29,11 @@ const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as M
 export const mockNative = () => {
   void mock.module("react-native", () => ({
     ...Object.fromEntries(HOSTS.map((name) => [name, name])),
+    Keyboard: { dismiss: () => undefined },
     Linking: { openURL: async () => undefined },
-    StyleSheet: { create: <T>(styles: T) => styles },
+    Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
+    StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
   }));
   void mock.module("../../theme/index.ts", () => ({
     themedStyles:

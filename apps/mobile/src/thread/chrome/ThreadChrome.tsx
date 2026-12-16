@@ -71,12 +71,14 @@ const Titles = ({
   subtitle,
   inline,
   surface,
+  glass,
 }: {
   readonly title: string;
   readonly leading: ReactNode;
   readonly subtitle: ReactNode;
   readonly inline: boolean;
   readonly surface: ChromeSurface;
+  readonly glass: GlassEffectStyleConfig;
 }) => {
   const styles = useStyles();
 
@@ -103,7 +105,7 @@ const Titles = ({
   return (
     <View style={styles.titles}>
       {surface === "glass" ? (
-        <Surface surface="glass" style={styles.titleCapsule} interactive={false}>
+        <Surface surface="glass" glass={glass} style={styles.titleCapsule} interactive={false}>
           {lines}
         </Surface>
       ) : (
@@ -259,13 +261,15 @@ export const ThreadChrome = ({
   const measure = (event: LayoutChangeEvent) => onHeight?.(event.nativeEvent.layout.height);
   const inline = arrangement === "pill";
 
+  const glass: GlassEffectStyleConfig = {
+    style: shown ? "regular" : "none",
+    animate: !reduced,
+    animationDuration: DURATION / 1000,
+  };
+
   const arranged: Arranged = {
     surface,
-    glass: {
-      style: shown ? "regular" : "none",
-      animate: !reduced,
-      animationDuration: DURATION / 1000,
-    },
+    glass,
     titles: (
       <Titles
         title={title}
@@ -273,6 +277,7 @@ export const ThreadChrome = ({
         subtitle={subtitle}
         inline={inline}
         surface={surface}
+        glass={glass}
       />
     ),
     onBack,

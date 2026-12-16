@@ -41,6 +41,7 @@ const rowsOf = (host: HomeHost): ReadonlyArray<SessionRow> =>
             replyPreview: entry.replyPreview,
             since: Date.parse(entry.session.updatedAt),
             stale: host.connection !== "connected",
+            connection: host.connection,
           },
         ]
       : []

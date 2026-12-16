@@ -8,7 +8,7 @@ import { Text, View } from "react-native";
 import { harnessColour } from "../../celestial/tones.ts";
 import { harnessName } from "../../home/model/format.ts";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
-import { InstrumentSheet } from "../../sheet/index.tsx";
+import { FormSheet } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationSource } from "../model.ts";
@@ -225,7 +225,7 @@ export const StatsSheetContent = ({
   );
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={["medium", "large"]}>
+    <FormSheet open={open} onClose={onClose} detents={["medium", "large"]}>
       {view !== null ? (
         <Body view={view} onClose={onClose} labelOf={labelOf ?? planId} />
       ) : (
@@ -234,7 +234,7 @@ export const StatsSheetContent = ({
           onClose={onClose}
         />
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

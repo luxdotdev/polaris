@@ -27,6 +27,7 @@ const row = (id: string, since: number, host = "Mac Studio"): SessionRow => ({
   replyPreview: null,
   since,
   stale: false,
+  connection: "connected",
 });
 
 const item = (id: string, since: number, risk: TurnRisk): QueueItem =>
@@ -153,13 +154,20 @@ describe("a queued turn's lines", () => {
     expect(wellMeta(item("x", 1, { kind: "unreviewed" }), false)).toBe("Turn 3 · 2 files");
   });
 
-  test("a row whose Host is offline leads with it, so truncation keeps the label", () => {
-    const stale = { ...clean, row: { ...clean.row, stale: true } };
+  test.each([
+    ["reconnecting", "reconnecting"],
+    ["needs-attention", "needs attention"],
+    ["offline", "offline"],
+  ] as const)(
+    "a row whose Host is %s leads with that state, naming the Host once",
+    (connection, word) => {
+      const stale = { ...clean, row: { ...clean.row, stale: true, connection } };
 
-    expect(heroMeta(stale, true)).toBe("Mac Studio offline · Turn 3 · 2 files");
-    expect(wellMeta(stale, true)).toBe("Mac Studio offline · Turn 3 · 2 files · no findings");
-    expect(wellMeta(stale, false)).toBe("Host offline · Turn 3 · 2 files · no findings");
-  });
+      expect(heroMeta(stale, true)).toBe(`Mac Studio ${word} · Turn 3 · 2 files`);
+      expect(wellMeta(stale, true)).toBe(`Mac Studio ${word} · Turn 3 · 2 files · no findings`);
+      expect(wellMeta(stale, false)).toBe(`Host ${word} · Turn 3 · 2 files · no findings`);
+    }
+  );
 
   test("a big turn's file count keeps its thousands separator", () => {
     const big = queueItem(row("big", 1), {

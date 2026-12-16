@@ -3,6 +3,8 @@ import { arrangementOf } from "../duo/arrangement.ts";
 import type { Posture } from "../duo/posture.ts";
 import { Schema } from "effect";
 import {
+  focusBelowSheets,
+  focusOf,
   hrefOf,
   LaunchRoute,
   launchHrefs,
@@ -140,6 +142,51 @@ describe("DuoShell arranges by the router's focused route", () => {
     expect(kindOn(halfFolded, ...thread)).toBe("laptop");
     expect(kindOn(halfFolded, ["(tabs)", "(sessions)"])).toBe("monitor");
     expect(kindOn(halfFolded, ["new-session"])).toBe("single");
+  });
+
+  test("a sheet over a thread keeps the thread in front, and its Output beside it", () => {
+    const start = { top: routeOfFocus(...thread), tab: tabOfFocus(thread[0]) };
+    const under = focusOf(start, ["sheet", "[id]"], { id: "s1", generation: "1" });
+
+    expect(arrangementOf(unfolded, under.top).kind).toBe("output");
+    expect(under.tab).toBe("sessions");
+  });
+
+  test("a sheet over the Settings tab keeps Settings; leaving it moves the focus on", () => {
+    const settings = { top: { screen: "tabs" } as const, tab: "settings" as const };
+
+    expect(focusOf(settings, ["sheet", "[id]"], { id: "s1" }).tab).toBe("settings");
+    expect(focusOf(settings, ["link"], {}).top).toEqual({ screen: "link" });
+  });
+});
+
+describe("the screen under the sheets on the root stack", () => {
+  const sheet = { name: "sheet/[id]", params: { id: "s1", generation: "1" } };
+
+  test("over the Settings tab: the tabs, on Settings", () => {
+    const tabs = {
+      name: "(tabs)",
+      state: {
+        index: 2,
+        routes: [{ name: "(sessions)" }, { name: "review" }, { name: "settings" }],
+      },
+    };
+
+    expect(focusBelowSheets({ index: 2, routes: [tabs, sheet, sheet] })).toEqual({
+      top: { screen: "tabs" },
+      tab: "settings",
+    });
+  });
+
+  test("over a thread: the thread; a sheet already popped off the index is not in front", () => {
+    const thread = {
+      name: "thread/[hostId]/[sessionId]",
+      params: { hostId: "h", sessionId: "s" },
+    };
+
+    const stack = { index: 1, routes: [{ name: "(tabs)" }, thread, sheet] };
+
+    expect(focusBelowSheets(stack)?.top).toEqual({ screen: "thread", hostId: "h", sessionId: "s" });
   });
 });
 
