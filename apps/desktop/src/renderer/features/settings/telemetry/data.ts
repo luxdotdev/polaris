@@ -42,6 +42,12 @@ const runRead = async <A>(hostKey: string, task: () => Promise<A>) => {
   }
 };
 
+/** Installation IDs are a local-Host RPC: a Client without them (the Web App) never asks. */
+const readIds = (hostKey: string) =>
+  hasClientCapability("localHostRpcs")
+    ? polaris().request("telemetry.installationIds", { hostKey })
+    : Promise.resolve({ ok: true as const, value: null });
+
 /** Reads one Host's status, last report and Installation IDs; the first failure names the state. */
 export const loadHostTelemetry = async (hostKey: string) => {
   if (away(hostKey)) return;
@@ -51,7 +57,7 @@ export const loadHostTelemetry = async (hostKey: string) => {
     Promise.all([
       api.request("telemetry.status", { hostKey }),
       api.request("telemetry.lastReport", { hostKey }),
-      api.request("telemetry.installationIds", { hostKey }),
+      readIds(hostKey),
     ])
   );
 
@@ -68,7 +74,7 @@ export const loadHostTelemetry = async (hostKey: string) => {
     kind: "ready",
     status: status.value,
     lastReport: lastReport.value,
-    ids: ids.value.ids,
+    ids: ids.value === null ? null : ids.value.ids,
   });
 };
 

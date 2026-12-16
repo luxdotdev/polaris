@@ -27,7 +27,8 @@ import {
   effectiveTiers,
   hostNode,
   idRows,
-  latestReport,
+  type LastReportView,
+  lastReportView,
   reportedRails,
   resettable,
   type TelemetryHost,
@@ -110,25 +111,41 @@ const WhatsSent = () => {
   );
 };
 
-const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
-  const picked = latestReport(hosts);
-  const json = picked === null ? null : JSON.stringify(picked.report.report, null, 2);
-  const [copied, setCopied] = useState(false);
+const lastReportStatus = (view: LastReportView) => {
+  switch (view.kind) {
+    case "report":
+      return view.report.sentAt === null
+        ? `Queued on ${view.host.name}, not sent yet`
+        : `Exactly what left ${view.host.name}`;
+    case "unavailable":
+      return `Couldn’t read the last report from ${view.names.join(", ")}`;
+    case "checking":
+      return "Checking hosts…";
+    case "none":
+      return "Nothing has left any host yet";
+  }
+};
 
-  const status =
-    picked === null
-      ? "Nothing has left any host yet"
-      : picked.report.sentAt === null
-        ? `Queued on ${picked.host.name}, not sent yet`
-        : `Exactly what left ${picked.host.name}`;
+const EMPTY: Record<Exclude<LastReportView["kind"], "report">, readonly [string, string]> = {
+  unavailable: ["No report to show", "A host that couldn’t be read here may have sent one."],
+  checking: ["Checking…", "Each host’s last report shows once it answers."],
+  none: ["No report yet", "Each host rolls up its first hour and sends it once the hour ends."],
+};
+
+const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
+  const view = lastReportView(hosts);
+  const json = view.kind === "report" ? JSON.stringify(view.report.report, null, 2) : null;
+  const [copied, setCopied] = useState(false);
 
   return (
     <SettingsCard
       id="telemetry-last-report"
       tabIndex={-1}
       title="Last report"
-      aside={picked === null ? undefined : `${picked.host.name} · ${hourRange(picked.report.hour)}`}
-      status={copied ? "Copied" : status}
+      aside={
+        view.kind === "report" ? `${view.host.name} · ${hourRange(view.report.hour)}` : undefined
+      }
+      status={copied ? "Copied" : lastReportStatus(view)}
       action={
         json === null ? undefined : (
           <SettingsButton onClick={() => void writeClipboard(json).then((ok) => setCopied(ok))}>
@@ -138,14 +155,7 @@ const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> })
       }
       className="outline-none"
     >
-      {json === null ? (
-        <SettingsWell className="px-panel flex-1 justify-center py-6" rows={false}>
-          <p className="text-body text-text-default">No report yet</p>
-          <p className="text-caption text-text-subtle">
-            Each host rolls up its first hour and sends it once the hour ends.
-          </p>
-        </SettingsWell>
-      ) : (
+      {view.kind === "report" ? (
         <SettingsWell rows={false} className="flex-1">
           <pre
             data-testid="telemetry-report-json"
@@ -153,6 +163,11 @@ const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> })
           >
             {json}
           </pre>
+        </SettingsWell>
+      ) : (
+        <SettingsWell className="px-panel flex-1 justify-center py-6" rows={false}>
+          <p className="text-body text-text-default">{EMPTY[view.kind][0]}</p>
+          <p className="text-caption text-text-subtle">{EMPTY[view.kind][1]}</p>
         </SettingsWell>
       )}
     </SettingsCard>
@@ -186,9 +201,12 @@ const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHos
     () => void reset()
   );
 
+  const local = hasClientCapability("localHostRpcs");
+
   const status = asking
     ? `New IDs on ${resetScope(targets)}; earlier reports can’t be linked to them.`
-    : (problem ?? "Linked to no account or to each other");
+    : (problem ??
+      (local ? "Linked to no account or to each other" : "Shown and reset in the Desktop App"));
 
   return (
     <SettingsCard
@@ -202,8 +220,8 @@ const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHos
         }
       }}
       action={
-        // Resetting Installation IDs is Desktop App only (ENG-1705); the IDs still show.
-        !hasClientCapability("localHostRpcs") ? undefined : asking ? (
+        // Reading and resetting Installation IDs is Desktop App only (ENG-1705).
+        !local ? undefined : asking ? (
           <span className="flex items-center gap-2" data-slot="settings-confirm-row" data-asking="">
             <SettingsButton ref={cancel} variant="ghost" onClick={stop}>
               Cancel

@@ -65,7 +65,8 @@ export type HostTelemetry =
       readonly kind: "ready";
       readonly status: TelemetryStatusView;
       readonly lastReport: TelemetryLastReportView | null;
-      readonly ids: ReadonlyArray<TelemetryInstallationIdEntry>;
+      /** Null where this Client can't read them: they are Desktop App only (ENG-1705). */
+      readonly ids: ReadonlyArray<TelemetryInstallationIdEntry> | null;
     };
 
 export interface TelemetryHost {
@@ -308,6 +309,31 @@ export const latestReport = (hosts: ReadonlyArray<TelemetryHost>): LastReportPic
     .toSorted((a, b) => a.report.hour.localeCompare(b.report.hour))
     .at(-1) ?? null;
 
+/** What the Last report card shows: a report, or why there is none to show. */
+export type LastReportView =
+  | ({ readonly kind: "report" } & LastReportPick)
+  /** Hosts whose last report couldn't be read here: they may have sent one. */
+  | { readonly kind: "unavailable"; readonly names: ReadonlyArray<string> }
+  | { readonly kind: "checking" }
+  | { readonly kind: "none" };
+
+/** A row whose last report is unknown: not read, and not still being read. */
+const unreadable = (host: TelemetryHost) =>
+  host.telemetry.kind !== "ready" && host.telemetry.kind !== "loading";
+
+export const lastReportView = (hosts: ReadonlyArray<TelemetryHost>): LastReportView => {
+  const picked = latestReport(hosts);
+
+  if (picked !== null) return { kind: "report", ...picked };
+  const names = hosts.flatMap((h) => (unreadable(h) ? [displayName(h)] : []));
+
+  if (names.length > 0) return { kind: "unavailable", names };
+
+  return hosts.some((h) => h.telemetry.kind === "loading")
+    ? { kind: "checking" }
+    : { kind: "none" };
+};
+
 /** `7c1e…a40b`: enough to tell IDs apart and to see that a reset changed them. */
 export const shortId = (id: string) => `${id.slice(0, 4)}…${id.slice(-4)}`;
 
@@ -342,6 +368,8 @@ const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
 
   if (env !== null) return [{ ...base, key: host.key, fact: `Not sent · ${env}` }];
 
+  if (t.ids === null) return [{ ...base, key: host.key, fact: "Desktop App only" }];
+
   if (t.ids.length === 0) return [{ ...base, key: host.key, fact: "None yet" }];
 
   return t.ids.map((entry) => ({
@@ -355,6 +383,11 @@ const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
 export const idRows = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<IdRow> =>
   hosts.flatMap(idRowsOf);
 
-/** The Hosts whose IDs a reset would replace: those that answered and aren't off by environment. */
+/** The Hosts whose IDs a reset would replace: those whose IDs read and aren't off by environment. */
 export const resettable = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<TelemetryHost> =>
-  hosts.filter((h) => h.telemetry.kind === "ready" && environmentOff(h.telemetry.status) === null);
+  hosts.filter(
+    (h) =>
+      h.telemetry.kind === "ready" &&
+      h.telemetry.ids !== null &&
+      environmentOff(h.telemetry.status) === null
+  );
