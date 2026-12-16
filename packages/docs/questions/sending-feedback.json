@@ -10,14 +10,16 @@
     ]
   },
   "open-the-feedback-dialog": {
-    "hash": "0ba7a33c32a1b242",
+    "hash": "c7db6edeb2201617",
     "questions": [
-      "keyboard shortcut for feedback",
-      "where is the feedback button in polaris",
-      "can i submit feedback without signing in",
-      "why did my feedback fail to send offline",
-      "how long can a feedback message be",
-      "send feedback without attaching my account"
+      "how do i report a bug",
+      "where is the feedback button",
+      "contact the polaris team from the app",
+      "keyboard shortcut to send feedback",
+      "can i send feedback without my account",
+      "is there a character limit for feedback",
+      "my feedback didn't send",
+      "does feedback get queued if i'm offline"
     ]
   },
   "when-a-daemon-or-client-crashes": {

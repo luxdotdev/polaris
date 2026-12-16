@@ -91,6 +91,7 @@ import type { ConstellationDefaultsMethod, ConstellationMethod } from "./constel
 import type { ResourceRequestOutputs } from "./resourcesContract.ts";
 import type { RemoteAccessRequestOutputs } from "./remoteAccessContract.ts";
 import type { DiagnosticsRequestOutputs } from "./diagnosticsContract.ts";
+import type { FeedbackRequestOutputs } from "./feedbackContract.ts";
 import type { RestartDaemonResult, RestartPreviewView } from "./restart.ts";
 import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SessionRequestOutputs } from "./sessionContract.ts";
@@ -405,6 +406,7 @@ export interface RequestOutputs
     ResourceRequestOutputs,
     RemoteAccessRequestOutputs,
     DiagnosticsRequestOutputs,
+    FeedbackRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
     TelemetryRequestOutputs,
