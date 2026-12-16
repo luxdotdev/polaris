@@ -1,17 +1,17 @@
 import { expect } from "bun:test";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   type SignedWebAppHostRegistration,
   WebAppBrowser,
   WebAppHostFeed,
   WebAppHostListing,
-  webAppHostRegistrationMessage,
 } from "@polaris/protocol";
 import { eq } from "drizzle-orm";
 import { Schema } from "effect";
 import { webHost, webPasskey } from "../db/schema.ts";
 import { type Accounts, randomNoiseKey, readJson, startAccounts } from "../testing/harness.ts";
 import { postgresSuite } from "../testing/postgresTests.ts";
+import { testHost } from "./host.testing.ts";
 import { testGrant, passkeyBrowser } from "./testing.ts";
 
 const { afterAll, beforeAll, test } = postgresSuite();
@@ -30,69 +30,47 @@ beforeAll(async () => {
 
 afterAll(() => accounts.stop());
 
+type Owner = Awaited<ReturnType<typeof passkeyBrowser>>;
+
+type Key = Awaited<ReturnType<Owner["add"]>>["key"];
+
 const person = async (passkey = true) => {
-  const id = ++nextPerson;
-  const login = `person${id}`;
+  const owner = await passkeyBrowser(accounts, ++nextPerson);
+  const first = passkey ? await owner.add() : undefined;
 
-  const { token, jar } = await accounts.signIn({
-    id,
-    login,
-    name: login,
-    emails: [{ email: `${login}@example.com`, primary: true, verified: true }],
-  });
+  const grant = await testGrant(
+    accounts,
+    owner.token,
+    first ? { passkeyId: first.passkeyId } : { passkey: false }
+  );
 
-  const grant = await testGrant(accounts, token, { passkey });
-
-  return { ...grant, session: token, cookie: jar.header() };
+  return { ...grant, session: owner.token, cookie: owner.headers.cookie, owner, key: first?.key };
 };
 
-const host = (personId: string) => {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  const { x: key } = publicKey.export({ format: "jwk" });
-
-  if (!key) throw new Error("Expected an Ed25519 key");
-
-  // Compute the wire address independently of the server's relayAddress helper.
-  const relayAddress = createHash("sha256")
-    .update(Buffer.from(key, "base64url"))
-    .digest()
-    .subarray(0, 16)
-    .toString("base64url");
-
-  const hostId: string = crypto.randomUUID();
-
-  const data = {
-    v: 1,
-    hostId,
-    name: "Studio",
-    relayAddress,
-    relayUrl: "wss://relay.example/v1",
-    noiseKey: randomNoiseKey(),
-    issuer: accounts.origin,
-    personId,
-    protocolVersion: 1,
-    daemonVersion: "1.2.3",
-    issuedAt: new Date().toISOString(),
-  };
-
-  const signed = (changes: Partial<typeof data> = {}) => {
-    const registration = JSON.stringify({ ...data, ...changes }, null, 2);
-
-    const sig = sign(null, webAppHostRegistrationMessage(registration), privateKey).toString(
-      "base64url"
-    );
-
-    return { key, registration, sig };
-  };
-
-  return { ...data, signed };
-};
+const host = (personId: string) => testHost(accounts, personId);
 
 const post = (token: string, body: Partial<SignedWebAppHostRegistration>) =>
   accounts.call("POST", path, { token, body });
 
-const bind = async (token: string, body: SignedWebAppHostRegistration) =>
-  readJson(await post(token, body), Created);
+const approveBinding = async (
+  person: { owner: Owner; key: Key | undefined },
+  body: SignedWebAppHostRegistration
+) => {
+  if (!person.key) throw new Error("Expected a passkey");
+  await problem(await post(person.owner.token, body), 403, "HostApprovalRequired");
+  await person.owner.approve(person.key, {
+    bindHost: createHash("sha256").update(body.registration).digest("hex"),
+  });
+};
+
+const bind = async (
+  person: { owner: Owner; key: Key | undefined },
+  body: SignedWebAppHostRegistration
+) => {
+  await approveBinding(person, body);
+
+  return readJson(await post(person.owner.token, body), Created);
+};
 
 const list = async (token: string) =>
   readJson(await accounts.call("GET", path, { token }), Schema.Array(WebAppHostListing));
@@ -135,7 +113,7 @@ test("only a signed, fresh registration for this issuer and this person binds th
   for (const body of invalid)
     await problem(await post(owner.session, body), 400, "InvalidRegistration");
   expect(await list(owner.token)).toEqual([]);
-  const { hostId, hostCapability } = await bind(owner.session, envelope);
+  const { hostId, hostCapability } = await bind(owner, envelope);
   expect(hostId).toBe(studio.hostId);
   const [stored] = await accounts.db.select().from(webHost).where(eq(webHost.hostId, hostId));
   expect(stored?.capabilityHash).toBe(createHash("sha256").update(hostCapability).digest("hex"));
@@ -147,11 +125,11 @@ test("binding needs a session and a passkey; the Web App token only lists this p
   const studio = host(owner.userId);
   const signed = studio.signed();
   await problem(await post(owner.session, signed), 403, "PasskeyRequired");
-  await testGrant(accounts, owner.session);
+  owner.key = (await owner.owner.add()).key;
   await problem(await post(owner.token, signed), 401, "Unauthorized");
-  const { hostId, hostCapability } = await bind(owner.session, signed);
+  const { hostId, hostCapability } = await bind(owner, signed);
   const laptop = host(owner.userId);
-  await bind(owner.session, laptop.signed({ name: "Air", relayUrl: "ws://127.0.0.1:5000/v1" }));
+  await bind(owner, laptop.signed({ name: "Air", relayUrl: "ws://127.0.0.1:5000/v1" }));
   await problem(await accounts.call("GET", path, { token: owner.session }), 401, "Unauthorized");
   await problem(
     await accounts.call("DELETE", `${path}/${hostId}`, { token: owner.token }),
@@ -209,9 +187,9 @@ test("binding needs a session and a passkey; the Web App token only lists this p
 test("a capability re-registers only its own Host with its original signing identity", async () => {
   const owner = await person();
   const studio = host(owner.userId);
-  const { hostId, hostCapability: capability } = await bind(owner.session, studio.signed());
+  const { hostId, hostCapability: capability } = await bind(owner, studio.signed());
   const laptop = host(owner.userId);
-  const another = await bind(owner.session, laptop.signed({ name: "Laptop" }));
+  const another = await bind(owner, laptop.signed({ name: "Laptop" }));
   const url = `${path}/${hostId}`;
 
   const put = (body: SignedWebAppHostRegistration) =>
@@ -257,8 +235,8 @@ test("two people can bind the same Host ID independently, even concurrently", as
   const b = host(right.userId);
 
   const [first, second] = await Promise.all([
-    bind(left.session, a.signed({ hostId })),
-    bind(right.session, b.signed({ hostId })),
+    bind(left, a.signed({ hostId })),
+    bind(right, b.signed({ hostId })),
   ]);
 
   expect(await list(left.token)).toMatchObject([{ hostId, noiseKey: a.noiseKey }]);
@@ -275,9 +253,10 @@ test("parallel registrations stop at sixteen Hosts; another POST cannot rotate a
   const owner = await person();
   const machines = Array.from({ length: 17 }, () => host(owner.userId));
 
-  const results = await Promise.all(
-    machines.map((machine) => post(owner.session, machine.signed()))
-  );
+  const signed = machines.map((machine) => machine.signed());
+
+  for (const body of signed) await approveBinding(owner, body);
+  const results = await Promise.all(signed.map((body) => post(owner.session, body)));
 
   const refused = results.filter((result) => !result.ok);
   expect(refused).toHaveLength(1);
@@ -307,7 +286,7 @@ const tagOf = (response: Response) => {
 test("a waiting Host sees its own browsers and passkeys, not statement renewals or other Accounts", async () => {
   const owner = await person();
   const stranger = await person();
-  const { hostId, hostCapability } = await bind(owner.session, host(owner.userId).signed());
+  const { hostId, hostCapability } = await bind(owner, host(owner.userId).signed());
   const feed = (etag?: string, wait?: number) => poll(hostId, hostCapability, etag, wait);
 
   const browser = Schema.decodeUnknownSync(WebAppBrowser)({
@@ -327,7 +306,7 @@ test("a waiting Host sees its own browsers and passkeys, not statement renewals 
   expect(Date.parse(createdAt ?? "")).not.toBeNaN();
   expect(raw).toEqual({
     browsers: [],
-    passkeys: [{ passkeyId: owner.passkeyId, name: "Test passkey", createdAt }],
+    passkeys: [{ passkeyId: owner.passkeyId, name: "Laptop", createdAt }],
   });
   const unchanged = await feed(etag);
   expect(unchanged.status).toBe(304);
@@ -373,7 +352,7 @@ test("a waiting Host sees its own browsers and passkeys, not statement renewals 
 
 test("signing out everywhere wakes a waiting Host and stops new statements without unbinding", async () => {
   const owner = await person();
-  const { hostId, hostCapability } = await bind(owner.session, host(owner.userId).signed());
+  const { hostId, hostCapability } = await bind(owner, host(owner.userId).signed());
   const noiseKey = randomNoiseKey();
 
   const registration = await accounts.call("POST", "/v1/web-app/browsers", {
@@ -407,7 +386,12 @@ test("signing out everywhere wakes a waiting Host and stops new statements witho
 test("a passkey change alone wakes the feed, and unbinding cuts off an outstanding poll", async () => {
   const owner = await passkeyBrowser(accounts, 801);
   const first = await owner.add();
-  const { hostId, hostCapability } = await bind(owner.token, host(owner.userId).signed());
+
+  const { hostId, hostCapability } = await bind(
+    { owner, key: first.key },
+    host(owner.userId).signed()
+  );
+
   const before = await poll(hostId, hostCapability);
   const waiting = poll(hostId, hostCapability, tagOf(before), 30);
   await Bun.sleep(50);
@@ -431,7 +415,7 @@ test("a passkey change alone wakes the feed, and unbinding cuts off an outstandi
 test("only a targeted assertion can remove a listing; binding history survives both removal paths", async () => {
   const owner = await passkeyBrowser(accounts, 802);
   const { key, passkeyId } = await owner.add();
-  const bindOne = () => bind(owner.token, host(owner.userId).signed());
+  const bindOne = () => bind({ owner, key }, host(owner.userId).signed());
   const a = await bindOne();
   const b = await bindOne();
 

@@ -379,6 +379,7 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "relayRoute.setUrl": forwardedHidden("Daemon `relayRoute.setUrl`", "accounts"),
   "relayRoute.disable": forwardedHidden("Daemon `relayRoute.disable`", "accounts"),
   "webAppAccess.acknowledge": mainHidden("Desktop App announcement acknowledgement", "accounts"),
+  "webAppAccess.approveRecovery": mainHidden("Desktop App passkey recovery approval", "accounts"),
   "webAppAccess.disable": mainHidden("Desktop App Host unbinding", "accounts"),
   "webAppAccess.enable": mainHidden("Desktop App Account selection and Host binding", "accounts"),
   "webAppAccess.status": mainHidden("Desktop App Account and Host status", "accounts"),

@@ -3,7 +3,7 @@
  * bind that runs in the main process, where the Account's session token stays: the Host signs a
  * registration, the Account Server takes it, and the Host gets the capability it polls with.
  */
-import { WebAppAnnouncement } from "@polaris/protocol";
+import { WebAppAnnouncement, WebAppRecoveryCode } from "@polaris/protocol";
 import { Schema } from "effect";
 import type { Plain } from "./api.ts";
 
@@ -11,6 +11,7 @@ const OnHost = { hostKey: Schema.String.check(Schema.isMinLength(1)) };
 
 export const WebAppAccessRequestInputs = {
   "webAppAccess.status": Schema.Struct(OnHost),
+  "webAppAccess.approveRecovery": Schema.Struct({ ...OnHost, code: WebAppRecoveryCode }),
   /** Binds the Host to `accountId`'s person on its Account Server, then turns the route on. */
   "webAppAccess.enable": Schema.Struct({
     ...OnHost,
@@ -50,6 +51,7 @@ export type WebAppAnnouncementView = Plain<WebAppAnnouncement>;
 
 export type WebAppAccessRequestOutputs = {
   readonly "webAppAccess.status": WebAppAccessView;
+  readonly "webAppAccess.approveRecovery": null;
   readonly "webAppAccess.enable": WebAppAccessView;
   readonly "webAppAccess.disable": WebAppAccessView;
   readonly "webAppAccess.acknowledge": null;

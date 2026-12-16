@@ -334,8 +334,10 @@ Errors added here: `PasskeyRequired` 403, `LastPasskeyRequired` 403, `HostNotFou
     codes and refresh grants issued with it. Removing the last passkey revokes all browser keys.
   - Once a Host has been bound, removing the last passkey is refused (403 `LastPasskeyRequired`).
     Add a replacement first.
-  - **Lost every passkey (recovery pending decision).** An Account that has ever had a bound
-    Host cannot enroll a new passkey on its own without an existing passkey.
+  - **Lost every passkey.** Only a Desktop App with User access on a Host already bound when
+    recovery started can approve a replacement. Without a bound Host there is no recovery.
+    Successful recovery replaces every old passkey, ends every browser sign-in (including the
+    one recovering) and revokes all Web App grants. Native app sign-ins stay. See [Recovery](#recovery).
   - **Every passkey added or removed is announced on the bound Hosts**, the same way a new
     browser is: each Host learns the Account's passkeys from its long-poll (below) and shows
     the change in the Desktop App and the Mobile App until someone acknowledges it
@@ -412,14 +414,15 @@ With the Web App's access token as `Authorization: Bearer`:
 #### Bound Hosts
 
 A Host is bound by the Desktop App: it asks the Daemon to sign a registration
-(`webAppAccess.prepare`), sends it here with its own session, and hands the capability it gets
-back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session token.
+(`webAppAccess.prepare`), sends it here with its own session, waits for a passkey assertion in
+Account Settings, then sends the same registration again. It hands the capability it gets back to
+the Daemon (`webAppAccess.enable`). The Daemon never holds a session token.
 
 | | Auth | Request | Response |
 |---|---|---|---|
-| `POST /v1/hosts` | Bearer (session) | `{registration, key, sig}` | `{hostId, hostCapability}` |
+| `POST /v1/hosts` | Bearer (session) | `{registration, key, sig}` | 403 `HostApprovalRequired`, then `{hostId, hostCapability}` |
 | `PUT /v1/hosts/{hostId}` | Capability | `{registration, key, sig}` | 204 |
-| `GET /v1/hosts/{hostId}/browsers` | Capability | `?wait=` seconds | `{browsers: [{relayAddress, noiseKey, deviceName}], passkeys: [{passkeyId, name, createdAt}]}` |
+| `GET /v1/hosts/{hostId}/browsers` | Capability | `?wait=` seconds | `{browsers: [{relayAddress, noiseKey, deviceName}], passkeys: [{passkeyId, name, createdAt, recovery?: true}]}` |
 | `DELETE /v1/hosts/{hostId}` | Browser session with passkey step-up or Capability | | 204 |
 
 - **The registration** (`SignedWebAppHostRegistration`). `registration` is the JSON text of
@@ -431,7 +434,16 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
   session's person, `issuedAt` is at most 5 minutes old and `relayUrl` passes the Invite rule
   above. So a session alone can't list a Host whose key it doesn't hold. It proves nothing about
   `noiseKey`: a Host that lies about its own key only makes itself unreachable.
-- Binding needs a passkey on the Account (403 `PasskeyRequired` otherwise) and at most 16 Hosts
+- **Binding step-up.** Without a passkey, 403 `PasskeyRequired`. With one, 403 `HostApprovalRequired`
+  until the person approves this exact registration. The Desktop App opens `{iss}/account#bindHost=<hash>`
+  with the lowercase hex SHA-256 of the UTF-8 `registration` string. In Account Settings, under
+  `/v1/account/passkeys`, `POST /bind-details {bindHost: hash}` returns `{hostId, name, relayAddress,
+  relayUrl, deviceName, signedInAt}` for this Account (requesting app's name, nullable, and sign-in
+  time). Show the Host and requesting app. `POST /assert-options {bindHost: hash}` then
+  `POST /assert {response}` approves one matching retry by the same Desktop App sign-in. Retry
+  the original `POST /v1/hosts` only until five minutes from `issuedAt`. A new registration needs
+  another assertion. The Host's capability can renew a listing, never create one.
+- Binding allows at most 16 Hosts
   a person (`HostLimit`). Host IDs are unique per person. A second `POST` for a bound ID is
   refused (`InvalidRegistration`); only `PUT` with the capability and original signing key can
   update that binding.
@@ -450,6 +462,32 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
   its own listing with its capability. Neither request turns off access on the Host: turn off
   Web App access in the Desktop App to stop the Host admitting browsers at once.
 
+#### Recovery
+
+1. After GitHub sign-in, Account Settings uses the same-origin browser cookie. Under
+   `/v1/account/passkeys`, `POST /recovery-start` returns `{code, expiresAt, options}`. Show the
+   ten uppercase hex digits and the expiry (ISO). `options` are WebAuthn registration options.
+   The challenge is random, scoped to this person and browser sign-in, and expires in ten minutes.
+   No bound Host: 403 `RecoveryUnavailable`. Three starts per Account per ten minutes, including
+   spent codes and signed-out sessions; then 429 `RecoveryLimit`.
+2. The person enters the code in the Desktop App on a bound Host. Only User access can call
+   `webAppAccess.approveRecovery {code}`. No Linked Device can. The Daemon sends the code in
+   `POST /v1/hosts/{hostId}/recovery {code}` to the pinned issuer with the Host capability. The
+   issuer returns `{challenge, exp}` (registration challenge and expiry in Unix seconds) only if
+   the binding predates the challenge. Renewing the listing doesn't change the binding time.
+3. With the same capability, `POST /v1/hosts/{hostId}/recovery/approve {approval, key, sig}`
+   returns 204 once. `approval` is the JSON text of `{issuer, personId, hostId, challenge, exp}`;
+   `sig` signs `"polaris-web-app/1 recover\0"` then that exact UTF-8 text with the Host's Ed25519
+   relay key. Encoding as for registration. Invalid or spent: 400 `InvalidRecovery`; missing or
+   revoked capability: 401. Neither the code nor the signed approval is an Account credential.
+4. In the initiating browser, `POST /recovery-status {challenge}` returns `{approved}`. Once
+   approved, use `options` for registration and `POST /recover {response, name}` for `{passkeyId}`.
+   A failed ceremony spends the approval. The server checks the original binding again under lock;
+   removing and re-binding the same Host does not restore the approval. Success invalidates every
+   outstanding recovery, replaces all passkeys and ends browser access as above. Sign in again.
+   Every bound Host announces `PasskeyAdded` with `passkey.recovery: true` and the old keys'
+   removals through the same feed, device notifications and acknowledgment as other changes.
+
 #### Revocation
 
 | What happens | New statements | Open and new connections to Hosts |
@@ -457,7 +495,7 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
 | Unlink in a Desktop App's device list | unaffected | Cut **at once** on that Host; the key never opens it again. |
 | Web App access turned off on a Host | unaffected | Cut at once on that Host, every browser. |
 | Revoke a browser in Account Settings, or `DELETE /v1/web-app/browsers/current` (sign-out) | Stop at once | Its last statement lapses: cut on every Host **within 15 minutes**. Hosts also stop listing it at their next long-poll answer, which usually ends it sooner. |
-| Sign out everywhere, the sign-in's session revoked or expired, the last passkey removed, the Account deleted | Stop at once for every key under it | As above. |
+| Passkey recovery, sign out everywhere, the sign-in's session revoked or expired, the last passkey removed, the Account deleted | Stop at once for every key under it | As above. |
 | A browser key unused for 14 days | Stop: the key is dropped here 14 days after its last statement | Each Host drops it 14 days after its last session there. |
 
 Signing out of the Web App also deletes the key in the browser. The Account Server can't reach

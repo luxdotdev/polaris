@@ -67,7 +67,9 @@ test("no Linked Device, a browser included, may turn the route on, off or sign f
     DEVICE_RPCS["webAppAccess.prepare"],
     DEVICE_RPCS["webAppAccess.enable"],
     DEVICE_RPCS["webAppAccess.disable"],
-  ]).toEqual(["local", "local", "local"]);
+    DEVICE_RPCS["webAppAccess.approveRecovery"],
+  ]).toEqual(["local", "local", "local", "local"]);
+  expect(USER_RPCS["webAppAccess.approveRecovery"]).toBe("user");
 });
 
 test("a statement binds a Noise key and a relay address, or it is not one", () => {

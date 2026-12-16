@@ -142,6 +142,7 @@ export const USER_RPCS = {
   "remoteAgents.setGrant": "user",
   "webAppAccess.status": "any",
   "webAppAccess.prepare": "user",
+  "webAppAccess.approveRecovery": "user",
   "webAppAccess.enable": "user",
   "webAppAccess.disable": "user",
   "webAppAccess.refreshStatement": "user",

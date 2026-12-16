@@ -9,8 +9,23 @@ import { and, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import { Option, Schema } from "effect";
 import type { Database } from "../db/index.ts";
 import { session, user, webBrowser, webChallenge, webPasskey } from "../db/schema.ts";
+import {
+  startRecovery,
+  takeRecovery,
+  stillBound,
+  finishRecovery,
+  recoveryStatus,
+} from "./recovery.ts";
+import { approveBind, bindDetails, BindTarget, pendingBind } from "./bindApproval.ts";
 import { finishStepUp } from "./authorize.ts";
-import { error, lockPerson, sessionOf, type WebContext } from "./context.ts";
+import {
+  error,
+  lockPerson,
+  sessionOf,
+  type WebContext,
+  type Person,
+  type Transaction,
+} from "./context.ts";
 
 const noStore = { headers: { "cache-control": "no-store" } };
 
@@ -23,10 +38,6 @@ const unauthorized = () => error("Unauthorized", 401);
 const expiresAt = () => new Date(Date.now() + 5 * 60_000);
 
 const approvalId = (sessionId: string) => `add:${sessionId}`;
-
-type Person = NonNullable<Awaited<ReturnType<typeof sessionOf>>>;
-
-type Transaction = Parameters<typeof lockPerson>[0];
 
 const encoded = Schema.String.check(Schema.isPattern(/^[\w-]+$/));
 
@@ -65,6 +76,7 @@ const readAssertion = Schema.decodeUnknownOption(
 );
 
 const Options = Schema.Struct({
+  bindHost: Schema.optionalKey(BindTarget),
   continue: Schema.optionalKey(encoded.check(Schema.isMaxLength(512))),
   removePasskey: Schema.optionalKey(encoded.check(Schema.isMaxLength(128))),
   removeHost: Schema.optionalKey(
@@ -75,6 +87,8 @@ const Options = Schema.Struct({
 const readOptions = Schema.decodeUnknownOption(Schema.fromJsonString(Options));
 
 const purposeOf = (input: typeof Options.Type) => {
+  if (input.bindHost) return "bind-host";
+
   if (input.continue) return "step-up";
 
   if (input.removeHost) return "remove-host";
@@ -102,6 +116,7 @@ export async function listPasskeys(
 export async function listPasskeys(db: Database, userId: string, details = false) {
   const rows = await db
     .select({
+      recovery: webPasskey.recovery,
       passkeyId: webPasskey.id,
       name: webPasskey.name,
       createdAt: webPasskey.createdAt,
@@ -111,8 +126,13 @@ export async function listPasskeys(db: Database, userId: string, details = false
     .where(eq(webPasskey.userId, userId))
     .orderBy(webPasskey.createdAt, webPasskey.id);
 
-  return rows.map(({ passkeyId, name, createdAt, lastUsedAt }) => {
-    const key = { passkeyId, name, createdAt: createdAt.toISOString() };
+  return rows.map(({ passkeyId, name, createdAt, lastUsedAt, recovery }) => {
+    const key = {
+      passkeyId,
+      name,
+      createdAt: createdAt.toISOString(),
+      ...(recovery && { recovery: true as const }),
+    };
 
     return details ? { ...key, lastUsedAt: lastUsedAt?.toISOString() ?? null } : key;
   });
@@ -172,7 +192,12 @@ const everBound = async (tx: Transaction, userId: string) => {
   return person?.bound !== false;
 };
 
-const options = (ctx: WebContext, person: Person, register: boolean, input: typeof Options.Type) =>
+const options = (
+  ctx: WebContext,
+  person: Person,
+  action: "assert-options" | "register-options" | "recovery-start",
+  input: typeof Options.Type
+) =>
   withPerson(ctx, person, async (tx) => {
     const { userId, sessionId } = person;
     const rpID = new URL(ctx.config.origin).hostname;
@@ -180,8 +205,12 @@ const options = (ctx: WebContext, person: Person, register: boolean, input: type
     const ids = keys.map(({ id }) => ({ id }));
     await tx.delete(webChallenge).where(lte(webChallenge.expiresAt, new Date()));
 
-    if (!register) {
+    if (action === "assert-options") {
       if (!keys.length) return required();
+
+      const pending = input.bindHost ? await pendingBind(tx, userId, input.bindHost) : undefined;
+
+      if (input.bindHost && !pending?.nonce) return invalid();
 
       const result = await generateAuthenticationOptions({
         rpID,
@@ -194,29 +223,13 @@ const options = (ctx: WebContext, person: Person, register: boolean, input: type
         challenge: result.challenge,
         sessionId,
         purpose: purposeOf(input),
-        continuation: input.continue,
-        target: input.removeHost ?? input.removePasskey,
+        continuation: pending?.nonce ?? input.continue,
+        target: input.bindHost ?? input.removeHost ?? input.removePasskey,
         expiresAt: expiresAt(),
       });
 
       return Response.json(result, noStore);
     }
-
-    const [approval] = await tx
-      .delete(webChallenge)
-      .where(
-        and(
-          eq(webChallenge.id, approvalId(sessionId)),
-          eq(webChallenge.sessionId, sessionId),
-          eq(webChallenge.purpose, "approved"),
-          gt(webChallenge.expiresAt, new Date())
-        )
-      )
-      .returning();
-
-    const passkeyId = approval?.passkeyId ?? null;
-
-    if (!(await canRegister(tx, userId, keys, passkeyId))) return required();
 
     const [account] = await tx
       .select({ login: user.login, name: user.name })
@@ -235,6 +248,24 @@ const options = (ctx: WebContext, person: Person, register: boolean, input: type
       authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
     });
 
+    if (action === "recovery-start") return startRecovery(tx, person, result);
+
+    const [approval] = await tx
+      .delete(webChallenge)
+      .where(
+        and(
+          eq(webChallenge.id, approvalId(sessionId)),
+          eq(webChallenge.sessionId, sessionId),
+          eq(webChallenge.purpose, "approved"),
+          gt(webChallenge.expiresAt, new Date())
+        )
+      )
+      .returning();
+
+    const passkeyId = approval?.passkeyId ?? null;
+
+    if (!(await canRegister(tx, userId, keys, passkeyId))) return required();
+
     await tx.insert(webChallenge).values({
       id: result.challenge,
       challenge: result.challenge,
@@ -247,6 +278,16 @@ const options = (ctx: WebContext, person: Person, register: boolean, input: type
     return Response.json(result, noStore);
   });
 
+const clientOf = (clientData: string) =>
+  Option.getOrUndefined(readClient(Buffer.from(clientData, "base64url").toString("utf8")));
+
+const expectedOf = (ctx: WebContext, challenge: string) => ({
+  expectedChallenge: challenge,
+  expectedOrigin: ctx.config.origin,
+  expectedRPID: new URL(ctx.config.origin).hostname,
+  requireUserVerification: true,
+});
+
 // The client data only selects a one-use row. SimpleWebAuthn checks it against that row below.
 const takeChallenge = async (
   ctx: WebContext,
@@ -254,9 +295,7 @@ const takeChallenge = async (
   clientData: string,
   purposes: string[]
 ) => {
-  const client = Option.getOrUndefined(
-    readClient(Buffer.from(clientData, "base64url").toString("utf8"))
-  );
+  const client = clientOf(clientData);
 
   if (!client) return undefined;
 
@@ -274,23 +313,30 @@ const takeChallenge = async (
 
   if (!row) return undefined;
 
-  return {
-    row,
-    expected: {
-      expectedChallenge: row.challenge,
-      expectedOrigin: ctx.config.origin,
-      expectedRPID: new URL(ctx.config.origin).hostname,
-      requireUserVerification: true,
-    },
-  };
+  return { row, expected: expectedOf(ctx, row.challenge) };
 };
 
-const register = async (ctx: WebContext, person: Person, body: string) => {
+const registrationOf = async (
+  ctx: WebContext,
+  person: Person,
+  clientData: string,
+  recovering: boolean
+) => {
+  if (!recovering) return takeChallenge(ctx, person, clientData, ["register"]);
+  const client = clientOf(clientData);
+
+  if (!client) return undefined;
+  const row = await takeRecovery(ctx, person, client.challenge);
+
+  return row ? { row, expected: expectedOf(ctx, row.challenge) } : undefined;
+};
+
+const register = async (ctx: WebContext, person: Person, body: string, recovering: boolean) => {
   const input = Option.getOrUndefined(readRegistration(body));
 
   if (!input) return invalid();
   const { response, name } = input;
-  const pending = await takeChallenge(ctx, person, response.response.clientDataJSON, ["register"]);
+  const pending = await registrationOf(ctx, person, response.response.clientDataJSON, recovering);
 
   if (!pending) return invalid();
 
@@ -306,9 +352,12 @@ const register = async (ctx: WebContext, person: Person, body: string) => {
   const { userId } = person;
 
   const saved = await withPerson(ctx, person, async (tx) => {
-    const keys = await credentials(tx, userId);
+    const allowed =
+      "passkeyId" in pending.row
+        ? await canRegister(tx, userId, await credentials(tx, userId), pending.row.passkeyId)
+        : await stillBound(tx, userId, pending.row.challenge);
 
-    if (!(await canRegister(tx, userId, keys, pending.row.passkeyId))) return required();
+    if (!allowed) return required();
 
     if (pending.row.expiresAt <= new Date()) return invalid();
 
@@ -318,6 +367,7 @@ const register = async (ctx: WebContext, person: Person, body: string) => {
         id: crypto.randomUUID(),
         userId,
         name,
+        recovery: recovering,
         credentialId: id,
         publicKey: Buffer.from(publicKey).toString("base64url"),
         counter,
@@ -325,7 +375,11 @@ const register = async (ctx: WebContext, person: Person, body: string) => {
       .onConflictDoNothing()
       .returning({ passkeyId: webPasskey.id });
 
-    return added ? Response.json(added, noStore) : invalid();
+    if (!added) return invalid();
+
+    if (recovering) await finishRecovery(tx, userId, added.passkeyId);
+
+    return Response.json(added, noStore);
   });
 
   if (saved.ok) ctx.changed(userId);
@@ -342,6 +396,7 @@ const assertPasskey = async (ctx: WebContext, person: Person, body: string) => {
   const pending = await takeChallenge(ctx, person, response.response.clientDataJSON, [
     "step-up",
     "assert-add",
+    "bind-host",
     "remove-passkey",
     "remove-host",
   ]);
@@ -391,6 +446,8 @@ const assertPasskey = async (ctx: WebContext, person: Person, body: string) => {
 
       return finishStepUp(tx, sessionId, row.continuation, key.id);
     }
+
+    if (row.purpose === "bind-host") return approveBind(tx, row, key.id);
 
     const adding = row.purpose === "assert-add";
 
@@ -498,6 +555,12 @@ export async function passkeys(ctx: WebContext, request: Request): Promise<Respo
   if (body.length > 128 * 1024) return invalid();
 
   switch (action) {
+    case "recovery-start":
+      return options(ctx, person, action, {});
+    case "recovery-status":
+      return recoveryStatus(ctx, person, body);
+    case "bind-details":
+      return withPerson(ctx, person, (tx) => bindDetails(tx, person.userId, body));
     case "register-options":
     case "assert-options": {
       const input = Option.getOrUndefined(readOptions(body || "{}", { onExcessProperty: "error" }));
@@ -505,11 +568,12 @@ export async function passkeys(ctx: WebContext, request: Request): Promise<Respo
 
       if (!input || Object.keys(input).length > (creating ? 0 : 1)) return invalid();
 
-      return options(ctx, person, creating, input);
+      return options(ctx, person, action, input);
     }
 
+    case "recover":
     case "register":
-      return register(ctx, person, body);
+      return register(ctx, person, body, action === "recover");
     case "assert":
       return assertPasskey(ctx, person, body);
     default:

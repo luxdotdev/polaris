@@ -12,16 +12,16 @@ import { sign, ACCESS_TYPE, CLIENT_ID } from "./tokens.ts";
 export const testGrant = async (
   accounts: Accounts,
   token: string,
-  options: { authTime?: number; passkey?: boolean } = {}
+  options: { authTime?: number; passkey?: boolean; passkeyId?: string } = {}
 ) => {
   const [current] = await accounts.db.select().from(session).where(eq(session.token, token));
 
   if (!current) throw new Error("Missing test session");
   const { id: sessionId, userId } = current;
-  const passkeyId = crypto.randomUUID();
+  const passkeyId = options.passkeyId ?? crypto.randomUUID();
   const passkey = options.passkey !== false;
 
-  if (passkey)
+  if (passkey && !options.passkeyId)
     await accounts.db.insert(webPasskey).values({
       id: passkeyId,
       name: "Test passkey",
@@ -55,10 +55,12 @@ interface ChallengeRequest {
   readonly continue?: string;
   readonly removePasskey?: string;
   readonly removeHost?: string;
+  readonly bindHost?: string;
 }
 
 type PasskeyRequest =
   | ChallengeRequest
+  | { readonly challenge: string }
   | { readonly response: PublicKeyCredentialJSON; readonly name?: string };
 
 export const passkeyBrowser = async (accounts: Accounts, id: number) => {

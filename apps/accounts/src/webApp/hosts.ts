@@ -13,6 +13,8 @@ import type { Database } from "../db/index.ts";
 import { user, webHost, webPasskey } from "../db/schema.ts";
 import { checkRelayUrl } from "../invites/relayUrl.ts";
 import { digest, error, opaque, sessionOf, type WebContext, webAccess } from "./context.ts";
+import { takeBindApproval } from "./bindApproval.ts";
+import { hostRecovery } from "./recovery.ts";
 import { hostFeed } from "./hostFeed.ts";
 import { withPerson, takeRemovalApproval } from "./passkeys.ts";
 
@@ -86,6 +88,7 @@ const registrationOf = async (request: Request, issuer: string, userId: string) 
   const { hostId, name, relayUrl, noiseKey, protocolVersion, daemonVersion } = data;
 
   return {
+    registration: envelope.registration,
     hostId,
     name,
     relayUrl,
@@ -105,7 +108,8 @@ const bind = async (ctx: WebContext, request: Request) => {
   const registration = await registrationOf(request, ctx.config.origin, userId);
 
   if (!registration) return invalid();
-  const { hostId } = registration;
+  const { registration: text, ...fields } = registration;
+  const { hostId } = fields;
   const hostCapability = opaque();
 
   const result = await withPerson(ctx, person, async (tx) => {
@@ -125,9 +129,10 @@ const bind = async (ctx: WebContext, request: Request) => {
     if (rows.some((row) => row.hostId === hostId)) return invalid();
 
     if (rows.length >= WEB_APP_MAX_HOSTS) return error("HostLimit", 409);
-    await tx
-      .insert(webHost)
-      .values({ ...registration, userId, capabilityHash: digest(hostCapability) });
+
+    if (!(await takeBindApproval(tx, person.sessionId, text)))
+      return error("HostApprovalRequired", 403);
+    await tx.insert(webHost).values({ ...fields, userId, capabilityHash: digest(hostCapability) });
     await tx.update(user).set({ hasBoundHost: true }).where(eq(user.id, userId));
 
     return Response.json({ hostId, hostCapability }, { headers: { "cache-control": "no-store" } });
@@ -153,9 +158,11 @@ const renew = async (ctx: WebContext, request: Request, hostId: string, hash: st
   if (registration?.hostId !== hostId || registration.relayAddress !== host.address)
     return invalid();
 
+  const { registration: _text, ...fields } = registration;
+
   const [updated] = await ctx.db
     .update(webHost)
-    .set({ ...registration, registeredAt: new Date() })
+    .set({ ...fields, registeredAt: new Date() })
     .where(matches)
     .returning({ id: webHost.hostId });
 
@@ -218,7 +225,7 @@ export async function hosts(ctx: WebContext, request: Request): Promise<Response
   const { pathname } = new URL(request.url);
 
   if (pathname === "/v1/hosts") return collection(ctx, request);
-  const match = /^\/v1\/hosts\/([^/]+)(\/browsers)?$/.exec(pathname);
+  const match = /^\/v1\/hosts\/([^/]+)(\/browsers|\/recovery(?:\/approve)?)?$/.exec(pathname);
 
   if (!match?.[1]) return undefined;
   let hostId: string;
@@ -241,7 +248,11 @@ export async function hosts(ctx: WebContext, request: Request): Promise<Response
 
   if (!hash) return unauthorized();
 
-  if (match[2] && request.method === "GET") return hostFeed(ctx, request, hostId, hash);
+  if (match[2]?.startsWith("/recovery") && request.method === "POST")
+    return hostRecovery(ctx, request, hostId, hash, match[2] === "/recovery/approve");
+
+  if (match[2] === "/browsers" && request.method === "GET")
+    return hostFeed(ctx, request, hostId, hash);
 
   if (!match[2] && request.method === "PUT") return renew(ctx, request, hostId, hash);
 

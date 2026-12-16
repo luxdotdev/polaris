@@ -47,7 +47,7 @@ interface ServerState {
   hold: Promise<void> | null;
 }
 
-export const listingFixture = () => {
+export const listingFixture = (recovery?: Fetch) => {
   const db = new Database(":memory:");
 
   const state: ServerState = {
@@ -105,6 +105,8 @@ export const listingFixture = () => {
     calls.push(`${method} ${path} ${auth}`);
 
     if (path === "/api/auth/jwks") return Response.json({ keys: [{ ...jwk, kid: "key" }] });
+
+    if (recovery && path.includes("/recovery")) return recovery(url, init);
 
     if (method === "POST" || method === "PUT") return register(method, path, auth, init);
 
