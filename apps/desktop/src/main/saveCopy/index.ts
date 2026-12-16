@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { open, rename, unlink } from "node:fs/promises";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Stream } from "effect";
 import type { SaveCopyEvent, SaveCopyInput } from "../../shared/saveCopyContract.ts";
 import { copy, type Source } from "./source.ts";
@@ -34,6 +34,7 @@ const run = Effect.fn("saveCopy.run")(function* (
   { input, hostLabel, destination, connect }: Transfer,
   id: string,
   events: PubSub.PubSub<SaveCopyEvent>,
+  destinations: Set<string>,
   retire: () => void
 ) {
   const temp = join(dirname(destination), `.polaris-${randomUUID()}.part`);
@@ -47,6 +48,20 @@ const run = Effect.fn("saveCopy.run")(function* (
     bytesTotal: null,
   };
 
+  const key = resolve(destination);
+
+  if (destinations.has(key)) {
+    yield* PubSub.publish<SaveCopyEvent>(events, {
+      ...progress,
+      state: "failed",
+      error: "write-failed",
+    });
+
+    return;
+  }
+
+  destinations.add(key);
+  let cleanupFailed = false;
   let last = performance.now();
   let committed = false;
 
@@ -86,14 +101,18 @@ const run = Effect.fn("saveCopy.run")(function* (
       (file) =>
         committed
           ? Effect.void
-          : Effect.ignore(
-              disk(async () => {
-                try {
-                  await file.close();
-                } finally {
-                  await unlink(temp);
-                }
-              })
+          : disk(async () => {
+              try {
+                await file.close();
+              } finally {
+                await unlink(temp);
+              }
+            }).pipe(
+              Effect.catch(() =>
+                Effect.sync(() => {
+                  cleanupFailed = true;
+                })
+              )
             )
     );
   });
@@ -101,6 +120,14 @@ const run = Effect.fn("saveCopy.run")(function* (
   yield* transfer.pipe(
     Effect.onExit((exit) => {
       retire();
+      destinations.delete(key);
+
+      if (cleanupFailed)
+        return PubSub.publish<SaveCopyEvent>(events, {
+          ...progress,
+          state: "failed",
+          error: "write-failed",
+        });
 
       if (committed)
         return PubSub.publish<SaveCopyEvent>(events, {
@@ -135,6 +162,7 @@ export class SaveCopies extends Context.Service<
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
       const events = yield* PubSub.unbounded<SaveCopyEvent>();
+      const destinations = new Set<string>();
       const active = new Map<string, Fiber.Fiber<void>>();
 
       return SaveCopies.of({
@@ -143,7 +171,7 @@ export class SaveCopies extends Context.Service<
           const id = randomUUID();
 
           const fiber = yield* Effect.forkIn(
-            run(transfer, id, events, () => active.delete(id)),
+            run(transfer, id, events, destinations, () => active.delete(id)),
             scope,
             { startImmediately: true }
           );

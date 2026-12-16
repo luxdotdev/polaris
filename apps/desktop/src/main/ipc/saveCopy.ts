@@ -20,9 +20,8 @@ export const saveCopyHandlers = (panel?: Pick<DiagnosticsSaver, "choosePath" | "
     const directory = yield* HostDirectory;
     const views = yield* SubscriptionRef.get(directory.views);
 
-    const host = views.find(
-      (view) => view.status.host?.hostId === input.hostId && view.status.state === "connected"
-    );
+    const matches = views.filter((view) => view.status.host?.hostId === input.hostId);
+    const host = matches.find((view) => view.status.state === "connected");
 
     const connect = Effect.gen(function* () {
       if (!host) return yield* Effect.fail("host-offline" as const);
@@ -41,7 +40,12 @@ export const saveCopyHandlers = (panel?: Pick<DiagnosticsSaver, "choosePath" | "
     });
 
     return yield* SaveCopies.use((copies) =>
-      copies.start({ input, destination, hostLabel: host?.label ?? input.hostId, connect })
+      copies.start({
+        input,
+        destination,
+        hostLabel: host?.label ?? matches[0]?.label ?? input.hostId,
+        connect,
+      })
     );
   }),
   "files.cancelSaveCopy": ({ id }: { id: string }) => SaveCopies.use((copies) => copies.cancel(id)),

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostId } from "@polaris/protocol";
-import { Effect, Fiber, ManagedRuntime, Stream } from "effect";
+import { Effect, Fiber, ManagedRuntime, Option, Stream } from "effect";
 import type { SaveCopyEvent, SaveCopyInput } from "../../shared/saveCopyContract.ts";
 import { SaveCopies } from "./index.ts";
 import type { Source } from "./source.ts";
@@ -33,10 +33,19 @@ export const fixture = async () => {
   );
 
   return {
+    copies,
     root,
     destination,
     events,
     done: terminal.promise,
+    nextTerminal: () =>
+      Effect.runPromise(
+        copies.events.pipe(
+          Stream.filter((event) => event.state !== "saving"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow)
+        )
+      ),
     start: (source: Partial<Source>, kind: SaveCopyInput["kind"] = "file") =>
       Effect.runPromise(
         copies.start({
@@ -44,6 +53,7 @@ export const fixture = async () => {
           hostLabel: "Studio",
           destination,
           connect: Effect.succeed({
+            stat: () => Effect.succeed({ kind: "file", size: 0, modifiedAt: "a" }),
             read: () => Effect.die("unexpected read"),
             take: () => Effect.die("unexpected blob"),
             archive: () => Stream.die("unexpected archive"),

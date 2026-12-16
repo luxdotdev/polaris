@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BlobId, FileContent, FileError } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
-import { defaultName } from "./index.ts";
+import { BlobId, FileContent, FileError, UserAccessRequired } from "@polaris/protocol";
+import { Effect, Stream, SubscriptionRef } from "effect";
+import type { HostView } from "../../shared/api.ts";
+import { HostDirectory } from "../hosts.ts";
+import { saveCopyHandlers } from "../ipc/saveCopy.ts";
+import { SaveCopies, defaultName } from "./index.ts";
 import { fixture, input } from "./saveCopy.testing.ts";
 
 const blob = FileContent.cases.Blob.make({ blobId: BlobId.make("blob") });
@@ -33,6 +36,7 @@ test("bounded blob windows and an inline UTF-8 tail replace only the chosen file
     let windows = 0;
 
     const id = await app.start({
+      stat: () => Effect.succeed({ kind: "file", size: bytes.length, modifiedAt: "a" }),
       read: ({ offset, length }) => {
         windows++;
         chunk = bytes.subarray(offset, offset + length);
@@ -72,6 +76,7 @@ for (const stop of ["cancel", "disconnect", "read error"]) {
 
       const id = await app.start({
         signal: lost.signal,
+        stat: () => Effect.succeed({ kind: "file", size: 2 ** 20 + 1, modifiedAt: "a" }),
         read: ({ offset, length }) => {
           if (!offset) return Effect.succeed({ size: length + 1, content: blob });
           waiting.resolve();
@@ -125,6 +130,171 @@ test("archive fragments are appended in order without a known total", async () =
     );
     expect(await app.done).toMatchObject({ state: "saved", bytesDone: 3, bytesTotal: null });
     expect([...readFileSync(app.destination)]).toEqual([1, 2, 3]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a busy destination refuses another save until the owner settles", async () => {
+  const app = await fixture();
+  const waiting = Promise.withResolvers<void>();
+
+  const empty = {
+    read: () => Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) }),
+  };
+
+  try {
+    writeFileSync(app.destination, "original");
+
+    const first = await app.start({
+      read: () => {
+        waiting.resolve();
+
+        return Effect.never;
+      },
+    });
+
+    await waiting.promise;
+    const second = await app.start(empty);
+    expect(await app.done).toMatchObject({ id: second, state: "failed", error: "write-failed" });
+    expect(readFileSync(app.destination, "utf8")).toBe("original");
+    const cancelled = app.nextTerminal();
+    await app.cancel(first);
+    expect(await cancelled).toMatchObject({ id: first, state: "cancelled" });
+    const saved = app.nextTerminal();
+    const third = await app.start(empty);
+    expect(await saved).toMatchObject({ id: third, state: "saved" });
+    expect(readFileSync(app.destination, "utf8")).toBe("");
+  } finally {
+    await app.close();
+  }
+});
+
+for (const change of ["modifiedAt", "size"]) {
+  test(`changed ${change} after reading prevents a mixed file from replacing the original`, async () => {
+    const app = await fixture();
+
+    try {
+      writeFileSync(app.destination, "original");
+      const size = 2 ** 20 + 1;
+      let replaced = false;
+      await app.start({
+        stat: () =>
+          Effect.succeed({
+            kind: "file",
+            size: replaced && change === "size" ? size + 1 : size,
+            modifiedAt: replaced && change === "modifiedAt" ? "b" : "a",
+          }),
+        read: ({ offset }) => {
+          replaced = offset > 0;
+
+          return Effect.succeed({
+            size,
+            content: replaced ? FileContent.cases.Inline.make({ text: "B" }) : blob,
+          });
+        },
+        take: () => Effect.succeed(Buffer.alloc(2 ** 20, "A")),
+      });
+      expect(await app.done).toMatchObject({
+        state: "failed",
+        error: "read-failed",
+        bytesDone: size,
+      });
+      expect(readFileSync(app.destination, "utf8")).toBe("original");
+      expect(readdirSync(app.root)).toEqual(["chosen"]);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test("failed partial removal takes precedence over cancellation", async () => {
+  const app = await fixture();
+
+  try {
+    const waiting = Promise.withResolvers<void>();
+
+    const id = await app.start({
+      read: () => {
+        waiting.resolve();
+
+        return Effect.never;
+      },
+    });
+
+    await waiting.promise;
+    const [name] = readdirSync(app.root);
+
+    if (!name) throw new Error("missing partial");
+    const temp = join(app.root, name);
+    renameSync(temp, join(app.root, "moved"));
+    mkdirSync(temp);
+    await app.cancel(id);
+    expect(await app.done).toMatchObject({ id, state: "failed", error: "write-failed" });
+  } finally {
+    await app.close();
+  }
+});
+
+for (const kind of ["file", "folder"] as const) {
+  test(`denied ${kind} access does not report a disconnected Host`, async () => {
+    const app = await fixture();
+
+    try {
+      await app.start(
+        {
+          signal: new AbortController().signal,
+          read: () => Effect.fail(new UserAccessRequired({ what: "files.read" })),
+          archive: () => Stream.fail(new UserAccessRequired({ what: "files.archive" })),
+        },
+        kind
+      );
+      expect(await app.done).toMatchObject({ state: "failed", error: "read-failed" });
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test("IPC retains the known Host label while Reconnecting", async () => {
+  const app = await fixture();
+
+  try {
+    // SAFETY: the save handler only reads the label, Connection State and Host ID from this view.
+    const view = {
+      label: "Studio",
+      status: { state: "reconnecting", host: { hostId: input.hostId } },
+    } as HostView;
+
+    const views = await Effect.runPromise(SubscriptionRef.make<ReadonlyArray<HostView>>([view]));
+
+    const handlers = saveCopyHandlers({
+      choosePath: async () => app.destination,
+      reveal: () => undefined,
+    });
+
+    const id = await Effect.runPromise(
+      handlers["files.saveCopy"](input).pipe(
+        Effect.provideService(SaveCopies, app.copies),
+        Effect.provideService(
+          HostDirectory,
+          HostDirectory.of({
+            views,
+            entry: () => undefined,
+            connection: () => Effect.die("unexpected connection"),
+            add: () => Effect.void,
+            remove: () => Effect.void,
+          })
+        )
+      )
+    );
+
+    expect(await app.done).toMatchObject({
+      id,
+      hostLabel: "Studio",
+      state: "failed",
+      error: "host-offline",
+    });
   } finally {
     await app.close();
   }
