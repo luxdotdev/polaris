@@ -9,48 +9,69 @@ import {
   isIssueFilingKind,
   shouldFileLinearIssue,
   type FeedbackClassification,
+  type FeedbackKind,
 } from "./classification.ts";
 
+// ADR 0145 explicit routing contract: do not derive expectations from production arrays.
+const ADR_ROUTING: ReadonlyArray<readonly [FeedbackKind, boolean]> = [
+  ["Bug", true],
+  ["Crash", true],
+  ["Request", true],
+  ["UX", true],
+  ["Performance", true],
+  ["Praise", false],
+  ["Other", false],
+];
+
 describe("Feedback classification", () => {
-  test("routes non-spam issue kinds to Linear and keeps Praise, Other and spam out of Linear", () => {
-    for (const kind of FEEDBACK_ISSUE_KINDS) {
+  test("matches ADR 0145 kind lists exactly", () => {
+    expect(FEEDBACK_KINDS).toEqual([
+      "Bug",
+      "Crash",
+      "Request",
+      "UX",
+      "Performance",
+      "Praise",
+      "Other",
+    ]);
+    expect(FEEDBACK_ISSUE_KINDS).toEqual(["Bug", "Crash", "Request", "UX", "Performance"]);
+    expect(FEEDBACK_DIGEST_ONLY_KINDS).toEqual(["Praise", "Other"]);
+  });
+
+  test.each(ADR_ROUTING)(
+    "routes %s per ADR 0145 (files Linear issue = %p when non-spam, always dropped when spam)",
+    (kind, expectedFileLinear) => {
       const clean: FeedbackClassification = decodeFeedbackClassification({
         kind,
-        severity: "high",
+        severity: expectedFileLinear ? "high" : "low",
         spam: false,
-        area: "Daemon",
+        area: expectedFileLinear ? "Daemon" : null,
         confidence: 0.92,
       });
 
-      expect(isIssueFilingKind(kind)).toBe(true);
-      expect(shouldFileLinearIssue(clean)).toBe(true);
-      expect(shouldFileLinearIssue({ ...clean, spam: true })).toBe(false);
-    }
-
-    for (const kind of FEEDBACK_DIGEST_ONLY_KINDS) {
-      const digestOnly = decodeFeedbackClassification({
+      const spam: FeedbackClassification = decodeFeedbackClassification({
         kind,
         severity: "low",
-        spam: false,
+        spam: true,
         area: null,
       });
 
-      expect(isIssueFilingKind(kind)).toBe(false);
-      expect(shouldFileLinearIssue(digestOnly)).toBe(false);
+      expect(isIssueFilingKind(kind)).toBe(expectedFileLinear);
+      expect(shouldFileLinearIssue(clean)).toBe(expectedFileLinear);
+      expect(shouldFileLinearIssue(spam)).toBe(false);
     }
+  );
 
-    expect(FEEDBACK_ISSUE_KINDS.length + FEEDBACK_DIGEST_ONLY_KINDS.length).toBe(
-      FEEDBACK_KINDS.length
-    );
-  });
-
-  test("rejects invalid kinds, severities, untrimmed areas and out-of-range confidences", () => {
+  test("rejects invalid kinds, severities, untrimmed or control-char areas, out-of-range confidences and excess keys", () => {
     for (const invalid of [
       { kind: "bug", severity: "high", spam: false, area: "Daemon" },
+      { kind: "Feature", severity: "high", spam: false, area: "Daemon" },
       { kind: "Bug", severity: "urgent", spam: false, area: "Daemon" },
       { kind: "Bug", severity: "medium", spam: false, area: "" },
       { kind: "Bug", severity: "medium", spam: false, area: " Daemon " },
       { kind: "Bug", severity: "medium", spam: false, area: "Daemon\nInjected" },
+      { kind: "Bug", severity: "medium", spam: false, area: "Daemon\tTab" },
+      { kind: "Bug", severity: "medium", spam: false, area: "Daemon", confidence: -0.1 },
       { kind: "Bug", severity: "medium", spam: false, area: "Daemon", confidence: 1.5 },
       { kind: "Bug", severity: "medium", spam: false, area: "Daemon", extra: true },
     ]) {
@@ -68,9 +89,20 @@ describe("Feedback classification", () => {
         title: "Workspace switch stalls after host wake",
         summary: "User reported multi-second lag switching workspaces after macOS wake.",
       })
-    ).toMatchObject({ title: "Workspace switch stalls after host wake" });
+    ).toEqual({
+      title: "Workspace switch stalls after host wake",
+      summary: "User reported multi-second lag switching workspaces after macOS wake.",
+    });
 
-    expect(() => decodeDraft({ title: "   ", summary: "Valid summary" })).toThrow();
-    expect(() => decodeDraft({ title: "Valid title", summary: "" })).toThrow();
+    for (const invalidDraft of [
+      { title: "   ", summary: "Valid summary" },
+      { title: "Valid title", summary: "" },
+      { title: "Valid title", summary: "   \n  " },
+      { title: "t".repeat(201), summary: "Valid summary" },
+      { title: "Valid title", summary: "s".repeat(4_001) },
+      { title: "Valid title", summary: "Valid summary", extra: true },
+    ]) {
+      expect(() => decodeDraft(invalidDraft)).toThrow();
+    }
   });
 });

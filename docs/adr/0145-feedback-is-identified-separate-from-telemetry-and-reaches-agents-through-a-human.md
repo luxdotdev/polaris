@@ -37,7 +37,7 @@ Linear issue in Triage, and an agent picks it up only after a human moves it out
   of the match, so nothing is lost.
 - **Storage.** Every Feedback is kept as JSON in R2 for 180 days, and diagnostics bundles for 30
   days. Issues link to an admin-only page behind the telemetry admin sign-in, never to an
-  attachment. Feedback sent as an Account can be deleted on request.
+  attachment. Feedback sent as an Account can be deleted on request (see Amendment below).
 - **Crashes with no Feedback.** Diagnostics crash stacks are grouped by Crash Signature. A new
   signature in a release opens an issue, a known one gets a daily count, and one that comes back
   after its issue was closed reopens it with `Regression`.
@@ -63,3 +63,17 @@ Linear issue in Triage, and an agent picks it up only after a human moves it out
 - Two models run per Feedback; Jev bills only input and Muse Ember is free today.
 - The privacy page gains a Feedback section that says what's sent and how long it's kept.
 - Mobile can follow later; the request schema lives in a shared package.
+
+## Amendment: Linear issues and weekly digest copies outlive R2 retention and deletion (ENG-1674, 2026-12-16)
+
+Feedback text and the sender's Account login are copied into Linear issues (for Bug, Crash, Request,
+UX and Performance Feedback) and into the team's weekly digest email (for Praise and Other
+Feedback) and are kept there to improve the product. Those copies live outside R2 and are not
+removed when the R2 record expires after 180 days or on a deletion request.
+
+A deletion request for Feedback sent as an Account removes the stored Feedback record, its
+`by-account` index entry, and any linked diagnostics bundle from R2, while copies already filed in
+Polaris's issue tracker and sent in the team's weekly digest email remain. Diagnostics bundles are
+never attached to Linear issues or emails and still expire from R2 after 30 days. The privacy page
+(`apps/site/content/pages/privacy.mdx`) and docs (`apps/site/content/docs/sending-feedback.mdx`)
+state this plainly.

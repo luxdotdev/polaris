@@ -7,8 +7,16 @@ import {
   type DigestCounts,
   type WeeklyDigestData,
 } from "./aggregate";
-import { loadWeekRecords, openDigestBucket, type DigestBucket } from "./r2";
+import { loadDigestBatch, openDigestBucket, type DigestBucket } from "./r2";
 import { createDigestSender, digestEmailConfigProblems, type DigestSender } from "./send";
+import {
+  DIGEST_CUTOFF_LAG_MS,
+  hasDigestStateChanged,
+  loadDigestState,
+  saveDigestState,
+  type DigestState,
+  type LoadedDigestState,
+} from "./state";
 import { summarizeDigest } from "./summarize";
 
 export const DIGEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -55,6 +63,58 @@ function okJson(body: DigestResponseBody): Response {
   return Response.json(body, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 
+async function readDigestWindow(store: DigestBucket, nowMs: number) {
+  const loadedState = await loadDigestState(store);
+  const cutoffMs = nowMs - DIGEST_CUTOFF_LAG_MS;
+
+  const windowStartMs = loadedState
+    ? Date.parse(loadedState.state.watermarkIso)
+    : cutoffMs - DIGEST_WINDOW_MS;
+
+  const windowEndMs = Math.max(windowStartMs, cutoffMs);
+
+  const batch = await loadDigestBatch(
+    store,
+    windowStartMs,
+    windowEndMs,
+    loadedState?.state.pending ?? [],
+    nowMs
+  );
+
+  const digest = aggregateWeeklyDigest(batch.ready, windowStartMs, windowEndMs);
+
+  const nextState: DigestState = {
+    schemaVersion: 1,
+    watermarkIso: new Date(windowEndMs).toISOString(),
+    pending: batch.pending,
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+
+  return { loadedState, batch, digest, nextState };
+}
+
+async function persistDigestState(
+  store: DigestBucket,
+  loadedState: LoadedDigestState | null,
+  nextState: DigestState,
+  event: WideEvent
+): Promise<Response | null> {
+  if (!hasDigestStateChanged(loadedState?.state ?? null, nextState)) return null;
+
+  try {
+    const saved = await saveDigestState(store, nextState, loadedState?.etag ?? null);
+
+    if (!saved) event.state_conflict = true;
+
+    return null;
+  } catch (error) {
+    event.failure = "state_write_failed";
+    event.error = errorInfo(error);
+
+    return digestUnavailable("digest_state_failed", "Could not persist digest watermark to R2.");
+  }
+}
+
 export function createFeedbackDigestHandler(deps: DigestDependencies) {
   const now = deps.now ?? Date.now;
 
@@ -73,15 +133,10 @@ export function createFeedbackDigestHandler(deps: DigestDependencies) {
       return digestUnavailable("digest_unconfigured", "Feedback digest storage is not configured.");
     }
 
-    const windowEndMs = now();
-    const windowStartMs = windowEndMs - DIGEST_WINDOW_MS;
-
-    let digest: WeeklyDigestData;
+    let loaded: Awaited<ReturnType<typeof readDigestWindow>>;
 
     try {
-      const records = await loadWeekRecords(store, windowStartMs, windowEndMs, windowEndMs);
-
-      digest = aggregateWeeklyDigest(records, windowStartMs, windowEndMs);
+      loaded = await readDigestWindow(store, now());
     } catch (error) {
       event.failure = "storage_read_failed";
       event.error = errorInfo(error);
@@ -89,12 +144,18 @@ export function createFeedbackDigestHandler(deps: DigestDependencies) {
       return digestUnavailable("digest_read_failed", "Could not read Feedback records from R2.");
     }
 
+    const { digest, batch, loadedState, nextState } = loaded;
+
     event.feedback_count = digest.counts.feedback;
     event.issues_filed = digest.counts.issuesFiled;
     event.duplicates = digest.counts.duplicates;
     event.praise_and_other = digest.counts.praiseAndOther;
+    event.pending_count = batch.pending.length;
 
     if (isEmptyDigest(digest)) {
+      const stateError = await persistDigestState(store, loadedState, nextState, event);
+
+      if (stateError) return stateError;
       event.digest_outcome = "skipped_empty";
 
       return okJson({ sent: false, reason: "empty_week", counts: digest.counts });
@@ -129,6 +190,9 @@ export function createFeedbackDigestHandler(deps: DigestDependencies) {
       return digestUnavailable("digest_send_failed", "Could not send the digest email.");
     }
 
+    const stateError = await persistDigestState(store, loadedState, nextState, event);
+
+    if (stateError) return stateError;
     event.digest_outcome = "sent";
 
     return okJson({ sent: true, counts: digest.counts });
