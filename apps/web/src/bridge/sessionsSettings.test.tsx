@@ -137,7 +137,17 @@ describe("Settings → Sessions on each Client", () => {
     expect(screen.queryByText(/archive and setup per host/)).toBeNull();
     // What the browser applies itself stays.
     expect(hasCard("New sessions")).toBe(true);
-    expect(screen.getByText("3 of 4 notifications on")).toBeTruthy();
+
+    // Only Electron main posts OS alerts: no switches, count, duration or OS footer.
+    expect(screen.queryByText("Muted while viewing that session")).toBeNull();
+
+    for (const name of [/When a session needs you/, /When a turn finishes/])
+      expect(screen.queryByRole("switch", { name })).toBeNull();
+
+    expect(screen.queryByRole("checkbox", { name: /Only turns longer than/ })).toBeNull();
+    expect(screen.queryByText(/notifications on/)).toBeNull();
+    expect(screen.queryByText(/your phone has its own switches/)).toBeNull();
+    expect(screen.getByRole("switch", { name: "Open output on a turn's first edit" })).toBeTruthy();
 
     act(() => {
       fireEvent.click(screen.getByRole("switch", { name: "Advanced view" }));
@@ -158,6 +168,9 @@ describe("Settings → Sessions on each Client", () => {
     expect(screen.getByRole("switch", { name: /Quiet my phone/ })).toBeTruthy();
     expect(screen.getByText("This Mac · archive and setup per host")).toBeTruthy();
     expect(screen.getByText("4 of 5 notifications on")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: /When a session needs you/ })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Only turns longer than/ })).toBeTruthy();
+    expect(screen.getByText(/notifications · your phone has its own switches/)).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("radio", { name: /Simple/ }));

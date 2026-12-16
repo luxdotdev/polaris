@@ -111,24 +111,69 @@ const NewSessionsCard = () => {
   );
 };
 
+/** OS alerts, which only Electron main posts; the Web App has no main, so it shows none (ENG-1705). */
+const NotificationsWell = () => {
+  const prefs = useSettings((s) => s.sessions);
+
+  return (
+    <SettingsWell aria-label="Notifications">
+      <div className="px-panel flex items-baseline justify-between gap-2 pt-[calc(var(--spacing-gap)+2px)]">
+        <Kicker>Notifications</Kicker>
+        <span className="text-caption text-text-subtle">Muted while viewing that session</span>
+      </div>
+      <SettingsToggleRow
+        title="When a session needs you"
+        caption="The star still counts"
+        checked={prefs.notifyNeedsYou}
+        onCheckedChange={(on) => setSessionPrefs({ notifyNeedsYou: on })}
+      />
+      <SettingsToggleRow
+        title="When a constellation needs you"
+        caption="A question to you or a claim the lead hands up, once each"
+        checked={prefs.notifyConstellations}
+        onCheckedChange={(on) => setSessionPrefs({ notifyConstellations: on })}
+      />
+      <SettingsToggleRow
+        title="When your review is requested"
+        caption="One per new request on GitHub"
+        checked={prefs.notifyReviewRequests}
+        onCheckedChange={(on) => setSessionPrefs({ notifyReviewRequests: on })}
+      />
+      <TurnNotifications />
+      <SettingsToggleRow
+        title="Quiet my phone while I'm at this computer"
+        caption="Hosts hold your phone's notifications until you step away or lock the screen"
+        checked={prefs.quietPhoneWhilePresent}
+        onCheckedChange={(on) => setSessionPrefs({ quietPhoneWhilePresent: on })}
+      />
+    </SettingsWell>
+  );
+};
+
 const WhileSessionsRunCard = () => {
   const prefs = useSettings((s) => s.sessions);
-  // Main's presence watch tells Hosts to hold the phone; the Web App has none.
-  const quietPhone = isDesktopApp();
+  // Electron main posts the alerts and watches presence to quiet the phone; the Web App has neither.
+  const desktop = isDesktopApp();
 
   const notify = [
     prefs.notifyNeedsYou,
     prefs.notifyConstellations,
     prefs.notifyReviewRequests,
     prefs.notifyTurnEnded,
-    ...(quietPhone ? [prefs.quietPhoneWhilePresent] : []),
+    prefs.quietPhoneWhilePresent,
   ];
 
   return (
     <SettingsCard
       title="While sessions run"
-      aside={`${notify.filter(Boolean).length} of ${notify.length} notifications on`}
-      status={`${clientCopy().os} notifications · your phone has its own switches`}
+      aside={
+        desktop
+          ? `${notify.filter(Boolean).length} of ${notify.length} notifications on`
+          : undefined
+      }
+      status={
+        desktop ? `${clientCopy().os} notifications · your phone has its own switches` : undefined
+      }
     >
       <SettingsWell>
         <SettingsToggleRow
@@ -144,39 +189,7 @@ const WhileSessionsRunCard = () => {
           onCheckedChange={(on) => setSessionPrefs({ advancedView: on })}
         />
       </SettingsWell>
-      <SettingsWell aria-label="Notifications">
-        <div className="px-panel flex items-baseline justify-between gap-2 pt-[calc(var(--spacing-gap)+2px)]">
-          <Kicker>Notifications</Kicker>
-          <span className="text-caption text-text-subtle">Muted while viewing that session</span>
-        </div>
-        <SettingsToggleRow
-          title="When a session needs you"
-          caption="The star still counts"
-          checked={prefs.notifyNeedsYou}
-          onCheckedChange={(on) => setSessionPrefs({ notifyNeedsYou: on })}
-        />
-        <SettingsToggleRow
-          title="When a constellation needs you"
-          caption="A question to you or a claim the lead hands up, once each"
-          checked={prefs.notifyConstellations}
-          onCheckedChange={(on) => setSessionPrefs({ notifyConstellations: on })}
-        />
-        <SettingsToggleRow
-          title="When your review is requested"
-          caption="One per new request on GitHub"
-          checked={prefs.notifyReviewRequests}
-          onCheckedChange={(on) => setSessionPrefs({ notifyReviewRequests: on })}
-        />
-        <TurnNotifications />
-        {quietPhone ? (
-          <SettingsToggleRow
-            title="Quiet my phone while I'm at this computer"
-            caption="Hosts hold your phone's notifications until you step away or lock the screen"
-            checked={prefs.quietPhoneWhilePresent}
-            onCheckedChange={(on) => setSessionPrefs({ quietPhoneWhilePresent: on })}
-          />
-        ) : null}
-      </SettingsWell>
+      {desktop ? <NotificationsWell /> : null}
     </SettingsCard>
   );
 };
