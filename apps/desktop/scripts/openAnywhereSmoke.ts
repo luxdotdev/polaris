@@ -128,7 +128,7 @@ try {
   await page.getByRole("button", { name: "New session" }).first().click();
   await page.getByTestId("new-session").waitFor();
   await page.getByTestId("composer-input").fill(prompt);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
 
   for (const theme of ["dark", "light"]) {

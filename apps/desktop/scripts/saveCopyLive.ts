@@ -398,7 +398,7 @@ const transcript = async () => {
   await page.keyboard.press("Meta+1");
   await page.getByRole("button", { name: "New session" }).first().click();
   await page.getByTestId("composer-input").fill(prompt);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   const link = page.getByTestId("file-link").filter({ hasText: "data.csv" }).first();
 
   await link.waitFor({ timeout: 30_000 });

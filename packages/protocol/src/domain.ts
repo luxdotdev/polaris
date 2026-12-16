@@ -126,6 +126,18 @@ export class DaemonStop extends Schema.Class<DaemonStop>("DaemonStop")({
   at: Timestamp,
 }) {}
 
+/** Only the Crash Signature leaves the Host, never the frames (ADR 0148). */
+export const MAX_RECENT_CRASHES = 4;
+
+export const RecentDaemonCrashes = Schema.Array(
+  Schema.Struct({
+    at: Schema.Int.check(Schema.isGreaterThan(0)),
+    signature: Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
+      Schema.brand("CrashSignature")
+    ),
+  })
+).check(Schema.isMaxLength(MAX_RECENT_CRASHES));
+
 export class HostInfo extends Schema.Class<HostInfo>("HostInfo")({
   hostId: HostId,
   hostname: Schema.String,
@@ -137,6 +149,7 @@ export class HostInfo extends Schema.Class<HostInfo>("HostInfo")({
   startedAt: Timestamp,
   /** Set when this Daemon replaced one that was stopped for an upgrade; absent otherwise and from older Daemons. */
   previousStop: Schema.optionalKey(DaemonStop),
+  recentCrashes: Schema.optionalKey(RecentDaemonCrashes),
 }) {}
 
 export class Workspace extends Schema.Class<Workspace>("Workspace")({

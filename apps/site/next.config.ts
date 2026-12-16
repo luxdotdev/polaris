@@ -2,6 +2,7 @@ import { join } from "node:path";
 import createMDX from "@next/mdx";
 import { withBotId } from "botid/next/config";
 import type { NextConfig } from "next";
+import { withWorkflow } from "workflow/next";
 import { apiCatalogLink } from "./lib/agents/api-catalog";
 
 // The monorepo root: @polaris/ui's styles and design/assets live outside apps/site.
@@ -19,6 +20,7 @@ const config: NextConfig = {
     "@polaris/docs",
     "@polaris/client",
     "@polaris/telemetry",
+    "@polaris/feedback",
   ],
   turbopack: { root },
   outputFileTracingRoot: root,
@@ -78,4 +80,6 @@ const config: NextConfig = {
 // The docs are MDX (content/docs); Turbopack takes remark plugins by name.
 const withMDX = createMDX({ options: { remarkPlugins: ["remark-gfm"] } });
 
-export default withBotId(withMDX(config));
+export const siteConfig = withBotId(withMDX(config));
+
+export default withWorkflow(siteConfig);

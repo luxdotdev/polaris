@@ -1,0 +1,57 @@
+{
+  "": {
+    "hash": "33bc373977c909c9",
+    "questions": [
+      "how do i send a bug report to polaris",
+      "does feedback send if telemetry is turned off",
+      "request a feature from inside the app",
+      "is feedback tied to my installation id",
+      "does DO_NOT_TRACK block sending feedback"
+    ]
+  },
+  "open-the-feedback-dialog": {
+    "hash": "c7db6edeb2201617",
+    "questions": [
+      "how do i report a bug",
+      "where is the feedback button",
+      "contact the polaris team from the app",
+      "keyboard shortcut to send feedback",
+      "can i send feedback without my account",
+      "is there a character limit for feedback",
+      "my feedback didn't send",
+      "does feedback get queued if i'm offline"
+    ]
+  },
+  "when-a-daemon-or-client-crashes": {
+    "hash": "597dcb571aa978d5",
+    "questions": [
+      "why did a crash prompt pop up at the bottom right",
+      "what does the hex code in the crash toast mean",
+      "stop polaris from asking after a crash permanently",
+      "how often does polaris show the crash dialog",
+      "does a crash signature leak file paths or usernames",
+      "difference between closing the crash toast and clicking don't ask"
+    ]
+  },
+  "what-is-sent": {
+    "hash": "4f2667bb0b9d4e5e",
+    "questions": [
+      "does feedback upload my logs automatically",
+      "how long does polaris keep feedback and diagnostics",
+      "can i delete feedback i sent and does it remove linear issues",
+      "what info and metadata are included when i send feedback",
+      "how do i attach logs when reporting a bug",
+      "which ai models process my feedback text",
+      "is my username copied to the issue tracker or team email"
+    ]
+  },
+  "next-steps": {
+    "hash": "c41962580bc4845e",
+    "questions": [
+      "where is the feedback privacy policy",
+      "difference between feedback and analytics telemetry",
+      "docs for telemetry and app settings",
+      "where to check retention rules for feedback"
+    ]
+  }
+}

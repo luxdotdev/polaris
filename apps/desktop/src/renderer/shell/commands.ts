@@ -29,6 +29,7 @@ import { setAppearance, setSessionPrefs, settingsStore } from "../features/setti
 import { type AppState, type Connection, sessionKey } from "../store/store.ts";
 import { approvalInView } from "./approvalInView.ts";
 import { workspaceList } from "./visibility.ts";
+import { openFeedback } from "../feedback/index.ts";
 
 const ordered = (entries: ReadonlyArray<SessionEntry>, sort: SessionSort) =>
   sort === "active" ? byTier(entries, tierOf) : entries;
@@ -232,6 +233,7 @@ export const shellCommands = ({
     "jump.open": { run: actions.openJump },
     "palette.open": { run: () => actions.setPaletteOpen(true) },
     "help.shortcuts": { run: () => actions.setHelpOpen(true) },
+    "feedback.open": { run: () => openFeedback() },
     "session.new": {
       run: actions.startNewSession,
       // With no Workspace, onboarding starts it in the Host's home directory.

@@ -85,6 +85,7 @@ import { ClientCapabilities } from "../engine/rpc.ts";
 import { logDefects } from "./defects.ts";
 import { rpcAdmissionBudget } from "./rpcAdmission.ts";
 import { defaultHandlers } from "./defaults/index.ts";
+import { watchDaemonCrashes } from "../telemetry/recentCrashes.ts";
 import { loadHostInfo } from "./hostInfo.ts";
 import { acquireLock, type DaemonAlreadyRunning, LockError } from "./lock.ts";
 import { ConnectionBlobs, ServerRpcs } from "./rpcs.ts";
@@ -266,6 +267,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
     if (adopted === null) yield* prepareSocketPath(socketPath);
     const root = options.root ?? defaults.root;
     const hostInfo = yield* loadHostInfo(root, takeStopRecord(root));
+    const recentCrashes = yield* watchDaemonCrashes(root);
     const capabilities = [...new Set([...TRANSPORT_CAPABILITIES, ...(options.capabilities ?? [])])];
 
     const userAccess = userAccessRegistry({
@@ -582,7 +584,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
     const handlers = yield* Layer.build(
       Layer.mergeAll(
         shareGate,
-        defaultHandlers({ hostInfo, capabilities, userAccess }).pipe(
+        defaultHandlers({ hostInfo, capabilities, userAccess, recentCrashes }).pipe(
           Layer.provide(extensionServices)
         ),
         // SAFETY: `handlers` is omitted only when ROut, E and RIn keep their `never` defaults.

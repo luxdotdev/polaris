@@ -8,6 +8,7 @@ export const CrashPackage = Schema.Literals([
   "@polaris/desktop",
   "@polaris/docs",
   "@polaris/even-g2",
+  "@polaris/feedback",
   "@polaris/gateway",
   "@polaris/lint-config",
   "@polaris/mobile",
