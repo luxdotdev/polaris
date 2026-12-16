@@ -50,6 +50,33 @@ afterEach(() => {
 });
 
 describe("the first run's screens", () => {
+  test("a pending logout keeps sign-in unavailable until the retry succeeds", async () => {
+    let pending = true;
+    let update = () => {};
+
+    view({
+      ...authWith(async () => {
+        throw new Error("offline");
+      }),
+      logout: {
+        pending: () => pending,
+        subscribe: (listener) => {
+          update = listener;
+
+          return () => {};
+        },
+        retry: () => {
+          pending = false;
+          update();
+        },
+      },
+    });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByText("Sign in to Polaris")).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText("Sign in to Polaris")).not.toBeNull();
+  });
+
   test("a browser that can't hold a passkey is told so, not that the server is down", async () => {
     const unsupported = Object.assign(new Error("no WebAuthn"), { name: "BrowserUnsupported" });
 

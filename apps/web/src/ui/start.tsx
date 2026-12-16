@@ -131,7 +131,7 @@ const useOpenSession = (
   const signOut = useCallback(() => {
     close();
     const done = () => dispatch(FirstRunEvent.SignedOut());
-    // The BFF clears cookies and the browser deletes its key even if upstream sign-out failed.
+    // The pending logout guard keeps sign-in unavailable until the BFF confirms it.
     void props.auth.signOut().then(done, done);
   }, [close, dispatch, props.auth]);
 
@@ -158,7 +158,10 @@ const useOpenSession = (
       (error) => {
         const reason: OpenFailure = isUnsupported(error) ? "unsupported" : "unreachable";
 
-        if (live) dispatch(FirstRunEvent.OpenFailed({ reason }));
+        if (!live) return;
+
+        if (props.auth.logout?.pending()) dispatch(FirstRunEvent.SignedOut());
+        else dispatch(FirstRunEvent.OpenFailed({ reason }));
       }
     );
 
@@ -203,11 +206,20 @@ const useOpenSession = (
   return signOut;
 };
 
+const noLogout = () => false;
+
+const noSubscription = () => () => {};
+
 export const FirstRunView = (props: FirstRunViewProps) => {
   const [state, dispatch] = useReducer(stepFirstRun, props.initial ?? firstRunAt(location.search));
   const signOut = useOpenSession(props, state, dispatch);
   const { auth } = props;
   const server = auth.server.label;
+
+  const pending = useSyncExternalStore(
+    auth.logout?.subscribe ?? noSubscription,
+    auth.logout?.pending ?? noLogout
+  );
 
   return FirstRun.$match(state, {
     Opening: () => <OpeningCard server={server} />,
@@ -218,17 +230,20 @@ export const FirstRunView = (props: FirstRunViewProps) => {
         onRetry={() => dispatch(FirstRunEvent.Retry())}
       />
     ),
-    SignIn: ({ leaving, again }) => (
-      <SignInCard
-        server={server}
-        leaving={leaving}
-        again={again}
-        onSignIn={(method) => {
-          dispatch(FirstRunEvent.SignIn({ method }));
-          auth.signIn(method);
-        }}
-      />
-    ),
+    SignIn: ({ leaving, again }) =>
+      pending && auth.logout ? (
+        <UnreachableCard server={server} reason="unreachable" onRetry={auth.logout.retry} />
+      ) : (
+        <SignInCard
+          server={server}
+          leaving={leaving}
+          again={again}
+          onSignIn={(method) => {
+            dispatch(FirstRunEvent.SignIn({ method }));
+            auth.signIn(method);
+          }}
+        />
+      ),
     Passkey: ({ account, leaving }) => (
       <PasskeyCard
         server={server}

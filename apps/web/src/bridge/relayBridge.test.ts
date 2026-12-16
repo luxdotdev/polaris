@@ -54,6 +54,7 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 4_000): Promise<voi
 };
 
 const setupBridge = async (options: {
+  readonly directoryId?: string;
   readonly protocolVersion?: number;
   readonly omitWebAccess?: boolean;
   readonly statement?: () => Promise<string | null>;
@@ -67,7 +68,11 @@ const setupBridge = async (options: {
     onRequest: options.onRequest,
   });
 
-  const descriptor = await fakeHost.descriptor();
+  const listed = await fakeHost.descriptor();
+
+  const descriptor = options.directoryId
+    ? { ...listed, hostId: options.directoryId, key: options.directoryId }
+    : listed;
 
   const baseCreds = createFakeCredentials(
     options.statement === undefined ? {} : { statement: options.statement }
@@ -406,6 +411,32 @@ describe("Web App Relay bridge over real relay session code", () => {
       await fakeHost.close();
     }
   });
+
+  test.each([false, true])(
+    "refuses a different host in hello (omitWebAccess=%s)",
+    async (omitWebAccess) => {
+      const { fakeHost, bridge } = await setupBridge({ directoryId: "host-beta", omitWebAccess });
+
+      try {
+        await waitFor(() =>
+          bridge
+            .hostViews()
+            .some(
+              ({ status }) => status.state === "connected" || status.state === "needs-attention"
+            )
+        );
+        expect(bridge.hostViews()[0]?.status).toMatchObject({
+          state: "needs-attention",
+          host: null,
+          capabilities: [],
+          failure: { detail: "A different host answered this connection." },
+        });
+      } finally {
+        await bridge.close();
+        await fakeHost.close();
+      }
+    }
+  );
 
   test.each([{ protocolVersion: PROTOCOL_VERSION - 1 }, { omitWebAccess: true }])(
     "unsupported hello transitions HostView to Needs Attention: %o",

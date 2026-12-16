@@ -74,7 +74,12 @@ const setup = async (proofLifetime = 900_000) => {
 
         if (path === "hosts") return Response.json(listing, { headers });
 
-        if (path === "logout") return new Response(null, { status: logout });
+        if (path === "logout") {
+          if (logout === 204) unauthorized = "session";
+
+          return new Response(null, { status: logout });
+        }
+
         lastInput = body;
 
         return Response.json(
@@ -227,6 +232,45 @@ test("a live Account keeps its own drafts on reload but never adopts unowned dra
   }
 });
 
+test.each(["reload", "focus", "normal"])(
+  "logout revokes the cookie before sign-in: %s",
+  async (mode) => {
+    const browser = await setup();
+
+    try {
+      const completed = Promise.withResolvers<void>();
+
+      const stop = browser.auth.logout.subscribe(() => {
+        if (!browser.auth.logout.pending()) completed.resolve();
+      });
+
+      const session = await browser.auth.open(() => {});
+
+      if ("needs" in session) throw new Error(session.needs);
+      session.close();
+
+      if (mode === "normal") await browser.auth.signOut();
+      else {
+        browser.setOffline(true);
+        expect(await browser.auth.signOut().catch(String)).toContain("Offline");
+        expect(browser.auth.logout.pending()).toBe(true);
+        browser.setOffline(false);
+
+        if (mode === "focus") {
+          browser.focus();
+          await completed.promise;
+        } else expect(await browser.tab().auth.open(() => {})).toEqual({ needs: "sign-in" });
+      }
+
+      stop();
+      expect(browser.localStorage.size).toBe(0);
+      expect(await browser.tab().auth.open(() => {})).toEqual({ needs: "sign-in" });
+    } finally {
+      await browser.host.close();
+    }
+  }
+);
+
 test("sign-out clears renderer storage in this tab and after another tab flushes navigation", async () => {
   const { auth, localStorage, sessionStorage, tab, failLogout, host } = await setup();
   const other = tab();
@@ -243,7 +287,8 @@ test("sign-out clears renderer storage in this tab and after another tab flushes
     expect(
       await auth.signOut().catch((error) => (error instanceof Error ? error : null))
     ).toBeInstanceOf(Error);
-    expect([localStorage.size, sessionStorage.size, other.sessionStorage.size]).toEqual([0, 0, 0]);
+    expect([...localStorage.keys()]).toEqual(["polaris.web.pendingLogout.v1"]);
+    expect([sessionStorage.size, other.sessionStorage.size]).toEqual([0, 0]);
   } finally {
     await host.close();
   }

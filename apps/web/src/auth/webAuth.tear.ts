@@ -7,7 +7,7 @@ import { RendererStorage } from "./storage.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 // A cached statement must not outlive logout, even in a second tab or after signing back in.
-type ColdChange = "lapse" | "revoke" | "switch-account";
+type ColdChange = "offline-logout" | "lapse" | "revoke" | "switch-account";
 
 type Act = "open" | "sign-out" | "request" | ColdChange;
 
@@ -19,6 +19,7 @@ const reopen = async (change: ColdChange) => {
   const requestTabLock = tabLocks();
   let generation = 0;
   let watchers = 0;
+  let revoked = false;
 
   const auth = createWebAuth(() => ({
     storage: { localStorage, sessionStorage },
@@ -34,6 +35,14 @@ const reopen = async (change: ColdChange) => {
       };
     },
     request: async (path) => {
+      if (path === "logout") {
+        if (!generation) throw new Error("Offline");
+        revoked = true;
+
+        return new Response(null, { status: 204 });
+      }
+
+      if (revoked) return new Response(null, { status: 401 });
       const headers = { "x-polaris-session": String(generation) };
 
       if (
@@ -63,8 +72,18 @@ const reopen = async (change: ColdChange) => {
   sessionStorage.set("navigation", String(generation));
   first.close();
   assert(watchers === 0, "no-closed-watcher", "A closed tab still watches sign-out");
+
+  if (change === "offline-logout") await auth.signOut().catch(() => {});
   generation++;
   const next = await auth.open(() => {});
+
+  if (change === "offline-logout") {
+    assert(
+      revoked && "needs" in next && next.needs === "sign-in",
+      "logout-before-reopen",
+      "Reopened before confirming logout"
+    );
+  }
 
   if ("close" in next) next.close();
 
@@ -184,7 +203,12 @@ const make = () => {
   };
 
   const act = async (action: Act) => {
-    if (action === "lapse" || action === "revoke" || action === "switch-account") {
+    if (
+      action === "offline-logout" ||
+      action === "lapse" ||
+      action === "revoke" ||
+      action === "switch-account"
+    ) {
       if (await reopen(action)) staleOnReopen = true;
 
       return observe();
@@ -231,6 +255,7 @@ export default test<Act, undefined, { browser: typeof browser }>({
     choice<Act>("open", 3),
     choice<Act>("sign-out", 2),
     choice<Act>("request", 1),
+    choice<Act>("offline-logout", 1),
     choice<Act>("lapse", 1),
     choice<Act>("revoke", 1),
     choice<Act>("switch-account", 1),
