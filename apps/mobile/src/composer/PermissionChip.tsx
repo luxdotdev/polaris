@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Keyboard, Pressable, StyleSheet, Text } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import type { PermissionOption } from "../newSession/model.ts";
-import { InstrumentSheet, SheetHeader, Well } from "../sheet";
+import { FormSheet, SheetHeader, Well } from "../sheet";
 import { useTheme } from "../theme";
 import { CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { Chevron } from "./ControlRow.tsx";
@@ -63,7 +63,7 @@ export const PermissionChip = ({ mode, options, onPick }: PermissionChipProps) =
         </Text>
         <Chevron colour={colours.textFaint} />
       </Pressable>
-      <InstrumentSheet open={open} onClose={close} detents={["medium"]}>
+      <FormSheet open={open} onClose={close} detents={["medium"]}>
         <SheetHeader title="Permissions" onClose={close} />
         <Well style={styles.well}>
           {options.map((option) => (
@@ -79,7 +79,7 @@ export const PermissionChip = ({ mode, options, onPick }: PermissionChipProps) =
             />
           ))}
         </Well>
-      </InstrumentSheet>
+      </FormSheet>
     </>
   );
 };

@@ -9,16 +9,18 @@ export interface KeyboardFrame {
 
 const HIDDEN: KeyboardFrame = { height: 0, duration: 250 };
 
+/** A keyboard already up sends no show event: start from where it is. */
+const current = (): KeyboardFrame => {
+  const up = Keyboard.metrics();
+
+  return up == null ? HIDDEN : { height: up.height, duration: 0 };
+};
+
+/** Follows the keyboard throughout, so `active` turning on reads where it is now. */
 export const useKeyboard = (active: boolean): KeyboardFrame => {
-  const [frame, setFrame] = useState<KeyboardFrame>(HIDDEN);
+  const [frame, setFrame] = useState<KeyboardFrame>(current);
 
   useEffect(() => {
-    if (!active) return;
-    // A keyboard already up when the sheet opens sends no show event: start from where it is.
-    const up = Keyboard.metrics();
-
-    setFrame(up == null ? HIDDEN : { height: up.height, duration: 0 });
-
     const ios = Platform.OS === "ios";
 
     const shown = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (event) =>
@@ -33,7 +35,7 @@ export const useKeyboard = (active: boolean): KeyboardFrame => {
       shown.remove();
       hidden.remove();
     };
-  }, [active]);
+  }, []);
 
   return active ? frame : HIDDEN;
 };

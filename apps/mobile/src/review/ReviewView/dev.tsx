@@ -16,7 +16,6 @@ import { useEffect, useState } from "react";
 import { Platform, Settings } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { SheetHost } from "../../sheet/index.tsx";
 import { ThemeName, ThemeProvider, useTheme } from "../../theme/index.ts";
 import type { DiffFileInput } from "../diffRows.ts";
 import { parsePatch } from "../patch.ts";
@@ -301,9 +300,7 @@ export const reviewPreviewRoot = (): (() => React.JSX.Element) | null => {
     <GestureHandlerRootView style={ROOT}>
       <SafeAreaProvider>
         <ThemeProvider>
-          <SheetHost>
-            <Preview />
-          </SheetHost>
+          <Preview />
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -3,7 +3,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useState } from "react";
 import { ScrollView, Text } from "react-native";
 import type { FollowedHostState } from "../../home/feed/useFollowedHosts.ts";
-import { InstrumentSheet, SheetHeader, Well } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader, Well } from "../../sheet/index.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { devLastReport, useDevTelemetry } from "./dev.ts";
@@ -73,7 +73,7 @@ export const LastReportSheet = ({
   const open = report !== null && name !== null;
 
   return (
-    <InstrumentSheet open={open} onClose={onClose}>
+    <FormSheet open={open} onClose={onClose}>
       {open ? (
         <>
           <SheetHeader
@@ -101,7 +101,7 @@ export const LastReportSheet = ({
           ) : null}
         </>
       ) : null}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

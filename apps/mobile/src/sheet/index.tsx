@@ -1,8 +1,8 @@
 /**
- * Instrument sheets (DESIGN.md, Mobile chrome redesign; Paper MX-H): bottom sheets with detents,
- * drawn above every screen by the `SheetHost` at the app's root.
+ * Sheets (ADR 0145): native form sheets with detents and the system grabber, presented by the
+ * router's `sheet/[id]` route, and the parts they are composed from (Paper MX-H).
  */
-export { InstrumentSheet, SheetHost, type InstrumentSheetProps } from "./host.tsx";
+export { FormSheet, type FormSheetProps } from "./FormSheet.tsx";
 
 export { type Detent } from "./detents.ts";
 

@@ -8,7 +8,7 @@ import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { haptics } from "../motion/index.ts";
-import { InstrumentSheet } from "../sheet/index.tsx";
+import { FormSheet } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type ClaimCheck, type ClaimDetail, claimDetail, claimStep } from "./claimSheet.ts";
@@ -413,7 +413,7 @@ export const ClaimSheet = ({
   const fit = height + SHEET_CHROME + Math.max(insets.bottom, 16);
 
   return (
-    <InstrumentSheet open={open && detail !== null} onClose={onClose} detents={[fit, "large"]}>
+    <FormSheet open={open && detail !== null} onClose={onClose} detents={[fit, "large"]}>
       {detail === null ? null : (
         <View
           style={styles.body}
@@ -442,7 +442,7 @@ export const ClaimSheet = ({
           />
         </View>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

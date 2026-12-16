@@ -8,7 +8,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { claimChoices, taskKey, useKept } from "../../duo/kept.ts";
-import { InstrumentSheet, SheetHeader } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../../sheet/index.tsx";
 import { StarChart, StarLegend } from "../../starChart/index.ts";
 import { themedStyles } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
@@ -124,7 +124,7 @@ export const TasksSheet = ({
   const styles = useStyles();
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={TASKS_SHEET_DETENTS}>
+    <FormSheet open={open} onClose={onClose} detents={TASKS_SHEET_DETENTS}>
       <SheetHeader title={view.name} onClose={onClose} />
       <Pressable
         onPress={onOpenStats}
@@ -144,7 +144,7 @@ export const TasksSheet = ({
         onToggleGroup={onToggleGroup}
         onPressTask={onPressTask}
       />
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

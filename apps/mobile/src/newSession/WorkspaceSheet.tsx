@@ -7,7 +7,7 @@ import { Match } from "effect";
 import { useEffect } from "react";
 import { Keyboard, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { StateDot, stateLineColour } from "../hosts/StateDot.tsx";
-import { InstrumentSheet, SheetHeader, Well } from "../sheet";
+import { FormSheet, SheetHeader, Well } from "../sheet";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { displayPath, type RecentChip, type SheetHost, type Target } from "./model.ts";
@@ -169,7 +169,7 @@ export const WorkspaceSheet = ({
   }, [open]);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={["large"]}>
+    <FormSheet open={open} onClose={onClose} detents={["large"]}>
       <SheetHeader title="Workspace" onClose={onClose} />
       <RecentGroup
         recents={recents}
@@ -213,7 +213,7 @@ export const WorkspaceSheet = ({
           />
         </Well>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

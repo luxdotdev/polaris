@@ -9,7 +9,7 @@ import {
   useSegments,
 } from "expo-router";
 import { useMemo, useState } from "react";
-import { type HomeTab, routeKey, routeOfFocus, tabOfFocus } from "./href.ts";
+import { focusOf, type HomeTab, routeOfFocus, tabOfFocus } from "./href.ts";
 import { type Moves, type ScreenMoves, movesOver, screenMoves } from "./moves.ts";
 import type { Route } from "./route.ts";
 
@@ -38,12 +38,18 @@ export const openLaunchRoute = moves.launch;
 export const useNavigation = (): Navigation => {
   const segments = useSegments();
   const params = useGlobalSearchParams();
-  const focused = routeOfFocus(segments, params);
-  const tab = tabOfFocus(segments);
-  // Kept while its path is the same: the router hands out new segments and params each render.
-  const [top, setTop] = useState(focused);
 
-  if (routeKey(top) !== routeKey(focused)) setTop(focused);
+  // Kept while its path is the same: the router hands out new segments and params each render.
+  const [focus, setFocus] = useState(() => ({
+    top: routeOfFocus(segments, params),
+    tab: tabOfFocus(segments),
+  }));
+
+  const next = focusOf(focus, segments, params);
+
+  if (next !== focus) setFocus(next);
+
+  const { top, tab } = next;
 
   return useMemo(
     () => ({

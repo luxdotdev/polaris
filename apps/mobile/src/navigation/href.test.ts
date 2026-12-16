@@ -3,6 +3,7 @@ import { arrangementOf } from "../duo/arrangement.ts";
 import type { Posture } from "../duo/posture.ts";
 import { Schema } from "effect";
 import {
+  focusOf,
   hrefOf,
   LaunchRoute,
   launchHrefs,
@@ -140,6 +141,21 @@ describe("DuoShell arranges by the router's focused route", () => {
     expect(kindOn(halfFolded, ...thread)).toBe("laptop");
     expect(kindOn(halfFolded, ["(tabs)", "(sessions)"])).toBe("monitor");
     expect(kindOn(halfFolded, ["new-session"])).toBe("single");
+  });
+
+  test("a sheet over a thread keeps the thread in front, and its Output beside it", () => {
+    const start = { top: routeOfFocus(...thread), tab: tabOfFocus(thread[0]) };
+    const under = focusOf(start, ["sheet", "[id]"], { id: "s1", generation: "1" });
+
+    expect(arrangementOf(unfolded, under.top).kind).toBe("output");
+    expect(under.tab).toBe("sessions");
+  });
+
+  test("a sheet over the Settings tab keeps Settings; leaving it moves the focus on", () => {
+    const settings = { top: { screen: "tabs" } as const, tab: "settings" as const };
+
+    expect(focusOf(settings, ["sheet", "[id]"], { id: "s1" }).tab).toBe("settings");
+    expect(focusOf(settings, ["link"], {}).top).toEqual({ screen: "link" });
   });
 });
 

@@ -29,7 +29,7 @@ void mock.module("react-native", () => ({
 
 void mock.module("../hosts/StateDot.tsx", () => ({ StateDot: Stub, stateLineColour: () => "" }));
 
-void mock.module("../sheet", () => ({ InstrumentSheet: Stub, SheetHeader: Stub, Well: Stub }));
+void mock.module("../sheet", () => ({ FormSheet: Stub, SheetHeader: Stub, Well: Stub }));
 
 void mock.module("../theme/index.ts", () => ({
   themedStyles:

@@ -10,7 +10,7 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { maxHeight } from "../../sheet/detents.ts";
-import { InstrumentSheet } from "../../sheet/index.tsx";
+import { FormSheet } from "../../sheet/index.tsx";
 import {
   ACCESSIBILITY_SCALE,
   CHROME_TEXT_SCALE,
@@ -171,7 +171,7 @@ export const CriticalConfirmation = (props: CriticalConfirmationProps) => {
   if (props.confirming !== null && props.confirming !== shown) setShown(props.confirming);
 
   return (
-    <InstrumentSheet
+    <FormSheet
       open={props.confirming !== null}
       onClose={props.dismiss}
       detents={[height + SHEET_CHROME + bottom]}
@@ -182,7 +182,7 @@ export const CriticalConfirmation = (props: CriticalConfirmationProps) => {
       >
         <Content {...props} criticals={props.confirming ?? shown} />
       </View>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

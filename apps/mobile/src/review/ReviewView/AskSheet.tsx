@@ -10,7 +10,7 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { Markdown } from "../../markdown/index.ts";
 import { haptics } from "../../motion/index.ts";
-import { InstrumentSheet, SheetHeader, StatusFooter } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader, StatusFooter } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../../theme/textScale.ts";
 import { findingMeta, VERDICT_REASONS } from "../copy.ts";
@@ -199,7 +199,7 @@ export const AskSheet = (props: AskSheetProps) => {
   const { finding } = props;
 
   return (
-    <InstrumentSheet open={finding !== null} onClose={props.onClose} detents={["large"]}>
+    <FormSheet open={finding !== null} onClose={props.onClose} detents={["large"]}>
       <SheetHeader
         title="Ask the reviewer"
         subtitle={props.caption}
@@ -219,7 +219,7 @@ export const AskSheet = (props: AskSheetProps) => {
           <Composer {...props} finding={finding} />
         </StatusFooter>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
