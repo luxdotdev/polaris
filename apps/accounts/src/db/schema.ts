@@ -5,6 +5,8 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
+  uuid,
   text,
   timestamp,
   uniqueIndex,
@@ -26,6 +28,7 @@ export const user = pgTable(
     githubId: text("github_id").notNull(),
     primaryEmail: text("primary_email").notNull(),
     commitEmail: text("commit_email"),
+    hasBoundHost: boolean("has_bound_host").notNull().default(false),
   },
   (t) => [
     uniqueIndex("user_login_lower_idx").on(sql`lower(${t.login})`),
@@ -43,6 +46,8 @@ export const session = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
+    clientKind: text("client_kind"),
+    deviceName: text("device_name"),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -188,7 +193,7 @@ const signInId = () =>
 export const webHost = pgTable(
   "web_host",
   {
-    hostId: text("host_id").primaryKey(),
+    hostId: text("host_id").notNull(),
     userId: owner(),
     name: text("name").notNull(),
     relayUrl: text("relay_url").notNull(),
@@ -200,7 +205,7 @@ export const webHost = pgTable(
     lastSeenAt: at("last_seen_at"),
     capabilityHash: text("capability_hash").notNull().unique(),
   },
-  (t) => [index("web_host_user_idx").on(t.userId)]
+  (t) => [primaryKey({ columns: [t.userId, t.hostId] })]
 );
 
 export const webPasskey = pgTable(
@@ -224,6 +229,7 @@ export const webBrowser = pgTable(
     id: text("id").primaryKey(),
     userId: owner(),
     sessionId: signInId(),
+    passkeyId: text("passkey_id"),
     noiseKey: text("noise_key").notNull(),
     relayAddress: text("relay_address").notNull(),
     deviceName: text("device_name").notNull(),
@@ -248,6 +254,7 @@ export const webChallenge = pgTable(
     passkeyId: text("passkey_id"),
     expiresAt: at("expires_at").notNull(),
     continuation: text("continuation"),
+    target: text("target"),
   },
   (t) => [
     index("web_challenge_session_idx").on(t.sessionId),
@@ -255,7 +262,7 @@ export const webChallenge = pgTable(
   ]
 );
 
-/** Grants are keyed by digest. A spent refresh grant holds its encrypted successor for the retry window. */
+/** Grants are keyed by digest. Rotation changes the digest, not the family. */
 export const webGrant = pgTable(
   "web_grant",
   {
@@ -267,13 +274,28 @@ export const webGrant = pgTable(
     state: text("state").notNull(),
     challenge: text("challenge").notNull(),
     scope: text("scope").notNull(),
+    familyId: uuid("family_id").notNull().defaultRandom().unique(),
     replay: text("replay"),
+    previousHash: text("previous_hash"),
     nonce: text("nonce"),
-    passkeyId: text("passkey_id"),
+    passkeyId: text("passkey_id").references(() => webPasskey.id, { onDelete: "cascade" }),
     authTime: integer("auth_time").notNull(),
   },
   (t) => [
     index("web_grant_session_idx").on(t.sessionId),
     index("web_grant_expiry_idx").on(t.expiresAt),
   ]
+);
+
+/** Retain spent digests until the family ends; only the latest successor may be retried. */
+export const webSpentRefresh = pgTable(
+  "web_spent_refresh",
+  {
+    hash: text("hash").primaryKey(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => webGrant.familyId, { onDelete: "cascade" }),
+    retryUntil: at("retry_until").notNull(),
+  },
+  (t) => [index("web_spent_refresh_family_idx").on(t.familyId)]
 );

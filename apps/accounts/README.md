@@ -268,8 +268,8 @@ The Account Server grows into an OpenID Connect provider with a hosted portal, A
 still never on the data path: a browser reaches a Host over the relay, end to end encrypted,
 and the Host verifies everything it is shown against the JWKS above.
 
-Errors added here: `PasskeyRequired` 403, `HostNotFound` 404, `BrowserNotFound` 404,
-`InvalidRegistration` 400, `HostLimit` 409, `BrowserLimit` 409.
+Errors added here: `PasskeyRequired` 403, `LastPasskeyRequired` 403, `HostNotFound` 404,
+`BrowserNotFound` 404, `InvalidRegistration` 400, `HostLimit` 409, `BrowserLimit` 409.
 
 #### OIDC provider
 
@@ -308,7 +308,9 @@ Errors added here: `PasskeyRequired` 403, `HostNotFound` 404, `BrowserNotFound` 
   and no Host admits it (it has no `cnf`).
 - **Refresh token.** Opaque, 30 days, rotated on every use, as for Remote Agents. The Web App's
   route handlers keep it in an `httpOnly`, `Secure`, `SameSite=Strict` cookie on the Web App's
-  origin; the page never sees it (ADR 0149).
+  origin; the page never sees it (ADR 0149). A retry within 30 seconds returns the same
+  successor only while that successor is current. Any other reuse of a spent token revokes
+  that entire refresh family, not other authorizations under the same sign-in.
 - **Signing out.** `end_session_endpoint` with the ID token as `id_token_hint` ends that
   sign-in: its refresh token dies and every browser key registered under it is revoked (below).
 
@@ -325,15 +327,15 @@ Errors added here: `PasskeyRequired` 403, `HostNotFound` 404, `BrowserNotFound` 
   passkey on the Account the person is sent to Account Settings to add one first.
 - GitHub sign-in alone never yields `amr: ["passkey"]`, and so never a Web App statement.
 - **Adding and removing passkeys** (Account Settings, `{iss}/account`).
-  - The first passkey may be added on a GitHub sign-in alone, and only while no Host is bound
-    to the Account.
-  - Whenever the Account already has a passkey, adding another needs an assertion from an
-    existing one, Host bound or not.
-  - Removing the last passkey revokes every browser key; the bound Hosts stay listed but admit
-    nobody until a passkey exists again.
-  - **Lost every passkey.** With a Host bound there is no way to add one here. Recovery is per
-    Host: turn Web App access off on each bound Host from a Desktop App, add a passkey, and
-    bind again.
+  - GitHub sign-in alone allows a first passkey only if the Account has **never** had a bound
+    Host. Removing the last Host does not reset that history.
+  - Adding another passkey or removing one needs an assertion from an existing passkey.
+    Removing a passkey revokes the browser keys last registered with it and the authorization
+    codes and refresh grants issued with it. Removing the last passkey revokes all browser keys.
+  - Once a Host has been bound, removing the last passkey is refused (403 `LastPasskeyRequired`).
+    Add a replacement first.
+  - **Lost every passkey (recovery pending decision).** An Account that has ever had a bound
+    Host cannot enroll a new passkey on its own without an existing passkey.
   - **Every passkey added or removed is announced on the bound Hosts**, the same way a new
     browser is: each Host learns the Account's passkeys from its long-poll (below) and shows
     the change in the Desktop App and the Mobile App until someone acknowledges it
@@ -418,7 +420,7 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
 | `POST /v1/hosts` | Bearer (session) | `{registration, key, sig}` | `{hostId, hostCapability}` |
 | `PUT /v1/hosts/{hostId}` | Capability | `{registration, key, sig}` | 204 |
 | `GET /v1/hosts/{hostId}/browsers` | Capability | `?wait=` seconds | `{browsers: [{relayAddress, noiseKey, deviceName}], passkeys: [{passkeyId, name, createdAt}]}` |
-| `DELETE /v1/hosts/{hostId}` | Bearer (session) or Capability | | 204 |
+| `DELETE /v1/hosts/{hostId}` | Browser session with passkey step-up or Capability | | 204 |
 
 - **The registration** (`SignedWebAppHostRegistration`). `registration` is the JSON text of
   `{v: 1, hostId, name, relayUrl, relayAddress, noiseKey, issuer, personId, protocolVersion,
@@ -430,8 +432,9 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
   above. So a session alone can't list a Host whose key it doesn't hold. It proves nothing about
   `noiseKey`: a Host that lies about its own key only makes itself unreachable.
 - Binding needs a passkey on the Account (403 `PasskeyRequired` otherwise) and at most 16 Hosts
-  a person (`HostLimit`). Posting a `hostId` the person already bound replaces it and its
-  capability; another person's `hostId` is `InvalidRegistration`.
+  a person (`HostLimit`). Host IDs are unique per person. A second `POST` for a bound ID is
+  refused (`InvalidRegistration`); only `PUT` with the capability and original signing key can
+  update that binding.
 - **The host capability** works as a Share's does: returned once, kept as a SHA-256, sent as
   `Authorization: Capability <hostCapability>`, good for this Host's rows only until `DELETE`.
   `PUT` re-registers after a rename, a relay change or an Upgrade, signed the same way.
@@ -442,8 +445,10 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
   without the 5-minute rollover (it carries no statements). A Host asks only while the route is
   on and never while it is off. This is the control path only: frames never pass through this
   server.
-- `DELETE` removes the Host from `GET /v1/hosts` and kills its capability. The Host itself is
-  what stops admitting browsers, at once, when the route is turned off there.
+- `DELETE` removes the Host from the server list and invalidates its capability. Removing it
+  with a browser session requires a passkey step-up for that Host. The Host may also remove
+  its own listing with its capability. Neither request turns off access on the Host: turn off
+  Web App access in the Desktop App to stop the Host admitting browsers at once.
 
 #### Revocation
 
@@ -460,8 +465,8 @@ into a Host: the 15-minute tail is the statement's lifetime, and nothing shorten
 Host's own device list.
 
 Account Settings (`{iss}/account`, a signed-in browser) is these lists as pages: passkeys,
-browsers and other devices with Revoke, bound Hosts with Remove, and active sign-ins with Sign
-out. `GET /v1/web-app/browsers` gives `[{browserId, deviceName, createdAt, lastStatementAt,
+browsers and other devices with Revoke, bound Hosts with directions to the Desktop App, and
+active sign-ins with Sign out. `GET /v1/web-app/browsers` gives `[{browserId, deviceName, createdAt, lastStatementAt,
 current}]` and `DELETE /v1/web-app/browsers/{browserId}` revokes one, both with a session.
 
 #### Account Settings API
@@ -469,17 +474,20 @@ current}]` and `DELETE /v1/web-app/browsers/{browserId}` revokes one, both with 
 These routes use the signed-in browser's Account Server cookie, not an access token. Mutations
 also require `Origin` equal to the issuer. `GET /account/sign-in` starts GitHub sign-in.
 
-- `GET /v1/account` returns `{personId, login, name, avatarUrl, passkeys, hosts, browsers, signIns}`.
+- `GET /v1/account` returns `{personId, login, name, avatarUrl, hasBoundHost, passkeys, hosts, browsers, signIns}`.
+  `hasBoundHost` records whether any Host has ever been bound, not just the current list.
   Passkeys include `lastUsedAt` (nullable); sign-ins include `id`, `kind`, `deviceName`, `method`,
   `createdAt`, `updatedAt` and `current`, never a session token. `DELETE /v1/account/sign-ins/{id}`
-  ends one; `POST /v1/account/sign-ins/sign-out-others` ends all but this one.
+  ends one (204 even if already gone); `POST /v1/account/sign-ins/sign-out-others` ends all but this one.
 - Under `/v1/account/passkeys`, `POST /register-options` and `POST /assert-options` return WebAuthn
   creation and request options. Send the resulting credential as JSON to `POST /register
   {response, name}` or `POST /assert {response}`. `DELETE /{passkeyId}` removes a credential.
 - The passkey step of authorization redirects to `/account?continue=…`. Pass that value to
   `POST /assert-options {continue}`; the assertion then answers `{redirect}` to finish sign-in.
-  Without it, the assertion instead approves one more enrollment in this sign-in. Challenges
-  are single-use and expire after five minutes.
+  To remove a passkey or a Host listing, send `{removePasskey: passkeyId}` or `{removeHost: hostId}`
+  instead. A successful assertion allows one matching `DELETE` in the same sign-in for five minutes.
+  With `{}`, the assertion instead approves one more enrollment. Challenges are single-use and
+  expire after five minutes.
 
 ## Running it
 

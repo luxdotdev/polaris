@@ -8,7 +8,7 @@ import {
 import { and, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import { Option, Schema } from "effect";
 import type { Database } from "../db/index.ts";
-import { session, user, webBrowser, webChallenge, webHost, webPasskey } from "../db/schema.ts";
+import { session, user, webBrowser, webChallenge, webPasskey } from "../db/schema.ts";
 import { finishStepUp } from "./authorize.ts";
 import { error, lockPerson, sessionOf, type WebContext } from "./context.ts";
 
@@ -64,13 +64,25 @@ const readAssertion = Schema.decodeUnknownOption(
   )
 );
 
-const readOptions = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      continue: Schema.optionalKey(encoded.check(Schema.isMaxLength(512))),
-    })
-  )
-);
+const Options = Schema.Struct({
+  continue: Schema.optionalKey(encoded.check(Schema.isMaxLength(512))),
+  removePasskey: Schema.optionalKey(encoded.check(Schema.isMaxLength(128))),
+  removeHost: Schema.optionalKey(
+    Schema.NonEmptyString.check(Schema.isMaxLength(1024), Schema.isPattern(/^[^\0]+$/))
+  ),
+});
+
+const readOptions = Schema.decodeUnknownOption(Schema.fromJsonString(Options));
+
+const purposeOf = (input: typeof Options.Type) => {
+  if (input.continue) return "step-up";
+
+  if (input.removeHost) return "remove-host";
+
+  if (input.removePasskey) return "remove-passkey";
+
+  return "assert-add";
+};
 
 const readClient = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -107,7 +119,11 @@ export async function listPasskeys(db: Database, userId: string, details = false
 }
 
 // Serialize with Host binding and browser registration, and don't let sign-out race the write.
-const withPerson = (ctx: WebContext, person: Person, run: (tx: Transaction) => Promise<Response>) =>
+export const withPerson = (
+  ctx: WebContext,
+  person: Person,
+  run: (tx: Transaction) => Promise<Response>
+) =>
   ctx.db.transaction(async (tx) => {
     const { userId, sessionId } = person;
     await lockPerson(tx, userId);
@@ -144,16 +160,19 @@ const canRegister = async (
 
   if (keys.length > 0) return false;
 
-  const [host] = await tx
-    .select({ id: webHost.hostId })
-    .from(webHost)
-    .where(eq(webHost.userId, userId))
-    .limit(1);
-
-  return !host;
+  return !(await everBound(tx, userId));
 };
 
-const options = (ctx: WebContext, person: Person, register: boolean, continuation?: string) =>
+const everBound = async (tx: Transaction, userId: string) => {
+  const [person] = await tx
+    .select({ bound: user.hasBoundHost })
+    .from(user)
+    .where(eq(user.id, userId));
+
+  return person?.bound !== false;
+};
+
+const options = (ctx: WebContext, person: Person, register: boolean, input: typeof Options.Type) =>
   withPerson(ctx, person, async (tx) => {
     const { userId, sessionId } = person;
     const rpID = new URL(ctx.config.origin).hostname;
@@ -174,8 +193,9 @@ const options = (ctx: WebContext, person: Person, register: boolean, continuatio
         id: result.challenge,
         challenge: result.challenge,
         sessionId,
-        purpose: continuation ? "step-up" : "assert-add",
-        continuation,
+        purpose: purposeOf(input),
+        continuation: input.continue,
+        target: input.removeHost ?? input.removePasskey,
         expiresAt: expiresAt(),
       });
 
@@ -322,6 +342,8 @@ const assertPasskey = async (ctx: WebContext, person: Person, body: string) => {
   const pending = await takeChallenge(ctx, person, response.response.clientDataJSON, [
     "step-up",
     "assert-add",
+    "remove-passkey",
+    "remove-host",
   ]);
 
   if (!pending) return invalid();
@@ -352,7 +374,7 @@ const assertPasskey = async (ctx: WebContext, person: Person, body: string) => {
 
   const { row } = pending;
 
-  const recorded = await withPerson(ctx, person, async (tx) => {
+  return withPerson(ctx, person, async (tx) => {
     if (row.expiresAt <= new Date()) return invalid();
 
     // A concurrent use must not roll the counter back. Synced credentials can always report zero.
@@ -364,28 +386,71 @@ const assertPasskey = async (ctx: WebContext, person: Person, body: string) => {
 
     if (!updated) return invalid();
 
-    if (row.purpose === "assert-add") {
-      const approval = { challenge: row.challenge, passkeyId: key.id, expiresAt: expiresAt() };
-      await tx
-        .insert(webChallenge)
-        .values({ id: approvalId(sessionId), sessionId, purpose: "approved", ...approval })
-        .onConflictDoUpdate({ target: webChallenge.id, set: approval });
+    if (row.purpose === "step-up") {
+      if (!row.continuation) return invalid();
+
+      return finishStepUp(tx, sessionId, row.continuation, key.id);
     }
+
+    const adding = row.purpose === "assert-add";
+
+    const approval = {
+      purpose: adding ? "approved" : `approved:${row.purpose}`,
+      target: row.target,
+      challenge: row.challenge,
+      passkeyId: key.id,
+      expiresAt: expiresAt(),
+    };
+
+    await tx
+      .insert(webChallenge)
+      .values({
+        id: adding ? approvalId(sessionId) : `remove:${sessionId}`,
+        sessionId,
+        ...approval,
+      })
+      .onConflictDoUpdate({ target: webChallenge.id, set: approval });
 
     return Response.json({}, noStore);
   });
+};
 
-  if (!recorded.ok || row.purpose !== "step-up") return recorded;
+export const takeRemovalApproval = async (
+  tx: Transaction,
+  person: Person,
+  purpose: "remove-host" | "remove-passkey",
+  target: string
+) => {
+  const [approval] = await tx
+    .delete(webChallenge)
+    .where(
+      and(
+        eq(webChallenge.id, `remove:${person.sessionId}`),
+        eq(webChallenge.sessionId, person.sessionId),
+        eq(webChallenge.purpose, `approved:${purpose}`),
+        eq(webChallenge.target, target),
+        gt(webChallenge.expiresAt, new Date())
+      )
+    )
+    .returning({ passkeyId: webChallenge.passkeyId });
 
-  if (!row.continuation) return invalid();
+  if (!approval?.passkeyId) return undefined;
+  const keys = await credentials(tx, person.userId);
 
-  return finishStepUp(ctx, sessionId, row.continuation, key.id);
+  return keys.some((k) => k.passkeyId === approval.passkeyId) ? keys : undefined;
 };
 
 const remove = async (ctx: WebContext, person: Person, id: string) => {
   const { userId } = person;
 
   const result = await withPerson(ctx, person, async (tx) => {
+    const keys = await takeRemovalApproval(tx, person, "remove-passkey", id);
+
+    if (!keys) return required();
+
+    if (keys.length === 1 && keys[0]?.passkeyId === id && (await everBound(tx, userId)))
+      return error("LastPasskeyRequired", 403);
+
     const [removed] = await tx
       .delete(webPasskey)
       .where(and(eq(webPasskey.id, id), eq(webPasskey.userId, userId)))
@@ -397,18 +462,16 @@ const remove = async (ctx: WebContext, person: Person, id: string) => {
       .delete(webChallenge)
       .where(and(eq(webChallenge.passkeyId, id), eq(webChallenge.purpose, "approved")));
 
-    const [remaining] = await tx
-      .select({ id: webPasskey.id })
-      .from(webPasskey)
-      .where(eq(webPasskey.userId, userId))
-      .limit(1);
-
-    if (!remaining) {
-      await tx
-        .update(webBrowser)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(webBrowser.userId, userId), isNull(webBrowser.revokedAt)));
-    }
+    await tx
+      .update(webBrowser)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(webBrowser.userId, userId),
+          isNull(webBrowser.revokedAt),
+          keys.length === 1 ? undefined : eq(webBrowser.passkeyId, id)
+        )
+      );
 
     return new Response(null, { status: 204 });
   });
@@ -440,9 +503,9 @@ export async function passkeys(ctx: WebContext, request: Request): Promise<Respo
       const input = Option.getOrUndefined(readOptions(body || "{}", { onExcessProperty: "error" }));
       const creating = action === "register-options";
 
-      if (!input || (creating && input.continue)) return invalid();
+      if (!input || Object.keys(input).length > (creating ? 0 : 1)) return invalid();
 
-      return options(ctx, person, creating, input.continue);
+      return options(ctx, person, creating, input);
     }
 
     case "register":

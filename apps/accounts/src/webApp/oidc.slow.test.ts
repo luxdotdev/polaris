@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Schema } from "effect";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { webSpentRefresh } from "../db/schema.ts";
 import { challengeOf } from "../signIn/index.ts";
 import {
   type Accounts,
@@ -12,7 +14,9 @@ import {
   TEST_WEB_SECRET,
 } from "../testing/harness.ts";
 import { postgresSuite } from "../testing/postgresTests.ts";
+import { digest } from "./context.ts";
 import { fakeAuthenticator } from "./fakeAuthenticator.ts";
+import { passkeyBrowser } from "./testing.ts";
 import { sign } from "./tokens.ts";
 
 const { beforeAll, afterAll, test } = postgresSuite();
@@ -386,7 +390,10 @@ test("revocation and signing out elsewhere end only the selected person's grants
   expect(
     (await accounts.call("DELETE", path, { headers: { cookie: other.jar.header(), origin } }))
       .status
-  ).toBe(404);
+  ).toBe(204);
+  expect((await accounts.call("GET", "/v1/hosts", { token: tokens.access_token })).status).toBe(
+    200
+  );
   expect(
     (
       await accounts.call("DELETE", path, {
@@ -400,7 +407,9 @@ test("revocation and signing out elsewhere end only the selected person's grants
   expect((await refresh(tokens.refresh_token)).status).toBe(400);
   const another = await accounts.signIn(person);
   const headers = { cookie: another.jar.header(), origin };
-  expect((await accounts.call("DELETE", path, { headers })).status).toBe(204);
+
+  for (let tab = 0; tab < 2; tab++)
+    expect((await accounts.call("DELETE", path, { headers })).status).toBe(204);
   expect((await accounts.call("GET", "/v1/hosts", { token: tokens.access_token })).status).toBe(
     401
   );
@@ -432,4 +441,129 @@ test("only a logout hint may outlive its token, for the same active sign-in", as
   const idToken = await sign(accounts.auth, "JWT", { ...claims, aud: app });
   expect((await form(metadata.end_session_endpoint, { id_token_hint: idToken })).status).toBe(204);
   expect((await refresh(tokens.refresh_token)).status).toBe(400);
+});
+
+test("Settings distinguishes both native code exchanges from their GitHub browsers", async () => {
+  const user = { ...person, id: 950, login: "neptune" };
+  const desktop = await accounts.signIn(user);
+
+  const mobile = await accounts.authorize(
+    user,
+    new CookieJar(),
+    randomNoiseKey(),
+    "polaris://signed-in"
+  );
+
+  expect((await accounts.exchange(mobile.code, mobile.verifier)).status).toBe(200);
+
+  const summary = await accounts.call("GET", "/v1/account", {
+    headers: { cookie: desktop.jar.header() },
+  });
+
+  const { signIns } = await readJson(
+    summary,
+    Schema.Struct({
+      signIns: Schema.Array(
+        Schema.Struct({
+          kind: Schema.String,
+          deviceName: Schema.NullOr(Schema.String),
+          current: Schema.Boolean,
+        })
+      ),
+    })
+  );
+
+  expect(signIns).toHaveLength(4);
+  expect(signIns).toContainEqual({
+    kind: "desktop",
+    deviceName: "Polaris Desktop App",
+    current: false,
+  });
+  expect(signIns).toContainEqual({
+    kind: "mobile",
+    deviceName: "Polaris Mobile App",
+    current: false,
+  });
+  expect(signIns.filter((row) => row.kind === "browser").map((row) => row.deviceName)).toEqual([
+    null,
+    null,
+  ]);
+});
+
+test("replaying an ancestor after its successor was spent ends only that refresh family", async () => {
+  const jar = new CookieJar();
+
+  const issue = async () => {
+    const { url, verifier } = await begin(jar);
+
+    return readJson(await exchange(codeOf(url), verifier), Tokens);
+  };
+
+  const first = await issue();
+  const independent = await issue();
+  const second = await readJson(await refresh(first.refresh_token), Tokens);
+  const third = await readJson(await refresh(second.refresh_token), Tokens);
+  expect((await refresh(first.refresh_token)).status).toBe(400);
+  expect((await refresh(third.refresh_token)).status).toBe(400);
+  expect((await refresh(independent.refresh_token)).status).toBe(200);
+});
+
+test("after the grace window a replay invalidates the successor even after authorization cleanup", async () => {
+  const jar = new CookieJar();
+  const { url, verifier } = await begin(jar);
+  const first = await readJson(await exchange(codeOf(url), verifier), Tokens);
+  const second = await readJson(await refresh(first.refresh_token), Tokens);
+  await accounts.db
+    .update(webSpentRefresh)
+    .set({ retryUntil: new Date(0) })
+    .where(eq(webSpentRefresh.hash, digest(first.refresh_token)));
+  await begin(jar);
+  expect((await refresh(first.refresh_token)).status).toBe(400);
+  expect((await refresh(second.refresh_token)).status).toBe(400);
+});
+
+test("removing a passkey revokes only browsers and grants from its ceremony, including rotations", async () => {
+  const owner = await passkeyBrowser(accounts, 951);
+  const { jar } = owner;
+
+  const enroll = async (key: ReturnType<typeof fakeAuthenticator>) => {
+    const { url, verifier } = await begin(jar, { acr_values: acr });
+
+    const value = Schema.decodeUnknownSync(Schema.NonEmptyString)(
+      new URL(url).searchParams.get("continue")
+    );
+
+    const challenge = await owner.challenge("assert", { continue: value });
+
+    const { redirect } = await readJson(
+      await owner.post("assert", { response: key.assert(challenge) }),
+      Schema.Struct({ redirect: Schema.String })
+    );
+
+    const tokens = await readJson(await exchange(codeOf(redirect), verifier), Tokens);
+    const rotated = await readJson(await refresh(tokens.refresh_token), Tokens);
+    const noiseKey = randomNoiseKey();
+    expect((await registerBrowser(rotated.access_token, noiseKey)).status).toBe(200);
+
+    const renew = () =>
+      accounts.call("POST", "/v1/web-app/statements", {
+        token: rotated.access_token,
+        body: { noiseKey },
+      });
+
+    return { tokens, rotated, renew };
+  };
+
+  const one = await owner.add();
+  await owner.approve(one.key);
+  const two = await owner.add();
+  const a = await enroll(one.key);
+  const b = await enroll(two.key);
+  await owner.approve(two.key, { removePasskey: one.passkeyId });
+  expect((await owner.remove(one.passkeyId)).status).toBe(204);
+  expect((await a.renew()).status).toBe(404);
+  expect((await refresh(a.tokens.refresh_token)).status).toBe(400);
+  expect((await refresh(a.rotated.refresh_token)).status).toBe(400);
+  expect((await b.renew()).status).toBe(200);
+  expect((await refresh(b.rotated.refresh_token)).status).toBe(200);
 });

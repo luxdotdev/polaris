@@ -117,6 +117,7 @@ const register = async (ctx: WebContext, grant: Grant, body: WebAppBrowser) => {
     if (!existing && rows.length >= WEB_APP_MAX_BROWSERS) return error("BrowserLimit", 409);
 
     const fields = {
+      passkeyId,
       deviceName: body.deviceName,
       relayAddress: body.relayAddress,
       authTime,

@@ -118,14 +118,14 @@ export const authorize = async (ctx: WebContext, request: Request, url: URL) => 
 
 /** Only a verified assertion for this exact sign-in can turn a continuation into a code. */
 export const finishStepUp = async (
-  ctx: WebContext,
+  tx: Pick<WebContext["db"], "update">,
   sessionId: string,
   continuation: string,
   passkeyId: string
 ) => {
   const code = opaque();
 
-  const [grant] = await ctx.db
+  const [grant] = await tx
     .update(webGrant)
     .set({
       hash: digest(code),
