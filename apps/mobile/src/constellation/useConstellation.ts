@@ -8,31 +8,24 @@
  */
 import type { DaemonClient } from "@polaris/client/rpc";
 import {
-  type ConstellationEvent,
-  type ConstellationNotification,
   type ConstellationStreamItem,
-  type HarnessKind,
-  ConstellationDigest,
   ConstellationId,
   SessionId,
   SessionStreamItem,
   TurnItem,
-  TaskProjection,
 } from "@polaris/protocol";
-import { Effect, Fiber, Match, Option, Stream } from "effect";
+import { Effect, Fiber, Option, Stream } from "effect";
 import { useEffect, useState } from "react";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { clockOf } from "../thread/rows.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { ConstellationSource } from "./model.ts";
+import { type FeedAction, type LeadSession, initialFeed, reduceFeed } from "./feed/index.ts";
+import type { DigestLedger } from "./feed/ledger.ts";
 
-export interface LeadSession {
-  readonly harness: HarnessKind;
-  readonly model: string | null;
-  readonly state: string;
-  /** The lead's latest message to the user, and when it started. */
-  readonly lastMessage: { readonly text: string; readonly at: string | null } | null;
-}
+export { type LeadSession, withLiveness } from "./feed/index.ts";
+
+export { type DigestLedger, foldLedger, ledgerFrom } from "./feed/ledger.ts";
 
 export type ConstellationFeed =
   | { readonly kind: "connecting" }
@@ -47,93 +40,8 @@ export type ConstellationFeed =
     }
   | { readonly kind: "failed"; readonly message: string };
 
-/** What the digest cards read: every digest, and the titles of the Tasks proposed. */
-export interface DigestLedger {
-  readonly digests: ReadonlyArray<ConstellationDigest>;
-  /** Every notification seen, by id, so a `LeadNotified` can name its items. */
-  readonly notifications: ReadonlyMap<string, ConstellationNotification>;
-  readonly proposals: ReadonlyMap<string, string>;
-}
-
-type SnapshotItem = Extract<ConstellationStreamItem, { readonly _tag: "Snapshot" }>;
-
-/** The ledger exactly as a Snapshot has it. */
-export const ledgerFrom = (
-  snapshot: Pick<SnapshotItem, "digests" | "constellation" | "proposals">
-): DigestLedger => ({
-  digests: snapshot.digests,
-  notifications: new Map(
-    [
-      ...snapshot.digests.flatMap((d) => d.items),
-      ...snapshot.constellation.pendingNotifications,
-    ].map((n) => [n.id, n] as const)
-  ),
-  proposals: new Map(snapshot.proposals.map((p) => [p.proposalId, p.task.title] as const)),
-});
-
-/** One event on the ledger, at the time its envelope says it happened. */
-export const foldLedger = (
-  ledger: DigestLedger,
-  event: ConstellationEvent,
-  at: string
-): DigestLedger =>
-  Match.value(event).pipe(
-    Match.tag("NotificationQueued", ({ notification }) => ({
-      ...ledger,
-      notifications: new Map(ledger.notifications).set(notification.id, notification),
-    })),
-    Match.tag("TaskProposed", ({ proposalId, task }) => ({
-      ...ledger,
-      proposals: new Map(ledger.proposals).set(proposalId, task.title),
-    })),
-    Match.tag("LeadNotified", ({ items, turnId, leadSessionId, revision, steered }) => ({
-      ...ledger,
-      digests: [
-        ...ledger.digests,
-        new ConstellationDigest({
-          turnId,
-          leadSessionId,
-          revision,
-          at,
-          steered,
-          items: items.flatMap((id) => {
-            const n = ledger.notifications.get(id);
-
-            return n === undefined ? [] : [n];
-          }),
-        }),
-      ],
-    })),
-    Match.orElse(() => ledger)
-  );
-
-const EMPTY_LEDGER: DigestLedger = { digests: [], notifications: new Map(), proposals: new Map() };
-
 /** Events arrive in bursts (a claim, then its digest): one re-read per burst. */
 const REFRESH_MS = 150;
-
-export const withLiveness = (
-  source: ConstellationSource,
-  attemptId: string,
-  patch: Partial<Pick<TaskProjection, "liveness" | "branchFetched">>
-): ConstellationSource => ({
-  ...source,
-  projections: source.projections.map((p) =>
-    p.latestAttemptId === attemptId
-      ? new TaskProjection({
-          taskId: p.taskId,
-          state: p.state,
-          latestAttemptId: p.latestAttemptId,
-          blockedBy: p.blockedBy,
-          children: p.children,
-          gatePromoted: p.gatePromoted,
-          stale: p.stale,
-          branchFetched: patch.branchFetched ?? p.branchFetched,
-          liveness: patch.liveness === undefined ? p.liveness : patch.liveness,
-        })
-      : p
-  ),
-});
 
 const readStatus = (client: DaemonClient, constellationId: ConstellationId) =>
   client["constellation.status"]({ constellationId, json: true }).pipe(
@@ -176,79 +84,61 @@ export const follow = (
   id: ConstellationId,
   publishTo: (feed: ConstellationFeed) => void
 ) => {
-  let source: ConstellationSource | null = null;
-  let lead: LeadSession | null = null;
-  let ledger = EMPTY_LEDGER;
+  let state = initialFeed;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let open = true;
-  let generation = 0;
 
   const set = (feed: ConstellationFeed) => {
     if (open) publishTo(feed);
   };
 
-  const publish = () => {
-    const current = source;
+  const dispatch = (action: FeedAction) => {
+    const previous = state;
+    state = reduceFeed(state, action);
+    const { source, lead, ledger } = state;
 
-    if (current !== null) set({ kind: "live", source: current, lead, ledger, asOf: null });
+    if (
+      source !== null &&
+      (previous.source !== source ||
+        previous.lead !== lead ||
+        previous.ledger.digests !== ledger.digests)
+    ) {
+      set({ kind: "live", source, lead, ledger, asOf: null });
+    }
   };
 
-  const refresh = () => {
-    if (timer !== null) return;
-    timer = setTimeout(() => {
-      timer = null;
-      const request = ++generation;
-      void Effect.runPromise(Effect.orElseSucceed(readStatus(client, id), () => null)).then(
-        (next) => {
-          if (next === null || !open || request !== generation) return;
+  const refresh = async () => {
+    while (open && state.dirty) {
+      dispatch({ kind: "start" });
 
-          if (next.constellation.leadSessionId !== source?.constellation.leadSessionId) lead = null;
-          source = next;
-          publish();
-          void Effect.runPromise(leadOf(client, next.constellation.leadSessionId)).then((l) => {
-            if (!open || request !== generation) return;
-            lead = l;
-            publish();
-          });
-        }
+      const source = await Effect.runPromise(
+        Effect.orElseSucceed(readStatus(client, id), () => null)
       );
-    }, REFRESH_MS);
+
+      if (!open) return;
+      const before = state.leadRequest;
+      dispatch({ kind: "status", source });
+      const { leadRequest: request } = state;
+
+      if (source !== null && request !== before) {
+        void Effect.runPromise(leadOf(client, source.constellation.leadSessionId)).then((lead) => {
+          if (open) dispatch({ kind: "lead", request, lead });
+        });
+      }
+    }
   };
 
   const onItem = (item: ConstellationStreamItem) =>
-    Effect.sync(() =>
-      Match.value(item).pipe(
-        Match.tag("Snapshot", (s) => {
-          generation++;
-          lead = null;
-          source = { constellation: s.constellation, projections: s.projections };
-          ledger = ledgerFrom(s);
-          publish();
-          refresh();
-        }),
-        Match.tag("Event", ({ envelope }) => {
-          const next = foldLedger(ledger, envelope.event, envelope.occurredAt);
+    Effect.sync(() => {
+      dispatch({ kind: "item", item });
 
-          if (next.digests !== ledger.digests) {
-            ledger = next;
-            publish();
-          } else ledger = next;
-          refresh();
-        }),
-        Match.tag("LivenessChanged", ({ attemptId, liveness }) => {
-          if (source === null) return;
-          source = withLiveness(source, attemptId, { liveness });
-          publish();
-        }),
-        Match.tag("BranchFetched", ({ attemptId, branchFetched }) => {
-          if (source === null) return;
-          source = withLiveness(source, attemptId, { branchFetched });
-          publish();
-        }),
-        Match.tag("Synchronized", () => undefined),
-        Match.exhaustive
-      )
-    );
+      if (state.dirty && state.read === null && timer === null) {
+        timer = setTimeout(() => {
+          timer = null;
+          void refresh();
+        }, REFRESH_MS);
+      }
+    });
 
   const fiber = Effect.runFork(
     client["constellation.subscribe"]({ constellationId: id, afterSequence: null }).pipe(
