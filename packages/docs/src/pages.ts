@@ -131,7 +131,7 @@ export const docGroups: readonly DocGroup[] = [
           "Send a message, crash context or opt-in diagnostics to the Polaris team from the Desktop App, and see what is sent.",
         keywords: [
           "feedback",
-          "⇧⌘/",
+          "⌥⌘/",
           "crash prompt",
           "crash signature",
           "diagnostics",

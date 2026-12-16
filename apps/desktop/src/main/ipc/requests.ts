@@ -51,6 +51,7 @@ import { gitHandlers } from "./git.ts";
 import { constellationHandlers, resourceHandlers } from "./constellation.ts";
 import { remoteAccessHandlers } from "./remoteAccess.ts";
 import { diagnosticsHandlers } from "./diagnostics.ts";
+import { feedbackHandlers } from "./feedback.ts";
 import type { DiagnosticsSaver } from "../diagnostics/index.ts";
 import { remoteAgentsHandlers } from "../remoteAgents/ipc.ts";
 import type { PickedApp } from "../../shared/computerUseContract.ts";
@@ -331,6 +332,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...resourceHandlers,
   ...remoteAccessHandlers,
   ...diagnosticsHandlers(ctx.diagnostics),
+  ...feedbackHandlers(ctx),
   ...remoteAgentsHandlers,
   ...computerUseHandlers,
   ...linkedDevicesHandlers,
