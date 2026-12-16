@@ -2,6 +2,8 @@
  * Mounts the Desktop App's renderer in a browser backed by a Relay `PolarisApi` bridge.
  * Exported so W2 (sign-in/BFF) and W3 (first run) can compose around the mounted shell.
  */
+import { createRelayBridge, type WebRelayBridge } from "./bridge/index.ts";
+import type { OpenApp } from "./ui/start.tsx";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
@@ -175,6 +177,23 @@ export const mountWebApp = (
       unsubAppearance();
       navigation.dispose();
       standInBridge(null);
+    },
+  };
+};
+
+export const openRelayApp: OpenApp = (element, session, signOut) => {
+  const bridge: WebRelayBridge = createRelayBridge({
+    credentials: session.credentials,
+    hosts: session.hosts,
+  });
+
+  const app = mountWebApp(element, bridge, signOut);
+
+  return {
+    app,
+    close: () => {
+      app.unmount();
+      void bridge.close();
     },
   };
 };

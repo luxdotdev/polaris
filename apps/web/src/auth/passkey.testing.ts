@@ -14,6 +14,7 @@ import { fakeAuthenticator } from "../../../accounts/src/webApp/fakeAuthenticato
 import { handle } from "../../server/handler.ts";
 import { deviceStore } from "./device.ts";
 import { tabLocks } from "./relayTab.testing.ts";
+import { RendererStorage } from "./storage.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 const challenge = Schema.Struct({ challenge: Schema.String });
@@ -110,7 +111,7 @@ export const enroll = async (accounts: Accounts, id: number) => {
     expect(location(await visit(redirect))).toBe(`${config.app}/`);
 
     const auth = createWebAuth(() => ({
-      storage: { localStorage: new Map(), sessionStorage: new Map() },
+      storage: { localStorage: new RendererStorage(), sessionStorage: new RendererStorage() },
       requestTabLock: tabLocks(),
       devices: deviceStore(new IDBFactory()),
       request: (path, body = {}, generation) =>
