@@ -6,6 +6,7 @@ import { emptySessionModel, type SessionModel } from "../../store/sessionModel.t
 import { sessionKey } from "../../store/store.ts";
 import { useApp, useSessionFeed } from "../../shell/hooks.ts";
 import { awayText } from "./aside/model.ts";
+import { mayDispatchKind } from "./deviceGrants.ts";
 
 /** Keeps the session's feed open and returns its model (empty until the Snapshot lands). */
 export const useSession = (hostKey: string, sessionId: SessionId): SessionModel => {
@@ -22,6 +23,10 @@ export const useHost = (hostKey: string): HostView | undefined =>
 
 export const hasCapability = (host: HostView | undefined, capability: Capability) =>
   host?.status.capabilities.includes(capability) ?? false;
+
+/** The Host forks and this Client may send `ForkSession`: never a Linked Device (ENG-1705). */
+export const canFork = (host: HostView | undefined) =>
+  hasCapability(host, "session.fork") && mayDispatchKind("ForkSession");
 
 /** Milliseconds since `since`, ticking once a second while `running`. */
 export const useElapsed = (since: string | null, running: boolean): number => {

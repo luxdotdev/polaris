@@ -19,6 +19,7 @@ import { useState } from "react";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { isBranchPrefix } from "../../../../shared/sessionPrefs.ts";
 import { useShellActions } from "../../../shell/hooks.ts";
+import { mayDispatchKind } from "../../session/deviceGrants.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
 import { AcceptingWorkCard } from "./AcceptBranch.tsx";
@@ -182,9 +183,10 @@ export const SessionsPage = () => {
         <IdleCompactionCard />
         <ArchiveCard />
       </SettingsGrid>
-      <HiddenWorkspaces />
+      {/* Workspace edits are the Desktop App's: a Linked Device can't send them (ENG-1705). */}
+      {mayDispatchKind("SetWorkspaceHidden") ? <HiddenWorkspaces /> : null}
       <SettingsGrid>
-        <WorktreeSetupSettings />
+        {mayDispatchKind("SetWorktreeSetup") ? <WorktreeSetupSettings /> : null}
         <WorkingVerbs />
       </SettingsGrid>
       <p className="text-caption text-text-subtle px-gap flex items-center gap-2">

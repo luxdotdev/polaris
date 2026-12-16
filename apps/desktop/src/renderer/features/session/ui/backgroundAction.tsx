@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { useHarnessModels } from "../../harness/index.ts";
+import { mayDispatchKind } from "../deviceGrants.ts";
 import { runInBackground } from "../dispatch.ts";
 import { hasCapability, useHost } from "../hooks.ts";
 import { type SessionTarget, useSessionTarget } from "./polarisTool/target.ts";
@@ -14,7 +15,12 @@ const Action = ({ target, itemId }: { target: SessionTarget; itemId: string }) =
   const { hostKey, sessionId } = target;
   const host = useHost(hostKey);
   const harness = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.harness);
-  const capable = harness !== undefined && hasCapability(host, "session.background-command");
+
+  const capable =
+    harness !== undefined &&
+    hasCapability(host, "session.background-command") &&
+    mayDispatchKind("BackgroundCommand");
+
   const { backgroundsCommands } = useHarnessModels(hostKey, harness ?? "", capable);
 
   if (!capable || !backgroundsCommands) return null;

@@ -23,6 +23,15 @@ export type DeviceCommandAccess = DeviceAccess | ((command: Command) => boolean)
 
 const absentOrNull = Schema.optionalKey(Schema.Null);
 
+/** Where a phone may start a session: in place, or a new Worktree from the checked-out branch. */
+const DEVICE_PLACEMENT = Schema.Union([
+  Schema.Struct({ _tag: Schema.tag("InPlace") }),
+  Schema.Struct({ _tag: Schema.tag("NewWorktree"), branch: Schema.String, baseRef: Schema.Null }),
+]);
+
+/** Whether a Linked Device's StartSession may carry this placement (ENG-1705 asks before offering it). */
+export const isDevicePlacement = Schema.is(DEVICE_PLACEMENT);
+
 /**
  * StartSession as the Mobile App sends it, in any PermissionMode, effort, service tier and Daybreak (RX3-1,
  * ENG-458, ENG-627): exhaustive over the Command's fields, so a new field fails typecheck until
@@ -33,10 +42,7 @@ const DEVICE_START_SESSION = {
   sessionId: SessionId,
   workspaceId: WorkspaceId,
   harness: HarnessKind,
-  placement: Schema.Union([
-    Schema.Struct({ _tag: Schema.tag("InPlace") }),
-    Schema.Struct({ _tag: Schema.tag("NewWorktree"), branch: Schema.String, baseRef: Schema.Null }),
-  ]),
+  placement: DEVICE_PLACEMENT,
   permissionMode: PermissionMode,
   model: Schema.NullOr(ModelId),
   effort: addedNullable(ReasoningEffort),

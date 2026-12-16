@@ -28,7 +28,7 @@ import { copyEntry } from "../../../shell/menu/index.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 import { send } from "../../session/dispatch.ts";
 import { requestFork } from "../../session/forkRequest.ts";
-import { hasCapability, useHost } from "../../session/hooks.ts";
+import { canFork, hasCapability, useHost } from "../../session/hooks.ts";
 import { renameCommand } from "../../session/model/intent.ts";
 import { archiveSession, unarchiveSession } from "../../session/archive.ts";
 import { openInTerminalEntry } from "../../terminal/index.ts";
@@ -121,7 +121,7 @@ export const SessionMenu = ({ hostKey, entry, onRename, children, ...slot }: Ses
     },
     session.turnCount > 0 &&
       !archived &&
-      hasCapability(host, "session.fork") && {
+      canFork(host) && {
         kind: "item",
         label: "Fork…",
         needsInput: true,

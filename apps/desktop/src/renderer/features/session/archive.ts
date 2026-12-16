@@ -7,6 +7,7 @@ import { PixelArchiveIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
 import { Commands } from "../../commands.ts";
 import { settingsStore } from "../settings/store.ts";
+import { mayDeleteMergedBranch } from "./deviceGrants.ts";
 import { send } from "./dispatch.ts";
 import { archiveCommand } from "./model/intent.ts";
 
@@ -23,10 +24,13 @@ export const archivedToast = (title: string, undo: () => void) =>
     action: { label: "Undo", onAction: undo },
   });
 
+/** Settings' "Delete merged branches" applies only where this Client may delete one. */
 export const archiveSession = async (hostKey: string, sessionId: SessionId, title: string) => {
+  const deleteMerged = settingsStore.getState().sessions.deleteMergedBranch;
+
   const archived = await send(
     hostKey,
-    archiveCommand(sessionId, settingsStore.getState().sessions.deleteMergedBranch),
+    archiveCommand(sessionId, deleteMerged && mayDeleteMergedBranch()),
     "Couldn't archive"
   );
 
