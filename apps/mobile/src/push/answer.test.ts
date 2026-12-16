@@ -104,6 +104,10 @@ describe("opening a notification", () => {
   test("an action button opens nothing", () => {
     expect(tap({}, PushAction.approve)).toBeNull();
   });
+
+  test("a Web App push names no session, so a tap opens no thread", () => {
+    expect(tap({ kind: "web-app-access", sessionId: "", requestId: null })).toBeNull();
+  });
 });
 
 test("P9-10: attach notification offers and accepts only one-time approval or denial", () => {

@@ -40,6 +40,7 @@ const ScreenGlyph = () => (
 /** A device's row, busy while its Unlink or Retry is out (04-2). */
 const Row = ({
   device,
+  hostLabels,
   now,
   reach,
   actions,
@@ -47,6 +48,7 @@ const Row = ({
   onRetry,
 }: {
   readonly device: DeviceSummary;
+  readonly hostLabels: ReadonlyArray<string>;
   readonly now: number;
   readonly reach: UnlinkReach;
   readonly actions: ReturnType<typeof useDevices>["actions"];
@@ -55,6 +57,7 @@ const Row = ({
 }) => (
   <DeviceRow
     device={device}
+    hostLabels={hostLabels}
     now={now}
     busy={useDeviceBusy(actions, device)}
     reach={reach}
@@ -134,6 +137,7 @@ export const Devices = ({
                 <DeviceListRow
                   key={device.noiseKey}
                   device={device}
+                  hostLabels={device.on.map((o) => labelOf(o.hostKey))}
                   now={now}
                   reach={unlinkReachOf(relays, device)}
                   actions={actions}
@@ -162,7 +166,9 @@ export const Devices = ({
           onDismiss={link.dismiss}
         />
         <p className="pl-gap text-caption text-text-subtle flex min-h-10 items-center">
-          Each one can do anything you can do here.
+          {devices.some((d) => d.kind === "web-app")
+            ? "Each one can do anything you can do here, except link devices. Browsers reach only hosts with Web App access on."
+            : "Each one can do anything you can do here."}
         </p>
       </SettingsCard>
     </SettingsPage>

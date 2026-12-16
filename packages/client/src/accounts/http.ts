@@ -1,10 +1,12 @@
 /** One Account Server's endpoints over `fetch` (apps/accounts/README.md, Endpoints). */
 import { Effect, Option, Schema } from "effect";
+import type { SignedWebAppHostRegistration } from "@polaris/protocol";
 import {
   AcceptedInvite,
   type AcceptingDevice,
   AccountRemoteAgent,
   AccountsError,
+  BoundWebAppHost,
   CreatedInvite,
   DeviceCodeBody,
   DeviceTokenBody,
@@ -204,6 +206,11 @@ export const accountServer = (fetch: Fetch, server: string) => {
         path: `/v1/remote-agents/${encodeURIComponent(agentId)}`,
         token,
       }),
+    /** Binds a Host for Web App access with its signed registration (Web App, Bound Hosts). */
+    bindWebAppHost: (token: string, signed: SignedWebAppHostRegistration) =>
+      call(BoundWebAppHost, { method: "POST", path: "/v1/hosts", token, body: signed }),
+    unbindWebAppHost: (token: string, hostId: string) =>
+      noContent({ method: "DELETE", path: `/v1/hosts/${encodeURIComponent(hostId)}`, token }),
     signOut: (token: string) =>
       noContent({ method: "POST", path: "/api/auth/sign-out", token, body: {} }),
   };

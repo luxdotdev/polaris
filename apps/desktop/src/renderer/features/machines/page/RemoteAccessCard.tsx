@@ -9,6 +9,7 @@ import type { MachineView } from "../../../../shared/api.ts";
 import { RelayRouteRow, relayAddress, useRelayRoute } from "../RelayRoute.tsx";
 import { RemoteAccess } from "../RemoteAccess.tsx";
 import { RemoteAgents, seenRemoteAgents } from "../remoteAgents/index.tsx";
+import { WEB_APP_ACCESS_CAPABILITY, WebAppAccess } from "../../settings/webAppAccess/index.tsx";
 
 /** Which routes a connected host's daemon offers; empty otherwise. */
 export const routesOf = (machine: MachineView) => {
@@ -74,6 +75,9 @@ const WithRelay = ({
   return (
     <Card status={address === "" ? "No relay set" : <span className="normal-case">{address}</span>}>
       <RelayRouteRow hostLabel={machine.label} {...relay} />
+      {capabilities.includes(WEB_APP_ACCESS_CAPABILITY) ? (
+        <WebAppAccess hostKey={machine.key} hostLabel={machine.label} online={online(machine)} />
+      ) : null}
       {tailscale ? <RemoteAccess hostKey={machine.key} /> : null}
       {remoteAgents ? <RemoteAgents hostKey={machine.key} online={online(machine)} /> : null}
     </Card>

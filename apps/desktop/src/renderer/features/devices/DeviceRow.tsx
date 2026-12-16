@@ -1,4 +1,8 @@
-/** A Linked Device (Paper SR-08): when it was linked and last seen, Retry, and Unlink in place. */
+/**
+ * A Linked Device (Paper SR-08; "Web App" D2): when it was linked and last seen, Retry, and Unlink
+ * in place. A Web App browser says whom it signed in as, where, when it expires unused, and "New"
+ * until a Client acknowledges its arrival.
+ */
 import { SettingsButton, SettingsConfirmRow } from "@polaris/ui";
 import {
   type DeviceSummary,
@@ -8,6 +12,52 @@ import {
   unlinkConsequence,
   unlinkHeld,
 } from "./model.ts";
+import {
+  browserCaption,
+  browserKind,
+  browserUnlinkConsequence,
+  loginsOf,
+  newBrowsersOf,
+} from "./webApp/model.ts";
+import { useWebAppHosts } from "./webApp/store.ts";
+
+const BrowserTitle = ({
+  name,
+  login,
+}: {
+  readonly name: string;
+  readonly login: string | undefined;
+}) => (
+  <span>
+    {name}
+    <span className="text-text-subtle"> · {browserKind(login)}</span>
+  </span>
+);
+
+/** The words of a row: an app's as before, a browser's per D2. */
+const useWords = (
+  device: DeviceSummary,
+  hostLabels: ReadonlyArray<string>,
+  reach: UnlinkReach,
+  now: number
+) => {
+  const webApp = useWebAppHosts();
+
+  if (device.kind === "app")
+    return {
+      title: device.name,
+      caption: deviceCaption(device, now),
+      consequence: unlinkConsequence(reach),
+      fresh: false,
+    };
+
+  return {
+    title: <BrowserTitle name={device.name} login={loginsOf(webApp).get(device.noiseKey)} />,
+    caption: browserCaption(device, hostLabels, now),
+    consequence: browserUnlinkConsequence(reach),
+    fresh: newBrowsersOf(webApp).some((b) => b.noiseKey === device.noiseKey),
+  };
+};
 
 /**
  * `busy` is "Unlinking…" or "Sharing…" until the list it changed is back (04-2); Unlink also waits
@@ -16,6 +66,7 @@ import {
  */
 export const DeviceRow = ({
   device,
+  hostLabels,
   now,
   busy,
   reach,
@@ -23,6 +74,8 @@ export const DeviceRow = ({
   onRetry,
 }: {
   readonly device: DeviceSummary;
+  /** The labels of the Hosts it is linked on, in `device.on`'s order. */
+  readonly hostLabels: ReadonlyArray<string>;
   readonly now: number;
   readonly busy: string | null;
   readonly reach: UnlinkReach;
@@ -30,22 +83,31 @@ export const DeviceRow = ({
   readonly onRetry: () => void;
 }) => {
   const held = busy ?? unlinkHeld(reach);
+  const words = useWords(device, hostLabels, reach, now);
 
   return (
-    <div data-testid="device-row">
+    <div data-testid="device-row" data-kind={device.kind}>
       <SettingsConfirmRow
         key={reachKey(reach)}
-        title={device.name}
-        caption={deviceCaption(device, now)}
+        title={words.title}
+        caption={words.caption}
         action="Unlink"
         actionVariant="secondary"
-        consequence={unlinkConsequence(reach)}
+        consequence={words.consequence}
         confirm={`Unlink ${device.name}`}
         onConfirm={() => {
           if (unlinkHeld(reach) === null) onUnlink();
         }}
         {...(held === null ? {} : { disabledReason: held })}
       >
+        {words.fresh ? (
+          <span
+            className="text-text-subtle font-mono text-[10px] uppercase"
+            data-testid="device-new"
+          >
+            New
+          </span>
+        ) : null}
         {device.notShared.length > 0 ? (
           <SettingsButton variant="ghost" disabled={busy !== null} onClick={onRetry}>
             Retry

@@ -1,0 +1,312 @@
+import "../../../test/dom.testing.ts";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Toaster } from "@polaris/ui";
+import { LinkedDeviceId } from "@polaris/protocol";
+import { createStore } from "zustand/vanilla";
+import type { HostView } from "../../../../shared/api.ts";
+import type { LinkedDeviceView } from "../../../../shared/linkedDevicesContract.ts";
+import type { WebAppAnnouncementView } from "../../../../shared/webAppAccessContract.ts";
+import { createCommandRegistry } from "../../../routes/commands.ts";
+import { hostView } from "../../../routes/fixtures.testing.ts";
+import { createNavigation } from "../../../routes/navigation.ts";
+import { AppProvider } from "../../../shell/hooks.ts";
+import { type AppState, initialState } from "../../../store/store.ts";
+import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
+import { DeviceRow } from "../DeviceRow.tsx";
+import { route } from "../fixture.testing.ts";
+import { type DeviceSummary, devicesOf, type HostRelay } from "../model.ts";
+import { browserCaption, browserUnlinkConsequence } from "./model.ts";
+import { setHostWebApp } from "./store.ts";
+import { resetWebAppWatcher, WebAppWatcher } from "./Watcher.tsx";
+
+let fake: FakeBridge;
+
+beforeEach(() => {
+  resetWebAppWatcher();
+  fake = installFakeBridge();
+});
+
+afterEach(() => {
+  // Dismissed while the Toaster is still mounted, so no toast carries into the next test.
+  act(() => resetWebAppWatcher());
+  cleanup();
+  standInBridge(null);
+});
+
+const NOW = Date.parse("2026-12-16T09:45:00");
+
+const ACCOUNT = {
+  issuer: "https://auth.polaris.lux.dev",
+  personId: "p1",
+  login: "rvale",
+  name: "Rowan Vale",
+};
+
+const SAFARI_KEY = "s".repeat(43);
+
+const browser = (id: string, overrides: Partial<LinkedDeviceView> = {}): LinkedDeviceView =>
+  // SAFETY: a fixture in the wire shape; ids and keys are as the Daemon sends them.
+  ({
+    id: LinkedDeviceId.make(id),
+    name: "Safari, macOS",
+    relayAddress: "r".repeat(43),
+    noiseKey: SAFARI_KEY,
+    createdAt: "2026-12-16T09:41:00",
+    lastUsedAt: "2026-12-16T09:44:30",
+    unlinkedAt: null,
+    kind: "web-app",
+    expiresAt: "2026-12-30T09:44:30",
+    ...overrides,
+  }) as LinkedDeviceView;
+
+const admitted = (id: string, device: LinkedDeviceView): WebAppAnnouncementView =>
+  // SAFETY: the wire shape of a BrowserAdmitted announcement, its tag set by the entry below.
+  Object.fromEntries([
+    ["_tag", "BrowserAdmitted"],
+    ["id", id],
+    ["account", ACCOUNT],
+    ["at", "2026-12-16T09:41:00"],
+    ["device", device],
+  ]) as WebAppAnnouncementView;
+
+const host = (key: string, label: string): HostView => {
+  const base = hostView(key);
+
+  // SAFETY: the test names capabilities as the Daemon announces them.
+  return {
+    ...base,
+    label,
+    status: { ...base.status, capabilities: ["linked-devices", "web-app-access"], epoch: 1 },
+  };
+};
+
+const STUDIO = host("studio", "Mac Studio");
+
+const BUILD = host("build", "build-box");
+
+const watch = (hosts: ReadonlyArray<HostView>) => {
+  const store = createStore<AppState>(() => ({ ...initialState, hosts }));
+  const navigation = createNavigation({ app: store, storage: null });
+
+  render(
+    <AppProvider
+      value={{
+        connection: {
+          store,
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation,
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <WebAppWatcher />
+      <Toaster />
+    </AppProvider>
+  );
+
+  return navigation;
+};
+
+/** A button on a toast still up: sonner keeps earlier tests' toasts until they finish leaving. */
+const liveButton = (name: string) =>
+  waitFor(() => {
+    const live = screen
+      .getAllByRole("button", { name })
+      .filter((b) => b.closest("[data-sonner-toast]")?.getAttribute("data-removed") !== "true");
+
+    expect(live).toHaveLength(1);
+
+    // SAFETY: the length check above holds exactly one button.
+    return live[0] as HTMLElement;
+  });
+
+const push = (hostKey: string, items: ReadonlyArray<WebAppAnnouncementView>) => {
+  const feed = fake.feeds("webAppAccess.announcements").find((f) => f.input.hostKey === hostKey);
+
+  if (feed === undefined) throw new Error(`no announcements feed for ${hostKey}`);
+  act(() => feed.listener.items([items]));
+};
+
+describe("a new Web App browser", () => {
+  test("one toast names the browser, its Account and every Host that admitted it", async () => {
+    watch([STUDIO, BUILD]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+    push("build", [admitted("an-2", browser("d2"))]);
+
+    await screen.findByText("Web App signed in: Safari, macOS");
+    expect(screen.getAllByText("Web App signed in: Safari, macOS")).toHaveLength(1);
+    expect(
+      screen.getByText("@rvale can now open Mac Studio and build-box from it. Not you? Unlink it.")
+    ).toBeTruthy();
+  });
+
+  test("Unlink unlinks it on each Host that admitted it, then acknowledges there", async () => {
+    watch([STUDIO, BUILD]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+    push("build", [admitted("an-2", browser("d2"))]);
+
+    const unlink = await liveButton("Unlink");
+    act(() => unlink.click());
+
+    await waitFor(() => expect(fake.sent("webAppAccess.acknowledge")).toHaveLength(2));
+    expect(fake.sent("devices.unlink")).toEqual([
+      { hostKey: "studio", id: LinkedDeviceId.make("d1") },
+      { hostKey: "build", id: LinkedDeviceId.make("d2") },
+    ]);
+    expect(fake.sent("webAppAccess.acknowledge")).toEqual([
+      { hostKey: "studio", id: "an-1" },
+      { hostKey: "build", id: "an-2" },
+    ]);
+  });
+
+  test("an Unlink a Host refuses is not acknowledged there, so it stays announced", async () => {
+    fake.answer("devices.unlink", ({ hostKey }) =>
+      hostKey === "build"
+        ? { ok: false, error: { code: "NotConnected", message: "away" } }
+        : { ok: true, value: browser("d1", { unlinkedAt: "2026-12-16T09:46:00" }) }
+    );
+    watch([STUDIO, BUILD]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+    push("build", [admitted("an-2", browser("d2"))]);
+
+    const unlink = await liveButton("Unlink");
+    act(() => unlink.click());
+
+    await waitFor(() => expect(fake.sent("webAppAccess.acknowledge")).toHaveLength(1));
+    expect(fake.sent("webAppAccess.acknowledge")).toEqual([{ hostKey: "studio", id: "an-1" }]);
+  });
+
+  test("Open devices opens Settings → Devices and acknowledges it", async () => {
+    const navigation = watch([STUDIO]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+
+    const open = await liveButton("Open devices");
+    act(() => open.click());
+
+    expect(navigation.store.getState().settings?.section).toBe("devices");
+    await waitFor(() =>
+      expect(fake.sent("webAppAccess.acknowledge")).toEqual([{ hostKey: "studio", id: "an-1" }])
+    );
+  });
+
+  test("acknowledged on another Client, its toast goes", async () => {
+    watch([STUDIO]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+    await screen.findByText("Web App signed in: Safari, macOS");
+
+    push("studio", []);
+
+    await waitFor(() => {
+      const toast = screen
+        .queryByText("Web App signed in: Safari, macOS")
+        ?.closest("[data-sonner-toast]");
+
+      expect(toast?.getAttribute("data-removed") ?? "true").toBe("true");
+    });
+  });
+
+  test("a Host without web-app-access is not asked", () => {
+    const old = hostView("old");
+
+    watch([old]);
+
+    expect(fake.feeds("webAppAccess.announcements")).toHaveLength(0);
+  });
+});
+
+const ON = await route("on");
+
+const ready = (
+  key: string,
+  label: string,
+  devices: ReadonlyArray<LinkedDeviceView>
+): HostRelay => ({
+  key,
+  label,
+  kind: "ready",
+  route: ON,
+  devices,
+});
+
+describe("a Web App browser in Devices", () => {
+  const summary = (hosts: ReadonlyArray<HostRelay>): DeviceSummary => {
+    const found = devicesOf(hosts)[0];
+
+    if (found === undefined) throw new Error("no device");
+
+    return found;
+  };
+
+  test("is never offered to another Host: each Host admits a browser on its own", () => {
+    const device = summary([
+      ready("studio", "Mac Studio", [browser("d1")]),
+      ready("build", "build-box", []),
+    ]);
+
+    expect(device.kind).toBe("web-app");
+    expect(device.notShared).toEqual([]);
+  });
+
+  test("says when it signed in, where, and its expiry once unused a day", () => {
+    const fresh = summary([ready("studio", "Mac Studio", [browser("d1")])]);
+
+    expect(browserCaption(fresh, ["Mac Studio"], NOW)).toBe(
+      "Signed in today 09:41 · on Mac Studio · last seen just now"
+    );
+
+    const idle = summary([
+      ready("studio", "Mac Studio", [
+        browser("d1", {
+          createdAt: "2026-12-02T10:00:00",
+          lastUsedAt: "2026-12-13T09:00:00",
+          expiresAt: "2026-12-27T09:00:00",
+        }),
+      ]),
+    ]);
+
+    expect(browserCaption(idle, ["Mac Studio"], NOW)).toBe(
+      "Signed in Dec 2 · on Mac Studio · last seen 3 days ago · expires Dec 27 if unused"
+    );
+  });
+
+  test("Unlink says it cuts the browser off now and where to stop it signing in again", () => {
+    expect(
+      browserUnlinkConsequence({ reaches: ["Mac Studio"], targets: [], checking: [], unseen: [] })
+    ).toBe(
+      "Unlinking cuts this browser off from Mac Studio now. To keep it from signing in again, revoke it in Account Settings."
+    );
+  });
+
+  test("its row names its Account and is marked New until acknowledged", () => {
+    const device = summary([ready("studio", "Mac Studio", [browser("d1")])]);
+    const reach = { reaches: ["Mac Studio"], targets: [], checking: [], unseen: [] };
+
+    render(
+      <DeviceRow
+        device={device}
+        hostLabels={["Mac Studio"]}
+        now={NOW}
+        busy={null}
+        reach={reach}
+        onUnlink={() => undefined}
+        onRetry={() => undefined}
+      />
+    );
+
+    expect(screen.queryByTestId("device-new")).toBeNull();
+
+    act(() =>
+      setHostWebApp("studio", {
+        label: "Mac Studio",
+        announcements: [admitted("an-1", browser("d1"))],
+      })
+    );
+
+    expect(screen.getByTestId("device-new")).toBeTruthy();
+    expect(screen.getByText("· Web App · signed in as @rvale")).toBeTruthy();
+  });
+});

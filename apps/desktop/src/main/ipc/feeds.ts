@@ -146,6 +146,8 @@ const openers: Openers = {
   // Ends at once, empty, on a Daemon without `host.stats`.
   "host.stats": ({ hostKey }) => onLive(hostKey, watchHostStats),
   "devices.watch": ({ hostKey }) => onLive(hostKey, (session) => session.client["devices.watch"]()),
+  "webAppAccess.announcements": ({ hostKey }) =>
+    onLive(hostKey, (session) => session.client["webAppAccess.watchAnnouncements"]()),
   "userAccess.watch": ({ hostKey }) =>
     onLive(hostKey, (session) => session.client["userAccess.watch"]()),
   "review.watchRiskSummary": ({ hostKey, summaryId }) =>

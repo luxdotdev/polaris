@@ -1,0 +1,191 @@
+/**
+ * The Web App access route on a host page as an XState v6 pure decider (ADR 0145): idle,
+ * reading, turning on, or turning off. One request at a time: a switch drops the read in flight,
+ * and an answer lands only for the request that is current. Kept by Host for the app's run.
+ */
+import { createMachineStore } from "@polaris/view-state";
+import { createMachine, types } from "xstate";
+import type { WebAppAccessView } from "../../../../shared/webAppAccessContract.ts";
+import type { Failure } from "./model.ts";
+
+export interface WebAppContext {
+  /** The request an answer must carry to land; each new one moves it on. */
+  readonly attempt: number;
+  /** The last route the host answered; null before the first. */
+  readonly view: WebAppAccessView | null;
+  /** A read answered on this visit: until then `view` is an earlier visit's. */
+  readonly confirmed: boolean;
+  readonly readFailure: string | null;
+  /** Why turning on failed, until the next try or the route is seen on. */
+  readonly failure: Failure | null;
+  /** The Account chosen in the menu; null until the user chooses one. */
+  readonly chosenId: string | null;
+  /** Accounts the Account Server refused for want of a passkey, in this run. */
+  readonly needsPasskey: ReadonlyArray<string>;
+}
+
+type Attempted = { readonly attempt: number };
+
+export type WebAppEvent =
+  | { readonly type: "read" }
+  | ({ readonly type: "answered"; readonly view: WebAppAccessView } & Attempted)
+  | ({ readonly type: "readFailed"; readonly message: string } & Attempted)
+  | { readonly type: "choose"; readonly accountId: string }
+  | { readonly type: "turnOn" }
+  | ({ readonly type: "turnOnFailed"; readonly failure: Failure } & Attempted)
+  | { readonly type: "turnOff" }
+  /** A switch's answer: the route, or null for a refusal that toasted. */
+  | ({ readonly type: "changed"; readonly view: WebAppAccessView | null } & Attempted)
+  | { readonly type: "leave" };
+
+const fresh: WebAppContext = {
+  attempt: 0,
+  view: null,
+  confirmed: false,
+  readFailure: null,
+  failure: null,
+  chosenId: null,
+  needsPasskey: [],
+};
+
+const mine = (context: WebAppContext, event: Attempted) => event.attempt === context.attempt;
+
+const begin = (context: WebAppContext): WebAppContext => ({
+  ...context,
+  attempt: context.attempt + 1,
+});
+
+/** A route seen on clears an old failure and the passkey mark of the Account it is bound to. */
+const kept = (context: WebAppContext, view: WebAppAccessView | null): WebAppContext => {
+  if (view === null) return context;
+
+  const on = view.state === "on";
+
+  return {
+    ...context,
+    view,
+    readFailure: null,
+    failure: on ? null : context.failure,
+    needsPasskey: on
+      ? context.needsPasskey.filter((id) => id !== view.accountId)
+      : context.needsPasskey,
+  };
+};
+
+const settle = ({
+  context,
+  event,
+}: {
+  readonly context: WebAppContext;
+  readonly event: Attempted & { readonly view: WebAppAccessView | null };
+}) =>
+  mine(context, event)
+    ? { target: "idle" as const, context: kept(context, event.view) }
+    : undefined;
+
+/** Turning on needs a confirmed route that is off and an Account the user chose. */
+const turnOn = ({ context }: { readonly context: WebAppContext }) =>
+  context.confirmed && context.view?.state === "off" && context.chosenId !== null
+    ? { target: "turningOn" as const, context: { ...begin(context), failure: null } }
+    : undefined;
+
+const turnOff = ({ context }: { readonly context: WebAppContext }) =>
+  context.confirmed && context.view?.state === "on"
+    ? { target: "turningOff" as const, context: begin(context) }
+    : undefined;
+
+const choose =
+  <T extends string>(target: T) =>
+  ({
+    context,
+    event,
+  }: {
+    readonly context: WebAppContext;
+    readonly event: { readonly accountId: string };
+  }) => ({ target, context: { ...context, chosenId: event.accountId, failure: null } });
+
+const unconfirm =
+  <T extends string>(target: T) =>
+  ({ context }: { readonly context: WebAppContext }) => ({
+    target,
+    context: { ...context, confirmed: false },
+  });
+
+export const webAppAccessMachine = createMachine({
+  id: "webAppAccess",
+  schemas: {
+    context: types<WebAppContext>(),
+    events: {
+      read: types<Record<string, never>>(),
+      answered: types<Attempted & { readonly view: WebAppAccessView }>(),
+      readFailed: types<Attempted & { readonly message: string }>(),
+      choose: types<{ readonly accountId: string }>(),
+      turnOn: types<Record<string, never>>(),
+      turnOnFailed: types<Attempted & { readonly failure: Failure }>(),
+      turnOff: types<Record<string, never>>(),
+      changed: types<Attempted & { readonly view: WebAppAccessView | null }>(),
+      leave: types<Record<string, never>>(),
+    },
+  },
+  context: fresh,
+  initial: "idle",
+  states: {
+    idle: {
+      on: {
+        read: ({ context }) => ({
+          target: "reading",
+          context: { ...begin(context), readFailure: null },
+        }),
+        choose: choose("idle"),
+        turnOn,
+        turnOff,
+        leave: unconfirm("idle"),
+      },
+    },
+    reading: {
+      on: {
+        answered: ({ context, event }) =>
+          mine(context, event)
+            ? { target: "idle", context: { ...kept(context, event.view), confirmed: true } }
+            : undefined,
+        readFailed: ({ context, event }) =>
+          mine(context, event)
+            ? { target: "idle", context: { ...context, readFailure: event.message } }
+            : undefined,
+        choose: choose("reading"),
+        // A switch supersedes the read; it waits for this visit's first read to answer.
+        turnOn,
+        turnOff,
+        leave: ({ context }) => ({
+          target: "idle",
+          context: { ...begin(context), confirmed: false },
+        }),
+      },
+    },
+    turningOn: {
+      on: {
+        changed: settle,
+        turnOnFailed: ({ context, event }) =>
+          mine(context, event)
+            ? {
+                target: "idle",
+                context: {
+                  ...context,
+                  failure: event.failure,
+                  needsPasskey:
+                    event.failure.passkey && context.chosenId !== null
+                      ? [...new Set([...context.needsPasskey, context.chosenId])]
+                      : context.needsPasskey,
+                },
+              }
+            : undefined,
+        leave: unconfirm("turningOn"),
+      },
+    },
+    turningOff: { on: { changed: settle, leave: unconfirm("turningOff") } },
+  },
+});
+
+export type WebAppSnapshot = ReturnType<typeof webAppAccessMachine.resolveState>;
+
+export const webAppAccessRoutes = createMachineStore(webAppAccessMachine);

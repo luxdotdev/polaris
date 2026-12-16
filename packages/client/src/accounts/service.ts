@@ -3,6 +3,7 @@
  * with PKCE through the platform's browser or with a device code, keeps each session token in
  * the app's secret store, and is what sharing asks for statements and Invites.
  */
+import type { SignedWebAppHostRegistration } from "@polaris/protocol";
 import {
   Context,
   Effect,
@@ -18,6 +19,7 @@ import {
   type AcceptedInvite,
   type AcceptingDevice,
   type AccountRemoteAgent,
+  type BoundWebAppHost,
   AccountsError,
   type CreatedInvite,
   type Me,
@@ -351,6 +353,15 @@ const make = Effect.fn("Accounts.make")(function* (input: AccountsInput) {
     /** Cuts one Remote Agent off on every Host within 15 minutes. */
     removeRemoteAgent: (id: string, agentId: string): Effect.Effect<void, AccountsError> =>
       withToken(id, (server, token) => server.removeRemoteAgent(token, agentId)),
+    /** Binds a Host for Web App access; a 403 `PasskeyRequired` means the Account has no passkey. */
+    bindWebAppHost: (
+      id: string,
+      signed: SignedWebAppHostRegistration
+    ): Effect.Effect<BoundWebAppHost, AccountsError> =>
+      withToken(id, (server, token) => server.bindWebAppHost(token, signed)),
+    /** Removes a Host from the Account's list and kills its capability. */
+    unbindWebAppHost: (id: string, hostId: string): Effect.Effect<void, AccountsError> =>
+      withToken(id, (server, token) => server.unbindWebAppHost(token, hostId)),
     person: (id: string, login: string): Effect.Effect<Person, AccountsError> =>
       withToken(id, (server, token) => server.person(token, login)),
     invites: (id: string): Effect.Effect<ReadonlyArray<PendingInvite>, AccountsError> =>

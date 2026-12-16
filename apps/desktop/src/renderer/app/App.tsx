@@ -32,6 +32,7 @@ import { writeClipboard } from "../features/clipboard.ts";
 import { PaneBoundary } from "../features/crash/index.ts";
 import { UserAccessWatcher } from "../features/userAccess/index.ts";
 import { hasClientCapability } from "../features/bridge.ts";
+import { WebAppWatcher } from "../features/devices/index.ts";
 import { Shell } from "./Shell.tsx";
 
 export interface AppProps {
@@ -75,7 +76,12 @@ export const App = ({ value, onboarding = settled }: AppProps) => (
                 </>
               ) : null}
               {hasClientCapability("machines") ? <UpgradeStatusPublisher /> : null}
-              {hasClientCapability("accounts") ? <UserAccessWatcher /> : null}
+              {hasClientCapability("accounts") ? (
+                <>
+                  <UserAccessWatcher />
+                  <WebAppWatcher />
+                </>
+              ) : null}
               <Toaster />
             </TooltipProvider>
           </CopyProvider>

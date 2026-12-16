@@ -70,7 +70,8 @@ export const decisionOf = (actionId: string): ApprovalDecision | null => {
 /** What the extension put in the notification's userInfo under `polaris`. */
 const PushTarget = Schema.Struct({
   polaris: Schema.Struct({
-    kind: Schema.Literals(["needs-you", "turn-ended", "notify"]),
+    /** `web-app-access`: a new Web App browser or passkey on the Host's Account; no session. */
+    kind: Schema.Literals(["needs-you", "turn-ended", "notify", "web-app-access"]),
     hostId: Schema.String,
     sessionId: SessionId,
     requestId: Schema.NullOr(RequestId),
@@ -114,13 +115,19 @@ const targetOf = (response: PushResponse) =>
 /** What tapping the notification itself opens (iOS's default action). */
 export const DEFAULT_ACTION = "expo.modules.notifications.actions.DEFAULT";
 
-/** The screen a tap opens: its Constellation for one about a Constellation, else its session. */
+/**
+ * The screen a tap opens: its Constellation for one about a Constellation, else its session. A
+ * Web App push names no session, so it opens none.
+ */
 export const routeOf = (response: PushResponse): Route | null => {
   if (response.actionIdentifier !== DEFAULT_ACTION) return null;
   const target = targetOf(response);
 
   if (Option.isNone(target)) return null;
-  const { hostId, sessionId, constellationId } = target.value.polaris;
+  const { kind, hostId, sessionId, constellationId } = target.value.polaris;
+
+  // About the Host, not a session: the app opens where it was (ENG-1704).
+  if (kind === "web-app-access") return null;
 
   return constellationId === undefined || constellationId === null
     ? { screen: "thread", hostId, sessionId }

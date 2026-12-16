@@ -2,6 +2,7 @@
 import { Effect } from "effect";
 import type { RequestInput } from "../../shared/contract.ts";
 import { HostDirectory, toIpcError } from "../hosts.ts";
+import { webAppAccessHandlers } from "../webAppAccess/ipc.ts";
 
 const onHost = (
   hostKey: string,
@@ -13,6 +14,7 @@ const onHost = (
   );
 
 export const remoteAccessHandlers = {
+  ...webAppAccessHandlers,
   "remoteAccess.status": ({ hostKey }: RequestInput<"remoteAccess.status">) =>
     onHost(hostKey, "remoteAccess.status"),
   "remoteAccess.enable": ({ hostKey }: RequestInput<"remoteAccess.enable">) =>

@@ -178,6 +178,9 @@ const remoteAgentsPreview = location.hash.startsWith("#remote-agents/");
 // `#accept/states`: the accept popover in every state of its view (features/accept/preview).
 const acceptPreview = location.hash.startsWith("#accept/");
 
+// `#web-app/states`: Web App access, browsers in Devices and the new-browser toast (ENG-1704).
+const webAppPreview = location.hash.startsWith("#web-app/");
+
 // `#settings/<scene>`: Settings on worst-case fixtures (features/settings/preview).
 const settingsPreview = location.hash.startsWith("#settings/");
 
@@ -352,6 +355,10 @@ if (root !== null && preview) {
 } else if (root !== null && acceptPreview) {
   void import("./features/accept/preview/Preview.tsx").then((m) => {
     setPreviewDensity = m.mountAcceptPreview(root);
+  });
+} else if (root !== null && webAppPreview) {
+  void import("./features/settings/webAppAccess/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountWebAppPreview(root);
   });
 } else if (root !== null && remoteAgentsPreview) {
   void import("./features/machines/remoteAgents/preview/Preview.tsx").then((m) => {

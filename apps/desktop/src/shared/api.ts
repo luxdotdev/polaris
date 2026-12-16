@@ -100,6 +100,7 @@ import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SessionRequestOutputs } from "./sessionContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
+import type { WebAppAnnouncementView } from "./webAppAccessContract.ts";
 import type { MemoryRequestOutputs } from "./memoryContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
 import type { TelemetryRequestOutputs } from "./telemetryContract.ts";
@@ -629,6 +630,7 @@ export interface SubscriptionItems
   "plan-limits": Plain<PlanLimitChange>;
   "host.stats": typeof HostStatsItem.Encoded;
   "devices.watch": ReadonlyArray<LinkedDeviceView>;
+  "webAppAccess.announcements": ReadonlyArray<WebAppAnnouncementView>;
   "userAccess.watch": UserAccessView;
   "review.watchRiskSummary": RiskSummary;
   "inline.propose": InlineStreamItem;

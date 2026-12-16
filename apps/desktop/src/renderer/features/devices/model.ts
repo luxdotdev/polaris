@@ -88,12 +88,19 @@ export interface DeviceSummary {
     /** When its open session there began, null without one; absent from older Daemons. */
     readonly connectedSince?: string | null | undefined;
   }>;
-  /** Hosts with the relay on that don't have it: "Retry" shares it there. */
+  /** `web-app`: a browser its Account's statement admitted on each Host (ADR 0148). */
+  readonly kind: "app" | "web-app";
+  /** A browser's soonest expiry, unless it opens a session first; null for an app. */
+  readonly expiresAt: string | null;
+  /** Hosts with the relay on that don't have it: "Retry" shares it there. A browser has none. */
   readonly notShared: ReadonlyArray<{ readonly key: string; readonly label: string }>;
 }
 
 const later = (a: string | null, b: string | null) =>
   a === null ? b : b === null ? a : a > b ? a : b;
+
+const earlier = (a: string | null, b: string | null) =>
+  a === null ? b : b === null ? a : a < b ? a : b;
 
 /** A Host with the route on and a relay URL takes linked devices. */
 export const takesDevices = (host: HostRelay): host is Ready =>
@@ -117,6 +124,8 @@ export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<Device
         linkedAt:
           seen === undefined || device.createdAt < seen.linkedAt ? device.createdAt : seen.linkedAt,
         lastSeenAt: later(seen?.lastSeenAt ?? null, device.lastUsedAt),
+        kind: device.kind ?? "app",
+        expiresAt: earlier(seen?.expiresAt ?? null, device.expiresAt ?? null),
         on: [
           ...(seen?.on ?? []),
           {
@@ -135,7 +144,7 @@ export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<Device
     .map((device) => ({
       ...device,
       notShared: hosts.flatMap((h) =>
-        takesDevices(h) && !device.on.some((o) => o.hostKey === h.key)
+        device.kind === "app" && takesDevices(h) && !device.on.some((o) => o.hostKey === h.key)
           ? [{ key: h.key, label: h.label }]
           : []
       ),
@@ -143,7 +152,7 @@ export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<Device
     .toSorted((a, b) => a.linkedAt.localeCompare(b.linkedAt));
 };
 
-const day = (iso: string) =>
+export const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 const hosts = (n: number) => `${n} host${n === 1 ? "" : "s"}`;
