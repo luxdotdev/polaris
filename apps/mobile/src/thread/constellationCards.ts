@@ -305,18 +305,16 @@ export interface CardTurn {
 }
 
 /**
- * The worker session's first Turn on or after its Attempt began: the one its brief started. Only
- * when the Turn before it is loaded too, or it is the session's first; otherwise null.
+ * The Turn the Daemon opened for the Attempt's assignment: its id is `${attempt.id}:start`. Null
+ * when that Turn isn't loaded; Host clocks are never compared.
  */
 export const briefTurn = (
   turns: ReadonlyArray<CardTurn>,
-  attempt: Pick<Attempt, "startedAt">
+  attempt: Pick<Attempt, "id">
 ): string | null => {
-  const turn = turns.find((t) => t.startedAt >= attempt.startedAt);
+  const id = `${attempt.id}:start`;
 
-  if (turn === undefined) return null;
-
-  return turn.index === 0 || turns.some((t) => t.index === turn.index - 1) ? turn.id : null;
+  return turns.find((t) => t.id === id)?.id ?? null;
 };
 
 /** How the Daemon opens a stall audit's lines in a digest prompt (`auditLines`, stall.ts). */
