@@ -933,7 +933,7 @@ waiting past the `idle` cutoff; forgetting key history on `rebind`, allowing a `
 at the idle deadline, blocking active keys on `disable` or making idle expiry a permanent
 `tombstone`; skipping the `initial` passkeys or a `removal`; and letting
 a browser `ack` an announcement. The corresponding model-based test against the Daemon is
-`apps/daemon/src/linkedDevices/webApp/model.slow.test.ts`. This model does not change
+`apps/daemon/src/linkedDevices/webApp/model.tear.ts`. This model does not change
 `polaris.qnt` or the semantics of Commands, commits, streams or resume.
 
 ## Shares and Comments (ENG-941)

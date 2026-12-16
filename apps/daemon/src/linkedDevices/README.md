@@ -104,7 +104,7 @@ With Web App access off there is no polling. Only a pending removal can wake the
 cleanup; without one there is no issuer traffic or timer. While on there is one JWKS refresh
 timer, one long-poll with backoff, one timer for the next idle expiry and one per open statement.
 Suspending the Relay route stops the feed, JWKS refresh and registration, not expiry or cleanup.
-`webApp/model.slow.test.ts` checks SQLite against the model in `packages/spec/web-app-access.qnt`;
+`webApp/model.tear.ts` checks SQLite against the model in `packages/spec/web-app-access.qnt`;
 `webApp.slow.test.ts` exercises real relay handshakes and RPCs with an in-process Account Server.
 
 ## Lifecycle and cost

@@ -4,7 +4,6 @@ import {
   type LinkedDevice,
   PersonId,
   WebAppAccount,
-  WebAppPasskey,
   WebAppStatementClaims,
   WebAppStatementRejected,
 } from "@polaris/protocol";
@@ -14,8 +13,6 @@ import {
   generateStaticKeyPair,
   RelayInitiator,
 } from "@polaris/protocol/relay/party";
-import { Match } from "effect";
-import fc from "fast-check";
 import { DeviceSession } from "../session.ts";
 import { Browsers } from "./browsers.ts";
 import { webAppStore, type WebAppStore } from "./store.ts";
@@ -169,159 +166,4 @@ test("at 16 browsers only a returning key at the same address can renew, and its
   store.expire(start + 14 * day);
   expect(store.active()).toEqual([renewed]);
   expect(store.pending()).toHaveLength(1);
-});
-
-const actions = fc.record({
-  op: fc.constantFrom(
-    "connect",
-    "return",
-    "unlink",
-    "advance",
-    "feed",
-    "ack",
-    "disable",
-    "rebind",
-    "restart"
-  ),
-  key: fc.integer({ min: 1, max: 3 }),
-});
-
-const passkey = (id: number) =>
-  new WebAppPasskey({
-    passkeyId: String(id),
-    name: `passkey-${id}`,
-    createdAt: new Date(start).toISOString(),
-  });
-
-type Step = typeof actions extends fc.Arbitrary<infer A> ? A : never;
-
-// An independent history of active names, disallowed ceremonies and unacknowledged events (web-app-access.qnt).
-const run = (steps: ReadonlyArray<Step>) => {
-  using db = new Database(":memory:");
-  let store = webAppStore(db);
-  let now = start;
-  let person = first;
-  bind(store, person, now);
-  const lastUse = new Map<number, number>();
-  const cutoff = new Map<number, number>();
-  let previous = 0;
-  let pending: string[] = [];
-
-  const remove = (key: number, deadline: number) => {
-    lastUse.delete(key);
-    cutoff.set(key, deadline);
-    pending = pending.filter((item) => item !== `browser-${key}`);
-  };
-
-  const connect = (key: number, ceremony: number) => {
-    const result = store.admit(person, claims(person, key, now, ceremony), now);
-
-    if (ceremony <= (cutoff.get(key) ?? -1)) {
-      expect(result).toBeInstanceOf(WebAppStatementRejected);
-
-      return;
-    }
-
-    accepted(result);
-
-    if (!lastUse.has(key)) pending.push(`browser-${key}`);
-    lastUse.set(key, now);
-  };
-
-  const toggle = (rebind: boolean) => {
-    if (rebind) person = person === first ? second : first;
-    else store.bind(null, now, "host");
-    bind(store, person, now);
-    pending = [];
-    previous = 0;
-    lastUse.clear();
-  };
-
-  const feed = (key: number) => {
-    store.updatePasskeys(person, [passkey(key)], now);
-
-    if (key !== previous) {
-      pending.push(`+${key}`);
-
-      if (previous) pending.push(`-${previous}`);
-      previous = key;
-    }
-  };
-
-  const advance = (weeks: number) => {
-    now += weeks * 7 * day;
-    store.expire(now);
-
-    for (const [id, last] of lastUse) if (now - last >= 14 * day) remove(id, last + 14 * day);
-  };
-
-  for (const { op, key } of steps) {
-    switch (op) {
-      case "connect":
-        connect(key, now);
-        break;
-      case "return":
-        connect(key, now - 14 * day);
-        break;
-      case "unlink": {
-        const existing = store.active().find((item) => item.noiseKey === noise(key));
-
-        if (existing) store.unlink(existing.id, now);
-
-        if (lastUse.has(key)) remove(key, Infinity);
-        break;
-      }
-
-      case "advance": {
-        advance(key);
-        break;
-      }
-
-      case "feed":
-        feed(key);
-        break;
-      case "ack": {
-        const [notice] = store.pending();
-
-        if (notice) store.acknowledge(notice.id);
-        pending.shift();
-        break;
-      }
-
-      case "disable":
-        toggle(false);
-        break;
-      case "rebind":
-        toggle(true);
-        break;
-      case "restart":
-        store = webAppStore(db);
-        break;
-    }
-
-    expect(store.current()?.account).toEqual(person);
-    expect(
-      store
-        .active()
-        .map((item) => item.noiseKey)
-        .sort()
-    ).toEqual([...lastUse.keys()].map(noise).sort());
-    expect(
-      store.pending().map((item) =>
-        Match.value(item).pipe(
-          Match.tagsExhaustive({
-            BrowserAdmitted: ({ device }) => device.name,
-            PasskeyAdded: ({ passkey }) => `+${passkey.passkeyId}`,
-            PasskeyRemoved: ({ passkey }) => `-${passkey.passkeyId}`,
-          })
-        )
-      )
-    ).toEqual(pending);
-  }
-};
-
-test("SQLite tracks the model across admissions, acknowledgements, idle expiry, unlink, restart and account changes", () => {
-  fc.assert(fc.property(fc.array(actions, { minLength: 15, maxLength: 45 }), run), {
-    numRuns: 100,
-  });
 });
