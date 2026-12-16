@@ -1,4 +1,4 @@
-/** Keeps a sheet body's focused field in view once the keyboard shrinks the body (F5b). */
+/** Keeps a sheet body's focused field in view above the keyboard (F5b, F5c). */
 import { type ComponentRef, useCallback, useEffect, useRef } from "react";
 import {
   type LayoutChangeEvent,
@@ -7,54 +7,64 @@ import {
   type ScrollView,
   TextInput,
 } from "react-native";
-import { revealOffset } from "./keyboard.ts";
+import { createFocusReveal, type FocusReveal } from "./revealFocus.ts";
+
+/** Time for a tapped field to take the focus after the touch ends. */
+const FOCUS_SETTLE_MS = 60;
 
 export const useRevealFocused = (overlap: number) => {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const offset = useRef(0);
-  const viewport = useRef(0);
-  const covered = useRef(overlap > 0);
+  const reveal = useRef<FocusReveal | null>(null);
 
-  const reveal = useCallback(() => {
-    const scroll = scrollRef.current;
-    const field = TextInput.State.currentlyFocusedInput();
-    const content = scroll?.getInnerViewRef();
+  useEffect(() => {
+    const created = createFocusReveal<
+      NonNullable<ReturnType<typeof TextInput.State.currentlyFocusedInput>>
+    >({
+      focused: () => TextInput.State.currentlyFocusedInput() ?? null,
+      measure: (field, found, missing) => {
+        const content = scrollRef.current?.getInnerViewRef();
 
-    if (scroll == null || field == null || content == null) return;
-    field.measureLayout(
-      content,
-      (_x, top, _width, height) => {
-        const to = revealOffset(
-          { top, height },
-          { offset: offset.current, viewport: viewport.current }
-        );
-
-        if (to !== null) scroll.scrollTo({ y: to, animated: true });
+        // A field outside the body (the pinned footer's) is never under the keyboard.
+        if (content == null) return;
+        field.measureLayout(content, (_x, top, _width, height) => found(top, height), missing);
       },
-      // A field outside the body (the pinned footer's) is never under the keyboard.
-      () => undefined
-    );
+      scrollTo: (y) => scrollRef.current?.scrollTo({ y, animated: true }),
+      defer: (run) => {
+        const timer = setTimeout(run, FOCUS_SETTLE_MS);
+
+        return () => clearTimeout(timer);
+      },
+    });
+
+    reveal.current = created;
+
+    return () => {
+      created.dispose();
+      reveal.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    covered.current = overlap > 0;
-
-    if (overlap > 0) reveal();
-  }, [overlap, reveal]);
+    reveal.current?.overlapChanged(overlap);
+  }, [overlap]);
 
   // The body's new height lands after the padding: reveal against it.
-  const onLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      viewport.current = event.nativeEvent.layout.height;
-
-      if (covered.current) reveal();
-    },
-    [reveal]
-  );
-
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    offset.current = event.nativeEvent.contentOffset.y;
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    reveal.current?.bodyLaidOut(event.nativeEvent.layout.height);
   }, []);
 
-  return { scrollRef, onLayout, onScroll };
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    reveal.current?.scrolled(event.nativeEvent.contentOffset.y);
+  }, []);
+
+  // Touches bubble from a tapped field; a reply row opening adds content under the keyboard.
+  const focusMayHaveMoved = useCallback(() => reveal.current?.focusMayHaveMoved(), []);
+
+  return {
+    scrollRef,
+    onLayout,
+    onScroll,
+    onTouchEnd: focusMayHaveMoved,
+    onContentSizeChange: focusMayHaveMoved,
+  };
 };
