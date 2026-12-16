@@ -6,6 +6,7 @@
  */
 import { Option, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { NotGranted } from "./extensions.ts";
 import { NotFound } from "./errors.ts";
 import { HostId, LinkedDeviceId, Timestamp } from "./ids.ts";
 import { packEnvelope, unpackEnvelope } from "./linkBody.ts";
@@ -156,11 +157,12 @@ export const WatchLinkedDevices = Rpc.make("devices.watch", {
 export const UnlinkDevice = Rpc.make("devices.unlink", {
   payload: { id: LinkedDeviceId },
   success: LinkedDevice,
-  error: NotFound,
+  // A Linked Device may unlink only from the Mobile App and only a Web App browser.
+  error: Schema.Union([NotFound, NotGranted]),
 });
 
 /**
- * The calling Linked Device unlinks itself (Unlink on the phone, RX1-3): its key stops
+ * The calling Mobile App unlinks itself (Unlink on the phone, RX1-3): its key stops
  * working here. NotFound on a connection that isn't a Linked Device's.
  */
 export const UnlinkSelf = Rpc.make("devices.unlinkSelf", {

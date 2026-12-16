@@ -115,7 +115,8 @@ export const DEVICE_RPCS = {
   "devices.cancelLink": "local",
   "devices.add": "local",
   "devices.list": "device",
-  "devices.unlink": "local",
+  // The handler confines a phone to the browser table. Neither unlink RPC admits a browser.
+  "devices.unlink": "device",
   "devices.unlinkSelf": "device",
   "devices.registerPush": "device",
   "devices.unregisterPush": "device",

@@ -56,6 +56,7 @@ const decodeRows = Schema.decodeUnknownOption(Schema.Array(Row));
 const toDevice = (row: typeof Row.Type) =>
   new LinkedDevice({
     id: row.id,
+    kind: "app",
     name: row.name,
     relayAddress: row.relay_address,
     noiseKey: row.noise_key,
@@ -200,6 +201,7 @@ export class LinkedDevices extends Context.Service<
 
               const device = new LinkedDevice({
                 id: LinkedDeviceId.make(`dev_${crypto.randomUUID()}`),
+                kind: "app",
                 name,
                 relayAddress,
                 noiseKey,

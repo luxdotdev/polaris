@@ -50,7 +50,7 @@ export const movesOver = (router: RouterPort): Moves => {
   return {
     openRoute: (route) => {
       if (router.canDismiss()) router.dismissAll();
-      router.navigate(TAB_HREFS.sessions);
+      router.navigate(route.screen === "devices" ? TAB_HREFS.settings : TAB_HREFS.sessions);
 
       if (route.screen !== "tabs") push(route);
     },

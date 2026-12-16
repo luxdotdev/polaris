@@ -13,7 +13,7 @@ export const WEB_APP_CAPABILITY = "web-app-access";
 
 /** Said on a notice for Hosts where this app lacks user access, which Unlink and acknowledging need. */
 export const noAccessLine = (labels: ReadonlyArray<string>) =>
-  `Only a desktop app with user access on ${names(labels)} can unlink it or mark it seen there.`;
+  `This Desktop App needs user access on ${names(labels)} to unlink it or mark it seen. You can also unlink it from the Mobile App.`;
 
 /** A refused Unlink, said on the notice it came from until a Client acknowledges it. */
 export const unlinkFailedLine = (
@@ -167,7 +167,7 @@ export const browserCaption = (
 export const browserKind = (login: string | undefined) =>
   login === undefined ? "Web App" : `Web App · signed in as @${login}`;
 
-/** Where a browser is kept from signing in again; the one copy to change once the Mobile App unlinks too. */
+/** Unlink ends access on a Host; revoking stops new statements. */
 export const BROWSER_REVOKE_HINT =
   "To keep it from signing in again, revoke it in Account Settings.";
 
@@ -179,5 +179,5 @@ export const browserUnlinkConsequence = (reach: UnlinkReach): string => {
   if (reach.unseen.length === 0) return `${cut} ${again}`;
   const verb = reach.unseen.length === 1 ? "isn't" : "aren't";
 
-  return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if this browser is linked there, it stays open there until you unlink it. ${again}`;
+  return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if this browser is linked there, it stays open there until you unlink it from the Desktop App or Mobile App. ${again}`;
 };

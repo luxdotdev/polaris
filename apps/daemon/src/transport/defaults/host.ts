@@ -194,11 +194,12 @@ const linkedDeviceDefaults = LinkedDeviceRpcs.toLayer({
   "devices.add": (device) => Effect.flatMap(RelayRoute, (route) => route.add(device)),
   "devices.list": () => Effect.flatMap(RelayRoute, (route) => route.list),
   "devices.watch": () => Stream.unwrap(Effect.map(RelayRoute, (route) => route.watch)),
-  "devices.unlink": ({ id }) => Effect.flatMap(RelayRoute, (route) => route.unlink(id)),
+  "devices.unlink": ({ id }, { client }) =>
+    Effect.flatMap(RelayRoute, (route) => route.unlink(id, deviceOf(client))),
   "devices.unlinkSelf": (_, { client }) => {
     const device = deviceOf(client);
 
-    return device === null
+    return device?.kind !== "app"
       ? Effect.fail(new NotFound({ what: "linked device", id: "this connection" }))
       : Effect.flatMap(RelayRoute, (route) => route.unlinkSelf(device.id));
   },

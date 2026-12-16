@@ -51,6 +51,8 @@ export const hrefOf = (route: Route): string => {
       return `/session-review/${part(route.hostId)}/${part(route.sessionId)}${query([["turnId", route.turnId]])}`;
     case "link":
       return "/link";
+    case "devices":
+      return `/devices${query([["hostId", route.hostId]])}`;
     case "telemetry":
       return "/telemetry";
   }
@@ -102,6 +104,8 @@ export const screenOf = (route: Route): StackScreen => {
       };
     case "link":
       return { name: "link", params: {} };
+    case "devices":
+      return { name: "devices", params: given({ hostId: route.hostId }) };
     case "telemetry":
       return { name: "telemetry", params: {} };
   }
@@ -171,6 +175,12 @@ export const routeOfFocus = (segments: ReadonlyArray<string>, params: RouteParam
       return reviewOf(params);
     case "link":
       return { screen: "link" };
+    case "devices": {
+      const hostId = one(params, "hostId");
+
+      return hostId === null ? { screen: "devices" } : { screen: "devices", hostId };
+    }
+
     case "telemetry":
       return { screen: "telemetry" };
     default:

@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { ApprovalDecision, Command, RequestId, SessionId } from "@polaris/protocol";
-import { answerOf, DEFAULT_ACTION, PUSH_CATEGORIES, PushAction, routeOf } from "./answer.ts";
+import { ApprovalDecision, Command, LinkedDeviceId, RequestId, SessionId } from "@polaris/protocol";
+import {
+  answerOf,
+  browserUnlinkOf,
+  DEFAULT_ACTION,
+  PUSH_CATEGORIES,
+  PushAction,
+  routeOf,
+} from "./answer.ts";
 
 const approval = {
   polaris: { kind: "needs-you", hostId: "h1", sessionId: "s1", requestId: "r1" },
@@ -120,5 +127,78 @@ test("P9-10: attach notification offers and accepts only one-time approval or de
   });
   expect(respond(PushAction.deny, [approval], "approval-once")?.dispatch.command).toMatchObject({
     decision: ApprovalDecision.cases.Deny.make({ reason: null }),
+  });
+});
+
+describe("a new Web App browser", () => {
+  const target = {
+    kind: "web-app-access",
+    hostId: "mac",
+    deviceId: "safari",
+    sessionId: "",
+    requestId: null,
+  };
+
+  const response = {
+    actionIdentifier: PushAction.unlink,
+    category: "web-app-access",
+    userInfo: [{}, { polaris: target }],
+  };
+
+  test("Open devices comes forward, Unlink is authenticated and destructive in the background", () => {
+    expect(PUSH_CATEGORIES.find((c) => c.identifier === "web-app-access")?.actions).toEqual([
+      {
+        identifier: PushAction.devices,
+        buttonTitle: "Open devices",
+        options: {
+          isDestructive: false,
+          isAuthenticationRequired: true,
+          opensAppToForeground: true,
+        },
+      },
+      {
+        identifier: PushAction.unlink,
+        buttonTitle: "Unlink",
+        options: {
+          isDestructive: true,
+          isAuthenticationRequired: true,
+          opensAppToForeground: false,
+        },
+      },
+    ]);
+    expect(browserUnlinkOf(response)).toEqual({
+      hostId: "mac",
+      deviceId: LinkedDeviceId.make("safari"),
+    });
+    expect(answerOf(response)).toBeNull();
+    expect(routeOf(response)).toBeNull();
+  });
+  test.each([DEFAULT_ACTION, PushAction.devices])(
+    "%s opens Devices on the Host and unlinks nothing",
+    (actionIdentifier) => {
+      const tap = { ...response, actionIdentifier };
+      expect(routeOf(tap)).toEqual({ screen: "devices", hostId: "mac" });
+      expect(browserUnlinkOf(tap)).toBeNull();
+    }
+  );
+  test("passkeys, unopened notifications, other categories and malformed targets cannot unlink", () => {
+    for (const category of [null, "approval", "question"])
+      expect(browserUnlinkOf({ ...response, category })).toBeNull();
+
+    for (const patch of [
+      { deviceId: undefined },
+      { deviceId: "" },
+      { deviceId: 123 },
+      { kind: "needs-you" },
+      { hostId: "" },
+      { sessionId: "s" },
+      { requestId: "r" },
+    ]) {
+      const bad = { ...response, userInfo: [{ polaris: { ...target, ...patch } }] };
+      expect(browserUnlinkOf(bad)).toBeNull();
+      expect(routeOf({ ...bad, actionIdentifier: PushAction.devices })).toBeNull();
+    }
+
+    expect(browserUnlinkOf({ ...response, userInfo: [{ p: "sealed" }] })).toBeNull();
   });
 });

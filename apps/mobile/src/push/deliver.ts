@@ -5,7 +5,8 @@
 import { Effect, Match } from "effect";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { tracedDispatch } from "../selfTraces/index.ts";
-import type { Answer } from "./answer.ts";
+import { unlinkBrowser } from "../devices/unlink.ts";
+import type { Answer, BrowserUnlink } from "./answer.ts";
 
 /** Within iOS's ~30 s of background time for a notification action. */
 export const ANSWER_WAIT_MS = 20_000;
@@ -18,6 +19,7 @@ export interface AnswerHost {
   readonly isLive: () => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly retryNow: () => void;
+  readonly unlink: (id: BrowserUnlink["deviceId"]) => Promise<void>;
   readonly dispatch: (payload: Answer["dispatch"]) => Promise<void>;
 }
 
@@ -26,6 +28,7 @@ export const answerHost = (host: HostConnection): AnswerHost => ({
   isLive: () => host.live() !== null,
   subscribe: host.subscribe,
   retryNow: host.retryNow,
+  unlink: (id) => unlinkBrowser(host, id),
   dispatch: (payload) =>
     host.run((client) =>
       tracedDispatch(payload.command, payload.commandId, Effect.asVoid(client.dispatch(payload)))
@@ -53,7 +56,7 @@ export const whenLive = (host: AnswerHost, timeoutMs: number): Promise<boolean> 
 
 export const sendAnswer = async (
   hosts: ReadonlyArray<AnswerHost>,
-  answer: Answer,
+  answer: Answer | BrowserUnlink,
   timeoutMs = ANSWER_WAIT_MS
 ): Promise<AnswerOutcome> => {
   const host = hosts.find((h) => h.hostId === answer.hostId);
@@ -63,7 +66,8 @@ export const sendAnswer = async (
   if (!(await whenLive(host, timeoutMs))) return "offline";
 
   try {
-    await host.dispatch(answer.dispatch);
+    if ("deviceId" in answer) await host.unlink(answer.deviceId);
+    else await host.dispatch(answer.dispatch);
 
     return "sent";
   } catch {
@@ -78,7 +82,7 @@ export const sendAnswer = async (
 export const deliverAnswer = async (
   loaded: Promise<void>,
   hosts: () => ReadonlyArray<AnswerHost>,
-  answer: Answer,
+  answer: Answer | BrowserUnlink,
   timeoutMs = ANSWER_WAIT_MS
 ): Promise<AnswerOutcome> => {
   const started = Date.now();
@@ -106,3 +110,15 @@ export const unsentNotice = (outcome: AnswerOutcome, hostName: string | null) =>
       body: `${hostName ?? "The host"} didn't answer. Open Polaris to answer again.`,
     }))
   );
+
+export const unlinkNotice = (outcome: AnswerOutcome, hostName: string | null) => {
+  if (outcome === "sent") return null;
+
+  return {
+    title: "Couldn't confirm the browser was unlinked",
+    body:
+      outcome === "no-host"
+        ? "This iPhone isn't linked to that host anymore. Check Devices in the Desktop App."
+        : `Open Settings → Devices to check ${hostName ?? "the host"} and try again.`,
+  };
+};

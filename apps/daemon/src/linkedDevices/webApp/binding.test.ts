@@ -11,7 +11,12 @@ import {
   WebAppStatementClaims,
   WEB_APP_STATEMENT_TYP,
 } from "@polaris/protocol";
-import { type PushMessage, RelayAddress } from "@polaris/protocol/relay";
+import {
+  decodePushMessage,
+  encodePushMessage,
+  type PushMessage,
+  RelayAddress,
+} from "@polaris/protocol/relay";
 import { Effect, Option, Redacted, Stream } from "effect";
 import { HostSecrets } from "../../secrets/index.ts";
 import type { Fetch } from "../../shares/jwks.ts";
@@ -202,8 +207,17 @@ test("only the bound issuer and person can open the Host; switching bindings inv
       if (fresh?.kind !== "web-app") throw new Error("the new Account was not admitted");
       expect(fresh.commit()).not.toBeNull();
       expect(store.active()).toMatchObject([{ kind: "web-app", name: peer.deviceName }]);
-      expect(pushes.filter((message) => message.title === "New browser linked")).toMatchObject([
-        { kind: "web-app-access", sessionId: "", body: peer.deviceName },
+      const arrivals = pushes.filter((message) => message.category === "web-app-access");
+      expect(
+        arrivals.map((message) => Option.getOrThrow(decodePushMessage(encodePushMessage(message))))
+      ).toMatchObject([
+        {
+          kind: "web-app-access",
+          sessionId: "",
+          deviceId: store.active()[0]?.id,
+          title: `Web App signed in: ${peer.deviceName}`,
+          body: `A new browser signed in as @${second.login} and can open Test Host. Not you? Unlink it in Devices.`,
+        },
       ]);
 
       const other = new WebAppAccount({
@@ -262,7 +276,13 @@ test("the Host restores one binding and its pending changes, re-registers and dr
           expect(items.map((item) => item._tag)).toEqual(["PasskeyAdded"]);
           expect(route.browsers.peers()).toEqual([peer.relayAddress]);
           expect(pushes).toMatchObject([
-            { kind: "web-app-access", sessionId: "", title: "Passkey added", body: passkey.name },
+            {
+              kind: "web-app-access",
+              sessionId: "",
+              title: "Passkey added",
+              body: passkey.name,
+              category: null,
+            },
           ]);
           expect(requests[1]).toMatchObject({
             url: "https://one.test/v1/hosts/host-1/browsers?wait=60",

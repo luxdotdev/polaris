@@ -22,6 +22,7 @@ import { useMotionPreference, useTheme } from "../theme";
 import {
   Chevron,
   DeveloperModeGlyph,
+  DevicesGlyph,
   HostsGlyph,
   MotionGlyph,
   NotificationsGlyph,
@@ -157,9 +158,11 @@ const chooseNotifications = (on: boolean) =>
 
 export const SettingsScreen = ({
   onHosts,
+  onDevices,
   onTelemetry,
 }: {
   readonly onHosts: () => void;
+  readonly onDevices: () => void;
   readonly onTelemetry: () => void;
 }) => {
   const { colours } = useTheme();
@@ -224,6 +227,12 @@ export const SettingsScreen = ({
               more={hosts.more}
               note={hosts.note}
               onPress={onHosts}
+            />
+            <Row
+              Glyph={DevicesGlyph}
+              title="Devices"
+              line="Linked devices and Web App browsers"
+              onPress={onDevices}
             />
             <Row
               Glyph={NotificationsGlyph}
