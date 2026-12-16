@@ -10,6 +10,7 @@ import {
   ConstellationSettings,
   HarnessSelection,
   HostId,
+  type OpenQuestion,
   SessionId,
   Task,
   TaskDefinition,
@@ -99,7 +100,8 @@ export const source = (
     sessionId: "lead",
     hostId: "mac",
     since: "2026-10-27T10:00:00Z",
-  }
+  },
+  openQuestions: ReadonlyArray<OpenQuestion> = []
 ): ConstellationSource => ({
   constellation: new Constellation({
     id: ConstellationId.make("c"),
@@ -113,6 +115,7 @@ export const source = (
     tasks,
     attempts,
     pendingNotifications: [],
+    openQuestions,
     createdAt: lead.since,
     updatedAt: lead.since,
   }),

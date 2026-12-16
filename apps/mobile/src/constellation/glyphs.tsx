@@ -124,15 +124,26 @@ export const TaskGlyph = ({ tone, harness, gate, onCard = false }: GlyphProps) =
 };
 
 /** A group's glyph: filled once every task in it is done, hollow while work remains. */
-export const GroupGlyph = ({ finished }: { readonly finished: boolean }) => {
+export const GroupGlyph = ({
+  finished,
+  needsYou = false,
+}: {
+  readonly finished: boolean;
+  /** The Tasks sheet's pinned Needs you group (Q36). */
+  readonly needsYou?: boolean;
+}) => {
   const styles = useStyles();
   const { colours } = useTheme();
 
-  return (
-    <View style={styles.groupLane}>
-      {finished ? <Dot colour={colours.accepted} /> : <Dot colour={colours.textFaint} hollow />}
-    </View>
+  const dot = needsYou ? (
+    <Dot colour={colours.needsYou} />
+  ) : finished ? (
+    <Dot colour={colours.accepted} />
+  ) : (
+    <Dot colour={colours.textFaint} hollow />
   );
+
+  return <View style={styles.groupLane}>{dot}</View>;
 };
 
 /** A gate's dependencies as small dots, then an arrow into the gate. */

@@ -14,8 +14,10 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
-import { HORIZON_INSET } from "../horizon";
+import { Horizon } from "../horizon";
+import { useTabFoot } from "../horizon/tab.tsx";
 import { useMotionPreference, useTheme } from "../theme";
 import {
   Chevron,
@@ -161,6 +163,8 @@ export const SettingsScreen = ({
   readonly onTelemetry: () => void;
 }) => {
   const { colours } = useTheme();
+  const insets = useSafeAreaInsets();
+  const foot = useTabFoot(true);
   const { motion, setMotion } = useMotionPreference();
   const constellations = useConstellationNotifications();
   const accounts = usePolarisAccounts();
@@ -179,64 +183,79 @@ export const SettingsScreen = ({
   const panel = { backgroundColor: colours.panel, borderColor: colours.hairline };
 
   return (
-    // The first scroll view under the screen: the system's large title collapses as it moves.
-    <ScrollView
-      style={styles.fill}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}
-    >
-      <View style={styles.badgeRow}>
-        <InboxBadge />
-      </View>
-      <View style={styles.panels}>
-        <View style={[styles.panel, styles.appearance, panel]}>
-          <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
-          <ThemeSourcePicker />
-          <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel="Dark theme">
-            {THEME_CARDS.map((card) => (
-              <ThemeCard key={card.name} {...card} />
-            ))}
+    <>
+      {/* The screen's first native child, or the large title won't collapse and the content
+          under the header gets no scroll edge (ENG-1693). */}
+      <ScrollView
+        style={styles.fill}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: foot.contentBottom,
+          },
+        ]}
+      >
+        <View style={styles.badgeRow}>
+          <InboxBadge />
+        </View>
+        <View style={styles.panels}>
+          <View style={[styles.panel, styles.appearance, panel]}>
+            <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
+            <ThemeSourcePicker />
+            <View
+              style={styles.cards}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Dark theme"
+            >
+              {THEME_CARDS.map((card) => (
+                <ThemeCard key={card.name} {...card} />
+              ))}
+            </View>
+            <LightCard />
           </View>
-          <LightCard />
+          <View style={[styles.panel, styles.links, panel]}>
+            <Row
+              Glyph={HostsGlyph}
+              title="Hosts"
+              line={hosts.names}
+              more={hosts.more}
+              note={hosts.note}
+              onPress={onHosts}
+            />
+            <Row
+              Glyph={NotificationsGlyph}
+              title="Notifications"
+              line={notificationsLine(constellations)}
+              onPress={() => chooseNotifications(constellations)}
+            />
+            <Row
+              Glyph={MotionGlyph}
+              title="Motion"
+              line={motionLine(motion)}
+              onPress={() => chooseMotion(setMotion)}
+            />
+            <Row
+              Glyph={TelemetryGlyph}
+              title="Product telemetry"
+              line={telemetry}
+              onPress={onTelemetry}
+            />
+            <Row Glyph={DeveloperModeGlyph} title="Developer mode" line={developerMode} last />
+          </View>
+          <PolarisAccountsPanel accounts={accounts} />
         </View>
-        <View style={[styles.panel, styles.links, panel]}>
-          <Row
-            Glyph={HostsGlyph}
-            title="Hosts"
-            line={hosts.names}
-            more={hosts.more}
-            note={hosts.note}
-            onPress={onHosts}
-          />
-          <Row
-            Glyph={NotificationsGlyph}
-            title="Notifications"
-            line={notificationsLine(constellations)}
-            onPress={() => chooseNotifications(constellations)}
-          />
-          <Row
-            Glyph={MotionGlyph}
-            title="Motion"
-            line={motionLine(motion)}
-            onPress={() => chooseMotion(setMotion)}
-          />
-          <Row
-            Glyph={TelemetryGlyph}
-            title="Product telemetry"
-            line={telemetry}
-            onPress={onTelemetry}
-          />
-          <Row Glyph={DeveloperModeGlyph} title="Developer mode" line={developerMode} last />
-        </View>
-        <PolarisAccountsPanel accounts={accounts} />
-      </View>
-    </ScrollView>
+      </ScrollView>
+      {foot.scene === "over" ? <Horizon /> : null}
+    </>
   );
 };
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  content: { paddingTop: 2, paddingBottom: HORIZON_INSET },
+  content: { paddingTop: 2 },
   // Empty, and so no height, while nothing needs you.
   badgeRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 16 },
   panels: { paddingHorizontal: 10, gap: 10 },

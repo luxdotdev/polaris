@@ -139,7 +139,7 @@ export const ConstellationGallery = () => {
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(THEME === "moonlit" ? "moonlit" : "midnight");
+    setTheme(THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
   }, []);
 
   const data = useMemo(() => {

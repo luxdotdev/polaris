@@ -14,6 +14,7 @@ const SURFACES: ReadonlyArray<readonly [file: string, paints: ReadonlyArray<Pain
   ["constellation/ConstellationScreen/Gallery.tsx", ["ground"]],
   ["home/ui/Gallery.tsx", ["ground", "raised"]],
   ["horizon/index.tsx", ["ground"]],
+  ["horizon/tab.tsx", ["ground"]],
   ["review/ReviewScreen/Gate.tsx", ["ground", "well"]],
   ["review/gallery/Gallery.tsx", ["ground"]],
   ["thread/ThreadGallery.tsx", ["ground"]],
