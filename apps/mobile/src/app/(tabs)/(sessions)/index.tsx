@@ -15,6 +15,7 @@ const Sessions = () => {
     <>
       <Stack.SearchBar
         placeholder="Search agent sessions"
+        hideWhenScrolling={false}
         onChangeText={(event) => setSearch(event.nativeEvent.text)}
         onCancelButtonPress={() => setSearch("")}
       />
