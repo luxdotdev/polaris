@@ -62,12 +62,14 @@ function makeRecord(overrides: {
 }
 
 function memoryDigestStore(records: readonly FeedbackRecord[]): DigestBucket {
-  const objects = new Map<string, string>();
+  const objects = new Map<string, { text: string; etag: string }>();
+  let version = 0;
 
   for (const record of records) {
     const day = record.receivedAt.slice(0, 10).replaceAll("-", "/");
+    const text = JSON.stringify(record);
 
-    objects.set(`feedback/v1/${day}/${record.id}.json`, JSON.stringify(record));
+    objects.set(`feedback/v1/${day}/${record.id}.json`, { text, etag: `v${++version}` });
   }
 
   return {
@@ -75,9 +77,20 @@ function memoryDigestStore(records: readonly FeedbackRecord[]): DigestBucket {
       return [...objects.keys()].filter((key) => key.startsWith(prefix));
     },
     async get(key) {
-      const text = objects.get(key);
+      const entry = objects.get(key);
 
-      return text ? { text, etag: text, uploadedAt: "2026-12-14T14:00:00.000Z" } : null;
+      return entry
+        ? { text: entry.text, etag: entry.etag, uploadedAt: "2026-12-14T14:00:00.000Z" }
+        : null;
+    },
+    async put(key, text, condition) {
+      const existing = objects.get(key);
+
+      if (condition === "create" ? existing !== undefined : existing?.etag !== condition.etag)
+        return false;
+      objects.set(key, { text, etag: `v${++version}` });
+
+      return true;
     },
   };
 }

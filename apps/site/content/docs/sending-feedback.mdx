@@ -26,19 +26,21 @@ A **crash signature** is a fingerprint of stack frames in Polaris's own code, st
 
 ## What is sent
 
-The <Ui>What's sent</Ui> disclosure inside the dialog lists every field before you send, updated live as you change the checkboxes:
+The <Ui>What's sent</Ui> disclosure inside the dialog shows these fields before you send, updated live as you change the checkboxes:
 
 | Field | When it is sent | What it contains |
 | --- | --- | --- |
 | Message | Always | The text you wrote (1 to 4,000 characters). |
-| Context | Always | Polaris release version, channel (`stable` or `nightly`), client (`desktop` or `mobile`), OS, CPU architecture, performance class (`low`, `mid` or `high`), current view, submission timestamp and a proof-of-work stamp. |
+| Context | Always | Polaris release version, channel (`stable` or `nightly`), OS, CPU architecture, performance class (`low`, `mid` or `high`) and current view. |
 | Crash signature | From a crash prompt | Fingerprint of Polaris stack frames for the crash. |
 | Account | When signed in (unless <Ui>Send anonymously</Ui> is ticked) | A short-lived signed statement identifying your Polaris account. |
 | Diagnostics bundle | Only when <Ui>Include diagnostics</Ui> is ticked (off by default) | A scrubbed log tail (up to 500 lines, user paths removed) and recent crash signatures. |
 
+When you click <Ui>Send</Ui>, Polaris adds three metadata fields automatically to the request (not listed separately in the disclosure): the client (`desktop` or `mobile`), the submission time and a proof-of-work stamp.
+
 Your message text (never diagnostics bundles) is processed through Vercel AI Gateway by TypeSafe AI's Jev to classify it and Meta's Muse Ember to write an issue title and summary; neither keeps it or trains on it.
 
-Feedback is kept for **180 days**, and opt-in diagnostics bundles are kept for **30 days**. Feedback sent as your account can be deleted on request; anonymous Feedback cannot be looked up for deletion and expires after 180 days. See [Privacy](/privacy#feedback).
+Stored Feedback records in R2 are kept for **180 days**, and opt-in diagnostics bundles for **30 days**. Feedback text and, when sent as your account, your account login are copied into Polaris's issue tracker (Linear) and the team's weekly digest email and are kept there to improve Polaris; they are not removed when the R2 record expires. Feedback sent as your account can be deleted on request: that removes the stored record and diagnostics bundle from R2, while copies in Polaris's issue tracker and team email are kept. Anonymous Feedback cannot be looked up for deletion and expires from R2 after 180 days. See [Privacy](/privacy#feedback).
 
 ## Next steps
 

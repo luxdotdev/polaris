@@ -34,14 +34,15 @@
     ]
   },
   "what-is-sent": {
-    "hash": "895cd387a78b8c8c",
+    "hash": "4f2667bb0b9d4e5e",
     "questions": [
       "does feedback upload my logs automatically",
-      "how long does polaris store feedback and logs",
-      "can i delete feedback i sent earlier",
-      "what details are included with feedback by default",
+      "how long does polaris keep feedback and diagnostics",
+      "can i delete feedback i sent and does it remove linear issues",
+      "what info and metadata are included when i send feedback",
       "how do i attach logs when reporting a bug",
-      "which ai models process feedback text"
+      "which ai models process my feedback text",
+      "is my username copied to the issue tracker or team email"
     ]
   },
   "next-steps": {
