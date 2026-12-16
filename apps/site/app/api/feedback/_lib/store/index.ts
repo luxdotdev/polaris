@@ -13,7 +13,13 @@ import {
 } from "@polaris/feedback";
 import type { FeedbackBucket } from "./r2";
 
-export { feedbackBucket, type FeedbackBucket } from "./r2";
+export {
+  feedbackBucket,
+  parseListObjectsV2Xml,
+  type FeedbackBucket,
+  type FeedbackListBucket,
+  type ListObjectsV2Page,
+} from "./r2";
 
 export function newFeedbackId(receivedAt: string) {
   return FeedbackId.make(`${receivedAt.slice(0, 10)}_${randomUUID()}`);

@@ -1,3 +1,4 @@
+import { crashSignatureFromFrames } from "@polaris/feedback";
 import {
   PLAUSIBILITY_BOUNDS,
   SignedCrashReport,
@@ -56,11 +57,18 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
       ttlSeconds: ttlForHour(report.hour, maxAge, time),
     } as const;
 
+    const crashSignature = crashSignatureFromFrames(report.frames);
+
+    const row =
+      crashSignature === null
+        ? { ...report, installationId, reportId }
+        : { ...report, crashSignature, installationId, reportId };
+
     return writeOnce({
       store,
       ingest,
       reservation,
       released: () => released(report),
-      row: { ...report, installationId, reportId },
+      row,
     });
   });

@@ -5,7 +5,7 @@ import {
   type FeedbackRecord,
   type LinearIssueIdentifier,
 } from "@polaris/feedback";
-import { site } from "../../../../../components/links";
+import { FEEDBACK_ADMIN_ORIGIN, feedbackAdminUrl } from "../../_lib/adminUrl";
 
 export type DigestQuotedItem = {
   readonly id: FeedbackId;
@@ -52,11 +52,7 @@ const WEEK_OF_FORMATTER = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
-export function feedbackAdminUrl(id: FeedbackId): string {
-  return `${site.origin}/telemetry/feedback/${encodeURIComponent(id)}`;
-}
-
-export const FEEDBACK_ADMIN_URL = `${site.origin}/telemetry`;
+export const FEEDBACK_ADMIN_URL = `${FEEDBACK_ADMIN_ORIGIN}/telemetry`;
 
 function formatSender(sender: FeedbackRecord["sender"]): string {
   return sender.kind === "account" ? `@${sender.login}` : "anonymous";

@@ -7,7 +7,7 @@ import {
   type DigestCounts,
   type WeeklyDigestData,
 } from "./aggregate";
-import { feedbackDigestStore, loadWeekRecords, type DigestStore } from "./r2";
+import { loadWeekRecords, openDigestBucket, type DigestBucket } from "./r2";
 import { createDigestSender, digestEmailConfigProblems, type DigestSender } from "./send";
 import { summarizeDigest } from "./summarize";
 
@@ -17,7 +17,7 @@ type DigestEnv = Readonly<Record<string, string | undefined>>;
 
 export type DigestDependencies = {
   readonly cronSecret: string | undefined;
-  readonly store: () => DigestStore | null;
+  readonly store: () => DigestBucket | null;
   readonly summarize: (digest: WeeklyDigestData) => Promise<string>;
   readonly sender: () => DigestSender | null;
   readonly emailConfigProblems?: () => readonly string[];
@@ -138,7 +138,7 @@ export function createFeedbackDigestHandler(deps: DigestDependencies) {
 export function createFeedbackDigestRoute(env: DigestEnv = process.env) {
   const handle = createFeedbackDigestHandler({
     cronSecret: env.CRON_SECRET,
-    store: () => feedbackDigestStore(env),
+    store: () => openDigestBucket(env),
     summarize: (digest) => summarizeDigest(digest, { env }),
     sender: () => createDigestSender(env),
     emailConfigProblems: () => digestEmailConfigProblems(env),

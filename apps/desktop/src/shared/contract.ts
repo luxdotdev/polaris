@@ -62,6 +62,8 @@ import {
 import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
 import { DiagnosticsRequestInputs } from "./diagnosticsContract.ts";
+import { CrashPromptRequestInputs } from "./crashPrompt.ts";
+import { FeedbackRequestInputs } from "./feedbackContract.ts";
 import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { MemoryRequestInputs } from "./memoryContract.ts";
@@ -686,6 +688,8 @@ export const RequestInputs = {
   ...ResourceRequestInputs,
   ...RemoteAccessRequestInputs,
   ...DiagnosticsRequestInputs,
+  ...FeedbackRequestInputs,
+  ...CrashPromptRequestInputs,
   ...RemoteAgentsRequestInputs,
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,

@@ -47,6 +47,7 @@
     "@polaris/client": "workspace:*",
     "@polaris/command-completion": "workspace:*",
     "@polaris/docs": "workspace:*",
+    "@polaris/feedback": "workspace:*",
     "@polaris/predict": "workspace:*",
     "@polaris/protocol": "workspace:*",
     "@polaris/syntax-diff": "workspace:*",

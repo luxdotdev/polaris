@@ -6,9 +6,10 @@ import { PersonId } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import type { WideEvent } from "../../../../../lib/log";
+import { parseListObjectsV2Xml } from "../../_lib/store";
 import { aggregateWeeklyDigest, isEmptyDigest } from "./aggregate";
 import { createFeedbackDigestHandler, DIGEST_WINDOW_MS } from "./handler";
-import { loadWeekRecords, parseListObjectsV2Xml, utcDayPrefixes, type DigestStore } from "./r2";
+import { loadWeekRecords, utcDayPrefixes, type DigestBucket } from "./r2";
 import { createDigestSender, DIGEST_FROM } from "./send";
 import {
   buildDigestPrompt,
@@ -60,7 +61,7 @@ function makeRecord(overrides: {
   });
 }
 
-function memoryDigestStore(records: readonly FeedbackRecord[]): DigestStore {
+function memoryDigestStore(records: readonly FeedbackRecord[]): DigestBucket {
   const objects = new Map<string, string>();
 
   for (const record of records) {
@@ -70,11 +71,13 @@ function memoryDigestStore(records: readonly FeedbackRecord[]): DigestStore {
   }
 
   return {
-    async listKeys(prefix) {
+    async list(prefix) {
       return [...objects.keys()].filter((key) => key.startsWith(prefix));
     },
-    async getText(key) {
-      return objects.get(key) ?? null;
+    async get(key) {
+      const text = objects.get(key);
+
+      return text ? { text, etag: text, uploadedAt: "2026-12-14T14:00:00.000Z" } : null;
     },
   };
 }
@@ -223,6 +226,11 @@ describe("vercel.json cron registration", () => {
     const entry = parsed.crons.find((cron) => cron.path === "/api/feedback/digest");
 
     expect(entry).toEqual({ path: "/api/feedback/digest", schedule: "0 14 * * 1" });
+    expect(parsed.crons.map((cron) => cron.path)).toEqual([
+      "/api/telemetry/refresh-releases",
+      "/api/feedback/crashes",
+      "/api/feedback/digest",
+    ]);
   });
 });
 

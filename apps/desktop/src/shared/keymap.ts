@@ -26,6 +26,7 @@ export type CommandId =
   | SettingsCommandId
   | "jump.open"
   | "help.shortcuts"
+  | "feedback.open"
   | "session.new"
   | "session.next"
   | "session.previous"
@@ -517,6 +518,14 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
   },
   ...SETTINGS_BINDINGS,
   {
+    id: "feedback.open",
+    title: "Send feedback…",
+    needsInput: true,
+    keys: ["CmdOrCtrl+Alt+/"],
+    menu: "Help",
+    palette: SETTINGS(["feedback", "bug", "report", "idea"]),
+  },
+  {
     id: "help.shortcuts",
     title: "Keyboard shortcuts",
     keys: ["CmdOrCtrl+/", "Shift+/"],
@@ -649,6 +658,7 @@ export const PC_KEYS: Partial<Record<CommandId, ReadonlyArray<string>>> = {
   "session.previous": ["CmdOrCtrl+PageUp", "Ctrl+Shift+Tab"],
   "tab.closeOthers": [],
   "git.writeMessage": ["CmdOrCtrl+Shift+G"],
+  "feedback.open": ["CmdOrCtrl+Shift+/"],
 };
 
 /** The keymap with a platform's own keys; the views take ⌘1–⌘n by place in the switch. */
