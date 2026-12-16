@@ -27,10 +27,18 @@ const jwt = (claims: Claims) => {
   return `${body}.${sign(null, Buffer.from(body), keys.privateKey).toString("base64url")}`;
 };
 
-const setup = (overrides: Claims = {}, offlineAtLogout = false) => {
-  const jar = new Map<string, string>();
+const setup = (
+  overrides: Claims = {},
+  offlineAtLogout = false,
+  jar = new Map<string, string>()
+) => {
+  const paused = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let delay = false;
+  let generation = "";
   let authorization = new URL(issuer);
   let id = "";
+  let rotatedId = "";
   let registered = false;
   let signedOut = false;
   let refreshed = false;
@@ -50,7 +58,7 @@ const setup = (overrides: Claims = {}, offlineAtLogout = false) => {
       return Response.json({
         token_type: "Bearer",
         access_token: "access-2",
-        id_token: id,
+        id_token: rotatedId || id,
         refresh_token: "rotation-2",
         expires_in: 900,
       });
@@ -128,6 +136,11 @@ const setup = (overrides: Claims = {}, offlineAtLogout = false) => {
       if (headers.get("authorization") !== `Bearer access-${refreshed ? 2 : 1}`)
         return new Response(null, { status: 401 });
 
+      if (delay) {
+        paused.resolve();
+        await resume.promise;
+      }
+
       if (path === "/v1/hosts") return Response.json([]);
 
       if (path === "/v1/web-app/browsers") {
@@ -155,6 +168,7 @@ const setup = (overrides: Claims = {}, offlineAtLogout = false) => {
         body: body ? JSON.stringify(body) : null,
         headers: {
           origin,
+          "x-polaris-session": generation,
           "sec-fetch-site": "same-origin",
           "content-type": "application/json",
           cookie: [...jar].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
@@ -176,14 +190,108 @@ const setup = (overrides: Claims = {}, offlineAtLogout = false) => {
     const state = invalidState ? "another" : authorization.searchParams.get("state");
     const result = await send(`callback?code=synthetic&state=${state}`);
 
+    generation = (await send("session", {})).headers.get("x-polaris-session") ?? "";
+
     return { authorization, result };
   };
 
-  return { send, login, jar, ended: () => signedOut, proof };
+  const confirm = (response: Response) =>
+    send("session", {
+      generation: response.headers.get("x-polaris-session") ?? undefined,
+      update: response.headers.get("x-polaris-update") ?? undefined,
+    });
+
+  const pause = () => {
+    delay = true;
+
+    return { paused: paused.promise, resume: resume.resolve };
+  };
+
+  const changeRefreshSubject = () => {
+    const now = Math.floor(Date.now() / 1000);
+    rotatedId = jwt({
+      iss: issuer,
+      sub: "other",
+      sid: "original",
+      aud: client,
+      iat: now,
+      exp: now + 900,
+    });
+  };
+
+  return { send, login, jar, ended: () => signedOut, proof, pause, confirm, changeRefreshSubject };
 };
 
+const expireAccess = (jar: Map<string, string>) => {
+  for (const name of jar.keys()) if (name.startsWith("__Host-polaris-access-")) jar.delete(name);
+};
+
+test("a signed refresh for another person is rejected before loading Hosts", async () => {
+  const first = setup();
+  await first.login();
+  expireAccess(first.jar);
+  first.changeRefreshSubject();
+  const result = await first.send("hosts", {});
+  expect(result.status).toBe(401);
+  expect(result.headers.has("x-polaris-update")).toBe(false);
+});
+
+test("a response already committed before a new callback cannot replace that sign-in's cookies in transit", async () => {
+  const first = setup();
+  await first.login();
+  const { jar } = first;
+  expireAccess(jar);
+  const before = new Map(jar);
+  const inTransit = await first.confirm(await first.send("hosts", {}));
+  expect(inTransit.status).toBe(204);
+  const next = setup({ sub: "second", sid: "new", preferred_username: "briar" }, false, before);
+  await next.login();
+  const selected = new Map(before);
+
+  for (const cookie of inTransit.cookies.getAll()) before.set(cookie.name, cookie.value);
+
+  for (const [name, value] of selected) expect(before.get(name)).toBe(value);
+  expect(await (await next.send("hosts", {})).json()).toMatchObject({ handle: "briar" });
+});
+
+test.each(["sign-out", "replace", "switch"])(
+  "a late rotation cannot restore a sign-in after %s",
+  async (change) => {
+    const first = setup();
+    await first.login();
+    const { jar } = first;
+
+    expireAccess(jar);
+    const { paused, resume } = first.pause();
+    const pending = first.send("hosts", {});
+    await paused;
+
+    if (change !== "replace") await first.send("logout", {});
+    const next = setup({ sub: "second", sid: "new", preferred_username: "briar" }, false, jar);
+
+    if (change !== "sign-out") await next.login();
+    const current = [...jar];
+    resume();
+    const late = await pending;
+    expect(late.headers.has("set-cookie")).toBe(false);
+    expect(late.headers.has("x-polaris-update")).toBe(true);
+    const refused = await first.confirm(late);
+    expect(refused.status).toBe(401);
+    expect(refused.headers.has("set-cookie")).toBe(false);
+    expect([...jar]).toEqual(current);
+    expect((await first.send("hosts", {})).status).toBe(401);
+    const result = await next.send("hosts", {});
+
+    if (change === "sign-out") expect(result.status).toBe(401);
+    else expect(await result.json()).toMatchObject({ handle: "briar" });
+  }
+);
+
 const checkCookie = async (response: NextResponse, rotation: string) => {
-  const cookie = response.cookies.get("__Host-polaris-refresh");
+  const cookie = response.cookies
+    .getAll()
+    .find(({ name }) => name.startsWith("__Host-polaris-refresh-"));
+
   expect(cookie).toMatchObject({
     value: rotation,
     secure: true,
@@ -197,7 +305,7 @@ const checkCookie = async (response: NextResponse, rotation: string) => {
 };
 
 test("discovery, S256, signed passkey ID token and rotation keep tokens out of the page", async () => {
-  const { login, jar, send, ended, proof } = setup();
+  const { login, jar, send, ended, proof, confirm } = setup();
   const { authorization, result } = await login();
   expect(Object.fromEntries(authorization.searchParams)).toMatchObject({
     response_type: "code",
@@ -211,9 +319,12 @@ test("discovery, S256, signed passkey ID token and rotation keep tokens out of t
   });
   expect(result.headers.get("location")).toBe(`${app}/`);
   await checkCookie(result, "rotation-1");
-  jar.delete("__Host-polaris-access");
+  expireAccess(jar);
   const hosts = await send("hosts", {});
-  await checkCookie(hosts, "rotation-2");
+  expect(hosts.headers.has("set-cookie")).toBe(false);
+  expect(hosts.headers.get("x-polaris-update")).not.toContain("rotation-2");
+  await checkCookie(await confirm(hosts), "rotation-2");
+  expect((await confirm(hosts)).status).toBe(401);
   const account = jar.get("__Host-polaris-account");
   expect(await hosts.json()).toEqual({ account, handle: "rvale", hosts: [] });
 
@@ -224,7 +335,9 @@ test("discovery, S256, signed passkey ID token and rotation keep tokens out of t
     deviceName: "Browser",
   };
 
-  expect(await (await send("statement", device)).json()).toEqual(proof);
+  const registered = await send("statement", device);
+  expect(await registered.json()).toEqual(proof);
+  expect((await confirm(registered)).status).toBe(204);
   expect((await send("statement", device)).status).toBe(403);
   expect((await send("logout", {}, "https://site.example.test")).status).toBe(403);
   expect(ended()).toBe(false);
@@ -251,7 +364,7 @@ test.each([
 test("sign-out clears every browser cookie when the Account Server is unavailable", async () => {
   const { login, jar, send } = setup({}, true);
   await login();
-  expect(jar.has("__Host-polaris-refresh")).toBe(true);
+  expect([...jar.values()]).toContain("rotation-1");
   expect((await send("logout", {})).status).toBe(502);
   expect(jar.size).toBe(0);
   expect((await send("hosts", {})).status).toBe(401);
