@@ -13,6 +13,8 @@ import { age } from "../model/format.ts";
 import type { ConstellationRow, SessionRow as Row } from "../model/home.ts";
 import { type ConstellationProgress, progressLine, sevenSegments } from "../model/taskBar.ts";
 import { type RowMenu, titleOf } from "./NeedsYouCard.tsx";
+import { SwipeRow } from "./SwipeRow.tsx";
+import { swipeActions } from "./swipe.ts";
 import { celestialLook, harnessHue, type MetaTone, metaLine } from "./rowLook.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
@@ -136,7 +138,7 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
   const look = celestialLook(row.session.state);
   const line = metaLine(row, withHost);
 
-  return (
+  const well = (
     <Well onOpen={onOpen} menu={menu} stale={row.stale}>
       {look.working ? <WorkingWash color={harnessHue(colours, row.session.harness)} /> : null}
       <View style={styles.inner}>
@@ -166,6 +168,14 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
         </View>
       </View>
     </Well>
+  );
+
+  return menu === undefined ? (
+    well
+  ) : (
+    <SwipeRow actions={swipeActions(menu.menu)} onAction={menu.onAction}>
+      {well}
+    </SwipeRow>
   );
 };
 
