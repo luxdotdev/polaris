@@ -9,10 +9,12 @@ import {
   type WebAppAccount,
 } from "@polaris/protocol";
 import { createHash } from "node:crypto";
-import { Deferred, Effect, ManagedRuntime, Redacted } from "effect";
+import { Deferred, Effect, ManagedRuntime, Redacted, Schema } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import { toIpcError } from "../hosts.ts";
 import { disable, enable, finishEnable, type PendingBind, type WebAppHost } from "./route.ts";
+
+const Posted = Schema.Struct({ registration: Schema.String });
 
 const sig = "s".repeat(86);
 
@@ -116,8 +118,9 @@ const accountServer = (
     if (hosts.has("host-1")) return refusal("InvalidRegistration", 400);
 
     if (options.passkey === false) return refusal("PasskeyRequired", 403);
-    const body: { registration: string } = await new Request(url, init).json();
-    const hash = createHash("sha256").update(body.registration).digest("hex");
+    const body: unknown = await new Request(url, init).json();
+    const { registration } = Schema.decodeUnknownSync(Posted)(body);
+    const hash = createHash("sha256").update(registration).digest("hex");
     asked += 1;
 
     if (options.approval === true && !approved.has(hash))
