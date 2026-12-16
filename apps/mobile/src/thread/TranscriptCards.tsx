@@ -9,12 +9,14 @@ import Svg, { Rect } from "react-native-svg";
 import { TaskGlyph } from "../constellation/glyphs.tsx";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import type {
-  BriefCardModel,
-  DigestCardModel,
-  Look,
-  PromptCard,
-  TranscriptCards,
+import {
+  type BriefCardModel,
+  briefFold,
+  type DigestCardModel,
+  foldOnClaim,
+  type Look,
+  type PromptCard,
+  type TranscriptCards,
 } from "./constellationCards.ts";
 import type { ThreadRow } from "./rows.ts";
 
@@ -152,7 +154,13 @@ const Fact = ({ label, children }: { readonly label: string; readonly children: 
 /** A worker's brief: "Brief from {lead}", its Task, Area, branch and base, accepted deps, text. */
 export const BriefCard = ({ card }: { readonly card: BriefCardModel }) => {
   const styles = useStyles();
-  const [folded, setFolded] = useState(card.folded);
+  const [held, setFold] = useState(() => briefFold(card.folded));
+  const fold = foldOnClaim(held, card.folded);
+
+  // A Claim arriving while the card is mounted folds it, as React adjusts state from a prop.
+  if (fold !== held) setFold(fold);
+  const { folded } = fold;
+  const setFolded = (next: boolean) => setFold({ ...fold, folded: next });
   const title = `Brief from ${card.leadTitle}`;
 
   if (folded)

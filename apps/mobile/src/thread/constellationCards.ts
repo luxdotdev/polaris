@@ -251,7 +251,8 @@ export const STEERED_DIGEST_OPENING = "This update arrived during your Turn.";
 
 /**
  * The steered digests of a Lead's transcript, by the steer row's key. Several in one Turn pair
- * in order: the n-th digest steer with the n-th steered digest, as the Desktop App pairs them.
+ * in order: the n-th digest steer with the n-th steered digest. A steer whose digest hasn't
+ * arrived yet stays a steer.
  */
 export const steeredDigests = (
   digests: ReadonlyArray<ConstellationDigest>,
@@ -269,7 +270,7 @@ export const steeredDigests = (
       .filter((d) => d.steered === true && d.turnId === steer.turnId)
       .sort((a, b) => a.at.localeCompare(b.at));
 
-    const digest = landed[n] ?? landed.at(-1);
+    const digest = landed[n];
 
     if (digest !== undefined) out.set(steer.key, digest);
   }
@@ -294,11 +295,52 @@ export const workerAttempt = (
   return attempt === null || task === undefined ? null : { task, attempt };
 };
 
-/** The worker session's first Turn on or after its Attempt began: the one its brief started. */
+/** A loaded Turn, as the cards read it. */
+export interface CardTurn {
+  readonly id: string;
+  /** Its place in the session, from 0; loaded Turns are the newest, so may not start at 0. */
+  readonly index: number;
+  readonly startedAt: string;
+  readonly prompt: string;
+}
+
+/**
+ * The worker session's first Turn on or after its Attempt began: the one its brief started. Only
+ * when the Turn before it is loaded too, or it is the session's first; otherwise null.
+ */
 export const briefTurn = (
-  turns: ReadonlyArray<{ readonly id: string; readonly startedAt: string }>,
+  turns: ReadonlyArray<CardTurn>,
   attempt: Pick<Attempt, "startedAt">
-): string | null => turns.find((t) => t.startedAt >= attempt.startedAt)?.id ?? null;
+): string | null => {
+  const turn = turns.find((t) => t.startedAt >= attempt.startedAt);
+
+  if (turn === undefined) return null;
+
+  return turn.index === 0 || turns.some((t) => t.index === turn.index - 1) ? turn.id : null;
+};
+
+/** How the Daemon opens a stall audit's lines in a digest prompt (`auditLines`, stall.ts). */
+const AUDIT_OPENINGS = ["Stalled: ", "Ready and unclaimed: ", "Nothing is in flight. "];
+
+/**
+ * A digest the card shows in full: it names notifications, and its prompt carries no stall audit
+ * (the digest doesn't hold the audit). Otherwise its prompt or steer stays as written.
+ */
+export const representable = (digest: ConstellationDigest, prompt: string | undefined) =>
+  digest.items.length > 0 &&
+  !(prompt ?? "").split("\n").some((l) => AUDIT_OPENINGS.some((opening) => l.startsWith(opening)));
+
+/** The Brief's fold: folded when its Claim arrives; a fold or unfold by hand stands otherwise. */
+export interface BriefFold {
+  readonly folded: boolean;
+  readonly claimed: boolean;
+}
+
+export const briefFold = (claimed: boolean): BriefFold => ({ folded: claimed, claimed });
+
+/** The fold once the card reads `claimed`: the same object when nothing changed. */
+export const foldOnClaim = (fold: BriefFold, claimed: boolean): BriefFold =>
+  claimed === fold.claimed ? fold : { folded: claimed || fold.folded, claimed };
 
 export const briefCard = (
   source: ConstellationSource,
@@ -343,22 +385,25 @@ export const transcriptCards = (
   source: ConstellationSource,
   ledger: DigestLedger,
   as: CardsRole,
-  turns: ReadonlyArray<{ readonly id: string; readonly startedAt: string }>,
+  turns: ReadonlyArray<CardTurn>,
   steers: ReadonlyArray<{ readonly key: string; readonly turnId: string; readonly text: string }>
 ): TranscriptCards => {
   if (as.role === "lead") {
+    const prompt = new Map(turns.map((t) => [t.id, t.prompt] as const));
+    const steerText = new Map(steers.map((s) => [s.key, s.text] as const));
+
     // Only a digest Polaris started a Turn for takes that Turn's prompt; a steered one doesn't.
     const prompts = new Map<string, PromptCard>(
       ledger.digests.flatMap((d) =>
-        d.steered === true
+        d.steered === true || !representable(d, prompt.get(d.turnId))
           ? []
           : [[d.turnId, { kind: "digest", card: digestCard(source, ledger, d) }] as const]
       )
     );
 
     const steered = new Map(
-      [...steeredDigests(ledger.digests, steers)].map(
-        ([key, d]) => [key, digestCard(source, ledger, d)] as const
+      [...steeredDigests(ledger.digests, steers)].flatMap(([key, d]) =>
+        representable(d, steerText.get(key)) ? [[key, digestCard(source, ledger, d)] as const] : []
       )
     );
 
