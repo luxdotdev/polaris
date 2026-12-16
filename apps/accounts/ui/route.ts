@@ -12,6 +12,10 @@ export type Page = Data.TaggedEnum<{
   AddPasskey: { readonly resume: string | null; readonly another: boolean };
   /** `/account?continue=…`: the passkey step a Web App sign-in asks for. */
   StepUp: { readonly resume: string };
+  /** `/account/passkey/recover`: lost every passkey, a Desktop App approves a new one. */
+  Recover: Record<never, never>;
+  /** `/account#bindHost=<hash>`: approving one Host's binding with a passkey. */
+  BindHost: { readonly bindHost: string };
 }>;
 
 export const Page = Data.taggedEnum<Page>();
@@ -20,9 +24,17 @@ const isSettingsPage = (name: string): name is SettingsPage =>
   // SAFETY: widening to read-only strings only, for `includes`.
   (SETTINGS_PAGES as ReadonlyArray<string>).includes(name);
 
+/** The `#bindHost=` the Desktop App opens Account Settings with: 64 lowercase hex digits. */
+export const bindHashOf = (hash: string) => /^#bindHost=([0-9a-f]{64})$/.exec(hash)?.[1];
+
 /** The page at `url`, or undefined for a path Account Settings doesn't serve. */
 export const pageOf = (url: URL): Page | undefined => {
   const path = url.pathname.replace(/\/$/, "");
+  const bindHost = path === "/account" ? bindHashOf(url.hash) : undefined;
+
+  if (bindHost !== undefined) return Page.BindHost({ bindHost });
+
+  if (path === "/account/passkey/recover") return Page.Recover();
 
   if (path === "/account") {
     const resume = url.searchParams.get("continue");

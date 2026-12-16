@@ -1,9 +1,11 @@
 /**
  * Account Settings against the fake `/v1`, for looking and screenshots:
- * `bun apps/accounts/ui/preview.ts`, then `/account/devices?scenario=full&theme=light`.
+ * `bun apps/accounts/ui/preview.ts`, then `/account/devices?scenario=full&theme=light`, or a
+ * fixed state from `screens.testing.ts` at `/screens/recover-waiting?theme=dark`.
  */
 import { fakeApi, type Scenario } from "./fake.testing.ts";
-import { accountUi } from "./index.ts";
+import { accountUi, documentOf } from "./index.ts";
+import { SCREENS } from "./screens.testing.ts";
 
 const SCENARIOS: ReadonlyArray<Scenario> = [
   "full",
@@ -40,6 +42,16 @@ const server = Bun.serve({
         headers: { location: url.pathname + url.search, "set-cookie": `scenario=${asked}; Path=/` },
       });
     }
+
+    const fixed = url.pathname.startsWith("/screens/")
+      ? SCREENS.get(url.pathname.slice("/screens/".length))
+      : undefined;
+
+    if (fixed !== undefined)
+      return new Response(
+        documentOf(url, fixed.page, fixed.server, fixed).replace(/<script[^>]*><\/script>/, ""),
+        { headers: { "content-type": "text/html; charset=utf-8" } }
+      );
 
     if (url.pathname.startsWith("/v1/")) {
       const scenario = scenarioOf(request);

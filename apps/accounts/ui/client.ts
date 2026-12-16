@@ -67,9 +67,12 @@ paint = (focus) => {
       ? { act: active.dataset["act"], key: active.dataset["key"] ?? "" }
       : undefined);
 
-  const { state, ceremony } = controller.view();
-
-  app.innerHTML = renderScreen({ page, server, clock: { now: new Date() }, state, ceremony }).text;
+  app.innerHTML = renderScreen({
+    page,
+    server,
+    clock: { now: new Date() },
+    ...controller.view(),
+  }).text;
 
   if (kept === undefined) return;
 
@@ -92,7 +95,7 @@ const onClick = (event: MouseEvent) => {
     Match.when("cancel", () => controller.cancel(key)),
     Match.when("run", () => void controller.run(key)),
     Match.when("ceremony", () => void controller.runCeremony()),
-    Match.orElse(() => undefined)
+    Match.orElse((act) => void controller.flow(act ?? ""))
   );
 };
 

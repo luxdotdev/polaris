@@ -123,4 +123,7 @@ button:disabled{cursor:default}
   .confirm-actions{justify-content:flex-end;flex-wrap:wrap}
 }
 @media (prefers-reduced-motion:no-preference){.btn,.nav-item{transition:background-color .12s ease-out}}
+.code{font-size:28px;line-height:36px;letter-spacing:.14em;color:var(--strong);text-align:center;padding:16px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--hairline);white-space:nowrap}
+.center{text-align:center}
+.list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--text)}
 `;

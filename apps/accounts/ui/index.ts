@@ -4,7 +4,9 @@
  */
 import { Match } from "effect";
 import { clientBundle } from "./bundle.ts" with { type: "macro" };
-import { renderScreen } from "./render.ts";
+import { Bind } from "./flows.ts";
+import { Recovery } from "./flows.ts";
+import { renderScreen, type Screen } from "./render.ts";
 import { Page, pageOf, serverLabelOf } from "./route.ts";
 import { initial } from "./state.ts";
 import { escape } from "./view/html.ts";
@@ -52,6 +54,8 @@ const titleOf = (page: Page) =>
     Create: () => "Create a Polaris account",
     AddPasskey: () => "Add a passkey",
     StepUp: () => "Use your passkey",
+    Recover: () => "Recover with a desktop app",
+    BindHost: () => "Approve binding a host",
   });
 
 /** `?theme=light|dark` pins a theme (screenshots, a preference); otherwise the system's. */
@@ -61,16 +65,21 @@ const themeOf = (url: URL) => {
   return theme === "light" || theme === "dark" ? theme : null;
 };
 
-export const documentOf = (url: URL, page: Page, server: string) => {
+/** The page's first paint: loading, unless a preview hands in the screen to show. */
+export const documentOf = (url: URL, page: Page, server: string, screen?: Screen) => {
   const theme = themeOf(url);
 
-  const first = renderScreen({
-    page,
-    server,
-    clock: { now: new Date() },
-    state: initial,
-    ceremony: Ceremony.Idle(),
-  });
+  const first = renderScreen(
+    screen ?? {
+      page,
+      server,
+      clock: { now: new Date() },
+      state: initial,
+      ceremony: Ceremony.Idle(),
+      recovery: Recovery.Offer(),
+      bind: Bind.Loading(),
+    }
+  );
 
   return `<!doctype html><html lang="en"${theme === null ? "" : ` data-theme="${theme}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(titleOf(page))}</title><style>${STYLE}</style><script type="module" src="/account/app.js"></script></head><body><div id="app" data-server="${escape(server)}">${first.text}</div></body></html>`;
 };

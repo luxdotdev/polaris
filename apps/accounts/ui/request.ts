@@ -11,6 +11,10 @@ export interface Body {
   readonly response?: CredentialJSON;
   readonly name?: string;
   readonly removePasskey?: string;
+  /** The hex SHA-256 of a Host's signed registration that this assertion approves. */
+  readonly bindHost?: string;
+  /** A recovery's registration challenge, to ask whether a Desktop App approved it. */
+  readonly challenge?: string;
 }
 
 export const send = async (fetch: Fetch, method: string, path: string, body?: Body) => {

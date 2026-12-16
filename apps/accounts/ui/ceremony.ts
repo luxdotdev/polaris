@@ -1,6 +1,7 @@
 /**
  * Passkey ceremonies against the Account Server: adding a passkey (after an assertion when the
- * Account already holds one) and the step-up a Web App sign-in asks for.
+ * Account already holds one), the step-up a Web App sign-in asks for, approving a Host's binding,
+ * and the new passkey of a recovery.
  */
 import { Data, Option, Schema } from "effect";
 import { send, type Body, type Fetch } from "./request.ts";
@@ -44,17 +45,22 @@ const decodeRequest = Schema.decodeUnknownOption(RequestOptionsJSON);
 
 const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ redirect: Schema.String }));
 
+/** Refusals a ceremony words itself, by the server's error `_tag`. */
+type Refusals = Readonly<Record<string, string>>;
+
 /** The server's answer when it took the request, or a Stop that says how the ceremony ends. */
-const ask = async (fetch: Fetch, path: string, body: Body) => {
+const ask = async (fetch: Fetch, path: string, body: Body, refusals: Refusals = {}) => {
   const response = await send(fetch, "POST", path, body);
 
   if (response.ok) return response;
 
   if (response.status === 401) throw new Stop({ finished: Finished.SignedOut() });
-  const tag = await refusalOf(response);
+  const tag = Option.getOrNull(await refusalOf(response));
 
-  if (Option.isSome(tag) && tag.value === "PasskeyRequired")
-    throw new Stop({ finished: Finished.NoPasskey() });
+  if (tag === "PasskeyRequired") throw new Stop({ finished: Finished.NoPasskey() });
+  const reason = tag === null ? undefined : refusals[tag];
+
+  if (reason !== undefined) throw new Stop({ finished: Finished.Failed({ reason }) });
 
   throw refused();
 };
@@ -90,16 +96,21 @@ const viaBrowser = async (step: () => Promise<CredentialParts | null>) => {
   return credentialJSON(credential);
 };
 
-/** What an assertion is for: a sign-in's continuation, a removal, or one more passkey (`{}`). */
-type Purpose = Pick<Body, "continue" | "removePasskey">;
+/** What an assertion is for: a sign-in's continuation, a removal, a binding, or one more passkey. */
+type Purpose = Pick<Body, "continue" | "removePasskey" | "bindHost">;
 
-const assert = async (fetch: Fetch, authenticator: Authenticator, purpose: Purpose) => {
-  const asked = await ask(fetch, "/v1/account/passkeys/assert-options", purpose);
+const assert = async (
+  fetch: Fetch,
+  authenticator: Authenticator,
+  purpose: Purpose,
+  refusals: Refusals = {}
+) => {
+  const asked = await ask(fetch, "/v1/account/passkeys/assert-options", purpose, refusals);
 
   const options = Option.getOrThrowWith(decodeRequest(await jsonOf(asked)), refused);
   const response = await viaBrowser(() => authenticator.get(requestOptionsOf(options)));
 
-  return ask(fetch, "/v1/account/passkeys/assert", { response });
+  return ask(fetch, "/v1/account/passkeys/assert", { response }, refusals);
 };
 
 const register = async (fetch: Fetch, authenticator: Authenticator, name: string) => {
@@ -172,4 +183,41 @@ export const stepUp = (fetch: Fetch, authenticator: Authenticator, resume: strin
       onNone: () => Finished.Failed({ reason: SERVER_REFUSED }),
       onSome: ({ redirect }) => Finished.Done({ redirect }),
     });
+  });
+
+/** A binding request that expired, was approved already, or never was this Account's. */
+export const BIND_GONE =
+  "This request has expired or was already answered. In the Desktop App, turn Web App access on again.";
+
+/** Approves one Host's binding: an assertion for exactly that signed registration. */
+export const approveBind = (fetch: Fetch, authenticator: Authenticator, bindHost: string) =>
+  settle(async () => {
+    await assert(fetch, authenticator, { bindHost }, { InvalidRegistration: BIND_GONE });
+
+    return Finished.Done({ redirect: null });
+  });
+
+/** Said when `/recover` refused the passkey: that spent the Desktop App's approval. */
+export const RECOVERY_SPENT =
+  "This server didn't accept the new passkey, and that used up the approval. Start a new recovery to try again.";
+
+/**
+ * A recovery's new passkey: the browser makes it from the options the recovery started with,
+ * then `/recover` takes it. A refusal there spends the approval; a cancelled sheet doesn't.
+ */
+export const recoverPasskey = (
+  fetch: Fetch,
+  authenticator: Authenticator,
+  name: string,
+  options: CreationOptionsJSON
+) =>
+  settle(async () => {
+    const response = await viaBrowser(() => authenticator.create(creationOptionsOf(options)));
+    const sent = await send(fetch, "POST", "/v1/account/passkeys/recover", { response, name });
+
+    if (sent.status === 401) return Finished.SignedOut();
+
+    return sent.ok
+      ? Finished.Done({ redirect: null })
+      : Finished.Failed({ reason: RECOVERY_SPENT });
   });

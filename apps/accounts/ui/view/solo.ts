@@ -5,7 +5,7 @@
 import { Data, Match } from "effect";
 import { addPasskeyPath } from "../route.ts";
 import { html, type Markup } from "./html.ts";
-import { LOCKED_TEXT, LOCKED_TITLE } from "./locked.ts";
+import { LOCKED_TEXT, LOCKED_TITLE, LOST_LINK, RECOVER_BUTTON } from "./locked.ts";
 import { star } from "./parts.ts";
 
 /** One passkey ceremony: adding one, or proving one for a step-up. */
@@ -47,19 +47,19 @@ const steps = (now: StepName) => {
   </ol>`;
 };
 
-const solo = (server: string, inner: Markup) =>
+export const solo = (server: string, inner: Markup) =>
   html`<main class="solo">
     <div class="solo-card">${star(28)}${inner}</div>
     <p class="foot mono">Account Server · ${server}</p>
   </main>`;
 
-const title = (heading: string, lede: string) =>
+export const title = (heading: string, lede: string) =>
   html`<div>
     <h1>${heading}</h1>
     <p class="lede">${lede}</p>
   </div>`;
 
-const GITHUB = html`<a class="btn primary" href="/account/sign-in"
+export const GITHUB = html`<a class="btn primary" href="/account/sign-in"
   ><span class="gh" aria-hidden="true"></span>Continue with GitHub</a
 >`;
 
@@ -77,7 +77,9 @@ export const createView = (server: string) =>
       ${steps("github")}`
   );
 
-const SETTINGS_LINK = html`<a class="btn outline" href="/account/profile">Account Settings</a>`;
+export const SETTINGS_LINK = html`<a class="btn outline" href="/account/profile"
+  >Account Settings</a
+>`;
 
 const ceremonyButton = (
   ceremony: Ceremony,
@@ -106,12 +108,10 @@ const refusalOf = (ceremony: Ceremony) =>
     Locked: () => html``,
   });
 
+const LOCKED_ACTIONS = html`<div class="actions">${RECOVER_BUTTON}${SETTINGS_LINK}</div>`;
+
 const lockedView = (server: string) =>
-  solo(
-    server,
-    html`${title(LOCKED_TITLE, LOCKED_TEXT)}
-      <div class="actions">${SETTINGS_LINK}</div>`
-  );
+  solo(server, html`${title(LOCKED_TITLE, LOCKED_TEXT)} ${LOCKED_ACTIONS}`);
 
 export const addPasskeyView = (server: string, login: string | null, ceremony: Ceremony) =>
   Ceremony.$is("Locked")(ceremony)
@@ -139,9 +139,7 @@ export const stepUpView = (server: string, ceremony: Ceremony, resume: string) =
       NoPasskey: () =>
         html`${title("Add a passkey first", "Opening your hosts in the Web App needs a passkey, and this account has none yet. You'll come back to this sign-in once it's added.")}
           <div class="actions">${ceremonyButton(ceremony, "", "", resume)}</div>`,
-      Locked: () =>
-        html`${title(LOCKED_TITLE, LOCKED_TEXT)}
-          <div class="actions">${SETTINGS_LINK}</div>`,
+      Locked: () => html`${title(LOCKED_TITLE, LOCKED_TEXT)} ${LOCKED_ACTIONS}`,
       Idle: () => stepUp(ceremony),
       Waiting: () => stepUp(ceremony),
       Failed: () => stepUp(ceremony),
@@ -152,6 +150,7 @@ const stepUp = (ceremony: Ceremony) =>
   html`${title("Use your passkey", "The Web App opens your hosts only after a passkey. GitHub sign-in alone can't.")}
     <div class="actions">
       ${ceremonyButton(ceremony, "Use your passkey", "Waiting for your passkey…")}${refusalOf(ceremony)}
+      ${LOST_LINK}
     </div>
     ${steps("passkey")}`;
 

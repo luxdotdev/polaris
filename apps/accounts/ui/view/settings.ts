@@ -24,7 +24,7 @@ import {
   star,
   well,
 } from "./parts.ts";
-import { LOCKED_TEXT, LOCKED_TITLE } from "./locked.ts";
+import { LOCKED_TEXT, LOCKED_TITLE, LOST_LINK, RECOVER_BUTTON } from "./locked.ts";
 
 export const SETTINGS_PAGES = ["profile", "passkeys", "devices", "hosts", "sign-ins"] as const;
 
@@ -178,11 +178,15 @@ const passkeys = (account: Account, context: SettingsContext) => {
   const rows = passkeyRows(account, context.clock);
   const locked = rows.length === 0 && account.hasBoundHost;
 
+  const listed = well(rows.map((row) => actionRow(row, stepOf(context.state, row.key))));
+
   const body =
     rows.length > 0
-      ? well(rows.map((row) => actionRow(row, stepOf(context.state, row.key))))
+      ? account.hasBoundHost
+        ? html`${listed}${LOST_LINK}`
+        : listed
       : locked
-        ? emptyWell(LOCKED_TITLE, LOCKED_TEXT)
+        ? emptyWell(LOCKED_TITLE, LOCKED_TEXT, RECOVER_BUTTON)
         : emptyWell(
             "No passkeys yet",
             "Add one to open your hosts in the Web App. It's saved by your browser or password manager.",
