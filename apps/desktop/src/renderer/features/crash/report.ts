@@ -80,7 +80,12 @@ export const reportCrash: CrashReporter = (report) => {
         ? 0
         : scrubCrashStack({ stack, message }, () => null).length;
 
-    const signature = stack === undefined ? null : crashSignatureFromStack(stack);
+    const signature =
+      stack === undefined
+        ? null
+        : crashSignatureFromStack(
+            stack.replace(/(\bat |\()app:\/\/polaris\/assets\//g, "$1/out/renderer/assets/")
+          );
 
     preload()?.reportCrash?.(
       signature === null ? { kind, externalFrames } : { kind, externalFrames, signature }

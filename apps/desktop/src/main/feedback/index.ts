@@ -21,8 +21,9 @@ import {
   type FeedbackPowPayload,
   type FeedbackProofOfWork,
   type FeedbackRequest,
-  type FeedbackSender,
-  type FeedbackSenderIdentity,
+  decodeFeedbackChallenge,
+  diagnosticsStatementBinding,
+  feedbackStatementBinding,
   FeedbackText,
   FeedbackUnavailableError,
   decodeFeedbackRequest,
@@ -39,9 +40,10 @@ import {
   type FeedbackSent,
 } from "../../shared/feedbackContract.ts";
 
-/** The signed-in Account: its id, what the dialog calls it, and a fresh statement to sign with. */
+/** The signed-in Account: its id, what the dialog calls it, and a statement for one binding. */
 export interface FeedbackAccount extends FeedbackAccountView {
-  readonly statement: () => Promise<string>;
+  /** A fresh Account statement committing to `binding` (V-450: one per POST). */
+  readonly statement: (binding: string) => Promise<string>;
 }
 
 /** The dialog showed one Account and another (or none) is signed in now; nothing was sent. */
@@ -62,8 +64,12 @@ export interface FeedbackSenderDeps {
   readonly development: boolean;
   readonly now?: () => Date;
   readonly origin?: string;
-  readonly solve?: (payload: FeedbackPowPayload) => Promise<FeedbackProofOfWork>;
-  readonly solveBundle?: (ref: DiagnosticsBundleRef) => Promise<FeedbackProofOfWork>;
+  readonly solve?: (payload: FeedbackPowPayload, challenge: string) => Promise<FeedbackProofOfWork>;
+  readonly solveBundle?: (
+    ref: DiagnosticsBundleRef,
+    challenge: string,
+    statement: string | null
+  ) => Promise<FeedbackProofOfWork>;
 }
 
 const HOST = new URL(FEEDBACK_ORIGIN).host;
@@ -134,24 +140,60 @@ export const bundleRef = (bytes: Uint8Array, bundle: DiagnosticsBundle): Diagnos
   return recentCrashSignatures.length === 0 ? ref : { ...ref, recentCrashSignatures };
 };
 
+/** What one send carries in its headers: the challenge, and the statement when signed. */
+const sendHeaders = (
+  challenge: string,
+  statement: string | null,
+  extra: Record<string, string> = {}
+) => {
+  const headers = new Headers({ ...extra, "feedback-challenge": challenge });
+
+  if (statement !== null) headers.set("feedback-statement", statement);
+
+  return headers;
+};
+
+const failedBy = (response: Response) => Effect.promise(() => errorOf(response)).pipe(Effect.flip);
+
 export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
   const origin = deps.origin ?? FEEDBACK_ORIGIN;
   const base = `${origin}${FEEDBACK_INGEST_PATH}${deps.development ? "/dry-run" : ""}`;
   const now = deps.now ?? (() => new Date());
-  const solve = deps.solve ?? ((payload) => solveFeedbackProofOfWork(payload));
-  const solveBundle = deps.solveBundle ?? solveDiagnosticsBundleProofOfWork;
 
-  const signedAs = (account: FeedbackAccount | null) =>
-    Effect.tryPromise({
-      try: async (): Promise<FeedbackSenderIdentity> =>
-        account === null
-          ? { kind: "anonymous" }
-          : { kind: "account", statement: await account.statement() },
-      catch: () => new FeedbackUnavailableError({ message: "Polaris couldn't sign you in" }),
+  const solve =
+    deps.solve ?? ((payload, challenge) => solveFeedbackProofOfWork(payload, challenge));
+
+  const solveBundle =
+    deps.solveBundle ??
+    ((ref, challenge, statement) => solveDiagnosticsBundleProofOfWork(ref, challenge, statement));
+
+  /** One challenge per send (V-450); both POSTs echo it. */
+  const challengeOf = Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      try: () => deps.fetch(base, { method: "GET" }),
+      catch: unreachable,
     });
 
+    if (!response.ok) return yield* failedBy(response);
+    const body = yield* Effect.tryPromise({ try: () => response.json(), catch: unreachable });
+
+    return yield* Effect.try({
+      try: () => decodeFeedbackChallenge(body).challenge,
+      catch: () => new FeedbackUnavailableError({ message: `${HOST} sent an unexpected answer` }),
+    });
+  });
+
+  /** A statement for exactly this binding, or null when anonymous. */
+  const statementFor = (account: FeedbackAccount | null, binding: () => string) =>
+    account === null
+      ? Effect.succeed(null)
+      : Effect.tryPromise({
+          try: () => account.statement(binding()),
+          catch: () => new FeedbackUnavailableError({ message: "Polaris couldn't sign you in" }),
+        });
+
   /** The uploaded bundle's ref, or why it wasn't attached; a failed upload never fails the send. */
-  const uploadDiagnostics = (statement: string | null) =>
+  const uploadDiagnostics = (account: FeedbackAccount | null, challenge: string) =>
     Effect.gen(function* () {
       const bundle = deps.diagnostics();
       // The server keeps only bodies that equal `JSON.stringify` of what it parses.
@@ -160,42 +202,43 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       if (bytes.byteLength > FEEDBACK_MAX_DIAGNOSTICS_BYTES) return DIAGNOSTICS_TOO_LARGE;
       const ref = bundleRef(bytes, bundle);
 
+      const statement = yield* statementFor(account, () =>
+        diagnosticsStatementBinding(ref, challenge)
+      );
+
       const pow = yield* Effect.tryPromise({
-        try: () => solveBundle(ref),
+        try: () => solveBundle(ref, challenge, statement),
         catch: () => new FeedbackInvalidError({ message: "Polaris couldn't prepare diagnostics" }),
       });
 
-      const headers = new Headers({ "feedback-proof": JSON.stringify(pow) });
-
-      if (statement !== null) headers.set("feedback-statement", statement);
-
+      const headers = sendHeaders(challenge, statement, { "feedback-proof": JSON.stringify(pow) });
       const url = `${base}/diagnostics/${ref.bundleId}`;
       const response = yield* post(deps.fetch, url, bytes, headers);
 
-      if (!response.ok) return yield* Effect.promise(() => errorOf(response)).pipe(Effect.flip);
+      if (!response.ok) return yield* failedBy(response);
 
       return ref;
     }).pipe(Effect.catch((error) => Effect.succeed(error.message)));
 
-  /** `FeedbackSender`: posts one built request. */
-  const sender: FeedbackSender = {
-    send: (request: FeedbackRequest) =>
-      Effect.gen(function* () {
-        const valid = yield* Effect.try({
-          try: () => decodeFeedbackRequest(request),
-          catch: () => new FeedbackInvalidError({ message: "Write something to send" }),
-        });
+  /** Posts one built request with the send's challenge and the statement it carries. */
+  const sendRequest = (request: FeedbackRequest, challenge: string) =>
+    Effect.gen(function* () {
+      const valid = yield* Effect.try({
+        try: () => decodeFeedbackRequest(request),
+        catch: () => new FeedbackInvalidError({ message: "Write something to send" }),
+      });
 
-        const response = yield* post(deps.fetch, base, JSON.stringify(valid), new Headers());
+      const statement = valid.sender.kind === "account" ? valid.sender.statement : null;
+      const headers = sendHeaders(challenge, statement);
+      const response = yield* post(deps.fetch, base, JSON.stringify(valid), headers);
 
-        if (!response.ok) return yield* Effect.promise(() => errorOf(response)).pipe(Effect.flip);
-        const accepted = decodeAccepted(yield* Effect.promise(() => response.json()));
+      if (!response.ok) return yield* failedBy(response);
+      const accepted = decodeAccepted(yield* Effect.promise(() => response.json()));
 
-        if (Option.isSome(accepted)) return accepted.value;
+      if (Option.isSome(accepted)) return accepted.value;
 
-        return yield* new FeedbackInvalidError({ message: `${HOST} sent an unexpected answer` });
-      }),
-  };
+      return yield* new FeedbackInvalidError({ message: `${HOST} sent an unexpected answer` });
+    });
 
   /** The Account the draft names, if it is still the one signed in; anonymous reads none. */
   const accountFor = (draft: FeedbackDraft) =>
@@ -220,29 +263,36 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       );
 
       const account = yield* accountFor(draft);
-      const sender_ = yield* signedAs(account);
-      const statement = sender_.kind === "account" ? sender_.statement : null;
-      const upload = draft.includeDiagnostics ? yield* uploadDiagnostics(statement) : null;
+      const challenge = yield* challengeOf;
+      const upload = draft.includeDiagnostics ? yield* uploadDiagnostics(account, challenge) : null;
       const diagnostics = Predicate.isString(upload) ? null : upload;
 
-      const base_: FeedbackPowPayload = {
+      const plain: Omit<FeedbackPowPayload, "sender"> = {
         schemaVersion: FEEDBACK_SCHEMA_VERSION,
         text,
-        sender: sender_,
         context: { ...deps.context(), view: draft.view },
         submittedAt: now().toISOString(),
       };
 
       const { crashSignature } = draft;
-      const crashed = crashSignature === undefined ? base_ : { ...base_, crashSignature };
-      const payload = diagnostics === null ? crashed : { ...crashed, diagnostics };
+      const crashed = crashSignature === undefined ? plain : { ...plain, crashSignature };
+      const unsigned = diagnostics === null ? crashed : { ...crashed, diagnostics };
+
+      const statement = yield* statementFor(account, () =>
+        feedbackStatementBinding(unsigned, challenge)
+      );
+
+      const payload: FeedbackPowPayload = {
+        ...unsigned,
+        sender: statement === null ? { kind: "anonymous" } : { kind: "account", statement },
+      };
 
       const pow = yield* Effect.tryPromise({
-        try: () => solve(payload),
+        try: () => solve(payload, challenge),
         catch: () => new FeedbackInvalidError({ message: "Polaris couldn't prepare it" }),
       });
 
-      const accepted: FeedbackAccepted = yield* sender.send({ ...payload, pow });
+      const accepted: FeedbackAccepted = yield* sendRequest({ ...payload, pow }, challenge);
 
       return {
         id: accepted.id,
@@ -251,5 +301,5 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       };
     });
 
-  return { sender, submit };
+  return { submit };
 };

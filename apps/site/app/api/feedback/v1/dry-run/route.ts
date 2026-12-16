@@ -1,3 +1,5 @@
-import { routes } from "../_lib/ingest";
+import { dryRun } from "../_lib/runtime";
 
-export const POST = (request: Request) => routes(null).feedback(request);
+export const GET = (request: Request) => dryRun.challenge(request);
+
+export const POST = (request: Request) => dryRun.feedback(request);

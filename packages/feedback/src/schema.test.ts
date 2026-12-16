@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Match, Schema, type SchemaAST } from "effect";
-import { FEEDBACK_MAX_DIAGNOSTICS_BYTES, FEEDBACK_TEXT_MAX_LENGTH } from "./constants.ts";
+import { Match, type SchemaAST } from "effect";
 import { CrashSignature } from "./crashSignature.ts";
 import {
   DiagnosticsBundleId,
-  FeedbackAccepted,
   FeedbackBadProofError,
   FeedbackId,
   FeedbackInvalidError,
@@ -20,7 +18,6 @@ import {
   feedbackErrorFromBody,
   type FeedbackRequest as FeedbackRequestType,
 } from "./schema.ts";
-import { FeedbackSenderService } from "./sender.ts";
 
 const VALID_JWT = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJwZXJzb25fMSJ9.c2lnbmF0dXJl";
 
@@ -49,9 +46,7 @@ const baseRequest: FeedbackRequestType = {
 
 describe("FeedbackRequest schema", () => {
   test("round-trips anonymous and Account-signed requests with optional crash and diagnostics", () => {
-    const anon = decodeFeedbackRequestJson(JSON.stringify(baseRequest));
-
-    expect(anon).toEqual(baseRequest);
+    expect(decodeFeedbackRequestJson(JSON.stringify(baseRequest))).toEqual(baseRequest);
 
     const accountRequest = {
       ...baseRequest,
@@ -65,23 +60,21 @@ describe("FeedbackRequest schema", () => {
       },
     };
 
-    const decoded = decodeFeedbackRequestJson(JSON.stringify(accountRequest));
-
-    expect(decoded).toEqual(accountRequest);
+    expect(decodeFeedbackRequestJson(JSON.stringify(accountRequest))).toEqual(accountRequest);
   });
 
-  test("enforces text bounds (1..4000 chars) and rejects whitespace-only text", () => {
+  test("enforces ADR 0145 text bounds (1..4000 chars) and rejects whitespace-only text", () => {
     expect(decodeFeedbackRequest({ ...baseRequest, text: "a" }).text).toBe("a");
-    expect(
-      decodeFeedbackRequest({ ...baseRequest, text: "x".repeat(FEEDBACK_TEXT_MAX_LENGTH) }).text
-    ).toHaveLength(FEEDBACK_TEXT_MAX_LENGTH);
+    expect(decodeFeedbackRequest({ ...baseRequest, text: "x".repeat(4_000) }).text).toHaveLength(
+      4_000
+    );
 
-    for (const invalidText of ["", "   \n\t  ", "x".repeat(FEEDBACK_TEXT_MAX_LENGTH + 1)]) {
+    for (const invalidText of ["", "   \n\t  ", "x".repeat(4_001)]) {
       expect(() => decodeFeedbackRequest({ ...baseRequest, text: invalidText })).toThrow();
     }
   });
 
-  test("keeps anonymous senders strictly free of identity fields", () => {
+  test("keeps anonymous senders strictly free of identity fields and validates Account JWT shape", () => {
     for (const badSender of [
       { kind: "anonymous", personId: "person_1" },
       { kind: "anonymous", login: "octocat" },
@@ -146,9 +139,25 @@ describe("FeedbackRequest schema", () => {
     }
   });
 
-  test("rejects invalid context values, timestamps and oversized diagnostics references", () => {
+  test("validates real UTC calendar timestamps, context values, and diagnostics reference bounds", () => {
+    for (const validTimestamp of [
+      "2024-02-29T00:00:00Z",
+      "2026-12-15T18:30:00.5Z",
+      "2026-12-15T18:30:00.50Z",
+      "2026-12-15T18:30:00.500Z",
+    ]) {
+      expect(
+        decodeFeedbackRequest({ ...baseRequest, submittedAt: validTimestamp }).submittedAt
+      ).toBe(validTimestamp);
+    }
+
     for (const invalid of [
+      { ...baseRequest, schemaVersion: 2 },
+      { ...baseRequest, submittedAt: "2026-02-29T00:00:00Z" },
       { ...baseRequest, submittedAt: "2026-02-31T00:00:00Z" },
+      { ...baseRequest, submittedAt: "2026-04-31T00:00:00Z" },
+      { ...baseRequest, submittedAt: "2026-12-15T18:30:00+00:00" },
+      { ...baseRequest, submittedAt: "2026-12-15T18:30:00.1234Z" },
       { ...baseRequest, submittedAt: "not-a-date" },
       { ...baseRequest, context: { ...baseContext, appVersion: "v1.0.0" } },
       { ...baseRequest, context: { ...baseContext, view: "unknown-view" } },
@@ -158,7 +167,23 @@ describe("FeedbackRequest schema", () => {
         diagnostics: {
           bundleId: "0123456789abcdef0123456789abcdef",
           sha256Hex: VALID_SHA256,
-          byteLength: FEEDBACK_MAX_DIAGNOSTICS_BYTES + 1,
+          byteLength: 0,
+        },
+      },
+      {
+        ...baseRequest,
+        diagnostics: {
+          bundleId: "0123456789abcdef0123456789abcdef",
+          sha256Hex: VALID_SHA256,
+          byteLength: 2 * 1024 * 1024 + 1,
+        },
+      },
+      {
+        ...baseRequest,
+        diagnostics: {
+          bundleId: "0123456789abcdef0123456789abcdef",
+          sha256Hex: "A".repeat(64),
+          byteLength: 512,
         },
       },
     ]) {
@@ -166,7 +191,7 @@ describe("FeedbackRequest schema", () => {
     }
   });
 
-  test("decodes DiagnosticsBundle and rejects undeclared fields", () => {
+  test("decodes DiagnosticsBundle and enforces line count, line length, and strict keys", () => {
     const bundle = {
       schemaVersion: 1 as const,
       logTail: ["2026-12-15T18:29:59Z daemon reconnected"],
@@ -174,110 +199,148 @@ describe("FeedbackRequest schema", () => {
     };
 
     expect(decodeDiagnosticsBundle(bundle)).toEqual(bundle);
-    expect(() =>
-      decodeDiagnosticsBundle({ ...bundle, installationId: "191fde5f4722ef0743d1b6afc9feed70" })
-    ).toThrow();
+
+    for (const invalidBundle of [
+      { ...bundle, installationId: "191fde5f4722ef0743d1b6afc9feed70" },
+      { ...bundle, logTail: Array.from({ length: 501 }, () => "line") },
+      { ...bundle, logTail: ["x".repeat(2_001)] },
+      { ...bundle, recentCrashSignatures: Array.from({ length: 17 }, () => VALID_CRASH_SIGNATURE) },
+    ]) {
+      expect(() => decodeDiagnosticsBundle(invalidBundle)).toThrow();
+    }
   });
 });
 
-describe("Feedback responses and FeedbackSender interface", () => {
-  test("decodes accepted response and maps every typed wire error to its Effect TaggedError", () => {
+describe("Feedback wire responses and error mapping", () => {
+  test("decodes valid accepted and wire error responses and rejects malformed payloads", () => {
     const accepted = decodeFeedbackAccepted({ id: "fb_01jfeedbacktest0001" });
 
     expect(accepted).toEqual({ id: FeedbackId.make("fb_01jfeedbacktest0001") });
     expect(decodeFeedbackWireResponse(accepted)).toEqual(accepted);
 
-    const rateLimited = feedbackErrorFromBody(
-      Schema.decodeUnknownSync(
-        Schema.Struct({
-          code: Schema.Literal("rate_limited"),
-          error: Schema.String,
-          fix: Schema.String,
-          retryAfterSeconds: Schema.Int,
-        })
-      )({
+    const wireError = decodeFeedbackWireResponse({
+      code: "rate_limited",
+      error: "Too many feedback submissions.",
+      fix: "Wait and try again.",
+      retryAfterSeconds: 1800,
+    });
+
+    expect(wireError).toEqual({
+      code: "rate_limited",
+      error: "Too many feedback submissions.",
+      fix: "Wait and try again.",
+      retryAfterSeconds: 1800,
+    });
+
+    for (const malformed of [
+      { id: "short" },
+      { id: "fb_01jfeedbacktest0001", extra: true },
+      { code: "unknown_code", error: "Nope", fix: "Try again" },
+      { code: "rate_limited", error: "Limit", fix: "Wait", retryAfterSeconds: -1 },
+      { code: "invalid", error: "Bad", fix: "Fix", unexpected: 1 },
+    ]) {
+      expect(() => decodeFeedbackWireResponse(malformed)).toThrow();
+    }
+  });
+
+  test("maps every FeedbackErrorBody variant to its TaggedError with optional fields preserved", () => {
+    expect(
+      feedbackErrorFromBody({
         code: "rate_limited",
         error: "Too many feedback submissions.",
         fix: "Wait and try again.",
         retryAfterSeconds: 1800,
       })
+    ).toEqual(
+      new FeedbackRateLimitedError({
+        retryAfterSeconds: 1800,
+        message: "Too many feedback submissions.",
+      })
     );
 
-    expect(rateLimited).toBeInstanceOf(FeedbackRateLimitedError);
-    expect(rateLimited).toMatchObject({ retryAfterSeconds: 1800 });
+    expect(
+      feedbackErrorFromBody({
+        code: "too_long",
+        error: "Feedback exceeds 4,000 characters.",
+        fix: "Shorten the message.",
+        maxLength: 4_000,
+      })
+    ).toEqual(
+      new FeedbackTooLongError({
+        maxLength: 4_000,
+        message: "Feedback exceeds 4,000 characters.",
+      })
+    );
 
-    const tooLong = feedbackErrorFromBody({
-      code: "too_long",
-      error: "Feedback exceeds 4,000 characters.",
-      fix: "Shorten the message.",
-      maxLength: FEEDBACK_TEXT_MAX_LENGTH,
-    });
+    expect(
+      feedbackErrorFromBody({
+        code: "bad_proof",
+        error: "Proof of work failed.",
+        fix: "Solve a fresh proof.",
+        requiredDifficultyBits: 19,
+      })
+    ).toEqual(
+      new FeedbackBadProofError({
+        requiredDifficultyBits: 19,
+        message: "Proof of work failed.",
+      })
+    );
 
-    expect(tooLong).toBeInstanceOf(FeedbackTooLongError);
-
-    const badProof = feedbackErrorFromBody({
+    const badProofPlain = feedbackErrorFromBody({
       code: "bad_proof",
       error: "Proof of work failed.",
       fix: "Solve a fresh proof.",
-      requiredDifficultyBits: 19,
     });
 
-    expect(badProof).toBeInstanceOf(FeedbackBadProofError);
-    expect(badProof).toMatchObject({ requiredDifficultyBits: 19 });
+    expect(badProofPlain).toEqual(new FeedbackBadProofError({ message: "Proof of work failed." }));
+    expect("requiredDifficultyBits" in badProofPlain).toBe(false);
 
-    const invalid = feedbackErrorFromBody({
+    expect(
+      feedbackErrorFromBody({
+        code: "invalid",
+        error: "Account statement expired.",
+        fix: "Refresh the statement.",
+        field: "sender",
+      })
+    ).toEqual(
+      new FeedbackInvalidError({
+        field: "sender",
+        message: "Account statement expired.",
+      })
+    );
+
+    const invalidPlain = feedbackErrorFromBody({
       code: "invalid",
-      error: "Account statement expired.",
-      fix: "Refresh the statement.",
-      field: "sender",
+      error: "Invalid JSON.",
+      fix: "Check request body.",
     });
 
-    expect(invalid).toBeInstanceOf(FeedbackInvalidError);
-    expect(invalid).toMatchObject({ field: "sender" });
+    expect(invalidPlain).toEqual(new FeedbackInvalidError({ message: "Invalid JSON." }));
+    expect("field" in invalidPlain).toBe(false);
 
-    const unavailable = feedbackErrorFromBody({
+    expect(
+      feedbackErrorFromBody({
+        code: "unavailable",
+        error: "Service temporarily unavailable.",
+        fix: "Try again shortly.",
+        retryAfterSeconds: 60,
+      })
+    ).toEqual(
+      new FeedbackUnavailableError({
+        retryAfterSeconds: 60,
+        message: "Service temporarily unavailable.",
+      })
+    );
+
+    const unavailablePlain = feedbackErrorFromBody({
       code: "unavailable",
       error: "Service temporarily unavailable.",
       fix: "Try again shortly.",
-      retryAfterSeconds: 60,
     });
 
-    expect(unavailable).toBeInstanceOf(FeedbackUnavailableError);
-  });
-
-  test("FeedbackSenderService provides a typed Effect boundary for callers", async () => {
-    const fakeLayer = Layer.succeed(FeedbackSenderService, {
-      send: (request) =>
-        request.text.includes("limit")
-          ? Effect.fail(
-              new FeedbackRateLimitedError({
-                retryAfterSeconds: 120,
-                message: "Rate limited",
-              })
-            )
-          : Effect.succeed(
-              Schema.decodeUnknownSync(FeedbackAccepted)({ id: "fb_01jfeedbacktest0002" })
-            ),
-    });
-
-    const ok = await Effect.runPromise(
-      Effect.gen(function* () {
-        const sender = yield* FeedbackSenderService;
-
-        return yield* sender.send(baseRequest);
-      }).pipe(Effect.provide(fakeLayer))
+    expect(unavailablePlain).toEqual(
+      new FeedbackUnavailableError({ message: "Service temporarily unavailable." })
     );
-
-    expect(ok.id).toBe(FeedbackId.make("fb_01jfeedbacktest0002"));
-
-    const err = await Effect.runPromise(
-      Effect.gen(function* () {
-        const sender = yield* FeedbackSenderService;
-
-        return yield* Effect.flip(sender.send({ ...baseRequest, text: "hit limit" }));
-      }).pipe(Effect.provide(fakeLayer))
-    );
-
-    expect(err).toBeInstanceOf(FeedbackRateLimitedError);
+    expect("retryAfterSeconds" in unavailablePlain).toBe(false);
   });
 });

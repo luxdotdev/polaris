@@ -7,6 +7,7 @@ import { crashSignatureFromStack } from "@polaris/feedback/crashSignature";
 import { localEndpoint } from "@polaris/protocol/endpoint";
 import { Effect } from "effect";
 import { scopedTempDir, tempDir } from "../platform/tempDir.testing.ts";
+import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
 import { startServer } from "../transport/server.ts";
 import { watchDaemonCrashes } from "./recentCrashes.ts";
 
@@ -51,7 +52,8 @@ test("a fatal exit with telemetry off reaches the next Daemon's hello without a 
             "-e",
             `
       import { Effect } from "effect";
-      import { startServer } from "./src/transport/server.ts";
+      import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
+import { startServer } from "./src/transport/server.ts";
       import { localEndpoint } from "@polaris/protocol/endpoint";
       import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS, PRODUCT_TELEMETRY_SETTING_KEY } from "@polaris/protocol";
       import { hostSettings } from "./src/settings/index.ts";
@@ -95,13 +97,19 @@ test("a fatal exit with telemetry off reaches the next Daemon's hello without a 
 
         const rpc = yield* connectRpc(yield* socketTransport(server.socketPath));
 
-        const { host } = yield* rpc.client.hello({
+        const hello = {
           clientName: "test",
           clientVersion: "0",
           deviceLabel: "test",
-          capabilities: ["host.any-platform"],
-        });
+          capabilities: ["host.any-platform"] as const,
+        };
 
+        const { host, userAccess } = yield* rpc.client.hello({ ...hello, ...TEST_USER_KEY });
+        expect(userAccess).toBe(true);
+        const other = yield* connectRpc(yield* socketTransport(server.socketPath));
+        const keyless = yield* other.client.hello(hello);
+        expect(keyless.userAccess).toBe(false);
+        expect(keyless.host.recentCrashes).toBeUndefined();
         expect(host.recentCrashes?.map((c) => c.signature)).toEqual([
           crashSignatureFromStack(stack(1))!,
         ]);

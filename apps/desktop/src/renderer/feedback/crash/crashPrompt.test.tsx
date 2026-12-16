@@ -106,3 +106,15 @@ test("Don't ask about crashes asks main to stop prompting and doesn't open the d
     disconnect();
   }
 });
+
+test("an unavailable Host status omits the telemetry label", async () => {
+  const { toastTitled, disconnect, show } = harness();
+
+  try {
+    show({ ...daemonCrash, hostLabel: "Offline VM", crashReports: undefined });
+    const toast = await toastTitled("The Daemon on Offline VM stopped");
+    expect(toast.getByText(/7F3A·C21E/i).textContent).not.toContain("telemetry");
+  } finally {
+    disconnect();
+  }
+});

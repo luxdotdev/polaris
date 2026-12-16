@@ -33,6 +33,10 @@ export const FEEDBACK_ANONYMOUS_RATE_LIMIT_PER_HOUR = 5;
 
 export const FEEDBACK_ACCOUNT_RATE_LIMIT_PER_HOUR = 20;
 
+export const FEEDBACK_ANONYMOUS_TOTAL_PER_HOUR = 100;
+
+export const FEEDBACK_CHALLENGE_LIFETIME_MS = 15 * 60 * 1000;
+
 /** R2 retention windows documented in ADR 0145 and /privacy. */
 export const FEEDBACK_RETENTION_DAYS = 180;
 

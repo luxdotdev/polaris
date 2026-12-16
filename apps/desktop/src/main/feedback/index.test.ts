@@ -14,6 +14,8 @@ import {
   decodeDiagnosticsBundle,
   solveDiagnosticsBundleProofOfWork,
   solveFeedbackProofOfWork,
+  diagnosticsStatementBinding,
+  feedbackStatementBinding,
   verifyDiagnosticsBundleProofOfWork,
   verifyFeedbackProofOfWork,
 } from "@polaris/feedback";
@@ -32,7 +34,10 @@ import {
   type FeedbackSenderDeps,
 } from "./index.ts";
 
-const STATEMENT = "aaaa.bbbb.cccc";
+const CHALLENGE = `1765792800000.${"a".repeat(32)}.${"b".repeat(64)}`;
+
+/** The test Account signs each binding with its own statement, so a test can tell them apart. */
+const statementOf = (binding: string) => `aaaa.${binding}.cccc`;
 
 const STAMP = { nonce: 0, difficultyBits: 17 };
 
@@ -66,6 +71,8 @@ const harness = (
   overrides: Partial<FeedbackSenderDeps> = {}
 ) => {
   const sent: Array<Sent> = [];
+  const challenges: Array<string> = [];
+  const bindings: Array<string> = [];
   let signed = 0;
   let bundlesRead = 0;
   let accountsRead = 0;
@@ -78,10 +85,11 @@ const harness = (
       return {
         id: "acct_sam",
         label: "sam@example.dev",
-        statement: async () => {
+        statement: async (binding: string) => {
           signed += 1;
+          bindings.push(binding);
 
-          return STATEMENT;
+          return statementOf(binding);
         },
       };
     },
@@ -91,6 +99,12 @@ const harness = (
       return BUNDLE;
     },
     fetch: async (url, init) => {
+      if (init.method === "GET") {
+        challenges.push(url);
+
+        return Response.json({ challenge: CHALLENGE });
+      }
+
       sent.push({
         url,
         headers: Object.fromEntries(new Headers(init.headers).entries()),
@@ -113,6 +127,8 @@ const harness = (
 
   return {
     sent,
+    challenges,
+    bindings,
     signed: () => signed,
     bundlesRead: () => bundlesRead,
     accountsRead: () => accountsRead,
@@ -206,12 +222,57 @@ describe("What's sent", () => {
   });
 });
 
-test("the proof-of-work is bound to the request sent", async () => {
-  const h = harness(undefined, { solve: (payload) => solveFeedbackProofOfWork(payload) });
+test("the proof-of-work is bound to the request sent and its challenge", async () => {
+  const h = harness(undefined, {
+    solve: (payload, challenge) => solveFeedbackProofOfWork(payload, challenge),
+  });
 
   await h.run(draft());
 
-  expect(verifyFeedbackProofOfWork(requestOf(h))).toBe(true);
+  expect(verifyFeedbackProofOfWork(requestOf(h), CHALLENGE)).toBe(true);
+});
+
+describe("the challenge (V-450)", () => {
+  test("one is fetched from the base per send, and both POSTs echo it", async () => {
+    const h = harness();
+
+    await h.run(draft({ includeDiagnostics: true }));
+
+    expect(h.challenges).toEqual(["https://polaris.lux.dev/api/feedback/v1"]);
+    expect(h.sent.map((s) => s.headers["feedback-challenge"])).toEqual([CHALLENGE, CHALLENGE]);
+  });
+
+  test("signed in, each POST carries its own statement bound to exactly what it sends", async () => {
+    const h = harness();
+
+    await h.run(draft({ includeDiagnostics: true }));
+    const [upload, posted] = h.sent;
+    const request = requestOf(h);
+    const { pow: _pow, sender: _sender, ...unsigned } = request;
+    const ref = request.diagnostics!;
+
+    expect(h.bindings).toEqual([
+      diagnosticsStatementBinding(ref, CHALLENGE),
+      feedbackStatementBinding(unsigned, CHALLENGE),
+    ]);
+    expect(upload!.headers["feedback-statement"]).toBe(statementOf(h.bindings[0]!));
+    expect(request.sender).toEqual({ kind: "account", statement: statementOf(h.bindings[1]!) });
+    expect(posted!.headers["feedback-statement"]).toBe(statementOf(h.bindings[1]!));
+  });
+
+  test("a challenge that can't be fetched fails as unavailable and posts nothing", async () => {
+    const h = harness(undefined, {
+      fetch: async (_url, init) =>
+        init.method === "GET"
+          ? new Response("busy", { status: 503 })
+          : Response.json({ id: "fb_0123456789" }, { status: 202 }),
+    });
+
+    const error = await h.error(draft({ includeDiagnostics: true }));
+
+    expect(error).toBeInstanceOf(FeedbackUnavailableError);
+    expect(h.bundlesRead()).toBe(0);
+  });
 });
 
 describe("identity", () => {
@@ -224,7 +285,7 @@ describe("identity", () => {
     expect(h.signed()).toBe(0);
 
     for (const s of h.sent) {
-      expect(s.body).not.toContain(STATEMENT);
+      expect(s.body).not.toContain("aaaa.");
       expect(Object.keys(s.headers)).not.toContain("feedback-statement");
     }
   });
@@ -240,7 +301,7 @@ describe("identity", () => {
   test.each([
     [
       "another Account signed in",
-      () => ({ id: "acct_kim", label: "kim@example.dev", statement: async () => STATEMENT }),
+      () => ({ id: "acct_kim", label: "kim@example.dev", statement: async () => statementOf("x") }),
     ],
     ["signed out since", () => null],
   ])("%s, it refuses and sends nothing", async (_, account) => {
@@ -257,7 +318,10 @@ describe("identity", () => {
 
     await h.run(draft());
 
-    expect(requestOf(h).sender).toEqual({ kind: "account", statement: STATEMENT });
+    expect(requestOf(h).sender).toEqual({
+      kind: "account",
+      statement: statementOf(h.bindings[0]!),
+    });
   });
 
   test("no request or header ever carries an Installation ID", async () => {
@@ -295,7 +359,7 @@ describe("diagnostics", () => {
     expect(JSON.parse(upload!.body)).toEqual(BUNDLE);
     expect(ref.sha256Hex).toBe(digest);
     expect(ref.byteLength).toBe(Buffer.byteLength(upload!.body));
-    expect(upload!.headers["feedback-statement"]).toBe(STATEMENT);
+    expect(upload!.headers["feedback-statement"]).toBe(statementOf(h.bindings[0]!));
   });
 
   test("a development build posts to the dry-run routes", async () => {
@@ -368,8 +432,9 @@ describe("the server's checks", () => {
 
     const h = harness(undefined, {
       now: () => at,
-      solve: (payload) => solveFeedbackProofOfWork(payload),
-      solveBundle: (ref) => solveDiagnosticsBundleProofOfWork(ref),
+      solve: (payload, challenge) => solveFeedbackProofOfWork(payload, challenge),
+      solveBundle: (ref, challenge, statement) =>
+        solveDiagnosticsBundleProofOfWork(ref, challenge, statement),
     });
 
     await h.sent_(draft({ includeDiagnostics: true }));
@@ -388,13 +453,18 @@ describe("the server's checks", () => {
     };
 
     expect(
-      verifyDiagnosticsBundleProofOfWork(ref, decodeProof(upload!.headers["feedback-proof"]))
+      verifyDiagnosticsBundleProofOfWork(
+        ref,
+        decodeProof(upload!.headers["feedback-proof"]),
+        CHALLENGE,
+        upload!.headers["feedback-statement"] ?? null
+      )
     ).toBe(true);
 
     const request = decodeFeedbackRequestJson(posted!.body);
 
     expect(request.diagnostics).toMatchObject(ref);
-    expect(verifyFeedbackProofOfWork(request)).toBe(true);
+    expect(verifyFeedbackProofOfWork(request, CHALLENGE)).toBe(true);
     expect(Date.parse(request.submittedAt)).toBe(at.getTime());
   });
 });

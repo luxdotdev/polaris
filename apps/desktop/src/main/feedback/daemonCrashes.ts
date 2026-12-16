@@ -2,6 +2,7 @@ import { Effect, Stream, SubscriptionRef } from "effect";
 import type { HostView } from "../../shared/api.ts";
 import type { CrashNotice } from "../crashes/prompt.ts";
 import { CRASH_PROMPT_INTERVAL_MS } from "../crashes/prompt.ts";
+import { telemetryHandlers } from "../ipc/telemetry.ts";
 import { HostDirectory } from "../hosts.ts";
 
 type Offer = (notice: CrashNotice) => void;
@@ -16,29 +17,48 @@ export const daemonCrashSource = (offer: Offer) => {
 
   return ({ key, label, shared, status }: View) => {
     if (shared || status.state !== "connected" || !status.host?.recentCrashes) return;
-    const { hostId, recentCrashes } = status.host;
-    const previous = seen.get(hostId);
+    const previous = seen.get(key);
     const current = new Set<string>();
+    const now = Date.now();
+    let newest: { at: number; signature: CrashNotice["signature"] } | undefined;
 
-    for (const { signature, at } of recentCrashes) {
+    for (const { signature, at } of status.host.recentCrashes) {
+      if (!/^[0-9a-f]{32}$/.test(signature)) continue;
       const id = `${at}:${signature}`;
-
-      if (current.has(id)) continue;
       current.add(id);
+      const time = Math.min(at, now);
 
-      if (!previous?.has(id) && Date.now() - at < CRASH_PROMPT_INTERVAL_MS)
-        offer({ hostKey: key, hostLabel: label, process: "daemon", signature });
+      if (previous?.has(id) || now - time >= CRASH_PROMPT_INTERVAL_MS) continue;
+
+      if (!newest || time >= newest.at) newest = { at: time, signature };
     }
 
-    seen.set(hostId, current);
+    seen.set(key, current);
+
+    if (newest)
+      offer({ hostKey: key, hostLabel: label, process: "daemon", signature: newest.signature });
   };
 };
 
 export const followDaemonCrashes = (offer: Offer) =>
   HostDirectory.use(({ views }) => {
-    const observe = daemonCrashSource(offer);
+    const pending: CrashNotice[] = [];
+    const observe = daemonCrashSource((notice) => pending.push(notice));
 
     return Stream.runForEach(SubscriptionRef.changes(views), (hosts) =>
-      Effect.sync(() => hosts.forEach(observe))
+      Effect.suspend(() => {
+        hosts.forEach(observe);
+
+        return Effect.forEach(
+          pending.splice(0),
+          (notice) =>
+            telemetryHandlers["telemetry.status"]({ hostKey: notice.hostKey }).pipe(
+              Effect.timeout("2 seconds"),
+              Effect.catch(() => Effect.succeed(undefined)),
+              Effect.tap((telemetry) => Effect.sync(() => offer({ ...notice, telemetry })))
+            ),
+          { concurrency: "unbounded", discard: true }
+        );
+      })
     );
   });

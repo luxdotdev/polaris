@@ -35,7 +35,15 @@ export async function lookupBundle(
     if (Buffer.byteLength(object.text) !== ref.byteLength || digest(object.text) !== ref.sha256Hex)
       return null;
 
-    return { ...ref, r2Key, expiresAt: feedbackDiagnosticsExpiresAt(object.uploadedAt) };
+    const { bundleId, sha256Hex, byteLength } = ref;
+
+    return {
+      bundleId,
+      sha256Hex,
+      byteLength,
+      r2Key,
+      expiresAt: feedbackDiagnosticsExpiresAt(object.uploadedAt),
+    };
   }
 
   return null;

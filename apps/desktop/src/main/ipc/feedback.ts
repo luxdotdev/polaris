@@ -27,10 +27,10 @@ import {
 import type { InternetFetch } from "../net.ts";
 import type { RequestContext } from "./requests.ts";
 
-/** What Feedback reads from the request context; `relayDevice` and the saver are absent in some tests. */
+/** What Feedback reads from the request context; the saver is absent in some tests. */
 export type FeedbackIpcContext = Pick<
   RequestContext,
-  "appVersion" | "developmentBuild" | "settings" | "relayDevice" | "diagnostics" | "crashPrompts"
+  "appVersion" | "developmentBuild" | "settings" | "diagnostics" | "crashPrompts"
 >;
 
 // Loaded on send: Electron's `net` isn't there in tests that build these handlers.
@@ -74,7 +74,6 @@ const signedIn = (records: ReadonlyArray<AccountRecord>) =>
   records.find((a) => isPolarisCloud(a.server) && a.signedOutAt === null) ?? null;
 
 const accountOf = (
-  ctx: FeedbackIpcContext,
   record: AccountRecord | null,
   accounts: Accounts["Service"]
 ): FeedbackAccount | null =>
@@ -83,15 +82,7 @@ const accountOf = (
     : {
         id: record.id,
         label: record.commitEmail || record.login,
-        statement: () =>
-          Effect.runPromise(
-            Effect.gen(function* () {
-              if (ctx.relayDevice === undefined) return yield* Effect.fail("no device keys");
-              const keys = yield* ctx.relayDevice.publicKeys;
-
-              return yield* accounts.statementFor(record.id, keys.noiseKey);
-            })
-          ),
+        statement: (binding) => Effect.runPromise(accounts.statementFor(record.id, binding)),
       };
 
 const currentAccount = Effect.gen(function* () {
@@ -124,7 +115,7 @@ export const feedbackHandlers = (ctx: FeedbackIpcContext) => ({
 
       const { submit } = createFeedbackSender({
         context: () => contextOf(ctx),
-        account: () => accountOf(ctx, record, accounts),
+        account: () => accountOf(record, accounts),
         diagnostics: () => diagnosticsBundle(diagnosticsSource(ctx)),
         fetch: internet,
         development: ctx.developmentBuild,

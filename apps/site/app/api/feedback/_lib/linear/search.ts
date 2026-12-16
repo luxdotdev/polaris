@@ -4,57 +4,37 @@ import { eng, linear } from "./index";
 
 export const signatureLine = (signature: string) => `Crash Signature: ${signature}`;
 
-const Candidate = Schema.Struct({ identifier: LinearIssueIdentifier, title: Schema.String });
-
-const Matches = Schema.Struct({
-  issues: Schema.Struct({
-    nodes: Schema.Array(
-      Schema.Struct({
-        identifier: LinearIssueIdentifier,
-        description: Schema.NullOr(Schema.String),
-      })
-    ),
-  }),
+const Candidate = Schema.Struct({
+  identifier: LinearIssueIdentifier,
+  title: Schema.String,
+  labelIds: Schema.Array(Schema.String),
 });
 
-// Keep the marker on the first line, outside all untrusted prose and quoted Feedback.
-export async function bySignature(signature: string, excludeId: string) {
-  const marker = signatureLine(signature);
+export async function searchIssues(term: string, excludeId: string) {
+  const { teamId, labels } = await eng();
+  const allowed = [labels.get("Feedback"), labels.get("Crash")].filter((id) => id !== undefined);
+
+  if (!allowed.length) return [];
 
   const result = await linear(
-    `query FeedbackCrash($filter: IssueFilter!) {
-    issues(first: 10, filter: $filter) { nodes { identifier description } }
-  }`,
+    `query FeedbackSearch($term: String!, $teamId: String!, $filter: IssueFilter!) {
+      searchIssues(term: $term, teamId: $teamId, first: 8, includeComments: false,
+        filter: $filter) { nodes { identifier title labelIds } }
+    }`,
     {
+      term,
+      teamId,
       filter: {
-        team: { key: { eq: "ENG" } },
         id: { neq: excludeId },
-        description: { startsWith: marker },
-        or: [
-          { state: { type: { in: ["triage", "backlog", "unstarted", "started"] } } },
-          { completedAt: { gte: "-P30D" } },
-          { canceledAt: { gte: "-P30D" }, state: { type: { eq: "canceled" } } },
-        ],
+        state: { type: { neq: "duplicate" }, name: { neq: "Duplicate" } },
+        labels: { some: { id: { in: allowed } } },
       },
     },
-    Matches
-  );
-
-  return result.issues.nodes.find((issue) => issue.description?.split(/\r?\n/, 1)[0] === marker)
-    ?.identifier;
-}
-
-export async function searchIssues(term: string, excludeId: string) {
-  const { teamId } = await eng();
-
-  const result = await linear(
-    `query FeedbackSearch($term: String!, $teamId: String!, $exclude: ID!) {
-    searchIssues(term: $term, teamId: $teamId, first: 8, includeComments: false,
-      filter: {id: {neq: $exclude}, state: {type: {neq: "duplicate"}}}) { nodes { identifier title } }
-  }`,
-    { term, teamId, exclude: excludeId },
     Schema.Struct({ searchIssues: Schema.Struct({ nodes: Schema.Array(Candidate) }) })
   );
 
-  return result.searchIssues.nodes;
+  // Recheck the label boundary before sending any titles to Jev.
+  return result.searchIssues.nodes
+    .filter((issue) => issue.labelIds.some((id) => allowed.includes(id)))
+    .map(({ identifier, title }) => ({ identifier, title }));
 }

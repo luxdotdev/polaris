@@ -1,4 +1,5 @@
 import { AwsClient } from "aws4fetch";
+import { readWithTriage } from "./triage";
 
 const MAX_LIST_PAGES = 100;
 
@@ -8,6 +9,7 @@ const PREFIX_RE = /^[a-zA-Z0-9_/-]+\/$/;
 
 export interface FeedbackBucket {
   get(key: string): Promise<{ text: string; etag: string; uploadedAt: string } | null>;
+  getRaw?: FeedbackBucket["get"];
   put(key: string, text: string, condition: "create" | { etag: string }): Promise<boolean>;
 }
 
@@ -107,18 +109,21 @@ export function feedbackBucket(
     });
   };
 
+  const getRaw: FeedbackBucket["get"] = async (key) => {
+    const response = await send(key, { method: "GET" });
+
+    if (response.status === 404) return null;
+    const etag = response.headers.get("etag");
+    const modified = response.headers.get("last-modified");
+
+    if (!response.ok || !etag || !modified) throw new Error("Feedback read failed");
+
+    return { text: await response.text(), etag, uploadedAt: new Date(modified).toISOString() };
+  };
+
   return {
-    async get(key) {
-      const response = await send(key, { method: "GET" });
-
-      if (response.status === 404) return null;
-      const etag = response.headers.get("etag");
-      const modified = response.headers.get("last-modified");
-
-      if (!response.ok || !etag || !modified) throw new Error("Feedback read failed");
-
-      return { text: await response.text(), etag, uploadedAt: new Date(modified).toISOString() };
-    },
+    getRaw,
+    get: (key) => readWithTriage(getRaw, key),
     async put(key, body, condition) {
       const headers = new Headers({ "content-type": "application/json" });
 

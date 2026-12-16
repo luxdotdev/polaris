@@ -129,6 +129,9 @@ test("the uploaded bundle holds only Polaris's lines, scrubbed, and recent signa
         recentSignatures: kept.recent,
       }),
     fetch: async (url, init) => {
+      if (init.method === "GET")
+        return Response.json({ challenge: `1765792800000.${"a".repeat(32)}.${"b".repeat(64)}` });
+
       if (url.includes("/diagnostics/")) uploads.push(await new Response(init.body).text());
 
       return url.includes("/diagnostics/")
