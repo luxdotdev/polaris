@@ -65,15 +65,14 @@ const chosenOf = (input: PhaseInput) =>
 export const phaseOf = (input: PhaseInput): Phase => {
   if (!input.online) return { kind: "offline", was: input.view };
 
-  if (input.readFailure !== null && (input.view === null || !input.confirmed))
-    return { kind: "failed", message: input.readFailure };
+  if (input.readFailure !== null) return { kind: "failed", message: input.readFailure };
 
-  if (input.view?.state === "on")
+  if (!input.confirmed || input.view === null) return { kind: "checking" };
+
+  if (input.view.state === "on")
     return { kind: "on", view: input.view, userAccess: input.userAccess };
 
   if (!input.userAccess) return { kind: "no-access" };
-
-  if (input.view === null) return { kind: "checking" };
 
   if (input.turningOn) return { kind: "turning-on", account: chosenOf(input) };
 
@@ -113,7 +112,8 @@ export const stateLine = (phase: Phase): string => {
 /** The switch moves only off with an Account chosen, or on with user access to turn it off. */
 export const switchable = (phase: Phase, busy: boolean): boolean =>
   !busy &&
-  ((phase.kind === "on" && phase.userAccess) || (phase.kind === "off" && phase.chosen !== null));
+  ((phase.kind === "on" && phase.userAccess && phase.view.account !== null) ||
+    (phase.kind === "off" && phase.chosen !== null));
 
 /** What the account well says under "Polaris account". */
 export const accountCaption = (hostLabel: string) =>

@@ -74,25 +74,35 @@ describe("the Web App access route", () => {
     expect(context().failure).toBeNull();
   });
 
-  test("a read answered after a switch started is dropped", () => {
-    readAs(OFF);
-    webAppAccessRoutes.send(H, { type: "choose", accountId: "a1" });
+  test("a connecting poll answered after a switch started is dropped", () => {
+    readAs({ ...ON, connected: false });
+    webAppAccessRoutes.send(H, { type: "poll" });
+    const stale = context().attempt;
+    webAppAccessRoutes.send(H, { type: "turnOff", binding: ON.account });
+    webAppAccessRoutes.send(H, { type: "answered", attempt: stale, view: ON });
+
+    expect(webAppAccessRoutes.get(H).value).toBe("turningOff");
+    webAppAccessRoutes.send(H, { type: "changed", attempt: context().attempt, view: OFF });
+    expect(context().view?.state).toBe("off");
+  });
+
+  test("a newer read supersedes a pending read, and its failure revokes confirmation", () => {
+    readAs(ON);
     webAppAccessRoutes.send(H, { type: "read" });
     const stale = context().attempt;
-    webAppAccessRoutes.send(H, { type: "turnOn" });
+    webAppAccessRoutes.send(H, { type: "read" });
     webAppAccessRoutes.send(H, { type: "answered", attempt: stale, view: OFF });
-
-    expect(webAppAccessRoutes.get(H).value).toBe("turningOn");
-    webAppAccessRoutes.send(H, { type: "changed", attempt: context().attempt, view: ON });
-    expect(context().view?.state).toBe("on");
+    webAppAccessRoutes.send(H, { type: "readFailed", attempt: context().attempt, message: "away" });
+    expect(context().readFailure).toBe("away");
+    expect(switchReady(webAppAccessRoutes.get(H))).toBe(false);
   });
 
   test("turning off needs the route on", () => {
     readAs(OFF);
-    expect(webAppAccessRoutes.send(H, { type: "turnOff" })).toBe(false);
+    expect(webAppAccessRoutes.send(H, { type: "turnOff", binding: ON.account })).toBe(false);
 
     readAs(ON);
-    expect(webAppAccessRoutes.send(H, { type: "turnOff" })).toBe(true);
+    expect(webAppAccessRoutes.send(H, { type: "turnOff", binding: ON.account })).toBe(true);
   });
 });
 
@@ -100,9 +110,10 @@ const ATTEMPTS = [1, 2, 3, 4];
 
 const EVENTS: ReadonlyArray<WebAppEvent> = [
   { type: "read" },
+  { type: "poll" },
   { type: "choose", accountId: "a1" },
   { type: "turnOn" },
-  { type: "turnOff" },
+  { type: "turnOff", binding: ON.account },
   { type: "leave" },
   ...ATTEMPTS.flatMap((attempt): ReadonlyArray<WebAppEvent> => [
     { type: "answered", attempt, view: OFF },
@@ -158,11 +169,53 @@ describe("the Web App access route, walked", () => {
         const chosen = step(shown, { type: "choose", accountId: "a1" });
 
         expect(switchReady(chosen)).toBe(true);
-        expect(step(chosen, { type: toggle }).value).toBe(
-          toggle === "turnOff" ? "turningOff" : "turningOn"
-        );
+        expect(
+          step(
+            chosen,
+            toggle === "turnOff" ? { type: toggle, binding: ON.account } : { type: toggle }
+          ).value
+        ).toBe(toggle === "turnOff" ? "turningOff" : "turningOn");
       }
     }
+  });
+
+  test("a new visit, stale answer or failed poll never authorizes a switch", () => {
+    for (const s of walk.states) {
+      const next = step(step(s, { type: "leave" }), { type: "read" });
+      expect(switchReady(next)).toBe(false);
+
+      if (next.value !== "reading") continue;
+      const { attempt } = next.context;
+      const stale = step(next, { type: "answered", attempt: attempt - 1, view: ON });
+      expect(switchReady(stale)).toBe(false);
+      const on = step(stale, { type: "answered", attempt, view: ON });
+      expect(switchReady(on)).toBe(true);
+      const poll = step(on, { type: "poll" });
+
+      const failed = step(poll, {
+        type: "readFailed",
+        attempt: poll.context.attempt,
+        message: "away",
+      });
+
+      expect(switchReady(failed)).toBe(false);
+      expect(wantsRead(failed)).toBe(false);
+    }
+  });
+
+  test("an old switch handler cannot disable a different binding", () => {
+    readAs(ON);
+
+    const binding = {
+      issuer: "https://auth.example",
+      personId: "p2",
+      login: "ops",
+      serverLabel: "Work",
+    };
+
+    readAs({ ...ON, account: binding });
+    expect(webAppAccessRoutes.send(H, { type: "turnOff", binding: ON.account })).toBe(false);
+    expect(webAppAccessRoutes.send(H, { type: "turnOff", binding })).toBe(true);
   });
 
   test("the switch is ready only where its events are taken", () => {
@@ -171,13 +224,18 @@ describe("the Web App access route, walked", () => {
       const chosen = step(s, { type: "choose", accountId: "a1" });
       const toggle = s.context.view.state === "on" ? "turnOff" : "turnOn";
 
-      expect(step(chosen, { type: toggle }).value).not.toBe(chosen.value);
+      expect(
+        step(
+          chosen,
+          toggle === "turnOff" ? { type: toggle, binding: ON.account } : { type: toggle }
+        ).value
+      ).not.toBe(chosen.value);
     }
   });
 
   test("leaving and coming back mid-switch: it settles unconfirmed, then a read confirms it", () => {
     readAs(ON);
-    webAppAccessRoutes.send(H, { type: "turnOff" });
+    webAppAccessRoutes.send(H, { type: "turnOff", binding: ON.account });
     const attempt = context().attempt;
     webAppAccessRoutes.send(H, { type: "leave" });
     webAppAccessRoutes.send(H, { type: "changed", attempt, view: OFF });

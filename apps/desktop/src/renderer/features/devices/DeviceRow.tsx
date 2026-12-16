@@ -12,7 +12,8 @@ import {
   unlinkConsequence,
   unlinkHeld,
 } from "./model.ts";
-import { useBoundLogin } from "../settings/webAppAccess/index.tsx";
+import { useEffect, useState } from "react";
+import { createStatusReads } from "../settings/webAppAccess/status.ts";
 import {
   browserCaption,
   browserKind,
@@ -21,18 +22,33 @@ import {
 } from "./webApp/model.ts";
 import { useWebAppHosts } from "./webApp/store.ts";
 
-const BrowserTitle = ({
-  name,
-  login,
-}: {
-  readonly name: string;
-  readonly login: string | undefined;
-}) => (
-  <span>
-    {name}
-    <span className="text-text-subtle"> · {browserKind(login)}</span>
-  </span>
-);
+/** Keyed by the browser's links and connections. A new visit starts with no login. */
+const BrowserTitle = ({ device }: { readonly device: DeviceSummary }) => {
+  const [hosts] = useState(() => device.on.map((o) => o.hostKey));
+  const [login, setLogin] = useState<string>();
+
+  useEffect(() => {
+    const visit = createStatusReads();
+
+    for (const host of hosts) {
+      visit.read(host, (result) => {
+        if (result.ok && result.value?.state === "on") {
+          const bound = result.value.account?.login;
+          setLogin((current) => current ?? bound);
+        }
+      });
+    }
+
+    return visit.clear;
+  }, [hosts]);
+
+  return (
+    <span>
+      {device.name}
+      <span className="text-text-subtle"> · {browserKind(login)}</span>
+    </span>
+  );
+};
 
 /** The words of a row: an app's as before, a browser's per D2. */
 const useWords = (
@@ -44,11 +60,6 @@ const useWords = (
 ) => {
   const webApp = useWebAppHosts();
 
-  const login = useBoundLogin(
-    device.kind === "app" ? [] : device.on.map((o) => o.hostKey),
-    refresh
-  );
-
   if (device.kind === "app")
     return {
       title: device.name,
@@ -58,7 +69,12 @@ const useWords = (
     };
 
   return {
-    title: <BrowserTitle name={device.name} login={login} />,
+    title: (
+      <BrowserTitle
+        key={JSON.stringify([refresh, device.on.map((o) => [o.hostKey, o.id])])}
+        device={device}
+      />
+    ),
     caption: browserCaption(device, hostLabels, now),
     consequence: browserUnlinkConsequence(reach),
     fresh: newBrowsersOf(webApp).some((b) => b.noiseKey === device.noiseKey),

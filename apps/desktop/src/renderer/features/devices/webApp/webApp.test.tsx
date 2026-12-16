@@ -159,40 +159,38 @@ describe("a new Web App browser", () => {
     ).toBeTruthy();
   });
 
-  test("Unlink unlinks it on each Host that admitted it, then acknowledges there", async () => {
+  test("clearing user access mid-Unlink sends no follow-up acknowledgement", async () => {
+    const reply = Promise.withResolvers<void>();
+    fake.answer("devices.unlink", async () => {
+      await reply.promise;
+
+      return { ok: true, value: browser("d1", { unlinkedAt: "2026-12-16T09:46:00" }) };
+    });
+    access("held");
+    watch([ENROLLING]);
+    push("studio", [admitted("an-1", browser("d1"))]);
+    const unlink = await liveButton("Unlink");
+    act(() => unlink.click());
+    expect(fake.sent("devices.unlink")).toEqual([
+      { hostKey: "studio", id: LinkedDeviceId.make("d1") },
+    ]);
+    act(() => setUserAccess("studio", null));
+    await act(async () => reply.resolve());
+    expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
+  });
+
+  test("Unlink reaches each admitting Host without a redundant acknowledgement", async () => {
     watch([STUDIO, BUILD]);
     push("studio", [admitted("an-1", browser("d1"))]);
     push("build", [admitted("an-2", browser("d2"))]);
 
     const unlink = await liveButton("Unlink");
-    act(() => unlink.click());
-
-    await waitFor(() => expect(fake.sent("webAppAccess.acknowledge")).toHaveLength(2));
+    await act(async () => unlink.click());
     expect(fake.sent("devices.unlink")).toEqual([
       { hostKey: "studio", id: LinkedDeviceId.make("d1") },
       { hostKey: "build", id: LinkedDeviceId.make("d2") },
     ]);
-    expect(fake.sent("webAppAccess.acknowledge")).toEqual([
-      { hostKey: "studio", id: "an-1" },
-      { hostKey: "build", id: "an-2" },
-    ]);
-  });
-
-  test("an Unlink a Host refuses is not acknowledged there, so it stays announced", async () => {
-    fake.answer("devices.unlink", ({ hostKey }) =>
-      hostKey === "build"
-        ? { ok: false, error: { code: "NotConnected", message: "away" } }
-        : { ok: true, value: browser("d1", { unlinkedAt: "2026-12-16T09:46:00" }) }
-    );
-    watch([STUDIO, BUILD]);
-    push("studio", [admitted("an-1", browser("d1"))]);
-    push("build", [admitted("an-2", browser("d2"))]);
-
-    const unlink = await liveButton("Unlink");
-    act(() => unlink.click());
-
-    await waitFor(() => expect(fake.sent("webAppAccess.acknowledge")).toHaveLength(1));
-    expect(fake.sent("webAppAccess.acknowledge")).toEqual([{ hostKey: "studio", id: "an-1" }]);
+    expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
   });
 
   /** The live toast's text: earlier tests' toasts may still be leaving. */
@@ -318,10 +316,11 @@ describe("a new Web App browser", () => {
     push("studio", [admitted("an-1", browser("d1"))]);
     push("build", [admitted("an-2", browser("d2"))]);
 
-    act(() => void liveButton("Unlink").then((b) => b.click()));
-    await waitFor(() => expect(fake.sent("webAppAccess.acknowledge")).toHaveLength(1));
+    const unlink = await liveButton("Unlink");
+    await act(async () => unlink.click());
+    expect(fake.sent("webAppAccess.acknowledge")).toEqual([]);
 
-    // Mac Studio's acknowledgement lands: its feed clears while build-box still announces it.
+    // Mac Studio's Unlink clears its feed while build-box still announces the browser.
     push("studio", []);
     await settled();
 

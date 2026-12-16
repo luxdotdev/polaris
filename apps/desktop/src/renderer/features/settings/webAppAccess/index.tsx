@@ -3,16 +3,20 @@
  * connects; turning it on fails inline (a missing passkey marks the Account in the menu), turning
  * it off toasts. Its machine keeps the last answer by Host, so an offline host says what it had.
  */
-import { useEffect, useSyncExternalStore } from "react";
-import { PASSKEY_REQUIRED } from "../../../../shared/webAppAccessContract.ts";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import {
+  PASSKEY_REQUIRED,
+  type WebAppAccountView,
+} from "../../../../shared/webAppAccessContract.ts";
 import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { showFailure } from "../../session/dispatch.ts";
 import { useApp, useInApp } from "../../../shell/hooks.ts";
 import { actsOn, enrolsOf, hostAccessOf } from "../../devices/model.ts";
-import { useUserAccess } from "../../userAccess/store.ts";
+import { userAccess, useUserAccess } from "../../userAccess/store.ts";
 import { switchReady, wantsRead, webAppAccessRoutes } from "./machine.ts";
 import { accountSettingsUrl, bindable, phaseOf } from "./model.ts";
+import { createStatusReads } from "./status.ts";
 import { WebAppAccessRow } from "./WebAppAccessRow.tsx";
 
 export const WEB_APP_ACCESS_CAPABILITY = "web-app-access";
@@ -25,20 +29,22 @@ export const seenWebAppAccess = (hostKey: string) =>
 
 const attemptOf = (hostKey: string) => webAppAccessRoutes.get(hostKey).context.attempt;
 
-const read = (hostKey: string) => {
-  if (!webAppAccessRoutes.send(hostKey, { type: "read" })) return;
-  const attempt = attemptOf(hostKey);
+const hostReads = createStatusReads();
 
-  void polaris()
-    .request("webAppAccess.status", { hostKey })
-    .then((result) =>
-      webAppAccessRoutes.send(
-        hostKey,
-        result.ok
-          ? { type: "answered", attempt, view: result.value }
-          : { type: "readFailed", attempt, message: result.error.message }
-      )
-    );
+const read = (hostKey: string, type: "read" | "poll" = "read") => {
+  const { handled, snapshot } = webAppAccessRoutes.step(hostKey, { type });
+
+  if (!handled) return;
+  const { attempt } = snapshot.context;
+
+  hostReads.read(hostKey, (result) =>
+    webAppAccessRoutes.send(
+      hostKey,
+      result.ok
+        ? { type: "answered", attempt, view: result.value }
+        : { type: "readFailed", attempt, message: result.error.message }
+    )
+  );
 };
 
 const turnOn = (hostKey: string) => {
@@ -66,8 +72,8 @@ const turnOn = (hostKey: string) => {
     );
 };
 
-const turnOff = (hostKey: string) => {
-  if (!webAppAccessRoutes.send(hostKey, { type: "turnOff" })) return;
+const turnOff = (hostKey: string, binding: WebAppAccountView | null) => {
+  if (!webAppAccessRoutes.send(hostKey, { type: "turnOff", binding })) return;
   const attempt = attemptOf(hostKey);
 
   void polaris()
@@ -82,42 +88,12 @@ const turnOff = (hostKey: string) => {
     });
 };
 
-const boundLoginOf = (hostKeys: ReadonlyArray<string>) =>
-  hostKeys
-    .map((h) => webAppAccessRoutes.get(h).context.view?.account?.login)
-    .find((login) => login !== undefined);
-
-/**
- * The Account a Web App browser signed in as: the one its Hosts are bound to, read again on each
- * visit and whenever `refresh` changes (a new link or connection), so a rebind shows.
- */
-export const useBoundLogin = (
-  hostKeys: ReadonlyArray<string>,
-  refresh = ""
-): string | undefined => {
-  const login = useSyncExternalStore(webAppAccessRoutes.subscribe, () => boundLoginOf(hostKeys));
-  const key = hostKeys.join("\u0000");
-
-  useEffect(() => {
-    for (const hostKey of key === "" ? [] : key.split("\u0000")) read(hostKey);
-  }, [key, refresh]);
-
-  return login;
-};
-
-/** Whether a Host's Daemon enrols desktop apps, from the roster. */
-const useEnrols = (hostKey: string) =>
-  useApp((s) => {
-    const host = s.hosts.find((h) => h.key === hostKey);
-
-    return host?.status.state === "connected" && enrolsOf(host.status.capabilities);
-  });
-
 export const useWebAppAccess = (
   hostKey: string,
   online: boolean,
   pollMs = connectingPollMs,
-  enrols = true
+  enrols = true,
+  epoch = 0
 ) => {
   const snapshot = useSyncExternalStore(webAppAccessRoutes.subscribe, () =>
     webAppAccessRoutes.get(hostKey)
@@ -127,26 +103,29 @@ export const useWebAppAccess = (
   const accounts = usePolarisAccounts();
   const access = useUserAccess(hostKey);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!online) return undefined;
     read(hostKey);
 
-    return () => void webAppAccessRoutes.send(hostKey, { type: "leave" });
-  }, [hostKey, online]);
+    return () => {
+      hostReads.leave(hostKey);
+      webAppAccessRoutes.send(hostKey, { type: "leave" });
+    };
+  }, [hostKey, online, epoch]);
 
   // A switch that settled while the page was away leaves the route unconfirmed: read it again.
   const reread = online && wantsRead(snapshot);
 
   useEffect(() => {
-    if (reread) read(hostKey);
+    if (reread && wantsRead(webAppAccessRoutes.get(hostKey))) read(hostKey);
   }, [reread, hostKey]);
 
   const idle = snapshot.value === "idle";
-  const connecting = online && idle && view?.state === "on" && !view.connected;
+  const connecting = online && idle && confirmed && view?.state === "on" && !view.connected;
 
   useEffect(() => {
     if (!connecting) return undefined;
-    const timer = setTimeout(() => read(hostKey), pollMs);
+    const timer = setTimeout(() => read(hostKey, "poll"), pollMs);
 
     return () => clearTimeout(timer);
   }, [connecting, view, hostKey, pollMs]);
@@ -171,7 +150,12 @@ export const useWebAppAccess = (
     accounts: bindable(accounts),
     needsPasskey,
     busy: !switchReady(snapshot),
-    onSwitch: (next: boolean) => (next ? turnOn(hostKey) : turnOff(hostKey)),
+    onSwitch: (next: boolean) => {
+      if (!actsOn(hostAccessOf(enrols, userAccess.getState()[hostKey]))) return;
+
+      if (next) turnOn(hostKey);
+      else turnOff(hostKey, view?.account ?? null);
+    },
     onChoose: (accountId: string) =>
       webAppAccessRoutes.send(hostKey, { type: "choose", accountId }),
     onAddAccount: () => void polaris().request("accounts.signIn.start", {}),
@@ -199,15 +183,32 @@ const Row = ({
   online,
   pollMs,
   enrols,
-}: WebAppAccessProps & { readonly enrols: boolean }) => (
-  <WebAppAccessRow hostLabel={hostLabel} {...useWebAppAccess(hostKey, online, pollMs, enrols)} />
+  epoch,
+}: WebAppAccessProps & { readonly enrols: boolean; readonly epoch?: number }) => (
+  <WebAppAccessRow
+    hostLabel={hostLabel}
+    {...useWebAppAccess(hostKey, online, pollMs, enrols, epoch)}
+  />
 );
 
-const InApp = (props: WebAppAccessProps) => <Row {...props} enrols={useEnrols(props.hostKey)} />;
+const InApp = (props: WebAppAccessProps) => {
+  const status = useApp((s) => s.hosts.find((h) => h.key === props.hostKey)?.status);
+
+  return (
+    <Row
+      {...props}
+      epoch={status?.epoch ?? 0}
+      enrols={status?.state !== "connected" || enrolsOf(status.capabilities)}
+    />
+  );
+};
 
 /** Mounted alone (a preview, a test) there is no roster: its Host is taken to enrol desktop apps. */
 export const WebAppAccess = (props: WebAppAccessProps) =>
   useInApp() ? <InApp {...props} /> : <Row {...props} enrols />;
 
 /** Tests share this store. */
-export const resetWebAppAccess = () => webAppAccessRoutes.clear();
+export const resetWebAppAccess = () => {
+  hostReads.clear();
+  webAppAccessRoutes.clear();
+};
