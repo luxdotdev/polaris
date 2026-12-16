@@ -21,24 +21,25 @@
     ]
   },
   "when-a-daemon-or-client-crashes": {
-    "hash": "df56ada7802899cc",
+    "hash": "597dcb571aa978d5",
     "questions": [
       "why did a crash prompt pop up at the bottom right",
       "what does the hex code in the crash toast mean",
-      "stop polaris from asking after a crash",
+      "stop polaris from asking after a crash permanently",
       "how often does polaris show the crash dialog",
-      "does a crash signature leak file paths or usernames"
+      "does a crash signature leak file paths or usernames",
+      "difference between closing the crash toast and clicking don't ask"
     ]
   },
   "what-is-sent": {
-    "hash": "eb2de47ee1de8833",
+    "hash": "fdd90d2d854e3873",
     "questions": [
       "does feedback upload my logs automatically",
       "how long does polaris store feedback and logs",
       "can i delete feedback i sent earlier",
       "what details are included with feedback by default",
       "how do i attach logs when reporting a bug",
-      "are recent crash signatures sent without ticking diagnostics"
+      "which ai models process feedback text"
     ]
   },
   "next-steps": {

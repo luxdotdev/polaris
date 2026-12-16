@@ -18,9 +18,9 @@ When you are signed in to a Polaris account, Feedback is sent as your account so
 When the Desktop App sees a daemon or the Desktop App itself crash and restart, it shows a prompt at the bottom right of the window with the crash signature (for example, `7F3A·C21E`):
 
 - Click <Ui>Tell us</Ui> to open the feedback dialog with that crash signature attached.
-- Click <Ui>Don't ask about crashes</Ui> to dismiss the prompt.
+- Click <Ui>Don't ask about crashes</Ui> to turn crash prompts off for good.
 
-Polaris asks at most once per crash signature per host per week.
+Closing the prompt without choosing either action only dismisses it; Polaris asks at most once per crash signature per host per week.
 
 A **crash signature** is a fingerprint of stack frames in Polaris's own code, stripped of host paths, home directories, user names, line and column numbers, and third-party frames. Every host that hits the same fault produces the same crash signature, linking Feedback and Diagnostics without identifying you.
 
@@ -35,6 +35,8 @@ The <Ui>What's sent</Ui> disclosure inside the dialog lists every field before y
 | Crash signature | From a crash prompt | Fingerprint of Polaris stack frames for the crash. |
 | Account | When signed in (unless <Ui>Send anonymously</Ui> is ticked) | A short-lived signed statement identifying your Polaris account. |
 | Diagnostics bundle | Only when <Ui>Include diagnostics</Ui> is ticked (off by default) | A scrubbed log tail (up to 500 lines, user paths removed) and recent crash signatures. |
+
+Your message text (never diagnostics bundles) is processed through Vercel AI Gateway by TypeSafe AI's Jev (which lists zero data retention) to classify it and Meta's Muse Ember to write an issue title and summary.
 
 Feedback is kept for **180 days**, and opt-in diagnostics bundles are kept for **30 days**. Feedback sent as your account can be deleted on request; anonymous Feedback cannot be looked up for deletion and expires after 180 days. See [Privacy](/privacy#feedback).
 
