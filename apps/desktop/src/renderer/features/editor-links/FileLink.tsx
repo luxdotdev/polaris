@@ -62,6 +62,9 @@ export const FileLink = ({ children, className, ...target }: FileLinkProps) => {
       onClick={onClick}
       title="Open in editor"
       data-testid="file-link"
+      // The transcript's right-click menu reads these; a link to another place has its own menu.
+      data-menu-path={target.place == null ? target.path : undefined}
+      data-menu-line={target.place == null ? (target.line ?? undefined) : undefined}
       className={cn(
         "hover:text-text-strong min-w-0 cursor-pointer truncate text-left underline-offset-2 hover:underline focus-visible:underline",
         className

@@ -66,10 +66,22 @@ export interface TransferToastView {
   readonly kind: ToastKind;
   readonly title: string;
   readonly message: string;
+  /** The message is the saved file's local path, shown in mono. */
+  readonly path?: boolean;
   /** 0 to 1, null for an unknown total; absent once it's over. */
   readonly progress?: number | null;
-  readonly action: "cancel" | "reveal" | "retry";
+  /** None when nothing here can act on it (a Retry with no request to repeat). */
+  readonly action: "cancel" | "reveal" | "retry" | null;
 }
+
+const HOME = /^(?:\/Users\/[^/]+|\/home\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/u;
+
+/** A path on this machine under its user's home as `~/…`; any other path as it is. */
+export const shortLocalPath = (path: string): string => {
+  const home = HOME.exec(path)?.[0];
+
+  return home === undefined ? path : `~${path.slice(home.length)}`;
+};
 
 const failureCopy = (error: SaveCopyEvent["error"]): string =>
   Match.value(error ?? "read-failed").pipe(
@@ -106,7 +118,8 @@ export const toastViewOf = (event: SaveCopyEvent, eta: string | null): TransferT
     Match.when("saved", () => ({
       kind: "saved" as const,
       title: `Saved ${event.name}`,
-      message: event.localPath ?? "",
+      message: shortLocalPath(event.localPath ?? ""),
+      path: true,
       action: "reveal" as const,
     })),
     Match.when("failed", () => ({
@@ -118,3 +131,19 @@ export const toastViewOf = (event: SaveCopyEvent, eta: string | null): TransferT
     Match.when("cancelled", () => null),
     Match.exhaustive
   );
+
+/** The save panel was refused (not cancelled): nothing started, so Retry asks again. */
+export const panelFailedView = (name: string): TransferToastView => ({
+  kind: "failed",
+  title: `Couldn't save ${name}`,
+  message: "Couldn't open the save panel",
+  action: "retry",
+});
+
+/** The feed ended mid-transfer: its outcome is unknown, so the toast stops claiming progress. */
+export const lostViewOf = (event: SaveCopyEvent): TransferToastView => ({
+  kind: "failed",
+  title: `Lost track of saving ${event.name}`,
+  message: `From ${event.hostLabel} · it may still finish`,
+  action: null,
+});

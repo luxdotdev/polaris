@@ -1,67 +1,19 @@
 import "../../test/dom.testing.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { dismissToast, Toaster, TooltipProvider } from "@polaris/ui";
-import { type Capability, HostId, HostInfo } from "@polaris/protocol";
-import { createStore } from "zustand/vanilla";
-import type { HostView, Result } from "../../../shared/api.ts";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { dismissToast } from "@polaris/ui";
+import { HostId } from "@polaris/protocol";
+import type { Result } from "../../../shared/api.ts";
 import type { SaveCopyEvent } from "../../../shared/saveCopyContract.ts";
-import { createCommandRegistry } from "../../routes/commands.ts";
 import { hostView } from "../../routes/fixtures.testing.ts";
-import { createNavigation } from "../../routes/navigation.ts";
-import { AppProvider } from "../../shell/hooks.ts";
-import { type AppState, initialState } from "../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { Breadcrumbs } from "../editor/ui/Breadcrumbs.tsx";
+import { LOCAL, mountApp, REMOTE, withInfo } from "./fixtures.testing.tsx";
+import { shortLocalPath } from "./model.ts";
 import { resetSaveCopy, saveCopy } from "./store.ts";
 import { saveableHost } from "./target.ts";
 
-const withInfo = (host: HostView, capabilities: Capability[] = []): HostView => ({
-  ...host,
-  label: host.kind === "local" ? "This Mac" : "Pi Lab",
-  status: {
-    ...host.status,
-    capabilities,
-    host: new HostInfo({
-      hostId: HostId.make(`h-${host.key}`),
-      hostname: host.key,
-      platform: "linux-arm64",
-      daemonVersion: "0.1.0",
-      homeDir: "/home/sam",
-      startedAt: "2026-12-01T00:00:00.000Z",
-    }),
-  },
-});
-
-const LOCAL = withInfo(hostView("local"));
-
-const REMOTE = withInfo(hostView("pi"), ["files.archive"]);
-
 let bridge: FakeBridge;
-
-const mount = (children: React.ReactNode) => {
-  const store = createStore<AppState>(() => ({ ...initialState, hosts: [LOCAL, REMOTE] }));
-
-  return render(
-    <AppProvider
-      value={{
-        connection: {
-          store,
-          openSession: () => () => undefined,
-          setDensity: () => undefined,
-          setAppearance: () => undefined,
-        },
-        navigation: createNavigation({ app: store, storage: null }),
-        commands: createCommandRegistry({ platform: "mac" }),
-      }}
-    >
-      <TooltipProvider>
-        {children}
-        <Toaster />
-      </TooltipProvider>
-    </AppProvider>
-  );
-};
 
 beforeEach(() => {
   bridge = installFakeBridge();
@@ -74,17 +26,17 @@ afterEach(() => {
 
 describe("the breadcrumbs' save button", () => {
   test("is hidden for a file on this machine's Host", () => {
-    mount(<Breadcrumbs hostKey="local" path="/Users/sam/repo/a.ts" root="/Users/sam/repo" />);
+    mountApp(<Breadcrumbs hostKey="local" path="/Users/sam/repo/a.ts" root="/Users/sam/repo" />);
 
     expect(screen.queryByTestId("save-copy-button")).toBeNull();
   });
 
   test("shows for a remote Host's file and asks main to save it", async () => {
-    mount(<Breadcrumbs hostKey="pi" path="/home/sam/repo/trace.parquet" root="/home/sam/repo" />);
+    mountApp(
+      <Breadcrumbs hostKey="pi" path="/home/sam/repo/trace.parquet" root="/home/sam/repo" />
+    );
 
-    const button = screen.getByRole("button", { name: "Save a copy to this Mac…" });
-
-    act(() => button.click());
+    act(() => screen.getByRole("button", { name: "Save a copy to this Mac…" }).click());
 
     await waitFor(() =>
       expect(bridge.sent("files.saveCopy")).toEqual([
@@ -110,6 +62,16 @@ describe("which entries a Host can save", () => {
   });
 });
 
+test.each([
+  ["/Users/sam/Downloads/x.csv", "~/Downloads/x.csv"],
+  ["/home/sam/x.csv", "~/x.csv"],
+  ["C:\\Users\\sam\\Downloads\\x.csv", "~\\Downloads\\x.csv"],
+  ["/Volumes/X10 Pro/x.csv", "/Volumes/X10 Pro/x.csv"],
+  ["/Users/samantha", "~"],
+])("a saved path %s reads %s", (path, shown) => {
+  expect(shortLocalPath(path)).toBe(shown);
+});
+
 const MB = 1024 * 1024;
 
 const event = (patch: Partial<SaveCopyEvent>): SaveCopyEvent => ({
@@ -122,9 +84,11 @@ const event = (patch: Partial<SaveCopyEvent>): SaveCopyEvent => ({
   ...patch,
 });
 
+const feed = () => bridge.feeds("files.saveCopyEvents");
+
 const push = (e: SaveCopyEvent) =>
   act(() => {
-    for (const feed of bridge.feeds("files.saveCopyEvents")) feed.listener.items([e]);
+    for (const open of feed()) open.listener.items([e]);
   });
 
 const INPUT = {
@@ -134,29 +98,82 @@ const INPUT = {
   suggestedName: "trace-export.parquet",
 };
 
+/** Sonner unmounts a dismissed toast after its exit; waitFor's polling starves that timer. */
+const gone = async (text: string) => {
+  for (let i = 0; i < 100 && screen.queryByText(text) !== null; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+  return screen.queryByText(text) === null;
+};
+
+/** A request main answers only when the test says so, as when its events come first. */
+const held = () => {
+  let answer: (r: Result<string | null>) => void = () => undefined;
+
+  bridge.answer("files.saveCopy", () => new Promise((resolve) => (answer = resolve)));
+
+  return (r: Result<string | null>) => answer(r);
+};
+
 describe("transfer toasts", () => {
   afterEach(() => dismissToast("t1"));
 
-  test("render saving, then saved, from the events, replacing one toast", async () => {
+  test("saving is replaced in place by saved, which names the file at ~/ and reveals it", async () => {
     bridge.answerOk("files.saveCopy", "t1");
-    mount(null);
+    mountApp(null);
     await act(() => saveCopy(INPUT));
 
     push(event({}));
     expect(await screen.findByText("Saving trace-export.parquet")).not.toBeNull();
-    expect(screen.getByText("From Pi Lab · 42 of 180 MB")).not.toBeNull();
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("23");
+    expect(screen.getByText("From Pi Lab · 42 of 180 MB").className).toContain("tabular-nums");
+    const bar = screen.getByRole("progressbar", { name: "Saving trace-export.parquet" });
 
-    act(() => screen.getByRole("button", { name: "Cancel" }).click());
-    expect(bridge.sent("files.cancelSaveCopy")).toEqual([{ id: "t1" }]);
+    expect(bar.getAttribute("aria-valuenow")).toBe("23");
+    const toast = screen.getByRole("status");
+
+    push(event({ bytesDone: 90 * MB }));
+    expect(await screen.findByText("From Pi Lab · 90 of 180 MB")).not.toBeNull();
+    expect(screen.getByRole("status")).toBe(toast);
 
     push(event({ state: "saved", bytesDone: 180 * MB, localPath: "/Users/sam/Downloads/x" }));
     expect(await screen.findByText("Saved trace-export.parquet")).not.toBeNull();
     expect(screen.queryByText("Saving trace-export.parquet")).toBeNull();
-    expect(screen.getByText("/Users/sam/Downloads/x")).not.toBeNull();
+    expect(screen.getByText("~/Downloads/x").tagName).toBe("CODE");
 
     act(() => screen.getByRole("button", { name: "Show in Finder" }).click());
     expect(bridge.sent("files.revealSaved")).toEqual([{ localPath: "/Users/sam/Downloads/x" }]);
+  });
+
+  test("byte counts stay out of the live region; the title still speaks", async () => {
+    bridge.answerOk("files.saveCopy", "t1");
+    mountApp(null);
+    await act(() => saveCopy(INPUT));
+
+    push(event({}));
+    const line = await screen.findByText("From Pi Lab · 42 of 180 MB");
+
+    expect(line.closest("[aria-live]")?.getAttribute("aria-live")).toBe("off");
+    expect(
+      screen
+        .getByText("Saving trace-export.parquet")
+        .closest("[aria-live]")
+        ?.getAttribute("aria-live")
+    ).toBe("polite");
+  });
+
+  test("Cancel asks main to stop, and cancelled takes the toast down", async () => {
+    bridge.answerOk("files.saveCopy", "t1");
+    mountApp(null);
+    await act(() => saveCopy(INPUT));
+
+    push(event({}));
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+
+    act(() => cancel.click());
+    expect(bridge.sent("files.cancelSaveCopy")).toEqual([{ id: "t1" }]);
+
+    push(event({ state: "cancelled" }));
+    expect(await gone("Saving trace-export.parquet")).toBe(true);
   });
 
   test.each([
@@ -165,7 +182,7 @@ describe("transfer toasts", () => {
     ["write-failed", "Couldn't write to disk"],
   ] as const)("a %s failure says so and Retry asks again", async (error, copy) => {
     bridge.answerOk("files.saveCopy", "t1");
-    mount(null);
+    mountApp(null);
     await act(() => saveCopy(INPUT));
 
     push(event({ state: "failed", error }));
@@ -176,24 +193,76 @@ describe("transfer toasts", () => {
     await waitFor(() => expect(bridge.sent("files.saveCopy")).toEqual([INPUT, INPUT]));
   });
 
-  test("an event that arrives before the request answers still shows, and cancelled takes it down", async () => {
-    let answer: (r: Result<string | null>) => void = () => undefined;
+  test("progress before the request answers shows, and its Cancel works", async () => {
+    const answer = held();
 
-    bridge.answer("files.saveCopy", () => new Promise((resolve) => (answer = resolve)));
-    mount(null);
+    mountApp(null);
     const started = saveCopy(INPUT);
 
     push(event({ bytesTotal: null, bytesDone: 3 * MB }));
     expect(await screen.findByText("From Pi Lab · 3.0 MB")).not.toBeNull();
+    act(() => screen.getByRole("button", { name: "Cancel" }).click());
+    expect(bridge.sent("files.cancelSaveCopy")).toEqual([{ id: "t1" }]);
+
+    answer({ ok: true, value: "t1" });
+    await act(() => started);
+  });
+
+  test("a failure before the request answers offers Retry only once it can ask again", async () => {
+    const answer = held();
+
+    mountApp(null);
+    const started = saveCopy(INPUT);
+
+    push(event({ state: "failed", error: "host-offline" }));
+    expect(await screen.findByText("Couldn't save trace-export.parquet")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     answer({ ok: true, value: "t1" });
     await act(() => started);
 
-    push(event({ state: "cancelled" }));
+    bridge.answerOk("files.saveCopy", "t2");
+    const retry = await screen.findByRole("button", { name: "Retry" });
 
-    // Sonner unmounts a dismissed toast after its exit; waitFor's polling starves that timer.
-    for (let i = 0; i < 100 && screen.queryByText("Saving trace-export.parquet") !== null; i++)
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText("Saving trace-export.parquet")).toBeNull();
+    act(() => retry.click());
+    await waitFor(() => expect(bridge.sent("files.saveCopy")).toEqual([INPUT, INPUT]));
+    dismissToast("t2");
+  });
+
+  test("a save panel that couldn't open is reported with Retry; a cancelled one says nothing", async () => {
+    bridge.answerOk("files.saveCopy", null);
+    mountApp(null);
+
+    expect(await act(() => saveCopy(INPUT))).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    bridge.refuse("files.saveCopy", {
+      code: "SaveUnavailable",
+      message: "Could not open the save panel",
+    });
+    expect(await act(() => saveCopy(INPUT))).toBeNull();
+    expect(await screen.findByText("Couldn't save trace-export.parquet")).not.toBeNull();
+    expect(screen.getByText("Couldn't open the save panel")).not.toBeNull();
+
+    bridge.answerOk("files.saveCopy", null);
+    act(() => screen.getByRole("button", { name: "Retry" }).click());
+    await waitFor(() => expect(bridge.sent("files.saveCopy")).toEqual([INPUT, INPUT, INPUT]));
+  });
+
+  test("a feed that ends mid-transfer stops claiming progress", async () => {
+    bridge.answerOk("files.saveCopy", "t1");
+    mountApp(null);
+    await act(() => saveCopy(INPUT));
+
+    push(event({}));
+    expect(await screen.findByRole("progressbar")).not.toBeNull();
+
+    act(() => feed()[0]?.listener.end?.(null));
+    expect(await screen.findByText("Lost track of saving trace-export.parquet")).not.toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+
+    await act(() => saveCopy(INPUT));
+    expect(feed()).toHaveLength(2);
   });
 });

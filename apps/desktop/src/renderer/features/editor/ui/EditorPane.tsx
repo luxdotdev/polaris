@@ -99,10 +99,12 @@ const useEditorCommands = (
   workspaceId: string,
   active: string | null,
   current: string | null,
-  extraTabs: ReadonlyArray<{ readonly id: string }>
+  extraTabs: ReadonlyArray<{ readonly id: string }>,
+  shown: string | null
 ) => {
   const commands = useCommands();
-  const saveCopy = useStartSave(hostKey, active, "file");
+  // ⇧⌘S saves the file on screen; a log or diff on top hides the retained file.
+  const saveCopy = useStartSave(hostKey, shown, "file");
 
   useEffect(() => {
     return commands.register({
@@ -223,7 +225,14 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     if (active !== null && buffer === null) loadTab(hostKey, workspaceId, active);
   }, [hostKey, workspaceId, active, buffer]);
 
-  useEditorCommands(hostKey, workspaceId, active, current, extraTabs);
+  useEditorCommands(
+    hostKey,
+    workspaceId,
+    active,
+    current,
+    extraTabs,
+    PaneView.$is("File")(view) ? view.path : null
+  );
   useOpenChanges(hostKey, workspaceId, active);
   useLanguageNavigationCommands();
   usePredictionCommands();

@@ -25,6 +25,7 @@ import { revealInExplorer } from "../../editor/explorer/index.ts";
 import { type EditorPlace, useEditorPlace, useOpenInEditor } from "../../editor-links/index.ts";
 import { completedItemView, type ItemView } from "../model/items.ts";
 import { saveCopyLabel, startSaveFor, useHostView } from "../../save-copy/index.ts";
+import { onHost } from "./markdown/hostImages.ts";
 import {
   copyableOutput,
   groupOf,
@@ -102,7 +103,8 @@ const fileEntries = (subject: Subject, files: FileActions): ReadonlyArray<MenuEn
         }),
     },
     subject.diff && { kind: "item", label: "Open diff", onSelect: files.onOpenDiff },
-    saveCopyItem(files.host, resolvePath(path, place.root)),
+    // The Host's own path rules: a Windows drive path or `~/` is already whole.
+    saveCopyItem(files.host, onHost(place.root, path, place.windows === true) ?? path),
     MENU_SEPARATOR_ENTRY,
     {
       kind: "item",

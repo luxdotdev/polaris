@@ -47,6 +47,7 @@ import {
   spike,
   spikeApproval,
   spikeModel,
+  spikeReplyModel,
   STATUS,
   WORKSPACE,
   workspace,
@@ -65,6 +66,7 @@ const SCENES = [
   "save-copy",
   "save-toasts",
   "save-failed",
+  "save-transcript",
   ...DIFF_SCENES,
   ...SYNC_SCENES,
 ] as const;
@@ -134,7 +136,7 @@ const stateFor = (scene: Scene): AppState => ({
     },
   },
   sessions: {
-    [sessionKey(LOCAL, SPIKE)]: spikeModel,
+    [sessionKey(LOCAL, SPIKE)]: scene === "save-transcript" ? spikeReplyModel : spikeModel,
     [sessionKey(LOCAL, PLANNING)]: planningModel,
   },
 });
@@ -170,6 +172,38 @@ const statusFor = (scene: Scene, cwd: string | undefined) => {
   return { ...STATUS, branch, ahead, behind, tracking };
 };
 
+/** A small stand-in flame graph for the transcript image: [x, width, colour] per frame, by row. */
+const FRAMES: ReadonlyArray<ReadonlyArray<readonly [number, number, string]>> = [
+  [[0, 358, "#c8743a"]],
+  [
+    [0, 248, "#d9964f"],
+    [260, 80, "#d9964f"],
+  ],
+  [
+    [20, 158, "#e3b36a"],
+    [270, 48, "#e3b36a"],
+  ],
+  [
+    [40, 78, "#ecd08c"],
+    [140, 28, "#ecd08c"],
+  ],
+];
+
+const flame = async () => {
+  const canvas = new OffscreenCanvas(360, 120);
+  const context = canvas.getContext("2d");
+
+  FRAMES.forEach((frames, row) => {
+    for (const [x, width, colour] of frames) {
+      if (context === null) return;
+      context.fillStyle = colour;
+      context.fillRect(x, 96 - row * 26, width, 22);
+    }
+  });
+
+  return new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+};
+
 const VERSION = { mtimeMs: 0, size: 0, hash: "preview" };
 
 /** What the stand-in bridge answers: a request's Result, success or refusal. */
@@ -195,8 +229,14 @@ const handlers = (scene: Scene) =>
         : refuse("FileError");
     },
     "git.status": ({ cwd }) => ok(statusFor(scene, cwd)),
-    "files.read": ({ path }) =>
-      ok({ size: 0, mimeType: "text/plain", content: worktree(path ?? "") }),
+    "files.read": async ({ path }) =>
+      path?.endsWith(".png") === true
+        ? ok({
+            size: 2048,
+            mimeType: "image/png",
+            content: { kind: "bytes", bytes: await flame() },
+          })
+        : ok({ size: 0, mimeType: "text/plain", content: worktree(path ?? "") }),
     "files.readVersioned": ({ path }) =>
       ok({ version: VERSION, mimeType: "text/plain", content: { kind: "text", text: text(path) } }),
     "git.show": ({ path, revision }) =>
@@ -325,7 +365,10 @@ export const mountExplorerPreview = (root: HTMLElement, hash: string) => {
   standInBridge(bridgeFor(scene));
   prepare(scene);
   navigation.actions.selectWorkspace({ hostKey: LOCAL, workspaceId: WORKSPACE });
-  navigation.actions.setMode("edit");
+
+  if (scene === "save-transcript")
+    navigation.actions.selectSession({ hostKey: LOCAL, sessionId: SPIKE });
+  else navigation.actions.setMode("edit");
 
   createRoot(root).render(
     <App value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }} />

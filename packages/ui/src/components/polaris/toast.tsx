@@ -31,6 +31,10 @@ export interface ToastProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"
   readonly secondaryAction?: ToastAction | undefined;
   /** Work in flight: a 3px Starlight bar under the message, 0 to 1; null when the total is unknown. */
   readonly progress?: number | null | undefined;
+  /** The progress bar's accessible name, e.g. "Saving trace.parquet"; "Progress" by default. */
+  readonly progressLabel?: string | undefined;
+  /** A message that ticks (bytes, time left) stays out of the live region; the title still speaks. */
+  readonly quietMessage?: boolean | undefined;
 }
 
 /** The source as the kicker names it: the Harness's product name, or Polaris for Starlight. */
@@ -130,6 +134,8 @@ export function Toast({
   action,
   secondaryAction,
   progress,
+  progressLabel = "Progress",
+  quietMessage = false,
   className,
   ...props
 }: ToastProps) {
@@ -157,9 +163,14 @@ export function Toast({
         </div>
         <p className={cn(SENTENCE, "line-clamp-2")}>{title}</p>
         {message === undefined ? null : (
-          <p className="text-body text-text-subtle line-clamp-2">{message}</p>
+          <p
+            aria-live={quietMessage ? "off" : undefined}
+            className="text-body text-text-subtle line-clamp-2"
+          >
+            {message}
+          </p>
         )}
-        {progress === undefined ? null : <ToastProgress value={progress} label="Progress" />}
+        {progress === undefined ? null : <ToastProgress value={progress} label={progressLabel} />}
         <Actions action={action} secondary={secondaryAction} />
       </div>
     </div>

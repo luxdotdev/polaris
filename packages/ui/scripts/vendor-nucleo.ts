@@ -57,6 +57,7 @@ const UI_MORE: ReadonlyArray<readonly [string, string]> = [
 /** A third UI file, for the same reason: pull and push, Settings → Voice, Secret Requests and Schedules. */
 const UI_SYNC: ReadonlyArray<readonly [string, string]> = [
   ["ArrowDownIcon", "ArrowDownOutline18"],
+  ["DownloadIcon", "DownloadOutline18"],
   ["SyncIcon", "RefreshOutline18"],
   ["CloudUploadIcon", "CloudUploadOutline18"],
   ["PlugIcon", "Plug2Outline18"],
