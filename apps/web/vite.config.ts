@@ -9,6 +9,11 @@ const desktopNodeModules = join(import.meta.dirname, "../desktop/node_modules");
 export default defineConfig({
   root: import.meta.dirname,
   base: "/",
+  define: {
+    "import.meta.env.VITE_ACCOUNT_SERVER_ORIGIN": JSON.stringify(
+      process.env.ACCOUNT_SERVER_ORIGIN ?? "https://auth.polaris.lux.dev"
+    ),
+  },
   plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
   resolve: {
     alias: {
@@ -20,6 +25,8 @@ export default defineConfig({
   build: {
     outDir: join(import.meta.dirname, "dist"),
     emptyOutDir: true,
+    cssCodeSplit: false,
+    rolldownOptions: { output: { codeSplitting: false } },
     target: "es2024",
     reportCompressedSize: false,
   },

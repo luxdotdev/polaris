@@ -65,6 +65,22 @@ describe("apps/web/METHODS.md classification", () => {
     );
   });
 
+  test("managing browser access and announcements stays Desktop App only", () => {
+    for (const classification of [
+      REQUEST_CLASSIFICATION["webAppAccess.acknowledge"],
+      REQUEST_CLASSIFICATION["webAppAccess.disable"],
+      REQUEST_CLASSIFICATION["webAppAccess.enable"],
+      REQUEST_CLASSIFICATION["webAppAccess.status"],
+      SUBSCRIPTION_CLASSIFICATION["webAppAccess.announcements"],
+    ]) {
+      expect(classification).toMatchObject({
+        origin: "main-computed",
+        web: "hidden",
+        hiddenBy: "accounts",
+      });
+    }
+  });
+
   test("optional LanguageApi methods and subscriptions are documented as hidden", () => {
     const langReqs = Object.keys(LanguageRequestInputs);
     const langSubs = Object.keys(LanguageSubscriptionInputs);

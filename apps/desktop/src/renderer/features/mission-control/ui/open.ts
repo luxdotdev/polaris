@@ -1,5 +1,6 @@
 /** Carrying out a row: go to it, or with ⌘↵ open a session in Review. */
 import type { ScheduleId, WorkspaceId } from "@polaris/protocol";
+import type { CommandRegistry } from "../../../routes/commands.ts";
 import type { ShellActions } from "../../../routes/navigation.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import type { HostView } from "../../../../shared/api.ts";
@@ -22,6 +23,7 @@ export type OpenActions = Pick<
 
 export interface OpenContext {
   readonly actions: OpenActions;
+  readonly commands?: Pick<CommandRegistry, "runAny">;
   readonly hosts: ReadonlyArray<HostView>;
 }
 
@@ -96,7 +98,8 @@ export const openItem = (item: MissionItem, review: boolean, context: OpenContex
 
       return;
     case "action":
-      actions.setPaletteOpen(true);
+      if (item.action === "web.signOut") context.commands?.runAny(item.action);
+      else actions.setPaletteOpen(true);
 
       return;
     case "dead-end":

@@ -49,6 +49,8 @@ export interface WebRelayBridge extends PolarisApi {
 
 const sameHostTransport = (a: WebHostDescriptor, b: WebHostDescriptor) =>
   a.hostId === b.hostId &&
+  a.protocolVersion === b.protocolVersion &&
+  a.label === b.label &&
   a.relayUrl === b.relayUrl &&
   a.hostAddress === b.hostAddress &&
   a.hostNoiseKey === b.hostNoiseKey;

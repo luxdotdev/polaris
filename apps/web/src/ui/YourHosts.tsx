@@ -116,16 +116,22 @@ export interface YourHostsProps {
   readonly rows: ReadonlyArray<HostRow>;
   readonly now: number;
   readonly onOpen: () => void;
+  readonly onSignOut: () => void;
 }
 
-export const YourHosts = ({ handle, server, rows, now, onOpen }: YourHostsProps) => (
+export const YourHosts = ({ handle, server, rows, now, onOpen, onSignOut }: YourHostsProps) => (
   <section
     aria-labelledby="your-hosts-title"
     className="mx-auto flex w-[720px] max-w-full flex-col px-6 pt-16 pb-10"
   >
-    <p className="text-micro text-text-subtle font-mono tracking-[0.06em] uppercase">
-      Signed in as @{handle} · {server}
-    </p>
+    <div className="flex items-center justify-between gap-3">
+      <p className="text-micro text-text-subtle font-mono tracking-[0.06em] uppercase">
+        Signed in as @{handle} · {server}
+      </p>
+      <Button variant="ghost" size="sm" onClick={onSignOut}>
+        Sign out
+      </Button>
+    </div>
     <h1 id="your-hosts-title" className="text-title text-text-strong mt-2 font-medium">
       Your hosts
     </h1>

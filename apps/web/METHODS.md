@@ -6,14 +6,14 @@ Classification of every request method and subscription kind in `apps/desktop/sr
 
 | Surface | Total | Daemon-forwarded (enabled) | Daemon-forwarded (hidden v1) | Computed in main (browser-local) | Computed in main (hidden / unsupported) |
 |---|---:|---:|---:|---:|---:|
-| Requests (`RequestInputs`) | 327 | 140 | 37 | 20 | 130 |
-| Subscriptions (`SubscriptionInputs`) | 50 | 25 | 9 | 1 | 15 |
+| Requests (`RequestInputs`) | 331 | 140 | 37 | 20 | 134 |
+| Subscriptions (`SubscriptionInputs`) | 51 | 25 | 9 | 1 | 16 |
 | Optional `PolarisApi.languages` requests | 44 | 0 | 44 | 0 | 0 |
 | Optional `PolarisApi.languages` subscriptions | 5 | 0 | 5 | 0 | 0 |
 
-Totals across `RequestInputs` + `SubscriptionInputs`: **377** entries (**211** Daemon-forwarded: 165 active over Relay, 46 hidden in Web App v1; **166** computed in main: 21 browser-local, 145 hidden/unsupported).
+Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**211** Daemon-forwarded: 165 active over Relay, 46 hidden in Web App v1; **171** computed in main: 21 browser-local, 150 hidden/unsupported).
 
-## Requests (`RequestInputs`, 327)
+## Requests (`RequestInputs`, 331)
 
 | Method | Desktop main | Web App v1 | Notes |
 |---|---|---|---|
@@ -344,8 +344,12 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **377** entries (**211** D
 | `vulnerabilities.books` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.books` |
 | `vulnerabilities.dismiss` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.dismiss` |
 | `vulnerabilities.reopen` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.reopen` |
+| `webAppAccess.acknowledge` | Computed in main | Hidden (`accounts`) | Desktop App announcement acknowledgement |
+| `webAppAccess.disable` | Computed in main | Hidden (`accounts`) | Desktop App Host unbinding |
+| `webAppAccess.enable` | Computed in main | Hidden (`accounts`) | Desktop App Account selection and Host binding |
+| `webAppAccess.status` | Computed in main | Hidden (`accounts`) | Desktop App Account and Host status |
 
-## Subscriptions (`SubscriptionInputs`, 50)
+## Subscriptions (`SubscriptionInputs`, 51)
 
 | Kind | Desktop main | Web App v1 | Notes |
 |---|---|---|---|
@@ -399,6 +403,7 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **377** entries (**211** D
 | `usage` | Daemon-forwarded | Forwarded over Relay | Daemon `usage.watch` |
 | `userAccess.watch` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.watch` |
 | `vulnerabilities.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.watch` |
+| `webAppAccess.announcements` | Computed in main | Hidden (`accounts`) | Desktop App browser and passkey notices |
 
 ## Optional `PolarisApi.languages` (omitted in Web App v1; hidden by `editor`)
 

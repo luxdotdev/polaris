@@ -4,7 +4,7 @@
  */
 import type { ByteTransport, TransportError } from "@polaris/protocol";
 import type { RelayAddress } from "@polaris/protocol/relay";
-import type { RelayIdentity } from "@polaris/protocol/relay/party";
+import type { RelayIdentity, StaticDh } from "@polaris/protocol/relay/party";
 import type { DeviceKeys } from "@polaris/client/relay";
 import type { SessionSocket } from "../../../../packages/client/src/relay/session.ts";
 import type { Effect, Scope } from "effect";
@@ -20,17 +20,23 @@ export interface WebHostDescriptor {
   readonly hostAddress: RelayAddress;
   /** The Host's Noise static public key, base64url. */
   readonly hostNoiseKey: string;
+  /** Last registered hint, used only when the Host does not answer. */
+  readonly protocolVersion?: number;
 }
 
 /**
  * Injected identity and per-Host Account statement source (ADR 0148, ADR 0149).
  * Supplied by W2's auth layer in production, or by a test fake.
  */
+export type WebDeviceKeys = Omit<DeviceKeys, "noise"> & {
+  readonly noise: DeviceKeys["noise"] | StaticDh;
+};
+
 export interface WebRelayCredentials {
   /** This browser's Relay identity and Noise static keypair. */
-  readonly deviceKeys: () => Promise<DeviceKeys>;
+  readonly deviceKeys: () => Promise<WebDeviceKeys>;
   /**
-   * Fresh passkey-backed Account statement for `hello` and periodic `account.refreshStatement`.
+   * Fresh passkey-backed Account statement for the Noise init and periodic `webAppAccess.refreshStatement`.
    * Return null when connecting to a Host that already linked this device directly.
    */
   readonly statement?: (hostId: string) => Promise<string | null>;

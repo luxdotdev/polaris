@@ -1,0 +1,131 @@
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
+import { toBase64Url } from "@polaris/protocol/relay";
+import { IDBFactory } from "fake-indexeddb";
+import { deviceStore } from "./device.ts";
+import { createWebAuth } from "./webAuth.ts";
+
+// A cached statement must not outlive logout, even in a second tab or after signing back in.
+type Act = "open" | "sign-out" | "request";
+
+const make = () => {
+  const devices = deviceStore(new IDBFactory());
+  const listeners = new Set<() => void>();
+  let generation = 0;
+  let issuedAfterLogout = false;
+  let wrongKey = false;
+  const used = new Map<string, number>();
+  const tabs: Array<{ generation: number; request: () => Promise<string | null> }> = [];
+
+  let queue = Promise.resolve();
+
+  const auth = createWebAuth(() => ({
+    devices,
+    exclusive: (run) => {
+      const result = queue.then(run);
+      queue = result.then(
+        () => {},
+        () => {}
+      );
+
+      return result;
+    },
+    request: async (path, body) => {
+      if (path === "hosts") return Response.json({ account: "one", handle: "rvale", hosts: [] });
+
+      if (path === "logout") {
+        generation++;
+
+        return new Response(null, { status: 204 });
+      }
+
+      const key = body?.noiseKey;
+
+      if (!key) throw new Error("No key in registration");
+
+      if (used.has(key) && used.get(key) !== generation) wrongKey = true;
+      used.set(key, generation);
+
+      return Response.json({
+        jwt: `proof-${generation}`,
+        expiresAt: new Date(Date.now() + 900_000).toISOString(),
+      });
+    },
+    listen: (listener) => {
+      listeners.add(listener);
+
+      return () => listeners.delete(listener);
+    },
+    broadcast: () => {
+      for (const listener of listeners) listener();
+    },
+  }));
+
+  const observe = () => ({ issuedAfterLogout, wrongKey });
+
+  const act = async (action: Act) => {
+    if (action === "open") {
+      const session = await auth.open(() => {});
+
+      if ("needs" in session) throw new Error("Expected a session");
+      const key = toBase64Url((await session.credentials.deviceKeys()).noise.publicKey);
+      const registered = used.get(key);
+
+      if (registered === undefined) throw new Error("Browser did not register its key");
+      tabs.push({
+        generation: registered,
+        request: async () => session.credentials.statement?.("host") ?? null,
+      });
+    }
+
+    if (action === "sign-out") {
+      await auth.signOut();
+    }
+
+    for (const tab of tabs) {
+      const before = generation;
+      const proof = await tab.request().catch(() => null);
+
+      if (tab.generation !== before && proof !== null) issuedAfterLogout = true;
+
+      if (before === generation && tab.generation === generation && proof !== `proof-${generation}`)
+        throw new Error("Active tab lost its proof");
+    }
+
+    return observe();
+  };
+
+  return { act, observe };
+};
+
+type Harness = ReturnType<typeof make>;
+
+type Snap = ReturnType<Harness["observe"]>;
+
+const browser = host<Harness, Act, Snap, Snap>({
+  open: make,
+  act: (h, a) => h.act(a),
+  observe: (h) => h.observe(),
+});
+
+export default test<Act, undefined, { browser: typeof browser }>({
+  id: "web-app-sign-out",
+  maxSteps: 8,
+  concurrency: 2,
+  hosts: { browser },
+  choices: (): Choice<Act>[] => [
+    choice<Act>("open", 3),
+    choice<Act>("sign-out", 2),
+    choice<Act>("request", 1),
+  ],
+  act(w, a) {
+    w.hosts.browser.send(a);
+  },
+  check(w) {
+    assert(
+      !w.snapshots.browser.issuedAfterLogout,
+      "no-stale-statement",
+      "Closed tab returned a statement"
+    );
+    assert(!w.snapshots.browser.wrongKey, "no-key-reuse", "Sign-out retained the Noise key");
+  },
+});

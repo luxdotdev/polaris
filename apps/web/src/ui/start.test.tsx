@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { rawBridge, standInBridge } from "../../../desktop/src/renderer/features/bridge.ts";
+import { openItem } from "../../../desktop/src/renderer/features/mission-control/ui/open.ts";
+import { scopedResults } from "../../../desktop/src/renderer/features/mission-control/ui/prompt/prefix.ts";
+import { createCommandRegistry } from "../../../desktop/src/renderer/routes/commands.ts";
 import { createNavigation } from "../../../desktop/src/renderer/routes/navigation.ts";
 import { connect } from "../../../desktop/src/renderer/store/store.ts";
 import { installFakeBridge } from "../../../desktop/src/renderer/test/bridge.testing.ts";
 import { createHostSource } from "../bridge/index.ts";
 import { createFakeCredentials } from "../fakeCredentials.ts";
-import type { MountedWebApp } from "../mount.tsx";
+import { type MountedWebApp, webCommands } from "../mount.tsx";
 import type { WebAuth, WebSession } from "./auth.ts";
 import { FirstRun } from "./firstRun.ts";
 import { PREVIEW_ROWS } from "./preview.tsx";
@@ -114,6 +117,7 @@ describe("Your hosts over the stage", () => {
         session={session}
         server="Polaris Cloud"
         rows={PREVIEW_ROWS}
+        onSignOut={() => {}}
         onDone={() => undefined}
       />
     );
@@ -132,7 +136,14 @@ describe("Your hosts over the stage", () => {
 
     app.navigation.actions.setMode("review");
     render(
-      <HostsOverlay app={app} session={session} server="Polaris Cloud" rows={[]} onDone={done} />
+      <HostsOverlay
+        app={app}
+        session={session}
+        server="Polaris Cloud"
+        rows={[]}
+        onSignOut={() => {}}
+        onDone={done}
+      />
     );
     fireEvent.click(screen.getByRole("button", { name: "Open Orchestrate" }));
 
@@ -146,7 +157,14 @@ describe("Your hosts over the stage", () => {
     const done = mock(() => undefined);
 
     render(
-      <HostsOverlay app={app} session={session} server="Polaris Cloud" rows={[]} onDone={done} />
+      <HostsOverlay
+        app={app}
+        session={session}
+        server="Polaris Cloud"
+        rows={[]}
+        onSignOut={() => {}}
+        onDone={done}
+      />
     );
     expect(done).not.toHaveBeenCalled();
 
@@ -156,3 +174,56 @@ describe("Your hosts over the stage", () => {
     app.unmount();
   });
 });
+
+test.each(["Your hosts", "Mission Control"])(
+  "%s closes the Web App even if upstream sign-out fails",
+  async (path) => {
+    const app = mountedApp();
+    const commands = createCommandRegistry();
+    const auth = authWith(async () => session);
+    const overlay = document.createElement("div");
+    const container = document.createElement("div");
+    document.body.append(container, overlay);
+    const signOut = mock(() => Promise.reject(new Error("Account Server unavailable")));
+
+    try {
+      expect(
+        scopedResults([], "commands", "sign out", commands).map((item) => item.title)
+      ).not.toContain("Sign out of the Web App");
+      render(
+        <FirstRunView
+          auth={{ ...auth, signOut }}
+          openApp={(_element, _session, leave) => {
+            commands.contribute(webCommands(leave));
+
+            return { app, close: app.unmount };
+          }}
+          appElement={document.createElement("div")}
+          overlayElement={overlay}
+        />,
+        { container }
+      );
+      const button = await screen.findByRole("button", { name: "Sign out" });
+      await act(async () => {
+        if (path === "Your hosts") fireEvent.click(button);
+        else {
+          fireEvent.click(screen.getByRole("button", { name: "Open Orchestrate" }));
+
+          const row = scopedResults([], "commands", "sign out", commands).find(
+            (item) => item.title === "Sign out of the Web App"
+          );
+
+          if (!row) throw new Error("No sign-out command");
+          openItem(row, false, { actions: app.navigation.actions, hosts: [], commands });
+        }
+      });
+      expect(await screen.findByRole("heading", { name: "Sign in to Polaris" })).not.toBeNull();
+      expect(overlay.childElementCount).toBe(0);
+      expect(signOut).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      overlay.remove();
+      container.remove();
+    }
+  }
+);

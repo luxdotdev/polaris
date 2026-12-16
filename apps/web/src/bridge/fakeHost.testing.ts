@@ -5,6 +5,7 @@
  */
 import {
   type ByteTransport,
+  WEB_APP_REQUIRED_CAPABILITIES,
   Hello,
   HostId,
   HostInfo,
@@ -75,6 +76,7 @@ export interface FakeHostOptions {
   readonly key?: string | undefined;
   readonly label?: string | undefined;
   readonly protocolVersion?: number | undefined;
+  readonly omitWebAccess?: boolean;
   readonly onRequest?: ((request: HostRequest) => Promise<void> | void) | undefined;
 }
 
@@ -100,6 +102,7 @@ export class FakeRelayHost implements SessionSocket {
   >();
 
   readonly recordedRequests: Array<{ readonly tag: string; readonly payload: unknown }> = [];
+  readonly inits: Array<{ key: Uint8Array; payload: Uint8Array }> = [];
   readonly handshakes: Array<string> = [];
   private activeHostWire: Wire | null = null;
   private readonly options: FakeHostOptions;
@@ -196,7 +199,11 @@ export class FakeRelayHost implements SessionSocket {
     const key = tagKey(tag);
 
     if (type === RecordType.Init) {
-      const { session, reply } = acceptHandshake(this.hostKeys, record, () => true);
+      const { session, reply } = acceptHandshake(this.hostKeys, record, (device, payload) => {
+        this.inits.push({ key: device, payload });
+
+        return true;
+      });
 
       this.handshakes.push(key);
       this.attachSession(key, session);
@@ -273,6 +280,7 @@ export class FakeRelayHost implements SessionSocket {
           startedAt: "2026-12-16T10:00:00.000Z",
         }),
         capabilities: [
+          ...(this.options.omitWebAccess ? [] : WEB_APP_REQUIRED_CAPABILITIES),
           "files.manage",
           "git.diff-files",
           "git.show",

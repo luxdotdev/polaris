@@ -2,6 +2,7 @@
  * Prefixes (DESIGN.md, Mission Control: Footer): a first character that narrows the prompt to
  * one kind and becomes an inverse chip. `@` hosts, `#` workspaces, `>` commands, `?` all keys.
  */
+import type { CommandRegistry } from "../../../../routes/commands.ts";
 import { desktopOnlyItems } from "../../model/desktopOnly.ts";
 import { itemScore } from "../../model/ranking.ts";
 import type { ActionItem, MissionItem, PlaceItem } from "../../model/types.ts";
@@ -83,15 +84,34 @@ const ranked = (items: ReadonlyArray<MissionItem>, text: string) => {
 export const scopedResults = (
   items: ReadonlyArray<MissionItem>,
   scope: Scope,
-  text: string
+  text: string,
+  commands?: Pick<CommandRegistry, "palette">
 ): ReadonlyArray<MissionItem> => {
   switch (scope) {
     case "host":
       return ranked(items.filter(isHost), text);
     case "workspace":
       return ranked(items.filter(isWorkspace), text);
-    case "commands":
-      return [commandsAction(text), ...desktopOnlyItems(text)];
+    case "commands": {
+      // Only the signed-in Web App contributes this command to its registry.
+      const signOut = commands?.palette().find((entry) => entry.id === "web.signOut");
+
+      const web: ActionItem[] = signOut
+        ? [
+            {
+              kind: "action",
+              id: `action:${signOut.id}`,
+              action: "web.signOut",
+              query: text,
+              title: signOut.title,
+              aliases: signOut.keywords,
+            },
+          ]
+        : [];
+
+      return [commandsAction(text), ...ranked(web, text), ...desktopOnlyItems(text)];
+    }
+
     case "keys":
       return [];
   }

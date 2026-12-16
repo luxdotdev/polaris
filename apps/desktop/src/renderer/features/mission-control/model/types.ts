@@ -116,7 +116,7 @@ export interface PlaceItem extends ItemBase {
 /** A hand-off out of Mission Control: `>` passes the query to the Command Palette. */
 export interface ActionItem extends ItemBase {
   readonly kind: "action";
-  readonly action: "command-palette";
+  readonly action: "command-palette" | "web.signOut";
   readonly query: string;
 }
 

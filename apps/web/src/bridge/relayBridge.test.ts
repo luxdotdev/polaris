@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
+  decodeWebAppInit,
   BlobId,
   Command,
   CommandId,
@@ -13,7 +14,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Predicate, Schema, Stream } from "effect";
+import { Effect, Option, Predicate, Schema, Stream } from "effect";
 import type { HostView as DesktopHostView } from "../../../desktop/src/shared/api.ts";
 import { createFakeCredentials } from "../fakeCredentials.ts";
 import { createHostSource, createRelayBridge } from "./index.ts";
@@ -44,6 +45,7 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 4_000): Promise<voi
 
 const setupBridge = async (options: {
   readonly protocolVersion?: number;
+  readonly omitWebAccess?: boolean;
   readonly statement?: () => Promise<string | null>;
   readonly onRequest?: (req: HostRequest) => Promise<void> | void;
 }) => {
@@ -51,6 +53,7 @@ const setupBridge = async (options: {
     hostId: "host-alpha",
     label: "Alpha Studio",
     protocolVersion: options.protocolVersion,
+    omitWebAccess: options.omitWebAccess ?? false,
     onRequest: options.onRequest,
   });
 
@@ -173,7 +176,11 @@ describe("Web App Relay bridge over real relay session code", () => {
       const helloReq = fakeHost.recordedRequests.find((r) => r.tag === "hello");
 
       expect(helloReq).toBeDefined();
-      expect(decodeHelloPayload(helloReq?.payload).accountStatement).toBe("jwt.passkey.statement");
+      expect(decodeHelloPayload(helloReq?.payload).accountStatement).toBeUndefined();
+      expect(
+        Option.getOrThrow(decodeWebAppInit(fakeHost.inits[0]?.payload ?? new Uint8Array()))
+          .statement
+      ).toBe("jwt.passkey.statement");
 
       const listed = await bridge.request("files.listDir", {
         hostKey: descriptor.key,
@@ -422,28 +429,29 @@ describe("Web App Relay bridge over real relay session code", () => {
     }
   });
 
-  test("older Host protocol version transitions HostView to Needs Attention", async () => {
-    const { fakeHost, descriptor, bridge } = await setupBridge({
-      protocolVersion: PROTOCOL_VERSION - 1,
-    });
+  test.each([{ protocolVersion: PROTOCOL_VERSION - 1 }, { omitWebAccess: true }])(
+    "unsupported hello transitions HostView to Needs Attention: %o",
+    async (options) => {
+      const { fakeHost, descriptor, bridge } = await setupBridge(options);
 
-    try {
-      await waitFor(() =>
-        bridge
-          .hostViews()
-          .some((h) => h.key === descriptor.key && h.status.state === "needs-attention")
-      );
+      try {
+        await waitFor(() =>
+          bridge
+            .hostViews()
+            .some((h) => h.key === descriptor.key && h.status.state === "needs-attention")
+        );
 
-      const view = bridge.hostViews().find((h) => h.key === descriptor.key);
+        const view = bridge.hostViews().find((h) => h.key === descriptor.key);
 
-      expect(view?.status.state).toBe("needs-attention");
-      expect(view?.status.failure?.reason).toBe("protocol-mismatch");
-      expect(view?.status.failure?.older).toBe("daemon");
-    } finally {
-      await bridge.close();
-      await fakeHost.close();
+        expect(view?.status.state).toBe("needs-attention");
+        expect(view?.status.failure?.reason).toBe("protocol-mismatch");
+        expect(view?.status.failure?.older).toBe("daemon");
+      } finally {
+        await bridge.close();
+        await fakeHost.close();
+      }
     }
-  });
+  );
 
   test("handles browser-local settings and rejects main-only methods cleanly as Unsupported", async () => {
     const { fakeHost, bridge } = await setupBridge({});

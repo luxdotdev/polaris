@@ -23,7 +23,10 @@ import {
   settingsCommands,
   settingsStore,
 } from "../../desktop/src/renderer/features/settings/index.ts";
-import { createCommandRegistry } from "../../desktop/src/renderer/routes/commands.ts";
+import {
+  type ContributedCommand,
+  createCommandRegistry,
+} from "../../desktop/src/renderer/routes/commands.ts";
 import { onDeepLinkEvent } from "../../desktop/src/renderer/routes/deepLink.ts";
 import { createDocsLinkOpener } from "../../desktop/src/renderer/routes/docsLink.ts";
 import {
@@ -51,7 +54,20 @@ export interface MountedWebApp {
   readonly unmount: () => void;
 }
 
-export const mountWebApp = (rootElement: HTMLElement, bridge: PolarisApi): MountedWebApp => {
+export const webCommands = (signOut: () => void): ReadonlyArray<ContributedCommand> => [
+  {
+    id: "web.signOut",
+    title: "Sign out of the Web App",
+    palette: { group: "app", keywords: ["logout", "account"] },
+    handler: { run: signOut },
+  },
+];
+
+export const mountWebApp = (
+  rootElement: HTMLElement,
+  bridge: PolarisApi,
+  signOut: () => void
+): MountedWebApp => {
   standInBridge(bridge);
   installCrashReporting();
 
@@ -104,6 +120,7 @@ export const mountWebApp = (rootElement: HTMLElement, bridge: PolarisApi): Mount
   commands.provide(shellContext({ connection, navigation }));
   commands.contribute(workspaceCommands({ app: connection.store.getState, navigation, send }));
   commands.contribute(arcadeCommands());
+  commands.contribute(webCommands(signOut));
   installPalette({ commands, actions: navigation.actions, storage });
 
   const apply = (value: Appearance) => {

@@ -51,23 +51,36 @@ const sessionOf = (
 ): RelaySession =>
   new RelaySession(tag, result.remoteStatic, result.handshakeHash, sendKey, receiveKey);
 
+const replyBody = (reply: Uint8Array, expected: Uint8Array) => {
+  const { type, tag, body } = readRecord(reply);
+
+  if (type !== RecordType.Reply || !sameBytes(tag, expected))
+    throw new RelayChannelError({ reason: "malformed", message: "not this handshake's reply" });
+
+  if (body.byteLength !== REPLY_BODY_BYTES)
+    throw new RelayChannelError({ reason: "malformed", message: "reply has a bad length" });
+
+  return body;
+};
+
 export class InitiatorWithRandomness {
   readonly tag = new Uint8Array(TAG_BYTES);
   readonly init: Uint8Array;
   private readonly handshake: HfsInitiator;
 
   constructor(
-    local: StaticKeyPair,
+    local: StaticKeyPair | Pick<StaticKeyPair, "publicKey">,
     hostStatic: Uint8Array,
     payload: Uint8Array | undefined,
-    randomness: KnownAnswerInitiator | typeof FRESH
+    randomness: KnownAnswerInitiator | typeof FRESH,
+    ss?: Uint8Array
   ) {
     if (randomness === FRESH) randombytes_buf(this.tag);
     else this.tag.set(randomness.tag);
     this.handshake = new HfsInitiator(local, hostStatic, PROLOGUE, randomness ?? undefined);
 
     try {
-      this.init = writeRecord(RecordType.Init, this.tag, this.handshake.init(payload));
+      this.init = writeRecord(RecordType.Init, this.tag, this.handshake.init(payload, ss));
     } catch (error) {
       this.handshake.dispose();
       throw error;
@@ -75,18 +88,12 @@ export class InitiatorWithRandomness {
   }
 
   /** One call ends the handshake: a record that is not its reply wipes it as a bad reply does. */
-  finish(reply: Uint8Array): RelaySession {
+  finish(reply: Uint8Array, se?: Uint8Array): RelaySession {
     try {
-      const { type, tag, body } = readRecord(reply);
-
-      if (type !== RecordType.Reply || !sameBytes(tag, this.tag))
-        throw new RelayChannelError({ reason: "malformed", message: "not this handshake's reply" });
-
-      if (body.byteLength !== REPLY_BODY_BYTES)
-        throw new RelayChannelError({ reason: "malformed", message: "reply has a bad length" });
+      const body = replyBody(reply, this.tag);
 
       const result = attempt("decrypt-failed", "handshake reply failed", () =>
-        this.handshake.finish(body)
+        this.handshake.finish(body, se)
       );
 
       return sessionOf(result, this.tag, result.toResponder, result.toInitiator);
@@ -99,6 +106,56 @@ export class InitiatorWithRandomness {
     this.handshake.dispose();
   }
 }
+
+/** X25519 with a private key held by a platform provider, e.g. WebCrypto. */
+export interface StaticDh {
+  readonly publicKey: Uint8Array;
+  readonly derive: (peer: Uint8Array) => Promise<Uint8Array>;
+}
+
+export const beginWithDh = async (
+  local: StaticDh,
+  host: Uint8Array,
+  payload: Uint8Array | undefined,
+  randomness: KnownAnswerInitiator | typeof FRESH
+) => {
+  const hostStatic = Uint8Array.from(host);
+  const ss = await local.derive(hostStatic);
+  let pending: InitiatorWithRandomness;
+
+  try {
+    pending = new InitiatorWithRandomness(local, hostStatic, payload, randomness, ss);
+  } finally {
+    ss.fill(0);
+  }
+
+  let open = true;
+
+  return {
+    init: pending.init,
+    tag: pending.tag,
+    dispose: () => {
+      open = false;
+      pending.dispose();
+    },
+    finish: async (record: Uint8Array) => {
+      if (!open) throw new Error("the handshake is over");
+      open = false;
+      let se: Uint8Array | undefined;
+
+      try {
+        const reply = Uint8Array.from(record);
+        const body = replyBody(reply, pending.tag);
+        se = await local.derive(body.subarray(0, 32));
+
+        return pending.finish(reply, se);
+      } finally {
+        se?.fill(0);
+        pending.dispose();
+      }
+    },
+  };
+};
 
 export interface AcceptedHandshake {
   readonly session: RelaySession;

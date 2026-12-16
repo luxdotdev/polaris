@@ -11,8 +11,8 @@ import {
   initialConnection,
   type ReconnectPolicy,
 } from "@polaris/client/connection";
-import { ConnectFailure, olderSide } from "@polaris/client/failures";
-import { type DeviceKeys, relaySessionTransport, RelaySocket } from "@polaris/client/relay";
+import { ConnectFailure } from "@polaris/client/failures";
+import { relaySessionTransport, RelaySocket } from "@polaris/client/relay";
 import { type LiveSource, openHostFeed, openSessionFeed } from "@polaris/client/resume";
 import { type ClientBlobs, connectRpc, type DaemonClient } from "@polaris/client/rpc";
 import {
@@ -23,17 +23,30 @@ import {
   type HostStreamItem,
   type NotFound,
   PROTOCOL_VERSION,
+  encodeWebAppInit,
+  webAppHostSupport,
   type SessionId,
   type SessionStreamItem,
   TransportError,
 } from "@polaris/protocol";
 import { fromBase64Url } from "@polaris/protocol/relay";
 import type { RelayIdentity } from "@polaris/protocol/relay/party";
-import { Cause, Duration, Effect, Exit, Fiber, Option, Redacted, Scope, Stream } from "effect";
+import {
+  Predicate,
+  Cause,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Redacted,
+  Scope,
+  Stream,
+} from "effect";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import type { ConnectionStatusView, HostView } from "../../../desktop/src/shared/api.ts";
 import type { SessionSocket } from "../../../../packages/client/src/relay/session.ts";
-import type { WebHostDescriptor, WebRelayCredentials } from "./credentials.ts";
+import type { WebDeviceKeys, WebHostDescriptor, WebRelayCredentials } from "./credentials.ts";
 
 export const WEB_PING_INTERVAL_MS = 15_000;
 
@@ -117,6 +130,17 @@ export class RelaySocketPool {
 const transient = (reason: "unreachable" | "timeout" | "connection-lost", detail: string) =>
   new ConnectFailure({ kind: "transient", reason, detail });
 
+const mismatch = (version: number) =>
+  new ConnectFailure({
+    kind: "needs-attention",
+    reason: "protocol-mismatch",
+    detail:
+      version > PROTOCOL_VERSION
+        ? "Reload the web app to reach this host."
+        : "Update this host from the desktop app.",
+    older: version > PROTOCOL_VERSION ? "client" : "daemon",
+  });
+
 const failureOf = (cause: Cause.Cause<unknown>): ConnectFailure => {
   const error = Cause.squash(cause);
 
@@ -145,7 +169,8 @@ const openHostTransport = (
   descriptor: WebHostDescriptor,
   credentials: WebRelayCredentials,
   pool: RelaySocketPool,
-  keys: DeviceKeys
+  keys: WebDeviceKeys,
+  proof: string | null
 ): Effect.Effect<ByteTransport, TransportError, Scope.Scope> => {
   if (credentials.openTransport !== undefined) return credentials.openTransport(descriptor);
 
@@ -156,7 +181,12 @@ const openHostTransport = (
 
   const socket = pool.get(descriptor.relayUrl, keys.identity);
 
-  return relaySessionTransport(socket, { address: descriptor.hostAddress, noiseKey }, keys.noise);
+  return relaySessionTransport(
+    socket,
+    { address: descriptor.hostAddress, noiseKey },
+    keys.noise,
+    proof === null ? undefined : encodeWebAppInit(proof)
+  );
 };
 
 export interface RelayHostConnectionOptions {
@@ -281,9 +311,11 @@ export const openRelayHostConnection = (
 
         if (proof === null) return;
 
-        yield* client["account.refreshStatement"]({ statement: Redacted.make(proof) });
+        yield* client["webAppAccess.refreshStatement"]({ statement: Redacted.make(proof) });
       })
-    ).pipe(Effect.ignore);
+    ).pipe(
+      Effect.mapError(() => transient("connection-lost", "Could not renew access to this host."))
+    );
 
   const attempt = (epoch: number) =>
     Effect.scoped(
@@ -294,8 +326,15 @@ export const openRelayHostConnection = (
             transient("unreachable", error instanceof Error ? error.message : String(error)),
         });
 
-        const transport = yield* openHostTransport(descriptor, credentials, pool, keys).pipe(
-          Effect.mapError((error) => transient("unreachable", error.message))
+        const proof = yield* fetchStatement;
+
+        const transport = yield* openHostTransport(descriptor, credentials, pool, keys, proof).pipe(
+          Effect.mapError(() =>
+            descriptor.protocolVersion !== undefined &&
+            descriptor.protocolVersion < PROTOCOL_VERSION
+              ? mismatch(descriptor.protocolVersion)
+              : transient("unreachable", "This host did not answer.")
+          )
         );
 
         const connection = yield* connectRpc(transport, {
@@ -307,8 +346,6 @@ export const openRelayHostConnection = (
           Effect.mapError((error) => transient("connection-lost", error.message))
         );
 
-        const proof = yield* fetchStatement;
-
         const baseHello: Parameters<DaemonClient["hello"]>[0] = {
           clientName: WEB_CLIENT_NAME,
           clientVersion: options.version ?? WEB_CLIENT_VERSION,
@@ -316,27 +353,19 @@ export const openRelayHostConnection = (
           capabilities: Capability.literals,
         };
 
-        const hello = yield* connection.client
-          .hello(
-            proof === null ? baseHello : { ...baseHello, accountStatement: Redacted.make(proof) }
-          )
-          .pipe(
-            Effect.mapError((error) => transient("unreachable", error.message)),
-            Effect.raceFirst(lost),
-            Effect.timeoutOrElse({
-              duration: policy.helloTimeoutMs,
-              orElse: () => Effect.fail(transient("timeout", "the Daemon did not answer hello")),
-            })
-          );
+        const hello = yield* connection.client.hello(baseHello).pipe(
+          Effect.mapError((error) => transient("unreachable", error.message)),
+          Effect.raceFirst(lost),
+          Effect.timeoutOrElse({
+            duration: policy.helloTimeoutMs,
+            orElse: () => Effect.fail(transient("timeout", "the Daemon did not answer hello")),
+          })
+        );
 
-        if (hello.protocolVersion !== PROTOCOL_VERSION) {
-          return yield* new ConnectFailure({
-            kind: "needs-attention",
-            reason: "protocol-mismatch",
-            detail: `the Daemon speaks protocol ${hello.protocolVersion}, this app ${PROTOCOL_VERSION}`,
-            older: olderSide(hello.protocolVersion, PROTOCOL_VERSION),
-          });
-        }
+        const support = webAppHostSupport(hello);
+
+        if (!Predicate.isTagged(support, "Supported"))
+          return yield* mismatch(hello.protocolVersion);
 
         const abort = new AbortController();
 
@@ -356,13 +385,12 @@ export const openRelayHostConnection = (
         };
         notifyChanged();
 
-        if (credentials.statement !== undefined)
-          yield* Effect.forkScoped(refreshLoop(connection.client));
-
         latencyMs = Math.round(yield* connection.roundTrip.pipe(Effect.raceFirst(lost)));
         notifyChanged();
 
-        return yield* lost;
+        return yield* proof === null
+          ? lost
+          : Effect.raceFirst(lost, refreshLoop(connection.client));
       })
     );
 

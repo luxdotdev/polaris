@@ -3,7 +3,7 @@
  * Desktop App's renderer over the Relay with Your hosts laid over its stage once.
  */
 import { Schema } from "effect";
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createRelayBridge, type WebRelayBridge } from "../bridge/index.ts";
 import { type MountedWebApp, mountWebApp } from "../mount.tsx";
@@ -26,15 +26,15 @@ export interface OpenedApp {
 }
 
 /** Mounts the renderer for a session; tests and previews pass their own bridge. */
-export type OpenApp = (element: HTMLElement, session: WebSession) => OpenedApp;
+export type OpenApp = (element: HTMLElement, session: WebSession, signOut: () => void) => OpenedApp;
 
-export const openRelayApp: OpenApp = (element, session) => {
+export const openRelayApp: OpenApp = (element, session, signOut) => {
   const bridge: WebRelayBridge = createRelayBridge({
     credentials: session.credentials,
     hosts: session.hosts,
   });
 
-  const app = mountWebApp(element, bridge);
+  const app = mountWebApp(element, bridge, signOut);
 
   return {
     app,
@@ -65,9 +65,17 @@ export interface HostsOverlayProps {
   /** Fixed rows for previews; live from the store otherwise. */
   readonly rows?: ReadonlyArray<HostRow> | undefined;
   readonly onDone: () => void;
+  readonly onSignOut: () => void;
 }
 
-export const HostsOverlay = ({ app, session, server, rows, onDone }: HostsOverlayProps) => {
+export const HostsOverlay = ({
+  app,
+  session,
+  server,
+  rows,
+  onDone,
+  onSignOut,
+}: HostsOverlayProps) => {
   const store = app.connection.store;
   const state = useSyncExternalStore(store.subscribe, store.getState);
 
@@ -86,6 +94,7 @@ export const HostsOverlay = ({ app, session, server, rows, onDone }: HostsOverla
           server={server}
           rows={rows ?? hostRowsOf(state.hosts, state.hostModels)}
           now={now}
+          onSignOut={onSignOut}
           onOpen={() => {
             app.navigation.actions.setMode("orchestrate");
             onDone();
@@ -116,11 +125,18 @@ const useOpenSession = (
 ) => {
   const opened = useRef<{ readonly app: OpenedApp; readonly overlay: Root } | null>(null);
 
-  const close = () => {
+  const close = useCallback(() => {
     opened.current?.overlay.unmount();
     opened.current?.app.close();
     opened.current = null;
-  };
+  }, []);
+
+  const signOut = useCallback(() => {
+    close();
+    const done = () => dispatch(FirstRunEvent.SignedOut());
+    // The BFF clears cookies and the browser deletes its key even if upstream sign-out failed.
+    void props.auth.signOut().then(done, done);
+  }, [close, dispatch, props.auth]);
 
   useEffect(() => {
     if (!FirstRun.$is("Opening")(state)) return;
@@ -145,11 +161,11 @@ const useOpenSession = (
     return () => {
       live = false;
     };
-  }, [state, props.auth, dispatch]);
+  }, [state, props.auth, dispatch, close]);
 
   useEffect(() => {
     if (!FirstRun.$is("Open")(state) || opened.current !== null) return;
-    const app = props.openApp(props.appElement, state.session);
+    const app = props.openApp(props.appElement, state.session, signOut);
     const overlay = createRoot(props.overlayElement);
 
     opened.current = { app, overlay };
@@ -159,26 +175,22 @@ const useOpenSession = (
         session={state.session}
         server={props.auth.server.label}
         rows={props.previewRows}
+        onSignOut={signOut}
         onDone={() => overlay.render(null)}
       />
     );
-  }, [state, props]);
+  }, [state, props, signOut]);
 
-  useEffect(() => close, []);
+  useEffect(() => close, [close]);
 
-  return close;
+  return signOut;
 };
 
 export const FirstRunView = (props: FirstRunViewProps) => {
   const [state, dispatch] = useReducer(stepFirstRun, props.initial ?? firstRunAt(location.search));
-  const close = useOpenSession(props, state, dispatch);
+  const signOut = useOpenSession(props, state, dispatch);
   const { auth } = props;
   const server = auth.server.label;
-
-  const signOut = () => {
-    close();
-    void auth.signOut().finally(() => dispatch(FirstRunEvent.SignedOut()));
-  };
 
   return FirstRun.$match(state, {
     Opening: () => <OpeningCard server={server} />,
