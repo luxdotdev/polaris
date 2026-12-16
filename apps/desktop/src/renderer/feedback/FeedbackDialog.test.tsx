@@ -10,11 +10,18 @@ import { setClientPlatform } from "../../shared/platform.ts";
 import {
   FEEDBACK_ACCOUNT_CHANGED,
   type FeedbackContextView,
+  type FeedbackDraft,
 } from "../../shared/feedbackContract.ts";
 import { standInBridge } from "../features/bridge.ts";
 import { feedbackShortcut } from "./FeedbackButton.tsx";
 import { FeedbackDialog, sentMessage } from "./FeedbackDialog.tsx";
-import { clearFeedback, closeFeedback, feedbackStore, openFeedback } from "./store.ts";
+import {
+  clearFeedback,
+  closeFeedback,
+  feedbackStore,
+  openFeedback,
+  submitFeedback,
+} from "./store.ts";
 
 afterEach(() => {
   cleanup();
@@ -380,4 +387,31 @@ describe("shortcuts follow the platform and rebinding", () => {
     setKeybindingOverrides({ "feedback.open": null });
     expect(feedbackShortcut()).toBeUndefined();
   });
+});
+
+test("a second submit while one is pending sends nothing", async () => {
+  const answer = deferred<Answer>();
+  const requests: Array<FeedbackDraft> = [];
+
+  const request = (draft: FeedbackDraft) => {
+    requests.push(draft);
+
+    // SAFETY: the deferred answer is a send's answer shape.
+    return answer.promise as never;
+  };
+
+  const draft = {
+    text: "Once.",
+    view: "review",
+    includeDiagnostics: false,
+    sender: { kind: "anonymous" },
+  } as const;
+
+  const first = submitFeedback(draft, request, () => undefined);
+
+  await submitFeedback(draft, request, () => undefined);
+  answer.resolve(OK);
+  await first;
+
+  expect(requests).toHaveLength(1);
 });
