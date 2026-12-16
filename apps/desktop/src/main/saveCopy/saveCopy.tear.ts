@@ -4,7 +4,7 @@ import { FileContent } from "@polaris/protocol";
 import { Effect } from "effect";
 import { fixture } from "./saveCopy.testing.ts";
 
-type Act = "cancel" | "drop" | "finish" | "race";
+type Act = "cancel" | "drop" | "finish" | "race" | "compete";
 
 const openCopy = async () => {
   const app = await fixture();
@@ -15,6 +15,7 @@ const openCopy = async () => {
 
   const id = await app.start({
     signal: connection.signal,
+    stat: () => Effect.succeed({ kind: "file", size: 3, modifiedAt: "a" }),
     read: () =>
       Effect.promise(async () => {
         waiting.resolve();
@@ -35,6 +36,18 @@ const transfer = host<Awaited<ReturnType<typeof openCopy>>, Act, null, Snapshot>
   open: openCopy,
   async act(state, act) {
     const { app, id, connection, release } = state;
+
+    if (!state.first && act === "compete") {
+      await app.start({
+        read: () =>
+          Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) }),
+      });
+      await app.done;
+      const owner = app.nextTerminal();
+      release.resolve();
+      await owner;
+    }
+
     state.first ||= act;
 
     if (act === "finish" || act === "race") release.resolve();
@@ -66,6 +79,7 @@ export default test<Act, undefined, { transfer: typeof transfer }>({
     choice<Act>("drop"),
     choice<Act>("finish"),
     choice<Act>("race"),
+    choice<Act>("compete"),
   ],
   act(w, action) {
     w.hosts.transfer.send(action);
@@ -75,6 +89,14 @@ export default test<Act, undefined, { transfer: typeof transfer }>({
 
     if (!first) return;
     expect(files, "no-partials").toEqual(["chosen"]);
+
+    if (first === "compete") {
+      expect(terminal, "only-owner-saves").toEqual(["write-failed", "saved"]);
+      expect(contents, "owner-bytes").toEqual("new");
+
+      return;
+    }
+
     expect(terminal.length, "single-terminal-event").toEqual(1);
     expect(contents, "only-success-replaces").toEqual(terminal[0] === "saved" ? "new" : "old");
 

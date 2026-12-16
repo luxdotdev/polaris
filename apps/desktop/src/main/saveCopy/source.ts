@@ -1,10 +1,15 @@
 import type { LiveSession } from "@polaris/client";
-import type { ArchiveChunk, FileContent } from "@polaris/protocol";
-import { Effect, Match, Predicate, Stream } from "effect";
+import type { ArchiveChunk, FileContent, FileEntry } from "@polaris/protocol";
+import { Effect, Match, Schema, Stream } from "effect";
+import { RpcClientError } from "effect/rpc/RpcClientError";
+import { SocketErrorReason } from "effect/socket/Socket";
 import type { SaveCopyInput } from "../../shared/saveCopyContract.ts";
 
 export interface Source {
   readonly signal?: AbortSignal;
+  readonly stat: (request: {
+    path: string;
+  }) => Effect.Effect<Pick<FileEntry, "kind" | "size" | "modifiedAt">, { readonly _tag: string }>;
   readonly read: (request: {
     path: string;
     offset: number;
@@ -18,13 +23,16 @@ export interface Source {
 
 export const sourceOf = (session: LiveSession): Source => ({
   ...(session.signal && { signal: session.signal }),
+  stat: (request) => session.client["files.stat"](request),
   read: (request) => session.client["files.read"](request),
   take: session.blobs.take,
   archive: (request) => session.client["files.archive"](request),
 });
 
 const readError = (error: { readonly _tag: string }) =>
-  Predicate.isTagged(error, "FileError") ? ("read-failed" as const) : ("host-offline" as const);
+  error instanceof RpcClientError && Schema.is(SocketErrorReason)(error.reason)
+    ? ("host-offline" as const)
+    : ("read-failed" as const);
 
 const windowBytes = 1024 * 1024;
 
@@ -32,7 +40,11 @@ type Write = (bytes: Uint8Array, total: number | null) => Effect.Effect<void, "w
 
 const copyFile = Effect.fn("saveCopy.file")(function* (source: Source, path: string, write: Write) {
   let offset = 0;
-  let total: number | null = null;
+  // files.readVersioned is a capped whole-file read, not a version token for offset reads.
+  const before = yield* source.stat({ path }).pipe(Effect.mapError(readError));
+
+  if (before.kind !== "file") return yield* Effect.fail("read-failed" as const);
+  const total = before.size;
 
   do {
     const { size, content } = yield* source
@@ -53,8 +65,6 @@ const copyFile = Effect.fn("saveCopy.file")(function* (source: Source, path: str
       })
     );
 
-    total ??= size;
-
     if (
       !Number.isSafeInteger(size) ||
       size !== total ||
@@ -64,6 +74,11 @@ const copyFile = Effect.fn("saveCopy.file")(function* (source: Source, path: str
     yield* write(bytes, total);
     offset += bytes.length;
   } while (offset < total);
+
+  const after = yield* source.stat({ path }).pipe(Effect.mapError(readError));
+
+  if (after.kind !== "file" || after.size !== total || after.modifiedAt !== before.modifiedAt)
+    return yield* Effect.fail("read-failed" as const);
 });
 
 const copyArchive = Effect.fn("saveCopy.archive")(function* (
