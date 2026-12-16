@@ -61,7 +61,7 @@ void mock.module("../composer/ControlRow.tsx", () => ({ Chevron: Stub }));
 
 void mock.module("../composer/ModelSheet.tsx", () => ({ SheetOption: Stub, ModelSheet: Stub }));
 
-void mock.module("../sheet", () => ({ InstrumentSheet: Stub, SheetHeader: Stub, Well: Stub }));
+void mock.module("../sheet", () => ({ FormSheet: Stub, SheetHeader: Stub, Well: Stub }));
 
 void mock.module("../celestial", () => ({ Celestial: Stub, sessionCelestial: () => null }));
 

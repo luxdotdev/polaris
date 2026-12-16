@@ -6,6 +6,8 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { useMemo } from "react";
 import { App } from "../App.tsx";
 import { risesIn } from "../navigation/href.ts";
+import { isSheetParams, SHEET_ROUTE, sheets } from "../sheet/registry.ts";
+import { sheetOptions } from "../sheet/SheetScreen.tsx";
 import { useTheme } from "../theme/index.ts";
 
 /** A link that opens a pushed screen at launch still has the tabs beneath it to go back to. */
@@ -39,6 +41,16 @@ const Screens = () => {
           name="thread/[hostId]/[sessionId]"
           // A thread that takes a new agent session's place appears at once: only the rise moves.
           options={({ route }) => ({ animation: risesIn(route.params) ? "none" : "default" })}
+        />
+        <Stack.Screen
+          name={SHEET_ROUTE}
+          // Each sheet presents with its own detents, read from the FormSheet that opened it.
+          options={({ route }) =>
+            sheetOptions(
+              sheets.get(isSheetParams(route.params) ? route.params.id : "")?.presentation,
+              colours.panel
+            )
+          }
         />
       </Stack>
     </ThemeProvider>

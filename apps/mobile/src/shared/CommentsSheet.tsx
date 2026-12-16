@@ -6,7 +6,7 @@
 import type { Comment } from "@polaris/protocol";
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, View } from "react-native";
-import { InstrumentSheet, SheetHeader } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../sheet/index.tsx";
 import { themedStyles } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import {
@@ -126,13 +126,13 @@ export const CommentsSheet = ({
     );
 
   return (
-    <InstrumentSheet open onClose={onClose}>
+    <FormSheet open onClose={onClose}>
       <SheetHeader
         title={opened.kind === "message" ? "Comments" : opened.label}
         onClose={onClose}
       />
       {body}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

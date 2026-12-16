@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { SendButton } from "../composer/ControlRow.tsx";
 import { haptics } from "../motion/index.ts";
-import { InstrumentSheet, SheetHeader, StatusFooter } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, StatusFooter } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { harnessName } from "../thread/labels.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
@@ -173,7 +173,7 @@ export const AsideSheet = (props: AsideSheetProps) => {
   const entries = props.view.open?.entries ?? [];
 
   return (
-    <InstrumentSheet open={props.open} onClose={props.onClose} detents={["medium", "large"]}>
+    <FormSheet open={props.open} onClose={props.onClose} detents={["medium", "large"]}>
       <SheetHeader
         title="Aside"
         subtitle={`Not sent to ${harnessName(props.sessionHarness)}`}
@@ -201,7 +201,7 @@ export const AsideSheet = (props: AsideSheetProps) => {
           onEarlier={() => setEarlierShown((shown) => !shown)}
         />
       </StatusFooter>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
