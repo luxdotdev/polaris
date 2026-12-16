@@ -34,15 +34,29 @@ describe("the thread's floating chrome (MR-1a, MR-1b)", () => {
     expect(scroll([0, 400, 900, 960, 900], 900).shown).toBe(false);
   });
 
+  test("a repeated offset neither travels nor turns the run around", () => {
+    expect(scroll([0, 100, 80, 85, 93]).shown).toBe(false);
+    expect(scroll([0, 100, 80, 85, 85, 93]).shown).toBe(false);
+  });
+
   test("always shows within reach of the latest turn", () => {
     expect(scroll([0, 800, 900, 10]).shown).toBe(true);
   });
 });
 
-describe("its arrangement", () => {
+describe("its arrangement, from the pane the thread fills", () => {
   test("folded landscape is one pill (MR-1c); portrait and a regular iPhone keep the buttons", () => {
-    expect(chromeArrangement(852, 393)).toBe("pill");
-    expect(chromeArrangement(393, 852)).toBe("buttons");
-    expect(chromeArrangement(1180, 820)).toBe("buttons");
+    expect(chromeArrangement({ width: 874, height: 402 })).toBe("pill");
+    expect(chromeArrangement({ width: 402, height: 874 })).toBe("buttons");
+    expect(chromeArrangement({ width: 1180, height: 820 })).toBe("buttons");
+  });
+
+  test("an unfolded Duo's side-by-side pane keeps the buttons; a half-folded top half is a pill", () => {
+    expect(chromeArrangement({ width: 455.5, height: 669 })).toBe("buttons");
+    expect(chromeArrangement({ width: 951, height: 314 })).toBe("pill");
+  });
+
+  test("buttons until the pane is measured", () => {
+    expect(chromeArrangement(null)).toBe("buttons");
   });
 });

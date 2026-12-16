@@ -7,7 +7,13 @@ import {
   type TurnStatus,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { type ComposerMode, composerMode, composerRests, submitCommand } from "./composer.ts";
+import {
+  type ComposerMode,
+  composerMode,
+  composerRests,
+  sendControl,
+  submitCommand,
+} from "./composer.ts";
 import { at, finding, request, sessionId, turn } from "./daemon.testing.ts";
 import { type Suggestion, suggestions } from "./suggestions.ts";
 
@@ -115,7 +121,14 @@ describe("suggested chips appear only in the states DESIGN.md allows", () => {
 });
 
 describe("the one-line composer in folded landscape (MR-1c)", () => {
-  const rest = { oneLine: true, focused: false, text: "", requests: 0 };
+  const rest = {
+    oneLine: true,
+    focused: false,
+    text: "",
+    requests: 0,
+    attachments: 0,
+    notice: false,
+  };
 
   test("rests on one line until the field has focus", () => {
     expect(composerRests(rest)).toBe(true);
@@ -127,7 +140,42 @@ describe("the one-line composer in folded landscape (MR-1c)", () => {
     expect(composerRests({ ...rest, requests: 1 })).toBe(false);
   });
 
+  test("an attachment or a notice opens it, so neither hides at rest", () => {
+    expect(composerRests({ ...rest, attachments: 1 })).toBe(false);
+    expect(composerRests({ ...rest, notice: true })).toBe(false);
+  });
+
   test("portrait and a regular iPhone keep the full composer", () => {
     expect(composerRests({ ...rest, oneLine: false })).toBe(false);
+  });
+});
+
+describe("Send and Stop, at rest as when open", () => {
+  const idle = { mode: { kind: "steer" } as const, text: "", working: true, holding: false };
+
+  test("a working Turn with an empty field offers Stop, ready to press", () => {
+    expect(sendControl({ ...idle, away: false })).toMatchObject({ stop: true, disabled: false });
+  });
+
+  test("Stop waits while the Host is away: it can't reach it", () => {
+    expect(sendControl({ ...idle, away: true })).toMatchObject({ stop: true, disabled: true });
+  });
+
+  test("with nothing working and nothing typed, Send is off", () => {
+    expect(
+      sendControl({ mode: { kind: "send" }, text: "", working: false, holding: false, away: false })
+    ).toMatchObject({ stop: false, disabled: true, label: "Send" });
+  });
+
+  test("a queued follow-up is labelled as one", () => {
+    expect(
+      sendControl({
+        mode: { kind: "queue" },
+        text: "next",
+        working: true,
+        holding: false,
+        away: false,
+      })
+    ).toMatchObject({ stop: false, disabled: false, label: "Queue a follow-up" });
   });
 });

@@ -1,13 +1,15 @@
 /**
  * The Lead's Tasks sheet (Paper MR-2b, MR-2c; ENG-1660), from the thread's subtitle: it opens at
- * medium on the name, the summary, the star chart and the first Tasks, and drags to large for the
- * full list grouped as the rail groups it. A handed-up claim keeps its Accept and Send back;
+ * medium on the name, the summary, the star chart (compacted so the first Task row shows) and the
+ * first Tasks, and drags to large for the full list grouped as the rail groups it. A handed-up claim keeps its Accept and Send back;
  * tapping a Task opens its Task sheet; a star opens the same.
  */
 import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { claimChoices, taskKey, useKept } from "../../duo/kept.ts";
+import { detentHeights } from "../../sheet/detents.ts";
 import { InstrumentSheet, SheetHeader } from "../../sheet/index.tsx";
 import { StarChart, StarLegend } from "../../starChart/index.ts";
 import { themedStyles } from "../../theme/index.ts";
@@ -15,12 +17,9 @@ import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationView } from "../model.ts";
 import { GroupHeader, TaskRowView } from "../rows.tsx";
 import type { Verdicts } from "../useVerdicts.ts";
-import { chartFit } from "./fit.ts";
+import { chartFit, mediumChartBudget } from "./fit.ts";
 import { TASKS_SHEET_DETENTS } from "./subtitle.ts";
 import type { StarChartData } from "./stars.ts";
-
-/** The chart's share of the window inside the sheet; past it waves compress to dots. */
-const CHART_SHARE = 0.26;
 
 export interface TasksSheetProps {
   readonly open: boolean;
@@ -44,10 +43,14 @@ const Rail = ({
   keyOf,
   onToggleGroup,
   onPressTask,
+  onFirstTask,
 }: Pick<TasksSheetProps, "view" | "verdicts" | "onToggleGroup" | "onPressTask"> & {
   readonly keyOf: (taskId: string) => string;
+  /** The first Task row's bottom in the sheet's body, for the chart to leave room for it. */
+  readonly onFirstTask: (bottom: number) => void;
 }) => {
   const [choices, setChoice] = useKept(claimChoices);
+  const first = view.rows.findIndex((row) => row.kind === "task");
 
   return view.rows.map((row, i) => {
     if (row.kind === "group")
@@ -61,7 +64,7 @@ const Rail = ({
 
     const previous = view.rows[i - 1];
 
-    return (
+    const task = (
       <TaskRowView
         key={row.id}
         row={row}
@@ -75,7 +78,39 @@ const Rail = ({
         onPress={() => onPressTask(row.id)}
       />
     );
+
+    return i !== first ? (
+      task
+    ) : (
+      <View
+        key={row.id}
+        onLayout={({ nativeEvent }) =>
+          onFirstTask(nativeEvent.layout.y + nativeEvent.layout.height)
+        }
+      >
+        {task}
+      </View>
+    );
   });
+};
+
+/** The chart's room at medium: measured down to the first Task row, so that row shows (MR-2b). */
+const useMediumBudget = () => {
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [chartHeight, setChartHeight] = useState<number | null>(null);
+  const [firstTaskBottom, setFirstTaskBottom] = useState<number | null>(null);
+  const room = { height: window.height, topInset: insets.top };
+  const medium = detentHeights(TASKS_SHEET_DETENTS, room)[0] ?? window.height;
+
+  const budget = mediumChartBudget(
+    window.height,
+    chartHeight === null || firstTaskBottom === null
+      ? null
+      : { medium, bottomPad: Math.max(insets.bottom, 16), chartHeight, firstTaskBottom }
+  );
+
+  return { budget, onChart: setChartHeight, onFirstTask: setFirstTaskBottom };
 };
 
 /** The star chart in its well, with its legend; whole bands only, the list has the rest. */
@@ -83,15 +118,24 @@ const ChartWell = ({
   chart,
   selectedTaskId,
   onPressTask,
-}: Pick<TasksSheetProps, "chart" | "selectedTaskId" | "onPressTask">) => {
+  budget,
+  onHeight,
+}: Pick<TasksSheetProps, "chart" | "selectedTaskId" | "onPressTask"> & {
+  readonly budget: number;
+  readonly onHeight: (height: number) => void;
+}) => {
   const styles = useStyles();
-  const { height } = useWindowDimensions();
   const [width, setWidth] = useState<number | null>(null);
-  const fit = width === null ? null : chartFit(chart, width, height * CHART_SHARE);
+  const fit = width === null ? null : chartFit(chart, width, budget);
 
   return (
     <View style={styles.well}>
-      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      <View
+        onLayout={(event) => {
+          setWidth(event.nativeEvent.layout.width);
+          onHeight(event.nativeEvent.layout.height);
+        }}
+      >
         {fit === null ? null : (
           <StarChart
             tasks={fit.tasks}
@@ -122,6 +166,7 @@ export const TasksSheet = ({
   onOpenStats,
 }: TasksSheetProps) => {
   const styles = useStyles();
+  const medium = useMediumBudget();
 
   return (
     <InstrumentSheet open={open} onClose={onClose} detents={TASKS_SHEET_DETENTS}>
@@ -136,13 +181,20 @@ export const TasksSheet = ({
           {summary}
         </Text>
       </Pressable>
-      <ChartWell chart={chart} selectedTaskId={selectedTaskId} onPressTask={onPressTask} />
+      <ChartWell
+        chart={chart}
+        selectedTaskId={selectedTaskId}
+        onPressTask={onPressTask}
+        budget={medium.budget}
+        onHeight={medium.onChart}
+      />
       <Rail
         view={view}
         verdicts={verdicts}
         keyOf={(taskId) => taskKey(hostId, constellationId, taskId)}
         onToggleGroup={onToggleGroup}
         onPressTask={onPressTask}
+        onFirstTask={medium.onFirstTask}
       />
     </InstrumentSheet>
   );

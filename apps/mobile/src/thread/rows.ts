@@ -723,6 +723,8 @@ const STATE_WORDS: Readonly<Record<SessionState, string>> = {
 export interface HeaderLine {
   readonly state: string;
   readonly rest: string;
+  /** While the Host is away, when the state was last known ("11:42"); null while live. */
+  readonly asOf: string | null;
 }
 
 /** "09:05": a moment in the phone's time; null when it isn't one. */
@@ -745,6 +747,7 @@ export const headerLine = (
 
   return {
     state: STATE_WORDS[session.state],
+    asOf,
     rest: [asOf === null ? null : `as of ${asOf}`, turn, place]
       .filter((part) => part !== null && part !== "")
       .join(" · "),

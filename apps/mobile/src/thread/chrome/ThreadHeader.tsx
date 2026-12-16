@@ -14,6 +14,7 @@ import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SLOT_SIZE } from "../Rise.tsx";
 import { Diamond } from "../Row.tsx";
 import type { HeaderLine } from "../rows.ts";
+import type { MoreItem } from "./more.ts";
 import { ThreadChrome } from "./ThreadChrome.tsx";
 
 /** The session's look in the header: its celestial, working while a Turn runs. */
@@ -23,14 +24,10 @@ export interface HeaderBody {
   readonly working: boolean;
 }
 
-export interface MoreItem {
-  readonly label: string;
-  readonly onPress: () => void;
-}
+export type { MoreItem } from "./more.ts";
 
-/** More's items in an action sheet; nothing to offer, nothing opens. */
-export const openMore = (items: ReadonlyArray<MoreItem>) => {
-  if (items.length === 0) return;
+/** More's items in an action sheet. */
+const openMore = (items: ReadonlyArray<MoreItem>) => {
   ActionSheetIOS.showActionSheetWithOptions(
     { options: [...items.map((item) => item.label), "Cancel"], cancelButtonIndex: items.length },
     (index) => items[index]?.onPress()
@@ -95,7 +92,8 @@ export interface ThreadHeaderProps {
   readonly criticals: number;
   readonly onBack: () => void;
   readonly onCompose?: (() => void) | undefined;
-  readonly more: ReadonlyArray<MoreItem>;
+  /** More's items; null leaves More out (`moreMenu`). */
+  readonly more: ReadonlyArray<MoreItem> | null;
   /** The celestial is still on its way up (MX-AS): its slot stays empty. */
   readonly rising?: boolean;
   /** The Host is reconnecting (MX-AV): the celestial dims and stills. */
@@ -139,7 +137,7 @@ export const ThreadHeader = ({
       subtitle={subtitle}
       onBack={onBack}
       onCompose={onCompose}
-      onMore={() => openMore(more)}
+      onMore={more === null ? undefined : () => openMore(more)}
       onHeight={onHeight}
       extras={
         <>

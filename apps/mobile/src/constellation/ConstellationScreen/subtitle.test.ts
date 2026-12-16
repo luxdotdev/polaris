@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { galleryConstellation, NOW, projection, source, task } from "./fixtures.testing.ts";
 import { detentHeights } from "../../sheet/detents.ts";
-import { leadProgress, TASKS_SHEET_DETENTS, tasksSummary } from "./subtitle.ts";
+import { leadLine, leadProgress, TASKS_SHEET_DETENTS, tasksSummary } from "./subtitle.ts";
 
 const lead = { sessionId: "lead", hostId: "mac" };
 
@@ -25,6 +25,26 @@ describe("a folded Lead thread's subtitle (MR-2a)", () => {
     );
 
     expect(leadProgress(quiet, NOW)).toMatchObject({ progress: "1/2", working: 0, needsYou: 0 });
+  });
+});
+
+describe("a reconnecting Lead's subtitle (MX-AV)", () => {
+  const progress = leadProgress(galleryConstellation("header", lead, NOW), NOW);
+
+  test("says and announces when the counts were last known, never Working alone", () => {
+    const line = leadLine({ state: "Working", rest: "", asOf: "11:42" }, progress);
+
+    expect(line.asOf).toBe("as of 11:42");
+    expect(line.label).toBe(
+      "Working, as of 11:42. Polaris planning, 5 of 12 accepted, 1 needs you. Tasks"
+    );
+  });
+
+  test("live, it says the state alone", () => {
+    const line = leadLine({ state: "Working", rest: "turn 3", asOf: null }, progress);
+
+    expect(line.asOf).toBeNull();
+    expect(line.label).toBe("Working. Polaris planning, 5 of 12 accepted, 1 needs you. Tasks");
   });
 });
 
