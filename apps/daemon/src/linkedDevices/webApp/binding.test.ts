@@ -17,10 +17,17 @@ import {
   type PushMessage,
   RelayAddress,
 } from "@polaris/protocol/relay";
+import {
+  acceptHandshake,
+  generateStaticKeyPair,
+  RelayInitiator,
+} from "@polaris/protocol/relay/party";
 import { Effect, Option, Redacted, Stream } from "effect";
 import { HostSecrets } from "../../secrets/index.ts";
 import type { Fetch } from "../../shares/jwks.ts";
 import { loadHostRelayKeys } from "../keys.ts";
+import { DeviceSession } from "../session.ts";
+import { settle } from "./listing.testing.ts";
 import { WebAppAccess } from "./index.ts";
 import { webAppStore } from "./store.ts";
 
@@ -59,7 +66,7 @@ const keys = generateKeyPairSync("ed25519");
 const jwk = keys.publicKey.export({ format: "jwk" });
 
 // The two issuers deliberately publish the same signing key. Only the Host's binding distinguishes them.
-const init = (person: WebAppAccount) => {
+const init = (person: WebAppAccount, device = peer) => {
   const iat = Math.floor(Date.now() / 1000);
 
   const claims = new WebAppStatementClaims({
@@ -70,7 +77,7 @@ const init = (person: WebAppAccount) => {
     exp: iat + 900,
     auth_time: iat,
     amr: ["passkey"],
-    cnf: peer,
+    cnf: device,
     deviceName: peer.deviceName,
   });
 
@@ -97,6 +104,12 @@ const fixture = (db: Database) => {
   }> = [];
 
   const state = { relay: true, reachable: true, passkeys: [passkey], relayUrl: "wss://relay.test" };
+  let poll: Promise<Response> | undefined;
+
+  const setPoll = (next?: Promise<Response>) => {
+    poll = next;
+  };
+
   let put: PromiseWithResolvers<string> | undefined;
 
   const nextPut = () => {
@@ -118,6 +131,8 @@ const fixture = (db: Database) => {
 
     if (method !== "GET") return new Response(null, { status: 204 });
 
+    if (poll) return poll;
+
     return Response.json(
       { browsers: [peer], passkeys: state.passkeys },
       { headers: { etag: '"snapshot"' } }
@@ -135,16 +150,14 @@ const fixture = (db: Database) => {
       enabled: () => state.relay,
       connected: () => state.relay,
       relayUrl: () => state.relayUrl,
-      serve: () => {
-        throw new Error("unexpected session");
-      },
+      serve: () => {},
       changed: () => {},
       peersChanged: () => {},
       push: (message) => pushes.push(message),
     });
   });
 
-  return { store, requests, pushes, state, build, nextPut };
+  return { store, requests, pushes, state, build, nextPut, setPoll };
 };
 
 const notice = (route: WebAppAccess["Service"]) =>
@@ -265,7 +278,7 @@ test("a Host that restarts with the Relay route off still expires idle browsers 
   store.admit(first, claims, iat * 1000);
   await Effect.runPromise(build.pipe(Effect.scoped, Effect.provide(HostSecrets.memory())));
   expect(store.list().map((device) => device.unlinkedAt !== null)).toEqual([true]);
-  expect(store.pending()).toEqual([]);
+  expect(store.pending()).toMatchObject([{ device: { name: peer.deviceName } }]);
   expect(requests).toEqual([]);
 });
 
@@ -335,6 +348,101 @@ test("the Host restores one binding and its pending changes, re-registers and dr
         ["https://one.test/v1/hosts/host-1", "Capability first-capability"],
         ["https://two.test/v1/hosts/host-1", "Capability second-capability"],
       ]);
+    }).pipe(Effect.scoped, Effect.provide(HostSecrets.memory()))
+  );
+});
+
+test.each([401, 404])(
+  "poll %i ends sessions, withdraws peers and requires explicit re-enablement across restart",
+  async (status) => {
+    using db = new Database(":memory:");
+    const { build, store, setPoll, requests } = fixture(db);
+    const poll = Promise.withResolvers<Response>();
+    setPoll(poll.promise);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const route = yield* build;
+            yield* route.enable(first, token);
+            route.browsers.feed([peer]);
+            const open = route.admit(peer.relayAddress, peer.noiseKey, init(first));
+
+            if (open?.kind !== "web-app") throw new Error("missing admission");
+            const key = generateStaticKeyPair();
+            const hello = new RelayInitiator(generateStaticKeyPair(), key.publicKey).init;
+
+            const session = new DeviceSession(
+              peer.relayAddress,
+              acceptHandshake(key, hello, () => true).session,
+              {
+                send: () => Promise.resolve(),
+                ended: (ended) => route.browsers.ended(ended),
+              }
+            );
+
+            open.commit()?.(session);
+            expect(store.active()).toHaveLength(1);
+            poll.resolve(new Response(null, { status }));
+            yield* settle;
+            expect(session.isClosed).toBe(true);
+            expect(route.browsers.peers()).toEqual([]);
+            expect(store.active()).toEqual([]);
+            expect(open.commit()).toBeNull();
+            expect(store.pending()).toMatchObject([{ device: { name: peer.deviceName } }]);
+            expect(yield* route.status).toMatchObject({
+              connected: false,
+              needsAttention: "binding-gone",
+            });
+            yield* route.relayChanged;
+          })
+        );
+        const restored = yield* build;
+        yield* settle;
+        expect(yield* restored.status).toMatchObject({
+          connected: false,
+          needsAttention: "binding-gone",
+        });
+        expect(requests.filter((r) => r.url.includes("/browsers?"))).toHaveLength(1);
+        setPoll();
+        yield* restored.enable(first, Redacted.make("new-capability"));
+        yield* settle;
+        expect((yield* restored.status).connected).toBe(true);
+        expect(restored.browsers.peers()).toEqual([peer.relayAddress]);
+      }).pipe(Effect.scoped, Effect.provide(HostSecrets.memory()))
+    );
+  }
+);
+
+test("arrival pushes are paced per Account across rebinds without dropping notices or passkey pushes", async () => {
+  using db = new Database(":memory:");
+  const { build, store, pushes } = fixture(db);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const route = yield* build;
+
+      const arrive = (person: WebAppAccount, n: number) => {
+        const device = { ...peer, noiseKey: Buffer.alloc(32, n).toString("base64url") };
+        const open = route.admit(device.relayAddress, device.noiseKey, init(person, device));
+
+        if (open?.kind !== "web-app" || !open.commit()) throw new Error("missing admission");
+        const [browser] = store.active();
+
+        if (!browser) throw new Error("not listed");
+        route.browsers.unlink(browser.id);
+      };
+
+      yield* route.enable(first, token);
+
+      for (let n = 1; n <= 10; n++) arrive(first, n);
+      yield* route.enable(second, Redacted.make("other"));
+      arrive(second, 11);
+      yield* route.enable(first, Redacted.make("again"));
+      arrive(first, 12);
+      yield* settle;
+      expect(pushes.filter((item) => item.category !== null)).toHaveLength(4);
+      expect(pushes.filter((item) => item.title === "Passkey added")).toHaveLength(3);
+      expect(store.pending().filter((item) => "device" in item)).toHaveLength(12);
     }).pipe(Effect.scoped, Effect.provide(HostSecrets.memory()))
   );
 });

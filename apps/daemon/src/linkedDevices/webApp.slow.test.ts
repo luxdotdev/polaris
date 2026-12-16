@@ -5,6 +5,9 @@ import { connectRpcWith } from "@polaris/client";
 import {
   encodeWebAppInit,
   ExtensionDaemonRpcs,
+  InviteId,
+  SessionId,
+  ShareTarget,
   PersonId,
   LinkedDeviceId,
   WEB_APP_BROWSER_IDLE_EXPIRY_MS,
@@ -440,6 +443,24 @@ test("a phone can unlink a browser; a browser can unlink only itself and gets it
         const caller = listed.find((d) => d.relayAddress === secondBrowser.address);
 
         if (!browser || !caller) throw new Error("browser missing");
+        expect(
+          yield* outcome(
+            web.client["shares.create"]({
+              target: ShareTarget.cases.Session.make({ sessionId: SessionId.make("session-test") }),
+              personId: PersonId.make("other"),
+              inviteeLogin: "other",
+              role: "contributor",
+              expiresAt: null,
+              issuer: account.issuer,
+              inviteId: InviteId.make("inv_test"),
+              hostCapability: Redacted.make("test-invite"),
+            })
+          )
+        ).toBe("NotGranted:shares.create");
+        expect(yield* outcome(web.client["shares.list"]({ target: null }))).toBe(
+          "NotGranted:shares.list"
+        );
+        expect(yield* mobile.client["shares.list"]({ target: null })).toEqual([]);
         // Desktop Apps hold User access, not links. Their user key is never a device id.
         const desktopId = LinkedDeviceId.make(DESKTOP_KEY);
 
@@ -485,6 +506,15 @@ test("a phone can unlink a browser; a browser can unlink only itself and gets it
           noiseKey: caller.noiseKey,
         });
         expect(signedOut.unlinkedAt).not.toBeNull();
+        const arrivals = yield* bound.announcements(() => true);
+        expect(arrivals).toMatchObject([
+          { device: { id: browser.id } },
+          { device: { id: caller.id } },
+        ]);
+
+        for (const item of arrivals)
+          yield* mobile.client["webAppAccess.acknowledge"]({ id: item.id });
+        expect(yield* bound.announcements(() => true)).toEqual([]);
 
         const after = yield* desktop["devices.watch"]().pipe(
           Stream.filter((devices) =>

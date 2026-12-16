@@ -68,7 +68,10 @@ test("an explicit unlink survives disabling, restarting and binding another Acco
   accepted(store.admit(first, claims(first, 2, start, start), start));
   store.unlink(browser.id, start);
   store.bind(null, start, "host");
-  expect(store.pending()).toEqual([]);
+  expect(store.pending()).toMatchObject([
+    { device: { id: browser.id } },
+    { device: { name: "browser-2" } },
+  ]);
   const restored = webAppStore(db);
 
   for (const person of [first, second]) {
@@ -114,6 +117,7 @@ test("a self-unlink tombstones now but keeps its relay peer across a feed until 
     if (!caller) throw new Error("browser was not served");
     expect(browsers.unlink(caller.id, caller)?.unlinkedAt).toBeString();
     expect(store.blocked(noiseKey)).toBe(true);
+    expect(store.pending()).toMatchObject([{ device: { id: caller.id } }]);
     expect(browsers.commit(first, statement)).toBeNull();
     browsers.feed([]);
     expect(session.isClosed).toBe(false);
@@ -135,7 +139,7 @@ test("a late sweep requires a ceremony strictly after the idle deadline, not aft
   expect(store.expire(expiry - 1)).toEqual([]);
   const now = expiry + day;
   expect(store.expire(now).map((item) => item.id)).toEqual([browser.id]);
-  expect(store.pending()).toEqual([]);
+  expect(store.pending()).toMatchObject([{ device: { id: browser.id } }]);
   store.bind(null, now, "host");
   bind(store, first, now);
 
@@ -145,7 +149,10 @@ test("a late sweep requires a ceremony strictly after the idle deadline, not aft
     });
   const back = accepted(store.admit(first, claims(first, 1, now, expiry + 1000), now));
   expect(back.id).not.toBe(browser.id);
-  expect(store.pending()).toMatchObject([{ device: { id: back.id } }]);
+  expect(store.pending()).toMatchObject([
+    { device: { id: browser.id } },
+    { device: { id: back.id } },
+  ]);
 });
 
 test("at 16 browsers only a returning key at the same address can renew, and its new idle deadline holds", () => {
@@ -165,5 +172,92 @@ test("at 16 browsers only a returning key at the same address can renew, and its
   expect(store.pending()).toHaveLength(16);
   store.expire(start + 14 * day);
   expect(store.active()).toEqual([renewed]);
-  expect(store.pending()).toHaveLength(1);
+  expect(store.pending()).toHaveLength(16);
+});
+
+test("recent removals are bounded, then pruned without losing blocks, idle cutoffs or arrivals", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+  bind(store, first, start);
+
+  for (let key = 1; key <= 50; key++) {
+    const item = accepted(store.admit(first, claims(first, key, start, start), start));
+    store.unlink(item.id, start);
+  }
+
+  expect(store.list(start)).toHaveLength(16);
+  accepted(store.admit(first, claims(first, 51, start, start), start));
+  accepted(store.admit(first, claims(first, 52, start + day, start), start + day));
+  store.expire(start + 14 * day);
+  store.bind(null, start + 14 * day, "host");
+  expect(store.list(start + 14 * day).map((item) => item.name)).toEqual([
+    "browser-51",
+    "browser-52",
+  ]);
+  const now = start + 29 * day;
+  const restored = webAppStore(db);
+  bind(restored, first, now);
+  expect(restored.list(now)).toEqual([]);
+  expect(restored.pending()).toHaveLength(52);
+  expect(restored.admit(first, claims(first, 1, now, now), now)).toMatchObject({
+    reason: "unlinked",
+  });
+  expect(restored.admit(first, claims(first, 51, now, start), now)).toMatchObject({
+    reason: "passkey-stale",
+  });
+  accepted(restored.admit(first, claims(first, 52, now, start), now));
+});
+
+test("a full unacknowledged arrival queue stops new admissions but not renewals, and acknowledgement frees a slot", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+  bind(store, first, start);
+  const current = accepted(store.admit(first, claims(first, 1, start, start), start));
+
+  for (let key = 2; key <= 128; key++) {
+    const item = accepted(store.admit(first, claims(first, key, start, start), start));
+    store.unlink(item.id, start);
+  }
+
+  const next = claims(first, 129, start, start);
+  expect(store.admit(first, next, start)).toMatchObject({ reason: "browser-limit" });
+  expect(accepted(store.admit(first, claims(first, 1, start, start), start)).id).toBe(current.id);
+  const [arrival] = store.pending();
+
+  if (!arrival) throw new Error("missing arrival");
+  store.acknowledge(arrival.id);
+  expect(accepted(store.admit(first, next, start)).name).toBe(next.deviceName);
+});
+
+test("arrival pacing survives a restart and releases only the pushes outside its rolling minute", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+
+  for (const at of [0, 1000, 2000]) expect(store.allowArrivalPush(first, start + at)).toBe(true);
+  const restored = webAppStore(db);
+  expect(restored.allowArrivalPush(first, start + 59999)).toBe(false);
+  expect(restored.allowArrivalPush(second, start + 59999)).toBe(true);
+  expect(restored.allowArrivalPush(first, start + 60000)).toBe(true);
+  expect(restored.allowArrivalPush(first, start + 60000)).toBe(false);
+});
+
+test("a Host upgrades old removal history before pruning its device rows", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+  bind(store, first, start);
+  const blocked = accepted(store.admit(first, claims(first, 1, start, start), start));
+  accepted(store.admit(first, claims(first, 2, start, start), start));
+  store.unlink(blocked.id, start + day);
+  store.expire(start + 14 * day);
+  // Before the separate key history table, restrictions lived only on removed device rows.
+  db.exec("DROP TABLE web_app_tombstones");
+  const restored = webAppStore(db);
+  const now = start + 29 * day;
+  expect(restored.list(now)).toEqual([]);
+  expect(restored.admit(first, claims(first, 1, now, now), now)).toMatchObject({
+    reason: "unlinked",
+  });
+  expect(restored.admit(first, claims(first, 2, now, start), now)).toMatchObject({
+    reason: "passkey-stale",
+  });
 });

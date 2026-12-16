@@ -25,7 +25,7 @@ module web_app_access_model {
   type Outcome = Nothing | Admitted(int) | Refused(str)
   /** Host history: explicit unlink, or idle expiry with the key's last activity time. */
   type Removal = Unlinked(int) | Idle((int, int))
-  /** A passkey change's identity includes the feed revision: remove and re-add are distinct. */
+  /** Browser admissions use arrival sequence numbers; passkey changes use feed revisions. */
   type Announcement = BrowserAdmitted(int) | PasskeyAdded((int, int)) | PasskeyRemoved((int, int))
   type State = {
     now: int, bound: int,
@@ -35,14 +35,14 @@ module web_app_access_model {
     devices: int -> int, sessions: int -> Statement, unlinked: Set[int], expiredAt: int -> int,
     passkeys: Set[int], pending: Set[Announcement], last: Outcome,
     // Ghosts: issuer revocations, Host removals, feed history and authorised acknowledgements.
-    revokedAt: int -> int, removals: Set[Removal], feeds: List[Set[int]], acknowledged: Set[Announcement],
+    arrivals: List[int], revokedAt: int -> int, removals: Set[Removal], feeds: List[Set[int]], acknowledged: Set[Announcement],
   }
   var s: State
 
   pure val empty: State = {
     now: 0, bound: NOBODY, registered: Map(), issued: Set(), devices: Map(), unlinked: Set(),
     sessions: Map(), expiredAt: Map(), passkeys: Set(), pending: Set(), last: Nothing,
-    revokedAt: Map(), removals: Set(), feeds: [Set()], acknowledged: Set(),
+    arrivals: [], revokedAt: Map(), removals: Set(), feeds: [Set()], acknowledged: Set(),
   }
   action init = s' = empty
 
@@ -52,9 +52,15 @@ module web_app_access_model {
     s' = { ...s, bound: p, last: Nothing },
   }
 
+  pure def isArrival(a: Announcement): bool = match a {
+    | BrowserAdmitted(_) => true
+    | _ => false
+  }
+
   action disable = s' = {
     ...empty, now: s.now, registered: s.registered, issued: s.issued, revokedAt: s.revokedAt,
-    removals: s.removals,
+    removals: s.removals, arrivals: s.arrivals,
+    pending: s.pending.filter(isArrival), acknowledged: s.acknowledged.filter(isArrival),
     unlinked: if (BUG == "disable") s.unlinked.union(s.devices.keys())
       else if (BUG == "rebind") Set() else s.unlinked,
     expiredAt: if (BUG == "rebind") Map() else s.expiredAt,
@@ -107,7 +113,8 @@ module web_app_access_model {
     val isNew = not(s.devices.keys().contains(k))
     s' = if (why != "") { ...s, last: Refused(why) }
       else { ...s, devices: s.devices.put(k, s.now), sessions: s.sessions.put(k, st),
-        pending: if (isNew) s.pending.union(Set(BrowserAdmitted(k))) else s.pending,
+        arrivals: if (isNew) s.arrivals.append(k) else s.arrivals,
+        pending: if (isNew) s.pending.union(Set(BrowserAdmitted(s.arrivals.length() + 1))) else s.pending,
         last: Admitted(k) }
   }
 
@@ -122,10 +129,8 @@ module web_app_access_model {
   def without(removed: Set[int], at: int): State = {
     val keep = s.devices.keys().exclude(removed)
     val open = s.sessions.keys().exclude(removed).filter(k => s.sessions.get(k).exp > at)
-    val dropped = removed.map(k => BrowserAdmitted(k))
     { ...s, now: at, devices: keep.mapBy(k => s.devices.get(k)),
-      sessions: open.mapBy(k => s.sessions.get(k)), pending: s.pending.exclude(dropped),
-      acknowledged: s.acknowledged.exclude(dropped), last: Nothing }
+      sessions: open.mapBy(k => s.sessions.get(k)), last: Nothing }
   }
 
   action unlink(k: int): bool = all {
@@ -233,7 +238,7 @@ module web_app_access_model {
     s.sessions.keys().intersect(s.expiredAt.keys()).forall(k => s.sessions.get(k).authTime > s.expiredAt.get(k)),
   }
   /** Independently reconstruct every change by comparing membership in consecutive snapshots. */
-  val expected = s.feeds.indices().exclude(Set(0)).fold(s.devices.keys().map(k => BrowserAdmitted(k)),
+  val expected = s.feeds.indices().exclude(Set(0)).fold(s.arrivals.indices().map(i => BrowserAdmitted(i + 1)),
     (events, i) => {
       val changed = PASSKEYS.filter(id => s.feeds[i].contains(id) != s.feeds[i - 1].contains(id))
       events.union(changed.map(id => if (s.feeds[i].contains(id)) PasskeyAdded((id, i))
@@ -277,12 +282,12 @@ module web_app_access_test {
   run routeOffAdmitsNobodyTest = init
     .then(connect(1, statement(1, 1, 0, 0))).expect(s.last == Refused("route-off"))
     .then(enable(1)).then(connect(1, statement(1, 1, 0, 0))).then(feed(Set(1)))
-    .then(disable).expect(s.sessions == Map() and s.devices == Map() and s.pending == Set() and safety)
-    .then(enable(2)).then(feed(Set(1))).expect(s.pending == Set(PasskeyAdded((1, 1))) and safety)
+    .then(disable).expect(s.sessions == Map() and s.devices == Map() and s.pending == Set(BrowserAdmitted(1)) and safety)
+    .then(enable(2)).then(feed(Set(1))).expect(s.pending == Set(BrowserAdmitted(1), PasskeyAdded((1, 1))) and safety)
 
   run unlinkCutsAtOnceAndSurvivesEveryBindingTest = init
     .then(enable(1)).then(connect(1, statement(1, 1, 0, 0)))
-    .then(unlink(1)).expect(s.sessions == Map() and s.pending == Set() and safety)
+    .then(unlink(1)).expect(s.sessions == Map() and s.pending == Set(BrowserAdmitted(1)) and safety)
     .then(connect(1, statement(1, 1, 0, 0))).expect(s.last == Refused("unlinked") and safety)
     .then(disable).then(enable(1)).then(tick(1))
     .then(connect(1, statement(1, 1, 1, 1))).expect(s.last == Refused("unlinked") and safety)
@@ -339,7 +344,7 @@ module web_app_access_test {
     .then(connect(1, statement(1, 2, 0, IDLE + 1))).expect(s.last == Refused("passkey-stale") and safety)
     .then(connect(1, statement(1, 2, IDLE, IDLE + 1))).expect(s.last == Refused("passkey-stale") and safety)
     .then(connect(1, statement(1, 2, IDLE + 1, IDLE + 1)))
-    .expect(s.last == Admitted(1) and s.pending == Set(BrowserAdmitted(1)) and safety)
+    .expect(s.last == Admitted(1) and s.pending == Set(BrowserAdmitted(2)) and safety)
     .then(disable).then(enable(2))
     .then(connect(1, statement(1, 2, IDLE, IDLE + 1))).expect(s.last == Refused("passkey-stale") and safety)
 
@@ -355,7 +360,7 @@ module web_app_access_test {
     .then(connect(3, statement(3, 1, 0, 0))).expect(s.last == Refused("browser-limit") and safety)
     .then(tick(IDLE - 1)).then(connect(2, statement(2, 1, 0, IDLE - 1)))
     .expect(s.last == Admitted(2) and s.devices.keys() == Set(1, 2) and safety)
-    .then(tick(1)).expect(s.devices.keys() == Set(2) and s.pending == Set(BrowserAdmitted(2)) and safety)
+    .then(tick(1)).expect(s.devices.keys() == Set(2) and s.pending == Set(BrowserAdmitted(1), BrowserAdmitted(2)) and safety)
     .then(connect(1, statement(1, 1, IDLE, IDLE))).expect(s.last == Refused("passkey-stale") and safety)
     .then(connect(3, statement(3, 1, IDLE, IDLE))).expect(s.last == Admitted(3) and safety)
 

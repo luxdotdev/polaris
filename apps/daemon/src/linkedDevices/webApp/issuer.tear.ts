@@ -2,12 +2,18 @@ import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Redacted } from "effect";
 import { watchIssuer } from "./issuer.ts";
 
-type Action = "deliver" | "disable" | "rebind" | "disable-during-read";
+type Action =
+  | "deliver"
+  | "disable"
+  | "rebind"
+  | "disable-during-read"
+  | "gone"
+  | "rebind-before-gone";
 
 // The previous Account Server can finish its response even after the Host aborted the long-poll.
 const fixture = () => {
   let generation = 0;
-  const applied: number[] = [];
+  const applied: string[] = [];
   let current: AbortController | undefined;
 
   const step = async (action: Action) => {
@@ -18,6 +24,8 @@ const fixture = () => {
     const answer = Promise.withResolvers<void>();
     const delivered = Promise.withResolvers<void>();
 
+    const replace = action === "rebind" || action === "rebind-before-gone";
+
     const start = (signal: AbortSignal, id: number) => {
       watchIssuer(
         {
@@ -27,22 +35,26 @@ const fixture = () => {
           request: async () => {
             await answer.promise;
 
+            if (id > 0 && (action === "gone" || action === "rebind-before-gone"))
+              return new Response(null, { status: 401 });
+
             return Response.json({ browsers: [], passkeys: [] });
           },
         },
         signal,
         () => {
-          applied.push(id);
+          applied.push(`feed:${id}`);
           delivered.resolve();
-        }
+        },
+        () => applied.push(`gone:${id}`)
       );
     };
 
     start(controller.signal, number);
 
-    if (action === "disable" || action === "rebind") controller.abort();
+    if (action === "disable" || replace) controller.abort();
 
-    if (action === "rebind") {
+    if (replace) {
       current = new AbortController();
       start(current.signal, -number);
     }
@@ -54,7 +66,7 @@ const fixture = () => {
       controller.abort();
     }
 
-    if (action === "deliver" || action === "rebind") await delivered.promise;
+    if (action === "deliver" || replace) await delivered.promise;
     await new Promise<void>(function settle(resolve) {
       setImmediate(resolve);
     });
@@ -66,13 +78,13 @@ const fixture = () => {
   return { step, applied };
 };
 
-const feed = host<ReturnType<typeof fixture>, Action, number, number[]>({
+const feed = host<ReturnType<typeof fixture>, Action, number, string[]>({
   open: fixture,
   act: (app, action) => app.step(action),
   observe: (app) => [...app.applied],
 });
 
-export default test<Action, { applied: number[]; generation: number }, { feed: typeof feed }>({
+export default test<Action, { applied: string[]; generation: number }, { feed: typeof feed }>({
   id: "web-app-feed-fence",
   maxSteps: 8,
   hosts: { feed },
@@ -80,6 +92,8 @@ export default test<Action, { applied: number[]; generation: number }, { feed: t
   choices(): Choice<Action>[] {
     return [
       choice<Action>("deliver"),
+      choice<Action>("gone"),
+      choice<Action>("rebind-before-gone"),
       choice<Action>("disable"),
       choice<Action>("rebind"),
       choice<Action>("disable-during-read"),
@@ -88,9 +102,11 @@ export default test<Action, { applied: number[]; generation: number }, { feed: t
   act(w, action) {
     const id = ++w.state.generation;
 
-    if (action === "deliver") w.state.applied.push(id);
+    if (action === "deliver") w.state.applied.push(`feed:${id}`);
 
-    if (action === "rebind") w.state.applied.push(-id);
+    if (action === "gone") w.state.applied.push(`gone:${id}`);
+
+    if (action === "rebind" || action === "rebind-before-gone") w.state.applied.push(`feed:${-id}`);
     w.hosts.feed.send(action);
   },
   check(w) {

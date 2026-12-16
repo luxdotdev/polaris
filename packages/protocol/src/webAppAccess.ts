@@ -177,7 +177,7 @@ export class WebAppStatementRejected extends Schema.TaggedError<WebAppStatementR
      * connection's. `passkey`: `amr` lacks `WEB_APP_PASSKEY_AMR`. `passkey-stale`: `auth_time` is
      * older than `WEB_APP_PASSKEY_MAX_AGE_S`. `route-off`: Web App access is
      * off on this Host. `unlinked`: this browser was unlinked here, or expired unused.
-     * `browser-limit`: the Host already keeps `WEB_APP_MAX_BROWSERS`.
+     * `browser-limit`: the Host is at its browser or pending arrival limit.
      */
     reason: Schema.Literals([
       "malformed",
@@ -295,6 +295,8 @@ export class WebAppAccessStatus extends Schema.Class<WebAppAccessStatus>("WebApp
   connected: Schema.Boolean,
   /** When the pinned issuer last answered this Host; null while off or before it did. */
   issuerSeenAt: Schema.NullOr(Timestamp),
+  /** The Account Server no longer recognises this binding. A Desktop App must enable access again. */
+  needsAttention: Schema.optionalKey(Schema.Literal("binding-gone")),
 }) {}
 
 export class WebAppAccessError extends Schema.TaggedError<WebAppAccessError>()(
@@ -411,8 +413,8 @@ export type WebAppAnnouncement = typeof WebAppAnnouncement.Type;
 
 /**
  * The announcements not yet acknowledged, oldest first: the current list, then again whenever
- * one is added, acknowledged or dropped with its browser. Kept across restarts. Each new one
- * is also pushed to Linked Devices as a `PushMessage` of kind `WEB_APP_PUSH_KIND`.
+ * one is added or acknowledged. Browser arrivals survive removal and restarts. Their sealed
+ * pushes are paced per Account; the stream still carries every arrival.
  */
 export const WatchWebAppAnnouncements = Rpc.make("webAppAccess.watchAnnouncements", {
   success: Schema.Array(WebAppAnnouncement),

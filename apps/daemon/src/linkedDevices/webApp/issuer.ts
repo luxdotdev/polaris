@@ -108,6 +108,14 @@ const poll = async (endpoint: Endpoint, signal: AbortSignal, etag: string | null
 
   if (!fromIssuer(response, endpoint.issuer)) throw new Error("Unexpected account server");
 
+  if (response.status === 401 || response.status === 404) {
+    void response.body?.cancel().catch(function ignored() {
+      // The binding is gone regardless of whether its response body closed cleanly.
+    });
+
+    return null;
+  }
+
   if (response.status === 304 && etag !== null) return { etag, feed: null };
 
   if (response.status !== 200) {
@@ -130,7 +138,8 @@ const poll = async (endpoint: Endpoint, signal: AbortSignal, etag: string | null
 export const watchIssuer = (
   endpoint: Endpoint,
   signal: AbortSignal,
-  apply: (feed: WebAppHostFeed | null) => void
+  apply: (feed: WebAppHostFeed | null) => void,
+  gone: () => void
 ) => {
   let etag: string | null = null;
   let backoff = 1000;
@@ -143,6 +152,13 @@ export const watchIssuer = (
       const answer = await poll(endpoint, signal, etag);
 
       if (signal.aborted) return;
+
+      if (answer === null) {
+        gone();
+
+        return;
+      }
+
       apply(answer.feed);
       etag = answer.etag;
       backoff = 1000;

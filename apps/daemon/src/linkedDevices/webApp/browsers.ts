@@ -90,7 +90,6 @@ export class Browsers {
     this.events.changed();
 
     if (updatePeers) this.events.peersChanged();
-    this.events.announce([]);
   }
 
   /** Only the next idle expiry needs a timer; also check the clock synchronously on admission. */

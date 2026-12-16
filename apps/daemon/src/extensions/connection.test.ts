@@ -8,7 +8,7 @@ import {
   PairingId,
 } from "@polaris/protocol";
 import { RelayAddress } from "@polaris/protocol/relay";
-import { Deferred, Effect, Exit, Fiber, Redacted, Schema } from "effect";
+import { Deferred, Effect, Exit, Fiber, Redacted, Schema, Struct } from "effect";
 import { Headers } from "effect/http";
 import { Rpc } from "effect/rpc";
 import { RequestId } from "effect/rpc/RpcMessage";
@@ -323,11 +323,25 @@ const extension = async (id: number) => {
   return client;
 };
 
-// The owner shares from their phone (DESIGN.md "Shared Sessions", Mobile v1); never an Extension.
+test.each([
+  "shares.create",
+  "shares.renew",
+  "shares.revoke",
+  "shares.list",
+  "shares.watchPresence",
+  "shares.mute",
+  "devices.registerPush",
+  "devices.registerLiveActivity",
+])("only a phone, not a Web App browser, may use %s on a Linked Device connection", async (tag) => {
+  const browser = new LinkedDevice(Struct.assign(phone, { kind: "web-app" as const }));
+
+  expect(await gated(tag, { device: browser })).toBe("NotGranted");
+  expect(await gated(tag, { device: phone })).toBe("ran");
+});
+
 test.each(["shares.create", "shares.renew"])(
-  "a Linked Device may call %s, and an Extension with every Grant may not",
+  "an Extension with every Grant cannot call %s",
   async (tag) => {
-    expect(await gated(tag, { device: phone })).toBe("ran");
     expect(await gated(tag, { client: await extension(30) })).toBe("NotGranted");
   }
 );
