@@ -44,7 +44,7 @@ import {
   settleSends,
 } from "./sends.ts";
 import { secretValue } from "./secret.ts";
-import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts";
+import { newCommandId, ThreadFailure, type ThreadSource } from "./source.ts";
 import type { TurnDetail } from "@polaris/protocol";
 import { type AsideController, askFromComposer, openAsides } from "../aside/controller.ts";
 import { asideView } from "../aside/model.ts";
@@ -205,10 +205,20 @@ export const openThread = (
     const key = JSON.stringify(command);
     const kept = retained.get(slot);
     const id = kept?.command === key ? kept.id : newCommandId();
+    const call = source.dispatch(command, id);
+
+    if (call === null) {
+      const message = Predicate.isTagged(command, "Interrupt")
+        ? cantStop(options.hostName)
+        : lostAnswer(options.hostName);
+
+      return Promise.resolve(new ThreadFailure({ message }));
+    }
+
     retained.set(slot, { command: key, id });
 
     const sent = Effect.runPromise(
-      source.dispatch(command, id).pipe(
+      call.pipe(
         Effect.match({
           onFailure: (error) => {
             if (error.ambiguous !== true) retained.delete(slot);
@@ -487,14 +497,7 @@ export const openThread = (
     return error === null;
   };
 
-  // Away, an Interrupt would wait for the next connection and could stop a later Turn.
   const interrupt = async () => {
-    if (away) {
-      set({ error: cantStop(options.hostName) });
-
-      return;
-    }
-
     const error = await send("interrupt", Command.cases.Interrupt.make({ sessionId }));
 
     if (error !== null) set({ error });

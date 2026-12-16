@@ -54,8 +54,11 @@ export class ThreadFailure extends Data.TaggedError("ThreadFailure")<{
 export interface ThreadSource {
   /** The session's feed across reconnects: a Snapshot first, then its changes. */
   readonly session: (sessionId: SessionId) => Stream.Stream<SessionStreamItem, ThreadFailure>;
-  /** A retry passes the same `commandId`, so the Host applies the command once. */
-  readonly dispatch: (command: Command, commandId: CommandId) => Effect.Effect<void, ThreadFailure>;
+  /** Null when a Turn-bound command has no current client. A retry reuses the same `commandId`. */
+  readonly dispatch: (
+    command: Command,
+    commandId: CommandId
+  ) => Effect.Effect<void, ThreadFailure> | null;
   /** Saves a Secret Request's value on the Host (ADR 0089); a refusal carries the Host's words. */
   readonly provideSecret: (
     sessionId: SessionId,
@@ -176,8 +179,13 @@ const markContinuity = ContinuityItem.match<SequenceMark>({
   Draft: () => ({ kind: "ephemeral" }),
 });
 
+export interface ThreadLiveSource extends LiveSource<ThreadClient> {
+  /** The client at dispatch, without subscribing to a later connection. */
+  readonly current: () => ThreadClient | null;
+}
+
 export interface DaemonThreadOptions {
-  readonly live: LiveSource<ThreadClient>;
+  readonly live: ThreadLiveSource;
   readonly capabilities: ReadonlySet<string>;
 }
 
@@ -269,10 +277,17 @@ export const daemonThreadSource = (options: DaemonThreadOptions): ThreadSource =
           (feed) => feed.stream
         )
       ).pipe(Stream.mapError(failure)),
-    dispatch: (command, commandId) =>
-      withClient(live, (client) =>
-        tracedDispatch(command, commandId, Effect.asVoid(client.dispatch({ commandId, command })))
-      ),
+    dispatch: (command, commandId) => {
+      const send = (client: ThreadClient) =>
+        tracedDispatch(command, commandId, Effect.asVoid(client.dispatch({ commandId, command })));
+
+      // Stop and Steer name only a session. Waiting for a new client could target a later Turn.
+      if (!Predicate.isTagged(command, "Interrupt") && !Predicate.isTagged(command, "Steer"))
+        return withClient(live, send);
+      const client = live.current();
+
+      return client === null ? null : send(client).pipe(Effect.mapError(failure));
+    },
     provideSecret: (sessionId, requestId, value) =>
       withClient(live, (client) => client["secret.provide"]({ sessionId, requestId, value })),
     continuity: has("session.continuity")

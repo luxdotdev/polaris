@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chartLayout, dotRowHeight, dotRows } from "../../starChart/layout.ts";
 import { galleryConstellation, NOW } from "./fixtures.testing.ts";
-import { chartFit, mediumChartBudget, SHEET_TOP } from "./fit.ts";
+import { chartFit, mediumChartBudget, SHEET_TOP, sheetChart } from "./fit.ts";
 import { starChartOf } from "./stars.ts";
 import { stressConstellation } from "./worstCase.testing.ts";
 
@@ -81,6 +81,36 @@ describe("the chart at the Tasks sheet's medium detent (MR-2b)", () => {
     );
 
     expect(SHEET_TOP + 466 - 252 + drawn + bottomPad).toBeLessThanOrEqual(medium);
+  });
+
+  test("successive layouts on a short screen settle even when a band fits only without the legend", () => {
+    const chart = {
+      tasks: [
+        { id: "a", band: "a", label: "A1", wave: 1, state: "working" },
+        { id: "b", band: "b", label: "B1", wave: 1, state: "blocked" },
+      ],
+      bands: [
+        { id: "a", name: "tasks", letter: "A" },
+        { id: "b", name: "next", letter: "B" },
+      ],
+    } as const;
+
+    // 29pt left before the legend and gap. One band takes 16pt, the legend at least 26pt.
+    let budget = 29;
+
+    for (let pass = 0; pass < 4; pass++) {
+      const { stars, legend } = sheetChart(chart, WIDTH, budget);
+      const chartHeight = stars === null ? 0 : dotRowHeight(stars.tasks.length, WIDTH);
+      const legendHeight = legend === null ? 0 : legend.compact ? 35 : 26;
+      budget = mediumChartBudget(430, {
+        medium: 273,
+        bottomPad: 21,
+        chartHeight,
+        firstTaskBottom: 154 + chartHeight + legendHeight,
+      });
+
+      if (pass > 0) expect({ budget, chartHeight }).toEqual({ budget: 3, chartHeight: 0 });
+    }
   });
 
   test("the budget holds as the chart it sizes moves the rows", () => {
