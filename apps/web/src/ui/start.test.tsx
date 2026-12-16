@@ -68,6 +68,21 @@ describe("the first run's screens", () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
+  test("the second tab names the active tab and retries without assuming it is still signed in", async () => {
+    let first = true;
+    view(
+      authWith(async () => {
+        if (!first) return { needs: "sign-in" };
+        first = false;
+
+        return { needs: "other-tab" };
+      })
+    );
+    await screen.findByText("Polaris is open in another tab");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Sign in to Polaris" })).not.toBeNull();
+  });
+
   test("sign-in leaves once: both buttons lock while the page goes to the Account Server", async () => {
     const auth = authWith(async () => ({ needs: "sign-in" }));
 

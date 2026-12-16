@@ -189,6 +189,10 @@ export const OpeningCard = ({ server }: { readonly server: string }) => (
 );
 
 const FAILURE_COPY: Readonly<Record<OpenFailure, (server: string) => readonly [string, string]>> = {
+  "other-tab": () => [
+    "Polaris is open in another tab",
+    "Use that tab, or close it and try again here. Your agent sessions keep running.",
+  ],
   unreachable: (server) => [
     `Couldn't reach ${server}`,
     "Your hosts keep running. Try again in a moment.",

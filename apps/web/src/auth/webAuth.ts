@@ -7,6 +7,7 @@ import {
   type WebRelayCredentials,
 } from "../bridge/credentials.ts";
 import type { WebAuth, ExpiredReason } from "../ui/auth.ts";
+import { reserveRelayTab, type RequestTabLock } from "./relayTab.ts";
 import { BrowserUnsupported, deviceKeys, deviceStore } from "./device.ts";
 
 const decodeHosts = Schema.decodeUnknownSync(
@@ -43,6 +44,7 @@ interface Browser {
   readonly storage: Record<"localStorage" | "sessionStorage", Pick<Storage, "clear">>;
   readonly devices: ReturnType<typeof deviceStore>;
   readonly request: (path: string, body?: Readonly<Record<string, string>>) => Promise<Response>;
+  readonly requestTabLock: RequestTabLock;
   readonly exclusive: <A>(run: () => Promise<A>) => Promise<A>;
   readonly listen: (expire: () => void, refresh: () => void) => () => void;
   readonly broadcast: () => void;
@@ -65,6 +67,7 @@ const browser = (): Browser => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
+    requestTabLock: (name, options, hold) => navigator.locks.request(name, options, hold),
     // Every refresh consumes the old cookie. Serialize across Hosts AND tabs, through Set-Cookie.
     exclusive: (run) => navigator.locks.request(channelName, run),
     listen: (expire, refresh) => {
@@ -97,7 +100,7 @@ const clearRendererState = (env: Browser) => {
   }
 };
 
-// A tab waiting for a passkey has no live Host session but still owns its session storage.
+// An inactive tab or one waiting for a passkey has no live Host session but still owns its session storage.
 const waitForSignOut = (env: Browser, onExpired: Expired) => {
   const stop = env.listen(
     () => {
@@ -107,6 +110,8 @@ const waitForSignOut = (env: Browser, onExpired: Expired) => {
     },
     () => {}
   );
+
+  return stop;
 };
 
 const loadHosts = async (env: Browser) => {
@@ -166,11 +171,22 @@ const open = async (env: Browser, onExpired: Expired) => {
     return { needs: initial, account } as const;
   }
 
-  const expire = (reason: ExpiredReason) => {
+  // A second Relay socket for this browser identity would continually replace the first (4409).
+  const release = await reserveRelayTab(env.requestTabLock);
+
+  if (!release) return { needs: "other-tab", close: waitForSignOut(env, onExpired) } as const;
+
+  const close = () => {
     if (!active) return;
     active = false;
     stop();
     hosts.setHosts([]);
+    release();
+  };
+
+  const expire = (reason: ExpiredReason) => {
+    if (!active) return;
+    close();
 
     try {
       onExpired(reason);
@@ -185,6 +201,8 @@ const open = async (env: Browser, onExpired: Expired) => {
     env.exclusive(async () => {
       if (!active) return;
       const latest = await loadHosts(env);
+
+      if (!active) return;
 
       if (latest?.account !== listing.account) return expire("signed-out");
       hosts.setHosts(latest.hosts.map(descriptor));
@@ -218,6 +236,7 @@ const open = async (env: Browser, onExpired: Expired) => {
     account,
     credentials,
     hosts,
+    close,
   };
 };
 

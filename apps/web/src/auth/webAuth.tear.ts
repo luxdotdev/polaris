@@ -2,6 +2,7 @@ import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { toBase64Url } from "@polaris/protocol/relay";
 import { IDBFactory } from "fake-indexeddb";
 import { deviceStore } from "./device.ts";
+import { tabLocks } from "./relayTab.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 // A cached statement must not outlive logout, even in a second tab or after signing back in.
@@ -21,6 +22,8 @@ const make = () => {
   const localStorage = new Map<string, number>();
   const sessionStores = new Set<Map<string, number>>();
 
+  const requestTabLock = tabLocks();
+
   const auth = createWebAuth(() => {
     const sessionStorage = new Map<string, number>();
     sessionStores.add(sessionStorage);
@@ -28,6 +31,7 @@ const make = () => {
     return {
       storage: { localStorage, sessionStorage },
       devices,
+      requestTabLock,
       exclusive: (run) => {
         const result = queue.then(run);
         queue = result.then(
@@ -72,6 +76,7 @@ const make = () => {
   });
 
   const observe = () => ({
+    owners: tabs.filter((tab) => tab.generation === generation).length,
     issuedAfterLogout,
     wrongKey,
     staleStorage: [localStorage, ...sessionStores].some((store) =>
@@ -79,20 +84,27 @@ const make = () => {
     ),
   });
 
-  const act = async (action: Act) => {
-    if (action === "open") {
-      const session = await auth.open(() => {});
+  const openTab = async () => {
+    const session = await auth.open(() => {});
 
-      if ("needs" in session) throw new Error("Expected a session");
-      const key = toBase64Url((await session.credentials.deviceKeys()).noise.publicKey);
-      const registered = used.get(key);
+    if ("needs" in session) {
+      if (session.needs !== "other-tab") throw new Error(`Unexpected gap: ${session.needs}`);
 
-      if (registered === undefined) throw new Error("Browser did not register its key");
-      tabs.push({
-        generation: registered,
-        request: async () => session.credentials.statement?.("host") ?? null,
-      });
+      return;
     }
+
+    const key = toBase64Url((await session.credentials.deviceKeys()).noise.publicKey);
+    const registered = used.get(key);
+
+    if (registered === undefined) throw new Error("Browser did not register its key");
+    tabs.push({
+      generation: registered,
+      request: async () => session.credentials.statement?.("host") ?? null,
+    });
+  };
+
+  const act = async (action: Act) => {
+    if (action === "open") await openTab();
 
     if (action === "sign-out") {
       await auth.signOut();
@@ -138,6 +150,7 @@ export default test<Act, undefined, { browser: typeof browser }>({
     w.hosts.browser.send(a);
   },
   check(w) {
+    assert(w.snapshots.browser.owners <= 1, "one-relay-tab", "Two tabs hold live credentials");
     assert(
       !w.snapshots.browser.issuedAfterLogout,
       "no-stale-statement",
