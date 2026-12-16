@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { sheetRegistry } from "./registry.ts";
+import { type RootState, sheetRegistry, stackMounted } from "./registry.ts";
 
 const presentation = { detents: [1], initialIndex: 0, dismissible: true, scrim: true };
 
@@ -66,4 +66,14 @@ describe("a sheet's openings and the screens that present them", () => {
     expect(registry.get("a")?.generation).toBe(2);
     expect(heard).toBe(1);
   });
+});
+
+test("a sheet open at launch waits for the root layout's stack, not the linking's first guess", () => {
+  // The root's first route as the router reports it at launch: before and after the stack mounts.
+  const guessed: RootState = { routes: [{ state: {} }] };
+  const mounted: RootState = { routes: [{ state: { type: "stack" } }] };
+
+  expect(stackMounted(undefined)).toBe(false);
+  expect(stackMounted(guessed)).toBe(false);
+  expect(stackMounted(mounted)).toBe(true);
 });

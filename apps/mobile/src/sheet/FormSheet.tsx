@@ -3,12 +3,12 @@
  * the system grabber, and a drag down, Close or Back calls `onClose`. Compose it from
  * `SheetHeader`, wells and `StatusFooter`; the header and footer stay pinned.
  */
-import { router } from "expo-router";
+import { router, useRootNavigationState } from "expo-router";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DEFAULT_DETENTS, type Detent, detentFractions } from "./detents.ts";
-import { sheetHref, sheets } from "./registry.ts";
+import { sheetHref, sheets, stackMounted } from "./registry.ts";
 
 export interface FormSheetProps {
   readonly open: boolean;
@@ -37,6 +37,8 @@ export const FormSheet = ({
 }: FormSheetProps) => {
   const [id] = useState(() => `s${(ids += 1)}`);
 
+  // A sheet open at launch waits for the root layout's stack.
+  const ready = stackMounted(useRootNavigationState());
   const window = useWindowDimensions();
   const { top } = useSafeAreaInsets();
   const fractions = detentFractions(detents, { height: window.height, topInset: top });
@@ -50,6 +52,7 @@ export const FormSheet = ({
 
   const entry = { presentation, onClose, children };
   const latest = useRef(entry);
+  const presented = useRef(false);
 
   // Every render: the presented sheet draws the owner's latest content.
   useLayoutEffect(() => {
@@ -59,14 +62,18 @@ export const FormSheet = ({
 
   useEffect(() => {
     if (!open) {
+      presented.current = false;
       sheets.close(id);
 
       return;
     }
 
+    if (!ready || presented.current) return;
+
     // Presented once per opening; `update` carries later changes.
+    presented.current = true;
     router.push(sheetHref(id, sheets.open(id, latest.current)));
-  }, [open, id]);
+  }, [open, id, ready]);
 
   useEffect(() => () => sheets.remove(id), [id]);
 

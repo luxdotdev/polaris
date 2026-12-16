@@ -43,6 +43,7 @@ import { ThemeProvider, themedStyles } from "./theme/index.ts";
 
 /** A release build has no other route to a Host, so a fresh phone links before anything else. */
 const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
+  const styles = useStyles();
   const relay = useRelay();
   const shared = useShared();
   const [first] = relay.hosts;
@@ -55,10 +56,26 @@ const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
     if (mustLink) setPairing(true);
   }, [mustLink]);
 
-  // The screen stays through "Linked this iPhone" and moves on by itself.
-  if (mustLink || pairing) return <LinkScreen onLinked={() => setPairing(false)} />;
+  // The screen stays through "Linked this iPhone" and moves on by itself. The stack stays mounted
+  // under it, the same tree either way: its sheet is presented by the router.
+  const gated = mustLink || pairing;
 
-  return children;
+  return (
+    <View style={styles.fill}>
+      <View
+        style={styles.fill}
+        importantForAccessibility={gated ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={gated}
+      >
+        {children}
+      </View>
+      {gated ? (
+        <View style={StyleSheet.absoluteFill}>
+          <LinkScreen onLinked={() => setPairing(false)} />
+        </View>
+      ) : null}
+    </View>
+  );
 };
 
 /** Registers for push and the Live Activity with each linked Host, and answers from both. */

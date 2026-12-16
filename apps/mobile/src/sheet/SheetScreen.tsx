@@ -71,7 +71,9 @@ export const SheetScreen = () => {
   const { header, body, footer } = sections(entry.children);
 
   return (
+    // One unflattened root: RNScreens resizes a ScrollView it finds among a sheet's top views.
     <GestureHandlerRootView
+      collapsable={false}
       style={[
         styles.sheet,
         // The sheet spans the window: its sides clear a cutout as the screen's do (MR-2c).

@@ -104,3 +104,15 @@ export const sheetHref = (id: string, generation: number): string =>
 
 /** A sheet route's params: the id of the `FormSheet` it presents. */
 export const isSheetParams = Schema.is(Schema.Struct({ id: Schema.String }));
+
+/** The router's root state, as far as `stackMounted` reads it. */
+export interface RootState {
+  readonly routes: ReadonlyArray<{ readonly state?: { readonly type?: string } | undefined }>;
+}
+
+/**
+ * Whether the root layout's stack has mounted: until then the root state is the linking's
+ * initial guess, without a `type`, and a push lands in a second root that remounts the app.
+ */
+export const stackMounted = (root: RootState | undefined): boolean =>
+  root?.routes[0]?.state?.type === "stack";
