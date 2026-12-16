@@ -102,6 +102,20 @@ export const celestialPalette = (hue: string): CelestialPalette => {
 };
 
 /** A Harness's hue in a theme, as `hueVar` picks it; an unhued kind takes `neutral` (text-subtle). */
+/** The Harness's text variant for words set in its hue (rule/signal-text-variants), else its hue. */
+export const harnessTextColour = (
+  colours: MobileColours,
+  harness: HarnessKind,
+  neutral: string = colours.textSubtle
+): string => {
+  const token = harnessHueToken(harness);
+  const byName = new Map<string, string>(Object.entries(colours));
+
+  return (
+    (token === null ? undefined : (byName.get(`${token}Text`) ?? byName.get(token))) ?? neutral
+  );
+};
+
 export const harnessColour = (
   colours: MobileColours,
   harness: HarnessKind,

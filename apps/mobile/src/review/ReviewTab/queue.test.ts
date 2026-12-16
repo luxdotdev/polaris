@@ -153,6 +153,14 @@ describe("a queued turn's lines", () => {
     expect(wellMeta(item("x", 1, { kind: "unreviewed" }), false)).toBe("Turn 3 · 2 files");
   });
 
+  test("a row whose Host is offline leads with it, so truncation keeps the label", () => {
+    const stale = { ...clean, row: { ...clean.row, stale: true } };
+
+    expect(heroMeta(stale, true)).toBe("Mac Studio offline · Turn 3 · 2 files");
+    expect(wellMeta(stale, true)).toBe("Mac Studio offline · Turn 3 · 2 files · no findings");
+    expect(wellMeta(stale, false)).toBe("Host offline · Turn 3 · 2 files · no findings");
+  });
+
   test("a big turn's file count keeps its thousands separator", () => {
     const big = queueItem(row("big", 1), {
       turnId: "big-t3",

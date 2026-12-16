@@ -293,7 +293,7 @@ const useStyles = themedStyles((colours) => ({
     fontFamily: mobileType.footnote.fontFamily,
     fontSize: 12,
     lineHeight: 16,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   workers: { gap: 10 },
   total: { ...mobileType.index, color: colours.textDefault },

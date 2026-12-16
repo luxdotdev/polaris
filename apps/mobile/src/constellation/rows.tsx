@@ -16,8 +16,8 @@ const idColour = (colours: MobileColours, tone: Tone): string => {
     "needs-you": colours.needsYouText,
     done: colours.acceptedText,
     failed: colours.failedText,
-    waiting: colours.textFaint,
-    ended: colours.textFaint,
+    waiting: colours.textSubtle,
+    ended: colours.textSubtle,
     working: colours.textSubtle,
     review: colours.textSubtle,
     blocked: colours.textSubtle,
@@ -33,7 +33,7 @@ const wordColour = (colours: MobileColours, tone: Tone): string => {
 
   if (tone === "failed") return colours.failedText;
 
-  return tone === "waiting" || tone === "ended" ? colours.textFaint : colours.textSubtle;
+  return tone === "waiting" || tone === "ended" ? colours.textSubtle : colours.textSubtle;
 };
 
 /** DESIGN.md, Tree: id and title indent per level (ENG-690); past three levels they stay put. */
@@ -248,8 +248,8 @@ const useStyles = themedStyles((colours) => ({
   title: { ...mobileType.heading, flex: 1, color: colours.textStrong },
   word: { ...mobileType.footnote },
   command: { ...mobileType.index, color: colours.textSubtle },
-  faint: { ...mobileType.footnote, color: colours.textFaint },
-  also: { ...mobileType.footnote, color: colours.textFaint },
+  faint: { ...mobileType.footnote, color: colours.textSubtle },
+  also: { ...mobileType.footnote, color: colours.textSubtle },
   alsoId: { ...mobileType.index, fontSize: 12 },
   claimLine: { paddingTop: 2 },
 }));

@@ -63,6 +63,7 @@ const SMALL = {
   foot: "M0 4h9v1h-9z",
 } as const;
 
+/** Night-slate machines in every theme: dark silhouettes on the dawn ridge (DESIGN.md, pairing sky). */
 const MACHINE_TONES = { body: "#3A4266", top: "#5A6698", light: "#F4F5F7", foot: "#262C47" };
 
 /** At most this many stand on the ridge; the sheet's line still counts every host. */

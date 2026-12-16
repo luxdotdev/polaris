@@ -99,7 +99,7 @@ const useStyles = themedStyles((colours) => ({
     fontSize: 13,
     lineHeight: 20,
     width: 14,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   body: { flex: 1, gap: 6, minWidth: 0 },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -123,5 +123,5 @@ const useStyles = themedStyles((colours) => ({
   careText: { ...mobileType.tab, fontSize: 11, lineHeight: 14 },
   label: { ...mobileType.heading, color: colours.textStrong },
   summary: { ...mobileType.subhead, lineHeight: 20, color: colours.textSubtle },
-  path: { ...mobileType.index, lineHeight: 17, color: colours.textFaint },
+  path: { ...mobileType.index, lineHeight: 17, color: colours.textSubtle },
 }));

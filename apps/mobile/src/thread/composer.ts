@@ -13,6 +13,7 @@ import {
   type SessionState,
   type TurnStatus,
 } from "@polaris/protocol";
+import { sendDisabled } from "../composer/controlRow.ts";
 import { approvalCommand } from "../home/model/respond.ts";
 
 export type ComposerMode =
@@ -128,11 +129,41 @@ export const followUpCommand = (sessionId: SessionId, followUp: FollowUp): Comma
 
 /**
  * Folded landscape (MR-1c): the composer rests on one line, the celestial, the field and send,
- * and opens to its full rows once the field has focus or holds a draft or an open request.
+ * and opens to its full rows once the field has focus or holds a draft, an open request, an
+ * attachment or a notice (attaching, an error, a draft not saved).
  */
 export const composerRests = (input: {
   readonly oneLine: boolean;
   readonly focused: boolean;
   readonly text: string;
   readonly requests: number;
-}): boolean => input.oneLine && !input.focused && input.text.trim() === "" && input.requests === 0;
+  readonly attachments: number;
+  readonly notice: boolean;
+}): boolean =>
+  input.oneLine &&
+  !input.focused &&
+  input.text.trim() === "" &&
+  input.requests === 0 &&
+  input.attachments === 0 &&
+  !input.notice;
+
+/** Send, or Stop while a Turn works and the field is empty; the same at rest and open. */
+export const sendControl = (input: {
+  readonly mode: ComposerMode;
+  readonly text: string;
+  readonly working: boolean;
+  /** Attachments are still on their way, or there is nowhere to start yet. */
+  readonly holding: boolean;
+  /** The Host is away: Stop can't reach it. */
+  readonly away: boolean;
+}) => {
+  const empty = input.text.trim() === "";
+  const stop = input.working && empty;
+  const blocked = input.mode.kind === "blocked";
+
+  return {
+    stop,
+    disabled: sendDisabled({ stop, empty: empty || input.holding, blocked, away: input.away }),
+    label: input.mode.kind === "queue" ? "Queue a follow-up" : "Send",
+  };
+};

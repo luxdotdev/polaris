@@ -4,14 +4,16 @@
  * thing that needs you, and the rail rows with loops and gates. Pure; `ConstellationTab` draws it.
  */
 import {
-  type Attempt,
   AttemptCause,
   type Constellation,
   type HarnessKind,
+  liveQuestions,
+  waitsOnUser,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { elapsed, idRanges } from "../copy.ts";
 import {
+  type Check,
   type ConstellationSource,
   constellationView,
   type GroupRow,
@@ -19,7 +21,9 @@ import {
   type TaskRow,
   type Tone,
 } from "../model.ts";
+import type { Delivery } from "../outbox.ts";
 import { harnessName } from "../../home/model/format.ts";
+import { type GraphIndex, graphIndex } from "./graphIndex.ts";
 
 /** Whose Output it is: the Lead's (or its Navigator's), or a worker's on one Task. */
 export interface Viewer {
@@ -34,6 +38,19 @@ export interface Segment {
   readonly tone: Tone;
   readonly harness: HarnessKind | null;
 }
+
+export interface BarPart {
+  readonly tone: Tone;
+  /** A fraction of the whole, 0–1. */
+  readonly share: number;
+}
+
+/** One segment per Task, or past 40 Tasks one proportional bar, as the Desktop App's strip. */
+export type Strip =
+  | { readonly kind: "segments"; readonly segments: ReadonlyArray<Segment> }
+  | { readonly kind: "bar"; readonly parts: ReadonlyArray<BarPart> };
+
+export const STRIP_SEGMENTS_MAX = 40;
 
 /** The header's chip: the most urgent thing that needs you, as the Desktop App words it. */
 export interface Attention {
@@ -71,15 +88,45 @@ export interface OutputView {
   readonly accepted: string;
   /** How long the constellation has run: "1h 12m". */
   readonly runtime: string;
-  readonly segments: ReadonlyArray<Segment>;
+  readonly strip: Strip;
   readonly attention: Attention | null;
   readonly rows: ReadonlyArray<OutputRow>;
   /** The row open when the tab first shows: the worker's Task, else what needs you. */
   readonly initial: string | null;
 }
 
-const taskRows = (rows: ReadonlyArray<RailRow>) =>
-  rows.flatMap((r) => (r.kind === "task" ? [r] : []));
+const BAR_ORDER: ReadonlyArray<Tone> = [
+  "needs-you",
+  "review",
+  "working",
+  "blocked",
+  "done",
+  "failed",
+  "waiting",
+];
+
+/** Ended Tasks leave the strip; past 40 it is a proportional bar in a fixed order. */
+export const stripOf = (rows: ReadonlyArray<TaskRow>): Strip => {
+  const counted = rows.filter((r) => r.tone !== "ended");
+
+  if (counted.length <= STRIP_SEGMENTS_MAX)
+    return {
+      kind: "segments",
+      segments: counted.map((r) => ({ id: r.id, tone: r.tone, harness: r.harness })),
+    };
+  const tally = new Map<Tone, number>();
+
+  for (const r of counted) tally.set(r.tone, (tally.get(r.tone) ?? 0) + 1);
+
+  return {
+    kind: "bar",
+    parts: BAR_ORDER.flatMap((tone) => {
+      const n = tally.get(tone) ?? 0;
+
+      return n === 0 ? [] : [{ tone, share: n / counted.length }];
+    }),
+  };
+};
 
 /** "{id} asks you" before "{id}'s claim handed to you", as Needs you ranks them. */
 export const attentionOf = (rows: ReadonlyArray<TaskRow>): Attention | null => {
@@ -93,20 +140,16 @@ export const attentionOf = (rows: ReadonlyArray<TaskRow>): Attention | null => {
     : { taskId: handed.id, text: `${handed.id}'s claim handed to you` };
 };
 
-const latestOf = (c: Constellation, taskId: string): Attempt | null =>
-  c.attempts
-    .filter((a) => a.taskId === taskId)
-    .reduce<Attempt | null>(
-      (latest, a) => (latest === null || a.startedAt >= latest.startedAt ? a : latest),
-      null
-    );
-
 /** The Desktop App's state word: "working · 12m", a gate's "after B4, C4" or "ready". */
-const stateWord = (c: Constellation, row: TaskRow, now: number) => {
-  if (row.gate && row.tone === "waiting")
-    return row.second?.kind === "after" ? `after ${row.second.ids}` : "ready";
+const stateWord = (index: GraphIndex, row: TaskRow, now: number) => {
+  if (row.gate && row.tone === "waiting") {
+    // What still blocks it, not every dep: a gate whose deps are all accepted is ready.
+    const blockedBy = index.projection.get(row.id)?.blockedBy ?? [];
 
-  const attempt = row.tone === "working" ? latestOf(c, row.id) : null;
+    return blockedBy.length > 0 ? `after ${idRanges(blockedBy)}` : "ready";
+  }
+
+  const attempt = row.tone === "working" ? (index.latest.get(row.id) ?? null) : null;
 
   if (attempt !== null) return `working · ${elapsed(Date.parse(attempt.startedAt), now)}`;
 
@@ -120,10 +163,13 @@ const secondOf = (row: TaskRow): TaskRow["second"] => {
   return row.second?.kind === "note" && row.second.text.startsWith("started ") ? null : row.second;
 };
 
-const loopRows = (c: Constellation): ReadonlyArray<LoopRow & { readonly order: number }> =>
+const loopRows = (
+  c: Constellation,
+  index: GraphIndex
+): ReadonlyArray<LoopRow & { readonly order: number }> =>
   (c.loops ?? []).flatMap((loop) => {
-    const order = c.tasks.findIndex((t) => t.id === loop.taskId);
-    const task = c.tasks[order];
+    const order = index.order.get(loop.taskId) ?? -1;
+    const task = index.task.get(loop.taskId);
 
     return task === undefined
       ? []
@@ -139,22 +185,18 @@ const loopRows = (c: Constellation): ReadonlyArray<LoopRow & { readonly order: n
   });
 
 /** The declaration order a rail row stands for: a task's own, a group's first member's. */
-const orderOf = (c: Constellation, row: RailRow): number => {
-  const index =
-    row.kind === "task"
-      ? c.tasks.findIndex((t) => t.id === row.id)
-      : c.tasks.findIndex((t) => t.group === row.name);
-
-  return index < 0 ? Number.MAX_SAFE_INTEGER : index;
-};
+const orderOf = (index: GraphIndex, row: RailRow): number =>
+  (row.kind === "task" ? index.order.get(row.id) : index.groupOrder.get(row.name)) ??
+  Number.MAX_SAFE_INTEGER;
 
 /** Loops (parents the rail leaves out) go back where they were declared, among top-level rows. */
 const withLoops = (
   c: Constellation,
+  index: GraphIndex,
   rows: ReadonlyArray<OutputRow>,
   rail: ReadonlyArray<RailRow>
 ): ReadonlyArray<OutputRow> => {
-  const loops = loopRows(c);
+  const loops = loopRows(c, index);
   const placed = new Set<string>();
   const out: Array<OutputRow> = [];
 
@@ -170,7 +212,7 @@ const withLoops = (
     const railRow = rail[n];
 
     if (railRow !== undefined && (railRow.kind === "group" || railRow.depth === 0))
-      flush(orderOf(c, railRow));
+      flush(orderOf(index, railRow));
     out.push(row);
   });
   flush(Number.MAX_SAFE_INTEGER);
@@ -189,12 +231,12 @@ export const outputView = (
   opened: ReadonlyMap<string, boolean> = new Map()
 ): OutputView => {
   const c = source.constellation;
+  const index = graphIndex(source);
   const view = constellationView(source, now, opened);
-  const everyGroup = new Map(c.tasks.flatMap((t) => (t.group == null ? [] : [[t.group, true]])));
-  const all = taskRows(constellationView(source, now, everyGroup).rows);
+  const all = view.tasks;
 
   const rows = view.rows.map((r): OutputRow =>
-    r.kind === "group" ? r : { ...r, second: secondOf(r), stateWord: stateWord(c, r, now) }
+    r.kind === "group" ? r : { ...r, second: secondOf(r), stateWord: stateWord(index, r, now) }
   );
 
   const attention = attentionOf(all);
@@ -206,11 +248,9 @@ export const outputView = (
     state: c.state,
     accepted: `${view.bar.done}/${view.bar.total} accepted`,
     runtime: elapsed(Date.parse(c.createdAt), now),
-    segments: all
-      .filter((r) => r.tone !== "ended")
-      .map((r) => ({ id: r.id, tone: r.tone, harness: r.harness })),
+    strip: stripOf(all),
     attention,
-    rows: withLoops(c, rows, view.rows),
+    rows: withLoops(c, index, rows, view.rows),
     initial: own ?? attention?.taskId ?? null,
   };
 };
@@ -229,11 +269,11 @@ export const taskDetail = (
   taskId: string,
   viewer: Viewer
 ): ReadonlyArray<TaskDetail> => {
-  const c = source.constellation;
-  const task = c.tasks.find((t) => t.id === taskId);
-  const attempts = c.attempts.filter((a) => a.taskId === taskId);
-  const attempt = latestOf(c, taskId);
-  const unblocks = c.tasks.filter((t) => t.deps.some((d) => d === taskId)).map((t) => t.id);
+  const index = graphIndex(source);
+  const task = index.task.get(taskId);
+  const attempts = index.attempts.get(taskId) ?? [];
+  const attempt = index.latest.get(taskId) ?? null;
+  const unblocks = index.unblocks.get(taskId) ?? [];
 
   if (task === undefined) return [];
   const sentBack = attempts.filter((a) => AttemptCause.guards.SentBack(a.cause)).length;
@@ -264,11 +304,80 @@ export const taskDetail = (
 
 /** The open row's claim: the handed one the user decides, else the latest claim in review. */
 export const claimOf = (source: ConstellationSource, row: TaskRow): ClaimView | null => {
-  const c = source.constellation;
+  const index = graphIndex(source);
   const id = row.handed?.attemptId ?? null;
-  const attempt = id === null ? latestOf(c, row.id) : (c.attempts.find((a) => a.id === id) ?? null);
+  const attempts = index.attempts.get(row.id) ?? [];
+
+  const attempt =
+    id === null ? (index.latest.get(row.id) ?? null) : (attempts.find((a) => a.id === id) ?? null);
 
   if (attempt?.claim == null || (row.handed === null && row.tone !== "review")) return null;
 
   return { summary: attempt.claim.summary, handed: row.handed !== null };
+};
+
+/** A narrow row's one mark: ✗ if any failed, ✓ only when every check passed, else ○. */
+export const checksMark = (checks: ReadonlyArray<Check>): Check["result"] => {
+  if (checks.some((c) => c.result === "failed")) return "failed";
+
+  return checks.length > 0 && checks.every((c) => c.result === "passed") ? "passed" : "reported";
+};
+
+/** The folds with `taskId` unfolded, so a jump to it lands on a row that is there. */
+export const reveal = (
+  source: ConstellationSource,
+  opened: ReadonlyMap<string, boolean>,
+  taskId: string
+): ReadonlyMap<string, boolean> => {
+  const group = graphIndex(source).task.get(taskId)?.group ?? null;
+
+  return group === null || opened.get(group) === true ? opened : new Map(opened).set(group, true);
+};
+
+/** Where a Task's row sits in the rows, or -1 when a fold hides it. */
+export const rowIndexOf = (rows: ReadonlyArray<OutputRow>, taskId: string): number =>
+  rows.findIndex((r) => r.kind === "task" && r.id === taskId);
+
+/** A worker's open question to the user and the Agent Session it is answered in. */
+export interface Ask {
+  readonly text: string;
+  readonly sessionId: string;
+}
+
+export const askOf = (source: ConstellationSource, taskId: string): Ask | null => {
+  const c = source.constellation;
+  const attempt = graphIndex(source).latest.get(taskId);
+
+  if (attempt === undefined) return null;
+
+  const open = liveQuestions(c.openQuestions, c.attempts).find(
+    (q) => q.attemptId === attempt.id && waitsOnUser(q)
+  );
+
+  return open === undefined ? null : { text: open.question.text, sessionId: attempt.sessionId };
+};
+
+/**
+ * Whether a row shows its verdict controls: an open handed claim, or any delivery still on its
+ * way, open or not, so a failed answer to the lead never hides when the claim leaves the user.
+ */
+export const verdictShown = (row: TaskRow, open: boolean, delivery: Delivery | null): boolean =>
+  delivery !== null || (open && row.handed !== null);
+
+export const rowKey = (row: OutputRow): string =>
+  `${row.kind}:${row.kind === "group" ? row.name : row.id}`;
+
+/** The next rows, each unchanged one the previous object, so a memoised row skips its render. */
+export const reuseRows = (
+  previous: ReadonlyArray<OutputRow>,
+  next: ReadonlyArray<OutputRow>
+): ReadonlyArray<OutputRow> => {
+  const before = new Map(previous.map((r) => [rowKey(r), r]));
+
+  return next.map((r) => {
+    const old = before.get(rowKey(r));
+
+    // Rows are plain data, so equal JSON is an equal row.
+    return old !== undefined && JSON.stringify(old) === JSON.stringify(r) ? old : r;
+  });
 };

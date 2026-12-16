@@ -276,7 +276,7 @@ const useStyles = themedStyles((colours) => ({
   detail: { ...mobileType.footnote, color: colours.textSubtle },
   mono,
   notes: { gap: 2, paddingHorizontal: 2 },
-  branch: { ...mono, fontSize: 12, lineHeight: 17, color: colours.textFaint },
+  branch: { ...mono, fontSize: 12, lineHeight: 17, color: colours.textSubtle },
   note: { fontFamily: mobileFont.sans, fontSize: 13, lineHeight: 18, color: colours.textSubtle },
   actions: { flexDirection: "row", gap: 10 },
   button: {

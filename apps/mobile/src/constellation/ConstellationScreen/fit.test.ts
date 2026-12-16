@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { chartLayout, dotRowHeight, dotRows } from "../../starChart/layout.ts";
 import { galleryConstellation, NOW } from "./fixtures.testing.ts";
-import { chartFit } from "./fit.ts";
+import { chartFit, mediumChartBudget, SHEET_TOP } from "./fit.ts";
 import { starChartOf } from "./stars.ts";
 import { stressConstellation } from "./worstCase.testing.ts";
 
@@ -53,4 +53,41 @@ test("a budget smaller than one band still shows the first band", () => {
 
   expect(fit.tasks.length).toBeGreaterThan(0);
   expect(new Set(fit.tasks.map((t) => t.band)).size).toBe(1);
+});
+
+describe("the chart at the Tasks sheet's medium detent (MR-2b)", () => {
+  // A folded iPhone Duo: 874pt tall, 62pt over and 34pt under; medium is 554pt.
+  const medium = 554;
+  const bottomPad = 34;
+
+  test("leaves room for the first Task row whole", () => {
+    // Measured with a 252pt chart: the first Task row ended 466pt down the body.
+    const budget = mediumChartBudget(874, {
+      medium,
+      bottomPad,
+      chartHeight: 252,
+      firstTaskBottom: 466,
+    });
+
+    const fit = chartFit(chartOf("worst"), WIDTH, budget);
+
+    const drawn = dotRows(fit.tasks, chartOf("worst").bands).reduce(
+      (sum, row, i) => sum + dotRowHeight(row.tasks.length, WIDTH) + (i === 0 ? 0 : 8),
+      0
+    );
+
+    expect(SHEET_TOP + 466 - 252 + drawn + bottomPad).toBeLessThanOrEqual(medium);
+  });
+
+  test("the budget holds as the chart it sizes moves the rows", () => {
+    const at = (chartHeight: number) =>
+      mediumChartBudget(874, {
+        medium,
+        bottomPad,
+        chartHeight,
+        firstTaskBottom: 214 + chartHeight,
+      });
+
+    expect(at(252)).toBe(at(120));
+  });
 });

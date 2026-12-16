@@ -61,6 +61,8 @@ export type Blocker =
   | { readonly kind: "setup"; readonly line: string; readonly detail: string | null }
   /** No Harness is ready on the Host: the line, with Check again. */
   | { readonly kind: "none-ready"; readonly line: string }
+  /** The Host's Harnesses couldn't be checked (refused or timed out): the reason, with Check again. */
+  | { readonly kind: "failed"; readonly line: string }
   | { readonly kind: "line"; readonly line: string };
 
 /** What sits beside the composer while Send is off; null when it can send or the prompt is empty. */
@@ -74,6 +76,8 @@ export const blockerOf = (input: {
   if (why === null || why === "") return null;
 
   if (host !== null && !host.connected) return { kind: "host", line: why };
+
+  if (choice.load.kind === "failed") return { kind: "failed", line: why };
 
   if (choice.load.kind !== "loaded") return { kind: "line", line: why };
 

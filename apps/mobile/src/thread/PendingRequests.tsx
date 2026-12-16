@@ -34,7 +34,7 @@ import { decisionOf } from "../home/model/respond.ts";
 import { haptics } from "../motion";
 import { type MobileColours, useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
-import { elapsed, harnessHue, harnessName } from "./labels.ts";
+import { elapsed, harnessHue, harnessName, harnessWordHue } from "./labels.ts";
 import type { SecretOutcome } from "./fold.ts";
 import {
   offersAlwaysAllow,
@@ -374,14 +374,14 @@ const Working = ({
       <View style={[styles.row, styles.working]} accessibilityLiveRegion="polite">
         <Dither color={hue} size={14} moving={asOf === null} />
         <Text
-          style={[styles.headline, styles.working, { color: hue }]}
+          style={[styles.headline, styles.working, { color: harnessWordHue(colours, harness) }]}
           numberOfLines={2}
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         >
           {harnessName(harness)} is working
         </Text>
         <Text
-          style={[styles.time, { color: colours.textFaint }]}
+          style={[styles.time, { color: colours.textSubtle }]}
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         >
           · {asOf === null ? time : `as of ${asOf}`}

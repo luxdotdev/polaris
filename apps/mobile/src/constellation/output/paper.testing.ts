@@ -13,6 +13,7 @@ import {
   ConstellationSettings,
   ExitCondition,
   Loop,
+  type OpenQuestion,
   HarnessSelection,
   HostId,
   SessionId,
@@ -171,24 +172,22 @@ const tasksOf = (withLoop: boolean) => {
   return withLoop ? [...tasks.slice(0, 2), loopTask(), ...tasks.slice(2)] : tasks;
 };
 
-export const paperConstellation = (
+/** Variations on the synthetic graph that tests and the development build need. */
+export interface PaperOptions {
+  /** Attempts the user's Accept approved: their claims no longer wait on the user. */
+  readonly approved?: ReadonlyArray<string>;
+  /** Tasks the Host projects as ready, nothing blocking them. */
+  readonly ready?: ReadonlyArray<string>;
+  readonly openQuestions?: ReadonlyArray<OpenQuestion>;
+}
+
+const graph = (
   now: number,
-  lostLast = false,
-  withLoop = false
-): ConstellationSource => {
-  const lost = attempt("B3", now, { revision: 0, state: "lost" });
-
-  const attempts = [
-    ...(lostLast ? [] : [lost]),
-    handed("B3", now, B3_SUMMARY, 2),
-    handed("C3", now, "The findings pager moves between findings, tinted by severity.", 1),
-    ...["A3", "D3"].map((id) => attempt(id, now, {})),
-    ...(lostLast ? [lost] : []),
-  ];
-
-  const latest = new Map(attempts.map((a) => [String(a.taskId), a.id]));
-
-  const constellation = new Constellation({
+  tasks: ReadonlyArray<Task>,
+  attempts: ReadonlyArray<Attempt>,
+  extra: Pick<Constellation, "loops" | "openQuestions">
+) =>
+  new Constellation({
     id: ConstellationId.make("paper"),
     workspaceId: WorkspaceId.make("polaris"),
     hostId: HostId.make("mac-studio"),
@@ -197,27 +196,101 @@ export const paperConstellation = (
     state: "running",
     revision: 12,
     settings: new ConstellationSettings({}),
-    tasks: tasksOf(withLoop),
-    loops: withLoop ? [relayLoop()] : [],
+    tasks,
+    loops: extra.loops,
+    openQuestions: extra.openQuestions,
     attempts,
     pendingNotifications: [],
     createdAt: ago(now, 72),
     updatedAt: ago(now, 12),
   });
 
-  const projections = TASKS.map(
-    ([id, , deps]) =>
-      new TaskProjection({
-        taskId: TaskId.make(id),
-        state: stateOf(id) ?? "waiting",
-        latestAttemptId: latest.get(id) ?? null,
-        blockedBy: stateOf(id) === null ? deps.map((d) => TaskId.make(d)) : [],
-        gatePromoted: false,
-        stale: false,
-        branchFetched: true,
-        liveness: null,
-      })
-  );
+const projection = (
+  id: string,
+  state: TaskProjection["state"],
+  latest: string | null,
+  blockedBy: ReadonlyArray<string>
+) =>
+  new TaskProjection({
+    taskId: TaskId.make(id),
+    state,
+    latestAttemptId: latest === null ? null : AttemptId.make(latest),
+    blockedBy: blockedBy.map((d) => TaskId.make(d)),
+    gatePromoted: false,
+    stale: false,
+    branchFetched: true,
+    liveness: null,
+  });
+
+export const paperConstellation = (
+  now: number,
+  lostLast = false,
+  withLoop = false,
+  options: PaperOptions = {}
+): ConstellationSource => {
+  const lost = attempt("B3", now, { revision: 0, state: "lost" });
+  const approved = new Set(options.approved ?? []);
+  const ready = new Set(options.ready ?? []);
+
+  const handedUp = (id: string, summary: string, revision: number) => {
+    const a = handed(id, now, summary, revision);
+
+    return approved.has(a.id)
+      ? attempt(id, now, {
+          revision,
+          state: "review",
+          claimedAt: ago(now, 18),
+          handedUpAt: ago(now, 12),
+          approvedByUserAt: ago(now, 0),
+          claim: claim(summary),
+        })
+      : a;
+  };
+
+  const attempts = [
+    ...(lostLast ? [] : [lost]),
+    handedUp("B3", B3_SUMMARY, 2),
+    handedUp("C3", "The findings pager moves between findings, tinted by severity.", 1),
+    ...["A3", "D3"].map((id) => attempt(id, now, {})),
+    ...(lostLast ? [lost] : []),
+  ];
+
+  const latest = new Map(attempts.map((a) => [String(a.taskId), String(a.id)]));
+
+  const constellation = graph(now, tasksOf(withLoop), attempts, {
+    loops: withLoop ? [relayLoop()] : [],
+    openQuestions: options.openQuestions ?? [],
+  });
+
+  const projections = TASKS.map(([id, , deps]) => {
+    const state = stateOf(id);
+
+    if (ready.has(id)) return projection(id, "ready", latest.get(id) ?? null, []);
+
+    return projection(id, state ?? "waiting", latest.get(id) ?? null, state === null ? deps : []);
+  });
 
   return { constellation, projections };
+};
+
+/** `n` ungrouped Tasks in a chain, each working on one Attempt: a large rail. */
+export const largeConstellation = (n: number, now: number): ConstellationSource => {
+  const ids = Array.from({ length: n }, (_, k) => `T${k + 1}`);
+
+  const tasks = ids.map((id, k) =>
+    task([id, `Task ${k + 1}`, k === 0 ? [] : [ids[k - 1] ?? id]], null)
+  );
+
+  return {
+    constellation: graph(
+      now,
+      tasks,
+      ids.map((id) => attempt(id, now, {})),
+      {
+        loops: [],
+        openQuestions: [],
+      }
+    ),
+    projections: ids.map((id) => projection(id, "working", `${id}-a1`, [])),
+  };
 };

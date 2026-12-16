@@ -33,6 +33,7 @@ export const HarnessChoice = ({
       columns={columns}
       models={choice.modelsOf}
       modelFor={choice.modelFor}
+      pendingFor={choice.pendingFor}
       onChoose={choice.setHarness}
     />
   );

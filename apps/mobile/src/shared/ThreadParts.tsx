@@ -316,7 +316,7 @@ const useStyles = themedStyles((c) => ({
   cancel: { ...mobileType.footnote, color: c.textDefault },
   input: { ...mobileType.body, color: c.textStrong, minHeight: 26, maxHeight: 140 },
   foot: { flexDirection: "row", alignItems: "center", gap: 10 },
-  note: { ...mobileType.footnote, color: c.textFaint, flex: 1 },
+  note: { ...mobileType.footnote, color: c.textSubtle, flex: 1 },
   button: {
     height: 36,
     paddingHorizontal: 18,

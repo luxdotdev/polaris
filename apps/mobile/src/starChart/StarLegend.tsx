@@ -73,7 +73,7 @@ const useStyles = themedStyles((colours) => ({
   trouble: { backgroundColor: colours.failed },
   strong: { ...caption, color: colours.textDefault },
   subtle: { ...caption, color: colours.textSubtle },
-  faint: { ...caption, color: colours.textFaint, flexShrink: 1 },
+  faint: { ...caption, color: colours.textSubtle, flexShrink: 1 },
   viewAll: { marginLeft: "auto" },
   link: { ...mobileType.footnote, fontWeight: "500", color: colours.textDefault },
 }));

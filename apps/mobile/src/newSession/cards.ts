@@ -47,15 +47,23 @@ export const STATUS_LABELS: Readonly<Record<HarnessStatus, string>> = {
   outdated: "Needs a newer version",
 };
 
-/** A card's caption: the Model it would start on when it can start, else its status. */
+/** In place of a Model's name while the one a Harness starts on is still being listed. */
+export const MODEL_PENDING = "Checking models…";
+
+/**
+ * A card's caption: the Model it would start on when it can start (or that it's still being
+ * listed), else its status.
+ */
 export const cardCaption = (
   option: Pick<HarnessOption, "kind" | "status">,
   models: ReadonlyArray<Model>,
-  picked: Model | null
-): string =>
-  option.status === "ready" || option.status === "unknown"
-    ? modelLabel(option.kind, models, picked)
-    : STATUS_LABELS[option.status];
+  picked: Model | null,
+  pending = false
+): string => {
+  if (option.status !== "ready" && option.status !== "unknown") return STATUS_LABELS[option.status];
+
+  return pending ? MODEL_PENDING : modelLabel(option.kind, models, picked);
+};
 
 /** Side by side in a wide column (2), one compact row each otherwise (1). */
 export const cardColumns = (width: number | null): 1 | 2 =>

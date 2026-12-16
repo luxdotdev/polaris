@@ -1,7 +1,8 @@
 /**
  * One constellation as React state, over the Host's shared connection: the stream's Snapshot,
  * then a fresh `constellation.status` read after its events (the Host folds the graph, so this
- * app doesn't), and liveness patched in as it arrives. Resubscribes on every new connection.
+ * app doesn't), and liveness patched in as it arrives. Resubscribes on every new connection;
+ * every read is scoped to its source, so one from a previous Host or graph never publishes.
  */
 import type { DaemonClient } from "@polaris/client/rpc";
 import {
@@ -97,19 +98,25 @@ const leadOf = (client: DaemonClient, sessionId: string) =>
       Effect.orElseSucceed(() => null)
     );
 
-const follow = (
+/** Follows one source until the returned function closes it; nothing publishes after that. */
+export const follow = (
   client: DaemonClient,
   id: ConstellationId,
-  set: (update: (feed: ConstellationFeed) => ConstellationFeed) => void
+  publishTo: (feed: ConstellationFeed) => void
 ) => {
   let source: ConstellationSource | null = null;
   let lead: LeadSession | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let open = true;
+
+  const set = (feed: ConstellationFeed) => {
+    if (open) publishTo(feed);
+  };
 
   const publish = () => {
     const current = source;
 
-    if (current !== null) set(() => ({ kind: "live", source: current, lead }));
+    if (current !== null) set({ kind: "live", source: current, lead });
   };
 
   const refresh = () => {
@@ -118,7 +125,7 @@ const follow = (
       timer = null;
       void Effect.runPromise(Effect.orElseSucceed(readStatus(client, id), () => null)).then(
         (next) => {
-          if (next === null) return;
+          if (next === null || !open) return;
           source = next;
           publish();
           void Effect.runPromise(leadOf(client, next.constellation.leadSessionId)).then((l) => {
@@ -159,10 +166,10 @@ const follow = (
       Stream.runForEach(onItem),
       Effect.catchTag("ConstellationRejected", (error) =>
         Effect.sync(() =>
-          set(() => ({
+          set({
             kind: "failed",
             message: error.findings[0]?.message ?? "This constellation isn't on the host",
-          }))
+          })
         )
       ),
       // A lost connection ends the stream; the next one resubscribes.
@@ -171,23 +178,47 @@ const follow = (
   );
 
   return () => {
+    open = false;
+
     if (timer !== null) clearTimeout(timer);
     void Effect.runPromise(Fiber.interrupt(fiber));
   };
 };
+
+/** The source a feed belongs to: the Host's connection and the Constellation. */
+export const sourceKey = (hostId: string, constellationId: string) =>
+  `${hostId}\u0000${constellationId}`;
+
+/** A feed with the source it came from. */
+export interface Scoped {
+  readonly key: string | null;
+  readonly feed: ConstellationFeed;
+}
+
+const CONNECTING: ConstellationFeed = { kind: "connecting" };
+
+/**
+ * The feed for the source asked for: another source's feed reads as connecting. With no source
+ * asked for (`key` null, e.g. a row scrolled away), the last feed stays.
+ */
+export const feedFor = (scoped: Scoped, key: string | null): ConstellationFeed =>
+  key === null || scoped.key === key ? scoped.feed : CONNECTING;
 
 export const useConstellation = (
   connection: HostConnection | null,
   constellationId: string
 ): ConstellationFeed => {
   const live = useLiveHost(connection);
-  const [feed, setFeed] = useState<ConstellationFeed>({ kind: "connecting" });
+  const key = connection === null ? null : sourceKey(connection.hostId, constellationId);
+  const [scoped, setScoped] = useState<Scoped>({ key: null, feed: CONNECTING });
 
   useEffect(() => {
-    if (live === null) return;
+    if (live === null || key === null) return;
 
-    return follow(live.client, ConstellationId.make(constellationId), setFeed);
-  }, [live, constellationId]);
+    return follow(live.client, ConstellationId.make(constellationId), (feed) =>
+      setScoped({ key, feed })
+    );
+  }, [live, key, constellationId]);
 
-  return feed;
+  return feedFor(scoped, key);
 };

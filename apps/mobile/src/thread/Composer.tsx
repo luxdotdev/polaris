@@ -18,7 +18,6 @@ import {
   moonsOf,
   type RowFit,
   type RowParts,
-  sendDisabled,
   sendPress,
 } from "../composer/controlRow.ts";
 import {
@@ -28,13 +27,14 @@ import {
   MicButton,
   type VoiceInput,
 } from "../composer/controls.tsx";
-import type { ModelSheetContext } from "../composer/useModelSheet.ts";
+import { ModelSheet } from "../composer/ModelSheet.tsx";
+import { type ModelSheetContext, useModelSheet } from "../composer/useModelSheet.ts";
 import { usePastedImages } from "../composer/usePastedImages.ts";
 import { haptics } from "../motion";
 import { useSheetOpen } from "../sheet/useSheetOpen.ts";
 import { useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
-import { type ComposerMode, composerRests, placeholderFor } from "./composer.ts";
+import { type ComposerMode, composerRests, placeholderFor, sendControl } from "./composer.ts";
 import { PendingRequests, type PendingRequestsProps } from "./PendingRequests.tsx";
 import { Diamond } from "./Row.tsx";
 import type { Suggestion } from "./suggestions.ts";
@@ -51,7 +51,7 @@ export const Suggestions = ({
   return items.length === 0 ? null : (
     <View style={styles.suggested}>
       <Text
-        style={[styles.suggestedLabel, { color: colours.textFaint }]}
+        style={[styles.suggestedLabel, { color: colours.textSubtle }]}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       >
         Suggested
@@ -214,16 +214,81 @@ const useSend = (stop: boolean, props: Pick<ComposerProps, "onSend" | "onStop">)
   };
 };
 
-/** MR-1c: the celestial alone, the field on one line, attach, the mic and send. */
+/** MR-1c's model chip, the celestial alone; it opens the model sheet where the Host can change it. */
+const CelestialChip = ({
+  props,
+  working,
+  onPress,
+  label,
+}: {
+  readonly props: ComposerProps;
+  readonly working: boolean;
+  readonly onPress: (() => void) | null;
+  readonly label: string;
+}) => {
+  const { colours } = useTheme();
+
+  return (
+    <Pressable
+      onPress={onPress ?? undefined}
+      disabled={onPress === null}
+      hitSlop={4}
+      accessibilityRole="button"
+      accessibilityLabel={`Model: ${label}`}
+      accessibilityHint="Choose the harness, model, effort and permissions"
+      style={[styles.body, { backgroundColor: colours.raised, borderColor: colours.hairline }]}
+    >
+      <Celestial
+        body={sessionCelestial(props.celestial ?? null)}
+        harness={props.harness}
+        size={16}
+        working={working}
+      />
+    </Pressable>
+  );
+};
+
+const SheetCelestialChip = ({
+  props,
+  context,
+  working,
+}: {
+  readonly props: ComposerProps;
+  readonly context: ModelSheetContext;
+  readonly working: boolean;
+}) => {
+  const sheet = useModelSheet(context);
+
+  return (
+    <>
+      <CelestialChip
+        props={props}
+        working={working}
+        label={sheet.label}
+        onPress={context.connection === null ? null : () => sheet.setOpen(true)}
+      />
+      <ModelSheet input={sheet} />
+    </>
+  );
+};
+
+type Send = ReturnType<typeof sendControl> & { readonly onPress: () => void };
+
+/** MR-1c: the celestial as the model chip, the field on one line, attach, the mic and Send or Stop. */
 const RestingComposer = ({
   props,
+  send,
   onFocus,
 }: {
   readonly props: ComposerProps;
+  readonly send: Send;
   readonly onFocus: () => void;
 }) => {
   const { colours } = useTheme();
-  const { attach = null, voice = null } = props;
+  const blocked = props.mode.kind === "blocked";
+  const attach = blocked ? null : (props.attach ?? null);
+  const voice = blocked ? null : (props.voice ?? null);
+  const working = props.workingSince !== null && props.asOf == null;
 
   return (
     <View
@@ -233,16 +298,16 @@ const RestingComposer = ({
         { backgroundColor: colours.panel, borderColor: colours.hairline },
       ]}
     >
-      <View
-        style={[styles.body, { backgroundColor: colours.raised, borderColor: colours.hairline }]}
-      >
-        <Celestial
-          body={sessionCelestial(props.celestial ?? null)}
-          harness={props.harness}
-          size={16}
-          working={props.workingSince !== null && props.asOf == null}
+      {props.sheet == null ? (
+        <CelestialChip
+          props={props}
+          working={working}
+          label={props.model ?? "Default"}
+          onPress={null}
         />
-      </View>
+      ) : (
+        <SheetCelestialChip props={props} context={props.sheet} working={working} />
+      )}
       <TextInput
         style={[styles.input, styles.restingInput, { color: colours.textStrong }]}
         value={props.text}
@@ -256,7 +321,12 @@ const RestingComposer = ({
       />
       {attach === null ? null : <AttachButton onPress={attach.pick} compact />}
       {voice === null ? null : <MicButton voice={voice} large />}
-      <SendButton stop={false} disabled label="Send" onPress={() => undefined} />
+      <SendButton
+        stop={send.stop}
+        disabled={send.disabled}
+        label={send.label}
+        onPress={send.onPress}
+      />
     </View>
   );
 };
@@ -266,8 +336,17 @@ export const Composer = (props: ComposerProps) => {
   const { mode, text, harness, workingSince, attach = null, voice = null } = props;
   const blocked = mode.kind === "blocked";
   const working = workingSince !== null;
+
+  const control = sendControl({
+    mode,
+    text,
+    working,
+    holding: props.attaching === true || props.canSend === false,
+    away: props.asOf != null,
+  });
+
+  const { stop } = control;
   const empty = text.trim() === "" || props.attaching === true || props.canSend === false;
-  const stop = working && text.trim() === "";
   const fieldId = usePastedImages(attach, !blocked);
   const moons = moonsOf(props.subagents ?? []);
   const queue = mode.kind === "steer" && !empty;
@@ -283,14 +362,25 @@ export const Composer = (props: ComposerProps) => {
   // A sheet from the chip takes the keyboard; collapsing would unmount the sheet's owner.
   const sheetOpen = useSheetOpen();
 
+  const notice = noticeOf(props);
+
   const rests = composerRests({
     oneLine: props.oneLine === true,
     focused: focused || sheetOpen,
     text,
     requests: props.requests?.requests.length ?? 0,
+    attachments: attach?.chips.length ?? 0,
+    notice: notice !== null || props.attaching === true,
   });
 
-  if (rests) return <RestingComposer props={props} onFocus={() => setFocused(true)} />;
+  if (rests)
+    return (
+      <RestingComposer
+        props={props}
+        send={{ ...control, onPress: send }}
+        onFocus={() => setFocused(true)}
+      />
+    );
 
   return (
     <View style={[styles.box, { backgroundColor: colours.panel, borderColor: colours.hairline }]}>
@@ -307,7 +397,7 @@ export const Composer = (props: ComposerProps) => {
       {props.head}
       <View style={styles.field}>
         {attach === null ? null : <AttachmentChips attach={attach} />}
-        <FieldNotice notice={noticeOf(props)} />
+        <FieldNotice notice={notice} />
         <TextInput
           style={[styles.input, { color: colours.textStrong }]}
           value={text}
@@ -334,12 +424,7 @@ export const Composer = (props: ComposerProps) => {
           attach={blocked ? null : attach}
           voice={blocked ? null : voice}
         />
-        <SendButton
-          stop={stop}
-          disabled={sendDisabled({ stop, empty, blocked, away: props.asOf != null })}
-          label={mode.kind === "queue" ? "Queue a follow-up" : "Send"}
-          onPress={send}
-        />
+        <SendButton stop={stop} disabled={control.disabled} label={control.label} onPress={send} />
       </View>
     </View>
   );

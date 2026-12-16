@@ -1,6 +1,6 @@
 /**
  * A development screen (break-ui): the review queue, a turn's Review, the file diff and MX-T over
- * demo, worst-case, empty, one and huge data. `EXPO_PUBLIC_POLARIS_GALLERY=review` (`:moonlit`).
+ * demo, worst-case, empty, one and huge data. `EXPO_PUBLIC_POLARIS_GALLERY=review` (`:moonlit`, `:light`).
  */
 import { Predicate } from "effect";
 import { useEffect, useMemo, useState } from "react";
@@ -171,7 +171,7 @@ export const ReviewGallery = () => {
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(THEME === "moonlit" ? "moonlit" : "midnight");
+    setTheme(THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
   }, []);
 
   return (

@@ -128,7 +128,7 @@ const useStyles = themedStyles((colours) => ({
     alignSelf: "flex-end",
     marginTop: 6,
     paddingRight: 6,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   failedBlock: {
     alignSelf: "flex-end",

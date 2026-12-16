@@ -622,7 +622,7 @@ const makeStyles = (colours: MobileColours) =>
     verb: { ...mobileType.footnote, fontWeight: "500", color: colours.textSubtle, flexShrink: 0 },
     verbLive: { color: colours.textStrong },
     subject: { ...mobileType.index, color: colours.textSubtle, flexShrink: 1 },
-    stepDetail: { ...mobileType.index, color: colours.textFaint },
+    stepDetail: { ...mobileType.index, color: colours.textSubtle },
     stepFailed: { ...mobileType.index, color: colours.failedText },
     chevron: { ...mobileType.subhead, color: colours.textFaint },
     chevronOpen: { transform: [{ rotate: "90deg" }] },
