@@ -25,6 +25,29 @@ export type Arrangement =
 
 const SINGLE: Arrangement = { kind: "single" };
 
+/** A constellation screen on the stack and the Lead's agent session it draws as its thread. */
+export interface LeadThread {
+  readonly hostId: string;
+  readonly constellationId: string;
+  readonly sessionId: string;
+}
+
+/**
+ * The Route the shell arranges by: `top`, except that a constellation is its Lead's thread once
+ * its screen says which agent session that is (MR-2a), so it gets the thread's Output.
+ */
+export const frontOf = (top: Route, leads: ReadonlyArray<LeadThread>): Route => {
+  if (top.screen !== "constellation") return top;
+
+  const lead = leads.find(
+    (shown) => shown.hostId === top.hostId && shown.constellationId === top.constellationId
+  );
+
+  return lead === undefined
+    ? top
+    : { screen: "thread", hostId: lead.hostId, sessionId: lead.sessionId };
+};
+
 export const arrangementOf = (posture: Posture, top: Route): Arrangement => {
   if (posture.kind === "folded") return SINGLE;
 

@@ -4,15 +4,7 @@
  * second half, so the focus and the navigation never change with the hinge.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
   StyleSheet,
@@ -26,24 +18,21 @@ import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
 import { OutputPane, type OutputTab } from "../constellation/output/OutputPane.tsx";
-import { type Arrangement, arrangementOf, composerMinHeight, stacked } from "./arrangement.ts";
+import {
+  type Arrangement,
+  arrangementOf,
+  composerMinHeight,
+  frontOf,
+  type LeadThread,
+  stacked,
+} from "./arrangement.ts";
 import { ContextPane } from "./ContextPane.tsx";
+import { type DuoThread, DuoThreadContext, LeadsContext, useLeads } from "./duoThread.ts";
 import { Monitor } from "./Monitor.tsx";
 import { paneInsets, type Posture, type Rect } from "./posture.ts";
 import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
 import { OcclusionsContext, usePosture } from "./usePosture.ts";
-
-/** What the thread route takes from the Duo; all absent with one pane. */
-export interface DuoThread {
-  readonly onFocus?: (focus: ThreadFocus) => void;
-  readonly focusedKey?: string | null;
-  readonly composerSlot?: "inline" | { readonly minHeight: number };
-}
-
-const DuoThreadContext = createContext<DuoThread>({});
-
-export const useDuoThread = (): DuoThread => useContext(DuoThreadContext);
 
 const useKeyboardHeight = () => {
   const [height, setHeight] = useState(0);
@@ -164,9 +153,11 @@ const Aside = ({ below }: { readonly below: boolean }) => {
 /** The screen on top and the second half, as the posture arranges them. */
 const Arranged = ({
   posture,
+  leads,
   children,
 }: {
   readonly posture: Posture;
+  readonly leads: ReadonlyArray<LeadThread>;
   readonly children: ReactNode;
 }) => {
   const styles = useStyles();
@@ -176,7 +167,7 @@ const Arranged = ({
   const window = useWindowDimensions();
   const focus = useFocus();
   const occlusions = useContext(OcclusionsContext);
-  const { top } = navigation;
+  const top = frontOf(navigation.top, leads);
   const arrangement = arrangementOf(posture, top);
   const session = top.screen === "thread" ? `${top.hostId}/${top.sessionId}` : null;
 
@@ -280,13 +271,20 @@ const Arranged = ({
 export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
   const styles = useStyles();
   const { posture, ready, occlusions, observe } = usePosture();
+  const { leads, announce } = useLeads();
 
   // The first screen waits (up to 1 s) for the window's metrics, so a Duo opens unfolded.
   return (
     <View style={styles.fill}>
       <LayoutMetricsObserver onChange={observe} />
       <OcclusionsContext.Provider value={occlusions}>
-        {ready ? <Arranged posture={posture}>{children}</Arranged> : null}
+        <LeadsContext.Provider value={announce}>
+          {ready ? (
+            <Arranged posture={posture} leads={leads}>
+              {children}
+            </Arranged>
+          ) : null}
+        </LeadsContext.Provider>
       </OcclusionsContext.Provider>
     </View>
   );

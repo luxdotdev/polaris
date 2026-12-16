@@ -308,7 +308,9 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
   on its own Task with "led by {lead}" back to the Lead. Changes is `ContextPane`, which follows
   the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review opens the
   session's review. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
-- Any other screen unfolded keeps the first pane (`aside`), the constellation included.
+- A constellation is its Lead's thread (MR-2a): once its screen names the Lead's agent session
+  (`useLeadThread`), `frontOf` arranges it as that thread, with its Output or as the laptop.
+- Any other screen unfolded keeps the first pane (`aside`).
 - **D7:** a half-folded thread is the laptop. `composerSlot` keeps the chips and composer below
   the fold.
 - **D8:** half-folded Home is the monitor: sky, time and stars above the fold, and needs you as
