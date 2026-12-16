@@ -8,7 +8,7 @@ import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useMemo, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
-import { useDuoThread, useLeadThread } from "../../duo/DuoShell.tsx";
+import { useDuoThread, useLeadThread } from "../../duo/duoThread.ts";
 import { claimChoices, useKept } from "../../duo/kept.ts";
 import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../../navigation/navigation.ts";

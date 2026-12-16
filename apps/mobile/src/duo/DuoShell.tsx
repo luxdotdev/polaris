@@ -4,15 +4,7 @@
  * second half, so the focus and the navigation never change with the hinge.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
   StyleSheet,
@@ -35,50 +27,12 @@ import {
   stacked,
 } from "./arrangement.ts";
 import { ContextPane } from "./ContextPane.tsx";
+import { type DuoThread, DuoThreadContext, LeadsContext, useLeads } from "./duoThread.ts";
 import { Monitor } from "./Monitor.tsx";
 import { paneInsets, type Posture, type Rect } from "./posture.ts";
 import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
 import { OcclusionsContext, usePosture } from "./usePosture.ts";
-
-/** What the thread route takes from the Duo; all absent with one pane. */
-export interface DuoThread {
-  readonly onFocus?: (focus: ThreadFocus) => void;
-  readonly focusedKey?: string | null;
-  readonly composerSlot?: "inline" | { readonly minHeight: number };
-}
-
-const DuoThreadContext = createContext<DuoThread>({});
-
-export const useDuoThread = (): DuoThread => useContext(DuoThreadContext);
-
-type AnnounceLead = (lead: LeadThread) => () => void;
-
-const LeadsContext = createContext<AnnounceLead>(() => () => undefined);
-
-/** A constellation screen names its Lead's agent session while mounted, so the Duo arranges it. */
-export const useLeadThread = (hostId: string, constellationId: string, sessionId: string): void => {
-  const announce = useContext(LeadsContext);
-
-  useEffect(() => {
-    const leave = announce({ hostId, constellationId, sessionId });
-
-    return leave;
-  }, [announce, hostId, constellationId, sessionId]);
-};
-
-/** The Lead threads the mounted constellation screens named, and how they name one. */
-const useLeads = () => {
-  const [leads, setLeads] = useState<ReadonlyArray<LeadThread>>([]);
-
-  const announce = useCallback<AnnounceLead>((lead) => {
-    setLeads((shown) => [...shown, lead]);
-
-    return () => setLeads((shown) => shown.filter((other) => other !== lead));
-  }, []);
-
-  return { leads, announce };
-};
 
 const useKeyboardHeight = () => {
   const [height, setHeight] = useState(0);
