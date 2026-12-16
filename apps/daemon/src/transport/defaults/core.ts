@@ -176,7 +176,7 @@ export const coreDefaults = (options: DefaultOptions) =>
         const userAccess =
           owner && options.userAccess.present(client, { key: userKey, label: deviceLabel });
 
-        const recentCrashes = owner ? options.recentCrashes : undefined;
+        const recentCrashes = userAccess ? options.recentCrashes : undefined;
 
         const info = recentCrashes?.length
           ? new HostInfo(Struct.assign(options.hostInfo, { recentCrashes }))

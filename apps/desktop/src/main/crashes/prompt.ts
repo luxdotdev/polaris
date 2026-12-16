@@ -4,7 +4,9 @@
  */
 import { join } from "node:path";
 import type { CrashSignature } from "@polaris/feedback/crashSignature";
+import type { TelemetryStatus } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import type { RendererCrash } from "../../shared/crash.ts";
 import type { CrashPrompt, CrashPromptProcess } from "../../shared/crashPrompt.ts";
 import { readPrivateFile, replacePrivateFile } from "../telemetry/diagnostics/files.ts";
 
@@ -14,7 +16,7 @@ export const CRASH_PROMPT_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MAX_BYTES = 64 * 1024;
 
-/** Kept per Host and signature; the oldest go first past this many. */
+/** Per Host. A full week never loses a live entry to a newer crash. */
 const MAX_SHOWN = 256;
 
 const PromptState = Schema.Struct({
@@ -35,13 +37,19 @@ export interface CrashNotice {
   readonly hostLabel: string;
   readonly process: CrashPromptProcess;
   readonly signature: CrashSignature;
+  readonly telemetry?:
+    | {
+        readonly state: TelemetryStatus["state"];
+        readonly tiers: { readonly crashReports: boolean };
+      }
+    | undefined;
 }
 
 export interface CrashPromptsOptions {
   /** The directory the state file lives in (the app's userData). */
   readonly dir: string;
   readonly now?: () => number;
-  /** Whether crash reports are on, for the prompt's line. */
+  /** The Desktop App’s own effective setting, never a Daemon’s. */
   readonly crashReports: () => boolean;
   readonly show: (prompt: CrashPrompt) => void;
 }
@@ -55,14 +63,37 @@ export interface CrashPrompts {
 
 const keyOf = (notice: CrashNotice) => `${notice.hostKey} ${notice.signature}`;
 
-/** Drops entries a week old, then the oldest past `MAX_SHOWN`. */
-const prune = (shown: PromptState["shown"], now: number): PromptState["shown"] =>
-  Object.fromEntries(
-    Object.entries(shown)
-      .filter(([, at]) => now - at < CRASH_PROMPT_INTERVAL_MS)
-      .toSorted(([, a], [, b]) => b - a)
-      .slice(0, MAX_SHOWN)
-  );
+export const sendsCrashReports = (status: NonNullable<CrashNotice["telemetry"]>) =>
+  status.state === "sending" && status.tiers.crashReports;
+
+export const offerRendererCrash = (
+  prompts: CrashPrompts,
+  hostKey: string,
+  report: RendererCrash
+) => {
+  if (report.signature === undefined) return;
+  prompts.offer({
+    hostKey,
+    hostLabel: "this computer",
+    process: "client",
+    signature: report.signature,
+  });
+};
+
+const admit = (shown: PromptState["shown"], notice: CrashNotice, now: number) => {
+  const live = Object.entries(shown).filter(([, at]) => now - at < CRASH_PROMPT_INTERVAL_MS);
+  const key = keyOf(notice);
+
+  if (live.some(([entry]) => entry === key)) return;
+
+  if (
+    live.filter(([entry]) => entry.slice(0, entry.lastIndexOf(" ")) === notice.hostKey).length >=
+    MAX_SHOWN
+  )
+    return;
+
+  return Object.fromEntries([...live, [key, now]]);
+};
 
 export const createCrashPrompts = (options: CrashPromptsOptions): CrashPrompts => {
   const path = join(options.dir, CRASH_PROMPTS_FILE);
@@ -80,13 +111,18 @@ export const createCrashPrompts = (options: CrashPromptsOptions): CrashPrompts =
   };
 
   const save = (next: PromptState) => {
+    const raw = JSON.stringify(next);
+
+    if (Buffer.byteLength(raw) > MAX_BYTES) return false;
     state = next;
 
     try {
-      replacePrivateFile(path, JSON.stringify(next));
+      replacePrivateFile(path, raw);
     } catch {
       // A full disk may ask again; it never stops the app.
     }
+
+    return true;
   };
 
   return {
@@ -94,17 +130,17 @@ export const createCrashPrompts = (options: CrashPromptsOptions): CrashPrompts =
       const current = load();
 
       if (current.optedOut) return false;
-      const at = now();
-      const last = current.shown[keyOf(notice)];
+      const shown = admit(current.shown, notice, now());
 
-      if (last !== undefined && at - last < CRASH_PROMPT_INTERVAL_MS && at >= last) return false;
-
-      save({ ...current, shown: prune({ ...current.shown, [keyOf(notice)]: at }, at) });
+      if (!shown || !save({ ...current, shown })) return false;
       options.show({
         hostLabel: notice.hostLabel,
         process: notice.process,
         signature: notice.signature,
-        crashReports: options.crashReports(),
+        crashReports:
+          notice.process === "client"
+            ? options.crashReports()
+            : notice.telemetry && sendsCrashReports(notice.telemetry),
       });
 
       return true;

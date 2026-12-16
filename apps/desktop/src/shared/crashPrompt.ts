@@ -10,7 +10,7 @@ export interface CrashPrompt {
   readonly hostLabel: string;
   readonly process: CrashPromptProcess;
   readonly signature: CrashSignature;
-  readonly crashReports: boolean;
+  readonly crashReports: boolean | undefined;
 }
 
 export const CrashPromptRequestInputs = {

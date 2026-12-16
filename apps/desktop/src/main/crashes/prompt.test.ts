@@ -29,7 +29,7 @@ const SIG_B = CrashSignature.make("0123456789abcdef0123456789abcdef");
 const notice = (overrides: Partial<CrashNotice> = {}): CrashNotice => ({
   hostKey: "host-vm",
   hostLabel: "Linux VM",
-  process: "daemon",
+  process: "client",
   signature: SIG_A,
   ...overrides,
 });
@@ -103,4 +103,46 @@ test("an unreadable state file starts over rather than failing", () => {
   const { prompts } = launch(dir, { at: Date.UTC(2026, 11, 1) });
 
   expect(prompts.offer(notice())).toBe(true);
+});
+
+test("a full Host suppresses new pairs until expiry without displacing live entries on any Host", () => {
+  const dir = freshDir();
+  const clock = { at: Date.now() };
+
+  const shown = Object.fromEntries(
+    Array.from({ length: 256 }, (_, i) => [
+      `host-vm ${i.toString(16).padStart(32, "0")}`,
+      clock.at - 100,
+    ])
+  );
+
+  writeFileSync(join(dir, CRASH_PROMPTS_FILE), JSON.stringify({ optedOut: false, shown }));
+  const { prompts } = launch(dir, clock);
+  expect(prompts.offer(notice())).toBe(false);
+  expect(prompts.offer(notice({ hostKey: "other" }))).toBe(true);
+  const restart = launch(dir, clock);
+  expect(restart.prompts.offer(notice({ signature: CrashSignature.make("0".repeat(32)) }))).toBe(
+    false
+  );
+  clock.at += 7 * DAY;
+  expect(restart.prompts.offer(notice())).toBe(true);
+});
+
+test("Daemon prompts use the affected Host's sending state, not the opposite Client preference", () => {
+  for (const local of [false, true]) {
+    const { prompts, shown } = launch(freshDir(), { at: Date.now() }, local);
+
+    for (const state of ["sending", "held", "off"] as const) {
+      prompts.offer(
+        notice({
+          hostKey: state,
+          process: "daemon",
+          telemetry: { state, tiers: { crashReports: !local } },
+        })
+      );
+    }
+
+    prompts.offer(notice({ process: "daemon" }));
+    expect(shown.map((p) => p.crashReports)).toEqual([!local, false, false, undefined]);
+  }
 });

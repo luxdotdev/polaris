@@ -1,5 +1,10 @@
 import "../../test/dom.testing.ts";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createCrashPrompts, offerRendererCrash } from "../../../main/crashes/prompt.ts";
+import type { CrashPrompt } from "../../../shared/crashPrompt.ts";
 import { Option } from "effect";
 import { decodeRendererCrash, type RendererCrash } from "../../../shared/crash.ts";
 import { reportCrash } from "./report.ts";
@@ -56,4 +61,36 @@ test("a crash with no Polaris frames sends no signature", () => {
   });
 
   expect(sent).toEqual([{ kind: "unhandledrejection", externalFrames: 1 }]);
+});
+
+test("served renderer assets produce the packaged signature, not other origins", () => {
+  withBridge();
+
+  for (const origin of ["app://polaris", "app://elsewhere"]) {
+    reportCrash({
+      kind: "error",
+      message: "boom",
+      stack: `Error: boom\n    at renderDiff (${origin}/assets/index-3fa9c1d2.js:1:2)`,
+    });
+  }
+
+  reportCrash({ kind: "error", message: "boom", stack: polarisStack });
+  expect(sent[0]?.signature).toEqual(sent[2]?.signature);
+  expect(sent[1]?.signature).toBeUndefined();
+  const dir = mkdtempSync(join(tmpdir(), "polaris-renderer-prompt-"));
+
+  try {
+    const shown: CrashPrompt[] = [];
+
+    const prompts = createCrashPrompts({
+      dir,
+      crashReports: () => false,
+      show: (prompt) => shown.push(prompt),
+    });
+
+    offerRendererCrash(prompts, "local", Option.getOrThrow(decodeRendererCrash(sent[0])));
+    expect(shown).toMatchObject([{ process: "client", signature: sent[2]?.signature }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

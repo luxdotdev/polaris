@@ -5,7 +5,12 @@ import type { RendererCrash } from "../../shared/crash.ts";
 import { LOCAL_HOST_KEY } from "../hosts.ts";
 import type { Settings } from "../settings.ts";
 import { clientConsent, clientTelemetryBuild, clientTelemetryEnv } from "../telemetry/consent.ts";
-import { createCrashPrompts, type CrashPrompts } from "./prompt.ts";
+import {
+  createCrashPrompts,
+  sendsCrashReports,
+  offerRendererCrash,
+  type CrashPrompts,
+} from "./prompt.ts";
 
 export interface AppCrashPrompts extends Pick<CrashPrompts, "offer" | "optOut"> {
   /** Wraps the renderer crash sink: a crash with a Crash Signature offers the prompt. */
@@ -15,12 +20,15 @@ export interface AppCrashPrompts extends Pick<CrashPrompts, "offer" | "optOut"> 
 export const startCrashPrompts = (settings: () => Settings, dev: boolean): AppCrashPrompts => {
   const prompts = createCrashPrompts({
     dir: app.getPath("userData"),
-    crashReports: () =>
-      clientConsent(
+    crashReports: () => {
+      const consent = clientConsent(
         settings().productTelemetry,
         clientTelemetryEnv(process.env),
         clientTelemetryBuild(app.getVersion(), app.isPackaged && !dev)
-      ).tiers.crashReports,
+      );
+
+      return sendsCrashReports(consent);
+    },
     show: (prompt) => {
       const event: AppEvent = { kind: "crash-prompt", prompt };
 
@@ -33,13 +41,7 @@ export const startCrashPrompts = (settings: () => Settings, dev: boolean): AppCr
     recording: (record) => (report) => {
       record(report);
 
-      if (report.signature === undefined) return;
-      prompts.offer({
-        hostKey: LOCAL_HOST_KEY,
-        hostLabel: "this computer",
-        process: "client",
-        signature: report.signature,
-      });
+      offerRendererCrash(prompts, LOCAL_HOST_KEY, report);
     },
   };
 };
