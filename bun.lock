@@ -68,6 +68,7 @@
         "@opentelemetry/sdk-trace": "3.0.0",
         "@polaris/client": "workspace:*",
         "@polaris/docs": "workspace:*",
+        "@polaris/feedback": "workspace:*",
         "@polaris/predict": "workspace:*",
         "@polaris/protocol": "workspace:*",
         "@polaris/telemetry": "workspace:*",
