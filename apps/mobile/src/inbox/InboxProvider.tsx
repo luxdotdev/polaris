@@ -3,7 +3,7 @@
  * MX-H) any screen opens from its header badge through `useInbox`.
  */
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { useHomeHosts } from "../home/feed/useHomeHosts.ts";
 import { InboxSheet } from "./InboxSheet.tsx";
 import { inboxOf } from "./model.ts";
@@ -17,7 +17,7 @@ export interface InboxControls {
 
 const InboxContext = createContext<InboxControls | null>(null);
 
-/** Under the NavigationProvider: opening an agent session from the sheet closes it. */
+/** Under the router's root: the sheet closes when the screen in front changes under it. */
 export const InboxProvider = ({ children }: { readonly children: ReactNode }) => {
   const shown = useHomeHosts();
   const inbox = useMemo(() => inboxOf(shown), [shown]);

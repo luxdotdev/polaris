@@ -16,7 +16,7 @@ import type { LinkOutcome } from "../link/linking.ts";
 import { ThemeName, themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
 import { StatePanel } from "./StatePanel.tsx";
-import { BubbleFootnote, ReconnectingLine, useBubbleTreatment } from "./thread.tsx";
+import { BubbleFootnote, AwayLine, useBubbleTreatment } from "./thread.tsx";
 
 const DevStates = Schema.Literals(["pair", "another", "empty", "offline", "review", "thread"]);
 
@@ -83,19 +83,19 @@ const Thread = () => {
   return (
     <ScrollView contentContainerStyle={styles.thread}>
       <Bubble text="Show the next try on the Hosts row too." failed={false} />
-      <BubbleFootnote state={{ kind: "queued", host: "lucas-rpi" }} />
+      <BubbleFootnote state={{ kind: "queued", host: "garden-pi" }} />
       <View style={styles.gap} />
       <Bubble text="And on the widget." failed />
       <BubbleFootnote
         state={{
           kind: "failed",
           message:
-            "Couldn't send: the daemon on lucas-rpi closed the connection while the turn was on its way. Send again once the host is back.",
+            "Couldn't send: the daemon on garden-pi closed the connection while the turn was on its way. Send again once the host is back.",
           onSendAgain: noop,
         }}
       />
       <View style={styles.gap} />
-      <ReconnectingLine host="lucas-rpi" onRetry={noop} />
+      <AwayLine label="garden-pi reconnecting" onRetry={noop} />
     </ScrollView>
   );
 };

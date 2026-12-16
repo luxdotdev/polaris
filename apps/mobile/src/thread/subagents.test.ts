@@ -61,7 +61,7 @@ const replied = snapshot([
 ]);
 
 describe("Subagent rows", () => {
-  test("a Polaris Subagent shows under its Turn in its own Harness, before the receipt", () => {
+  test("a Polaris Subagent shows under its Turn in its own Harness, last", () => {
     const state = fold(
       replied,
       event(
@@ -78,7 +78,6 @@ describe("Subagent rows", () => {
       "prompt",
       "reply",
       "subagent neon working antigravity moon 0",
-      "receipt",
     ]);
     expect(rows.find((row) => row.kind === "subagent")).toMatchObject({
       subagent: { title: "Review a", model: "gemini-4-neon", report: null },

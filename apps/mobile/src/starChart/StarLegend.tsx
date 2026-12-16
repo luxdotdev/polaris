@@ -69,11 +69,11 @@ const useStyles = themedStyles((colours) => ({
   rule: { borderTopWidth: 1, borderTopColor: colours.hairline, paddingTop: 8 },
   item: { flexDirection: "row", alignItems: "center", gap: 5 },
   key: { width: 8, height: 8, borderRadius: 4 },
-  review: { backgroundColor: colours.needsYou },
+  review: { backgroundColor: colours.needsYouText },
   trouble: { backgroundColor: colours.failed },
   strong: { ...caption, color: colours.textDefault },
   subtle: { ...caption, color: colours.textSubtle },
-  faint: { ...caption, color: colours.textFaint, flexShrink: 1 },
+  faint: { ...caption, color: colours.textSubtle, flexShrink: 1 },
   viewAll: { marginLeft: "auto" },
   link: { ...mobileType.footnote, fontWeight: "500", color: colours.textDefault },
 }));

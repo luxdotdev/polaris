@@ -17,7 +17,7 @@ export { segmentColour } from "./glyphs.tsx";
 
 export { type ConstellationWatch, type LeadSession, lastFollowed } from "./feed.ts";
 
-export { useConstellation } from "./useConstellation.ts";
+export { useConstellationWatch as useConstellation } from "./useConstellation.ts";
 
 export { ClaimSheet, type ClaimSheetProps } from "./claim.tsx";
 

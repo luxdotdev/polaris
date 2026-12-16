@@ -5,7 +5,7 @@
 import type { HarnessKind } from "@polaris/protocol";
 import { Data } from "effect";
 import type { HarnessOption, NotReadyHarness } from "./harness.ts";
-import type { HarnessLoad } from "./useHarnessChoice.ts";
+import type { HarnessLoad } from "./selection/index.ts";
 
 export type StartView = Data.TaggedEnum<{
   /** No Workspace on any Host. */

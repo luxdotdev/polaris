@@ -12,14 +12,26 @@ import {
 } from "@polaris/protocol";
 import { Effect, Fiber, Stream } from "effect";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { awayLabel } from "../../home/model/away.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
 import { type AskReply, type AskScope, asks, type FollowSession } from "./asks.ts";
 
 export type { AskEntry } from "./asks.ts";
 
-/** Why the sheet can't send: null when it can. */
-export const askBlocked = (live: LiveHost | null, summary: RiskSummary | null): string | null => {
-  if (live === null) return "The host is offline";
+/** The Host's name and Connection State, as the Review gate reads them; null unlinked. */
+export interface AskHost {
+  readonly name: string;
+  readonly state: ConnectionState;
+}
+
+/** Why the sheet can't send: null when it can. Away, it names the Host's real state (away.ts). */
+export const askBlocked = (
+  live: LiveHost | null,
+  summary: RiskSummary | null,
+  host: AskHost | null
+): string | null => {
+  if (live === null)
+    return (host === null ? null : awayLabel(host.state, host.name)) ?? "The host isn't connected";
 
   if (!live.capabilities.includes("review.ask")) return "This host can’t answer follow-ups yet";
 
@@ -72,7 +84,7 @@ const askOver = (
 export const useAsks = (
   hostId: string,
   live: LiveHost | null,
-  connection: ConnectionState | undefined,
+  host: AskHost | null,
   summary: RiskSummary | null
 ) => {
   // Renders again whenever a question or a followed session moves.
@@ -95,7 +107,7 @@ export const useAsks = (
     return () => stops.forEach((stop) => stop());
   }, [client, scope, sessions]);
 
-  const entries = scope === null ? [] : asks.entries(scope, connection);
+  const entries = scope === null ? [] : asks.entries(scope, host?.state);
 
   const ask = useCallback(
     (findingId: RiskFindingId, question: string) => {
@@ -107,5 +119,5 @@ export const useAsks = (
     [client, summary, scope]
   );
 
-  return { asks: entries, ask, blocked: askBlocked(live, summary) };
+  return { asks: entries, ask, blocked: askBlocked(live, summary, host) };
 };

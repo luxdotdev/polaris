@@ -14,7 +14,7 @@ import type {
 } from "@polaris/protocol";
 import { Option } from "effect";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { type HarnessOption, harnessOptions } from "../newSession/harness.ts";
 import { newSessionId, type PermissionOption } from "../newSession/model.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";

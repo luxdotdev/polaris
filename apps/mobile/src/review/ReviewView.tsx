@@ -44,6 +44,7 @@ import {
 import { Files } from "./ReviewView/Files.tsx";
 import { Findings } from "./ReviewView/Findings.tsx";
 import { Hero } from "./ReviewView/Hero.tsx";
+import { screenPadding } from "./ReviewView/padding.ts";
 import { SeverityPager } from "./ReviewView/Pager.tsx";
 import { usePager } from "./ReviewView/usePager.ts";
 import { WalkthroughSheet } from "./ReviewView/WalkthroughSheet.tsx";
@@ -209,7 +210,7 @@ export const ReviewView = (props: ReviewViewProps) => {
   const read = count === null ? "read" : `read ${count} ${count === 1 ? "file" : "files"}`;
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={[styles.screen, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView behavior="padding" style={[styles.screen, screenPadding(insets)]}>
       <Header props={props} counts={section.counts} />
       <View style={styles.body}>
         <ScrollView
@@ -263,6 +264,7 @@ export const ReviewView = (props: ReviewViewProps) => {
         turnNumber={props.turnNumber}
         criticals={openCriticals(all).length}
         bottomInset={insets.bottom}
+        sideInsets={{ left: insets.left, right: insets.right }}
         notice={props.notice}
         onAccept={accept.accept}
         reply={props.reply}

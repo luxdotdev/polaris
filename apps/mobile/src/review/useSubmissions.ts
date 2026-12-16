@@ -7,7 +7,7 @@ import { dispatchReview } from "./actions.ts";
 import { type SubmissionState, submissionsFor } from "./submissions.ts";
 
 export interface ReviewSubmit {
-  /** Answers why it failed, or null; "The host isn't connected" when there's no connection. */
+  /** Answers why it failed, or null; an away Host names its Connection State. */
   readonly submit: (
     slot: string,
     payload: string,
@@ -18,10 +18,12 @@ export interface ReviewSubmit {
   readonly version: number;
 }
 
-const NOT_CONNECTED = { message: "The host isn't connected" };
-
 /** The Host's slots, shared by every view that submits for it and kept across their remounts. */
-export const useReviewSubmissions = (hostId: string, live: LiveHost | null): ReviewSubmit => {
+export const useReviewSubmissions = (
+  hostId: string,
+  live: LiveHost | null,
+  away: string | null = null
+): ReviewSubmit => {
   const submissions = submissionsFor(hostId);
   const version = useSyncExternalStore(submissions.subscribe, submissions.version);
 
@@ -29,9 +31,11 @@ export const useReviewSubmissions = (hostId: string, live: LiveHost | null): Rev
     (slot, payload, build) =>
       // Without a connection the slot still records why, so the failure shows where its slot is read.
       submissions.submit(slot, payload, build, (command, id) =>
-        live === null ? Effect.fail(NOT_CONNECTED) : dispatchReview(live.client, command, id)
+        live === null
+          ? Effect.fail({ message: away ?? "The host isn't connected" })
+          : dispatchReview(live.client, command, id)
       ),
-    [live, submissions]
+    [live, submissions, away]
   );
 
   return { submit, state: submissions.state, version };

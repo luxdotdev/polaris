@@ -86,14 +86,14 @@ export interface HostTelemetryRow {
 }
 
 const telemetryOf = (status: HostStatus, read: HostTelemetry | undefined): HostTelemetry => {
-  if (status.state !== "connected") return { kind: "offline" };
+  if (status.state !== "connected") return { kind: "away", state: status.state };
 
   if (!status.capabilities.includes(PRODUCT_TELEMETRY_CAPABILITY)) return { kind: "unsupported" };
 
   return read ?? { kind: "loading" };
 };
 
-/** The owner's Hosts' rows; offline and older Hosts say so, the rest as the setting's read found them. */
+/** The owner's Hosts' rows; away and older Hosts say so, the rest as the setting's read found them. */
 export const hostRowsOf = (
   hosts: ReadonlyArray<TelemetryHost>,
   statuses: HostStatuses

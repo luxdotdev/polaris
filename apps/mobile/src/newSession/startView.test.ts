@@ -3,7 +3,7 @@ import { Match } from "effect";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import type { HarnessOption, NotReadyHarness } from "./harness.ts";
 import { chosenOf, type StartInput, StartView, startViewOf } from "./startView.ts";
-import type { HarnessLoad } from "./useHarnessChoice.ts";
+import type { HarnessLoad } from "./selection/index.ts";
 
 const OLD_HOST: ReadonlyArray<NotReadyHarness> = [
   { kind: "codex", reason: "Codex · not installed", remedy: "Install it", docsUrl: null },

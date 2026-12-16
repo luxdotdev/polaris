@@ -3,6 +3,7 @@
  * Group: the summary ("2 need you · 3 working") and Home's top three agent sessions.
  */
 import { Match } from "effect";
+import { awayLabel } from "../home/model/away.ts";
 import type { Home, HomeRow, SessionRow } from "../home/model/home.ts";
 import { HOME_LINK, sessionLink } from "./links.ts";
 
@@ -82,7 +83,7 @@ const widgetRow = (row: SessionRow, needsYou: boolean): WidgetRow => {
 const sessionsOf = (rows: ReadonlyArray<HomeRow>) =>
   rows.filter((row): row is SessionRow => row.kind === "session");
 
-const summaryOf = (home: Home, stale: boolean): ReadonlyArray<SummaryPart> => {
+const summaryOf = (home: Home, warning: string | null): ReadonlyArray<SummaryPart> => {
   const parts: Array<SummaryPart> = [];
 
   if (home.needsYou > 0) parts.push({ text: `${home.needsYou} need you`, tone: "needs-you" });
@@ -95,7 +96,7 @@ const summaryOf = (home: Home, stale: boolean): ReadonlyArray<SummaryPart> => {
       tone: "subtle",
     });
 
-  if (stale && home.attention !== null) parts.push({ text: home.attention, tone: "faint" });
+  if (warning !== null) parts.push({ text: warning, tone: "faint" });
 
   return parts;
 };
@@ -113,17 +114,26 @@ export const widgetSnapshot = (home: Home, connectedHosts: number): WidgetSnapsh
   const stale = home.hostCount > 0 && connectedHosts === 0;
   const { needsYou, working, recent } = home.sections;
 
-  const rows = [
-    ...needsYou.map((row) => widgetRow(row, true)),
-    ...sessionsOf(working).map((row) => widgetRow(row, false)),
-    ...sessionsOf(recent).map((row) => widgetRow(row, false)),
+  const shown = [
+    ...needsYou.map((row) => [row, true] as const),
+    ...sessionsOf(working).map((row) => [row, false] as const),
+    ...sessionsOf(recent).map((row) => [row, false] as const),
   ].slice(0, WIDGET_ROWS);
+
+  const rows = shown.map(([row, isNeedsYou]) => widgetRow(row, isNeedsYou));
+  // Other Hosts may be away but supply none of the visible rows.
+  const away = shown.flatMap(([row]) => (row.stale ? [row] : []));
+  const [first] = away;
+  let warning = stale || first !== undefined ? home.attention : null;
+
+  if (first !== undefined && away.every((row) => row.hostId === first.hostId))
+    warning = awayLabel(first.connection, first.hostName);
 
   return {
     version: WIDGET_SNAPSHOT_VERSION,
     needsYou: home.needsYou,
     working: home.working,
-    summary: summaryOf(home, stale),
+    summary: summaryOf(home, warning),
     rows,
     empty: rows.length === 0 ? emptyOf(home) : null,
     stale,

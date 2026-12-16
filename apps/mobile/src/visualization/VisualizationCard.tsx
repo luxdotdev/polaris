@@ -8,7 +8,7 @@ import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Celestial } from "../celestial";
-import { InstrumentSheet, SheetHeader } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../sheet/index.tsx";
 import { maxHeight } from "../sheet/detents.ts";
 import type { CelestialBody, HarnessKind } from "@polaris/protocol";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
@@ -33,11 +33,11 @@ const heights = new Map<string, number>();
 const useStyles = themedStyles((colours) => makeStyles(colours));
 
 /** The 14pt pixel three-bar glyph. */
-const Glyph = ({ faded = false }: { readonly faded?: boolean }) => {
+const Glyph = () => {
   const styles = useStyles();
 
   return (
-    <View style={[styles.glyph, faded ? styles.glyphFaded : null]}>
+    <View style={styles.glyph}>
       {[6, 14, 10].map((height) => (
         <View key={height} style={[styles.bar, { height }]} />
       ))}
@@ -113,7 +113,7 @@ const ExpandedSheet = ({
     Math.max(insets.bottom, 16);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={["large"]}>
+    <FormSheet open={open} onClose={onClose} detents={["large"]}>
       <SheetHeader
         title={visualization.title}
         mark={<Glyph />}
@@ -134,7 +134,7 @@ const ExpandedSheet = ({
           />
         ) : null}
       </View>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -182,7 +182,7 @@ const Revised = ({
       accessibilityRole="button"
       accessibilityState={{ expanded: open }}
     >
-      <Glyph faded />
+      <Glyph />
       <Text
         style={styles.revisedTitle}
         numberOfLines={1}
@@ -356,7 +356,6 @@ const makeStyles = (colours: MobileColours) =>
     title: { ...mobileType.subhead, fontWeight: "500", color: colours.textStrong, flex: 1 },
     expandGlyph: { ...mobileType.subhead, color: colours.textSubtle },
     glyph: { width: 14, height: 14, flexDirection: "row", alignItems: "flex-end", gap: 2 },
-    glyphFaded: { opacity: 0.6 },
     bar: { width: 3, backgroundColor: colours.textSubtle },
     revised: { backgroundColor: "transparent", borderBottomWidth: 0, marginBottom: 8 },
     revisedTitle: { ...mobileType.subhead, color: colours.textSubtle, flex: 1 },

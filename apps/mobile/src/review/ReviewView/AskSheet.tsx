@@ -10,7 +10,7 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { Markdown } from "../../markdown/index.ts";
 import { haptics } from "../../motion/index.ts";
-import { InstrumentSheet, SheetHeader, StatusFooter } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader, StatusFooter } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../../theme/textScale.ts";
 import { findingMeta, VERDICT_REASONS } from "../copy.ts";
@@ -54,7 +54,13 @@ const Up = ({ colour }: { readonly colour: string }) => (
   </Svg>
 );
 
-const Reply = ({ answer }: { readonly answer: Answer }) => {
+const Reply = ({
+  answer,
+  blocked,
+}: {
+  readonly answer: Answer;
+  readonly blocked: string | null;
+}) => {
   const styles = useStyles();
 
   if (answer.kind === "answered") return <Markdown text={answer.text} />;
@@ -62,7 +68,7 @@ const Reply = ({ answer }: { readonly answer: Answer }) => {
   if (answer.kind === "away")
     return (
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.step}>
-        The host is away. The answer shows when it’s back.
+        {blocked === null ? "" : `${blocked}. `}The answer shows when the host is back.
       </Text>
     );
 
@@ -83,7 +89,13 @@ const Reply = ({ answer }: { readonly answer: Answer }) => {
   );
 };
 
-const Exchange = ({ ask }: { readonly ask: AskEntry }) => {
+const Exchange = ({
+  ask,
+  blocked,
+}: {
+  readonly ask: AskEntry;
+  readonly blocked: string | null;
+}) => {
   const styles = useStyles();
 
   return (
@@ -99,7 +111,7 @@ const Exchange = ({ ask }: { readonly ask: AskEntry }) => {
         <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.kicker}>
           REVIEWER
         </Text>
-        <Reply answer={ask.answer} />
+        <Reply answer={ask.answer} blocked={blocked} />
       </View>
     </View>
   );
@@ -181,7 +193,7 @@ const Composer = (props: AskSheetProps & { readonly finding: RiskFinding }) => {
           value={text}
           onChangeText={setText}
           placeholder={props.blocked ?? "Ask about this finding"}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           returnKeyType="send"
           onSubmitEditing={send}
         />
@@ -206,7 +218,7 @@ export const AskSheet = (props: AskSheetProps) => {
   const { finding } = props;
 
   return (
-    <InstrumentSheet open={finding !== null} onClose={props.onClose} detents={["large"]}>
+    <FormSheet open={finding !== null} onClose={props.onClose} detents={["large"]}>
       <SheetHeader
         title="Ask the reviewer"
         subtitle={props.caption}
@@ -219,14 +231,14 @@ export const AskSheet = (props: AskSheetProps) => {
       />
       {finding === null ? null : <FindingWell finding={finding} />}
       {props.asks.map((ask) => (
-        <Exchange key={ask.id} ask={ask} />
+        <Exchange key={ask.id} ask={ask} blocked={props.blocked} />
       ))}
       {finding === null ? null : (
         <StatusFooter>
           <Composer {...props} finding={finding} />
         </StatusFooter>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -253,7 +265,7 @@ const useStyles = themedStyles((colours) => ({
   findingRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   findingTitle: { ...mobileType.label, lineHeight: 20, flex: 1, color: colours.textStrong },
   meta: { ...mobileType.index, fontSize: 11, color: colours.textSubtle },
-  place: { ...mobileType.index, lineHeight: 17, paddingLeft: 16, color: colours.textFaint },
+  place: { ...mobileType.index, lineHeight: 17, paddingLeft: 16, color: colours.textSubtle },
   exchange: { gap: 14, paddingTop: 4 },
   questionRow: { flexDirection: "row", justifyContent: "flex-end" },
   bubble: {
@@ -280,7 +292,7 @@ const useStyles = themedStyles((colours) => ({
   },
   thinking: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colours.textSubtle },
-  step: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textFaint },
+  step: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textSubtle },
   failed: { ...mobileType.subhead, color: colours.failedText },
   composer: { flex: 1, gap: 10 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

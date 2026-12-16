@@ -106,7 +106,7 @@ const makeStyles = (colours: MobileColours) =>
       color: colours.textStrong,
       flex: 1,
     },
-    findingWhere: { ...mobileType.index, color: colours.textFaint },
+    findingWhere: { ...mobileType.index, color: colours.textSubtle },
     noTurns: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 12 },
-    older: { ...mobileType.footnote, color: colours.textFaint, textAlign: "center", padding: 12 },
+    older: { ...mobileType.footnote, color: colours.textSubtle, textAlign: "center", padding: 12 },
   }) as const;

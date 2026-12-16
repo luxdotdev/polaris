@@ -57,8 +57,28 @@ them. An approval whose command runs past four lines is answered in the agent se
 inline. `scripts/home.daemon.slow.test.ts` approves, denies and answers against a real Daemon.
 `src/hosts/` is Paper M7: each Host's Connection State and route, read only.
 
-The shell is `src/App.tsx` with `src/app/` (navigation, tab bar, back bar). `src/app/routes.tsx`
-holds the routes for the thread, Review, New agent session and Link screens.
+## Navigation
+
+Expo Router (ADR 0145): `src/app/` holds only route files, and every file there is a route.
+
+- **Routes.** `_layout.tsx` is a native stack inside the shell (`src/App.tsx`: the providers, the
+  sheets, `DuoShell`, the Link-first gate of a release build). Its first screen is `(tabs)`, the
+  system tab bar (`NativeTabs`): Sessions, Review and Settings, each its own stack under a large
+  title (`src/navigation/TabStack.tsx`), with Hosts on the Settings tab's stack so the tab bar
+  stays. The thread, New agent session, the constellation, a Turn's review, Link and Product
+  telemetry are pushed over the tabs and keep their own headers for now. Sessions has the system's
+  search and the New agent session button in its header.
+- **The adapter.** Screens still push a `Route` (`src/navigation/route.ts`). `href.ts` turns a
+  Route into its path and the router's focused segments back into the Route on top, which
+  `useNavigation` (`navigation.ts`) hands to `DuoShell` and the inbox. Both are pure and tested.
+- **Moves.** `moves.ts` holds what the app does with the router (open a link's route over
+  Sessions, Hosts over Settings, a late callback only while its screen is in front) over a small
+  port. Its tests (`moves.test.ts`) run it over Expo Router's own resolver and stack reducer, with
+  the route tree read from the files in `src/app` (`router.testing.ts`).
+- **Links.** `src/app/+native-intent.ts` maps the widgets' links (`intent.ts`); a notification's
+  tap goes through `usePushLinks`. Both land on Sessions with the route on top.
+- **Entry.** `index.ts` registers the router's root, or a development preview root.
+- `-polarisDevRoute hosts|review|settings|telemetry` opens a development build there.
 
 ## Long-press menus
 
@@ -70,21 +90,25 @@ that lifts the row as its preview, and the pasteboard for the Copy items. It is 
 rebuild the development client (`bun run --cwd apps/mobile ios`); a build without it draws the
 rows with no menu.
 
-## New agent session (MX-AO)
+## New agent session (MR-4a–4d)
 
-`src/newSession/` is New: a blank thread (`NewSessionScreen`, the `newSession` route) headed "New
-session" over the horizon, whose first send creates the session. It reads Home's followed feeds
+`src/newSession/` is New (`NewSessionScreen`, the `newSession` route): the Desktop App's New session
+page over the horizon, whose first send creates the session. The kicker, "What should happen next?"
+and "Runs on {Host} in {path}, in place." (each part opens the workspace sheet, recent workspaces
+first), the composer with the Harness · Model chip and the permission-mode chip, then up to three
+Harness cards, side by side in a wide column and compact rows in a narrow one. Keyboard up, the
+heading, cards and horizon give way to a compact title (MR-4c). It reads Home's followed feeds
 (`useFollowedHosts`) and calls the Host's `DaemonRpcs` through its `HostConnection`, following the
 Desktop App's new-session rules: the last used workspace with its Host, the most recently used ready
 Harness and that Harness's last Model, the Models' shortlist, in place unless New worktree is on (a
-branch from the prompt and the session's id). The composer's place line opens the workspace sheet
-(MX-AQ: workspaces by Host, Connection State and round trip, New worktree); the model chip opens the
-composer's model sheet. With no Harness ready the setup panel takes the sky (MX-AR). Drafts stay on
+branch from the prompt and the session's id). The workspace sheet (MX-AQ) lists recent workspaces,
+then workspaces by Host with Connection State and round trip, then New worktree; the model chip opens
+the composer's model sheet, and the permission chip its own sheet of modes. With no Harness ready the setup panel takes the sky (MX-AR). Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`
 where the Host announces `session.plan-mode`, and sends `supervised` where it doesn't
 (`permissionModeFor`, ENG-466). `scripts/newSession.test.ts` starts a real session on a test Daemon
-through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as>` (with `-polarisDevTheme`, and
+through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (with `-polarisDevTheme`, and
 `-polarisDevSlowRise 10` to slow the rise) opens the states from fixtures in a development build.
 
 ## Attach and the mic
@@ -129,7 +153,7 @@ devDependency, its config plugin only) adds to the Xcode project at prebuild.
   lists a needs you push newer than the snapshot's `writtenAt` until the app writes again.
   `refreshWidgets()` in `src/widgets/WidgetSync.ts` reloads them from JavaScript after a wake.
 - **Links.** `polaris://home` opens Home; `polaris://session/<hostId>/<sessionId>` opens the
-  agent session (`src/widgets/links.ts`, handled by `useWidgetLinks`). W2's rows each link to
+  agent session (`src/widgets/links.ts`, handled by `src/app/+native-intent.ts`). W2's rows each link to
   their agent session, the rest of the widget to Home; W1 opens Home.
 - **Checks.** `scripts/widgets.swift.slow.test.ts` compiles `Snapshot.swift` with `swiftc` and feeds
   it the app's real snapshot, so the Swift reader, its merge of pushes, its ages and its links
@@ -213,7 +237,7 @@ call's output and finds the earlier ones a later call `replaces` (they collapse 
 
 A frame nested in the fragment (even inside a closed shadow root) loads `about:srcdoc`, which the
 policy refuses, so the card stops. `live.ts` caps live WebViews at three, the ones nearest the
-screen; the others keep their height without a WebView. Expand opens an `InstrumentSheet` (RN's
+screen; the others keep their height without a WebView. Expand opens a `FormSheet` (RN's
 `Modal` doesn't present here) with the frame at `mode: expanded`; the inline frame unmounts while
 it is open and reads the saved state when it closes.
 
@@ -254,29 +278,49 @@ Home opens Review (the `review` route) from a session row that reads "Ready to r
 
 ## iPhone Duo
 
-`modules/polaris-hinge` is a Swift Expo module over iOS 27.1's hinge API. It adds a
-`UIHingeInteraction` to the key window (status and angle) and reads the window's `division`
-reserved regions (the 40pt fold). It reports both as JSON, and `src/duo/posture.ts` parses that
-into a posture:
+The Duo is laid out from the window's metrics, not its hinge (ADR 0146). `modules/polaris-hinge`
+is a Swift Expo view (`PolarisLayoutMetricsView`, adapted from T3 Code) that `DuoShell` stretches
+over the window: on every layout, safe-area and trait change it reports the window's size,
+horizontal size class, safe area, vertical bar edge and its `division` and `occlusion` reserved
+regions (the 40pt fold), and whether the device has a hinge (sticky; 0.25 s of silence means none).
+The first screen waits for the first report, at most 1 s. `src/duo/posture.ts` turns it into a
+posture, with `expo-hinge`'s status only to tell a half fold:
 
-- **Folded:** a closed hinge, no division, or before iOS 27.1. The iPhone app is unchanged.
-- **Unfolded:** two halves either side of the division.
-- **Half-folded:** partly open over a horizontal fold, a top half and a bottom half.
+- **Two panes (unfolded):** a regular-width window with at least 600pt of usable width. The first
+  pane ends at the fold; unfolded in portrait the Duo reports no fold, so the halves meet in the
+  middle. Any window that wide gets them, a Duo with a silent hinge included.
+- **Half-folded:** `partiallyOpen` over a lying fold: a top half and a bottom half.
+- **Single:** anything else, such as the compact cover display. The iPhone app is unchanged.
+
+A window with a hinge turns with the device (`src/duo/orientation.ts` unlocks
+`expo-screen-orientation`); every other iPhone stays portrait. Each pane gets the safe-area insets of
+the window edges it touches, and the thread reads them from context (`PaneSafeArea`), so landscape
+keeps it clear of the side bar.
 
 `DuoShell` (`src/duo/`) keeps the screen on top mounted in one place and only moves it, so
 folding never navigates and the focus stays put. `arrangement.ts` decides what it draws:
 
-- **D6:** an unfolded thread. The second half (`ContextPane`) follows the step, file or finding
-  tapped in the first half, through the thread's optional `onFocus`/`focusedKey`. It reads the
-  Turn's diff and the Risk Summary already on the Host, and never starts a review.
-- **D9:** an unfolded constellation. The graph (`graph.ts`) spans both halves with no node on the
-  division, and the lead sheet sits across the foot.
+- **Output (MR-3a–3c):** an unfolded thread. The second pane is the thread's Output
+  (`src/constellation/output/`): tabs Constellation · Changes · Review, Constellation only for a
+  Lead, Navigator or worker (`subject.ts`), side by side in a wide window and stacked under the
+  thread in a tall one. The Constellation tab ports the Desktop App's (header, strip, rows, loops,
+  gates, the claim inline with Accept and Send back through the verdict outbox); a worker's opens
+  on its own Task with "led by {lead}" back to the Lead. Changes is `ContextPane`, which follows
+  the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review opens the
+  session's review. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
+- Any other screen unfolded keeps the first pane (`aside`), the constellation included.
 - **D7:** a half-folded thread is the laptop. `composerSlot` keeps the chips and composer below
   the fold.
 - **D8:** half-folded Home is the monitor: sky, time and stars above the fold, and needs you as
   56pt targets below it, dimmed from 22:00 to 6:00. "Reply…" opens that session as the laptop.
 
-`__DEV__` builds log each report as `POLARIS_POSTURE {json}`.
+`__DEV__` builds log each report as `POLARIS_POSTURE {"posture":…,"metrics":…,"hinge":…}`.
+`-polarisDevPosture unfolded|halfFolded` fakes the metrics and hinge on a simulator without them; the
+iPhone Duo simulator (Xcode 27.1+) reports the real ones, and agent-device poses it without the
+Simulator app: `agent-device fold closed|half-open|open` and `agent-device orientation
+portrait|landscape-left|landscape-right` (unfolded, `portrait` is the wide window and
+`landscape-left` the tall one). A debug build has no development client; point it at your Metro
+with `xcrun simctl spawn <udid> defaults write dev.lux.polaris.mobile RCT_jsLocation 127.0.0.1:<port>`.
 
 ## Push
 

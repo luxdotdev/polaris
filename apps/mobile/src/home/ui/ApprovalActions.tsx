@@ -93,7 +93,12 @@ const Button = ({
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.button, fill, pressed ? styles.pressed : null]}
+      style={({ pressed }) => [
+        styles.button,
+        fill,
+        disabled && styles.waiting,
+        pressed ? styles.pressed : null,
+      ]}
     >
       <Text
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -132,7 +137,7 @@ const Permission = (props: ApprovalActionsProps) => {
       {detail?.tooLong === true ? (
         <Button label="Review it in the agent session" disabled={false} onPress={onOpen} />
       ) : (
-        <View style={[styles.buttons, styles.wrap, live ? null : styles.waiting]}>
+        <View style={[styles.buttons, styles.wrap]}>
           <Button
             label="Approve"
             kind="filled"
@@ -182,7 +187,7 @@ const ReplyField = ({
       value={text}
       onChangeText={setText}
       placeholder="Reply…"
-      placeholderTextColor={colours.textFaint}
+      placeholderTextColor={colours.textSubtle}
       returnKeyType="send"
       onSubmitEditing={() => {
         if (text.trim() === "") onCancel();
@@ -221,7 +226,7 @@ const Question = (props: ApprovalActionsProps) => {
           }}
         />
       ) : (
-        <View style={[styles.buttons, styles.wrap, live ? null : styles.waiting]}>
+        <View style={[styles.buttons, styles.wrap]}>
           {(quick?.choices ?? []).map((choice, index) => (
             <Button
               key={choice}
@@ -348,7 +353,7 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     borderWidth: 1,
   },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
+  pressed: { transform: [{ scale: 0.97 }] },
   label: {
     fontFamily: mobileFont.sans,
     fontSize: 14,

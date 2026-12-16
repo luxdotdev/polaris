@@ -140,5 +140,5 @@ const useStyles = themedStyles((colours) => ({
   },
   walkthroughText: { ...mobileType.subhead, flex: 1, color: colours.textDefault },
   quiet: { color: colours.textSubtle },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
 }));

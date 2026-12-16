@@ -59,46 +59,13 @@ export const NotReadyPanel = ({
       {harnesses.map((harness) => (
         <HarnessWell key={harness.kind} harness={harness} />
       ))}
-      <CheckAgain onPress={onCheckAgain} />
-    </View>
-  );
-};
-
-const CheckAgain = ({ onPress }: { readonly onPress: () => void }) => {
-  const styles = useStyles();
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.checkAgain, pressed ? styles.pressed : null]}
-    >
-      <Text style={styles.checkLabel}>Check again</Text>
-    </Pressable>
-  );
-};
-
-/** The Host couldn't be asked for its Harnesses (18-3): what went wrong and Check again. */
-export const CheckFailedPanel = ({
-  hostName,
-  message,
-  onCheckAgain,
-}: {
-  readonly hostName: string;
-  readonly message: string;
-  readonly onCheckAgain: () => void;
-}) => {
-  const styles = useStyles();
-
-  return (
-    <View style={styles.panel}>
-      <SectionHeader numberOfLines={2}>Couldn't check harnesses on {hostName}</SectionHeader>
-      <View style={styles.well}>
-        <Text style={[styles.reason, styles.text]} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          {message}
-        </Text>
-      </View>
-      <CheckAgain onPress={onCheckAgain} />
+      <Pressable
+        accessibilityRole="button"
+        onPress={onCheckAgain}
+        style={({ pressed }) => [styles.checkAgain, pressed ? styles.pressed : null]}
+      >
+        <Text style={styles.checkLabel}>Check again</Text>
+      </Pressable>
     </View>
   );
 };
@@ -137,6 +104,6 @@ const useStyles = themedStyles((colours) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   checkLabel: { ...mobileType.heading, fontWeight: "500", color: colours.textStrong },
 }));

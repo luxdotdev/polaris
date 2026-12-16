@@ -5,8 +5,9 @@
 import { FRAME_TOKEN_THEMES, type HostMessage } from "@polaris/visualization";
 import type { ThemeName } from "../theme/index.ts";
 
-/** Both phone themes are dark. */
-export const FRAME_SCHEME = "dark";
+/** The frame's color-scheme for the app's theme. */
+export const frameScheme = (theme: ThemeName): "light" | "dark" =>
+  theme === "light" ? "light" : "dark";
 
 /** The kit's tokens for the app's theme, from V9's table (DESIGN.md, Visualizations → the kit). */
 export const frameTokens = (theme: ThemeName) => FRAME_TOKEN_THEMES[theme];
@@ -62,3 +63,49 @@ export const LOCKDOWN_SCRIPT = `(function () {
   });
   try { Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: false }); } catch (error) {}
 })();true;`;
+
+/**
+ * Which theme the frame shows, and when the app must send it: a document embeds one theme, and a
+ * `pv:theme` sent while it loads may land before the kit listens or not at all, so a load that
+ * injected any theme ends by sending the current one.
+ */
+export const frameThemeSync = (embedded: ThemeName) => {
+  let shown = embedded;
+  let loading = true;
+  let injected = false;
+
+  const send = (theme: ThemeName): ThemeName | null => {
+    if (theme === shown) return null;
+    shown = theme;
+
+    return theme;
+  };
+
+  return {
+    /** The document (again, after a reload) started loading with its embedded theme. */
+    reloading: () => {
+      shown = embedded;
+      loading = true;
+      injected = false;
+    },
+    /** The app's theme changed: the theme to send now, or null when the frame already shows it. */
+    changed: (theme: ThemeName): ThemeName | null => {
+      const next = send(theme);
+
+      if (loading && next !== null) injected = true;
+
+      return next;
+    },
+    /** The document finished loading: the theme to send when the frame may not show the app's. */
+    loaded: (theme: ThemeName): ThemeName | null => {
+      loading = false;
+
+      if (!injected) return send(theme);
+
+      injected = false;
+      shown = theme;
+
+      return theme;
+    },
+  };
+};

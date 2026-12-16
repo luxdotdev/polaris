@@ -10,10 +10,9 @@ import {
   SessionId,
   SessionStreamItem,
   TurnItem,
-  TaskProjection,
 } from "@polaris/protocol";
-import { type Ask, createLatest, feedEnd, type FeedState, feedValue } from "@polaris/view-state";
-import { Effect, Fiber, Match, Option, Stream } from "effect";
+import { type Ask, feedEnd, type FeedState, feedValue } from "@polaris/view-state";
+import { Effect, Fiber, Option, Stream } from "effect";
 import {
   type ConstellationWatch,
   type FeedInput,
@@ -23,36 +22,18 @@ import {
   watchStart,
   watchStep,
 } from "./feed.ts";
-import type { ConstellationSource } from "./model.ts";
+import { type FeedAction, initialFeed, reduceFeed } from "./feed/index.ts";
 
 /** Events arrive in bursts (a claim, then its digest): one re-read per burst. */
 const REFRESH_MS = 150;
 
-const withLiveness = (
-  source: ConstellationSource,
-  attemptId: string,
-  patch: Partial<Pick<TaskProjection, "liveness" | "branchFetched">>
-): ConstellationSource => ({
-  ...source,
-  projections: source.projections.map((p) =>
-    p.latestAttemptId === attemptId
-      ? new TaskProjection({
-          taskId: p.taskId,
-          state: p.state,
-          latestAttemptId: p.latestAttemptId,
-          blockedBy: p.blockedBy,
-          children: p.children,
-          gatePromoted: p.gatePromoted,
-          stale: p.stale,
-          branchFetched: patch.branchFetched ?? p.branchFetched,
-          liveness: patch.liveness === undefined ? p.liveness : patch.liveness,
-        })
-      : p
-  ),
-});
+const RETRY_MS = 1000;
+
+const MAX_RETRY_MS = 30_000;
 
 const readStatus = (client: DaemonClient, constellationId: ConstellationId) =>
   client["constellation.status"]({ constellationId, json: true }).pipe(
+    Effect.timeout("10 seconds"),
     Effect.map((result) =>
       result.constellation == null
         ? null
@@ -94,77 +75,88 @@ export type WatchStep = (
 
 export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchStep) => {
   const id = ConstellationId.make(ask.input.constellationId);
-  const leads = createLatest<"lead">();
+  let state = initialFeed;
   let open = true;
-  let source: ConstellationSource | null = null;
-  let lead: LeadSession | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let retryMs = RETRY_MS;
 
   const set = (next: (feed: FeedState<Followed, string>) => FeedState<Followed, string>) => {
     if (open) step(ask, next);
   };
 
-  const publish = () => {
-    const current = source;
+  const dispatch = (action: FeedAction) => {
+    const previous = state;
+    state = reduceFeed(state, action);
+    const { source, lead, ledger } = state;
 
-    if (current !== null) set((f) => feedValue(f, { source: current, lead }));
+    if (
+      source !== null &&
+      (previous.source !== source ||
+        previous.lead !== lead ||
+        previous.ledger.digests !== ledger.digests)
+    ) {
+      set((f) => feedValue(f, { source, lead, ledger, asOf: null }));
+    }
   };
 
-  const refresh = () => {
-    if (timer !== null) return;
+  const schedule = (delay: number) => {
     timer = setTimeout(() => {
       timer = null;
-      void Effect.runPromise(Effect.orElseSucceed(readStatus(client, id), () => null)).then(
-        (next) => {
-          if (next === null || !open) return;
-          source = next;
-          publish();
-          // Only the newest read's lead lands; a slow older one is dropped.
-          void leads
-            .run("lead", () => Effect.runPromise(leadOf(client, next.constellation.leadSessionId)))
-            .then((l) => {
-              if (Option.isNone(l)) return;
-              lead = l.value;
-              publish();
-            });
-        }
+      void refresh();
+    }, delay);
+  };
+
+  const refresh = async () => {
+    while (open && state.dirty) {
+      dispatch({ kind: "start" });
+
+      const source = await Effect.runPromise(
+        Effect.orElseSucceed(readStatus(client, id), () => null)
       );
-    }, REFRESH_MS);
+
+      if (!open) return;
+      const before = state.leadRequest;
+      dispatch({ kind: "status", source });
+
+      if (source === null) {
+        schedule(retryMs);
+        retryMs = Math.min(MAX_RETRY_MS, retryMs * 2);
+
+        return;
+      }
+
+      retryMs = RETRY_MS;
+      const { leadRequest: request } = state;
+
+      if (request !== before) {
+        void Effect.runPromise(leadOf(client, source.constellation.leadSessionId)).then((lead) => {
+          if (open) dispatch({ kind: "lead", request, lead });
+        });
+      }
+    }
   };
 
   const onItem = (item: ConstellationStreamItem) =>
-    Effect.sync(() =>
-      Match.value(item).pipe(
-        Match.tag("Snapshot", (s) => {
-          source = { constellation: s.constellation, projections: s.projections };
-          publish();
-          refresh();
-        }),
-        Match.tag("Event", () => refresh()),
-        Match.tag("LivenessChanged", ({ attemptId, liveness }) => {
-          if (source === null) return;
-          source = withLiveness(source, attemptId, { liveness });
-          publish();
-        }),
-        Match.tag("BranchFetched", ({ attemptId, branchFetched }) => {
-          if (source === null) return;
-          source = withLiveness(source, attemptId, { branchFetched });
-          publish();
-        }),
-        Match.tag("Synchronized", () => undefined),
-        Match.exhaustive
-      )
-    );
+    Effect.sync(() => {
+      dispatch({ kind: "item", item });
+
+      if (state.dirty && state.read === null && timer === null) {
+        schedule(REFRESH_MS);
+      }
+    });
 
   const fiber = Effect.runFork(
     client["constellation.subscribe"]({ constellationId: id, afterSequence: null }).pipe(
       Stream.runForEach(onItem),
       Effect.catchTag("ConstellationRejected", (error) =>
-        Effect.sync(() =>
+        Effect.sync(() => {
           set((f) =>
             feedEnd(f, error.findings[0]?.message ?? "This constellation isn't on the host")
-          )
-        )
+          );
+          open = false;
+
+          if (timer !== null) clearTimeout(timer);
+        })
       ),
       // A lost connection ends the stream; the next one resubscribes.
       Effect.ignore
@@ -173,7 +165,6 @@ export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchSte
 
   return () => {
     open = false;
-    leads.clear();
 
     if (timer !== null) clearTimeout(timer);
     void Effect.runPromise(Fiber.interrupt(fiber));
@@ -181,8 +172,8 @@ export const follow = (client: DaemonClient, ask: Ask<FeedInput>, step: WatchSte
 };
 
 /** One watch's state outside React, so a subscription opens and steps it by its own ask. */
-export const watchStore = (constellationId: string) => {
-  let watch = watchStart({ constellationId, epoch: 0 });
+export const watchStore = (constellationId: string, hostId = "") => {
+  let watch = watchStart({ hostId, constellationId, epoch: 0 });
   const listeners = new Set<() => void>();
 
   const put = (next: ConstellationWatch) => {
@@ -204,6 +195,13 @@ export const watchStore = (constellationId: string) => {
 
       return watch.ask;
     },
+    lost: (ask: Ask<FeedInput>, asOf: string | null) =>
+      put(
+        watchStep(watch, ask, (feed) => ({
+          ...feed,
+          value: Option.map(feed.value, (value) => ({ ...value, asOf: value.asOf ?? asOf })),
+        }))
+      ),
     step: ((ask, next) => put(watchStep(watch, ask, next))) satisfies WatchStep,
   };
 };

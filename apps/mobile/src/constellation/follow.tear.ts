@@ -73,7 +73,7 @@ const subscribe = (app: App, overlap = false) => {
   } else app.close?.();
   app.subscription += 1;
   app.heard = false;
-  const ask = app.store.open({ constellationId: app.opened, epoch: app.epoch });
+  const ask = app.store.open({ hostId: "mac", constellationId: app.opened, epoch: app.epoch });
 
   app.close = follow(app.host.client, ask, app.store.step);
 };

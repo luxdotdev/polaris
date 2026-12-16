@@ -18,7 +18,7 @@ import {
   turnReadOf,
 } from "./queue.ts";
 
-const row = (accepted: boolean): SessionRow => ({
+const row = (accepted: boolean, connection: ConnectionState): SessionRow => ({
   kind: "session",
   key: "Mac Studio/s-1",
   hostId: "Mac Studio",
@@ -28,7 +28,8 @@ const row = (accepted: boolean): SessionRow => ({
   approval: null,
   replyPreview: null,
   since: 1,
-  stale: false,
+  stale: connection !== "connected",
+  connection,
 });
 
 const read: QueueTurn = {
@@ -77,7 +78,7 @@ const CONNECTED_NOTES = {
 } satisfies Readonly<Record<keyof typeof FEEDS, string | null>>;
 
 const itemOf = (feed: keyof typeof FEEDS, connection: ConnectionState, accepted = false) =>
-  queueItem(row(accepted), null, turnReadOf(FEEDS[feed], connection));
+  queueItem(row(accepted, connection), null, turnReadOf(FEEDS[feed], connection));
 
 describe("a queue row's read (19-4)", () => {
   test("a row is listed exactly unless a connected read found no ended Turn", () => {
@@ -99,14 +100,19 @@ describe("a queue row's read (19-4)", () => {
     });
   });
 
-  test("each read says exactly its own note, and any Host not connected reads host away", () => {
+  test("each read says exactly its own note, including the Host’s Connection State", () => {
     forEveryCombination({ feed: FEED_NAMES, connection: CONNECTIONS }, ({ feed, connection }) => {
       const note = riskNote(itemOf(feed, connection));
 
       expect({ feed, connection, note }).toEqual({
         feed,
         connection,
-        note: connection === "connected" ? CONNECTED_NOTES[feed] : "host away",
+        note: {
+          connected: CONNECTED_NOTES[feed],
+          reconnecting: "Host reconnecting",
+          "needs-attention": "Host needs attention",
+          offline: "Host offline",
+        }[connection],
       });
     });
   });

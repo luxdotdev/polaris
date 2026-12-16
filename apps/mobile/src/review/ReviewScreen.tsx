@@ -11,6 +11,7 @@ import {
   type VerdictReason,
 } from "@polaris/protocol";
 import { useCallback, useSyncExternalStore } from "react";
+import { awayLabel } from "../home/model/away.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost } from "../runtime/hosts.tsx";
 import { acceptCommand, askToFixCommand, flaggedCode, verdictCommand } from "./actions.ts";
@@ -71,11 +72,12 @@ export const ReviewScreen = ({
   const connection = useHost(hostId);
   const review = useReview(connection, sessionId, turnId);
   const { live, turn } = review;
-  const submissions = useReviewSubmissions(hostId, live);
   const session = review.session.kind === "ready" ? review.session.value.session : null;
   const summary = review.risk.kind === "ready" ? review.risk.value : null;
   const gateHost = useGateHost(connection);
-  const asks = useAsks(hostId, live, gateHost?.state, summary);
+  const away = gateHost === null ? null : awayLabel(gateHost.state, gateHost.name);
+  const submissions = useReviewSubmissions(hostId, live, away);
+  const asks = useAsks(hostId, live, gateHost, summary);
 
   // A failure shows from its slot, which keeps it until that action is tried again.
   const submit = useCallback(

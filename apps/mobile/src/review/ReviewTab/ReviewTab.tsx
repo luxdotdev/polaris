@@ -8,7 +8,6 @@ import { feedStart } from "@polaris/view-state";
 import { Match } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, SectionList, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettledHosts } from "../../home/feed/settled.ts";
 import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
@@ -20,7 +19,7 @@ import { StatePanel } from "../../states/StatePanel.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { type ReadyEmpty, type ReadyToReview, readyToReview } from "../ready.ts";
 import { QueueHeader } from "./Header.tsx";
-import { paperQueueHosts, paperQueueTurns } from "./paperQueue.testing.ts";
+import { paperQueueHosts, paperQueueOfflineHosts, paperQueueTurns } from "./paperQueue.testing.ts";
 import { devQueues, type DevQueue } from "./worstQueue.testing.ts";
 import { type HeroActions, ReviewHero } from "./Hero.tsx";
 import {
@@ -44,6 +43,7 @@ interface Ready {
 const DEV_QUEUES = {
   ...devQueues,
   paper: { hosts: paperQueueHosts, turns: paperQueueTurns },
+  offline: { hosts: paperQueueOfflineHosts, turns: paperQueueTurns },
 } satisfies Record<string, DevQueue>;
 
 /** The queue a development build's data toggle chose, or null for the live Hosts. */
@@ -114,28 +114,20 @@ const Empty = ({
   );
 
 export interface ReviewTabProps {
-  readonly tabBarHeight: number;
   readonly onOpen: (hostId: string, sessionId: string) => void;
   readonly onLink: () => void;
   readonly onHosts: () => void;
 }
 
 /** A row's item: a dev queue's turn as read, or the live read with its Host's Connection State. */
-const itemOf = (
-  row: SessionRow,
-  hosts: ReadonlyArray<HomeHost>,
-  dev: DevQueue | null,
-  feeds: ReadonlyMap<string, TurnFeed>
-) => {
+const itemOf = (row: SessionRow, dev: DevQueue | null, feeds: ReadonlyMap<string, TurnFeed>) => {
   if (dev !== null) return queueItem(row, dev.turns.get(turnKey(row)) ?? null);
-  const connection = hosts.find((host) => host.hostId === row.hostId)?.connection;
 
-  return queueItem(row, null, turnReadOf(feeds.get(turnKey(row)) ?? feedStart(), connection));
+  return queueItem(row, null, turnReadOf(feeds.get(turnKey(row)) ?? feedStart(), row.connection));
 };
 
-export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabProps) => {
+export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const { hosts, ready } = useReady();
   const now = useNow();
   const onMenu = useMenuActions();
@@ -155,9 +147,9 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
       buildQueue(
         ready.rows
           .filter((row) => shown === null || row.workspaceName === shown)
-          .map((row) => itemOf(row, hosts, dev, read.turns))
+          .map((row) => itemOf(row, dev, read.turns))
       ),
-    [ready.rows, hosts, dev, read.turns, shown]
+    [ready.rows, dev, read.turns, shown]
   );
 
   const actions: HeroActions = {
@@ -170,29 +162,35 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
   const lanes = useMemo(() => queueLanes(queue), [queue]);
   const empty = queueEmptyOf(ready.empty, queue, shown !== null);
 
+  const head = (
+    <QueueHeader
+      queue={empty === null ? queue : null}
+      hostCount={hosts.length}
+      workspaces={workspaces}
+      selected={shown}
+      onSelect={setWorkspace}
+      onHosts={onHosts}
+    />
+  );
+
   return (
     <HorizonScreen foot={empty === null}>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        {dev === null ? read.loaders : null}
-        <QueueHeader
-          queue={empty === null ? queue : null}
-          hostCount={hosts.length}
-          workspaces={workspaces}
-          selected={shown}
-          onSelect={setWorkspace}
-          onHosts={onHosts}
-        />
+      <View style={styles.screen}>
+        {/* The first scroll view under the screen: the large title collapses as it moves. */}
         {empty === null ? (
           // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
           <SectionList<QueueItem, QueueLane>
             style={styles.list}
-            contentContainerStyle={[
-              styles.content,
-              { paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 16) },
-            ]}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={[styles.content, { paddingBottom: HORIZON_INSET }]}
             sections={lanes}
             keyExtractor={keyOfItem}
-            ListHeaderComponent={<ReviewHero pages={queue.pages} actions={actions} />}
+            ListHeaderComponent={
+              <>
+                <View style={styles.head}>{head}</View>
+                <ReviewHero pages={queue.pages} actions={actions} />
+              </>
+            }
             renderSectionHeader={({ section }) => (
               <View style={laneStyle}>
                 <LaneHead label={section.label} />
@@ -214,11 +212,14 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
         ) : (
           <ScrollView
             style={styles.list}
-            contentContainerStyle={{ paddingBottom: tabBarHeight + 16 }}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.emptyContent}
           >
+            {head}
             <Empty empty={empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
           </ScrollView>
         )}
+        {dev === null ? read.loaders : null}
       </View>
     </HorizonScreen>
   );
@@ -237,4 +238,7 @@ const useStyles = themedStyles(() => ({
   screen: { flex: 1 },
   list: { flex: 1 },
   content: { paddingHorizontal: 10 },
+  // The head spans the screen; the list pads its wells by 10.
+  head: { marginHorizontal: -10 },
+  emptyContent: { paddingBottom: 16 },
 }));

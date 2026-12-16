@@ -72,6 +72,7 @@ export const renderStatsSheet = (context: SlotContext): ReactNode => (
     open={context.sheet?.kind === "stats"}
     onClose={context.onClose}
     source={context.source}
+    connection={context.connection}
     state={context.stats}
     waitingForYou={starCounts(context.chart.tasks).review}
     labelOf={(taskId) => labelIn(context.chart, taskId) ?? taskId}

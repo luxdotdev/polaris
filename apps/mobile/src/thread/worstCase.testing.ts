@@ -20,8 +20,17 @@ import {
 } from "@polaris/protocol";
 import { event, sessionId, snapshot, turn } from "./daemon.testing.ts";
 import { visualsLive, visualsTurns } from "../visualization/gallery.testing.ts";
+import { leadData, workerData } from "./cardsGallery.testing.ts";
 
-export type Dataset = "demo" | "worst" | "one" | "empty" | "started" | "visuals";
+export type Dataset =
+  | "demo"
+  | "worst"
+  | "one"
+  | "empty"
+  | "started"
+  | "visuals"
+  | "lead"
+  | "worker";
 
 export interface GalleryData {
   readonly session: Partial<AgentSession>;
@@ -418,6 +427,8 @@ export const DATASETS: Readonly<Record<Dataset, () => GalleryData>> = {
     turns: visualsTurns(),
     live: visualsLive(),
   }),
+  lead: leadData,
+  worker: workerData,
 };
 
 /** The dataset's Snapshot, as the Host sends it first. */

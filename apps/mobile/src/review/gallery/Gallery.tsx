@@ -1,6 +1,6 @@
 /**
  * A development screen (break-ui): the review queue, a turn's Review, the file diff and MX-T over
- * demo, worst-case, empty, one and huge data. `EXPO_PUBLIC_POLARIS_GALLERY=review` (`:moonlit`).
+ * demo, worst-case, empty, one and huge data. `EXPO_PUBLIC_POLARIS_GALLERY=review` (`:moonlit`, `:light`).
  */
 import { Predicate } from "effect";
 import { useEffect, useMemo, useState } from "react";
@@ -156,8 +156,7 @@ const Shown = ({ part, data }: { readonly part: Part; readonly data: GalleryData
     chooseDevHomeData(data === "demo" ? "paper" : data);
   }, [data]);
 
-  if (part === "queue")
-    return <ReviewTab tabBarHeight={0} onOpen={noop} onLink={noop} onHosts={noop} />;
+  if (part === "queue") return <ReviewTab onOpen={noop} onLink={noop} onHosts={noop} />;
 
   if (part === "review") return <Review data={data} />;
 
@@ -174,7 +173,7 @@ export const ReviewGallery = () => {
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(THEME === "moonlit" ? "moonlit" : "midnight");
+    setTheme(THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
   }, []);
 
   return (

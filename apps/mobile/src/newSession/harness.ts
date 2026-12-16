@@ -196,11 +196,3 @@ export const shortlist = (harness: HarnessKind, models: ReadonlyArray<Model>): S
 
   return { top, more: pickable.filter((m) => !top.includes(m)) };
 };
-
-/** The chip's Model name while none is picked: the Harness's default, or "Default". */
-export const modelLabel = (
-  harness: HarnessKind,
-  models: ReadonlyArray<Model>,
-  picked: Model | null
-): string =>
-  picked?.name ?? shortlist(harness, models).top.find((m) => m.isDefault)?.name ?? "Default";

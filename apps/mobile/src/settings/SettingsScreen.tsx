@@ -14,7 +14,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { HORIZON_INSET } from "../horizon";
 import { useMotionPreference, useTheme } from "../theme";
@@ -41,7 +40,8 @@ import {
   useConstellationNotifications,
 } from "../push/constellations.ts";
 import { useDeveloperMode } from "./useDeveloperMode.ts";
-import { ThemeCard } from "./ThemeCard.tsx";
+import { LightCard, ThemeCard } from "./ThemeCard.tsx";
+import { ThemeSourcePicker } from "./ThemeSourcePicker.tsx";
 import { ACCESSIBILITY_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { InboxBadge } from "../inbox/index.ts";
 import { usePolarisAccounts } from "../accounts/index.ts";
@@ -154,15 +154,12 @@ const chooseNotifications = (on: boolean) =>
   );
 
 export const SettingsScreen = ({
-  tabBarHeight,
   onHosts,
   onTelemetry,
 }: {
-  readonly tabBarHeight: number;
   readonly onHosts: () => void;
   readonly onTelemetry: () => void;
 }) => {
-  const insets = useSafeAreaInsets();
   const { colours } = useTheme();
   const { motion, setMotion } = useMotionPreference();
   const constellations = useConstellationNotifications();
@@ -182,31 +179,25 @@ export const SettingsScreen = ({
   const panel = { backgroundColor: colours.panel, borderColor: colours.hairline };
 
   return (
+    // The first scroll view under the screen: the system's large title collapses as it moves.
     <ScrollView
-      style={[styles.fill, { marginTop: insets.top }]}
-      contentContainerStyle={{
-        paddingTop: 6,
-        paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 24),
-      }}
+      style={styles.fill}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.content}
     >
-      <View style={styles.titleRow}>
-        <Text
-          style={[styles.large, { color: colours.textStrong }]}
-          accessibilityRole="header"
-          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-        >
-          Settings
-        </Text>
+      <View style={styles.badgeRow}>
         <InboxBadge />
       </View>
       <View style={styles.panels}>
         <View style={[styles.panel, styles.appearance, panel]}>
           <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
-          <View style={styles.cards} accessibilityRole="radiogroup">
+          <ThemeSourcePicker />
+          <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel="Dark theme">
             {THEME_CARDS.map((card) => (
               <ThemeCard key={card.name} {...card} />
             ))}
           </View>
+          <LightCard />
         </View>
         <View style={[styles.panel, styles.links, panel]}>
           <Row
@@ -245,13 +236,9 @@ export const SettingsScreen = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    paddingRight: 16,
-  },
-  large: { ...mobileType.largeTitle, flexShrink: 1, paddingHorizontal: 16, paddingBottom: 14 },
+  content: { paddingTop: 2, paddingBottom: HORIZON_INSET },
+  // Empty, and so no height, while nothing needs you.
+  badgeRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 16 },
   panels: { paddingHorizontal: 10, gap: 10 },
   panel: { borderRadius: 22, borderWidth: 1 },
   appearance: { gap: 12, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 16 },

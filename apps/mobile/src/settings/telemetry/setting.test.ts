@@ -187,7 +187,8 @@ describe("each Host's row (19-7)", () => {
       statuses
     );
 
-    expect(rows.map((row) => row.telemetry.kind)).toEqual(["status", "failed", "offline"]);
+    expect(rows.map((row) => row.telemetry.kind)).toEqual(["status", "failed", "away"]);
+    expect(rows[2]?.telemetry).toEqual({ kind: "away", state: "offline" });
   });
 });
 

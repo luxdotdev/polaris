@@ -13,6 +13,8 @@ import {
 } from "@polaris/protocol";
 import { Effect, Queue, Stream } from "effect";
 import { snapshot } from "../thread/daemon.testing.ts";
+import { lastFollowed, type Followed } from "./feed.ts";
+import { follow, watchStore } from "./follow.ts";
 import type { ConstellationSource } from "./model.ts";
 import { constellation, projection, task } from "./stats/fixtures.testing.ts";
 
@@ -150,4 +152,22 @@ export const settle = async (ms = 0) => {
   await new Promise((resolve) => setTimeout(resolve, ms));
 
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/** Observe each publication from one subscription through the same store as the app. */
+export const observeFeed = (
+  client: DaemonClient,
+  constellationId: string,
+  publish: (value: Followed) => void
+) => {
+  const store = watchStore(constellationId);
+  const ask = store.open({ hostId: "mac", constellationId, epoch: 1 });
+
+  store.subscribe(() => {
+    const value = lastFollowed(store.get(), constellationId);
+
+    if (value !== null) publish(value);
+  });
+
+  return follow(client, ask, store.step);
 };

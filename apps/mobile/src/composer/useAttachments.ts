@@ -1,6 +1,7 @@
 /**
  * A composer's attachments in React: one store per Host, Workspace and session, so chips staged
- * for one place never ride along to another. Null where the Host can't stage them.
+ * for one place never ride along to another. Null where the Host can't stage them; chips already
+ * staged stay through a reconnect, and only picking new files waits for the Host (ENG-1660).
  */
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useLiveHost } from "../runtime/hosts.tsx";
@@ -48,7 +49,14 @@ export const useAttachments = (target: StageTarget | null): Attachments => {
     void pickAttachments().then(store.add, () => undefined);
   }, [store]);
 
-  return useMemo(() => attachmentsOf(view, store, chips, pick), [view, store, chips, pick]);
+  return useMemo(() => {
+    const held = attachmentsOf(view, store, chips, pick);
+
+    // Keep staged chips removable and sendable, but don't offer pick or paste while away.
+    return host === "away" && held.input !== null
+      ? { ...held, input: { ...held.input, pick: null } }
+      : held;
+  }, [view, store, chips, pick, host]);
 };
 
 const noSubscribe = () => () => undefined;

@@ -5,7 +5,7 @@
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Alert, Pressable, Switch, Text, View } from "react-native";
 import { hostNotifications, useHostNotifications } from "../push/hostNotifications.ts";
-import { InstrumentSheet, SheetHeader, Well } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, Well } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { shortHostName } from "../home/model/format.ts";
@@ -103,7 +103,7 @@ export const HostSheet = ({
   const { colours } = useTheme();
 
   return (
-    <InstrumentSheet open={details !== null} onClose={onClose}>
+    <FormSheet open={details !== null} onClose={onClose}>
       {details === null ? null : (
         <>
           <SheetHeader title={details.name} titleLines={2} onClose={onClose} />
@@ -160,7 +160,7 @@ export const HostSheet = ({
           )}
         </>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -174,7 +174,7 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 13,
     fontWeight: "500",
     letterSpacing: 0.8,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   failureText: {
     fontFamily: mobileFont.mono,
@@ -201,11 +201,16 @@ const useStyles = themedStyles((colours) => ({
     color: colours.textDefault,
     fontVariant: ["tabular-nums"],
   },
-  faint: { color: colours.textFaint },
+  faint: { color: colours.textSubtle },
   switchWell: { flexDirection: "row", alignItems: "center", gap: 12 },
   switchText: { flex: 1, minWidth: 0 },
   switchTitle: { ...mobileType.callout, lineHeight: 20, color: colours.textDefault },
-  switchCaption: { ...mobileType.footnote, fontSize: 12, lineHeight: 16, color: colours.textFaint },
+  switchCaption: {
+    ...mobileType.footnote,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colours.textSubtle,
+  },
   unlink: {
     minHeight: 48,
     paddingVertical: 12,
@@ -224,5 +229,5 @@ const useStyles = themedStyles((colours) => ({
     color: colours.failedText,
     textAlign: "center",
   },
-  unlinkingText: { color: colours.textFaint },
+  unlinkingText: { color: colours.textSubtle },
 }));

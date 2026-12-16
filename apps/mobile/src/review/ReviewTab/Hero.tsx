@@ -2,6 +2,7 @@
  * The review queue's hero (Paper MX-K): the turn most in need of you, Criticals first, with a
  * pager through the rest; its tally, its top finding, and Open review beside Accept.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import type { RiskFinding } from "@polaris/protocol";
 import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
@@ -15,7 +16,7 @@ import {
   View,
 } from "react-native";
 import { Celestial, sessionCelestial } from "../../celestial/index.tsx";
-import { age, grouped } from "../../home/model/format.ts";
+import { age } from "../../home/model/format.ts";
 import { titleOf } from "../../home/ui/NeedsYouCard.tsx";
 import { LongPressMenu, type MenuAction, sessionMenu } from "../../menus/index.ts";
 import { themedStyles, useReducedMotion, useTheme } from "../../theme/index.ts";
@@ -27,13 +28,9 @@ import {
 import { highest, isDismissed, SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { AskToFix, QueueAccept } from "./actions.tsx";
-import { heroKicker, heroMeta, type QueueItem, riskNote } from "./queue.ts";
+import { HeroMeta } from "./HeroMeta.tsx";
+import { heroKicker, type QueueItem, riskNote } from "./queue.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
-
-/** MX-K's hero edge and lift, the same in both themes. */
-const HERO_EDGE = "#ffffff1f";
-
-const HERO_SHADOW = "#000000a0";
 
 /** Beyond this many pages the kicker's "3 of 12" carries the place alone. */
 const MAX_DOTS = 7;
@@ -53,7 +50,11 @@ const PageDots = ({ count, index }: { readonly count: number; readonly index: nu
   return (
     <View style={styles.dots}>
       {Array.from({ length: count }, (_, n) => (
-        <View key={n} style={[styles.dot, n === index ? styles.dotActive : null]} />
+        <Decoration
+          key={n}
+          alpha={n === index ? 1 : 0.6}
+          style={[styles.dot, n === index ? styles.dotActive : null]}
+        />
       ))}
     </View>
   );
@@ -103,13 +104,13 @@ const TopFinding = ({
 const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: HeroActions }) => {
   const styles = useStyles();
   const { session } = item.row;
-  const files = item.turn?.files ?? null;
   const top = item.findings.find((f) => !isDismissed(f));
   const wraps = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
-  const note = riskNote(item);
+  // A stale row already leads with its Host’s Connection State.
+  const note = item.row.stale ? null : riskNote(item);
 
   return (
-    <View style={[styles.page, item.row.stale ? styles.stale : null]}>
+    <View style={styles.page}>
       <LongPressMenu menu={sessionMenu(item.row)} onAction={actions.onMenu}>
         <Pressable
           accessibilityRole="button"
@@ -117,6 +118,7 @@ const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: H
           style={({ pressed }) => [styles.head, pressed ? styles.pressed : null]}
         >
           <Celestial
+            stale={item.row.stale}
             body={sessionCelestial(session.celestial)}
             harness={session.harness}
             size={24}
@@ -134,26 +136,7 @@ const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: H
                 {age(item.row.since, actions.now)}
               </Text>
             </View>
-            <View style={[styles.metaRow, wraps ? styles.metaWraps : null]}>
-              <Text
-                maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-                style={[styles.meta, wraps ? styles.metaWhole : null]}
-                numberOfLines={wraps ? 2 : 1}
-                ellipsizeMode="middle"
-              >
-                {heroMeta(item, actions.withHost)}
-              </Text>
-              {files === null ? null : (
-                <>
-                  <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.added}>
-                    +{grouped(files.added)}
-                  </Text>
-                  <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.removed}>
-                    −{grouped(files.removed)}
-                  </Text>
-                </>
-              )}
-            </View>
+            <HeroMeta item={item} withHost={actions.withHost} wraps={wraps} />
           </View>
         </Pressable>
       </LongPressMenu>
@@ -300,9 +283,9 @@ const useStyles = themedStyles((c) => ({
     gap: 12,
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
-    shadowColor: HERO_SHADOW,
+    shadowColor: c.floatShadow,
     shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 16 },
@@ -310,11 +293,10 @@ const useStyles = themedStyles((c) => ({
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   kicker: { flex: 1 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
-  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
-  dotActive: { width: 14, backgroundColor: c.textStrong, opacity: 1 },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint },
+  dotActive: { width: 14, backgroundColor: c.textStrong },
   page: { gap: 12 },
-  stale: { opacity: 0.55 },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   headText: { flex: 1, minWidth: 0, gap: 2 },
   titleRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
@@ -327,14 +309,7 @@ const useStyles = themedStyles((c) => ({
     color: c.textStrong,
   },
   age: { ...mono, paddingTop: 2, color: c.textSubtle, fontVariant: ["tabular-nums"] },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  /** At accessibility sizes the counts move under the meta line instead of squeezing it. */
-  metaWraps: { flexWrap: "wrap" },
-  metaWhole: { width: "100%" },
-  meta: { ...mobileType.footnote, lineHeight: 18, color: c.textSubtle, flexShrink: 1 },
-  added: { ...mono, color: c.diffAddedText },
-  removed: { ...mono, color: c.diffRemovedText },
-  note: { ...mono, color: c.textFaint },
+  note: { ...mono, color: c.textSubtle },
   finding: {
     gap: 4,
     paddingVertical: 10,

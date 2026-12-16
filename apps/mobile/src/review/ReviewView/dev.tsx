@@ -1,6 +1,6 @@
 /**
- * A turn's Review over a fixed patch and findings as the app's root when Metro's environment asks
- * for it (`EXPO_PUBLIC_POLARIS_REVIEW_PREVIEW=1`); `-polarisDevTheme moonlit` picks the theme.
+ * A turn's Review over a fixed patch and findings, over the router's stack, when Metro's environment
+ * asks for it (`EXPO_PUBLIC_POLARIS_REVIEW_PREVIEW=1`); `-polarisDevTheme moonlit` picks the theme.
  * Questions to the reviewer answer themselves after a moment. Development builds only.
  */
 import {
@@ -14,10 +14,7 @@ import {
 import { Predicate, Schema } from "effect";
 import { useEffect, useState } from "react";
 import { Platform, Settings } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { SafeAreaProvider } from "react-native-safe-area-context";
-import { SheetHost } from "../../sheet/index.tsx";
-import { ThemeName, ThemeProvider, useTheme } from "../../theme/index.ts";
+import { ThemeName, useTheme } from "../../theme/index.ts";
 import type { DiffFileInput } from "../diffRows.ts";
 import { parsePatch } from "../patch.ts";
 import { summary as testSummary } from "../review.testing.ts";
@@ -234,9 +231,8 @@ const launchTheme = (): ThemeName | null => {
 
 const noop = () => undefined;
 
-const ROOT = { flex: 1 };
-
-const Preview = () => {
+/** The preview, drawn by the shell over the router's stack so its sheets can present (RV5). */
+export const ReviewPreview = () => {
   const { setTheme } = useTheme();
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [asks, setAsks] = useState<ReadonlyArray<AskEntry>>([]);
@@ -292,22 +288,10 @@ const Preview = () => {
   );
 };
 
-/** The preview root component, or null when the preview wasn't asked for. */
-export const reviewPreviewRoot = (): (() => React.JSX.Element) | null => {
+/** Whether Metro's environment asks for the preview. */
+export const reviewPreviewOn = (): boolean => {
   // Read whole: Expo inlines EXPO_PUBLIC_ variables only where they are named in full.
   const env: unknown = process.env.EXPO_PUBLIC_POLARIS_REVIEW_PREVIEW;
 
-  if (!__DEV__ || !Predicate.isString(env) || env === "") return null;
-
-  return () => (
-    <GestureHandlerRootView style={ROOT}>
-      <SafeAreaProvider>
-        <ThemeProvider>
-          <SheetHost>
-            <Preview />
-          </SheetHost>
-        </ThemeProvider>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
-  );
+  return __DEV__ && Predicate.isString(env) && env !== "";
 };

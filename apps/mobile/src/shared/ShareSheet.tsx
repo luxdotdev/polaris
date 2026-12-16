@@ -19,7 +19,7 @@ import { type AccountsOutcome, usePolarisAccounts } from "../accounts/AccountsPr
 import { serverName } from "../accounts/index.ts";
 import { useRelay } from "../relay/RelayProvider.tsx";
 import type { HostConnection } from "../runtime/hostConnection.ts";
-import { InstrumentSheet, SheetHeader } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { harnessLogin } from "./login.ts";
@@ -219,7 +219,7 @@ const ShareForm = ({
         value={login}
         onChangeText={editLogin}
         placeholder="GitHub login"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoCapitalize="none"
         autoCorrect={false}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -282,10 +282,10 @@ export const ShareSheet = ({
   if (!open || connection === null) return null;
 
   return (
-    <InstrumentSheet open onClose={onClose}>
+    <FormSheet open onClose={onClose}>
       <SheetHeader title="Share" onClose={onClose} />
       <ShareForm connection={connection} sessionId={sessionId} title={title} harness={harness} />
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -327,7 +327,7 @@ const useStyles = themedStyles((c) => ({
     height: 40,
     paddingHorizontal: 20,
     borderRadius: 999,
-    backgroundColor: c.starlight,
+    backgroundColor: c.starlightText,
     justifyContent: "center",
   },
   disabled: { opacity: 0.45 },

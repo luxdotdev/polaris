@@ -1,6 +1,6 @@
 /**
  * A development screen of a new session's states from fixtures, for screenshots: launch a
- * development build with `-polarisDevNewSession <ao|aq|ar|as|failed>` (and `-polarisDevTheme`,
+ * development build with `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (and `-polarisDevTheme`,
  * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` for Muse setup).
  */
 import {
@@ -8,6 +8,8 @@ import {
   HarnessModels,
   type HarnessStatus,
   HostHarnesses,
+  Model,
+  ModelId,
   SessionId,
   Timestamp,
   Workspace,
@@ -27,7 +29,16 @@ import type { SheetHost } from "./model.ts";
 import { NewSessionScreen } from "./NewSessionScreen.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
 
-const GalleryState = Schema.Literals(["ao", "aq", "ar", "as", "failed"]);
+const GalleryState = Schema.Literals([
+  "ao",
+  "aq",
+  "ar",
+  "as",
+  "away",
+  "signin",
+  "pending",
+  "failed",
+]);
 
 type GalleryState = typeof GalleryState.Type;
 
@@ -185,6 +196,13 @@ const HOSTS: Readonly<Record<GalleryState, ReadonlyArray<SheetHost>>> = {
   // The Pi was the last used: it opens there, with nothing ready on it.
   ar: [{ ...STUDIO, sessions: [used("polaris", 9)] }, RPI],
   as: [],
+  // Opens on mac-studio, which drops to Reconnecting once its cards are up.
+  away: [STUDIO, RPI],
+  // Opens on OpenCode, which needs sign-in, with the keyboard up.
+  signin: [STUDIO, RPI],
+  // Claude Code's last-used Model is never listed: its card and chip say it's being checked.
+  pending: [STUDIO, RPI],
+  // mac-studio's harness check times out: the reason, with Check again.
   failed: [STUDIO, RPI],
 };
 
@@ -206,7 +224,11 @@ const availability = (
   });
 
 const READY = HostHarnesses.make({
-  harnesses: [availability("claude", "ready", "2.1.4"), availability("codex", "ready", "0.9.0")],
+  harnesses: [
+    availability("claude", "ready", "2.1.4"),
+    availability("codex", "ready", "0.9.0"),
+    availability("opencode", "needs-sign-in", "1.2.0"),
+  ],
   checkedAt: "2026-10-29T09:00:00Z",
 });
 
@@ -221,21 +243,34 @@ const NONE = HostHarnesses.make({
 const api = (state: GalleryState): NewSessionApi => ({
   availability: (hostId) =>
     state === "failed"
-      ? Promise.reject(new Error("The host didn't answer in 10 s"))
+      ? Promise.reject(new Error("timed out"))
       : Promise.resolve(state === "ar" && hostId === "rpi" ? (museSetup(state) ?? NONE) : READY),
   models: (_, harness) =>
-    Promise.resolve(
-      HarnessModels.make({
-        harness,
-        models: GALLERY_MODELS,
-        switchesModel: true,
-        backgroundsCommands: false,
-        runsShellCommands: true,
-        fetchedAt: "2026-10-29T09:00:00Z",
-      })
-    ),
+    state === "pending" && harness === "claude"
+      ? new Promise(() => undefined)
+      : Promise.resolve(
+          HarnessModels.make({
+            harness,
+            models: harness === "codex" ? CODEX_MODELS : GALLERY_MODELS,
+            switchesModel: true,
+            backgroundsCommands: false,
+            runsShellCommands: true,
+            fetchedAt: "2026-10-29T09:00:00Z",
+          })
+        ),
   dispatch: () => Promise.reject(new Error("the gallery starts nothing")),
 });
+
+const CODEX_MODELS = [
+  Model.make({
+    id: ModelId.make("gpt-6.3"),
+    name: "GPT-6.3",
+    description: null,
+    efforts: [],
+    defaultEffort: null,
+    isDefault: true,
+  }),
+];
 
 const NO_DRAFTS: DraftStore = { load: () => Promise.resolve(null), save: () => Promise.resolve() };
 
@@ -270,11 +305,29 @@ export const NewSessionGallery = () => {
   const { setTheme } = useTheme();
   const state: GalleryState = STATE ?? "ao";
 
-  const [hosts] = useState(() => {
+  const [hosts, setHosts] = useState(() => {
     if (museSetup(state) !== null) return [MUSE_HOST];
 
     return DEV_DATA === "worst" && state !== "as" ? worstHosts(state) : HOSTS[state];
   });
+
+  useEffect(() => {
+    if (state !== "away") return;
+
+    const timer = setTimeout(
+      () =>
+        setHosts((was) =>
+          was.map((h) =>
+            h.hostId === "studio"
+              ? { ...h, connected: false, state: "reconnecting", latencyMs: null }
+              : h
+          )
+        ),
+      2500
+    );
+
+    return () => clearTimeout(timer);
+  }, [state]);
 
   const [fake] = useState(() => api(state));
   const [placing, setPlacing] = useState(false);
@@ -305,6 +358,7 @@ export const NewSessionGallery = () => {
         onStarted={() => undefined}
         onBack={() => undefined}
         draftStore={NO_DRAFTS}
+        {...(state === "signin" ? { harness: "opencode", autoFocus: true } : {})}
       />
       <WorkspaceSheet
         open={placing}

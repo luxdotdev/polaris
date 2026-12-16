@@ -2,28 +2,38 @@
  * The composer's model sheet before the session exists (MX-AO): the same sheet as a running
  * session's, but each pick only changes what the first send starts with.
  */
-import type { Capability, HarnessKind } from "@polaris/protocol";
 import { useState } from "react";
-import { daybreakChoiceOf, ModelChange } from "../composer/modelSheet.ts";
 import type { ModelSheetInput } from "../composer/useModelSheet.ts";
-import { daybreakPin } from "./startSheetPin.ts";
-import { modelLabel, shortlist } from "./harness.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
-import type { HarnessChoice } from "./useHarnessChoice.ts";
+import { MODEL_PENDING } from "./cards.ts";
+import { ModelChange } from "../composer/modelSheet.ts";
+import type { ModelView } from "./selection/index.ts";
+import type { HarnessChoice } from "./useSelection.ts";
+
+/** What the sheet says in place of rows it has none of. */
+const changeOf = ({ status, sheet }: ModelView) => {
+  if (sheet.models.length > 0) return ModelChange.Set();
+
+  if (status === "pending" || status === "unknown")
+    return ModelChange.Unchecked({ reason: MODEL_PENDING });
+
+  if (status === "failed")
+    return ModelChange.Unchecked({
+      reason: `${sheet.label} · couldn't list this harness's models`,
+    });
+
+  return ModelChange.Set();
+};
 
 /** Null while no Harness is chosen: the chip reads "No harness" and opens nothing. */
 export const useStartSheet = (
   choice: HarnessChoice,
-  permission: PermissionChoice,
-  capabilities: ReadonlyArray<Capability>
+  permission: PermissionChoice
 ): ModelSheetInput | null => {
   const [open, setOpen] = useState(false);
-  const harness: HarnessKind | null = choice.harness;
+  const { harness, chosen } = choice;
 
-  if (harness === null) return null;
-
-  const shown =
-    choice.model ?? shortlist(harness, choice.models).top.find((m) => m.isDefault) ?? null;
+  if (harness === null || chosen === null) return null;
 
   const options = choice.load.kind === "loaded" ? choice.load.options : [];
 
@@ -31,29 +41,17 @@ export const useStartSheet = (
     open,
     setOpen,
     harness,
-    models: choice.models,
-    model: shown,
-    reselect: choice.model === null,
-    label: modelLabel(harness, choice.models, choice.model),
-    effort: choice.effort,
-    change: ModelChange.Set(),
-    note: permission.note,
+    ...chosen.sheet,
+    change: changeOf(chosen),
+    // The permission chip beside it owns the mode and its note (MR-4a).
+    note: null,
     forkTo: options.filter((o) => o.kind !== harness && o.startable),
     harnessPick: "choose",
     permission: permission.mode,
-    permissions: permission.offered,
+    permissions: [],
     error: null,
-    daybreak: daybreakChoiceOf({ harness, capabilities, model: shown, on: choice.daybreak }),
-    pickModel: (model, effort) => {
-      choice.setModel(model);
-      choice.setEffort(effort);
-    },
-    setDaybreak: (on) => {
-      const pin = daybreakPin({ on, chosen: choice.model, shown });
-
-      if (pin !== null) choice.setModel(pin);
-      choice.setDaybreak(on);
-    },
+    pickModel: choice.pick,
+    setDaybreak: choice.setDaybreak,
     pickPermission: permission.pick,
     forkOn: choice.setHarness,
   };

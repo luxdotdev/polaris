@@ -17,12 +17,14 @@ export type EmptyView = Data.TaggedEnum<{
   NoSessions: Record<never, never>;
   /** Agent sessions exist, none in the chosen workspace. */
   Filtered: { readonly workspace: string | null };
+  /** Neither Home nor Shared with you has a row matching the search. */
+  NoMatches: Record<never, never>;
 }>;
 
 export const EmptyView = Data.taggedEnum<EmptyView>();
 
 export const emptyViewOf = (input: {
-  readonly empty: HomeEmpty;
+  readonly empty: HomeEmpty | "no-matches";
   readonly unreachable: Unreachable;
   readonly refusal: string | null;
   readonly workspace: string | null;
@@ -34,5 +36,6 @@ export const emptyViewOf = (input: {
     Match.when("refused", () => EmptyView.Refused({ failure: input.refusal })),
     Match.when("no-sessions", () => EmptyView.NoSessions()),
     Match.when("filtered", () => EmptyView.Filtered({ workspace: input.workspace })),
+    Match.when("no-matches", () => EmptyView.NoMatches()),
     Match.exhaustive
   );

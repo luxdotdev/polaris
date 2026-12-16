@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, Image as SvgImage, LinearGradient, Mask, Rect, Stop } from "react-native-svg";
+import dawnFoot from "../../../../design/assets/scenes/scene-dawn-foot.png";
 import midnightFoot from "../../../../design/assets/scenes/scene-midnight-foot.png";
 import nightFoot from "../../../../design/assets/scenes/scene-night-foot.png";
 import { type ThemeName, useTheme } from "../theme";
@@ -22,8 +23,9 @@ import { footFrame, footLayout, HORIZON_HEIGHT, previewTop } from "./scene.ts";
 
 export { HORIZON_HEIGHT } from "./scene.ts";
 
-/** Moonlit draws the Desktop App's night scene, Midnight its midnight scene (no dawn: no light theme). */
+/** Light draws the Desktop App's dawn scene, Moonlit its night scene, Midnight its midnight scene. */
 export const FOOT_SCENES: Readonly<Record<ThemeName, ImageSourcePropType>> = {
+  light: dawnFoot,
   midnight: midnightFoot,
   moonlit: nightFoot,
 };

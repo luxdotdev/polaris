@@ -20,6 +20,8 @@ export interface ActionBarProps {
   /** Open Critical findings, for Accept's ◆ count. */
   readonly criticals: number;
   readonly bottomInset: number;
+  /** The safe area's sides, which the bar stands between (cover display in landscape). */
+  readonly sideInsets?: { readonly left: number; readonly right: number } | undefined;
   readonly notice: string | null;
   readonly reply: ReplyView;
   readonly onAccept: () => void;
@@ -61,7 +63,7 @@ const ReplyField = ({ text, canSend, onReply }: ReplyFieldProps) => {
         editable={canSend !== null}
         onChangeText={(next) => onReply({ type: "edit", text: next })}
         placeholder="What should change?"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoFocus
         returnKeyType="send"
         onSubmitEditing={send}
@@ -119,7 +121,16 @@ export const ActionBar = (props: ActionBarProps) => {
   const canOpen = ReplyView.$is("Closed")(props.reply) && props.reply.canOpen;
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(props.bottomInset, 12) }]}>
+    <View
+      style={[
+        styles.bar,
+        {
+          left: props.sideInsets?.left ?? 0,
+          right: props.sideInsets?.right ?? 0,
+          paddingBottom: Math.max(props.bottomInset, 12),
+        },
+      ]}
+    >
       <Fade ground={colours.ground} />
       {banner === null ? null : (
         <Text
@@ -163,7 +174,7 @@ export const ActionBar = (props: ActionBarProps) => {
           >
             {acceptLabel(props.accept, props.turnNumber, !large)}
           </Text>
-          {enabled ? <AcceptChip count={props.criticals} /> : null}
+          {enabled ? <AcceptChip count={props.criticals} inverted /> : null}
         </Pressable>
       </View>
     </View>
@@ -215,7 +226,7 @@ const useStyles = themedStyles((colours) => ({
   acceptText: { ...mobileType.heading, lineHeight: 20, flexShrink: 1 },
   acceptTextOn: { color: colours.ground },
   acceptTextOff: { color: colours.textSubtle },
-  pressed: { opacity: 0.8 },
+  pressed: { transform: [{ scale: 0.97 }] },
   reply: { flexDirection: "row", alignItems: "center", gap: 8 },
   input: {
     ...mobileType.callout,

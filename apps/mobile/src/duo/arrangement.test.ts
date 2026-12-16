@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Route } from "../app/route.ts";
-import { arrangementOf, composerMinHeight } from "./arrangement.ts";
+import type { Route } from "../navigation/route.ts";
+import { arrangementOf, composerMinHeight, stacked } from "./arrangement.ts";
 import { FOLDED, type Posture } from "./posture.ts";
 
 const unfolded: Posture = {
@@ -17,6 +17,13 @@ const halfFolded: Posture = {
   division: { x: 0, y: 455.5, width: 669, height: 40 },
 };
 
+const stackedPosture: Posture = {
+  kind: "unfolded",
+  first: { x: 0, y: 0, width: 669, height: 476 },
+  second: { x: 0, y: 476, width: 669, height: 475 },
+  division: { x: 0, y: 476, width: 669, height: 0 },
+};
+
 const thread: Route = { screen: "thread", hostId: "h", sessionId: "s" };
 
 const constellation: Route = { screen: "constellation", hostId: "h", constellationId: "c" };
@@ -31,20 +38,38 @@ describe("arrangementOf", () => {
   });
 
   test.each([
-    [thread, "context"],
-    [constellation, "span"],
+    [thread, "output"],
+    [constellation, "aside"],
     [home, "aside"],
     [review, "aside"],
   ] as const)("unfolded, %o is %s", (route, kind) => {
     expect(arrangementOf(unfolded, route).kind).toBe(kind);
   });
 
-  test("unfolded, the constellation's chart and claim take the two halves", () => {
-    expect(arrangementOf(unfolded, constellation)).toEqual({
-      kind: "span",
+  test("unfolded wide, the thread and its Output sit side by side", () => {
+    expect(arrangementOf(unfolded, thread)).toEqual({
+      kind: "output",
       first: { x: 0, y: 0, width: 455.5, height: 669 },
       second: { x: 495.5, y: 0, width: 455.5, height: 669 },
     });
+  });
+
+  test.each([thread, constellation, home])("unfolded tall, %o stacks above and below", (route) => {
+    const arrangement = arrangementOf(stackedPosture, route);
+
+    expect(
+      arrangement.kind === "output" || arrangement.kind === "aside"
+        ? stacked(arrangement.first, arrangement.second)
+        : null
+    ).toBe(true);
+  });
+
+  test("side by side is not stacked", () => {
+    const arrangement = arrangementOf(unfolded, thread);
+
+    expect(
+      arrangement.kind === "output" ? stacked(arrangement.first, arrangement.second) : null
+    ).toBe(false);
   });
 
   test.each([

@@ -150,6 +150,10 @@ export const droppedSend = (hostName = "the host") =>
 /** `/btw` while the Aside still answers: the question stays in the composer. */
 export const ASIDE_BUSY = "The aside is still answering: stop it or wait, then ask again";
 
+/** Stop while the Host is away: nothing is held to stop a later Turn once it is back. */
+export const cantStop = (hostName = "the host") =>
+  `Couldn't stop: lost the connection to ${hostName}. Stop again once it's back.`;
+
 /** A steer, interrupt or follow-up whose answer was lost: never the transport's own words. */
 export const lostAnswer = (hostName = "the host") => `Lost the connection to ${hostName}`;
 
@@ -202,11 +206,20 @@ export const openThread = (
     const key = JSON.stringify(command);
     const kept = retained.get(slot);
     const id = given ?? (kept?.command === key ? kept.id : newCommandId());
+    const call = source.dispatch(command, id);
+
+    if (call === null) {
+      const message = Predicate.isTagged(command, "Interrupt")
+        ? cantStop(options.hostName)
+        : lostAnswer(options.hostName);
+
+      return Promise.resolve(new ThreadFailure({ message }));
+    }
 
     if (given === undefined) retained.set(slot, { command: key, id });
 
     const sent = Effect.runPromise(
-      source.dispatch(command, id).pipe(
+      call.pipe(
         Effect.match({
           onFailure: (error) => {
             // A refused retry says nothing of the try whose answer was lost: its id stays.

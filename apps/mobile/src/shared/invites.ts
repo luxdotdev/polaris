@@ -1,7 +1,8 @@
 /**
  * Shared with you on Home (DESIGN.md "Shared Sessions", SS4): unanswered Invites, then what
- * others shared, grouped by owner, each with its role and "Host offline" while unreachable.
+ * others shared, grouped by owner, each with its role and its Host's state while it's away.
  */
+import type { AwayState } from "../home/model/away.ts";
 import type { AccountRecord, PendingInvite, Person } from "@polaris/client/accounts";
 import { inviteAnswerOf, InviteView, inviteViewOf } from "./inviteAnswer.ts";
 import { roleWord } from "./model.ts";
@@ -32,17 +33,19 @@ export const inviteRows = (
   accounts: ReadonlyArray<AccountRecord>,
   invites: ReadonlyMap<string, ReadonlyArray<PendingInvite>>
 ): ReadonlyArray<InviteRow> =>
-  accounts.flatMap((account) =>
-    (invites.get(account.id) ?? []).map((invite) => ({
-      key: `${account.id}:${invite.inviteId}`,
-      accountId: account.id,
-      invite,
-      owner: personName(invite.owner),
-      title: invite.share.title,
-      role: roleWord(invite.role),
-      credit: `Accepting credits your work here to ${account.commitEmail}`,
-      through: throughOf(account, accounts),
-    }))
+  openInviteRows(
+    accounts.flatMap((account) =>
+      (invites.get(account.id) ?? []).map((invite) => ({
+        key: `${account.id}:${invite.inviteId}`,
+        accountId: account.id,
+        invite,
+        owner: personName(invite.owner),
+        title: invite.share.title,
+        role: roleWord(invite.role),
+        credit: `Accepting credits your work here to ${account.commitEmail}`,
+        through: throughOf(account, accounts),
+      }))
+    )
   );
 
 export interface SharedRow {
@@ -51,8 +54,8 @@ export interface SharedRow {
   readonly share: AcceptedShare;
   readonly title: string;
   readonly role: string;
-  /** The owner's Host can't be reached: "Host offline", neutral. */
-  readonly offline: boolean;
+  /** The owner's Host's state while it isn't Connected ("Host reconnecting", neutral); else null. */
+  readonly away: AwayState | null;
   /** Only sessions open on the phone; a Constellation says where it does. */
   readonly opens: boolean;
   readonly through: string | null;
@@ -67,7 +70,7 @@ export interface SharedGroup {
 export const sharedGroups = (
   shares: ReadonlyArray<AcceptedShare>,
   accounts: ReadonlyArray<AccountRecord>,
-  offline: (hostKey: string) => boolean
+  awayOf: (hostKey: string) => AwayState | null
 ): ReadonlyArray<SharedGroup> => {
   const groups = new Map<string, Array<SharedRow>>();
   const owners = new Map<string, string>();
@@ -87,7 +90,7 @@ export const sharedGroups = (
         share,
         title: share.share.title,
         role: roleWord(share.role),
-        offline: offline(hostKey),
+        away: awayOf(hostKey),
         opens: share.share.kind === "session",
         through: throughOf(account, accounts),
       },

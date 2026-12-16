@@ -124,9 +124,9 @@ const useStyles = themedStyles((colours) => ({
   answer: { gap: 8, paddingRight: 24 },
   reading: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colours.textSubtle },
-  readingText: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textFaint },
+  readingText: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textSubtle },
   failed: { ...mobileType.footnote, color: colours.failedText },
-  stopped: { ...mobileType.footnote, color: colours.textFaint },
+  stopped: { ...mobileType.footnote, color: colours.textSubtle },
   bringIn: {
     alignSelf: "flex-start",
     paddingVertical: 7,
@@ -137,5 +137,5 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.raised,
   },
   bringInText: { ...mobileType.footnote, fontWeight: "500", color: colours.textDefault },
-  pressed: { opacity: 0.6 },
+  pressed: { transform: [{ scale: 0.97 }] },
 }));

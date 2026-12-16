@@ -6,10 +6,10 @@
 import type { Severity } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, View } from "react-native";
-import { type MobileColours, themedStyles, useTheme } from "../../theme/index.ts";
+import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SEVERITIES, type Tally } from "../model.ts";
-import { severityColour, SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
+import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { type PagerPositions, pillCount } from "./pager.ts";
 
 export interface SeverityPagerProps {
@@ -19,11 +19,6 @@ export interface SeverityPagerProps {
   /** MX-O's one-line pills, for the row pinned under the header. */
   readonly compact?: boolean;
 }
-
-const numberColour = (colours: MobileColours, severity: Severity) =>
-  severity === "critical" || severity === "low"
-    ? severityText(colours, severity)
-    : severityColour(colours, severity);
 
 const Cell = ({
   severity,
@@ -63,7 +58,7 @@ const Cell = ({
           maxFontSizeMultiplier={CHROME_TEXT_SCALE}
           style={[
             compact ? styles.pillCount : styles.count,
-            { color: numberColour(colours, severity) },
+            { color: severityText(colours, severity) },
           ]}
         >
           {pillCount(count, position)}
@@ -128,10 +123,10 @@ const useStyles = themedStyles((colours) => ({
   },
   plain: { backgroundColor: colours.well, borderColor: "transparent" },
   tinted: {
-    backgroundColor: `${colours.severityCritical}1f`,
+    backgroundColor: colours.severityCriticalFill,
     borderColor: `${colours.severityCritical}40`,
   },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   countRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   count: { ...mobileType.label, fontWeight: "600", fontVariant: ["tabular-nums"] },
   pillCount: {

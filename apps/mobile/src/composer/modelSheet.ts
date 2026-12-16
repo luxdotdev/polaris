@@ -118,21 +118,15 @@ export const modelSectionOf = (input: {
   });
 };
 
-/** What Polaris sends when a Harness doesn't say a Model's default effort. */
-const FALLBACK_EFFORT = "medium";
+/** SetModel and ForkSession only: prefer the pick, then a supported default, medium or the first effort. */
+export const effortFor = (model: Model, chosen: ReasoningEffort | null): ReasoningEffort | null => {
+  if (chosen !== null && model.efforts.includes(chosen)) return chosen;
 
-/** The effort a Model runs with when none is picked: its default, else medium, else its first. */
-export const defaultEffort = (model: Model): ReasoningEffort | null => {
-  if (model.defaultEffort !== null) return model.defaultEffort;
+  if (model.defaultEffort !== null && model.efforts.includes(model.defaultEffort))
+    return model.defaultEffort;
 
-  if (model.efforts.includes(FALLBACK_EFFORT)) return FALLBACK_EFFORT;
-
-  return model.efforts[0] ?? null;
+  return model.efforts.includes("medium") ? "medium" : (model.efforts[0] ?? null);
 };
-
-/** The chosen effort if the Model takes it, else its default. */
-export const effortFor = (model: Model, chosen: ReasoningEffort | null): ReasoningEffort | null =>
-  chosen !== null && model.efforts.includes(chosen) ? chosen : defaultEffort(model);
 
 /** "claude-opus-5-5[1m]": a listed Model's id with a variant the Harness adds in brackets. */
 const VARIANT = /^(.+)\[([^\]]+)\]$/;

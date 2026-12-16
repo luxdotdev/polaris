@@ -26,7 +26,11 @@ const noSubscribe = () => () => {};
 export const useThreadAside = (
   controller: ThreadController | null,
   fold: SessionFold | null,
-  context: { readonly host: string; readonly away: boolean; readonly harness: HarnessKind }
+  context: {
+    readonly host: string;
+    readonly awayLabel: string | null;
+    readonly harness: HarnessKind;
+  }
 ): ThreadAside => {
   const styles = useStyles();
   const asides = controller?.asides ?? null;
@@ -37,7 +41,7 @@ export const useThreadAside = (
   );
 
   const view = useMemo(() => asideView(fold?.asides ?? []), [fold?.asides]);
-  const { away } = context;
+  const away = context.awayLabel !== null;
 
   useEffect(() => {
     if (away) asides?.dismiss();
@@ -83,7 +87,7 @@ export const useThreadAside = (
       earlierShown={state.sheet.context.earlier}
       sessionHarness={context.harness}
       host={context.host}
-      away={away}
+      awayLabel={context.awayLabel}
       onType={asides.type}
       onAsk={() => void asides.ask()}
       onStop={(entry) => void asides.stop(entry.id)}

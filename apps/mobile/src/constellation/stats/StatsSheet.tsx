@@ -10,7 +10,7 @@ import { Text, View } from "react-native";
 import { harnessColour } from "../../celestial/tones.ts";
 import { harnessName } from "../../home/model/format.ts";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
-import { InstrumentSheet } from "../../sheet/index.tsx";
+import { FormSheet } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationSource } from "../model.ts";
@@ -213,10 +213,11 @@ export const StatsSheetContent = ({
   open,
   onClose,
   source,
+  connection,
   state,
   waitingForYou,
   labelOf,
-}: Omit<StatsSheetProps, "connection"> & { readonly state: StatsView }) => {
+}: StatsSheetProps & { readonly state: StatsView }) => {
   const c = source.constellation;
 
   const body = useMemo(() => {
@@ -233,18 +234,18 @@ export const StatsSheetContent = ({
       Ready: ({ value }) => ready(value),
       Failed: ({ error }) => text(error),
       Refused: ({ error }) => text(error),
-      Away: ({ connection }) => text(awayLine(connection)),
+      Away: ({ connection: state }) => text(awayLine(state, connection.name)),
     });
-  }, [state, c, waitingForYou]);
+  }, [state, c, waitingForYou, connection.name]);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={["medium", "large"]}>
+    <FormSheet open={open} onClose={onClose} detents={["medium", "large"]}>
       {body.kind === "text" ? (
         <Unavailable text={body.text} onClose={onClose} />
       ) : (
         <Body view={body.view} onClose={onClose} labelOf={labelOf ?? planId} />
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -252,7 +253,7 @@ export const StatsSheet = ({ connection, ...props }: StatsSheetProps) => {
   const c = props.source.constellation;
   const state = useConstellationStats(connection, c.id, c.revision, props.open);
 
-  return <StatsSheetContent {...props} state={state} />;
+  return <StatsSheetContent {...props} connection={connection} state={state} />;
 };
 
 const useStyles = themedStyles((colours) => ({
@@ -303,7 +304,7 @@ const useStyles = themedStyles((colours) => ({
     fontFamily: mobileType.footnote.fontFamily,
     fontSize: 12,
     lineHeight: 16,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   workers: { gap: 10 },
   total: { ...mobileType.index, color: colours.textDefault },

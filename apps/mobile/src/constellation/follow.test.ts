@@ -3,9 +3,10 @@ import { askFor, feedStart, type FeedState } from "@polaris/view-state";
 import { Option } from "effect";
 import type { FeedInput, Followed } from "./feed.ts";
 import { follow, watchStore } from "./follow.ts";
+import { initialFeed } from "./feed/index.ts";
 import { answer, fakeHost, leadSnapshot, settle, sourceNamed } from "./follow.testing.ts";
 
-const A: FeedInput = { constellationId: "c1", epoch: 1 };
+const A: FeedInput = { hostId: "mac", constellationId: "c1", epoch: 1 };
 
 const shownName = (store: ReturnType<typeof watchStore>) =>
   Option.getOrNull(store.get().feed.value)?.source.constellation.name ?? null;
@@ -86,12 +87,20 @@ test("a refusal ends the watch with the Host's words, and a reconnect asks again
 test("opening another constellation starts empty; a reconnect keeps the last one", () => {
   const store = watchStore("c1");
   const ask = store.open(A);
-  const followed: Followed = { source: sourceNamed("A"), lead: null };
+
+  const followed: Followed = {
+    source: sourceNamed("A"),
+    lead: null,
+    ledger: initialFeed.ledger,
+    asOf: null,
+  };
 
   store.step(ask, (f: FeedState<Followed, string>) => ({ ...f, value: Option.some(followed) }));
   store.open({ ...A, epoch: 2 });
   expect(shownName(store)).toBe("A");
-  store.open({ constellationId: "c2", epoch: 2 });
+  store.open({ hostId: "mac", constellationId: "c2", epoch: 2 });
   expect(shownName(store)).toBeNull();
-  expect(askFor(store.get(), { constellationId: "c2", epoch: 2 }).feed).toEqual(feedStart());
+  expect(askFor(store.get(), { hostId: "mac", constellationId: "c2", epoch: 2 }).feed).toEqual(
+    feedStart()
+  );
 });

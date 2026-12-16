@@ -173,7 +173,7 @@ export const SeverityTally = ({ counts }: { readonly counts: Tally }) => {
             <Text
               style={[
                 styles.count,
-                { color: zero ? colours.textFaint : severityText(colours, severity) },
+                { color: zero ? colours.textSubtle : severityText(colours, severity) },
               ]}
             >
               {count}

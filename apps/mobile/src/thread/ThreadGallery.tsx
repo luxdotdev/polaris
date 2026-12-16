@@ -5,7 +5,7 @@
  * with `-polarisDevThreadState reconnecting|queued|failed` it plays that MX-AV state on Demo.
  */
 import { Predicate, Schema } from "effect";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, Settings, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GalleryHosts } from "../runtime/hosts.tsx";
@@ -14,6 +14,8 @@ import { type GalleryHost, galleryHost } from "./galleryHost.testing.ts";
 import { ThreadScreen } from "./ThreadScreen.tsx";
 import { threadKey, threads } from "./threads.ts";
 import { DATASETS, type Dataset, sessionId } from "./worstCase.testing.ts";
+import { leadCards, workerCards } from "./cardsGallery.testing.ts";
+import type { GivenConstellation } from "./useTranscriptCards.ts";
 import { setVisualsScene } from "../visualization/gallery.testing.ts";
 
 // Read whole: Expo inlines EXPO_PUBLIC_ variables only where they are named in full.
@@ -37,7 +39,7 @@ const launched = <A,>(key: string, schema: Schema.Codec<A, A>): A | null => {
 const SCRIPT = launched("polarisDevThreadState", DevThreadState);
 
 /** `-polarisDevData worst` plays a launched state over the worst case instead of the demo. */
-const DATA = launched("polarisDevData", Schema.Literals(["worst", "visuals"]));
+const DATA = launched("polarisDevData", Schema.Literals(["worst", "visuals", "lead", "worker"]));
 
 const WORST = DATA === "worst";
 
@@ -53,7 +55,16 @@ if (__DEV__)
     launched("polarisDevVisuals", Schema.Literals(["loan", "revised", "probe"])) ?? "all"
   );
 
-const MOONLIT = THEME === "moonlit" || launched("polarisDevTheme", ThemeName) === "moonlit";
+/** The theme toggle steps through every theme. */
+const NEXT_THEME: Readonly<Record<ThemeName, ThemeName>> = {
+  midnight: "moonlit",
+  moonlit: "light",
+  light: "midnight",
+};
+
+const LAUNCH_THEME: ThemeName =
+  launched("polarisDevTheme", ThemeName) ??
+  (THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
 
 /** Plays the launched state: the Host drops, then a message goes into it, or its answer is lost. */
 const useScript = (host: GalleryHost | null, setOffline: (offline: boolean) => void) =>
@@ -79,6 +90,8 @@ const SEGMENTS: ReadonlyArray<readonly [Dataset, string]> = [
   ["one", "One"],
   ["empty", "Empty"],
   ["visuals", "Visuals"],
+  ["lead", "Lead"],
+  ["worker", "Worker"],
 ];
 
 const HOST_NAMES: Readonly<Record<Dataset, string>> = {
@@ -88,6 +101,14 @@ const HOST_NAMES: Readonly<Record<Dataset, string>> = {
   empty: "mac-studio",
   started: "mac-studio",
   visuals: "mac-studio",
+  lead: "mac-studio",
+  worker: "mac-studio",
+};
+
+/** The Lead and worker datasets' constellation, as their screens would hold it. */
+const CONSTELLATIONS: Partial<Record<Dataset, () => GivenConstellation>> = {
+  lead: leadCards,
+  worker: workerCards,
 };
 
 const useGalleryHost = (dataset: Dataset) => {
@@ -144,7 +165,7 @@ const Toggle = ({
 
 /** `-polarisDevData visuals` opens the Visualizations; a launched state plays on Demo. */
 const initialDataset = (): Dataset => {
-  if (DATA === "visuals") return "visuals";
+  if (DATA === "visuals" || DATA === "lead" || DATA === "worker") return DATA;
 
   return SCRIPT === null || WORST ? "worst" : "demo";
 };
@@ -156,6 +177,7 @@ export const ThreadGallery = () => {
   const [narrow, setNarrow] = useState(false);
   const [offline, setOffline] = useState(false);
   const host = useGalleryHost(dataset);
+  const given = useMemo(() => CONSTELLATIONS[dataset]?.(), [dataset]);
   useScript(host, setOffline);
   useEffect(() => {
     if (host !== null && ASIDE !== null) void host.playAside(ASIDE);
@@ -163,7 +185,7 @@ export const ThreadGallery = () => {
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(MOONLIT ? "moonlit" : "midnight");
+    setTheme(LAUNCH_THEME);
   }, []);
   useEffect(() => {
     host?.setLive(!offline);
@@ -190,11 +212,7 @@ export const ThreadGallery = () => {
         <Toggle label="320" on={narrow} onPress={() => setNarrow(!narrow)} />
         <Toggle label="Offline" on={offline} onPress={() => setOffline(!offline)} />
         <Toggle label="Drop" on={false} onPress={() => host?.dropNextAnswer()} />
-        <Toggle
-          label={name}
-          on={false}
-          onPress={() => setTheme(name === "midnight" ? "moonlit" : "midnight")}
-        />
+        <Toggle label={name} on={false} onPress={() => setTheme(NEXT_THEME[name])} />
       </View>
       <View style={{ flex: 1, width: narrow ? 320 : "100%", alignSelf: "center" }}>
         {host === null ? null : (
@@ -204,6 +222,7 @@ export const ThreadGallery = () => {
               hostId={host.connection.hostId}
               sessionId={sessionId}
               onBack={() => undefined}
+              constellation={given}
             />
           </GalleryHosts>
         )}

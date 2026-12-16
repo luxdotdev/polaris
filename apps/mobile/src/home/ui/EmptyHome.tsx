@@ -3,6 +3,7 @@
  * (`StatePanel`); the first snapshot on its way, no agent sessions, or none in a workspace as
  * MX-C's wells on the ground.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import { mobileType } from "@polaris/ui/tokens";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -65,7 +66,7 @@ const Loading = ({ styles }: { readonly styles: Styles }) => (
     accessibilityLabel="Loading agent sessions"
   >
     {[1, 0.6, 0.3].map((opacity) => (
-      <View key={opacity} style={[styles.ghost, { opacity }]} />
+      <Decoration key={opacity} alpha={opacity} style={styles.ghost} />
     ))}
   </View>
 );
@@ -170,6 +171,16 @@ export const EmptyHome = ({
         copy={{
           title: "No agent sessions yet",
           body: "Start one with New, or from Polaris on your Mac.",
+          action: null,
+        }}
+      />
+    ),
+    NoMatches: () => (
+      <Well
+        styles={styles}
+        copy={{
+          title: "No matches",
+          body: "No agent session's title, workspace or host has that.",
           action: null,
         }}
       />

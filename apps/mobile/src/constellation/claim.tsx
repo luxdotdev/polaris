@@ -9,7 +9,7 @@ import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-nativ
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { haptics } from "../motion/index.ts";
-import { InstrumentSheet } from "../sheet/index.tsx";
+import { FormSheet } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type ClaimCheck, type ClaimDetail, claimDetail } from "./claimSheet.ts";
@@ -96,7 +96,7 @@ const Reply = ({ view, on }: { readonly view: ReplyView; readonly on: VerdictHan
           value={view.text}
           onChangeText={on.draft}
           placeholder={PLACEHOLDER[view.verdict]}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           autoFocus={view.fresh}
           editable={view.editable}
           returnKeyType="send"
@@ -373,7 +373,7 @@ export const ClaimSheet = ({
   const fit = height + SHEET_CHROME + Math.max(insets.bottom, 16);
 
   return (
-    <InstrumentSheet open={open && detail !== null} onClose={onClose} detents={[fit, "large"]}>
+    <FormSheet open={open && detail !== null} onClose={onClose} detents={[fit, "large"]}>
       {detail === null ? null : (
         <View
           style={styles.body}
@@ -382,7 +382,7 @@ export const ClaimSheet = ({
           <SheetHead onClose={onClose}>
             <Kicker
               text={`Claim · ${label ?? detail.taskId} · attempt ${detail.attempt}`}
-              dot={detail.row.handed === null ? colours.textFaint : colours.needsYou}
+              dot={detail.row.handed === null ? colours.textSubtle : colours.needsYouText}
             />
             <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.title}>
               {detail.title}
@@ -404,7 +404,7 @@ export const ClaimSheet = ({
           />
         </View>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -439,11 +439,11 @@ const useSheetStyles = themedStyles((colours) => ({
     lineHeight: 17,
     color: colours.textDefault,
   },
-  detail: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 16, color: colours.textFaint },
+  detail: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 16, color: colours.textSubtle },
   headLine: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 2 },
   headText: { flex: 1, minWidth: 0 },
   sha: { fontFamily: mobileFont.mono, fontSize: 12, lineHeight: 17, color: colours.textDefault },
-  branch: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 16, color: colours.textFaint },
+  branch: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 16, color: colours.textSubtle },
   link: { ...mobileType.subhead, fontWeight: "500", color: colours.textDefault },
   verdicts: { flexDirection: "row", gap: 10 },
   big: { flex: 1, height: 50, borderRadius: 25, alignItems: "center", justifyContent: "center" },

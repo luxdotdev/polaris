@@ -8,27 +8,26 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 
-export interface ReconnectingLineProps {
-  /** The Host's name ("lucas-rpi"). */
-  readonly host: string;
+export interface AwayLineProps {
+  readonly label: string;
   readonly onRetry: () => void;
 }
 
-/** "Reconnecting to <host>…" with Retry now, above the composer while the Host is away. */
-export const ReconnectingLine = ({ host, onRetry }: ReconnectingLineProps) => {
+/** The Host and its Connection State with Retry now, above the composer. */
+export const AwayLine = ({ label, onRetry }: AwayLineProps) => {
   const styles = useStyles();
 
   return (
     <View style={styles.line} accessibilityLiveRegion="polite">
       <View style={styles.ring} />
-      <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.lineText} numberOfLines={1}>
-        Reconnecting to {host}…
+      <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.lineText}>
+        {label}
       </Text>
       <Pressable accessibilityRole="button" hitSlop={10} onPress={onRetry}>
         {({ pressed }) => (
           <Text
             maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-            style={[styles.retry, pressed && styles.dim]}
+            style={[styles.retry, pressed && styles.pressed]}
           >
             Retry now
           </Text>
@@ -78,7 +77,7 @@ const FailedMark = ({ color }: { readonly color: string }) => (
 );
 
 /**
- * The slot under a message's bubble: "Queued · sends when <host> is back" in text-faint, or the
+ * The slot under a message's bubble: "Queued · sends when <host> is back" in text-subtle, or the
  * failure in mono with Send again. Place it straight under the bubble; nothing for `null`.
  */
 export const BubbleFootnote = ({ state }: { readonly state: BubbleState | null }) => {
@@ -120,7 +119,6 @@ const useStyles = themedStyles((colours) => ({
   ring: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, borderColor: colours.needsYou },
   lineText: { ...mobileType.footnote, flex: 1, color: colours.textDefault },
   retry: { ...mobileType.footnote, fontWeight: "600", color: colours.textStrong },
-  dim: { opacity: 0.6 },
   queued: {
     ...mobileType.footnote,
     fontSize: 12,
@@ -128,7 +126,7 @@ const useStyles = themedStyles((colours) => ({
     alignSelf: "flex-end",
     marginTop: 6,
     paddingRight: 6,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   failedBlock: {
     alignSelf: "flex-end",

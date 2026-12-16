@@ -11,11 +11,17 @@ import {
   watchOpen,
   watchStart,
 } from "./feed.ts";
+import { initialFeed } from "./feed/index.ts";
 import { sourceNamed } from "./follow.testing.ts";
 
-const A: FeedInput = { constellationId: "A", epoch: 1 };
+const A: FeedInput = { hostId: "mac", constellationId: "A", epoch: 1 };
 
-const followedA: Followed = { source: sourceNamed("A"), lead: null };
+const followedA: Followed = {
+  source: sourceNamed("A"),
+  lead: null,
+  ledger: initialFeed.ledger,
+  asOf: null,
+};
 
 /** A's watch after what its subscription saw. */
 const watchOf = (seen: "nothing" | "value" | "refused" | "value, refused"): ConstellationWatch => {
@@ -30,7 +36,7 @@ const watchOf = (seen: "nothing" | "value" | "refused" | "value, refused"): Cons
 test("constellation B never shows constellation A's chart, claims or lead (17-8 traced bug)", () => {
   const shown = constellationShownOf(
     watchOf("value"),
-    { constellationId: "B", epoch: 1 },
+    { hostId: "mac", constellationId: "B", epoch: 1 },
     "connected"
   );
 
@@ -48,7 +54,7 @@ test("each state is shown exactly when its inputs say so", () => {
     ({ seen, opened, epoch, connection }) => {
       const shown = constellationShownOf(
         watchOf(seen),
-        { constellationId: opened, epoch },
+        { hostId: "mac", constellationId: opened, epoch },
         connection
       );
 
@@ -72,15 +78,18 @@ test("each state is shown exactly when its inputs say so", () => {
 });
 
 test.each([
-  ["offline", "The host is offline"],
-  ["needs-attention", "The host needs attention"],
-  ["reconnecting", "Reconnecting…"],
+  ["offline", "mac-studio offline"],
+  ["needs-attention", "mac-studio needs attention"],
+  ["reconnecting", "mac-studio reconnecting"],
 ] as const)(
-  "the Duo span says why while the Host is %s, rather than loading for ever",
+  "the Duo Output says why while the Host is %s, rather than loading for ever",
   (state, line) => {
-    const shown = constellationShownOf(watchOpen(watchStart(A), A), A, state);
+    const shown = constellationShownOf(watchOpen(watchStart(A), A), A, state, "mac-studio.local");
 
     expect(shown).toEqual(ConstellationShown.Waiting({ line }));
+    expect(constellationShownOf(watchOf("value"), A, state, "mac-studio.local")).toEqual(
+      ConstellationShown.Live({ followed: followedA, stale: line })
+    );
   }
 );
 

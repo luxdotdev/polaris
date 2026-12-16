@@ -7,14 +7,15 @@ import { useEffect, useMemo, useRef } from "react";
 import { Animated, Easing, View } from "react-native";
 import Svg, { Defs, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import { ditherSteps } from "../dither/strip.ts";
-import { useReducedMotion } from "../theme/index.ts";
+import { useReducedMotion, useTheme } from "../theme/index.ts";
 import type { StarLight } from "./model.ts";
 import {
   CORE,
   GLOW,
   RAYS,
   STAR_GRID,
-  STAR_TONES,
+  type StarTones,
+  starTones,
   TWINKLE_STILL,
   TWINKLE_STRIP,
   type TwinkleLayer,
@@ -38,7 +39,7 @@ const LIGHT_MS = 320;
 /** The bright star's halo spans twice the star. */
 const HALO = STAR_SIZE * 2;
 
-const Twinkle = ({ moving }: { readonly moving: boolean }) => {
+const Twinkle = ({ moving, tones }: { readonly moving: boolean; readonly tones: StarTones }) => {
   const clock = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -75,7 +76,7 @@ const Twinkle = ({ moving }: { readonly moving: boolean }) => {
           viewBox={`0 0 ${STAR_GRID * frames} ${STAR_GRID}`}
         >
           {layers.map((layer) => (
-            <Path key={layer.alpha} d={layer.d} fill={STAR_TONES.glow} fillOpacity={layer.alpha} />
+            <Path key={layer.alpha} d={layer.d} fill={tones.glow} fillOpacity={layer.alpha} />
           ))}
         </Svg>
       </Animated.View>
@@ -83,7 +84,13 @@ const Twinkle = ({ moving }: { readonly moving: boolean }) => {
   );
 };
 
-const Halo = ({ opacity }: { readonly opacity: Animated.AnimatedInterpolation<number> }) => (
+const Halo = ({
+  opacity,
+  tones,
+}: {
+  readonly opacity: Animated.AnimatedInterpolation<number>;
+  readonly tones: StarTones;
+}) => (
   <Animated.View
     style={{
       position: "absolute",
@@ -95,8 +102,8 @@ const Halo = ({ opacity }: { readonly opacity: Animated.AnimatedInterpolation<nu
     <Svg width={HALO} height={HALO}>
       <Defs>
         <RadialGradient id="star-halo" cx="50%" cy="50%" r="50%">
-          <Stop offset="0" stopColor={STAR_TONES.ray} stopOpacity={0.28} />
-          <Stop offset="1" stopColor={STAR_TONES.ray} stopOpacity={0} />
+          <Stop offset="0" stopColor={tones.ray} stopOpacity={0.28} />
+          <Stop offset="1" stopColor={tones.ray} stopOpacity={0} />
         </RadialGradient>
       </Defs>
       <Rect width={HALO} height={HALO} fill="url(#star-halo)" />
@@ -107,6 +114,7 @@ const Halo = ({ opacity }: { readonly opacity: Animated.AnimatedInterpolation<nu
 /** The star, `STAR_SIZE` square and centred across the screen at `top`; it takes no touches. */
 export const Star = ({ light, top }: { readonly light: StarLight; readonly top: number }) => {
   const reduced = useReducedMotion();
+  const tones = starTones(useTheme().name);
   const target = LIGHTS[light];
   const scale = useRef(new Animated.Value(target.scale)).current;
   const opacity = useRef(new Animated.Value(target.opacity)).current;
@@ -151,12 +159,12 @@ export const Star = ({ light, top }: { readonly light: StarLight; readonly top: 
       <Animated.View
         style={{ width: STAR_SIZE, height: STAR_SIZE, opacity, transform: [{ scale }] }}
       >
-        <Halo opacity={halo} />
-        {light === "twinkle" ? <Twinkle moving={!reduced} /> : null}
+        <Halo opacity={halo} tones={tones} />
+        {light === "twinkle" ? <Twinkle moving={!reduced} tones={tones} /> : null}
         <Svg width={STAR_SIZE} height={STAR_SIZE} viewBox={`0 0 ${STAR_GRID} ${STAR_GRID}`}>
-          {light === "twinkle" ? null : <Path d={GLOW} fill={STAR_TONES.glow} />}
-          <Path d={RAYS} fill={STAR_TONES.ray} />
-          <Path d={CORE} fill={STAR_TONES.core} />
+          {light === "twinkle" ? null : <Path d={GLOW} fill={tones.glow} />}
+          <Path d={RAYS} fill={tones.ray} />
+          <Path d={CORE} fill={tones.core} />
         </Svg>
       </Animated.View>
     </View>

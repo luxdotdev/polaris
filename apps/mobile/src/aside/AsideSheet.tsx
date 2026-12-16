@@ -8,7 +8,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { SendButton } from "../composer/ControlRow.tsx";
 import { haptics } from "../motion/index.ts";
-import { InstrumentSheet, SheetHeader, StatusFooter } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, StatusFooter } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { harnessName } from "../thread/labels.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
@@ -27,8 +27,8 @@ export interface AsideSheetProps {
   readonly earlierShown: boolean;
   readonly sessionHarness: HarnessKind;
   readonly host: string;
-  /** The Host is reconnecting: nothing can be asked, stopped or cleared. */
-  readonly away: boolean;
+  /** The actual Connection State while an ask, stop or clear cannot reach the Host. */
+  readonly awayLabel: string | null;
   readonly onType: (text: string) => void;
   readonly onAsk: () => void;
   readonly onStop: (entry: AsideEntry) => void;
@@ -76,7 +76,7 @@ const Notice = ({ props }: { readonly props: AsideSheetProps }) => {
         style={styles.away}
         accessibilityLiveRegion="polite"
       >
-        {`Reconnecting to ${props.host}…`}
+        {props.awayLabel}
       </Text>
     ),
     Failed: ({ failure }) => (
@@ -94,7 +94,7 @@ const Notice = ({ props }: { readonly props: AsideSheetProps }) => {
 const Foot = ({ props }: { readonly props: AsideSheetProps }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const { view, sheet, away } = props;
+  const { view, sheet } = props;
   const answering = sheet.stop;
 
   const press = () => {
@@ -134,11 +134,11 @@ const Foot = ({ props }: { readonly props: AsideSheetProps }) => {
           value={props.draft}
           onChangeText={props.onType}
           placeholder={fieldPlaceholder({
-            away,
+            away: props.awayLabel !== null,
             answering: answering !== null,
             open: sheet.clear !== null,
           })}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           multiline
           submitBehavior="submit"
           returnKeyType="send"
@@ -161,7 +161,7 @@ const Earlier = ({ props }: { readonly props: AsideSheetProps }) => {
 
   return props.view.earlier.map((aside) => (
     <View key={aside.id} style={styles.earlier}>
-      <SectionHeader color={colours.textFaint} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+      <SectionHeader color={colours.textSubtle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         {clearedLine(aside)}
       </SectionHeader>
       {aside.entries.map((entry) => (
@@ -180,7 +180,7 @@ export const AsideSheet = (props: AsideSheetProps) => {
   const styles = useStyles();
 
   return (
-    <InstrumentSheet open={props.open} onClose={props.onClose} detents={["medium", "large"]}>
+    <FormSheet open={props.open} onClose={props.onClose} detents={["medium", "large"]}>
       <SheetHeader
         title="Aside"
         subtitle={`Not sent to ${harnessName(props.sessionHarness)}`}
@@ -210,7 +210,7 @@ export const AsideSheet = (props: AsideSheetProps) => {
       <StatusFooter>
         <Foot props={props} />
       </StatusFooter>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -222,7 +222,6 @@ const useStyles = themedStyles((colours) => ({
     marginBottom: 4,
     borderBottomWidth: 1,
     borderBottomColor: colours.hairline,
-    opacity: 0.75,
   },
   foot: { flex: 1, gap: 10 },
   away: { ...mobileType.footnote, color: colours.textSubtle },

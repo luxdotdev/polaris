@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BackBar } from "../app/BackBar.tsx";
+import { BackBar } from "../navigation/BackBar.tsx";
 import { type FollowedHostState, useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../horizon";
 import { LINK_ANOTHER_COPY, ScanSheet } from "../link/ScanSheet.tsx";
@@ -368,8 +368,8 @@ const useStyles = themedStyles((colours) => ({
     color: colours.textDefault,
     fontVariant: ["tabular-nums"],
   },
-  faint: { color: colours.textFaint },
-  route: { ...mobileType.tab, fontWeight: "400", lineHeight: 15, color: colours.textFaint },
+  faint: { color: colours.textSubtle },
+  route: { ...mobileType.tab, fontWeight: "400", lineHeight: 15, color: colours.textSubtle },
   linkAnother: { gap: 8, paddingTop: 6 },
   plus: {
     width: 28,
@@ -386,8 +386,8 @@ const useStyles = themedStyles((colours) => ({
     ...mobileType.footnote,
     fontSize: 12,
     lineHeight: 16,
-    color: colours.textFaint,
+    color: colours.textSubtle,
     paddingHorizontal: 14,
   },
-  note: { ...mobileType.footnote, color: colours.textFaint, paddingHorizontal: 14 },
+  note: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 14 },
 }));

@@ -7,6 +7,7 @@ import type { ConnectionState, RiskFinding, RiskSummary } from "@polaris/protoco
 import { type FeedState, resourceOf, ResourceView } from "@polaris/view-state";
 import { Match, Option } from "effect";
 import { openCriticals as criticalsOf } from "../accept/confirmation.ts";
+import { awayLabel } from "../../home/model/away.ts";
 import { counted, grouped, shortHostName } from "../../home/model/format.ts";
 import type { SessionRow } from "../../home/model/home.ts";
 import {
@@ -189,17 +190,36 @@ const turnLabel = (item: QueueItem): string =>
 const parts = (...all: ReadonlyArray<string | null>) =>
   all.filter((part): part is string => part !== null).join(" · ");
 
-/** The hero's line: "Turn 24 · mac-studio · 3 files". */
-export const heroMeta = (item: QueueItem, withHost: boolean): string =>
-  parts(turnLabel(item), withHost ? shortHostName(item.row.hostName) : null, filesLabel(item.turn));
+const hostLabel = (item: QueueItem, withHost: boolean): string | null =>
+  withHost ? shortHostName(item.row.hostName) : null;
+
+/** A stale row leads with its Host's Connection State, so the label survives truncation. */
+const away = (item: QueueItem, withHost: boolean): string | null =>
+  awayLabel(item.row.connection, withHost ? item.row.hostName : null);
+
+/** The hero's line in two parts, so the away state ("mac-studio reconnecting") never truncates with the rest. */
+export interface HeroLine {
+  readonly away: string | null;
+  readonly detail: string;
+}
+
+export const heroLine = (item: QueueItem, withHost: boolean): HeroLine => ({
+  away: away(item, withHost),
+  detail: parts(
+    turnLabel(item),
+    item.row.stale ? null : hostLabel(item, withHost),
+    filesLabel(item.turn)
+  ),
+});
 
 /** A well's line: "Turn 3 · 2 files · lucas-rpi"; a clean one says "no findings" before the host. */
 export const wellMeta = (item: QueueItem, withHost: boolean): string =>
   parts(
+    away(item, withHost),
     turnLabel(item),
     filesLabel(item.turn),
     isClean(item) ? "no findings" : null,
-    withHost ? shortHostName(item.row.hostName) : null
+    item.row.stale ? null : hostLabel(item, withHost)
   );
 
 /** What the read says before the Risk Summary can: undefined once the Turn is read and followed. */
@@ -209,7 +229,7 @@ const readNote = (read: TurnRead): string | null | undefined =>
     Empty: () => null,
     Ready: () => undefined,
     Failed: ({ last }) => (Option.isNone(last) ? "couldn’t read this turn" : "may be out of date"),
-    Away: () => "host away",
+    Away: ({ connection }) => awayLabel(connection, null),
   });
 
 /** What a well shows where its tally would be when there is none to show. */

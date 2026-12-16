@@ -1,9 +1,9 @@
 /**
  * The extensions' theme: `targets/widgets/Theme.swift` holds @polaris/ui's tokens and the foot
- * scene's hills for both themes, and reads the name the app writes. The Swift run needs swiftc and SwiftUI, so macOS.
+ * scene's hills for all three themes, and reads the name the app writes. The Swift run needs swiftc and SwiftUI, so macOS.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { midnight, moonlit } from "@polaris/ui/tokens";
+import { light, midnight, moonlit } from "@polaris/ui/tokens";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ const THEME_SWIFT = join(import.meta.dir, "../targets/widgets/Theme.swift");
 const source = readFileSync(THEME_SWIFT, "utf8");
 
 /** Each `name: ThemeColour(0xRRGGBB[, alpha: 0xAA])` in a palette, as lowercase #rrggbb[aa]. */
-const swiftPalette = (name: "midnight" | "moonlit"): Record<string, string> => {
+const swiftPalette = (name: "light" | "midnight" | "moonlit"): Record<string, string> => {
   const start = source.indexOf(`static let ${name} = ThemePalette(`);
   const block = start === -1 ? undefined : source.slice(start, source.indexOf("\n  )", start));
 
@@ -35,6 +35,7 @@ describe("Theme.swift", () => {
   test.each([
     ["midnight", midnight],
     ["moonlit", moonlit],
+    ["light", light],
   ] as const)("%s holds @polaris/ui's tokens and the foot scene's hills", (name, tokens) => {
     const palette = swiftPalette(name);
     const { hillSky, hillFar, hillNear, ...colours } = palette;
@@ -84,9 +85,11 @@ describe("Theme.swift", () => {
 
       if (built.exitCode !== 0) throw new Error(built.stderr.toString());
 
-      const run = Bun.spawnSync([binary, "moonlit", "midnight", "sepia"]);
+      const run = Bun.spawnSync([binary, "moonlit", "midnight", "light", "sepia"]);
 
-      expect(run.stdout.toString().trim()).toBe("midnight moonlit midnight midnight midnight");
+      expect(run.stdout.toString().trim()).toBe(
+        "midnight moonlit midnight light midnight midnight"
+      );
     },
     300_000
   );

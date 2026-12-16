@@ -5,14 +5,14 @@
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import type { SessionRow } from "../home/model/home.ts";
 import { NeedsYouStar } from "../home/ui/glyphs.tsx";
 import { NeedsYouCard } from "../home/ui/NeedsYouCard.tsx";
 import { sessionMenu, useMenuActions } from "../menus/index.ts";
 import {
   HeroWell,
-  InstrumentSheet,
+  FormSheet,
   SheetHeader,
   SheetKicker,
   StatusFooter,
@@ -21,6 +21,7 @@ import {
 } from "../sheet/index.tsx";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import type { FooterHost, Inbox } from "./model.ts";
+import { type InboxExit, menuInSheet, openRequest } from "./open.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
 
 const DETENTS = ["medium", "large"] as const;
@@ -57,24 +58,35 @@ const Empty = ({ working }: { readonly working: string | null }) => {
   );
 };
 
-const Card = ({ item, now }: { readonly item: SessionRow; readonly now: number }) => {
+interface CardProps {
+  readonly item: SessionRow;
+  readonly now: number;
+  readonly onClose: () => void;
+}
+
+const Card = ({ item, now, onClose }: CardProps) => {
   const navigation = useNavigation();
   const onMenu = useMenuActions();
+  const exit: InboxExit = { close: onClose, show: navigation.show };
 
   return (
     <NeedsYouCard
       item={item}
       hostId={item.hostId}
       now={now}
-      onOpen={() =>
-        navigation.push({ screen: "thread", hostId: item.hostId, sessionId: item.session.id })
-      }
-      menu={{ menu: sessionMenu(item), onAction: onMenu }}
+      onOpen={() => openRequest(exit, { hostId: item.hostId, sessionId: item.session.id })}
+      menu={{ menu: sessionMenu(item), onAction: menuInSheet(exit, onMenu) }}
     />
   );
 };
 
-const Requests = ({ inbox, now }: { readonly inbox: Inbox; readonly now: number }) => {
+interface RequestsProps {
+  readonly inbox: Inbox;
+  readonly now: number;
+  readonly onClose: () => void;
+}
+
+const Requests = ({ inbox, now, onClose }: RequestsProps) => {
   const [first, ...rest] = inbox.items;
 
   if (first === undefined) return <Empty working={inbox.working} />;
@@ -82,12 +94,12 @@ const Requests = ({ inbox, now }: { readonly inbox: Inbox; readonly now: number 
   return (
     <>
       <HeroWell>
-        <Card key={first.key} item={first} now={now} />
+        <Card key={first.key} item={first} now={now} onClose={onClose} />
       </HeroWell>
       {rest.length === 0 ? null : <SheetKicker parts={["Up next", rest.length]} />}
       {rest.map((item) => (
         <Well key={item.key}>
-          <Card item={item} now={now} />
+          <Card item={item} now={now} onClose={onClose} />
         </Well>
       ))}
     </>
@@ -97,9 +109,9 @@ const Requests = ({ inbox, now }: { readonly inbox: Inbox; readonly now: number 
 const dotColour = (colours: MobileColours, connection: FooterHost["connection"]) =>
   ({
     connected: colours.diffAddedText,
-    reconnecting: colours.needsYou,
-    "needs-attention": colours.failed,
-    offline: colours.textFaint,
+    reconnecting: colours.needsYouText,
+    "needs-attention": colours.failedText,
+    offline: colours.textSubtle,
   })[connection];
 
 export const InboxSheet = ({
@@ -115,14 +127,14 @@ export const InboxSheet = ({
   const now = useNow(open);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={DETENTS}>
+    <FormSheet open={open} onClose={onClose} detents={DETENTS}>
       <SheetHeader
         title="Needs you"
         {...(inbox.count === 0 ? {} : { kicker: inbox.count })}
         mark={<NeedsYouStar size={13} />}
         onClose={onClose}
       />
-      <Requests inbox={inbox} now={now} />
+      <Requests inbox={inbox} now={now} onClose={onClose} />
       <StatusFooter {...(inbox.away ? { note: "answer when it's back" } : {})}>
         {inbox.hosts.map((host) => (
           <StatusItem
@@ -132,7 +144,7 @@ export const InboxSheet = ({
           />
         ))}
       </StatusFooter>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

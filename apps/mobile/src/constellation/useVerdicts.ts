@@ -3,8 +3,16 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { SendVerdict } from "./claim.tsx";
-import type { TaskRow } from "./model.ts";
-import { type Delivery, deliveryKey, hostSteps, verdictOutbox } from "./outbox.ts";
+import { claimIdentityOf } from "./output/model.ts";
+import type { ConstellationSource, TaskRow } from "./model.ts";
+import {
+  type Delivery,
+  deliveryKey,
+  hostSteps,
+  verdictOutbox,
+  type VerdictOutbox,
+  type VerdictSteps,
+} from "./outbox.ts";
 
 export interface Verdicts {
   /** Given the attempt a surface shows, its delivered verdict stays after the claim moves on. */
@@ -13,7 +21,47 @@ export interface Verdicts {
   readonly cancel: (row: TaskRow) => void;
 }
 
-export const useVerdicts = (connection: HostConnection, constellationId: string): Verdicts => {
+/** A constellation's verdicts through an outbox to a Host's steps; the hook passes the app's. */
+export const verdictsOf = (
+  outbox: VerdictOutbox,
+  steps: VerdictSteps,
+  constellationId: string,
+  source: ConstellationSource
+): Verdicts => {
+  const find = (row: TaskRow, attemptId?: string) => {
+    if (row.handed !== null) return outbox.find(constellationId, row.id, row.handed);
+    const current = claimIdentityOf(source, row.id);
+
+    return outbox.ofClaim(constellationId, row.id, current, attemptId);
+  };
+
+  return {
+    find,
+    send: (row) => (verdict, reply) => {
+      const { id, handed } = row;
+      // Once the claim leaves the user, its delivery holds the claim it was for.
+      const claim = handed ?? find(row)?.input;
+
+      if (claim === undefined) return;
+      void outbox.submit(steps, {
+        verdict,
+        constellationId,
+        taskId: id,
+        attemptId: claim.attemptId,
+        revision: claim.revision,
+        head: claim.head,
+        reply,
+      });
+    },
+    cancel: (row) => {
+      const d = find(row);
+
+      if (d !== null) outbox.cancel(deliveryKey(d.input));
+    },
+  };
+};
+
+export const useVerdictSteps = (connection: HostConnection, constellationId: string) => {
   // Re-renders the screen as deliveries move; rows read them through find.
   useSyncExternalStore(verdictOutbox.subscribe, verdictOutbox.version);
   const live = useLiveHost(connection);
@@ -23,35 +71,18 @@ export const useVerdicts = (connection: HostConnection, constellationId: string)
     if (live !== null) verdictOutbox.retryLost(steps, constellationId);
   }, [live, steps, constellationId]);
 
-  return useMemo(() => {
-    const find = (row: TaskRow, attemptId?: string) =>
-      verdictOutbox.find(constellationId, row.id, row.handed, attemptId);
+  return steps;
+};
 
-    return {
-      find,
-      send:
-        ({ id, handed }) =>
-        (verdict, reply) => {
-          const pending = verdictOutbox.find(constellationId, id, handed);
-          // Once the claim leaves the user, its delivery holds the claim it was for.
-          const claim = handed ?? pending?.input;
+export const useVerdicts = (
+  connection: HostConnection,
+  constellationId: string,
+  source: ConstellationSource
+): Verdicts => {
+  const steps = useVerdictSteps(connection, constellationId);
 
-          if (claim === undefined) return;
-          void verdictOutbox.submit(steps, {
-            verdict,
-            constellationId,
-            taskId: id,
-            attemptId: claim.attemptId,
-            revision: claim.revision,
-            head: claim.head,
-            reply,
-          });
-        },
-      cancel: (row) => {
-        const d = find(row);
-
-        if (d !== null) verdictOutbox.cancel(deliveryKey(d.input));
-      },
-    };
-  }, [constellationId, steps]);
+  return useMemo(
+    () => verdictsOf(verdictOutbox, steps, constellationId, source),
+    [constellationId, steps, source]
+  );
 };

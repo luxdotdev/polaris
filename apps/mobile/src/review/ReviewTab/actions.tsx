@@ -6,6 +6,7 @@ import { GitDiffSpec, harnessEntry, type RiskFinding, SessionId, TurnId } from "
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Effect, Match } from "effect";
 import { Pressable, Text, View } from "react-native";
+import { awayLabel } from "../../home/model/away.ts";
 import { haptics } from "../../motion/index.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
 import { useHost, useLiveHost } from "../../runtime/hosts.tsx";
@@ -25,16 +26,14 @@ import {
   queueAcceptState,
 } from "./queue.ts";
 
-/** MX-K's outline edge, the same in both themes. */
-const EDGE = "#ffffff1f";
-
 const harnessName = (item: QueueItem): string =>
   harnessEntry(item.row.session.harness)?.name ?? item.row.session.harness;
 
 const useQueueSubmit = (item: QueueItem) => {
   const live = useLiveHost(useHost(item.row.hostId));
+  const away = awayLabel(item.row.connection, item.row.hostName);
 
-  return { live, submissions: useReviewSubmissions(item.row.hostId, live) };
+  return { live, submissions: useReviewSubmissions(item.row.hostId, live, away) };
 };
 
 /** Accept from the queue: "Accept", or "◆ 1 Accept" while a Critical is open. */
@@ -51,6 +50,7 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
   );
 
   const sending = state.kind === "sending";
+  const label = queueAcceptLabel(state);
   const critical = openCriticals(item);
 
   const { submit } = submissions;
@@ -86,19 +86,18 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
     <View style={styles.acceptWrap}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={critical > 0 ? `Accept, ${critical} critical open` : "Accept"}
+        accessibilityLabel={critical > 0 ? `${label}, ${critical} critical open` : label}
         accessibilityState={{ disabled: !enabled, busy: sending }}
         disabled={!enabled}
         onPress={review.accept}
-        style={({ pressed }) => [
-          styles.accept,
-          !enabled ? styles.off : null,
-          pressed ? styles.pressed : null,
-        ]}
+        style={({ pressed }) => [styles.accept, pressed ? styles.pressed : null]}
       >
         <AcceptChip count={critical} />
-        <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.label}>
-          {queueAcceptLabel(state)}
+        <Text
+          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+          style={[styles.label, !enabled && styles.off]}
+        >
+          {label}
         </Text>
       </Pressable>
       {shown === null ? null : (
@@ -235,10 +234,10 @@ const useStyles = themedStyles((c) => ({
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: EDGE,
+    borderColor: c.edge,
   },
-  off: { opacity: 0.55 },
-  pressed: { opacity: 0.7 },
+  off: { color: c.textSubtle },
+  pressed: { transform: [{ scale: 0.97 }] },
   label: { ...mobileType.subhead, fontWeight: mobileWeight.medium, color: c.textStrong },
   notice: { ...mobileType.footnote, color: c.failedText, maxWidth: 220 },
   ghost: { height: 34, justifyContent: "center", paddingHorizontal: 15, borderRadius: 999 },

@@ -142,7 +142,7 @@ const CommentComposer = ({ shared }: { readonly shared: SharedThread }) => {
         editable={target !== null}
         multiline
         placeholder={target === null ? "" : "Add a comment"}
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoFocus={target !== null}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       />
@@ -241,7 +241,7 @@ export const SendCommentsBar = ({ shared }: { readonly shared: SharedThread }) =
         accessibilityRole="button"
         disabled={sending}
         onPress={() => void shared.send()}
-        style={({ pressed }) => [styles.sendChip, pressed && styles.disabled]}
+        style={({ pressed }) => [styles.sendChip, pressed && styles.pressed]}
       >
         <Text style={styles.sendLabel} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
           {SendBarView.$match(view, {
@@ -310,14 +310,15 @@ const useStyles = themedStyles((c) => ({
   cancel: { ...mobileType.footnote, color: c.textDefault },
   input: { ...mobileType.body, color: c.textStrong, minHeight: 26, maxHeight: 140 },
   foot: { flexDirection: "row", alignItems: "center", gap: 10 },
-  note: { ...mobileType.footnote, color: c.textFaint, flex: 1 },
+  note: { ...mobileType.footnote, color: c.textSubtle, flex: 1 },
   button: {
     height: 36,
     paddingHorizontal: 18,
     borderRadius: 999,
-    backgroundColor: c.starlight,
+    backgroundColor: c.starlightText,
     justifyContent: "center",
   },
+  pressed: { transform: [{ scale: 0.97 }] },
   disabled: { opacity: 0.45 },
   buttonLabel: { ...mobileType.label, color: c.ground },
   failure: { ...mobileType.footnote, color: c.failedText },

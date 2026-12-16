@@ -8,9 +8,11 @@ import { themedStyles, useTheme } from "../../theme/index.ts";
 export interface AcceptChipProps {
   /** The open Criticals, as `openCriticals(findings).length`. */
   readonly count: number;
+  /** Inside an Accept filled in text-strong: the count takes the ground's colour, with no tint. */
+  readonly inverted?: boolean;
 }
 
-export const AcceptChip = ({ count }: AcceptChipProps) => {
+export const AcceptChip = ({ count, inverted = false }: AcceptChipProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
 
@@ -18,14 +20,17 @@ export const AcceptChip = ({ count }: AcceptChipProps) => {
 
   return (
     <View
-      style={styles.chip}
+      style={[styles.chip, inverted ? styles.chipInverted : styles.chipTinted]}
       accessible
       accessibilityLabel={count === 1 ? "1 critical open" : `${count} criticals open`}
     >
       <Svg width={7} height={7} viewBox="0 0 8 8">
         <Path d="M4 0L8 4 4 8 0 4z" fill={colours.severityCritical} />
       </Svg>
-      <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.count}>
+      <Text
+        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+        style={[styles.count, inverted ? styles.countInverted : styles.countTinted]}
+      >
         {count}
       </Text>
     </View>
@@ -40,12 +45,10 @@ const useStyles = themedStyles((colours) => ({
     gap: 4,
     paddingHorizontal: 7,
     borderRadius: 999,
-    backgroundColor: colours.severityCriticalFill,
   },
-  count: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    color: colours.severityCritical,
-  },
+  chipTinted: { backgroundColor: colours.severityCriticalFill },
+  chipInverted: { paddingHorizontal: 2 },
+  count: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14 },
+  countTinted: { color: colours.severityCriticalText },
+  countInverted: { color: colours.ground },
 }));

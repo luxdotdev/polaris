@@ -12,16 +12,13 @@ import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { GateDeps, GroupGlyph, TaskGlyph } from "./glyphs.tsx";
 import type { GroupRow, SecondLine, TaskRow, Tone } from "./model.ts";
 
-/** DESIGN.md, Rail glyphs: rail lines are white at ~14%. */
-const RAIL = "#ffffff24";
-
 const idColour = (colours: MobileColours, tone: Tone): string => {
   const byTone: Readonly<Record<Tone, string>> = {
     "needs-you": colours.needsYouText,
     done: colours.acceptedText,
     failed: colours.failedText,
-    waiting: colours.textFaint,
-    ended: colours.textFaint,
+    waiting: colours.textSubtle,
+    ended: colours.textSubtle,
     working: colours.textSubtle,
     review: colours.textSubtle,
     blocked: colours.textSubtle,
@@ -37,7 +34,7 @@ const wordColour = (colours: MobileColours, tone: Tone): string => {
 
   if (tone === "failed") return colours.failedText;
 
-  return tone === "waiting" || tone === "ended" ? colours.textFaint : colours.textSubtle;
+  return tone === "waiting" || tone === "ended" ? colours.textSubtle : colours.textSubtle;
 };
 
 /** DESIGN.md, Tree: id and title indent per level (ENG-690); past three levels they stay put. */
@@ -233,7 +230,7 @@ const useStyles = themedStyles((colours) => ({
     top: 0,
     bottom: 0,
     width: 1.5,
-    backgroundColor: RAIL,
+    backgroundColor: colours.rail,
   },
   railEnd: { bottom: "50%" },
   group: { flexDirection: "row", alignItems: "center", gap: 12, height: 36 },
@@ -247,8 +244,8 @@ const useStyles = themedStyles((colours) => ({
   title: { ...mobileType.heading, flex: 1, color: colours.textStrong },
   word: { ...mobileType.footnote },
   command: { ...mobileType.index, color: colours.textSubtle },
-  faint: { ...mobileType.footnote, color: colours.textFaint },
-  also: { ...mobileType.footnote, color: colours.textFaint },
+  faint: { ...mobileType.footnote, color: colours.textSubtle },
+  also: { ...mobileType.footnote, color: colours.textSubtle },
   alsoId: { ...mobileType.index, fontSize: 12 },
   claimLine: { paddingTop: 2 },
 }));
