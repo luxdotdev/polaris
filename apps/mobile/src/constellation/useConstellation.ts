@@ -1,13 +1,17 @@
 /**
  * One constellation as React state, over the Host's shared connection: the stream's Snapshot,
  * then a fresh `constellation.status` read after its events (the Host folds the graph, so this
- * app doesn't), and liveness patched in as it arrives. Resubscribes on every new connection;
+ * app doesn't), and liveness patched in as it arrives. The status read has no digests, so the
+ * Snapshot's are kept and each `LeadNotified` adds one. Resubscribes on every new connection;
  * every read is scoped to its source, so one from a previous Host or graph never publishes.
  */
 import type { DaemonClient } from "@polaris/client/rpc";
 import {
+  type ConstellationEvent,
+  type ConstellationNotification,
   type ConstellationStreamItem,
   type HarnessKind,
+  ConstellationDigest,
   ConstellationId,
   SessionId,
   SessionStreamItem,
@@ -34,8 +38,72 @@ export type ConstellationFeed =
       readonly kind: "live";
       readonly source: ConstellationSource;
       readonly lead: LeadSession | null;
+      /** The Lead's digests, oldest first, and the proposal titles they name. */
+      readonly ledger: DigestLedger;
     }
   | { readonly kind: "failed"; readonly message: string };
+
+/** What the digest cards read: every digest, and the titles of the Tasks proposed. */
+export interface DigestLedger {
+  readonly digests: ReadonlyArray<ConstellationDigest>;
+  /** Every notification seen, by id, so a `LeadNotified` can name its items. */
+  readonly notifications: ReadonlyMap<string, ConstellationNotification>;
+  readonly proposals: ReadonlyMap<string, string>;
+}
+
+type SnapshotItem = Extract<ConstellationStreamItem, { readonly _tag: "Snapshot" }>;
+
+/** The ledger exactly as a Snapshot has it. */
+export const ledgerFrom = (
+  snapshot: Pick<SnapshotItem, "digests" | "constellation" | "proposals">
+): DigestLedger => ({
+  digests: snapshot.digests,
+  notifications: new Map(
+    [
+      ...snapshot.digests.flatMap((d) => d.items),
+      ...snapshot.constellation.pendingNotifications,
+    ].map((n) => [n.id, n] as const)
+  ),
+  proposals: new Map(snapshot.proposals.map((p) => [p.proposalId, p.task.title] as const)),
+});
+
+/** One event on the ledger, at the time its envelope says it happened. */
+export const foldLedger = (
+  ledger: DigestLedger,
+  event: ConstellationEvent,
+  at: string
+): DigestLedger =>
+  Match.value(event).pipe(
+    Match.tag("NotificationQueued", ({ notification }) => ({
+      ...ledger,
+      notifications: new Map(ledger.notifications).set(notification.id, notification),
+    })),
+    Match.tag("TaskProposed", ({ proposalId, task }) => ({
+      ...ledger,
+      proposals: new Map(ledger.proposals).set(proposalId, task.title),
+    })),
+    Match.tag("LeadNotified", ({ items, turnId, leadSessionId, revision, steered }) => ({
+      ...ledger,
+      digests: [
+        ...ledger.digests,
+        new ConstellationDigest({
+          turnId,
+          leadSessionId,
+          revision,
+          at,
+          steered,
+          items: items.flatMap((id) => {
+            const n = ledger.notifications.get(id);
+
+            return n === undefined ? [] : [n];
+          }),
+        }),
+      ],
+    })),
+    Match.orElse(() => ledger)
+  );
+
+const EMPTY_LEDGER: DigestLedger = { digests: [], notifications: new Map(), proposals: new Map() };
 
 /** Events arrive in bursts (a claim, then its digest): one re-read per burst. */
 const REFRESH_MS = 150;
@@ -106,6 +174,7 @@ export const follow = (
 ) => {
   let source: ConstellationSource | null = null;
   let lead: LeadSession | null = null;
+  let ledger = EMPTY_LEDGER;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let open = true;
 
@@ -116,7 +185,7 @@ export const follow = (
   const publish = () => {
     const current = source;
 
-    if (current !== null) set({ kind: "live", source: current, lead });
+    if (current !== null) set({ kind: "live", source: current, lead, ledger });
   };
 
   const refresh = () => {
@@ -142,10 +211,19 @@ export const follow = (
       Match.value(item).pipe(
         Match.tag("Snapshot", (s) => {
           source = { constellation: s.constellation, projections: s.projections };
+          ledger = ledgerFrom(s);
           publish();
           refresh();
         }),
-        Match.tag("Event", () => refresh()),
+        Match.tag("Event", ({ envelope }) => {
+          const next = foldLedger(ledger, envelope.event, envelope.occurredAt);
+
+          if (next.digests !== ledger.digests) {
+            ledger = next;
+            publish();
+          } else ledger = next;
+          refresh();
+        }),
         Match.tag("LivenessChanged", ({ attemptId, liveness }) => {
           if (source === null) return;
           source = withLiveness(source, attemptId, { liveness });
