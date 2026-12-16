@@ -83,9 +83,6 @@ const fromPolaris = (line: CrashLine) => {
   );
 };
 
-const TLDS =
-  "com|net|org|io|dev|app|ai|co|sh|me|so|xyz|tech|cloud|edu|gov|us|uk|de|fr|jp|local|lan|home|internal|localdomain|arpa";
-
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>()]*/gi;
@@ -96,10 +93,12 @@ const SCRUBS: ReadonlyArray<readonly [RegExp, string]> = [
   [/[\w.+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+/gi, "[email]"],
   [/\b[a-z]:[\\/][^\s"'<>|]*/gi, "[path]"],
   [/\\\\[^\s"'<>|]+/g, "[path]"],
-  [/(^|[\s"'(=,:[])~?\/[^\s"'<>()\],]+/g, "$1[path]"],
-  [/(^|[\s"'(=,:[])~(?=$|[\s"'),\]])/g, "$1[path]"],
+  // Any slash-separated run, whatever precedes it; it fails closed on "and/or".
+  [/~?(?:\/[^\s"'<>()[\]{},;|/]+)+\/?/g, "[path]"],
+  [/~(?=$|[^\w-])/g, "[path]"],
   [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[ip]"],
-  [new RegExp(`\\b(?:[a-z\\d](?:[a-z\\d-]{0,61}[a-z\\d])?\\.)+(?:${TLDS})\\b`, "gi"), "[host]"],
+  // Any dotted name ending in letters, not a list of TLDs: `obj.prop` goes too, which is safe.
+  [/\b(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,24}\b/gi, "[host]"],
 ];
 
 /** Secrets and the home directory first, then every path, URL, email, IP and hostname. */
