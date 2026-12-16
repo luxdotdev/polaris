@@ -154,7 +154,8 @@ export const browserKind = (login: string | undefined) =>
   login === undefined ? "Web App" : `Web App · signed in as @${login}`;
 
 /** Where a browser is kept from signing in again; the one copy to change once the Mobile App unlinks too. */
-export const BROWSER_REVOKE_HINT = "To keep it from signing in again, revoke it in Account Settings.";
+export const BROWSER_REVOKE_HINT =
+  "To keep it from signing in again, revoke it in Account Settings.";
 
 /** What Unlink does to a browser: now on its Hosts, and where to stop it signing in again. */
 export const browserUnlinkConsequence = (reach: UnlinkReach): string => {
