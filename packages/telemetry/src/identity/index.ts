@@ -22,6 +22,8 @@ export {
   type InstallationIdentityStore,
 } from "./store.ts";
 
+export { solveProofOfWork, verifyProofOfWork } from "./proofOfWork.ts";
+
 export { sign, signEnvelope, verifyEnvelope, verifySignatures } from "./signatures.ts";
 
 export { SignedTelemetryEnvelope, decodeSignedTelemetryEnvelope } from "../schema.ts";

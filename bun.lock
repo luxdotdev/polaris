@@ -372,6 +372,16 @@
         "@types/mdast": "4.0.4",
       },
     },
+    "packages/feedback": {
+      "name": "@polaris/feedback",
+      "version": "0.0.0",
+      "dependencies": {
+        "@noble/hashes": "2.4.0",
+        "@polaris/protocol": "workspace:*",
+        "@polaris/telemetry": "workspace:*",
+        "effect": "4.0.0-rc.118",
+      },
+    },
     "packages/lint-config": {
       "name": "@polaris/lint-config",
       "version": "0.0.0",
@@ -1532,6 +1542,8 @@
     "@polaris/docs": ["@polaris/docs@workspace:packages/docs"],
 
     "@polaris/even-g2": ["@polaris/even-g2@workspace:extensions/even-g2"],
+
+    "@polaris/feedback": ["@polaris/feedback@workspace:packages/feedback"],
 
     "@polaris/gateway": ["@polaris/gateway@workspace:apps/gateway"],
 
