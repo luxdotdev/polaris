@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { WebAppAccessView } from "../../../../shared/webAppAccessContract.ts";
-import { webAppAccessRoutes } from "./machine.ts";
+import { walkMachine } from "@polaris/view-state/testing";
+import { transition } from "xstate";
+import {
+  switchReady,
+  type WebAppEvent,
+  type WebAppSnapshot,
+  wantsRead,
+  webAppAccessMachine,
+  webAppAccessRoutes,
+} from "./machine.ts";
 
 const OFF: WebAppAccessView = { state: "off", connected: false, account: null, accountId: null };
 
@@ -84,5 +93,98 @@ describe("the Web App access route", () => {
 
     readAs(ON);
     expect(webAppAccessRoutes.send(H, { type: "turnOff" })).toBe(true);
+  });
+});
+
+const ATTEMPTS = [1, 2, 3, 4];
+
+const EVENTS: ReadonlyArray<WebAppEvent> = [
+  { type: "read" },
+  { type: "choose", accountId: "a1" },
+  { type: "turnOn" },
+  { type: "turnOff" },
+  { type: "leave" },
+  ...ATTEMPTS.flatMap((attempt): ReadonlyArray<WebAppEvent> => [
+    { type: "answered", attempt, view: OFF },
+    { type: "answered", attempt, view: ON },
+    { type: "readFailed", attempt, message: "timed out" },
+    { type: "changed", attempt, view: OFF },
+    { type: "changed", attempt, view: ON },
+    { type: "changed", attempt, view: null },
+    { type: "turnOnFailed", attempt, failure: { message: "no", passkey: false } },
+  ]),
+];
+
+// Past the last attempt nothing new starts, so the walk stays finite.
+const walk = walkMachine(webAppAccessMachine, {
+  events: EVENTS,
+  eventsIn: (s) =>
+    s.context.attempt >= ATTEMPTS.length
+      ? EVENTS.filter((e) => "attempt" in e || e.type === "leave" || e.type === "choose")
+      : EVENTS,
+});
+
+const step = (s: WebAppSnapshot, event: WebAppEvent) =>
+  transition(webAppAccessMachine, s, event)[0];
+
+/** What the page does once mounted on a Host that answers `view`: settle what's in flight, read if asked. */
+const settleShown = (s: WebAppSnapshot, view: WebAppAccessView) => {
+  const { attempt } = s.context;
+  let next = s;
+
+  if (s.value === "reading") next = step(next, { type: "answered", attempt, view });
+
+  if (s.value === "turningOn" || s.value === "turningOff")
+    next = step(next, { type: "changed", attempt, view });
+
+  if (wantsRead(next)) {
+    next = step(next, { type: "read" });
+    next = step(next, { type: "answered", attempt: next.context.attempt, view });
+  }
+
+  return next;
+};
+
+describe("the Web App access route, walked", () => {
+  test("from every reachable state, once shown and settled, the switch works", () => {
+    expect(walk.states.length).toBeGreaterThan(20);
+
+    for (const s of walk.states) {
+      if (s.context.readFailure !== null && s.value === "idle") continue;
+
+      for (const view of [OFF, ON]) {
+        const shown = settleShown(s, view);
+        const toggle = shown.context.view?.state === "on" ? "turnOff" : "turnOn";
+        const chosen = step(shown, { type: "choose", accountId: "a1" });
+
+        expect(switchReady(chosen)).toBe(true);
+        expect(step(chosen, { type: toggle }).value).toBe(
+          toggle === "turnOff" ? "turningOff" : "turningOn"
+        );
+      }
+    }
+  });
+
+  test("the switch is ready only where its events are taken", () => {
+    for (const s of walk.states) {
+      if (!switchReady(s) || s.context.view === null) continue;
+      const chosen = step(s, { type: "choose", accountId: "a1" });
+      const toggle = s.context.view.state === "on" ? "turnOff" : "turnOn";
+
+      expect(step(chosen, { type: toggle }).value).not.toBe(chosen.value);
+    }
+  });
+
+  test("leaving and coming back mid-switch: it settles unconfirmed, then a read confirms it", () => {
+    readAs(ON);
+    webAppAccessRoutes.send(H, { type: "turnOff" });
+    const attempt = context().attempt;
+    webAppAccessRoutes.send(H, { type: "leave" });
+    webAppAccessRoutes.send(H, { type: "changed", attempt, view: OFF });
+
+    const settled = webAppAccessRoutes.get(H);
+
+    expect(switchReady(settled)).toBe(false);
+    expect(wantsRead(settled)).toBe(true);
   });
 });

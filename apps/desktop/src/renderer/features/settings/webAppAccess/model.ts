@@ -13,7 +13,12 @@ import type { WebAppAccessView } from "../../../../shared/webAppAccessContract.t
 export type Phase =
   | { readonly kind: "offline"; readonly was: WebAppAccessView | null }
   | { readonly kind: "failed"; readonly message: string }
-  | { readonly kind: "on"; readonly view: WebAppAccessView }
+  | {
+      readonly kind: "on";
+      readonly view: WebAppAccessView;
+      /** Without user access the route is shown, never changed (CONTEXT.md, User access). */
+      readonly userAccess: boolean;
+    }
   | { readonly kind: "no-access" }
   | { readonly kind: "checking" }
   | { readonly kind: "turning-on"; readonly account: PolarisAccountView | null }
@@ -63,7 +68,8 @@ export const phaseOf = (input: PhaseInput): Phase => {
   if (input.readFailure !== null && (input.view === null || !input.confirmed))
     return { kind: "failed", message: input.readFailure };
 
-  if (input.view?.state === "on") return { kind: "on", view: input.view };
+  if (input.view?.state === "on")
+    return { kind: "on", view: input.view, userAccess: input.userAccess };
 
   if (!input.userAccess) return { kind: "no-access" };
 
@@ -104,9 +110,10 @@ export const stateLine = (phase: Phase): string => {
   }
 };
 
-/** The switch moves only off with an Account chosen, or on. */
+/** The switch moves only off with an Account chosen, or on with user access to turn it off. */
 export const switchable = (phase: Phase, busy: boolean): boolean =>
-  !busy && (phase.kind === "on" || (phase.kind === "off" && phase.chosen !== null));
+  !busy &&
+  ((phase.kind === "on" && phase.userAccess) || (phase.kind === "off" && phase.chosen !== null));
 
 /** What the account well says under "Polaris account". */
 export const accountCaption = (hostLabel: string) =>
@@ -125,7 +132,9 @@ export const noteOf = (phase: Phase): string | null => {
     case "off":
       return phase.failure?.message ?? null;
     case "on":
-      return ANNOUNCED;
+      return phase.userAccess
+        ? ANNOUNCED
+        : "Only a desktop app with user access on this host can turn off Web App access.";
     default:
       return null;
   }

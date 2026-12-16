@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Web App access on fixtures (`#web-app/states`, ENG-1704): the Remote access row in each state,
- * the open bind menu, browsers in Linked devices and the new-browser toast, in dark and light.
+ * the open bind menu, browsers in Linked devices, the new-browser toast and the row in the real host
+ * page (`#web-app/host`, measured in each density), in dark and light.
  * Needs a built app; reaches no host.
  *
  *   node scripts/webAppScreens.ts <out dir>
@@ -62,6 +63,32 @@ try {
     await page.screenshot({ path: join(out, `menu-${theme}.png`) });
     console.log(`web-app-screens: menu-${theme}.png`);
     await page.keyboard.press("Escape");
+
+    // The real host page: its Remote access card beside the Daemon card in the two-column grid.
+    for (const density of ["calm", "balanced", "compact"] as const) {
+      await page.evaluate(
+        `window.polaris.request("settings.setAppearance", { patch: { theme: "${theme}", density: "${density}" } })`
+      );
+      await page.evaluate(`location.hash = "#web-app/host"; location.reload()`);
+      await page.getByTestId("web-app-account").waitFor({ timeout: 20_000 });
+      await page.locator(`html[data-theme="${theme}"]`).waitFor({ state: "attached" });
+      await page.waitForTimeout(800);
+
+      const well = page.getByTestId("web-app-account");
+      const caption = await well.locator("span.text-caption").first().boundingBox();
+      const box = await well.boundingBox();
+
+      // A consent caption squeezed by a fixed inset reads 0px wide and stretches the well (RDT P1).
+      if (caption === null || box === null || caption.width < 200 || box.height > 200)
+        throw new Error(
+          `web-app-screens: host ${theme}/${density}: caption ${caption?.width ?? "?"}px wide, well ${box?.height ?? "?"}px tall`
+        );
+      console.log(
+        `web-app-screens: host ${theme}/${density}: caption ${Math.round(caption.width)}px, well ${Math.round(box.height)}px`
+      );
+
+      if (density === "calm") await shot("host", page.getByTestId("web-app-preview"));
+    }
   }
 } finally {
   await app.close();

@@ -9,13 +9,17 @@ import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { showFailure } from "../../session/dispatch.ts";
 import { useUserAccess } from "../../userAccess/store.ts";
-import { webAppAccessRoutes } from "./machine.ts";
+import { switchReady, wantsRead, webAppAccessRoutes } from "./machine.ts";
 import { accountSettingsUrl, bindable, phaseOf } from "./model.ts";
 import { WebAppAccessRow } from "./WebAppAccessRow.tsx";
 
 export const WEB_APP_ACCESS_CAPABILITY = "web-app-access";
 
 const connectingPollMs = 2_000;
+
+/** A Host whose route this app has read: its row stays, as last seen, while it is away. */
+export const seenWebAppAccess = (hostKey: string) =>
+  webAppAccessRoutes.get(hostKey).context.view !== null;
 
 const attemptOf = (hostKey: string) => webAppAccessRoutes.get(hostKey).context.attempt;
 
@@ -76,6 +80,24 @@ const turnOff = (hostKey: string) => {
     });
 };
 
+const boundLoginOf = (hostKeys: ReadonlyArray<string>) =>
+  hostKeys
+    .map((h) => webAppAccessRoutes.get(h).context.view?.account?.login)
+    .find((login) => login !== undefined);
+
+/** The Account a Web App browser signed in as: the one its Hosts are bound to, read if unknown. */
+export const useBoundLogin = (hostKeys: ReadonlyArray<string>): string | undefined => {
+  const login = useSyncExternalStore(webAppAccessRoutes.subscribe, () => boundLoginOf(hostKeys));
+  const key = hostKeys.join("\u0000");
+
+  useEffect(() => {
+    for (const hostKey of key === "" ? [] : key.split("\u0000"))
+      if (webAppAccessRoutes.get(hostKey).context.view === null) read(hostKey);
+  }, [key]);
+
+  return login;
+};
+
 export const useWebAppAccess = (hostKey: string, online: boolean, pollMs = connectingPollMs) => {
   const snapshot = useSyncExternalStore(webAppAccessRoutes.subscribe, () =>
     webAppAccessRoutes.get(hostKey)
@@ -91,6 +113,13 @@ export const useWebAppAccess = (hostKey: string, online: boolean, pollMs = conne
 
     return () => void webAppAccessRoutes.send(hostKey, { type: "leave" });
   }, [hostKey, online]);
+
+  // A switch that settled while the page was away leaves the route unconfirmed: read it again.
+  const reread = online && wantsRead(snapshot);
+
+  useEffect(() => {
+    if (reread) read(hostKey);
+  }, [reread, hostKey]);
 
   const idle = snapshot.value === "idle";
   const connecting = online && idle && view?.state === "on" && !view.connected;
@@ -120,7 +149,7 @@ export const useWebAppAccess = (hostKey: string, online: boolean, pollMs = conne
     phase,
     accounts: bindable(accounts),
     needsPasskey,
-    busy: !idle && snapshot.value !== "reading",
+    busy: !switchReady(snapshot),
     onSwitch: (next: boolean) => (next ? turnOn(hostKey) : turnOff(hostKey)),
     onChoose: (accountId: string) =>
       webAppAccessRoutes.send(hostKey, { type: "choose", accountId }),

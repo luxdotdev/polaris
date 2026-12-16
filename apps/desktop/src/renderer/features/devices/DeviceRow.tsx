@@ -12,11 +12,11 @@ import {
   unlinkConsequence,
   unlinkHeld,
 } from "./model.ts";
+import { useBoundLogin } from "../settings/webAppAccess/index.tsx";
 import {
   browserCaption,
   browserKind,
   browserUnlinkConsequence,
-  loginsOf,
   newBrowsersOf,
 } from "./webApp/model.ts";
 import { useWebAppHosts } from "./webApp/store.ts";
@@ -42,6 +42,7 @@ const useWords = (
   now: number
 ) => {
   const webApp = useWebAppHosts();
+  const login = useBoundLogin(device.kind === "app" ? [] : device.on.map((o) => o.hostKey));
 
   if (device.kind === "app")
     return {
@@ -52,7 +53,7 @@ const useWords = (
     };
 
   return {
-    title: <BrowserTitle name={device.name} login={loginsOf(webApp).get(device.noiseKey)} />,
+    title: <BrowserTitle name={device.name} login={login} />,
     caption: browserCaption(device, hostLabels, now),
     consequence: browserUnlinkConsequence(reach),
     fresh: newBrowsersOf(webApp).some((b) => b.noiseKey === device.noiseKey),

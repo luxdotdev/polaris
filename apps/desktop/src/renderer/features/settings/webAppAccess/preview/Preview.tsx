@@ -26,6 +26,7 @@ import { DeviceRow } from "../../../devices/DeviceRow.tsx";
 import { devicesOf, type HostRelay, unlinkReachOf } from "../../../devices/model.ts";
 import { newBrowserBody, newBrowsersOf, newBrowserTitle } from "../../../devices/webApp/model.ts";
 import { setHostWebApp, webAppHosts } from "../../../devices/webApp/store.ts";
+import { webAppAccessRoutes } from "../machine.ts";
 import type { Phase } from "../model.ts";
 import { WebAppAccessRow } from "../WebAppAccessRow.tsx";
 
@@ -62,8 +63,8 @@ const STATES: ReadonlyArray<readonly [string, Phase]> = [
   ["off, no account chosen", { kind: "off", chosen: null, failure: null }],
   ["off, account chosen", { kind: "off", chosen: RVALE, failure: null }],
   ["turning on", { kind: "turning-on", account: RVALE }],
-  ["on", { kind: "on", view: ON }],
-  ["on, connecting", { kind: "on", view: { ...ON, connected: false } }],
+  ["on", { kind: "on", view: ON, userAccess: true }],
+  ["on, connecting", { kind: "on", view: { ...ON, connected: false }, userAccess: true }],
   [
     "passkey needed",
     {
@@ -77,6 +78,24 @@ const STATES: ReadonlyArray<readonly [string, Phase]> = [
   ],
   ["signed out", { kind: "signed-out", signingIn: false }],
   ["no user access", { kind: "no-access" }],
+  ["on, no user access", { kind: "on", view: ON, userAccess: false }],
+  [
+    "on, bound by another desktop app",
+    {
+      kind: "on",
+      view: {
+        ...ON,
+        accountId: null,
+        account: {
+          issuer: "https://auth.northwind.dev",
+          personId: "p9",
+          login: "ops",
+          serverLabel: "auth.northwind.dev",
+        },
+      },
+      userAccess: true,
+    },
+  ],
   ["host offline", { kind: "offline", was: ON }],
 ];
 
@@ -168,6 +187,15 @@ const HOSTS: ReadonlyArray<HostRelay> = [
 ];
 
 const seed = () => {
+  for (const key of ["studio", "build"]) {
+    webAppAccessRoutes.send(key, { type: "read" });
+    webAppAccessRoutes.send(key, {
+      type: "answered",
+      attempt: webAppAccessRoutes.get(key).context.attempt,
+      view: ON,
+    });
+  }
+
   for (const [key, label, id] of [
     ["studio", "Mac Studio", "d2"],
     ["build", "build-box", "d4"],
@@ -238,6 +266,12 @@ const Toast = () => {
 };
 
 export const mountWebAppPreview = (root: HTMLElement) => {
+  if (location.hash.startsWith("#web-app/host")) {
+    void import("./HostPagePreview.tsx").then((m) => m.mountWebAppHostPreview(root));
+
+    return () => undefined;
+  }
+
   seed();
   createRoot(root).render(
     <TooltipProvider>
