@@ -8,6 +8,9 @@ import { accountUi } from "./index.ts";
 const SCENARIOS: ReadonlyArray<Scenario> = [
   "full",
   "empty",
+  "lone",
+  "locked",
+  "long",
   "failing",
   "signed-out",
   "loading",

@@ -3,6 +3,7 @@ import { Match } from "effect";
 import type { Clock } from "../format.ts";
 import type { Account } from "../model.ts";
 import {
+  ADD_ANOTHER,
   deviceRows,
   deviceSummaryOf,
   hostRows,
@@ -10,7 +11,7 @@ import {
   signInRows,
   type SignInRow,
 } from "../rows.ts";
-import { stepOf, type State } from "../state.ts";
+import { stepOf, type State, type Step } from "../state.ts";
 import { html, type Markup } from "./html.ts";
 import {
   actButton,
@@ -23,6 +24,7 @@ import {
   star,
   well,
 } from "./parts.ts";
+import { LOCKED_TEXT, LOCKED_TITLE } from "./locked.ts";
 
 export const SETTINGS_PAGES = ["profile", "passkeys", "devices", "hosts", "sign-ins"] as const;
 
@@ -70,7 +72,29 @@ const identity = (account: Account | null, server: string) => {
   </div>`;
 };
 
-const nav = (page: SettingsPage, account: Account | null, server: string) => html`<nav
+/** The sidebar's Sign out: pending while it runs, and a refusal said beside a Try again. */
+const signOut = (step: Step) =>
+  Match.valueTags(step, {
+    Working: () =>
+      html`<button type="button" class="nav-item nav-out" disabled aria-busy="true">
+        Signing out…
+      </button>`,
+    Refused: ({ reason }) =>
+      html`<p class="refusal nav-refusal" role="alert">${reason}</p>
+        <button type="button" class="nav-item nav-out" data-act="run" data-key="here">
+          Try again
+        </button>`,
+    Idle: () =>
+      html`<button type="button" class="nav-item nav-out" data-act="run" data-key="here">
+        Sign out
+      </button>`,
+    Confirming: () =>
+      html`<button type="button" class="nav-item nav-out" data-act="run" data-key="here">
+        Sign out
+      </button>`,
+  });
+
+const nav = (page: SettingsPage, account: Account | null, server: string, out: Step) => html`<nav
   class="nav"
   aria-label="Account Settings"
 >
@@ -86,7 +110,7 @@ const nav = (page: SettingsPage, account: Account | null, server: string) => htm
       >`
   )}
   <div class="nav-spacer"></div>
-  <button type="button" class="nav-item nav-out" data-act="sign-out">Sign out</button>
+  ${signOut(out)}
 </nav>`;
 
 const HEADS: Record<SettingsPage, readonly [string, string]> = {
@@ -104,7 +128,7 @@ const HEADS: Record<SettingsPage, readonly [string, string]> = {
   ],
   hosts: [
     "Hosts",
-    "Hosts you bound to this account from the Desktop App. The Web App lists these, and only these.",
+    "Hosts bound to this account for Web App access from the Desktop App. The Web App lists these, and only these.",
   ],
   "sign-ins": ["Sign-ins", "Every place this account is signed in on this server."],
 };
@@ -148,34 +172,33 @@ const profile = (account: Account) =>
     foot: "Your name and picture come from GitHub. Change them there.",
   });
 
-const addPasskey = html`<a class="btn outline" href="/account/passkey/new">Add a passkey</a>`;
+const addLink = (href: string) => html`<a class="btn outline" href="${href}">Add a passkey</a>`;
 
 const passkeys = (account: Account, context: SettingsContext) => {
   const rows = passkeyRows(account, context.clock);
-  const locked = rows.length === 0 && account.hosts.length > 0;
+  const locked = rows.length === 0 && account.hasBoundHost;
 
   const body =
     rows.length > 0
       ? well(rows.map((row) => actionRow(row, stepOf(context.state, row.key))))
       : locked
-        ? emptyWell(
-            "No passkeys, and hosts are bound",
-            "A passkey can't be added while a host is bound. Turn Web App access off on each bound host from the Desktop App, add a passkey, then bind them again."
-          )
+        ? emptyWell(LOCKED_TITLE, LOCKED_TEXT)
         : emptyWell(
             "No passkeys yet",
             "Add one to open your hosts in the Web App. It's saved by your browser or password manager.",
-            addPasskey
+            addLink("/account/passkey/new")
           );
 
   return card({
     title: "Passkeys",
-    aside: rows.length === 0 || locked ? "" : addPasskey,
+    aside: rows.length === 0 ? "" : addLink(ADD_ANOTHER),
     body,
     foot:
       rows.length === 0
         ? undefined
-        : "Adding another passkey asks for one you have. Removing the last one signs out every Web App browser.",
+        : account.hasBoundHost
+          ? "Adding or removing a passkey asks for one you have. Since a host has been bound, the last one stays until you add another."
+          : "Adding or removing a passkey asks for one you have. Removing the last one signs out every Web App browser.",
   });
 };
 
@@ -228,7 +251,7 @@ const hosts = (account: Account, context: SettingsContext) => {
     foot:
       rows.length === 0
         ? undefined
-        : "To unbind a host, turn off its Web App access in the Desktop App. The mono line is the host's key.",
+        : "To stop a host admitting browsers, turn off its Web App access in the Desktop App, under Settings › Hosts › Remote access. That cuts it off at once and takes it off this list. The mono line is the host's key.",
   });
 };
 
@@ -322,7 +345,7 @@ export const settingsView = (context: SettingsContext) => {
   const [title, lede] = HEADS[context.page];
 
   return html`<div class="settings">
-    ${nav(context.page, account, context.server)}
+    ${nav(context.page, account, context.server, stepOf(context.state, "here"))}
     <main class="panel">
       <div class="page">
         ${pageHead(title, lede)}${notice(context.state.notice)}${body(context)}

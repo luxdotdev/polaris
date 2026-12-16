@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { emptyAccount, fullAccount } from "./fake.testing.ts";
+import { emptyAccount, fullAccount, lonePasskeyAccount } from "./fake.testing.ts";
 import {
+  ADD_ANOTHER,
   Act,
+  LAST_PASSKEY_KEPT,
   deviceRows,
   deviceSummaryOf,
   hostRows,
@@ -20,10 +22,12 @@ describe("devices", () => {
   const rows = deviceRows(fullAccount(now), clock);
   const byName = (name: string) => rows.find((row) => row.name === name)!;
 
-  test("lists Desktop and Mobile Apps by sign-in, then Web App browsers, as the mockup does", () => {
-    expect(rows.map((row) => `${row.name} · ${row.tag}`)).toEqual([
-      "MacBook Pro · Desktop App",
-      "Rowan's iPhone · Mobile App",
+  test("lists Desktop and Mobile Apps by sign-in, named for the app the server records, then Web App browsers", () => {
+    expect(
+      rows.map((row) => [row.name, row.tag].filter((part) => part !== "").join(" · "))
+    ).toEqual([
+      "Desktop App",
+      "Mobile App",
       "Safari, macOS · Web App · this browser",
       "Firefox, Linux · Web App",
     ]);
@@ -53,12 +57,24 @@ describe("devices", () => {
 });
 
 test("removing the last passkey says every Web App browser is signed out", () => {
-  const account = fullAccount(now);
-  const one = { ...account, passkeys: account.passkeys.slice(0, 1) };
+  const account = { ...emptyAccount(now), passkeys: fullAccount(now).passkeys.slice(0, 1) };
 
-  expect(passkeyRows(one, clock)[0]?.confirm?.text).toContain(
-    "Every browser signed in to the Web App is signed out"
-  );
+  expect(passkeyRows(account, clock)[0]?.confirm).toEqual({
+    text: "This is your last passkey. Every browser signed in to the Web App is signed out.",
+    label: "Remove iCloud Keychain",
+  });
+});
+
+test("the only passkey on an account with a bound host warns it stays, and offers Add a passkey instead of Remove", () => {
+  const confirm = passkeyRows(lonePasskeyAccount(now), clock)[0]?.confirm;
+
+  expect(confirm?.text).toBe(LAST_PASSKEY_KEPT);
+  expect(confirm?.instead).toEqual({ label: "Add a passkey", href: ADD_ANOTHER });
+});
+
+test("removing one of several passkeys says only that one stops working", () => {
+  const account = fullAccount(now);
+
   expect(passkeyRows(account, clock)[1]?.confirm?.text).toBe(
     "YubiKey 5C can't sign in to this account again."
   );
@@ -82,11 +98,12 @@ test("sign-ins put this browser first", () => {
   );
 
   expect(rows[0]).toMatchObject({ name: "Safari, macOS", current: true });
-  expect(rows.find((row) => row.name === "MacBook Pro · Desktop App")?.line).toBe("GitHub · Oct 3");
+  expect(rows.find((row) => row.name === "Desktop App")?.line).toBe("GitHub · Oct 3");
 });
 
 describe("rowControlsOf, over every kind of row and step", () => {
   const confirmed = { button: "Revoke", confirm: { text: "Gone for good.", label: "Revoke it" } };
+
   const immediate = { button: "Sign out", confirm: null };
   const steps = [Step.Idle(), Step.Confirming(), Step.Working(), Step.Refused({ reason: "No." })];
 

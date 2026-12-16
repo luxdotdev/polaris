@@ -15,15 +15,24 @@ export type Act = Data.TaggedEnum<{
 
 export const Act = Data.taggedEnum<Act>();
 
+/** A confirm in place: what happens, and the button that does it. */
+export interface Confirm {
+  readonly text: string;
+  /** The button's accessible name, "Revoke Firefox, Linux"; it shows only the verb. */
+  readonly label: string;
+  /** The act can't run now; the confirm offers this way forward instead of its button. */
+  readonly instead?: { readonly label: string; readonly href: string };
+}
+
 export interface Row {
   readonly key: string;
   readonly name: string;
-  /** After the name, subtle: "· Desktop App". */
+  /** After the name, subtle: "· Web App". */
   readonly tag: string;
   readonly line: string;
   readonly button: string;
   /** Null when the button acts at once, without a confirm in place. */
-  readonly confirm: { readonly text: string; readonly label: string } | null;
+  readonly confirm: Confirm | null;
   readonly act: Act;
   /** Shown once the act succeeds. */
   readonly done: string;
@@ -31,21 +40,22 @@ export interface Row {
 
 const KIND_LABEL = { desktop: "Desktop App", mobile: "Mobile App" } as const;
 
+/** A native sign-in's device name is only its app's label, so the row names the app alone. */
 const appRow = (signIn: SignIn & { kind: "desktop" | "mobile" }, clock: Clock): Row => {
-  const name = signIn.deviceName ?? KIND_LABEL[signIn.kind];
+  const name = KIND_LABEL[signIn.kind];
 
   return {
     key: `sign-in:${signIn.id}`,
     name,
-    tag: signIn.deviceName === null ? "" : KIND_LABEL[signIn.kind],
+    tag: "",
     line: `Signed in ${dayOf(signIn.createdAt, clock)} · last seen ${ageOf(signIn.updatedAt, clock)}`,
     button: "Revoke",
     confirm: {
-      text: `${name} is signed out of this account and gets no new statements. It can sign in again with GitHub.`,
+      text: `This ${name} is signed out of this account and gets no new statements. It can sign in again with GitHub.`,
       label: `Revoke ${name}`,
     },
     act: Act.RevokeSignIn({ id: signIn.id }),
-    done: `${name} is signed out.`,
+    done: `The ${name} is signed out.`,
   };
 };
 
@@ -123,8 +133,26 @@ const passkeyLine = (passkey: Passkey, clock: Clock) =>
     passkey.lastUsedAt === null ? "never used" : `last used ${dayOf(passkey.lastUsedAt, clock)}`
   }`;
 
+/** Where Account Settings adds a passkey to an Account that holds one. */
+export const ADD_ANOTHER = "/account/passkey/new?another=1";
+
 const LAST_PASSKEY =
-  "This is your last passkey. Every browser signed in to the Web App is signed out, and your bound hosts admit no one until you add another.";
+  "This is your last passkey. Every browser signed in to the Web App is signed out.";
+
+/** README: once a Host was bound, the last passkey is refused (403 LastPasskeyRequired). */
+export const LAST_PASSKEY_KEPT =
+  "This is your only passkey, and a host has been bound to this account, so it can't be removed. Add another passkey first, then remove this one.";
+
+const passkeyConfirm = (account: Account, passkey: Passkey): Confirm => {
+  const label = `Remove ${passkey.name}`;
+
+  if (account.passkeys.length > 1)
+    return { text: `${passkey.name} can't sign in to this account again.`, label };
+
+  return account.hasBoundHost
+    ? { text: LAST_PASSKEY_KEPT, label, instead: { label: "Add a passkey", href: ADD_ANOTHER } }
+    : { text: LAST_PASSKEY, label };
+};
 
 export const passkeyRows = (account: Account, clock: Clock): ReadonlyArray<Row> =>
   account.passkeys.map((passkey) => ({
@@ -133,21 +161,15 @@ export const passkeyRows = (account: Account, clock: Clock): ReadonlyArray<Row> 
     tag: "",
     line: passkeyLine(passkey, clock),
     button: "Remove",
-    confirm: {
-      text:
-        account.passkeys.length === 1
-          ? LAST_PASSKEY
-          : `${passkey.name} can't sign in to this account again.`,
-      label: `Remove ${passkey.name}`,
-    },
+    confirm: passkeyConfirm(account, passkey),
     act: Act.RemovePasskey({ id: passkey.passkeyId }),
     done: `${passkey.name} is removed.`,
   }));
 
 const signInName = (signIn: SignIn) =>
   Match.value(signIn.kind).pipe(
-    Match.when("desktop", () => `${signIn.deviceName ?? "Mac"} · Desktop App`),
-    Match.when("mobile", () => `${signIn.deviceName ?? "iPhone"} · Mobile App`),
+    Match.when("desktop", () => KIND_LABEL.desktop),
+    Match.when("mobile", () => KIND_LABEL.mobile),
     Match.orElse(() => signIn.deviceName ?? "A browser")
   );
 
@@ -193,9 +215,9 @@ export const hostRows = (account: Account, clock: Clock) =>
 /** What a row shows for its action's step: its button, or the confirm in place. */
 export type RowControls = Data.TaggedEnum<{
   Button: { readonly label: string; readonly busy: boolean };
-  Confirm: {
-    readonly text: string;
-    readonly label: string;
+  Confirm: Confirm & {
+    /** The verb the button shows; `label` is its accessible name. */
+    readonly verb: string;
     readonly busy: boolean;
     readonly refusal: string | null;
   };
@@ -220,15 +242,23 @@ export const rowControlsOf = (row: Pick<Row, "button" | "confirm">, step: Step):
       Confirming: () => RowControls.Button({ label: row.button, busy: false }),
       Working: () => RowControls.Button({ label: busyLabel(row.button), busy: true }),
       Refused: ({ reason }) =>
-        RowControls.Confirm({ text: reason, label: "Try again", busy: false, refusal: reason }),
+        RowControls.Confirm({
+          text: reason,
+          label: "Try again",
+          verb: "Try again",
+          busy: false,
+          refusal: reason,
+        }),
     });
   }
 
   return Match.valueTags(step, {
     Idle: () => RowControls.Button({ label: row.button, busy: false }),
-    Confirming: () => RowControls.Confirm({ ...confirm, busy: false, refusal: null }),
+    Confirming: () =>
+      RowControls.Confirm({ ...confirm, verb: row.button, busy: false, refusal: null }),
     Working: () =>
-      RowControls.Confirm({ ...confirm, label: busyLabel(row.button), busy: true, refusal: null }),
-    Refused: ({ reason }) => RowControls.Confirm({ ...confirm, busy: false, refusal: reason }),
+      RowControls.Confirm({ ...confirm, verb: busyLabel(row.button), busy: true, refusal: null }),
+    Refused: ({ reason }) =>
+      RowControls.Confirm({ ...confirm, verb: row.button, busy: false, refusal: reason }),
   });
 };

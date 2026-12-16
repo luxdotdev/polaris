@@ -3,7 +3,9 @@
  * step a sign-in asks for, and signed out.
  */
 import { Data, Match } from "effect";
+import { addPasskeyPath } from "../route.ts";
 import { html, type Markup } from "./html.ts";
+import { LOCKED_TEXT, LOCKED_TITLE } from "./locked.ts";
 import { star } from "./parts.ts";
 
 /** One passkey ceremony: adding one, or proving one for a step-up. */
@@ -14,6 +16,8 @@ export type Ceremony = Data.TaggedEnum<{
   Failed: { readonly reason: string };
   /** A step-up on an Account with no passkey: add one first. */
   NoPasskey: Record<never, never>;
+  /** No passkey, and a Host was bound once: a new passkey needs an old one (README). */
+  Locked: Record<never, never>;
 }>;
 
 export const Ceremony = Data.taggedEnum<Ceremony>();
@@ -66,13 +70,21 @@ export const createView = (server: string) =>
       <div class="actions">
         ${GITHUB}
         <p class="aside">
-          Already have one? <a href="/account/sign-in">Sign in with GitHub</a>, then your passkey
+          Already have one? <a href="/account/sign-in">Sign in with GitHub</a> to open Account
+          Settings
         </p>
       </div>
       ${steps("github")}`
   );
 
-const ceremonyButton = (ceremony: Ceremony, idle: string, waiting: string) =>
+const SETTINGS_LINK = html`<a class="btn outline" href="/account/profile">Account Settings</a>`;
+
+const ceremonyButton = (
+  ceremony: Ceremony,
+  idle: string,
+  waiting: string,
+  resume: string | null = null
+) =>
   Match.valueTags(ceremony, {
     Waiting: () =>
       html`<button type="button" class="btn primary" disabled aria-busy="true">${waiting}</button>`,
@@ -80,7 +92,9 @@ const ceremonyButton = (ceremony: Ceremony, idle: string, waiting: string) =>
       html`<button type="button" class="btn primary" data-act="ceremony">${idle}</button>`,
     Failed: () =>
       html`<button type="button" class="btn primary" data-act="ceremony">Try again</button>`,
-    NoPasskey: () => html`<a class="btn primary" href="/account/passkey/new">Add a passkey</a>`,
+    NoPasskey: () =>
+      html`<a class="btn primary" href="${addPasskeyPath(resume)}">Add a passkey</a>`,
+    Locked: () => SETTINGS_LINK,
   });
 
 const refusalOf = (ceremony: Ceremony) =>
@@ -89,32 +103,45 @@ const refusalOf = (ceremony: Ceremony) =>
     Idle: () => html``,
     Waiting: () => html``,
     NoPasskey: () => html``,
+    Locked: () => html``,
   });
 
-export const addPasskeyView = (server: string, login: string | null, ceremony: Ceremony) =>
+const lockedView = (server: string) =>
   solo(
     server,
-    html`${title(
-        "Add a passkey",
-        `${login === null ? "Signed in" : `Signed in as @${login}`} through GitHub. Opening your hosts in the Web App needs a passkey; GitHub sign-in alone can't.`
-      )}
-      <div class="actions">
-        ${ceremonyButton(ceremony, "Add a passkey", "Waiting for your passkey…")}${refusalOf(ceremony)}
-        <p class="aside">
-          <a href="/account/profile">Not now: you can add one in Account Settings</a>
-        </p>
-      </div>
-      ${steps("passkey")}`
+    html`${title(LOCKED_TITLE, LOCKED_TEXT)}
+      <div class="actions">${SETTINGS_LINK}</div>`
   );
 
+export const addPasskeyView = (server: string, login: string | null, ceremony: Ceremony) =>
+  Ceremony.$is("Locked")(ceremony)
+    ? lockedView(server)
+    : solo(
+        server,
+        html`${title(
+            "Add a passkey",
+            `${login === null ? "Signed in" : `Signed in as @${login}`} through GitHub. Opening your hosts in the Web App needs a passkey; GitHub sign-in alone can't.`
+          )}
+          <div class="actions">
+            ${ceremonyButton(ceremony, "Add a passkey", "Waiting for your passkey…")}${refusalOf(ceremony)}
+            <p class="aside">
+              <a href="/account/profile">Not now: you can add one in Account Settings</a>
+            </p>
+          </div>
+          ${steps("passkey")}`
+      );
+
 /** The step a Web App sign-in asks for (`acr_values=urn:polaris:acr:passkey`). */
-export const stepUpView = (server: string, ceremony: Ceremony) =>
+export const stepUpView = (server: string, ceremony: Ceremony, resume: string) =>
   solo(
     server,
     Match.valueTags(ceremony, {
       NoPasskey: () =>
-        html`${title("Add a passkey first", "Opening your hosts in the Web App needs a passkey, and this account has none yet.")}
-          <div class="actions">${ceremonyButton(ceremony, "", "")}</div>`,
+        html`${title("Add a passkey first", "Opening your hosts in the Web App needs a passkey, and this account has none yet. You'll come back to this sign-in once it's added.")}
+          <div class="actions">${ceremonyButton(ceremony, "", "", resume)}</div>`,
+      Locked: () =>
+        html`${title(LOCKED_TITLE, LOCKED_TEXT)}
+          <div class="actions">${SETTINGS_LINK}</div>`,
       Idle: () => stepUp(ceremony),
       Waiting: () => stepUp(ceremony),
       Failed: () => stepUp(ceremony),

@@ -58,6 +58,8 @@ export const Account = Schema.Struct({
   login: Schema.String,
   name: Schema.NullOr(Schema.String),
   avatarUrl: Schema.NullOr(Schema.String),
+  /** Whether a Host was ever bound: then a new passkey needs an existing one, and the last stays. */
+  hasBoundHost: Schema.Boolean,
   passkeys: Schema.Array(Passkey),
   hosts: Schema.Array(BoundHost),
   browsers: Schema.Array(Browser),
