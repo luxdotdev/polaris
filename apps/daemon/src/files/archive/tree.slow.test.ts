@@ -3,6 +3,7 @@ import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../../git/testing.ts";
 import { posixTest } from "../../platform/testing.ts";
+import { createDirectoryReader, directoryEntries } from "./directory.ts";
 import { scanFolder } from "./tree.ts";
 
 posixTest("Unix symlinks")(
@@ -15,10 +16,16 @@ posixTest("Unix symlinks")(
       symlinkSync("missing", join(path, String(i).padStart(255, "x")));
     }
 
-    await rejects(scanFolder(path, new AbortController().signal), {
-      code: "EFBIG",
-      path,
+    const fallback = createDirectoryReader(() => {
+      throw new Error("No native library");
     });
+
+    for (const read of [directoryEntries, fallback]) {
+      await rejects(scanFolder(path, new AbortController().signal, read), {
+        code: "EFBIG",
+        path,
+      });
+    }
   },
   60_000
 );

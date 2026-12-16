@@ -1,21 +1,63 @@
 import { CString, dlopen, read, toArrayBuffer } from "bun:ffi";
+import { opendir } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
 import { getSystemErrorName } from "node:util";
 import { hostPlatform, libcPath } from "../../platform/index.ts";
 import { FsFailure } from "../fs.ts";
 
-// Bun 1.4.4's fs.Dir caches readdir's entire array on first read, regardless of bufferSize.
-// Use one native cursor, closed by IteratorClose even when the consumer aborts or hits a limit.
-export const directoryEntries = (path: string) =>
-  hostPlatform().os === "win32" ? windowsEntries(path) : posixEntries(path);
+interface Child {
+  readonly name: string;
+  readonly link: boolean;
+}
 
-const loadPosix = () => {
-  const { os, arch } = hostPlatform();
+type ReadDirectory = (path: string) => Iterable<Child> | AsyncIterable<Child>;
 
-  if (!(os === "darwin" && arch === "arm64") && os !== "linux") {
-    throw new Error(`Unsupported directory layout: ${os}-${arch}`);
+// Bun 1.4.4 caches readdir's entire array on first read. Only use this when native loading fails.
+async function* portableEntries(path: string) {
+  for await (const child of await opendir(path)) {
+    yield { name: child.name, link: child.isSymbolicLink() };
+  }
+}
+
+const loadNative = (): ReadDirectory => {
+  const { os, arch, libc } = hostPlatform();
+
+  if (os === "win32" && arch === "x64") {
+    const api = loadWindows();
+
+    return (path) => windowsEntries(path, api);
   }
 
+  if (arch !== "arm64" && arch !== "x64") return portableEntries;
+  const linux = os === "linux" && (libc === "glibc" || libc === "musl");
+
+  if (os !== "darwin" && !linux) return portableEntries;
+
+  const api = loadPosix(os, arch);
+
+  return (path) => posixEntries(path, api);
+};
+
+export const createDirectoryReader = (load = loadNative): ReadDirectory => {
+  let reader: ReadDirectory | undefined;
+
+  return (path) => {
+    if (!reader) {
+      try {
+        reader = load();
+      } catch {
+        reader = portableEntries;
+      }
+    }
+
+    // Once a cursor opens, propagate I/O errors. Never restart a partially read directory.
+    return reader(path);
+  };
+};
+
+export const directoryEntries = createDirectoryReader();
+
+const loadPosix = (os: string, arch: string) => {
   const common = {
     opendir: { args: ["ptr"], returns: "ptr" },
     readdir: { args: ["ptr"], returns: "ptr" },
@@ -24,16 +66,30 @@ const loadPosix = () => {
 
   const errno = { args: [], returns: "ptr" } as const;
 
-  const { symbols } =
+  const loadDarwin = () => {
+    if (arch === "arm64") return dlopen(libcPath(), { ...common, __error: errno }).symbols;
+
+    // The Intel macOS SDK aliases these two calls to the 64-bit-inode ABI.
+    const { symbols } = dlopen(libcPath(), {
+      opendir$INODE64: common.opendir,
+      readdir$INODE64: common.readdir,
+      closedir: common.closedir,
+      __error: errno,
+    });
+
+    return { ...symbols, opendir: symbols.opendir$INODE64, readdir: symbols.readdir$INODE64 };
+  };
+
+  const symbols =
     os === "darwin"
-      ? dlopen(libcPath(), { ...common, __error: errno })
-      : dlopen(libcPath(), { ...common, __errno_location: errno });
+      ? loadDarwin()
+      : dlopen(libcPath(), { ...common, __errno_location: errno }).symbols;
 
   const address = "__error" in symbols ? symbols.__error() : symbols.__errno_location();
 
   if (!address) throw new Error("Cannot read errno");
 
-  // struct dirent: d_type immediately precedes d_name on Darwin arm64 and 64-bit Linux.
+  // struct dirent: d_type immediately precedes d_name on 64-bit-inode Darwin and 64-bit Linux.
   return {
     symbols,
     errno: new Int32Array(toArrayBuffer(address, 0, 4)),
@@ -41,16 +97,13 @@ const loadPosix = () => {
   };
 };
 
-let posix: ReturnType<typeof loadPosix> | undefined;
-
 const posixError = (path: string, errno: number) => {
   const code = errno > 0 ? getSystemErrorName(-errno) : "EIO";
 
   return new FsFailure(path, code, `${code}: cannot list directory '${path}'`);
 };
 
-function* posixEntries(path: string) {
-  const { symbols, errno, nameOffset } = (posix ??= loadPosix());
+function* posixEntries(path: string, { symbols, errno, nameOffset }: ReturnType<typeof loadPosix>) {
   const dir = symbols.opendir(Buffer.from(`${path}\0`));
 
   if (!dir) throw posixError(path, errno[0]!);
@@ -86,8 +139,6 @@ const loadWindows = () =>
     GetLastError: { args: [], returns: "u32" },
   }).symbols;
 
-let windows: ReturnType<typeof loadWindows> | undefined;
-
 const windowsError = (path: string, error: number) => {
   const code =
     new Map([
@@ -99,8 +150,7 @@ const windowsError = (path: string, error: number) => {
   return new FsFailure(path, code, `Win32 error ${error}: cannot list directory '${path}'`);
 };
 
-function* windowsEntries(path: string) {
-  const api = (windows ??= loadWindows());
+function* windowsEntries(path: string, api: ReturnType<typeof loadWindows>) {
   const pattern = Buffer.from(`${toNamespacedPath(join(path, "*"))}\0`, "utf16le");
   // WIN32_FIND_DATAW: cFileName (260 WCHARs) begins at byte 44.
   const data = Buffer.alloc(592);

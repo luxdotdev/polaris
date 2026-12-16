@@ -33,7 +33,11 @@ const checkDirectory = async (directory: string, expected: Pick<Entry, "dev" | "
     throw changed(directory);
 };
 
-export const scanFolder = async (path: string, signal: AbortSignal) => {
+export const scanFolder = async (
+  path: string,
+  signal: AbortSignal,
+  readDirectory = directoryEntries
+) => {
   const source = await lstat(path);
 
   if (!source.isDirectory()) throw new FsFailure(path, "ENOTDIR", `not a directory: ${path}`);
@@ -58,7 +62,7 @@ export const scanFolder = async (path: string, signal: AbortSignal) => {
     await checkDirectory(directory, expected);
     signal.throwIfAborted();
 
-    for (const child of directoryEntries(directory)) {
+    for await (const child of readDirectory(directory)) {
       // Links can skip every asynchronous stat. Give the RPC a turn to cancel anyway.
       visited++;
 

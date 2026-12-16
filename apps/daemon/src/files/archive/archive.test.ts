@@ -17,6 +17,7 @@ import { tempDir, write } from "../../git/testing.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { handleArchive, handleReadFile } from "../FilesRpcs.ts";
 import { makeFakeBlobChannel } from "../testing.ts";
+import { createDirectoryReader } from "./directory.ts";
 import { scanFolder } from "./tree.ts";
 
 const collect = (path: string) => Effect.runPromise(Stream.runCollect(handleArchive({ path })));
@@ -134,15 +135,25 @@ const openDescriptors = (path: string) => {
     });
 };
 
-test("the scan preserves non-ASCII names and exact file sizes", async () => {
-  const path = tempDir();
-  write(path, "世界/λ", "hello");
-  const { entries } = await scanFolder(path, new AbortController().signal);
-  expect(entries.map(({ name, size }) => [name, size])).toEqual([
-    ["世界/", 0],
-    ["世界/λ", 5],
-  ]);
-});
+for (const mode of ["native", "failed native load"]) {
+  test(`the scan preserves non-ASCII names and exact file sizes (${mode})`, async () => {
+    const path = tempDir();
+    write(path, "世界/λ", "hello");
+
+    const read =
+      mode === "native"
+        ? undefined
+        : createDirectoryReader(() => {
+            throw new Error("dlopen failed");
+          });
+
+    const { entries } = await scanFolder(path, new AbortController().signal, read);
+    expect(entries.map(({ name, size }) => [name, size])).toEqual([
+      ["世界/", 0],
+      ["世界/λ", 5],
+    ]);
+  });
+}
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "a directory that can be opened for search but not listed reports EACCES",
