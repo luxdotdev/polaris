@@ -2,7 +2,6 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
 import { connectRpc, socketTransport } from "@polaris/client";
-import type { DaemonClient } from "@polaris/client/rpc";
 import {
   Actor,
   ApprovalDecision,
@@ -21,7 +20,11 @@ import { type Accounts, readJson, startAccounts } from "../../../accounts/src/te
 import { postgresSuite } from "../../../accounts/src/testing/postgresTests.ts";
 import { startRelay } from "../../../daemon/src/linkedDevices/device.testing.ts";
 import { scopedTempDir } from "../../../daemon/src/platform/tempDir.testing.ts";
-import { openRelayHostConnection, RelaySocketPool } from "../bridge/hostConnection.ts";
+import {
+  type LiveRelayHost,
+  openRelayHostConnection,
+  RelaySocketPool,
+} from "../bridge/hostConnection.ts";
 import { enroll } from "./passkey.testing.ts";
 
 const { test } = postgresSuite();
@@ -161,7 +164,7 @@ const open = Effect.fnUntraced(function* (browser: Browser, pool: RelaySocketPoo
   );
 });
 
-const work = Effect.fnUntraced(function* (client: DaemonClient, linked: LinkedDevice) {
+const work = Effect.fnUntraced(function* (client: LiveRelayHost["client"], linked: LinkedDevice) {
   const host = yield* client
     .subscribeHost({ afterSequence: null })
     .pipe(

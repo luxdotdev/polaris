@@ -11,6 +11,7 @@ import {
   HostId,
   HostInfo,
   makeWire,
+  NotGranted,
   PROTOCOL_VERSION,
   type TransportError,
   type Wire,
@@ -61,7 +62,11 @@ const encodeJson = (message: FromServerEncoded): string => {
 
 const { Exit: ResponseExit, Chunk: ResponseChunk, Pong } = Data.taggedEnum<FromServerEncoded>();
 
-const { Success } = Data.taggedEnum<ExitEncoded<unknown, unknown>>();
+type RpcExit = ExitEncoded<unknown, unknown>;
+
+const { Success, Failure } = Data.taggedEnum<RpcExit>();
+
+const { Fail } = Data.taggedEnum<Extract<RpcExit, { _tag: "Failure" }>["cause"][number]>();
 
 type Pipe = Queue.Queue<Uint8Array, TransportError | Cause.Done>;
 
@@ -87,6 +92,14 @@ const tagKey = (tag: Uint8Array) => Buffer.from(tag).toString("hex");
 
 export const encodeOk = <T>(id: string | number, value: T): string =>
   encodeJson(ResponseExit({ requestId: id, exit: Success({ value }) }));
+
+export const encodeRefusal = (id: string | number, what: string): string => {
+  const error = Schema.encodeSync(Schema.toCodecJson(NotGranted))(
+    new NotGranted({ what, needed: null })
+  );
+
+  return encodeJson(ResponseExit({ requestId: id, exit: Failure({ cause: [Fail({ error })] }) }));
+};
 
 export const encodeChunk = (
   id: string | number,
