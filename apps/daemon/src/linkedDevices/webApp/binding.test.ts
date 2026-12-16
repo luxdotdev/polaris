@@ -97,7 +97,13 @@ const fixture = (db: Database) => {
   }> = [];
 
   const state = { relay: true, reachable: true, passkeys: [passkey], relayUrl: "wss://relay.test" };
-  const put = Promise.withResolvers<string>();
+  let put: PromiseWithResolvers<string> | undefined;
+
+  const nextPut = () => {
+    put = Promise.withResolvers<string>();
+
+    return put.promise;
+  };
 
   const request: Fetch = async (url, init) => {
     const method = init?.method ?? "GET";
@@ -108,7 +114,7 @@ const fixture = (db: Database) => {
 
     if (url.endsWith("/api/auth/jwks")) return Response.json({ keys: [{ ...jwk, kid: "first" }] });
 
-    if (method === "PUT") put.resolve(await new Response(init?.body).text());
+    if (method === "PUT") put?.resolve(await new Response(init?.body).text());
 
     if (method !== "GET") return new Response(null, { status: 204 });
 
@@ -138,7 +144,7 @@ const fixture = (db: Database) => {
     });
   });
 
-  return { store, requests, pushes, state, build, put: put.promise };
+  return { store, requests, pushes, state, build, nextPut };
 };
 
 const notice = (route: WebAppAccess["Service"]) =>
@@ -265,7 +271,7 @@ test("a Host that restarts with the Relay route off still expires idle browsers 
 
 test("the Host restores one binding and its pending changes, re-registers and drops each capability with its own Account", async () => {
   using db = new Database(":memory:");
-  const { build, store, requests, state, pushes, put } = fixture(db);
+  const { build, store, requests, state, pushes, nextPut } = fixture(db);
   await Effect.runPromise(
     Effect.gen(function* () {
       const initial = yield* Effect.scoped(
@@ -295,11 +301,12 @@ test("the Host restores one binding and its pending changes, re-registers and dr
 
       expect(requests[1]?.signal?.aborted).toBe(true);
       state.relayUrl = "wss://changed.test";
+      const put = nextPut();
       const restored = yield* build;
       expect((yield* restored.status).account).toEqual(first);
       const registration = yield* Effect.promise(() => put);
       expect(registration).toContain(state.relayUrl);
-      expect(requests.find((item) => item.method === "PUT")?.auth).toBe(
+      expect(requests.findLast((item) => item.method === "PUT")?.auth).toBe(
         "Capability first-capability"
       );
       expect(yield* notice(restored)).toEqual(initial);

@@ -164,9 +164,14 @@ export const listingFixture = () => {
   }).pipe(Effect.provideService(HostSecrets, secrets));
 
   // The Desktop App cannot POST until prepare returns; it rolls back a failed enable, not a failed prepare.
-  const enable = Effect.fnUntraced(function* (route: WebAppAccess["Service"], login: string) {
+  const enable = Effect.fnUntraced(function* (
+    route: WebAppAccess["Service"],
+    login: string,
+    afterPrepare: Effect.Effect<void> = Effect.void
+  ) {
     const account = person(login);
     const signed = yield* route.prepare(account);
+    yield* afterPrepare;
     const url = `${account.issuer}/v1/hosts`;
 
     const result = yield* Effect.promise(() =>
