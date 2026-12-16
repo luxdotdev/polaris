@@ -21,9 +21,14 @@ import { EmailTailwind } from "./_email-tailwind";
 const font =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif';
 
-type ShellProps = { readonly preview: string; readonly children: ReactNode };
+type ShellProps = {
+  readonly preview: string;
+  readonly header?: ReactNode;
+  readonly footer?: ReactNode;
+  readonly children: ReactNode;
+};
 
-export function EmailShell({ preview, children }: ShellProps) {
+export function EmailShell({ preview, header, footer, children }: ShellProps) {
   return (
     <Html lang="en">
       <Head>
@@ -34,22 +39,28 @@ export function EmailShell({ preview, children }: ShellProps) {
       <EmailTailwind>
         <Body className="mx-auto my-auto bg-[#fbfbfc] px-[16px]" style={{ fontFamily: font }}>
           <Container className="mx-auto my-[40px] max-w-[560px] rounded-[14px] bg-white px-[32px] pt-[28px] pb-[24px]">
-            <Img
-              src={`${site.origin}/email/polaris-mark.png`}
-              width="32"
-              height="32"
-              alt="Polaris"
-              className="my-0"
-            />
+            {header ?? (
+              <Img
+                src={`${site.origin}/email/polaris-mark.png`}
+                width="32"
+                height="32"
+                alt="Polaris"
+                className="my-0"
+              />
+            )}
             {children}
             <Hr className="mx-0 mt-[32px] mb-[20px] w-full border border-solid border-[#ededef]" />
-            <Text className="m-0 text-[13px] leading-[20px] text-[#66686f]">
-              You asked for this link on {new URL(site.origin).host}. We don&apos;t keep your
-              address, and we won&apos;t email you again.
-            </Text>
-            <Text className="mt-[8px] mb-0 text-[13px] leading-[20px] text-[#66686f]">
-              An open source project by lux.dev · © 2026 lux.dev LLC
-            </Text>
+            {footer ?? (
+              <>
+                <Text className="m-0 text-[13px] leading-[20px] text-[#66686f]">
+                  You asked for this link on {new URL(site.origin).host}. We don&apos;t keep your
+                  address, and we won&apos;t email you again.
+                </Text>
+                <Text className="mt-[8px] mb-0 text-[13px] leading-[20px] text-[#66686f]">
+                  An open source project by lux.dev · © 2026 lux.dev LLC
+                </Text>
+              </>
+            )}
           </Container>
         </Body>
       </EmailTailwind>

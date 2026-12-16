@@ -21,6 +21,10 @@ Production activation and trust boundaries:
 3. Create a private bucket separate from Product Telemetry. Apply [the lifecycle rules](app/api/feedback/_lib/store/r2-lifecycle.json) to that bucket alone (replacing rules affects the whole bucket). Verify 180-day Feedback and `by-account` deletion index expiry and 30-day diagnostics expiry. R2 measures age since the last write; readers must honor `expiresAt` from receipt even after triage updates. Set `FEEDBACK_R2_ACCOUNT_ID`, `FEEDBACK_R2_BUCKET`, and bucket-scoped Object Read & Write `FEEDBACK_R2_ACCESS_KEY_ID` / `FEEDBACK_R2_SECRET_ACCESS_KEY`. For Account deletion, enumerate `by-account/v1/<personId>/` and delete indexed records, referenced bundles and index entries. Conditional writes keep late Workflow retries from recreating deleted records.
 4. Keep secrets server-only, isolate Preview storage and Redis, restrict Workflow run access (step results include classification and drafts), and set `FEEDBACK_INGEST_ENABLED=1` last. Missing configuration or provider failures return `503`; the API never echoes provider errors.
 
+### Weekly Feedback digest (`GET /api/feedback/digest`)
+
+Registered in `apps/site/vercel.json` at `0 14 * * 1` (Mondays 14:00 UTC: 09:00 EST, 10:00 EDT during daylight saving time, since Vercel `vercel.json` crons are UTC-only). Protected by `Authorization: Bearer $CRON_SECRET` (timing-safe check; unauthorized calls get `404`). Reads the past 7 days of non-expired, non-spam Feedback records from the Feedback R2 bucket (`FEEDBACK_R2_*`), skips calling the model and sending email when nothing new arrived, otherwise asks Muse Ember 1.1 (`meta/muse-ember-1.1`) via Vercel AI Gateway (`zeroDataRetention: true`, `disallowPromptTraining: true`, authenticated by `AI_GATEWAY_API_KEY` or Vercel OIDC) to summarize the quoted Feedback data and sends one always-light react-email digest from `noreply@lux.dev` to `FEEDBACK_DIGEST_TO` through the existing SES OIDC configuration (`AWS_REGION`, `AWS_ROLE_ARN`, `POLARIS_EMAIL_CONFIGURATION_SET`).
+
 ## Internal Product Telemetry dashboards
 
 Production sign-in at `/telemetry/sign-in` needs `TELEMETRY_ADMIN_PERSON_IDS` (Account Server person

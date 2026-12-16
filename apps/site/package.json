@@ -30,6 +30,7 @@
     "@vercel/kms": "0.3.7",
     "@vercel/oidc-aws-credentials-provider": "3.3.11",
     "@vercel/speed-insights": "2.0.0",
+    "ai": "7.1.7",
     "aws4fetch": "1.0.20",
     "botid": "1.5.11",
     "effect": "4.0.0-rc.118",
