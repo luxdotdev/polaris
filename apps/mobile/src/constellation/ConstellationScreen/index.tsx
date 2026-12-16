@@ -93,16 +93,26 @@ const ConstellationLine = ({
       accessibilityLabel={copy.label}
       style={({ pressed }) => [styles.line, pressed ? styles.pressed : null]}
     >
-      <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-        <Text style={styles.lineState}>{copy.state}</Text>
-        {copy.asOf === null ? " ·" : ` · ${copy.asOf} ·`}
-      </Text>
-      <Text style={styles.lineName} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-        {progress.name}
-      </Text>
-      <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-        {progress.progress}
-      </Text>
+      {copy.asOf === null ? (
+        <>
+          <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+            <Text style={styles.lineState}>{copy.state}</Text>
+            {" ·"}
+          </Text>
+          <Text style={styles.lineName} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+            {progress.name}
+          </Text>
+          <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+            {progress.progress}
+          </Text>
+        </>
+      ) : (
+        // Stale: "as of" takes the place of the name and counts; the label still says them.
+        <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+          <Text style={styles.lineState}>{copy.state}</Text>
+          {` · ${copy.asOf}`}
+        </Text>
+      )}
       {progress.needsYou === 0 ? null : <View style={styles.needsYou} />}
       <Text style={styles.lineText} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
         ›
