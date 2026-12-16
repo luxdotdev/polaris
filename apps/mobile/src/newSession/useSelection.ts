@@ -88,7 +88,6 @@ const listModels = async (
   try {
     const answer = await api.models(hostId, harness);
 
-    rememberModels(hostId, harness, answer.models);
     tell({ type: "listed", hostId, harness, request: id, models: answer.models });
   } catch {
     tell({ type: "listing-failed", hostId, harness, request: id });
@@ -131,6 +130,17 @@ export const useSelection = (
       void run(api, request, tell);
     }
   }, [state, sent, api]);
+
+  const [remembered] = useState(() => new WeakSet<ReadonlyArray<Model>>());
+
+  // Only a listing the state took is kept for other screens: a retired ask's late answer never is.
+  useEffect(() => {
+    for (const listing of state.listings.values()) {
+      if (listing.status !== "listed" || remembered.has(listing.models)) continue;
+      remembered.add(listing.models);
+      rememberModels(listing.hostId, listing.harness, listing.models);
+    }
+  }, [state.listings, remembered]);
 
   const hostId = host?.hostId ?? null;
   const harness = harnessOn(state, hostId);

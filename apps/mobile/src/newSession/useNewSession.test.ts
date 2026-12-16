@@ -1,21 +1,26 @@
 /** A mounted new session (`mounted.testing.ts`): each test drives the screen's own callbacks. */
 import { describe, expect, test } from "bun:test";
-import type { HostHarnesses } from "@polaris/protocol";
-import { rememberModels } from "../composer/modelNames.ts";
+import type { HarnessModels, HostHarnesses } from "@polaris/protocol";
+import { modelsFor, rememberModels } from "../composer/modelNames.ts";
 import type { NewSessionApi } from "./api.ts";
 import {
   Blocker,
   captions,
   claudeOnly,
+  effortPills,
   fakeApi,
   holding,
   host,
+  listed,
+  model,
   modelRows,
   open,
   OPUS,
+  permissionChip,
   ran,
   READY,
   report,
+  SONNET,
   startedWith,
   typeAndSend,
   visible,
@@ -345,5 +350,182 @@ describe("the selection holds through reconnects and late answers (RVF4b)", () =
     await screen.settle();
 
     expect(fake.checks).toEqual(["retry-a", "retry-a fresh", "retry-a", "retry-b"]);
+  });
+});
+
+describe("what is shown is what Send dispatches (RVF4c)", () => {
+  const rowsChecked = (screen: ReturnType<typeof open>, names: ReadonlyArray<string>) =>
+    modelRows(screen, names)
+      .filter((row) => row.props.on === true)
+      .map((row) => row.props.title);
+
+  test("while a Host with no session behind it lists its Models, the chip reads Default and no earlier default is checked", async () => {
+    const previous = model("previous", "Previous", true);
+    const current = model("current", "Current", true);
+    const models = holding();
+
+    const fake = fakeApi({
+      availability: async () => report({ codex: "ready" }),
+      models: (_, harness) => models.hold(() => listed(harness, [current, previous])),
+    });
+
+    rememberModels("unconfirmed", "codex", [previous]);
+
+    const screen = open({
+      hosts: () => [{ ...host("unconfirmed"), sessions: [] }],
+      api: () => fake.api,
+    });
+
+    const shown = () => [
+      screen.current().sheet?.label,
+      rowsChecked(screen, ["Previous", "Current"]),
+    ];
+
+    await screen.settle();
+    screen.current().sheet?.setOpen(true);
+
+    const pending = shown();
+
+    await typeAndSend(screen);
+    models.release();
+    await screen.settle();
+
+    expect([pending, startedWith(fake.started[0])?.model, shown()]).toEqual([
+      ["Default", []],
+      null,
+      ["Current", ["Current"]],
+    ]);
+  });
+
+  test("an effort picked on one Model, carried to a Model that doesn't take it, is sent as the effort the sheet selects", async () => {
+    const deep = model("deep", "Deep 1", true, ["low", "medium", "high"], "medium");
+
+    const quick = model("quick", "Quick 1", false, ["low", "medium"]);
+
+    const fake = fakeApi({
+      availability: async () => report({ codex: "ready" }),
+      models: async (_, harness) => listed(harness, [deep, quick]),
+    });
+
+    const screen = open({
+      hosts: () => [{ ...host("effort"), sessions: [] }],
+      api: () => fake.api,
+    });
+
+    await screen.settle();
+    screen.current().sheet?.setOpen(true);
+    effortPills(screen)
+      .find((pill) => pill.effort === "high")
+      ?.press?.();
+    modelRows(screen, ["Quick 1"])[0]?.props.onPress?.();
+
+    const selected = effortPills(screen)
+      .filter((pill) => pill.selected)
+      .map((pill) => pill.effort);
+
+    await typeAndSend(screen);
+
+    expect([selected, startedWith(fake.started[0])]).toEqual([
+      ["medium"],
+      { harness: "codex", model: "quick", effort: "medium", permissionMode: "auto" },
+    ]);
+  });
+
+  test.each(["the Host reconnects", "the Host API is replaced"] as const)(
+    "when %s while Models are being listed, they are asked for again and the old answers are dropped",
+    async (how) => {
+      const hostId = how === "the Host reconnects" ? "relist-drop" : "relist-api";
+      const stale = model("stale", "Stale", true);
+
+      const calls: Array<{
+        readonly harness: string;
+        readonly answer: (models: HarnessModels) => void;
+        readonly fail: (failure: Error) => void;
+      }> = [];
+
+      const fake = fakeApi({
+        availability: async () => READY,
+        models: (_, harness) =>
+          new Promise((answer, fail) => {
+            calls.push({ harness, answer, fail });
+          }),
+      });
+
+      let on = host(hostId);
+      let api = fake.api;
+      const screen = open({ hosts: () => [on], api: () => api });
+
+      await screen.settle();
+
+      if (how === "the Host reconnects") {
+        on = { ...on, connected: false };
+        screen.rerender();
+        on = { ...on, connected: true };
+      } else api = { ...fake.api };
+
+      screen.rerender();
+      await screen.settle();
+
+      const [oldClaude, oldCodex, ...renewed] = calls;
+
+      oldClaude?.answer(listed("claude", [stale]));
+      oldCodex?.fail(new Error("No connection"));
+      await screen.settle();
+      screen.current().sheet?.setOpen(true);
+
+      const late = [
+        screen.current().sheet?.label,
+        screen.current().session.choice.modelOf("codex").status,
+        modelsFor(hostId, "claude", []),
+      ];
+
+      renewed.find((call) => call.harness === "claude")?.answer(claudeOnly("claude"));
+      await typeAndSend(screen);
+
+      expect([
+        [oldClaude?.harness, oldCodex?.harness, ...renewed.map((call) => call.harness)],
+        late,
+        startedWith(fake.started[0])?.model,
+        modelsFor(hostId, "claude", []),
+      ]).toEqual([
+        ["claude", "codex", "claude", "codex"],
+        ["Checking models…", "pending", []],
+        "sonnet",
+        [OPUS, SONNET],
+      ]);
+    }
+  );
+
+  test("each Host keeps the permission mode picked on it: back on the first, the chip and StartSession carry its mode", async () => {
+    const fake = fakeApi({ availability: async () => READY });
+
+    const screen = open({
+      hosts: () => [host("perm-a"), host("perm-b")],
+      api: () => fake.api,
+    });
+
+    const pickMode = (title: string) => {
+      permissionChip(screen)?.props.onPress?.();
+      visible(screen.current().chip)
+        .find((e) => e.props.title === title)
+        ?.props.onPress?.();
+    };
+
+    await screen.settle();
+    pickMode("Supervised");
+    screen.current().session.pick({ hostId: "perm-b", workspaceId: "perm-b-w" });
+    await screen.settle();
+    pickMode("Plan");
+    screen.current().session.pick({ hostId: "perm-a", workspaceId: "perm-a-w" });
+    await screen.settle();
+
+    const chip = permissionChip(screen)?.props.accessibilityLabel;
+
+    await typeAndSend(screen);
+
+    expect([chip, startedWith(fake.started[0])?.permissionMode]).toEqual([
+      "Permissions: Supervised",
+      "supervised",
+    ]);
   });
 });

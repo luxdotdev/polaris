@@ -5,6 +5,7 @@ import {
   HostHarnesses,
   Model,
   ModelId,
+  type ReasoningEffort,
 } from "@polaris/protocol";
 import {
   emptySelection,
@@ -18,19 +19,31 @@ import {
   step,
 } from "./index.ts";
 
-const model = (id: string, name: string, isDefault = false) =>
+const model = (
+  id: string,
+  name: string,
+  isDefault = false,
+  efforts: ReadonlyArray<ReasoningEffort> = [],
+  defaultEffort: ReasoningEffort | null = null
+) =>
   Model.make({
     id: ModelId.make(id),
     name,
     description: null,
-    efforts: [],
-    defaultEffort: null,
+    efforts: [...efforts],
+    defaultEffort,
     isDefault,
   });
 
 const OPUS = model("opus", "Opus 5.5", true);
 
 const SONNET = model("sonnet", "Sonnet 5.5");
+
+/** Takes low, medium and high, and runs on high unless told. */
+const DEEP = model("deep", "Deep 1", false, ["low", "medium", "high"], "high");
+
+/** Takes low and medium only, and names no default. */
+const QUICK = model("quick", "Quick 1", false, ["low", "medium"]);
 
 const report = (statuses: Readonly<Record<string, HarnessStatus>>) =>
   HostHarnesses.make({
@@ -244,6 +257,74 @@ describe("Model listings", () => {
     ]);
   });
 
+  test("a drop retires the Models asks in flight: the reconnect asks again, and the old answers change nothing", () => {
+    const state = reported();
+    const old = { claude: askOf(state, "a", "claude"), codex: askOf(state, "a", "codex") };
+    const dropped = after([on("a", false)], state);
+    const back = after([on("a")], dropped);
+
+    const again = after(
+      [{ type: "report", hostId: "a", probe: probeOf(back, "a"), report: READY }],
+      back
+    );
+
+    const late = after(
+      [
+        { type: "listed", hostId: "a", harness: "codex", request: old.codex, models: [OPUS] },
+        { type: "listing-failed", hostId: "a", harness: "claude", request: old.claude },
+      ],
+      again
+    );
+
+    expect([
+      asks(dropped),
+      asks(again),
+      askOf(again, "a", "codex") === old.codex,
+      late === again,
+    ]).toEqual([[], ["a/claude", "a/codex"], false, true]);
+  });
+
+  test("a replaced Host API asks again for the Models the old one left pending", () => {
+    const state = reported();
+    const old = askOf(state, "a", "codex");
+    const swapped = after([{ type: "api" }], state);
+
+    const late = after(
+      [{ type: "listing-failed", hostId: "a", harness: "codex", request: old }],
+      swapped
+    );
+
+    expect([asks(swapped), askOf(swapped, "a", "codex") === old, late === swapped]).toEqual([
+      ["a/claude", "a/codex"],
+      false,
+      true,
+    ]);
+  });
+
+  test("an answer that comes after the screen left its Host is not taken, and is asked for on return", () => {
+    const state = reported();
+    const old = askOf(state, "a", "claude");
+
+    const away = after(
+      [
+        on("b"),
+        { type: "listed", hostId: "a", harness: "claude", request: old, models: [OPUS] },
+        on("a"),
+      ],
+      state
+    );
+
+    const back = after(
+      [{ type: "report", hostId: "a", probe: probeOf(away, "a"), report: READY }],
+      away
+    );
+
+    expect([modelOn(away, "a", "claude").status, asks(back)]).toEqual([
+      "unknown",
+      ["b", "a/claude", "a/codex"],
+    ]);
+  });
+
   test("an answer to an ask that was since replaced is dropped", () => {
     const state = reported();
     const stale = askOf(state, "a", "codex");
@@ -330,6 +411,93 @@ describe("the Model a Harness starts on", () => {
       ["unlisted", null, false, "Default", null],
       ["failed", null, false, "Default", null],
     ]);
+  });
+});
+
+describe("the Model and effort shown are the ones Send carries", () => {
+  const pick = (picked: Model | null, effort: ReasoningEffort | null): SelectionEvent => ({
+    type: "pick",
+    hostId: "a",
+    harness: "claude",
+    model: picked,
+    effort,
+  });
+
+  /** Host `a` with no session behind it, so nothing but the listing says what it starts on. */
+  const unused = (cached: ReadonlyArray<Model>) => {
+    const asked = after([{ type: "host", host: { ...facts("a"), lastModel: new Map() } }]);
+
+    return after(
+      [{ type: "report", hostId: "a", probe: probeOf(asked, "a"), report: READY }],
+      asked,
+      cached
+    );
+  };
+
+  const shown = (state: Selection) => {
+    const { model: starts, label, checked } = modelOn(state, "a", "claude");
+
+    return [starts?.id ?? null, label, checked?.id ?? null];
+  };
+
+  test("until this Host lists its Models, an earlier listing's default is neither named nor checked", () => {
+    const state = unused([OPUS, SONNET]);
+    const request = askOf(state, "a", "claude");
+
+    const failed = after(
+      [{ type: "listing-failed", hostId: "a", harness: "claude", request }],
+      state
+    );
+
+    const listed = after(
+      [{ type: "listed", hostId: "a", harness: "claude", request, models: [SONNET, OPUS] }],
+      state
+    );
+
+    expect([shown(state), shown(failed), shown(listed)]).toEqual([
+      [null, "Default", null],
+      [null, "Default", null],
+      [null, "Opus 5.5", "opus"],
+    ]);
+  });
+
+  test("an effort carried to a Model that doesn't take it becomes that Model's own", () => {
+    const state = after([pick(DEEP, "high"), pick(QUICK, "high")], unused([DEEP, QUICK]));
+    const carried = modelOn(state, "a", "claude").effort;
+
+    expect([carried, modelOn(after([pick(DEEP, carried)], state), "a", "claude").effort]).toEqual([
+      "medium",
+      "medium",
+    ]);
+  });
+
+  test("with no effort picked a Model carries its own; the Harness's default Model carries none", () => {
+    const state = unused([DEEP, QUICK]);
+
+    expect([
+      modelOn(after([pick(DEEP, null)], state), "a", "claude").effort,
+      modelOn(after([pick(null, "high")], state), "a", "claude").effort,
+    ]).toEqual(["high", null]);
+  });
+
+  test("a picked row is the Model of that id as the Host lists it now, efforts included", () => {
+    const state = after([pick(DEEP, "high")], unused([DEEP]));
+    const narrowed = model("deep", "Deep 1", false, ["low"], "low");
+
+    const listed = after(
+      [
+        {
+          type: "listed",
+          hostId: "a",
+          harness: "claude",
+          request: askOf(state, "a", "claude"),
+          models: [narrowed],
+        },
+      ],
+      state
+    );
+
+    expect(modelOn(listed, "a", "claude").effort).toBe("low");
   });
 });
 

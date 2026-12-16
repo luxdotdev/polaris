@@ -54,14 +54,19 @@ const changeHost = (
     : { ...state, hosts: new Map(state.hosts).set(hostId, change(was)) };
 };
 
-/** Drops the Host's failed listings, so they are asked for again. */
-const forgetFailed = (state: Selection, hostId: string): Selection => {
+/** Drops listings in `status`, a Host's or (null) every Host's, so they are asked for again. */
+const forget = (state: Selection, hostId: string | null, status: Listing["status"]): Selection => {
   const kept = [...state.listings].filter(
-    ([, listing]) => listing.hostId !== hostId || listing.status !== "failed"
+    ([, listing]) => (hostId !== null && listing.hostId !== hostId) || listing.status !== status
   );
 
   return kept.length === state.listings.size ? state : { ...state, listings: new Map(kept) };
 };
+
+const forgetFailed = (state: Selection, hostId: string) => forget(state, hostId, "failed");
+
+/** Retires the Models asks in flight: their connection is gone, so a late answer matches no ask. */
+const retirePending = (state: Selection, hostId: string | null) => forget(state, hostId, "pending");
 
 /** Asks the Host for its report. The refresh Check again left for this Host goes with this probe only. */
 const probe = (state: Selection, hostId: string): Selection => {
@@ -75,15 +80,20 @@ const probe = (state: Selection, hostId: string): Selection => {
   }));
 };
 
+/** The screen left its Host: a Models answer that comes while it is away is no longer waited for. */
+const leave = (state: Selection): Selection =>
+  state.current === null ? state : retirePending({ ...state, current: null }, state.current);
+
 const onHost = (state: Selection, host: HostFacts | null): Selection => {
-  if (host === null) return state.current === null ? state : { ...state, current: null };
+  if (host === null) return leave(state);
   const was = state.hosts.get(host.hostId);
   const here = state.current === host.hostId;
 
   if (here && was !== undefined && sameFacts(was.facts, host)) return state;
+  const from = here ? state : leave(state);
 
   const next: Selection = {
-    ...state,
+    ...from,
     current: host.hostId,
     opening: state.opening ?? host.hostId,
     hosts: new Map(state.hosts).set(host.hostId, { ...(was ?? newHost(host)), facts: host }),
@@ -93,12 +103,16 @@ const onHost = (state: Selection, host: HostFacts | null): Selection => {
   if (host.connected)
     return here && was?.facts.connected === true ? next : probe(next, host.hostId);
 
-  // It dropped: an answer still on its way is no longer this connection's.
-  return changeHost(next, host.hostId, (entry) => ({ ...entry, probe: null }));
+  // It dropped: an answer still on its way, a report's or a listing's, is no longer this connection's.
+  return changeHost(retirePending(next, host.hostId), host.hostId, (entry) => ({
+    ...entry,
+    probe: null,
+  }));
 };
 
-/** A replaced Host API retries what failed on the old one; what answered stays. */
-const onApi = (state: Selection): Selection => {
+/** A replaced Host API retries what failed on the old one and relists what it left pending. */
+const onApi = (was: Selection): Selection => {
+  const state = retirePending(was, null);
   const entry = state.current === null ? undefined : state.hosts.get(state.current);
 
   if (entry === undefined || !entry.facts.connected) return state;
@@ -154,11 +168,16 @@ const onListing = (state: Selection, event: Of<"listed"> | Of<"listing-failed">)
 const pin = (state: Selection, hostId: string, harness: HarnessKind): Selection =>
   changeHost(state, hostId, (was) => ({ ...was, pinned: harness }));
 
-/** A Model or effort picked on a Harness is that Harness's pick, and holds the Harness too. */
+/**
+ * A Model or effort picked on a Harness is that Harness's pick, and holds the Harness too. An effort
+ * carried over from another Model is kept only when this one takes it.
+ */
 const onPick = (state: Selection, event: Of<"pick">): Selection => {
   if (!state.hosts.has(event.hostId)) return state;
   const key = keyOf(event.hostId, event.harness);
-  const picks = new Map(state.picks).set(key, { model: event.model, effort: event.effort });
+  const { model } = event;
+  const taken = model !== null && event.effort !== null && model.efforts.includes(event.effort);
+  const picks = new Map(state.picks).set(key, { model, effort: taken ? event.effort : null });
 
   return pin({ ...state, picks }, event.hostId, event.harness);
 };

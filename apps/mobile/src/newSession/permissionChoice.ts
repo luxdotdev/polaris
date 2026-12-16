@@ -11,27 +11,22 @@ import {
   startingMode,
 } from "./model.ts";
 
-/** A pick of a permission mode, on the Host it was made for. */
-export interface PermissionPick {
-  readonly hostId: string;
-  readonly mode: PermissionMode;
-}
-
 /**
- * The mode a new session starts in and the modes offered: the chip's pick holds for its Host; another
- * Host opens on its own last mode. A Harness that can't keep it starts on auto-edits, with a note.
+ * The mode a new session starts in and the modes offered: each Host keeps the chip's pick made on it
+ * (`picked`, by Host id), else its own last mode. A Harness that can't keep it starts on auto-edits.
  */
 export const permissionChoiceOf = (input: {
   readonly host: SheetHost | null;
   readonly harness: Pick<HarnessOption, "name" | "permissionModes"> | null;
-  readonly picked: PermissionPick | null;
+  readonly picked: PermissionModes;
   readonly remembered: PermissionModes;
 }): StartingMode & { readonly offered: ReadonlyArray<PermissionOption> } => {
   const { host, harness, picked } = input;
-  const pick = picked !== null && picked.hostId === host?.hostId ? picked.mode : undefined;
 
   const wanted =
-    host === null ? "plan" : permissionModeOn(host, pick ?? input.remembered[host.hostId]);
+    host === null
+      ? "plan"
+      : permissionModeOn(host, picked[host.hostId] ?? input.remembered[host.hostId]);
 
   const offered = permissionModesFor(host?.capabilities ?? [], harness?.permissionModes);
 
@@ -46,20 +41,20 @@ export interface PermissionControl {
   readonly pick: (mode: PermissionMode) => void;
 }
 
-/** The mode for `host`, with a pick that holds for that Host; `setPicked` keeps it. */
+/** The mode for `host`; a pick is added to that Host's own, and `setPicked` keeps every Host's. */
 export const permissionControl = (input: {
   readonly host: SheetHost | null;
   readonly harness: Pick<HarnessOption, "name" | "permissionModes"> | null;
-  readonly picked: PermissionPick | null;
+  readonly picked: PermissionModes;
   readonly remembered: PermissionModes;
-  readonly setPicked: (pick: PermissionPick) => void;
+  readonly setPicked: (picked: PermissionModes) => void;
 }): PermissionControl => {
-  const { host, setPicked } = input;
+  const { host, picked, setPicked } = input;
 
   return {
     ...permissionChoiceOf(input),
     pick: (mode) => {
-      if (host !== null) setPicked({ hostId: host.hostId, mode });
+      if (host !== null) setPicked({ ...picked, [host.hostId]: mode });
     },
   };
 };
