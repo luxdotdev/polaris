@@ -393,11 +393,22 @@ export const openRelayHostConnection = (
           })
         );
 
+        if (hello.host.hostId !== descriptor.hostId) {
+          host = null;
+          capabilities = [];
+
+          return yield* new ConnectFailure({
+            kind: "needs-attention",
+            reason: "daemon-untrusted",
+            detail: "A different host answered this connection.",
+          });
+        }
+
         const support = webAppHostSupport(hello);
 
         if (!Predicate.isTagged(support, "Supported")) {
           // Your hosts shows its real Daemon version; the Host stays Needs Attention.
-          if (hello.host.hostId === descriptor.hostId) host = hello.host;
+          host = hello.host;
 
           return yield* mismatch(hello.protocolVersion);
         }

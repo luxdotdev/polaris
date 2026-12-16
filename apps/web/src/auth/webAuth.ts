@@ -51,7 +51,7 @@ const signIn = () => window.location.assign("/api/auth/login");
 interface Browser {
   readonly storage: Record<
     "localStorage" | "sessionStorage",
-    Pick<Storage, "clear" | "getItem" | "setItem">
+    Pick<Storage, "length" | "key" | "removeItem" | "getItem" | "setItem">
   >;
   readonly devices: ReturnType<typeof deviceStore>;
   readonly request: RequestAuth;
@@ -91,11 +91,19 @@ const browser = (): Browser => {
       window.addEventListener("pageshow", refresh);
 
       window.addEventListener("focus", refresh);
+      window.addEventListener("online", refresh);
+      window.addEventListener("storage", changed);
+
+      function changed(event: StorageEvent) {
+        if (event.key === logoutKey) refresh();
+      }
 
       return () => {
         channel.close();
         window.removeEventListener("pageshow", refresh);
         window.removeEventListener("focus", refresh);
+        window.removeEventListener("online", refresh);
+        window.removeEventListener("storage", changed);
       };
     },
     broadcast: (generation) => {
@@ -106,6 +114,10 @@ const browser = (): Browser => {
   };
 };
 
+const logoutKey = "polaris.web.pendingLogout.v1";
+
+const pending = (env: Browser) => env.storage.localStorage.getItem(logoutKey) !== null;
+
 const ownerKey = "polaris.web.owner.v1";
 
 const settingsKey = "polaris.web.settings.v1";
@@ -113,6 +125,15 @@ const settingsKey = "polaris.web.settings.v1";
 const readAppearance = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ appearance: AppearancePatch }))
 );
+
+// Snapshot the keys first: deleting an item can reorder Storage. Never drop another tab's logout.
+const clearStore = (store: Browser["storage"]["localStorage"]) => {
+  const keys = Array.from({ length: store.length }, (_, index) => store.key(index));
+
+  for (const key of keys) {
+    if (key !== null && key !== logoutKey) store.removeItem(key);
+  }
+};
 
 // This origin is dedicated to the Web App (ADR 0149). A tab's session storage can outlive a change
 // of owner in shared local storage, so each store needs its own marker.
@@ -126,7 +147,7 @@ const clearRendererState = (env: Browser, account?: string) => {
       const appearance =
         name === "localStorage" ? readAppearance(store.getItem(settingsKey)) : Option.none();
 
-      store.clear();
+      clearStore(store);
 
       if (account) store.setItem(ownerKey, account);
 
@@ -213,7 +234,7 @@ const open = async (env: SignedIn, onExpired: OnExpired) => {
   let active = true;
 
   const issue = async () => {
-    if (!active) return "signed-out";
+    if (!active || pending(env)) return "signed-out";
 
     if (proof && Date.parse(proof.expiresAt) > Date.now() + 11 * 60_000)
       return (await env.current()) && active ? proof : "signed-out";
@@ -229,7 +250,7 @@ const open = async (env: SignedIn, onExpired: OnExpired) => {
     proof = decodeProof(await response.json());
     await env.devices.save(device);
 
-    return active ? proof : "signed-out";
+    return active && !pending(env) ? proof : "signed-out";
   };
 
   const initial = await issue();
@@ -270,11 +291,13 @@ const open = async (env: SignedIn, onExpired: OnExpired) => {
   const refreshHosts = () =>
     env.exclusive(async () => {
       if (!active) return;
+
+      if (pending(env)) return expire("signed-out");
       const latest = await loadHosts(env);
 
       if (!active) return;
 
-      if (latest?.account !== listing.account) return expire("signed-out");
+      if (pending(env) || latest?.account !== listing.account) return expire("signed-out");
       hosts.setHosts(latest.hosts.map(descriptor));
     });
 
@@ -313,60 +336,125 @@ const open = async (env: SignedIn, onExpired: OnExpired) => {
   };
 };
 
-export const createWebAuth = (getBrowser: () => Browser) => ({
-  server: {
-    label: issuer === "https://auth.polaris.lux.dev" ? "Polaris Cloud" : new URL(issuer).host,
-    settingsUrl: `${issuer}/account`,
-  },
-  signIn: (_method: "passkey" | "github") => signIn(),
-  stepUp: signIn,
-  checkRefusedSignIn: async () => {
-    const env = getBrowser();
+export const createWebAuth = (getBrowser: () => Browser) => {
+  const listeners = new Set<() => void>();
 
-    if (!(await currentSignIn(env.request))) clearRendererState(env);
-  },
-  open: async (onExpired: OnExpired) => {
-    const env = getBrowser();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
 
-    const generation = await currentSignIn(env.request);
-
-    if (!generation) return signedOut(env);
-    env.broadcast(generation);
-    const current = async () => (await currentSignIn(env.request)) === generation;
-    const signed = { ...env, current, request: checkedRequest(env.request, generation) };
-
-    return env.exclusive(async () => {
-      const result = await open(signed, onExpired);
-
-      if ("needs" in result) return result;
-
-      try {
-        if (await current()) return result;
-      } catch (error) {
-        result.close();
-        throw error;
-      }
-
-      result.close();
-
-      return signedOut(env);
-    });
-  },
-  signOut: () => {
-    const env = getBrowser();
-    clearRendererState(env);
-
-    return env.exclusive(async () => {
+  const finish = (env: Browser) =>
+    env.exclusive(async () => {
+      if (!pending(env)) return;
       env.broadcast();
 
       try {
-        if (!(await env.request("logout")).ok)
+        if ((await env.request("logout")).status !== 204)
           throw new Error("Could not end the sign-in on the account server.");
+        env.storage.localStorage.removeItem(logoutKey);
+        notify();
       } finally {
         await env.devices.delete();
       }
     });
-  },
-});
+
+  const retry = () => {
+    const env = getBrowser();
+    notify();
+
+    if (pending(env)) void finish(env).catch(() => {});
+  };
+
+  const login = () => {
+    if (pending(getBrowser())) return retry();
+    signIn();
+  };
+
+  return {
+    logout: {
+      pending: () => {
+        try {
+          return pending(getBrowser());
+        } catch {
+          return false;
+        }
+      },
+      retry,
+      subscribe: (listener: () => void) => {
+        let stop: () => void;
+
+        try {
+          stop = getBrowser().listen(notify, retry);
+        } catch {
+          // Opening reports unsupported browsers.
+          return () => {};
+        }
+
+        listeners.add(listener);
+
+        return () => {
+          listeners.delete(listener);
+          stop();
+        };
+      },
+    },
+    server: {
+      label: issuer === "https://auth.polaris.lux.dev" ? "Polaris Cloud" : new URL(issuer).host,
+      settingsUrl: `${issuer}/account`,
+    },
+    signIn: (_method: "passkey" | "github") => login(),
+    stepUp: login,
+    checkRefusedSignIn: async () => {
+      const env = getBrowser();
+
+      if (pending(env)) return finish(env);
+
+      if (!(await currentSignIn(env.request))) clearRendererState(env);
+    },
+    open: async (onExpired: OnExpired) => {
+      const env = getBrowser();
+
+      if (pending(env)) {
+        await finish(env);
+
+        return signedOut(env);
+      }
+
+      const generation = await currentSignIn(env.request);
+
+      if (!generation || pending(env)) return signedOut(env);
+      env.broadcast(generation);
+
+      const current = async () =>
+        !pending(env) && (await currentSignIn(env.request)) === generation && !pending(env);
+
+      const signed = { ...env, current, request: checkedRequest(env.request, generation) };
+
+      return env.exclusive(async () => {
+        if (pending(env)) return signedOut(env);
+        const result = await open(signed, onExpired);
+
+        if ("needs" in result) return result;
+
+        try {
+          if (await current()) return result;
+        } catch (error) {
+          result.close();
+          throw error;
+        }
+
+        result.close();
+
+        return signedOut(env);
+      });
+    },
+    signOut: async () => {
+      const env = getBrowser();
+      clearRendererState(env);
+      env.storage.localStorage.setItem(logoutKey, "1");
+      await finish(env);
+    },
+  };
+};
 
 export const webAuth = createWebAuth(browser) satisfies WebAuth;

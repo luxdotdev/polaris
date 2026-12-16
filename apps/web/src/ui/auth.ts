@@ -46,6 +46,11 @@ export interface WebAuth {
   readonly signIn: (method: SignInMethod) => void;
   /** Leaves for the passkey ceremony (`acr=urn:polaris:acr:passkey`). */
   readonly stepUp: () => void;
+  readonly logout?: {
+    readonly pending: () => boolean;
+    readonly subscribe: (listener: () => void) => () => void;
+    readonly retry: () => void;
+  };
   readonly signOut: () => Promise<void>;
   readonly server: {
     /** "Polaris Cloud", or the self-hosted Account Server's name. */
