@@ -10,7 +10,7 @@ import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Dither } from "../dither/index.ts";
-import { InstrumentSheet, SheetHeader, SheetKicker } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, SheetKicker } from "../sheet/index.tsx";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { hostsLine, type LinkOutcome, type LinkStep, type Linking, linking } from "./linking.ts";
@@ -113,7 +113,7 @@ const PasteField = ({
         value={pasted}
         onChangeText={setPasted}
         placeholder="polaris-link:…"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoCapitalize="none"
         autoCorrect={false}
         multiline
@@ -392,7 +392,7 @@ export const ScanSheetView = ({
   })();
 
   return (
-    <InstrumentSheet
+    <FormSheet
       open={open}
       onClose={onClose ?? noop}
       dismissible={onClose !== undefined}
@@ -410,7 +410,7 @@ export const ScanSheetView = ({
       >
         {content}
       </View>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -527,5 +527,5 @@ const useStyles = themedStyles((colours) => ({
   primaryText: { ...mobileType.heading, fontWeight: "600", color: colours.panel },
   textButton: { alignSelf: "center", paddingVertical: 2 },
   textButtonText: { ...mobileType.label, lineHeight: 20, color: colours.textSubtle },
-  pressedText: { opacity: 0.6 },
+  pressedText: { transform: [{ scale: 0.97 }] },
 }));

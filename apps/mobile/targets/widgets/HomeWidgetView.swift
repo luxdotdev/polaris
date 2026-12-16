@@ -25,7 +25,6 @@ struct HomeWidgetView: View {
               RowView(row: row, now: date, palette: palette)
             }
           }
-          .opacity(snapshot.stale ? 0.55 : 1)
           if let empty = snapshot.empty {
             Text(empty).font(.system(size: 13)).foregroundStyle(palette.textSubtle.color)
           }
@@ -43,27 +42,39 @@ struct HomeWidgetView: View {
   }
 
   private var header: some View {
-    HStack(spacing: 7) {
-      StarMark(palette: palette).frame(width: 11, height: 11)
-      summaryText.font(.system(size: 13)).lineLimit(1)
+    HStack(alignment: .top, spacing: 7) {
+      StarMark(palette: palette).frame(width: 11, height: 11).padding(.top, 2)
+      if let warning = snapshot?.summary.first(where: { $0.tone == "faint" }) {
+        let state = Text(warning.text).foregroundStyle(palette.textSubtle.color)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 7) { state; summaryText }
+          VStack(alignment: .leading, spacing: 0) {
+            state.truncationMode(.head)
+            summaryText
+          }
+        }
+      } else {
+        summaryText
+      }
     }
+    .font(.system(size: 13)).lineLimit(1)
   }
 
   private var summaryText: Text {
-    guard let parts = snapshot?.summary, let first = parts.first else {
+    guard let parts = snapshot?.summary.filter({ $0.tone != "faint" }), let first = parts.first else {
       return Text("Polaris").foregroundStyle(palette.textSubtle.color)
     }
     return parts.dropFirst().reduce(Text(first.text).foregroundStyle(tone(first.tone))) {
       line, part in
-      line + Text(" · ").foregroundStyle(palette.textSubtle.color)
-        + Text(part.text).foregroundStyle(tone(part.tone))
+      let separator = Text(" · ").foregroundStyle(palette.textSubtle.color)
+      let next = Text(part.text).foregroundStyle(tone(part.tone))
+      return Text("\(line)\(separator)\(next)")
     }
   }
 
   private func tone(_ tone: String) -> Color {
     switch tone {
     case "needs-you": palette.needsYouText.color
-    case "faint": palette.textFaint.color
     default: palette.textSubtle.color
     }
   }
@@ -73,7 +84,6 @@ struct RowView: View {
   let row: WidgetRow
   let now: Date
   let palette: ThemePalette
-
   var body: some View {
     HStack(spacing: 10) {
       Glyph(row: row, palette: palette).frame(width: 14, height: 20)
@@ -90,8 +100,7 @@ struct RowView: View {
   private var trailingColor: Color {
     switch row.glyph {
     case "needs-you": palette.needsYouText.color
-    case "working", "starting": palette.textSubtle.color
-    default: palette.textFaint.color
+    default: palette.textSubtle.color
     }
   }
 }

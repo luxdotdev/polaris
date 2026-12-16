@@ -63,7 +63,7 @@ describe("FeedbackRequest schema", () => {
     expect(decodeFeedbackRequestJson(JSON.stringify(accountRequest))).toEqual(accountRequest);
   });
 
-  test("enforces ADR 0145 text bounds (1..4000 chars) and rejects whitespace-only text", () => {
+  test("enforces ADR 0148 text bounds (1..4000 chars) and rejects whitespace-only text", () => {
     expect(decodeFeedbackRequest({ ...baseRequest, text: "a" }).text).toBe("a");
     expect(decodeFeedbackRequest({ ...baseRequest, text: "x".repeat(4_000) }).text).toHaveLength(
       4_000

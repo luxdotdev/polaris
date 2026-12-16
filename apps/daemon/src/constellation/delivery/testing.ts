@@ -130,7 +130,8 @@ export const setup = Effect.fnUntraced(function* (
   settings: ConstellationSettings = ConstellationSettings.make({}),
   workerHarness: HarnessKind = "codex",
   tasks: ReadonlyArray<TaskDefinition> = [task()],
-  assignee: SessionId = WORKER
+  assignee: SessionId = WORKER,
+  leadHarness: HarnessKind = "codex"
 ) {
   const store = yield* EventStore;
   yield* store.commit({
@@ -150,7 +151,10 @@ export const setup = Effect.fnUntraced(function* (
         }),
         ...[LEAD, WORKER, STANDALONE].map((id) =>
           DomainEvent.cases.SessionCreated.make({
-            session: session(id, id === WORKER ? workerHarness : "codex"),
+            session: session(
+              id,
+              id === WORKER ? workerHarness : id === LEAD ? leadHarness : "codex"
+            ),
           })
         ),
       ]),

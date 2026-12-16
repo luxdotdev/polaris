@@ -7,7 +7,6 @@
 import {
   Button,
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -18,17 +17,24 @@ import {
   PopoverTrigger,
   UsersIcon,
 } from "@polaris/ui";
+import { Option } from "effect";
 import { useState } from "react";
 import type { PullRef } from "../../../../../shared/github.ts";
 import type { ReviewersView, ReviewerView } from "../../../../../shared/githubActions.ts";
 import { setPanelOpen, useOpenPanel } from "../data/panels.ts";
-import { changeReviewer, type SearchState, useReviewerSearch } from "../data/reviewers.ts";
+import {
+  changeReviewer,
+  dismissReviewerRefusal,
+  useReviewerChange,
+  useReviewerSearch,
+} from "../data/reviewers.ts";
 import {
   canAskAgain,
-  candidatesOf,
   peopleOf,
   REVIEW_STATE,
+  ReviewersList,
   reviewersLabel,
+  reviewersListOf,
 } from "../model/reviewers.ts";
 import { FIT_COLLAPSES, useToolbarCompact } from "../../ui/toolbarFit.ts";
 import { Initial } from "./parts.tsx";
@@ -37,13 +43,33 @@ const FACES = 3;
 
 const nameOf = (r: ReviewerView) => (r.kind === "team" ? `@${r.login}` : r.login);
 
-const emptyText = (search: SearchState, canRequest: boolean) => {
-  if (!canRequest) return "No one is asked yet";
+const EMPTY = "No one else to ask";
 
-  if (search.kind === "searching") return "Searching…";
+const Candidate = ({
+  reviewer,
+  changing,
+  onAsk,
+}: {
+  readonly reviewer: ReviewerView;
+  readonly changing: boolean;
+  readonly onAsk: () => void;
+}) => (
+  <CommandItem
+    value={`ask:${reviewer.kind}:${reviewer.login}`}
+    data-testid="reviewer-candidate"
+    disabled={changing}
+    leading={<Initial name={reviewer.login} size={16} />}
+    detail={reviewer.name ?? undefined}
+    meta="Ask"
+    onSelect={onAsk}
+  >
+    {nameOf(reviewer)}
+  </CommandItem>
+);
 
-  return search.kind === "failed" ? search.message : "No one else to ask";
-};
+const Note = ({ children }: { readonly children: string }) => (
+  <p className="text-caption text-text-subtle px-3.5 py-3 text-center">{children}</p>
+);
 
 const Body = ({
   pull,
@@ -55,18 +81,100 @@ const Body = ({
   readonly viewer: string | null;
 }) => {
   const [query, setQuery] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const search = useReviewerSearch(pull, view.canRequest ? query : "");
-  const candidates = candidatesOf(view, search.kind === "ok" ? search.results : null);
-  const searching = query.trim() !== "";
+  const list = reviewersListOf(view, query, search);
+  const change = useReviewerChange(pull);
+  const changing = change.value === "pending";
+  const refusal = change.value === "failed" ? Option.getOrNull(change.context.error) : null;
 
-  const change = async (reviewer: ReviewerView, add: boolean) => {
-    if (busy || !view.canRequest) return;
-    setBusy(true);
-    setError(await changeReviewer(pull, reviewer, add));
-    setBusy(false);
+  const ask = (reviewer: ReviewerView, add: boolean) => {
+    if (view.canRequest) void changeReviewer(pull, reviewer, add);
   };
+
+  const typed = (next: string) => {
+    dismissReviewerRefusal(pull);
+    setQuery(next);
+  };
+
+  const people = (
+    <>
+      {view.requested.length > 0 && (
+        <CommandGroup heading="Asked">
+          {view.requested.map((r) => (
+            <CommandItem
+              key={`asked:${r.kind}:${r.login}`}
+              value={`asked:${r.kind}:${r.login}`}
+              data-testid="reviewer-asked"
+              disabled={changing}
+              leading={<Initial name={r.login} size={16} />}
+              detail={r.name ?? undefined}
+              meta={view.canRequest ? "Stop asking" : "waiting"}
+              onSelect={() => ask(r, false)}
+            >
+              {nameOf(r)}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      )}
+      {view.reviewed.length > 0 && (
+        <CommandGroup heading="Reviewed">
+          {view.reviewed.map((r) => (
+            <CommandItem
+              key={`reviewed:${r.login}`}
+              value={`reviewed:${r.login}`}
+              data-testid="reviewer-reviewed"
+              data-review={r.state}
+              disabled={changing}
+              leading={<Initial name={r.login} size={16} />}
+              meta={
+                view.canRequest && canAskAgain(view, r.login, viewer)
+                  ? `${REVIEW_STATE[r.state]} · Ask again`
+                  : REVIEW_STATE[r.state]
+              }
+              onSelect={() => {
+                if (canAskAgain(view, r.login, viewer))
+                  ask({ kind: "user", login: r.login, name: null }, true);
+              }}
+            >
+              {r.login}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      )}
+    </>
+  );
+
+  const candidates = (heading: string, rows: ReadonlyArray<ReviewerView>) => (
+    <CommandGroup heading={heading}>
+      {rows.map((r) => (
+        <Candidate
+          key={`ask:${r.kind}:${r.login}`}
+          reviewer={r}
+          changing={changing}
+          onAsk={() => ask(r, true)}
+        />
+      ))}
+    </CommandGroup>
+  );
+
+  const nobody = view.requested.length === 0 && view.reviewed.length === 0;
+
+  const rows = ReviewersList.$match(list, {
+    ReadOnly: () => (nobody ? <Note>No one is asked yet</Note> : people),
+    People: ({ suggested }) =>
+      nobody && suggested.length === 0 ? (
+        <Note>{EMPTY}</Note>
+      ) : (
+        <>
+          {people}
+          {suggested.length > 0 && candidates("Suggested", suggested)}
+        </>
+      ),
+    Searching: () => <Note>Searching…</Note>,
+    Matches: ({ matches }) => candidates("Matches", matches),
+    NoMatch: () => <Note>{EMPTY}</Note>,
+    SearchFailed: ({ message }) => <Note>{message}</Note>,
+  });
 
   return (
     <Command shouldFilter={false} loop data-testid="reviewers-panel">
@@ -74,75 +182,16 @@ const Body = ({
         <CommandInput
           autoFocus
           value={query}
-          onValueChange={setQuery}
+          onValueChange={typed}
           placeholder="Search people and teams"
           className="text-body"
         />
       )}
-      <CommandList className="max-h-[320px]">
-        <CommandEmpty>{emptyText(search, view.canRequest)}</CommandEmpty>
-        {!searching && view.requested.length > 0 && (
-          <CommandGroup heading="Asked">
-            {view.requested.map((r) => (
-              <CommandItem
-                key={`asked:${r.kind}:${r.login}`}
-                value={`asked:${r.kind}:${r.login}`}
-                data-testid="reviewer-asked"
-                leading={<Initial name={r.login} size={16} />}
-                detail={r.name ?? undefined}
-                meta={view.canRequest ? "Stop asking" : "waiting"}
-                onSelect={() => void change(r, false)}
-              >
-                {nameOf(r)}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-        {!searching && view.reviewed.length > 0 && (
-          <CommandGroup heading="Reviewed">
-            {view.reviewed.map((r) => (
-              <CommandItem
-                key={`reviewed:${r.login}`}
-                value={`reviewed:${r.login}`}
-                data-testid="reviewer-reviewed"
-                data-review={r.state}
-                leading={<Initial name={r.login} size={16} />}
-                meta={
-                  view.canRequest && canAskAgain(view, r.login, viewer)
-                    ? `${REVIEW_STATE[r.state]} · Ask again`
-                    : REVIEW_STATE[r.state]
-                }
-                onSelect={() => {
-                  if (canAskAgain(view, r.login, viewer))
-                    void change({ kind: "user", login: r.login, name: null }, true);
-                }}
-              >
-                {r.login}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-        {view.canRequest && candidates.length > 0 && (
-          <CommandGroup heading={searching ? "Matches" : "Suggested"}>
-            {candidates.map((r) => (
-              <CommandItem
-                key={`ask:${r.kind}:${r.login}`}
-                value={`ask:${r.kind}:${r.login}`}
-                data-testid="reviewer-candidate"
-                leading={<Initial name={r.login} size={16} />}
-                detail={r.name ?? undefined}
-                meta="Ask"
-                onSelect={() => void change(r, true)}
-              >
-                {nameOf(r)}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-      </CommandList>
-      {error !== null && (
+      <CommandList className="max-h-[320px]">{rows}</CommandList>
+      {changing && <p className="text-caption text-text-subtle px-3.5 pb-2.5">Asking GitHub…</p>}
+      {refusal !== null && (
         <p role="alert" className="text-caption text-failed-text px-3.5 pb-2.5">
-          {error}
+          {refusal}
         </p>
       )}
       {!view.canRequest && (

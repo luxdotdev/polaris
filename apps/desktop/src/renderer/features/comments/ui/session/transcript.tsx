@@ -6,7 +6,13 @@ import { Actor } from "@polaris/protocol";
 import { cn, DisclosureChevron } from "@polaris/ui";
 import { useState } from "react";
 import { useCommentDraft } from "../../data/session.ts";
-import { anchorPlace, actorName, messageComments, turnAuthorLabel } from "../../model/session.ts";
+import {
+  anchorPlace,
+  actorName,
+  foldShown,
+  messageComments,
+  turnAuthorLabel,
+} from "../../model/session.ts";
 import { useSessionComments } from "./hooks.ts";
 import { CommentList, DraftEditor, PersonAvatar, ReplyField, replyAnchor } from "./parts.tsx";
 
@@ -38,7 +44,7 @@ export const MessageComments = ({
 }: Where & { messageId: string }) => {
   const scope = useSessionComments(hostKey, sessionId);
   const draft = useCommentDraft(hostKey, sessionId);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean | null>(null);
   const comments = messageComments(scope.comments, messageId);
 
   const drafting =
@@ -47,7 +53,7 @@ export const MessageComments = ({
   if (comments.length === 0 && drafting === null) return null;
   const first = comments[0];
   const quote = first === undefined ? "" : first.anchor.quote;
-  const shown = open || drafting !== null;
+  const shown = foldShown(open, drafting !== null);
 
   return (
     <div className="mt-2 flex flex-col gap-2" data-testid="message-comments">
@@ -75,7 +81,9 @@ export const MessageComments = ({
           {shown ? (
             <div className="border-hairline flex flex-col gap-3 border-t p-3">
               <CommentList comments={comments} scope={scope} />
-              {scope.shared ? <ReplyField scope={scope} anchor={replyAnchor(first)} /> : null}
+              {scope.shared ? (
+                <ReplyField scope={scope} anchor={replyAnchor(first)} comments={comments.length} />
+              ) : null}
             </div>
           ) : null}
         </div>

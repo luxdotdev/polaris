@@ -4,6 +4,7 @@ import { harnessHue } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
 import type {
   NeedsYouNotification,
+  NeedsYouScheduleAlert,
   NeedsYouSession,
   NeedsYouSummary,
   NeedsYouTurn,
@@ -28,6 +29,8 @@ export interface SummaryInput {
   readonly notifications?: ReadonlyArray<NeedsYouNotification>;
   /** The Review the window shows, if any. */
   readonly reviewing?: ReviewTarget | null;
+  /** Schedule trouble from live events (`scheduleAlertsOf`); none when left out. */
+  readonly scheduleAlerts?: ReadonlyArray<NeedsYouScheduleAlert>;
 }
 
 /** A graph as its own stream delivered it; `digests` names the Lead Turns Polaris started. */
@@ -167,6 +170,7 @@ export const toSummary = ({
   turns = [],
   notifications = [],
   reviewing = null,
+  scheduleAlerts = [],
 }: SummaryInput): NeedsYouSummary => {
   const waiting = inbox.waiting.map((w): NeedsYouSession => ({
     hostKey: w.hostKey,
@@ -181,8 +185,8 @@ export const toSummary = ({
       kind: r.kind,
       // A Data Source Approval reads as its card does: "Backfill currency wants to read analytics".
       title: dataWantsLine(w.entry.session.title, r) ?? r.title,
-      // A secret's reason may say where the value comes from; only its label leaves the renderer.
-      detail: r.kind === "secret" ? null : r.detail,
+      // A secret's reason, a write's SQL and reason stay in their card: the OS shows this when locked.
+      detail: r.kind === "secret" || r.dataWrite !== undefined ? null : r.detail,
       options: r.options,
     })),
   }));
@@ -206,5 +210,6 @@ export const toSummary = ({
     turns,
     notifications,
     reviewing,
+    scheduleAlerts,
   };
 };

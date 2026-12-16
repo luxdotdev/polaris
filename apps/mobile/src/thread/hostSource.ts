@@ -1,15 +1,19 @@
 /**
- * The thread's source on a Host's shared connection (`src/runtime`): feeds and
- * calls wait for a live connection and reopen on the next one after a drop.
+ * The thread's source on a Host's shared connection (`src/runtime`): feeds
+ * reopen after a drop, but a command for the current Turn must not wait.
  */
-import type { LiveSource } from "@polaris/client/resume";
 import { Effect } from "effect";
 import type { HostConnection, LiveHost } from "../runtime/hostConnection.ts";
 import { teammateThreadSource } from "../shared/source.ts";
-import { daemonThreadSource, type ThreadClient, type ThreadSource } from "./source.ts";
+import {
+  daemonThreadSource,
+  type ThreadClient,
+  type ThreadLiveSource,
+  type ThreadSource,
+} from "./source.ts";
 
-/** Waits for the connection's live client at `minEpoch` or later. */
-export const liveSourceOf = (connection: HostConnection): LiveSource<ThreadClient> => ({
+export const liveSourceOf = (connection: HostConnection): ThreadLiveSource => ({
+  current: () => connection.live()?.client ?? null,
   next: (minEpoch) =>
     Effect.callback<{ readonly epoch: number; readonly client: ThreadClient }>((resume) => {
       const check = () => {

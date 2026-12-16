@@ -1,6 +1,6 @@
 /**
  * Each Agent Session's Exposure view, kept while the user moves around: the Service and route
- * open, the filter, the environment probes go through, and the probes running now.
+ * open, the filter, and the environment probes go through.
  */
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { useStore } from "zustand";
@@ -24,10 +24,6 @@ export interface ExposureView {
   /** The Requests environment that sets origins; null infers `http://localhost:<port>`. */
   readonly environment: string | null;
   readonly signedInOpen: boolean;
-  /** Service ids with a probe in flight. */
-  readonly probing: ReadonlyArray<string>;
-  /** The last probe's refusal, by Service id. */
-  readonly probeError: Readonly<Record<string, string>>;
 }
 
 export const EMPTY_VIEW: ExposureView = {
@@ -36,8 +32,6 @@ export const EMPTY_VIEW: ExposureView = {
   filter: "",
   environment: null,
   signedInOpen: false,
-  probing: [],
-  probeError: {},
 };
 
 const store = createStore<Readonly<Record<string, ExposureView>>>(() => ({}));

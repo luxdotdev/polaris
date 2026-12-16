@@ -1,4 +1,4 @@
-/** The crash prompt over IPC (ADR 0145, ENG-1674): main decides when it shows, the renderer draws it. */
+/** The crash prompt over IPC (ADR 0148, ENG-1674): main decides when it shows, the renderer draws it. */
 import type { CrashSignature } from "@polaris/feedback/crashSignature";
 import { Schema } from "effect";
 

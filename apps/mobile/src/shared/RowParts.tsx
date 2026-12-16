@@ -216,7 +216,7 @@ const useStyles = themedStyles((c) => ({
   cardBody: { ...mobileType.callout, color: c.textStrong },
   line: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
   lineText: { ...mobileType.footnote, fontWeight: "500", color: c.textSubtle },
-  lineMark: { ...mobileType.index, fontWeight: "400", color: c.textFaint },
+  lineMark: { ...mobileType.index, fontWeight: "400", color: c.textSubtle },
   count: { flexDirection: "row", alignItems: "center", gap: 3 },
   countText: { ...mobileType.index, color: c.textSubtle },
 }));

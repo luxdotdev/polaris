@@ -32,6 +32,10 @@ interface ToolCallState {
 interface TrackedToolCall extends ToolCallState {
   readonly announcement: P.ToolCallFields | undefined;
   readonly cursorTodo: boolean;
+  /** Its `ItemUpdated` went out, so the Turn's end must complete it. */
+  shown: boolean;
+  /** Its `ItemCompleted` went out: later updates for it are replays. */
+  done: boolean;
 }
 
 interface CommandSource {
@@ -250,6 +254,8 @@ export const newTranslator = (
   const applyCursorTodos = hooks.harness === "cursor" ? cursorTodoList() : null;
 
   const toolCalls = new Map<string, TrackedToolCall>();
+  /** Calls of this session's ended Turns: the agent may replay them in any later Turn. */
+  const endedCalls = new Set<string>();
 
   const closeSegment = (turnId: TurnId) => {
     if (segment === null) return;
@@ -297,29 +303,41 @@ export const newTranslator = (
   };
 
   const emitToolCall = (turnId: TurnId, state: TrackedToolCall) => {
-    if (state.cursorTodo) return;
+    if (state.cursorTodo || state.done) return;
 
     // agy's to-do tool is the Turn's plan, not a tool row.
     if (isStepsCall(state.fields)) {
       const entries = stepEntries(state.fields);
 
       if (!state.declined && Option.isSome(entries)) setPlan(turnId, entries.value);
+      // Once it ends, a replay of it must not bring back its older steps.
+      state.done = toolStatus(state) !== "running";
 
       return;
     }
 
     const item = toolCallItem(state, cwd, hooks);
+    const running = toolStatus(state) === "running";
+    state.shown ||= running;
+    state.done = !running;
+    hooks.emit(running ? ItemUpdated({ turnId, item }) : ItemCompleted({ turnId, item }));
+  };
 
-    hooks.emit(
-      toolStatus(state) === "running"
-        ? ItemUpdated({ turnId, item })
-        : ItemCompleted({ turnId, item })
-    );
+  /** A Turn's end leaves no tool row running: ACP says nothing more of them. */
+  const closeToolCalls = (turnId: TurnId) => {
+    for (const state of toolCalls.values()) {
+      if (!state.shown || state.done) continue;
+      state.fields = { ...state.fields, status: "failed" };
+      emitToolCall(turnId, state);
+    }
   };
 
   const applyToolCall = (turnId: TurnId, fields: P.ToolCallFields, announced: boolean) => {
-    closeSegment(turnId);
     const previous = toolCalls.get(fields.toolCallId);
+
+    // A replay of an ended call changes nothing, the open text included.
+    if (previous?.done === true || endedCalls.has(fields.toolCallId)) return;
+    closeSegment(turnId);
 
     const state = {
       fields: merge(previous?.fields, fields),
@@ -327,6 +345,8 @@ export const newTranslator = (
       declined: previous?.declined ?? false,
       cursorTodo:
         previous?.cursorTodo === true || (applyCursorTodos !== null && isCursorTodoCall(fields)),
+      shown: previous?.shown ?? false,
+      done: false,
     };
 
     toolCalls.set(fields.toolCallId, state);
@@ -408,10 +428,13 @@ export const newTranslator = (
     },
     endTurn: (turnId) => {
       closeSegment(turnId);
+      closeToolCalls(turnId);
 
       if (plan !== null)
         hooks.emit(ItemCompleted({ turnId, item: planItem(`${turnId}:plan`, plan) }));
       plan = null;
+
+      for (const id of toolCalls.keys()) endedCalls.add(id);
       toolCalls.clear();
     },
   };

@@ -9,9 +9,14 @@ import { LATE_ATTACH_NOTE } from "./ProfilePanel.tsx";
 import { selectSpan } from "../../model/store.ts";
 import { host } from "../../preview/appState.ts";
 import { fixtureProfilesApi, LEDGER_PROFILE } from "../../preview/profiles.ts";
-import { LEDGER_PID, mountProfiles as mount, openProfilesTab } from "./profiles.testing.tsx";
+import {
+  LEDGER_PID,
+  mountProfiles as mount,
+  openProfilesTab,
+  resetProfilesTest,
+} from "./profiles.testing.tsx";
 
-afterEach(cleanup);
+afterEach(resetProfilesTest);
 
 const RECALCULATE = "b30e4d1a7c2f9e05";
 

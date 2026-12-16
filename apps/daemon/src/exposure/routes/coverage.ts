@@ -8,7 +8,7 @@ import {
   compile,
   literalPrefixes,
   matches,
-  MAX_MATCHED_PATH,
+  unsurePath,
   type Compiled,
   type Coverage,
 } from "./matcher.ts";
@@ -78,7 +78,7 @@ const missCoverage = (compiled: Compiled & { kind: "pieces" }, variant: string):
 };
 
 const variantCoverage = (compiled: Compiled, variant: string): Coverage => {
-  if (variant.length > MAX_MATCHED_PATH) return "unknown";
+  if (unsurePath(variant)) return "unknown";
 
   if (compiled.kind === "excluding") return compiled.test(variant);
 

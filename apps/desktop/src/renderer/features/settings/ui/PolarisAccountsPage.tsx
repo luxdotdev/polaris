@@ -19,7 +19,7 @@ import {
   SettingsSelect,
   SettingsWell,
 } from "@polaris/ui";
-import { useState } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import type { PolarisAccountsView } from "../../../../shared/accountsContract.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { useNow } from "../../../shell/useNow.ts";
@@ -32,6 +32,7 @@ import {
 } from "../model/polarisAccounts.ts";
 import { sectionInfo } from "../model/sections.ts";
 import type { WorkspaceOption } from "../model/workspaces.ts";
+import { flowOf, forgetAddAccount, sendAddAccount, useAddAccount } from "./addAccount.ts";
 import { AddPolarisAccount } from "./AddPolarisAccount.tsx";
 import { useWorkspaceOptions, WorkspaceOverrides } from "./WorkspaceOverrides.tsx";
 
@@ -222,23 +223,31 @@ const SharingAccounts = ({
 
 const Body = ({ view }: { readonly view: PolarisAccountsView }) => {
   const options = useWorkspaceOptions();
-  const [adding, setAdding] = useState(false);
-  const count = view.accounts.length;
-  const [counted, setCounted] = useState(count);
+  const phase = useAddAccount();
+  const flow = flowOf(view.signIn);
+  const failed = view.failure !== null;
+  const signedIn = view.accounts.filter((a) => a.signedOutAt === null).length;
 
-  // An Account just added closes Add account.
-  if (count !== counted) {
-    setCounted(count);
+  // Before paint, so a sign-in already running shows its card on the first frame.
+  useLayoutEffect(() => {
+    sendAddAccount({ type: "observe", flow, failed, signedIn });
+  }, [flow, failed, signedIn]);
 
-    if (count > counted) setAdding(false);
-  }
+  useEffect(() => {
+    return () => forgetAddAccount();
+  }, []);
 
-  const showAdd = adding || view.signIn !== null;
+  const open = phase !== "closed";
 
   return (
     <>
-      <AccountsCard view={view} options={options} adding={showAdd} onAdd={() => setAdding(true)} />
-      {showAdd ? <AddPolarisAccount view={view} onClose={() => setAdding(false)} /> : null}
+      <AccountsCard
+        view={view}
+        options={options}
+        adding={open}
+        onAdd={() => sendAddAccount({ type: "add" })}
+      />
+      {open ? <AddPolarisAccount view={view} phase={phase} /> : null}
       {view.accounts.length === 0 ? null : <SharingAccounts view={view} options={options} />}
     </>
   );

@@ -5,7 +5,7 @@
  */
 export { settingsCommands } from "./actions.ts";
 
-export { withSavedModels } from "./model/defaults.ts";
+export { forwardSaved, withSavedModels } from "./model/defaults.ts";
 
 export {
   connectSettings,
@@ -31,6 +31,8 @@ export { IdleCompactionPublisher } from "./idleCompactionSync.ts";
 export { VisualsPublisher } from "./visualsSync.ts";
 
 export { SuggestedRepliesPublisher } from "./suggestedRepliesSync.ts";
+
+export { ScheduleTimeReaderPublisher } from "./scheduleTimeReaderSync.ts";
 
 export { DeveloperModePublisher } from "./developerModeSync.ts";
 

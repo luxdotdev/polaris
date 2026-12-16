@@ -24,6 +24,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { type HostRegistry, useHostRegistry } from "../runtime/hosts.tsx";
 import {
@@ -35,8 +36,8 @@ import {
   saveLink,
   secretsForLinking,
 } from "./store.ts";
+import { createLinkedHosts, unlinkLinked } from "./linked.ts";
 import { relayTransport } from "./transport.ts";
-import { unlinkFrom } from "./unlink.ts";
 
 /** Shown to the Host in its Linked Devices; iOS gives apps no user-set device name. */
 const DEVICE_NAME = "iPhone";
@@ -85,7 +86,12 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
   const device = useRef<RelayDevice | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [keys, setKeys] = useState<DeviceKeys | null>(null);
-  const [hosts, setHosts] = useState<ReadonlyArray<LinkedHost>>([]);
+
+  const [linked] = useState(() =>
+    createLinkedHosts<LinkedHost>({ keep: keepHosts, forget: forgetLink })
+  );
+
+  const hosts = useSyncExternalStore(linked.subscribe, linked.current);
 
   registryRef.current = registry;
 
@@ -100,7 +106,7 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
         const opened = await deviceKeys(secrets);
         device.current = makeRelayDevice(opened);
         setKeys(opened);
-        setHosts(stored);
+        linked.loaded(stored);
         connectAll(registryRef.current, device.current, stored);
       }
 
@@ -112,72 +118,68 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       device.current?.close();
       device.current = null;
     };
-  }, []);
+  }, [linked]);
 
-  const link = useCallback(async (text: string): Promise<LinkOutcome> => {
-    const secrets = await secretsForLinking();
-    const linkKeys = await deviceKeys(secrets);
-    const known = await loadHosts();
+  const link = useCallback(
+    async (text: string): Promise<LinkOutcome> => {
+      const secrets = await secretsForLinking();
+      const linkKeys = await deviceKeys(secrets);
+      const known = await loadHosts();
 
-    // Checked before dialing, so a refused link's one-time secret stays unused.
-    const outcome = await Effect.runPromise(
-      Effect.flatMap(readLink(text), (envelope) =>
-        Effect.andThen(checkLinkedHosts(known, linkedHosts(envelope)), () =>
-          linkDevice(envelope, linkKeys, DEVICE_NAME)
+      // Checked before dialing, so a refused link's one-time secret stays unused.
+      const outcome = await Effect.runPromise(
+        Effect.flatMap(readLink(text), (envelope) =>
+          Effect.andThen(checkLinkedHosts(known, linkedHosts(envelope)), () =>
+            linkDevice(envelope, linkKeys, DEVICE_NAME)
+          )
+        ).pipe(
+          Effect.map((hosts): LinkOutcome => ({ linked: true, hosts })),
+          Effect.catchTag("LinkFailed", (failure) =>
+            Effect.succeed<LinkOutcome>({ linked: false, message: failure.message })
+          )
         )
-      ).pipe(
-        Effect.map((hosts): LinkOutcome => ({ linked: true, hosts })),
-        Effect.catchTag("LinkFailed", (failure) =>
-          Effect.succeed<LinkOutcome>({ linked: false, message: failure.message })
-        )
-      )
-    );
+      );
 
-    if (!outcome.linked) return outcome;
-    const all = await saveLink(secrets, outcome.hosts);
-    device.current ??= makeRelayDevice(linkKeys);
-    setKeys(linkKeys);
-    setHosts(all);
-    // The other Hosts answer once the Desktop App shared this device to them.
-    connectAll(registryRef.current, device.current, outcome.hosts);
+      if (!outcome.linked) return outcome;
+      await linked.add(outcome.hosts, async () => {
+        await saveLink(secrets, outcome.hosts);
+      });
+      device.current ??= makeRelayDevice(linkKeys);
+      setKeys(linkKeys);
+      // The other Hosts answer once the Desktop App shared this device to them.
+      connectAll(registryRef.current, device.current, outcome.hosts);
 
-    return outcome;
-  }, []);
+      return outcome;
+    },
+    [linked]
+  );
 
+  // Reads the list as it is when each unlink settles, so overlapping unlinks never undo each other.
   const unlinkSome = useCallback(
     async (targets: ReadonlySet<string>) => {
-      // A Host no longer linked has nothing to revoke; never forget the keys over it.
-      if (!hosts.some((host) => targets.has(host.hostId))) return [];
       const open = device.current;
-      const linked = registryRef.current.hosts.filter((h) => targets.has(h.hostId));
-      const { revoked, kept, stillTrusting } = await unlinkFrom(hosts, linked, targets);
+      const connections = registryRef.current.hosts.filter((h) => targets.has(h.hostId));
+      const { revoked, stillTrusting, none } = await unlinkLinked(linked, connections, targets);
 
       // Only these connections: a Host linked again meanwhile has a new one.
-      for (const host of linked)
+      for (const host of connections)
         if (revoked.has(host.hostId) && registryRef.current.hosts.includes(host))
           registryRef.current.removeHost(host.hostId);
 
-      if (kept.length > 0) {
-        await keepHosts(kept);
-        setHosts(kept);
-
-        return stillTrusting;
+      if (none) {
+        device.current = null;
+        setKeys(null);
+        open?.close();
       }
-
-      device.current = null;
-      setKeys(null);
-      setHosts([]);
-      await forgetLink();
-      open?.close();
 
       return stillTrusting;
     },
-    [hosts]
+    [linked]
   );
 
   const unlink = useCallback(
-    () => unlinkSome(new Set(hosts.map((host) => host.hostId))),
-    [hosts, unlinkSome]
+    () => unlinkSome(new Set(linked.current().map((host) => host.hostId))),
+    [linked, unlinkSome]
   );
 
   const unlinkHost = useCallback((hostId: string) => unlinkSome(new Set([hostId])), [unlinkSome]);

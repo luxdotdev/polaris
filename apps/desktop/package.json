@@ -1,6 +1,6 @@
 {
   "name": "@polaris/desktop",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -53,6 +53,7 @@
     "@polaris/syntax-diff": "workspace:*",
     "@polaris/telemetry": "workspace:*",
     "@polaris/ui": "workspace:*",
+    "@polaris/view-state": "workspace:*",
     "@polaris/visualization": "workspace:*",
     "@replit/codemirror-vim": "^6.4.0",
     "@tanstack/react-virtual": "3.14.13",

@@ -40,6 +40,7 @@ createRoot(document.getElementById("root")!).render(
         onJump={() => undefined}
         hostKey="fixture"
         statsOpen
+        progress
         onStatsOpen={() => undefined}
         ledBy="led by this session"
         picker={{ led: [], harness: null, onPick: () => undefined }}

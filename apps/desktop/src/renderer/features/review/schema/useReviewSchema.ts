@@ -14,7 +14,7 @@ import type { ReviewTurn, TurnPick } from "../data/source.ts";
 import { prunedNote } from "./copy.ts";
 import { shownSources } from "./model.ts";
 import type { ReviewSchema } from "./section.ts";
-import { useSchemaDiff } from "./useSchemaDiff.ts";
+import { useSchemaDiffState } from "./useSchemaDiff.ts";
 
 export interface ReviewSchemaInput {
   readonly hostKey: string;
@@ -51,7 +51,7 @@ export const useReviewSchema = ({
   const supported = hasCapability(host, SCHEMA_DIFF_CAPABILITY);
   const ended = views.filter((v) => v.turn.status !== "working").length;
 
-  const diff = useSchemaDiff({
+  const state = useSchemaDiffState({
     hostKey,
     sessionId,
     turn: pick.kind === "turn" ? pick.turnId : undefined,
@@ -69,6 +69,19 @@ export const useReviewSchema = ({
     [actions, hostKey, sessionId]
   );
 
+  // While the new pick is read (or failed), the files list keeps the last answer's rows.
+  const diff = state === null ? null : state.kind === "ready" ? state.value : state.last;
+
+  const status = useMemo<ReviewSchema["status"]>(
+    () =>
+      state === null || state.kind === "ready"
+        ? { kind: "ready" }
+        : state.kind === "reading"
+          ? { kind: "reading" }
+          : { kind: "failed", message: state.message },
+    [state]
+  );
+
   const sources = useMemo(() => shownSources(diff), [diff]);
   const scope = schemaScope(turns, pick);
   const turn = pick.kind === "turn" ? pick.turnId : undefined;
@@ -83,9 +96,9 @@ export const useReviewSchema = ({
 
   return useMemo(
     () =>
-      diff === null
+      state === null
         ? null
-        : { sources, scope, turn, turnNumber, pruned: prunedNote(diff), onOpenTable },
-    [diff, sources, scope, turn, turnNumber, onOpenTable]
+        : { sources, status, scope, turn, turnNumber, pruned: prunedNote(diff), onOpenTable },
+    [state, diff, status, sources, scope, turn, turnNumber, onOpenTable]
   );
 };

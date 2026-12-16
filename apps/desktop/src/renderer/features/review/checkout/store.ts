@@ -1,7 +1,7 @@
 /**
  * What the Review Checkout chip remembers in this window: the last used Host per repository
  * (kept across launches), each pull request's GitHub node id (to keep watching it after it
- * leaves the open list), what was removed, and removals waiting on a discard.
+ * leaves the open list), and what was removed.
  */
 import { Option, Schema } from "effect";
 import { useStore } from "zustand";
@@ -27,10 +27,6 @@ export interface CheckoutMemory {
   readonly pullIds: Readonly<Record<string, string>>;
   /** `owner/name#n` → what this window removed, shown until it is checked out again. */
   readonly removed: Readonly<Record<string, RemovedFacts>>;
-  /** Checkouts (`hostKey checkoutId`) to remove once a discard has settled them. */
-  readonly removeAfterDiscard: ReadonlySet<string>;
-  /** Checkouts (`hostKey checkoutId`) whose run starts again, with its command, after an update. */
-  readonly restartAfterUpdate: Readonly<Record<string, string>>;
 }
 
 const storage = () => {
@@ -55,8 +51,6 @@ const load = (): Pick<CheckoutMemory, "lastHost" | "pullIds"> => {
 export const checkoutMemory = createStore<CheckoutMemory>(() => ({
   ...load(),
   removed: {},
-  removeAfterDiscard: new Set(),
-  restartAfterUpdate: {},
 }));
 
 checkoutMemory.subscribe((now, before) => {
@@ -103,21 +97,4 @@ export const forgetRemoved = (pull: string) =>
     const { [pull]: _, ...rest } = s.removed;
 
     return { removed: rest };
-  });
-
-export const setRemoveAfterDiscard = (key: string, on: boolean) =>
-  checkoutMemory.setState((s) => {
-    const next = new Set(s.removeAfterDiscard);
-
-    if (on) next.add(key);
-    else next.delete(key);
-
-    return { removeAfterDiscard: next };
-  });
-
-export const setRestartAfterUpdate = (key: string, command: string | null) =>
-  checkoutMemory.setState((s) => {
-    const { [key]: _, ...rest } = s.restartAfterUpdate;
-
-    return { restartAfterUpdate: command === null ? rest : { ...rest, [key]: command } };
   });

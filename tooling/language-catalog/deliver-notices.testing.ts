@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
@@ -13,6 +13,9 @@ import { deliverNotices } from "./deliver-notices";
 const deliverable = catalog.tools.filter(
   (tool) => tool.disposition === "offered" || tool.id === "shellcheck"
 );
+
+/** Delivery stages under the canonical `/tmp`, which Windows lacks; the release build runs on macOS and Linux. */
+export const posixTest = test.skipIf(process.platform === "win32");
 
 /** jdtls stages ~2,600 notices, the slow tier's case; the two lists cover every deliverable artifact. */
 const isHeavy = (tool: { readonly id: string }): boolean => tool.id === "jdtls";

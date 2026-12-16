@@ -3,6 +3,7 @@
  * and the twinkle (MX-AK): the glow's pixels lit by the Working dither's cells, frame by frame.
  */
 import { DITHER_CELL, DITHER_FRAMES, ditherFrameAt } from "@polaris/ui/dither";
+import type { ThemeName } from "../theme/index.ts";
 
 export const STAR_GRID = 16;
 
@@ -14,8 +15,16 @@ export const RAYS =
 
 export const CORE = "M6 7h4v2h-4zM7 6h2v4h-2z";
 
-/** The star's three tones; the same in both themes, as Paper draws it on both skies. */
+/** The star's three tones on a night sky (Midnight and Moonlit), as Paper draws it. */
 export const STAR_TONES = { glow: "#7C9FE8", ray: "#BCD3FF", core: "#FFFFFF" } as const;
+
+/** On the dawn sky a white core vanishes, so Light turns the ramp: pale glow, Starlight rays, deep core. */
+export const DAWN_STAR_TONES = { glow: "#BCD3FF", ray: "#4F82E8", core: "#2F5FC4" } as const;
+
+export type StarTones = typeof STAR_TONES | typeof DAWN_STAR_TONES;
+
+export const starTones = (theme: ThemeName): StarTones =>
+  theme === "light" ? DAWN_STAR_TONES : STAR_TONES;
 
 export interface Pixel {
   readonly x: number;

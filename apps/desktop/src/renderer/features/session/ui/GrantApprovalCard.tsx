@@ -1,4 +1,8 @@
 /** Session authority stays with the user; the scope is explicit on each answer (ADR 0119). */
+/** What allowing `schedule` means later (ADR 0145): a firing keeps the authority held now. */
+export const SCHEDULE_GRANT_NOTE =
+  "A schedule runs later, while you may be away, with the authority this session has now. Allowed for this workspace, it can also see and change the schedules other agents made here.";
+
 import { ApprovalDecision, type ApprovalRequest } from "@polaris/protocol";
 import { SettingsButton } from "@polaris/ui";
 
@@ -19,6 +23,11 @@ export const GrantApprovalCard = ({
     <p className="text-caption text-text-subtle break-words whitespace-pre-wrap">
       {request.detail}
     </p>
+    {request.grant?.kind === "schedule" ? (
+      <p className="text-caption text-text-default" data-testid="schedule-grant-note">
+        {SCHEDULE_GRANT_NOTE}
+      </p>
+    ) : null}
     <div className="flex flex-wrap gap-1.5">
       <SettingsButton
         variant="primary"

@@ -13,27 +13,35 @@ export interface Answering {
 
 const make = () => {
   const answers = new Map<SessionId, Answering>();
+  /** Answers whose ending is being recorded: their text is final and takes nothing more. */
+  const sealed = new Set<SessionId>();
 
   return AsideAnswering.of({
     current: (sessionId) => answers.get(sessionId),
     start: (sessionId, asideId, entryId) => {
       answers.set(sessionId, { asideId, entryId, text: "" });
+      sealed.delete(sessionId);
     },
     append: (sessionId, entryId, text) => {
       const answer = answers.get(sessionId);
 
-      if (answer?.entryId !== entryId) return null;
+      if (answer?.entryId !== entryId || sealed.has(sessionId)) return null;
       answers.set(sessionId, { ...answer, text: answer.text + text });
 
       return answer.text.length;
     },
-    end: (sessionId, entryId) => {
+    seal: (sessionId, entryId) => {
       const answer = answers.get(sessionId);
 
       if (answer?.entryId !== entryId) return "";
-      answers.delete(sessionId);
+      sealed.add(sessionId);
 
       return answer.text;
+    },
+    end: (sessionId, entryId) => {
+      if (answers.get(sessionId)?.entryId !== entryId) return;
+      answers.delete(sessionId);
+      sealed.delete(sessionId);
     },
     size: () => answers.size,
   });
@@ -44,10 +52,15 @@ export class AsideAnswering extends Context.Service<
   {
     readonly current: (sessionId: SessionId) => Answering | undefined;
     readonly start: (sessionId: SessionId, asideId: AsideId, entryId: AsideEntryId) => void;
-    /** Adds to `entryId`'s answer and returns its length before; null once it isn't answering. */
+    /** Adds to `entryId`'s answer and returns its length before; null once it is sealed or gone. */
     readonly append: (sessionId: SessionId, entryId: AsideEntryId, text: string) => number | null;
-    /** Forgets `entryId`'s answer and returns its text so far; empty if it wasn't answering. */
-    readonly end: (sessionId: SessionId, entryId: AsideEntryId) => string;
+    /**
+     * Freezes `entryId`'s answer before its ending is recorded and returns its final text; empty
+     * if it wasn't answering. Sealing again returns the same text.
+     */
+    readonly seal: (sessionId: SessionId, entryId: AsideEntryId) => string;
+    /** Forgets `entryId`'s answer once its ending is recorded; nothing if another one started. */
+    readonly end: (sessionId: SessionId, entryId: AsideEntryId) => void;
     readonly size: () => number;
   }
 >()("polaris/daemon/aside/AsideAnswering") {

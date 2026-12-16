@@ -1,5 +1,6 @@
 /** Risk Findings and Risk Summaries for tests: a finding is open on `serve.ts` line 1 unless told otherwise. */
 import {
+  IntentGroup,
   LayerRun,
   LineRange,
   ReviewSubject,
@@ -10,6 +11,7 @@ import {
   RiskSummaryKey,
   RiskSummaryLayers,
   SessionId,
+  Walkthrough,
   WorkspaceId,
 } from "@polaris/protocol";
 
@@ -77,3 +79,62 @@ export const summary = (
     startedAt: "2026-10-27T10:00:00.000Z",
     endedAt: status === "running" ? null : "2026-10-27T10:01:00.000Z",
   });
+
+/** An intent group over `<key>.ts`. */
+export const group = (key: string, critical = false) =>
+  new IntentGroup({
+    key,
+    label: key,
+    summary: "why",
+    category: "config",
+    critical,
+    paths: [`${key}.ts`],
+  });
+
+/** A walkthrough in `state`; `startedAt` tells one run from the next. */
+export const walkthrough = (
+  state: Walkthrough["state"],
+  groups: ReadonlyArray<IntentGroup> = [],
+  startedAt: string | null = null
+) =>
+  new Walkthrough({
+    groups,
+    state,
+    markdown: "",
+    head: "b",
+    fromHead: null,
+    fullSummaryId: null,
+    harness: null,
+    model: null,
+    effort: null,
+    sessionId: null,
+    lines: 0,
+    tokensEstimate: null,
+    filesRead: 0,
+    filesTotal: 0,
+    startedAt,
+    durationMs: null,
+    tokens: null,
+    reason: null,
+    evidence: null,
+  });
+
+/** `base` (a completed summary by default) carrying `w`. */
+export const withWalkthrough = (w: Walkthrough, base: RiskSummary = summary("completed")) => {
+  return new RiskSummary({
+    walkthrough: w,
+    id: base.id,
+    key: base.key,
+    workspaceId: base.workspaceId,
+    subject: base.subject,
+    checkoutId: base.checkoutId,
+    status: base.status,
+    layers: base.layers,
+    reviewer: base.reviewer,
+    cost: base.cost,
+    note: base.note,
+    findings: base.findings,
+    startedAt: base.startedAt,
+    endedAt: base.endedAt,
+  });
+};

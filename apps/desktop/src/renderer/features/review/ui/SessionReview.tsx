@@ -19,6 +19,7 @@ import { promptTurns } from "../overview/model/prompts.ts";
 import { reviewSlots, subjectKey } from "../surface.ts";
 import { ReviewBody } from "./ReviewBody.tsx";
 import { SessionHeader } from "./SubjectHeader.tsx";
+import { turnPickerOf } from "./turnPicker.ts";
 import { useWorkerCaption } from "../constellation/useWorkerCaption.ts";
 import { useReviewSchema } from "../schema/useReviewSchema.ts";
 import { useReviewTraces } from "../traces/useReviewTraces.ts";
@@ -34,7 +35,7 @@ export const SessionReview = ({ subject }: { readonly subject: SessionSubject })
   const model = useSession(hostKey, sessionId);
   const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
   const workspaces = useApp((s) => s.hostModels[hostKey]?.workspaces);
-  const [pick, setPick] = useState<TurnPick>(() => subjectPick(subject));
+  const [asked, setPick] = useState<TurnPick>(() => subjectPick(subject));
 
   // Opened again at a Turn while shown (the Data tab's "Schema diff"): that Turn is picked.
   useEffect(() => {
@@ -43,9 +44,12 @@ export const SessionReview = ({ subject }: { readonly subject: SessionSubject })
   const { session } = model;
   const turns = reviewTurns(model.turns);
   const spans = hasCapability(host, "git.diff-turns");
+  const pending = pendingTurns(turns, session?.acceptedThroughIndex ?? null);
+  // Everything narrowed by the pick reads this one view, which the picker shows checked.
+  const picker = turnPickerOf(asked, turns, pending);
+  const { pick } = picker;
   const source = session === null ? null : sessionSource(hostKey, session, turns, pick, spans);
   const diff = useReviewDiff(source);
-  const pending = pendingTurns(turns, session?.acceptedThroughIndex ?? null);
   const slotProps = { subject, checkout: null };
   const actions = useShellActions();
   const turnsScope = pending.length === 0 ? "" : turnRange(pending);
@@ -87,8 +91,7 @@ export const SessionReview = ({ subject }: { readonly subject: SessionSubject })
             title={session?.title ?? "Agent session"}
             harness={session?.harness ?? ""}
             caption={caption}
-            pending={pending}
-            pick={pick}
+            picker={picker}
             onPick={setPick}
             actions={
               <>

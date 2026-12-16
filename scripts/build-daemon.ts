@@ -477,6 +477,7 @@ const build = async (
     ...DAEMON_BUILD_OPTIONS,
     entrypoints: [
       join(daemonDir, "src", "main.ts"),
+      join(daemonDir, "src", "files", "archive", "directoryWorker.ts"),
       // The fff worker (apps/daemon/src/files/search/fff.ts) is its own entrypoint.
       join(daemonDir, "src", "files", "search", "fffWorker.ts"),
       join(daemonDir, "src", "traces", "worker.ts"),

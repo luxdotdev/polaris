@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AccountRecord, PendingInvite, Person } from "@polaris/client/accounts";
 import { POLARIS_CLOUD_RELAY_URL } from "@polaris/protocol";
+import { answerInvite, clearInviteAnswers } from "./inviteAnswer.ts";
 import { inviteRows, sharedGroups } from "./invites.ts";
 import { type AcceptedShare, relayUrlOf, sharedHostKey, sharedStore } from "./store.ts";
 
@@ -51,6 +52,18 @@ const accepted = (
 });
 
 describe("Invites", () => {
+  test("Home search drops a declined Invite before its Account refreshes", async () => {
+    const accounts = [account("a1", "maya"), account("a2", "maya-personal")];
+    const held = new Map(accounts.map(({ id }) => [id, [invite("i1")]]));
+
+    try {
+      await answerInvite("a1:i1", "decline", async () => ({}));
+      expect(inviteRows(accounts, held).map((row) => row.accountId)).toEqual(["a2"]);
+    } finally {
+      clearInviteAnswers();
+    }
+  });
+
   test("an Invite names the address accepting credits, and the Account only when there are two", () => {
     const one = inviteRows([account("a1", "maya")], new Map([["a1", [invite("i1")]]]));
 
@@ -72,18 +85,21 @@ describe("Invites", () => {
 });
 
 describe("Shared with you", () => {
-  test("Shares group by owner, sorted by name, each saying when its Host is offline", () => {
+  test("Shares group by owner, sorted by name, each with its Host's state while away", () => {
     const shares = [accepted("1"), accepted("2", ana), accepted("3")];
     const down = sharedHostKey(shares[1]!);
-    const groups = sharedGroups(shares, [account("a1", "maya")], (key) => key === down);
 
-    expect(groups.map((g) => [g.owner, g.rows.map((r) => [r.title, r.offline])])).toEqual([
-      ["ana", [["Session 2", true]]],
+    const groups = sharedGroups(shares, [account("a1", "maya")], (key) =>
+      key === down ? "reconnecting" : null
+    );
+
+    expect(groups.map((g) => [g.owner, g.rows.map((r) => [r.title, r.away])])).toEqual([
+      ["ana", [["Session 2", "reconnecting"]]],
       [
         "Lucas Doell",
         [
-          ["Session 1", false],
-          ["Session 3", false],
+          ["Session 1", null],
+          ["Session 3", null],
         ],
       ],
     ]);
@@ -92,7 +108,7 @@ describe("Shared with you", () => {
   test("a signed-out Account's Shares leave the list", () => {
     const out = account("a1", "maya", { signedOutAt: 1 });
 
-    expect(sharedGroups([accepted("1")], [out], () => false)).toEqual([]);
+    expect(sharedGroups([accepted("1")], [out], () => null)).toEqual([]);
   });
 });
 

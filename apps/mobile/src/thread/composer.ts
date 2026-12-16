@@ -13,6 +13,7 @@ import {
   type SessionState,
   type TurnStatus,
 } from "@polaris/protocol";
+import { composerViewOf, SendButtonView } from "./composerView.ts";
 import { approvalCommand } from "../home/model/respond.ts";
 
 export type ComposerMode =
@@ -36,6 +37,10 @@ export interface ComposerContext {
 const blocked = (reason: string): ComposerMode => ({ kind: "blocked", reason });
 
 const ANSWER_FIRST = "Answer the request above to go on";
+
+/** A question takes text only. Keep its draft and chips together until the user removes the files. */
+const answerNotice = (mode: ComposerMode, staged: boolean) =>
+  mode.kind === "answer" && staged ? "Remove the attachments to send a text answer" : null;
 
 /** The first open question, when every open request is a question. */
 const openQuestion = (pending: ReadonlyArray<ApprovalRequest>): ApprovalRequest | null =>
@@ -99,6 +104,8 @@ export const submitCommand = (
   if (text === "" || mode.kind === "blocked" || sendQueues(mode, attachments, steersAttachments))
     return null;
 
+  if (answerNotice(mode, attachments.length > 0) !== null) return null;
+
   if (mode.kind === "steer")
     return Command.cases.Steer.make(
       attachments.length === 0
@@ -125,3 +132,59 @@ export const followUpCommand = (sessionId: SessionId, followUp: FollowUp): Comma
     prompt: followUp.text.trim(),
     attachments: followUp.attachments.map((attachment) => attachment.id),
   });
+
+/**
+ * Folded landscape (MR-1c): the composer rests on one line, the celestial, the field and send,
+ * and opens to its full rows once the field has focus or holds a draft, an open request, an
+ * attachment, a notice (attaching, an error, a draft not saved) or a settled Secret Request's line.
+ */
+export const composerRests = (input: {
+  readonly oneLine: boolean;
+  readonly focused: boolean;
+  readonly text: string;
+  readonly requests: number;
+  readonly attachments: number;
+  readonly notice: boolean;
+  /** A Secret Request just saved, declined or withdrawn: its line shows until the next Turn. */
+  readonly settled: boolean;
+}): boolean =>
+  input.oneLine &&
+  !input.focused &&
+  input.text.trim() === "" &&
+  input.requests === 0 &&
+  input.attachments === 0 &&
+  !input.notice &&
+  !input.settled;
+
+/** The same Send or Stop at rest and open, with a notice for files a text answer can't carry. */
+export const sendControl = (input: {
+  readonly mode: ComposerMode;
+  readonly text: string;
+  readonly working: boolean;
+  /** Attachments are still on their way, or there is nowhere to start yet. */
+  readonly holding: boolean;
+  readonly staged?: boolean;
+  /** The Host is away: Stop can't reach it. */
+  readonly away: boolean;
+}) => {
+  const notice = answerNotice(input.mode, input.staged === true);
+
+  const view = composerViewOf({
+    mode: input.mode.kind,
+    working: input.working,
+    text: input.text.trim() === "" ? "empty" : "filled",
+    attaching: input.holding,
+    canSend: notice === null,
+    away: input.away,
+  });
+
+  return {
+    notice,
+    editable: view.editable,
+    queue: view.queue,
+    ...SendButtonView.$match(view.button, {
+      Stop: ({ disabled }) => ({ stop: true, disabled, label: "Send" }),
+      Send: ({ label, disabled }) => ({ stop: false, disabled, label }),
+    }),
+  };
+};

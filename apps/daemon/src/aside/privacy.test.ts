@@ -1,3 +1,4 @@
+import { EventStore } from "../store/EventStore.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -104,11 +105,16 @@ const read = (who: keyof typeof CLIENTS, after: "snapshot" | "replay") => {
         yield* asides.ask(sessionId, "First?");
         yield* waitUntil(() => live.current(sessionId)?.text === "One");
 
-        yield* sessionFeed(engine, CLIENTS[who](), {
-          sessionId,
-          afterSequence: after === "snapshot" ? null : Sequence.make(0),
-          turnLimit: null,
-        }).pipe(
+        yield* sessionFeed(
+          engine,
+          CLIENTS[who](),
+          {
+            sessionId,
+            afterSequence: after === "snapshot" ? null : Sequence.make(0),
+            turnLimit: null,
+          },
+          (yield* EventStore).model
+        ).pipe(
           Stream.runForEach((item) => Effect.sync(() => seen.push(item))),
           Effect.forkScoped
         );

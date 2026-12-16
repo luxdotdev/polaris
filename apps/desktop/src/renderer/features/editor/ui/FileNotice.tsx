@@ -1,7 +1,7 @@
 /**
  * What the code area says when there's no text to show yet or at all:
- * opening (only after a beat, so a fast open never flashes), not text, too large, gone,
- * or the Daemon's reason it couldn't be read.
+ * opening (only after a beat, so a fast open never flashes), too large, gone,
+ * or the Daemon's reason it couldn't be read. A binary file goes to its viewer instead.
  */
 import { EDITOR_FILE_MAX_BYTES } from "@polaris/protocol";
 import { Button } from "@polaris/ui";
@@ -44,14 +44,15 @@ export const FileNotice = ({ buffer, path, onClose }: FileNoticeProps) => {
   const opening = useDelayed(status.kind === "loading");
   const name = baseName(path);
 
-  if (status.kind === "ready" || (status.kind === "loading" && !opening)) return null;
+  if (
+    status.kind === "ready" ||
+    status.kind === "binary" ||
+    (status.kind === "loading" && !opening)
+  )
+    return null;
 
   const lines = {
     loading: { title: `Opening ${name}…`, fact: null },
-    binary: {
-      title: `${name} isn't text`,
-      fact: status.kind === "binary" ? size(status.size) : null,
-    },
     "too-large": {
       title: `${name} is too large to open`,
       fact: `The editor opens files up to ${EDITOR_FILE_MAX_BYTES / 1024 / 1024} MB.`,

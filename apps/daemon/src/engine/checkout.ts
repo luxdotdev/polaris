@@ -146,6 +146,14 @@ const toBlocked = (
     patch(need(context), { state: "blocked", blocked: event.block, updatedAt: event.at })
   );
 
+type BlockedInput = Extract<CheckoutInput, { type: "checkout.blocked" }>;
+
+/** A block applies only to the step it reports on; a late one from another step changes nothing. */
+const blockedDuring =
+  (...steps: ReadonlyArray<ReviewCheckoutBlock["during"]>) =>
+  (args: { context: Context; event: BlockedInput }, enq: Enqueue) =>
+    steps.includes(args.event.block.during) ? toBlocked(args, enq) : HANDLED;
+
 export const checkoutMachine = createMachine({
   id: "checkout",
   schemas: {
@@ -211,7 +219,7 @@ export const checkoutMachine = createMachine({
       on: {
         "checkout.update": (_, enq) => reject(enq, "the Review Checkout is already being fetched"),
         "checkout.fetched": fetched,
-        "checkout.blocked": toBlocked,
+        "checkout.blocked": blockedDuring("fetch", "update"),
       },
     },
     ready: {
@@ -253,7 +261,22 @@ export const checkoutMachine = createMachine({
         "checkout.update": (_, enq) => reject(enq, "the Review Checkout is being removed"),
         "checkout.remove": () => HANDLED,
         "checkout.reportHead": () => HANDLED,
-        "checkout.blocked": toBlocked,
+        // Git already moved: record where, so a blocked Remove keeps the real head and merge base.
+        "checkout.fetched": ({ context, event }, enq) => {
+          const checkout = need(context);
+          const latestHead = checkout.latestHead === "" ? event.head : checkout.latestHead;
+
+          return change(
+            enq,
+            patch(checkout, {
+              head: event.head,
+              mergeBase: event.mergeBase,
+              latestHead,
+              updatedAt: event.at,
+            })
+          );
+        },
+        "checkout.blocked": blockedDuring("remove"),
         "checkout.removed": ({ context }, enq) => {
           const checkout = need(context);
           enq.emit({

@@ -9,7 +9,8 @@ import { Button, cn, PixelAlertIcon, PixelFailedIcon, PixelHandIcon } from "@pol
 import type { ReactNode } from "react";
 import { useShellActions } from "../../../shell/hooks.ts";
 import { countParts, currentName, tableCounts } from "../../review/schema/model.ts";
-import { useDataSources } from "../data/hooks.tsx";
+import { sourcesIn, useDataSourcesView } from "../data/hooks.tsx";
+import { unreadNotice } from "../ui/hostAway.ts";
 import { BeforeAfter } from "../write/BeforeAfter.tsx";
 import { OpenInData } from "../write/OpenInData.tsx";
 import { SqlStatement } from "../write/SqlStatement.tsx";
@@ -193,11 +194,14 @@ const SchemaCard = ({
   );
 };
 
+const NO_SOURCES: ReadonlyArray<DataSource> = [];
+
 export const DataOutput = ({ hostKey, sessionId, data, turn }: DataOutputProps) => {
   const at = { hostKey, sessionId };
-  const listed = useDataSources(at);
-  const sources = listed.status === "ready" ? listed.value : [];
-  const open = dataOpeners(at, sources, useShellActions());
+  const { view } = useDataSourcesView(at);
+  // The last list read stays through a failure or the Host going away.
+  const sources = sourcesIn(view) ?? NO_SOURCES;
+  const open = dataOpeners(at, sources, useShellActions(), unreadNotice(view));
 
   return (
     <div

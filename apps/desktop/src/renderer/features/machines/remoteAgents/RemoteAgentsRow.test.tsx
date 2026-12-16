@@ -21,6 +21,7 @@ const render = (input: Partial<PhaseInput>, busy = false) =>
       onChoice={() => undefined}
       onSignIn={() => undefined}
       onRevoke={() => undefined}
+      onRetry={() => undefined}
     />
   );
 

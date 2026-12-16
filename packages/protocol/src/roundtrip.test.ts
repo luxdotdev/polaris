@@ -356,6 +356,15 @@ const cases: ReadonlyArray<Case> = [
           isDefault: true,
         }),
         new Model({
+          id: "gpt-6-sol",
+          name: "GPT-6 Sol",
+          description: null,
+          efforts: ["low", "high"],
+          defaultEffort: "high",
+          isDefault: false,
+          daybreak: "available",
+        }),
+        new Model({
           id: "gpt-daybreak-blue-latest",
           name: "Daybreak Blue",
           description: null,

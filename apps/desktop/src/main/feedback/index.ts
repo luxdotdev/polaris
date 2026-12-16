@@ -1,5 +1,5 @@
 /**
- * The Desktop App's Feedback sender (ADR 0145, ENG-1674): builds the `FeedbackRequest`, signs it
+ * The Desktop App's Feedback sender (ADR 0148, ENG-1674): builds the `FeedbackRequest`, signs it
  * as the Account unless anonymous, uploads diagnostics only when asked, then posts it. It never
  * reads the telemetry switch or `DO_NOT_TRACK`, and never holds an Installation ID.
  */

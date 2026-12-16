@@ -1,5 +1,5 @@
 import type { ApprovalRequest } from "@polaris/protocol";
-import { midnight } from "@polaris/ui/tokens";
+import { themes } from "../../theme/appearance.ts";
 import { describe, expect, test } from "bun:test";
 import {
   commandApproval,
@@ -10,7 +10,16 @@ import {
   session,
 } from "../fixtures.testing.ts";
 import type { SessionRow } from "../model/home.ts";
-import { badgeCount, celestialLook, harnessHue, type MetaLine, metaLine } from "./rowLook.ts";
+import {
+  badgeCount,
+  cardWhere,
+  celestialLook,
+  harnessHue,
+  type MetaLine,
+  metaLine,
+} from "./rowLook.ts";
+
+const { midnight } = themes;
 
 const row = (
   input: SessionInput,
@@ -26,10 +35,11 @@ const row = (
   replyPreview: extra.replyPreview ?? null,
   since: NOW,
   stale: false,
+  connection: "connected",
 });
 
 describe("metaLine (MX-I)", () => {
-  test.each<readonly [string, SessionRow, MetaLine]>([
+  test.each<readonly [string, SessionRow, Omit<MetaLine, "away">]>([
     [
       "working shows the reply preview and turn",
       row(
@@ -83,7 +93,34 @@ describe("metaLine (MX-I)", () => {
       { lead: null, rest: "Dormant · resumes on reply" },
     ],
   ])("%s", (_, input, expected) => {
-    expect(metaLine(input, false)).toEqual(expected);
+    expect(metaLine(input, false)).toEqual({ away: null, ...expected });
+  });
+
+  test.each([
+    ["reconnecting", "reconnecting"],
+    ["needs-attention", "needs attention"],
+    ["offline", "offline"],
+  ] as const)(
+    "a stale row whose Host is %s says so first, naming the Host once",
+    (connection, word) => {
+      const stale: SessionRow = {
+        ...row({ id: "s", state: "idle", turnCount: 6, acceptedThroughIndex: 0 }),
+        stale: true,
+        connection,
+      };
+
+      expect(metaLine(stale, true)).toEqual({
+        away: `mac-studio ${word}`,
+        lead: { text: "Ready to review", tone: "default" },
+        rest: "turn 6",
+      });
+      expect(metaLine(stale, false).away).toBe(`Host ${word}`);
+      expect(cardWhere(stale)).toBe(`mac-studio ${word} · Codex · polaris`);
+    }
+  );
+
+  test("a connected card names its Host in place", () => {
+    expect(cardWhere(row({ id: "s", state: "needs-you" }))).toBe("Codex · mac-studio · polaris");
   });
 
   test("never names the Harness; names the Host only when there are several", () => {

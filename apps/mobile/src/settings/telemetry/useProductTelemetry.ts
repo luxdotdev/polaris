@@ -2,44 +2,32 @@
  * The Product telemetry setting and each Host's status as React state. The setting is each Host's;
  * a choice is applied to every connected Host and re-read everywhere on the phone.
  */
-import { PRODUCT_TELEMETRY_CAPABILITY } from "@polaris/protocol";
 import * as SecureStore from "expo-secure-store";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
-import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
-import { devTelemetry, useDevTelemetry } from "./dev.ts";
-import type { HostTelemetry, SettingAccess } from "./model.ts";
-import { afterWrite, applyAction, type TelemetryAction } from "./actions.ts";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
+import type { TelemetryAction } from "./actions.ts";
 import { createTelemetryConsent } from "./consent.ts";
-import { readHostTelemetry, type SettingHost } from "./source.ts";
+import { devTelemetry, useDevTelemetry } from "./dev.ts";
+import {
+  createTelemetrySetting,
+  hostRowsOf,
+  type HostTelemetryRow,
+  type TelemetryHost,
+} from "./setting.ts";
+import { type SettingView, settingViewOf } from "./settingMachine.ts";
+import type { SettingHost } from "./source.ts";
 
-export interface TelemetryHost {
-  readonly connection: HostConnection;
-  readonly status: HostStatus;
-}
-
-/** Bumped after every write, so each reader on the phone reads the setting again. */
-let revision = 0;
-
-const listeners = new Set<() => void>();
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-
-  return () => listeners.delete(listener);
-};
-
-const changed = () => {
-  revision += 1;
-
-  for (const listener of listeners) listener();
-};
+export type { HostTelemetryRow, TelemetryHost } from "./setting.ts";
 
 const INTENT_KEY = "polaris.telemetry.off-intent";
 
-const consent = createTelemetryConsent({
-  load: () => SecureStore.getItemAsync(INTENT_KEY),
-  save: (value) => SecureStore.setItemAsync(INTENT_KEY, value),
-});
+const setting = createTelemetrySetting(
+  createTelemetryConsent({
+    load: () => SecureStore.getItemAsync(INTENT_KEY),
+    save: (value) => SecureStore.setItemAsync(INTENT_KEY, value),
+  })
+);
+
+const useSettingSnapshot = () => useSyncExternalStore(setting.subscribe, setting.get);
 
 /** The owner's own Hosts, connected now: a Teammate's shared Host doesn't carry this setting. */
 const reachable = (hosts: ReadonlyArray<TelemetryHost>) =>
@@ -51,23 +39,9 @@ const keyOf = (hosts: ReadonlyArray<TelemetryHost>) =>
 const settingHosts = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<SettingHost> =>
   hosts.map(({ connection }) => ({ hostId: connection.hostId, run: connection.run }));
 
-/** The page shows the choice at once; each Host's own answer follows the write. */
-const optimistic = (access: SettingAccess, action: TelemetryAction): SettingAccess =>
-  access.kind === "ready"
-    ? {
-        kind: "ready",
-        hosts: access.hosts.map((host) => {
-          const next = applyAction(host, action);
-
-          return next === null ? host : afterWrite(host, next);
-        }),
-      }
-    : access;
-
-export interface TelemetrySetting {
-  readonly access: SettingAccess;
-  /** Applies `action` to each of the owner's connected Hosts' latest value. */
-  readonly act: (action: TelemetryAction) => Promise<void>;
+export interface TelemetrySetting extends SettingView {
+  /** Applies `action` to each of the owner's connected Hosts' latest value, one choice at a time. */
+  readonly act: (action: TelemetryAction) => void;
   /** Reads every Host's setting again, after a failure. */
   readonly retry: () => void;
 }
@@ -77,81 +51,33 @@ export const useTelemetrySetting = (hosts: ReadonlyArray<TelemetryHost>): Teleme
   const dev = useDevTelemetry();
   const live = reachable(hosts);
   const key = keyOf(live);
-  const seen = useSyncExternalStore(subscribe, () => revision);
-  const [access, setAccess] = useState<SettingAccess>({ kind: "loading" });
-  const read = useEffectEvent(() => consent.read(settingHosts(live)));
+  const snapshot = useSettingSnapshot();
+  const follow = useEffectEvent(() => setting.follow(settingHosts(live), key));
 
   useEffect(() => {
-    let current = true;
+    follow();
+  }, [key]);
 
-    void read().then((next) => {
-      if (current) setAccess(next);
-    });
-
-    return () => {
-      current = false;
+  if (dev !== null)
+    return {
+      access: dev.access,
+      saving: false,
+      saveFailed: false,
+      act: (action) => void devTelemetry.act(action),
+      retry: () => undefined,
     };
-  }, [key, seen]);
 
-  const act: TelemetrySetting["act"] = async (action) => {
-    setAccess((now) => optimistic(now, action));
-    await consent.act(settingHosts(live), action);
-    changed();
-  };
-
-  if (dev !== null) return { access: dev.access, act: devTelemetry.act, retry: () => undefined };
-
-  return { access, act, retry: changed };
+  return { ...settingViewOf(snapshot), act: setting.act, retry: setting.retry };
 };
 
-export interface HostTelemetryRow {
-  readonly hostId: string;
-  readonly name: string;
-  readonly telemetry: HostTelemetry;
-}
-
-/** Each Host's row, in the order given; offline and older Hosts say so without a call. */
+/** Each Host's row, in the order given, from the same read as the switches. */
 export const useHostTelemetry = (
   hosts: ReadonlyArray<TelemetryHost>
 ): ReadonlyArray<HostTelemetryRow> => {
   const dev = useDevTelemetry();
-  const own = hosts.filter((h) => h.connection.teammate === null);
-  const [answers, setAnswers] = useState<Readonly<Record<string, HostTelemetry>>>({});
-  const key = keyOf(reachable(own));
-  const seen = useSyncExternalStore(subscribe, () => revision);
-  const asked = useEffectEvent(() => reachable(own));
-
-  useEffect(() => {
-    let current = true;
-
-    for (const host of asked()) {
-      if (!host.status.capabilities.includes(PRODUCT_TELEMETRY_CAPABILITY)) continue;
-      void host.connection
-        .run((client) => readHostTelemetry(client))
-        .then((telemetry) => {
-          if (current) setAnswers((s) => ({ ...s, [host.connection.hostId]: telemetry }));
-        })
-        .catch(() => undefined);
-    }
-
-    return () => {
-      current = false;
-    };
-  }, [key, seen]);
+  const { statuses } = useSettingSnapshot().context;
 
   if (dev !== null) return dev.hosts;
 
-  return own.map(({ connection, status }) => ({
-    hostId: connection.hostId,
-    name: status.host?.hostname ?? connection.name,
-    telemetry: telemetryOf(status, answers[connection.hostId]),
-  }));
-};
-
-const telemetryOf = (status: HostStatus, answer: HostTelemetry | undefined): HostTelemetry => {
-  if (status.state !== "connected") return { kind: "offline" };
-
-  if (!status.capabilities.includes(PRODUCT_TELEMETRY_CAPABILITY)) return { kind: "unsupported" };
-
-  return answer ?? { kind: "loading" };
+  return hostRowsOf(hosts, statuses);
 };

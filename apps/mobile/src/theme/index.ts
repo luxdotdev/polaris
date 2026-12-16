@@ -1,10 +1,12 @@
-/** The Mobile App's theme: Midnight or Moonlit colours, and the motion preference. */
+/** The Mobile App's theme: Light, Midnight or Moonlit colours, and the motion preference. */
 export {
   type Appearance,
   type AppearanceStore,
+  DarkTheme,
   type MobileColours,
   MotionPreference,
   ThemeName,
+  ThemeSource,
 } from "./appearance.ts";
 
 export {

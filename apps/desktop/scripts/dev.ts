@@ -9,6 +9,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync, watch } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { localEndpoint } from "@polaris/protocol/endpoint";
 import { createServer } from "vite";
 import { devHome, socketLive, systemSocket } from "../src/main/local/index.ts";
 import { APP_DIR, buildMain, electronBinary, REPO_ROOT } from "./lib/build.ts";
@@ -29,7 +30,7 @@ let daemon: TestDaemon | null = null;
 const useSystem =
   process.env.POLARIS_DESKTOP_DAEMON !== "dev" && (await socketLive(systemSocket()));
 
-const devSocket = join(devHome(), "daemon.sock");
+const devSocket = localEndpoint(devHome());
 
 // The dev Daemon's HOME is devHome(); link the developer's toolchain dirs in so Prerequisites resolve.
 const linkToolchains = () => {
@@ -39,7 +40,8 @@ const linkToolchains = () => {
 
     if (!existsSync(source) || existsSync(target)) continue;
     mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target);
+    // A junction on Windows, where a symlink needs a privilege; other platforms ignore the type.
+    symlinkSync(source, target, "junction");
   }
 };
 

@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Option, Schema } from "effect";
 import { SecretKey, type Sealer } from "./model.ts";
 
@@ -57,23 +57,46 @@ export const adoptAll = async (dir: string, { from, prefix }: Adoption) => {
   await rmdir(from).catch(() => undefined);
 };
 
-/** None when nothing is stored at `path`; any other failure rejects. */
-export const readSealed = async (path: string) => {
-  if (!(await exists(path))) return Option.none<Uint8Array>();
+const isMissing = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }));
 
-  return Option.some(new Uint8Array(await readFile(path)));
-};
+/** None when nothing is stored at `path`, even if it vanishes mid-read; other failures reject. */
+export const readSealed = (path: string) =>
+  readFile(path).then(
+    (data) => Option.some(new Uint8Array(data)),
+    (error) => {
+      if (isMissing(error)) return Option.none<Uint8Array>();
+      throw error;
+    }
+  );
 
 /** Writes through a temporary sibling, so a crash never leaves half a record. */
 export const writeAtomically = async (path: string, data: Uint8Array) => {
   const part = `${path}.${randomBytes(8).toString("hex")}.part`;
 
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(part, data, { mode: 0o600 });
 
+  // A write that fails partway leaves no sealed `.part` behind either.
   try {
+    await writeFile(part, data, { mode: 0o600 });
     await rename(part, path);
   } finally {
     await rm(part, { force: true });
   }
+};
+
+/** The `.part` files a crash mid-write left beside `path`. */
+const strayParts = async (path: string) => {
+  const name = basename(path);
+  const entries = await readdir(dirname(path)).catch((): Array<string> => []);
+
+  return entries
+    .filter((entry) => entry.startsWith(`${name}.`) && entry.endsWith(".part"))
+    .map((entry) => join(dirname(path), entry));
+};
+
+/** Removes the record at `path` and any `.part` a crash left beside it; rejects if any stays. */
+export const removeRecord = async (path: string) => {
+  await rm(path, { force: true });
+
+  for (const part of await strayParts(path)) await rm(part, { force: true });
 };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Route } from "../app/route.ts";
+import type { Route } from "../navigation/route.ts";
 import { chosen, claimKey, typed, type Unsent, unsentFor } from "../constellation/unsent.ts";
 import { arrangementOf } from "./arrangement.ts";
 import { constellationKey, keptStore, type LeadInput, leadComposing, taskKey } from "./kept.ts";
@@ -53,8 +53,8 @@ describe("unsent constellation input across postures", () => {
       view.unmount();
     }
 
-    // The rail and the span take turns showing the constellation; the input outlives both.
-    expect(views).toEqual(["single", "span", "single", "single"]);
+    // The constellation keeps its screen in every posture; the input outlives each remount.
+    expect(views).toEqual(["single", "aside", "single", "single"]);
     expect(drafts.all().get(draftKey)).toBe("Hold B3 until G1");
     expect(unsentFor(choices.all().get(slot) ?? null, claim)).toEqual({
       claim,

@@ -50,6 +50,7 @@ import { SuggestedReply } from "./suggestedReply.ts";
 import { SessionSeenChangedFields } from "./unseen.ts";
 import { notificationEventFields } from "./notification.ts";
 import { vulnerabilityEventFields } from "./vulnerabilities.ts";
+import { scheduleEventFields } from "./schedules.ts";
 import {
   addedNullable,
   optionalNullable,
@@ -123,6 +124,8 @@ export const DomainEvent = Schema.TaggedUnion({
     model: Schema.NullOr(ModelId),
     effort: Schema.NullOr(ReasoningEffort),
     serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+    /** Absent keeps the session's Daybreak, as in events from before it (ADR 0147). */
+    daybreak: Schema.optionalKey(Schema.Boolean),
   },
 
   /** The Harness reported how full the context window is (see `AgentSession.contextUsage`). */
@@ -288,6 +291,9 @@ export const DomainEvent = Schema.TaggedUnion({
 
   /** Vulnerabilities and Sweeps (ADR 0123): left out of the Host stream, served by `vulnerabilities.watch`. */
   ...vulnerabilityEventFields,
+
+  /** Schedules (ADR 0145; capability `schedules`), on the Host stream. */
+  ...scheduleEventFields,
 });
 
 export type DomainEvent = typeof DomainEvent.Type;

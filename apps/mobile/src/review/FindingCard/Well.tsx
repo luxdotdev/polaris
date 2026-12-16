@@ -180,11 +180,14 @@ export const FindingWell = memo(function FindingWell({
   const wraps = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
 
   return (
-    <View style={[styles.well, isDimmed(finding) && styles.dimmed]}>
+    <View style={styles.well}>
       <View style={styles.head}>
         <View style={[styles.titleRow, wraps && styles.wraps]}>
           <LeadGlyph severity={finding.severity} size={9} lineHeight={20} />
-          <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.title}>
+          <Text
+            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+            style={[styles.title, isDimmed(finding) && styles.dimmed]}
+          >
             {finding.title}
           </Text>
           <Text
@@ -237,12 +240,12 @@ export const FoldedFinding = memo(function FoldedFinding({
       onPress={() => onOpen(finding.id)}
       style={[styles.folded, first && styles.groupTop, last && styles.groupBottom]}
     >
-      <View style={[styles.foldedRow, !first && styles.rule, isDimmed(finding) && styles.dimmed]}>
+      <View style={[styles.foldedRow, !first && styles.rule]}>
         <SeverityGlyph severity={finding.severity} size={9} />
         <Text
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
           numberOfLines={1}
-          style={styles.foldedTitle}
+          style={[styles.foldedTitle, isDimmed(finding) && styles.dimmed]}
         >
           {finding.title}
         </Text>
@@ -267,7 +270,7 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.well,
     overflow: "hidden",
   },
-  dimmed: { opacity: 0.55 },
+  dimmed: { color: colours.textSubtle },
   head: { gap: 3, paddingTop: 12, paddingBottom: 10, paddingHorizontal: 14 },
   titleRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   /** At accessibility sizes the meta goes under the title, which keeps the row's width. */
@@ -282,7 +285,7 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     backgroundColor: colours.ground,
   },
-  path: { ...mobileType.index, fontSize: 11, color: colours.textFaint, padding: 14 },
+  path: { ...mobileType.index, fontSize: 11, color: colours.textSubtle, padding: 14 },
   actions: {
     flexDirection: "row",
     alignItems: "center",

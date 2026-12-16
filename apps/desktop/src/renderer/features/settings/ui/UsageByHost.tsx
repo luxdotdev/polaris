@@ -20,6 +20,7 @@ import { useApp } from "../../../shell/hooks.ts";
 import { ColourSquare } from "../../machines/page/parts.tsx";
 import type { HostSpend } from "../model/byHost.ts";
 import { addCost, compactTokens, costLabel, NO_COST } from "../model/usage.ts";
+import { HostQuery } from "./usageQueries.ts";
 
 const BAR = 240;
 
@@ -77,8 +78,30 @@ export const HostFilter = ({
   );
 };
 
+/** A Host's figures, or why it has none for the range yet: never a 0 it didn't say. */
+const Figures = ({ spend, query }: { readonly spend: HostSpend; readonly query: HostQuery }) =>
+  HostQuery.$match(query, {
+    Loading: () => <span className={`${MONO} w-[174px]`}>Reading…</span>,
+    Failed: ({ message }) => (
+      <span className={`${MONO} w-[174px]`} title={message}>
+        Couldn't read
+      </span>
+    ),
+    Answered: () => (
+      <>
+        <span className={`${MONO} w-16`} data-testid="host-tokens">
+          {compactTokens(spend.tokens)}
+        </span>
+        <span className={`${MONO} text-text-strong w-[110px] font-medium`}>
+          {costLabel(spend.cost)}
+        </span>
+      </>
+    ),
+  });
+
 const Row = ({
   spend,
+  query,
   label,
   colour,
   width,
@@ -86,6 +109,7 @@ const Row = ({
   onChoose,
 }: {
   readonly spend: HostSpend;
+  readonly query: HostQuery;
   readonly label: string;
   readonly colour: string | null;
   readonly width: number;
@@ -114,22 +138,20 @@ const Row = ({
         data-testid="host-tokens-bar"
       />
     </span>
-    <span className={`${MONO} w-16`} data-testid="host-tokens">
-      {compactTokens(spend.tokens)}
-    </span>
-    <span className={`${MONO} text-text-strong w-[110px] font-medium`}>
-      {costLabel(spend.cost)}
-    </span>
+    <Figures spend={spend} query={query} />
   </button>
 );
 
 export const UsageByHost = ({
   rows,
+  queries,
   days,
   chosen,
   onChoose,
 }: {
   readonly rows: ReadonlyArray<HostSpend>;
+  /** Each Host's query for the range: a row still reading or failed says so. */
+  readonly queries: Readonly<Record<string, HostQuery>>;
   readonly days: number;
   /** The Host the page is narrowed to, or null for All hosts. */
   readonly chosen: string | null;
@@ -166,6 +188,7 @@ export const UsageByHost = ({
             <Row
               key={spend.key}
               spend={spend}
+              query={queries[spend.key] ?? HostQuery.Loading()}
               label={host.label}
               colour={host.colour}
               width={largest === 0 ? 0 : (spend.tokens / largest) * BAR}

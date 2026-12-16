@@ -153,7 +153,7 @@ Starting never waits forever: the supervisor gives a Harness `harnessStartTimeou
 | `approval.respond` | a pending request (the last answer in Needs You → Working, if a Turn is in flight) | "request … is already resolved" (first Client wins) |
 | `session.archive` | any state but Archived, only with no Turn in flight (withdraws anything still pending) | "interrupt the Turn in flight before archiving", "already Archived" |
 | `terminal.open` / `terminal.return` | Idle, Dormant, Failed / In Terminal | "the session is \<state\>" / "not In Terminal" |
-| `model.set` (`SetModel`) | no Turn in flight, not In Terminal or Archived; a Harness that can't switch Model mid-session (driver `switchModel: false`) only before it has a cursor. The same Model, effort and service tier again is accepted and records nothing | "the session is \<state\>; wait for the Turn to end", "… In Terminal; return it first", "the session is Archived", "\<harness\> can't switch Model mid-session; fork instead" |
+| `model.set` (`SetModel`) | no Turn in flight, not In Terminal or Archived; a Harness that can't switch Model mid-session (driver `switchModel: false`) only before it has a cursor. The same Model, effort, Daybreak and service tier again is accepted and records nothing | "the session is \<state\>; wait for the Turn to end", "… In Terminal; return it first", "the session is Archived", "\<harness\> can't switch Model mid-session; fork instead" |
 | `permissionMode.set` (`SetPermissionMode`) | any state but Archived, in a mode the session's Harness keeps (driver `refusedModes`, ENG-1052). The same mode again records nothing | "the session is Archived", the driver's reason (Cursor CLI: "Cursor CLI applies edits without asking: …") |
 | `session.start` / `session.fork` | before the session exists; a start only in a mode its Harness keeps (`refusedModes`) | "session … already exists", the driver's reason |
 | `turns.accept` (`AcceptTurns`) | no Turn in flight, not In Terminal or Archived; a Turn at or after the one already accepted (the same one again records nothing) | "the session is working; wait for the Turn to end", "the Turns through Turn N are already accepted", "… In Terminal; return it first", "the session is Archived" |
@@ -238,11 +238,12 @@ stateDiagram-v2
   stale --> removing: checkout.remove
   blocked --> removing: checkout.remove
   fetching --> removing: checkout.remove
+  removing --> removing: checkout.fetched (records the head Git moved to)
   removing --> blocked: checkout.blocked (dirty, in use, local commits)
   removing --> [*]: checkout.removed
 ```
 
-Every state but `absent` and `removing` takes `checkout.reportHead` (it records the latest head; only `ready` turns `stale`) and `checkout.reviewed` (the head and merge base the last Risk Summary covered). A signal for a state not waiting on it (`fetched` after a removal began, a repeated `removed`) changes nothing; Client commands that don't apply are refused with the reason a user reads ("the Review Checkout is being removed", "… is already being fetched", "there is no such Review Checkout"). `OpenReviewCheckout` places a pull request's checkout at `<worktreeRoot>/.review/pr-<n>` and an Agent Session's at `…/session-<id>`. With no head reported (an Agent Session's Turns), the fetched head becomes the latest, so it lands `ready`.
+Every state but `absent` and `removing` takes `checkout.reportHead` (it records the latest head; only `ready` turns `stale`) and `checkout.reviewed` (the head and merge base the last Risk Summary covered). A signal for a state not waiting on it (a repeated `removed`) changes nothing, except `fetched` during `removing`: Git already moved, so it records the head and merge base and stays `removing`, keeping a blocked Remove's head true. A fetch that finds a Remove queued doesn't place the worktree; Client commands that don't apply are refused with the reason a user reads ("the Review Checkout is being removed", "… is already being fetched", "there is no such Review Checkout"). `OpenReviewCheckout` places a pull request's checkout at `<worktreeRoot>/.review/pr-<n>` and an Agent Session's at `…/session-<id>`. With no head reported (an Agent Session's Turns), the fetched head becomes the latest, so it lands `ready`.
 
 `reviewCheckouts.ts` is the reactor side, one step at a time per checkout (its own semaphore):
 

@@ -3,6 +3,8 @@
  * comes back once, held only until "Done"), and revokes.
  */
 import type { Grant, PairingId } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
+import { Option } from "effect";
 import { useCallback, useEffect, useState } from "react";
 import type { RequestOutput } from "../../../shared/api.ts";
 import { polaris } from "../bridge.ts";
@@ -15,26 +17,55 @@ export type PairingsState =
 
 export type Paired = RequestOutput<"extensions.pair">;
 
-export const useExtensions = (hostKey: string, enabled: boolean) => {
+type Slot = "list" | "pair";
+
+/**
+ * `enabled` while the Host is connected; `epoch` names its connection. Each new connection
+ * reloads the list, and a list or pair reply sent on an earlier one is dropped (V-331).
+ */
+export const useExtensions = (hostKey: string, enabled: boolean, epoch: number) => {
   const [state, setState] = useState<PairingsState>({ kind: "loading" });
+  const [latest] = useState(createLatest<Slot>);
 
   const load = useCallback(async () => {
-    const result = await polaris().request("extensions.list", { hostKey });
+    const answer = await latest.run("list", () =>
+      polaris().request("extensions.list", { hostKey })
+    );
+
+    if (Option.isNone(answer)) return;
+
+    const result = answer.value;
 
     setState(
       result.ok
         ? { kind: "ready", pairings: result.value }
         : { kind: "failed", message: result.error.message }
     );
-  }, [hostKey]);
+  }, [hostKey, latest]);
+
+  /** Asks for the list again after a failed load. */
+  const reload = () => {
+    setState({ kind: "loading" });
+    void load();
+  };
 
   useEffect(() => {
-    if (enabled) void load();
-  }, [enabled, load]);
+    latest.clear();
 
-  /** The new Pairing and its pairing string, or null when the Host refused. */
+    if (enabled) void load();
+
+    return latest.clear;
+  }, [enabled, epoch, load, latest]);
+
+  /** The new Pairing and its pairing string, or null when the Host refused or moved on. */
   const pair = async (name: string, grant: Grant): Promise<Paired | null> => {
-    const result = await polaris().request("extensions.pair", { hostKey, name, grant });
+    const answer = await latest.run("pair", () =>
+      polaris().request("extensions.pair", { hostKey, name, grant })
+    );
+
+    if (Option.isNone(answer)) return null;
+
+    const result = answer.value;
 
     if (!result.ok) {
       showRefusal("Couldn't pair the extension", result.error, hostKey);
@@ -69,5 +100,5 @@ export const useExtensions = (hostKey: string, enabled: boolean) => {
     return true;
   };
 
-  return { state, pair, revoke };
+  return { state, pair, revoke, reload };
 };

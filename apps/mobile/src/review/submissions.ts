@@ -120,6 +120,23 @@ export const reviewSubmissions = (): ReviewSubmissions => {
   };
 };
 
+/**
+ * The first of `slots` whose last submit failed: each failure stays until its own slot is
+ * submitted again, so a later action never hides an earlier one that was not retried.
+ */
+export const firstFailure = (
+  state: (slot: string) => SubmissionState | null,
+  slots: ReadonlyArray<string>
+): string | null => {
+  for (const slot of slots) {
+    const at = state(slot);
+
+    if (at?.kind === "failed") return at.message;
+  }
+
+  return null;
+};
+
 /** Slots per Host, above the screens: Review and the Duo context pane share them across remounts. */
 export const hostSubmissions = () => {
   const byHost = new Map<string, ReviewSubmissions>();

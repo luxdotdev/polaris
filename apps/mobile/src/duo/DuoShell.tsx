@@ -4,15 +4,7 @@
  * second half, so the focus and the navigation never change with the hinge.
  */
 import { mobileType } from "@polaris/ui/tokens";
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
   StyleSheet,
@@ -22,28 +14,25 @@ import {
   type ViewStyle,
 } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
-import { useNavigation } from "../app/navigation.tsx";
+import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
-import { type Arrangement, arrangementOf, composerMinHeight } from "./arrangement.ts";
-import { ConstellationSpan } from "./ConstellationSpan.tsx";
+import { OutputPane, type OutputTab } from "../constellation/output/OutputPane.tsx";
+import {
+  type Arrangement,
+  arrangementOf,
+  composerMinHeight,
+  frontOf,
+  type LeadThread,
+  stacked,
+} from "./arrangement.ts";
 import { ContextPane } from "./ContextPane.tsx";
+import { type DuoThread, DuoThreadContext, LeadsContext, useLeads } from "./duoThread.ts";
 import { Monitor } from "./Monitor.tsx";
-import type { Rect } from "./posture.ts";
-import { edgeInsets } from "./edges.ts";
+import { paneInsets, type Posture, type Rect } from "./posture.ts";
+import { LayoutMetricsObserver } from "./layoutMetrics.tsx";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
-import { usePosture } from "./usePosture.ts";
-
-/** What the thread route takes from the Duo; all absent when folded. */
-export interface DuoThread {
-  readonly onFocus?: (focus: ThreadFocus) => void;
-  readonly focusedKey?: string | null;
-  readonly composerSlot?: "inline" | { readonly minHeight: number };
-}
-
-const DuoThreadContext = createContext<DuoThread>({});
-
-export const useDuoThread = (): DuoThread => useContext(DuoThreadContext);
+import { OcclusionsContext, usePosture } from "./usePosture.ts";
 
 const useKeyboardHeight = () => {
   const [height, setHeight] = useState(0);
@@ -82,7 +71,12 @@ const SecondHalf = ({ rect, children }: { readonly rect: Rect; readonly children
       style={[
         placed(rect),
         styles.second,
-        { paddingTop: edges.top, paddingRight: edges.right, paddingBottom: edges.bottom },
+        {
+          paddingTop: edges.top,
+          paddingRight: edges.right,
+          paddingBottom: edges.bottom,
+          paddingLeft: edges.left,
+        },
       ]}
     >
       {children}
@@ -92,16 +86,22 @@ const SecondHalf = ({ rect, children }: { readonly rect: Rect; readonly children
 
 const HIDDEN: ViewStyle = { display: "none" };
 
+const windowRect = (window: { readonly width: number; readonly height: number }): Rect => ({
+  x: 0,
+  y: 0,
+  width: window.width,
+  height: window.height,
+});
+
 /** Where the screen on top stands when it shares the window with a second half. */
 const primaryRect = (arrangement: Arrangement): Rect | null =>
-  arrangement.kind === "context" || arrangement.kind === "aside" ? arrangement.first : null;
+  arrangement.kind === "output" || arrangement.kind === "aside" ? arrangement.first : null;
 
 const primaryStyle = (arrangement: Arrangement): ViewStyle | null => {
   switch (arrangement.kind) {
-    case "context":
+    case "output":
     case "aside":
       return placed(arrangement.first);
-    case "span":
     case "monitor":
       return HIDDEN;
     default:
@@ -109,14 +109,24 @@ const primaryStyle = (arrangement: Arrangement): ViewStyle | null => {
   }
 };
 
-/** Focus per agent session, kept above the screens so a posture change never drops it. */
+/** Focus and Output tab per agent session, kept above the screens so a posture change keeps them. */
 const useFocus = () => {
   const [chosen, setChosen] = useState<ReadonlyMap<string, ThreadFocus>>(new Map());
   const [shown, setShown] = useState<ReadonlyMap<string, string>>(new Map());
+  const [tabs, setTabs] = useState<ReadonlyMap<string, OutputTab>>(new Map());
 
-  const choose = useCallback(
-    (session: string, focus: ThreadFocus) => setChosen((m) => new Map(m).set(session, focus)),
+  const tab = useCallback(
+    (session: string, next: OutputTab) => setTabs((m) => new Map(m).set(session, next)),
     []
+  );
+
+  // What the thread focuses shows in Changes.
+  const choose = useCallback(
+    (session: string, focus: ThreadFocus) => {
+      setChosen((m) => new Map(m).set(session, focus));
+      tab(session, "changes");
+    },
+    [tab]
   );
 
   const show = useCallback(
@@ -125,14 +135,14 @@ const useFocus = () => {
     []
   );
 
-  return { chosen, shown, choose, show };
+  return { chosen, shown, choose, show, tabs, tab };
 };
 
-const Aside = () => {
+const Aside = ({ below }: { readonly below: boolean }) => {
   const styles = useStyles();
 
   return (
-    <View style={styles.aside}>
+    <View style={[styles.aside, below ? styles.asideBelow : styles.asideBeside]}>
       <Text style={styles.asideText}>
         Open an agent session, and what you tap in it shows here.
       </Text>
@@ -140,22 +150,31 @@ const Aside = () => {
   );
 };
 
-export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
+/** The screen on top and the second half, as the posture arranges them. */
+const Arranged = ({
+  posture,
+  leads,
+  children,
+}: {
+  readonly posture: Posture;
+  readonly leads: ReadonlyArray<LeadThread>;
+  readonly children: ReactNode;
+}) => {
   const styles = useStyles();
   const navigation = useNavigation();
-  const posture = usePosture();
   const keyboard = useKeyboardHeight();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const focus = useFocus();
-  const { top } = navigation;
+  const occlusions = useContext(OcclusionsContext);
+  const top = frontOf(navigation.top, leads);
   const arrangement = arrangementOf(posture, top);
   const session = top.screen === "thread" ? `${top.hostId}/${top.sessionId}` : null;
 
   const thread = useMemo<DuoThread>(() => {
     if (session === null) return {};
 
-    if (arrangement.kind === "context")
+    if (arrangement.kind === "output")
       return {
         onFocus: (f: ThreadFocus) => focus.choose(session, f),
         focusedKey: focus.shown.get(session) ?? null,
@@ -183,45 +202,55 @@ export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
       <View style={[styles.fill, primaryStyle(arrangement)]}>
         {/* A half sees only the insets of the window edges it touches, not the other half's cutout. */}
         <SafeAreaInsetsContext.Provider
-          value={primary === null ? insets : edgeInsets(primary, window, insets)}
+          value={paneInsets(primary ?? windowRect(window), window, insets, occlusions)}
         >
           <DuoThreadContext.Provider value={thread}>{children}</DuoThreadContext.Provider>
         </SafeAreaInsetsContext.Provider>
       </View>
-      {arrangement.kind === "context" && top.screen === "thread" && session !== null ? (
+      {arrangement.kind === "output" && top.screen === "thread" && session !== null ? (
         <SecondHalf rect={arrangement.second}>
-          <ContextPane
+          <OutputPane
+            key={session}
             hostId={top.hostId}
             sessionId={top.sessionId}
-            focus={focus.chosen.get(session) ?? null}
-            onFocus={(f) => focus.choose(session, f)}
-            onShown={(key) => focus.show(session, key)}
-            onOpenReview={(turnId) =>
+            tab={focus.tabs.get(session) ?? null}
+            onTab={(next) => focus.tab(session, next)}
+            compact={stacked(arrangement.first, arrangement.second)}
+            onOpenReview={() =>
               navigation.push({
                 screen: "review",
                 hostId: top.hostId,
                 sessionId: top.sessionId,
-                turnId,
+                turnId: null,
               })
+            }
+            onOpenSession={(hostId, sessionId) =>
+              navigation.push({ screen: "thread", hostId, sessionId })
+            }
+            changes={
+              <ContextPane
+                hostId={top.hostId}
+                sessionId={top.sessionId}
+                focus={focus.chosen.get(session) ?? null}
+                onFocus={(f) => focus.choose(session, f)}
+                onShown={(key) => focus.show(session, key)}
+                onOpenReview={(turnId) =>
+                  navigation.push({
+                    screen: "review",
+                    hostId: top.hostId,
+                    sessionId: top.sessionId,
+                    turnId,
+                  })
+                }
+              />
             }
           />
         </SecondHalf>
       ) : null}
       {arrangement.kind === "aside" ? (
         <SecondHalf rect={arrangement.second}>
-          <Aside />
+          <Aside below={stacked(arrangement.first, arrangement.second)} />
         </SecondHalf>
-      ) : null}
-      {arrangement.kind === "span" && top.screen === "constellation" ? (
-        <View style={StyleSheet.absoluteFill}>
-          <ConstellationSpan
-            hostId={top.hostId}
-            constellationId={top.constellationId}
-            first={arrangement.first}
-            second={arrangement.second}
-            onBack={navigation.back}
-          />
-        </View>
       ) : null}
       {arrangement.kind === "monitor" ? (
         <View style={StyleSheet.absoluteFill}>
@@ -239,16 +268,33 @@ export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
   );
 };
 
+export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
+  const styles = useStyles();
+  const { posture, ready, occlusions, observe } = usePosture();
+  const { leads, announce } = useLeads();
+
+  // The first screen waits (up to 1 s) for the window's metrics, so a Duo opens unfolded.
+  return (
+    <View style={styles.fill}>
+      <LayoutMetricsObserver onChange={observe} />
+      <OcclusionsContext.Provider value={occlusions}>
+        <LeadsContext.Provider value={announce}>
+          {ready ? (
+            <Arranged posture={posture} leads={leads}>
+              {children}
+            </Arranged>
+          ) : null}
+        </LeadsContext.Provider>
+      </OcclusionsContext.Provider>
+    </View>
+  );
+};
+
 const useStyles = themedStyles((colours) => ({
   fill: { flex: 1, backgroundColor: colours.ground },
   second: { backgroundColor: colours.panel },
-  aside: {
-    flex: 1,
-    justifyContent: "center",
-    padding: 40,
-    borderLeftWidth: 1,
-    borderLeftColor: colours.hairline,
-    backgroundColor: colours.panel,
-  },
-  asideText: { ...mobileType.callout, color: colours.textFaint, textAlign: "center" },
+  aside: { flex: 1, justifyContent: "center", padding: 40, backgroundColor: colours.panel },
+  asideBeside: { borderLeftWidth: 1, borderLeftColor: colours.hairline },
+  asideBelow: { borderTopWidth: 1, borderTopColor: colours.hairline },
+  asideText: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center" },
 }));

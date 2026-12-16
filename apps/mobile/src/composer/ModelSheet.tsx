@@ -6,10 +6,17 @@ import type { Model } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { type ReactNode, useEffect } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
-import { InstrumentSheet, SheetHeader, SheetKicker, Well } from "../sheet";
-import { type MobileColours, useTheme } from "../theme";
+import { FormSheet, SheetHeader, SheetKicker, Well } from "../sheet";
+import { useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
-import { effortFor } from "./modelSheet.ts";
+import {
+  DaybreakChoice,
+  effortFor,
+  ModelSection,
+  modelSectionOf,
+  picks,
+  tapPicks,
+} from "./modelSheet.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 
 const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
@@ -19,7 +26,7 @@ const Section = ({ title, children }: { readonly title: string; readonly childre
   </>
 );
 
-const Option = ({
+export const SheetOption = ({
   title,
   detail,
   on,
@@ -59,8 +66,8 @@ const Option = ({
 
 const Efforts = ({ input, model }: { readonly input: ModelSheetInput; readonly model: Model }) => {
   const { colours } = useTheme();
-  const current = effortFor(model, input.effort);
-  const locked = input.change.kind === "blocked";
+  const current = input.harnessPick === "choose" ? input.effort : effortFor(model, input.effort);
+  const locked = !picks(input.change);
 
   return (
     <View style={styles.efforts}>
@@ -93,29 +100,76 @@ const Efforts = ({ input, model }: { readonly input: ModelSheetInput; readonly m
   );
 };
 
-const notes = (input: ModelSheetInput, colours: MobileColours) => {
-  const lines = [
-    input.change.kind === "blocked" ? input.change.reason : input.note,
-    input.error,
-  ].filter((line): line is string => line !== null);
+const Note = ({
+  children,
+  failed = false,
+}: {
+  readonly children: string;
+  readonly failed?: boolean;
+}) => {
+  const { colours } = useTheme();
 
-  return lines.map((line) => (
-    <Text
-      key={line}
-      style={[
-        styles.note,
-        { color: line === input.error ? colours.failedText : colours.textSubtle },
-      ]}
-    >
-      {line}
+  return (
+    <Text style={[styles.note, { color: failed ? colours.failedText : colours.textSubtle }]}>
+      {children}
     </Text>
-  ));
+  );
 };
 
+/** The Model section from one view: its Models and line, that it lists none, or that it's checking. */
+const modelsOf = (input: ModelSheetInput) =>
+  ModelSection.$match(modelSectionOf(input), {
+    Models: ({ models, locked, line }) => (
+      <>
+        {models.map((model) => (
+          <SheetOption
+            key={model.id}
+            title={model.name}
+            detail={model.description}
+            on={model.id === input.model?.id}
+            disabled={locked}
+            onPress={() => {
+              if (tapPicks(input, model)) input.pickModel(model, input.effort);
+            }}
+          />
+        ))}
+        {line === null ? null : <Note>{line}</Note>}
+      </>
+    ),
+    Unlisted: ({ line }) => <Note>{line}</Note>,
+    Unchecked: ({ line }) => <Note>{line}</Note>,
+  });
+
+/** Daybreak for the session (ADR 0147): on a Model that takes it, else off with why. */
+const daybreakOf = (input: ModelSheetInput) =>
+  DaybreakChoice.$match(input.daybreak, {
+    Hidden: () => null,
+    Offered: ({ on }) => (
+      <Section title="Daybreak">
+        <SheetOption
+          title="Daybreak"
+          detail="Security access for this session"
+          on={on}
+          disabled={!picks(input.change)}
+          onPress={() => input.setDaybreak(!on)}
+        />
+      </Section>
+    ),
+    Refused: ({ reason }) => (
+      <Section title="Daybreak">
+        <SheetOption
+          title="Daybreak"
+          detail={reason}
+          on={false}
+          disabled
+          onPress={() => undefined}
+        />
+      </Section>
+    ),
+  });
+
 export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
-  const { colours } = useTheme();
   const close = () => input.setOpen(false);
-  const locked = input.change.kind === "blocked";
 
   // Nothing here is typed: the composer's keyboard goes down rather than hide the choices.
   useEffect(() => {
@@ -123,12 +177,17 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
   }, [input.open]);
 
   return (
-    <InstrumentSheet open={input.open} onClose={close} detents={["medium", "large"]}>
+    <FormSheet open={input.open} onClose={close} detents={["medium", "large"]}>
       <SheetHeader title={input.label} onClose={close} />
       <Section title="Harness">
-        <Option title={harnessName(input.harness)} detail={null} on onPress={() => undefined} />
+        <SheetOption
+          title={harnessName(input.harness)}
+          detail={null}
+          on
+          onPress={() => undefined}
+        />
         {input.forkTo.map((option) => (
-          <Option
+          <SheetOption
             key={option.kind}
             title={option.name}
             detail={input.harnessPick === "fork" ? `Fork on ${option.name}` : null}
@@ -138,43 +197,30 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
         ))}
       </Section>
       <Section title="Model">
-        {input.models.length === 0 ? (
-          <Text style={[styles.note, { color: colours.textSubtle }]}>
-            {input.label} · this harness doesn't list its models
-          </Text>
-        ) : (
-          input.models.map((model) => (
-            <Option
-              key={model.id}
-              title={model.name}
-              detail={model.description}
-              on={model.id === input.model?.id}
-              disabled={locked}
-              onPress={() => {
-                if (model.id !== input.model?.id) input.pickModel(model, input.effort);
-              }}
-            />
-          ))
-        )}
-        {notes(input, colours)}
+        {modelsOf(input)}
+        {input.error === null ? null : <Note failed>{input.error}</Note>}
       </Section>
       {input.model === null || input.model.efforts.length === 0 ? null : (
         <Section title="Effort">
           <Efforts input={input} model={input.model} />
         </Section>
       )}
-      <Section title="Permissions">
-        {input.permissions.map((option) => (
-          <Option
-            key={option.mode}
-            title={option.label}
-            detail={option.detail}
-            on={option.mode === input.permission}
-            onPress={() => input.pickPermission(option.mode)}
-          />
-        ))}
-      </Section>
-    </InstrumentSheet>
+      {daybreakOf(input)}
+      {/* A new session's permission mode has its own chip (MR-4a), so its sheet leaves it out. */}
+      {input.permissions.length === 0 ? null : (
+        <Section title="Permissions">
+          {input.permissions.map((option) => (
+            <SheetOption
+              key={option.mode}
+              title={option.label}
+              detail={option.detail}
+              on={option.mode === input.permission}
+              onPress={() => input.pickPermission(option.mode)}
+            />
+          ))}
+        </Section>
+      )}
+    </FormSheet>
   );
 };
 

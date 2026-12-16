@@ -299,7 +299,9 @@ test("an agent proposes a dismissal, only the user dismisses, and a later Sweep 
       });
 
       expect(proposed.error).toBe(false);
-      expect(proposed.text).toContain("the user decides. It stays Open until then.");
+      expect(proposed.text).toContain(
+        "the user, or the Lead of the Constellation whose Sweep found it, decides. It stays Open until then."
+      );
       expect(yield* read()).toMatchObject({
         status: "open",
         proposedDismissal: { reason: "false-positive", sessionId: FINDER },
@@ -396,7 +398,9 @@ test("a retried record acts once, and the tools refuse what the rules forbid", (
 
       const detail = yield* say(finder, "vulnerabilities", { id: "V-1" });
 
-      expect(detail.text).toContain("Attack scenario: Anyone signed in reads other tenants' rows");
+      expect(detail.text).toContain(
+        "Attack scenario:\n  > Anyone signed in reads other tenants' rows"
+      );
       expect(detail.text).toContain("Found by: S-1 (High)");
     })
   ));
@@ -754,11 +758,17 @@ test("a regular Review Checkout session cannot read or change the Workspace-root
         await call("vulnerability_record", { id: "V-1", fix: { note: "Reviewed the change" } }),
         await call("sweep_finish", { clean: ["src"], notChecked: [] }),
         await call("sweep_start", { importPath: "report.sarif" }),
+        await call("vulnerabilities", { checkout: "all" }),
+        await call("vulnerabilities", { checkout: "workspace", id: "V-1" }),
+        await call("vulnerability_record", {
+          id: "V-1",
+          proposeDismissal: { reason: "wont-fix", note: "x" },
+        }),
       ]);
 
       const after = yield* client["vulnerabilities.list"]({ workspaceId: HOME });
 
-      expect(results.map(({ error }) => error)).toEqual([true, true, true, true, true]);
+      expect(results.map(({ error }) => error)).toEqual(results.map(() => true));
       expect(after).toEqual(before);
 
       for (const result of results) {

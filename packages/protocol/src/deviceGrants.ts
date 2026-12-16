@@ -23,7 +23,7 @@ export type DeviceCommandAccess = DeviceAccess | ((command: Command) => boolean)
 const absentOrNull = Schema.optionalKey(Schema.Null);
 
 /**
- * StartSession as the Mobile App sends it, in any PermissionMode, effort and service tier (RX3-1,
+ * StartSession as the Mobile App sends it, in any PermissionMode, effort, service tier and Daybreak (RX3-1,
  * ENG-458, ENG-627): exhaustive over the Command's fields, so a new field fails typecheck until
  * someone decides what a phone may put in it.
  */
@@ -40,6 +40,7 @@ const DEVICE_START_SESSION = {
   model: Schema.NullOr(ModelId),
   effort: addedNullable(ReasoningEffort),
   serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+  daybreak: Schema.optionalKey(Schema.Boolean),
   prompt: Schema.String,
   attachments: Schema.Array(AttachmentId),
   origin: absentOrNull,
@@ -210,6 +211,7 @@ export const DEVICE_RPCS = {
   "prediction.server": "local",
   "files.listDir": "local",
   "files.stat": "local",
+  "files.archive": "local",
   "files.read": "local",
   "files.readVersioned": "local",
   "files.searchPaths": "local",
@@ -362,6 +364,7 @@ export const DEVICE_RPCS = {
   "vulnerabilities.reopen": "local",
   "vulnerabilities.merge": "local",
   "vulnerabilities.import": "local",
+  "vulnerabilities.books": "local",
   "requests.watch": "local",
   "requests.save": "local",
   "requests.send": "local",
@@ -381,6 +384,14 @@ export const DEVICE_RPCS = {
   "shares.watchPresence": "device",
   "shares.mute": "device",
   "account.refreshStatement": "local",
+  "schedules.create": "local",
+  "schedules.change": "local",
+  "schedules.pause": "local",
+  "schedules.resume": "local",
+  "schedules.cancel": "local",
+  "schedules.runNow": "local",
+  "schedules.list": "local",
+  "schedules.readTime": "local",
 } as const satisfies Record<DaemonRpcTag, DeviceAccess>;
 
 export const DEVICE_COMMANDS = {

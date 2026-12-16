@@ -123,18 +123,20 @@ export const HarnessSwitch = ({ hostKey, current, options, onPick, verb }: Harne
 
   return (
     <div ref={root} className="bg-panel relative flex min-w-0 items-center rounded-full p-[3px]">
-      <div
-        ref={measure}
-        aria-hidden
-        className="text-caption pointer-events-none invisible absolute top-0 left-0 flex font-medium"
-      >
-        <span className={LABEL}>
-          More
-          <ChevronDownIcon size={12} />
-        </span>
-        {priority.map((kind) => (
-          <Label key={kind} kind={kind} name={named(kind)} />
-        ))}
+      {/* Clipped, so the wider measuring row never gives the card room to scroll sideways. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div
+          ref={measure}
+          className="text-caption invisible absolute top-0 left-0 flex w-max font-medium"
+        >
+          <span className={LABEL}>
+            More
+            <ChevronDownIcon size={12} />
+          </span>
+          {priority.map((kind) => (
+            <Label key={kind} kind={kind} name={named(kind)} />
+          ))}
+        </div>
       </div>
       <SegmentedControl
         aria-label="Harness"

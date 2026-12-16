@@ -116,6 +116,8 @@ export class HarnessSelection extends Schema.Class<HarnessSelection>("HarnessSel
   effort: Schema.optionalKey(ReasoningEffort),
   /** Codex's service tier (`priority` is fast mode); a Harness without tiers ignores it (ENG-475). */
   serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+  /** Daybreak on the worker's session (ADR 0147); absent is off, and only Codex takes it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /**
@@ -162,6 +164,11 @@ export const LoopDefinition = Schema.Struct({
 
 export type LoopDefinition = typeof LoopDefinition.Type;
 
+/** The most Lead dismissals one count reading lists, and the longest note it carries. */
+export const LEAD_DISMISSED_MAX = 50;
+
+export const LEAD_DISMISSED_NOTE_MAX = 500;
+
 /** What the Daemon read when it checked an exit condition; whether it held is `LoopRound.met`. */
 export const LoopReading = Schema.TaggedUnion({
   /**
@@ -184,6 +191,29 @@ export const LoopReading = Schema.TaggedUnion({
       Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
     ),
     remainingTotal: Schema.optionalKey(Revision),
+    /**
+     * Records of this Loop its Lead dismissed (ADR 0146), for the exit report: a Lead's
+     * dismissal lowers its own count. Highest Severity first, then standing ones, then newest,
+     * at most `LEAD_DISMISSED_MAX`, each `note` cut to `LEAD_DISMISSED_NOTE_MAX`;
+     * `leadDismissedTotal` counts them all, `leadDismissedBySeverity` how many at each Severity.
+     * `reopened`: the user reopened it, so it counts again. `by`: another Constellation whose
+     * Lead made it, for a record of this Loop's library (V-412); absent when this one's Lead did.
+     */
+    leadDismissed: optionalArray(
+      Schema.Struct({
+        id: VulnerabilityId,
+        severity: Severity,
+        reason: Schema.String,
+        note: Schema.String.check(Schema.isMaxLength(LEAD_DISMISSED_NOTE_MAX)),
+        reopened: Schema.Boolean,
+        by: Schema.optionalKey(ConstellationId),
+      })
+    ).check(Schema.isMaxLength(LEAD_DISMISSED_MAX)),
+    leadDismissedTotal: Schema.optionalKey(Revision),
+    /** Absent on readings from before V-398: a list cut there names no Severity for the rest. */
+    leadDismissedBySeverity: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ severity: Severity, count: Revision }))
+    ),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */
@@ -297,6 +327,8 @@ export const SweepPair = Schema.Struct({
   harness: HarnessKind,
   model: ModelId.check(Schema.isMinLength(1)),
   effort: Schema.optionalKey(ReasoningEffort),
+  /** Daybreak on this pair's sessions (ADR 0147); absent is off. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
   /** This pair's part of the scope, when the Task partitions it; absent for all of it. */
   scope: Schema.optionalKey(SweepScope),
 });
@@ -317,6 +349,8 @@ export const TaskSweep = Schema.TaggedUnion({
     harness: HarnessKind,
     model: ModelId,
     effort: Schema.NullOr(ReasoningEffort),
+    /** The pair's Daybreak; absent, as in logs from before it, is off. */
+    daybreak: Schema.optionalKey(Schema.Boolean),
   },
 });
 

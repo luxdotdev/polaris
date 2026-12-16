@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { HostView } from "../../../../shared/api.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { resetTelemetry } from "./data.ts";
 import {
   DEV_APP,
   DNT,
@@ -32,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  resetTelemetry();
 });
 
 const STUDIO = host("studio", "Mac Studio");
@@ -274,6 +276,21 @@ test("Reset IDs confirms in place, cancels with esc, and then replaces each host
 
   expect(fake.sent("telemetry.resetInstallationIds")).toEqual([{ hostKey: "studio" }]);
   expect(card("Installation IDs").textContent).toContain("b204…b204");
+});
+
+test("Reset IDs closes its confirm when the last Host it would reset drops", async () => {
+  useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+  const { store } = await mount([STUDIO], { studio: { ids: ["3f9a"] } }, { status: DEV_APP });
+  const ids = () => within(card("Installation IDs"));
+
+  fireEvent.click(ids().getByRole("button", { name: "Reset IDs" }));
+  expect(ids().getByRole("button", { name: "Cancel" })).toBeTruthy();
+  await act(async () => store.setState({ hosts: [host("studio", "Mac Studio", "reconnecting")] }));
+
+  expect(ids().queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(ids().getByRole("button", { name: "Reset IDs" })).toHaveProperty("disabled", true);
+  expect(card("Installation IDs").textContent).not.toContain("New IDs on");
+  expect(fake.sent("telemetry.resetInstallationIds")).toEqual([]);
 });
 
 test("This Mac · app shows the app's own Installation ID, and Reset IDs replaces it with the hosts'", async () => {

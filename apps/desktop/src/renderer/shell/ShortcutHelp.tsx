@@ -20,6 +20,7 @@ import {
 } from "../../shared/keymap.ts";
 import { useSettings } from "../features/settings/store.ts";
 import { useNav, useShellActions } from "./hooks.ts";
+import { Overlay } from "../routes/stage.ts";
 
 interface Row {
   readonly title: string;
@@ -82,7 +83,7 @@ export const shortcutSections = (platform: KeyPlatform): ReadonlyArray<Section> 
 
 export const ShortcutHelp = () => {
   useSettings((s) => s.keybindings);
-  const open = useNav((s) => s.helpOpen);
+  const open = useNav((s) => Overlay.$is("Help")(s.overlay));
   const { setHelpOpen } = useShellActions();
 
   // Only while open, like Mission Control: no lingering layer to take the next Escape.

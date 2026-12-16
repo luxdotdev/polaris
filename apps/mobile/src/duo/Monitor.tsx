@@ -1,17 +1,19 @@
 /**
  * The half-folded Duo idle (Paper MX-AF, after D8): a monitor. Above the fold the sky with the
  * time and agent sessions as celestials on the horizon; below it the needs you items, the first
- * as a raised hero, dimmed at night. "Reply…" opens that agent session as the laptop (D7).
+ * as a raised hero. At night only the sky dims. "Reply…" opens that agent session as the laptop (D7).
  */
 import type { ApprovalRequest } from "@polaris/protocol";
 import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
-import { Match } from "effect";
-import { useMemo, useState } from "react";
+import { Match, Option } from "effect";
+import { useMemo, useSyncExternalStore } from "react";
 import { Platform, Pressable, ScrollView, Settings, Text, View } from "react-native";
 import { devHomeDataOn, useHomeHosts } from "../home/feed/useHomeHosts.ts";
 import { DevDataToggle } from "../home/ui/DevDataToggle.tsx";
 import { buildHome, type SessionRow } from "../home/model/home.ts";
+import { awayLabel } from "../home/model/away.ts";
 import { age, harnessName, shortHostName } from "../home/model/format.ts";
+import { answers, answerViewOf, isLive, sendAnswer, showsFailure } from "../home/model/answer.ts";
 import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
 import { type Reply, respond } from "../home/model/respond.ts";
 import { haptics } from "../motion/index.ts";
@@ -19,11 +21,15 @@ import { useHosts } from "../runtime/hosts.tsx";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles } from "../theme/index.ts";
 import {
+  Below,
+  belowOf,
   isNight,
+  onHomeLine,
   skyLine,
   starLimit,
   starsOf,
   moreLine,
+  targetKeyOf,
   targetsOf,
   wantsDetail,
   wantsLine,
@@ -32,11 +38,6 @@ import { MonitorSky, useMinute } from "./MonitorSky.tsx";
 import type { Rect } from "./posture.ts";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
-
-/** MX-AF's hero edge and lift, as Home's (MX-C). */
-const HERO_EDGE = "#ffffff1f";
-
-const HERO_SHADOW = "#000000a0";
 
 /** A development build launched with `-polarisDevNight 1|0` forces the night dimming on or off. */
 const DEV_NIGHT: boolean | null = (() => {
@@ -70,29 +71,21 @@ const choicesOf = (approval: ApprovalRequest): ReadonlyArray<Choice> => {
       ];
 };
 
-/** Sends one reply at a time; a refusal says so under the buttons. */
-const useSend = (send: () => (reply: Reply) => Promise<void>) => {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+/** This request's answer, from Home's store keyed by the request (17-11, 18-1). */
+const useAnswer = (row: SessionRow, approval: ApprovalRequest | null, send: Send) => {
+  const key = approval === null ? "" : targetKeyOf(row, approval);
+  const action = useSyncExternalStore(answers.subscribe, () => answers.get(key)).value;
+  const view = answerViewOf({ action, connected: !row.stale });
 
   const go = (reply: Reply) => {
-    setBusy(true);
-    setFailed(false);
+    if (approval === null || !isLive(view)) return;
 
-    send()(reply).then(
-      () => {
-        setBusy(false);
-
-        if (reply.kind !== "deny") haptics.approve();
-      },
-      () => {
-        setBusy(false);
-        setFailed(true);
-      }
-    );
+    void sendAnswer(key, () => send(row, approval, reply)).then((outcome) => {
+      if (Option.isSome(outcome) && outcome.value.ok && reply.kind !== "deny") haptics.approve();
+    });
   };
 
-  return { busy, failed, go };
+  return { live: isLive(view), failed: showsFailure(view), go };
 };
 
 const Permission = ({
@@ -123,7 +116,7 @@ const Permission = ({
           {wantsDetail(detail?.text ?? approval.title)}
         </Text>
       </View>
-      <View style={[styles.buttons, live ? null : styles.waiting]}>
+      <View style={styles.buttons}>
         {choices.map((choice, index) => (
           <Pressable
             key={choice.label}
@@ -132,6 +125,7 @@ const Permission = ({
             onPress={() => go(choice.reply)}
             style={({ pressed }) => [
               styles.button,
+              !live && styles.waiting,
               index === 0 ? styles.approve : styles.outline,
               pressed ? styles.pressed : null,
             ]}
@@ -166,6 +160,7 @@ const Permission = ({
             styles.button,
             styles.outline,
             styles.deny,
+            !live && styles.waiting,
             pressed ? styles.pressed : null,
           ]}
         >
@@ -198,14 +193,18 @@ const Question = ({
         <Text style={styles.wants}>Asks </Text>
         {quick?.text ?? approval.title}
       </Text>
-      <View style={[styles.chips, live ? null : styles.waiting]}>
+      <View style={styles.chips}>
         {choicesOf(approval).map((choice) => (
           <Pressable
             key={choice.label}
             accessibilityRole="button"
             disabled={!live}
             onPress={() => go(choice.reply)}
-            style={({ pressed }) => [styles.chip, pressed ? styles.pressed : null]}
+            style={({ pressed }) => [
+              styles.chip,
+              !live && styles.waiting,
+              pressed ? styles.pressed : null,
+            ]}
           >
             <Text
               maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
@@ -269,13 +268,10 @@ const Target = ({
   const styles = useStyles();
   const approval = row.approval;
 
-  const { busy, failed, go } = useSend(
-    () => (reply) =>
-      approval === null ? Promise.reject(new Error("answered")) : send(row, approval, reply)
-  );
+  const { live, failed, go } = useAnswer(row, approval, send);
 
   if (approval === null) return null;
-  const live = !row.stale && !busy;
+  const away = awayLabel(row.connection, row.hostName);
 
   const Body = Match.value(approval.kind).pipe(
     Match.when("question", () => Question),
@@ -293,10 +289,10 @@ const Target = ({
         >
           {row.session.title === "" ? "Untitled agent session" : row.session.title}
         </Text>
-        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} numberOfLines={1} style={styles.meta}>
+        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.meta}>
           {[
             harnessName(row.session.harness),
-            shortHostName(row.hostName),
+            away ?? shortHostName(row.hostName),
             age(row.since, now),
           ].join(" · ")}
         </Text>
@@ -324,7 +320,13 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
   const footEdges = useEdgeInsets(bottom);
   const skyWidth = top.width - skyEdges.left - skyEdges.right;
   const stars = useMemo(() => starsOf(home, starLimit(skyWidth)), [home, skyWidth]);
-  const targets = targetsOf(home, 4);
+
+  const below = belowOf({
+    targets: targetsOf(home, 4),
+    needsYou: home.needsYou,
+    working: home.working,
+  });
+
   const night = DEV_NIGHT ?? isNight(now.getHours());
 
   const send: Send = (row, approval, reply) => {
@@ -337,10 +339,17 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
 
   return (
     <View style={styles.monitor}>
-      <MonitorSky rect={top} stars={stars} now={now} line={skyLine(home)} edges={skyEdges} />
+      <MonitorSky
+        night={night}
+        rect={top}
+        stars={stars}
+        now={now}
+        line={skyLine(home)}
+        edges={skyEdges}
+      />
       <View style={{ height: division.height }} />
       <ScrollView
-        style={[{ height: bottom.height }, night ? styles.night : null]}
+        style={{ height: bottom.height }}
         contentContainerStyle={[
           styles.bottom,
           {
@@ -350,32 +359,42 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
           },
         ]}
       >
-        {targets.length === 0 ? (
-          home.working === 0 ? null : (
-            <Text style={styles.calm}>Nothing needs you.</Text>
-          )
-        ) : (
-          <>
-            <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-              Needs you · {home.needsYou}
-            </SectionHeader>
-            {targets.map((row, index) => (
-              <Target
-                key={row.key}
-                row={row}
-                hero={index === 0}
-                now={now.getTime()}
-                send={send}
-                onReply={(r) => onReply(r.hostId, r.session.id)}
-              />
-            ))}
-            {home.needsYou > targets.length ? (
+        {Below.$match(below, {
+          Blank: () => null,
+          Calm: () => <Text style={styles.calm}>Nothing needs you.</Text>,
+          OnHome: ({ needsYou }) => (
+            <>
+              <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                Needs you · {needsYou}
+              </SectionHeader>
               <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.more}>
-                {moreLine(home.needsYou - targets.length)}
+                {onHomeLine(needsYou)}
               </Text>
-            ) : null}
-          </>
-        )}
+            </>
+          ),
+          Cards: ({ targets: cards, needsYou, more }) => (
+            <>
+              <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                Needs you · {needsYou}
+              </SectionHeader>
+              {cards.map((row, index) => (
+                <Target
+                  key={row.key}
+                  row={row}
+                  hero={index === 0}
+                  now={now.getTime()}
+                  send={send}
+                  onReply={(r) => onReply(r.hostId, r.session.id)}
+                />
+              ))}
+              {more > 0 ? (
+                <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.more}>
+                  {moreLine(more)}
+                </Text>
+              ) : null}
+            </>
+          ),
+        })}
       </ScrollView>
       <DevDataToggle bottom={footEdges.bottom + 8} />
     </View>
@@ -391,7 +410,6 @@ const sans = (fontSize: number, lineHeight: number, medium = false) => ({
 
 const useStyles = themedStyles((c) => ({
   monitor: { flex: 1, backgroundColor: c.ground },
-  night: { opacity: 0.55 },
   bottom: { gap: 12, paddingHorizontal: 24, paddingTop: 28, paddingBottom: 32 },
   calm: { ...mobileType.callout, color: c.textSubtle, alignSelf: "center", paddingTop: 80 },
   hero: {
@@ -399,9 +417,9 @@ const useStyles = themedStyles((c) => ({
     padding: 18,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
-    shadowColor: HERO_SHADOW,
+    shadowColor: c.floatShadow,
     shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 16 },
@@ -446,9 +464,9 @@ const useStyles = themedStyles((c) => ({
     paddingHorizontal: 10,
   },
   approve: { flexBasis: 112, backgroundColor: c.textStrong },
-  outline: { borderWidth: 1, borderColor: HERO_EDGE, backgroundColor: c.well },
+  outline: { borderWidth: 1, borderColor: c.edge, backgroundColor: c.well },
   deny: { flexBasis: 96 },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
+  pressed: { transform: [{ scale: 0.97 }] },
   approveLabel: { ...sans(17, 22, true), color: c.panel },
   buttonLabel: { ...sans(17, 22, true), color: c.textDefault },
   quietLabel: { ...sans(17, 22, true), color: c.textSubtle },
@@ -458,7 +476,7 @@ const useStyles = themedStyles((c) => ({
     paddingHorizontal: 16,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
   },
   chipLabel: { ...sans(15, 20, true), color: c.textStrong },

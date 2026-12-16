@@ -26,6 +26,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { constellationRoleFinding, finding, refusal } from "../decision.ts";
 import { exceedsCeiling, fxWorkerModeFinding, workerMode } from "../permissionCeiling.ts";
+import { daybreakFinding, normalizedPick, pairLabel, sameSelection } from "../daybreak.ts";
 import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { startupSetupIntent } from "./startupSetup.ts";
@@ -149,22 +150,18 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
     existing ?? lead ?? BUILT_IN
   );
 
-  const refusalForSession = existingSessionRefusal(existing);
+  const refusalForSession =
+    existingSessionRefusal(existing) ?? daybreakFinding(existing ?? selection);
 
   if (refusalForSession !== null)
     return yield* refusal(model.constellations.get(input.graph.id), [refusalForSession]);
 
-  // A pair is compared as its Harness and Model: a reused Session must be running on them.
-  if (
-    pair !== null &&
-    existing !== undefined &&
-    (existing.harness !== pair.harness || existing.model !== pair.model)
-  )
+  if (pair !== null && existing !== undefined && !sameSelection(existing, pair))
     return yield* refusal(model.constellations.get(input.graph.id), [
       finding(
         "E-SWEEP-PAIR",
-        `${input.task.id} sweeps on ${pair.harness} ${pair.model}, but Session ${existing.id} runs ${existing.harness} ${existing.model ?? "on its default Model"}`,
-        `Dispatch ${input.task.id} to a new Session, or to one already on ${pair.harness} ${pair.model}.`
+        `${input.task.id} sweeps on ${pairLabel(selection)}, but Session ${existing.id} runs ${pairLabel(normalizedPick(existing))}`,
+        `Dispatch ${input.task.id} to a new Session, or to one already on ${pairLabel(selection)}.`
       ),
     ]);
 

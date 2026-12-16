@@ -1,6 +1,6 @@
 /**
  * Stored Feedback record written as JSON to R2 and read by the weekly digest and admin page
- * (ADR 0145, ENG-1674). Never stores raw Account JWTs, IP addresses or Installation IDs.
+ * (ADR 0148, ENG-1674). Never stores raw Account JWTs, IP addresses or Installation IDs.
  */
 import { PersonId } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -76,7 +76,7 @@ export const DuplicateMatchKind = Schema.Literals(DUPLICATE_MATCH_KINDS);
 
 export type DuplicateMatchKind = typeof DuplicateMatchKind.Type;
 
-/** Linear issue created in ENG Triage from this Feedback (ADR 0145). */
+/** Linear issue created in ENG Triage from this Feedback (ADR 0148). */
 export const FeedbackLinearLink = Schema.Struct({
   issueId: LinearIssueIdentifier,
   issueUrl: Schema.String.check(Schema.isPattern(/^https:\/\/linear\.app\/.+$/)),
@@ -114,7 +114,7 @@ export type FeedbackRecordStatus = typeof FeedbackRecordStatus.Type;
 
 /**
  * Canonical Feedback record written to R2 (180-day retention) and consumed by the weekly digest
- * cron and the telemetry-admin feedback page (ADR 0145).
+ * cron and the telemetry-admin feedback page (ADR 0148).
  */
 export const FeedbackRecord = Schema.Struct({
   schemaVersion: Schema.Literal(FEEDBACK_SCHEMA_VERSION),

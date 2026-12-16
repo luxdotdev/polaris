@@ -3,7 +3,7 @@
  * the "model" category is the Model, the one in "thought_level" the effort.
  * A Harness that declares neither lists no Models and can't switch.
  */
-import { Model } from "@polaris/protocol";
+import { isLegacyDaybreakId, Model } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type * as P from "./protocol.ts";
 
@@ -45,17 +45,19 @@ export const toModels = (
   const defaultEffort =
     effort !== undefined && Predicate.isString(effort.currentValue) ? effort.currentValue : null;
 
-  return choices(model).map(
-    (choice) =>
-      new Model({
-        id: choice.value,
-        name: choice.name,
-        description: choice.description ?? null,
-        efforts,
-        defaultEffort,
-        isDefault: choice.value === model.currentValue,
-      })
-  );
+  return choices(model)
+    .filter((choice) => !isLegacyDaybreakId(choice.value))
+    .map(
+      (choice) =>
+        new Model({
+          id: choice.value,
+          name: choice.name,
+          description: choice.description ?? null,
+          efforts,
+          defaultEffort,
+          isDefault: choice.value === model.currentValue,
+        })
+    );
 };
 
 /**

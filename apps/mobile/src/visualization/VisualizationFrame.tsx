@@ -6,9 +6,10 @@ import { buildFrameDocument, HostMessage } from "@polaris/visualization";
 import { useEffect, useMemo, useRef } from "react";
 import { type StyleProp, type ViewStyle } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { useTheme } from "../theme/index.ts";
+import { type ThemeName, useTheme } from "../theme/index.ts";
 import {
-  FRAME_SCHEME,
+  frameScheme,
+  frameThemeSync,
   frameTokens,
   hostMessageScript,
   LOCKDOWN_SCRIPT,
@@ -42,23 +43,37 @@ export const VisualizationFrame = ({
 }: VisualizationFrameProps) => {
   const { colours, name: theme } = useTheme();
   const view = useRef<WebView<object>>(null);
-  const themeAtMount = useRef(theme);
-  const sentTheme = useRef(theme);
+  const latestTheme = useRef(theme);
   const { id, html, title } = visualization;
 
-  // The document is built once per frame; theme changes go in as `pv:theme` below.
-  const document = useMemo(
-    () =>
-      buildFrameDocument({
+  // A document is built per frame with the theme of the time; later changes go in as `pv:theme`.
+  const { document, sync } = useMemo(() => {
+    const embedded = latestTheme.current;
+
+    return {
+      document: buildFrameDocument({
         html,
         title,
         mode,
-        tokens: frameTokens(themeAtMount.current),
-        scheme: FRAME_SCHEME,
+        tokens: frameTokens(embedded),
+        scheme: frameScheme(embedded),
         state: store.read(id),
       }),
-    [html, title, mode, id, store]
-  );
+      sync: frameThemeSync(embedded),
+    };
+  }, [html, title, mode, id, store]);
+
+  const sendTheme = (next: ThemeName | null) => {
+    if (next === null) return;
+
+    const message = HostMessage.make({
+      type: "pv:theme",
+      tokens: frameTokens(next),
+      scheme: frameScheme(next),
+    });
+
+    view.current?.injectJavaScript(hostMessageScript(message));
+  };
 
   const handlers = useRef({ onHeight, onOpenLink });
   const bridge = useRef<FrameBridge | null>(null);
@@ -83,17 +98,9 @@ export const VisualizationFrame = ({
   const policy = useMemo(() => navigationPolicy(), [document]);
 
   useEffect(() => {
-    if (sentTheme.current === theme) return;
-    sentTheme.current = theme;
-
-    const message = HostMessage.make({
-      type: "pv:theme",
-      tokens: frameTokens(theme),
-      scheme: FRAME_SCHEME,
-    });
-
-    view.current?.injectJavaScript(hostMessageScript(message));
-  }, [theme]);
+    latestTheme.current = theme;
+    sendTheme(sync.changed(theme));
+  }, [theme, sync]);
 
   const onMessage = ({ nativeEvent }: WebViewMessageEvent) =>
     bridge.current?.receive(nativeEvent.data);
@@ -112,9 +119,15 @@ export const VisualizationFrame = ({
 
         return start;
       }}
-      onLoadEnd={() => policy.loaded()}
+      onLoadEnd={() => {
+        policy.loaded();
+        sendTheme(sync.loaded(theme));
+      }}
       onMessage={onMessage}
-      onContentProcessDidTerminate={() => view.current?.reload()}
+      onContentProcessDidTerminate={() => {
+        sync.reloading();
+        view.current?.reload();
+      }}
       javaScriptEnabled
       // Defence in depth beside the bootstrap's own removal (ENG-596): every frame, before any script.
       injectedJavaScriptBeforeContentLoaded={LOCKDOWN_SCRIPT}

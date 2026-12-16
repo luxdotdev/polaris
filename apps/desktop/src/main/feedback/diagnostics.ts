@@ -1,5 +1,5 @@
 /**
- * The opt-in diagnostics bundle (ADR 0145): an allowlisted tail of this app's crash log, only
+ * The opt-in diagnostics bundle (ADR 0148): an allowlisted tail of this app's crash log, only
  * Polaris's own lines and fields, with paths, emails and hostnames removed, plus recent Crash
  * Signatures. Stacks never leave; nothing else on the machine is read.
  */

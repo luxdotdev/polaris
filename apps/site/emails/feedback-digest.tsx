@@ -158,7 +158,7 @@ function DigestFooter() {
   );
 }
 
-/** Weekly Feedback digest email (DESIGN.md F5, ADR 0145); always light theme. */
+/** Weekly Feedback digest email (DESIGN.md F5, ADR 0148); always light theme. */
 export function FeedbackDigestEmail({ digest, summary }: FeedbackDigestEmailProps) {
   const { counts } = digest;
 

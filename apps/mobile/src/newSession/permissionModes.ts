@@ -2,16 +2,14 @@
 import type { PermissionMode } from "@polaris/protocol";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useState } from "react";
-import { permissionModesFor } from "../composer/modelSheet.ts";
 import type { HarnessOption } from "./harness.ts";
 import {
   type PermissionModes,
   type PermissionOption,
   parsePermissionModes,
-  permissionModeOn,
   type SheetHost,
-  startingMode,
 } from "./model.ts";
+import { permissionControl } from "./permissionChoice.ts";
 
 const KEY = "polaris.newSession.permissionModes";
 
@@ -61,35 +59,29 @@ export interface PermissionChoice {
   readonly keep: () => void;
 }
 
-/**
- * The sheet's mode: a pick holds for its Host; another Host opens on its own last mode. A
- * Harness that can't keep it starts on auto-edits instead, with a note (ENG-1052).
- */
+/** The new session's mode (ENG-1052), kept for its Host after Start. */
 export const usePermissionChoice = (
   host: SheetHost | null,
   harness: Pick<HarnessOption, "name" | "permissionModes"> | null,
   store?: PermissionModeStore
 ): PermissionChoice => {
   const remembered = useRememberedModes(store);
-  const [picked, setPicked] = useState<{ hostId: string; mode: PermissionMode } | null>(null);
-  const pick = picked !== null && picked.hostId === host?.hostId ? picked.mode : undefined;
+  // Each Host's pick, for the life of the form: coming back to a Host shows the mode picked there.
+  const [picked, setPicked] = useState<PermissionModes>({});
 
-  const wanted =
-    host === null ? "plan" : permissionModeOn(host, pick ?? remembered.modes[host.hostId]);
-
-  const offered = permissionModesFor(host?.capabilities ?? [], harness?.permissionModes);
-  const { mode, note } = startingMode({ wanted, offered, harnessName: harness?.name ?? "" });
+  const choice = permissionControl({
+    host,
+    harness,
+    picked,
+    remembered: remembered.modes,
+    setPicked,
+  });
 
   return {
-    mode,
-    offered,
-    note,
-    pick: (next) => {
-      if (host !== null) setPicked({ hostId: host.hostId, mode: next });
-    },
+    ...choice,
     keep: () => {
       // Best effort: the session has started either way.
-      if (host !== null) void remembered.remember(host.hostId, mode).catch(() => undefined);
+      if (host !== null) void remembered.remember(host.hostId, choice.mode).catch(() => undefined);
     },
   };
 };

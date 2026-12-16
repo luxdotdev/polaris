@@ -45,6 +45,7 @@ const AnswerButton = ({
       }}
       style={({ pressed }) => [
         styles.button,
+        !live && styles.waiting,
         filled ? { backgroundColor: colours.textStrong } : null,
         answer.kind === "plain" ? { borderColor: colours.hairline, borderWidth: 1 } : null,
         pressed ? styles.pressed : null,
@@ -114,7 +115,7 @@ export const ComputerUseApproval = ({
           {view.takeOver}
         </Text>
       )}
-      <View style={[styles.buttons, live ? null : styles.waiting]}>
+      <View style={styles.buttons}>
         {view.answers.map((answer) => (
           <AnswerButton key={answer.label} answer={answer} live={live} onReply={onReply} />
         ))}
@@ -140,6 +141,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     maxWidth: "100%",
   },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
+  pressed: { transform: [{ scale: 0.97 }] },
   label: { ...mobileType.subhead, fontWeight: "500" },
 });

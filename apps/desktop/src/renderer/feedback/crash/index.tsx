@@ -1,5 +1,5 @@
 /**
- * The crash prompt (DESIGN.md, Feedback, F3; ADR 0145): main decides when, this draws the toast.
+ * The crash prompt (DESIGN.md, Feedback, F3; ADR 0148): main decides when, this draws the toast.
  * Neutral glyph, no failed colour; "Tell us" opens the Feedback dialog with the Crash Signature.
  */
 import { formatCrashSignature } from "@polaris/feedback/crashSignature";

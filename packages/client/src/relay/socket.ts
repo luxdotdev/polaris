@@ -170,10 +170,11 @@ export class RelaySocket {
     set.add(listener);
     this.listeners.set(peer, set);
 
+    // Removes only this listener, and the peer's set only while it is still the one in the map.
     return () => {
-      set.delete(listener);
+      if (!set.delete(listener)) return;
 
-      if (set.size === 0) this.listeners.delete(peer);
+      if (set.size === 0 && this.listeners.get(peer) === set) this.listeners.delete(peer);
     };
   }
 

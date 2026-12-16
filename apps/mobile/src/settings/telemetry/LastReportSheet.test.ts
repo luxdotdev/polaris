@@ -5,7 +5,8 @@ import { expand, mockNative, texts } from "./render.testing.ts";
 mockNative();
 
 void mock.module("../../sheet/index.tsx", () => ({
-  InstrumentSheet: "InstrumentSheet",
+  FormSheet: "FormSheet",
+  StatusFooter: "StatusFooter",
   SheetHeader: "SheetHeader",
   Well: "Well",
 }));

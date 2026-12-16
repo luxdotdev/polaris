@@ -318,7 +318,7 @@ export const sessionOriginTools = (
       if (caller === undefined) return OriginsOutcome.NoCaller();
 
       // A pair's worker of running paired Sweeps is shown its own pair's sessions only (ENG-1102).
-      const visibility = pairingVisibility(model.constellations, callerId);
+      const visibility = pairingVisibility(model, callerId);
 
       return yield* "commit" in query
         ? forCommit(store, origins, caller, visibility, query.commit)

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { argvOf, baseName, endedLine } from "./launch.ts";
 import {
   clampHeight,
   type Drawer,
   emptyDrawer,
+  handoffKey,
   holdsProcess,
   MIN_HEIGHT,
   patchTab,
@@ -11,6 +13,8 @@ import {
   putTab,
   removeTab,
   SHELL_TAB,
+  showsInOutput,
+  showTab,
   type TerminalTab,
 } from "./tabs.ts";
 
@@ -79,6 +83,19 @@ describe("drawer tabs", () => {
 
     expect(kept.tabs.map((t) => t.key)).toEqual(["a", "b"]);
     expect(kept.tabs.every((t) => t.status.kind === "live")).toBe(true);
+  });
+
+  test("Show terminal shows the tab, in Orchestrate's Output as in Edit, whatever the drawer was", () => {
+    const key = handoffKey("s1");
+
+    forEveryCombination({ open: [false, true], tucked: [undefined, false, true] }, (flags) => {
+      const { tucked, ...rest } = flags;
+      const drawer = { ...withTabs(SHELL_TAB, key), active: SHELL_TAB, ...rest };
+      const shown = showTab(tucked === undefined ? drawer : { ...drawer, tucked }, key);
+
+      expect(showsInOutput(shown)).toBe(true);
+      expect(shown.active).toBe(key);
+    });
   });
 
   test("the height leaves room for the pane above", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
-import { generateRelayIdentity, proveRelayKey } from "./party/identity.ts";
+import { generateRelayIdentity, proveRelayKey, type RelayIdentity } from "./party/identity.ts";
 import {
   authMessage,
   decodeClientControl,
@@ -10,6 +10,66 @@ import {
   RelayOp,
   verifyEd25519,
 } from "./wire.ts";
+
+const toHex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
+
+const fromHex = (text: string): Uint8Array => Uint8Array.from(Buffer.from(text, "hex"));
+
+const ED25519_L = BigInt("0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
+
+const P_MINUS = (n: number): string => `${(0xed - n).toString(16)}${"ff".repeat(30)}7f`;
+
+/** Small-order encodings, canonical and not, each also with the sign bit set. */
+const SMALL_ORDER_KEYS = [
+  `00${"00".repeat(31)}`,
+  `01${"00".repeat(31)}`,
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  P_MINUS(1),
+  P_MINUS(0),
+  P_MINUS(-1),
+].flatMap((text) => {
+  const key = fromHex(text);
+  const signed = key.slice();
+  signed[31] = (signed[31] ?? 0) | 0x80;
+
+  return [key, signed];
+});
+
+const webCryptoVerify = async (key: Uint8Array, message: Uint8Array, sig: Uint8Array) =>
+  crypto.subtle.verify(
+    "Ed25519",
+    await crypto.subtle.importKey("raw", new Uint8Array(key), { name: "Ed25519" }, false, [
+      "verify",
+    ]),
+    new Uint8Array(sig),
+    new Uint8Array(message)
+  );
+
+const littleEndian = (bytes: Uint8Array): bigint =>
+  bytes.reduceRight((acc, byte) => (acc << 8n) | BigInt(byte), 0n);
+
+const sha512 = async (...parts: Uint8Array[]): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.digest("SHA-512", Buffer.concat(parts)));
+
+/** A signature with a chosen R that plain verification accepts: S = k·a, so [S]B = R + [k]A when R is the identity. */
+const signWithR = async (
+  identity: RelayIdentity,
+  r: Uint8Array,
+  message: Uint8Array
+): Promise<Uint8Array> => {
+  const scalar = (await sha512(identity.secretKey.subarray(0, 32))).slice(0, 32);
+  scalar[0] = (scalar[0] ?? 0) & 248;
+  scalar[31] = ((scalar[31] ?? 0) & 127) | 64;
+  const k = littleEndian(await sha512(r, identity.publicKey, message)) % ED25519_L;
+  let s = (k * littleEndian(scalar)) % ED25519_L;
+  const sig = new Uint8Array(64);
+  sig.set(r, 0);
+
+  for (let i = 32; i < 64; i++, s >>= 8n) sig[i] = Number(s & 0xffn);
+
+  return sig;
+};
 
 describe("relay wire", () => {
   test("a party's libsodium proof verifies under the relay's WebCrypto, for that nonce and role only", async () => {
@@ -34,6 +94,26 @@ describe("relay wire", () => {
 
     expect(await verifyEd25519(new Uint8Array(32), message, new Uint8Array(64))).toBe(false);
     expect(await verifyEd25519(new Uint8Array(5), message, new Uint8Array(64))).toBe(false);
+  });
+
+  test("a small-order key or R is refused, as the relay's verify_strict does (ENG-1465)", async () => {
+    const message = authMessage(new Uint8Array(32), "device");
+    const identityPoint = Uint8Array.from([1, ...Array<number>(31).fill(0)]);
+    const forged = new Uint8Array(64);
+    forged.set(identityPoint, 0);
+
+    expect(await webCryptoVerify(identityPoint, message, forged)).toBe(true);
+
+    for (const key of SMALL_ORDER_KEYS) {
+      const sig = new Uint8Array(64);
+      sig.set(key, 0);
+      expect(await verifyEd25519(key, message, sig), toHex(key)).toBe(false);
+    }
+
+    const honest = generateRelayIdentity();
+    const identityR = await signWithR(honest, identityPoint, message);
+    expect(await webCryptoVerify(honest.publicKey, message, identityR)).toBe(true);
+    expect(await verifyEd25519(honest.publicKey, message, identityR)).toBe(false);
   });
 
   test("data frames round-trip and reject bad headers", () => {

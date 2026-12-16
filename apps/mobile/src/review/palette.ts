@@ -3,6 +3,7 @@
  * (`-cvd`) blue and orange pair with its own text colours. Fills are blended to opaque colours
  * up front, so a line needs one background and no overlay.
  */
+import { contrast, TEXT_CONTRAST } from "../theme/contrast.ts";
 import type { MobileColours } from "../theme/index.ts";
 
 export interface DiffPalette {
@@ -13,6 +14,9 @@ export interface DiffPalette {
   /** The changed tokens' fill inside a line. */
   readonly addedEmphasis: string;
   readonly removedEmphasis: string;
+  /** The changed tokens' text: the line's text, deepened only as far as 4.5:1 on the fill needs. */
+  readonly addedEmphasisText: string;
+  readonly removedEmphasisText: string;
 }
 
 const channels = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
@@ -34,21 +38,45 @@ const FILL = 0.1;
 /** DESIGN.md: emphasised tokens at 25%, as the diff-*-emphasis tokens. */
 const EMPHASIS = 0.25;
 
-export const diffPalette = (colours: MobileColours, colourblind: boolean): DiffPalette =>
-  colourblind
-    ? {
-        addedText: colours.diffAddedCvdText,
-        removedText: colours.diffRemovedCvdText,
-        addedBg: over(colours.diffAddedCvd, FILL, colours.panel),
-        removedBg: over(colours.diffRemovedCvd, FILL, colours.panel),
-        addedEmphasis: over(colours.diffAddedCvd, EMPHASIS, colours.panel),
-        removedEmphasis: over(colours.diffRemovedCvd, EMPHASIS, colours.panel),
-      }
-    : {
-        addedText: colours.diffAddedText,
-        removedText: colours.diffRemovedText,
-        addedBg: over(colours.diffAdded, FILL, colours.panel),
-        removedBg: over(colours.diffRemoved, FILL, colours.panel),
-        addedEmphasis: over(colours.diffAdded, EMPHASIS, colours.panel),
-        removedEmphasis: over(colours.diffRemoved, EMPHASIS, colours.panel),
-      };
+/** `text` moved toward `strong` in 5% steps until it clears 4.5:1 on `fill`. */
+export const readableOn = (text: string, fill: string, strong: string): string => {
+  for (let step = 0; step <= 20; step += 1) {
+    const mixed = over(strong, step / 20, text);
+
+    if (contrast(mixed, fill) >= TEXT_CONTRAST) return mixed;
+  }
+
+  return strong;
+};
+
+const side = (colours: MobileColours, base: string, text: string) => {
+  const emphasis = over(base, EMPHASIS, colours.panel);
+
+  return {
+    text,
+    bg: over(base, FILL, colours.panel),
+    emphasis,
+    emphasisText: readableOn(text, emphasis, colours.textStrong),
+  };
+};
+
+export const diffPalette = (colours: MobileColours, colourblind: boolean): DiffPalette => {
+  const added = colourblind
+    ? side(colours, colours.diffAddedCvd, colours.diffAddedCvdText)
+    : side(colours, colours.diffAdded, colours.diffAddedText);
+
+  const removed = colourblind
+    ? side(colours, colours.diffRemovedCvd, colours.diffRemovedCvdText)
+    : side(colours, colours.diffRemoved, colours.diffRemovedText);
+
+  return {
+    addedText: added.text,
+    removedText: removed.text,
+    addedBg: added.bg,
+    removedBg: removed.bg,
+    addedEmphasis: added.emphasis,
+    removedEmphasis: removed.emphasis,
+    addedEmphasisText: added.emphasisText,
+    removedEmphasisText: removed.emphasisText,
+  };
+};

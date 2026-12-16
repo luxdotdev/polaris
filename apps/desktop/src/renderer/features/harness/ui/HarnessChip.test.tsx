@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
-import type { HarnessKind } from "@polaris/protocol";
-import { TooltipProvider } from "@polaris/ui";
+import type { Capability, HarnessKind } from "@polaris/protocol";
+import { dismissToast, TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -14,7 +14,9 @@ import { standInBridge } from "../../bridge.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
 import type { AccessData } from "../model/security.ts";
 import { MODEL_FILTER_KEY, reloadModelFilter } from "../securityFilter.ts";
-import { HarnessChip } from "./HarnessChip.tsx";
+import { AvailabilityCheck } from "../model/check.ts";
+import { HarnessChip, type HarnessChipProps, NoHarnessChip } from "./HarnessChip.tsx";
+import { resetLive } from "../live.ts";
 
 beforeEach(() => {
   localStorage.removeItem(MODEL_FILTER_KEY);
@@ -23,7 +25,13 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+
+  // A refused send toasts; Sonner keeps toasts across files, numbered from 1.
+  for (let id = 1; id <= 200; id++) dismissToast(id);
+  resetLive();
   standInBridge(null);
+  localStorage.removeItem(MODEL_FILTER_KEY);
+  reloadModelFilter();
 });
 
 const row = (id: string, name: string, patch: Partial<ModelData> = {}): ModelData => ({
@@ -61,10 +69,22 @@ interface Mount {
   readonly access: AccessData;
   readonly model: string | null;
   readonly fastAvailable?: boolean;
+  readonly capabilities?: ReadonlyArray<Capability>;
+  readonly daybreak?: boolean;
 }
 
+/** What a later render changes: the session's own values, a Turn, or a parent holding `open`. */
+type Later = Partial<
+  Pick<HarnessChipProps, "harness" | "effort" | "modelBlocked" | "open" | "withoutDaybreak">
+> & {
+  readonly onOpenChange?: (open: boolean) => void;
+};
+
 /** The picker on a fresh Host (the Models listing is cached per Host), its card open. */
-const mount = async ({ harness, models, access, model, fastAvailable = false }: Mount) => {
+const mount = async (
+  { harness, models, access, model, fastAvailable = false, capabilities = [], daybreak }: Mount,
+  first: Later = {}
+) => {
   hosts += 1;
   const hostKey = `picker-host-${hosts}`;
   const bridge = installFakeBridge();
@@ -82,7 +102,12 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
     fetchedAt: "2026-12-04T00:00:00.000Z",
   });
 
-  const store = createStore<AppState>(() => ({ ...initialState, hosts: [hostView(hostKey)] }));
+  const view = hostView(hostKey);
+
+  const store = createStore<AppState>(() => ({
+    ...initialState,
+    hosts: [{ ...view, status: { ...view.status, capabilities: [...capabilities] } }],
+  }));
 
   const connection: Connection = {
     store,
@@ -91,14 +116,11 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
     setAppearance: () => undefined,
   };
 
-  const screen = render(
-    <AppProvider
-      value={{
-        connection,
-        navigation: createNavigation({ app: store, storage: null }),
-        commands: createCommandRegistry({ platform: "mac" }),
-      }}
-    >
+  const navigation = createNavigation({ app: store, storage: null });
+  const commands = createCommandRegistry({ platform: "mac" });
+
+  const tree = (later: Later) => (
+    <AppProvider value={{ connection, navigation, commands }}>
       <TooltipProvider>
         <HarnessChip
           hostKey={hostKey}
@@ -106,18 +128,28 @@ const mount = async ({ harness, models, access, model, fastAvailable = false }: 
           model={model}
           effort={null}
           fastAvailable={fastAvailable}
+          daybreak={daybreak}
           onModel={(choice) => picked.push(choice)}
+          {...later}
         />
       </TooltipProvider>
     </AppProvider>
   );
+
+  const screen = render(tree(first));
+
+  const rerender = (later: Later) => {
+    act(() => {
+      screen.rerender(tree(later));
+    });
+  };
 
   // Let the Models listing answer.
   await act(async () => {
     await Bun.sleep(5);
   });
 
-  return { screen, picked, bridge };
+  return { screen, picked, bridge, rerender };
 };
 
 const open = (screen: Awaited<ReturnType<typeof mount>>["screen"]) => {
@@ -303,4 +335,268 @@ test("a session on Daybreak Blue the catalog leaves out can't send it again thro
   expect(screen.queryByTestId("fast-mode-toggle")).toBeNull();
   open(screen);
   expect(picked).toEqual([]);
+});
+
+const pick = (screen: Awaited<ReturnType<typeof mount>>["screen"], name: string) => {
+  act(() => {
+    const option = screen.getByText(name).closest("button");
+
+    if (option !== null) fireEvent.click(option);
+  });
+};
+
+const CLAUDE_OPEN = {
+  harness: "claude",
+  models: CLAUDE,
+  access: CVP_GRANTED,
+  model: "opus",
+} as const;
+
+test("an Escape that closes the card drops its picks", async () => {
+  const { screen, picked } = await mount(CLAUDE_OPEN);
+
+  open(screen);
+  pick(screen, "Haiku 4.5");
+  act(() => {
+    fireEvent.keyDown(screen.getByTestId("model-card"), { key: "Escape" });
+  });
+  expect(screen.queryByTestId("model-card")).toBeNull();
+  expect(picked).toEqual([]);
+});
+
+test("an Escape the card stays open through still stages, and the close sends (06-12)", async () => {
+  const keepOpen = { open: true, onOpenChange: () => undefined };
+  const { screen, picked, rerender } = await mount(CLAUDE_OPEN, keepOpen);
+
+  act(() => {
+    fireEvent.keyDown(screen.getByTestId("model-card"), { key: "Escape" });
+  });
+  expect(screen.queryByTestId("model-card")).not.toBeNull();
+  pick(screen, "Haiku 4.5");
+  rerender({ open: false });
+  expect(picked.map((p) => p.model)).toEqual(["haiku"]);
+});
+
+test("a picked Model goes with the session's effort as it is at the close, not at the click", async () => {
+  const { screen, picked, rerender } = await mount(
+    { harness: "codex", models: CODEX, access: DAYBREAK_GRANTED.access, model: "gpt-6.1-sol" },
+    { effort: "low" }
+  );
+
+  open(screen);
+  pick(screen, "Daybreak Blue");
+  rerender({ effort: "high" });
+  open(screen);
+  expect(picked).toEqual([
+    { model: "gpt-daybreak-blue-latest", effort: "high", serviceTier: null },
+  ]);
+});
+
+test("a Harness change under an open card drops the old Harness's picks", async () => {
+  const { screen, picked, rerender } = await mount(CLAUDE_OPEN);
+
+  open(screen);
+  pick(screen, "Haiku 4.5");
+  rerender({ harness: "codex" });
+  open(screen);
+  expect(picked).toEqual([]);
+});
+
+test("a Turn that starts while the card is open keeps its picks from being sent", async () => {
+  const { screen, picked, rerender } = await mount(CLAUDE_OPEN);
+
+  open(screen);
+  pick(screen, "Haiku 4.5");
+  rerender({ modelBlocked: "A Turn is running" });
+  open(screen);
+  expect(picked).toEqual([]);
+});
+
+test("the chip with no Harness says what the check knows, and 'none ready' only from a report", () => {
+  const said = [
+    AvailabilityCheck.Checking(),
+    AvailabilityCheck.Reported(),
+    AvailabilityCheck.CannotCheck(),
+  ].map((check) => {
+    const view = render(<NoHarnessChip check={check} />);
+    const text = view.getByTestId("model-picker").textContent;
+
+    view.unmount();
+
+    return text;
+  });
+
+  expect(said).toEqual(["Checking harnesses…", "No harness ready", "Can't check harnesses"]);
+});
+
+const TAKES_DAYBREAK = [
+  row("gpt-6-sol", "GPT-6-Sol", { isDefault: true, daybreak: "available" }),
+  row("gpt-6.3-astra", "GPT-6.3-Astra", { daybreak: "unavailable" }),
+];
+
+const DAYBREAK: ReadonlyArray<Capability> = ["session.daybreak"];
+
+const GRANTED: AccessData = { daybreak: "granted", cvp: "unknown" };
+
+const toggle = (screen: Awaited<ReturnType<typeof mount>>["screen"]) => {
+  const input = screen.getByTestId("daybreak-toggle");
+
+  if (!(input instanceof HTMLInputElement)) throw new Error("the switch is a checkbox");
+
+  return input;
+};
+
+test("Daybreak is a switch on a Model that takes it, and the pick carries it", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: TAKES_DAYBREAK,
+    access: GRANTED,
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+  });
+
+  open(screen);
+  expect(toggle(screen).disabled).toBe(false);
+  expect(shownModels(screen)).toEqual(["GPT-6-SoldefaultDaybreak access", "GPT-6.3-Astra"]);
+  act(() => {
+    fireEvent.click(toggle(screen));
+  });
+  open(screen);
+  expect(picked).toEqual([{ model: "gpt-6-sol", effort: null, serviceTier: null, daybreak: true }]);
+});
+
+test("a Model that doesn't take Daybreak shows no switch, and a switch to it turns it off", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: TAKES_DAYBREAK,
+    access: GRANTED,
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+    daybreak: true,
+  });
+
+  open(screen);
+  expect(toggle(screen).checked).toBe(true);
+  act(() => {
+    fireEvent.click(screen.getByText("GPT-6.3-Astra"));
+  });
+  expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
+  open(screen);
+  expect(picked.map((p) => [p.model, p.daybreak])).toEqual([["gpt-6.3-astra", false]]);
+});
+
+test("without Daybreak on the account the switch is off with the Daemon's words", async () => {
+  const { screen } = await mount({
+    harness: "codex",
+    models: [row("gpt-6-sol", "GPT-6-Sol", { daybreak: "enrollmentRequired" })],
+    access: { daybreak: "notGranted", cvp: "unknown" },
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+  });
+
+  open(screen);
+  expect(toggle(screen).disabled).toBe(true);
+  expect(screen.getByTestId("model-card").textContent).toContain(
+    "Daybreak access isn't granted for this ChatGPT account"
+  );
+  expect(screen.queryByTestId("access-badge")).toBeNull();
+});
+
+test("a Daemon without session.daybreak is offered no switch and sent no Daybreak", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: TAKES_DAYBREAK,
+    access: GRANTED,
+    model: "gpt-6-sol",
+  });
+
+  open(screen);
+  expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
+  act(() => {
+    fireEvent.click(screen.getByText("GPT-6.3-Astra"));
+  });
+  open(screen);
+  expect(picked).toEqual([{ model: "gpt-6.3-astra", effort: null, serviceTier: null }]);
+});
+
+test("the chip says Daybreak while the session runs with it", async () => {
+  const { screen } = await mount({
+    harness: "codex",
+    models: TAKES_DAYBREAK,
+    access: GRANTED,
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+    daybreak: true,
+  });
+
+  const chip = screen.getByTestId("model-picker");
+
+  expect(chip.getAttribute("aria-label")).toContain("Daybreak on");
+  expect(chip.textContent).toContain("Daybreak");
+});
+
+test("the Security filter keeps a Model that takes Daybreak", async () => {
+  const { screen } = await mount({
+    harness: "codex",
+    models: TAKES_DAYBREAK,
+    access: GRANTED,
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+  });
+
+  open(screen);
+  act(() => {
+    fireEvent.click(screen.getByRole("radio", { name: "Security" }));
+  });
+  expect(shownModels(screen)).toEqual(["GPT-6-SoldefaultDaybreak access"]);
+});
+
+test("a session that lost Daybreak keeps it through a fast change, and can only turn it off", async () => {
+  const { screen, picked } = await mount({
+    harness: "codex",
+    models: [row("gpt-6-sol", "GPT-6-Sol", { isDefault: true, daybreak: "enrollmentRequired" })],
+    access: { daybreak: "notGranted", cvp: "unknown" },
+    model: "gpt-6-sol",
+    capabilities: DAYBREAK,
+    daybreak: true,
+    fastAvailable: true,
+  });
+
+  open(screen);
+  expect([toggle(screen).checked, toggle(screen).disabled]).toEqual([true, false]);
+  // Fast mode still changes, but never by sending the session off Daybreak behind the user's back.
+  act(() => {
+    fireEvent.click(screen.getByTestId("fast-mode-toggle"));
+  });
+  open(screen);
+  expect(picked).toEqual([]);
+  open(screen);
+  act(() => {
+    fireEvent.click(toggle(screen));
+  });
+  open(screen);
+  expect(picked).toEqual([
+    { model: "gpt-6-sol", effort: null, serviceTier: null, daybreak: false },
+  ]);
+});
+
+test("a surface that can't carry Daybreak shows no switch and sends none", async () => {
+  const { screen, picked } = await mount(
+    {
+      harness: "codex",
+      models: TAKES_DAYBREAK,
+      access: GRANTED,
+      model: "gpt-6-sol",
+      capabilities: DAYBREAK,
+    },
+    { withoutDaybreak: true }
+  );
+
+  open(screen);
+  expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
+  act(() => {
+    fireEvent.click(screen.getByText("GPT-6.3-Astra"));
+  });
+  open(screen);
+  expect(picked).toEqual([{ model: "gpt-6.3-astra", effort: null, serviceTier: null }]);
 });

@@ -1,4 +1,4 @@
-# Feedback admission (ENG-1674, ADR 0145)
+# Feedback admission (ENG-1674, ADR 0148)
 
 Use `/api/feedback/v1` as the base, or `/api/feedback/v1/dry-run` for development. Both require Vercel's trusted source header, `FEEDBACK_RATE_LIMIT_SECRET` and the shared, non-evicting Upstash limiter. Dry runs use a separate counter and challenge namespace; they don't access R2 or start a Workflow. Live ingest also requires `FEEDBACK_INGEST_ENABLED=1` and the private Feedback bucket.
 

@@ -56,7 +56,8 @@ const partsOf = (text: string): Parts => {
   // Preserve the original segments: URL parsing erases dot segments and raw controls.
   const [authority = "", ...path] = text.slice(`${DEEP_LINK_SCHEME}://`.length).split("/");
 
-  if (/[@:]/.test(authority)) {
+  // A percent-encoded authority ("%73ession") is refused, not decoded into a target.
+  if (/[@:%]/.test(authority)) {
     return { ignored: "unexpected authority" };
   }
 

@@ -162,6 +162,7 @@ test.each([
   "data.source.remove",
   // A second review: these read file contents or credentials, or acted for the user.
   "hostAddress.open",
+  "files.archive",
   "files.read",
   "files.readVersioned",
   "files.grep",

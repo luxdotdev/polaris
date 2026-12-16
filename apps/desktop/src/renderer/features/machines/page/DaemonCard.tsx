@@ -15,6 +15,7 @@ import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { RemoteSettings } from "../HostDetails.tsx";
 import { call } from "../hooks.tsx";
 import { PredictionPlacement } from "../PredictionPlacement.tsx";
+import { isRestartBusy } from "../restart/machine.ts";
 import { type Platform, platformOf } from "../restart/model.ts";
 import { BackPanel, ConfirmPanel, FailedPanel } from "../restart/panels.tsx";
 import type { Restart } from "../restart/useRestart.ts";
@@ -120,7 +121,7 @@ export const DaemonCard = (props: DaemonCardProps) => {
   const { state } = restart;
   const platform = platformOf(machine.status?.host?.platform);
   const version = machine.daemon?.installedVersion ?? machine.status?.host?.daemonVersion ?? null;
-  const busy = state.step === "confirm" || state.step === "restarting";
+  const busy = isRestartBusy(state);
 
   return (
     <SettingsCard
@@ -158,8 +159,9 @@ export const DaemonCard = (props: DaemonCardProps) => {
         <FailedPanel
           label={machine.label}
           result={state.result}
+          onDismiss={restart.dismiss}
           onReinstall={() => {
-            restart.cancel();
+            restart.dismiss();
             void call("machines.startDaemon", { hostKey: machine.key });
           }}
         />

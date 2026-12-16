@@ -16,7 +16,7 @@ import { HistoryOutcome, sessionLine } from "../sessions/history.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { CallCommandId, idempotency, RequestId, type Idempotency } from "./idempotency.ts";
 import { READ_ONLY, rejection, withRequestId, type BoundTool } from "./shared.ts";
-import { sessionTool, text } from "./session.ts";
+import { sessionTool, text, withheld } from "./session.ts";
 import { originsTool } from "./origins.ts";
 
 const Scope = Schema.Literals(["session", "workspace", "host"]).annotate({
@@ -45,14 +45,7 @@ const answer = (caller: SessionId, next: string) => (outcome: HistoryOutcome) =>
           "Call sessions to find its id, or leave session out to use your own."
         )
       ),
-    Withheld: ({ reference, review }) =>
-      Effect.fail(
-        rejection(
-          "E-SWEEP-INDEPENDENT",
-          `"${reference}" is not yours to read while ${review}'s paired Sweeps run: each pair sweeps without the others' work`,
-          `Leave session out to read your own history; the rest opens when ${review} settles.`
-        )
-      ),
+    Withheld: ({ reference, review }) => Effect.fail(withheld(reference, review)),
     Ambiguous: ({ reference, candidates }) =>
       Effect.fail(
         rejection(

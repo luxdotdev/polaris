@@ -1,5 +1,5 @@
 /**
- * Wire schemas for `POST /api/feedback/v1` (ADR 0145, ENG-1674):
+ * Wire schemas for `POST /api/feedback/v1` (ADR 0148, ENG-1674):
  * Request body, accepted response, wire error bodies, and typed Effect errors.
  * Never carries an Installation ID.
  */
@@ -70,7 +70,7 @@ export const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 
 export type Sha256Hex = typeof Sha256Hex.Type;
 
-/** Feedback message text: 1..4000 characters, never whitespace-only (ADR 0145). */
+/** Feedback message text: 1..4000 characters, never whitespace-only (ADR 0148). */
 export const FeedbackText = Schema.String.check(
   Schema.isMinLength(FEEDBACK_TEXT_MIN_LENGTH),
   Schema.isMaxLength(FEEDBACK_TEXT_MAX_LENGTH),
@@ -86,7 +86,7 @@ export const AccountStatementJwt = Schema.String.check(
 
 export type AccountStatementJwt = typeof AccountStatementJwt.Type;
 
-/** Anonymous sender: carries zero identity fields (ADR 0145). */
+/** Anonymous sender: carries zero identity fields (ADR 0148). */
 export const FeedbackSenderAnonymous = Schema.Struct({
   kind: Schema.Literal("anonymous"),
 });
@@ -136,7 +136,7 @@ export const FeedbackView = Schema.Literals(FEEDBACK_VIEWS);
 export type FeedbackView = typeof FeedbackView.Type;
 
 /**
- * Always-sent context fields shown in the dialog's "What's sent" disclosure (ADR 0145):
+ * Always-sent context fields shown in the dialog's "What's sent" disclosure (ADR 0148):
  * Version, Channel, platform (client, OS, arch), Performance Class and current view.
  */
 export const FeedbackContext = Schema.Struct({
@@ -172,7 +172,7 @@ export const DiagnosticsBundleRef = Schema.Struct({
 
 export type DiagnosticsBundleRef = typeof DiagnosticsBundleRef.Type;
 
-/** Scrubbed diagnostics payload stored as JSON in R2 for 30 days (ADR 0145). */
+/** Scrubbed diagnostics payload stored as JSON in R2 for 30 days (ADR 0148). */
 export const DiagnosticsBundle = Schema.Struct({
   schemaVersion: Schema.Literal(FEEDBACK_SCHEMA_VERSION),
   logTail: Schema.Array(Schema.String.check(Schema.isMaxLength(2_000))).check(
@@ -186,7 +186,7 @@ export const DiagnosticsBundle = Schema.Struct({
 export type DiagnosticsBundle = typeof DiagnosticsBundle.Type;
 
 /**
- * Request body of `POST /api/feedback/v1` (ADR 0145).
+ * Request body of `POST /api/feedback/v1` (ADR 0148).
  * Never carries an Installation ID.
  */
 export const FeedbackRequest = Schema.Struct({

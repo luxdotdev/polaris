@@ -101,17 +101,17 @@ const mount = (capabilities: ReadonlyArray<Capability>) => {
   );
 
   const hook = renderHook(
-    () =>
+    (props: { readonly turns: ReadonlyArray<ReviewTurn> }) =>
       useReviewTraces({
         hostKey: "local",
         sessionId: FIXTURE_SESSION,
         host: store.getState().hosts[0],
-        turns: TURNS,
-        pending: TURNS,
+        turns: props.turns,
+        pending: props.turns,
         pick: PICK_12,
         views: [],
       }),
-    { wrapper }
+    { wrapper, initialProps: { turns: TURNS } }
   );
 
   return { ...hook, compares, navigation };
@@ -122,6 +122,15 @@ describe("Review's route timings", () => {
     const { result, compares } = mount(Capability.literals.filter((c) => c !== "traces.compare"));
 
     expect(compares).toEqual([]);
+    expect(result.current).toBeNull();
+  });
+
+  test("an answer for a pick that no longer has anything to compare is dropped, not left 'comparing'", async () => {
+    const { result, rerender } = mount(Capability.literals);
+
+    await waitFor(() => expect(result.current?.answer.status).toBe("ready"));
+    // The picked Turn is gone from the session's Turns: nothing is asked, so nothing loads.
+    rerender({ turns: TURNS.slice(0, 2) });
     expect(result.current).toBeNull();
   });
 

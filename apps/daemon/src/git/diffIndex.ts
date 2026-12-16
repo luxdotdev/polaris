@@ -3,6 +3,7 @@
  * counts, found in one pass over the bytes without decoding hunk bodies.
  */
 import { DiffFile, type DiffFileStatus } from "@polaris/protocol";
+import { unquotePath } from "./quotePath.ts";
 
 const NEWLINE = 0x0a;
 
@@ -12,49 +13,26 @@ const MINUS = 0x2d;
 
 const decoder = new TextDecoder();
 
-const ESCAPES = new Map([
-  ["n", "\n"],
-  ["t", "\t"],
-  ['"', '"'],
-  ["\\", "\\"],
-]);
+const stripPrefix = (path: string): string => path.replace(/^[ab]\//, "");
 
-/** Undo git's C-style quoting of a path (`"a\tb"`), including octal-escaped UTF-8 bytes. */
-export const unquotePath = (raw: string): string => {
-  if (!raw.startsWith('"') || !raw.endsWith('"')) return raw;
-  const bytes: Array<number> = [];
-  const body = raw.slice(1, -1);
-
-  for (let i = 0; i < body.length; i++) {
-    const char = body[i]!;
-
-    if (char !== "\\") {
-      bytes.push(...new TextEncoder().encode(char));
-      continue;
-    }
-
-    const octal = /^[0-7]{3}/.exec(body.slice(i + 1));
-
-    if (octal === null) {
-      const next = body[i + 1] ?? "";
-      bytes.push(...new TextEncoder().encode(ESCAPES.get(next) ?? next));
-      i += 1;
-    } else {
-      bytes.push(Number.parseInt(octal[0], 8));
-      i += 3;
-    }
+/** The index of the `"` closing a C-quoted name that opens at 0, skipping escaped characters. */
+const closingQuote = (text: string): number => {
+  for (let at = 1; at < text.length; at++) {
+    if (text[at] === "\\") at += 1;
+    else if (text[at] === '"') return at;
   }
 
-  return decoder.decode(new Uint8Array(bytes));
+  return text.length - 1;
 };
 
-const stripPrefix = (path: string): string => path.replace(/^[ab]\//, "");
+/** git ends a `---`/`+++` name holding a space with a TAB; a real trailing TAB would be quoted. */
+const withoutTrailingTab = (value: string) => (value.endsWith("\t") ? value.slice(0, -1) : value);
 
 /** `diff --git a/x b/x`: only unambiguous when both halves name the same path. */
 const pathFromDiffLine = (line: string): string => {
   const rest = line.slice("diff --git ".length);
 
-  if (rest.startsWith('"')) return stripPrefix(unquotePath(rest.slice(0, rest.indexOf('" ') + 1)));
+  if (rest.startsWith('"')) return stripPrefix(unquotePath(rest.slice(0, closingQuote(rest) + 1)));
   const half = (rest.length - 1) / 2;
 
   return stripPrefix(rest.slice(0, half));
@@ -97,7 +75,9 @@ const HEADERS: ReadonlyArray<readonly [string, (file: Building, value: string) =
   [
     "+++ ",
     (file, value) => {
-      if (value !== "/dev/null") file.path = stripPrefix(unquotePath(value));
+      const name = withoutTrailingTab(value);
+
+      if (name !== "/dev/null") file.path = stripPrefix(unquotePath(name));
     },
   ],
 ];

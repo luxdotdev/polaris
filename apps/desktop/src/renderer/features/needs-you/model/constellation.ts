@@ -32,12 +32,11 @@ export const PRIORITY = [
   "setup",
   "stale",
   "worker-context",
-  "lead-context",
 ] as const;
 
 export type ItemKind = (typeof PRIORITY)[number];
 
-/** A worker's or the Lead's context at or past this share asks for a fresh start or a handover. */
+/** A worker's context at or past this share asks for a fresh start. */
 export const CONTEXT_LIMIT = 0.85;
 
 export interface ConstellationItem {
@@ -177,19 +176,8 @@ const leadItems = (
   groupKey: string
 ): Array<ConstellationItem> => {
   const base = { hostKey, entry: lead, taskId: null };
-  const items = requestItems(base, `${groupKey}\u0000lead`, true);
-  const context = contextShare(lead);
 
-  if (lead !== null && context !== null && context >= CONTEXT_LIMIT)
-    items.push({
-      ...base,
-      key: `${groupKey}\u0000lead-context`,
-      kind: "lead-context",
-      since: lead.session.updatedAt,
-      context,
-    });
-
-  return items;
+  return requestItems(base, `${groupKey}\u0000lead`, true);
 };
 
 /**

@@ -138,7 +138,8 @@ const mount = (model: SessionModel) => {
     const picker = useSubagentPicker(
       uiKey(hostKey, sessionId),
       subagentRoster(current.turns),
-      "claude"
+      "claude",
+      null
     );
 
     return (
@@ -258,7 +259,7 @@ test("background subagents from earlier Turns count the same in the composer and
 
   const rows = render(
     <TooltipProvider>
-      <Waiting waiting={waiting} harness="claude" onOpenSubagent={() => undefined} />
+      <Waiting waiting={waiting} harness="claude" away={null} onOpenSubagent={() => undefined} />
     </TooltipProvider>
   );
 

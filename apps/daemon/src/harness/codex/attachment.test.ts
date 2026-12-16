@@ -149,7 +149,7 @@ describe("Constellation attachment", () => {
       );
       expect(JSON.stringify(options)).not.toContain("Fixture ID: M-016");
       expect(server.requests("initialize")[0]?.params).toMatchObject({
-        capabilities: { experimentalApi: scenario.memory && scenario.resumeCursor === undefined },
+        capabilities: { experimentalApi: true },
       });
       const starts = server.requests("turn/start").map(({ params }) => params);
       expect(starts).toHaveLength(scenario.retry ? 3 : 2);

@@ -5,32 +5,36 @@
  */
 import type { AsideEntry, HarnessKind } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { SendButton } from "../composer/ControlRow.tsx";
 import { haptics } from "../motion/index.ts";
-import { InstrumentSheet, SheetHeader, StatusFooter } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, StatusFooter } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { harnessName } from "../thread/labels.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
-import type { AsideState } from "./controller.ts";
-import { Exchange } from "./Exchange.tsx";
+import { Exchange, Pending } from "./Exchange.tsx";
 import { type AsideView, clearedLine, failureLine, fieldPlaceholder } from "./model.ts";
+import { type AsideSheetView, SheetBody, SheetNotice } from "./sheetView.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface AsideSheetProps {
   readonly open: boolean;
   readonly view: AsideView;
-  readonly state: AsideState;
+  /** What the sheet shows, from `asideSheetOf`. */
+  readonly sheet: AsideSheetView;
+  readonly draft: string;
+  /** Earlier is open. */
+  readonly earlierShown: boolean;
   readonly sessionHarness: HarnessKind;
   readonly host: string;
-  /** The Host is reconnecting: nothing can be asked, stopped or cleared. */
-  readonly away: boolean;
+  /** The actual Connection State while an ask, stop or clear cannot reach the Host. */
+  readonly awayLabel: string | null;
   readonly onType: (text: string) => void;
   readonly onAsk: () => void;
   readonly onStop: (entry: AsideEntry) => void;
   readonly onClear: () => void;
   readonly onBringIn: (entry: AsideEntry) => void;
+  readonly onEarlier: () => void;
   readonly onClose: () => void;
 }
 
@@ -63,44 +67,43 @@ const Chip = ({
 /** What the foot says over the field: the Host away, or why the last call failed. */
 const Notice = ({ props }: { readonly props: AsideSheetProps }) => {
   const styles = useStyles();
-  const { failure } = props.state;
-  let text: string | null = failure === null ? null : failureLine(failure, props.host);
 
-  if (props.away) text = `Reconnecting to ${props.host}…`;
-
-  return text === null ? null : (
-    <Text
-      maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-      style={props.away ? styles.away : styles.failed}
-      accessibilityLiveRegion="polite"
-    >
-      {text}
-    </Text>
-  );
+  return SheetNotice.$match(props.sheet.notice, {
+    None: () => null,
+    Away: () => (
+      <Text
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+        style={styles.away}
+        accessibilityLiveRegion="polite"
+      >
+        {props.awayLabel}
+      </Text>
+    ),
+    Failed: ({ failure }) => (
+      <Text
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+        style={styles.failed}
+        accessibilityLiveRegion="polite"
+      >
+        {failureLine(failure, props.host)}
+      </Text>
+    ),
+  });
 };
 
-const Foot = ({
-  props,
-  earlierShown,
-  onEarlier,
-}: {
-  readonly props: AsideSheetProps;
-  readonly earlierShown: boolean;
-  readonly onEarlier: () => void;
-}) => {
+const Foot = ({ props }: { readonly props: AsideSheetProps }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const { view, state, away } = props;
-  const answering = view.answering;
-  const editable = !away && answering === null && !state.asking;
-  const ready = editable && state.draft.trim() !== "";
-  const hasOpen = view.open !== null && view.open.entries.length > 0;
+  const { view, sheet } = props;
+  const answering = sheet.stop;
 
   const press = () => {
+    if (!sheet.pressable) return;
+
     if (answering !== null) {
       haptics.stop();
       props.onStop(answering);
-    } else if (ready) {
+    } else {
       haptics.send();
       props.onAsk();
     }
@@ -109,27 +112,33 @@ const Foot = ({
   return (
     <View style={styles.foot}>
       <Notice props={props} />
-      {view.earlier.length === 0 && !hasOpen ? null : (
+      {view.earlier.length === 0 && sheet.clear === null ? null : (
         <View style={styles.chips}>
           {view.earlier.length === 0 ? null : (
             <Chip
-              label={earlierShown ? "Hide earlier" : `Earlier · ${view.earlier.length}`}
-              onPress={onEarlier}
+              label={props.earlierShown ? "Hide earlier" : `Earlier · ${view.earlier.length}`}
+              onPress={props.onEarlier}
             />
           )}
-          {hasOpen ? <Chip label="Clear aside" disabled={away} onPress={props.onClear} /> : null}
+          {sheet.clear === null ? null : (
+            <Chip label="Clear aside" disabled={sheet.clear.disabled} onPress={props.onClear} />
+          )}
         </View>
       )}
       <View style={styles.field}>
         <TextInput
           accessibilityLabel="Ask in the aside"
-          editable={editable}
+          editable={sheet.editable}
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
           style={styles.input}
-          value={state.draft}
+          value={props.draft}
           onChangeText={props.onType}
-          placeholder={fieldPlaceholder({ away, answering: answering !== null, open: hasOpen })}
-          placeholderTextColor={colours.textFaint}
+          placeholder={fieldPlaceholder({
+            away: props.awayLabel !== null,
+            answering: answering !== null,
+            open: sheet.clear !== null,
+          })}
+          placeholderTextColor={colours.textSubtle}
           multiline
           submitBehavior="submit"
           returnKeyType="send"
@@ -137,7 +146,7 @@ const Foot = ({
         />
         <SendButton
           stop={answering !== null}
-          disabled={away || (answering === null && !ready)}
+          disabled={!sheet.pressable}
           label="Ask"
           onPress={press}
         />
@@ -152,7 +161,7 @@ const Earlier = ({ props }: { readonly props: AsideSheetProps }) => {
 
   return props.view.earlier.map((aside) => (
     <View key={aside.id} style={styles.earlier}>
-      <SectionHeader color={colours.textFaint} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+      <SectionHeader color={colours.textSubtle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         {clearedLine(aside)}
       </SectionHeader>
       {aside.entries.map((entry) => (
@@ -169,39 +178,39 @@ const Earlier = ({ props }: { readonly props: AsideSheetProps }) => {
 
 export const AsideSheet = (props: AsideSheetProps) => {
   const styles = useStyles();
-  const [earlierShown, setEarlierShown] = useState(false);
-  const entries = props.view.open?.entries ?? [];
 
   return (
-    <InstrumentSheet open={props.open} onClose={props.onClose} detents={["medium", "large"]}>
+    <FormSheet open={props.open} onClose={props.onClose} detents={["medium", "large"]}>
       <SheetHeader
         title="Aside"
         subtitle={`Not sent to ${harnessName(props.sessionHarness)}`}
         onClose={props.onClose}
       />
-      {earlierShown ? <Earlier props={props} /> : null}
-      {entries.length === 0 ? (
-        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.empty}>
-          Ask without interrupting the current turn. Bring an answer in when you need it.
-        </Text>
-      ) : (
-        entries.map((entry) => (
-          <Exchange
-            key={entry.id}
-            entry={entry}
-            sessionHarness={props.sessionHarness}
-            onBringIn={props.onBringIn}
-          />
-        ))
-      )}
+      {props.earlierShown ? <Earlier props={props} /> : null}
+      {SheetBody.$match(props.sheet.body, {
+        Hint: () => (
+          <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.empty}>
+            Ask without interrupting the current turn. Bring an answer in when you need it.
+          </Text>
+        ),
+        Exchanges: ({ entries, pending }) => (
+          <>
+            {entries.map((entry) => (
+              <Exchange
+                key={entry.id}
+                entry={entry}
+                sessionHarness={props.sessionHarness}
+                onBringIn={props.onBringIn}
+              />
+            ))}
+            {pending === null ? null : <Pending question={pending} />}
+          </>
+        ),
+      })}
       <StatusFooter>
-        <Foot
-          props={props}
-          earlierShown={earlierShown}
-          onEarlier={() => setEarlierShown((shown) => !shown)}
-        />
+        <Foot props={props} />
       </StatusFooter>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -213,7 +222,6 @@ const useStyles = themedStyles((colours) => ({
     marginBottom: 4,
     borderBottomWidth: 1,
     borderBottomColor: colours.hairline,
-    opacity: 0.75,
   },
   foot: { flex: 1, gap: 10 },
   away: { ...mobileType.footnote, color: colours.textSubtle },

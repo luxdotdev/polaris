@@ -46,8 +46,12 @@ const fakeLink = () => {
     },
   };
 
-  const connect = (epoch: number, items: ReadonlyArray<HostStreamItem>) => {
-    const stream = () => Stream.concat(Stream.fromIterable(items), Stream.never);
+  const connect = (epoch: number, items: ReadonlyArray<HostStreamItem>, refusal?: Error) => {
+    const stream = () =>
+      refusal === undefined
+        ? Stream.concat(Stream.fromIterable(items), Stream.never)
+        : Stream.fail(refusal);
+
     // SAFETY: the feed subscribes as a Stream (AsQueue false), which is what this returns.
     const feedOnly = { subscribeHost: stream as DaemonClient["subscribeHost"] };
     // SAFETY: the host feed calls only subscribeHost; nothing else on the client is touched.
@@ -96,4 +100,22 @@ test("a Host that is offline when Home opens is followed once it connects", asyn
 
   expect(followed.seen).toBe(true);
   expect([...followed.state.sessions.keys()]).toEqual(["s1"]);
+});
+
+test("a Daemon that refuses the feed is said in its own words, not the Cause around them", async () => {
+  const { link, connect } = fakeLink();
+  let latest: FollowedHost | null = null;
+
+  const stop = followHost(link, (followed) => {
+    latest = followed;
+  });
+
+  connect(1, [], new Error("this device isn't granted Home on this host"));
+  await until(() => latest?.error != null);
+  stop();
+
+  expect(latest).toMatchObject({
+    seen: false,
+    error: "this device isn't granted Home on this host",
+  });
 });

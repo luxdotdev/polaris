@@ -1,7 +1,10 @@
 /**
  * The Profile's states before it has a flame chart (DESIGN.md, Traces → Profile; Paper P3):
- * recording, reading over skeleton rows that hold the layout, and failed with its cause and fix.
+ * recording, reading over skeleton rows that hold the layout, the Host away, and failed with its
+ * cause and fix.
  */
+import type { ConnectionState } from "@polaris/protocol";
+import { Match } from "effect";
 import type { ReactNode } from "react";
 
 const Centered = ({
@@ -114,3 +117,39 @@ export const Reading = ({
     </div>
   </div>
 );
+
+/** What the Host's own Connection State promises: only Reconnecting comes back by itself. */
+const awayCopy = (host: string, state: Exclude<ConnectionState, "connected">) =>
+  Match.value(state).pipe(
+    Match.when("reconnecting", () => ({
+      title: `Reconnecting to ${host}…`,
+      fact: "The profile is read once it reconnects.",
+    })),
+    Match.when("offline", () => ({
+      title: `${host} is offline`,
+      fact: "Polaris keeps trying; the profile is read once its daemon answers.",
+    })),
+    Match.when("needs-attention", () => ({
+      title: `${host} needs attention`,
+      fact: "Settings → Hosts says what happened; the profile is read once it’s connected.",
+    })),
+    Match.exhaustive
+  );
+
+/** A read that waits for the Host: nothing failed, so no failed glyph. */
+export const Away = ({
+  host,
+  state,
+}: {
+  readonly host: string;
+  readonly state: Exclude<ConnectionState, "connected">;
+}) => {
+  const { title, fact } = awayCopy(host, state);
+
+  return (
+    <Centered testId="profile-away">
+      <p className="text-text-default text-[13px] leading-[18px]">{title}</p>
+      <p className="text-caption text-text-subtle">{fact}</p>
+    </Centered>
+  );
+};

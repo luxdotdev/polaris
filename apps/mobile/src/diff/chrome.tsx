@@ -2,6 +2,7 @@
  * The full-screen diff's chrome (Paper MX-Q, MX-R): the back button, the file's name and counts,
  * the hunk stepper, the per-file progress bar, page dots, and the pager pill between files.
  */
+import { Decoration } from "../theme/Decoration.tsx";
 import type { Severity } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, View } from "react-native";
@@ -145,13 +146,10 @@ export const Progress = ({
   return (
     <View style={styles.progress}>
       {files.map((file, i) => (
-        <View
+        <Decoration
+          alpha={i === index ? 1 : 0.2}
           key={file.diff.name}
-          style={[
-            styles.segment,
-            { flexGrow: Math.max(1, file.added + file.removed) },
-            i === index ? null : styles.unlit,
-          ]}
+          style={[styles.segment, { flexGrow: Math.max(1, file.added + file.removed) }]}
         />
       ))}
     </View>
@@ -164,7 +162,11 @@ export const Dots = ({ index, count }: { readonly index: number; readonly count:
   return (
     <View style={styles.dots}>
       {dotWindow(index, count).map((i) => (
-        <View key={i} style={[styles.dot, i === index ? styles.dotOn : styles.unlit]} />
+        <Decoration
+          alpha={i === index ? 1 : 0.2}
+          key={i}
+          style={[styles.dot, i === index ? styles.dotOn : null]}
+        />
       ))}
     </View>
   );
@@ -297,7 +299,6 @@ const useStyles = themedStyles((colours) => ({
   },
   progress: { flexDirection: "row", gap: 4, paddingHorizontal: 16, paddingBottom: 10 },
   segment: { flexBasis: 0, height: 3, borderRadius: 2, backgroundColor: colours.textStrong },
-  unlit: { opacity: 0.2 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colours.textStrong },
   dotOn: { width: 14 },
@@ -342,5 +343,5 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     backgroundColor: colours.panel,
   },
-  kicker: { ...kicker, color: colours.textFaint },
+  kicker: { ...kicker, color: colours.textSubtle },
 }));

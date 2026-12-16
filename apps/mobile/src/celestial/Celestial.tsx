@@ -71,6 +71,8 @@ export interface CelestialProps {
   /** Drawn in its Harness's hue (the Death Star in grey); an unknown or unhued Harness is neutral. */
   readonly harness: HarnessKind;
   readonly dormant?: boolean;
+  /** The Host is away; only the art dims, never the row. */
+  readonly stale?: boolean;
 }
 
 export const Celestial = memo(function Celestial({
@@ -79,11 +81,13 @@ export const Celestial = memo(function Celestial({
   working = false,
   harness,
   dormant = false,
+  stale = false,
 }: CelestialProps) {
   const { colours } = useTheme();
   const reduced = useReducedMotion();
   const { value } = useSyncExternalStore(clock.subscribe, clock.snapshot);
-  const moving = working && !reduced;
+  const moving = working && !reduced && !stale;
+  const alpha = (dormant ? DORMANT_OPACITY : 1) * (stale ? 0.55 : 1);
 
   useEffect(() => {
     clock.setReduceMotion(reduced);
@@ -107,7 +111,7 @@ export const Celestial = memo(function Celestial({
         width: size,
         height: size,
         overflow: "hidden",
-        opacity: dormant ? DORMANT_OPACITY : 1,
+        opacity: alpha,
         pointerEvents: "none",
       }}
     >

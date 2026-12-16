@@ -8,6 +8,20 @@ import { polaris } from "../bridge.ts";
 
 const cache = new Map<string, Promise<Result<ConstellationStatsView>>>();
 
+/** The request's Result; a throw or a rejection is a failure too, so it is asked again. */
+const request = async (
+  hostKey: string,
+  constellationId: ConstellationId
+): Promise<Result<ConstellationStatsView>> => {
+  try {
+    return await polaris().request("constellation.stats", { hostKey, constellationId });
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+
+    return { ok: false, error: { code: "Unknown", message } };
+  }
+};
+
 /** The Stats of a graph at a revision, from its Lead's Host; a failure is asked again next time. */
 export const askStats = (
   hostKey: string,
@@ -19,13 +33,11 @@ export const askStats = (
 
   if (known !== undefined) return known;
 
-  const asked = polaris()
-    .request("constellation.stats", { hostKey, constellationId })
-    .then((result) => {
-      if (!result.ok) cache.delete(key);
+  const asked = request(hostKey, constellationId).then((result) => {
+    if (!result.ok) cache.delete(key);
 
-      return result;
-    });
+    return result;
+  });
 
   cache.set(key, asked);
 

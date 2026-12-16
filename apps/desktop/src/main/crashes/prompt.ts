@@ -1,5 +1,5 @@
 /**
- * The crash prompt (ADR 0145, ENG-1674): offers Feedback for a crash at most once per Crash
+ * The crash prompt (ADR 0148, ENG-1674): offers Feedback for a crash at most once per Crash
  * Signature per Host per week, never after "Don't ask about crashes". Both persist in one file.
  */
 import { join } from "node:path";

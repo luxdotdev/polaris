@@ -2,8 +2,9 @@
  * A Review that can't open yet (ENG-582): quiet wells while the session loads, else the states
  * pattern (MX-AV) naming the Host, Reconnecting or Offline, or why the Turn can't be found.
  */
+import { Decoration } from "../../theme/Decoration.tsx";
 import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { type StateAction, StatePanel } from "../../states/StatePanel.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { BackButton } from "../ReviewView/Back.tsx";
@@ -30,7 +31,7 @@ const Panel = ({ gate, onRetry }: { readonly gate: Closed; readonly onRetry: () 
         accessibilityLabel="Loading the review"
       >
         {[1, 0.6, 0.3].map((opacity) => (
-          <View key={opacity} style={[styles.ghost, { opacity }]} />
+          <Decoration key={opacity} alpha={opacity} style={styles.ghost} />
         ))}
       </View>
     );
@@ -65,15 +66,15 @@ export const ReviewGateScreen = ({
   readonly onRetry: () => void;
 }) => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
 
+  // Every edge, the loading wells too: nothing sits at the bottom to keep clear of it instead.
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
+    <PaneSafeArea style={styles.screen}>
       <View style={styles.header}>
         {onBack === undefined ? null : <BackButton onPress={onBack} />}
       </View>
       <Panel gate={gate} onRetry={onRetry} />
-    </View>
+    </PaneSafeArea>
   );
 };
 

@@ -6,7 +6,8 @@ import type { SessionId } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { useEffect, useRef } from "react";
 import { polaris } from "../bridge.ts";
-import { applyBrowserEvents } from "./state.ts";
+import { stepBar, tabsSeen } from "./bar.ts";
+import { applyBrowserEvents, browserUi } from "./state.ts";
 
 export const browserKey = (hostKey: string, sessionId: string) => `${hostKey}\u0000${sessionId}`;
 
@@ -28,6 +29,8 @@ export const useBrowserFeed = (
       {
         items: (events) => {
           applyBrowserEvents(key, events);
+          // The toolbar hears each fold as it lands, before the pane renders it.
+          stepBar({ hostKey, sessionId }, tabsSeen(browserUi(key).tabs));
 
           if (events.some((e) => Predicate.isTagged(e, "Opened") && e.byAgent))
             agentOpened.current();

@@ -1,0 +1,20 @@
+{
+  "name": "@polaris/view-state",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts"
+  },
+  "dependencies": {
+    "@polaris/protocol": "workspace:*",
+    "effect": "4.0.0-rc.118",
+    "xstate": "6.0.0-alpha.61"
+  }
+}

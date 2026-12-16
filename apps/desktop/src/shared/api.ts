@@ -1,3 +1,4 @@
+import type { SaveCopyEvent, SaveCopyId } from "./saveCopyContract.ts";
 import type { SettingsView } from "./settingsView.ts";
 import type { InstallFlowView } from "./installFlowView.ts";
 
@@ -106,6 +107,7 @@ import type {
   VulnerabilitiesRequestOutputs,
   VulnerabilitiesSubscriptionItems,
 } from "./vulnerabilitiesContract.ts";
+import type { SchedulesRequestOutputs } from "./schedulesContract.ts";
 import type { GitHubRequestOutputs, GitHubSubscriptionItems } from "./githubContract.ts";
 import type { AccountsRequestOutputs, AccountsSubscriptionItems } from "./accountsContract.ts";
 import type { SharingRequestOutputs, SharingSubscriptionItems } from "./sharingContract.ts";
@@ -414,6 +416,7 @@ export interface RequestOutputs
     TelemetryRequestOutputs,
     MemoryRequestOutputs,
     VulnerabilitiesRequestOutputs,
+    SchedulesRequestOutputs,
     ExposureRequestOutputs,
     VoiceRequestOutputs,
     SessionRequestOutputs,
@@ -454,6 +457,10 @@ export interface RequestOutputs
   "shell.revealInFinder": null;
   "host.retryNow": null;
   dispatch: import("@polaris/protocol").DispatchAck;
+  /** Null means the save panel was cancelled and no transfer started. */
+  "files.saveCopy": SaveCopyId | null;
+  "files.cancelSaveCopy": void;
+  "files.revealSaved": void;
   "files.listDir": ReadonlyArray<FileEntry>;
   "files.stat": FileEntry;
   "images.read": {
@@ -614,6 +621,7 @@ export interface SubscriptionItems
   host: HostStreamItem;
   session: SessionStreamItem;
   terminal: TerminalItem;
+  "files.saveCopyEvents": SaveCopyEvent;
   "files.watch": ReadonlyArray<typeof FileChangeEvent.Type>;
   "files.watchFile": { readonly path: string; readonly version: FileVersionView | null };
   usage: UsageStreamItem;
@@ -682,7 +690,7 @@ export type AppEvent =
     }
   /** A command from the native menu (`shared/keymap.ts`); the renderer runs it. */
   | { readonly kind: "command"; readonly id: CommandId }
-  /** A crash to offer Feedback for (ADR 0145); main has already throttled it. */
+  /** A crash to offer Feedback for (ADR 0148); main has already throttled it. */
   | { readonly kind: "crash-prompt"; readonly prompt: import("./crashPrompt.ts").CrashPrompt }
   | { readonly kind: "appearance"; readonly appearance: Appearance }
   | { readonly kind: "updates"; readonly updates: AppUpdateView }

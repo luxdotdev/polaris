@@ -299,3 +299,45 @@ test.each([
     expect(screen.queryByTestId("requests-no-spans") !== null).toBe(noSpans);
   }
 );
+
+test("Send again on a failed Send disables while pending and ignores a second click (08-1)", async () => {
+  const sends: Array<SendInput> = [];
+  const resolvers: Array<() => void> = [];
+  const base = fixtureRequestsApi();
+
+  const api: RequestsApi = {
+    ...base,
+    send: (at, input) => {
+      sends.push(input);
+      const answer = base.send(at, input);
+
+      return new Promise((resolve) => {
+        resolvers.push(() => void answer.then(resolve));
+      });
+    },
+  };
+
+  const { status: _s, statusText: _t, responseBody: _b, ...rest } = AGENT_SEND_FIELDS;
+
+  const refused = new Send({
+    ...rest,
+    id: "send-refused-1",
+    requestRef: { file: "http/invoices.http", name: "Void invoice" },
+    outcome: "refused",
+    errorMessage: "ECONNREFUSED",
+  });
+
+  mount(refused, sendTracesApi(), api);
+  const button = screen.getByRole("button", { name: "Send again" });
+
+  act(() => void fireEvent.click(button));
+  expect(button.hasAttribute("disabled")).toBe(true);
+  act(() => void fireEvent.click(button));
+  expect(sends).toHaveLength(1);
+
+  await act(async () => {
+    for (const resolve of resolvers) resolve();
+    await Promise.resolve();
+  });
+  expect(button.hasAttribute("disabled")).toBe(false);
+});

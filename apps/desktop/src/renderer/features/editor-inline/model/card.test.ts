@@ -45,12 +45,13 @@ describe("patchProblem", () => {
 });
 
 describe("landed", () => {
-  test("a proposal for the buffer as sent", () => {
+  test("a proposal for the buffer as sent, at the version it was sent at", () => {
     expect(landed(running, patch, 4000, 3)).toEqual({
       kind: "proposed",
       request,
       patch,
       thoughtMs: 4000,
+      version: 3,
     });
   });
 
@@ -68,7 +69,7 @@ describe("landed", () => {
 
 describe("footer", () => {
   test("says what changed and how long it thought", () => {
-    expect(footerOf({ kind: "proposed", request, patch, thoughtMs: 4200 })).toEqual({
+    expect(footerOf({ kind: "proposed", request, patch, thoughtMs: 4200, version: 0 })).toEqual({
       changes: "1 change",
       added: 2,
       removed: 1,
@@ -83,6 +84,7 @@ describe("footer", () => {
         request,
         patch: { summary: "It retries", replacements: [] },
         thoughtMs: 1,
+        version: 0,
       })
     ).toBe(true);
   });

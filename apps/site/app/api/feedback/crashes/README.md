@@ -1,4 +1,4 @@
-# Daily Crash Signature cron (ENG-1674, ADR 0145)
+# Daily Crash Signature cron (ENG-1674, ADR 0148)
 
 `GET /api/feedback/crashes` runs once a day via Vercel Cron (`23 2 * * *` in `apps/site/vercel.json`) and reconciles a rolling 8-day UTC window (matching `@polaris/telemetry` live plausibility) of anonymous Diagnostics crash aggregates from Axiom (`telemetry-crashes`) with Linear `ENG` issues.
 

@@ -219,3 +219,117 @@ test("a Daemon without Requests says so instead of the view", () => {
     "Requests need a newer daemon on Mac Studio"
   );
 });
+
+test("pressing ⌘↵ twice before the first send answers only sends once (08-1)", async () => {
+  const { api, calls } = recorded();
+  const resolvers: Array<() => void> = [];
+
+  const delayed: RequestsApi = {
+    ...api,
+    send: (at, input) => {
+      const answer = api.send(at, input);
+
+      return new Promise((resolve) => {
+        resolvers.push(() => void answer.then(resolve));
+      });
+    },
+  };
+
+  const { commands } = mount(delayed);
+
+  await screen.findAllByTestId("requests-row");
+  act(() => void commands.run("requests.send"));
+  expect(commands.enabled("requests.send")).toBe(false);
+  act(() => void commands.run("requests.send"));
+
+  expect(calls.sends).toHaveLength(1);
+  await act(async () => {
+    for (const resolve of resolvers) resolve();
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("requests-send-pane").textContent).toContain("200 OK")
+  );
+  expect(commands.enabled("requests.send")).toBe(true);
+});
+
+test("a send in flight belongs to its Request and survives a remount (08-1)", async () => {
+  const { api } = recorded();
+  let finish: (() => void) | null = null;
+
+  const delayed: RequestsApi = {
+    ...api,
+    send: (at, input) => {
+      const answer = api.send(at, input);
+
+      return new Promise((resolve) => {
+        finish = () => void answer.then(resolve);
+      });
+    },
+  };
+
+  mount(delayed);
+  fireEvent.click(await waitFor(() => row("Void invoice")));
+  act(() => void fireEvent.click(screen.getByTestId("requests-send")));
+  expect(screen.getByTestId("requests-send").hasAttribute("disabled")).toBe(true);
+
+  // Remount: the pending send stays pending on Void invoice.
+  cleanup();
+  mount(delayed);
+  await screen.findAllByTestId("requests-row");
+  expect(screen.getByTestId("requests-send").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByTestId("requests-send").textContent).toContain("Sending");
+
+  // Switching to another Request shows its own state, not Void invoice's.
+  fireEvent.click(row("List overdue"));
+  expect(screen.getByTestId("requests-send").hasAttribute("disabled")).toBe(false);
+
+  await act(async () => {
+    finish?.();
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("requests-send-pane").textContent).not.toContain("200 OK");
+
+  // Returning to Void invoice shows its completed answer.
+  fireEvent.click(row("Void invoice"));
+  await waitFor(() =>
+    expect(screen.getByTestId("requests-send-pane").textContent).toContain("200 OK")
+  );
+});
+
+test("saving under a new name mid-send keeps the send: Send stays off, then shows its answer (08-1)", async () => {
+  const { api, calls } = recorded();
+  let finish: (() => void) | null = null;
+
+  const delayed: RequestsApi = {
+    ...api,
+    send: (at, input) => {
+      const answer = api.send(at, input);
+
+      return new Promise((resolve) => {
+        finish = () => void answer.then(resolve);
+      });
+    },
+  };
+
+  const { commands } = mount(delayed);
+
+  fireEvent.click(await waitFor(() => row("Mark paid")));
+  act(() => void commands.run("requests.send"));
+  fireEvent.change(screen.getByTestId("requests-name"), { target: { value: "Settle invoice" } });
+  await act(async () => void commands.run("requests.save"));
+  await waitFor(() => expect(row("Settle invoice")).toBeTruthy());
+
+  expect(commands.enabled("requests.send")).toBe(false);
+  act(() => void commands.run("requests.send"));
+  expect(calls.sends).toHaveLength(1);
+
+  await act(async () => {
+    finish?.();
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("requests-send-pane").textContent).toContain("200 OK")
+  );
+  expect(commands.enabled("requests.send")).toBe(true);
+});

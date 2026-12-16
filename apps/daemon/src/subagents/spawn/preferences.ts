@@ -15,7 +15,7 @@ export const SubagentHarnesses = setting(Schema.Record(Schema.String, HarnessKin
 export const modelKey = (name: string) => name.trim().toLowerCase();
 
 const families = [
-  { family: "gpt", words: /\b(?:gpt|openai|sol|astra|daybreak)\b/ },
+  { family: "gpt", words: /\b(?:gpt|openai|sol|astra)\b/ },
   { family: "gemini", words: /\b(?:gemini|google|neon)\b/ },
   { family: "claude", words: /\b(?:claude|anthropic|opus|sonnet|haiku|fable|mythos)\b/ },
 ];

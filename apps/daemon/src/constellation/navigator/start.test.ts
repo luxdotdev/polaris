@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   ConstellationSettings,
+  HarnessSelection,
   ModelId,
   PlanOperation,
   SetConstellationStateAction,
@@ -31,6 +32,41 @@ import {
 } from "./navigator.testing.ts";
 
 describe("plan start with a Navigator", () => {
+  test.each([{ model: "daybreak-blue" }, { model: "gpt-6-sol", daybreak: true }])(
+    "a Claude Navigator infers Codex for $model",
+    async (choice) => {
+      await withStore(async (run, ran) => {
+        await run(
+          Effect.gen(function* () {
+            yield* seed;
+
+            const settings = ConstellationSettings.make({
+              navigator: true,
+              navigatorLead: new HarnessSelection(choice),
+            });
+
+            yield* (yield* Constellations).command(
+              user,
+              commandId("start"),
+              C.Plan.make({
+                constellationId: CID,
+                start: { name: "Importer", workspaceId: WS, leadSessionId: NAV, settings },
+                operations: [],
+              })
+            );
+            const model = yield* (yield* EventStore).model;
+            expect(model.sessions.get(LEAD)?.session).toMatchObject({
+              harness: "codex",
+              model: "gpt-6-sol",
+              daybreak: true,
+            });
+            expect(ran[0]).toMatchObject({ sessionId: LEAD, daybreak: true });
+          })
+        );
+      });
+    }
+  );
+
   test("the Daemon won't start a Constellation with a Polaris Subagent as Navigator", async () => {
     await withStore(async (run, ran) => {
       await run(

@@ -32,16 +32,16 @@ test("Turn off on one transcript's notice reaches every Host, one of them after 
         const reconnecting = yield* fakeTelemetryHost("reconnecting");
         const consent = createTelemetryConsent(memoryStorage());
         let connected: ReadonlyArray<SettingHost> = [thread.host, other.host];
-        let acted: Promise<void> = Promise.resolve();
+        let acted: Promise<boolean> = Promise.resolve(true);
 
-        const access = yield* Effect.promise(() => consent.read(connected));
+        const { access } = yield* Effect.promise(() => consent.read(connected));
 
         const setting = {
           access,
+          saving: false,
+          saveFailed: false,
           act: (action: TelemetryAction) => {
             acted = consent.act(connected, action);
-
-            return acted;
           },
           retry: () => undefined,
         };
@@ -54,7 +54,7 @@ test("Turn off on one transcript's notice reaches every Host, one of them after 
         press(tree, NOTICE_COPY.turnOff);
         yield* Effect.promise(() => acted);
         connected = [...connected, reconnecting.host];
-        const after = yield* Effect.promise(() => consent.read(connected));
+        const { access: after } = yield* Effect.promise(() => consent.read(connected));
 
         const rerendered = expand(
           createElement(TelemetryNoticeView, {

@@ -811,12 +811,10 @@ describe("attention", () => {
     ]);
   });
 
-  test("the Lead near its context limit is offered a handover", () => {
+  test("the Lead near its context limit does not need attention", () => {
     const facts = plainFacts({ lead: { harness: "claude", model: "opus", contextPercent: 88 } });
 
-    expect(attentionItems([], facts).map((i) => i.text)).toEqual([
-      "Lead at 88% context · hand over",
-    ]);
+    expect(attentionItems([], facts)).toEqual([]);
   });
 });
 

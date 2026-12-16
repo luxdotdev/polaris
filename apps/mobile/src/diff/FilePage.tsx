@@ -4,13 +4,23 @@
  */
 import type { RiskFinding } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FlatList, type ListRenderItem, Text, useWindowDimensions, View } from "react-native";
+import type { RefObject } from "react";
 import type { DiffFileInput } from "../review/diffRows.ts";
 import type { DiffPalette } from "../review/palette.ts";
 import { severityColour } from "../review/severity.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { rowAnchor } from "./anchor.ts";
 import { DiffFindingCard } from "./FindingCard.tsx";
 import { gutterWidth, SplitLine, UnifiedLine } from "./lines.tsx";
 import {
@@ -40,48 +50,62 @@ export interface FilePageProps {
 
 const keyOf = (row: ScreenRow) => row.key;
 
-/** The hunk header after (or before) the first row in view, if there is one. */
-export const nextHunk = (
-  starts: ReadonlyArray<number>,
-  top: number,
-  direction: 1 | -1
-): number | undefined =>
-  direction === 1 ? starts.find((s) => s > top) : [...starts].reverse().find((s) => s < top);
+/** Ties the page's row anchor to its list: rows first, so a restore never outlives its rows. */
+const useRowAnchor = (
+  list: RefObject<FlatList<ScreenRow> | null>,
+  rows: ReadonlyArray<ScreenRow>,
+  width: number
+) => {
+  const [anchor] = useState(() => rowAnchor(list));
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    anchor.rows(rows.length);
+  }, [anchor, rows]);
+
+  useLayoutEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+
+      return;
+    }
+
+    anchor.resize();
+  }, [anchor, width]);
+
+  useLayoutEffect(() => {
+    return anchor.dispose;
+  }, [anchor]);
+
+  return anchor;
+};
 
 export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FilePage(
   { file, findings, palette, layout, width, bottomInset, actions },
   ref
 ) {
   const styles = useStyles();
-  const { colours } = useTheme();
+  const { colours, scheme } = useTheme();
   const { fontScale } = useWindowDimensions();
   const list = useRef<FlatList<ScreenRow>>(null);
-  const top = useRef(0);
   const rows = useMemo(() => fileRows(file.diff, findings, layout), [file, findings, layout]);
   const starts = useMemo(() => hunkStarts(rows), [rows]);
   const gutter = gutterWidth(largestNumber(file.diff)) * Math.min(fontScale, 2);
+  const anchor = useRowAnchor(list, rows, width);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      step: (direction) => {
-        const index = nextHunk(starts, top.current, direction);
+  useImperativeHandle(ref, () => ({ step: (direction) => anchor.step(starts, direction) }), [
+    starts,
+    anchor,
+  ]);
 
-        if (index !== undefined) list.current?.scrollToIndex({ index, animated: true });
-      },
-    }),
-    [starts]
-  );
-
-  const onViewable = useRef(
+  const onViewable = useCallback(
     ({
       viewableItems,
     }: {
       viewableItems: ReadonlyArray<{ readonly index?: number | null | undefined }>;
-    }) => {
-      top.current = Math.min(...viewableItems.map((v) => v.index ?? 0), Number.MAX_SAFE_INTEGER);
-    }
-  ).current;
+    }) => anchor.seen(viewableItems.map((v) => v.index)),
+    [anchor]
+  );
 
   const render = useCallback<ListRenderItem<ScreenRow>>(
     ({ item }) => {
@@ -129,15 +153,12 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
           maxToRenderPerBatch={40}
           windowSize={9}
           onViewableItemsChanged={onViewable}
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
-            list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-            setTimeout(() => list.current?.scrollToIndex({ index, animated: true }), 50);
-          }}
+          onScrollToIndexFailed={anchor.failed}
           contentContainerStyle={{
             paddingTop: layout === "split" ? 0 : 8,
             paddingBottom: bottomInset,
           }}
-          indicatorStyle="white"
+          indicatorStyle={scheme === "light" ? "black" : "white"}
           ListEmptyComponent={
             <Text style={styles.empty} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
               {noLinesNote(file.diff)}
@@ -169,7 +190,7 @@ const useStyles = themedStyles((colours) => ({
     paddingHorizontal: 14,
     paddingTop: 4,
     paddingBottom: 8,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   empty: { ...mobileType.footnote, padding: 16, color: colours.textSubtle },
   sides: { flexDirection: "row", gap: 1, backgroundColor: colours.hairline },
@@ -180,7 +201,7 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 14,
     paddingVertical: 7,
     paddingHorizontal: 10,
-    color: colours.textFaint,
+    color: colours.textSubtle,
     backgroundColor: colours.panel,
   },
 }));

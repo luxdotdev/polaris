@@ -22,8 +22,8 @@ import { secureStoreKeychain } from "../accounts/keychain.ts";
 import { useRelay } from "../relay/RelayProvider.tsx";
 import type { HostTransport } from "../runtime/hostConnection.ts";
 import { useHostRegistry } from "../runtime/hosts.tsx";
-import type { InviteRow } from "./invites.ts";
-import { personName } from "./invites.ts";
+import { useInviteAnswers } from "./inviteAnswer.ts";
+import { type InviteRow, type InvitesAnswer, nextInvites, personName } from "./invites.ts";
 import { type AcceptedShare, relayUrlOf, sharedHostKey, sharedStore } from "./store.ts";
 
 export interface Shared {
@@ -32,6 +32,8 @@ export interface Shared {
   readonly accepted: ReadonlyArray<AcceptedShare>;
   /** Signed-in Accounts, which Invites and Shares come through. */
   readonly accounts: ReadonlyArray<AccountRecord>;
+  /** Changes as this iPhone answers an Invite, even before a server refresh. */
+  readonly inviteRevision: number;
   /** Unanswered Invites by Account id. */
   readonly invites: ReadonlyMap<string, ReadonlyArray<PendingInvite>>;
   /** Asks each Account's server for its Invites again (Home's pull to refresh). */
@@ -77,19 +79,17 @@ const relayTransport = (
   }),
 });
 
-/** Each signed-in Account's unanswered Invites; one whose server didn't answer has none. */
-const invitesOf = async (
+/** Each signed-in Account's unanswered Invites, or null where its server didn't answer. */
+const invitesOf = (
   accounts: ReadonlyArray<AccountRecord>,
   call: PolarisAccounts["call"]
-): Promise<ReadonlyMap<string, ReadonlyArray<PendingInvite>>> =>
-  new Map(
-    await Promise.all(
-      accounts.map(async (account) => {
-        const outcome = await call((a) => a.invites(account.id));
+): Promise<ReadonlyArray<InvitesAnswer>> =>
+  Promise.all(
+    accounts.map(async (account): Promise<InvitesAnswer> => {
+      const outcome = await call((a) => a.invites(account.id));
 
-        return [account.id, outcome.ok ? outcome.value : []] as const;
-      })
-    )
+      return [account.id, outcome.ok ? outcome.value : null];
+    })
   );
 
 /** One connection per owner's Host and Account, the first Share naming it giving its link. */
@@ -168,14 +168,16 @@ export const SharedProvider = ({ children }: { readonly children: ReactNode }) =
   }, [linked, signedIn, device, call, sharedHosts, addHost, removeHost]);
 
   const refresh = useCallback(async () => {
-    setInvites(await invitesOf(signedIn, call));
+    const answers = await invitesOf(signedIn, call);
+
+    setInvites((before) => nextInvites(before, answers));
   }, [signedIn, call]);
 
   useEffect(() => {
     let gone = false;
 
     void invitesOf(signedIn, call).then((found) => {
-      if (!gone) setInvites(found);
+      if (!gone) setInvites((before) => nextInvites(before, found));
     });
 
     return () => {
@@ -220,16 +222,30 @@ export const SharedProvider = ({ children }: { readonly children: ReactNode }) =
   const decline = useCallback(
     async (row: InviteRow) => {
       const outcome = await call((a) => a.decline(row.accountId, row.invite.inviteId));
+
+      if (!outcome.ok) return outcome.message;
       void refresh();
 
-      return outcome.ok ? null : outcome.message;
+      return null;
     },
     [call, refresh]
   );
 
+  // Both Home's search count and Shared with you read inviteRows before a refresh comes back.
+  const inviteRevision = useInviteAnswers();
+
   const value = useMemo<Shared>(
-    () => ({ loaded, accepted, accounts: signedIn, invites, refresh, accept, decline }),
-    [loaded, accepted, signedIn, invites, refresh, accept, decline]
+    () => ({
+      loaded,
+      accepted,
+      accounts: signedIn,
+      invites,
+      inviteRevision,
+      refresh,
+      accept,
+      decline,
+    }),
+    [loaded, accepted, signedIn, invites, inviteRevision, refresh, accept, decline]
   );
 
   return <SharedContext.Provider value={value}>{children}</SharedContext.Provider>;
@@ -241,6 +257,7 @@ const NOTHING: Shared = {
   accepted: [],
   accounts: [],
   invites: new Map(),
+  inviteRevision: 0,
   refresh: () => Promise.resolve(),
   accept: () => Promise.resolve({ failure: "Sharing isn't available here" }),
   decline: () => Promise.resolve(null),

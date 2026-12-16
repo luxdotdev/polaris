@@ -42,6 +42,7 @@ Extensions retain their existing Client-only settings write gate.
 | `sessions.idleCompaction.*` | `idle-compaction-settings.json` |
 | `sessions.suggestedReplies.*` | `suggested-replies.json` |
 | `sessions.startLimit` | Engine event log; user-only budget, default 5 |
+| `schedules.agentLimit`, `schedules.timeReader` | None (ADR 0145); the limit is user-only, default 10 |
 | `sessions.defaults`, `sessions.defaults.<harness>.model/effort/permissionMode` | Desktop `settings.json` |
 
 On first access, `index.ts` reads the old files once and atomically creates

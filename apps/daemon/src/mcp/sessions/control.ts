@@ -106,6 +106,7 @@ export const sessionStartCommand = (
     model: model === null ? null : ModelId.make(model),
     effort: input.effort === undefined ? selected.effort : input.effort,
     serviceTier: input.serviceTier ?? null,
+    ...Struct.pick(input, ["daybreak"]),
     prompt: input.prompt,
     attachments: input.attachments ?? [],
   });
@@ -165,7 +166,7 @@ export const sessionControl =
         () => import("../../constellation/sweeps/visibility.ts")
       );
 
-      const { sides, hidesSession } = pairingVisibility(model.constellations, caller);
+      const { sides, hidesSession } = pairingVisibility(model, caller);
       const reviews = sides.map((side) => side.review).join(", ");
 
       if (sides.length > 0 && (input.verb === "start" || hidesSession(input.sessionId)))

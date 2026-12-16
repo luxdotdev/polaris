@@ -38,7 +38,7 @@ export const ONE = SessionId.make("pair-one");
 
 export const TWO = SessionId.make("pair-two");
 
-export const CODEX_PAIR = { harness: "codex", model: "daybreak-blue" };
+export const CODEX_PAIR = { harness: "codex", model: "gpt-6-sol", daybreak: true };
 
 export const CLAUDE_PAIR = { harness: "claude", model: "claude-mythos-5-2" };
 

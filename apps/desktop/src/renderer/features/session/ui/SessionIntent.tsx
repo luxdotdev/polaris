@@ -16,11 +16,11 @@ import { emptyHostModel } from "../../../store/hostModel.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { isWindowsHost } from "../../../shell/hostPlatform.ts";
-import { useApp, useShellActions } from "../../../shell/hooks.ts";
+import { useApp, useConnection, useShellActions } from "../../../shell/hooks.ts";
 import { modelLabel, useHarnessModels } from "../../harness/index.ts";
 import { InTerminalBar } from "../../terminal/index.ts";
 import { send } from "../dispatch.ts";
-import { useHost, useSession, hasCapability } from "../hooks.ts";
+import { useHost, useHostAway, useSession, hasCapability } from "../hooks.ts";
 import { waitingFor } from "../model/background.ts";
 import { approvalSession } from "../model/polarisSubagent.ts";
 import { subagentRoster } from "../model/subagents.ts";
@@ -40,13 +40,15 @@ import {
 import { useLeadConstellation } from "../../constellation/hooks.ts";
 import { useOutbox } from "../outbox.ts";
 import { useSessionContinuity } from "../continuity.ts";
-import { useForkRequest } from "../forkRequest.ts";
+import { ForkAbility, forkAbilityOf, useForkRequest } from "../forkRequest.ts";
 import { holdOpenFrom, setTurnOpen, showTurnDiff, uiKey, useSessionUi } from "../state.ts";
 import { ForkDialog, type ForkTarget } from "./ForkDialog.tsx";
 import type { RowContext } from "./rows.tsx";
 import { SessionComposer } from "./SessionComposer.tsx";
 import { useShareEndedNotice, useSharedRole } from "../../sharing/index.ts";
 import { SessionHeader } from "./SessionHeader.tsx";
+import { IntentView, intentViewOf, placeholderText, slotNotice } from "./intentView.ts";
+import { isStarting, markStarting, settleStarting } from "../starting.ts";
 import { Transcript } from "./Transcript.tsx";
 import { useSessionChrome } from "../chrome.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
@@ -90,6 +92,37 @@ const forkFrom = (
 
 const forkAction = (canFork: boolean, start: (turnId: string) => void) => (canFork ? start : null);
 
+/**
+ * Whether the Host's current session list has this session (a shared Host's isn't ours to read);
+ * one this app just started is unknown, not gone, until the list folds it.
+ */
+const useListed = (hostKey: string, sessionId: SessionId): "yes" | "no" | "unknown" => {
+  const listed = useApp((s) => {
+    const model = s.hostModels[hostKey];
+
+    if (model === undefined || !model.synchronized || model.fromCache) return "unknown";
+
+    if (!s.hosts.some((h) => h.key === hostKey)) return "unknown";
+
+    if (model.sessions.has(sessionId)) return "yes";
+
+    return isStarting(hostKey, sessionId) ? "unknown" : "no";
+  });
+
+  useEffect(() => {
+    if (listed === "yes") settleStarting(hostKey, sessionId);
+  }, [listed, hostKey, sessionId]);
+
+  return listed;
+};
+
+/** Why there's no composer under the conversation. */
+const SlotNotice = ({ testId, view }: { readonly testId: string; readonly view: IntentView }) => (
+  <p className="px-panel text-caption text-text-subtle pb-3" data-testid={testId}>
+    {slotNotice(view)}
+  </p>
+);
+
 const Placeholder = ({ children }: { readonly children: string }) => (
   <section className="text-body text-text-subtle grid flex-1 place-items-center">
     {children}
@@ -98,8 +131,13 @@ const Placeholder = ({ children }: { readonly children: string }) => (
 
 export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const { selectSession } = useShellActions();
+
   // A Fork opens once it exists; the shell owns selection.
-  const onOpenSession = (id: SessionId) => selectSession({ hostKey, sessionId: id });
+  const onOpenSession = (id: SessionId) => {
+    markStarting(hostKey, id);
+    selectSession({ hostKey, sessionId: id });
+  };
+
   const model = useSession(hostKey, sessionId);
   const key = uiKey(hostKey, sessionId);
   const ui = useSessionUi(key);
@@ -110,6 +148,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const { where, branch } = useWhere(hostKey, model.session);
   const [forking, setForking] = useState<ForkTarget | null>(null);
   const chrome = useSessionChrome();
+  const connection = useConnection();
   const models = useHarnessModels(hostKey, model.session?.harness ?? "", model.session !== null);
   const { session } = model;
   const latestId = model.turns.at(-1)?.turn.id;
@@ -131,11 +170,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
         });
 
   const outbox = useOutbox({
+    connection,
     hostKey,
     uiKey: key,
     sessionId,
     model,
-    ready: mode?.kind === "send",
     canSteer: mode?.kind === "steer",
   });
 
@@ -148,9 +187,33 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     lastEnded: lastDone?.id ?? null,
   });
   const forkHarness = session !== null && isKnownHarness(session.harness) ? session.harness : null;
+  const { away } = useHostAway(hostKey);
+  const onHost = useListed(hostKey, sessionId);
 
-  const canFork =
-    forkHarness !== null && lastDone !== undefined && hasCapability(host, "session.fork");
+  const view = intentViewOf({
+    loaded: session !== null,
+    away,
+    listed: onHost,
+    host: host?.label ?? "this host",
+    harness: forkHarness,
+    rawHarness: session?.harness ?? "",
+    commenter,
+    ended,
+  });
+
+  const forkAbility = forkAbilityOf({
+    loaded: session !== null,
+    gone:
+      IntentView.$is("Away")(view) || IntentView.$is("Missing")(view)
+        ? placeholderText(view)
+        : null,
+    harness: forkHarness,
+    rawHarness: session?.harness ?? "",
+    finished: lastDone !== undefined,
+    capable: hasCapability(host, "session.fork"),
+  });
+
+  const canFork = ForkAbility.$is("Can")(forkAbility);
 
   const startFork = (turnId?: string): boolean => {
     const from = forkFrom(model.turns, turnId, lastDone);
@@ -163,16 +226,20 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
       harness: forkHarness,
       model: session.model,
       effort: session.effort,
+      serviceTier: session.serviceTier ?? null,
+      daybreak: session.daybreak === true,
     });
 
     return true;
   };
 
-  useForkRequest(key, () => canFork && startFork());
+  useForkRequest(key, forkAbility, () => void startFork());
   const lead = useLeadConstellation(hostKey, sessionId) !== null;
   const developerMode = useDeveloperModeOn();
+  const placeholder = placeholderText(view);
 
-  if (session === null) return <Placeholder>Loading the session…</Placeholder>;
+  if (session === null || placeholder !== null)
+    return <Placeholder>{placeholder ?? "Loading the session…"}</Placeholder>;
   const harness: Harness | null = forkHarness;
   const lastTurn = model.turns.at(-1)?.turn ?? null;
 
@@ -208,7 +275,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     onOpenSubagent: (id, at) =>
       openSubagent({ hostKey, workspaceId: session.workspaceId }, sessionId, id, at),
     onRespond: (request: ApprovalRequest, decision: ApprovalDecision) =>
-      void send(
+      send(
         hostKey,
         Commands.RespondToApproval({
           sessionId: approvalSession(request, sessionId),
@@ -292,28 +359,31 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
         <div className="px-panel empty:hidden">
           <SendComments hostKey={hostKey} sessionId={sessionId} />
         </div>
-        {ended === null ? null : (
-          <p className="px-panel text-caption text-text-subtle pb-3" data-testid="share-ended">
-            {ended}
-          </p>
-        )}
-        {harness === null || commenter || ended !== null ? null : (
-          <div className="px-panel pb-gap empty:hidden">
-            <TelemetryNotice />
-          </div>
-        )}
-        {harness === null || commenter || ended !== null ? null : (
-          <SessionComposer
-            hostKey={hostKey}
-            uiKey={key}
-            harness={harness}
-            session={session}
-            model={model}
-            branch={branch}
-            onOpenSession={onOpenSession}
-            outbox={outbox}
-          />
-        )}
+        {IntentView.$match(view, {
+          Loading: () => null,
+          Away: () => null,
+          Missing: () => null,
+          CommentsOnly: () => null,
+          ShareEnded: () => <SlotNotice testId="share-ended" view={view} />,
+          UnknownHarness: () => <SlotNotice testId="composer-notice" view={view} />,
+          Composer: ({ harness: running }) => (
+            <>
+              <div className="px-panel pb-gap empty:hidden">
+                <TelemetryNotice />
+              </div>
+              <SessionComposer
+                hostKey={hostKey}
+                uiKey={key}
+                harness={running}
+                session={session}
+                model={model}
+                branch={branch}
+                onOpenSession={onOpenSession}
+                outbox={outbox}
+              />
+            </>
+          ),
+        })}
         <ForkDialog
           hostKey={hostKey}
           target={forking}

@@ -3,8 +3,8 @@
  * JSON document (ENG-222) whose `answer` is Markdown; its findings reach the summary on
  * their own. Prose outside the document is shown only when there is no document.
  */
-import { type FencedBlock, fencedBlocks } from "@polaris/protocol";
-import { Option, Schema } from "effect";
+import { type FencedBlock, fencedBlocks, type SessionState } from "@polaris/protocol";
+import { Match, Option, Schema } from "effect";
 
 const Reply = Schema.fromJsonString(
   Schema.Struct({ answer: Schema.optional(Schema.NullOr(Schema.String)) })
@@ -69,4 +69,34 @@ export const answerOf = (turn: TurnSnapshot | null): Answer => {
     text:
       turn.status === "interrupted" ? "The reviewer was stopped." : "The reviewer couldn’t answer.",
   };
+};
+
+/** Shown when the Reviewer's session is loaded and at rest, yet holds no such Turn. */
+export const MISSING_ANSWER = "Couldn’t find the reviewer’s answer in its session.";
+
+/** Whether the asked Turn may still reach the feed: the session is starting, mid-Turn or paused. */
+export const turnMayArrive = (state: SessionState): boolean =>
+  Match.value(state).pipe(
+    Match.withReturnType<boolean>(),
+    Match.whenOr("starting", "working", "needs-you", "in-terminal", () => true),
+    Match.whenOr("idle", "dormant", "failed", "limited", "archived", () => false),
+    Match.exhaustive
+  );
+
+export interface AskedInput {
+  /** The asked Turn, once the feed holds it. */
+  readonly turn: TurnSnapshot | null;
+  /** The session's feed has caught up with the Host. */
+  readonly synchronized: boolean;
+  /** Null until the session itself is known. */
+  readonly state: SessionState | null;
+}
+
+/** The answer to a sent ask: missing only once a caught-up session can no longer produce it. */
+export const askedAnswerOf = ({ turn, synchronized, state }: AskedInput): Answer => {
+  if (turn !== null) return answerOf(turn);
+
+  const settled = synchronized && state !== null && !turnMayArrive(state);
+
+  return settled ? { kind: "failed", text: MISSING_ANSWER } : answerOf(null);
 };

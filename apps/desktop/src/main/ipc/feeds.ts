@@ -1,3 +1,4 @@
+import { SaveCopies } from "../saveCopy/index.ts";
 /**
  * The live feeds behind `window.polaris.subscribe`. Host and session feeds are
  * `@polaris/client`'s resumable feeds, so every window shares one upstream
@@ -117,6 +118,7 @@ const openers: Openers = {
     onHost(hostKey, (connection) => connection.subscribeSession(sessionId, { turnLimit })),
   terminal: ({ hostKey, terminalId }) =>
     onLive(hostKey, (session) => attachTerminal(session, terminalId)),
+  "files.saveCopyEvents": () => Stream.unwrap(SaveCopies.useSync((copies) => copies.events)),
   "files.watch": ({ hostKey, root }) =>
     onLive(hostKey, (session) => session.client["files.watch"]({ root })),
   "files.watchFile": ({ hostKey, path }) =>

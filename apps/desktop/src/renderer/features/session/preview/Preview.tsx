@@ -58,6 +58,7 @@ import {
 import { fanOut } from "./fanOutScene.ts";
 import { didntStop, stopping } from "./stoppingScene.ts";
 import { suggestedReply } from "./suggestedReplyScene.ts";
+import { scheduled, scheduleGrant, withSchedules } from "./scheduledScene.ts";
 import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
@@ -77,6 +78,7 @@ import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
 import { todosAntigravity, todosLong } from "./todosScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
+import { mountSchedulePreview, scheduleSceneOf } from "../../schedule/preview/scene.tsx";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
 import { dataWrite, dataWriteFeed, dataWriteSchemaDiff, dataWriteWorst } from "./dataWriteScene.ts";
@@ -85,7 +87,13 @@ import { background, waitingSidebar } from "./background.ts";
 import { MODELS, PATCH } from "./fixtureData.ts";
 import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
-import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
+import {
+  daybreakFolder,
+  daybreakState,
+  isSecurityScene,
+  SECURITY_SCENES,
+  securityModels,
+} from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
 import { isUsage, LIMITS, LOW_USAGE_SCENES, lowUsageLimits, usageLimits } from "./usageScene.ts";
 import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
@@ -220,6 +228,8 @@ const SCENES = {
   stopping,
   "didnt-stop": didntStop,
   "suggested-reply": suggestedReply,
+  scheduled,
+  "schedule-grant": scheduleGrant,
   background,
   order,
   polaris: polarisTools,
@@ -261,6 +271,8 @@ const SCENE_NAMES = [
   "stopping",
   "didnt-stop",
   "suggested-reply",
+  "scheduled",
+  "schedule-grant",
   "background",
   "order",
   "polaris",
@@ -618,6 +630,8 @@ const modelScene = (scene: Scene): Scene => {
 
   if (scene === "security") return "markdown";
 
+  if (daybreakFolder(scene) !== null) return "failed";
+
   if (isSharingScene(scene)) return "shared";
 
   if (isSteerRecallScene(scene)) return "steer";
@@ -659,7 +673,7 @@ const sceneState = (
         hidden: false,
         registeredAt: workspace.registeredAt,
       })
-    : workspace;
+    : (daybreakFolder(scene) ?? workspace);
 
   const base = stateFor(
     scene.startsWith("new-docs") ? [] : models,
@@ -669,6 +683,10 @@ const sceneState = (
   );
 
   const shown = models[SCENE_NAMES.indexOf(modelScene(scene))];
+
+  if (scene === "scheduled") return withSchedules(base, HOST);
+
+  if (daybreakFolder(scene) !== null) return daybreakState(scene, base, shown?.session?.id);
 
   return scene === "shared-teammate" && shown !== undefined
     ? teammateState(base, shown, host)
@@ -703,7 +721,7 @@ const openDocsPreview = (navigation: Navigation, scene: Scene) => {
  * Mounts the real shell on fixtures, with the scene's session (or the new-session page)
  * selected. Returns the density setter, for View → Density to reach the fixture store.
  */
-export const mountPreview = (root: HTMLElement, hash: string) => {
+const mountSessionPreview = (root: HTMLElement, hash: string) => {
   const scene = sceneOf(hash);
   const worst = WORST_SCENES.find((name) => name === scene);
 
@@ -807,6 +825,13 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   createRoot(root).render(<App value={{ connection, navigation, commands }} />);
 
   return connection.setDensity;
+};
+
+/** The New schedule page's scenes (features/schedule/preview), else the session view's. */
+export const mountPreview = (root: HTMLElement, hash: string) => {
+  const schedule = scheduleSceneOf(hash);
+
+  return schedule === null ? mountSessionPreview(root, hash) : mountSchedulePreview(root, schedule);
 };
 
 /** The break-UI scenes (worstScene.ts): the selected Workspace's first session, or its page. */

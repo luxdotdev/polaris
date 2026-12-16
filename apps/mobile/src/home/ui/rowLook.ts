@@ -6,13 +6,16 @@ import type { SessionState } from "@polaris/protocol";
 import { Match } from "effect";
 import { harnessColour } from "../../celestial/tones.ts";
 import type { MobileColours } from "../../theme/index.ts";
-import type { SessionRow } from "../model/home.ts";
+import { awayLabel } from "../model/away.ts";
+import { type SessionRow, whereLine } from "../model/home.ts";
 import { approvalDetail, askLine, hasUnreviewedTurns, quickQuestion } from "../model/lines.ts";
 
 /** `default` is a done row's state word: text-default, not a signal. */
 export type MetaTone = "needs-you" | "failed" | "default";
 
 export interface MetaLine {
+  /** A stale row's Host and Connection State, said first so truncation keeps it; null while Connected. */
+  readonly away: string | null;
   /** The state word in its colour ("Wants to run a command", "Failed"); null for a plain line. */
   readonly lead: { readonly text: string; readonly tone: MetaTone } | null;
   /** The rest, subtle, joined with " · ". */
@@ -36,7 +39,7 @@ const turnWord = (row: SessionRow): string | null => {
     : null;
 };
 
-const needsYouLine = (row: SessionRow, host: string | null): MetaLine => {
+const needsYouLine = (row: SessionRow, host: string | null): LiveLine => {
   const { approval } = row;
 
   if (approval === null)
@@ -55,10 +58,28 @@ const needsYouLine = (row: SessionRow, host: string | null): MetaLine => {
   };
 };
 
-const plain = (rest: string): MetaLine => ({ lead: null, rest });
+const plain = (rest: string): LiveLine => ({ lead: null, rest });
 
-/** The line under a row's title; `withHost` adds the Host when there are several. */
+/**
+ * The line under a row's title; `withHost` adds the Host when there are several. A stale row leads
+ * with its Host's state and names the Host there only.
+ */
 export const metaLine = (row: SessionRow, withHost: boolean): MetaLine => {
+  const away = awayLabel(row.connection, withHost ? row.hostName : null);
+
+  return { away, ...liveMetaLine(row, withHost && away === null) };
+};
+
+/** The needs you card's second line: "Codex · mac-studio · polaris", or the away state first, the Host once. */
+export const cardWhere = (row: SessionRow): string => {
+  const away = awayLabel(row.connection, row.hostName);
+
+  return away === null ? whereLine(row) : join(away, whereLine(row, false));
+};
+
+type LiveLine = Omit<MetaLine, "away">;
+
+const liveMetaLine = (row: SessionRow, withHost: boolean): LiveLine => {
   const { session } = row;
   const host = withHost ? row.hostName : null;
   const turn = turnWord(row);

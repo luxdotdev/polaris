@@ -109,5 +109,5 @@ test("a Client's log Span is redacted by the store on ingest", () =>
     const detail = await Effect.runPromise(f.store.get(SELF_CHECKOUT, page.traces[0]!.id));
 
     expect(detail.spans[0]?.name).toBe("polaris.log");
-    expect(detail.spans[0]?.attributes["log.message"]).toBe("[redacted]");
+    expect(detail.spans[0]?.attributes["log.message"]).toBe("retry with [redacted]");
   }));

@@ -1,38 +1,25 @@
 /**
  * The session's outbox (`model/outbox.ts`) at work: sends steers and queued
  * follow-ups, settles them as the feed shows them landing, and retries or
- * returns them to the draft. Run once per open session (the Intent column).
+ * returns them to the draft. The view holds the session's runner (`outboxRunner.ts`), which sends.
  */
 import type { SessionId } from "@polaris/protocol";
 import { useEffect } from "react";
-import { Commands, newCommandId } from "../../commands.ts";
 import type { SessionModel } from "../../store/sessionModel.ts";
-import { dispatch, refusalText } from "./dispatch.ts";
-import { queuedCommand } from "./model/intent.ts";
-import {
-  nextQueued,
-  queuedOutgoing,
-  settleOutbox,
-  steerOutgoing,
-  type Outgoing,
-} from "./model/outbox.ts";
-import {
-  dropOutgoing,
-  patchOutgoing,
-  patchSessionUi,
-  type StagedAttachment,
-  useSessionUi,
-} from "./state.ts";
+import { queuedOutgoing, settleOutbox, steerOutgoing } from "./model/outbox.ts";
+import { deliver, type Outbound } from "./outboxDeliver.ts";
+import { holdOutbox, kickOutbox, type OutboxConnection, sendSteer } from "./outboxRunner.ts";
+import { patchOutgoing, patchSessionUi, type StagedAttachment, useSessionUi } from "./state.ts";
 
-export type Outbound = Outgoing<StagedAttachment>;
+export { deliver, type Outbound };
 
 export interface OutboxInput {
+  /** The runner sends from the store and holds the feed open after the view goes (`outboxRunner.ts`). */
+  readonly connection: OutboxConnection;
   readonly hostKey: string;
   readonly uiKey: string;
   readonly sessionId: SessionId;
   readonly model: SessionModel;
-  /** The session takes a new Turn now (the composer would send). */
-  readonly ready: boolean;
   /** A Turn is in flight and can be steered. */
   readonly canSteer: boolean;
 }
@@ -51,37 +38,7 @@ export interface OutboxActions {
   readonly edit: (id: string) => void;
 }
 
-/** A steer's fields; `attachments` only when it carries some, so older Daemons decode it. */
-const steerFields = (sessionId: SessionId, entry: Outbound) =>
-  entry.attachments.length === 0
-    ? { sessionId, text: entry.text }
-    : { sessionId, text: entry.text, attachments: entry.attachments.map((a) => a.id) };
-
 const append = (draft: string, text: string) => (draft.trim() === "" ? text : `${draft}\n${text}`);
-
-/** Dispatch an entry's command; it goes `sent`, or `failed` with the Daemon's reason. */
-export const deliver = (hostKey: string, uiKey: string, entry: Outbound, sessionId: SessionId) => {
-  const command =
-    entry.kind === "steer"
-      ? Commands.Steer(steerFields(sessionId, entry))
-      : queuedCommand(sessionId, {
-          text: entry.text,
-          attachments: entry.attachments.map((a) => a.id),
-          shell: entry.shell === true,
-        });
-
-  if (command === null) return dropOutgoing(uiKey, entry.id);
-  // A steer keeps its commandId: ↑ names it to take the steer back (`RecallSteer`).
-  const commandId = newCommandId();
-
-  if (entry.kind === "steer") patchOutgoing(uiKey, entry.id, () => ({ commandId }));
-
-  void dispatch(hostKey, command, commandId).then((sent) =>
-    patchOutgoing(uiKey, entry.id, () =>
-      sent.ok ? { status: "sent" } : { status: "failed", error: refusalText(sent.error) }
-    )
-  );
-};
 
 /** Drops what landed and fails steers whose Turn ended, as the feed changes. */
 export const useSettle = (
@@ -95,42 +52,31 @@ export const useSettle = (
     if (next !== outbox) patchSessionUi(uiKey, () => ({ outbox: next }));
   }, [uiKey, turns, outbox]);
 
-/** Sends the first waiting follow-up once the session takes a Turn again. */
-const useSendQueued = (
-  input: OutboxInput,
-  outbox: ReadonlyArray<Outbound>,
-  held: string | null
-) => {
-  const { hostKey, uiKey, sessionId, ready, model } = input;
-  const turnCount = model.turns.length;
-
-  useEffect(() => {
-    const next = ready ? nextQueued(outbox, held) : null;
-
-    if (next === null) return;
-    const sending: Outbound = { ...next, status: "sending", baseline: turnCount, error: null };
-    patchOutgoing(uiKey, next.id, () => sending);
-    deliver(hostKey, uiKey, sending, sessionId);
-  }, [ready, outbox, held, hostKey, uiKey, sessionId, turnCount]);
-};
-
 export const useOutbox = (input: OutboxInput): OutboxActions => {
-  const { hostKey, uiKey, sessionId, model, canSteer } = input;
+  const { connection, hostKey, uiKey, sessionId, model, canSteer } = input;
   const { outbox, recall } = useSessionUi(uiKey);
   const live = model.turns.at(-1);
 
-  useSettle(uiKey, model.turns, outbox);
-  useSendQueued(input, outbox, recall?.kind === "outbox" ? recall.id : null);
+  useEffect(() => {
+    return holdOutbox(connection, hostKey, uiKey, sessionId);
+  }, [connection, hostKey, uiKey, sessionId]);
+  // A follow-up queued, retried or released from the composer may go now.
+  useEffect(() => {
+    kickOutbox(connection, hostKey, uiKey, sessionId);
+  }, [connection, hostKey, uiKey, sessionId, outbox, recall]);
 
   const add = (entry: Outbound) =>
     patchSessionUi(uiKey, (ui) => ({ outbox: [...ui.outbox, entry] }));
 
   const steer = (text: string, attachments: ReadonlyArray<StagedAttachment> = []) => {
     if (live === undefined) return;
-    const entry = steerOutgoing(model.turns, live.turn.id, text, attachments);
-
-    add(entry);
-    deliver(hostKey, uiKey, entry, sessionId);
+    sendSteer(
+      connection,
+      hostKey,
+      uiKey,
+      sessionId,
+      steerOutgoing(model.turns, live.turn.id, text, attachments)
+    );
   };
 
   const retry = (id: string) => {
@@ -141,8 +87,7 @@ export const useOutbox = (input: OutboxInput): OutboxActions => {
     if (entry.kind === "steer" && canSteer && live !== undefined) {
       const again = steerOutgoing(model.turns, live.turn.id, entry.text, entry.attachments);
 
-      patchOutgoing(uiKey, entry.id, () => ({ ...again, id: entry.id }));
-      deliver(hostKey, uiKey, { ...again, id: entry.id }, sessionId);
+      sendSteer(connection, hostKey, uiKey, sessionId, { ...again, id: entry.id });
 
       return;
     }

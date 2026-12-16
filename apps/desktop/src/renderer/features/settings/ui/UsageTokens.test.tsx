@@ -2,6 +2,7 @@ import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { type Bucket, usageSummary } from "../model/usage.ts";
+import { ScopeQuery } from "./usageQueries.ts";
 import { TokensCard } from "./UsageTokens.tsx";
 
 const NOW = Date.parse("2026-09-30T15:00:00Z");
@@ -30,6 +31,7 @@ const summary = usageSummary({
 const card = () =>
   render(
     <TokensCard
+      query={ScopeQuery.Answered({ waiting: 0, failed: 0 })}
       summary={summary}
       now={NOW}
       hostCount={1}

@@ -75,6 +75,9 @@ describe("several questions", () => {
   });
 
   test("a single question keeps the composer's plain answer", () => {
-    expect(typedStep(ask(["Own", "Host"]), null, "Mine")).toBeNull();
+    expect(typedStep(ask(["Own", "Host"]), null, "Mine")).toMatchObject({
+      kind: "send",
+      decision: { text: "Mine" },
+    });
   });
 });

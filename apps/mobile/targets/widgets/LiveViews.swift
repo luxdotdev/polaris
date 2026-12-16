@@ -137,7 +137,8 @@ struct LiveHorizon: View {
         colors: [palette.hillSky.color, .clear], startPoint: .bottom, endPoint: .top)
       Ridge(steps: Self.back, base: 16).fill(palette.hillFar.color)
       Ridge(steps: Self.front, base: 34).fill(palette.hillNear.color)
-      ForEach(Array(Self.stars.enumerated()), id: \.offset) { _, star in
+      // Dawn's sky has no stars, as the app's horizon in Light.
+      ForEach(Array((palette == .light ? [] : Self.stars).enumerated()), id: \.offset) { _, star in
         Rectangle().fill(palette.starlight.color.opacity(star.2)).frame(width: 1.5, height: 1.5)
           .offset(x: star.0, y: star.1)
       }

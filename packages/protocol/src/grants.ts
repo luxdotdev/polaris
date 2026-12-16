@@ -220,6 +220,7 @@ export const RPC_GRANTS = {
   "prediction.server": "client",
   "files.listDir": "client",
   "files.stat": "client",
+  "files.archive": "client",
   "files.read": "client",
   "files.readVersioned": "client",
   "files.searchPaths": "client",
@@ -372,6 +373,7 @@ export const RPC_GRANTS = {
   "vulnerabilities.reopen": "client",
   "vulnerabilities.merge": "client",
   "vulnerabilities.import": "client",
+  "vulnerabilities.books": "client",
   "requests.watch": "client",
   "requests.save": "client",
   "requests.send": "client",
@@ -390,6 +392,14 @@ export const RPC_GRANTS = {
   "shares.watchPresence": "read",
   "shares.mute": "client",
   "account.refreshStatement": "open",
+  "schedules.create": "client",
+  "schedules.change": "client",
+  "schedules.pause": "client",
+  "schedules.resume": "client",
+  "schedules.cancel": "client",
+  "schedules.runNow": "client",
+  "schedules.list": "client",
+  "schedules.readTime": "client",
 } as const satisfies Record<DaemonRpcTag, RpcAccess>;
 
 const commandAccess = (tag: string): CommandAccess =>

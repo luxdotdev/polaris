@@ -5,6 +5,7 @@
 import { decodePairingString } from "@polaris/protocol";
 import { CopyButton, SettingsButton, SettingsWell } from "@polaris/ui";
 import { Option } from "effect";
+import { sensitive } from "../../../../shared/inspectionView.ts";
 import type { Paired } from "../useExtensions.ts";
 import { QrCode } from "./QrCode.tsx";
 
@@ -28,7 +29,9 @@ export const Reveal = ({
 
   return (
     <SettingsWell rows={false} className="p-panel flex-row gap-5" data-testid="pairing-reveal">
-      <QrCode text={paired.pairingString} size={172} />
+      <div className="shrink-0" {...sensitive}>
+        <QrCode text={paired.pairingString} size={172} />
+      </div>
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h3 className="text-body text-text-default font-medium">
@@ -43,6 +46,7 @@ export const Reveal = ({
           <span
             className="text-caption text-text-default min-w-0 flex-1 truncate font-mono"
             data-testid="pairing-string"
+            {...sensitive}
           >
             {paired.pairingString}
           </span>

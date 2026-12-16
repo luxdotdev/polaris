@@ -96,12 +96,24 @@
     ]
   },
   "vulnerability-vs-risk-finding": {
-    "hash": "8aaede037fb03744",
+    "hash": "b3322202117a5032",
     "questions": [
       "why is a security flaw separate from a review warning?",
       "can I record a bug without making a change?",
       "do security issues survive after a review ends?",
       "why does a warning link to an existing vulnerability?"
+    ]
+  },
+  "book-removed-book-and-leads-dismissal": {
+    "hash": "0fceb723e7a104c5",
+    "questions": [
+      "what is a book in the vulnerabilities view",
+      "where do security issues from a deleted worktree go",
+      "worktree marked removed or replaced in vulnerabilities",
+      "difference between a dismissal by me and by the lead",
+      "which checkout does a vulnerability belong to",
+      "auto dismissed security issue, who did it",
+      "recreated a worktree at the same path, why is it separate"
     ]
   },
   "sweep-vs-paired-sweeps-vs-scan": {
@@ -155,12 +167,13 @@
     ]
   },
   "gated-model": {
-    "hash": "5f2585306874f8dd",
+    "hash": "c76b8c5c3e4d0f7b",
     "questions": [
-      "why can I not start a session with Daybreak Blue?",
+      "why can I not turn on Daybreak for my session?",
       "does Mythos need special account access?",
       "will Polaris silently use a different model if access is missing?",
-      "why was switching to a security model refused?"
+      "why was switching to a security model refused?",
+      "is Daybreak a model or a setting?"
     ]
   },
   "command-palette-vs-jump-menu": {

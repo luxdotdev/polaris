@@ -13,6 +13,9 @@ import { age } from "../model/format.ts";
 import type { ConstellationRow, SessionRow as Row } from "../model/home.ts";
 import { type ConstellationProgress, progressLine, sevenSegments } from "../model/taskBar.ts";
 import { type RowMenu, titleOf } from "./NeedsYouCard.tsx";
+import { SwipeRow } from "./SwipeRow.tsx";
+import { swipeActions } from "./swipe.ts";
+import { awayLabel } from "../model/away.ts";
 import { celestialLook, harnessHue, type MetaTone, metaLine } from "./rowLook.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
@@ -60,12 +63,10 @@ const WorkingWash = ({ color }: { readonly color: string }) => (
 const Well = ({
   onOpen,
   menu,
-  stale,
   children,
 }: {
   readonly onOpen: () => void;
   readonly menu: RowMenu | undefined;
-  readonly stale: boolean;
   readonly children: ReactNode;
 }) => {
   const styles = useStyles();
@@ -74,11 +75,7 @@ const Well = ({
     <Pressable
       accessibilityRole="button"
       onPress={onOpen}
-      style={({ pressed }) => [
-        styles.well,
-        pressed ? styles.pressed : null,
-        stale ? styles.stale : null,
-      ]}
+      style={({ pressed }) => [styles.well, pressed ? styles.pressed : null]}
     >
       {children}
     </Pressable>
@@ -136,12 +133,13 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
   const look = celestialLook(row.session.state);
   const line = metaLine(row, withHost);
 
-  return (
-    <Well onOpen={onOpen} menu={menu} stale={row.stale}>
+  const well = (
+    <Well onOpen={onOpen} menu={menu}>
       {look.working ? <WorkingWash color={harnessHue(colours, row.session.harness)} /> : null}
       <View style={styles.inner}>
         <View style={styles.mark}>
           <Celestial
+            stale={row.stale}
             body={sessionCelestial(row.session.celestial)}
             harness={row.session.harness}
             size={24}
@@ -152,6 +150,8 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
         <View style={styles.text}>
           <Top title={titleOf(row.session.title)} since={row.since} now={now} />
           <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.meta} numberOfLines={1}>
+            {line.away}
+            {line.away !== null && (line.lead !== null || line.rest !== "") ? " · " : null}
             {line.lead === null ? null : (
               <Text
                 maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -166,6 +166,14 @@ export const SessionRow = ({ row, now, withHost, onOpen, menu }: SessionRowProps
         </View>
       </View>
     </Well>
+  );
+
+  return menu === undefined ? (
+    well
+  ) : (
+    <SwipeRow actions={swipeActions(menu.menu)} onAction={menu.onAction}>
+      {well}
+    </SwipeRow>
   );
 };
 
@@ -213,12 +221,14 @@ export const ConstellationListRow = ({
 }) => {
   const styles = useStyles();
   const harness = row.lead?.harness ?? "";
+  const away = awayLabel(row.connection, null);
 
   return (
-    <Well onOpen={onOpen} menu={menu} stale={row.stale}>
+    <Well onOpen={onOpen} menu={menu}>
       <View style={styles.inner}>
         <View style={styles.mark}>
           <Celestial
+            stale={row.stale}
             body={leadStar(row.lead?.celestial)}
             harness={harness}
             size={24}
@@ -234,6 +244,7 @@ export const ConstellationListRow = ({
               style={[styles.meta, styles.progressLabel]}
               numberOfLines={1}
             >
+              {away === null ? "" : `${away} · `}
               {progressLine(progress, row.lead?.state)}
             </Text>
           </View>
@@ -255,7 +266,6 @@ const useStyles = themedStyles((colours) => ({
     overflow: "hidden",
   },
   pressed: { backgroundColor: colours.raised, transform: [{ scale: 0.985 }] },
-  stale: { opacity: 0.55 },
   inner: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   mark: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   text: { flex: 1, minWidth: 0, gap: 2 },

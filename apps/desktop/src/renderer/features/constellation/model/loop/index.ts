@@ -7,6 +7,9 @@ export {
   clampRound,
   conditionParts,
   type ChipPart,
+  type LeadDismissedList,
+  type LeadDismissedView,
+  leadDismissedOf,
   type LoopAction,
   type LoopReadingView,
   type LoopView,
@@ -14,3 +17,5 @@ export {
   type Pip,
   readingView,
 } from "./view.ts";
+
+export { type EndConfirm, LoopLines, loopLinesOf, stopOf } from "./lines.ts";

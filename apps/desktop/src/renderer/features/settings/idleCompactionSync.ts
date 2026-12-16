@@ -7,23 +7,25 @@ import { useEffect } from "react";
 import type { IdleCompactionPref } from "../../../shared/contract.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
+import { hostPublisher } from "./hostPublisher.ts";
 import { useSettings } from "./store.ts";
-
-/** What was last written per Host and connection, so a re-render doesn't write again. */
-const written = new Map<string, string>();
 
 const sameSetting = (host: IdleCompactionPref, user: IdleCompactionPref) =>
   host.enabled === user.enabled && host.minTokens === user.minTokens;
 
-const syncHost = async (key: string, hostKey: string, user: IdleCompactionPref) => {
+const syncHost = async (hostKey: string, user: IdleCompactionPref): Promise<boolean> => {
   const current = await polaris().request("sessions.idleCompaction", { hostKey });
 
-  if (current.ok && sameSetting(current.value, user)) return;
+  if (current.ok && sameSetting(current.value, user)) return true;
   const set = await polaris().request("sessions.setIdleCompaction", { hostKey, settings: user });
 
-  // Tried again on the next change or connection.
-  if (!set.ok) written.delete(key);
+  return set.ok;
 };
+
+const publisher = hostPublisher(syncHost);
+
+/** Forgets what was written, so a test starts from no Host. */
+export const resetIdleCompactionSync = publisher.reset;
 
 /** Mounted once in the app; idle unless the user's setting or the connected Hosts change. */
 export const IdleCompactionPublisher = () => {
@@ -34,17 +36,12 @@ export const IdleCompactionPublisher = () => {
 
   useEffect(() => {
     if (!loaded) return;
-    const wanted = JSON.stringify(user);
 
     for (const host of hosts) {
       if (host.status.state !== "connected") continue;
 
       if (!host.status.capabilities.includes("sessions.idle-compaction")) continue;
-      const key = `${host.key}\u0000${host.status.epoch}`;
-
-      if (written.get(key) === wanted) continue;
-      written.set(key, wanted);
-      void syncHost(key, host.key, user);
+      publisher.publish(host.key, host.status.epoch, user);
     }
   }, [hosts, user, loaded]);
 

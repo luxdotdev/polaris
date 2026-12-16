@@ -172,7 +172,7 @@ export const StatusFooter = ({ status, children, note, action }: StatusFooterPro
       {note === undefined ? null : (
         <Text
           maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-          style={[styles.status, styles.note, { color: colours.textFaint }]}
+          style={[styles.status, styles.note, { color: colours.textSubtle }]}
         >
           {note}
         </Text>

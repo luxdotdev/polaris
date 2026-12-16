@@ -1,0 +1,128 @@
+/**
+ * V-408 (ENG-1416): `sessionTools.transcript` and `read_worker` apply the same paired-Sweep rule
+ * as `read_history`, so a running pair never reads its sibling pair's Turns.
+ */
+import { expect, test } from "bun:test";
+import { ConstellationResult, DomainEvent, type SessionId, TurnItem } from "@polaris/protocol";
+import { Effect, Schema } from "effect";
+import { finish, send } from "../../constellation/delivery/testing.ts";
+import { ONE, sweepingEvents, TWO } from "../../constellation/sweeps/testing.ts";
+import { CID, LEAD, WS } from "../../engine/constellation.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { fixtureSession } from "../../vulnerabilities/service.testing.ts";
+import { McpBinding } from "../binding.ts";
+import { fakeCommands } from "../testing.ts";
+import { attachSessionTools, constellationTools } from "../tools/index.ts";
+import { HistoryOutcome, sessionTools } from "./index.ts";
+
+const SECRET = "CONFIDENTIAL SIBLING TURN: SQL injection in src/secret.ts";
+
+const readOne = { turns: 2, since: null };
+
+const json = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
+const run = <A, E>(effect: Effect.Effect<A, E, EventStore>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(EventStore.layerSqlite(":memory:"))));
+
+/** SR's two pairs sweeping, TWO with a Turn holding an unpublished finding. */
+const pairedWorld = Effect.gen(function* () {
+  const store = yield* EventStore;
+
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        ...[ONE, TWO, LEAD].map((id) =>
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(id, WS, "claude", null, { cwd: "/code", worktreeId: null }),
+          })
+        ),
+        ...sweepingEvents(),
+      ]),
+  });
+
+  yield* send(TWO, "Sweep apps/api");
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.map(store.model, (model) => [
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: TWO,
+          turnId: model.sessions.get(TWO)!.turns.at(-1)!.id,
+          item: TurnItem.cases.AssistantMessage.make({ id: "r1", text: SECRET, startedAt: null }),
+          subagentId: null,
+        }),
+      ]),
+  });
+  yield* finish(TWO);
+
+  return store;
+});
+
+test("sessionTools.transcript withholds a sibling pair's Turns as read_history does", () =>
+  run(
+    Effect.gen(function* () {
+      const store = yield* pairedWorld;
+      const tools = sessionTools(store);
+      const history = yield* tools.readHistory(ONE, { session: TWO, ...readOne });
+      const transcript = yield* tools.transcript(ONE, TWO, readOne);
+
+      expect(history).toEqual(HistoryOutcome.Withheld({ reference: TWO, review: "SR" }));
+      expect(transcript).toEqual(HistoryOutcome.Withheld({ reference: TWO, review: "SR" }));
+
+      // The Lead, no pair, still reads every pair while they sweep.
+      const lead = yield* tools.transcript(LEAD, TWO, readOne);
+
+      expect(HistoryOutcome.$is("Text")(lead) && lead.text).toContain(SECRET);
+    })
+  ));
+
+/** `read_worker { task }` as a Lead seated in `caller`, over the real session tools. */
+const readWorker = (store: EventStore["Service"], caller: SessionId, worker: SessionId) =>
+  Effect.gen(function* () {
+    const graph = (yield* store.model).constellations.get(CID)!.graph;
+    const attempt = graph.attempts.find((a) => a.sessionId === worker)!;
+
+    const commands = {
+      ...fakeCommands().commands,
+      status: () =>
+        Effect.succeed(
+          new ConstellationResult({
+            summary: "Status.",
+            next: "Wait.",
+            revision: graph.revision,
+            sequence: null,
+            constellation: graph,
+          })
+        ),
+      resolve: () => Effect.succeed(attempt.id),
+    };
+
+    attachSessionTools(commands, sessionTools(store));
+
+    const binding = McpBinding.cases.Lead.make({ sessionId: caller, constellationId: CID });
+    const tool = constellationTools(binding, commands).find((t) => t.name === "read_worker")!;
+    const result = yield* Effect.promise(() => tool.call(json(JSON.stringify({ task: "SR-2" }))));
+
+    return { isError: result.isError === true, text: result.content[0]?.text ?? "" };
+  });
+
+test("read_worker answers a Lead that is also a running pair E-SWEEP-INDEPENDENT for its sibling", () =>
+  run(
+    Effect.gen(function* () {
+      const store = yield* pairedWorld;
+      const asPair = yield* readWorker(store, ONE, TWO);
+      const history = yield* sessionTools(store).readHistory(ONE, { session: TWO, ...readOne });
+
+      expect(asPair.isError).toBe(true);
+      expect(asPair.text).toStartWith("E-SWEEP-INDEPENDENT");
+      expect(asPair.text).toContain(`"${TWO}" is not yours to read while SR's paired Sweeps run`);
+      expect(asPair.text).not.toContain(SECRET);
+      expect(HistoryOutcome.$is("Withheld")(history)).toBe(true);
+
+      const asLead = yield* readWorker(store, LEAD, TWO);
+
+      expect(asLead.isError).toBe(false);
+      expect(asLead.text).toContain(SECRET);
+    })
+  ));

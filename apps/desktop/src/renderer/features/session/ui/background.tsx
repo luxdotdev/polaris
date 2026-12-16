@@ -17,6 +17,7 @@ import {
 import { type ReactElement, useState } from "react";
 import { type Waiting as WaitingOn, waitingLine } from "../model/background.ts";
 import { RosterKicker, SubagentRows } from "./subagentRow.tsx";
+import { useAway } from "./subagentLive.ts";
 
 /** Each task on its own line: its description, then its kind. */
 export const BackgroundTaskList = ({
@@ -64,6 +65,8 @@ const AVATAR = "flex w-6 shrink-0 justify-center";
 export interface WaitingProps {
   readonly waiting: WaitingOn;
   readonly harness: Harness | null;
+  /** Why the session's Host is away; null when connected. */
+  readonly away: string | null;
   readonly onOpenSubagent: (subagentId: string) => void;
 }
 
@@ -71,7 +74,7 @@ export interface WaitingProps {
  * The conversation's last line while an Idle session waits; no dither, nothing runs. Its hover
  * lists the running Subagents as the composer's popover does (each opens its tab), then the rest.
  */
-export const Waiting = ({ waiting, harness, onOpenSubagent }: WaitingProps) => {
+export const Waiting = ({ waiting, harness, away, onOpenSubagent }: WaitingProps) => {
   const [open, setOpen] = useState(false);
   const { subagents, tasks } = waiting;
 
@@ -103,7 +106,7 @@ export const Waiting = ({ waiting, harness, onOpenSubagent }: WaitingProps) => {
             <>
               <RosterKicker parts={["Subagents", `${subagents.length} working`]} />
               <div className="max-h-72 overflow-y-auto">
-                <SubagentRows rows={subagents} harness={harness} onOpen={openOne} />
+                <SubagentRows rows={subagents} harness={harness} away={away} onOpen={openOne} />
               </div>
             </>
           )}
@@ -127,4 +130,12 @@ export const Trigger = ({ text, model }: { readonly text: string; readonly model
       {model === "" ? null : <span data-testid="turn-model"> · {model}</span>}
     </p>
   </div>
+);
+
+/** `Waiting` for a session on `hostKey`, reading whether that Host is away. */
+export const WaitingOnHost = ({
+  hostKey,
+  ...props
+}: Omit<WaitingProps, "away"> & { readonly hostKey: string }) => (
+  <Waiting {...props} away={useAway(hostKey)} />
 );

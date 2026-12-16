@@ -9,7 +9,8 @@
  *
  * `--edits-only` takes only grid edits' screenshots (E): staged cells, the editor, a failed
  * commit, the remote bulk confirm, read-only tables and closing a tab with edits. `--fixes-only`
- * takes EF's: conflicts, the zone and float-key refusals, local writes off and Discard's Undo.
+ * takes EF's: conflicts (and closing with them), the zone and float-key refusals, local writes off
+ * and Discard's Undo.
  *
  *   node scripts/dataTableScreens.ts --out <dir> [--build] [--bench-only] [--edits-only] [--fixes-only]
  *     [--scene <name>] [--profile] [--json <path>]
@@ -255,6 +256,12 @@ const fixScreens = async (page: Page) => {
     await page.getByTestId("data-conflicts").waitFor();
     await page.mouse.move(1300, 120);
     await shoot(page, `edit-conflict-${theme}`);
+
+    // Closing with the conflicts unanswered: the dialog names them before asking to discard.
+    await page.getByRole("button", { name: "Close invoices" }).click({ force: true });
+    await page.getByTestId("data-close-discard").waitFor();
+    await page.waitForTimeout(300);
+    await shoot(page, `edit-close-conflict-${theme}`);
 
     await open(page, "edit-zone");
     await typeInto(page, 0, 1, "2026-10-30 09:00:00+02:00");

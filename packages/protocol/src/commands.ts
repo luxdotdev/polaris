@@ -76,6 +76,8 @@ export const Command = Schema.TaggedUnion({
     model: Schema.NullOr(ModelId),
     effort: addedNullable(ReasoningEffort),
     serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+    /** Daybreak for the session's Turns (capability `session.daybreak`, ADR 0147); absent is off. */
+    daybreak: Schema.optionalKey(Schema.Boolean),
     prompt: Schema.String,
     attachments: Schema.Array(AttachmentId),
     /** Set by the Daemon's Reviewer and walkthrough; never by a Client. */
@@ -189,6 +191,8 @@ export const Command = Schema.TaggedUnion({
     model: Schema.NullOr(ModelId),
     effort: Schema.NullOr(ReasoningEffort),
     serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+    /** Daybreak for the next Turns (capability `session.daybreak`); absent keeps the session's. */
+    daybreak: Schema.optionalKey(Schema.Boolean),
   },
   ForkSession: {
     sessionId: SessionId,
@@ -199,6 +203,8 @@ export const Command = Schema.TaggedUnion({
     model: addedNullable(ModelId),
     effort: addedNullable(ReasoningEffort),
     serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+    /** Absent keeps the parent's Daybreak for the same Harness and Model, else off. */
+    daybreak: Schema.optionalKey(Schema.Boolean),
   },
   /** Archive removes the session's Worktree but keeps its branch; unmerged branches are never deleted. */
   ArchiveSession: { sessionId: SessionId, deleteMergedBranch: Schema.Boolean },

@@ -4,20 +4,31 @@ import { previewFingerprint, type DraftGroup } from "./group.ts";
 import type { Preview, RefactorCoordinator } from "./coordinator.ts";
 import { equal, sameRefactorOwner } from "./equality.ts";
 import { expired, needsUser } from "./lifetime.ts";
+import { IDLE, isBusy, type RefactorPhase, stepPhase } from "./phase.ts";
 
 export interface RefactorState {
   readonly hostKey: string;
   readonly preview: Preview | null;
   readonly group: DraftGroup | null;
-  readonly busy: boolean;
+  /** What the controller is doing; `isBusy` reads it. */
+  readonly phase: RefactorPhase;
   readonly error: string | null;
+  /** The Host was unreachable when `error` happened, so trying again may work. */
+  readonly errorWhileAway: boolean;
+  /** Loading recovery failed: the strip says so, never the preview, whose Accept it doesn't touch. */
+  readonly restoreError: string | null;
 }
 
 export { needsUser } from "./lifetime.ts";
 
+const FINISH_FIRST = "Finish the current refactor preview first.";
+
+const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
 /** Server requests only offer; Accept is an explicit user command on the displayed preview. */
 export class RefactorController {
   readonly state: StoreApi<RefactorState>;
+  private attempts = 0;
   constructor(
     readonly hostKey: string,
     readonly coordinator: RefactorCoordinator
@@ -26,60 +37,103 @@ export class RefactorController {
       hostKey,
       preview: null,
       group: null,
-      busy: false,
+      phase: IDLE,
       error: null,
+      errorWhileAway: false,
+      restoreError: null,
     }));
   }
 
-  async offer(proposal: LanguageTreeEditProposal) {
-    const current = this.state.getState();
+  /** Starts a try, or null when the phase refuses it; `patch` lands with the new phase. */
+  private begin(type: "offer" | "act" | "restore", patch: Partial<RefactorState> = {}) {
+    const attempt = ++this.attempts;
+    const phase = stepPhase(this.state.getState().phase, { type, attempt });
 
-    if (current.preview !== null || current.busy)
-      throw new Error("Finish the current refactor preview first.");
-    this.state.setState({ busy: true, error: null });
+    if (phase === null) return null;
+    this.state.setState({ ...patch, phase });
+
+    return attempt;
+  }
+
+  /** Lands a try's answer only while it is still the current try. */
+  private settle(attempt: number, patch: Partial<RefactorState>) {
+    const phase = stepPhase(this.state.getState().phase, { type: "settle", attempt });
+
+    if (phase === null) return false;
+    this.state.setState({ ...patch, phase });
+
+    return true;
+  }
+
+  private failed(attempt: number, cause: unknown) {
+    this.settle(attempt, {
+      error: message(cause),
+      errorWhileAway: !this.coordinator.port.connected(),
+    });
+  }
+
+  /** Starts preparing a preview: refused while one shows or anything else runs. */
+  private beginPreview() {
+    const attempt =
+      this.state.getState().preview === null
+        ? this.begin("offer", { error: null, errorWhileAway: false })
+        : null;
+
+    if (attempt === null) throw new Error(FINISH_FIRST);
+
+    return attempt;
+  }
+
+  /** A group that still needs the user stays: the recovery strip shows it again after this preview. */
+  async offer(proposal: LanguageTreeEditProposal) {
+    const attempt = this.beginPreview();
 
     try {
-      this.state.setState({ preview: await this.coordinator.preview(proposal), group: null });
+      this.settle(attempt, { preview: await this.coordinator.preview(proposal) });
     } catch (cause) {
-      this.state.setState({ error: String(cause) });
+      this.failed(attempt, cause);
       throw cause;
-    } finally {
-      this.state.setState({ busy: false });
     }
   }
 
   async applyAction(proposal: LanguageTreeEditProposal) {
     if (proposal.origin === "server-apply-edit") return this.offer(proposal);
-    this.availablePreview();
-    const preview = await this.coordinator.preview(proposal);
-    this.availablePreview();
+    const attempt = this.beginPreview();
+    let preview: Preview;
+
+    try {
+      preview = await this.coordinator.preview(proposal);
+    } catch (cause) {
+      this.failed(attempt, cause);
+      throw cause;
+    }
+
     const resources = proposal.edit.documentChanges?.some((change) => "kind" in change) ?? false;
 
-    if (resources || preview.touched.length !== 1) return this.offer(proposal);
+    if (resources || preview.touched.length !== 1) {
+      this.settle(attempt, { preview });
+
+      return;
+    }
+
+    if (!this.settle(attempt, {})) return;
 
     return this.run(() =>
       this.coordinator.accept(preview, crypto.randomUUID(), crypto.randomUUID(), this.hostKey)
     );
   }
 
-  private availablePreview() {
-    const current = this.state.getState();
+  /** Accept clears the preview it applied; Check again and Undo leave any preview alone. */
+  private async run(action: () => Promise<DraftGroup | null>, clearsPreview = false) {
+    const attempt = this.begin("act", { error: null, errorWhileAway: false });
 
-    if (current.preview !== null || current.busy)
-      throw new Error("Finish the current refactor preview first.");
-  }
-
-  private async run(action: () => Promise<DraftGroup | null>) {
-    if (this.state.getState().busy) return;
-    this.state.setState({ busy: true, error: null });
+    if (attempt === null) return;
 
     try {
       const group = await action();
-      this.state.setState({ group, preview: null });
+      this.settle(attempt, clearsPreview ? { group, preview: null } : { group });
     } catch (cause) {
-      this.state.setState({ error: cause instanceof Error ? cause.message : String(cause) });
-    } finally {
-      this.state.setState({ busy: false });
+      this.failed(attempt, cause);
     }
   }
 
@@ -88,17 +142,19 @@ export class RefactorController {
 
     if (preview === null) return Promise.resolve();
 
-    return this.run(() =>
-      this.coordinator.accept(preview, crypto.randomUUID(), crypto.randomUUID(), this.hostKey)
+    return this.run(
+      () =>
+        this.coordinator.accept(preview, crypto.randomUUID(), crypto.randomUUID(), this.hostKey),
+      true
     );
   }
 
   /** Cancel discards the preview here at once; telling the Host is best effort, nothing applied. */
   reject() {
-    const preview = this.state.getState().preview;
+    const { preview, phase } = this.state.getState();
 
-    if (preview === null || this.state.getState().busy) return Promise.resolve();
-    this.state.setState({ preview: null, error: null });
+    if (preview === null || isBusy(phase)) return Promise.resolve();
+    this.state.setState({ preview: null, error: null, errorWhileAway: false });
 
     return this.coordinator.reject(preview, crypto.randomUUID()).then(
       () => undefined,
@@ -108,7 +164,8 @@ export class RefactorController {
 
   /** Clears a failure the recovery strip shows; nothing on the Host changes. */
   dismissError() {
-    if (!this.state.getState().busy) this.state.setState({ error: null });
+    if (!isBusy(this.state.getState().phase))
+      this.state.setState({ error: null, errorWhileAway: false, restoreError: null });
   }
 
   status() {
@@ -125,8 +182,21 @@ export class RefactorController {
       : this.run(() => this.coordinator.recover(group.id, intent));
   }
 
+  /** Loads what still needs the user; anything the user starts meanwhile wins over its answer. */
   async restore() {
-    this.state.setState({ group: null });
+    const attempt = this.begin("restore", { group: null, restoreError: null });
+
+    if (attempt === null) return;
+
+    try {
+      this.settle(attempt, { group: await this.restored() });
+    } catch (cause) {
+      this.settle(attempt, { restoreError: message(cause) });
+      throw cause;
+    }
+  }
+
+  private async restored() {
     const context = await this.coordinator.port.authority();
 
     const owned = (await this.coordinator.store.list()).filter(
@@ -157,7 +227,8 @@ export class RefactorController {
       (a, b) =>
         Number(a.state === "restored") - Number(b.state === "restored") || b.updatedAt - a.updatedAt
     );
-    this.state.setState({ group: verified.find(needsUser) ?? verified[0] ?? null });
+
+    return verified.find(needsUser) ?? verified[0] ?? null;
   }
 }
 

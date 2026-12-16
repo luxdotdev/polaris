@@ -1,3 +1,4 @@
+import type { ListedDismissal } from "../../constellation/loop/format.ts";
 import {
   CommandId,
   Constellation,
@@ -21,6 +22,14 @@ import type { LogbookScope } from "../../constellation/logbook/index.ts";
 import type { StatusView } from "../../constellation/statusView.ts";
 import type { SessionBinding } from "../binding.ts";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
+import {
+  boundedLine,
+  clipOutline,
+  NARROW,
+  NEXT_MAX,
+  protectedChars,
+  TEXT_CAP,
+} from "./statusClip.ts";
 import {
   CallCommandId,
   CallIdempotency,
@@ -57,6 +66,11 @@ export interface ConstellationCommands {
   };
   /** The Host's Constellation defaults a start's settings lie over; left out, the Daemon's own. */
   readonly defaults?: Effect.Effect<ConstellationSettings>;
+  /**
+   * ADR 0146: every record a Lead of `id` dismissed, from the Workspace's rows, for the
+   * Constellation's completion; left out, none are listed.
+   */
+  readonly leadDismissals?: (id: ConstellationId) => Effect.Effect<ReadonlyArray<ListedDismissal>>;
   /** What a worker's `claim` may leave out; left out, the worker must give it. */
   readonly claimDraft?: {
     /** The newest finished command item in the caller's own session and Attempt worktree. */
@@ -201,31 +215,11 @@ const statusJson = (result: ConstellationResult, graph: boolean) =>
       : { tasks: encodeStatusTasks(result), proposals: result.proposals }
   );
 
-/** A tool's text stays under this many characters (`polaris/mcp-design`). */
-export const TEXT_CAP = 16_000;
-
-const NARROW = "narrow it with task, openOnly or since";
-
-/** The first lines of `text` within `chars`, and how many were left out. */
-const headLines = (text: string, chars: number) => {
-  const lines = text.split("\n");
-  const kept: Array<string> = [];
-  let used = 0;
-
-  for (const line of lines) {
-    if (used + line.length + 1 > chars) break;
-    kept.push(line);
-    used += line.length + 1;
-  }
-
-  if (kept.length === 0 && lines.length > 0) kept.push(`${lines[0]!.slice(0, chars - 1)}…`);
-
-  return { text: kept.join("\n"), cut: lines.length - kept.length };
-};
+export { TEXT_CAP };
 
 /**
  * The outline, the Revision line and the JSON, within `TEXT_CAP`: the graph goes first, then
- * the JSON, then the outline's last lines, each with a note on how to narrow the read.
+ * the JSON, then the outline's clippable lines, each with a note on how to narrow the read.
  */
 const cappedBody = (
   outline: string,
@@ -242,12 +236,12 @@ const cappedBody = (
   if (view === "graph")
     return `${cappedBody(outline, revisionLine, result, "tasks", room - 120)}The graph (constellation, projections) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}, then pass graph: true.\n`;
 
-  if (view === "tasks" && json.length > room / 2)
+  const outlineRoom = room - revisionLine.length - json.length - 120;
+
+  if (view === "tasks" && (json.length > room / 2 || protectedChars(outline) > outlineRoom))
     return `${cappedBody(outline, revisionLine, result, "none", room - 120)}The JSON (${json.length} characters) was left out: it would pass ${TEXT_CAP} characters; ${NARROW}.\n`;
 
-  const head = headLines(outline, room - revisionLine.length - json.length - 120);
-
-  return `${head.text}\n… ${head.cut} more lines left out to stay under ${TEXT_CAP} characters; ${NARROW}.\n${revisionLine}${json}`;
+  return `${clipOutline(outline, outlineRoom)}${revisionLine}${json}`;
 };
 
 const resultText = (
@@ -257,7 +251,7 @@ const resultText = (
   next?: string,
   revision = true
 ): McpToolResult => {
-  const nextLine = `Next: ${next ?? result.next}`;
+  const nextLine = boundedLine(`Next: ${next ?? result.next}`, NEXT_MAX);
   const revisionLine = revision ? `Revision: ${result.revision}\n` : "";
 
   return {

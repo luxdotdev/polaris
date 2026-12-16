@@ -13,6 +13,8 @@ import { NEW_REQUEST_FILE } from "../model/draft.ts";
 import { type SendRow, sendGroups } from "../model/sendLog.ts";
 import { openSend, setSendLogFilter, useSendLogView } from "../model/sendLogView.ts";
 import { FilterWell } from "./sidebar/FilterWell.tsx";
+import { awayTitle, useHostFacts } from "./states/HostAway.tsx";
+import { SidebarList, sidebarListOf } from "./states/panel.ts";
 import type { RequestsSlotProps } from "./slots.ts";
 
 /** A status no response or a 5xx stands out; everything else reads plain. */
@@ -124,6 +126,7 @@ export const SendLog = ({ at, snapshot, log }: SendLogProps) => {
   const { filter, selected } = useSendLogView(at);
   const now = useNow(60_000);
   const sessions = useApp((s) => s.hostModels[at.hostKey]?.sessions);
+  const host = useHostFacts(at.hostKey);
   const sends = log.status === "ready" ? log.value : null;
 
   const groups = useMemo(
@@ -139,37 +142,56 @@ export const SendLog = ({ at, snapshot, log }: SendLogProps) => {
     [sends, filter, now, sessions]
   );
 
-  if (log.status === "loading") return null;
+  const list = sidebarListOf({
+    status: log.status,
+    items:
+      sends === null || sends.length === 0 ? "none" : groups.length === 0 ? "no-match" : "some",
+    host: host.state,
+  });
 
-  if (log.status === "failed") return <Quiet>{log.error.message}</Quiet>;
-
-  if (log.value.length === 0)
-    return <Quiet>No sends from this checkout yet. Yours and agents' show here.</Quiet>;
-
-  if (groups.length === 0) return <Quiet>No sends match the filter</Quiet>;
-
-  return (
-    <div className="flex flex-col gap-0.5" onKeyDown={moveFocus} data-testid="requests-send-log">
-      {groups.map((group) => (
-        <section
-          key={group.id}
-          aria-label={group.title}
-          className="flex flex-col gap-0.5"
-          data-testid="requests-send-group"
-        >
-          <h2 className="text-micro text-text-subtle flex h-8 shrink-0 items-center pt-2 pl-2 font-mono font-medium tracking-[0.06em]">
-            {group.title}
-          </h2>
-          {group.rows.map((row) => (
-            <Row
-              key={row.send.id}
-              row={row}
-              selected={row.send.id === selected}
-              onOpen={() => openSend(at, row.send, takenNames(snapshot))}
-            />
-          ))}
-        </section>
-      ))}
-    </div>
-  );
+  return SidebarList.$match(list, {
+    Reading: () => <Quiet>Reading the send log…</Quiet>,
+    Away: ({ state }) => <Quiet>{`Not read yet. ${awayTitle(state, host.label)}`}</Quiet>,
+    Failed: () => (
+      <Quiet>{log.status === "failed" ? log.error.message : "Couldn’t read sends"}</Quiet>
+    ),
+    Empty: () => <Quiet>No sends from this checkout yet. Yours and agents' show here.</Quiet>,
+    NoMatch: () => <Quiet>No sends match the filter</Quiet>,
+    List: () => <Groups at={at} snapshot={snapshot} groups={groups} selected={selected} />,
+  });
 };
+
+const Groups = ({
+  at,
+  snapshot,
+  groups,
+  selected,
+}: {
+  readonly at: SendLogProps["at"];
+  readonly snapshot: SendLogProps["snapshot"] | undefined;
+  readonly groups: ReturnType<typeof sendGroups>;
+  readonly selected: string | null;
+}) => (
+  <div className="flex flex-col gap-0.5" onKeyDown={moveFocus} data-testid="requests-send-log">
+    {groups.map((group) => (
+      <section
+        key={group.id}
+        aria-label={group.title}
+        className="flex flex-col gap-0.5"
+        data-testid="requests-send-group"
+      >
+        <h2 className="text-micro text-text-subtle flex h-8 shrink-0 items-center pt-2 pl-2 font-mono font-medium tracking-[0.06em]">
+          {group.title}
+        </h2>
+        {group.rows.map((row) => (
+          <Row
+            key={row.send.id}
+            row={row}
+            selected={row.send.id === selected}
+            onOpen={() => openSend(at, row.send, takenNames(snapshot))}
+          />
+        ))}
+      </section>
+    ))}
+  </div>
+);

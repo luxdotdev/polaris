@@ -134,3 +134,12 @@ export const branchCaption = (
 
   return worktree ? `on the worktree's branch ${current ?? ""}` : `on ${current ?? "HEAD"}`;
 };
+
+/** The footer's left side: who the pull request opens as, or what pushing uses. */
+export const accountLine = (end: AcceptEnd | null, login: string | null, owner: string) => {
+  if (end === "pull") {
+    return login === null ? `Opens the pull request in ${owner}` : `As ${login}, for ${owner}`;
+  }
+
+  return end === "push" ? "Pushes with this host's git credentials" : "No remote: commits only";
+};

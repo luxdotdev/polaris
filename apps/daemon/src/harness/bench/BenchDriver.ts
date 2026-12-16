@@ -52,6 +52,7 @@ import { commandSnapshots } from "../../git/commandSnapshots.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { childEnv } from "../../service/childEnv.ts";
 import { runSubagent } from "./subagent.ts";
+import { BenchMcpCall, runMcpCall } from "./mcp.ts";
 import { harnessProbe, isHarnessProbe } from "./preamble.ts";
 import { steerItem } from "../userMessage.ts";
 
@@ -101,6 +102,8 @@ const BenchTurnScriptSchema = Schema.Struct({
   contextBreakdown: Schema.Boolean,
   /** A final assistant message with this Markdown, e.g. links a smoke clicks; null sends none. */
   reply: Schema.NullOr(Schema.String),
+  /** Polaris MCP tool calls made after the items, over the session's attached MCP URL. */
+  mcpCalls: Schema.Array(BenchMcpCall),
 });
 
 export type BenchTurnScript = typeof BenchTurnScriptSchema.Type;
@@ -123,6 +126,7 @@ export const DEFAULT_SCRIPT: BenchTurnScript = {
   usageLimitResetsInMs: 0,
   contextBreakdown: false,
   reply: null,
+  mcpCalls: [],
 };
 
 /** The script's `reply` as a final assistant message, when it has one. */
@@ -463,6 +467,11 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
       }
 
       for (let n = 0; n < script.subagents; n++) yield* runSubagent(emit, turnId, n);
+
+      const mcpUrl = options.constellations?.[0]?.url ?? options.constellation?.url;
+
+      for (const [n, call] of script.mcpCalls.entries())
+        yield* runMcpCall(emit, turnId, mcpUrl, call, n);
 
       if (reviewer || drafting) {
         const text = reviewer ? benchReviewReply(input.prompt) : benchDraftReply(input.prompt);

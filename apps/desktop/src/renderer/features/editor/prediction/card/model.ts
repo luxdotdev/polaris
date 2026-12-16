@@ -33,6 +33,7 @@ import {
 export type CardKind =
   | "offline"
   | "reconnecting"
+  | "reading"
   | "offer"
   | "off"
   | "off-host"
@@ -51,6 +52,8 @@ export interface CardInput {
   /** The Host's name in a sentence ("this Mac", "Mac Studio"). */
   readonly hostName: string;
   readonly hostKey: string;
+  /** The setting has been read; until then `enabled` is only the store's default. */
+  readonly loaded: boolean;
   readonly enabled: boolean;
   readonly offer: boolean;
   readonly preferences: PredictionPreferences;
@@ -117,6 +120,8 @@ export interface CompletionCardView {
   readonly why: string;
   /** The model server's own words for the last failure. */
   readonly failure: string | null;
+  /** The readout shows (cells, facts, memory); `facts` and `memory` are empty without it. */
+  readonly readout: boolean;
   readonly facts: ReadonlyArray<Fact>;
   readonly memory: string | null;
   /** Null unless there's more than one model to choose from. */
@@ -205,6 +210,8 @@ const connectionKind = (connection: ConnectionState | undefined): CardKind | nul
   );
 
 const settingsKind = (input: CardInput): CardKind | null => {
+  if (!input.loaded) return "reading";
+
   if (input.offer) return "offer";
 
   if (!input.enabled) return "off";
@@ -253,6 +260,7 @@ export const cardKind = (
 const LABELS: Record<CardKind, string> = {
   offline: "Completions unavailable",
   reconnecting: "Completions unavailable",
+  reading: "Completions",
   offer: "Model server found · Turn on tab completion",
   off: "Completions off",
   "off-host": "Completions off",
@@ -339,6 +347,10 @@ const headline = (
         why: `${found.model} is running on ${found.machine}.`,
       };
     }),
+    Match.when("reading", () => ({
+      title: "Reading tab completion settings…",
+      why: "Whether tab completion is on shows here once the setting is read.",
+    })),
     Match.when("off", () => ({
       title: "Tab completion is off",
       why: "Off on all hosts.",
@@ -470,7 +482,11 @@ const SERVER_LABEL: Record<PredictionServerAction, (model: string) => string> = 
   "reload-model": (model) => `Reload ${modelName(model)}`,
 };
 
+/** A target that answered or should answer: its actions, advice and model choices. */
 const working = (kind: CardKind) => kind === "serving" || kind === "ready" || kind === "failed";
+
+/** The one rule for the readout (its cells, facts and memory): a target that answers. */
+const readsOut = (kind: CardKind) => kind === "serving" || kind === "ready";
 
 const setupActions = (
   kind: CardKind,
@@ -560,6 +576,7 @@ export const completionCard = (input: CardInput): CompletionCardView => {
   const kind = cardKind(input, target, managed);
   const { title, why } = headline(kind, input, target, managed);
   const shows = working(kind);
+  const readout = readsOut(kind);
   const progress = managedBusy(managed) ? managedProgress(managed) : null;
 
   return {
@@ -573,8 +590,9 @@ export const completionCard = (input: CardInput): CompletionCardView => {
       Match.when("setup-failed", () => managedLog(managed)),
       Match.orElse(() => null)
     ),
-    facts: shows ? facts(input, target, managed) : [],
-    memory: shows && target?.side === "client" ? input.memory : null,
+    readout,
+    facts: readout ? facts(input, target, managed) : [],
+    memory: readout && target?.side === "client" ? input.memory : null,
     models: shows || kind === "no-server" ? modelChoices(input) : null,
     selectedModel: input.preferences.model,
     target: shows ? target : null,

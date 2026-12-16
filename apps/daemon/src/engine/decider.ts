@@ -8,6 +8,7 @@
  * Everything that moves a Session State goes through the session lifecycle
  * machine (`session.ts`); this module builds its inputs and maps its output.
  */
+import { turnPickRefusal, forkPick, sessionPick } from "./session.model.ts";
 import { basename, join } from "node:path";
 import {
   type Actor,
@@ -22,6 +23,7 @@ import {
   NotGranted,
   DomainEvent,
   isKnownHarness,
+  DAYBREAK_UNAVAILABLE_ON_MODEL,
   NotFound,
   type PermissionMode,
   type RiskSummary,
@@ -60,6 +62,7 @@ import {
 import { userTurn } from "./session.turns.ts";
 import { reviewDeciders } from "./review.ts";
 import { commentDeciders } from "./comments.ts";
+import { type PairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import type { BarredTurn } from "./session.inputs.ts";
 import { endChildWork, parentArchived } from "../subagents/spawn/lifetime.ts";
@@ -78,6 +81,8 @@ export interface DecideContext {
   readonly agentSessionId?: SessionId | undefined;
   readonly subagentAction?: SubagentDispatch | undefined;
   readonly subagentPairing?: SubagentPairing | undefined;
+  /** Loaded for every agent caller: a pair of running paired Sweeps works alone. */
+  readonly pairConfinement?: PairConfinement | undefined;
   readonly starter?: Starter | undefined;
   /** A Teammate's Share role on the session; null for the owner's Clients (`mayResolveComment`). */
   readonly shareRole?: ShareRole | null;
@@ -100,6 +105,7 @@ export interface DecideContext {
   readonly canSteerAttachments?: boolean;
   /** For SetModel: whether the session's Harness can change Model mid-session. */
   readonly canSwitchModel: boolean;
+  readonly daybreakCheck?: { readonly refusal: string | null } | undefined;
   /** For StopBackgroundTasks: whether the session's Harness can stop its background tasks. */
   readonly canStopBackground: boolean;
   /** For BackgroundCommand: whether the Harness can, and the ids of the commands running now. */
@@ -208,6 +214,9 @@ const deciding = (model: ReadModel, ctx: DecideContext): Deciding => {
       return record === undefined ? notFound("session", sessionId) : f(record);
     },
     lifecycle: (record, input) => {
+      const invalid = turnPickRefusal(record, input);
+
+      if (invalid !== null) return reject(invalid);
       const decision = decideSession(record, input);
 
       if (
@@ -386,6 +395,10 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
 
   if (Result.isFailure(placed)) return placed.failure;
 
+  const pick = sessionPick(command.harness, command.model, command.daybreak);
+
+  if (Result.isFailure(pick)) return d.reject(pick.failure);
+
   const fields: ConstructorParameters<typeof AgentSession>[0] = {
     starter:
       d.ctx.agentSessionId !== undefined
@@ -401,7 +414,7 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
     worktreeId: placed.success.worktreeId,
     state: "starting",
     permissionMode: command.permissionMode,
-    model: command.model,
+    ...pick.success,
     effort: command.effort,
     serviceTier: command.harness === "codex" ? (command.serviceTier ?? null) : null,
     celestial: pickCelestial(d.model.sessions.values(), {
@@ -461,7 +474,9 @@ const forkSession = (d: Deciding, command: CommandOf<"ForkSession">): Decision =
       if (d.model.worktrees.has(worktreeId)) return d.reject(`a Worktree already exists at ${cwd}`);
     }
 
-    const inherits = parent.session.harness === command.harness;
+    const pick = forkPick(parent.session, command);
+
+    if (Result.isFailure(pick)) return d.reject(pick.failure);
 
     const session = new AgentSession({
       id: command.sessionId,
@@ -473,12 +488,7 @@ const forkSession = (d: Deciding, command: CommandOf<"ForkSession">): Decision =
       state: "dormant",
       permissionMode: parent.session.permissionMode,
       // The Model the Fork asks for, else the parent's for the same Harness.
-      model: command.model ?? (inherits ? parent.session.model : null),
-      effort: command.effort ?? (command.model === null && inherits ? parent.session.effort : null),
-      serviceTier:
-        command.harness === "codex"
-          ? (command.serviceTier ?? (inherits ? parent.session.serviceTier : null))
-          : null,
+      ...pick.success,
       celestial: pickCelestial(d.model.sessions.values(), {
         id: command.sessionId,
         workspaceId: parent.session.workspaceId,
@@ -507,9 +517,20 @@ const setModel = (d: Deciding, command: CommandOf<"SetModel">): Decision =>
     if (command.model !== null && command.model.trim() === "")
       return d.reject("a Model cannot be empty");
 
+    const pick = sessionPick(
+      record.session.harness,
+      command.model,
+      command.daybreak ?? record.session.daybreak
+    );
+
+    if (Result.isFailure(pick)) return d.reject(pick.failure);
+
     return d.lifecycle(record, {
       type: "model.set",
-      model: command.model,
+      ...pick.success,
+      daybreakRefusal: pick.success.daybreak
+        ? (d.ctx.daybreakCheck ?? { refusal: DAYBREAK_UNAVAILABLE_ON_MODEL }).refusal
+        : null,
       effort: command.effort,
       serviceTier: command.serviceTier ?? record.session.serviceTier,
       canSwitchModel: d.ctx.canSwitchModel,
@@ -631,6 +652,13 @@ const onSession = (d: Deciding, sessionId: SessionId, input: SessionInput): Deci
   d.withSession(sessionId, (record) => d.lifecycle(record, input));
 
 const agentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext) => {
+  const confined =
+    ctx.agentSessionId === undefined || ctx.pairConfinement === undefined
+      ? null
+      : pairConfinementRefusal(model, ctx.agentSessionId, command, ctx.pairConfinement);
+
+  if (confined !== null) return confined;
+
   const reason =
     subagentCreationRefusal(model, ctx.agentSessionId, command) ??
     remoteAgentRefusal(model, command, ctx.actor, ctx.starter);
@@ -659,7 +687,8 @@ const sendTurn = (d: Deciding, c: CommandOf<"SendTurn">): Decision =>
       ctx.subagentAction === undefined &&
       (ctx.agentSessionId !== undefined ||
         (!Predicate.isTagged(ctx.actor, "Client") &&
-          !Predicate.isTagged(ctx.actor, "LinkedDevice")))
+          !Predicate.isTagged(ctx.actor, "LinkedDevice") &&
+          !Predicate.isTagged(ctx.actor, "Schedule")))
     )
       return d.reject(
         "Only the user or the parent through subagent send can message this Polaris Subagent."

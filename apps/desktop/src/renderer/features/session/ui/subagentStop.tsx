@@ -54,6 +54,7 @@ export const StopSubagent = ({
   explain = false,
   className,
   session,
+  stilled,
 }: {
   readonly target: SessionTarget;
   readonly subagentId: SubagentId;
@@ -63,12 +64,15 @@ export const StopSubagent = ({
   readonly className?: string;
   /** A Polaris Subagent's own session: Stop interrupts its Turn there, on any Harness. */
   readonly session?: SessionId | null;
+  /** Why what shows is stale, from Output's Subagent view (`subagentLive.ts`); null when current. */
+  readonly stilled?: string | null;
 }) => {
   const ability = useSubagentStop(target);
   const { away } = useHostAway(target.hostKey);
+  const why = stilled === undefined ? away : stilled;
 
   // Its Host away: what shows is stale and no Stop can reach it, wherever it's drawn.
-  if (away !== null) return <UnableStop label={label} reason={away} className={className} />;
+  if (why !== null) return <UnableStop label={label} reason={why} className={className} />;
 
   if (session !== undefined && session !== null)
     return (

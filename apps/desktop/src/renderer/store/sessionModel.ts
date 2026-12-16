@@ -455,6 +455,16 @@ const fold = (event: DomainEvent): Fold =>
       VulnerabilityReopened: () => same,
       VulnerabilityFixed: () => same,
       VulnerabilitiesMerged: () => same,
+      // Schedule events are the Host's (ENG-1512).
+      ScheduleCreated: () => same,
+      ScheduleChanged: () => same,
+      SchedulePaused: () => same,
+      ScheduleResumed: () => same,
+      ScheduleCancelled: () => same,
+      ScheduleHandedOff: () => same,
+      ScheduleFired: () => same,
+      ScheduleSkipped: () => same,
+      ScheduleFailed: () => same,
       // Comments (ADR 0113) fold in `applyEnvelope` (`sessionComments.ts`).
       // Asides fold in `applyEnvelope` (`sessionAsides.ts`).
       AsideAsked: () => same,
@@ -514,12 +524,13 @@ const fold = (event: DomainEvent): Fold =>
         (m) =>
           patchSession(m, { harnessCursor }),
       SessionModelChanged:
-        ({ model, effort, serviceTier }): Fold =>
+        ({ model, effort, serviceTier, daybreak }): Fold =>
         (m) =>
           patchSession(m, {
             model,
             effort,
             serviceTier: serviceTier ?? m.session?.serviceTier ?? null,
+            daybreak: daybreak ?? m.session?.daybreak ?? false,
           }),
       SessionPermissionModeChanged:
         ({ permissionMode }): Fold =>

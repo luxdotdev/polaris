@@ -52,6 +52,11 @@ const scrollFrames = `new Promise((resolve) => {
 const SHOT_SCENES = new Map([
   ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
+  ["daybreak-on", "daybreak"],
+  ["daybreak-off", "daybreak"],
+  ["daybreak-denied-picker", "daybreak-denied"],
+  ["daybreak-security", "daybreak"],
+  ["schedule-daybreak-picker", "schedule-daybreak"],
   ["availability", "new"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
@@ -91,7 +96,86 @@ const SHOT_SCENES = new Map([
   ["todos-antigravity-open", "todos-antigravity"],
   ["todos-long-keys", "todos-long"],
   ["todos-long-escaped", "todos-long"],
+  ["schedule-unset", "schedule-empty"],
+  ["schedule-set", "schedule-empty"],
+  ["schedule-popover", "schedule-empty"],
+  ["schedule-unreadable", "schedule-empty"],
+  ["schedule-list", "schedule"],
+  ["schedule-editing", "schedule"],
+  ["schedule-settings", "schedule"],
+  ["schedule-host", "schedule"],
+  ["scheduled-open", "scheduled"],
+  ["scheduled-confirm", "scheduled"],
 ]);
+
+/** The When popover with `words` typed, waiting for `shown` (the reading or the unreadable note). */
+const typeWhen = (words: string, shown: string) => async (page: Page) => {
+  if ((await page.getByTestId("when-popover").count()) === 0) {
+    await page.getByTestId("when").click();
+    await page.locator("#schedule-when").fill(words);
+  }
+
+  await page.getByTestId("when-popover").getByText(shown, { exact: false }).waitFor();
+};
+
+/** A preset set: the "Runs…" sentence reads "every weekday at 9:00". */
+const setWeekdays = async (page: Page) => {
+  if ((await page.getByTestId("when").textContent()) !== "every weekday at 9:00") {
+    await page.getByTestId("when").click();
+    await page.getByRole("button", { name: "Weekdays 9:00" }).click();
+  }
+
+  await page.getByTestId("when").getByText("every weekday at 9:00").waitFor();
+};
+
+/** A row clicked: it loads for editing, and the button reads Save. */
+const editRow = async (page: Page) => {
+  if ((await page.getByTestId("composer-send").textContent()) !== "Save")
+    await page
+      .getByTestId("schedule-row")
+      .filter({ hasText: "Triage new issues" })
+      .locator("button")
+      .first()
+      .click();
+  await page.getByTestId("composer-send").getByText("Save").waitFor();
+};
+
+/** Settings → Sessions, scrolled to the Schedule times card beside Suggested replies. */
+const timeReaderCard = async (page: Page) => {
+  if ((await page.getByTestId("schedule-time-reader").count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: "Sessions", exact: true }).first().click();
+  }
+
+  await page.getByTestId("schedule-time-reader").scrollIntoViewIfNeeded();
+};
+
+/** Settings → Hosts → this Mac's page, scrolled to its Schedules card. */
+const scheduleLimitCard = async (page: Page) => {
+  if ((await page.getByTestId("schedule-limit-card").count()) === 0) {
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("button", { name: "Hosts", exact: true }).first().click();
+    await page.getByTestId("machine-studio").locator("button").first().click();
+  }
+
+  await page.getByTestId("schedule-limit-card").scrollIntoViewIfNeeded();
+};
+
+/** The scheduled row unfolded: one row each, with its cancel. */
+const unfoldScheduled = async (page: Page) => {
+  if ((await page.getByTestId("scheduled-turns").count()) === 0)
+    await page.getByTestId("notice-more").click();
+  await page.getByTestId("scheduled-turns").waitFor();
+};
+
+/** A repeating scheduled Turn's ×: it asks in place before deleting. */
+const confirmScheduled = async (page: Page) => {
+  await unfoldScheduled(page);
+
+  if ((await page.getByTestId("schedule-delete-confirm").count()) === 0)
+    await page.getByLabel(/Cancel the schedule “Weekdays/).click();
+  await page.getByTestId("schedule-delete-confirm").waitFor();
+};
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
 const recallQueued = async (page: Page) => {
@@ -418,7 +502,27 @@ const escapeTodos = async (page: Page) => {
   console.log("screens: checklist escape returns focus to its line; Stop still shown");
 };
 
+/** The Fork dialog on a session running with Daybreak, its picker open. */
+const forkDaybreak = async (page: Page) => {
+  await page
+    .getByText("Reply with the single word: pong", { exact: true })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fork…" }).click();
+  await page.getByRole("dialog").getByTestId("model-picker").click();
+  await page.getByTestId("daybreak-toggle").waitFor();
+};
+
+/** A Schedule from a saved retired Daybreak default: GPT-6-Sol, no Daybreak row, and the note. */
+const scheduleDaybreak = async (page: Page) => {
+  await page.getByTestId("daybreak-note").waitFor();
+  await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("model-card").waitFor();
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["fork-daybreak", forkDaybreak],
+  ["schedule-daybreak-picker", scheduleDaybreak],
   ["todos-long-keys", keyTodos],
   ["todos-long-escaped", escapeTodos],
   ["todos-antigravity-open", openTodos],
@@ -437,7 +541,27 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["recall-steer-gone", recallSteer],
   ["fan-out-plan", planFromFanOut],
   ["constellation-menu", constellationMenu],
+  ["schedule-set", setWeekdays],
+  ["schedule-popover", typeWhen("every sunday at noon", "Sundays at 12:00")],
+  ["schedule-unreadable", typeWhen("when the moon is full", "couldn't read that")],
+  ["schedule-editing", editRow],
+  ["schedule-settings", timeReaderCard],
+  ["schedule-host", scheduleLimitCard],
+  ["scheduled-open", unfoldScheduled],
+  ["scheduled-confirm", confirmScheduled],
 ]);
+
+/** Daybreak on GPT-6-Luna, none on GPT-6-Astra, or off with the Daemon's words. */
+const openDaybreak = async (page: Page, scene: string) => {
+  await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("daybreak-toggle").waitFor();
+
+  if (scene === "daybreak-on") await page.getByTestId("daybreak-toggle").click();
+
+  if (scene === "daybreak-off") await page.getByText("GPT-6-Astra", { exact: true }).click();
+
+  if (scene === "daybreak-security") await page.getByRole("radio", { name: "Security" }).click();
+};
 
 /** Opens what a shot shows, again after each theme or density change closes it. */
 const open = async (page: Page, scene: string) => {
@@ -450,6 +574,8 @@ const open = async (page: Page, scene: string) => {
   if (scene === "picker") {
     await page.getByTestId("model-picker").first().click();
     await page.getByTestId("plan-limits").waitFor();
+  } else if (scene.startsWith("daybreak-")) {
+    await openDaybreak(page, scene);
   } else if (scene === "availability") {
     await page.getByTestId("other-harnesses").first().click();
     await page.getByTestId("availability-sheet").waitFor();
@@ -494,6 +620,22 @@ const setTheme = (theme: string) =>
 /** The open card's bottom edge: a popover must stay 12px clear of the window (rule/popover-fits-window). */
 const cardBottom = `(() => { const card = document.querySelector('[data-slot="instrument-card"]'); return card === null ? null : Math.round(card.getBoundingClientRect().bottom); })()`;
 
+/** Anything inside the card scrolled sideways (a focus scrolls even an overflow-hidden box), and what sticks out. */
+const cardScroll = `(() => {
+  const card = document.querySelector('[data-slot="instrument-card"]');
+  if (card === null) return null;
+  const edge = card.getBoundingClientRect();
+  const scrolled = [card, ...card.querySelectorAll("*")]
+    .filter((el) => el.scrollLeft > 0)
+    .map((el) => (el.getAttribute("data-slot") ?? el.getAttribute("data-testid") ?? el.tagName) + " scrollLeft " + el.scrollLeft + " of " + (el.scrollWidth - el.clientWidth));
+  const out = [...card.querySelectorAll("*")]
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && (r.right > edge.right + 0.5 || r.left < edge.left - 0.5))
+    .slice(0, 6)
+    .map(({ el, r }) => el.tagName + "." + String(el.className).slice(0, 80) + " [" + Math.round(r.left) + "," + Math.round(r.right) + "]");
+  return { scrolled, out };
+})()`;
+
 const home = mkdtempSync(join(tmpdir(), "polaris-screens-"));
 
 const daemon = await startDaemon({ home, benchHarness: true });
@@ -537,13 +679,16 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = base.startsWith("usage-")
-      ? "plan-meter"
-      : base === "no-host"
-        ? "no-host-stage"
-        : isNew
-          ? "new-session"
-          : "session-panel";
+    const ready =
+      base === "schedule" || base.startsWith("schedule-")
+        ? "new-schedule"
+        : base.startsWith("usage-")
+          ? "plan-meter"
+          : base === "no-host"
+            ? "no-host-stage"
+            : isNew
+              ? "new-session"
+              : "session-panel";
 
     await page.getByTestId(ready).first().waitFor();
 
@@ -617,6 +762,14 @@ try {
 
         await page.screenshot({ path });
         const bottom = await page.evaluate<number | null>(cardBottom);
+
+        const sideways = await page.evaluate<{
+          scrolled: ReadonlyArray<string>;
+          out: ReadonlyArray<string>;
+        } | null>(cardScroll);
+
+        if (sideways !== null && sideways.scrolled.length > 0)
+          throw new Error(`${scene}: the card is scrolled sideways: ${JSON.stringify(sideways)}`);
 
         console.log(
           `screens: ${path}${bottom === null ? "" : ` · card bottom ${bottom} of ${height}`}`

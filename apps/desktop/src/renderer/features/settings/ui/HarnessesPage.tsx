@@ -16,9 +16,7 @@ import {
   SettingsWell,
   Tile,
 } from "@polaris/ui";
-import { useState } from "react";
 import type { SessionDefault } from "../../../../shared/api.ts";
-import { slots } from "../../../app/slots.tsx";
 import { useApp } from "../../../shell/hooks.ts";
 import { ColourSquare } from "../../machines/page/parts.tsx";
 import { choose, shortlist, useHarnessModels } from "../../harness/index.ts";
@@ -29,20 +27,15 @@ import {
   type ProbedHost,
 } from "../model/harnesses.ts";
 import { sectionInfo } from "../model/sections.ts";
+import { forwardSaved } from "../model/defaults.ts";
 import { setSessionDefault, useSessionDefault } from "../store.ts";
 import { GLYPHS } from "./harnessRow.tsx";
 import { useHostProbes } from "./hostProbes.ts";
+import { type SignIn, signInKey, SignInTerminal, useSignIns } from "./signIns.tsx";
+
+export type { SignIn } from "./signIns.tsx";
 
 // ── The matrix as data ──────────────────────────────────────────────────────
-
-/** A harness that needs signing in on a host, and the command that does it. */
-export interface SignIn {
-  readonly harness: string;
-  readonly name: string;
-  readonly hostKey: string;
-  readonly hostLabel: string;
-  readonly argv: ReadonlyArray<string>;
-}
 
 /** "7 of 20 ready · 1 needs sign-in", the matrix's aside. */
 export const readiness = (groups: ReadonlyArray<HarnessGroup>): string => {
@@ -128,7 +121,7 @@ const Matrix = ({
   readonly groups: ReadonlyArray<HarnessGroup>;
   readonly hosts: ReadonlyArray<ProbedHost>;
   readonly colours: Readonly<Record<string, string | null>>;
-  readonly signingIn: SignIn | null;
+  readonly signingIn: ReadonlyArray<SignIn>;
   readonly onSignIn: (signIn: SignIn) => void;
 }) => {
   const away = new Set(
@@ -187,9 +180,7 @@ const Matrix = ({
                   <SettingsButton
                     variant="ghost"
                     aria-label={`Sign in to ${group.name} on ${row.hostLabel}`}
-                    aria-pressed={
-                      signingIn?.harness === signIn.harness && signingIn.hostKey === signIn.hostKey
-                    }
+                    aria-pressed={signingIn.some((s) => signInKey(s) === signInKey(signIn))}
                     onClick={() => onSignIn(signIn)}
                   >
                     Sign in
@@ -237,7 +228,7 @@ export const ReadinessCard = ({
   readonly colours: Readonly<Record<string, string | null>>;
   readonly refresh: (hostKey: string) => void;
 }) => {
-  const [signingIn, setSigningIn] = useState<SignIn | null>(null);
+  const [signingIn, change] = useSignIns();
   const kinds = signInKinds(hosts);
 
   return (
@@ -251,26 +242,17 @@ export const ReadinessCard = ({
         hosts={hosts}
         colours={colours}
         signingIn={signingIn}
-        onSignIn={setSigningIn}
+        onSignIn={(signIn) => change({ type: "open", signIn })}
       />
       <SetupInstructions groups={groups} />
-      {signingIn === null ? null : (
-        <SettingsWell
-          key={`${signingIn.harness}@${signingIn.hostKey}`}
-          rows={false}
-          aria-label={`Sign in to ${signingIn.name} on ${signingIn.hostLabel}`}
-        >
-          <slots.HarnessTerminal
-            hostKey={signingIn.hostKey}
-            argv={signingIn.argv}
-            onExit={() => refresh(signingIn.hostKey)}
-            onClose={() => {
-              setSigningIn(null);
-              refresh(signingIn.hostKey);
-            }}
-          />
-        </SettingsWell>
-      )}
+      {signingIn.map((signIn) => (
+        <SignInTerminal
+          key={signInKey(signIn)}
+          signIn={signIn}
+          refresh={refresh}
+          onClose={() => change({ type: "close", key: signInKey(signIn) })}
+        />
+      ))}
     </SettingsCard>
   );
 };
@@ -294,6 +276,9 @@ const NONE: SessionDefault = {
   permissionMode: DEFAULT_PERMISSION_MODE,
 };
 
+const savedLabel = (name: string | null, daybreak: boolean) =>
+  daybreak ? `${name} with Daybreak` : (name ?? "");
+
 /** Model, effort and permissions new sessions start with, saved for the new-session page. */
 const Defaults = ({
   harness,
@@ -310,7 +295,20 @@ const Defaults = ({
   const current = useSessionDefault(harness, modelHost) ?? NONE;
   const listing = useHarnessModels(modelHost, harness, ready ? true : "cached");
   const models = listing.models.filter((m) => m.id !== DEFAULT);
-  const model = models.find((m) => m.id === current.model);
+
+  const capable = useApp(
+    (s) =>
+      s.hosts.find((h) => h.key === modelHost)?.status.capabilities.includes("session.daybreak") ??
+      false
+  );
+
+  // A saved retired Daybreak id reads as the new-session picker starts it (ADR 0147).
+  const starts =
+    current.model !== null && capable
+      ? forwardSaved(current.model, current.effort)
+      : { model: current.model, effort: current.effort };
+
+  const model = models.find((m) => m.id === starts.model);
   const efforts = model?.efforts ?? [];
 
   const save = (patch: Partial<SessionDefault>) =>
@@ -323,7 +321,14 @@ const Defaults = ({
   const modelOptions = [
     { value: DEFAULT, label: "Default" },
     ...top.map((m) => ({ value: m.id, label: m.name })),
-    ...(saved === null ? [] : [{ value: saved, label: model?.name ?? saved }]),
+    ...(saved === null
+      ? []
+      : [
+          {
+            value: saved,
+            label: savedLabel(model?.name ?? starts.model, starts.daybreak === true),
+          },
+        ]),
   ];
 
   return (

@@ -16,14 +16,29 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { PredictionSide } from "@polaris/client/prediction";
 import { polaris } from "../../bridge.ts";
 import { FAILURE_TITLES, gb } from "../../editor/prediction/card/managed.ts";
+import type { PredictionPreferences } from "../../../../shared/predictionPlacement.ts";
 import {
   managedAction,
   managedKey,
+  predictionStore,
   preferencesOf,
   setHostPreferences,
   usePrediction,
   watchManaged,
 } from "../../editor/prediction/store.ts";
+import {
+  canConfigure,
+  clearWellFailures,
+  lastFailure,
+  type Phase,
+  runInWell,
+  shownFailure,
+  useWellSlot,
+  wellActions,
+  wellSettings,
+  WellView,
+  wellViewOf,
+} from "./managedView.ts";
 import { inSentence } from "./placementRows.ts";
 
 const SWEEP = "sweep-next-edit-1.5b";
@@ -163,6 +178,14 @@ const progressOf = (status: ManagedServerStatus) =>
     Match.orElse(() => null)
   );
 
+const statusOf = (hostKey: string, side: PredictionSide) => {
+  const state = predictionStore.getState();
+
+  return (
+    state.managed[managedKey(hostKey, side)] ?? state.inspections[hostKey]?.managed[side] ?? null
+  );
+};
+
 export const ManagedModel = ({
   hostKey,
   side,
@@ -172,17 +195,17 @@ export const ManagedModel = ({
   ramBytes = null,
   children,
 }: ManagedModelProps) => {
-  const status = usePrediction(
-    (state) =>
-      state.managed[managedKey(hostKey, side)] ?? state.inspections[hostKey]?.managed[side] ?? null
-  );
+  const status = usePrediction(() => statusOf(hostKey, side));
 
-  const preferences =
-    usePrediction((state) => state.preferences[hostKey]) ?? preferencesOf(hostKey);
-
-  const [folder, setFolder] = useState(preferences.modelsDir ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const stored = usePrediction((state) => state.preferences[hostKey]);
+  const preferences = stored ?? preferencesOf(hostKey);
+  const slot = managedKey(hostKey, side);
+  const acting = useWellSlot(wellActions, slot);
+  const saving = useWellSlot(wellSettings, slot);
+  // Null follows the stored folder; a typed folder stays until it saves.
+  const [draft, setDraft] = useState<string | null>(null);
+  const folder = draft ?? preferences.modelsDir ?? "";
+  const phase = status?.phase._tag ?? null;
 
   useEffect(() => {
     if (!connected) return;
@@ -191,70 +214,92 @@ export const ManagedModel = ({
   }, [hostKey, side, connected]);
 
   useEffect(() => {
-    setFolder(preferences.modelsDir ?? "");
-  }, [preferences.modelsDir]);
+    clearWellFailures(slot);
+  }, [slot, phase]);
 
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-
-    try {
-      await work();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+  const input = {
+    connected,
+    phase,
+    acting: acting.value === "pending",
+    saving: saving.value === "pending",
+    failure: lastFailure(acting, saving),
+    preferencesLoaded: stored !== undefined,
   };
 
+  const view = wellViewOf(input);
+  const configurable = canConfigure(input);
+
+  const phaseNow = (): Phase | null => statusOf(hostKey, side)?.phase._tag ?? null;
+
   const act = (action: "setup" | "cancel" | "remove") =>
-    run(async () => {
+    runInWell(wellActions, slot, phaseNow, async () => {
       await managedAction(polaris(), hostKey, side, action);
     });
 
-  const saveFolder = (value: string) => {
-    const modelsDir = value.trim() === "" ? null : value.trim();
-
-    if (modelsDir === preferences.modelsDir) return;
-
-    void run(async () => {
-      await setHostPreferences(polaris(), hostKey, { modelsDir });
-      await managedAction(polaris(), hostKey, side, null);
-    });
+  const save = async (patch: Partial<PredictionPreferences>) => {
+    await setHostPreferences(polaris(), hostKey, patch);
+    await managedAction(polaris(), hostKey, side, null);
   };
 
+  const writeSettings = (patch: Partial<PredictionPreferences>) =>
+    runInWell(wellSettings, slot, phaseNow, () => save(patch));
+
+  const saveFolder = async (value: string) => {
+    const modelsDir = value.trim() === "" ? null : value.trim();
+
+    if (modelsDir === preferences.modelsDir) {
+      // Back to the stored folder: the failure was about the one typed over it.
+      wellSettings.reset(slot);
+
+      return setDraft(null);
+    }
+
+    const outcome = await writeSettings({ modelsDir });
+
+    if (Option.isSome(outcome) && outcome.value.ok) setDraft(null);
+  };
+
+  // The folder picker holds the settings slot from open to saved, so nothing else writes meanwhile.
   const choose = () =>
-    run(async () => {
+    runInWell(wellSettings, slot, phaseNow, async () => {
       const result = await polaris().request("prediction.modelsDir.choose", {});
 
-      if (result.ok && result.value !== null) {
-        setFolder(result.value);
-        saveFolder(result.value);
-      }
+      if (!result.ok) throw new Error(result.error.message);
+
+      if (result.value === null || result.value === preferencesOf(hostKey).modelsDir) return;
+      setDraft(result.value);
+      await save({ modelsDir: result.value });
+      setDraft(null);
     });
 
   const chooseModel = (value: string) => {
     const model = Schema.decodeUnknownOption(ManagedModelId)(value);
 
-    void run(async () => {
-      await setHostPreferences(polaris(), hostKey, {
-        managedModel: Option.isSome(model) && model.value !== SWEEP ? model.value : null,
-      });
-      await managedAction(polaris(), hostKey, side, null);
+    void writeSettings({
+      managedModel: Option.isSome(model) && model.value !== SWEEP ? model.value : null,
     });
   };
 
-  const described = status === null ? null : describe(status, machine, ramBytes);
-  const progress = status === null ? null : progressOf(status);
+  const live = WellView.$is("Live")(view) && status !== null ? view : null;
+  const described = live === null || status === null ? null : describe(status, machine, ramBytes);
+  const progress = live === null || status === null ? null : progressOf(status);
 
   const folderCaption =
-    status === null
+    live === null || status === null
       ? `On ${inSentence(machine)}`
       : `${status.modelsDir}${status.freeBytes === null ? "" : ` · ${gb(status.freeBytes)} free`}`;
 
   const chosen = CHOICES.find((choice) => choice.value === (preferences.managedModel ?? SWEEP));
-  const memory = status?.memoryBytes ?? null;
-  const line = !connected ? `${machine} is offline` : (described?.line ?? `Checking ${machine}…`);
+  const memory = live === null ? null : (status?.memoryBytes ?? null);
+
+  const line = WellView.$match(view, {
+    Offline: () => `${machine} is offline`,
+    Checking: () => `Checking ${machine}…`,
+    Live: () => described?.line ?? "",
+  });
+
+  const failure = shownFailure(view);
+  const canAct = live?.canAct ?? false;
 
   return (
     <SettingsWell aria-label={`Model on ${inSentence(machine)}`}>
@@ -272,7 +317,7 @@ export const ManagedModel = ({
             label={`Model on ${inSentence(machine)}`}
             value={chosen?.value}
             options={CHOICES}
-            disabled={busy || !connected}
+            disabled={!configurable}
             onChange={chooseModel}
           />
         </div>
@@ -305,25 +350,33 @@ export const ManagedModel = ({
           (!described.cancel && !described.remove && described.primary === null) ? null : (
             <div className="flex flex-wrap justify-end gap-2 pt-1">
               {described.cancel && (
-                <SettingsButton variant="ghost" disabled={busy} onClick={() => void act("cancel")}>
+                <SettingsButton
+                  variant="ghost"
+                  disabled={!canAct}
+                  onClick={() => void act("cancel")}
+                >
                   Cancel
                 </SettingsButton>
               )}
               {described.remove && (
-                <SettingsButton variant="ghost" disabled={busy} onClick={() => void act("remove")}>
+                <SettingsButton
+                  variant="ghost"
+                  disabled={!canAct}
+                  onClick={() => void act("remove")}
+                >
                   Remove downloaded model
                 </SettingsButton>
               )}
               {described.primary !== null && (
-                <SettingsButton disabled={busy || !connected} onClick={() => void act("setup")}>
+                <SettingsButton disabled={!canAct} onClick={() => void act("setup")}>
                   {described.primary}
                 </SettingsButton>
               )}
             </div>
           )}
-          {error !== null && (
+          {failure !== null && (
             <span role="alert" className="text-caption text-text-strong">
-              {error}
+              {failure}
             </span>
           )}
         </div>
@@ -335,15 +388,15 @@ export const ManagedModel = ({
           placeholder="~/.polaris/models"
           spellCheck={false}
           className="h-[26px] w-36 font-mono text-[11px]"
-          disabled={busy || !connected}
-          onChange={(event) => setFolder(event.target.value)}
-          onBlur={(event) => saveFolder(event.target.value)}
+          disabled={!configurable}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={(event) => void saveFolder(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") saveFolder(folder);
+            if (event.key === "Enter") void saveFolder(folder);
           }}
         />
         {side === "client" && (
-          <SettingsButton disabled={busy || !connected} onClick={() => void choose()}>
+          <SettingsButton disabled={!configurable} onClick={() => void choose()}>
             Choose…
           </SettingsButton>
         )}

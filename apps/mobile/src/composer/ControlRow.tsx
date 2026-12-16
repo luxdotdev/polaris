@@ -172,7 +172,7 @@ export const ContextRing = ({
             key={d}
             d={d}
             fill="none"
-            stroke={ring.nearlyFull && i < lit ? colours.needsYou : colours.textDefault}
+            stroke={ring.nearlyFull && i < lit ? colours.needsYouText : colours.textDefault}
             strokeOpacity={i < lit ? 1 : 0.15}
             strokeWidth={2}
           />
@@ -180,7 +180,7 @@ export const ContextRing = ({
       </Svg>
       {words ? (
         <Text
-          style={[styles.ringWords, { color: colours.textFaint }]}
+          style={[styles.ringWords, { color: colours.textSubtle }]}
           maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
         >
           {ring.words}

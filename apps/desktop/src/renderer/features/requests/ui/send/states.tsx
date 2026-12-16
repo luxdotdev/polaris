@@ -20,10 +20,12 @@ const useSlot = (at: RequestsSessionKey) => ({
 export const SendFailureSlot = ({
   at,
   send,
+  sending = false,
   onSendAgain,
 }: {
   readonly at: RequestsSessionKey;
   readonly send: Send;
+  readonly sending?: boolean;
   readonly onSendAgain: () => void;
 }) => {
   const slot = useSlot(at);
@@ -36,6 +38,7 @@ export const SendFailureSlot = ({
     <SendFailure
       {...slot}
       send={send}
+      sending={sending}
       source={{
         variable: url === null ? null : leadingVariable(url),
         environment: send.environment ?? view.environment,

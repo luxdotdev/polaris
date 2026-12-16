@@ -1,12 +1,13 @@
-/** A theme card in Appearance (Paper MX-G): its foot scene, a check when chosen, name and caption. */
+/** Appearance's theme cards (Paper MX-G): a dark card per dark theme, and the smaller Light card. */
 import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { FootScene } from "../horizon/index.tsx";
 import { HILLS } from "../horizon/scene.ts";
-import { type ThemeName, useTheme } from "../theme";
-import { ACCESSIBILITY_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { type DarkTheme, type ThemeName, useTheme } from "../theme";
+import { ACCESSIBILITY_SCALE, CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { lightStatus } from "./model.ts";
 
 /** Where the preview's highest hill stands, from its top. */
 const PREVIEW_SKY = 34;
@@ -34,13 +35,13 @@ export const ThemeCard = ({
   title,
   caption,
 }: {
-  readonly name: ThemeName;
+  readonly name: DarkTheme;
   readonly title: string;
   readonly caption: string;
 }) => {
   const theme = useTheme();
   const { colours } = theme;
-  const chosen = theme.name === name;
+  const chosen = theme.darkTheme === name;
   const wraps = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
 
   return (
@@ -48,7 +49,7 @@ export const ThemeCard = ({
       accessibilityRole="radio"
       accessibilityState={{ checked: chosen }}
       accessibilityLabel={`${title}, ${caption}`}
-      onPress={() => theme.setTheme(name)}
+      onPress={() => theme.setDarkTheme(name)}
       style={styles.card}
     >
       <View
@@ -95,6 +96,52 @@ export const ThemeCard = ({
   );
 };
 
+/** The Light card: choosing it sets Appearance to Light; its note says when light shows. */
+export const LightCard = () => {
+  const { colours, source, setSource } = useTheme();
+  const chosen = source === "light";
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: chosen }}
+      accessibilityLabel={`Light, light theme for daytime, ${lightStatus(source)}`}
+      onPress={() => setSource("light")}
+      style={[
+        styles.light,
+        { backgroundColor: colours.panel },
+        chosen
+          ? { borderColor: colours.textStrong, borderWidth: 1.5 }
+          : { borderColor: colours.hairline },
+      ]}
+    >
+      <View style={[styles.lightSky, { backgroundColor: HILLS.light.near }]}>
+        <Preview name="light" />
+      </View>
+      <View style={[styles.text, styles.lightText]}>
+        <Text
+          style={[styles.title, { color: colours.textStrong }]}
+          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+        >
+          Light
+        </Text>
+        <Text
+          style={[styles.caption, { color: colours.textSubtle }]}
+          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+        >
+          Light theme for daytime
+        </Text>
+      </View>
+      <Text
+        style={[styles.kicker, { color: colours.textSubtle }]}
+        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
+      >
+        {lightStatus(source)}
+      </Text>
+    </Pressable>
+  );
+};
+
 const styles = StyleSheet.create({
   card: { flex: 1, minWidth: 0, gap: 10 },
   sky: { height: 104, borderRadius: 14, borderWidth: 1, overflow: "hidden" },
@@ -111,4 +158,16 @@ const styles = StyleSheet.create({
   text: { gap: 1, paddingHorizontal: 2 },
   title: { ...mobileType.callout, fontWeight: "500", lineHeight: 20 },
   caption: { fontFamily: mobileType.footnote.fontFamily, fontSize: 12, lineHeight: 16 },
+  light: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 6,
+    paddingRight: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  lightSky: { width: 88, height: 52, borderRadius: 10, overflow: "hidden" },
+  lightText: { flex: 1, minWidth: 0 },
+  kicker: { fontFamily: mobileType.footnote.fontFamily, fontSize: 11, lineHeight: 14 },
 });

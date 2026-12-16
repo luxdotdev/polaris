@@ -4,14 +4,14 @@
  */
 import type { RiskFinding } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
+  type LayoutChangeEvent,
   type ListRenderItem,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,6 +21,7 @@ import { fileSeverities, highest, listedFindings } from "../review/model.ts";
 import { diffPalette } from "../review/palette.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
+import { scrollDiff } from "./anchor.ts";
 import {
   BackButton,
   Counts,
@@ -35,6 +36,7 @@ import {
 } from "./chrome.tsx";
 import { FilePage, type FilePageHandle } from "./FilePage.tsx";
 import { useLandscapeWhileOpen } from "./orientation.ts";
+import { pageAt, pagerGeometry, reflow } from "./pager.ts";
 import type { FileDiffScreenProps } from "./types.ts";
 
 const NO_FINDINGS: ReadonlyArray<RiskFinding> = [];
@@ -138,9 +140,23 @@ const LandscapeHeader = ({
   );
 };
 
-/** Which page a pager scrolled `x` points across shows. */
-export const pageAt = (x: number, width: number, count: number): number =>
-  Math.min(Math.max(0, Math.round(x / Math.max(1, width))), Math.max(0, count - 1));
+/** Keeps the pager on the page shown when its pages change width, without rebuilding them. */
+const useReflow = (
+  pager: RefObject<FlatList<DiffFileInput> | null>,
+  layout: "split" | "unified",
+  pageWidth: number,
+  index: number
+) => {
+  const was = useRef({ layout, pageWidth });
+
+  useEffect(() => {
+    const change = reflow(was.current, { layout, pageWidth }, index);
+
+    was.current = { layout, pageWidth };
+
+    if (change.kind === "move") scrollDiff(pager.current, index, { offset: change.offset });
+  }, [pager, layout, pageWidth, index]);
+};
 
 export const FileDiffScreen = ({
   files,
@@ -154,23 +170,23 @@ export const FileDiffScreen = ({
   const styles = useStyles();
   const { colours } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const layout = width > height ? "split" : "unified";
+  // The pane this screen fills, which on an unfolded Duo is one half of the window.
+  const [pane, setPane] = useState({ width: 0, height: 0 });
+  const { layout, viewport, pageWidth } = pagerGeometry(pane, insets);
   const palette = useMemo(() => diffPalette(colours, colourblind), [colours, colourblind]);
   const pager = useRef<FlatList<DiffFileInput>>(null);
   const current = useRef<FilePageHandle>(null);
   const shown = useRef(index);
-  const side = layout === "split" ? Math.max(insets.left, insets.right, 16) : 0;
-  const pageWidth = width - side * 2;
   const file = files[index];
 
   useLandscapeWhileOpen();
+  useReflow(pager, layout, pageWidth, index);
 
   // A page change from outside (the pill, the edge tab, the caller) scrolls the pager to it.
   useEffect(() => {
     if (shown.current === index || files[index] === undefined) return;
     shown.current = index;
-    pager.current?.scrollToIndex({ index, animated: true });
+    scrollDiff(pager.current, index, { animated: true });
   }, [index, files]);
 
   const go = useCallback(
@@ -188,7 +204,8 @@ export const FileDiffScreen = ({
     if (page !== index) onIndexChange(page);
   };
 
-  const bottomInset = layout === "split" ? insets.bottom + 12 : PAGER_CLEARANCE;
+  const bottomInset =
+    layout === "split" ? viewport.bottom + 12 : Math.max(PAGER_CLEARANCE, viewport.bottom + 72);
 
   const render = useCallback<ListRenderItem<DiffFileInput>>(
     ({ item, index: at }) => (
@@ -206,67 +223,80 @@ export const FileDiffScreen = ({
     [index, findings, palette, layout, pageWidth, bottomInset, actions]
   );
 
-  if (file === undefined) return <View style={styles.screen} />;
+  const measure = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+
+    setPane((was) => (was.width === width && was.height === height ? was : { width, height }));
+  };
+
+  if (file === undefined || pane.width === 0)
+    return <View style={styles.screen} onLayout={measure} />;
 
   return (
-    <View
-      style={[
-        styles.screen,
-        { paddingTop: layout === "split" ? 0 : insets.top, paddingHorizontal: side },
-      ]}
-    >
-      {layout === "split" ? (
-        <LandscapeHeader
-          file={file}
-          index={index}
-          count={files.length}
-          findings={findings}
-          onBack={onBack}
-        />
-      ) : (
-        <>
-          <PortraitHeader
+    // The ground is full bleed; the content, its absolute controls included, keeps clear of the
+    // safe area on the top and both sides.
+    <View onLayout={measure} style={styles.screen}>
+      <View
+        style={[
+          styles.content,
+          { marginTop: viewport.top, marginLeft: viewport.left, marginRight: viewport.right },
+        ]}
+      >
+        {layout === "split" ? (
+          <LandscapeHeader
             file={file}
             index={index}
             count={files.length}
+            findings={findings}
             onBack={onBack}
-            onStep={(direction) => current.current?.step(direction)}
           />
-          <Progress files={files} index={index} />
-        </>
-      )}
-      <FlatList
-        key={layout}
-        ref={pager}
-        data={files}
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        keyExtractor={(f) => f.diff.name}
-        renderItem={render}
-        extraData={render}
-        initialScrollIndex={index}
-        getItemLayout={(_, at) => ({ length: pageWidth, offset: pageWidth * at, index: at })}
-        windowSize={3}
-        initialNumToRender={1}
-        maxToRenderPerBatch={1}
-        onMomentumScrollEnd={settle}
-      />
-      {layout === "unified" && files[index + 1] !== undefined ? (
-        <EdgeTab onPress={() => go(index + 1)} />
-      ) : null}
-      {layout === "unified" ? (
-        <View style={[styles.foot, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Fade colour={colours.ground} />
-          <FilePager files={files} index={index} onGo={go} />
-        </View>
-      ) : null}
+        ) : (
+          <>
+            <PortraitHeader
+              file={file}
+              index={index}
+              count={files.length}
+              onBack={onBack}
+              onStep={(direction) => current.current?.step(direction)}
+            />
+            <Progress files={files} index={index} />
+          </>
+        )}
+        <FlatList
+          // A new layout rebuilds the pages; a new width only moves the pager (useReflow).
+          key={layout}
+          ref={pager}
+          data={files}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          keyExtractor={(f) => f.diff.name}
+          renderItem={render}
+          extraData={render}
+          initialScrollIndex={index}
+          getItemLayout={(_, at) => ({ length: pageWidth, offset: pageWidth * at, index: at })}
+          windowSize={3}
+          initialNumToRender={1}
+          maxToRenderPerBatch={1}
+          onMomentumScrollEnd={settle}
+        />
+        {layout === "unified" && files[index + 1] !== undefined ? (
+          <EdgeTab onPress={() => go(index + 1)} />
+        ) : null}
+        {layout === "unified" ? (
+          <View style={[styles.foot, { paddingBottom: Math.max(viewport.bottom, 12) }]}>
+            <Fade colour={colours.ground} />
+            <FilePager files={files} index={index} onGo={go} />
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 };
 
 const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, backgroundColor: colours.ground },
+  content: { flex: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",

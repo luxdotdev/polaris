@@ -10,18 +10,24 @@ import type { Caller, GraphQLRequest, RestRequest, Transport } from "./transport
 
 type Decodable = Schema.Top & { readonly DecodingServices: never };
 
-export const newClient = (transport: Transport, credentials: Credentials, accounts: Accounts) => {
+export const newClient = (
+  transport: Transport,
+  credentials: Credentials,
+  accounts: Pick<Accounts, "accessOf">
+) => {
   const asAccount = <A>(
     accountId: number,
     run: (caller: Caller) => Effect.Effect<A, GitHubCallError>
   ) =>
     Effect.gen(function* () {
+      // Read first: a removal or sign-in after it fails the call rather than lend it a token.
+      const generation = yield* credentials.generation(accountId);
       const { endpoints } = yield* accounts.accessOf(accountId);
-      const token = yield* credentials.token(accountId);
+      const token = yield* credentials.token(accountId, generation);
 
       return yield* run({ accountId, token, endpoints }).pipe(
         Effect.catchTag("GitHubAuthError", () =>
-          Effect.flatMap(credentials.renew(accountId, token), (renewed) =>
+          Effect.flatMap(credentials.renew(accountId, token, generation), (renewed) =>
             run({ accountId, token: renewed, endpoints })
           )
         )

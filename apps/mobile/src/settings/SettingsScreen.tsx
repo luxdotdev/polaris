@@ -16,7 +16,8 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
-import { HORIZON_INSET } from "../horizon";
+import { Horizon } from "../horizon";
+import { useTabFoot } from "../horizon/tab.tsx";
 import { useMotionPreference, useTheme } from "../theme";
 import {
   Chevron,
@@ -41,7 +42,8 @@ import {
   useConstellationNotifications,
 } from "../push/constellations.ts";
 import { useDeveloperMode } from "./useDeveloperMode.ts";
-import { ThemeCard } from "./ThemeCard.tsx";
+import { LightCard, ThemeCard } from "./ThemeCard.tsx";
+import { ThemeSourcePicker } from "./ThemeSourcePicker.tsx";
 import { ACCESSIBILITY_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { InboxBadge } from "../inbox/index.ts";
 import { usePolarisAccounts } from "../accounts/index.ts";
@@ -154,16 +156,15 @@ const chooseNotifications = (on: boolean) =>
   );
 
 export const SettingsScreen = ({
-  tabBarHeight,
   onHosts,
   onTelemetry,
 }: {
-  readonly tabBarHeight: number;
   readonly onHosts: () => void;
   readonly onTelemetry: () => void;
 }) => {
-  const insets = useSafeAreaInsets();
   const { colours } = useTheme();
+  const insets = useSafeAreaInsets();
+  const foot = useTabFoot(true);
   const { motion, setMotion } = useMotionPreference();
   const constellations = useConstellationNotifications();
   const accounts = usePolarisAccounts();
@@ -182,76 +183,81 @@ export const SettingsScreen = ({
   const panel = { backgroundColor: colours.panel, borderColor: colours.hairline };
 
   return (
-    <ScrollView
-      style={[styles.fill, { marginTop: insets.top }]}
-      contentContainerStyle={{
-        paddingTop: 6,
-        paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 24),
-      }}
-    >
-      <View style={styles.titleRow}>
-        <Text
-          style={[styles.large, { color: colours.textStrong }]}
-          accessibilityRole="header"
-          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-        >
-          Settings
-        </Text>
-        <InboxBadge />
-      </View>
-      <View style={styles.panels}>
-        <View style={[styles.panel, styles.appearance, panel]}>
-          <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
-          <View style={styles.cards} accessibilityRole="radiogroup">
-            {THEME_CARDS.map((card) => (
-              <ThemeCard key={card.name} {...card} />
-            ))}
+    <>
+      {/* The screen's first native child, or the large title won't collapse and the content
+          under the header gets no scroll edge (ENG-1693). */}
+      <ScrollView
+        style={styles.fill}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: foot.contentBottom,
+          },
+        ]}
+      >
+        <View style={styles.badgeRow}>
+          <InboxBadge />
+        </View>
+        <View style={styles.panels}>
+          <View style={[styles.panel, styles.appearance, panel]}>
+            <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
+            <ThemeSourcePicker />
+            <View
+              style={styles.cards}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Dark theme"
+            >
+              {THEME_CARDS.map((card) => (
+                <ThemeCard key={card.name} {...card} />
+              ))}
+            </View>
+            <LightCard />
           </View>
+          <View style={[styles.panel, styles.links, panel]}>
+            <Row
+              Glyph={HostsGlyph}
+              title="Hosts"
+              line={hosts.names}
+              more={hosts.more}
+              note={hosts.note}
+              onPress={onHosts}
+            />
+            <Row
+              Glyph={NotificationsGlyph}
+              title="Notifications"
+              line={notificationsLine(constellations)}
+              onPress={() => chooseNotifications(constellations)}
+            />
+            <Row
+              Glyph={MotionGlyph}
+              title="Motion"
+              line={motionLine(motion)}
+              onPress={() => chooseMotion(setMotion)}
+            />
+            <Row
+              Glyph={TelemetryGlyph}
+              title="Product telemetry"
+              line={telemetry}
+              onPress={onTelemetry}
+            />
+            <Row Glyph={DeveloperModeGlyph} title="Developer mode" line={developerMode} last />
+          </View>
+          <PolarisAccountsPanel accounts={accounts} />
         </View>
-        <View style={[styles.panel, styles.links, panel]}>
-          <Row
-            Glyph={HostsGlyph}
-            title="Hosts"
-            line={hosts.names}
-            more={hosts.more}
-            note={hosts.note}
-            onPress={onHosts}
-          />
-          <Row
-            Glyph={NotificationsGlyph}
-            title="Notifications"
-            line={notificationsLine(constellations)}
-            onPress={() => chooseNotifications(constellations)}
-          />
-          <Row
-            Glyph={MotionGlyph}
-            title="Motion"
-            line={motionLine(motion)}
-            onPress={() => chooseMotion(setMotion)}
-          />
-          <Row
-            Glyph={TelemetryGlyph}
-            title="Product telemetry"
-            line={telemetry}
-            onPress={onTelemetry}
-          />
-          <Row Glyph={DeveloperModeGlyph} title="Developer mode" line={developerMode} last />
-        </View>
-        <PolarisAccountsPanel accounts={accounts} />
-      </View>
-    </ScrollView>
+      </ScrollView>
+      {foot.scene === "over" ? <Horizon /> : null}
+    </>
   );
 };
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    paddingRight: 16,
-  },
-  large: { ...mobileType.largeTitle, flexShrink: 1, paddingHorizontal: 16, paddingBottom: 14 },
+  content: { paddingTop: 2 },
+  // Empty, and so no height, while nothing needs you.
+  badgeRow: { flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 16 },
   panels: { paddingHorizontal: 10, gap: 10 },
   panel: { borderRadius: 22, borderWidth: 1 },
   appearance: { gap: 12, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 16 },

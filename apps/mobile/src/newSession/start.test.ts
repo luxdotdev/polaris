@@ -1,0 +1,104 @@
+import { describe, expect, test } from "bun:test";
+import type { ConnectionState } from "@polaris/protocol";
+import type { HarnessOption, NotReadyHarness } from "./harness.ts";
+import type { SheetHost } from "./model.ts";
+import { startViewOf } from "./startView.ts";
+import { blockerOf, sendBlocker } from "./start.ts";
+import type { HarnessLoad } from "./selection/index.ts";
+
+const host = (state: ConnectionState = "connected"): SheetHost => ({
+  hostId: "studio",
+  hostName: "mac-studio",
+  connected: state === "connected",
+  state,
+  latencyMs: 4,
+  route: null,
+  homeDir: null,
+  workspaces: [],
+  sessions: [],
+  capabilities: [],
+});
+
+const option = (kind: string, name: string, status: HarnessOption["status"]): HarnessOption => ({
+  kind,
+  name,
+  status,
+  startable: status === "ready" || status === "unknown",
+  permissionModes: [],
+});
+
+const signIn: NotReadyHarness = {
+  kind: "codex",
+  reason: "Codex · needs sign-in",
+  remedy: "Run codex login on mac-studio.",
+  docsUrl: null,
+};
+
+const loaded = (options: ReadonlyArray<HarnessOption>): HarnessLoad => ({
+  kind: "loaded",
+  options,
+  notReady: [signIn],
+});
+
+const blocker = (on: SheetHost, load: HarnessLoad, harness: string | null, staging = false) => {
+  const choice = { load, harness, awaitingModel: false };
+
+  const view = startViewOf({ host: on, load, loadedFor: on.hostId, harness, busy: false });
+
+  return blockerOf({
+    host: on,
+    choice,
+    why: sendBlocker(on, "Fix the relay", choice, staging, view),
+  });
+};
+
+describe("a blocked Send says why beside the composer", () => {
+  test("a chosen Harness that needs sign-in shows its setup, to check again after", () => {
+    const options = [
+      option("claude", "Claude Code", "ready"),
+      option("codex", "Codex", "needs-sign-in"),
+    ];
+
+    expect(blocker(host(), loaded(options), "codex")).toEqual({
+      kind: "setup",
+      line: "Codex can't start yet.",
+      detail: "Run codex login on mac-studio.",
+    });
+  });
+
+  test.each([
+    ["reconnecting", "Can't reach mac-studio. Reconnecting…"],
+    ["offline", "mac-studio is offline"],
+    ["needs-attention", "mac-studio needs attention"],
+  ] as const)("a picked Host gone %s names its state, ready cards or not", (state, line) => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+
+    expect(blocker(host(state), ready, "claude")).toEqual({ kind: "host", line });
+  });
+
+  test("every other reason Send is off is shown as a line; a failed check offers Check again", () => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+
+    expect([
+      blocker(host(), { kind: "loading" }, null),
+      blocker(host(), { kind: "failed", message: "timed out" }, null),
+      blocker(host(), loaded([option("codex", "Codex", "needs-sign-in")]), null),
+      blocker(host(), ready, "claude", true),
+    ]).toEqual([
+      { kind: "line", line: "Checking harnesses…" },
+      { kind: "failed", line: "Couldn't check harnesses: timed out" },
+      { kind: "none-ready", line: "No harness is ready on mac-studio" },
+      { kind: "line", line: "Attaching files…" },
+    ]);
+  });
+
+  test("an empty prompt is the only blocked Send with nothing beside it", () => {
+    const ready = loaded([option("claude", "Claude Code", "ready")]);
+    const choice = { load: ready, harness: "claude", awaitingModel: false };
+    const view = startViewOf({ host: host(), ...choice, loadedFor: host().hostId, busy: false });
+    const why = sendBlocker(host(), "  ", choice, false, view);
+
+    expect(why).toBe("");
+    expect(blockerOf({ host: host(), choice, why })).toBeNull();
+  });
+});

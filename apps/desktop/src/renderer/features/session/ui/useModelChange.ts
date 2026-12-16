@@ -61,6 +61,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
       model: choice?.model ?? null,
       effort: choice?.effort ?? null,
       serviceTier: choice?.serviceTier ?? null,
+      daybreak: choice?.daybreak,
     });
 
     void send(hostKey, command, "Couldn't fork").then((ok) => {
@@ -93,7 +94,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
     fast: (available: boolean) =>
       fastToggle(
         available,
-        blocked ?? access.refusal(session.model) ?? undefined,
+        blocked ?? access.refusal(session.model, session.daybreak === true) ?? undefined,
         session,
         onModel
       ),

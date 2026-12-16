@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BackBar } from "../app/BackBar.tsx";
+import { BackBar } from "../navigation/BackBar.tsx";
 import { type FollowedHostState, useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { EdgeFade, HORIZON_CLEAR, HorizonScreen } from "../horizon";
 import { LINK_ANOTHER_COPY, ScanSheet } from "../link/ScanSheet.tsx";
@@ -33,9 +33,9 @@ import {
   type HostInput,
   type HostRowModel,
   type HostSection,
-  unlinkNote,
 } from "./model.ts";
 import { StateDot, stateLineColour } from "./StateDot.tsx";
+import { closeUnlinks, relinked, startUnlink, useUnlinking, useUnlinkNotes } from "./unlinks.ts";
 import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** Re-renders each second while a Host reconnects, so "42s" counts. */
@@ -244,7 +244,8 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
   const dev = useDevHosts();
   const hosts = dev ?? followed.map(toInput);
   const [openId, setOpenId] = useState<string | null>(DEV_HOST_SHEET);
-  const [unlinkLeft, setUnlinkLeft] = useState<string | null>(null);
+  const notes = useUnlinkNotes();
+  const unlinking = useUnlinking(openId);
   const linkAnother = useLinkAnother(DEV_HOST_LINK);
   const now = useTicking(hosts.some(({ state }) => state === "reconnecting"));
   const model = buildHosts(hosts, now);
@@ -253,13 +254,14 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
   const relayLinked = (host: HostInput) =>
     dev === null ? relay.routeOf(host.hostId) === "relay" : host.route === "relay";
 
-  const unlink = (hostId: string) => () => {
+  // Outcomes last as long as the screen; an unlink on its way keeps going after it closes.
+  useEffect(() => closeUnlinks, []);
+
+  const unlink = (host: HostInput) => () => {
     setOpenId(null);
 
     if (dev !== null) return;
-    void relay
-      .unlinkHost(hostId)
-      .then((kept) => setUnlinkLeft(unlinkNote(kept.map((host) => host.hostName))));
+    void startUnlink(host.hostId, host.name, relay.unlinkHost);
   };
 
   return (
@@ -295,7 +297,11 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
                 />
               ))}
               <LinkAnotherRow onLink={linkAnother.open} />
-              {unlinkLeft === null ? null : <Text style={styles.note}>{unlinkLeft}</Text>}
+              {notes.map((note) => (
+                <Text key={note.hostId} style={styles.note}>
+                  {note.text}
+                </Text>
+              ))}
             </View>
           </ScrollView>
           <EdgeFade />
@@ -304,7 +310,8 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
       <HostSheet
         details={open === null ? null : hostDetails(open, now)}
         onClose={() => setOpenId(null)}
-        onUnlink={open !== null && relayLinked(open) ? unlink(open.hostId) : null}
+        onUnlink={open !== null && relayLinked(open) ? unlink(open) : null}
+        unlinking={unlinking}
       />
       <ScanSheet
         key={linkAnother.sheet.round}
@@ -312,7 +319,10 @@ export const HostsScreen = ({ onBack }: { readonly onBack: () => void }) => {
         {...LINK_ANOTHER_COPY}
         onClose={linkAnother.close}
         onLink={relay.link}
-        onLinked={linkAnother.close}
+        onLinked={(hosts) => {
+          relinked(hosts.map((host) => host.hostId));
+          linkAnother.close();
+        }}
       />
       <DevHostsToggle bottom={HORIZON_CLEAR + 4} />
     </HorizonScreen>
@@ -358,8 +368,8 @@ const useStyles = themedStyles((colours) => ({
     color: colours.textDefault,
     fontVariant: ["tabular-nums"],
   },
-  faint: { color: colours.textFaint },
-  route: { ...mobileType.tab, fontWeight: "400", lineHeight: 15, color: colours.textFaint },
+  faint: { color: colours.textSubtle },
+  route: { ...mobileType.tab, fontWeight: "400", lineHeight: 15, color: colours.textSubtle },
   linkAnother: { gap: 8, paddingTop: 6 },
   plus: {
     width: 28,
@@ -376,8 +386,8 @@ const useStyles = themedStyles((colours) => ({
     ...mobileType.footnote,
     fontSize: 12,
     lineHeight: 16,
-    color: colours.textFaint,
+    color: colours.textSubtle,
     paddingHorizontal: 14,
   },
-  note: { ...mobileType.footnote, color: colours.textFaint, paddingHorizontal: 14 },
+  note: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 14 },
 }));

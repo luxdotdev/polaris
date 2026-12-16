@@ -62,7 +62,7 @@ export const viewOf = ({
 
 /**
  * Polaris's id for a user on a host: the one they already have, GitHub's user id on
- * github.com (as before Enterprise), else a fresh negative number no account uses.
+ * github.com (as before Enterprise), else a negative number no account has ever had.
  */
 export const idFor = (file: AccountsFile, host: string, userId: number) => {
   const existing = file.accounts.find((a) => a.host === host && userIdOf(a) === userId);
@@ -71,11 +71,12 @@ export const idFor = (file: AccountsFile, host: string, userId: number) => {
 
   if (host === GITHUB_HOST && !file.accounts.some((a) => a.id === userId)) return userId;
 
-  return Math.min(0, ...file.accounts.map((a) => a.id)) - 1;
+  return Math.min(0, file.lowestId, ...file.accounts.map((a) => a.id)) - 1;
 };
 
 export const withAccount = (file: AccountsFile, record: AccountRecord): AccountsFile => ({
   ...file,
+  lowestId: Math.min(file.lowestId, record.id),
   accounts: file.accounts.some((a) => a.id === record.id)
     ? file.accounts.map((a) => (a.id === record.id ? record : a))
     : [...file.accounts, record],
@@ -90,4 +91,5 @@ export const withoutAccounts = (file: AccountsFile, ids: ReadonlyArray<number>):
   accounts: file.accounts.filter((a) => !ids.includes(a.id)),
   owners: dropValue(file.owners, ids),
   workspaces: dropValue(file.workspaces, ids),
+  lowestId: file.lowestId,
 });

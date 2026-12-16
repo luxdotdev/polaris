@@ -36,6 +36,15 @@ export const sectionsOf = <T>(
   };
 };
 
+/** One of the reviews needs you and isn't dismissed (`quiet`), as its row shows. */
+export const reviewsHeld = (
+  reviews: ReadonlyArray<SessionEntry>,
+  quiet: (entry: SessionEntry) => boolean = () => false
+) => reviews.some((e) => !quiet(e) && needsYou(e));
+
 /** Reviews opens on its own while one of its sessions needs you (owner, 2026-10-12). */
-export const reviewsOpen = (reviews: ReadonlyArray<SessionEntry>, folded: boolean | undefined) =>
-  reviews.some(needsYou) || folded === false;
+export const reviewsOpen = (
+  reviews: ReadonlyArray<SessionEntry>,
+  folded: boolean | undefined,
+  quiet?: (entry: SessionEntry) => boolean
+) => reviewsHeld(reviews, quiet) || folded === false;

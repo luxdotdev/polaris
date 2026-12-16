@@ -4,10 +4,13 @@
  * loads or when it can't show, a quiet line in its place: the alt text and the reason. A click opens
  * it whole in the image viewer. Tool rows use it too, for an image the agent viewed.
  */
+import { DownloadIcon, IconButton } from "@polaris/ui";
 import { Match } from "effect";
 import { useEffect, useState } from "react";
 import { useEditorPlace } from "../../../editor-links/index.ts";
 import { HostImagePool, type HostImageView, readHostImage } from "../../../host-images/index.ts";
+import { saveCopyLabel, useStartSave } from "../../../save-copy/index.ts";
+import { useInApp } from "../../../../shell/hooks.ts";
 import { ImageViewer } from "../ImageViewer.tsx";
 import { onHost } from "./hostImages.ts";
 
@@ -69,6 +72,26 @@ export interface HostImageProps {
   readonly className?: string;
 }
 
+/** Over the image's corner on hover, for an image on a remote Host (Paper DL5). */
+const SaveOverlay = ({ hostKey, path }: { readonly hostKey: string; readonly path: string }) => {
+  const start = useStartSave(hostKey, path, "file");
+
+  if (start === null) return null;
+
+  return (
+    <span className="bg-surface-raised border-hairline absolute top-2 right-2 rounded-full border p-0.5 opacity-0 transition-opacity duration-120 group-focus-within/image:opacity-100 group-hover/image:opacity-100">
+      <IconButton
+        size="sm"
+        label={saveCopyLabel()}
+        icon={<DownloadIcon size={16} />}
+        className="rounded-full"
+        data-testid="image-save-copy"
+        onClick={start}
+      />
+    </span>
+  );
+};
+
 /** The image in place; a click opens it whole in the image viewer. */
 export const HostImage = ({ path, alt, className }: HostImageProps) => {
   const place = useEditorPlace();
@@ -76,6 +99,7 @@ export const HostImage = ({ path, alt, className }: HostImageProps) => {
   const view = useHostImage(place?.hostKey ?? null, full);
   const [broken, setBroken] = useState<string | null>(null);
   const [viewing, setViewing] = useState(false);
+  const inApp = useInApp();
   const label = alt.trim() || (path.split(/[\\/]/).at(-1) ?? path);
 
   if (full === null) return <Status label={label} text="Image unavailable" />;
@@ -87,7 +111,7 @@ export const HostImage = ({ path, alt, className }: HostImageProps) => {
   if (broken === view.url) return <Status label={label} text={reasonCopy("not-image")} />;
 
   return (
-    <>
+    <span className="group/image relative inline-block max-w-full align-top">
       <button
         type="button"
         onClick={() => setViewing(true)}
@@ -103,7 +127,8 @@ export const HostImage = ({ path, alt, className }: HostImageProps) => {
           onError={() => setBroken(view.url)}
         />
       </button>
+      {place === null || !inApp ? null : <SaveOverlay hostKey={place.hostKey} path={full} />}
       {viewing ? <ImageViewer path={full} onClose={() => setViewing(false)} /> : null}
-    </>
+    </span>
   );
 };

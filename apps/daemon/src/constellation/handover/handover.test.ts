@@ -60,6 +60,29 @@ const handover = (summary = "Focus on the Gate", interrupt = false) =>
 
 const cid = () => CommandId.make(crypto.randomUUID());
 
+test("handover from Claude infers Codex for a retired Daybreak Model", async () => {
+  const w = world(":memory:");
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup(undefined, "codex", [task()], WORKER, "claude");
+      yield* (yield* Constellations).command(
+        { kind: "user" },
+        cid(),
+        C.SetState.make({
+          constellationId: CID,
+          action: SetConstellationStateAction.cases.HandOver.make({
+            summary: "Continue",
+            interrupt: false,
+            selection: { model: "daybreak-blue" },
+          }),
+        })
+      );
+      const model = yield* (yield* EventStore).model;
+      expect(model.constellations.get(CID)?.handoverRequest?.from).toBe(LEAD);
+    })
+  );
+});
+
 test("a handover to fx is refused before queuing a Lead change", async () => {
   const w = world(":memory:");
   await w.run(

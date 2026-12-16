@@ -9,4 +9,6 @@ export { StatsSheet, StatsSheetContent, type StatsSheetProps } from "./StatsShee
 
 export { completionView, reportedPrice, statsSheetView } from "./model.ts";
 
-export { type StatsState, useConstellationStats } from "./useStats.ts";
+export { statsShown, type StatsView } from "./statsView.ts";
+
+export { useConstellationStats } from "./useStats.ts";

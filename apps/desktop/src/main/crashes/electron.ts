@@ -1,4 +1,4 @@
-/** The crash prompt in the running app (ADR 0145, ENG-1674): its state file, consent and windows. */
+/** The crash prompt in the running app (ADR 0148, ENG-1674): its state file, consent and windows. */
 import { app, BrowserWindow } from "electron";
 import { type AppEvent, CHANNELS } from "../../shared/api.ts";
 import type { RendererCrash } from "../../shared/crash.ts";

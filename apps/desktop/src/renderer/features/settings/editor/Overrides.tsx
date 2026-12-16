@@ -29,11 +29,18 @@ export const Overrides = ({
   readonly overrides: Overrides;
   /** The catalog's provider ids, offered as a hint. */
   readonly providers: ReadonlyArray<string>;
-  readonly disabled: boolean;
+  /** Why the form can't be used now; null when it can. */
+  readonly disabled: string | null;
   readonly onChange: (overrides: Overrides) => void;
 }) => {
-  const [draft, setDraft] = useState(EMPTY);
+  const [draft, setDraftOnly] = useState(EMPTY);
   const [error, setError] = useState("");
+
+  // A change to any field drops the last error: it was about the draft before it.
+  const setDraft = (next: typeof EMPTY) => {
+    setDraftOnly(next);
+    setError("");
+  };
 
   const add = () => {
     try {
@@ -51,7 +58,6 @@ export const Overrides = ({
 
       onChange(valid.executableOverrides ?? {});
       setDraft(EMPTY);
-      setError("");
     } catch {
       setError(
         "Check the provider ID, the executable path and that arguments and environment are JSON. Values aren't shown here."
@@ -83,7 +89,7 @@ export const Overrides = ({
               consequence={`Removing it runs the catalog's ${key} on ${host} again.`}
               confirm={`Remove the override for ${key}`}
               onConfirm={() => remove(key)}
-              {...(disabled ? { disabledReason: `Reading ${host}'s language settings…` } : {})}
+              {...(disabled === null ? {} : { disabledReason: disabled })}
             />
           ))}
         </SettingsWell>
@@ -94,20 +100,20 @@ export const Overrides = ({
             label="Provider ID"
             {...(providers.length > 0 ? { hint: `One of ${providers.join(", ")}.` } : {})}
             value={draft.key}
-            disabled={disabled}
+            disabled={disabled !== null}
             onChange={(key) => setDraft({ ...draft, key })}
           />
           <Field
             label="Executable on the host"
             value={draft.executable}
-            disabled={disabled}
+            disabled={disabled !== null}
             onChange={(executable) => setDraft({ ...draft, executable })}
           />
           <Field
             label="Arguments"
             hint="A JSON array of strings, never a shell command."
             value={draft.argv}
-            disabled={disabled}
+            disabled={disabled !== null}
             onChange={(argv) => setDraft({ ...draft, argv })}
           />
           <Field
@@ -115,7 +121,7 @@ export const Overrides = ({
             hint="A JSON object of strings. Values stay private: never shown or logged."
             secret
             value={draft.environment}
-            disabled={disabled}
+            disabled={disabled !== null}
             onChange={(environment) => setDraft({ ...draft, environment })}
           />
           {error && (
@@ -123,7 +129,7 @@ export const Overrides = ({
               {error}
             </p>
           )}
-          <SettingsButton className="self-start" disabled={disabled} onClick={add}>
+          <SettingsButton className="self-start" disabled={disabled !== null} onClick={add}>
             Add override
           </SettingsButton>
         </FormBlock>

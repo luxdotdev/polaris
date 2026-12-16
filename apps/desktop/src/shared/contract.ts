@@ -1,3 +1,4 @@
+import { SaveCopyRequestInputs } from "./saveCopyContract.ts";
 import { HostSessionDefault } from "@polaris/protocol";
 /**
  * The IPC contract's inputs as Effect Schemas: the main process decodes every
@@ -61,9 +62,7 @@ import {
 } from "./constellationContract.ts";
 import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
-import { DiagnosticsRequestInputs } from "./diagnosticsContract.ts";
-import { CrashPromptRequestInputs } from "./crashPrompt.ts";
-import { FeedbackRequestInputs } from "./feedbackContract.ts";
+import { SupportRequestInputs } from "./supportContract.ts";
 import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { MemoryRequestInputs } from "./memoryContract.ts";
@@ -74,6 +73,7 @@ import {
   VulnerabilitiesRequestInputs,
   VulnerabilitiesSubscriptionInputs,
 } from "./vulnerabilitiesContract.ts";
+import { ScheduleAlertInput, SchedulesRequestInputs } from "./schedulesContract.ts";
 import { VoiceRequestInputs } from "./voiceContract.ts";
 import { SessionRequestInputs } from "./sessionContract.ts";
 import { BrowserRequestInputs, BrowserSubscriptionInputs } from "./browserContract.ts";
@@ -245,6 +245,8 @@ export const SessionPrefs = Schema.Struct({
   idleCompaction: IdleCompactionPref,
   /** A whole reply offered when a Turn ends (ENG-887, off by default); written to every Host. */
   suggestedReplies: SuggestedRepliesPref,
+  /** Who reads a Schedule's time from words (ENG-1512); null is automatic. Written to every Host. */
+  scheduleTimeReader: Schema.NullOr(RoleDefault),
   /** How readily agents draw a visualization (ENG-598); written to every Host. */
   visuals: VisualsLevel,
   /** Settings → Editor: vim keys in the Editor (off by default, spec §4). */
@@ -284,6 +286,7 @@ export const SessionPrefsPatch = Schema.Struct({
   constellationDefaults: Schema.optionalKey(ConstellationDefaults),
   idleCompaction: Schema.optionalKey(IdleCompactionPref),
   suggestedReplies: Schema.optionalKey(SuggestedRepliesPref),
+  scheduleTimeReader: Schema.optionalKey(Schema.NullOr(RoleDefault)),
   visuals: Schema.optionalKey(VisualsLevel),
   editorVim: Schema.optionalKey(Schema.Boolean),
   editorAutosave: Schema.optionalKey(Schema.Boolean),
@@ -381,6 +384,7 @@ export const RequestInputs = {
   "shell.revealInFinder": onHost({ path: Schema.String.check(Schema.isPattern(/^\//)) }),
   "host.retryNow": onHost({}),
   dispatch: onHost({ commandId: CommandId, command: Command }),
+  ...SaveCopyRequestInputs,
   "files.listDir": onHost({ path: Schema.String }),
   "files.stat": onHost({ path: Schema.String }),
   "images.read": onHost({ path: Schema.String }),
@@ -673,6 +677,7 @@ export const RequestInputs = {
       )
     ),
     reviewing: Schema.optionalKey(Schema.NullOr(ReviewTargetInput)),
+    scheduleAlerts: Schema.optionalKey(Schema.Array(ScheduleAlertInput)),
   }),
   /** Dev only: a fresh temporary directory on the dev Daemon's Host for the proof session. */
   "dev.proofWorkspace": Schema.Struct({}),
@@ -687,9 +692,7 @@ export const RequestInputs = {
   ...ConstellationStatsInputs,
   ...ResourceRequestInputs,
   ...RemoteAccessRequestInputs,
-  ...DiagnosticsRequestInputs,
-  ...FeedbackRequestInputs,
-  ...CrashPromptRequestInputs,
+  ...SupportRequestInputs,
   ...RemoteAgentsRequestInputs,
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,
@@ -705,6 +708,7 @@ export const RequestInputs = {
   ...RequestsRequestInputs,
   ...ComputerUseRequestInputs,
   ...VulnerabilitiesRequestInputs,
+  ...SchedulesRequestInputs,
   ...ExposureRequestInputs,
 } as const;
 
@@ -746,6 +750,7 @@ export const SubscriptionInputs = {
   host: onHost({}),
   session: onHost({ sessionId: SessionId, turnLimit: Schema.NullOr(Schema.Int) }),
   terminal: onHost({ terminalId: TerminalId }),
+  "files.saveCopyEvents": Schema.Struct({}),
   "files.watch": onHost({ root: Schema.String }),
   /** One open file's version, then a change per write and null once deleted (`files.watch-file`). */
   "files.watchFile": onHost({ path: Schema.String }),

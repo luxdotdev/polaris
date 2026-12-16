@@ -21,7 +21,9 @@ export interface Failure {
   readonly output: string;
 }
 
-const bin = (name: string) => join(ROOT, "node_modules/.bin", name);
+/** A tool's launcher in `node_modules/.bin`; on Windows Bun writes it as `<name>.exe`. */
+export const bin = (name: string, platform: string = process.platform) =>
+  join(ROOT, "node_modules/.bin", platform === "win32" ? `${name}.exe` : name);
 
 /** Whether this checkout has its dependencies installed; hooks refuse to run without them. */
 export const installed = () => existsSync(bin("oxfmt")) && existsSync(bin("oxlint"));

@@ -36,15 +36,9 @@ import { applySessionItem, type SessionFold, summaryHead, withOlder } from "./fo
 import { type OutgoingSteer, outgoingSteer, settleSteers } from "./outbox.ts";
 import { requestKey, type RequestTarget } from "./requests.ts";
 import { newestEndedOnScreen } from "./rows.ts";
-import {
-  dispatchQueued,
-  type OutgoingSend,
-  outgoingSend,
-  pendingSend,
-  settleSends,
-} from "./sends.ts";
+import { openOutbox, type OutgoingSend } from "./sends.ts";
 import { secretValue } from "./secret.ts";
-import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts";
+import { newCommandId, ThreadFailure, type ThreadSource } from "./source.ts";
 import type { TurnDetail } from "@polaris/protocol";
 import { type AsideController, askFromComposer, openAsides } from "../aside/controller.ts";
 import { asideView } from "../aside/model.ts";
@@ -156,6 +150,10 @@ export const droppedSend = (hostName = "the host") =>
 /** `/btw` while the Aside still answers: the question stays in the composer. */
 export const ASIDE_BUSY = "The aside is still answering: stop it or wait, then ask again";
 
+/** Stop while the Host is away: nothing is held to stop a later Turn once it is back. */
+export const cantStop = (hostName = "the host") =>
+  `Couldn't stop: lost the connection to ${hostName}. Stop again once it's back.`;
+
 /** A steer, interrupt or follow-up whose answer was lost: never the transport's own words. */
 export const lostAnswer = (hostName = "the host") => `Lost the connection to ${hostName}`;
 
@@ -177,6 +175,7 @@ export const openThread = (
   /** Older Turns paged in so far, oldest first; a fresh Snapshot keeps them. */
   let pages: ReadonlyArray<TurnDetail> = [];
   let away = false;
+  const outbox = openOutbox();
   const listeners = new Set<() => void>();
   const fibers: Array<Fiber.Fiber<void, ThreadFailure>> = [];
 
@@ -189,25 +188,42 @@ export const openThread = (
   const inFlight = new Map<string, Promise<ThreadFailure | null>>();
   /** Per action, the command whose outcome is unknown and the id a retry of it reuses. */
   const retained = new Map<string, { readonly command: string; readonly id: CommandId }>();
+  /** A follow-up whose answer was lost, and the id it went under. */
+  const heldFollowUps = new WeakMap<FollowUp, CommandId>();
 
   /**
    * Sends one command per action (`slot`) at a time; answers how it failed, or
-   * null. A retry after a dropped connection reuses the command's id.
+   * null. A retry after a dropped connection reuses the command's id, or goes under `given`.
    */
-  const dispatch = (slot: string, command: Command): Promise<ThreadFailure | null> => {
+  const dispatch = (
+    slot: string,
+    command: Command,
+    given?: CommandId
+  ): Promise<ThreadFailure | null> => {
     const held = inFlight.get(slot);
 
     if (held !== undefined) return held;
     const key = JSON.stringify(command);
     const kept = retained.get(slot);
-    const id = kept?.command === key ? kept.id : newCommandId();
-    retained.set(slot, { command: key, id });
+    const id = given ?? (kept?.command === key ? kept.id : newCommandId());
+    const call = source.dispatch(command, id);
+
+    if (call === null) {
+      const message = Predicate.isTagged(command, "Interrupt")
+        ? cantStop(options.hostName)
+        : lostAnswer(options.hostName);
+
+      return Promise.resolve(new ThreadFailure({ message }));
+    }
+
+    if (given === undefined) retained.set(slot, { command: key, id });
 
     const sent = Effect.runPromise(
-      source.dispatch(command, id).pipe(
+      call.pipe(
         Effect.match({
           onFailure: (error) => {
-            if (error.ambiguous !== true) retained.delete(slot);
+            // A refused retry says nothing of the try whose answer was lost: its id stays.
+            if (error.ambiguous !== true && kept?.id !== id) retained.delete(slot);
 
             return error;
           },
@@ -218,25 +234,26 @@ export const openThread = (
           },
         })
       )
-    ).finally(() => {
-      inFlight.delete(slot);
-      listeners.forEach((listener) => listener());
-    });
+    )
+      // Interrupted (the thread or its Host closing): whether the Host has it is unknown.
+      .catch(() => new ThreadFailure({ message: "interrupted", ambiguous: true }))
+      .finally(() => {
+        inFlight.delete(slot);
+        listeners.forEach((listener) => listener());
+      });
 
     inFlight.set(slot, sent);
 
     return sent;
   };
 
+  /** Why a dispatch failed, as the user reads it. */
+  const answerOf = (error: ThreadFailure) =>
+    error.ambiguous === true ? lostAnswer(options.hostName) : error.message;
+
   /** `dispatch`, answering why it failed as the user reads it. */
   const send = (slot: string, command: Command): Promise<string | null> =>
-    dispatch(slot, command).then((error) =>
-      error === null
-        ? null
-        : error.ambiguous === true
-          ? lostAnswer(options.hostName)
-          : error.message
-    );
+    dispatch(slot, command).then((error) => (error === null ? null : answerOf(error)));
 
   const drafts: DraftSync = makeDraftSync({
     delayMs: options.draftDelayMs ?? DRAFT_SAVE_DELAY_MS,
@@ -272,16 +289,28 @@ export const openThread = (
   const sendFollowUp = (fold: SessionFold) => {
     const next = state.queued[0];
 
-    if (next === undefined || !readyForFollowUp(fold)) return;
+    // One follow-up at a time: a second would share the slot and resolve with the first's answer.
+    if (next === undefined || followingUp || !readyForFollowUp(fold)) return;
 
     if (followUpTurns !== null && fold.session.turnCount <= followUpTurns) return;
     followUpTurns = fold.session.turnCount;
     followingUp = true;
     set({ queued: state.queued.slice(1) });
-    void send("follow-up", followUpCommand(sessionId, next)).then((error) => {
+    const id = heldFollowUps.get(next) ?? newCommandId();
+
+    void dispatch("follow-up", followUpCommand(sessionId, next), id).then((failure) => {
       followingUp = false;
 
-      if (error === null) return set({});
+      // The Host may hold it: every later try goes under this id, whatever else goes meanwhile.
+      if (failure?.ambiguous === true) heldFollowUps.set(next, id);
+      const error = failure === null ? null : answerOf(failure);
+
+      if (error === null) {
+        set({});
+
+        return state.fold === null ? undefined : sendFollowUp(state.fold);
+      }
+
       followUpTurns = null;
       // One publication: the registry never sees this follow-up neither queued nor sending.
       set({ queued: [next, ...state.queued], error });
@@ -298,11 +327,11 @@ export const openThread = (
           : applied;
 
       if (fold === state.fold || fold === null) return;
-      set({
-        fold,
-        steers: settleSteers(state.steers, fold.turns),
-        sends: settleSends(state.sends, fold.session.turnCount),
-      });
+      outbox.turns(
+        fold.session.turnCount,
+        fold.turns.map((entry) => entry.turn)
+      );
+      set({ fold, steers: settleSteers(state.steers, fold.turns), sends: outbox.view() });
       followFindings(fold);
       sendFollowUp(fold);
     })
@@ -378,43 +407,39 @@ export const openThread = (
     return true;
   };
 
-  const updateSend = (id: string, patch: Partial<OutgoingSend>) =>
-    state.sends.map((held) => (held.id === id ? { ...held, ...patch } : held));
-
   /** Dispatches once the Host is live (the source waits for it); one slot per send, for its id. */
-  const dispatchSend = async (entry: OutgoingSend) => {
+  const dispatchSend = async (entry: Pick<OutgoingSend, "id" | "command">) => {
     // A follow-up queued meanwhile waits for this Turn, not the one before it.
-    followUpTurns = entry.baseline;
-    const failure = await dispatch(`send:${entry.id}`, entry.command);
+    followUpTurns = outbox.baselineOf(entry.id);
+    const failure = await dispatch(`send:${entry.id}`, entry.command, outbox.commandIdOf(entry.id));
 
     if (failure !== null) followUpTurns = null;
 
-    const error = failure?.ambiguous === true ? droppedSend(options.hostName) : failure?.message;
-
-    const sends = updateSend(
+    outbox.step(
       entry.id,
-      error === undefined ? { status: "sent" } : { status: "failed", error }
+      failure === null
+        ? { type: "answered" }
+        : failure.ambiguous === true
+          ? { type: "lost", error: droppedSend(options.hostName) }
+          : { type: "refused", error: failure.message }
     );
+    set({ sends: outbox.view() });
 
-    set({ sends: settleSends(sends, state.fold?.session.turnCount ?? entry.baseline) });
+    // Its Turn may have ended before the answer: no feed event is left to send the follow-up.
+    if (failure === null && state.fold !== null) sendFollowUp(state.fold);
   };
 
   const sendAgain = (id: string) => {
     const held = state.sends.find((entry) => entry.id === id);
     const turnCount = state.fold?.session.turnCount;
 
-    if (held?.status !== "failed" || turnCount === undefined || pendingSend(state.sends) !== null)
-      return;
-
-    const again: OutgoingSend = {
-      ...held,
-      baseline: turnCount,
-      error: null,
-      status: away ? "queued" : "sending",
-    };
+    if (held?.status !== "failed" || turnCount === undefined || outbox.pending()) return;
 
     // Last in the outbox: it goes after anything that went meanwhile.
-    set({ sends: [...state.sends.filter((entry) => entry.id !== id), again] });
+    const again = outbox.again(id, away);
+
+    if (again === null) return;
+    set({ sends: outbox.view() });
     void dispatchSend(again);
   };
 
@@ -446,10 +471,7 @@ export const openThread = (
     });
 
     // A Turn still on its way: the next message waits for it, as a follow-up.
-    if (
-      sendQueues(mode, ids, steersAttachments) ||
-      (mode.kind === "send" && pendingSend(state.sends) !== null)
-    )
+    if (sendQueues(mode, ids, steersAttachments) || (mode.kind === "send" && outbox.pending()))
       return queue(attachments);
     const command = submitCommand(mode, sessionId, state.text, ids, steersAttachments);
 
@@ -459,15 +481,9 @@ export const openThread = (
     if (mode.kind === "steer") return steer(fold, command, attachments);
 
     if (mode.kind === "send") {
-      const entry = outgoingSend({
-        text: state.text,
-        attachments,
-        command,
-        turnCount: fold.session.turnCount,
-        away,
-      });
+      const entry = outbox.add({ text: state.text, attachments, command }, away);
 
-      set({ sends: [...state.sends, entry] });
+      set({ sends: outbox.view() });
       clearSent();
       void dispatchSend(entry);
 
@@ -504,11 +520,13 @@ export const openThread = (
   const respond = async (request: RequestTarget, decision: ApprovalDecision) => {
     const key = requestKey(request);
     const slot = `request:${key}`;
-    const first = !inFlight.has(slot);
-    const sending = send(slot, approvalCommand(request, decision));
+    const held = inFlight.get(slot);
 
-    if (!first) return void (await sending);
-    await answering(key, sending);
+    if (held !== undefined) return void (await held);
+
+    // A secret on its way answers this request too: one answer per request at a time.
+    if (state.answering.includes(key)) return;
+    await answering(key, send(slot, approvalCommand(request, decision)));
   };
 
   const provideSecret = async (request: RequestTarget, typed: string) => {
@@ -528,7 +546,7 @@ export const openThread = (
             error.ambiguous === true ? lostAnswer(options.hostName) : error.message,
         })
       )
-    );
+    ).catch(() => lostAnswer(options.hostName));
 
     await answering(key, sending);
   };
@@ -597,16 +615,14 @@ export const openThread = (
       state.queued.length > 0 ||
       inFlight.size > 0 ||
       state.steers.some((entry) => entry.status !== "failed") ||
-      pendingSend(state.sends) !== null,
+      outbox.pending(),
     seen,
     loadOlder,
     reconnected: () => void drafts.retry(),
     hostLive: (live) => {
       away = !live;
 
-      const sends = live ? dispatchQueued(state.sends) : state.sends;
-
-      if (sends !== state.sends) set({ sends });
+      if (outbox.connection(live)) set({ sends: outbox.view() });
     },
     dispose: () => {
       void drafts.flush(sessionId).finally(() => drafts.dispose());

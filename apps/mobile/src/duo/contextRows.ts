@@ -8,6 +8,8 @@ import { type DiffFileInput, type DiffRow, diffRows, reviewRows } from "../revie
 /** The focused Turn's diff and its cached Risk Summary, which outlives a failed diff. */
 export type TurnFiles =
   | { readonly kind: "loading" }
+  /** The Host is away and this Turn's diff was never read: nothing is loading. */
+  | { readonly kind: "away" }
   | { readonly kind: "working" }
   | {
       readonly kind: "ready";
@@ -23,6 +25,8 @@ const fileProblem = (files: TurnFiles, path: string): string | null => {
   switch (files.kind) {
     case "loading":
       return "Loading the diff…";
+    case "away":
+      return "The diff loads when the host is back.";
     case "working":
       return "The diff shows when this turn ends.";
     case "failed":

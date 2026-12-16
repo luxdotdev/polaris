@@ -4,6 +4,7 @@
  * turns with no findings are accepted from the clean lane. Empty, it says why on MX-AV's raised
  * horizon, in place of the one at its foot.
  */
+import { feedStart } from "@polaris/view-state";
 import { Match } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, SectionList, View } from "react-native";
@@ -11,26 +12,29 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettledHosts } from "../../home/feed/settled.ts";
 import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
-import { type HomeHost, unreachableOf } from "../../home/model/home.ts";
+import { type HomeHost, type SessionRow, unreachableOf } from "../../home/model/home.ts";
 import { UnreachablePanel } from "../../home/ui/EmptyHome.tsx";
-import { HORIZON_INSET, HorizonScreen } from "../../horizon/index.tsx";
+import { Horizon } from "../../horizon/index.tsx";
+import { useTabFoot } from "../../horizon/tab.tsx";
 import { useMenuActions } from "../../menus/index.ts";
 import { StatePanel } from "../../states/StatePanel.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { type ReadyEmpty, type ReadyToReview, readyToReview } from "../ready.ts";
 import { QueueHeader } from "./Header.tsx";
-import { paperQueueHosts, paperQueueTurns } from "./paperQueue.testing.ts";
+import { paperQueueHosts, paperQueueOfflineHosts, paperQueueTurns } from "./paperQueue.testing.ts";
 import { devQueues, type DevQueue } from "./worstQueue.testing.ts";
 import { type HeroActions, ReviewHero } from "./Hero.tsx";
 import {
   buildQueue,
   type QueueItem,
   type QueueLane,
+  queueEmptyOf,
   queueItem,
   queueLanes,
   turnKey,
+  turnReadOf,
 } from "./queue.ts";
-import { useQueueTurns } from "./useQueueTurns.tsx";
+import { type TurnFeed, useQueueTurns } from "./useQueueTurns.tsx";
 import { CleanWell, LaneHead, QueueWell } from "./Wells.tsx";
 
 interface Ready {
@@ -41,6 +45,7 @@ interface Ready {
 const DEV_QUEUES = {
   ...devQueues,
   paper: { hosts: paperQueueHosts, turns: paperQueueTurns },
+  offline: { hosts: paperQueueOfflineHosts, turns: paperQueueTurns },
 } satisfies Record<string, DevQueue>;
 
 /** The queue a development build's data toggle chose, or null for the live Hosts. */
@@ -111,22 +116,26 @@ const Empty = ({
   );
 
 export interface ReviewTabProps {
-  readonly tabBarHeight: number;
   readonly onOpen: (hostId: string, sessionId: string) => void;
   readonly onLink: () => void;
   readonly onHosts: () => void;
 }
 
-export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabProps) => {
+/** A row's item: a dev queue's turn as read, or the live read with its Host's Connection State. */
+const itemOf = (row: SessionRow, dev: DevQueue | null, feeds: ReadonlyMap<string, TurnFeed>) => {
+  if (dev !== null) return queueItem(row, dev.turns.get(turnKey(row)) ?? null);
+
+  return queueItem(row, null, turnReadOf(feeds.get(turnKey(row)) ?? feedStart(), row.connection));
+};
+
+export const ReviewTab = ({ onOpen, onLink, onHosts }: ReviewTabProps) => {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const { hosts, ready } = useReady();
   const now = useNow();
   const onMenu = useMenuActions();
   const [workspace, setWorkspace] = useState<string | null>(null);
   const read = useQueueTurns(hosts, ready.rows);
   const dev = useDevQueue();
-  const turns = dev?.turns ?? read.turns;
 
   const workspaces = useMemo(
     () => [...new Set(ready.rows.map((row) => row.workspaceName).filter((name) => name !== ""))],
@@ -140,9 +149,9 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
       buildQueue(
         ready.rows
           .filter((row) => shown === null || row.workspaceName === shown)
-          .map((row) => queueItem(row, turns.get(turnKey(row)) ?? null))
+          .map((row) => itemOf(row, dev, read.turns))
       ),
-    [ready.rows, turns, shown]
+    [ready.rows, dev, read.turns, shown]
   );
 
   const actions: HeroActions = {
@@ -153,58 +162,72 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
   };
 
   const lanes = useMemo(() => queueLanes(queue), [queue]);
+  const empty = queueEmptyOf(ready.empty, queue, shown !== null);
+  const insets = useSafeAreaInsets();
+  const foot = useTabFoot(empty === null);
+  // The wells keep clear of a side cutout (the Duo's cover display); the ground runs under it.
+  const sides = { paddingLeft: insets.left, paddingRight: insets.right };
+
+  const head = (
+    <QueueHeader
+      queue={empty === null ? queue : null}
+      hostCount={hosts.length}
+      workspaces={workspaces}
+      selected={shown}
+      onSelect={setWorkspace}
+      onHosts={onHosts}
+    />
+  );
 
   return (
-    <HorizonScreen foot={ready.empty === null}>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        {dev === null ? read.loaders : null}
-        <QueueHeader
-          queue={ready.empty === null ? queue : null}
-          hostCount={hosts.length}
-          workspaces={workspaces}
-          selected={shown}
-          onSelect={setWorkspace}
-          onHosts={onHosts}
+    <>
+      {/* The screen's first native child, or the large title won't collapse and the content
+            under the header gets no scroll edge (ENG-1693). */}
+      {empty === null ? (
+        // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
+        <SectionList<QueueItem, QueueLane>
+          style={styles.list}
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.content, sides, { paddingBottom: foot.contentBottom }]}
+          sections={lanes}
+          keyExtractor={keyOfItem}
+          ListHeaderComponent={
+            <>
+              <View style={styles.head}>{head}</View>
+              <ReviewHero pages={queue.pages} actions={actions} />
+            </>
+          }
+          renderSectionHeader={({ section }) => (
+            <View style={laneStyle}>
+              <LaneHead label={section.label} />
+            </View>
+          )}
+          renderItem={({ item, section }) =>
+            section.kind === "clean" ? (
+              <CleanWell item={item} actions={actions} />
+            ) : (
+              <QueueWell item={item} actions={actions} />
+            )
+          }
+          ItemSeparatorComponent={Gap}
+          stickySectionHeadersEnabled={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
         />
-        {ready.empty === null ? (
-          // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
-          <SectionList<QueueItem, QueueLane>
-            style={styles.list}
-            contentContainerStyle={[
-              styles.content,
-              { paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 16) },
-            ]}
-            sections={lanes}
-            keyExtractor={keyOfItem}
-            ListHeaderComponent={<ReviewHero pages={queue.pages} actions={actions} />}
-            renderSectionHeader={({ section }) => (
-              <View style={laneStyle}>
-                <LaneHead label={section.label} />
-              </View>
-            )}
-            renderItem={({ item, section }) =>
-              section.kind === "clean" ? (
-                <CleanWell item={item} actions={actions} />
-              ) : (
-                <QueueWell item={item} actions={actions} />
-              )
-            }
-            ItemSeparatorComponent={Gap}
-            stickySectionHeadersEnabled={false}
-            initialNumToRender={12}
-            maxToRenderPerBatch={10}
-            windowSize={7}
-          />
-        ) : (
-          <ScrollView
-            style={styles.list}
-            contentContainerStyle={{ paddingBottom: tabBarHeight + 16 }}
-          >
-            <Empty empty={ready.empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
-          </ScrollView>
-        )}
-      </View>
-    </HorizonScreen>
+      ) : (
+        <ScrollView
+          style={styles.list}
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[styles.emptyContent, sides]}
+        >
+          {head}
+          <Empty empty={empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
+        </ScrollView>
+      )}
+      {foot.scene === "over" ? <Horizon /> : null}
+      {dev === null ? read.loaders : null}
+    </>
   );
 };
 
@@ -218,7 +241,9 @@ const gapStyle = { height: 6 } as const;
 const laneStyle = { paddingVertical: 6 } as const;
 
 const useStyles = themedStyles(() => ({
-  screen: { flex: 1 },
   list: { flex: 1 },
   content: { paddingHorizontal: 10 },
+  // The head spans the screen; the list pads its wells by 10.
+  head: { marginHorizontal: -10 },
+  emptyContent: { paddingBottom: 16 },
 }));

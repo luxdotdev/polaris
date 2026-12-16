@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Linking, Platform, Settings, StyleSheet, Text, TextInput, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { MotionPreference, ThemeName, useMotionPreference, useTheme } from "../theme";
-import { InstrumentSheet } from "./host.tsx";
+import { FormSheet } from "./FormSheet.tsx";
 import { HeroWell, SheetHeader, SheetKicker, StatusFooter, StatusItem, Well } from "./parts.tsx";
 
 const DEMO_LINK = "polaris://dev/sheet";
@@ -55,7 +55,7 @@ const DemoBody = () => {
           value={reply}
           onChangeText={setReply}
           placeholder="Reply…"
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           style={[mobileType.body, { color: colours.textDefault }]}
         />
       </Well>
@@ -119,7 +119,7 @@ export const SheetDemo = () => {
   }, []);
 
   return (
-    <InstrumentSheet open={open} onClose={() => setOpen(false)} initialIndex={launchIndex ?? 0}>
+    <FormSheet open={open} onClose={() => setOpen(false)} initialIndex={launchIndex ?? 0}>
       <SheetHeader
         title="Instrument sheet"
         kicker={ROWS.length}
@@ -129,9 +129,9 @@ export const SheetDemo = () => {
       <DemoBody />
       <StatusFooter note="drag · flick · scroll">
         <StatusItem color={colours.diffAddedText} label="mac-studio" />
-        <StatusItem color={colours.needsYou} label="lucas-rpi reconnecting" />
+        <StatusItem color={colours.needsYouText} label="lucas-rpi reconnecting" />
       </StatusFooter>
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 

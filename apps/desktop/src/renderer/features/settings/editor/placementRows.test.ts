@@ -1,6 +1,8 @@
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import type { PredictionInspection } from "../../../../shared/predictionContract.ts";
 import { DEFAULT_PREDICTION_PREFERENCES } from "../../../../shared/predictionPlacement.ts";
+import { writableKeys } from "./EditPredictionRows.tsx";
 import { memoryLine, placementRow, type PlacementRowInput } from "./placementRows.ts";
 
 const GiB = 1024 ** 3;
@@ -179,5 +181,40 @@ describe("memoryLine", () => {
         "This Mac"
       )
     ).toBe("On this Mac: LM Studio 300 MB · counted apart from Polaris");
+  });
+});
+
+describe("before a Host's preferences arrive (12-12)", () => {
+  test("a row can be changed exactly when its Host's own preferences arrived, and shows the defaults until then", () => {
+    forEveryCombination(
+      {
+        stored: [undefined, { ...DEFAULT_PREDICTION_PREFERENCES, placement: "client" as const }],
+        state: ["connected", "reconnecting", "offline", "needs-attention"] as const,
+      },
+      ({ stored, state }) => {
+        const row = placementRow(
+          input({ preferences: stored, host: { key: "vm", label: "Linux VM", state } })
+        );
+
+        expect(row.ready).toBe(stored !== undefined);
+        expect(row.placement).toBe(stored?.placement ?? DEFAULT_PREDICTION_PREFERENCES.placement);
+      }
+    );
+  });
+
+  test("a shared preference is written to a Host exactly when its preferences arrived", () => {
+    forEveryCombination(
+      { local: [false, true], studio: [false, true], pi: [false, true] },
+      (has) => {
+        const stored = Object.fromEntries(
+          Object.entries(has).flatMap(([key, on]) =>
+            on ? [[key, DEFAULT_PREDICTION_PREFERENCES]] : []
+          )
+        );
+
+        for (const key of ["local", "studio", "pi"])
+          expect(writableKeys(["local", "studio", "pi"], stored).includes(key)).toBe(key in stored);
+      }
+    );
   });
 });

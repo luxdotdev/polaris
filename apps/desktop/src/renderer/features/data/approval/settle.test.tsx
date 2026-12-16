@@ -2,9 +2,9 @@ import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import "../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../app/slots.tsx";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type ApprovalRequest, SessionId, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, SessionId, TurnId, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
 import { Decisions } from "../../../commands.ts";
@@ -17,9 +17,11 @@ import { standInBridge } from "../../bridge.ts";
 import { approve } from "../../needs-you/respond.ts";
 import { FIXTURE_DATA_TARGET, FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../preview/scene.ts";
-import { coveredPending, decisionStore } from "./decide.ts";
+import { approvalAnswers } from "./answer.ts";
+import { clearDecisions, coveredPending, decisionStore, reconcileGrants } from "./decide.ts";
+import { denyStore, setDenyDraft } from "../write/deny.ts";
 import { dataSourceTarget } from "./model.ts";
-import { useSettleCoveredApprovals } from "./settle.ts";
+import { REVOKE_WITHDRAWS, useSettleCoveredApprovals } from "./settle.ts";
 
 let next = 0;
 
@@ -42,6 +44,34 @@ const target = (request: ApprovalRequest) => {
   return found;
 };
 
+describe("what a grant here holds, against what the Host has pending (V-380, V-383)", () => {
+  const granted = target(asking(SessionId.make("s-a")));
+
+  const grant = (covering: ReadonlySet<string>) =>
+    ({ hostKey: "local", target: granted, scope: "target", covering }) as const;
+
+  const at = (keys: ReadonlyArray<string>) => new Map([["local", new Set(keys)]]);
+
+  test.each([
+    [
+      "a grant with nothing pending at its Approve covers a request raised after it: none",
+      grant(new Set()),
+      at(["late"]),
+      [],
+    ],
+    [
+      "a grant stays while one request it covers is pending, and covers no later one",
+      grant(new Set(["x"])),
+      at(["x", "late"]),
+      [grant(new Set(["x"]))],
+    ],
+    ["a grant goes once nothing it covers is pending", grant(new Set(["x"])), at(["late"]), []],
+    ["a grant goes with its Host", grant(new Set(["x"])), new Map(), []],
+  ] as const)("%s", (_case, held, pending, expected) => {
+    expect(reconcileGrants([held], pending)).toEqual(expected);
+  });
+});
+
 describe("which other requests an approval here answers", () => {
   const a = SessionId.make("s-a");
   const b = SessionId.make("s-b");
@@ -54,25 +84,35 @@ describe("which other requests an approval here answers", () => {
     ["another server", asking(b, "analytics", 3307), "server", false],
     ["the same server as another user", asking(b, "events", 3306, "admin"), "server", false],
   ] as const)("%s", (_case, request, scope, answered) => {
-    const grants = [{ hostKey: "local", target: target(granted), scope }];
+    const covering = new Set([hostApprovalKey("local", request)]);
+    const grants = [{ hostKey: "local", target: target(granted), scope, covering }];
 
-    expect(
-      coveredPending("local", [{ sessionId: b, request }], { decided: {}, grants })
-    ).toHaveLength(answered ? 1 : 0);
+    expect(coveredPending("local", [{ sessionId: b, request }], grants)).toHaveLength(
+      answered ? 1 : 0
+    );
   });
 
   test("never on another Host, nor a request answered here already", () => {
     const request = asking(b);
-    const grants = [{ hostKey: "local", target: target(granted), scope: "target" as const }];
+
+    const covering = new Set([
+      hostApprovalKey("local", request),
+      hostApprovalKey("remote", request),
+    ]);
+
+    const grants = [
+      { hostKey: "local", target: target(granted), scope: "target" as const, covering },
+    ];
+
     const pending = [{ sessionId: b, request }];
 
-    expect(coveredPending("remote", pending, { decided: {}, grants })).toEqual([]);
-    expect(
-      coveredPending("local", pending, {
-        decided: { [hostApprovalKey("local", request)]: "denied" },
-        grants,
-      })
-    ).toEqual([]);
+    expect(coveredPending("remote", pending, grants)).toEqual([]);
+    approvalAnswers.send(hostApprovalKey("local", request), {
+      type: "send",
+      answer: "denied",
+      auto: false,
+    });
+    expect(coveredPending("local", pending, grants)).toEqual([]);
   });
 });
 
@@ -81,12 +121,14 @@ let bridge: FakeBridge;
 beforeEach(() => {
   bridge = installFakeBridge();
   // Approvals other test files made in this process would cover these requests too.
-  decisionStore.setState({ scopes: {}, decided: {}, grants: [] });
+  clearDecisions();
 });
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  clearDecisions();
+  denyStore.setState({}, true);
 });
 
 const Settler = () => {
@@ -96,7 +138,7 @@ const Settler = () => {
 };
 
 /** Two sessions on the data Host, each asking for the same target, with the settler mounted. */
-const twoAsking = () => {
+const twoAsking = (revokeWithdraws = true) => {
   const model = dataHostModel();
   const sessions = new Map(model.sessions);
   const ids = [FIXTURE_SESSIONS.backfill.id, FIXTURE_SESSIONS.overdue.id] as const;
@@ -115,7 +157,17 @@ const twoAsking = () => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: [dataHost()],
+    hosts: [
+      revokeWithdraws
+        ? dataHost()
+        : {
+            ...dataHost(),
+            status: {
+              ...dataHost().status,
+              capabilities: dataHost().status.capabilities.filter((c) => c !== REVOKE_WITHDRAWS),
+            },
+          },
+    ],
     hostModels: { [DATA_AT.hostKey]: { ...model, sessions } },
   }));
 
@@ -136,8 +188,29 @@ const twoAsking = () => {
     </AppProvider>
   );
 
-  return { ids, first };
+  return { ids, first, second, store };
 };
+
+/** The Host raises `request` on `sessionId`, as a new ApprovalRequested folds into its model. */
+const raise = (
+  store: ReturnType<typeof twoAsking>["store"],
+  sessionId: SessionId,
+  request: ApprovalRequest | null
+) =>
+  act(() =>
+    store.setState((s) => {
+      const model = s.hostModels[DATA_AT.hostKey];
+
+      if (model === undefined) throw new Error("the data Host");
+      const sessions = new Map(model.sessions);
+      const entry = sessions.get(sessionId);
+
+      if (entry !== undefined)
+        sessions.set(sessionId, { ...entry, pendingApprovals: request === null ? [] : [request] });
+
+      return { ...s, hostModels: { ...s.hostModels, [DATA_AT.hostKey]: { ...model, sessions } } };
+    })
+  );
 
 const answered = () =>
   bridge
@@ -150,7 +223,10 @@ const answered = () =>
 
 const ALLOW = Decisions.Allow({ remember: true, dataScope: "target" });
 
-test("approving one session's request answers another's for the same target (F3)", async () => {
+/** What the settler sends for the user: this request only, never a rule on the Host. */
+const ONCE = Decisions.Allow({ remember: false, dataScope: "target" });
+
+test("approving one session's request answers another's for the same target, once (F3)", async () => {
   const { ids, first } = twoAsking();
 
   await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
@@ -158,9 +234,102 @@ test("approving one session's request answers another's for the same target (F3)
   await waitFor(() =>
     expect(answered()).toEqual([
       [ids[0], ALLOW],
-      [ids[1], ALLOW],
+      [ids[1], ONCE],
     ])
   );
+});
+
+test.each([
+  ["after the user revoked the target on the Host", "r-after-revoke"],
+  ["from another Daemon now reached under the same Host entry", "r-replacement-daemon"],
+])("a request the Host raises later is left to the user: %s (V-380, V-383)", async (_case, id) => {
+  const { ids, first, store } = twoAsking();
+
+  await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  raise(store, ids[0], null);
+  raise(store, ids[1], null);
+  await waitFor(() => expect(decisionStore.getState().grants).toEqual([]));
+
+  // The Host only asks again when it holds no rule for the target any more.
+  const again = fixtureDataApproval(ids[1], TurnId.make("turn-6"), undefined, {
+    id,
+    dataSource: { database: "analytics", port: 3306, user: FIXTURE_DATA_TARGET.user },
+  });
+
+  raise(store, ids[1], again);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toHaveLength(2);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, again)).value).toBe("open");
+});
+
+test("a grant answers only what was pending when the Host took it, even before it's pruned", async () => {
+  const { ids, first, second, store } = twoAsking();
+
+  await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  raise(store, ids[0], null);
+
+  const later = fixtureDataApproval(ids[0], TurnId.make("turn-7"), undefined, {
+    id: "r-later",
+    dataSource: { database: "analytics", port: 3306, user: FIXTURE_DATA_TARGET.user },
+  });
+
+  // `second` keeps the grant alive; `later` arrived after it, so it isn't covered.
+  raise(store, ids[0], later);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], second.sessionId]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
+});
+
+test("a request raised after a revoke while the Approve is in flight is left to the user (V-380)", async () => {
+  const replies: Array<() => void> = [];
+
+  bridge.answer(
+    "dispatch",
+    () =>
+      new Promise((resolve) => {
+        replies.push(() => resolve({ ok: true, value: { sequence: Sequence.make(1) } }));
+      })
+  );
+  const { ids, first, store } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  // The Host takes the Approve, the user revokes, and the Host asks again, before the reply lands.
+  const later = fixtureDataApproval(ids[0], TurnId.make("turn-8"), undefined, {
+    id: "r-raised-in-flight",
+    dataSource: { database: "analytics", port: 3306, user: FIXTURE_DATA_TARGET.user },
+  });
+
+  raise(store, ids[0], later);
+  await act(async () => replies.shift()?.());
+  await approving;
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  await act(async () => {
+    for (const reply of replies.splice(0)) reply();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], ids[1]]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
+});
+
+test("an Approve the Host ignored, its request answered already, grants nothing (V-391)", async () => {
+  // The first answer's reply was lost; the Host took it, so this retry records no event.
+  bridge.answerOk("dispatch", { sequence: null });
+  const { ids, first, second } = twoAsking();
+
+  expect(await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first })).toBe(
+    false
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+  expect(decisionStore.getState().grants).toEqual([]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, first)).value).toBe("refused");
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("open");
 });
 
 test("a refused Approve grants nothing, so no other request is answered for it", async () => {
@@ -174,4 +343,81 @@ test("a refused Approve grants nothing, so no other request is answered for it",
 
   expect(answered()).toEqual([[ids[0], ALLOW]]);
   expect(decisionStore.getState().grants).toEqual([]);
+});
+
+test("an unsent Deny reason goes when its request leaves pending, card shown or not (V-386)", async () => {
+  const { ids, first, second, store } = twoAsking();
+  const gone = hostApprovalKey(DATA_AT.hostKey, first);
+  const kept = hostApprovalKey(DATA_AT.hostKey, second);
+
+  act(() => {
+    setDenyDraft(gone, "sentinel: pasted by mistake");
+    setDenyDraft(kept, "still asking");
+  });
+  raise(store, ids[0], null);
+
+  await waitFor(() => expect(Object.keys(denyStore.getState())).toEqual([kept]));
+});
+
+/** RespondToApproval held until the test answers it, as a slow Host's ack. */
+const holdAcks = () => {
+  const replies: Array<(sequence: number | null) => void> = [];
+
+  bridge.answer(
+    "dispatch",
+    () =>
+      new Promise((resolve) => {
+        replies.push((sequence) =>
+          resolve({
+            ok: true,
+            value: { sequence: sequence === null ? null : Sequence.make(sequence) },
+          })
+        );
+      })
+  );
+
+  return replies;
+};
+
+test("a Host that doesn't withdraw on revoke gets no answer for the user: each asks (V-380)", async () => {
+  const { ids, first, second } = twoAsking(false);
+
+  await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("open");
+});
+
+test("a revoke withdrew a covered request before the Approve's ack: nothing answers it (V-380, V-383)", async () => {
+  const replies = holdAcks();
+  const { ids, first, store } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  // The Host took the Approve, then the revoke withdrew `second`; the ack lands after both.
+  raise(store, ids[1], null);
+  await act(async () => replies.shift()?.(1));
+  await approving;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+});
+
+test("an answer sent for the user before the withdrawal showed is refused once, never resent (V-383)", async () => {
+  const replies = holdAcks();
+  const { ids, first, second } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  await act(async () => replies.shift()?.(1));
+  await approving;
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  // The revoke withdrew `second` first, so the Host records nothing for this answer.
+  await act(async () => replies.shift()?.(null));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([
+    [ids[0], ALLOW],
+    [ids[1], ONCE],
+  ]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("refused");
 });

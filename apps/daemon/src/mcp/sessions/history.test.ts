@@ -481,7 +481,9 @@ test.each(["live", "expired", "revoked"] as const)(
 
         const byTurn = yield* tools.readHistory(SELF, { ...readOne, session: null, turn: turnId });
         expect(HistoryOutcome.$is("NotFound")(byTurn)).toBe(true);
-        expect(yield* tools.transcript(SELF, NEIGHBOUR, readOne)).toBeNull();
+        expect(textOf(yield* tools.transcript(SELF, NEIGHBOUR, readOne))).toBe(
+          `NotFound ${NEIGHBOUR}`
+        );
 
         const listed = textOf(
           yield* tools.listSessions(SELF, { scope: "host", query: null, limit: 20 })
@@ -526,7 +528,7 @@ test("metadata and empty pages do not inherit a fence, but a delivered transcrip
       expect(empty).toContain("No Turns yet.");
       expect(store.memoryPrivacy.exposed(SELF)).toBe(false);
 
-      const delivered = yield* tools.transcript(SELF, NEIGHBOUR, readOne);
+      const delivered = textOf(yield* tools.transcript(SELF, NEIGHBOUR, readOne));
 
       expect(delivered).toContain("Ordered through Uber Eats too.");
       expect(yield* publish(direct(SELF))).toBe(false);
@@ -560,7 +562,9 @@ test.each(["share", "exposure"] as const)(
               ),
         });
 
-        expect(yield* tools.transcript(SELF, NEIGHBOUR, readOne)).toBeNull();
+        expect(textOf(yield* tools.transcript(SELF, NEIGHBOUR, readOne))).toBe(
+          `NotFound ${NEIGHBOUR}`
+        );
         expect(store.memoryPrivacy.exposed(SELF)).toBe(false);
       })
     )
@@ -594,7 +598,9 @@ test("a former Lead retains historical Share coverage after leaving the graph", 
       expect(
         yield* publish(ShareTarget.cases.Constellation.make({ constellationId: CID }), "revoked")
       ).toBe(true);
-      expect(yield* tools.transcript(LEAD, NEIGHBOUR, readOne)).toBeNull();
+      expect(textOf(yield* tools.transcript(LEAD, NEIGHBOUR, readOne))).toBe(
+        `NotFound ${NEIGHBOUR}`
+      );
     })
   ));
 
@@ -662,8 +668,12 @@ test("a caller with a historically shared Starter cannot read or control a fence
       const child = SessionId.make("child-of-shared-starter");
       yield* create(child, "Child", HOME, Starter.cases.AgentSession.make({ sessionId: SELF }));
 
-      expect(yield* tools.transcript(child, NEIGHBOUR, readOne)).toBeNull();
-      expect(yield* tools.transcript(child, ELSEWHERE, readOne)).toContain("Uber eats receipts");
+      expect(textOf(yield* tools.transcript(child, NEIGHBOUR, readOne))).toBe(
+        `NotFound ${NEIGHBOUR}`
+      );
+      expect(textOf(yield* tools.transcript(child, ELSEWHERE, readOne))).toContain(
+        "Uber eats receipts"
+      );
       expect(yield* Effect.flip(admitSessionControl(store, child, NEIGHBOUR))).toMatchObject({
         id: NEIGHBOUR,
       });

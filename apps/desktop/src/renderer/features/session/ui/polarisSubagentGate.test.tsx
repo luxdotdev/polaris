@@ -137,7 +137,10 @@ const failSteer = async (m: ReturnType<typeof mount>, text: string) => {
   return () => pane(m.screen).getByTestId("outgoing-failed");
 };
 
-/** Ends its Turn and drops the cached listing, so a failed steer offers "Send as next turn". */
+/**
+ * Ends its Turn, so a failed steer offers "Send as next turn". A failed refresh keeps the listing
+ * that says it steers (06-11), so the Turn ending is what turns the steer into a next Turn.
+ */
 const turnOver = async (m: ReturnType<typeof mount>) => {
   m.feed(modelOf([view("c0", { prompt: "Review the parser split", status: "completed" })], m.own));
   m.bridge.refuse("harness.models", { code: "NotFound", message: "Harness listing unavailable" });
