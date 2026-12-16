@@ -23,7 +23,10 @@ import { encodeChunk, encodeOk, FakeRelayHost, type HostRequest } from "./fakeHo
 const decodeStagePayload = Schema.decodeUnknownSync(Schema.Struct({ blobId: BlobId }));
 
 const decodeHelloPayload = Schema.decodeUnknownSync(
-  Schema.Struct({ accountStatement: Schema.optional(Schema.String) })
+  Schema.Struct({
+    accountStatement: Schema.optional(Schema.String),
+    capabilities: Schema.Array(Schema.String),
+  })
 );
 
 const decodeSubscribeHostPayload = Schema.decodeUnknownSync(
@@ -175,8 +178,12 @@ describe("Web App Relay bridge over real relay session code", () => {
       expect(fakeHost.handshakes).toHaveLength(1);
       const helloReq = fakeHost.recordedRequests.find((r) => r.tag === "hello");
 
-      expect(helloReq).toBeDefined();
-      expect(decodeHelloPayload(helloReq?.payload).accountStatement).toBeUndefined();
+      const hello = decodeHelloPayload(helloReq?.payload);
+      expect(hello.accountStatement).toBeUndefined();
+      expect(hello.capabilities).toContain("actor.linked-device");
+      expect(hello.capabilities).toContain("actor.teammate");
+      expect(hello.capabilities).toContain("actor.remote-agent");
+      expect(hello.capabilities).toContain("schedules");
       expect(
         Option.getOrThrow(decodeWebAppInit(fakeHost.inits[0]?.payload ?? new Uint8Array()))
           .statement

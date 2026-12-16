@@ -400,7 +400,6 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "host.restart",
   "host.diagnostics",
   "linked-devices",
-  "actor.linked-device",
   "web-app-access",
   "remote-agents",
   "linked-devices.presence",
