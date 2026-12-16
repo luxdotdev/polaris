@@ -1,8 +1,8 @@
 import { CrashSignature } from "@polaris/feedback";
 import {
   AppVersion,
-  CrashFrame,
   ErrorTag,
+  PLAUSIBILITY_BOUNDS,
   ProcessKind,
   TelemetryChannel,
 } from "@polaris/telemetry";
@@ -10,7 +10,7 @@ import {
   aplColumn,
   datasetRef,
   queryApl,
-  quoteAplString,
+  reportDay,
   type AxiomQueryConfig,
 } from "@polaris/telemetry/query";
 import { Schema } from "effect";
@@ -21,16 +21,45 @@ const SUMMARY_LIMIT = 1_000;
 
 const BREAKDOWN_LIMIT = 5_000;
 
+/** Rolling UTC-day window matching `@polaris/telemetry`'s live plausibility age (8 days). */
+export const CRASH_ROLLING_WINDOW_DAYS = Math.round(PLAUSIBILITY_BOUNDS.maxLiveAgeMs / DAY_MS);
+
 const PositiveCount = Schema.Int.check(Schema.isGreaterThan(0));
 
-const SummaryRow = Schema.Struct({
+const IsoDay = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+
+const IsoTimestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/)
+);
+
+const WindowSummaryRow = Schema.Struct({
   signature: CrashSignature,
+  crashes: PositiveCount,
+  affectedHosts: PositiveCount,
+  firstSeen: IsoTimestamp,
+  lastSeen: IsoTimestamp,
+});
+
+const VersionRow = Schema.Struct({
+  signature: CrashSignature,
+  appVersion: AppVersion,
+  channel: TelemetryChannel,
   crashes: PositiveCount,
   affectedHosts: PositiveCount,
 });
 
-const BreakdownRow = Schema.Struct({
+const DailyCountRow = Schema.Struct({
   signature: CrashSignature,
+  day: IsoDay,
+  crashes: PositiveCount,
+  affectedHosts: PositiveCount,
+  firstSeen: IsoTimestamp,
+  lastSeen: IsoTimestamp,
+});
+
+const DailyBreakdownRow = Schema.Struct({
+  signature: CrashSignature,
+  day: IsoDay,
   appVersion: AppVersion,
   channel: TelemetryChannel,
   processKind: ProcessKind,
@@ -39,25 +68,34 @@ const BreakdownRow = Schema.Struct({
   affectedHosts: PositiveCount,
 });
 
-const FramesRow = Schema.Struct({
-  frames: Schema.Array(CrashFrame),
-});
+export type CrashBreakdown = Omit<typeof DailyBreakdownRow.Type, "signature" | "day">;
 
-export type CrashBreakdown = Omit<typeof BreakdownRow.Type, "signature">;
+export type VersionCrashCount = Omit<typeof VersionRow.Type, "signature">;
 
-export interface DailyCrashSummary {
-  readonly signature: CrashSignature;
+export interface DailyCrashBucket {
+  readonly day: string;
   readonly crashes: number;
   readonly affectedHosts: number;
+  readonly firstSeen: string;
+  readonly lastSeen: string;
   readonly breakdowns: ReadonlyArray<CrashBreakdown>;
 }
 
-export interface DailyCrashSource {
-  readonly summaries: (day: string) => Promise<ReadonlyArray<DailyCrashSummary>>;
-  readonly sampleFrames: (
-    day: string,
-    signature: CrashSignature
-  ) => Promise<ReadonlyArray<typeof CrashFrame.Type>>;
+export interface RollingCrashSummary {
+  readonly signature: CrashSignature;
+  readonly crashes: number;
+  readonly affectedHosts: number;
+  readonly firstSeen: string;
+  readonly lastSeen: string;
+  readonly versions: ReadonlyArray<VersionCrashCount>;
+  readonly days: ReadonlyArray<DailyCrashBucket>;
+}
+
+export interface RollingCrashSource {
+  readonly summaries: (
+    endDay: string,
+    windowDays?: number
+  ) => Promise<ReadonlyArray<RollingCrashSummary>>;
 }
 
 /** Last complete UTC calendar day (`YYYY-MM-DD`) before `now`. */
@@ -65,114 +103,187 @@ export function previousUtcDay(now: number): string {
   return new Date(now - DAY_MS).toISOString().slice(0, 10);
 }
 
-/** UTC `[startTime, endTime)` bounds covering one calendar day (`YYYY-MM-DD`). */
-export function utcDayWindow(day: string) {
-  const startMs = Date.parse(`${day}T00:00:00Z`);
+/** UTC `[startTime, endTime)` bounds covering `days` complete calendar days ending on `endDay`. */
+export function rollingCrashWindow(endDay: string, days = CRASH_ROLLING_WINDOW_DAYS) {
+  if (!Number.isInteger(days) || days < 1) throw new Error("Invalid rolling window days");
+  const endDayStartMs = Date.parse(`${endDay}T00:00:00Z`);
 
-  if (!Number.isFinite(startMs)) throw new Error("Invalid UTC day");
+  if (!Number.isFinite(endDayStartMs)) throw new Error("Invalid UTC day");
+  const endMs = endDayStartMs + DAY_MS;
+  const startMs = endMs - days * DAY_MS;
 
   return {
+    startDay: new Date(startMs).toISOString().slice(0, 10),
+    endDay,
     startTime: new Date(startMs).toISOString(),
-    endTime: new Date(startMs + DAY_MS).toISOString(),
+    endTime: new Date(endMs).toISOString(),
   };
 }
 
-/** Aggregate per-signature counts; installation and report IDs never leave Axiom. */
-export function dailyCrashCountsApl(dataset: string): string {
+/** Window-level distinct Host and crash counts per Crash Signature; raw IDs never leave Axiom. */
+export function rollingCrashCountsApl(dataset: string): string {
   return [
     datasetRef(dataset),
     `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")})`,
     `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host)`,
-    `| summarize by signature, crashReportId, host`,
-    `| summarize crashes = count() by signature, host`,
-    `| summarize crashes = sum(crashes), affectedHosts = count() by signature`,
+    `| summarize ts = min(_time) by signature, crashReportId, host`,
+    `| summarize crashes = count(), affectedHosts = dcount(host), firstSeen = min(ts), lastSeen = max(ts) by signature`,
     `| order by affectedHosts desc, crashes desc`,
     `| limit ${SUMMARY_LIMIT}`,
   ].join("\n");
 }
 
-/** Aggregate per-signature version/channel/process/tag counts without any Host identifier. */
-export function dailyCrashBreakdownApl(dataset: string): string {
+/** Window-level distinct Host and crash counts per `(signature, appVersion, channel)`. */
+export function rollingCrashVersionsApl(dataset: string): string {
   return [
     datasetRef(dataset),
-    `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")}), appVersion = tostring(${aplColumn("appVersion")}), channel = tostring(${aplColumn("channel")}), processKind = tostring(${aplColumn("processKind")}), tag = tostring(${aplColumn("tag")})`,
+    `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")}), appVersion = tostring(${aplColumn("appVersion")}), channel = tostring(${aplColumn("channel")})`,
     `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host) and isnotempty(appVersion)`,
-    `| summarize by signature, crashReportId, host, appVersion, channel, processKind, tag`,
-    `| summarize crashes = count() by signature, appVersion, channel, processKind, tag, host`,
-    `| summarize crashes = sum(crashes), affectedHosts = count() by signature, appVersion, channel, processKind, tag`,
+    `| summarize by signature, crashReportId, host, appVersion, channel`,
+    `| summarize crashes = count(), affectedHosts = dcount(host) by signature, appVersion, channel`,
     `| order by signature asc, affectedHosts desc, crashes desc`,
     `| limit ${BREAKDOWN_LIMIT}`,
   ].join("\n");
 }
 
-/** Fetch one scrubbed stack sample for a newly opened Crash Signature issue. */
-export function sampleCrashFramesApl(dataset: string, signature: CrashSignature): string {
+/** Per-day distinct Host and crash counts per Crash Signature over the rolling window. */
+export function rollingCrashDailyCountsApl(dataset: string): string {
   return [
     datasetRef(dataset),
-    `| where tostring(${aplColumn("crashSignature")}) == ${quoteAplString(signature)}`,
-    `| project frames = ${aplColumn("frames", "dynamic([])")}`,
-    `| limit 1`,
+    `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")}), day = ${reportDay}`,
+    `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host) and isnotempty(day)`,
+    `| summarize ts = min(_time) by signature, day, crashReportId, host`,
+    `| summarize crashes = count(), affectedHosts = dcount(host), firstSeen = min(ts), lastSeen = max(ts) by signature, day`,
+    `| order by signature asc, day asc`,
+    `| limit ${BREAKDOWN_LIMIT}`,
   ].join("\n");
 }
 
-/** Reads anonymous daily Crash Signature counts and scrubbed stack samples from Axiom. */
-export function createAxiomCrashSource(config: AxiomQueryConfig): DailyCrashSource {
-  const summaries = async (day: string): Promise<ReadonlyArray<DailyCrashSummary>> => {
-    const window = utcDayWindow(day);
+/** Per-day version/channel/process/tag breakdowns without any Host IDs or stack frames. */
+export function rollingCrashDailyBreakdownsApl(dataset: string): string {
+  return [
+    datasetRef(dataset),
+    `| extend signature = tostring(${aplColumn("crashSignature")}), crashReportId = tostring(${aplColumn("reportId")}), host = tostring(${aplColumn("installationId")}), day = ${reportDay}, appVersion = tostring(${aplColumn("appVersion")}), channel = tostring(${aplColumn("channel")}), processKind = tostring(${aplColumn("processKind")}), tag = tostring(${aplColumn("tag")})`,
+    `| where isnotempty(signature) and isnotempty(crashReportId) and isnotempty(host) and isnotempty(day) and isnotempty(appVersion)`,
+    `| summarize by signature, day, crashReportId, host, appVersion, channel, processKind, tag`,
+    `| summarize crashes = count(), affectedHosts = dcount(host) by signature, day, appVersion, channel, processKind, tag`,
+    `| order by signature asc, day asc, affectedHosts desc, crashes desc`,
+    `| limit ${BREAKDOWN_LIMIT}`,
+  ].join("\n");
+}
 
-    const [totals, rows] = await Promise.all([
+function groupByKey<T, K>(items: ReadonlyArray<T>, keyOf: (item: T) => K): Map<K, Array<T>> {
+  const map = new Map<K, Array<T>>();
+
+  for (const item of items) {
+    const key = keyOf(item);
+    const list = map.get(key) ?? [];
+
+    list.push(item);
+    map.set(key, list);
+  }
+
+  return map;
+}
+
+/** Reads anonymous rolling-window Crash Signature aggregates from Axiom (never stack frames). */
+export function createAxiomCrashSource(config: AxiomQueryConfig): RollingCrashSource {
+  const summaries = async (
+    endDay: string,
+    windowDays = CRASH_ROLLING_WINDOW_DAYS
+  ): Promise<ReadonlyArray<RollingCrashSummary>> => {
+    const { startTime, endTime } = rollingCrashWindow(endDay, windowDays);
+
+    const [totals, versionRows, dailyRows, breakdownRows] = await Promise.all([
       queryApl(
         config,
-        { apl: dailyCrashCountsApl(config.dataset), ...window, rowLimit: SUMMARY_LIMIT },
-        SummaryRow
+        {
+          apl: rollingCrashCountsApl(config.dataset),
+          startTime,
+          endTime,
+          rowLimit: SUMMARY_LIMIT,
+        },
+        WindowSummaryRow
       ),
       queryApl(
         config,
-        { apl: dailyCrashBreakdownApl(config.dataset), ...window, rowLimit: BREAKDOWN_LIMIT },
-        BreakdownRow
+        {
+          apl: rollingCrashVersionsApl(config.dataset),
+          startTime,
+          endTime,
+          rowLimit: BREAKDOWN_LIMIT,
+        },
+        VersionRow
+      ),
+      queryApl(
+        config,
+        {
+          apl: rollingCrashDailyCountsApl(config.dataset),
+          startTime,
+          endTime,
+          rowLimit: BREAKDOWN_LIMIT,
+        },
+        DailyCountRow
+      ),
+      queryApl(
+        config,
+        {
+          apl: rollingCrashDailyBreakdownsApl(config.dataset),
+          startTime,
+          endTime,
+          rowLimit: BREAKDOWN_LIMIT,
+        },
+        DailyBreakdownRow
       ),
     ]);
 
-    const bySignature = new Map<CrashSignature, Array<CrashBreakdown>>();
+    const versionsBySig = groupByKey(versionRows, (row) => CrashSignature.make(row.signature));
+    const dailyBySig = groupByKey(dailyRows, (row) => CrashSignature.make(row.signature));
 
-    for (const { signature: raw, ...breakdown } of rows) {
-      const signature = CrashSignature.make(raw);
-      const list = bySignature.get(signature) ?? [];
-
-      list.push(breakdown);
-      bySignature.set(signature, list);
-    }
+    const breakdownsBySigDay = groupByKey(
+      breakdownRows,
+      (row) => `${CrashSignature.make(row.signature)}\0${row.day}`
+    );
 
     return totals.map((total) => {
       const signature = CrashSignature.make(total.signature);
+
+      const versions = (versionsBySig.get(signature) ?? []).map((row) => ({
+        appVersion: row.appVersion,
+        channel: row.channel,
+        crashes: row.crashes,
+        affectedHosts: row.affectedHosts,
+      }));
+
+      const days = (dailyBySig.get(signature) ?? [])
+        .map((dayRow) => ({
+          day: dayRow.day,
+          crashes: dayRow.crashes,
+          affectedHosts: dayRow.affectedHosts,
+          firstSeen: dayRow.firstSeen,
+          lastSeen: dayRow.lastSeen,
+          breakdowns: (breakdownsBySigDay.get(`${signature}\0${dayRow.day}`) ?? []).map((row) => ({
+            appVersion: row.appVersion,
+            channel: row.channel,
+            processKind: row.processKind,
+            tag: row.tag,
+            crashes: row.crashes,
+            affectedHosts: row.affectedHosts,
+          })),
+        }))
+        .sort((a, b) => a.day.localeCompare(b.day));
 
       return {
         signature,
         crashes: total.crashes,
         affectedHosts: total.affectedHosts,
-        breakdowns: bySignature.get(signature) ?? [],
+        firstSeen: total.firstSeen,
+        lastSeen: total.lastSeen,
+        versions,
+        days,
       };
     });
   };
 
-  const sampleFrames = async (
-    day: string,
-    signature: CrashSignature
-  ): Promise<ReadonlyArray<typeof CrashFrame.Type>> => {
-    const window = utcDayWindow(day);
-
-    try {
-      const rows = await queryApl(
-        config,
-        { apl: sampleCrashFramesApl(config.dataset, signature), ...window, rowLimit: 2 },
-        FramesRow
-      );
-
-      return rows[0]?.frames ?? [];
-    } catch {
-      return [];
-    }
-  };
-
-  return { summaries, sampleFrames };
+  return { summaries };
 }

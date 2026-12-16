@@ -1,7 +1,7 @@
 import { LinearIssueIdentifier, type CrashSignature } from "@polaris/feedback";
 import { Schema } from "effect";
 import { eng, linear } from "../../_lib/linear";
-import { signatureLine } from "../../_lib/linear/search";
+import { canonicalIssue } from "../../_lib/linear/canonical";
 import type { CrashPriority, TrackedCrashIssue } from "./format";
 
 const StateType = Schema.Literals([
@@ -13,38 +13,47 @@ const StateType = Schema.Literals([
   "canceled",
 ]);
 
-const IssueNode = Schema.Struct({
-  id: Schema.String,
-  identifier: LinearIssueIdentifier,
-  description: Schema.NullOr(Schema.String),
-  priority: Schema.Number,
-  createdAt: Schema.String,
-  completedAt: Schema.NullOr(Schema.String),
-  canceledAt: Schema.NullOr(Schema.String),
-  state: Schema.Struct({
-    id: Schema.String,
-    name: Schema.String,
-    type: StateType,
-  }),
-  labels: Schema.Struct({
-    nodes: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
-  }),
-  relations: Schema.Struct({
-    nodes: Schema.Array(Schema.Struct({ type: Schema.String })),
-  }),
-  comments: Schema.Struct({
-    nodes: Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        body: Schema.String,
-        createdAt: Schema.String,
-      })
-    ),
-  }),
+const PageInfo = Schema.Struct({
+  hasNextPage: Schema.Boolean,
+  endCursor: Schema.NullOr(Schema.String),
 });
 
-const SignatureIssues = Schema.Struct({
-  issues: Schema.Struct({ nodes: Schema.Array(IssueNode) }),
+const CommentNode = Schema.Struct({
+  id: Schema.String,
+  body: Schema.String,
+  createdAt: Schema.String,
+});
+
+const CommentConnection = Schema.Struct({
+  nodes: Schema.Array(CommentNode),
+  pageInfo: PageInfo,
+});
+
+const IssueDetails = Schema.Struct({
+  issue: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      identifier: LinearIssueIdentifier,
+      description: Schema.NullOr(Schema.String),
+      priority: Schema.Number,
+      createdAt: Schema.String,
+      completedAt: Schema.NullOr(Schema.String),
+      canceledAt: Schema.NullOr(Schema.String),
+      state: Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        type: StateType,
+      }),
+      labels: Schema.Struct({
+        nodes: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+      }),
+      comments: CommentConnection,
+    })
+  ),
+});
+
+const IssueCommentsPage = Schema.Struct({
+  issue: Schema.NullOr(Schema.Struct({ comments: CommentConnection })),
 });
 
 const IssueRef = Schema.Struct({
@@ -68,6 +77,10 @@ const CommentRef = Schema.Struct({ id: Schema.String });
 
 const CreatedComment = Schema.Struct({
   commentCreate: Schema.Struct({ success: Schema.Literal(true), comment: CommentRef }),
+});
+
+const UpdatedComment = Schema.Struct({
+  commentUpdate: Schema.Struct({ success: Schema.Literal(true), comment: CommentRef }),
 });
 
 const ExistingComment = Schema.Struct({
@@ -103,11 +116,14 @@ export interface CommentCrashIssueInput {
   readonly body: string;
 }
 
+export interface UpdateCrashCommentInput {
+  readonly id: string;
+  readonly body: string;
+}
+
 export interface CrashIssueTracker {
   readonly eng: () => Promise<EngMetadata>;
-  readonly findBySignature: (
-    signature: CrashSignature
-  ) => Promise<ReadonlyArray<TrackedCrashIssue>>;
+  readonly findCanonical: (signature: CrashSignature) => Promise<TrackedCrashIssue | null>;
   readonly create: (
     input: CreateCrashIssueInput
   ) => Promise<{ readonly id: string; readonly identifier: LinearIssueIdentifier }>;
@@ -115,50 +131,92 @@ export interface CrashIssueTracker {
     input: ReopenCrashIssueInput
   ) => Promise<{ readonly id: string; readonly identifier: LinearIssueIdentifier }>;
   readonly comment: (input: CommentCrashIssueInput) => Promise<{ readonly id: string }>;
+  readonly updateComment: (input: UpdateCrashCommentInput) => Promise<{ readonly id: string }>;
 }
 
-/** Finds every ENG issue whose first line is the exact `Crash Signature: <hex>` marker. */
-export async function findCrashIssues(
+function nextCursor(info: typeof PageInfo.Type, seen: Set<string>): string | null {
+  if (!info.hasNextPage) return null;
+  const cursor = info.endCursor;
+
+  if (!cursor || seen.has(cursor)) throw new Error("Invalid Linear crash comment page");
+  seen.add(cursor);
+
+  return cursor;
+}
+
+async function fetchRemainingComments(
+  issueId: string,
+  initial: typeof CommentConnection.Type
+): Promise<ReadonlyArray<typeof CommentNode.Type>> {
+  const comments: Array<typeof CommentNode.Type> = [...initial.nodes];
+  const seen = new Set<string>();
+  let after = nextCursor(initial.pageInfo, seen);
+
+  while (after) {
+    const page = await linear(
+      `query CrashIssueComments($id: String!, $after: String!) {
+      issue(id: $id) {
+        comments(first: 50, after: $after) {
+          nodes { id body createdAt }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }`,
+      { id: issueId, after },
+      IssueCommentsPage
+    );
+
+    const connection = page.issue?.comments;
+
+    if (!connection) break;
+    comments.push(...connection.nodes);
+    after = nextCursor(connection.pageInfo, seen);
+  }
+
+  return comments;
+}
+
+/** Resolves the canonical ENG issue via shared `canonicalIssue` and loads cron details + comments. */
+export async function findCanonicalCrashIssue(
   signature: CrashSignature
-): Promise<ReadonlyArray<TrackedCrashIssue>> {
-  const marker = signatureLine(signature);
+): Promise<TrackedCrashIssue | null> {
+  const canonical = await canonicalIssue(signature);
+
+  if (!canonical) return null;
 
   const result = await linear(
-    `query CrashSignatureIssues($filter: IssueFilter!) {
-    issues(first: 20, filter: $filter) {
-      nodes {
-        id identifier description priority createdAt completedAt canceledAt
-        state { id name type }
-        labels { nodes { id name } }
-        relations { nodes { type } }
-        comments(first: 50) { nodes { id body createdAt } }
+    `query CrashIssueDetails($id: String!) {
+    issue(id: $id) {
+      id identifier description priority createdAt completedAt canceledAt
+      state { id name type }
+      labels { nodes { id name } }
+      comments(first: 50) {
+        nodes { id body createdAt }
+        pageInfo { hasNextPage endCursor }
       }
     }
   }`,
-    {
-      filter: {
-        team: { key: { eq: "ENG" } },
-        description: { startsWith: marker },
-      },
-    },
-    SignatureIssues
+    { id: canonical.id },
+    IssueDetails
   );
 
-  return result.issues.nodes
-    .filter((issue) => issue.description?.split(/\r?\n/, 1)[0] === marker)
-    .map((issue) => ({
-      id: issue.id,
-      identifier: issue.identifier,
-      description: issue.description,
-      priority: issue.priority,
-      createdAt: issue.createdAt,
-      completedAt: issue.completedAt,
-      canceledAt: issue.canceledAt,
-      state: issue.state,
-      labels: issue.labels.nodes,
-      isDuplicate: issue.relations.nodes.some((rel) => rel.type === "duplicate"),
-      comments: issue.comments.nodes,
-    }));
+  const issue = result.issue;
+
+  if (!issue) return null;
+  const comments = await fetchRemainingComments(issue.id, issue.comments);
+
+  return {
+    id: issue.id,
+    identifier: issue.identifier,
+    description: issue.description,
+    priority: issue.priority,
+    createdAt: issue.createdAt,
+    completedAt: issue.completedAt,
+    canceledAt: issue.canceledAt,
+    state: issue.state,
+    labels: issue.labels.nodes,
+    comments,
+  };
 }
 
 /** Creates an ENG Triage crash issue with retry recovery via its deterministic UUID. */
@@ -248,10 +306,24 @@ export async function commentOnCrashIssue(input: CommentCrashIssueInput) {
   }
 }
 
+/** Updates an existing daily crash count comment in place when late arrivals arrive for that day. */
+export async function updateCrashComment(input: UpdateCrashCommentInput) {
+  const result = await linear(
+    `mutation UpdateCrashComment($id: String!, $input: CommentUpdateInput!) {
+    commentUpdate(id: $id, input: $input) { success comment { id } }
+  }`,
+    { id: input.id, input: { body: input.body } },
+    UpdatedComment
+  );
+
+  return result.commentUpdate.comment;
+}
+
 export const linearCrashTracker = (): CrashIssueTracker => ({
   eng,
-  findBySignature: findCrashIssues,
+  findCanonical: findCanonicalCrashIssue,
   create: createCrashIssue,
   reopen: reopenCrashIssue,
   comment: commentOnCrashIssue,
+  updateComment: updateCrashComment,
 });
