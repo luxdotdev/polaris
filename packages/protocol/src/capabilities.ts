@@ -100,6 +100,11 @@ export const Capability = Schema.Literals([
   "linked-devices.relay-url",
   /** A Client announces it when it decodes the `LinkedDevice` Actor; others read it as `Client`. */
   "actor.linked-device",
+  /**
+   * Web App access (ADR 0148): `webAppAccess.*`, `kind` and `expiresAt` on a Linked Device, and
+   * a browser admitted on its Account's statement. Advertised only when the Daemon serves them.
+   */
+  "web-app-access",
   /** A Client announces it when it decodes the `Teammate` Actor; others read it as `Client`. */
   "actor.teammate",
   /**

@@ -16,6 +16,14 @@ import { RelayAddress } from "./relay/wire.ts";
 /** A key or secret as base64url without padding. */
 const Key = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
 
+/**
+ * How a Linked Device was linked: `app` through the Desktop App (a link string or
+ * `devices.add`), `web-app` a browser admitted on its Account's statement (ADR 0148).
+ */
+export const LinkedDeviceKind = Schema.Literals(["app", "web-app"]);
+
+export type LinkedDeviceKind = typeof LinkedDeviceKind.Type;
+
 export class LinkedDevice extends Schema.Class<LinkedDevice>("LinkedDevice")({
   id: LinkedDeviceId,
   /** What the device called itself when it linked, e.g. "Lucas's iPhone". */
@@ -34,6 +42,13 @@ export class LinkedDevice extends Schema.Class<LinkedDevice>("LinkedDevice")({
    * `devices.list` and `devices.watch`; absent from Daemons without `linked-devices.presence`.
    */
   connectedSince: Schema.optionalKey(Schema.NullOr(Timestamp)),
+  /** Absent means `app`: a Daemon without `web-app-access` links no other kind. */
+  kind: Schema.optionalKey(LinkedDeviceKind),
+  /**
+   * For a `web-app` browser, when its key stops working unless it opens a session first
+   * (`WEB_APP_BROWSER_IDLE_EXPIRY_MS` after its last); null or absent for an `app` device.
+   */
+  expiresAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
 }) {}
 
 export class RelayRouteStatus extends Schema.Class<RelayRouteStatus>("RelayRouteStatus")({

@@ -129,6 +129,8 @@ const READ_ONLY = [
   "usage.watch",
   "userAccess.watch",
   "voice.settings",
+  "webAppAccess.status",
+  "webAppAccess.watchAnnouncements",
 ];
 
 test("only the reviewed read-only RPCs are open without user access, and no Command is", () => {

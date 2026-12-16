@@ -339,6 +339,20 @@ run("User access safety", [
   `--seed=${seed}`,
 ]);
 
+run("typecheck web-app-access.qnt", ["typecheck", "web-app-access.qnt"]);
+
+run("Web App access scenarios", ["test", "web-app-access.qnt", "--main=web_app_access_test"]);
+
+run("Web App access safety", [
+  "run",
+  "web-app-access.qnt",
+  "--main=web_app_access",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=30",
+  `--seed=${seed}`,
+]);
+
 run("typecheck constellations.qnt", ["typecheck", "constellations.qnt"]);
 
 run("fx Worker permission scenarios", [

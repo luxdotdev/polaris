@@ -80,6 +80,8 @@ export * from "./diagnostics.ts";
 
 export * from "./linkedDevices.ts";
 
+export * from "./webAppAccess.ts";
+
 export * from "./pairingString.ts";
 
 export * from "./grants.ts";
