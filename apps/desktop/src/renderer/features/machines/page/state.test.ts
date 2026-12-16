@@ -62,11 +62,19 @@ describe("the Connection State pill", () => {
     ).toMatchObject({ label: "Reconnecting · 4s", retry: false });
   });
 
-  test("a failed restart reads Needs attention, with Retry now", () => {
-    expect(pill(machine(), NOW, "failed")).toEqual({
+  test("a failed restart on an offline host reads Needs attention, with Retry now", () => {
+    expect(pill(machine({ state: "offline" }), NOW, "failed")).toEqual({
       state: "needs-attention",
       label: "Needs attention",
       retry: true,
+    });
+  });
+
+  test("a connected host stays Connected without Retry now even after a failed restart (07-1)", () => {
+    expect(pill(machine(), NOW, "failed")).toEqual({
+      state: "connected",
+      label: "Connected · 47 ms",
+      retry: false,
     });
   });
 });

@@ -84,7 +84,7 @@ const STALE = [
     name: "a Workspace the Host doesn't have",
     intent: to("V-11", { workspaceId: WorkspaceId.make("w-removed") }),
     offline: false,
-    title: "That workspace isn’t on Mac Studio",
+    title: "That workspace isn’t on Orchard",
   },
 ] as const;
 

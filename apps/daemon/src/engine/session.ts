@@ -421,6 +421,7 @@ export const sessionMachine = createMachine({
         return reject(enq, `${session.harness} can't switch Model mid-session; fork instead`);
       }
 
+      if (event.daybreakRefusal !== null) return reject(enq, event.daybreakRefusal);
       const changed = modelChanged(session, event);
 
       return changed === null ? HANDLED : settle(enq, record, [changed]);

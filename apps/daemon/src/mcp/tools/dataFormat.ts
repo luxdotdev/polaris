@@ -12,10 +12,13 @@ import {
   type QueryResult,
   type TableDetail,
 } from "@polaris/protocol";
+import { redactText } from "@polaris/client/redact";
+import { maskJsonCredentials } from "../../data/jsonCredentials.ts";
+import { credentialHead, credentialName } from "../../secrets/credentialNames.ts";
+import { liveRedaction } from "../../secrets/liveRedaction.ts";
+import { hiddenColumns } from "./dataColumns.ts";
 
 export const DATA_TEXT_LIMIT = 16_000;
-
-const sensitive = /^(password|passwd|secret|token|api_key)$/i;
 
 type Known = ReadonlyArray<Redacted.Redacted<string>>;
 
@@ -34,16 +37,84 @@ const boundedText = (value: string, known: Known) => {
   return value.slice(0, end) + (end < Math.min(value.length, 32_000) ? "[redacted]" : "");
 };
 
+const MASK = "[redacted]";
+
+const QUOTED_OR_BARE = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;)}\]]+`;
+
+/** `key => value` with spaces around the arrow: PHP `var_export`, Ruby hashes, Elixir maps. */
+const ARROW = new RegExp(String.raw`(["':]?)([\w.-]{1,128})\1(\s*=>\s*)(${QUOTED_OR_BARE})`, "g");
+
+/** A PHP-serialized pair: `s:8:"password";s:14:"…";`. */
+const SERIALIZED = /(s:\d{1,6}:"([^"\n]{1,128})";s:)\d{1,9}:"[^"\n]*";/g;
+
+/** A netrc `password` token, after `machine` or at the start of a line. */
+const NETRC =
+  /((?:\bmachine\s+\S+(?:\s+(?:login|account)\s+\S+)*|^[ \t]*)\s*(?:password|passwd)[ \t]+)\S+/gm;
+
+/** A Dockerfile `ENV NAME value` line. */
+const DOCKER_ENV = /^([ \t]*ENV[ \t]+([A-Za-z_]\w{0,127})[ \t]+)(?!=)\S.*$/gm;
+
+/** Credential shapes the shared scrub doesn't read: spaced `=>`, PHP-serialized, netrc, `ENV`. */
+const scrubAssignedCredentials = (text: string) =>
+  text
+    .replace(ARROW, (whole, quote: string, key: string, arrow: string) =>
+      credentialName(key) ? `${quote}${key}${quote}${arrow}${MASK}` : whole
+    )
+    .replace(SERIALIZED, (whole, head: string, key: string) =>
+      credentialName(key) ? `${head}${MASK.length}:"${MASK}";` : whole
+    )
+    .replace(NETRC, `$1${MASK}`)
+    .replace(DOCKER_ENV, (whole, head: string, key: string) =>
+      credentialName(key) ? `${head}${MASK}` : whole
+    );
+
 /** Bound work before generic scanning; the rendering window is smaller than this guard. */
-export const safeDataText = (value: string, known: Known = []): string =>
-  stripVTControlCharacters(scrubCredentials(boundedText(value, known), known))
+export const safeDataText = (value: string, known: Known = []): string => {
+  // Strip first, so control and VT sequences can't split a secret or keyword past the scrub.
+  const stripped = stripVTControlCharacters(boundedText(value, known)).replace(
+    /(?![\r\n\t])\p{Cc}/gu,
+    ""
+  );
+
+  // The shared shapes: `DB_PASSWORD=`, `"apiKey":`, Bearer tokens, PEM keys, `ALTER USER … PASSWORD`.
+  const escaped = redactText(scrubCredentials(scrubAssignedCredentials(stripped), known))
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
-    .replace(/\t/g, "\\t")
-    .replace(/\p{Cc}/gu, "");
+    .replace(/\t/g, "\\t");
+
+  const scrubbed = scrubCredentials(escaped, known);
+
+  // A live Secret Request value in a cell is hidden whatever its shape.
+  return liveRedaction()?.text(scrubbed) ?? scrubbed;
+};
+
+const CLIP = 200;
+
+const clipped = new RegExp(`^[\\s\\S]{${CLIP}}…\\(\\+\\d+ chars\\)$`);
 
 const clip = (value: string) =>
-  value.length > 200 ? `${value.slice(0, 200)}…(+${value.length - 200} chars)` : value;
+  value.length > CLIP && !clipped.test(value)
+    ? `${value.slice(0, CLIP)}…(+${value.length - CLIP} chars)`
+    : value;
+
+const stripControls = (text: string) =>
+  stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, "");
+
+/** A key is sensitive by name (raw, stripped of invisibles, or of separators) or by a known secret. */
+const isSensitive = (key: string, known: Known) => {
+  const stripped = stripControls(key);
+
+  return (
+    credentialHead(key) ||
+    credentialHead(stripped) ||
+    credentialHead(stripped.replace(/[^\p{L}\p{N}_]/gu, "")) ||
+    safeDataText(key, known) !== safeDataText(key)
+  );
+};
+
+// A sensitive key re-serializes the text, so an earlier duplicate key's value is dropped too.
+const jsonText = (text: string, known: Known) =>
+  maskJsonCredentials(text, (key) => isSensitive(key, known));
 
 type DataCell = Schema.Json;
 
@@ -52,7 +123,7 @@ export const dataValue = (
   key = "",
   known: Known = []
 ): typeof Schema.Json.Type => {
-  if (sensitive.test(key)) return "[redacted]";
+  if (isSensitive(key, known)) return "[redacted]";
 
   if (value === null || value === undefined) return null;
 
@@ -64,10 +135,10 @@ export const dataValue = (
       Match.tag("Truncated", (v) => clip(safeDataText(v.preview, known))),
       Match.tag("Json", (v) =>
         clip(
-          safeDataText(v.text, known).replace(
+          safeDataText(jsonText(v.text, known), known).replace(
             /("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g,
             (entry, key: string, separator: string) =>
-              sensitive.test(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key))
+              credentialHead(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key))
                 ? `${key}${separator}"[redacted]"`
                 : entry
           )
@@ -87,7 +158,11 @@ export const dataValue = (
   }
 
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [clip(safeDataText(k, known)), dataValue(v, k, known)])
+    Object.entries(value).map(([k, v]) => {
+      const safeKey = clip(safeDataText(k, known));
+
+      return [safeKey, dataValue(v, k, known)];
+    })
   );
 };
 
@@ -116,14 +191,25 @@ export const aligned = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
 const countRows = (count: number) =>
   `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"}`;
 
-export const queryView = (result: QueryResult, known: Known = []) => {
+/** The query's result as text and data; with its SQL, columns it may hide a credential in are hidden. */
+export const queryView = (result: QueryResult, known: Known = [], sql?: string) => {
+  const hidden =
+    sql === undefined
+      ? []
+      : hiddenColumns(
+          sql,
+          result.columns.map((column) => column.name)
+        );
+
   const columns = result.columns.map(({ name, type }) => ({
     name: clip(safeDataText(name, known)),
     type: clip(safeDataText(type, known)),
   }));
 
   const rows = result.rows.map((row) =>
-    row.map((value, i) => dataValue(value, result.columns[i]?.name, known))
+    row.map((value, i) =>
+      hidden[i] === true ? "[redacted]" : dataValue(value, result.columns[i]?.name, known)
+    )
   );
 
   const queryId = clip(safeDataText(result.queryId, known));

@@ -28,7 +28,8 @@ const Counts = ({ item }: { readonly item: QueueItem }) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const shown = SEVERITIES.filter((severity) => item.tally[severity] > 0);
-  const note = riskNote(item);
+  // A stale row already leads with its Host’s Connection State.
+  const note = item.row.stale ? null : riskNote(item);
 
   if (shown.length === 0)
     return note === null ? null : (

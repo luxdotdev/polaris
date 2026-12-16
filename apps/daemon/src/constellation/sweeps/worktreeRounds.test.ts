@@ -32,6 +32,7 @@ import {
   record,
   start,
 } from "../../vulnerabilities/service.testing.ts";
+import { legacyPairMerge } from "../../vulnerabilities/runningRound.testing.ts";
 import { Vulnerabilities } from "../../vulnerabilities/service.ts";
 import { acceptOf, claimOf } from "../loop/loop.testing.ts";
 import { loopedReview } from "./loop.testing.ts";
@@ -197,17 +198,25 @@ test("a sibling's confirmation updates a shared record without replacing the oth
       const visible = yield* reading(ONE);
       const observed = yield* finish(ONE, [v(1)]);
 
+      const stored = yield* EventStore.use((store) =>
+        Effect.map(store.model, (model) =>
+          model.vulnerabilities?.get(WS)?.vulnerabilities.get(v(1))
+        )
+      );
+
       expect({
         status: visible.book.vulnerabilities.get(v(1))?.status,
         heldConfirmation: visible.book.vulnerabilities.get(v(1))?.fixedBy,
+        observedHeldConfirmation: observed.vulnerabilities.get(v(1))?.fixedBy,
         confirmingSweepVisible: visible.book.sweeps.has(SweepId.make("S-4")),
         noLongerFound: observed.sweeps.get(SweepId.make("S-3"))?.noLongerFound.map(String),
         ownConfirmations: observed.sweeps.get(SweepId.make("S-3"))?.fixed,
-        storedConfirmation: String(observed.vulnerabilities.get(v(1))?.fixedBy),
+        storedConfirmation: String(stored?.fixedBy),
       }).toEqual({
         status: "fixed",
         confirmingSweepVisible: false,
         heldConfirmation: null,
+        observedHeldConfirmation: null,
         storedConfirmation: "S-4",
         noLongerFound: ["V-1"],
         ownConfirmations: [],
@@ -465,7 +474,7 @@ const sharedMergeRound = (withFix = false) =>
   });
 
 test.each(["working", "accepted"])(
-  "a merge from the %s Attempt leaves its sibling's Round book unchanged",
+  "a legacy merge from the %s Attempt leaves its sibling's Round book unchanged",
   (state) =>
     run(
       Effect.gen(function* () {
@@ -478,65 +487,56 @@ test.each(["working", "accepted"])(
 
         const before = (yield* reading(TWO)).book;
 
-        const own = yield* write(
-          ONE,
-          "round-merge",
-          VulnerabilityCommand.Merge({ from: v(2), into: v(1) })
-        );
+        yield* legacyPairMerge(ONE, v(2), v(1));
+        const own = (yield* reading(ONE)).book;
 
         expect(own.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
         expect(own.sweeps.get(SweepId.make("S-1"))?.found).toEqual([v(1)]);
         expect((yield* reading(TWO)).book).toEqual(before);
 
-        const independent = yield* write(
-          TWO,
-          "separate-find",
-          VulnerabilityCommand.Record({ ...refind, known: v(2) })
+        // V-414: the sibling's re-find of V-2 never lands on the hidden survivor V-1.
+        const refused = yield* Effect.flip(
+          write(TWO, "separate-find", VulnerabilityCommand.Record({ ...refind, known: v(2) }))
         );
 
-        expect(independent.vulnerabilities.get(v(2))?.locations).toContainEqual(
-          locationDraft.locations[0]
-        );
-        expect(independent.sweeps.get(SweepId.make("S-3"))?.found).toEqual([v(2)]);
-        yield* finish(TWO);
-        yield* start(TWO);
-        yield* finish(TWO, [v(2)]);
-        const observed = (yield* reading(TWO)).book;
-
-        expect(observed.sweeps.get(SweepId.make("S-4"))?.noLongerFound).toEqual([v(2)]);
+        expect(refused).toMatchObject({ code: "E-WRITE-UNAVAILABLE" });
+        expect((yield* reading(TWO)).book).toEqual(before);
 
         if (state === "working") {
           yield* finish(ONE);
           yield* accept(draft(SR1, "w3", ONE));
         }
 
+        yield* finish(TWO);
         yield* accept(draft(SR2, "w4", TWO));
         const released = (yield* reading(TWO)).book;
 
         expect(released.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
-        expect(released.vulnerabilities.get(v(1))?.locations).toContainEqual(
+        expect(released.vulnerabilities.get(v(1))?.locations).not.toContainEqual(
           locationDraft.locations[0]
         );
         expect(released.sweeps.get(SweepId.make("S-1"))?.found).toEqual([v(1)]);
-        expect(released.sweeps.get(SweepId.make("S-4"))?.noLongerFound).toEqual([v(1)]);
       })
     )
 );
 
-test("opposing merges stay independent until the first applicable merge is published", () =>
+test("a running pair's merge gets one refusal whatever its sibling merged (V-407, V-411)", () =>
   run(
     Effect.gen(function* () {
       yield* sharedMergeRound();
-      yield* write(ONE, "primary-merge", VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
 
-      const twoView = yield* write(
-        TWO,
-        "opposing-merge",
-        VulnerabilityCommand.Merge({ from: v(1), into: v(2) })
+      const alone = yield* Effect.flip(
+        write(TWO, "alone-merge", VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))
       );
 
-      expect(twoView.vulnerabilities.get(v(1))?.mergedInto).toBe(v(2));
-      expect((yield* reading(ONE)).book.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
+      yield* legacyPairMerge(ONE, v(2), v(1));
+
+      const opposing = yield* Effect.flip(
+        write(TWO, "opposing-merge", VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))
+      );
+
+      expect(opposing).toEqual(alone);
+      expect(opposing).toMatchObject({ code: "E-SWEEP-INDEPENDENT" });
       yield* finish(ONE);
       yield* finish(TWO);
       yield* accept(draft(SR1, "w3", ONE));
@@ -553,8 +553,7 @@ const finishBesideMerge = (held: boolean) =>
     Effect.gen(function* () {
       yield* sharedMergeRound(true);
 
-      if (held)
-        yield* write(ONE, "held-merge", VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+      if (held) yield* legacyPairMerge(ONE, v(2), v(1));
       yield* write(TWO, "found-primary", refind);
       const service = yield* Vulnerabilities;
 
@@ -569,6 +568,7 @@ const finishBesideMerge = (held: boolean) =>
         tool.call({ clean: ["src"], notChecked: [], noLongerFinds: [v(2)] })
       );
 
+      if (held) yield* finish(TWO);
       yield* finish(ONE);
       yield* accept(draft(SR1, "w3", ONE));
       yield* accept(draft(SR2, "w4", TWO));
@@ -578,46 +578,44 @@ const finishBesideMerge = (held: boolean) =>
     })
   );
 
-test("a held merge does not change the sibling's Sweep finish response", async () => {
+test("a held legacy merge never turns the sibling's finish into a Fixed survivor (V-414)", async () => {
   const ordinary = await finishBesideMerge(false);
   const held = await finishBesideMerge(true);
+  const text = (r: typeof held.result) => r.content.map((part) => part.text).join("\n");
 
-  expect(ordinary.result.content.map((part) => part.text).join("\n")).toContain("made 1 Fixed");
-  expect(JSON.stringify(held.result)).toBe(JSON.stringify(ordinary.result));
+  expect(text(ordinary.result)).toContain("made 1 Fixed");
+  expect(held.result.isError).toBe(true);
+  expect(text(held.result)).toStartWith("E-WRITE-UNAVAILABLE");
+  expect(text(held.result)).not.toContain("V-1");
   expect(ordinary.published.vulnerabilities.get(v(2))?.status).toBe("fixed");
   expect(held.published.vulnerabilities.get(v(1))?.status).toBe("open");
-  expect(held.published.sweeps.get(SweepId.make("S-3"))?.fixed).toEqual([]);
+  expect(held.published.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
 });
 
 test.each(["before", "after"])(
-  "a merge %s finish leaves one consistent published observation",
+  "a running pair's merge %s the sibling's finish is refused and stores nothing",
   (when) =>
     run(
       Effect.gen(function* () {
         yield* sharedMergeRound();
 
-        const merge = write(
-          ONE,
-          "round-merge",
-          VulnerabilityCommand.Merge({ from: v(2), into: v(1) })
+        const merge = Effect.flip(
+          write(ONE, "round-merge", VulnerabilityCommand.Merge({ from: v(2), into: v(1) }))
         );
 
-        if (when === "before") yield* merge;
+        const early = when === "before" ? yield* merge : null;
         yield* write(TWO, "found-primary", refind);
         yield* finish(TWO, [v(2)]);
+        const refused = early ?? (yield* merge);
 
-        if (when === "after") yield* merge;
+        expect(refused).toMatchObject({ code: "E-SWEEP-INDEPENDENT" });
         yield* finish(ONE);
         yield* accept(draft(SR1, "w3", ONE));
         yield* accept(draft(SR2, "w4", TWO));
         const book = (yield* reading(TWO)).book;
 
-        expect(book.vulnerabilities.get(v(2))?.mergedInto).toBe(v(1));
-        expect(book.sweeps.get(SweepId.make("S-3"))).toMatchObject({
-          found: [v(1)],
-          noLongerFound: [],
-          fixed: [],
-        });
+        expect(book.vulnerabilities.get(v(2))?.mergedInto).toBeNull();
+        expect(book.vulnerabilities.get(v(1))?.merged).toEqual([]);
       })
     )
 );

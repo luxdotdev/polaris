@@ -322,9 +322,10 @@ describe("the selection holds through reconnects and late answers (RVF4b)", () =
 
     const screen = open({ hosts: () => [host("throws")], api: () => fake.api });
 
-    await typeAndSend(screen);
-
+    await screen.settle();
     expect(screen.current().sheet?.label).toBe("Default");
+    await typeAndSend(screen);
+    expect(screen.current().sheet).toBeNull();
     expect(startedWith(fake.started[0])).toMatchObject({ harness: "claude", model: null });
   });
 
@@ -516,7 +517,13 @@ describe("what is shown is what Send dispatches (RVF4c)", () => {
 
     expect([selected, startedWith(fake.started[0])]).toEqual([
       ["medium"],
-      { harness: "codex", model: "quick", effort: "medium", permissionMode: "auto" },
+      {
+        harness: "codex",
+        model: "quick",
+        effort: "medium",
+        daybreak: false,
+        permissionMode: "auto",
+      },
     ]);
   });
 

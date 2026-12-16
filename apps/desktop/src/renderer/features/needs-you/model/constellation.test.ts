@@ -112,7 +112,7 @@ describe("buildConstellationInbox", () => {
     ]);
   });
 
-  test("the lead near its limit offers a handover; completed Constellations are quiet", () => {
+  test.each([0.85, 0.9, 1])("lead context at %s does not add attention", (share) => {
     const local = MODELS.local;
     const lead = local?.sessions.get("lead-c1");
 
@@ -128,7 +128,10 @@ describe("buildConstellationInbox", () => {
             ...lead,
             session: {
               ...lead.session,
-              contextUsage: new ContextUsage({ usedTokens: 360_000, windowTokens: 400_000 }),
+              contextUsage: new ContextUsage({
+                usedTokens: share * 400_000,
+                windowTokens: 400_000,
+              }),
             },
           },
         ],
@@ -138,7 +141,20 @@ describe("buildConstellationInbox", () => {
     const models = { ...MODELS, local: full };
     const items = buildConstellationInbox({ hosts: HOSTS, models, views: { local: [C1] } });
 
-    expect(items.groups[0]?.items.at(-1)?.kind).toBe("lead-context");
+    expect(items.groups[0]?.items.map((item) => item.kind)).toEqual(["question", "unclaimed"]);
+
+    const quiet = {
+      ...C1,
+      constellation: { ...C1.constellation, openQuestions: [], attempts: [] },
+      projections: [],
+    };
+
+    const quietInbox = buildConstellationInbox({ hosts: HOSTS, models, views: { local: [quiet] } });
+
+    expect(quietInbox.groups).toEqual([]);
+    const plain = buildInbox({ hosts: HOSTS, models, now: Date.now(), answeredHere: new Set() });
+
+    expect(withConstellations(plain, quietInbox).count).toBe(plain.count);
 
     const done = { ...C1, constellation: { ...C1.constellation, state: "completed" as const } };
 

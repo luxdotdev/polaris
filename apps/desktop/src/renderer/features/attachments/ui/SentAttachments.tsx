@@ -7,7 +7,8 @@ import { Chip, cn, Dialog, DialogContent, DialogDescription, DialogTitle } from 
 import { useEffect, useMemo, useState } from "react";
 import { formatSize } from "../model.ts";
 import { isPreviewable, previewBox } from "../preview.ts";
-import { previewSrc, type PreviewTarget, readStaged, usePreview } from "../previews.ts";
+import { type PreviewTarget, readStaged, usePreview } from "../previews.ts";
+import { FullImage, opens, thumbnailOf, ThumbnailView, viewerOf, ViewerView } from "./viewer.ts";
 
 export interface SentAttachment {
   readonly id: string;
@@ -32,64 +33,76 @@ const Thumbnail = ({
 }) => {
   const box = previewBox(attachment, count);
   const state = usePreview({ hostKey, ...attachment });
+  const view = thumbnailOf(state);
   const known = attachment.width !== null && attachment.height !== null;
 
-  const src = previewSrc(state);
+  const image = (src: string | null, loading: boolean) =>
+    src === null ? null : (
+      <img
+        src={src}
+        alt=""
+        draggable={false}
+        className={cn(
+          "size-full transition-opacity duration-200 ease-out",
+          known ? "object-contain" : "object-cover",
+          loading && "opacity-60"
+        )}
+      />
+    );
 
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`Open ${attachment.name}`}
+      // Nothing readable to show larger: the viewer would have nothing to say but that.
+      disabled={!opens(view)}
+      aria-label={opens(view) ? `Open ${attachment.name}` : `${attachment.name}, no preview`}
       title={attachment.name}
       data-testid="sent-image"
       data-state={state.kind}
       style={{ width: box.width, height: box.height }}
       className="rounded-row border-hairline bg-surface-sunken focus-visible:ring-starlight relative shrink-0 cursor-default overflow-hidden border focus-visible:ring-2 focus-visible:outline-none"
     >
-      {src === null ? (
-        <span className="text-caption text-text-subtle absolute inset-0 grid place-items-center px-2 text-center">
-          {state.kind === "failed" ? "No preview" : null}
-        </span>
-      ) : (
-        <img
-          src={src}
-          alt=""
-          draggable={false}
-          className={cn(
-            "size-full transition-opacity duration-200 ease-out",
-            known ? "object-contain" : "object-cover",
-            state.kind === "loading" && "opacity-60"
-          )}
-        />
-      )}
+      {ThumbnailView.$match(view, {
+        Loading: ({ placeholder }) => image(placeholder, true),
+        Ready: ({ url }) => image(url, false),
+        NoPreview: () => (
+          <span className="text-caption text-text-subtle absolute inset-0 grid place-items-center px-2 text-center">
+            No preview
+          </span>
+        ),
+      })}
     </button>
   );
 };
 
-/** The image at full size, fetched from the Host while the dialog is open. */
-const useFull = (target: PreviewTarget) => {
-  const [url, setUrl] = useState<string | null>(null);
+/** The image at full size, read from the Host while the dialog is open; Unreadable when it can't be. */
+const useFull = (target: PreviewTarget): FullImage => {
+  const [full, setFull] = useState<FullImage>(FullImage.Reading());
 
   useEffect(() => {
     let created: string | null = null;
     let live = true;
 
-    void readStaged(target).then((blob) => {
-      if (blob === null || !live) return;
-      created = URL.createObjectURL(blob);
-      setUrl(created);
-    });
+    void readStaged(target)
+      .catch(() => null)
+      .then((blob) => {
+        if (!live) return;
+
+        if (blob === null) return setFull(FullImage.Unreadable());
+        created = URL.createObjectURL(blob);
+        setFull(FullImage.Read({ url: created }));
+      });
 
     return () => {
       live = false;
-      setUrl(null);
+      setFull(FullImage.Reading());
 
       if (created !== null) URL.revokeObjectURL(created);
     };
   }, [target]);
 
-  return url;
+  return full;
 };
 
 const Viewer = ({
@@ -102,10 +115,19 @@ const Viewer = ({
   readonly onClose: () => void;
 }) => {
   const target = useMemo(() => ({ hostKey, ...attachment }), [hostKey, attachment]);
-  const full = useFull(target);
-  const thumb = usePreview(target);
-  const src = full ?? (thumb.kind === "ready" ? thumb.url : null);
+  const view = viewerOf(useFull(target), usePreview(target));
   const { width, height } = attachment;
+
+  const shown = (src: string) => (
+    <img
+      src={src}
+      alt={attachment.name}
+      className="max-h-[78vh] max-w-full object-contain"
+      style={width === null ? undefined : { aspectRatio: `${width} / ${height}` }}
+    />
+  );
+
+  const note = (text: string) => <span className="text-body text-text-subtle">{text}</span>;
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -128,16 +150,20 @@ const Viewer = ({
           </DialogDescription>
         </div>
         <div className="border-hairline bg-surface-sunken grid min-h-40 min-w-60 place-items-center border-t p-3">
-          {src === null ? (
-            <span className="text-body text-text-subtle">Loading the image…</span>
-          ) : (
-            <img
-              src={src}
-              alt={attachment.name}
-              className="max-h-[78vh] max-w-full object-contain"
-              style={width === null ? undefined : { aspectRatio: `${width} / ${height}` }}
-            />
-          )}
+          {ViewerView.$match(view, {
+            Loading: () => note("Loading the image…"),
+            Preview: ({ url }) => shown(url),
+            Full: ({ url }) => shown(url),
+            Unreadable: ({ preview }) =>
+              preview === null ? (
+                note("Couldn't read this image from its Host")
+              ) : (
+                <div className="grid justify-items-center gap-2">
+                  {shown(preview)}
+                  {note("Showing the preview: couldn't read this image from its Host")}
+                </div>
+              ),
+          })}
         </div>
       </DialogContent>
     </Dialog>

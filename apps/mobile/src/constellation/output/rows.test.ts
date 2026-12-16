@@ -6,6 +6,8 @@ import { paperConstellation } from "./paper.testing.ts";
 
 mockNative();
 
+void mock.module("../../motion/index.ts", () => ({ haptics: { approve: () => undefined } }));
+
 void mock.module("react", () => ({ ...React, memo: <T>(component: T) => component }));
 
 void mock.module("../claim.tsx", () => ({ HandedClaimActions: "HandedClaimActions" }));

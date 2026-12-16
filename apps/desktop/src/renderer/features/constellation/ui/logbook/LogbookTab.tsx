@@ -3,19 +3,19 @@
  * selected on the rail; with none, it is the feed across Tasks. Esc returns to all Tasks.
  */
 import { MessageTarget, TaskId } from "@polaris/protocol";
-import { Kbd } from "@polaris/ui";
+import { Button, Kbd } from "@polaris/ui";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react";
 import { useCommands } from "../../../../shell/hooks.ts";
 import { constellationCommands } from "../../client.ts";
 import { useFacts } from "../../hooks.ts";
-import { type LogbookFeed, useLogbook } from "../../logbookFeed.ts";
+import { useLogbook } from "../../logbookFeed.ts";
+import { LogbookView, shownLog } from "../../model/logbookView.ts";
 import { buildRail, type ConstellationRecord, type TaskRow } from "../../model/index.ts";
 import { emptyLog, feedOf } from "../../model/logbook.ts";
-import { leadKey, patchLeadUi, useLeadUi } from "../../state.ts";
+import { draftKey, leadKey, newDraft, patchLeadUi, useLeadUi } from "../../state.ts";
 import { Composer } from "./Composer.tsx";
 import { Feed, FeedHeader, useFeedCursor } from "./Feed.tsx";
 import { TaskHeader, TaskLog } from "./TaskLog.tsx";
-import { MessageLeadDialog } from "../MessageLead.tsx";
 import { useAllowed, useViewer } from "../viewer.ts";
 
 export interface LogbookTabProps {
@@ -60,22 +60,62 @@ const Notice = ({ children }: { readonly children: ReactNode }) => (
     className="text-body text-text-subtle px-panel grid flex-1 place-items-center text-center"
     data-testid="logbook-notice"
   >
-    <p className="max-w-[44ch]">{children}</p>
+    <div className="flex max-w-[44ch] flex-col items-center gap-3">{children}</div>
   </div>
 );
 
-/** What shows instead of entries until there are some to show. */
-const notice = (feed: LogbookFeed): ReactNode =>
-  feed.kind === "ready" ? null : (
-    <Notice>
-      {feed.kind === "loading" ? "Reading the logbook…" : null}
-      {feed.kind === "offline"
-        ? "The lead's host is offline. The logbook comes back when it reconnects."
-        : null}
-      {feed.kind === "unsupported" ? "Upgrade Polaris on this host to view the logbook." : null}
-      {feed.kind === "failed" ? `Couldn't read the logbook. ${feed.error.message}` : null}
-    </Notice>
-  );
+const ReadAgain = ({ onClick }: { readonly onClick: () => void }) => (
+  <Button size="xs" variant="secondary" onClick={onClick}>
+    Read again
+  </Button>
+);
+
+/** What shows instead of entries until there are some to show; null once there are. */
+const notice = (view: LogbookView, readAgain: () => void): ReactNode =>
+  LogbookView.$match(view, {
+    Offline: () => (
+      <Notice>
+        <p>The lead's host is offline. The logbook comes back when it reconnects.</p>
+      </Notice>
+    ),
+    Unsupported: () => (
+      <Notice>
+        <p>Upgrade Polaris on this host to view the logbook.</p>
+      </Notice>
+    ),
+    Reading: () => (
+      <Notice>
+        <p>Reading the logbook…</p>
+      </Notice>
+    ),
+    Failed: ({ error }) => (
+      <Notice>
+        <p>Couldn't read the logbook. {error.message}</p>
+        <ReadAgain onClick={readAgain} />
+      </Notice>
+    ),
+    Live: () => null,
+    Stopped: () => null,
+  });
+
+/** Over the entries once the feed ended: they no longer update. */
+const Stopped = ({
+  view,
+  readAgain,
+}: {
+  readonly view: LogbookView;
+  readonly readAgain: () => void;
+}) =>
+  LogbookView.$is("Stopped")(view) ? (
+    <div className="border-hairline px-panel text-caption text-text-subtle flex h-9 shrink-0 items-center gap-3 border-b">
+      <span className="min-w-0 flex-1 truncate">
+        {view.error === null
+          ? "The logbook stopped updating."
+          : `The logbook stopped updating: ${view.error.message}`}
+      </span>
+      <ReadAgain onClick={readAgain} />
+    </div>
+  ) : null;
 
 /** The tab's keys, on its own element; the latest handler always runs. */
 const useKeys = (handler: (event: KeyboardEvent) => void) => {
@@ -130,7 +170,8 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
   const facts = useFacts(record);
   const commands = useCommands();
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const navigating = useViewer()?.role === "navigator";
+  const viewer = useViewer();
+  const navigating = viewer?.role === "navigator";
   const allowed = useAllowed(c.state);
   // An ended Constellation's Navigator only reads: no notes, no messages.
   const writes = allowed.lead || allowed.message;
@@ -143,8 +184,11 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
 
   const row = selectedTask(ui.selected, rows);
   const taskId = row === null ? null : TaskId.make(row.task.id);
-  const feed = useLogbook(hostKey, c.id, taskId);
-  const log = feed.kind === "ready" ? feed.log : emptyLog;
+  const logbook = useLogbook(hostKey, c.id, taskId);
+  const shown = shownLog(logbook.view);
+  const log = shown ?? emptyLog;
+  // The note field, its key and its hint show exactly while entries do.
+  const notes = row !== null && writes && shown !== null;
   const entries = useMemo(() => (row === null ? feedOf(log) : []), [row, log]);
   const feedCursor = useFeedCursor(entries);
 
@@ -159,9 +203,9 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
     if (next !== undefined) select(next.task.id);
   };
 
-  const runTask = (key: string, writes: boolean) => {
+  const runTask = (key: string) => {
     if (key === "Escape") select(null);
-    else if (key === "n" && writes) composerRef.current?.focus();
+    else if (key === "n" && notes) composerRef.current?.focus();
     else if (key === "[" || key === "]") step(key === "[" ? -1 : 1);
     else return false;
 
@@ -194,8 +238,8 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
 
       // A Navigator's composer talks to the Navigator: the Lead gets a message instead.
       if (navigating)
-        patchLeadUi(leadUiKey, () => ({
-          draft: { title: "Message the lead", authority: "conversation", text: "" },
+        patchLeadUi(draftKey(hostKey, viewer.sessionId), () => ({
+          draft: newDraft("Message the lead", "conversation"),
         }));
       else {
         patchLeadUi(leadUiKey, () => ({ focus: null }));
@@ -205,7 +249,7 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
       return;
     }
 
-    if (row === null ? runFeed(event.key) : runTask(event.key, writes)) event.preventDefault();
+    if (row === null ? runFeed(event.key) : runTask(event.key)) event.preventDefault();
   };
 
   const sectionRef = useKeys(onKeyDown);
@@ -216,7 +260,7 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
   const live = attempt !== null && ["working", "blocked", "review"].includes(attempt.state);
 
   const body =
-    notice(feed) ??
+    notice(logbook.view, logbook.readAgain) ??
     (row === null ? (
       <Feed
         entries={entries}
@@ -247,8 +291,9 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
           current={log.attempts.findLast((a) => a.taskId === row.task.id) ?? null}
         />
       )}
+      <Stopped view={logbook.view} readAgain={logbook.readAgain} />
       {body}
-      {row === null || !writes ? null : (
+      {row === null || !notes ? null : (
         <div className="border-hairline border-t">
           <Composer
             key={row.task.id}
@@ -281,19 +326,10 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
       )}
       <Hints
         keys={[
-          ...(row === null ? FEED_KEYS : TASK_KEYS.filter(([k]) => writes || k !== "n")),
+          ...(row === null ? FEED_KEYS : TASK_KEYS.filter(([k]) => notes || k !== "n")),
           ...(allowed.message ? MESSAGE : []),
         ]}
       />
-      {navigating ? (
-        <MessageLeadDialog
-          hostKey={hostKey}
-          constellationId={c.id}
-          draft={ui.draft}
-          onClose={() => patchLeadUi(leadUiKey, () => ({ draft: null }))}
-          allowed={allowed.message}
-        />
-      ) : null}
     </section>
   );
 };

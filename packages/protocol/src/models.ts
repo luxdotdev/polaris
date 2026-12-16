@@ -43,14 +43,22 @@ export const ServiceTier = Schema.Literals(["default", "priority"]);
 export type ServiceTier = typeof ServiceTier.Type;
 
 /**
- * A gated access program a Model needs (ENG-1084): Codex's Daybreak (Daybreak Blue)
- * and Claude's Mythos. Polaris never substitutes another Model when it is missing.
+ * A gated access program (ENG-1084): Claude's Mythos gates a Model; Codex's Daybreak is a
+ * session option (ADR 0147), so `daybreak` gates a Model only on a Daemon from before it.
  */
 export const ModelGate = Schema.Literals(["daybreak", "mythos"]);
 
 export type ModelGate = typeof ModelGate.Type;
 
-/** Daybreak on this Host's Codex account, as its model list reports it. */
+/**
+ * Whether a session on this Model can turn Daybreak on (ADR 0147), as the Harness's model
+ * list reports it for this account: `enrollmentRequired` is the account's, `unavailable` the Model's.
+ */
+export const ModelDaybreak = Schema.Literals(["available", "enrollmentRequired", "unavailable"]);
+
+export type ModelDaybreak = typeof ModelDaybreak.Type;
+
+/** Daybreak on this Host's Codex account: granted when any Model's `daybreak` is available. */
 export const DaybreakAccess = Schema.Literals(["granted", "notGranted", "unknown"]);
 
 export type DaybreakAccess = typeof DaybreakAccess.Type;
@@ -78,7 +86,20 @@ export const MODEL_ACCESS_DENIED: Record<ModelGate, string> = {
   mythos: "Mythos access isn't granted for this Claude account",
 };
 
-/** A gated Model the Harness account can't use: refused, never swapped for another Model. */
+/** A session's or Turn's Daybreak (ADR 0147): absent, as in logs from before it, is off. */
+export const addedDaybreak = Schema.Boolean.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(false)),
+  Schema.withConstructorDefault(Effect.succeed(false))
+);
+
+/** What a user reads when a session asks for Daybreak on a Model that doesn't take it. */
+export const DAYBREAK_UNAVAILABLE_ON_MODEL =
+  "Daybreak isn't available on this Model. Turn Daybreak off or choose another Model.";
+
+/**
+ * A gated Model, or Daybreak, the Harness account can't use: refused, never swapped for
+ * another Model and never run without the program.
+ */
 export class ModelAccessDenied extends Schema.TaggedError<ModelAccessDenied>()(
   "ModelAccessDenied",
   {
@@ -103,11 +124,13 @@ export class Model extends Schema.Class<Model>("Model")({
   defaultEffort: Schema.NullOr(ReasoningEffort),
   /** The Model the Harness picks when none is given. */
   isDefault: Schema.Boolean,
-  /** A security-focused Model (Daybreak Blue, Mythos, recent Opus and Sonnet); false from older Daemons. */
+  /** A security-focused Model (Mythos, recent Opus and Sonnet); false from older Daemons. */
   security: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
     Schema.withConstructorDefault(Effect.succeed(false))
   ),
   /** The access program it needs, null when it needs none; see `HarnessModels.access`. */
   gate: optionalNullable(ModelGate),
+  /** Daybreak on this Model; absent or null when the Harness reports none (not Codex, an older Daemon). */
+  daybreak: Schema.optionalKey(Schema.NullOr(ModelDaybreak)),
 }) {}

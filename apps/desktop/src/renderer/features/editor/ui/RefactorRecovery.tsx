@@ -4,17 +4,54 @@
  */
 import { Button } from "@polaris/ui";
 import { useStore } from "zustand";
-import { needsUser, refactorRegistry, type RefactorController } from "../refactors/controller.ts";
-import { failureCopy, recoveryCopy, type RecoveryAction } from "../refactors/recoveryCopy.ts";
+import { refactorRegistry, type RefactorController } from "../refactors/controller.ts";
+import {
+  failureCopy,
+  type RecoveryAction,
+  type RecoveryCopy,
+  recoveryCopy,
+} from "../refactors/recoveryCopy.ts";
+import { refactorViewOf, StripRegion } from "../refactors/view.ts";
 import { EditorStrip } from "./Banner.tsx";
 
-const RecoveryStrip = ({ controller }: { readonly controller: RefactorController }) => {
-  const { group, error, busy, preview } = useStore(controller.state);
-  const shown = group !== null && needsUser(group) ? group : null;
+const PREPARING: RecoveryCopy = { text: "Preparing the refactor preview…", actions: [] };
 
-  // A preview shows its own failures.
-  if (preview !== null || (shown === null && error === null)) return null;
-  const copy = shown === null ? failureCopy(error ?? "") : recoveryCopy(shown);
+const DISMISS = { action: "dismiss", label: "Dismiss" } as const;
+
+/** The strip's words, its role and kind, and whether its actions wait on something running. */
+const stripCopy = (strip: StripRegion) =>
+  StripRegion.$match(strip, {
+    None: () => null,
+    Preparing: () => ({ copy: PREPARING, role: "status" as const, kind: "preparing", busy: true }),
+    Recovery: ({ group, error, busy }) => {
+      const copy = recoveryCopy(group);
+
+      return {
+        copy:
+          error === null
+            ? copy
+            : {
+                text: `${copy.text} ${failureCopy(error).text}`,
+                actions: [...copy.actions, DISMISS],
+              },
+        role: error === null ? ("status" as const) : ("alert" as const),
+        kind: group.state,
+        busy,
+      };
+    },
+    Failure: ({ error, busy }) => ({
+      copy: failureCopy(error),
+      role: "alert" as const,
+      kind: "failed",
+      busy,
+    }),
+  });
+
+const RecoveryStrip = ({ controller }: { readonly controller: RefactorController }) => {
+  const shown = stripCopy(refactorViewOf(useStore(controller.state)).strip);
+
+  if (shown === null) return null;
+  const { copy, role, kind, busy } = shown;
 
   const run: Record<RecoveryAction, () => void> = {
     check: () => void controller.status(),
@@ -23,14 +60,7 @@ const RecoveryStrip = ({ controller }: { readonly controller: RefactorController
   };
 
   return (
-    <EditorStrip
-      role={error === null ? "status" : "alert"}
-      testId="refactor-recovery"
-      kind={shown?.state ?? "failed"}
-      text={
-        shown === null || error === null ? copy.text : `${copy.text} ${failureCopy(error).text}`
-      }
-    >
+    <EditorStrip role={role} testId="refactor-recovery" kind={kind} text={copy.text}>
       {copy.actions.map(({ action, label }) => (
         <Button
           key={action}

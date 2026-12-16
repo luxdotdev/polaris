@@ -4,7 +4,7 @@
  */
 import { mobileType } from "@polaris/ui/tokens";
 import { Timestamp } from "@polaris/protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -25,11 +25,12 @@ import { LastReportSheet, useLastReport } from "./LastReportSheet.tsx";
 import { mixedLine, type Tier, tierState } from "./actions.ts";
 import {
   accessBlocked,
-  anyHeld,
   EVERY_METRIC,
   hostLine,
   hostOverridden,
   NEVER_SENT,
+  pageRelease,
+  SAVE_FAILED,
   sendingSummary,
   type SettingAccess,
   TELEMETRY_SUBTITLE,
@@ -44,17 +45,16 @@ import {
   useTelemetrySetting,
 } from "./useProductTelemetry.ts";
 
-/** Opening this page counts as seeing the notice (ADR 0142): held Reports may go, on every Host. */
+/**
+ * Opening this page counts as seeing the notice (ADR 0142): held Reports may go, on every Host,
+ * one that connects while it is open too. A Host is released once, so a failed write isn't retried.
+ */
 const useReleaseOnOpen = ({ access, act }: TelemetrySetting) => {
-  const released = useRef(false);
+  const [release] = useState(pageRelease);
 
   useEffect(() => {
-    if (released.current || access.kind !== "ready") return;
-    released.current = true;
-
-    if (anyHeld(access))
-      void act({ kind: "dismiss", at: Timestamp.make(new Date().toISOString()) });
-  }, [access, act]);
+    if (release(access)) act({ kind: "dismiss", at: Timestamp.make(new Date().toISOString()) });
+  }, [access, act, release]);
 };
 
 const TierControl = ({
@@ -84,7 +84,7 @@ const TierControl = ({
   return (
     <Switch
       value={on}
-      onValueChange={(next) => void setting.act({ kind: "tier", tier, on: next })}
+      onValueChange={(next) => setting.act({ kind: "tier", tier, on: next })}
       accessibilityLabel={title}
       accessibilityHint={caption}
       accessibilityValue={state === "mixed" ? { text: mixedLine(access.hosts, tier) } : undefined}
@@ -98,7 +98,7 @@ const TierControl = ({
 
 const Blocked = ({ setting }: { readonly setting: TelemetrySetting }) => {
   const styles = useStyles();
-  const line = accessBlocked(setting.access);
+  const line = accessBlocked(setting.access) ?? (setting.saveFailed ? SAVE_FAILED : null);
 
   if (line === null) return null;
 

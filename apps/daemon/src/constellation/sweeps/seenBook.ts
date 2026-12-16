@@ -11,7 +11,7 @@ import {
   type SessionId,
   reopensFixed,
 } from "@polaris/protocol";
-import { Match } from "effect";
+import { Match, Predicate } from "effect";
 import {
   emptyBook,
   foldVulnerabilityEvent,
@@ -67,10 +67,10 @@ const heldDraft = (v: Vulnerability, review: TaskId) => {
 interface Projection {
   readonly visibility: PairingVisibility;
   readonly hidden: ReadonlyMap<SweepId, TaskId>;
+  readonly siblings: ReadonlySet<SweepId>;
   readonly published: ReadonlySet<SweepId>;
   readonly ids: ReadonlySet<VulnerabilityId>;
   readonly sweeps: ReadonlySet<SweepId>;
-  readonly ownCurrent: ReadonlySet<SweepId>;
 }
 
 const hidesWrite = (
@@ -81,7 +81,7 @@ const hidesWrite = (
 ) =>
   pairing === undefined
     ? sessionId !== null && view.visibility.hidesLegacyContribution(sessionId, at)
-    : pairing !== null && view.visibility.hidesContributionBy(pairing);
+    : pairing !== null && view.visibility.hidesContributionBy(pairing, at);
 
 const updatePairing = (
   e: Extract<VulnerabilityEvent, { readonly _tag: "VulnerabilityUpdated" }>
@@ -95,10 +95,12 @@ const updatePairing = (
 const hasPublishedCredit = (v: Vulnerability | undefined, published: ReadonlySet<SweepId>) =>
   v?.credits.some((credit) => published.has(credit.sweepId)) === true;
 
-interface Entry {
+export interface SeenEventEntry {
   readonly event: VulnerabilityEvent;
   readonly occurredAt: string;
 }
+
+type Entry = SeenEventEntry;
 
 // Filter the inputs to the fold, before merging fields, taking the last value or applying caps.
 const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredAt }: Entry) => {
@@ -106,8 +108,7 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
 
   return Match.valueTags(event, {
     SweepStarted: (e) => (view.sweeps.has(e.sweep.id) ? apply(e) : book),
-    SweepFinished: (e) =>
-      foldVulnerabilityEvent(book, e, occurredAt, view.ownCurrent.has(e.sweepId)),
+    SweepFinished: (e) => foldVulnerabilityEvent(book, e, occurredAt, view.sweeps.has(e.sweepId)),
     VulnerabilityRecorded: ({ vulnerability: v }) => {
       if (!view.ids.has(v.id)) return book;
       const first = v.credits[0];
@@ -136,7 +137,8 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
     VulnerabilityFixed: (e) => {
       const record = resolveVulnerability(book, e.vulnerabilityId);
 
-      return view.hidden.has(e.sweepId) && !hasPublishedCredit(record, view.published)
+      return view.hidden.has(e.sweepId) &&
+        !(view.siblings.has(e.sweepId) && hasPublishedCredit(record, view.published))
         ? book
         : apply(e);
     },
@@ -157,17 +159,19 @@ const seenSweep = (sweep: Sweep, shown: ReadonlySet<VulnerabilityId>): Sweep => 
   });
 };
 
-const ownCurrentSweep = (visibility: PairingVisibility, sweep: Sweep) => {
+/** A hidden Sweep written by a sibling pair of one of the caller's own running reviews. */
+export const siblingHiddenSweep = (visibility: PairingVisibility, sweep: Sweep): boolean => {
   const { pairing } = sweep;
 
   return (
     pairing != null &&
-    !visibility.publishedSweep(sweep) &&
+    visibility.hidingSweep(sweep) !== null &&
     visibility.sides.some(
       (side) =>
+        side.own.size > 0 &&
         side.constellationId === pairing.constellationId &&
         side.review === pairing.taskId &&
-        side.own.has(pairing.worker)
+        side.siblings.has(pairing.worker)
     )
   );
 };
@@ -188,6 +192,11 @@ export const seenBook = (
   const view = {
     visibility,
     hidden,
+    siblings: new Set(
+      [...workspaceSweeps.values()].flatMap((sweep) =>
+        siblingHiddenSweep(visibility, sweep) ? [sweep.id] : []
+      )
+    ),
     published: new Set(
       [...workspaceSweeps.values()].flatMap((sweep) =>
         visibility.publishedSweep(sweep) ? [sweep.id] : []
@@ -195,11 +204,6 @@ export const seenBook = (
     ),
     ids: recordIds(book),
     sweeps: new Set([...book.sweeps.keys()].filter((id) => !hidden.has(id))),
-    ownCurrent: new Set(
-      [...book.sweeps.values()].flatMap((sweep) =>
-        ownCurrentSweep(visibility, sweep) ? [sweep.id] : []
-      )
-    ),
   };
 
   const projected = events.reduce((next, e) => readEvent(view, next, e), emptyBook);
@@ -221,6 +225,105 @@ export const seenBook = (
   const sweeps = new Map<SweepId, Sweep>();
 
   for (const [id, sweep] of projected.sweeps) sweeps.set(id, seenSweep(sweep, shown));
+
+  return { vulnerabilities, sweeps };
+};
+
+const seedBlindMatch = (
+  book: VulnerabilityBook,
+  id: VulnerabilityId,
+  hidden: ReadonlyMap<SweepId, TaskId>,
+  history: ReadonlyArray<Entry>
+): VulnerabilityBook => {
+  const origin = history.find(
+    (entry) =>
+      Predicate.isTagged(entry.event, "VulnerabilityRecorded") &&
+      entry.event.vulnerability.id === id
+  );
+
+  if (origin === undefined || !Predicate.isTagged(origin.event, "VulnerabilityRecorded"))
+    return book;
+  const v = origin.event.vulnerability;
+  const first = v.credits[0];
+  const author = first === undefined ? undefined : hidden.get(first.sweepId);
+
+  return author === undefined
+    ? book
+    : foldVulnerabilityEvent(
+        book,
+        DomainEvent.cases.VulnerabilityRecorded.make({ vulnerability: heldDraft(v, author) }),
+        origin.occurredAt
+      );
+};
+
+/**
+ * Fold newly committed events onto an already-projected Workspace book without replaying history.
+ * Used by the agent choke point after a commit so every call replays at most once.
+ */
+export const applySeenEvents = (
+  visibility: PairingVisibility,
+  visibleAll: VulnerabilityBook,
+  workspaceSweeps: VulnerabilityBook["sweeps"],
+  entries: ReadonlyArray<Entry>,
+  history: ReadonlyArray<Entry>
+): VulnerabilityBook => {
+  if (entries.length === 0) return visibleAll;
+
+  if (visibility.sides.length === 0)
+    return entries.reduce(
+      (next, { event, occurredAt }) => foldVulnerabilityEvent(next, event, occurredAt),
+      visibleAll
+    );
+
+  const hidden = hiddenSweeps(visibility, workspaceSweeps);
+
+  const view: Projection = {
+    visibility,
+    hidden,
+    siblings: new Set(
+      [...workspaceSweeps.values()].flatMap((sweep) =>
+        siblingHiddenSweep(visibility, sweep) ? [sweep.id] : []
+      )
+    ),
+    published: new Set(
+      [...workspaceSweeps.values()].flatMap((sweep) =>
+        visibility.publishedSweep(sweep) ? [sweep.id] : []
+      )
+    ),
+    ids: new Set([
+      ...recordIds(visibleAll),
+      ...entries.flatMap(({ event }) =>
+        Predicate.isTagged(event, "VulnerabilityRecorded") ? [event.vulnerability.id] : []
+      ),
+    ]),
+    sweeps: new Set([...workspaceSweeps.keys()].filter((id) => !hidden.has(id))),
+  };
+
+  let next = visibleAll;
+
+  for (const entry of entries) {
+    if (
+      Predicate.isTagged(entry.event, "VulnerabilityFound") &&
+      !hidden.has(entry.event.sweepId) &&
+      resolveVulnerability(next, entry.event.vulnerabilityId) === undefined
+    )
+      next = seedBlindMatch(next, entry.event.vulnerabilityId, hidden, history);
+
+    next = readEvent(view, next, entry);
+  }
+
+  const vulnerabilities = new Map<VulnerabilityId, Vulnerability>();
+
+  for (const [id, v] of next.vulnerabilities)
+    vulnerabilities.set(
+      id,
+      v.fixedBy !== null && hidden.has(v.fixedBy) ? patchVulnerability(v, { fixedBy: null }) : v
+    );
+
+  const shown = new Set(vulnerabilities.keys());
+  const sweeps = new Map<SweepId, Sweep>();
+
+  for (const [id, sweep] of next.sweeps) sweeps.set(id, seenSweep(sweep, shown));
 
   return { vulnerabilities, sweeps };
 };

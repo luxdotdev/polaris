@@ -13,8 +13,10 @@ import type { DataRow, DataValue } from "../../../grid/value.ts";
 import type { DataSessionKey } from "../../../model/store.ts";
 import type { TableRef } from "../../../model/tabs.ts";
 import { type CommitTarget, sendable, writesBlocked } from "./commit.ts";
-import { cellId, keyIndex, overlay } from "./staged.ts";
-import { stageEdit, undoEdit, useTabEdits } from "./store.ts";
+import { commitStateOf, useCommitSnapshot } from "./commitFlow.ts";
+import { cellId, countStaged, keyIndex, overlay } from "./staged.ts";
+import { editsKey, stageEdit, undoEdit, useTabEdits } from "./store.ts";
+import { footerOf } from "./views.ts";
 
 export interface TableEditsInput {
   readonly at: DataSessionKey;
@@ -79,6 +81,7 @@ const exact = (value: DataValue | undefined) =>
 export const useTableEdits = (input: TableEditsInput) => {
   const { at, tabId, detail, source, columns, rows, ready = true } = input;
   const edits = useTabEdits(at, tabId);
+  const commit = commitStateOf(useCommitSnapshot(editsKey(at, tabId)));
   const keyNames = useMemo(() => declaredKey(detail), [detail]);
 
   const keyCols = useMemo(
@@ -107,7 +110,7 @@ export const useTableEdits = (input: TableEditsInput) => {
     [shown]
   );
 
-  const committing = edits.commit.status === "committing";
+  const committing = commit.status === "committing";
 
   const editing = useMemo((): GridEditing => {
     const keyOf = (row: number) => keyCols.map((c) => rows[row]?.[c] ?? null);
@@ -192,10 +195,21 @@ export const useTableEdits = (input: TableEditsInput) => {
     [edits.staged, index, ready]
   );
 
+  const footer = footerOf({
+    commit,
+    readOnly,
+    staged: countStaged(edits.staged),
+    send: countStaged({ cells: sorted.send }),
+    changed: sorted.changed.length,
+    target: target !== null,
+  });
+
   return {
     tabId,
     source,
     edits,
+    commit,
+    footer,
     rows: shown.rows,
     isStaged,
     editing,

@@ -29,6 +29,7 @@ import {
   usePermissionChoice,
 } from "./permissionModes.ts";
 import { type Blocker, blockerOf, sendBlocker, startChoicesOf } from "./start.ts";
+import { chosenOf, StartView, startViewOf } from "./startView.ts";
 import { type HarnessChoice, useSelection } from "./useSelection.ts";
 
 export interface NewSessionInput {
@@ -55,6 +56,7 @@ export interface NewSession {
   readonly recents: ReadonlyArray<RecentChip>;
   readonly draft: Draft;
   readonly choice: HarnessChoice;
+  readonly view: StartView;
   /** The Harness cards under the composer: up to three, the chosen one always among them. */
   readonly cards: ReadonlyArray<HarnessOption>;
   readonly permission: PermissionChoice;
@@ -89,10 +91,8 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   // Above the keyboard's collapse: hiding the cards never asks a Host for Models again.
   const choice = useSelection(api, host, input.harness);
 
-  const chosen =
-    choice.load.kind === "loaded"
-      ? (choice.load.options.find((o) => o.kind === choice.harness) ?? null)
-      : null;
+  const check = { host, load: choice.load, loadedFor: choice.loadedFor, harness: choice.harness };
+  const chosen = chosenOf(check);
 
   const permission = usePermissionChoice(host, chosen, input.permissionModeStore);
   const [newWorktree, setNewWorktree] = useState(false);
@@ -113,11 +113,12 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
 
   const attachments = useAttachments(stageTarget);
   const voice = useVoiceInput({ connection, text: draft.text, onText: draft.setText });
-  const why = sendBlocker(host, draft.text, choice, attachments.staging);
+  const view = startViewOf({ ...check, busy });
+  const why = sendBlocker(host, draft.text, choice, attachments.staging, view);
   const gitRepo = workspace?.isGitRepo ?? false;
 
   const send = async () => {
-    if (why !== null || target === null) return;
+    if (!StartView.$is("Ready")(view) || why !== null || target === null) return;
 
     const choices = startChoicesOf({
       sessionId,
@@ -158,7 +159,8 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
     recents: recentChips(hosts, target),
     draft,
     choice,
-    cards: choice.cards,
+    view,
+    cards: StartView.$is("Ready")(view) ? choice.cards : [],
     permission,
     newWorktree: newWorktree && gitRepo,
     setNewWorktree,
@@ -174,7 +176,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
     attachments,
     voice,
     why,
-    blocker: blockerOf({ host, choice, why }),
+    blocker: busy ? null : blockerOf({ host, choice, why }),
     busy,
     error,
     send,

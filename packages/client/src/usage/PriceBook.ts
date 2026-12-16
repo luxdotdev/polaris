@@ -7,7 +7,14 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect";
 import snapshot from "./prices.snapshot.json" with { type: "json" };
-import { buildPriceTable, LITELLM_URL, MODELS_DEV_URL, PriceTable } from "./prices.ts";
+import { RETIRED_MODEL_IDS } from "@polaris/protocol";
+import {
+  buildPriceTable,
+  LITELLM_URL,
+  MODELS_DEV_URL,
+  PriceTable,
+  resolvePrice,
+} from "./prices.ts";
 
 export class PriceListError extends Schema.TaggedError<PriceListError>()("PriceListError", {
   url: Schema.String,
@@ -34,6 +41,26 @@ const encodeTable = Schema.encodeSync(PriceTableJson);
 
 /** The table shipped with the Client (`bun run --cwd packages/client prices` refreshes it). */
 export const bundledPrices = (): PriceTable => Schema.decodeUnknownSync(PriceTable)(snapshot);
+
+/** `table` plus the bundled rate of each retired Model it no longer prices, so past Turns keep a cost. */
+export const withRetiredPrices = (table: PriceTable): PriceTable => {
+  const bundled = bundledPrices();
+  const restored: Record<string, PriceTable["models"][string]> = {};
+
+  for (const id of RETIRED_MODEL_IDS) {
+    if (resolvePrice(table, id) !== null) continue;
+    const price = bundled.models[id];
+
+    if (price !== undefined) restored[id] = price;
+  }
+
+  return Object.keys(restored).length === 0
+    ? table
+    : new PriceTable({
+        fetchedAt: table.fetchedAt,
+        models: { ...table.models, ...restored },
+      });
+};
 
 /** `fetchText` over a `fetch`, with a 30 s timeout; a non-2xx answer throws. */
 export const textFetcher =
@@ -73,7 +100,7 @@ const makePriceBook = Effect.fnUntraced(function* (options: PriceBookOptions) {
     )
   );
 
-  const table = yield* Ref.make(cached ?? bundledPrices());
+  const table = yield* Ref.make(withRetiredPrices(cached ?? bundledPrices()));
 
   const get = (url: string) =>
     Effect.tryPromise({
@@ -88,7 +115,7 @@ const makePriceBook = Effect.fnUntraced(function* (options: PriceBookOptions) {
     );
 
     const fetchedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-    const next = buildPriceTable(liteLlm, modelsDev, fetchedAt);
+    const next = withRetiredPrices(buildPriceTable(liteLlm, modelsDev, fetchedAt));
 
     if (Object.keys(next.models).length < MIN_MODELS)
       return yield* new PriceListError({

@@ -69,7 +69,7 @@ export const nativeWorkerFixture = Effect.fnUntraced(function* (
       Effect.void,
       Effect.succeed(false),
       () => ({ attemptId, mirrored, eligible: true })
-    );
+    ).pipe(Effect.orDie);
 
     yield* controller.ensure;
   });

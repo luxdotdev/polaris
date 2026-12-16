@@ -192,3 +192,191 @@ test("Add account closes once the new Account arrives", () => {
   });
   expect(screen.queryByTestId("add-polaris-account")).toBeNull();
 });
+
+const push = (next: PolarisAccountsView) => {
+  act(() => {
+    fake.feeds("accounts")[0]?.listener.items([next]);
+  });
+};
+
+const press = (name: string) => {
+  act(() => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+};
+
+const card = () => screen.queryByTestId("add-polaris-account");
+
+const BROWSER = { kind: "browser", server: "https://auth.polaris.lux.dev" } as const;
+
+const device = (failure: string | null, expiresAt = Date.now() + 5 * 60_000) =>
+  ({
+    kind: "device",
+    server: "https://auth.polaris.lux.dev",
+    userCode: "WDJB-MJHT",
+    verificationUri: "https://auth.polaris.lux.dev/device?user_code=WDJB-MJHT",
+    expiresAt,
+    failure,
+  }) as const;
+
+const WAITING = "Waiting for GitHub in your browser. Come back here when it says you're signed in.";
+
+test("13-4: waiting for the browser on Polaris Cloud is said once, not again under your own server", () => {
+  mount(view());
+  press("Add account");
+  push(view({ signIn: BROWSER }));
+
+  expect(screen.getAllByText(WAITING)).toHaveLength(1);
+});
+
+test("13-4: a failed sign-in says why once", () => {
+  mount(view());
+  press("Add account");
+  push(
+    view({ failure: { server: "https://auth.polaris.lux.dev", message: "The server said no" } })
+  );
+
+  expect(screen.getAllByText("Couldn't sign in: The server said no")).toHaveLength(1);
+});
+
+test("13-4: once a sign-in runs, its server can't be changed under it", () => {
+  mount(view());
+  press("Add account");
+  push(view({ signIn: BROWSER }));
+  act(() => {
+    fireEvent.click(screen.getByRole("radio", { name: /Use your own server/ }));
+  });
+
+  expect(screen.getByRole("radio", { name: /Polaris Cloud/ }).getAttribute("aria-checked")).toBe(
+    "true"
+  );
+  expect(screen.queryByLabelText("Account server URL")).toBeNull();
+});
+
+test("13-4: a code that failed can be tried again without cancelling the card", () => {
+  mount(view({ signIn: device("The code expired") }));
+
+  expect(screen.getByRole("button", { name: "Use a code instead" }).hasAttribute("disabled")).toBe(
+    false
+  );
+  press("Use a code instead");
+  // Main cancels the failed code before it starts the new one: the gap doesn't close the card.
+  push(view());
+  expect(card()).not.toBeNull();
+  push(view({ signIn: device(null, Date.now() + 9 * 60_000) }));
+  expect(card()).not.toBeNull();
+  expect(fake.sent("accounts.signIn.device")).toEqual([{}]);
+});
+
+test("13-4: Sign in again closes Add account once the sign-in finishes, though no Account was added", () => {
+  const signedOut = account("a1", "lucasdoell", { signedOutAt: Date.now() - 2 * DAY });
+
+  mount(view({ accounts: [signedOut] }));
+  press("Sign in again");
+  press("Sign in with GitHub");
+  push(view({ accounts: [signedOut], signIn: BROWSER }));
+  push(view({ accounts: [account("a1", "lucasdoell")] }));
+
+  expect(card()).toBeNull();
+});
+
+test("13-4: a sign-in that finishes closes the card even when another Account went in the same update", () => {
+  mount(view());
+  press("Add account");
+  push(view({ signIn: BROWSER }));
+  push(view({ accounts: [account("a1", "lucasdoell"), account("a3", "hubot")] }));
+
+  expect(card()).toBeNull();
+});
+
+test("13-4: the device code is marked sensitive", () => {
+  mount(view({ signIn: device(null) }));
+
+  expect(screen.getByTestId("polaris-account-code").closest("[data-sensitive]")).not.toBeNull();
+});
+
+test("V-345: a sign-in found running on reopening shows its own server, and a new code starts there", () => {
+  const OWN = "https://auth.example.test";
+
+  // The page reopens from the feed: the card holds no choice of its own.
+  mount(
+    view({
+      signIn: {
+        ...device("The code expired"),
+        server: OWN,
+        verificationUri: `${OWN}/device?user_code=WDJB-MJHT`,
+      },
+    })
+  );
+
+  expect(
+    screen.getByRole("radio", { name: /Use your own server/ }).getAttribute("aria-checked")
+  ).toBe("true");
+  expect(screen.getByRole("radio", { name: /Polaris Cloud/ }).getAttribute("aria-checked")).toBe(
+    "false"
+  );
+  expect(screen.getByLabelText<HTMLInputElement>("Account server URL").value).toBe(OWN);
+
+  press("Use a code instead");
+
+  expect(fake.sent("accounts.signIn.device")).toEqual([{ server: OWN }]);
+});
+
+const enabled = (name: string) => !screen.getByRole("button", { name }).hasAttribute("disabled");
+
+const settle = async () => {
+  await act(async () => undefined);
+};
+
+test("RVX-3: a code that fails twice can be replaced twice, each restart ending on its new code", () => {
+  mount(view({ signIn: device("The code expired") }));
+
+  press("Use a code instead");
+  push(view());
+  push(view({ signIn: device(null, Date.now() + 9 * 60_000) }));
+  push(view({ signIn: device("The code expired again", Date.now() + 9 * 60_000) }));
+
+  expect(enabled("Use a code instead")).toBeTrue();
+  press("Use a code instead");
+  push(view());
+  push(view({ signIn: device(null, Date.now() + 14 * 60_000) }));
+
+  expect(card()).not.toBeNull();
+  expect(fake.sent("accounts.signIn.device")).toEqual([{}, {}]);
+  // Signing in on the newest code: it can't be replaced, only cancelled.
+  expect(enabled("Use a code instead")).toBeFalse();
+  expect(enabled("Cancel")).toBeTrue();
+});
+
+test("RVX-3: a refused restart gives the card its controls back and says why", async () => {
+  fake.refuse("accounts.signIn.device", { code: "AccountsError", message: "No keychain" });
+  mount(view({ signIn: device("The code expired") }));
+
+  press("Use a code instead");
+  await settle();
+  push(view());
+
+  expect(card()).not.toBeNull();
+  expect(enabled("Use a code instead")).toBeTrue();
+  expect(
+    screen.getByRole("radio", { name: /Use your own server/ }).getAttribute("aria-disabled")
+  ).toBe("false");
+  expect(screen.getByText("Couldn't sign in: No keychain")).not.toBeNull();
+});
+
+test("RVX-3: a Cancel refused in a restart's gap keeps waiting for the new code, not a sign-in gone", async () => {
+  fake.refuse("accounts.signIn.cancel", { code: "AccountsError", message: "Busy" });
+  mount(view({ signIn: device("The code expired") }));
+
+  press("Use a code instead");
+  push(view());
+  press("Cancel");
+  await settle();
+  // The feed changes again before the new code (another Account signed out): the card stays.
+  push(view({ accounts: [account("a1", "lucasdoell")] }));
+
+  expect(card()).not.toBeNull();
+  push(view({ signIn: device(null, Date.now() + 9 * 60_000) }));
+  expect(card()).not.toBeNull();
+  expect(enabled("Use a code instead")).toBeFalse();
+});

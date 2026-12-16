@@ -10,10 +10,9 @@ import {
   type ConstellationRejected,
   type CheckReceipt,
   type Sequence,
-  type SessionId,
   type TaskProjection,
-  inspecting,
 } from "@polaris/protocol";
+import { completedDismissals, leadDismissalsIn } from "./loop/leadDismissals.ts";
 import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
@@ -25,7 +24,7 @@ import { type ConstellationRecord, graphEvent, stampKey } from "../store/constel
 import { EventStore } from "../store/EventStore.ts";
 import { eventCapability, type ReadModel, workingTurn } from "../store/model.ts";
 import { resolveHeads } from "./heads.ts";
-import { IDLE_NEXT } from "./nextStep.ts";
+import { nextAction } from "./nextStep.ts";
 import { finding, refusal } from "./decision.ts";
 import { checkPlacedWorkerModes } from "./permissionCeiling.ts";
 import { navigatorStateOf } from "./messages.ts";
@@ -46,6 +45,7 @@ import { type LogbookScope, readBoundLogbook, subscribeLogbook } from "./logbook
 import { subscribeConstellation } from "./streams.ts";
 import { dispatchCommandId } from "./dispatchIdentity.ts";
 import {
+  confinedEntry,
   constellationAgreements,
   loopReadingsHeld,
   pairingVisibility,
@@ -87,33 +87,6 @@ export const canRead = (binding: ConstellationBinding, record: ConstellationReco
   binding.sessionId === record.graph.leadSessionId ||
   binding.sessionId === record.graph.navigatorSessionId ||
   record.graph.attempts.some((a) => a.sessionId === binding.sessionId && activeAttempt(a));
-
-/** A worker's next step, by its own Attempt's state; it never dispatches or reviews (ENG-1234). */
-const workerNext = (state: string) => {
-  if (state === "review")
-    return "Your Claim is in review. Wait for the Lead; claim again only if your branch head changes.";
-
-  if (state === "blocked")
-    return "You are blocked. End this Turn; acceptance or a Lead message resumes you.";
-
-  return "Continue your Task; claim when your branch holds the work.";
-};
-
-const nextAction = (record: ConstellationRecord, reader?: SessionId) => {
-  const own =
-    reader === undefined || reader === record.graph.leadSessionId
-      ? undefined
-      : record.graph.attempts.findLast((a) => a.sessionId === reader && activeAttempt(a));
-
-  if (own !== undefined) return workerNext(own.state);
-
-  if (record.graph.attempts.some((a) => a.state === "review" && !inspecting(a)))
-    return "Review the pending claims.";
-
-  if (record.graph.openQuestions.length > 0) return "Answer the open questions.";
-
-  return IDLE_NEXT;
-};
 
 export const graphResult = (
   record: ConstellationRecord,
@@ -175,9 +148,7 @@ const occupied = (model: ReadModel, id: ConstellationId) =>
 
 /** What `binding` may not see of running paired Sweeps: nothing is kept from the user or the Lead. */
 export const visibilityOf = (model: ReadModel, binding: ConstellationBinding) =>
-  binding.kind === "session"
-    ? pairingVisibility(model.constellations, binding.sessionId)
-    : SEES_EVERYTHING;
+  binding.kind === "session" ? pairingVisibility(model, binding.sessionId) : SEES_EVERYTHING;
 
 const authorize = (model: ReadModel, id: ConstellationId, binding: ConstellationBinding) => {
   const record = model.constellations.get(id);
@@ -253,12 +224,17 @@ const make = Effect.gen(function* () {
 
     const reader = binding.kind === "session" ? binding.sessionId : undefined;
 
+    const leadDismissed = visibility.hidesLoopReadings(full.graph, true)
+      ? undefined
+      : completedDismissals(model, full.graph);
+
     const view: StatusView =
       withheld.size === 0 && visibility.sides.length === 0
-        ? { ...input, reader }
+        ? { ...input, reader, leadDismissed }
         : {
             ...input,
             reader,
+            leadDismissed,
             held: {
               tasks: withheld,
               agreement: (review) => visibility.hidesAgreement(id, review),
@@ -364,6 +340,24 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const heldRejection = (
+    binding: ConstellationBinding,
+    id: ConstellationId,
+    error: ConstellationRejected,
+    allow: Parameters<typeof projectRejection>[1],
+    command?: ConstellationCommand
+  ) =>
+    Effect.map(store.model, (model) => {
+      const record = model.constellations.get(id);
+
+      return projectRejection(
+        seenRejection(visibilityOf(model, binding), record, error),
+        allow,
+        record,
+        command
+      );
+    });
+
   const status = (
     binding: ConstellationBinding,
     id: ConstellationId,
@@ -376,10 +370,7 @@ const make = Effect.gen(function* () {
       (allow) =>
         readStatus(binding, id, json, { ...view, workerText: allow }).pipe(
           Effect.matchEffect({
-            onFailure: (error) =>
-              Effect.map(store.model, (model) =>
-                Result.fail(projectRejection(error, allow, model.constellations.get(id)))
-              ),
+            onFailure: (error) => Effect.map(heldRejection(binding, id, error, allow), Result.fail),
             onSuccess: (value) => Effect.succeed(Result.succeed(value)),
           })
         ),
@@ -393,6 +384,8 @@ const make = Effect.gen(function* () {
     name: string
   ) {
     const model = yield* store.model;
+
+    yield* confinedEntry(model, binding);
     const record = yield* authorize(model, id, binding);
     let matches: ReadonlyArray<string> = [];
 
@@ -436,9 +429,7 @@ const make = Effect.gen(function* () {
     resolveReference(...args).pipe(
       Effect.catchTag("ConstellationRejected", (error) =>
         withWorkerText(store, args[0], (allow) =>
-          Effect.map(store.model, (model) =>
-            projectRejection(error, allow, model.constellations.get(args[1]))
-          )
+          heldRejection(args[0], args[1], error, allow)
         ).pipe(Effect.flatMap(Effect.fail))
       )
     );
@@ -658,7 +649,10 @@ const make = Effect.gen(function* () {
     callerId: CommandId,
     input: ConstellationCommand
   ) {
-    const graph = (yield* store.model).constellations.get(input.constellationId)?.graph;
+    const entry = yield* store.model;
+
+    yield* confinedEntry(entry, binding, input);
+    const graph = entry.constellations.get(input.constellationId)?.graph;
     const commandId = dispatchCommandId(graph, callerId, input);
     const verdict = Predicate.isTagged(input, "Inspect");
 
@@ -712,6 +706,10 @@ const make = Effect.gen(function* () {
       })
     );
 
+    const leadDismissed = visibility.hidesLoopReadings(record.graph, true)
+      ? undefined
+      : completedDismissals(model, record.graph);
+
     const result = yield* withWorkerText(
       store,
       binding,
@@ -720,6 +718,7 @@ const make = Effect.gen(function* () {
           projectStatus(
             graphResult(visible, commit.sequence, true, projections, model.sessions, undefined, {
               workerText: allow,
+              leadDismissed,
             }),
             record,
             allow
@@ -768,18 +767,7 @@ const make = Effect.gen(function* () {
           // A refusal's graph slice shows a sibling pair no more than status would.
           Effect.catchTag("ConstellationRejected", (error) =>
             withWorkerText(store, binding, (allow) =>
-              Effect.map(store.model, (model) =>
-                projectRejection(
-                  seenRejection(
-                    visibilityOf(model, binding),
-                    model.constellations.get(input.constellationId),
-                    error
-                  ),
-                  allow,
-                  model.constellations.get(input.constellationId),
-                  input
-                )
-              )
+              heldRejection(binding, input.constellationId, error, allow, input)
             ).pipe(Effect.flatMap(Effect.fail))
           )
         );
@@ -810,6 +798,7 @@ const make = Effect.gen(function* () {
               return needed === null || capabilities.includes(needed);
             }
       ),
+    leadDismissals: (id: ConstellationId) => Effect.map(store.model, leadDismissalsIn(id)),
     /**
      * A Task's Logbook, with its access check. A note goes through `command` as a `Note`: the
      * decider applies the write rule.

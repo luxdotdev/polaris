@@ -138,6 +138,8 @@ export interface RenamePreviewProps {
   readonly busy: boolean;
   /** One line saying why nothing was renamed, or null. */
   readonly failure: string | null;
+  /** Accept may try again after the failure (the Host was away), rather than rename again. */
+  readonly retry?: boolean;
   readonly onAccept: () => void;
   readonly onCancel: () => void;
 }
@@ -150,6 +152,7 @@ export const RenamePreviewCard = ({
   host,
   busy,
   failure,
+  retry = false,
   onAccept,
   onCancel,
   first,
@@ -256,7 +259,7 @@ export const RenamePreviewCard = ({
         <button
           type="button"
           onClick={onAccept}
-          disabled={busy || failure !== null}
+          disabled={busy || (failure !== null && !retry)}
           className="rounded-control bg-text-strong text-body text-bg focus-visible:outline-starlight flex h-[30px] shrink-0 items-center gap-2 px-3 font-medium focus-visible:outline-2 disabled:opacity-55"
         >
           {busy ? "Applying…" : words.accept}
@@ -271,12 +274,12 @@ export const RenamePreviewCard = ({
 
 /** ⌘↵ accepts while the card has focus; esc (the dialog's own) cancels. */
 export const acceptKey =
-  (busy: boolean, failure: string | null, onAccept: () => void) =>
+  (busy: boolean, failure: string | null, onAccept: () => void, retry = false) =>
   (event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "preventDefault">) => {
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
 
-    if (!busy && failure === null) onAccept();
+    if (!busy && (failure === null || retry)) onAccept();
   };
 
 export const RenamePreview = (props: RenamePreviewProps) => (
@@ -284,7 +287,7 @@ export const RenamePreview = (props: RenamePreviewProps) => (
     <DialogContent
       placement="top"
       data-testid="rename-preview"
-      onKeyDown={acceptKey(props.busy, props.failure, props.onAccept)}
+      onKeyDown={acceptKey(props.busy, props.failure, props.onAccept, props.retry)}
       onOpenAutoFocus={(event) => {
         // The card takes focus, so ⌘↵ and esc work without a ring on either button.
         event.preventDefault();

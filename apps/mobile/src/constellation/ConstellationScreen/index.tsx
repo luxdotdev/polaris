@@ -8,20 +8,26 @@ import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useMemo, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
+import { claimChoices, useKept } from "../../duo/kept.ts";
 import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../../navigation/navigation.ts";
 import { shortHostName } from "../../home/model/format.ts";
-import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
-import { useHost, useHostStatus } from "../../runtime/hosts.tsx";
-import { useAfter } from "../../runtime/useAfter.ts";
+import type { HostConnection } from "../../runtime/hostConnection.ts";
+import { useHost } from "../../runtime/hosts.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ThreadScreen } from "../../thread/index.ts";
 import type { HeaderLine } from "../../thread/rows.ts";
 import { elapsed } from "../copy.ts";
+import { ConstellationShown } from "../feed.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
-import { CompletionCardContent, reportedPrice, useConstellationStats } from "../stats/index.ts";
-import { type DigestLedger, useConstellation } from "../useConstellation.ts";
+import {
+  CompletionCardContent,
+  reportedPrice,
+  statsShown,
+  useConstellationStats,
+} from "../stats/index.ts";
+import { type DigestLedger, useConstellationShown } from "../useConstellation.ts";
 import { useVerdicts } from "../useVerdicts.ts";
 import { ClaimNotice } from "./ClaimNotice.tsx";
 import { taskDetail } from "./detail.ts";
@@ -54,14 +60,6 @@ const useThrottled = <T,>(value: T, now: number): T => {
   }, [now]);
 
   return held;
-};
-
-const awayLine = (status: HostStatus): string | null => {
-  if (status.state === "connected") return null;
-
-  if (status.state === "offline") return "The host is offline";
-
-  return status.state === "needs-attention" ? "The host needs attention" : "Reconnecting…";
 };
 
 /** The stats chip's reading: how long the constellation has run, stopping once it completes. */
@@ -132,6 +130,7 @@ export interface ChartedThreadProps {
   readonly onBack: (() => void) | undefined;
   /** The graph is from a connection since lost ("11:42"), the new one's Snapshot not yet in. */
   readonly staleSince?: string | null;
+  readonly stale?: string | null;
 }
 
 /** The Lead's thread with its constellation in the subtitle, and the sheets that opens. */
@@ -142,6 +141,7 @@ export const ChartedThread = ({
   ledger,
   onBack,
   staleSince = null,
+  stale = null,
 }: ChartedThreadProps) => {
   const styles = useStyles();
   const verdicts = useVerdicts(connection, constellationId, source);
@@ -150,6 +150,7 @@ export const ChartedThread = ({
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [lastClaim, setLastClaim] = useState<string | null>(null);
+  const [choices, setChoice] = useKept(claimChoices);
   const view = useMemo(() => constellationView(source, now, opened), [source, now, opened]);
 
   const transcript = useMemo(
@@ -162,7 +163,7 @@ export const ChartedThread = ({
   const c = source.constellation;
   const statsRevision = useThrottled(c.revision, now);
   const stats = useConstellationStats(connection, constellationId, statsRevision);
-  const read = stats.kind === "ready" ? stats.stats : null;
+  const read = statsShown(stats);
   const progress = useMemo(() => leadProgress(source, now), [source, now]);
   const chip = chipReading(runTime(source, now), read, reportedPrice);
 
@@ -216,6 +217,8 @@ export const ChartedThread = ({
     chart,
     stats,
     lastClaim,
+    choices,
+    setChoice,
   };
 
   return (
@@ -256,6 +259,7 @@ export const ChartedThread = ({
         view={view}
         chart={chart}
         summary={tasksSummary(progress, chip)}
+        stale={stale}
         selectedTaskId={selected}
         onOpenStats={() => setSheet({ kind: "stats" })}
         verdicts={verdicts}
@@ -292,28 +296,26 @@ const Live = ({
   readonly constellationId: string;
   readonly onBack: (() => void) | undefined;
 }) => {
-  const status = useHostStatus(connection);
-  const feed = useConstellation(connection, constellationId);
-  // Brief reconnects (the app coming back, a network change) stay quiet.
-  const away = useAfter(status.state !== "connected");
-  const shown: HostStatus = away ? status : { ...status, state: "connected" };
+  const shown = useConstellationShown(connection, constellationId);
 
-  if (feed.kind === "failed") return <Waiting text={feed.message} />;
-
-  if (feed.kind !== "live")
-    return <Waiting text={awayLine(shown) ?? "Loading the constellation…"} />;
-
-  return (
-    <ChartedThread
-      connection={connection}
-      constellationId={constellationId}
-      source={feed.source}
-      ledger={feed.ledger}
-      onBack={onBack}
-      // Back, but the graph is still the old connection's: "as of" until its Snapshot.
-      staleSince={status.state === "connected" ? feed.asOf : null}
-    />
-  );
+  return ConstellationShown.$match(shown, {
+    Loading: () => <Waiting text="Loading the constellation…" />,
+    Waiting: ({ line }) => <Waiting text={line} />,
+    Refused: ({ message }) => <Waiting text={message} />,
+    // Keyed, so one constellation's open sheet and groups never carry over to another.
+    Live: ({ followed, stale }) => (
+      <ChartedThread
+        key={`${connection.hostId}/${constellationId}`}
+        connection={connection}
+        constellationId={constellationId}
+        source={followed.source}
+        ledger={followed.ledger}
+        staleSince={followed.asOf}
+        stale={stale}
+        onBack={onBack}
+      />
+    ),
+  });
 };
 
 const Waiting = ({ text }: { readonly text: string }) => {

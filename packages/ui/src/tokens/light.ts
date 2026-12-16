@@ -30,6 +30,7 @@ export const light = {
   failed: "#d23b30",
   needsYouText: "#856300",
   failedText: "#bf3228",
+  dangerWash: "#d23b300a",
   shell: "#c2307f",
   shellText: "#a3236a",
   severityCritical: "#e5484d",

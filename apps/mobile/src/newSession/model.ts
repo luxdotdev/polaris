@@ -339,6 +339,8 @@ export interface StartChoices {
   readonly model: string | null;
   /** Null for the Model's default. */
   readonly effort?: ReasoningEffort | null;
+  /** Daybreak for the session (ADR 0147); left out unless on. */
+  readonly daybreak?: boolean;
   readonly prompt: string;
   readonly newWorktree: boolean;
   readonly permissionMode: PermissionMode;
@@ -349,8 +351,8 @@ export interface StartChoices {
 }
 
 /** The StartSession command the first send dispatches. */
-export const startCommand = (choices: StartChoices): Command =>
-  Command.cases.StartSession.make({
+export const startCommand = (choices: StartChoices): Command => {
+  const start = {
     sessionId: choices.sessionId,
     workspaceId: choices.workspaceId,
     harness: choices.harness,
@@ -365,7 +367,13 @@ export const startCommand = (choices: StartChoices): Command =>
     effort: choices.effort ?? null,
     prompt: choices.prompt.trim(),
     attachments: [...(choices.attachments ?? [])],
-  });
+  };
+
+  // A start without Daybreak encodes as before ADR 0147; an older Daemon is never sent it.
+  const daybreak = choices.daybreak === true && choices.capabilities.includes("session.daybreak");
+
+  return Command.cases.StartSession.make(daybreak ? { ...start, daybreak } : start);
+};
 
 /** A caught failure's words for one caption line. */
 export const failureText = (failure: NonNullable<unknown> | null | undefined): string => {

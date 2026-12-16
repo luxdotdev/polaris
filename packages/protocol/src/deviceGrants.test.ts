@@ -76,6 +76,7 @@ test.each<[string, Partial<StartSession>]>([
   ["a null tier and origin", { serviceTier: null, origin: null }],
   ["an effort", { effort: "high" }],
   ["fast mode", { serviceTier: "priority" }],
+  ["Daybreak", { harness: "codex", model: "gpt-6-sol", daybreak: true }],
 ])("a Linked Device may start a session: %s", (_, fields) => {
   expect(start(fields)).toBe("allowed");
 });

@@ -12,6 +12,8 @@ const SECRET_CARD = "thread/SecretCard.tsx";
 
 const THREAD_SCREEN = "thread/ThreadScreen.tsx";
 
+const TRANSCRIPT_ENDS = "thread/TranscriptEnds.tsx";
+
 const TRANSCRIPT_CARDS = "thread/TranscriptCards.tsx";
 
 export const THREAD_PAIRS: ReadonlyArray<ColourPair> = [
@@ -45,8 +47,9 @@ export const THREAD_PAIRS: ReadonlyArray<ColourPair> = [
   ...pairsOf(SECRET_CARD, "a filled answer", "text", ["bg"], ["textStrong"]),
   ...onAnySurface(SECRET_CARD, "the secret's placeholder", "text", ["textSubtle"]),
   ...onAnySurface(SECRET_CARD, "the lock", "exempt", ["needsYou"], { reason: BESIDE_WORDS }),
-  ...onAnySurface(THREAD_SCREEN, "text", "text", ["textStrong", "textSubtle"]),
-  ...onAnySurface(THREAD_SCREEN, "a Critical's rule", "symbol", ["severityCritical"]),
+  ...onAnySurface(THREAD_SCREEN, "text", "text", ["textSubtle"]),
+  ...onAnySurface(TRANSCRIPT_ENDS, "text", "text", ["textStrong", "textSubtle"]),
+  ...onAnySurface(TRANSCRIPT_ENDS, "a Critical's rule", "symbol", ["severityCritical"]),
   ...onAnySurface(TRANSCRIPT_CARDS, "text", "text", [
     "textDefault",
     "textSubtle",

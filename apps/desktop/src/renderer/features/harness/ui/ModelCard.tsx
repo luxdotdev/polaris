@@ -12,6 +12,7 @@ import {
   harnessHue,
   KICKER,
   SegmentedControl,
+  SunriseIcon,
 } from "@polaris/ui";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useNow } from "../../../shell/useNow.ts";
@@ -25,10 +26,14 @@ import {
   shortDuration,
   windowName,
 } from "../model/limits.ts";
-import { effortFor, effortNote, type ModelData } from "../model/models.ts";
+import { DaybreakRow as DaybreakView } from "../model/daybreak.ts";
+import { ModelsView } from "../model/listing.ts";
+import { effortFor, effortNote, type ModelData, shortlist } from "../model/models.ts";
 import {
   accessBadge,
   type AccessData,
+  DAYBREAK_ACCESS,
+  filterModels,
   type ModelFilter,
   unavailableReason,
 } from "../model/security.ts";
@@ -56,6 +61,24 @@ export const AccessBadge = ({ children }: { readonly children: string }) => (
     {children}
   </Badge>
 );
+
+/** Daybreak's badge: the rising sun (as Codex marks it), then its words. */
+export const DaybreakBadge = ({ children }: { readonly children: string }) => (
+  <Badge className="border-hairline gap-1 border bg-transparent" data-testid="access-badge">
+    <SunriseIcon size={12} />
+    {children}
+  </Badge>
+);
+
+const badgeOf = (badge: string | null) => {
+  if (badge === null) return null;
+
+  return badge === DAYBREAK_ACCESS ? (
+    <DaybreakBadge>{badge}</DaybreakBadge>
+  ) : (
+    <AccessBadge>{badge}</AccessBadge>
+  );
+};
 
 const ModelRow = ({
   model,
@@ -108,7 +131,7 @@ const ModelRow = ({
         {model.name}
       </span>
       {model.isDefault ? <span className={KICKER}>default</span> : null}
-      {badge === null ? null : <AccessBadge>{badge}</AccessBadge>}
+      {badgeOf(badge)}
       <span className="flex w-4 shrink-0 justify-center">
         {checked ? <CheckIcon size={14} /> : null}
       </span>
@@ -122,8 +145,8 @@ const FILTERS = [
 ] as const;
 
 export interface ModelsWellProps {
-  readonly top: ReadonlyArray<ModelData>;
-  readonly more: ReadonlyArray<ModelData>;
+  /** Whose Models: the shortlist is per Harness. */
+  readonly harness: string;
   readonly shown: string | null;
   readonly access: AccessData;
   /** The remembered filter; left out when the Harness lists no security Model. */
@@ -131,9 +154,8 @@ export interface ModelsWellProps {
     | { readonly value: ModelFilter; readonly onChange: (next: ModelFilter) => void }
     | undefined;
   readonly note?: string | undefined;
-  readonly blocked?: string | undefined;
-  readonly loading: boolean;
-  readonly error: string | null;
+  /** Blocked, loading, failed or listed: one line at most, and the list only when listed. */
+  readonly view: ModelsView;
   readonly onPick: (model: ModelData) => void;
   readonly onRefresh: () => void;
   readonly onOtherHarnesses: () => void;
@@ -143,15 +165,36 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
   <p className="text-caption text-text-subtle px-2.5 py-1.5">{children}</p>
 );
 
+/** The view's one line above the list, if any. */
+const statusLine = (view: ModelsView): string | null =>
+  ModelsView.$match(view, {
+    Blocked: ({ reason }) => reason,
+    Loading: () => "Loading…",
+    Failed: ({ error }) => error,
+    Listed: ({ models, refreshing, error }) => {
+      if (refreshing) return "Refreshing…";
+
+      if (error !== null) return `Couldn't refresh: ${error}`;
+
+      return models.length === 0 ? "No models listed" : null;
+    },
+  });
+
 /** The Models: the newest four, the rest behind "More models", then refresh and setup. */
 export const ModelsWell = (props: ModelsWellProps) => {
-  const { top, more, shown, access, filter, onPick } = props;
+  const { harness, shown, access, filter, onPick } = props;
+  // The list is the view's: a listing with none, or none yet, renders no radiogroup.
+  const models = ModelsView.$is("Listed")(props.view) ? props.view.models : [];
+  const { top, more } = shortlist(harness, filterModels(filter?.value ?? "all", models));
   // A pick from the longer list keeps it open.
   const [expanded, setExpanded] = useState(() => more.some((m) => m.id === shown));
+  const line = statusLine(props.view);
+  const listed = ModelsView.$is("Listed")(props.view);
+  const rows = top.length + more.length > 0;
 
   return (
     <div className="flex flex-col p-1" onKeyDown={roveRows}>
-      {filter === undefined || props.blocked !== undefined ? null : (
+      {filter === undefined || !listed ? null : (
         <div className="flex px-1.5 pt-1 pb-1.5">
           <SegmentedControl
             variant="well"
@@ -163,10 +206,8 @@ export const ModelsWell = (props: ModelsWellProps) => {
         </div>
       )}
       {props.note === undefined ? null : <Line>{props.note}</Line>}
-      {props.blocked === undefined ? null : <Line>{props.blocked}</Line>}
-      {props.loading ? <Line>Loading…</Line> : null}
-      {props.error === null ? null : <Line>{props.error}</Line>}
-      {props.blocked === undefined ? (
+      {line === null ? null : <Line>{line}</Line>}
+      {rows ? (
         <div role="radiogroup" aria-label="Model" className="flex flex-col gap-px">
           {top.map((m) => (
             <ModelRow
@@ -328,6 +369,49 @@ const FastRow = ({
   );
 };
 
+/** Daybreak for the session: a switch on a Model that takes it, else off with why. */
+const DaybreakRow = ({
+  view,
+  onToggle,
+}: {
+  readonly view: DaybreakView;
+  readonly onToggle: (on: boolean) => void;
+}) => {
+  const reasonId = useId();
+
+  if (DaybreakView.$is("Hidden")(view)) return null;
+  const reason = DaybreakView.$is("Refused")(view) ? view.reason : null;
+  // A session that lost access while on Daybreak can still turn it off, and only off.
+  const on = view.on;
+
+  return (
+    <label
+      className={cn(
+        DASHED,
+        "flex items-center gap-2.5 px-3.5 py-2.5",
+        reason === null ? "text-text-default" : "text-text-faint"
+      )}
+    >
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={on}
+        className="accent-text-strong size-3.5 shrink-0"
+        checked={on}
+        disabled={reason !== null && !on}
+        aria-describedby={reason === null ? undefined : reasonId}
+        onChange={(event) => onToggle(event.currentTarget.checked)}
+        data-testid="daybreak-toggle"
+      />
+      <SunriseIcon size={14} />
+      <span className="text-body flex-1">Daybreak</span>
+      <span id={reasonId} className="text-caption text-text-subtle min-w-0 text-right">
+        {reason ?? "Security access for this session"}
+      </span>
+    </label>
+  );
+};
+
 const TICKS = 48;
 
 /** A window's share left as ticks, each fifth taller, the edge marked: full ones are what's left. */
@@ -421,10 +505,12 @@ export interface SettingsWellProps {
   readonly fast: boolean;
   readonly onEffort: (effort: string) => void;
   readonly onFast: (on: boolean) => void;
+  readonly daybreak: DaybreakView;
+  readonly onDaybreak: (on: boolean) => void;
   readonly onSend: () => void;
 }
 
-/** Effort, fast mode and the Plan Limits; what isn't there for this Harness is left out. */
+/** Effort, fast mode, Daybreak and the Plan Limits; what isn't there for this Harness is left out. */
 export const SettingsWell = (props: SettingsWellProps) => {
   const { model } = props;
   const effort = model !== undefined && model.efforts.length > 0;
@@ -446,6 +532,7 @@ export const SettingsWell = (props: SettingsWellProps) => {
         on={props.fast}
         onToggle={props.onFast}
       />
+      <DaybreakRow view={props.daybreak} onToggle={props.onDaybreak} />
       <Limits hostKey={props.hostKey} harness={props.harness} />
     </div>
   );

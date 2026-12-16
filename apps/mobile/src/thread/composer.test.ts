@@ -206,6 +206,22 @@ describe("Send and Stop, at rest as when open", () => {
     expect(sendControl({ ...idle, away: false })).toMatchObject({ stop: true, disabled: false });
   });
 
+  test("a permission blocking a typed steer leaves Stop on the composer", () => {
+    const mode = composerMode({
+      state: "needs-you",
+      lastTurn: "working",
+      pendingApprovals: [request()],
+      canSteer: true,
+    });
+
+    expect(sendControl({ ...idle, mode, text: "keep the change", away: false })).toMatchObject({
+      editable: false,
+      stop: true,
+      disabled: false,
+      queue: false,
+    });
+  });
+
   test("Stop waits while the Host is away: it can't reach it", () => {
     expect(sendControl({ ...idle, away: true })).toMatchObject({ stop: true, disabled: true });
   });

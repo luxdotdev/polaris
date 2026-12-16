@@ -15,6 +15,11 @@ import { closeSchemaDiff, openSchemaDiff, setSchemaLink, useOpenSchema } from ".
 export interface ReviewSchema {
   /** Sources the Review shows (`shownSources`); empty hides the section. */
   readonly sources: ReadonlyArray<SchemaSourceDiff>;
+  /** The answer for the pick on screen: still being read, or failed (`sources` are the last). */
+  readonly status:
+    | { readonly kind: "ready" }
+    | { readonly kind: "reading" }
+    | { readonly kind: "failed"; readonly message: string };
   /** "start → end of turn 7", "across this session". */
   readonly scope: string;
   /** The Turn picked; undefined across the session. */
@@ -31,6 +36,8 @@ export interface SchemaSection {
   readonly data: FileListData | null;
   /** The source the diff pane shows instead of the files; null shows the diff. */
   readonly shown: SchemaSourceDiff | null;
+  /** The source id the pane was opened on, shown or not. */
+  readonly open: string | null;
   /** A file opened from the list: back to the diff. */
   readonly closeSchema: () => void;
 }
@@ -68,6 +75,7 @@ export const useSchemaSection = (
   return {
     data,
     shown: sources?.find((s) => s.source.id === open) ?? null,
+    open,
     closeSchema: () => closeSchemaDiff(subjectKey),
   };
 };

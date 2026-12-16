@@ -3,8 +3,20 @@ import { ModelSheet } from "../composer/ModelSheet.tsx";
 import { PermissionChip } from "../composer/PermissionChip.tsx";
 import { harnessName } from "../thread/labels.ts";
 import { permissionChipProps } from "./permissionChoice.ts";
+import { StartView } from "./startView.ts";
 import { useStartSheet } from "./useStartSheet.ts";
 import type { NewSession } from "./useNewSession.ts";
+
+const quietLabel = (view: StartView): string =>
+  StartView.$match(view, {
+    NoWorkspace: () => "No harness",
+    HostAway: () => "Not connected",
+    Checking: () => "Checking…",
+    CheckFailed: () => "Couldn't check",
+    NotReady: () => "No harness",
+    Ready: () => "No harness",
+    Starting: () => "Starting…",
+  });
 
 /** The model chip ("Claude Code · Opus 5.5" when wide) and the permission chip beside it. */
 export const StartChips = ({
@@ -16,16 +28,8 @@ export const StartChips = ({
 }) => {
   const sheet = useStartSheet(session.choice, session.permission);
 
-  if (sheet === null)
-    return (
-      <QuietChip
-        label={
-          session.choice.load.kind === "loading" && session.host !== null
-            ? "Checking…"
-            : "No harness"
-        }
-      />
-    );
+  if (sheet === null || !StartView.$is("Ready")(session.view))
+    return <QuietChip label={quietLabel(session.view)} />;
 
   return (
     <>

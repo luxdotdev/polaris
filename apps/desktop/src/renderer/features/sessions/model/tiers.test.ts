@@ -41,6 +41,11 @@ describe("tierOf", () => {
       }),
       "working",
     ],
+    [
+      "a Watch Turn's Working session, which its row shows Idle (LA-M1)",
+      { ...entry("a", { state: "working" }), watchTurn: true },
+      "idle",
+    ],
     ["a plain idle session", entry("a"), "idle"],
     ["a dormant session", entry("a", { state: "dormant" }), "dormant"],
   ] as const)("%s", (_, e, tier) => {

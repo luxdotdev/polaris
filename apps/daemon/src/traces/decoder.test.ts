@@ -23,7 +23,7 @@ test("pinned protobuf log decoder preserves uint64 time and ids and redacts the 
     observedTimeUnixNano: "1793432000000000999",
     severityNumber: 17,
     severityText: "ERROR",
-    body: "[redacted]",
+    body: "token=[redacted]",
     attributes: { count: "9223372036854775807", nonfinite: "NaN" },
     resource: { "service.name": "logs-fixture" },
     scope: { name: "logger", version: "1" },

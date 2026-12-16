@@ -19,9 +19,10 @@ stateDiagram-v2
     [*] --> probing
     probing --> serving: usable endpoint and model
     probing --> off: none available
-    serving --> degraded: request failure
+    serving --> degraded: failure from the serving side
+    serving --> serving: ignore failure from the other side
     degraded --> serving: other side available
-    degraded --> off: both sides failed
+    degraded --> off: no eligible side remains
     serving --> probing: settings or connection change
     off --> probing: next demand or change
     degraded --> probing: change

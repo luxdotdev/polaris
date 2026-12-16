@@ -1,7 +1,11 @@
-/** ⌘W in Data (`tab.close`): closes the open tab; with none open, the window, as elsewhere. */
+/**
+ * ⌘W in Data (`tab.close`): closes the open tab as the tab strip does (staged edits ask first);
+ * with none open, the window, as elsewhere.
+ */
 import { useEffect } from "react";
 import { useCommands } from "../../../shell/hooks.ts";
-import { closeDataTab, type DataSessionKey } from "../model/store.ts";
+import type { DataSessionKey } from "../model/store.ts";
+import { requestCloseTab } from "./table/edits/CloseStaged.tsx";
 
 export const useCloseTab = (at: DataSessionKey, active: string | null) => {
   const commands = useCommands();
@@ -12,7 +16,7 @@ export const useCloseTab = (at: DataSessionKey, active: string | null) => {
       "tab.close": {
         run: () => {
           if (active === null) window.close();
-          else closeDataTab(active, { hostKey, sessionId });
+          else requestCloseTab({ hostKey, sessionId }, active);
         },
       },
     });

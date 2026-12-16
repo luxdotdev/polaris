@@ -1,0 +1,301 @@
+import { expect, test } from "bun:test";
+import { ScheduleAuthority, ScheduleTarget, Starter, WorkspaceId } from "@polaris/protocol";
+import { Effect, Fiber, Result } from "effect";
+import { sessionActionGrant } from "../engine/sessionGrantPolicy.ts";
+import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
+import {
+  root,
+  other,
+  child,
+  agent,
+  user,
+  newSession,
+  input,
+  scheduleOf,
+  patched,
+  without,
+  setup,
+  runWith,
+  allowStarts,
+} from "./authority.testing.ts";
+
+const run = (program: Parameters<typeof runWith>[0]) =>
+  runWith(program, makeFakes(), makeFakeDriver("codex"));
+
+test("the schedule RPCs ask for the schedule Grant, not the user's", () => {
+  for (const rpc of [
+    "schedules.create",
+    "schedules.change",
+    "schedules.resume",
+    "schedules.runNow",
+  ])
+    expect(sessionActionGrant({ rpc })).toBe("schedule");
+  expect(sessionActionGrant({ rpc: "schedules.list" })).toBe("read");
+  expect(sessionActionGrant({ rpc: "schedules.readTime" })).toBe("client");
+});
+
+test("an agent's create asks for the schedule Grant with the Schedule shown; a denial refuses it", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const target = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+      const model = yield* s.store.model;
+
+      const admitting = yield* Effect.forkChild(
+        Effect.result(s.policy.admit(input(s.workspace, target), agent(root), model))
+      );
+
+      const request = yield* s.respond(root, false);
+      expect(request.grant?.kind).toBe("schedule");
+      expect(request.detail).toContain("Check the deploy");
+      expect(request.detail).toContain("0 12 * * 0");
+      const refused = yield* Fiber.join(admitting);
+      expect(Result.isFailure(refused) && refused.failure._tag).toBe("NotGranted");
+
+      const again = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace, target), agent(root), model)
+      );
+
+      yield* s.respond(root, true, "session");
+      const owner = yield* Fiber.join(again);
+      expect(owner.creator).toEqual(Starter.cases.AgentSession.make({ sessionId: root }));
+      expect(ScheduleAuthority.guards.Agent(owner.authority) && owner.authority.held).toBe(
+        "session"
+      );
+      expect(ScheduleAuthority.guards.Agent(owner.authority) && owner.authority.grant).toContain(
+        "schedule"
+      );
+
+      const remembered = yield* s.policy.admit(input(s.workspace, target), agent(root), model);
+      expect(remembered.chain).toEqual([root]);
+
+      const users = yield* s.policy.admit(input(s.workspace, newSession("auto")), user, model);
+      expect(users.authority._tag).toBe("User");
+    })
+  ));
+
+test("a Schedule may not exceed its creator's Workspace, Harness, permission mode or start Grant", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const model = yield* s.store.model;
+
+      const reason = (target: ScheduleTarget, workspace = s.workspace) =>
+        Effect.map(
+          Effect.result(s.policy.admit(input(workspace, target), agent(root), model)),
+          (result) =>
+            Result.isFailure(result) && "reason" in result.failure ? result.failure.reason : ""
+        );
+
+      expect(yield* reason(newSession())).toContain("start Grant");
+      yield* allowStarts(s);
+      const now = yield* s.store.model;
+
+      const refusal = (target: ScheduleTarget, workspace = s.workspace) =>
+        Effect.map(
+          Effect.result(s.policy.admit(input(workspace, target), agent(root), now)),
+          (result) =>
+            Result.isFailure(result) && "reason" in result.failure ? result.failure.reason : ""
+        );
+
+      expect(yield* refusal(newSession("full-access"))).toContain("only the user can schedule");
+      expect(yield* refusal(newSession("supervised", "claude"))).toContain("can start only codex");
+      expect(yield* refusal(newSession(), WorkspaceId.make("elsewhere"))).toContain(
+        "own Workspace"
+      );
+      expect(yield* refusal(ScheduleTarget.cases.OwnSession.make({ sessionId: child }))).toContain(
+        "own session"
+      );
+    })
+  ));
+
+test("a firing is refused once the creator's Grants are revoked or its chain is gone", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* allowStarts(s);
+      const model = yield* s.store.model;
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace), agent(root), model)
+      );
+
+      yield* s.respond(root, true, "session");
+      const owner = yield* Fiber.join(admitting);
+      const schedule = scheduleOf(owner, s.workspace);
+      const now = yield* s.store.model;
+
+      expect(s.policy.check(schedule, now)).toBeNull();
+
+      const noSchedule = patched(now, root, { grant: ["read", "comment"] });
+      const revoked = s.policy.check(schedule, noSchedule);
+      expect(revoked?.reason).toBe("revoked");
+      expect(revoked?.detail).toContain("schedule Grant");
+
+      const noStart = patched(now, root, { grant: ["read", "comment", "schedule"] });
+      expect(s.policy.check(schedule, noStart)?.detail).toContain("start Grant");
+      expect(s.policy.check(schedule, without(now, root))?.reason).toBe("revoked");
+
+      const widened = scheduleOf(owner, s.workspace, newSession("full-access"));
+      expect(s.policy.check(widened, now)?.detail).toContain("above the supervised");
+
+      const users = scheduleOf(yield* s.policy.admit(input(s.workspace), user, now), s.workspace);
+      expect(s.policy.check(users, without(now, root))).toBeNull();
+    })
+  ));
+
+test("an own-session firing is refused once that session's permission mode is widened", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const model = yield* s.store.model;
+      const own = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace, own), agent(root), model)
+      );
+
+      yield* s.respond(root, true, "session");
+      const owner = yield* Fiber.join(admitting);
+      expect(owner.authority).toMatchObject({ permissionMode: "supervised" });
+      const schedule = scheduleOf(owner, s.workspace, own);
+      const now = yield* s.store.model;
+
+      const widened = s.policy.check(
+        schedule,
+        patched(now, root, { permissionMode: "full-access" })
+      );
+
+      expect(widened?.reason).toBe("revoked");
+      expect(widened?.detail).toBe(
+        "This session's permission mode was widened to full-access since the Schedule was made in supervised."
+      );
+
+      for (const mode of ["supervised", "plan"] as const)
+        expect(s.policy.check(schedule, patched(now, root, { permissionMode: mode }))).toBeNull();
+    })
+  ));
+
+test("a Schedule's own sessions count against its start limit", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const model = yield* s.store.model;
+
+      const schedule = scheduleOf(
+        yield* s.policy.admit(input(s.workspace), user, model),
+        s.workspace
+      );
+
+      const started = patched({ ...model, sessionStartLimit: 1 }, root, {
+        starter: Starter.cases.Schedule.make({ scheduleId: schedule.id }),
+      });
+
+      expect(s.policy.check(schedule, started)?.reason).toBe("limit");
+      expect(s.policy.check(schedule, { ...started, sessionStartLimit: 2 })).toBeNull();
+    })
+  ));
+
+test("the 11th active or paused Schedule of a Starter chain is refused; the user's are never counted", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const target = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+      const model = yield* s.store.model;
+
+      const first = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace, target), agent(root), model)
+      );
+
+      yield* s.respond(root, true, "session");
+      const owner = yield* Fiber.join(first);
+
+      for (let i = 0; i < 10; i++)
+        s.book.push(
+          scheduleOf(yield* s.policy.admit(input(s.workspace), user, model), s.workspace)
+        );
+      yield* s.policy.admit(input(s.workspace, target), agent(root), model);
+
+      for (let i = 0; i < 9; i++) s.book.push(scheduleOf(owner, s.workspace, target));
+      expect(s.policy.limitAtCommit(model, owner, "create")).toBeNull();
+      s.book.push(scheduleOf(owner, s.workspace, target));
+
+      const eleventh = yield* Effect.result(
+        s.policy.admit(input(s.workspace, target), agent(root), model)
+      );
+
+      expect(Result.isFailure(eleventh) && eleventh.failure._tag).toBe("ScheduleLimit");
+      expect(s.policy.limitAtCommit(model, owner, "create")?.limit).toBe(10);
+      expect(
+        s.policy.limitAtCommit(
+          model,
+          { chain: [], authority: ScheduleAuthority.cases.User.make({}) },
+          "create"
+        )
+      ).toBeNull();
+
+      // V-328: a paused Schedule still holds its place; a done one doesn't.
+      s.book.pop();
+      const paused = scheduleOf(owner, s.workspace, target, "paused");
+      s.book.push(paused);
+      expect(s.policy.limitAtCommit(model, owner, "create")?.limit).toBe(10);
+      expect(s.policy.limitAtCommit(model, paused, "resume")).toBeNull();
+      s.book.pop();
+      s.book.push(scheduleOf(owner, s.workspace, target, "done"));
+      expect(s.policy.limitAtCommit(model, owner, "create")).toBeNull();
+    })
+  ));
+
+test("an agent sees and changes only its Starter chain's Schedules, unless it holds the Grant for the Workspace", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      yield* s.start(other);
+      yield* waitFor((m) => m.sessions.get(other)?.session.state === "working");
+      const model = yield* s.store.model;
+      const target = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace, target), agent(root), model)
+      );
+
+      yield* s.respond(root, true, "session");
+      const mine = scheduleOf(yield* Fiber.join(admitting), s.workspace, target);
+      const now = yield* s.store.model;
+
+      expect(s.policy.sees(mine, agent(root), now)).toBe(true);
+      expect(s.policy.sees(mine, agent(other), now)).toBe(false);
+      expect(s.policy.sees(mine, user, now)).toBe(true);
+
+      for (const action of ["change", "pause", "cancel", "runNow", "resume"] as const) {
+        const refused = yield* Effect.result(s.policy.authorize(mine, action, agent(other)));
+        expect(Result.isFailure(refused) && refused.failure._tag).toBe("ScheduleUnknown");
+      }
+
+      yield* s.policy.authorize(mine, "change", agent(root), { change: { message: "Later" } });
+
+      const widening = yield* Effect.result(
+        s.policy.authorize(mine, "change", agent(root), {
+          change: { target: newSession("full-access") },
+        })
+      );
+
+      expect(Result.isFailure(widening) && widening.failure._tag).toBe("NotGranted");
+
+      const scoped = yield* Effect.forkChild(
+        s.policy.admit(
+          input(s.workspace, ScheduleTarget.cases.OwnSession.make({ sessionId: other })),
+          agent(other),
+          now
+        )
+      );
+
+      yield* s.respond(other, true, "workspace");
+      yield* Fiber.join(scoped);
+      expect(s.policy.sees(mine, agent(other), yield* s.store.model)).toBe(true);
+
+      const users = scheduleOf(yield* s.policy.admit(input(s.workspace), user, now), s.workspace);
+      const usersRefused = yield* Effect.result(s.policy.authorize(users, "cancel", agent(other)));
+      expect(Result.isFailure(usersRefused) && usersRefused.failure._tag).toBe("NotGranted");
+    })
+  ));

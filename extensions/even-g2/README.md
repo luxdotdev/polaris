@@ -18,7 +18,9 @@ An approval that arrives while the app is open jumps to the front, unless you ar
 jumps once the voice screen closes. Voice streams the glasses' microphone (16 kHz s16le mono PCM)
 to the Host's `transcribe`, so the speech-to-text key stays on the Host. The transcript reaches an Agent Session only after you
 choose Send on the glasses. It answers the question open when recording began, otherwise it is a new
-Turn. If the question changes before Send, cancel and open the session again.
+Turn. If the question changes before Send, cancel and open the session again. A Send while the app
+is reconnecting, or one the Host refuses, stays on the review with the reason, so you can send it
+again.
 
 The OS takes a tap followed by a hold for its own menu, so "Speak a reply" in the actions does the
 same as holding.

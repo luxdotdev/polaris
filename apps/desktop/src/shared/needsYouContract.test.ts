@@ -79,6 +79,17 @@ test("a Needs You summary crosses IPC whole: turns' replies, digest marks, user 
         body: "",
       },
     ],
+    scheduleAlerts: [
+      {
+        hostKey: "local",
+        workspaceId: "webapp",
+        scheduleId: "sch-1",
+        id: "sch-1\u0000SchedulePaused\u00002026-12-10T09:00:00Z",
+        title: "Schedule paused",
+        subtitle: "Weekdays 9:00 · webapp",
+        body: "It couldn't start 3 times in a row.",
+      },
+    ],
   };
 
   expect(Schema.decodeUnknownSync(RequestInputs["needsYou.publish"])(summary)).toEqual(summary);

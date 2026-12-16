@@ -118,18 +118,19 @@ const stillAnswering = (model: ReadModel, sessionId: SessionId, entryId: AsideEn
       );
 };
 
-/** How an answer ended, as its event records it. */
+/** How an answer ended; a failed or stopped one keeps the text written up to its ending. */
 type Ending =
   | { readonly kind: "answered"; readonly answer: string }
-  | { readonly kind: "failed"; readonly answer: string; readonly error: string }
-  | { readonly kind: "stopped"; readonly answer: string };
+  | { readonly kind: "failed"; readonly error: string }
+  | { readonly kind: "stopped" };
 
 const endingEvent = (
   ids: { readonly sessionId: SessionId; readonly asideId: AsideId; readonly entryId: AsideEntryId },
   ending: Ending,
+  written: string,
   endedAt: string
 ): DomainEvent => {
-  const fields = { ...ids, answer: ending.answer, endedAt };
+  const fields = { ...ids, answer: ending.kind === "answered" ? ending.answer : written, endedAt };
 
   if (ending.kind === "answered") return DomainEvent.cases.AsideAnswered.make(fields);
 
@@ -186,20 +187,29 @@ const make = (options: AsidesOptions & AsideSeams) =>
         .commit({ commandId: null, decide: (model) => Effect.succeed(events(model)) })
         .pipe(Effect.orDie);
 
-    /** Records the ending unless the entry already ended: the first of answer and Stop wins. */
+    /**
+     * Records the ending unless the entry already ended: the first of answer and Stop wins. The
+     * text is sealed first, so a delta lands in the answer or is dropped; `decide` only reads it.
+     */
     const end = (sessionId: SessionId, entryId: AsideEntryId, ending: Ending) =>
-      Effect.gen(function* () {
-        const endedAt = yield* now;
+      // Sealed means committed: a cancelled Stop would drop text from an answer that goes on, and
+      // a commit cancelled mid-batch is still written, so undoing the seal can't be told apart.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const endedAt = yield* now;
+          const written = answering.seal(sessionId, entryId);
 
-        yield* record((model) => {
-          const aside = stillAnswering(model, sessionId, entryId);
+          // A failed batch decides each command again (EventStore's writeBatch), so this stays pure.
+          yield* record((model) => {
+            const aside = stillAnswering(model, sessionId, entryId);
 
-          return aside === undefined
-            ? []
-            : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, endedAt)];
-        });
-        answering.end(sessionId, entryId);
-      });
+            return aside === undefined
+              ? []
+              : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
+          });
+          answering.end(sessionId, entryId);
+        })
+      );
 
     /** The Harness that answers this session's Asides now, or null. */
     const answererOf = (session: SessionRecord["session"]) =>
@@ -279,11 +289,7 @@ const make = (options: AsidesOptions & AsideSeams) =>
       });
 
     const failed = (sessionId: SessionId, entryId: AsideEntryId, error: string) =>
-      end(sessionId, entryId, {
-        kind: "failed",
-        answer: answering.current(sessionId)?.text ?? "",
-        error,
-      });
+      end(sessionId, entryId, { kind: "failed", error });
 
     /** How the runner's own fiber ended, recorded; an interrupt is Stop's, which recorded its own. */
     const settle = (sessionId: SessionId, entryId: AsideEntryId) =>
@@ -384,6 +390,9 @@ const make = (options: AsidesOptions & AsideSeams) =>
             yield* record((model) => {
               const latest = model.sessions.get(sessionId);
 
+              // A retried batch decides again: only the last decision counts.
+              opened = null;
+
               if (latest === undefined) return [];
               const open = openAside(asidesOf(latest));
 
@@ -426,18 +435,21 @@ const make = (options: AsidesOptions & AsideSeams) =>
      * event is recorded first, and the runner is ended and reaped behind it.
      */
     const stopEntry = (sessionId: SessionId, entryId: AsideEntryId) =>
-      Effect.gen(function* () {
-        const current = answering.current(sessionId);
-        const mine = current?.entryId === entryId;
+      // A cancelled Stop whose ending is recorded still ends its runner.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const current = answering.current(sessionId);
+          const mine = current?.entryId === entryId;
 
-        yield* end(sessionId, entryId, { kind: "stopped", answer: mine ? current.text : "" });
+          yield* end(sessionId, entryId, { kind: "stopped" });
 
-        if (!mine) return;
-        const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
+          if (!mine) return;
+          const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
 
-        // Interrupted without waiting; it stays in the map until its runner is reaped.
-        fiber?.interruptUnsafe();
-      });
+          // Interrupted without waiting; it stays in the map until its runner is reaped.
+          fiber?.interruptUnsafe();
+        })
+      );
 
     const stop = Effect.fn("aside.stop")(function* (sessionId: SessionId, entryId: AsideEntryId) {
       if (!(yield* store.model).sessions.has(sessionId)) return yield* notFound(sessionId);
@@ -451,16 +463,21 @@ const make = (options: AsidesOptions & AsideSeams) =>
 
         if (entry !== undefined) yield* stopEntry(sessionId, entry.id);
         const clearedAt = yield* now;
+        let cleared: AsideId | null = null;
 
         yield* record((model) => {
           const latest = model.sessions.get(sessionId);
           const open = latest && openAside(asidesOf(latest));
 
+          cleared = null;
+
           if (open === undefined || answeringEntry(open) !== undefined) return [];
-          marks.delete(open.id);
+          cleared = open.id;
 
           return [DomainEvent.cases.AsideCleared.make({ sessionId, asideId: open.id, clearedAt })];
         });
+
+        if (cleared !== null) marks.delete(cleared);
       });
 
     const clear = Effect.fn("aside.clear")(function* (sessionId: SessionId) {

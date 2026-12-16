@@ -29,11 +29,11 @@ import { PERMISSION_MODES, type SheetHost } from "./model.ts";
 
 const SONNET = model("sonnet", "Sonnet 5.5", false, ["low", "medium", "high"], "high");
 
-const GPT = model("openai/gpt-5.5", "GPT 5.5", true, ["low", "high"]);
+const GPT = model("openai/gpt-5.5", "GPT 5.5", true, ["low", "high"], null, "available");
 
 const INCONSISTENT = model("quick", "Quick", true, ["low", "medium"], "high");
 
-const LUNA = model("luna", "GPT Luna");
+const LUNA = model("luna", "GPT Luna", false, [], null, "available");
 
 const PREVIOUS = model("previous", "Previous", true, ["high"], "high");
 
@@ -87,6 +87,7 @@ const world = (seed: number) => {
       ids[0],
       {
         ...host(ids[0]),
+        capabilities: ["session.plan-mode", "session.daybreak"],
         sessions: seed % 2 === 0 ? [] : [ran(ids[0], "codex", null, "2026-12-14T09:00:00Z")],
       },
     ],
@@ -287,6 +288,17 @@ const EVENTS: ReadonlyArray<(w: World, screen: Mounted) => string | null> = [
     return `effort ${pill.effort} on ${pill.model.id}`;
   },
   (w, screen) => {
+    const { session, sheet } = screen.current();
+    const toggle = daybreakRow(screen);
+
+    if (!toggle || toggle.props.disabled || !session.host || !sheet?.model) return null;
+    toggle.props.onPress?.();
+    w.asked.harness.set(session.host.hostId, sheet.harness);
+    w.asked.model.set(`${session.host.hostId}/${sheet.harness}`, sheet.model.id);
+
+    return `Daybreak ${toggle.props.on ? "off" : "on"} on ${sheet.model.id}`;
+  },
+  (w, screen) => {
     const { session } = screen.current();
 
     if (session.host === null) return null;
@@ -308,6 +320,8 @@ const keptStale = (w: World) =>
     HARNESSES.some((harness) => modelsFor(hostId, harness, []).includes(STALE))
   );
 
+const daybreakRow = (screen: Mounted) => modelRows(screen, ["Daybreak"])[0];
+
 /** What the card, the chip and the sheet show now, read before Send runs. */
 const shownOn = (screen: Mounted) => {
   const { session, modelChip } = screen.current();
@@ -318,6 +332,8 @@ const shownOn = (screen: Mounted) => {
     hostId: session.host?.hostId ?? null,
     why: session.why,
     loaded: session.choice.load.kind === "loaded",
+    chosen: session.choice.harness,
+    connected: session.host?.connected === true,
     harness: modelChip?.harness ?? null,
     label: modelChip?.label ?? null,
     selected: selected.map((c) => c.props.option?.kind),
@@ -329,25 +345,31 @@ const shownOn = (screen: Mounted) => {
       .filter((pill) => pill.selected)
       .map((pill) => pill.effort),
     permission: permissionChip(screen)?.props.accessibilityLabel,
+    daybreak: daybreakRow(screen)?.props.on === true,
     stale: modelRows(screen, [STALE.name]).length > 0,
   };
 };
 
 type Shown = ReturnType<typeof shownOn>;
 
-/** Compare the entire rendered choice to the command, including the absence of a check or pill. */
-const checkSelection = (w: World, shown: Shown, sent: ReturnType<typeof startedWith>) => {
+const checkShown = (w: World, shown: Shown) => {
   const wanted = shown.hostId === null ? undefined : w.asked.harness.get(shown.hostId);
 
   expect(shown.stale || keptStale(w)).toBe(false);
   expect(shown.label).not.toBe(STALE.name);
   expect(shown.selected).toEqual(shown.harness === null ? [] : [shown.harness]);
 
-  if (shown.loaded && wanted !== undefined) expect(shown.harness).toBe(wanted);
+  if (shown.loaded && wanted !== undefined) expect(shown.chosen).toBe(wanted);
+  expect(shown.harness).toBe(shown.connected ? shown.chosen : null);
 
   if (shown.caption !== undefined) expect(shown.label).toBe(shown.caption);
 
   if (shown.label === "Checking models…") expect(shown.checked).toEqual([]);
+};
+
+/** Compare the entire rendered choice to the command, including the absence of a check or pill. */
+const checkSelection = (w: World, shown: Shown, sent: ReturnType<typeof startedWith>) => {
+  checkShown(w, shown);
 
   if (shown.why !== null) {
     expect(sent).toBeNull();
@@ -373,6 +395,7 @@ const checkSelection = (w: World, shown: Shown, sent: ReturnType<typeof startedW
     checked: shown.checked,
     efforts: shown.efforts,
     permission: shown.permission,
+    daybreak: shown.daybreak,
   }).toEqual({
     harness: sent.harness,
     caption: name ?? "Default",
@@ -380,6 +403,7 @@ const checkSelection = (w: World, shown: Shown, sent: ReturnType<typeof startedW
     checked: name === null ? [] : [name],
     efforts: sent.effort === null ? [] : [sent.effort],
     permission: `Permissions: ${LABEL_OF.get(sent.permissionMode)}`,
+    daybreak: sent.daybreak,
   });
 };
 
@@ -409,6 +433,8 @@ const look = async (w: World, screen: Mounted, seen: Set<string>) => {
     modelRows(screen, [PREVIOUS.name]).length > 0
   )
     seen.add("empty with cache");
+
+  if (shown.why === null && shown.daybreak) seen.add("Daybreak on");
   const before = w.fake.started.length;
 
   await screen.current().session.send();
@@ -452,11 +478,43 @@ const run = async (seed: number, seen: Set<string>) => {
 
 const SEEDS = Array.from({ length: 60 }, (_, i) => i + 1);
 
-test("across random event orders, Send dispatches the Harness, Model, effort and permission mode the screen shows", async () => {
+test("across random event orders, Send dispatches the Harness, Model, effort, Daybreak and permission mode the screen shows", async () => {
   const seen = new Set<string>();
 
   for (const seed of SEEDS) await run(seed, seen);
 
-  for (const scenario of ["empty with cache", GPT.name, INCONSISTENT.name])
+  for (const scenario of ["empty with cache", GPT.name, INCONSISTENT.name, "Daybreak on"])
     expect([...seen]).toContain(scenario);
+});
+
+test("Daybreak on the displayed default pins it through a newer session, and an unsupported Model switches it off", async () => {
+  const id = "daybreak-default";
+  const sessions: SheetHost["sessions"][number][] = [];
+
+  const fake = fakeApi({
+    refuseStart: true,
+    availability: async () => report({ codex: "ready" }),
+    models: async (_, harness) => listed(harness, [GPT, LUNA, SONNET]),
+  });
+
+  const screen = open({
+    hosts: () => [{ ...host(id), sessions, capabilities: ["session.daybreak"] }],
+    api: () => fake.api,
+  });
+
+  await screen.settle();
+  screen.current().session.draft.setText("Fix the relay");
+  screen.current().modelChip?.onPress?.();
+  expect(daybreakRow(screen)?.props.on).toBe(false);
+  daybreakRow(screen)?.props.onPress?.();
+  sessions.push(ran(id, "codex", LUNA.id, "2026-12-15T10:00:00Z"));
+  screen.rerender();
+  expect(shownOn(screen)).toMatchObject({ checked: [GPT.name], daybreak: true });
+  await screen.current().session.send();
+  expect(startedWith(fake.started[0])).toMatchObject({ model: GPT.id, daybreak: true });
+  modelRows(screen, [SONNET.name])[0]?.props.onPress?.();
+  expect(daybreakRow(screen)).toBeUndefined();
+  await screen.current().session.send();
+  expect(startedWith(fake.started[1])).toMatchObject({ model: SONNET.id });
+  expect(fake.started[1]).not.toHaveProperty("daybreak");
 });

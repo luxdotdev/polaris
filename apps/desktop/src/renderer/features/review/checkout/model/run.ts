@@ -4,6 +4,12 @@
  */
 import { Option, Schema } from "effect";
 
+/** What Run would start: still being read, nothing to run, or the command. */
+export type RunCommand =
+  | { readonly kind: "reading" }
+  | { readonly kind: "none" }
+  | { readonly kind: "found"; readonly command: string };
+
 /** Lockfiles in the order they decide the package manager. */
 export const LOCKFILES: ReadonlyArray<readonly [string, string]> = [
   ["bun.lock", "bun"],

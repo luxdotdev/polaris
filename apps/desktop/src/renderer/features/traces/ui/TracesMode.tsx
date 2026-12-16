@@ -28,6 +28,7 @@ import { TraceBar } from "./TraceBar.tsx";
 import { TraceMain } from "./TraceMain.tsx";
 import { WorkingStrip } from "./WorkingStrip.tsx";
 import { TracesSetup } from "./setup/TracesSetup.tsx";
+import { workbenchOf, WorkbenchView } from "./workbench.ts";
 import { useSetupPlace } from "./setup/useSetupPlace.ts";
 
 /** One trace is enough to know the checkout has some; the sidebar reads the list. */
@@ -40,6 +41,7 @@ const useSetup = (at: TracesSessionKey) => {
   const state = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.status.state);
 
   return {
+    probe: snapshot,
     setup: setupState(
       snapshot,
       label === undefined || state === undefined ? undefined : { label, state }
@@ -93,13 +95,17 @@ const Workbench = ({ slot: given }: { slot: Omit<TracesSlotProps, "traceId" | "s
   const selection = useTracesSelection(slot.at);
   const props = { ...slot, ...selection };
   const checkout = useSetup(slot.at);
-  // Self-Traces need no setup in this checkout; an empty list says so itself.
-  const setup = slot.at.scope === "self" ? null : checkout.setup;
   const { receiver } = checkout;
-  // The service map brings its own panel; the span panel waits for Waterfall or Table.
-  const map = useMainView(slot.at) === "map";
-  // An open Profile no trace overlaps owns the main area; the trace stays mounted under it, hidden.
-  const profileMain = useProfilePlace(slot.at, props.traceId) === "main";
+
+  const view = workbenchOf({
+    setup: checkout.setup,
+    self: slot.at.scope === "self",
+    probe: checkout.probe,
+    traceId: props.traceId,
+    spanId: props.spanId,
+    profile: useProfilePlace(slot.at, props.traceId),
+    view: useMainView(slot.at),
+  });
 
   return (
     <div className="flex min-h-0 flex-1 gap-1.5 pr-1.5 pb-1.5" data-testid="traces-mode">
@@ -108,28 +114,28 @@ const Workbench = ({ slot: given }: { slot: Omit<TracesSlotProps, "traceId" | "s
         <Horizon />
       </div>
       <section className="border-hairline bg-panel shadow-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border">
-        {setup === null ? (
-          <>
-            <div className={profileMain ? "hidden" : "contents"} data-testid="traces-trace">
-              <TraceBar {...props} />
-              <WorkingStrip {...props} />
-              <div className="flex min-h-0 flex-1">
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <TraceMain {...props} />
+        {WorkbenchView.$match(view, {
+          Setup: ({ state }) => (
+            <SetupAt state={state} at={slot.at} workspaceId={slot.workspaceId} />
+          ),
+          ProfileOverSetup: () => <ProfilePanel {...props} place="main" />,
+          Trace: ({ hidden, profile, spanPanel, span, none }) => (
+            <>
+              <div className={hidden ? "hidden" : "contents"} data-testid="traces-trace">
+                <TraceBar {...props} spanId={span} active={!hidden} />
+                <WorkingStrip {...props} active={!hidden} />
+                <div className="flex min-h-0 flex-1">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <TraceMain {...props} none={none} />
+                  </div>
+                  {spanPanel ? <SpanPanel {...props} /> : null}
                 </div>
-                {map ? null : <SpanPanel {...props} />}
               </div>
-            </div>
-            <ProfilePanel {...props} place="main" />
-            <ProfilePanel {...props} place="docked" />
-            <TracesDrawer {...props} />
-          </>
-        ) : profileMain ? (
-          // A Profile needs no trace: a whole-command recording takes the setup's place.
-          <ProfilePanel {...props} place="main" />
-        ) : (
-          <SetupAt state={setup} at={slot.at} workspaceId={slot.workspaceId} />
-        )}
+              {profile === null ? null : <ProfilePanel {...props} place={profile} />}
+              <TracesDrawer {...props} />
+            </>
+          ),
+        })}
         <TracesStatusBar {...props} receiver={receiver} />
       </section>
     </div>

@@ -4,7 +4,8 @@ name: Nightly
 #   test         every package, both tiers, on ubuntu and macOS; Windows runs what CI runs there
 #                (the Daemon and the remote-only Client's tests). Quarantined tests are skipped.
 #   quarantined  only the tests in tooling/test/quarantine.json, on each OS; report only.
-#   pbt          the Daemon's property and model-based tests at 500 runs, on a random seed it prints.
+#   pbt          property and model-based tests (Daemon fast-check suites and repo-wide Tear *.tear.ts)
+#                at 500 runs, on random seeds it prints.
 #   apalache     the spec's bounded Apalache check, which only reports in CI.
 #   build-darwin the Daemon's darwin-arm64 build, re-signed with codesign and selftested; off CI's
 #                PR and main runs so they queue for fewer macOS runners (ENG-789).
@@ -151,6 +152,16 @@ jobs:
           seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 ))
           echo "POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 (replay: cd apps/daemon && POLARIS_PBT_SEED=$seed POLARIS_PBT_RUNS=500 bun test src/verification)" | tee -a "$GITHUB_STEP_SUMMARY"
           POLARIS_PBT_SEED=$seed bun ../../tooling/test/watchdog.ts --parallel=2 src/verification .model. .property.
+      # Tear model tests across every workspace at 500 runs on a random seed (ADR 0143).
+      - name: Tear model tests (500 runs, random seed)
+        shell: bash
+        env:
+          POLARIS_TEAR_RUNS: "500"
+          POLARIS_TEST_STALL_S: "1200"
+        run: |
+          seed=$(( $(od -An -N4 -tu4 /dev/urandom | tr -d ' ') % 2147483647 + 1 ))
+          echo "POLARIS_TEAR_SEED=$seed POLARIS_TEAR_RUNS=500 (replay: POLARIS_TEAR_SEED=$seed POLARIS_TEAR_RUNS=500 bun run test:tear)" | tee -a "$GITHUB_STEP_SUMMARY"
+          POLARIS_TEAR_SEED=$seed bun run test:tear
 
   apalache:
     name: Apalache, bounded

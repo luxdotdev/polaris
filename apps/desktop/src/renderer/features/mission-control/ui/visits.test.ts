@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Command, SessionId } from "@polaris/protocol";
+import { type Command, SessionId, WorkspaceId } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import { Commands } from "../../../commands.ts";
@@ -124,6 +124,7 @@ describe("a visit marks an Unseen session seen", () => {
 describe("only the session on screen is in view", () => {
   const onScreen = {
     hostKey: "current",
+    workspaceId: WorkspaceId.make("repo"),
     sessionId: SessionId.make("unseen"),
     pane: "session",
     settings: null,

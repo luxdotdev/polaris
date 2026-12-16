@@ -217,7 +217,8 @@ const foldEvent = (event: DomainEvent): Fold =>
           lastError: changed.state === "failed" ? changed.reason : null,
         }),
       SessionRenamed: ({ title }) => patch({ title }),
-      SessionModelChanged: ({ model, effort }) => patch({ model, effort }),
+      SessionModelChanged: ({ model, effort, daybreak }) =>
+        daybreak === undefined ? patch({ model, effort }) : patch({ model, effort, daybreak }),
       SessionPermissionModeChanged: ({ permissionMode }) => patch({ permissionMode }),
       TurnStarted: ({ turn }) => startTurn(turn),
       TurnItemCompleted: ({ turnId, item, subagentId }) =>

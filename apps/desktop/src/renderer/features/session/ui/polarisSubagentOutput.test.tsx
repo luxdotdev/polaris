@@ -221,7 +221,18 @@ test("Send as next turn requests a queue after a failed steer and a Harness-star
       own
     )
   );
-  bridge.refuse("harness.models", { code: "NotFound", message: "Harness listing unavailable" });
+  // A refreshed listing that no longer steers; a failed refresh would keep the old one (06-11).
+  bridge.answerOk("harness.models", {
+    harness: "antigravity",
+    models: [],
+    switchesModel: true,
+    backgroundsCommands: false,
+    stopsSubagents: false,
+    runsShellCommands: false,
+    steersAttachments: false,
+    access: { daybreak: "unknown", cvp: "unknown" },
+    fetchedAt: "2026-12-11T00:00:00.000Z",
+  });
   await act(async () => {
     await fetchModels(hostKey, "antigravity", true);
   });

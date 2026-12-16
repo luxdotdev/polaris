@@ -14,6 +14,7 @@ import { SqlClient } from "effect/sql";
 import { backfillTurnFields } from "./turnFields.backfill.ts";
 import { backfillUserTurns } from "./userTurns.backfill.ts";
 import { addProvisionalSubagentReceipts, createSubagentReports } from "./subagentReports.ts";
+import { createSchedulesTable } from "../schedules/rows.ts";
 
 const init = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -333,6 +334,7 @@ export const migrations = SqliteMigrator.fromRecord({
   "0015_polaris_subagent_reports": createSubagentReports,
   "0016_provisional_subagent_receipts": addProvisionalSubagentReceipts,
   "0017_pending_approvals_by_session": pendingApprovalsBySession,
+  "0018_schedules": Effect.flatMap(SqlClient.SqlClient, createSchedulesTable),
 });
 
 export const MigrationsLayer = SqliteMigrator.layer({ loader: migrations });

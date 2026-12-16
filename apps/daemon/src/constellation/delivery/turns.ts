@@ -33,6 +33,7 @@ export const newTurn = (
     trigger,
     attachments: [],
     model: session.model,
+    daybreak: session.daybreak,
     effort: session.effort,
     serviceTier: session.serviceTier ?? null,
     status: "working",

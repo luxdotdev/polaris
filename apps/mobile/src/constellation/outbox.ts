@@ -123,17 +123,22 @@ export interface VerdictOutbox {
   readonly retryLost: (steps: VerdictSteps, constellationId: string) => void;
   /** Drops a delivery nothing of which reached the Host. */
   readonly cancel: (key: string) => void;
-  /** The current claim's delivery, else an undelivered one the row moved on from. */
+  /**
+   * The current claim's delivery, else an undelivered one the row moved on from, else (given
+   * `attemptId`) the latest delivered one on that attempt.
+   */
   readonly find: (
     constellationId: string,
     taskId: string,
-    claim: ClaimRef | null
+    claim: ClaimRef | null,
+    attemptId?: string
   ) => Delivery | null;
-  /** A Task's undelivered verdict on exactly this claim; null when its claim was replaced. */
+  /** Only this claim, including the delivered verdict when the sheet names its attempt. */
   readonly ofClaim: (
     constellationId: string,
     taskId: string,
-    claim: ClaimIdentity | null
+    claim: ClaimIdentity | null,
+    attemptId?: string
   ) => Delivery | null;
   /** Every delivery in a constellation not yet delivered, whichever claim it was for. */
   readonly undelivered: (constellationId: string) => ReadonlyArray<Delivery>;
@@ -165,9 +170,13 @@ const pend = (pending: Pending, d: Delivery) => {
   pending.set(constellationId, tasks);
 };
 
+const attemptKey = (constellationId: string, taskId: string, attemptId: string) =>
+  JSON.stringify([constellationId, taskId, attemptId]);
+
 export const createVerdictOutbox = (): VerdictOutbox => {
   const entries = new Map<string, Delivery>();
   const pending: Pending = new Map();
+  const delivered = new Map<string, Delivery>();
   const inflight = new Map<string, Promise<Delivery>>();
   const listeners = new Set<() => void>();
   let version = 0;
@@ -185,6 +194,7 @@ export const createVerdictOutbox = (): VerdictOutbox => {
     entries.set(d.key, d);
 
     if (d.state !== "delivered") pend(pending, d);
+    else delivered.set(attemptKey(d.input.constellationId, d.input.taskId, d.input.attemptId), d);
     changed();
 
     return d;
@@ -221,10 +231,16 @@ export const createVerdictOutbox = (): VerdictOutbox => {
     const existing = entries.get(key);
 
     if (existing?.state === "delivered") return Promise.resolve(existing);
-    const run = deliver(steps, existing === undefined ? fresh(key, input) : again(existing, input));
+    let started!: (run: Promise<Delivery>) => void;
 
+    const run = new Promise<Delivery>((resolve) => {
+      started = resolve;
+    });
+
+    // Held before `deliver` notifies, so a listener that submits again joins this run.
     inflight.set(key, run);
-    void run.finally(() => inflight.delete(key));
+    void run.finally(() => inflight.delete(key)).catch(() => undefined);
+    started(deliver(steps, existing === undefined ? fresh(key, input) : again(existing, input)));
 
     return run;
   };
@@ -243,19 +259,27 @@ export const createVerdictOutbox = (): VerdictOutbox => {
       unpend(pending, d);
       changed();
     },
-    find: (constellationId, taskId, claim) => {
+    find: (constellationId, taskId, claim, attemptId) => {
       if (claim !== null)
         return entries.get(deliveryKey({ constellationId, taskId, ...claim })) ?? null;
+      const pendingDelivery = [...pendingOf(constellationId, taskId)][0];
 
-      return [...pendingOf(constellationId, taskId)][0] ?? null;
+      if (pendingDelivery !== undefined) return pendingDelivery;
+
+      return attemptId === undefined
+        ? null
+        : (delivered.get(attemptKey(constellationId, taskId, attemptId)) ?? null);
     },
-    ofClaim: (constellationId, taskId, claim) => {
+    ofClaim: (constellationId, taskId, claim, attemptId) => {
       if (claim === null) return null;
 
       for (const d of pendingOf(constellationId, taskId))
         if (d.input.attemptId === claim.attemptId && d.input.head === claim.head) return d;
 
-      return null;
+      if (attemptId !== claim.attemptId) return null;
+      const sent = delivered.get(attemptKey(constellationId, taskId, attemptId));
+
+      return sent?.input.head === claim.head ? sent : null;
     },
     undelivered,
     subscribe: (listener) => {

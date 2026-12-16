@@ -13,6 +13,7 @@ import { useKeyboard } from "./useKeyboard.ts";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { Composer } from "../thread/Composer.tsx";
+import { StartView } from "./startView.ts";
 import { StartChips } from "./StartChips.tsx";
 import { Blocker } from "./Blocker.tsx";
 import { HarnessChoice } from "./HarnessChoice.tsx";
@@ -29,7 +30,13 @@ export interface NewSessionScreenProps extends NewSessionInput {
 
 const PLACEHOLDER = "Describe the change";
 
-const Heading = ({ where, onPlace }: { readonly where: Where; readonly onPlace: () => void }) => {
+const Heading = ({
+  where,
+  onPlace,
+}: {
+  readonly where: Where;
+  readonly onPlace: (() => void) | undefined;
+}) => {
   const styles = useStyles();
 
   return (
@@ -61,6 +68,16 @@ const Notes = ({ session }: { readonly session: NewSession }) => {
   ));
 };
 
+const worktreeOf = ({ workspace, worktreeCaption, newWorktree, setNewWorktree }: NewSession) =>
+  workspace === null || worktreeCaption === null
+    ? null
+    : {
+        on: newWorktree,
+        caption: worktreeCaption,
+        enabled: workspace.isGitRepo,
+        onChange: setNewWorktree,
+      };
+
 export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScreenProps) => {
   const styles = useStyles();
   const session = useNewSession(input);
@@ -70,8 +87,10 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
   const columns = cardColumns(width);
   const { workspace } = session;
   const where: Where = { host: session.host, workspace, newWorktree: session.newWorktree };
-  const ready = session.choice.load.kind !== "loaded" || session.choice.harness !== null;
-  const place = () => setPlacing(true);
+  const place = session.busy ? undefined : () => setPlacing(true);
+
+  const editable =
+    !StartView.$is("NotReady")(session.view) && !StartView.$is("CheckFailed")(session.view);
 
   return (
     <View style={styles.screen}>
@@ -80,8 +99,12 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
         <KeyboardAvoidingView style={styles.fill} behavior="padding">
           <View style={styles.bar}>
             <BackButton onPress={onBack} size={44} />
-            {typing ? <CompactTitle where={where} onPress={place} /> : null}
-            {typing ? <View style={styles.barBalance} /> : null}
+            {typing ? (
+              <>
+                <CompactTitle where={where} onPress={place} />
+                <View style={styles.barBalance} />
+              </>
+            ) : null}
           </View>
           <ScrollView
             style={styles.fill}
@@ -95,7 +118,7 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
             >
               {typing ? null : <Heading where={where} onPlace={place} />}
               <Composer
-                mode={ready ? { kind: "send" } : { kind: "blocked", reason: PLACEHOLDER }}
+                mode={editable ? { kind: "send" } : { kind: "blocked", reason: PLACEHOLDER }}
                 text={session.draft.text}
                 harness={session.choice.harness ?? "claude"}
                 model={null}
@@ -105,8 +128,8 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
                 control={<StartChips session={session} wide={columns === 2} />}
                 placeholder={PLACEHOLDER}
                 unstarted
-                autoFocus={autoFocus === true}
-                canSend={session.why === null && !session.busy}
+                autoFocus={editable && autoFocus === true}
+                canSend={session.why === null}
                 onChange={session.draft.setText}
                 attach={session.attachments.input}
                 attaching={session.attachments.staging}
@@ -120,7 +143,7 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
                 blocker={session.blocker}
                 typing={typing}
                 onCheckAgain={session.choice.refresh}
-                onPlace={place}
+                onPlace={() => place?.()}
               />
               {typing ? null : <HarnessChoice session={session} columns={columns} />}
             </View>
@@ -134,16 +157,7 @@ export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScre
         target={session.target}
         onPick={session.pick}
         recents={session.recents}
-        worktree={
-          workspace === null || session.worktreeCaption === null
-            ? null
-            : {
-                on: session.newWorktree,
-                caption: session.worktreeCaption,
-                enabled: workspace.isGitRepo,
-                onChange: session.setNewWorktree,
-              }
-        }
+        worktree={worktreeOf(session)}
       />
     </View>
   );

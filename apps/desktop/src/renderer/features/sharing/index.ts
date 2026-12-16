@@ -10,10 +10,11 @@ export {
   useOnSharedHost,
   useShareEndedNotice,
   useSharedView,
-  useSharedWithMe,
 } from "./data/feeds.ts";
 
-export { HeaderShare, openShareSheet, useSharedRole } from "./ui/HeaderShare.tsx";
+export { HeaderShare, openShareSheet, useHeaderShare, useSharedRole } from "./ui/HeaderShare.tsx";
+
+export { HeaderShareView } from "./ui/headerView.ts";
 
 export { SharedWithYou } from "./ui/SharedWithYou.tsx";
 

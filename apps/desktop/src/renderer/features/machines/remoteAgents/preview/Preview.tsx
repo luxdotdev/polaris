@@ -65,6 +65,7 @@ const State = ({ name, input }: { readonly name: string; readonly input: Partial
             onChoice={setChoice}
             onSignIn={() => undefined}
             onRevoke={() => undefined}
+            onRetry={() => undefined}
           />
         </SettingsWell>
       </SettingsCard>

@@ -24,6 +24,7 @@ const setup = (platform: KeyPlatform = "mac") => {
     closeOverlay: () => false,
     startNewSession: noop,
     closeNewSession: noop,
+    openSchedules: noop,
     toggleFolded: noop,
     toggleHostCollapsed: noop,
     setSessionSort: noop,

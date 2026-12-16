@@ -62,13 +62,14 @@ export interface Listing {
 }
 
 export interface ModelPick {
+  readonly daybreak: boolean;
   /** None yet (undefined), the Harness's default (null), or a Model. */
   readonly model: Model | null | undefined;
   /** Null: the Model's default. */
   readonly effort: ReasoningEffort | null;
 }
 
-export const NO_PICK: ModelPick = { model: undefined, effort: null };
+export const NO_PICK: ModelPick = { model: undefined, effort: null, daybreak: false };
 
 export interface Selection {
   /** The Host the screen is on. */
@@ -134,6 +135,13 @@ export type SelectionEvent =
       readonly harness: HarnessKind;
       readonly model: Model | null;
       readonly effort: ReasoningEffort | null;
+    }
+  | {
+      readonly type: "daybreak";
+      readonly hostId: string;
+      readonly harness: HarnessKind;
+      readonly shown: Model;
+      readonly on: boolean;
     }
   /** Check again. */
   | { readonly type: "refresh"; readonly hostId: string };

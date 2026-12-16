@@ -9,10 +9,11 @@ import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
-import { HandedClaimActions } from "../claim.tsx";
+import { ConstellationShown } from "../feed.ts";
+import type { Unsent } from "../unsent.ts";
 import { segmentColour } from "../glyphs.tsx";
 import type { ConstellationSource } from "../model.ts";
-import { useConstellation } from "../useConstellation.ts";
+import { useConstellationShown } from "../useConstellation.ts";
 import {
   askOf,
   claimIdentityOf,
@@ -27,7 +28,7 @@ import {
   taskDetail,
   type Viewer,
 } from "./model.ts";
-import { RowView } from "./rows.tsx";
+import { PaneActions, RowView } from "./rows.tsx";
 import { type AnswerQuestion, answerOn } from "./answer.ts";
 import { createJumper, type Jumper, realTimers } from "./jump.ts";
 import { ownTask, type OutputSubject } from "./subject.ts";
@@ -133,6 +134,13 @@ const Header = ({ view, role, compact, onLead, onAttention }: HeaderProps) => {
   );
 };
 
+/** A replaced claim's edit must not overwrite the kept answer on the Task's new claim. */
+const StrayActions = ({ verdict }: { readonly verdict: StrayVerdict }) => {
+  const [unsent, onUnsent] = useState<Unsent | null>(null);
+
+  return <PaneActions claim={null} verdicts={{ ...verdict, unsent, onUnsent }} />;
+};
+
 /** Verdicts whose row moved on or is folded away, each on the claim it was for. */
 const Undelivered = ({ strays }: { readonly strays: ReadonlyArray<StrayVerdict> }) => {
   const styles = useStyles();
@@ -141,18 +149,12 @@ const Undelivered = ({ strays }: { readonly strays: ReadonlyArray<StrayVerdict> 
 
   return (
     <View style={styles.strays}>
-      {strays.map(({ delivery, send, cancel }) => (
-        <View key={delivery.key} style={styles.stray}>
+      {strays.map((verdict) => (
+        <View key={verdict.delivery.key} style={styles.stray}>
           <Text style={styles.strayTitle} numberOfLines={1}>
-            {delivery.input.taskId} · claim {delivery.input.head}
+            {verdict.delivery.input.taskId} · claim {verdict.delivery.input.head}
           </Text>
-          <HandedClaimActions
-            bare
-            claim={null}
-            delivery={delivery}
-            onVerdict={send}
-            onCancel={cancel}
-          />
+          <StrayActions verdict={verdict} />
         </View>
       ))}
     </View>
@@ -161,6 +163,7 @@ const Undelivered = ({ strays }: { readonly strays: ReadonlyArray<StrayVerdict> 
 
 interface LiveProps {
   readonly source: ConstellationSource;
+  readonly stale?: string | null;
   readonly subject: OutputSubject;
   readonly compact: boolean;
   /** Null where there's no Host to answer. */
@@ -214,6 +217,7 @@ const useJump = (
 /** The tab on a live constellation. */
 export const ConstellationTabView = ({
   source,
+  stale = null,
   subject,
   compact,
   verdicts: tabVerdicts,
@@ -335,6 +339,7 @@ export const ConstellationTabView = ({
             onLead={lead}
             onAttention={onAttention}
           />
+          {stale === null ? null : <Text style={styles.sub}>{stale}</Text>}
           <Undelivered strays={strays} />
         </View>
       }
@@ -354,7 +359,7 @@ const Live = ({
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const feed = useConstellation(connection, props.subject.constellationId);
+  const shown = useConstellationShown(connection, props.subject.constellationId);
   const verdicts = usePaneVerdicts(connection, props.subject.constellationId);
 
   const onAnswer = useMemo(
@@ -362,19 +367,26 @@ const Live = ({
     [connection, props.subject.constellationId]
   );
 
-  if (feed.kind === "failed") return <Text style={styles.note}>{feed.message}</Text>;
-
-  if (feed.kind === "connecting")
-    return (
+  return ConstellationShown.$match(shown, {
+    Loading: () => (
       <View style={styles.waiting}>
         <ActivityIndicator color={colours.textSubtle} />
         <Text style={styles.note}>Loading the constellation…</Text>
       </View>
-    );
-
-  return (
-    <ConstellationTabView source={feed.source} verdicts={verdicts} onAnswer={onAnswer} {...props} />
-  );
+    ),
+    Waiting: ({ line }) => <Text style={styles.note}>{line}</Text>,
+    Refused: ({ message }) => <Text style={styles.note}>{message}</Text>,
+    Live: ({ followed, stale }) => (
+      <ConstellationTabView
+        key={`${connection.hostId}/${props.subject.constellationId}`}
+        {...props}
+        source={followed.source}
+        stale={stale}
+        verdicts={verdicts}
+        onAnswer={onAnswer}
+      />
+    ),
+  });
 };
 
 export interface ConstellationTabProps {

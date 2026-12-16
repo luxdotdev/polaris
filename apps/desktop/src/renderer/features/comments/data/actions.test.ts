@@ -26,8 +26,10 @@ import {
   batchOf,
   type ComposerAnchor,
   commentsStore,
+  clearComposers,
   composerOf,
   openComposer,
+  patchComposer,
   setBatch,
   setPullComments,
   setSessionComments,
@@ -66,7 +68,8 @@ beforeEach(() => {
 
 afterEach(() => {
   standInBridge(null);
-  commentsStore.setState({ composers: {}, pulls: {}, sessions: {}, batches: {}, summaries: {} });
+  commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
+  clearComposers();
   reviewedStore.setState({ reviews: {} });
 });
 
@@ -341,5 +344,20 @@ describe("an Agent Session's feedback", () => {
     expect(done).toEqual({ ok: false, message: "Not connected" });
     expect(batchOf(SESSION)).toEqual({ message: "Earlier", comments: [] });
     expect(composerOf(SESSION)).toMatchObject({ text: "Now", error: "Not connected" });
+  });
+
+  test("send now refused comes back to its composer as sent, ignoring what was typed meanwhile", async () => {
+    setBatch(SESSION, { message: "", comments: [] });
+    openComposer(SESSION, anchor(), { text: "Sent" });
+
+    const done = sendNow(SESSION, () => {
+      patchComposer(SESSION, { text: "Typed meanwhile" });
+
+      return Promise.resolve({ ok: false, message: "Not connected" });
+    });
+
+    expect(await done).toEqual({ ok: false, message: "Not connected" });
+    expect(batchOf(SESSION).comments).toEqual([]);
+    expect(composerOf(SESSION)).toMatchObject({ text: "Sent", error: "Not connected" });
   });
 });

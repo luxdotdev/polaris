@@ -383,6 +383,7 @@ export const USER_RPCS = {
   "vulnerabilities.reopen": "user",
   "vulnerabilities.merge": "user",
   "vulnerabilities.import": "user",
+  "vulnerabilities.books": "user",
   "requests.watch": "any",
   "requests.save": "user",
   "requests.send": "user",
@@ -422,6 +423,14 @@ export const USER_RPCS = {
   "telemetry.lastReport": "user",
   "telemetry.installationIds": "user",
   "telemetry.resetInstallationIds": "user",
+  "schedules.create": "user",
+  "schedules.change": "user",
+  "schedules.pause": "user",
+  "schedules.resume": "user",
+  "schedules.cancel": "user",
+  "schedules.runNow": "user",
+  "schedules.list": "user",
+  "schedules.readTime": "user",
 } as const satisfies Record<DaemonRpcTag, UserAccessNeed>;
 
 /** The RPCs the user gate decides: every `user` one, and `dispatch`, decided per Command. */

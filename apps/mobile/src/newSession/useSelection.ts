@@ -28,6 +28,7 @@ import {
 export interface HarnessChoice {
   /** The current Host's report; "loading" until that Host answers, never another Host's. */
   readonly load: HarnessLoad;
+  readonly loadedFor: string | null;
   readonly harness: HarnessKind | null;
   /** The Harness cards under the composer: up to three, the chosen one always among them. */
   readonly cards: ReadonlyArray<HarnessOption>;
@@ -40,6 +41,7 @@ export interface HarnessChoice {
   readonly setHarness: (harness: HarnessKind) => void;
   /** Picks a Model (null: the default) and effort on the Harness shown, which it then holds. */
   readonly pick: (model: Model | null, effort: ReasoningEffort | null) => void;
+  readonly setDaybreak: (on: boolean) => void;
   /** Asks the Host to probe its Harnesses again ("Check again"). */
   readonly refresh: () => void;
 }
@@ -144,15 +146,17 @@ export const useSelection = (
 
   const hostId = host?.hostId ?? null;
   const harness = harnessOn(state, hostId);
-  const chosen = harness === null ? null : modelOn(state, hostId, harness);
+  const modelOf = (kind: HarnessKind) => modelOn(state, hostId, kind, host?.capabilities);
+  const chosen = harness === null ? null : modelOf(harness);
 
   const tell = (event: SelectionEvent) => setState((was) => step(was, event, ENV));
 
   return {
     load: loadOn(state, hostId),
+    loadedFor: state.current,
     harness,
     cards: cardsOn(state, hostId),
-    modelOf: (kind) => modelOn(state, hostId, kind),
+    modelOf,
     chosen,
     awaitingModel: chosen?.awaiting ?? false,
     setHarness: (kind) => {
@@ -161,6 +165,12 @@ export const useSelection = (
     pick: (model, effort) => {
       if (hostId !== null && harness !== null)
         tell({ type: "pick", hostId, harness, model, effort });
+    },
+    setDaybreak: (on) => {
+      const shown = chosen?.sheet.model;
+
+      if (hostId !== null && harness !== null && shown != null)
+        tell({ type: "daybreak", hostId, harness, shown, on });
     },
     refresh: () => {
       if (hostId !== null) tell({ type: "refresh", hostId });

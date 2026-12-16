@@ -31,7 +31,7 @@ export const WhereLine = ({
   onPress,
 }: {
   readonly where: Where;
-  readonly onPress: () => void;
+  readonly onPress: (() => void) | undefined;
 }) => {
   const styles = useStyles();
   const { host, workspace } = where;
@@ -40,7 +40,7 @@ export const WhereLine = ({
   if (host === null || workspace === null)
     return (
       <Text style={styles.line} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-        <Text style={styles.part} onPress={onPress} accessibilityRole="button">
+        <Text style={styles.part} onPress={onPress} disabled={!onPress} accessibilityRole="button">
           {missing}
         </Text>
       </Text>
@@ -49,15 +49,15 @@ export const WhereLine = ({
   return (
     <Text style={styles.line} testID="where-line" maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
       Runs on{" "}
-      <Text style={styles.part} onPress={onPress} accessibilityRole="button">
+      <Text style={styles.part} onPress={onPress} disabled={!onPress} accessibilityRole="button">
         {host.hostName}
       </Text>{" "}
       in{" "}
-      <Text style={styles.part} onPress={onPress} accessibilityRole="button">
+      <Text style={styles.part} onPress={onPress} disabled={!onPress} accessibilityRole="button">
         {displayPath(workspace.path, host.homeDir)}
       </Text>
       ,{" "}
-      <Text style={styles.part} onPress={onPress} accessibilityRole="button">
+      <Text style={styles.part} onPress={onPress} disabled={!onPress} accessibilityRole="button">
         {placementPhrase(where.newWorktree)}
       </Text>
       .
@@ -71,7 +71,7 @@ export const CompactTitle = ({
   onPress,
 }: {
   readonly where: Where;
-  readonly onPress: () => void;
+  readonly onPress: (() => void) | undefined;
 }) => {
   const styles = useStyles();
   const { host, workspace } = where;
@@ -85,6 +85,7 @@ export const CompactTitle = ({
     <Pressable
       style={styles.compact}
       onPress={onPress}
+      disabled={!onPress}
       accessibilityRole="button"
       accessibilityLabel={`New session, ${place ?? ""}`}
     >

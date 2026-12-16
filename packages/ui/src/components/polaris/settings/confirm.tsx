@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type RefObject, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../../lib/cn";
 import { SettingsButton } from "./button";
+import { CONFIRM_START, type ConfirmEvent, confirmStep, confirmSynced } from "./confirmMachine";
 import { ROW_PAD } from "./tones";
 
 /** Cancel's Starlight ring on any focus, since a click that opens the confirm isn't keyboard focus. */
@@ -33,6 +34,54 @@ export interface SettingsConfirmRowProps {
   readonly className?: string | undefined;
 }
 
+export interface SettingsConfirm {
+  readonly asking: boolean;
+  /** The button that asks: focus goes back to it after Cancel or esc. */
+  readonly trigger: RefObject<HTMLButtonElement | null>;
+  /** Cancel: holds focus while it asks. */
+  readonly cancel: RefObject<HTMLButtonElement | null>;
+  readonly ask: () => void;
+  readonly stop: () => void;
+  readonly confirm: () => void;
+}
+
+/**
+ * The confirm's state for a row or card that lays out its own buttons (21-2): one `confirmMachine`
+ * per caller, closed by a disabled reason, with focus held and given back as the row does.
+ */
+export function useSettingsConfirm(disabled: boolean, onConfirm: () => void): SettingsConfirm {
+  const [held, setHeld] = useState(() => confirmSynced(CONFIRM_START, disabled));
+  // A reason that arrives while it asks closes the confirm in this render, not after an effect.
+  const snapshot = confirmSynced(held, disabled);
+  const asking = snapshot.value === "asking";
+  const cancel = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  if (snapshot !== held) setHeld(snapshot);
+
+  useEffect(() => {
+    if (asking) cancel.current?.focus();
+    else if (snapshot.context.returnFocus) trigger.current?.focus();
+  }, [asking, snapshot.context.returnFocus]);
+
+  const send = (event: ConfirmEvent) => {
+    const step = confirmStep(snapshot, event);
+
+    setHeld(step.snapshot);
+
+    if (step.confirmed) onConfirm();
+  };
+
+  return {
+    asking,
+    trigger,
+    cancel,
+    ask: () => send({ type: "ask" }),
+    stop: () => send({ type: "cancel" }),
+    confirm: () => send({ type: "confirm" }),
+  };
+}
+
 /**
  * A destructive action confirmed in place, never a modal (SR-Kit 05): the row takes a faint
  * failed tint, its caption becomes the consequence, Cancel holds focus, esc cancels.
@@ -50,20 +99,14 @@ export function SettingsConfirmRow({
   children,
   className,
 }: SettingsConfirmRowProps) {
-  const [asking, setAsking] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-
-  useEffect(() => {
-    if (asking) cancel.current?.focus();
-    else if (returnFocus.current) trigger.current?.focus();
-  }, [asking]);
-
-  const stop = () => {
-    returnFocus.current = true;
-    setAsking(false);
-  };
+  const {
+    asking,
+    trigger,
+    cancel,
+    ask,
+    stop,
+    confirm: confirmNow,
+  } = useSettingsConfirm(disabledReason !== undefined, onConfirm);
 
   if (!asking)
     return (
@@ -86,7 +129,7 @@ export function SettingsConfirmRow({
             ref={trigger}
             variant={actionVariant}
             disabled={disabledReason !== undefined}
-            onClick={() => setAsking(true)}
+            onClick={ask}
           >
             {action}
           </SettingsButton>
@@ -116,14 +159,7 @@ export function SettingsConfirmRow({
         <SettingsButton ref={cancel} variant="ghost" className={HELD_FOCUS} onClick={stop}>
           Cancel
         </SettingsButton>
-        <SettingsButton
-          variant="danger"
-          onClick={() => {
-            returnFocus.current = false;
-            setAsking(false);
-            onConfirm();
-          }}
-        >
+        <SettingsButton variant="danger" onClick={confirmNow}>
           {confirm}
         </SettingsButton>
       </div>

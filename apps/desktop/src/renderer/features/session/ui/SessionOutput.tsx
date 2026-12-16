@@ -18,9 +18,10 @@ import {
   DropdownMenuTrigger,
   IconButton,
 } from "@polaris/ui";
-import { isKnownHarness, type SessionId } from "@polaris/protocol";
+import { isKnownHarness } from "@polaris/protocol";
+import { Predicate } from "effect";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type DiffRow, diffRows, ROW_HEIGHT } from "../diffRows.ts";
 import { type DiffSyntax, lineSyntax } from "../diffSyntax.ts";
 import { isWindowsHost } from "../../../shell/hostPlatform.ts";
@@ -62,13 +63,15 @@ import { SessionSimulator, SimulatorOutputTab, useSimulatorTab } from "./Simulat
 import { useSettings } from "../../settings/index.ts";
 import { AsideOutput, AsideOutputTab } from "../aside/index.ts";
 import { DataOutput, hasData, useTurnData } from "../../data/output/index.ts";
-import {
-  TracesOutput,
-  TracesOutputTab,
-  type TracesTab,
-  useTracesTab,
-} from "../../traces/output/index.ts";
+import { TracesOutput, TracesOutputTab, useTracesTab } from "../../traces/output/index.ts";
 import { pickTab, type ShownTab, useShownTab } from "../output/front/index.ts";
+import {
+  type LeadPaneTab,
+  type OutputLead,
+  OutputPane,
+  outputPaneOf,
+  pressedTab,
+} from "./outputPane.ts";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 
 const CARD = "mx-4 border-x border-hairline bg-surface-sunken";
@@ -440,16 +443,7 @@ const Changes = ({
     </>
   );
 
-export type LeadPaneTab = Extract<ShownTab, "constellation" | "logbook">;
-
-/** A Lead's own tabs, before Changes, and their panes. */
-export interface OutputLead {
-  /** `on`: the tab on screen; null while a Subagent's tab covers them all. */
-  readonly tabs: (on: ShownTab | null) => ReactNode;
-  readonly pane: (tab: LeadPaneTab) => ReactNode;
-  /** Actions in the header while a Lead's pane shows. */
-  readonly actions: ReactNode;
-}
+export type { LeadPaneTab, OutputLead };
 
 export interface SessionOutputProps extends SessionViewProps {
   readonly lead?: OutputLead;
@@ -543,69 +537,6 @@ const useDataTab = (
   };
 };
 
-/** Data's, Traces', the Aside's or a Lead tab's body while it's the tab on; null otherwise. */
-const pickedPane = ({
-  hostKey,
-  sessionId,
-  on,
-  data,
-  traces,
-  lead,
-}: {
-  readonly hostKey: string;
-  readonly sessionId: SessionId;
-  readonly on: ShownTab | null;
-  readonly data: ReturnType<typeof useDataTab>["props"];
-  readonly traces: TracesTab["props"];
-  readonly lead: OutputLead | undefined;
-}) => {
-  if (on === "data" && data !== null)
-    return <DataOutput hostKey={hostKey} sessionId={sessionId} {...data} />;
-
-  if (on === "traces" && traces !== null) return <TracesOutput {...traces} />;
-
-  if (on === "aside") return <AsideOutput hostKey={hostKey} sessionId={sessionId} />;
-
-  return (on === "constellation" || on === "logbook") && lead !== undefined ? lead.pane(on) : null;
-};
-
-/** The Browser's or the Simulator's body while its tab is shown; null otherwise. */
-const toolPane = ({
-  hostKey,
-  sessionId,
-  session,
-  harness,
-  on,
-}: {
-  readonly hostKey: string;
-  readonly sessionId: SessionId;
-  readonly session: ShownSession;
-  readonly harness: ReturnType<typeof harnessOf>;
-  readonly on: ShownTab | null;
-}) => {
-  if (session === null) return null;
-
-  if (on === "browser")
-    return (
-      <SessionBrowser
-        hostKey={hostKey}
-        sessionId={sessionId}
-        workspaceId={session.workspaceId}
-        harness={harness}
-      />
-    );
-
-  return on === "simulator" ? (
-    <SessionSimulator
-      hostKey={hostKey}
-      sessionId={sessionId}
-      workspaceId={session.workspaceId}
-      cwd={session.cwd}
-      harness={harness}
-    />
-  ) : null;
-};
-
 export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) => {
   const model = useSession(hostKey, sessionId);
   const key = uiKey(hostKey, sessionId);
@@ -636,9 +567,17 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
     simulator: useSimulatorTab(hostKey),
   });
 
-  // A Subagent's tab covers every other tab.
-  const on = subagent === null ? front : null;
-  const onChanges = on === "changes";
+  const pane = outputPaneOf({
+    front,
+    subagent,
+    session: model.session,
+    data: dataTab.props,
+    traces: tracesTab.props,
+    lead: lead ?? null,
+  });
+
+  const on = pressedTab(pane);
+  const onChanges = Predicate.isTagged(pane, "Changes");
 
   const session = model.session;
   const cwd = session?.cwd ?? null;
@@ -669,18 +608,6 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
   );
 
   const place = placeOf(hostKey, session, isWindowsHost(host));
-  const tool = toolPane({ hostKey, sessionId, session, harness, on });
-
-  const shownPane =
-    tool ??
-    pickedPane({
-      hostKey,
-      sessionId,
-      on,
-      data: dataTab.props,
-      traces: tracesTab.props,
-      lead,
-    });
 
   return (
     <EditorPlaceProvider value={place}>
@@ -691,7 +618,11 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
       >
         <div className="border-hairline flex h-11 shrink-0 items-center gap-1 border-b pr-3">
           <OutputTabStrip
-            active={subagent === null ? (on ?? "none") : `subagent:${subagent.card.id}`}
+            active={
+              Predicate.isTagged(pane, "Subagent")
+                ? `subagent:${pane.subagent.card.id}`
+                : (on ?? "none")
+            }
           >
             {lead?.tabs(on)}
             <OutputTab id="changes" on={onChanges} onClick={() => pick("changes")}>
@@ -721,9 +652,14 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
               on={on === "aside"}
               harness={harness ?? "starlight"}
             />
-            {subagent === null ? null : (
-              <SubagentTab hostKey={hostKey} shown={subagent} harness={harness} onClose={close} />
-            )}
+            {Predicate.isTagged(pane, "Subagent") ? (
+              <SubagentTab
+                hostKey={hostKey}
+                shown={pane.subagent}
+                harness={harness}
+                onClose={close}
+              />
+            ) : null}
             <span className="flex-1" />
             {onChanges ? (
               <DiffSummary
@@ -736,7 +672,7 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
             ) : null}
           </OutputTabStrip>
           {/* A Lead's or Navigator's action stays in view while the tabs scroll. */}
-          {on === "constellation" || on === "logbook" ? lead?.actions : null}
+          {Predicate.isTagged(pane, "Lead") ? pane.lead.actions : null}
           {session === null ? null : (
             <IconButton
               size="sm"
@@ -747,39 +683,62 @@ export const SessionOutput = ({ hostKey, sessionId, lead }: SessionOutputProps) 
             />
           )}
         </div>
-        {shownPane !== null ? (
-          shownPane
-        ) : subagent === null ? (
-          <ChangesCommentsProvider
-            hostKey={hostKey}
-            sessionId={sessionId}
-            group={current}
-            whole={!isNarrowed}
-            groups={groups}
-          >
-            <Changes
-              current={current}
-              narrowed={isNarrowed}
-              note={note}
-              onPick={(id) => showTurnDiff(key, id)}
-              state={state}
-              folded={folded}
-              onFold={fold}
-              reveal={reveal}
+        {OutputPane.$match(pane, {
+          Subagent: ({ subagent: shown }) => (
+            <SubagentPane
+              shown={shown}
+              harness={harness}
+              target={{ hostKey, sessionId }}
+              onClose={close}
+              onOpenDiff={() => {
+                showTurnDiff(key, shown.card.subagent.turnId);
+                close();
+              }}
             />
-          </ChangesCommentsProvider>
-        ) : (
-          <SubagentPane
-            shown={subagent}
-            harness={harness}
-            target={{ hostKey, sessionId }}
-            onClose={close}
-            onOpenDiff={() => {
-              showTurnDiff(key, subagent.card.subagent.turnId);
-              close();
-            }}
-          />
-        )}
+          ),
+          Changes: () => (
+            <ChangesCommentsProvider
+              hostKey={hostKey}
+              sessionId={sessionId}
+              group={current}
+              whole={!isNarrowed}
+              groups={groups}
+            >
+              <Changes
+                current={current}
+                narrowed={isNarrowed}
+                note={note}
+                onPick={(id) => showTurnDiff(key, id)}
+                state={state}
+                folded={folded}
+                onFold={fold}
+                reveal={reveal}
+              />
+            </ChangesCommentsProvider>
+          ),
+          Lead: ({ tab, lead: shown }) => shown.pane(tab),
+          Data: ({ data }) => <DataOutput hostKey={hostKey} sessionId={sessionId} {...data} />,
+          Traces: ({ traces }) => <TracesOutput {...traces} />,
+          Aside: () => <AsideOutput hostKey={hostKey} sessionId={sessionId} />,
+          Browser: ({ session: shown }) => (
+            <SessionBrowser
+              hostKey={hostKey}
+              sessionId={sessionId}
+              workspaceId={shown.workspaceId}
+              harness={harness}
+            />
+          ),
+          Simulator: ({ session: shown }) => (
+            <SessionSimulator
+              hostKey={hostKey}
+              sessionId={sessionId}
+              workspaceId={shown.workspaceId}
+              cwd={shown.cwd}
+              harness={harness}
+            />
+          ),
+          Waiting: () => <div className="flex-1" data-testid="output-pane-waiting" />,
+        })}
       </section>
     </EditorPlaceProvider>
   );

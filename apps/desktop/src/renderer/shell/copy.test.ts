@@ -5,7 +5,7 @@ import { hostModel, hostView } from "../routes/fixtures.testing.ts";
 import { approval, seq, turn } from "../store/fixtures.testing.ts";
 import type { SessionEntry } from "../store/hostModel.ts";
 import type { SessionModel } from "../store/sessionModel.ts";
-import { activityOf, sessionLine } from "./copy.ts";
+import { activityOf, sessionLine, workspaceFooter } from "./copy.ts";
 import { hostSentence, isSlowLink, SLOW_LINK_MS } from "./hostCopy.ts";
 import { setClientPlatform } from "../../shared/platform.ts";
 
@@ -195,5 +195,15 @@ describe("host copy", () => {
     expect(isSlowLink({ ...view, status: { ...view.status, latencyMs: SLOW_LINK_MS } })).toBe(true);
     expect(isSlowLink({ ...view, status: { ...view.status, latencyMs: 20 } })).toBe(false);
     expect(isSlowLink(view)).toBe(false);
+  });
+});
+
+describe("workspace footer", () => {
+  test.each([
+    [3, 0, 0, "3 sessions"],
+    [3, 0, 2, "3 sessions · 2 schedules"],
+    [1, 2, 1, "1 session · 2 worktrees · 1 schedule"],
+  ])("%i sessions, %i worktrees, %i schedules read %s", (sessions, worktrees, schedules, line) => {
+    expect(workspaceFooter(sessions, worktrees, schedules)).toBe(line);
   });
 });

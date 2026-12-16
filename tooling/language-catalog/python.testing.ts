@@ -9,13 +9,15 @@ const CANDIDATES = [
   "python3.13",
   "python3.12",
   "python3.11",
+  // Windows installs Python as the `py` launcher; its `python3` may be the Microsoft Store stub.
+  ...(process.platform === "win32" ? ["py"] : []),
 ];
 
 const supported = (command: string): boolean =>
   spawnSync(command, ["-c", "import sys; sys.exit(sys.version_info < (3, 11))"], { timeout: 5000 })
     .status === 0;
 
-/** The first Python 3.11+ found: `POLARIS_PYTHON`, then `python3`, then `python3.15`…`python3.11`. */
+/** The first Python 3.11+ found: `POLARIS_PYTHON`, then `python3`, then `python3.15`…`python3.11`, then `py` on Windows. */
 export const python = CANDIDATES.find(
   (command): command is string => command !== undefined && command !== "" && supported(command)
 );

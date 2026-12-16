@@ -18,6 +18,11 @@ export const Capability = Schema.Literals([
   "shared-memory",
   /** Product Telemetry RPCs (`telemetry.*`, ADR 0142); advertised only when implemented. */
   "product-telemetry",
+  /**
+   * Schedules (ADR 0145): `schedules.*`, the `Schedule*` events and the `Schedule` Starter.
+   * A Daemon advertises it once it fires them; a Client announces it to be sent the events.
+   */
+  "schedules",
   "constellation",
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */
@@ -42,6 +47,11 @@ export const Capability = Schema.Literals([
   "data",
   /** Agent execute and user grid commits (ENG-645). */
   "data.writes",
+  /**
+   * A revoke withdraws the Data Source Approvals waiting on what it revoked, and an Allow folded
+   * after it allows nothing (V-380): a Client answers covered requests for the user only with it.
+   */
+  "data.revoke-withdraws",
   "data.schemaDiff",
   /** `turns` on `data.schemaDiff`: one diff across a Turn group (ENG-672). */
   "data.schemaDiff.turns",
@@ -58,6 +68,11 @@ export const Capability = Schema.Literals([
   "exposure",
   /** `vulnerabilities.*`: a Workspace's Vulnerabilities and Sweeps (ADR 0123); when implemented. */
   "vulnerabilities",
+  /**
+   * Vulnerability books (ADR 0146): `vulnerabilities.books`, `checkout` on list, read and watch,
+   * `book` on dismiss and reopen. Advertised only when the Daemon serves them.
+   */
+  "vulnerabilities.books",
   /** `developerMode.*`: the Developer Mode setting, leases and watch (ADR 0095); when implemented. */
   "developer-mode",
   "developer-mode.inspection",
@@ -145,6 +160,11 @@ export const Capability = Schema.Literals([
   /** The `SetModel` command. */
   "session.set-model",
   "session.service-tier",
+  /**
+   * Daybreak as a session option (ADR 0147): `daybreak` on `StartSession`, `SetModel` and
+   * `ForkSession`, and `Model.daybreak`. A Client offers Daybreak only to a Daemon with it.
+   */
+  "session.daybreak",
   "session.terminal-handoff",
   /** `session.terminalCommand`: the argv, cwd and env of the Harness TUI for "Open in terminal". */
   "session.terminal-command",

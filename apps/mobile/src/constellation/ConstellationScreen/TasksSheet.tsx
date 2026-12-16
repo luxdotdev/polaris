@@ -28,6 +28,7 @@ export interface TasksSheetProps {
   readonly chart: StarChartData;
   /** "5 of 12 accepted · 2 working · $4.82 · 1h 12m" (`subtitle.ts`). */
   readonly summary: string;
+  readonly stale: string | null;
   readonly selectedTaskId: string | null;
   readonly verdicts: Verdicts;
   readonly hostId: string;
@@ -151,6 +152,7 @@ export const TasksSheet = ({
   view,
   chart,
   summary,
+  stale,
   selectedTaskId,
   verdicts,
   hostId,
@@ -168,9 +170,10 @@ export const TasksSheet = ({
       <Pressable
         onPress={onOpenStats}
         accessibilityRole="button"
-        accessibilityLabel={`${summary}. Stats`}
+        accessibilityLabel={`${stale === null ? "" : `${stale}. `}${summary}. Stats`}
         style={({ pressed }) => [styles.summaryRow, pressed ? styles.pressed : null]}
       >
+        {stale === null ? null : <Text style={styles.summary}>{stale}</Text>}
         <Text style={styles.summary} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
           {summary}
         </Text>

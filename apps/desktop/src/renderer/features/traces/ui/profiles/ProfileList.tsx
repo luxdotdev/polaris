@@ -12,7 +12,9 @@ import { useRequestedHere } from "../../model/profile/restarts.ts";
 import { selectProfile, useProfileSelection } from "../../model/profile/store.ts";
 import type { TracesSessionKey } from "../../model/session.ts";
 import { groupItemsByTurn, profilesLabel, turnKicker } from "../../model/sidebar.ts";
-import { RestartButton } from "./RestartButton.tsx";
+import type { IpcError } from "../../../../../shared/api.ts";
+import { RestartButton, useTargetRead } from "./RestartButton.tsx";
+import { ProfileActions, ProfileListView, profileListOf, ProfileRecords } from "./listView.ts";
 
 const Quiet = ({ children }: { readonly children: string }) => (
   <p className="text-caption text-text-subtle px-2 py-2" data-testid="profiles-quiet">
@@ -118,6 +120,44 @@ const Recordings = ({
   );
 };
 
+/** The restart target's read failed: say so rather than claim there is no trace. */
+const TargetFailed = ({ error }: { readonly error: IpcError }) => (
+  <p className="text-caption text-text-subtle px-2 py-1" data-testid="profiles-target-failed">
+    {`Restart with profiling can’t read the newest trace: ${error.message}`}
+  </p>
+);
+
+const Records = ({
+  at,
+  records,
+  latestTurn,
+}: {
+  readonly at: TracesSessionKey;
+  readonly records: ProfileRecords;
+  readonly latestTurn: number | null;
+}) =>
+  ProfileRecords.$match(records, {
+    Reading: () => (
+      <p className="text-caption text-text-subtle px-2 py-2" data-testid="profiles-reading">
+        Reading recordings…
+      </p>
+    ),
+    Failed: ({ error }) => <Quiet>{error.message}</Quiet>,
+    NoProfiles: ({ hint }) =>
+      hint ? (
+        <p className="text-caption text-text-subtle px-2 py-2" data-testid="profiles-no-target">
+          {`No profiles yet. ${NEEDS_A_TRACE}`}
+        </p>
+      ) : (
+        <Quiet>No profiles yet</Quiet>
+      ),
+    Recordings: ({ profiles }) => (
+      <Recordings at={at} profiles={profiles} latestTurn={latestTurn} />
+    ),
+  });
+
+export const NEEDS_A_TRACE = "Restart with profiling needs a trace from the running service";
+
 export const ProfileList = ({
   at,
   traceId,
@@ -132,22 +172,20 @@ export const ProfileList = ({
   readonly latestTurn: number | null;
 }) => {
   const open = useProfileSelection(at).profile !== null;
+  const target = useTargetRead(at, traceId);
+  const view = profileListOf({ unavailable, snapshot, open, target });
 
-  if (unavailable !== null)
-    return <Quiet>{`${unavailable}. Update it in Settings → Hosts.`}</Quiet>;
-
-  const listed = snapshot.status === "ready" && snapshot.value.profiles.length > 0;
-
-  return (
-    <div className="flex flex-col gap-0.5" data-testid="profiles-list">
-      <RestartButton at={at} traceId={traceId} recorded={listed || open} />
-      {snapshot.status === "failed" ? <Quiet>{snapshot.error.message}</Quiet> : null}
-      {snapshot.status === "ready" && snapshot.value.profiles.length === 0 ? (
-        <Quiet>No profiles yet</Quiet>
-      ) : null}
-      {snapshot.status === "ready" ? (
-        <Recordings at={at} profiles={snapshot.value.profiles} latestTurn={latestTurn} />
-      ) : null}
-    </div>
-  );
+  return ProfileListView.$match(view, {
+    Unavailable: ({ reason }) => <Quiet>{`${reason}. Update it in Settings → Hosts.`}</Quiet>,
+    Shown: ({ actions, records }) => (
+      <div className="flex flex-col gap-0.5" data-testid="profiles-list">
+        {ProfileActions.$match(actions, {
+          Nothing: () => null,
+          Buttons: ({ target: found }) => <RestartButton at={at} target={found} />,
+          TargetFailed: ({ error }) => <TargetFailed error={error} />,
+        })}
+        <Records at={at} records={records} latestTurn={latestTurn} />
+      </div>
+    ),
+  });
 };

@@ -12,6 +12,7 @@ import { createNavigation } from "../../../../routes/navigation.ts";
 import { AppProvider, useNav, useShellActions } from "../../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../../store/store.ts";
 import { MissionControl } from "../MissionControl.tsx";
+import { Overlay } from "../../../../routes/stage.ts";
 
 const screen = () => within(document.body);
 
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 const Slot = () => {
-  const open = useNav((s) => s.jumpOpen);
+  const open = useNav((s) => Overlay.$is("Jump")(s.overlay));
   const actions = useShellActions();
 
   return <MissionControl open={open} onOpenChange={actions.setJumpOpen} />;
@@ -57,7 +58,7 @@ const mount = () => {
     </AppProvider>
   );
 
-  return { isOpen: () => navigation.store.getState().jumpOpen };
+  return { isOpen: () => Overlay.$is("Jump")(navigation.store.getState().overlay) };
 };
 
 const escape = () =>

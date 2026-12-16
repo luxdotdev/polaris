@@ -14,6 +14,7 @@ import {
 } from "@polaris/protocol";
 import { Data, Effect, Predicate } from "effect";
 import { hasNavigatorChannel } from "../../constellation/navigator/channel.ts";
+import { targetLocks } from "../../data/writeLocks.ts";
 import { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import { lastTurn, type ReadModel, workingTurn } from "../../store/model.ts";
@@ -157,7 +158,10 @@ export const notifier = (store: EventStore["Service"], now: () => number = Date.
   const askedRecently = (pending: ReadonlyMap<string, { readonly openedAt: string }>, at: number) =>
     [...pending.values()].some((request) => within(at, Date.parse(request.openedAt)));
 
-  const notify = Effect.fnUntraced(function* (
+  /** One notify per session at a time, so a concurrent retry sees the first one's receipt. */
+  const perSession = targetLocks();
+
+  const notifyLocked = Effect.fnUntraced(function* (
     sessionId: SessionId,
     input: NotifyInput,
     id: CommandId
@@ -204,6 +208,9 @@ export const notifier = (store: EventStore["Service"], now: () => number = Date.
 
     return outcome;
   });
+
+  const notify = (sessionId: SessionId, input: NotifyInput, id: CommandId) =>
+    perSession(sessionId, notifyLocked(sessionId, input, id));
 
   const automatic = Effect.fnUntraced(function* (input: AutomaticInput) {
     const commandId = CommandId.make(input.id);

@@ -330,6 +330,23 @@ test("a refused verdict whose claim was re-claimed stays labelled on its own cla
   expect(approved).toEqual(["B3-a2@4c19e2a"]);
 });
 
+test("the claim sheet retains the delivered verdict only while it shows the same claim", async () => {
+  const outbox = createVerdictOutbox();
+  const { steps } = refusingHost(0);
+  const row = rowOf("B3");
+  paneOf(outbox, steps)(row).send("accept", "Ship it");
+  await delivered(outbox, row);
+
+  const approved = paperConstellation(NOW, false, false, { approved: ["B3-a2"] });
+  const reclaimed = paperConstellation(NOW, false, false, { reclaimed: { B3: "abcdef0123" } });
+  const after = { ...row, handed: null };
+  const sheet = verdictsOf(outbox, steps, "paper", approved);
+
+  expect(sheet.find(after)).toBeNull();
+  expect(sheet.find(after, "B3-a2")?.state).toBe("delivered");
+  expect(verdictsOf(outbox, steps, "paper", reclaimed).find(after, "B3-a2")).toBeNull();
+});
+
 test("a render with one pending verdict among 1,000 delivered reads each delivery a bounded number of times", async () => {
   const tasks = 1000;
   const big = largeConstellation(tasks, NOW);

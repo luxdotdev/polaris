@@ -9,6 +9,8 @@ import { memo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type MobileColours, themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
+import { haptics } from "../../motion/index.ts";
+import { verdictHandlers, verdictViewOf } from "../verdictView.ts";
 import { HandedClaimActions } from "../claim.tsx";
 import { GroupGlyph, TaskGlyph } from "../glyphs.tsx";
 import type { Check, GroupRow, TaskRow, Tone } from "../model.ts";
@@ -160,6 +162,31 @@ const Caption = ({ row }: { readonly row: TaskRow }) => {
   );
 };
 
+/** The same choice and answer as the rail. Only the claim sheet sends Accept immediately. */
+export const PaneActions = ({
+  claim,
+  verdicts,
+}: {
+  readonly claim: TaskRow["handed"];
+  readonly verdicts: PaneVerdicts;
+}) => {
+  const { delivery, unsent, onUnsent, cancel, send } = verdicts;
+  const view = verdictViewOf({ claim, delivery, unsent, acceptSends: false });
+
+  const on = verdictHandlers({
+    view,
+    unsent,
+    onUnsent,
+    onCancel: cancel,
+    onVerdict: (verdict, reply) => {
+      if (verdict === "accept") haptics.approve();
+      send(verdict, reply);
+    },
+  });
+
+  return <HandedClaimActions bare claim={claim} view={view} on={on} />;
+};
+
 export interface TaskRowProps {
   readonly row: TaskRow & { readonly stateWord: string };
   readonly open: boolean;
@@ -247,15 +274,7 @@ const TaskRowView = ({
       ) : null}
       {verdicts !== null && verdictShown(row, open, delivery) ? (
         <View style={styles.actions}>
-          <HandedClaimActions
-            bare
-            claim={row.handed}
-            delivery={delivery}
-            onVerdict={verdicts.send}
-            onCancel={verdicts.cancel}
-            unsent={verdicts.unsent}
-            onUnsent={verdicts.onUnsent}
-          />
+          <PaneActions claim={row.handed} verdicts={verdicts} />
         </View>
       ) : null}
     </View>

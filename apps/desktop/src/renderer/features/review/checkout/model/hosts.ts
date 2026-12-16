@@ -27,7 +27,7 @@ export interface HostChoice {
   /** "18 ms", "local", "offline". */
   readonly trailing: string;
   readonly current: boolean;
-  /** Only a connected Host can check out. */
+  /** Only a connected Host can check out, once the pull request's detail is read. */
   readonly enabled: boolean;
 }
 
@@ -65,6 +65,8 @@ export interface ChoicesInput {
   readonly lastHostKey: string | null;
   /** The Host whose checkout the chip shows; null with none. */
   readonly currentHostKey: string | null;
+  /** The pull request's detail is read; checking out needs it (08-5). */
+  readonly canCheckOut: boolean;
 }
 
 /** One row per Host (the first Workspace there that holds the repository). */
@@ -95,7 +97,7 @@ export const hostChoices = (input: ChoicesInput): ReadonlyArray<HostChoice> => {
           caption,
           trailing: trailingOf(host),
           current: place.hostKey === input.currentHostKey,
-          enabled: host.state === "connected",
+          enabled: input.canCheckOut && host.state === "connected",
         },
       ];
     }

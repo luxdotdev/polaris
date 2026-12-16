@@ -16,7 +16,12 @@ import { mergeLeads } from "../model/merge.ts";
 
 export type ActionsState =
   | { readonly kind: "loading" }
-  | { readonly kind: "ok"; readonly view: PullActionsView }
+  | {
+      readonly kind: "ok";
+      readonly view: PullActionsView;
+      /** The last refresh's failure: the view is the one before it. */
+      readonly refreshFailed: IpcError | null;
+    }
   | { readonly kind: "failed"; readonly error: IpcError };
 
 export const actionsStore = createStore<Readonly<Record<string, ActionsState>>>(() => ({}));
@@ -31,19 +36,22 @@ export const refreshActions = async (pull: PullRef) => {
     pull: { repo: pull.repo, number: pull.number },
   });
 
-  if (result.ok) actionsStore.setState({ [key]: { kind: "ok", view: result.value } });
-  else if (actionsStore.getState()[key]?.kind !== "ok")
-    actionsStore.setState({ [key]: { kind: "failed", error: result.error } });
+  const last = actionsStore.getState()[key];
+
+  if (result.ok)
+    actionsStore.setState({ [key]: { kind: "ok", view: result.value, refreshFailed: null } });
+  else if (last?.kind === "ok")
+    actionsStore.setState({ [key]: { ...last, refreshFailed: result.error } });
+  else actionsStore.setState({ [key]: { kind: "failed", error: result.error } });
 };
 
-/** The pull request's actions, fetched again whenever `signature` (its detail) changes. */
+/** The pull request's actions, fetched at once and again whenever `signature` (its detail) changes. */
 export const usePullActions = (pull: PullRef, signature: string): ActionsState => {
   const current = useStore(actionsStore, (s) => s[pullKey(pull)]);
   const { owner, name, host } = pull.repo;
   const { number } = pull;
 
   useEffect(() => {
-    if (signature === "") return;
     const repo = host === undefined ? { owner, name } : { host, owner, name };
 
     void refreshActions({ repo, number });

@@ -166,7 +166,8 @@ export const model = (
   name: string,
   isDefault = false,
   efforts: ReadonlyArray<ReasoningEffort> = [],
-  defaultEffort: ReasoningEffort | null = null
+  defaultEffort: ReasoningEffort | null = null,
+  daybreak: Model["daybreak"] = null
 ) =>
   Model.make({
     id: ModelId.make(id),
@@ -175,6 +176,7 @@ export const model = (
     efforts: [...efforts],
     defaultEffort,
     isDefault,
+    daybreak,
   });
 
 export const OPUS = model("opus", "Opus 5.5", true);
@@ -393,6 +395,7 @@ export const startedWith = (command: Command | undefined) =>
         harness: command.harness,
         model: command.model,
         effort: command.effort,
+        daybreak: command.daybreak === true,
         permissionMode: command.permissionMode,
       }
     : null;

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
 import type { HarnessOption, NotReadyHarness } from "./harness.ts";
 import type { SheetHost } from "./model.ts";
+import { startViewOf } from "./startView.ts";
 import { blockerOf, sendBlocker } from "./start.ts";
 import type { HarnessLoad } from "./selection/index.ts";
 
@@ -42,7 +43,13 @@ const loaded = (options: ReadonlyArray<HarnessOption>): HarnessLoad => ({
 const blocker = (on: SheetHost, load: HarnessLoad, harness: string | null, staging = false) => {
   const choice = { load, harness, awaitingModel: false };
 
-  return blockerOf({ host: on, choice, why: sendBlocker(on, "Fix the relay", choice, staging) });
+  const view = startViewOf({ host: on, load, loadedFor: on.hostId, harness, busy: false });
+
+  return blockerOf({
+    host: on,
+    choice,
+    why: sendBlocker(on, "Fix the relay", choice, staging, view),
+  });
 };
 
 describe("a blocked Send says why beside the composer", () => {
@@ -88,7 +95,8 @@ describe("a blocked Send says why beside the composer", () => {
   test("an empty prompt is the only blocked Send with nothing beside it", () => {
     const ready = loaded([option("claude", "Claude Code", "ready")]);
     const choice = { load: ready, harness: "claude", awaitingModel: false };
-    const why = sendBlocker(host(), "  ", choice, false);
+    const view = startViewOf({ host: host(), ...choice, loadedFor: host().hostId, busy: false });
+    const why = sendBlocker(host(), "  ", choice, false, view);
 
     expect(why).toBe("");
     expect(blockerOf({ host: host(), choice, why })).toBeNull();

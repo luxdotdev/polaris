@@ -13,8 +13,9 @@ import {
   SegmentedControl,
   showToast,
 } from "@polaris/ui";
-import { useEffect, useMemo, useState } from "react";
-import { useDataSources, useDescribe } from "../data/hooks.tsx";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { SourceLookup, sourceLookupOf, useDataSourcesView, useDescribe } from "../data/hooks.tsx";
+import { hostAwayLine } from "./hostAway.ts";
 import type { GridColumn } from "../grid/columns.ts";
 import { emptySelection } from "../grid/selection.ts";
 import type { DataValue } from "../grid/value.ts";
@@ -22,6 +23,7 @@ import { openTable } from "../model/store.ts";
 import { type DataTab, type TableRef, tableTabId } from "../model/tabs.ts";
 import type { DataTabProps } from "./slots.ts";
 import { FilterWell } from "./table/FilterWell.tsx";
+import { draftKey } from "./table/filterDraft.ts";
 import {
   cleanFilter,
   type Engine,
@@ -37,6 +39,7 @@ import {
   type TableViewKind,
   useTableView,
 } from "./table/state.ts";
+import { RowsFooter, rowsRead, TableBody, tableBodyOf } from "./table/body.ts";
 import { Structure } from "./table/Structure.tsx";
 import { TableData } from "./table/TableData.tsx";
 import { forgetWritten } from "./table/edits/store.ts";
@@ -63,29 +66,74 @@ const Failed = ({ title, fact }: { readonly title: string; readonly fact: string
   </div>
 );
 
+const NO_DETAIL_FACT = "The Host answered without the table's columns";
+
+const Reading = () => (
+  <div className="text-caption text-text-subtle grid flex-1 place-items-center">
+    Reading the table…
+  </div>
+);
+
+interface BodyProps {
+  readonly shown: TableBody;
+  readonly table: string;
+  readonly detail: TableDetail | null;
+  readonly onOpenTable: (ref: TableRef) => void;
+  readonly rows: (footer: RowsFooter) => ReactNode;
+}
+
+/** The body for what `tableBodyOf` decided, one case each. */
+const Body = ({ shown, table, detail, onOpenTable, rows }: BodyProps) =>
+  TableBody.$match(shown, {
+    DescribeFailed: ({ error }) => <Failed title={`Couldn't read ${table}`} fact={error} />,
+    NoDetail: () => <Failed title={`Couldn't read ${table}`} fact={NO_DETAIL_FACT} />,
+    Describing: () => <Reading />,
+    Structure: () =>
+      detail === null ? <Reading /> : <Structure detail={detail} onOpenTable={onOpenTable} />,
+    FilterProblem: ({ problem }) => <Failed title="The filter can't run" fact={problem} />,
+    RowsFailed: ({ error }) => <Failed title="The filter didn't run" fact={error} />,
+    Rows: ({ footer }) => rows(footer),
+  });
+
 /** The name `data.describe` resolves: Postgres's regclass, quoted per part; MySQL's and SQLite's plain. */
 export const describeName = (engine: Engine, ref: TableRef) =>
   engine === "postgres" ? qualifiedName(engine, ref) : ref.name;
 
 /**
  * The source and its engine once the sources are read, so the table is described once, in its
- * own quoting. The engine defaults to Postgres when the source isn't listed.
+ * own quoting. The engine defaults to Postgres when the source isn't listed. `unread` says why
+ * no list could be read (it failed, or the Host is away), so the tab says so, not Reading.
  */
 interface ShownSource {
   readonly engine: Engine | null;
   readonly source: DataSource | null;
+  readonly unread: string | null;
 }
 
-const useSource = (at: DataTabProps<TableTab>["at"], name: string): ShownSource => {
-  const sources = useDataSources(at);
+/** Not listed: the table is still read, in Postgres's quoting. */
+const UNLISTED: ShownSource = { engine: "postgres", source: null, unread: null };
 
-  if (sources.status === "loading") return { engine: null, source: null };
+/** No list to look in yet, or `unread` says why there won't be one. */
+const notRead = (unread: string | null): ShownSource => ({ engine: null, source: null, unread });
 
-  const source =
-    sources.status === "ready" ? sources.value.find((s) => s.name === name) : undefined;
+const listed = (source: DataSource): ShownSource => ({
+  engine: source.engine,
+  source,
+  unread: null,
+});
 
-  return { engine: source?.engine ?? "postgres", source: source ?? null };
-};
+const sourceOf = (lookup: SourceLookup): ShownSource =>
+  SourceLookup.$match(lookup, {
+    Looking: () => notRead(null),
+    Unlisted: ({ error }) => notRead(`Couldn't load data sources: ${error.message}`),
+    Away: ({ connection }) => notRead(hostAwayLine(connection)),
+    Unchosen: () => UNLISTED,
+    Listed: ({ source }) => listed(source),
+    Gone: () => UNLISTED,
+  });
+
+const useSource = (at: DataTabProps<TableTab>["at"], name: string): ShownSource =>
+  sourceOf(sourceLookupOf(useDataSourcesView(at).view, name));
 
 /** Why a foreign key wasn't followed, said where the user is looking. */
 const cantFollow = (reason: string) =>
@@ -98,7 +146,7 @@ const cantFollow = (reason: string) =>
 
 export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
   const { filter, view, back } = useTableView(at, tab.id);
-  const { engine: known, source } = useSource(at, tab.sourceId);
+  const { engine: known, source, unread } = useSource(at, tab.sourceId);
   const engine = known ?? "postgres";
 
   const load = useLoadSpan(
@@ -133,11 +181,31 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     };
   }, [key, detail, engine, tab.sourceId, tab.ref, where]);
 
-  const { pages, more } = usePages(at, request, load.trace);
+  const { pages, more, retry, read } = usePages(at, request, load.trace);
+
+  const describeError = unread ?? (described.status === "failed" ? described.error.message : null);
+
+  const describedStatus = unread === null ? described.status : "failed";
+
+  const shown = useMemo(
+    () =>
+      tableBodyOf({
+        described: describedStatus,
+        describeError,
+        detail: detail !== null,
+        view,
+        problem,
+        pages: pages.status,
+        pagesError: pages.error?.message ?? null,
+        rows: pages.rows.length > 0,
+        done: pages.done,
+      }),
+    [describedStatus, describeError, detail, view, problem, pages]
+  );
 
   useLoadTrace(load, {
     described: described.status,
-    describeError: described.status === "failed" ? described.error.message : null,
+    describeError,
     detail: detail !== null,
     problem,
     pages,
@@ -173,7 +241,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     source,
     columns: names,
     rows: pages.rows,
-    ready: pages.status === "ready",
+    ready: rowsRead(shown),
   });
 
   /** Another schema's table keeps its schema in the title; so does every table where this one does. */
@@ -194,35 +262,23 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     followFilter(at, tableTabId(tab.sourceId, ref), followed.filter);
   };
 
-  const body = () => {
-    if (described.status === "failed")
-      return <Failed title={`Couldn't read ${tab.table}`} fact={described.error.message} />;
-
-    if (view === "structure")
-      return detail === null ? null : <Structure detail={detail} onOpenTable={openRef} />;
-
-    if (problem !== null) return <Failed title="The filter can't run" fact={problem} />;
-
-    if (pages.status === "failed")
-      return (
-        <Failed title="The filter didn't run" fact={pages.error?.message ?? "The query failed"} />
-      );
-
-    return (
-      <TableData
-        at={at}
-        source={tab.sourceId}
-        from={where === "" ? tab.table : `${tab.table} where ${where}`}
-        columns={columns}
-        pages={pages}
-        edit={edit}
-        selection={current}
-        onSelectionChange={(value) => setSelection({ key, value })}
-        onMore={more}
-        onForeignKey={openKey}
-      />
-    );
-  };
+  const rows = (footer: RowsFooter) => (
+    <TableData
+      at={at}
+      source={tab.sourceId}
+      from={where === "" ? tab.table : `${tab.table} where ${where}`}
+      columns={columns}
+      subject={`${key}\u0000${read}`}
+      pages={pages}
+      footer={footer}
+      onRetry={retry}
+      edit={edit}
+      selection={current}
+      onSelectionChange={(value) => setSelection({ key, value })}
+      onMore={more}
+      onForeignKey={openKey}
+    />
+  );
 
   return (
     <div data-testid="data-table-tab" className="flex min-h-0 flex-1 flex-col">
@@ -240,6 +296,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
           </Button>
         )}
         <FilterWell
+          draftKey={draftKey(at, tab.id)}
           engine={engine}
           columns={columns}
           value={filter}
@@ -252,7 +309,13 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
           onValueChange={(next) => setTableView(at, tab.id, { view: next })}
         />
       </div>
-      {body()}
+      <Body
+        shown={shown}
+        table={tab.table}
+        detail={detail}
+        onOpenTable={(ref) => openRef(ref)}
+        rows={rows}
+      />
     </div>
   );
 };

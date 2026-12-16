@@ -16,6 +16,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { userQuestionKey } from "../../store/navigatorWatch.ts";
 import { ConstellationOwner } from "../runtime.ts";
+import { completedDismissals } from "../loop/leadDismissals.ts";
 import { statusSince } from "../status.ts";
 import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
@@ -108,9 +109,14 @@ const capture = Effect.fnUntraced(function* (
       (recovery === undefined || !redeliveredText(event, recovery))
   );
 
+  const leadDismissed = completedDismissals(model, record.graph);
+
   // Rendered again under the writer's privacy check for the Navigator (ENG-1278).
   const status = (allow?: WorkerText) =>
-    statusSince(record, changes, since, model.sessions, undefined, { workerText: allow });
+    statusSince(record, changes, since, model.sessions, undefined, {
+      workerText: allow,
+      leadDismissed: final ? undefined : leadDismissed,
+    });
 
   return {
     record,
@@ -119,6 +125,7 @@ const capture = Effect.fnUntraced(function* (
     since,
     pending,
     final,
+    leadDismissed,
     recovery,
     canSteer,
     now: new Date(currentTime).toISOString(),

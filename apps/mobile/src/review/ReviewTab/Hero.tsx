@@ -106,7 +106,8 @@ const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: H
   const { session } = item.row;
   const top = item.findings.find((f) => !isDismissed(f));
   const wraps = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
-  const note = riskNote(item);
+  // A stale row already leads with its Host’s Connection State.
+  const note = item.row.stale ? null : riskNote(item);
 
   return (
     <View style={styles.page}>

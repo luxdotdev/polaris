@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AccountRecord, PendingInvite, Person } from "@polaris/client/accounts";
 import { POLARIS_CLOUD_RELAY_URL } from "@polaris/protocol";
+import { answerInvite, clearInviteAnswers } from "./inviteAnswer.ts";
 import { inviteRows, sharedGroups } from "./invites.ts";
 import { type AcceptedShare, relayUrlOf, sharedHostKey, sharedStore } from "./store.ts";
 
@@ -51,6 +52,18 @@ const accepted = (
 });
 
 describe("Invites", () => {
+  test("Home search drops a declined Invite before its Account refreshes", async () => {
+    const accounts = [account("a1", "maya"), account("a2", "maya-personal")];
+    const held = new Map(accounts.map(({ id }) => [id, [invite("i1")]]));
+
+    try {
+      await answerInvite("a1:i1", "decline", async () => ({}));
+      expect(inviteRows(accounts, held).map((row) => row.accountId)).toEqual(["a2"]);
+    } finally {
+      clearInviteAnswers();
+    }
+  });
+
   test("an Invite names the address accepting credits, and the Account only when there are two", () => {
     const one = inviteRows([account("a1", "maya")], new Map([["a1", [invite("i1")]]]));
 

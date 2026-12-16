@@ -178,6 +178,37 @@ describe("the checkout the chip speaks for", () => {
   });
 });
 
+describe("the chip with no checkout agrees with the placeholder", () => {
+  const loadDetail = (state: "open" | "merged") => {
+    bridge.answerOk(
+      "github.pull.detail",
+      pullDetail({ id: pull.pullId ?? "", number: pull.number, state })
+    );
+
+    return act(() => refreshPullDetail(pull));
+  };
+
+  test("a merged pull request is not checked out, never waiting for a connected Host", async () => {
+    withPlaces("h1");
+    app.setState({ hosts: [host("h1", "Studio")], hostModels: { h1: modelWith() } });
+    await loadDetail("merged");
+
+    const { result } = await render();
+
+    expect(result.current.view).toEqual({ kind: "not-checked-out" });
+  });
+
+  test("an open one waits for its Host only while that Host is away", async () => {
+    withPlaces("h1");
+    app.setState({ hosts: [host("h1", "Studio", "offline")], hostModels: { h1: modelWith() } });
+    await loadDetail("open");
+
+    const { result } = await render();
+
+    expect(result.current.view).toEqual({ kind: "waiting", host: "Studio" });
+  });
+});
+
 describe("other places", () => {
   test("the next place is the first connected Host other than the held checkout's", async () => {
     withPlaces("h1", "h2", "h3");

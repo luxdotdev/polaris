@@ -6,32 +6,47 @@ import type { MessageAuthority } from "@polaris/protocol";
 import { useLayoutEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
+import { focusOnShown } from "./model/focusView.ts";
+import type { EndConfirm, Filter, ReceiptResult, ShownPick, WorkerFacts } from "./model/index.ts";
 
-/** What the Lead's Intent column shows instead of the Lead: a worker, or a handover. */
+/**
+ * What the Lead's Intent column shows instead of the Lead: a worker, or a handover, on the
+ * Constellation it was set on (absent: whichever shows, for callers that don't know it).
+ */
 export type Focus =
-  | { readonly kind: "task"; readonly taskId: string }
-  | { readonly kind: "handover"; readonly revision: number };
+  | { readonly kind: "task"; readonly taskId: string; readonly constellationId?: string }
+  | { readonly kind: "handover"; readonly revision: number; readonly constellationId?: string };
 
 export type ReviewMode = "approve" | "accept" | "send-back";
 
 /** A note to the Lead being written (MessageLead.tsx), from the tab or a worker's sidebar row. */
 export interface MessageDraft {
+  /** Each draft's own: a new draft never takes the text typed into the one before. */
+  readonly id: number;
   readonly title: string;
   readonly authority: MessageAuthority;
   readonly text: string;
 }
 
-/** "Message the lead about B1", prefilled "About B1 (its title): ". */
-export const draftAbout = (
-  taskId: string,
-  title: string,
-  authority: MessageAuthority
-): MessageDraft => ({
-  title: `Message the lead about ${taskId}`,
+let drafts = 0;
+
+export const newDraft = (title: string, authority: MessageAuthority, text = ""): MessageDraft => ({
+  id: ++drafts,
+  title,
   authority,
-  text: `About ${taskId} (${title}): `,
+  text,
 });
+
+/** "Message the lead about B1", prefilled "About B1 (its title): ". */
+export const draftAbout = (taskId: string, title: string, authority: MessageAuthority) =>
+  newDraft(`Message the lead about ${taskId}`, authority, `About ${taskId} (${title}): `);
+
+/**
+ * Where a viewer's draft lives: under its own session, so a Lead's draft and its Navigator's
+ * never share a slot (selection and focus stay under the Lead's key).
+ */
+export const draftKey = (hostKey: string, viewerSessionId: string) =>
+  leadKey(hostKey, viewerSessionId);
 
 /** The Lead's Output tabs: the Logbook only exists in a Constellation. */
 export type LeadTab = "constellation" | "logbook" | "changes";
@@ -44,6 +59,8 @@ export interface LeadUi {
   readonly query: string;
   /** The Round each Loop's stepper shows, by its Task id; absent shows the current one. */
   readonly rounds: ReadonlyMap<string, number>;
+  /** A Loop's End confirm, open at the stop it was asked on (02-7). */
+  readonly endConfirm: EndConfirm | null;
   /** The Stats popover is open. */
   readonly stats: boolean;
   /** The row whose ⋯ menu is open (the a / s keys and previews open it too). */
@@ -64,6 +81,7 @@ const EMPTY: LeadUi = {
   filter: "all",
   query: "",
   rounds: new Map(),
+  endConfirm: null,
   stats: false,
   menu: null,
   review: null,
@@ -94,6 +112,7 @@ const VIEW_RESET = {
   selected: null,
   folds: new Map<string, boolean>(),
   rounds: new Map<string, number>(),
+  endConfirm: null,
   filter: "all",
   query: "",
   stats: false,
@@ -110,9 +129,14 @@ export const showConstellation = (key: string, id: string, known: Iterable<strin
  * The first one seen keeps what is already there (a preview may have set it).
  */
 export const viewConstellation = (key: string, id: string) =>
-  patchLeadUi(key, (ui) =>
-    ui.viewing === id ? {} : ui.viewing === null ? { viewing: id } : { viewing: id, ...VIEW_RESET }
-  );
+  patchLeadUi(key, (ui) => {
+    if (ui.viewing === id) return {};
+
+    // The first one seen keeps a focus set for it (or for whichever shows), not another's.
+    const kept = focusOnShown(ui.focus, id) === ui.focus;
+
+    return ui.viewing === null && kept ? { viewing: id } : { viewing: id, ...VIEW_RESET };
+  });
 
 /** Keeps the view state with the Constellation on screen; mounted wherever a Lead's view is. */
 export const useViewConstellation = (key: string, id: string) =>

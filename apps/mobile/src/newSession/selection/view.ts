@@ -2,7 +2,8 @@
  * What the screen reads of the selection: a Host's Harness, its cards, and each Harness's Model as
  * its card, the chip, the sheet and Send all show it. Pure; nothing here is kept anywhere else.
  */
-import type { HarnessKind, ModelId, ReasoningEffort } from "@polaris/protocol";
+import type { Capability, HarnessKind, ModelId, ReasoningEffort } from "@polaris/protocol";
+import { DaybreakChoice, daybreakChoiceOf } from "../../composer/modelSheet.ts";
 import type { ModelSheetInput } from "../../composer/useModelSheet.ts";
 import { cardOptions, MODEL_PENDING } from "../cards.ts";
 import { type HarnessOption, shortlist } from "../harness.ts";
@@ -66,8 +67,15 @@ export interface ModelView {
   readonly status: ListingStatus;
   /** Send waits while the Host may yet list the last-used Model. */
   readonly awaiting: boolean;
-  readonly sheet: Pick<ModelSheetInput, "models" | "model" | "label" | "effort">;
-  readonly command: { readonly model: ModelId | null; readonly effort: ReasoningEffort | null };
+  readonly sheet: Pick<
+    ModelSheetInput,
+    "models" | "model" | "label" | "effort" | "daybreak" | "reselect"
+  >;
+  readonly command: {
+    readonly model: ModelId | null;
+    readonly effort: ReasoningEffort | null;
+    readonly daybreak: boolean;
+  };
 }
 
 const ANSWERED: ReadonlySet<ListingStatus> = new Set(["listed", "unlisted", "failed"]);
@@ -75,7 +83,8 @@ const ANSWERED: ReadonlySet<ListingStatus> = new Set(["listed", "unlisted", "fai
 export const modelOn = (
   state: Selection,
   hostId: string | null,
-  harness: HarnessKind
+  harness: HarnessKind,
+  capabilities: ReadonlyArray<Capability> = []
 ): ModelView => {
   const key = hostId === null ? null : keyOf(hostId, harness);
   const listing = key === null ? undefined : state.listings.get(key);
@@ -100,6 +109,8 @@ export const modelOn = (
   const effort =
     [pick.effort, confirmed].find((e) => e !== null && model?.efforts.includes(e)) ?? null;
 
+  const daybreak = daybreakChoiceOf({ harness, capabilities, model, on: pick.daybreak });
+
   return {
     status,
     awaiting,
@@ -107,9 +118,15 @@ export const modelOn = (
       // A row tapped while waiting stays checked even if the reply omits it.
       models: picked !== null && row === undefined ? [picked, ...models] : models,
       model,
+      reselect: picked === null,
+      daybreak,
       label: awaiting ? MODEL_PENDING : (model?.name ?? "Default"),
       effort,
     },
-    command: { model: model?.id ?? null, effort },
+    command: {
+      model: model?.id ?? null,
+      effort,
+      daybreak: DaybreakChoice.$is("Offered")(daybreak) && daybreak.on,
+    },
   };
 };

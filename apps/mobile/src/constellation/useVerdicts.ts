@@ -15,7 +15,8 @@ import {
 } from "./outbox.ts";
 
 export interface Verdicts {
-  readonly find: (row: TaskRow) => Delivery | null;
+  /** Given the attempt a surface shows, its delivered verdict stays after the claim moves on. */
+  readonly find: (row: TaskRow, attemptId?: string) => Delivery | null;
   readonly send: (row: TaskRow) => SendVerdict;
   readonly cancel: (row: TaskRow) => void;
 }
@@ -27,10 +28,12 @@ export const verdictsOf = (
   constellationId: string,
   source: ConstellationSource
 ): Verdicts => {
-  const find = (row: TaskRow) =>
-    row.handed === null
-      ? outbox.ofClaim(constellationId, row.id, claimIdentityOf(source, row.id))
-      : outbox.find(constellationId, row.id, row.handed);
+  const find = (row: TaskRow, attemptId?: string) => {
+    if (row.handed !== null) return outbox.find(constellationId, row.id, row.handed);
+    const current = claimIdentityOf(source, row.id);
+
+    return outbox.ofClaim(constellationId, row.id, current, attemptId);
+  };
 
   return {
     find,

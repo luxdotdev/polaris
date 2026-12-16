@@ -10,10 +10,15 @@ import { type ByteTransport, TransportError } from "./wire.ts";
 /** The peer's allowance: `reserve` takes what credit is free; `grant` returns what the peer consumed. */
 export interface CreditWindow {
   /**
-   * Reserves up to `bytes` of the allowance and answers how many it took (1..min(bytes, window)).
+   * Takes up to `bytes` of the allowance and answers how many it took (1..min(bytes, window)).
    * Waits only when none is free, so a write larger than the window never deadlocks on it.
+   * `spend` runs synchronously in the step that takes the credit, so an interrupt can never
+   * strand credit between the take and its use (ENG-1476).
    */
-  readonly reserve: (bytes: number) => Effect.Effect<number, TransportError>;
+  readonly reserve: (
+    bytes: number,
+    spend: (took: number) => void
+  ) => Effect.Effect<number, TransportError>;
   /** The peer consumed `bytes`. False when that is more than was outstanding, or not a count. */
   readonly grant: (bytes: number) => boolean;
   /** Fails every waiting and future `reserve`. */
@@ -24,6 +29,7 @@ export interface CreditWindow {
 
 interface Waiter {
   readonly want: number;
+  readonly spend: (took: number) => void;
   readonly resume: (effect: Effect.Effect<number, TransportError>) => void;
 }
 
@@ -46,12 +52,13 @@ export const makeCreditWindow = (window: number): CreditWindow => {
       const take = Math.min(head.want, available);
       available -= take;
       waiters.shift();
+      head.spend(take);
       head.resume(Effect.succeed(take));
     }
   };
 
   return {
-    reserve: (bytes) =>
+    reserve: (bytes, spend) =>
       Effect.callback<number, TransportError>((resume) => {
         if (failure !== null) {
           resume(Effect.fail(failure));
@@ -68,12 +75,13 @@ export const makeCreditWindow = (window: number): CreditWindow => {
         if (waiters.length === 0 && available > 0) {
           const take = Math.min(bytes, available);
           available -= take;
+          spend(take);
           resume(Effect.succeed(take));
 
           return;
         }
 
-        const waiter: Waiter = { want: bytes, resume };
+        const waiter: Waiter = { want: bytes, spend, resume };
         waiters.push(waiter);
 
         return Effect.sync(() => {
@@ -178,9 +186,13 @@ export const makeByteStreamEndpoint = Effect.fnUntraced(function* <
       while (offset < bytes.byteLength) {
         if (isClosed) return yield* new TransportError({ message: "byte stream closed" });
         // Send what credit is free now (the Wire re-splits into frames); wait only when none is.
-        const took = yield* peerCredit.reserve(bytes.byteLength - offset);
-        yield* Queue.offer(queue, bytes.subarray(offset, offset + took));
-        offset += took;
+        const from = offset;
+
+        const took = yield* peerCredit.reserve(bytes.byteLength - from, (n) => {
+          Queue.offerUnsafe(queue, bytes.subarray(from, from + n));
+        });
+
+        offset = from + took;
       }
     });
 

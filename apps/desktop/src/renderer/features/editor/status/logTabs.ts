@@ -5,6 +5,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { workspaceKey } from "../model/drafts.ts";
+import { showsFile } from "../diff/model/shown.ts";
 import { editorStore } from "../runtime/store.ts";
 import { logKey, type LogScope } from "./log.ts";
 
@@ -80,12 +81,15 @@ export const closeLogTab = (hostKey: string, workspaceId: string, id: string) =>
     };
   });
 
-/** Any change to a Workspace's file tabs (open, select, close) shows the file again. */
+/** Showing a file (an open, a pick, a reopen: `showsFile`) hides the log; a background close doesn't. */
 editorStore.subscribe((state, previous) => {
   if (state.tabs === previous.tabs) return;
 
   for (const [key, set] of Object.entries(state.tabs))
-    if (set !== previous.tabs[key] && logTabStore.getState().workspaces[key]?.active != null)
+    if (
+      showsFile(previous.tabs[key], set) &&
+      logTabStore.getState().workspaces[key]?.active != null
+    )
       update(key, (logs) => ({ ...logs, active: null }));
 });
 

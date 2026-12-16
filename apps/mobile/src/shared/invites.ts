@@ -4,6 +4,7 @@
  */
 import type { AwayState } from "../home/model/away.ts";
 import type { AccountRecord, PendingInvite, Person } from "@polaris/client/accounts";
+import { inviteAnswerOf, InviteView, inviteViewOf } from "./inviteAnswer.ts";
 import { roleWord } from "./model.ts";
 import { type AcceptedShare, sharedHostKey } from "./store.ts";
 
@@ -32,17 +33,19 @@ export const inviteRows = (
   accounts: ReadonlyArray<AccountRecord>,
   invites: ReadonlyMap<string, ReadonlyArray<PendingInvite>>
 ): ReadonlyArray<InviteRow> =>
-  accounts.flatMap((account) =>
-    (invites.get(account.id) ?? []).map((invite) => ({
-      key: `${account.id}:${invite.inviteId}`,
-      accountId: account.id,
-      invite,
-      owner: personName(invite.owner),
-      title: invite.share.title,
-      role: roleWord(invite.role),
-      credit: `Accepting credits your work here to ${account.commitEmail}`,
-      through: throughOf(account, accounts),
-    }))
+  openInviteRows(
+    accounts.flatMap((account) =>
+      (invites.get(account.id) ?? []).map((invite) => ({
+        key: `${account.id}:${invite.inviteId}`,
+        accountId: account.id,
+        invite,
+        owner: personName(invite.owner),
+        title: invite.share.title,
+        role: roleWord(invite.role),
+        credit: `Accepting credits your work here to ${account.commitEmail}`,
+        through: throughOf(account, accounts),
+      }))
+    )
   );
 
 export interface SharedRow {
@@ -98,3 +101,22 @@ export const sharedGroups = (
     .map(([key, rows]) => ({ key, owner: owners.get(key) ?? "", rows }))
     .sort((a, b) => a.owner.localeCompare(b.owner));
 };
+
+/** One Account's Invites as its server answered, or `null` when it didn't answer. */
+export type InvitesAnswer = readonly [
+  accountId: string,
+  invites: ReadonlyArray<PendingInvite> | null,
+];
+
+/** The Invites after a refresh: an Account whose server didn't answer keeps what it listed before. */
+export const nextInvites = (
+  before: ReadonlyMap<string, ReadonlyArray<PendingInvite>>,
+  answers: ReadonlyArray<InvitesAnswer>
+): ReadonlyMap<string, ReadonlyArray<PendingInvite>> =>
+  new Map(
+    answers.map(([accountId, invites]) => [accountId, invites ?? before.get(accountId) ?? []])
+  );
+
+/** Unanswered Invites, without those answered on this iPhone that the list hasn't dropped yet. */
+export const openInviteRows = (rows: ReadonlyArray<InviteRow>): ReadonlyArray<InviteRow> =>
+  rows.filter((row) => !InviteView.$is("Answered")(inviteViewOf(inviteAnswerOf(row.key))));

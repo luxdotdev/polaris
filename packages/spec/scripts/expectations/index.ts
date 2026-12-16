@@ -21,6 +21,16 @@ export const WITNESSES = [
   "witnessLateRequest",
 ];
 
+/**
+ * `current` under `feedStep` (ENG-1479): caches overflowing and connections closing. Resumes from
+ * a cursor are rare under `step` once a close ends every stream on the connection.
+ */
+export const FEED_WITNESSES = [
+  "witnessOverflowResumed",
+  "witnessReconnected",
+  "witnessResumedAfterDrop",
+];
+
 /** The same for the `review` instance (Clients accepting Turns and recording Verdicts). */
 
 export const REVIEW_WITNESSES = ["witnessAccepted", "witnessAcceptRefused", "witnessVerdict"];
@@ -122,11 +132,22 @@ export const UNSEEN_WITNESSES = [
 ];
 
 /** Mutants (not findings): the simulator must find each one's violation, or `safety` misses it. */
-export const MUTANTS = [
+export const MUTANTS: ReadonlyArray<{
+  readonly main: string;
+  readonly invariant: string;
+  readonly what: string;
+  readonly step?: string;
+}> = [
   {
     main: "unseen_recommits_mutant",
     invariant: "seenOnlyClearsUnseen",
     what: "seeing a seen session commits again",
+  },
+  {
+    main: "feed_fresh_once_mutant",
+    invariant: "feedsResumeFromABase",
+    what: "a feed resumes from a cursor with no Snapshot after an overflow",
+    step: "feedStep",
   },
 ];
 

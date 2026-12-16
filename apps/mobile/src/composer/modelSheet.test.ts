@@ -1,13 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { type Capability, Command, Model, ModelId, SessionId, TurnId } from "@polaris/protocol";
 import {
   currentModel,
+  DaybreakChoice,
+  daybreakChoiceOf,
+  daybreakFor,
   effortFor,
   forkCommand,
-  type ModelChange,
+  ModelChange,
   modelChange,
+  ModelSection,
+  modelSectionOf,
   modelLabel,
   permissionModesFor,
+  setModelCommand,
 } from "./modelSheet.ts";
 
 const model = (fields: Partial<Model> = {}) =>
@@ -24,15 +31,15 @@ const model = (fields: Partial<Model> = {}) =>
 const both: ReadonlyArray<Capability> = ["session.set-model", "session.fork"];
 
 describe("picking a model in a session", () => {
-  test.each<[string, boolean, ReadonlyArray<Capability>, boolean, boolean, ModelChange["kind"]]>([
-    ["switches between turns", true, both, false, true, "set"],
-    ["waits for the turn in flight", true, both, true, true, "blocked"],
-    ["forks where the harness can't switch", false, both, false, true, "fork"],
-    ["can't fork before a turn has ended", false, both, false, false, "blocked"],
-    ["forks on a Host without set-model", true, ["session.fork"], false, true, "fork"],
-  ])("%s", (_, switchesModel, capabilities, turnInFlight, hasFinishedTurn, kind) => {
-    expect(modelChange({ switchesModel, capabilities, turnInFlight, hasFinishedTurn }).kind).toBe(
-      kind
+  test.each<[string, boolean, ReadonlyArray<Capability>, boolean, boolean, ModelChange["_tag"]]>([
+    ["switches between turns", true, both, false, true, "Set"],
+    ["waits for the turn in flight", true, both, true, true, "Blocked"],
+    ["forks where the harness can't switch", false, both, false, true, "Fork"],
+    ["can't fork before a turn has ended", false, both, false, false, "Blocked"],
+    ["forks on a Host without set-model", true, ["session.fork"], false, true, "Fork"],
+  ])("%s", (_, switchesModel, capabilities, turnInFlight, hasFinishedTurn, tag) => {
+    expect(modelChange({ switchesModel, capabilities, turnInFlight, hasFinishedTurn })._tag).toBe(
+      tag
     );
   });
 });
@@ -108,5 +115,117 @@ describe("the session's model", () => {
     ],
   ])("%s", (_, id, expected) => {
     expect(shown(id)).toEqual(expected);
+  });
+});
+
+describe("the sheet's Model section", () => {
+  const CHECKING = "Checking this harness's models…";
+  const UNLISTED = "Opus 5 · this harness doesn't list its models";
+
+  const CHANGES = {
+    set: ModelChange.Set(),
+    fork: ModelChange.Fork(),
+    blocked: ModelChange.Blocked({ reason: "Switch model once this turn ends" }),
+    unchecked: ModelChange.Unchecked({ reason: CHECKING }),
+  };
+
+  const linesOf = (section: ModelSection): ReadonlyArray<string> =>
+    ModelSection.$match(section, {
+      Models: ({ line }) => (line === null ? [] : [line]),
+      Unlisted: ({ line }) => [line],
+      Unchecked: ({ line }) => [line],
+    });
+
+  test("it says one thing: never that the harness lists no models beside that it's still checking", () => {
+    forEveryCombination(
+      {
+        listed: [false, true],
+        change: ["set", "fork", "blocked", "unchecked"],
+        note: [null, "Applies from the next turn"],
+      },
+      (c) => {
+        const section = modelSectionOf({
+          models: c.listed ? [model()] : [],
+          change: CHANGES[c.change],
+          note: c.note,
+          label: "Opus 5",
+        });
+
+        const lines = linesOf(section);
+
+        expect(lines.length).toBeLessThanOrEqual(1);
+        expect(lines.includes(UNLISTED) && lines.includes(CHECKING)).toBe(false);
+
+        if (c.listed) expect(section._tag).toBe("Models");
+        else if (c.change === "unchecked")
+          expect(section).toEqual(ModelSection.Unchecked({ line: CHECKING }));
+        else expect(section).toEqual(ModelSection.Unlisted({ line: UNLISTED }));
+      }
+    );
+  });
+
+  test("listed Models lock while no pick goes through", () => {
+    for (const [name, change] of Object.entries(CHANGES)) {
+      const section = modelSectionOf({ models: [model()], change, note: null, label: "Opus 5" });
+
+      expect([name, ModelSection.$is("Models")(section) && section.locked]).toEqual([
+        name,
+        name === "blocked" || name === "unchecked",
+      ]);
+    }
+  });
+});
+
+describe("Daybreak (ADR 0147)", () => {
+  const sol = model({ id: ModelId.make("gpt-6-sol"), daybreak: "available" });
+  const astra = model({ id: ModelId.make("gpt-6.3-astra"), daybreak: "unavailable" });
+  const daybreak: ReadonlyArray<Capability> = ["session.daybreak"];
+
+  test("offered on Codex, on a Host that takes it, for a Model that reports it", () => {
+    forEveryCombination(
+      {
+        harness: ["codex", "claude"],
+        capable: [true, false],
+        row: ["available", "enrollmentRequired", "unavailable", null, "unlisted"],
+      },
+      ({ harness, capable, row }) => {
+        const choice = daybreakChoiceOf({
+          harness,
+          capabilities: capable ? daybreak : [],
+          model: row === "unlisted" ? null : model({ daybreak: row }),
+          on: true,
+        });
+
+        const shown =
+          harness === "codex" && capable && (row === "available" || row === "enrollmentRequired");
+
+        expect(DaybreakChoice.$is("Hidden")(choice)).toBe(!shown);
+        expect(DaybreakChoice.$is("Offered")(choice)).toBe(shown && row === "available");
+      }
+    );
+  });
+
+  test("off with the Daemon's words on a Model that needs enrolment", () => {
+    expect(
+      daybreakChoiceOf({
+        harness: "codex",
+        capabilities: daybreak,
+        model: model({ daybreak: "enrollmentRequired" }),
+        on: false,
+      })
+    ).toEqual(
+      DaybreakChoice.Refused({ reason: "Daybreak access isn't granted for this ChatGPT account" })
+    );
+  });
+
+  test("a switch sends Daybreak only onto a Model that takes it, and none to an older Host", () => {
+    expect(daybreakFor(daybreak, sol, true)).toBe(true);
+    expect(daybreakFor(daybreak, astra, true)).toBe(false);
+    expect(daybreakFor([], sol, true)).toBeUndefined();
+    expect(setModelCommand(SessionId.make("s1"), astra, null, false)).toMatchObject({
+      model: "gpt-6.3-astra",
+      daybreak: false,
+    });
+    expect("daybreak" in setModelCommand(SessionId.make("s1"), sol, null)).toBe(false);
   });
 });

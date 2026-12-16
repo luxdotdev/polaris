@@ -54,10 +54,23 @@ const Up = ({ colour }: { readonly colour: string }) => (
   </Svg>
 );
 
-const Reply = ({ answer }: { readonly answer: Answer }) => {
+const Reply = ({
+  answer,
+  blocked,
+}: {
+  readonly answer: Answer;
+  readonly blocked: string | null;
+}) => {
   const styles = useStyles();
 
   if (answer.kind === "answered") return <Markdown text={answer.text} />;
+
+  if (answer.kind === "away")
+    return (
+      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.step}>
+        {blocked === null ? "" : `${blocked}. `}The answer shows when the host is back.
+      </Text>
+    );
 
   if (answer.kind === "failed")
     return (
@@ -76,7 +89,13 @@ const Reply = ({ answer }: { readonly answer: Answer }) => {
   );
 };
 
-const Exchange = ({ ask }: { readonly ask: AskEntry }) => {
+const Exchange = ({
+  ask,
+  blocked,
+}: {
+  readonly ask: AskEntry;
+  readonly blocked: string | null;
+}) => {
   const styles = useStyles();
 
   return (
@@ -92,7 +111,7 @@ const Exchange = ({ ask }: { readonly ask: AskEntry }) => {
         <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.kicker}>
           REVIEWER
         </Text>
-        <Reply answer={ask.answer} />
+        <Reply answer={ask.answer} blocked={blocked} />
       </View>
     </View>
   );
@@ -212,7 +231,7 @@ export const AskSheet = (props: AskSheetProps) => {
       />
       {finding === null ? null : <FindingWell finding={finding} />}
       {props.asks.map((ask) => (
-        <Exchange key={ask.id} ask={ask} />
+        <Exchange key={ask.id} ask={ask} blocked={props.blocked} />
       ))}
       {finding === null ? null : (
         <StatusFooter>

@@ -151,11 +151,12 @@ const envelopeFor = (envelope: EventEnvelope, rewrite: Rewrite): EventEnvelope =
       });
 };
 
-/** Whether a Client with `capabilities` decodes every Actor variant. */
+/** Whether a Client with `capabilities` decodes every Actor and Starter variant. */
 const decodesEveryActor = (capabilities: ReadonlyArray<Capability>) =>
   capabilities.includes("actor.linked-device") &&
   capabilities.includes("actor.teammate") &&
-  capabilities.includes("actor.remote-agent");
+  capabilities.includes("actor.remote-agent") &&
+  capabilities.includes("schedules");
 
 const rewriteFor = (capabilities: ReadonlyArray<Capability>): Rewrite =>
   Object.assign((actor: Actor) => actorFor(actor, capabilities), {

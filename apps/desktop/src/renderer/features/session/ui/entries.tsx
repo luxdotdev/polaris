@@ -129,11 +129,14 @@ export const SubagentTranscript = ({
   card,
   ctx,
   taskClamp = true,
+  note,
 }: {
   readonly card: SubagentCard;
   readonly ctx: Context;
   /** The inline card clamps a long task to four lines; the tab shows it whole. */
   readonly taskClamp?: boolean;
+  /** What an empty transcript says, from Output's Subagent view (`subagentLive.ts`). */
+  readonly note?: string;
 }) => (
   <>
     {card.task === null ? null : (
@@ -149,22 +152,30 @@ export const SubagentTranscript = ({
     {card.entries.map((entry) => (
       <EntryView key={entryId(entry)} entry={entry} ctx={ctx} />
     ))}
-    {card.entries.length === 0 && card.report === null ? <FeedNote card={card} /> : null}
+    {card.entries.length === 0 && card.report === null ? (
+      <FeedNote card={card} note={note} />
+    ) : null}
   </>
 );
 
 /** Why a transcript shows nothing: its feed still loading, its Host away, or nothing done yet. */
-const FeedNote = ({ card }: { readonly card: SubagentCard }) => {
+const FeedNote = ({
+  card,
+  note,
+}: {
+  readonly card: SubagentCard;
+  readonly note?: string | undefined;
+}) => {
   const target = useSessionTarget();
   const { away } = useHostAway(target?.hostKey ?? "");
 
-  const note = { loading: "Loading its transcript", away, empty: null, live: null, stale: null }[
+  const own = { loading: "Loading its transcript", away, empty: null, live: null, stale: null }[
     card.feed ?? "live"
   ];
 
   return (
     <p className="text-caption text-text-subtle" data-testid="subagent-feed-note">
-      {note ?? "Nothing yet"}
+      {note ?? own ?? "Nothing yet"}
     </p>
   );
 };

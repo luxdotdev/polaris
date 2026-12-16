@@ -29,6 +29,8 @@ import type { UsageLow } from "../model/usageLow.ts";
 import { leftPhrase, shortDuration, windowName } from "../../harness/model/limits.ts";
 import { SubagentMoon } from "./subagentRow.tsx";
 import { Step } from "./plan.tsx";
+import { ScheduledList, ScheduledRow } from "./ScheduledTurns.tsx";
+import type { ScheduledTurn } from "../model/scheduledTurns.ts";
 
 export interface NoticeStripProps {
   readonly harness: Harness;
@@ -48,6 +50,8 @@ export interface NoticeStripProps {
     | undefined;
   /** A queued follow-up back into the draft. */
   readonly onUnqueue: (id: string) => void;
+  /** Cancels a Schedule an agent made to send a Turn into this session. */
+  readonly onCancelSchedule?: ((id: ScheduledTurn["id"]) => void) | undefined;
   /** The Harness's `/compact`, when it lists one. */
   readonly onCompact: (() => void) | null;
   readonly onDismissContext: (share: number) => void;
@@ -565,6 +569,10 @@ const NoticeRow = ({ notice, props, more }: RowProps) => {
       return <Todo list={notice.list} props={props} more={more} />;
     case "queued":
       return <Queued count={notice.entries.length} more={more} />;
+    case "scheduled":
+      return (
+        <ScheduledRow entries={notice.entries} next={notice.next} className={ROW} more={more} />
+      );
     case "context":
       return <Context share={notice.share} props={props} more={more} />;
     case "usage":
@@ -584,13 +592,24 @@ const NoticeRow = ({ notice, props, more }: RowProps) => {
   }
 };
 
-/** A notice and, when expanded, the queued follow-ups under it. */
+/** The rows a notice folds: the queued follow-ups, or the scheduled Turns. */
+const Folded = ({ notice, props }: { notice: Notice; props: NoticeStripProps }) => {
+  if (notice.kind === "queued")
+    return <QueuedList entries={notice.entries} onUnqueue={props.onUnqueue} />;
+
+  if (notice.kind === "scheduled")
+    return (
+      <ScheduledList entries={notice.entries} onCancel={(id) => props.onCancelSchedule?.(id)} />
+    );
+
+  return null;
+};
+
+/** A notice and, when expanded, the rows it folds. */
 const Expanded = ({ notice, props }: { notice: Notice; props: NoticeStripProps }) => (
   <div className="border-hairline border-t">
     <NoticeRow notice={notice} props={props} more={null} />
-    {notice.kind === "queued" ? (
-      <QueuedList entries={notice.entries} onUnqueue={props.onUnqueue} />
-    ) : null}
+    <Folded notice={notice} props={props} />
   </div>
 );
 
@@ -601,7 +620,7 @@ export const NoticeStrip = (props: NoticeStripProps) => {
 
   if (top === undefined) return null;
 
-  const folds = rest.length > 0 || top.kind === "queued";
+  const folds = rest.length > 0 || top.kind === "queued" || top.kind === "scheduled";
 
   const more = folds ? (
     <More count={rest.length} open={open} onToggle={() => setOpen(!open)} />
@@ -616,9 +635,7 @@ export const NoticeStrip = (props: NoticeStripProps) => {
       data-testid="notice-strip"
     >
       <NoticeRow notice={top} props={props} more={more} />
-      {open && top.kind === "queued" ? (
-        <QueuedList entries={top.entries} onUnqueue={props.onUnqueue} />
-      ) : null}
+      {open ? <Folded notice={top} props={props} /> : null}
       {open ? rest.map((n) => <Expanded key={n.kind} notice={n} props={props} />) : null}
     </div>
   );

@@ -271,6 +271,16 @@ describe("startCommand", () => {
     });
   });
 
+  test.each([
+    [true, ["session.daybreak"], true],
+    [true, [], "absent"],
+    [false, ["session.daybreak"], "absent"],
+  ] as const)("Daybreak %p on a host with %p sends %p", (daybreak, capabilities, sent) => {
+    const command = startCommand({ ...base, daybreak, capabilities, newWorktree: false });
+
+    expect("daybreak" in command ? command.daybreak : "absent").toBe(sent);
+  });
+
   // RX3-1, ENG-458: a Linked Device's gate admits every StartSession the sheet can send.
   test.each(
     (["plan", "supervised", "auto-edits", "auto", "full-access"] as const).flatMap((mode) => [

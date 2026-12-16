@@ -3,6 +3,7 @@ import {
   ConstellationId,
   ConstellationSettings,
   ConstellationStreamItem,
+  DomainEvent,
   PlanOperation,
   Sequence,
   SessionId,
@@ -13,6 +14,7 @@ import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import { B, C, CID, LEAD, WS, ctx, draft, task } from "../engine/constellation.testing.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { session as fixtureSession } from "./delivery/testing.ts";
 import { subscribeConstellation } from "./streams.ts";
 import { ONE, SR1, SR2, sweepingEvents, TWO } from "./sweeps/testing.ts";
 
@@ -147,7 +149,13 @@ test("a pair's worker's stream carries its own progress and none of its sibling 
 
         yield* store.commit({
           commandId: null,
-          decide: () => Effect.succeed([...sweepingEvents()]),
+          decide: () =>
+            Effect.succeed([
+              ...[LEAD, ONE, TWO].map((id) =>
+                DomainEvent.cases.SessionCreated.make({ session: fixtureSession(id) })
+              ),
+              ...sweepingEvents(),
+            ]),
         });
         yield* progress(ONE, "w1", NOTE);
         yield* progress(TWO, "w2", "Mine");

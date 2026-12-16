@@ -18,7 +18,6 @@ import {
 import { inSentence, shortSha } from "../model/chip.ts";
 import type { HostChoice } from "../model/hosts.ts";
 import { runningFact } from "../model/run.ts";
-import type { RunCommand } from "../run.ts";
 import type { CheckoutModel } from "../useCheckout.ts";
 import { CheckGlyph, CodeGlyph, PlayGlyph } from "./glyphs.tsx";
 import { Group, HOVER, ROW, RowGlyph } from "./menuParts.tsx";
@@ -30,8 +29,10 @@ type Nav = ReturnType<typeof useShellActions>;
 interface MenuProps {
   readonly model: CheckoutModel;
   readonly pull: OpenPull;
-  /** Open at a blocker's confirmation (the chip's action asked for it). */
-  readonly asking?: boolean;
+  /** At a blocker's confirmation (`menu.ts` decides). */
+  readonly asking: boolean;
+  readonly onAsk: () => void;
+  readonly onKeep: () => void;
   readonly onDone: () => void;
 }
 
@@ -90,6 +91,7 @@ const Hosts = ({ model, pull, onDone }: MenuProps) => (
         key={choice.hostKey}
         choice={choice}
         onPick={() => {
+          // Rows are enabled only once the detail is read (`hostChoices`).
           if (model.detail === null) return;
           void checkOutOn(choice, pull, model.detail);
           onDone();
@@ -99,18 +101,12 @@ const Hosts = ({ model, pull, onDone }: MenuProps) => (
   </Group>
 );
 
-const runCaption = (command: RunCommand) => {
-  if (command.kind === "reading") return "reading package.json…";
-
-  return command.kind === "found" ? command.command : "no dev or start script";
-};
-
 const MONO = "text-text-subtle min-w-0 flex-1 truncate font-mono text-[11px] leading-4";
 
 const RunRow = ({ model, onDone }: Pick<MenuProps, "model" | "onDone">) => {
-  const { held, view, command } = model;
+  const { held, runRow } = model;
 
-  if (view.kind === "running" && held !== null) {
+  if (runRow.kind === "stop" && held !== null) {
     return (
       <button
         type="button"
@@ -125,22 +121,20 @@ const RunRow = ({ model, onDone }: Pick<MenuProps, "model" | "onDone">) => {
           <StopIcon size={12} />
         </RowGlyph>
         <span className="text-body text-text-default shrink-0">Stop</span>
-        <span className={MONO}>{runningFact(view.command, view.seconds)}</span>
+        <span className={MONO}>{runningFact(runRow.command, runRow.seconds)}</span>
       </button>
     );
   }
-
-  const ready = held !== null && (view.kind === "ready" || view.kind === "new-commits");
 
   return (
     <button
       type="button"
       data-testid="checkout-run"
-      disabled={!ready || command.kind !== "found"}
+      disabled={runRow.kind !== "run" || held === null}
       className={cn(ROW, HOVER, "disabled:opacity-(--opacity-dimmed)")}
       onClick={() => {
-        if (held === null || command.kind !== "found") return;
-        void startRunIn(held, command.command);
+        if (held === null || runRow.kind !== "run") return;
+        void startRunIn(held, runRow.command);
         onDone();
       }}
     >
@@ -148,7 +142,9 @@ const RunRow = ({ model, onDone }: Pick<MenuProps, "model" | "onDone">) => {
         <PlayGlyph />
       </RowGlyph>
       <span className="text-body text-text-default shrink-0">Run</span>
-      <span className={MONO}>{runCaption(command)}</span>
+      <span className={MONO}>
+        {runRow.kind === "unavailable" ? runRow.caption : runRow.command}
+      </span>
     </button>
   );
 };
@@ -240,7 +236,15 @@ const Footer = ({
   </div>
 );
 
-const StateSection = ({ model, pull, nav, asking, onDone }: MenuProps & { readonly nav: Nav }) => {
+const StateSection = ({
+  model,
+  pull,
+  nav,
+  asking,
+  onAsk,
+  onKeep,
+  onDone,
+}: MenuProps & { readonly nav: Nav }) => {
   const { view, held, detail } = model;
 
   if (held === null) return null;
@@ -263,7 +267,9 @@ const StateSection = ({ model, pull, nav, asking, onDone }: MenuProps & { readon
         held={held}
         pull={pull}
         nav={nav}
-        askFirst={asking === true}
+        asking={asking}
+        onAsk={onAsk}
+        onKeep={onKeep}
         onDone={onDone}
       />
     );

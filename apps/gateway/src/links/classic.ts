@@ -36,4 +36,15 @@ export class ClassicInitiator {
 
     return new RelaySession(this.tag, this.noise.rs, this.noise.hash, this.noise.tx, this.noise.rx);
   }
+
+  /** Wipes the ephemeral secret and chaining key of a handshake that did not finish. Safe to repeat. */
+  dispose(): void {
+    const { noise } = this;
+    noise.e?.secretKey.fill(0);
+    noise.chainingKey?.fill(0);
+    noise.key?.fill(0);
+    noise.e = null;
+    noise.chainingKey = null;
+    noise.key = null;
+  }
 }

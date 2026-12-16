@@ -111,6 +111,7 @@ const MARKS = {
   counted: "bg-text-strong",
   "not-counted": "border border-text-subtle",
   dismissed: "bg-text-subtle",
+  reopened: "border border-text-subtle",
 } as const;
 
 /** Fixed's callout, then every entry oldest first. */
@@ -155,7 +156,7 @@ export const HistorySection = ({
                   <Age at={entry.at} />
                 </div>
                 {entry.detail === "" ? null : (
-                  <span className="text-caption text-text-subtle truncate">{entry.detail}</span>
+                  <span className="text-caption text-text-subtle break-words">{entry.detail}</span>
                 )}
               </div>
             </li>

@@ -4,7 +4,7 @@
  */
 import { Schema } from "effect";
 import { StatusBar } from "expo-status-bar";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform, Settings, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -25,6 +25,7 @@ import { LinkGallery, linkGalleryOn } from "./link/Gallery.tsx";
 import { LinkScreen } from "./link/LinkScreen.tsx";
 import { useLiveActivity } from "./live/useLiveActivity.ts";
 import { usePush, usePushLinks } from "./push/usePush.ts";
+import { GateView, stepGate, useGate } from "./relay/linkGate.ts";
 import { RelayProvider, useRelay } from "./relay/RelayProvider.tsx";
 import { AccountsProvider } from "./accounts/index.ts";
 import { runSelfCheck } from "./runtime/selfCheck.ts";
@@ -47,34 +48,40 @@ const LinkFirst = ({ children }: { readonly children: ReactNode }) => {
   const styles = useStyles();
   const relay = useRelay();
   const shared = useShared();
-  const [first] = relay.hosts;
-  // A Teammate signed in to a Polaris account has somewhere to go without a Host of their own.
+  const gate = useGate();
+  const loaded = relay.loaded && shared.loaded;
   const sharing = shared.accounts.length > 0 || shared.accepted.length > 0;
-  const mustLink = !__DEV__ && relay.loaded && shared.loaded && first === undefined && !sharing;
-  const [pairing, setPairing] = useState(false);
+  const mustLink = !__DEV__ && relay.hosts.length === 0 && !sharing;
 
   useEffect(() => {
-    if (mustLink) setPairing(true);
-  }, [mustLink]);
+    if (stepGate({ type: "stores", loaded, mustLink })) openRoute({ screen: "tabs" });
+  }, [loaded, mustLink]);
 
-  // The screen stays through "Linked this iPhone" and moves on by itself. The stack stays mounted
-  // under it, the same tree either way: its sheet is presented by the router.
-  const gated = mustLink || pairing;
+  // The router stays mounted to present the link screen's sheet, even over the Duo monitor.
+  const gated = !GateView.$is("App")(gate);
 
   return (
     <View style={styles.fill}>
       <View
         style={styles.fill}
+        pointerEvents={gated ? "none" : "auto"}
         importantForAccessibility={gated ? "no-hide-descendants" : "auto"}
         accessibilityElementsHidden={gated}
       >
         {children}
       </View>
-      {gated ? (
-        <View style={StyleSheet.absoluteFill}>
-          <LinkScreen onLinked={() => setPairing(false)} />
-        </View>
-      ) : null}
+      {GateView.$match(gate, {
+        Loading: () => <View style={[StyleSheet.absoluteFill, styles.fill]} />,
+        Link: ({ cancellable }) => (
+          <View style={[StyleSheet.absoluteFill, styles.fill]}>
+            <LinkScreen
+              onLinked={() => stepGate({ type: "linked" })}
+              onCancel={cancellable ? () => stepGate({ type: "cancel" }) : undefined}
+            />
+          </View>
+        ),
+        App: () => null,
+      })}
     </View>
   );
 };
@@ -170,9 +177,9 @@ const Shell = ({ children }: { readonly children: ReactNode }) => {
   return (
     <InboxProvider>
       <View style={styles.fill}>
-        <DuoShell>
-          <LinkFirst>{children}</LinkFirst>
-        </DuoShell>
+        <LinkFirst>
+          <DuoShell>{children}</DuoShell>
+        </LinkFirst>
         {__DEV__ ? <SheetDemo /> : null}
         {__DEV__ ? <AcceptDemo /> : null}
       </View>

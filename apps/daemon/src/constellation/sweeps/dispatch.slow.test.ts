@@ -59,7 +59,7 @@ const test = posixTest("worker worktrees are made with POSIX paths here");
 
 const SR = TaskId.make("SR");
 
-const CODEX = { harness: "codex", model: "daybreak-blue" };
+const CODEX = { harness: "codex", model: "gpt-6-sol", daybreak: true };
 
 const CLAUDE = { harness: "claude", model: "claude-mythos-5-2" };
 
@@ -278,7 +278,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
                     brief: "Look hardest at tenant isolation.",
                     sweep: TaskSweep.cases.Paired.make({
                       scope: "apps/api",
-                      pairs: [CODEX, CLAUDE],
+                      pairs: [{ harness: "codex", model: "daybreak-blue" }, CLAUDE],
                     }),
                   }),
                 }),
@@ -343,12 +343,21 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           });
 
           expect(ran).toEqual([
-            { task: "SR-1", ...CODEX },
+            { task: "SR-1", harness: CODEX.harness, model: CODEX.model },
             { task: "SR-2", ...CLAUDE },
           ]);
           expect(new Set(attempts.map((a) => a.worktree)).size).toBe(2);
           expect(new Set(attempts.map((a) => a.branch)).size).toBe(2);
           expect(codex.sessions[0]!.options.model).toBe(CODEX.model);
+
+          const created = yield* store.readEvents({
+            sessionId: attempts[0]!.sessionId,
+            eventTypes: ["SessionCreated"],
+            after: 0,
+            upTo: model.sequence,
+          });
+
+          expect(created[0]?.event).toMatchObject({ session: CODEX });
 
           const prompt = claude.sessions[0]!.turns[0]!.prompt;
 
@@ -381,7 +390,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(listed).not.toContain("SQL injection");
           expect(listed).toContain("Sweeps, newest first (1):");
           expect(listed).not.toContain("S-2");
-          expect(listed).not.toContain("daybreak-blue");
+          expect(listed).not.toContain("gpt-6-sol");
 
           for (const hidden of [{ id: "V-1" }, { id: "V-2" }, { sweep: "S-2" }])
             expect(yield* refused(claude, "vulnerabilities", hidden)).toContain("E-UNKNOWN");
@@ -424,7 +433,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             const status = yield* tool(claude, "status", { json });
 
             expect(status).toContain(
-              'SR-1 · "Security review · codex daybreak-blue" · task · working'
+              'SR-1 · "Security review · codex gpt-6-sol · Daybreak" · task · working'
             );
             expect(status).toContain("its work is held from you until SR settles");
             expect(status).toContain("Agreement: held from SR's pairs until it settles.");
@@ -439,7 +448,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             "E-SWEEP-INDEPENDENT"
           );
           expect(
-            yield* tool(claude, "search_history", { query: "daybreak-blue", scope: "host" })
+            yield* tool(claude, "search_history", { query: "gpt-6-sol", scope: "host" })
           ).toContain("No matches");
           expect(
             yield* tool(claude, "search_history", { query: "claude-mythos-5-2", scope: "host" })
@@ -494,7 +503,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(settled.summary).toContain("Found by both (1): V-2");
           expect(settled.summary).toContain("Found by one (1): V-3");
           expect(settled.summary).toContain(
-            'Severity disagreements (1): V-2 (codex "daybreak-blue": high, claude "claude-mythos-5-2": critical)'
+            'Severity disagreements (1): V-2 (codex "gpt-6-sol" · Daybreak: high, claude "claude-mythos-5-2": critical)'
           );
         })
       ).pipe(Effect.provide(layerAt(root, [codex, claude])))

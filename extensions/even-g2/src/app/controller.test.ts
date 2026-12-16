@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import type { HostView, PolarisClient } from "@polaris/sdk";
+import { CommandId } from "@polaris/protocol";
+import { CommandRejected, type HostView, HostUnreachable, type PolarisClient } from "@polaris/sdk";
 import { fakeGlasses } from "../glasses/fake.testing.ts";
 import { entry, host, session } from "../model/fixtures.testing.ts";
 import { startApp } from "./controller.ts";
@@ -163,5 +164,377 @@ test("a tap cannot send a finished transcript until Send is actually on the glas
   glasses.send({ kind: "click", index: 0 });
   await tick();
   expect(sent).toEqual(["run the tests"]);
+  await app.close();
+});
+
+test("a reconnect on the review screen keeps the transcript, and Send uses the new client", async () => {
+  const glasses = fakeGlasses();
+  const sent: Array<string> = [];
+  let clients = 0;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => {
+      const mine = ++clients;
+
+      return {
+        ...client(views, async () => {}),
+        transcribe: async function* () {
+          yield { finalText: "run the tests", interimText: "", finished: true };
+        },
+        sendTurn: async (_host, _session, text) => {
+          sent.push(`${mine}:${text}`);
+        },
+      };
+    },
+  });
+
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
+  await app.reconnect();
+  await tick();
+  expect(app.state().screen).toMatchObject({
+    kind: "voice",
+    voice: { phase: "review", finalText: "run the tests" },
+  });
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(sent).toEqual(["2:run the tests"]);
+  await app.close();
+});
+
+test("Send while a reconnect has no client keeps the transcript, and Send after it delivers", async () => {
+  const glasses = fakeGlasses();
+  const sent: Array<string> = [];
+  let clients = 0;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => {
+      const mine = ++clients;
+
+      return {
+        ...client(views, async () => {}),
+        transcribe: async function* () {
+          yield { finalText: "run the tests", interimText: "", finished: true };
+        },
+        sendTurn: async (_host, _session, text) => {
+          sent.push(`${mine}:${text}`);
+        },
+      };
+    },
+  });
+
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  await app.settled();
+  const reconnecting = app.reconnect();
+  glasses.send({ kind: "click", index: 0 });
+  await reconnecting;
+  await tick();
+  expect(sent).toEqual([]);
+  expect(app.state()).toMatchObject({
+    screen: { kind: "voice", voice: { phase: "review", finalText: "run the tests" } },
+    notice: "Reconnecting. Send again in a moment.",
+  });
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(sent).toEqual(["2:run the tests"]);
+  await app.close();
+});
+
+test("a failed Send returns to its review with the reason, so it can be sent again", async () => {
+  const glasses = fakeGlasses();
+  const sent: Array<string> = [];
+  let fail = true;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => ({
+      ...client(views, async () => {}),
+      transcribe: async function* () {
+        yield { finalText: "run the tests", interimText: "", finished: true };
+      },
+      sendTurn: async (_host, _session, text) => {
+        if (fail) throw new Error("socket closed");
+        sent.push(text);
+      },
+    }),
+  });
+
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(app.state().screen).toMatchObject({
+    kind: "voice",
+    voice: { phase: "review", finalText: "run the tests" },
+  });
+  expect(app.state().notice).not.toBeNull();
+  fail = false;
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(sent).toEqual(["run the tests"]);
+  expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
+  await app.close();
+});
+
+/** A Host that applies each commandId once, as the Daemon does; no id is a fresh command. */
+const dedupingHost = () => {
+  const applied = new Map<string, string>();
+  const turns: Array<string> = [];
+
+  const apply = (text: string, commandId: string | undefined) => {
+    if (commandId !== undefined && applied.has(commandId)) return;
+
+    if (commandId !== undefined) applied.set(commandId, text);
+    turns.push(text);
+  };
+
+  return { apply, turns };
+};
+
+const reviewTranscript = async (
+  app: ReturnType<typeof startApp>,
+  glasses: ReturnType<typeof fakeGlasses>
+) => {
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  await app.settled();
+};
+
+test("a Send whose reply is lost after the Host commits it is resent with its id, not sent twice", async () => {
+  const glasses = fakeGlasses();
+  const hostSide = dedupingHost();
+  let loseReply = true;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => ({
+      ...client(views, async () => {}),
+      transcribe: async function* () {
+        yield { finalText: "run the tests", interimText: "", finished: true };
+      },
+      sendTurn: async (_host, _session, text, options) => {
+        hostSide.apply(text, options?.commandId);
+
+        if (loseReply) throw new HostUnreachable({ hostId: "h", detail: "socket closed" });
+      },
+    }),
+  });
+
+  await reviewTranscript(app, glasses);
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
+  loseReply = false;
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(hostSide.turns).toEqual(["run the tests"]);
+  expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
+  await app.close();
+});
+
+test("a Send the Host refused is resent as a new command, so the refusal isn't replayed", async () => {
+  const glasses = fakeGlasses();
+  const ids: Array<string | undefined> = [];
+  let refuse = true;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => ({
+      ...client(views, async () => {}),
+      transcribe: async function* () {
+        yield { finalText: "run the tests", interimText: "", finished: true };
+      },
+      sendTurn: async (_host, _session, _text, options) => {
+        ids.push(options?.commandId);
+
+        if (refuse)
+          throw new CommandRejected({
+            commandId: CommandId.make(options?.commandId ?? "none"),
+            reason: "The session is busy",
+          });
+      },
+    }),
+  });
+
+  await reviewTranscript(app, glasses);
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(app.state().notice).toBe("The session is busy");
+  refuse = false;
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+  await app.close();
+});
+
+/** Glasses and an app whose Sends wait on `replies`, against a Host that dedupes commandIds. */
+const deferredSends = (said: ReadonlyArray<string> = ["run the tests"]) => {
+  const glasses = fakeGlasses();
+  const hostSide = dedupingHost();
+  const replies: Array<{ reply: PromiseWithResolvers<void>; apply: () => void }> = [];
+  let recordings = 0;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => ({
+      ...client(views, async () => {}),
+      transcribe: async function* () {
+        const text = said[Math.min(recordings++, said.length - 1)] ?? "";
+        yield { finalText: text, interimText: "", finished: true };
+      },
+      sendTurn: (_host, _session, text, options) => {
+        const reply = Promise.withResolvers<void>();
+        replies.push({ reply, apply: () => hostSide.apply(text, options?.commandId) });
+
+        return reply.promise;
+      },
+    }),
+  });
+
+  /** The Host commits the Send and answers it. */
+  const ok = async (index: number) => {
+    replies[index]?.apply();
+    replies[index]?.reply.resolve();
+    await tick();
+  };
+
+  /** The Host commits the Send and its reply is lost. */
+  const lose = async (index: number) => {
+    replies[index]?.apply();
+    replies[index]?.reply.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
+    await tick();
+  };
+
+  /** The Host refuses the Send without applying it. */
+  const refuse = async (index: number) => {
+    replies[index]?.reply.reject(
+      new CommandRejected({ commandId: CommandId.make("any"), reason: "The session is busy" })
+    );
+    await tick();
+  };
+
+  const record = async () => {
+    glasses.send({ kind: "long-press" });
+    await tick();
+    await app.settled();
+  };
+
+  const send = async () => {
+    glasses.send({ kind: "click", index: 0 });
+    await tick();
+    await app.settled();
+  };
+
+  return { app, glasses, hostSide, ok, lose, refuse, record, send };
+};
+
+test("the same words recorded again after leaving a failed Send's review are a new Turn", async () => {
+  const { app, glasses, hostSide, ok, lose, record, send } = deferredSends();
+
+  await reviewTranscript(app, glasses);
+  await send();
+  await lose(0);
+  glasses.send({ kind: "double-click" });
+  await app.settled();
+  await record();
+  await send();
+  await ok(1);
+  expect(hostSide.turns).toEqual(["run the tests", "run the tests"]);
+  await app.close();
+});
+
+test("a Send that fails while a newer review is on screen doesn't lend that review its id", async () => {
+  const { app, glasses, hostSide, ok, lose, record, send } = deferredSends();
+
+  await reviewTranscript(app, glasses);
+  await send();
+  await record();
+  await lose(0);
+  expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
+  await send();
+  await ok(1);
+  expect(hostSide.turns).toEqual(["run the tests", "run the tests"]);
+  await app.close();
+});
+
+const reviewOf = (text: string) => ({ kind: "voice", voice: { phase: "review", finalText: text } });
+
+test("a newer Send refused after an older one was lost shows the newer review, then the older", async () => {
+  const { app, glasses, hostSide, ok, lose, refuse, record, send } = deferredSends([
+    "older",
+    "newer",
+  ]);
+
+  await reviewTranscript(app, glasses);
+  await send();
+  await record();
+  await send();
+  await lose(0);
+  await refuse(1);
+  expect(app.state()).toMatchObject({ screen: reviewOf("newer"), notice: "The session is busy" });
+  await send();
+  await ok(2);
+  // The older words return once nothing newer is pending, and resend under their own id.
+  expect(app.state().screen).toMatchObject(reviewOf("older"));
+  await send();
+  await ok(3);
+  expect(hostSide.turns).toEqual(["older", "newer"]);
+  expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
+  await app.close();
+});
+
+test("an older Send refused after a newer one was lost leaves the newer review, then returns", async () => {
+  const { app, glasses, hostSide, ok, lose, refuse, record, send } = deferredSends([
+    "older",
+    "newer",
+  ]);
+
+  await reviewTranscript(app, glasses);
+  await send();
+  await record();
+  await send();
+  await lose(1);
+  await refuse(0);
+  expect(app.state().screen).toMatchObject(reviewOf("newer"));
+  expect(app.state().notice).not.toBe("The session is busy");
+  await send();
+  await ok(2);
+  expect(app.state()).toMatchObject({ screen: reviewOf("older"), notice: "The session is busy" });
+  await send();
+  await ok(3);
+  expect(hostSide.turns).toEqual(["newer", "older"]);
   await app.close();
 });

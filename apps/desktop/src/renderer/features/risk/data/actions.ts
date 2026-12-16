@@ -86,6 +86,8 @@ export const askReviewer = async (
   findingId: RiskFindingId | null,
   question: string
 ) => {
+  // A second Enter or click before the first ask is on its way: it is the same ask.
+  if ((askStore.getState()[summaryId] ?? EMPTY).some((a) => a.state.kind === "sending")) return;
   const base = { id: crypto.randomUUID(), question: question.trim(), findingId };
 
   putAsk(summaryId, { ...base, state: { kind: "sending" } });

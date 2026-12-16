@@ -10,19 +10,15 @@ import {
   SessionId,
   TurnId,
 } from "@polaris/protocol";
+import { feedValue } from "@polaris/view-state";
 import { Effect, Stream } from "effect";
 import { blockedB3, digestOf, settledC3 } from "../thread/digests.testing.ts";
 import { constellationView } from "./model.ts";
 import { paperConstellation } from "./output/paper.testing.ts";
-import {
-  type ConstellationFeed,
-  EMPTY,
-  feedFor,
-  follow,
-  lost,
-  published,
-  sourceKey,
-} from "./useConstellation.ts";
+import { constellationShownOf, type Followed, lastFollowed, watchFor } from "./feed.ts";
+import { initialFeed } from "./feed/index.ts";
+import { follow, watchStore } from "./follow.ts";
+import { observeFeed } from "./follow.testing.ts";
 
 const source = paperConstellation(Date.parse("2026-12-15T12:00:00Z"));
 
@@ -77,25 +73,30 @@ const pausedClient = () => {
 
 test("a status read that lands after the source changed never publishes", async () => {
   const { client, asked, release } = pausedClient();
-  const published: Array<ConstellationFeed> = [];
-  const close = follow(client, ConstellationId.make("old"), (feed) => published.push(feed));
+  const published: Array<Followed> = [];
+  const close = observeFeed(client, ConstellationId.make("old"), (feed) => published.push(feed));
 
   await asked;
   close();
   release();
   await Bun.sleep(20);
 
-  expect(published.map((f) => f.kind)).toEqual(["live"]);
+  expect(published.map((f) => f.source)).toEqual([source]);
 });
 
 test("a feed from another Host or Constellation reads as connecting; an idle row keeps its last", () => {
-  const failed: ConstellationFeed = { kind: "failed", message: "gone" };
-  const scoped = published(sourceKey("A", "c1"), 1, failed);
+  const store = watchStore("c1");
+  const ask = store.open({ hostId: "A", constellationId: "c1", epoch: 1 });
+  const value = { source, lead: null, ledger: initialFeed.ledger, asOf: null };
+  store.step(ask, (f) => feedValue(f, value));
 
-  expect(feedFor(scoped, sourceKey("A", "c1"), 1)).toBe(failed);
-  expect(feedFor(scoped, sourceKey("B", "c1"), 1)).toEqual({ kind: "connecting" });
-  expect(feedFor(scoped, sourceKey("A", "c2"), 1)).toEqual({ kind: "connecting" });
-  expect(feedFor(scoped, null, 1)).toBe(failed);
+  const shown = (host: string | undefined, id: string) =>
+    lastFollowed(watchFor(store.get(), host, id), id);
+
+  expect(shown("A", "c1")).toBe(value);
+  expect(shown("B", "c1")).toBeNull();
+  expect(shown("A", "c2")).toBeNull();
+  expect(shown(undefined, "c1")).toBe(value);
 });
 
 /** Each connection's stream: a Snapshot once `send` is called, else nothing yet. */
@@ -120,28 +121,27 @@ const connection = () => {
 };
 
 test("after a reconnect the last feed reads 'as of' the drop until the new Snapshot", async () => {
-  const key = sourceKey("A", "c1");
-  const id = ConstellationId.make("c1");
-  let scoped = EMPTY;
-  const at = (epoch: number) => feedFor(scoped, key, epoch);
-
+  const store = watchStore("c1");
+  const start = (epoch: number) => store.open({ hostId: "A", constellationId: "c1", epoch });
+  const current = () => constellationShownOf(store.get(), store.get().ask.input, "connected");
   const first = connection();
-  const closeFirst = follow(first.client, id, (feed) => (scoped = published(key, 1, feed)));
+  const ask = start(1);
+  const closeFirst = follow(first.client, ask, store.step);
   first.send();
   await Bun.sleep(10);
-  expect(at(1)).toMatchObject({ kind: "live", asOf: null });
+  expect(current()).toMatchObject({ followed: { asOf: null }, stale: null });
 
-  // The connection drops at 11:42; the Host is back on epoch 2, its Snapshot not yet in.
+  // The Host is back on epoch 2, its Snapshot not yet in.
   closeFirst();
-  scoped = lost(scoped, key, 1, "11:42");
+  store.lost(ask, "11:42");
   const second = connection();
-  const closeSecond = follow(second.client, id, (feed) => (scoped = published(key, 2, feed)));
+  const closeSecond = follow(second.client, start(2), store.step);
   await Bun.sleep(10);
-  expect(at(2)).toMatchObject({ kind: "live", asOf: "11:42" });
+  expect(current()).toMatchObject({ followed: { asOf: "11:42" }, stale: "As of 11:42" });
 
   second.send();
   await Bun.sleep(10);
-  expect(at(2)).toMatchObject({ kind: "live", asOf: null });
+  expect(current()).toMatchObject({ followed: { asOf: null }, stale: null });
   closeSecond();
 });
 
@@ -194,10 +194,10 @@ const until = async (done: () => boolean) => {
   for (let n = 0; n < 400 && !done(); n++) await Bun.sleep(5);
 };
 
-const lastLive = (published: ReadonlyArray<ConstellationFeed>) => {
-  const last = published.findLast((f) => f.kind === "live");
+const lastLive = (published: ReadonlyArray<Followed>) => {
+  const last = published.at(-1);
 
-  if (last?.kind !== "live") throw new Error("nothing live was published");
+  if (last === undefined) throw new Error("nothing live was published");
 
   return last;
 };
@@ -205,7 +205,7 @@ const lastLive = (published: ReadonlyArray<ConstellationFeed>) => {
 test("the Snapshot's digests outlive the status read, and LeadNotified adds one with its items", async () => {
   const graph = { constellationId: ConstellationId.make("paper"), revision: Revision.make(11) };
 
-  const published: Array<ConstellationFeed> = [];
+  const published: Array<Followed> = [];
   let beforeStatus: number | null = null;
 
   const client = streamingClient(
@@ -233,7 +233,7 @@ test("the Snapshot's digests outlive the status read, and LeadNotified adds one 
     }
   );
 
-  const close = follow(client, ConstellationId.make("paper"), (feed) => published.push(feed));
+  const close = observeFeed(client, ConstellationId.make("paper"), (feed) => published.push(feed));
   // The debounced status read publishes its graph last; the digests must survive it.
   await until(() => beforeStatus !== null && published.length > beforeStatus);
   close();
@@ -255,7 +255,7 @@ for (const delayed of ["status", "Lead"]) {
 
     const release = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
-    const feeds: Array<ConstellationFeed> = [];
+    const feeds: Array<Followed> = [];
 
     const change = event(
       2,
@@ -313,7 +313,7 @@ for (const delayed of ["status", "Lead"]) {
     // SAFETY: follow calls only these three methods.
     const client = methods as DaemonClient;
 
-    const close = follow(client, source.constellation.id, (feed) => feeds.push(feed));
+    const close = observeFeed(client, source.constellation.id, (feed) => feeds.push(feed));
 
     const handed = () =>
       constellationView(lastLive(feeds).source, 0).tasks.find((t) => t.id === "B3")?.handed;

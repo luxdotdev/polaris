@@ -308,7 +308,7 @@ const RestingComposer = ({
         onFocus={onFocus}
         placeholder={props.placeholder ?? placeholderFor(props.mode)}
         placeholderTextColor={colours.textSubtle}
-        editable={props.mode.kind !== "blocked"}
+        editable={send.editable}
         accessibilityLabel="Message"
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       />
@@ -371,10 +371,8 @@ const ComposerLayout = ({
   });
 
   const { stop } = control;
-  const empty = text.trim() === "" || props.attaching === true || props.canSend === false;
   const fieldId = usePastedImages(attach, !blocked);
   const moons = moonsOf(props.subagents ?? []);
-  const queue = mode.kind === "steer" && !empty;
 
   const [fit, measure] = useRowFit({
     running: moons.running,
@@ -418,7 +416,7 @@ const ComposerLayout = ({
           subagents={props.subagents ?? []}
           workingSince={workingSince}
           asOf={props.asOf ?? null}
-          onQueue={queue ? props.onQueue : null}
+          onQueue={control.queue ? props.onQueue : null}
         />
       )}
       {props.head}
@@ -431,7 +429,7 @@ const ComposerLayout = ({
           onChangeText={props.onChange}
           placeholder={props.placeholder ?? placeholderFor(mode)}
           placeholderTextColor={colours.textSubtle}
-          editable={!blocked}
+          editable={control.editable}
           autoFocus={props.autoFocus === true || focused}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}

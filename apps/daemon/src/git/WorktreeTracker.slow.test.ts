@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync, watch } from "node:fs";
 import { join } from "node:path";
-import { Effect, Fiber, Stream } from "effect";
+import { Effect, Exit, Fiber, Stream } from "effect";
 import { type WorktreeInfo, WorktreeTracker } from "../services.ts";
 import { gitText, runGitRaw } from "./git.ts";
 import { commitAll, makeRepo, removeTempDir, tempDir, write } from "./testing.ts";
@@ -84,6 +84,24 @@ describe("WorktreeTracker", () => {
     );
     expect(existsSync(path)).toBe(false);
     expect(await branchExists(root, "feature")).toBe(true);
+  });
+
+  test("create reads a base ref shaped like an option as a ref, never as an option (V-335)", async () => {
+    const root = await makeRepo();
+    const outside = tempDir("polaris-wt-");
+    cleanup.push(root, outside);
+    const path = join(outside, "project-wt", "locked");
+
+    const created = await run(
+      withTracker((t) =>
+        t.create({ repoPath: root, path, branch: "locked", baseRef: "--lock" }).pipe(Effect.exit)
+      )
+    );
+
+    expect(Exit.isFailure(created)).toBe(true);
+    const list = await run(withTracker((t) => t.list(root)));
+    expect(list.filter((w) => w.lockReason !== undefined)).toEqual([]);
+    expect(list.map((w) => w.branch)).toEqual(["main"]);
   });
 
   test("create never runs a husky-style post-checkout hook from the checked-out commit", async () => {

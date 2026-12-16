@@ -12,6 +12,7 @@ import { ServiceError } from "../services.ts";
 import { grantActionDescription } from "./grantAction.ts";
 import { workingTurn } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { loadPairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import {
   inStarterChain,
   startLimitRefusal,
@@ -54,6 +55,13 @@ export class SessionGrants extends Context.Service<
         if (!model.sessions.has(sessionId))
           return yield* new NotFound({ what: "session", id: sessionId });
 
+        const confined =
+          input.rpc === "dispatch" && input.command !== undefined
+            ? pairConfinementRefusal(model, sessionId, input.command, yield* loadPairConfinement)
+            : null;
+
+        if (confined !== null) return yield* confined;
+
         if (sessionActionAllowed(model, sessionId, input)) return;
         const needed = sessionActionGrant(input);
         const what = input.rpc === "dispatch" ? `dispatch:${input.command?._tag ?? ""}` : input.rpc;
@@ -61,7 +69,12 @@ export class SessionGrants extends Context.Service<
 
         if (refusal !== null) return yield* denied(what, refusal);
 
-        if (needed !== "start" && needed !== "turn" && needed !== "settings")
+        if (
+          needed !== "start" &&
+          needed !== "turn" &&
+          needed !== "settings" &&
+          needed !== "schedule"
+        )
           return yield* denied(
             what,
             "Only the user can perform this action; session Grants cannot allow it."
@@ -93,9 +106,10 @@ export class SessionGrants extends Context.Service<
               title: `Allow this session to ${Match.value(needed).pipe(
                 Match.when("settings", () => "change settings"),
                 Match.when("start", () => "start a session"),
+                Match.when("schedule", () => "make or change a schedule"),
                 Match.orElse(() => "send or stop a turn")
               )}?`,
-              detail: grantActionDescription(model, input),
+              detail: input.detail ?? grantActionDescription(model, input),
               options: [],
               questions: [],
               openedAt: yield* rt.now,

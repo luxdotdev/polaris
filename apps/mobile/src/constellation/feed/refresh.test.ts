@@ -19,7 +19,8 @@ import { snapshot as sessionSnapshot } from "../../thread/daemon.testing.ts";
 import { blockedB3 } from "../../thread/digests.testing.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
 import { paperConstellation } from "../output/paper.testing.ts";
-import { type ConstellationFeed, follow } from "../useConstellation.ts";
+import type { Followed } from "../feed.ts";
+import { observeFeed } from "../follow.testing.ts";
 
 const now = Date.parse("2026-12-15T12:00:00Z");
 
@@ -83,7 +84,7 @@ const remote = (session = (id: SessionId) => Stream.make(sessionSnapshot([], { i
   const send = (item: ConstellationStreamItem) => Queue.offerUnsafe(stream, item);
   const reads: Array<(source: ConstellationSource) => void> = [];
   const failures: Array<() => void> = [];
-  const feeds: Array<Extract<ConstellationFeed, { kind: "live" }>> = [];
+  const feeds: Array<Followed> = [];
 
   const status = () =>
     Effect.tryPromise({
@@ -120,9 +121,7 @@ const remote = (session = (id: SessionId) => Stream.make(sessionSnapshot([], { i
   // SAFETY: follow uses just the Stream and Effect forms of these three RPCs.
   const client = methods as DaemonClient;
 
-  const close = follow(client, original.constellation.id, (feed) => {
-    if (feed.kind === "live") feeds.push(feed);
-  });
+  const close = observeFeed(client, original.constellation.id, (feed) => feeds.push(feed));
 
   send(snapshot(original));
 

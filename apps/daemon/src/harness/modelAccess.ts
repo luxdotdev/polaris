@@ -6,11 +6,7 @@
 import { type ModelGate, type ModelId, modelAccessDenied } from "@polaris/protocol";
 import { HarnessError } from "./HarnessDriver.ts";
 
-/** Codex's Daybreak Blue: the one Model a Turn requests the `daybreakBlue` program for. */
-export const DAYBREAK_BLUE = "gpt-daybreak-blue-latest";
-
 const SECURITY_MODELS: ReadonlySet<string> = new Set([
-  DAYBREAK_BLUE,
   "claude-mythos-5-2",
   "claude-mythos-5-1",
   "claude-opus-5-5",
@@ -31,8 +27,6 @@ export const isSecurityModel = (id: ModelId): boolean => SECURITY_MODELS.has(bas
 export const gateOf = (id: ModelId | null): ModelGate | null => {
   if (id === null) return null;
   const base = baseId(id);
-
-  if (base === DAYBREAK_BLUE) return "daybreak";
 
   if (base === "mythos" || base.startsWith("claude-mythos-")) return "mythos";
 

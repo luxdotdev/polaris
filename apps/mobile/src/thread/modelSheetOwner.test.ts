@@ -137,6 +137,7 @@ const context: ModelSheetContext = {
   hostId: "h-1",
   // SAFETY: the composer reads only whether there is a connection; useModelSheet is mocked.
   connection: {} as HostConnection,
+  epoch: 1,
   capabilities: [],
   session: session(),
   turnInFlight: false,

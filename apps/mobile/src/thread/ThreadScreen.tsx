@@ -4,7 +4,7 @@
  * paged in on scrolling up, the inline Critical finding, suggested chips and the composer; no
  * horizon. Data comes from the Host's shared connection.
  */
-import type { RiskFinding, SessionId, Turn } from "@polaris/protocol";
+import type { SessionId, Turn } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import {
   type RefObject,
@@ -20,7 +20,6 @@ import {
   FlatList,
   KeyboardAvoidingView,
   type LayoutChangeEvent,
-  Pressable,
   Text,
   View,
 } from "react-native";
@@ -37,7 +36,7 @@ import { useHost, useLiveHost } from "../runtime/hosts.tsx";
 import { useThreadAside } from "../aside/index.ts";
 import { useThreadState, useWorkspace } from "./useThread.ts";
 import { useUnfoldWatch } from "./useUnfoldWatch.ts";
-import { composerMode } from "./composer.ts";
+import { type ComposerMode, composerMode } from "./composer.ts";
 import { Composer, Suggestions } from "./Composer.tsx";
 import { openThread, type ThreadController } from "./controller.ts";
 import { latestSecretOutcome } from "./fold.ts";
@@ -54,7 +53,8 @@ import {
   chromeArrangement,
   type PaneSize,
 } from "./chrome/visibility.ts";
-import { Diamond, Row, type RowSession, type ThreadFocus } from "./Row.tsx";
+import { Row, type RowSession, type ThreadFocus } from "./Row.tsx";
+import { Latest, OlderNote } from "./TranscriptEnds.tsx";
 import {
   clockOf,
   type HeaderLine,
@@ -71,6 +71,7 @@ import {
   suggestions,
 } from "./suggestions.ts";
 import { threadKey, threads } from "./threads.ts";
+import { ThreadLine, ThreadView } from "./threadView.ts";
 import { useThreadConnection } from "./useThreadConnection.ts";
 import * as Shared from "../shared/ThreadParts.tsx";
 import { useSharedThread } from "../shared/useSharedThread.ts";
@@ -171,28 +172,6 @@ const useController = (connection: HostConnection | null, sessionId: SessionId):
   const lostAt = useLostAt(live !== null);
 
   return { controller, live: live !== null, lostAt };
-};
-
-const FindingRow = ({
-  finding,
-  onPress,
-}: {
-  readonly finding: RiskFinding;
-  readonly onPress?: (() => void) | undefined;
-}) => {
-  const styles = useStyles();
-
-  return (
-    <Pressable style={styles.finding} disabled={onPress === undefined} onPress={onPress}>
-      <Diamond />
-      <Text style={styles.findingTitle} numberOfLines={2}>
-        {finding.title}
-      </Text>
-      <Text style={styles.findingWhere} numberOfLines={1}>
-        {finding.path.slice(finding.path.lastIndexOf("/") + 1)}:{finding.lines.start}
-      </Text>
-    </Pressable>
-  );
 };
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 50, minimumViewTime: 250 };
@@ -380,11 +359,7 @@ export const ThreadScreen = ({
     }
   );
 
-  const { label, line, openingText } = useThreadConnection(
-    connection,
-    state === null || fold === null,
-    state?.failure
-  );
+  const { label, line, openingText, view } = useThreadConnection(connection, fold, state?.failure);
 
   const away = line !== null;
   const asOf = away ? lostAt : null;
@@ -403,20 +378,28 @@ export const ThreadScreen = ({
     return () => listener.remove();
   }, []);
 
-  if (connection === null)
-    return <Missing onBack={onBack} text="This host isn't linked to this iPhone" />;
+  if (connection === null || state === null || !ThreadView.$is("Thread")(view))
+    return (
+      <Missing
+        text={openingText}
+        onRetry={label === null ? undefined : connection?.retryNow}
+        onBack={onBack}
+      />
+    );
 
-  if (state === null || fold === null) return <Missing onBack={onBack} text={openingText} />;
+  const thread = view.fold;
+  const { session } = thread;
+  const last = thread.turns.at(-1)?.turn ?? null;
 
-  const { session } = fold;
-  const last = fold.turns.at(-1)?.turn ?? null;
-
-  const mode = composerMode({
-    state: session.state,
-    lastTurn: last?.status ?? null,
-    pendingApprovals: fold.pendingApprovals,
-    canSteer: controller?.canSteer ?? false,
-  });
+  const mode: ComposerMode =
+    view.blocked === null
+      ? composerMode({
+          state: session.state,
+          lastTurn: last?.status ?? null,
+          pendingApprovals: thread.pendingApprovals,
+          canSteer: controller?.canSteer ?? false,
+        })
+      : { kind: "blocked", reason: view.blocked };
 
   const chips = suggestions({
     state: session.state,
@@ -431,7 +414,7 @@ export const ThreadScreen = ({
 
   const more = moreMenu(
     shared.viewer.kind === "owner",
-    canReview(fold.turns.map(({ turn }) => turn.status)),
+    canReview(thread.turns.map(({ turn }) => turn.status)),
     openReview,
     () => setSharingOpen(true)
   );
@@ -520,7 +503,7 @@ export const ThreadScreen = ({
             celestial={{
               body: sessionCelestial(session.celestial),
               harness: session.harness,
-              working: !away && (session.state === "working" || session.state === "starting"),
+              working: view.working,
             }}
             criticals={criticals.length}
             onBack={onBack}
@@ -548,14 +531,23 @@ export const ThreadScreen = ({
               : { minHeight: composerSlot.minHeight, justifyContent: "flex-end" },
           ]}
         >
-          {line === null ? null : <AwayLine label={line} onRetry={connection.retryNow} />}
+          {ThreadLine.$match(view.line, {
+            Live: () => null,
+            Reconnecting: () =>
+              line === null ? null : <AwayLine label={line} onRetry={connection.retryNow} />,
+            Stopped: ({ reason }) => (
+              <Text style={styles.stopped} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                {reason}
+              </Text>
+            ),
+          })}
           {aboveComposer}
           <TelemetryNotice
             connection={connection}
             onWhatsSent={() => navigation.push({ screen: "telemetry" })}
           />
           <Suggestions items={chips} onPick={pick} />
-          <Shared.SendCommentsBar count={shared.sendable.length} onSend={shared.send} />
+          <Shared.SendCommentsBar shared={shared} />
           <Shared.QueuedTurns shared={shared} />
           {Shared.commenting(shared) ? (
             <Shared.SharedCommentComposer shared={shared} />
@@ -567,18 +559,18 @@ export const ThreadScreen = ({
               model={session.model}
               celestial={session.celestial}
               requests={{
-                requests: fold.pendingApprovals,
+                requests: thread.pendingApprovals,
                 answering: state.answering,
                 errors: state.requestErrors,
                 enabled: live,
                 onRespond: (request, decision) => void controller?.respond(request, decision),
                 onProvideSecret: (request, typed) => void controller?.provideSecret(request, typed),
-                settled: latestSecretOutcome(fold),
+                settled: latestSecretOutcome(thread),
                 host: { hostId: connection.hostId, name: connection.name },
               }}
-              subagents={fold.subagents}
+              subagents={thread.subagents}
               contextUsage={session.contextUsage}
-              sheet={sheetContextOf(connection, live, fold)}
+              sheet={sheetContextOf(connection, live, thread)}
               workingSince={last?.status === "working" ? last.startedAt : null}
               asOf={asOf}
               live={live}
@@ -627,66 +619,30 @@ export const ThreadScreen = ({
   );
 };
 
-/** The newest end of the transcript: "No turns yet", a constellation's card, the open finding. */
-const Latest = ({
-  empty,
-  atLatest,
-  critical,
-  lastTurnId,
-  onFocus,
+const Missing = ({
+  text,
+  onRetry,
+  onBack,
 }: {
-  readonly empty: boolean;
-  readonly atLatest: ReactNode;
-  readonly critical: RiskFinding | null;
-  readonly lastTurnId: string | null;
-  readonly onFocus: ((focus: ThreadFocus) => void) | undefined;
+  readonly text: string;
+  readonly onRetry: (() => void) | undefined;
+  readonly onBack: () => void;
 }) => {
-  const styles = useStyles();
-
-  return (
-    <>
-      {empty ? (
-        <Text style={styles.noTurns} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          No turns yet
-        </Text>
-      ) : null}
-      {atLatest}
-      {critical === null ? null : (
-        <FindingRow
-          finding={critical}
-          onPress={
-            onFocus === undefined || lastTurnId === null
-              ? undefined
-              : () =>
-                  onFocus({
-                    key: `finding:${critical.id}`,
-                    turnId: lastTurnId,
-                    kind: "finding",
-                    label: critical.title,
-                    paths: [critical.path],
-                  })
-          }
-        />
-      )}
-    </>
-  );
-};
-
-/** At the top of the thread while older Turns are on their way. */
-const OlderNote = ({ loading }: { readonly loading: boolean }) => {
-  const styles = useStyles();
-
-  return loading ? <Text style={styles.older}>Loading earlier turns…</Text> : null;
-};
-
-const Missing = ({ text, onBack }: { readonly text: string; readonly onBack: () => void }) => {
   const styles = useStyles();
   const [height, setHeight] = useState(0);
 
   return (
     <PaneSafeArea style={styles.screen}>
       <View style={styles.screen}>
-        <Text style={[styles.missing, { paddingTop: height + 16 }]}>{text}</Text>
+        <View style={{ paddingTop: height }}>
+          {onRetry === undefined ? (
+            <Text style={styles.missing}>{text}</Text>
+          ) : (
+            <View style={styles.reconnecting}>
+              <AwayLine label={text} onRetry={onRetry} />
+            </View>
+          )}
+        </View>
         <ThreadHeader
           arrangement="buttons"
           shown
@@ -748,27 +704,9 @@ const makeStyles = (colours: MobileColours) =>
     screen: { flex: 1, backgroundColor: colours.ground },
     list: { flex: 1 },
     listContent: { paddingHorizontal: 12, paddingTop: 16, paddingBottom: 12 },
-    finding: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
-      minHeight: 40,
-      paddingLeft: 12,
-      marginHorizontal: 6,
-      borderLeftWidth: 2,
-      borderLeftColor: colours.severityCritical,
-      marginBottom: 8,
-    },
-    findingTitle: {
-      ...mobileType.callout,
-      fontWeight: "500",
-      color: colours.textStrong,
-      flex: 1,
-    },
-    findingWhere: { ...mobileType.index, color: colours.textSubtle },
     // MX-E: the composer's foot sits on the home-indicator inset, with nothing added.
     bottom: { gap: 10, paddingHorizontal: 10, paddingTop: 4 },
-    noTurns: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 12 },
-    older: { ...mobileType.footnote, color: colours.textSubtle, textAlign: "center", padding: 12 },
     missing: { ...mobileType.callout, color: colours.textSubtle, padding: 16 },
+    reconnecting: { padding: 10 },
+    stopped: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 6 },
   }) as const;

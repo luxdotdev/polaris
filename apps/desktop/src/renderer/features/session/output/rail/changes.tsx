@@ -9,8 +9,8 @@ import type { SessionModel } from "../../../../store/sessionModel.ts";
 import type { DiffFile } from "../../model/diff.ts";
 import { plural } from "../../model/format.ts";
 import { type DiffState, spanRevision, useTurnDiff } from "../../turnDiff.ts";
-import type { GitFacts } from "../gitStatus.ts";
 import { useDiffScope } from "../sessionScope.ts";
+import { type HeldDiff, railChangesOf, RailChangesView } from "./changesView.ts";
 import { middleCut, railChanges } from "./model.ts";
 import { openAtFile, openChanges } from "./open.ts";
 import { ChangesIcon, ROW, Section, Slot } from "./parts.tsx";
@@ -100,39 +100,43 @@ const FileRow = ({
   </button>
 );
 
-/** The latest listed state for this scope, so a refetch never blanks the list. */
-const useSteadyDiff = (key: string, state: DiffState) => {
-  const [last, setLast] = useState<{ key: string; state: DiffState } | null>(null);
+/** The last answer this scope settled on, so a refetch, loading or failed, never blanks it. */
+const useHeldDiff = (key: string, state: DiffState): HeldDiff => {
+  const [last, setLast] = useState<{ key: string; state: HeldDiff } | null>(null);
+  const settled = state.kind === "loading" || state.kind === "error" ? null : state;
 
-  if (state.kind !== "loading" && (last?.key !== key || last.state !== state))
-    setLast({ key, state });
+  if (settled !== null && (last?.key !== key || last.state !== settled))
+    setLast({ key, state: settled });
 
-  return state.kind === "loading" && last?.key === key ? last.state : state;
+  return settled ?? (last?.key === key ? last.state : null);
 };
 
-/** What the header says when there's no file list: why, in words. */
-const headline = (state: DiffState, git: GitFacts) => {
-  if (state.kind === "loading") return "Changes";
-
-  if (state.kind === "too-large") return "Too many changes to list";
-
-  if (state.kind === "ready") return state.files.length === 0 ? "No changes yet" : null;
-
-  return git.kind === "ready" && git.changed > 0 ? plural(git.changed, "change") : "No changes yet";
-};
+const Headline = ({ title, open }: { readonly title: string; readonly open: () => void }) => (
+  <Section label="Changes">
+    <button
+      type="button"
+      onClick={open}
+      className={cn(ROW, "hover:bg-fill-hover h-tree-row cursor-default text-left")}
+      data-testid="output-rail-changes"
+    >
+      <Slot>
+        <ChangesIcon />
+      </Slot>
+      <span className="text-body text-text-default min-w-0 flex-1 truncate">{title}</span>
+    </button>
+  </Section>
+);
 
 export const ChangesBlock = ({
   hostKey,
   sessionId,
   model,
   tick,
-  git,
 }: {
   readonly hostKey: string;
   readonly sessionId: SessionId;
   readonly model: SessionModel;
   readonly tick: number;
-  readonly git: GitFacts;
 }) => {
   const cwd = model.session?.cwd ?? "";
   const { span, narrowed, shown } = useDiffScope(hostKey, sessionId, model.turns, null);
@@ -145,31 +149,37 @@ export const ChangesBlock = ({
     shown === null ? "" : spanRevision(shown.views, tick)
   );
 
-  const state = useSteadyDiff(
-    `${hostKey}\u0000${sessionId}`,
-    model.turns.length === 0 ? READY_EMPTY : live
-  );
-
-  const title = headline(state, git);
+  // The scope is part of the key: files never show under the other scope's caption.
+  const scope = narrowed === null ? "session" : `turn ${narrowed.number}`;
+  const held = useHeldDiff(`${hostKey}\u0000${sessionId}\u0000${scope}`, live);
+  const view = railChangesOf({ live, held, noTurns: model.turns.length === 0 });
   const open = () => openChanges(hostKey, sessionId);
 
-  if (title !== null || state.kind !== "ready")
-    return (
-      <Section label="Changes">
-        <button
-          type="button"
-          onClick={open}
-          className={cn(ROW, "hover:bg-fill-hover h-tree-row cursor-default text-left")}
-          data-testid="output-rail-changes"
-        >
-          <Slot>
-            <ChangesIcon />
-          </Slot>
-          <span className="text-body text-text-default min-w-0 flex-1 truncate">{title}</span>
-        </button>
-      </Section>
-    );
-  const rail = railChanges(state.files);
+  return RailChangesView.$match(view, {
+    Loading: () => <Headline title="Changes" open={open} />,
+    NoChanges: () => <Headline title="No changes yet" open={open} />,
+    TooMany: () => <Headline title="Too many changes to list" open={open} />,
+    Unavailable: () => <Headline title="Changes unavailable" open={open} />,
+    Files: ({ files }) => (
+      <FileList hostKey={hostKey} sessionId={sessionId} files={files} scope={scope} open={open} />
+    ),
+  });
+};
+
+const FileList = ({
+  hostKey,
+  sessionId,
+  files,
+  scope,
+  open,
+}: {
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+  readonly files: ReadonlyArray<DiffFile>;
+  readonly scope: string;
+  readonly open: () => void;
+}) => {
+  const rail = railChanges(files);
 
   return (
     <Section label="Changes" className="pt-3">
@@ -190,7 +200,7 @@ export const ChangesBlock = ({
       <div className={cn(ROW, "pb-1.5")}>
         <Slot />
         <span className="text-caption text-text-subtle truncate">
-          {narrowed === null ? "this agent session" : `turn ${narrowed.number}`}
+          {scope === "session" ? "this agent session" : scope}
         </span>
       </div>
       {rail.shown.map((file) => (
@@ -219,5 +229,3 @@ export const ChangesBlock = ({
     </Section>
   );
 };
-
-const READY_EMPTY: DiffState = { kind: "ready", files: [] };

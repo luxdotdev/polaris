@@ -8,6 +8,7 @@ import type {
   SessionPlacement,
   WorkspaceId,
 } from "@polaris/protocol";
+import { Data } from "effect";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { workspaceKeyOf } from "../../../../../shared/acceptBranch.ts";
@@ -17,6 +18,35 @@ import type { TracesSessionKey } from "../../model/session.ts";
 import { tracesSettingsTarget } from "../../settings/focus.ts";
 import { useWorkspaceTracesSettings } from "../../settings/hooks.tsx";
 import { fixedExporters, tracesSettingsUnavailable } from "../../settings/model.ts";
+
+/** The fixed-exporter slot: the card, the generic one-line change, or nothing while detection reads. */
+export type FixedSlot = Data.TaggedEnum<{
+  Detecting: Record<never, never>;
+  Generic: Record<never, never>;
+  Card: { readonly exporters: ReadonlyArray<DetectedTraceExporter> };
+}>;
+
+export const FixedSlot = Data.taggedEnum<FixedSlot>();
+
+export interface FixedSlotInput {
+  /** The Host can read Workspace traces settings. */
+  readonly available: boolean;
+  readonly settings: "loading" | "ready" | "failed";
+  readonly putOff: boolean;
+  /** Exporters detected with their URL fixed in code; empty before an answer. */
+  readonly exporters: ReadonlyArray<DetectedTraceExporter>;
+}
+
+/** 15-5: detection still reading is neither "none found" nor a card. */
+export const fixedSlotOf = (input: FixedSlotInput): FixedSlot => {
+  if (!input.available || input.putOff || input.settings === "failed") return FixedSlot.Generic();
+
+  if (input.settings === "loading") return FixedSlot.Detecting();
+
+  return input.exporters.length === 0
+    ? FixedSlot.Generic()
+    : FixedSlot.Card({ exporters: input.exporters });
+};
 
 /** Workspaces whose fixed-exporter card was put off with "Not now", until Polaris restarts. */
 export const dismissedFixedCards = createStore<ReadonlySet<string>>(() => new Set());
@@ -28,8 +58,7 @@ export interface SetupPlaceView {
   readonly session: AgentSession | null;
   /** Where a new agent session works; null until the session's feed arrives. */
   readonly placement: SessionPlacement | null;
-  /** Empty without `traces.settings`, before detection answers, or once put off. */
-  readonly fixed: ReadonlyArray<DetectedTraceExporter>;
+  readonly fixed: FixedSlot;
   /** The collector Polaris forwards to, when forwarding is on and one is set. */
   readonly forwardingTo: string | null;
   /** Settings → Traces for this Workspace; null when its Host can't show them. */
@@ -62,7 +91,12 @@ export const useSetupPlace = (at: TracesSessionKey, workspaceId: string): SetupP
     session,
     placement:
       session === null ? null : placementOf(session, model?.reviewCheckouts.values() ?? []),
-    fixed: ready === null || putOff ? [] : fixedExporters(ready),
+    fixed: fixedSlotOf({
+      available,
+      settings: settings.status,
+      putOff,
+      exporters: ready === null ? [] : fixedExporters(ready),
+    }),
     forwardingTo: ready?.forwarding === true ? (ready.forwardTo?.url ?? null) : null,
     openSettings: available
       ? () => {

@@ -5,16 +5,24 @@
 import { useState } from "react";
 import type { ModelSheetInput } from "../composer/useModelSheet.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
-import type { ListingStatus } from "./selection/index.ts";
+import { MODEL_PENDING } from "./cards.ts";
+import { ModelChange } from "../composer/modelSheet.ts";
+import type { ModelView } from "./selection/index.ts";
 import type { HarnessChoice } from "./useSelection.ts";
 
 /** What the sheet says in place of rows it has none of. */
-const LISTING: Readonly<Record<ListingStatus, NonNullable<ModelSheetInput["listing"]>>> = {
-  unknown: "pending",
-  pending: "pending",
-  listed: "answered",
-  unlisted: "answered",
-  failed: "failed",
+const changeOf = ({ status, sheet }: ModelView) => {
+  if (sheet.models.length > 0) return ModelChange.Set();
+
+  if (status === "pending" || status === "unknown")
+    return ModelChange.Unchecked({ reason: MODEL_PENDING });
+
+  if (status === "failed")
+    return ModelChange.Unchecked({
+      reason: `${sheet.label} · couldn't list this harness's models`,
+    });
+
+  return ModelChange.Set();
 };
 
 /** Null while no Harness is chosen: the chip reads "No harness" and opens nothing. */
@@ -34,8 +42,7 @@ export const useStartSheet = (
     setOpen,
     harness,
     ...chosen.sheet,
-    listing: LISTING[chosen.status],
-    change: { kind: "set" },
+    change: changeOf(chosen),
     // The permission chip beside it owns the mode and its note (MR-4a).
     note: null,
     forkTo: options.filter((o) => o.kind !== harness && o.startable),
@@ -44,6 +51,7 @@ export const useStartSheet = (
     permissions: [],
     error: null,
     pickModel: choice.pick,
+    setDaybreak: choice.setDaybreak,
     pickPermission: permission.pick,
     forkOn: choice.setHarness,
   };

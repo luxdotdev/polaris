@@ -19,7 +19,12 @@ export interface TabSet {
   /** The active tab's path. */
   readonly active: string | null;
   readonly activeView?: "markdown";
+  /** Bumped by each open, pick or cycle (`showing`): what a diff or log tab gives way to. */
+  readonly shown?: number;
 }
+
+/** Marks a change as showing a file, so a diff or log over the files gives way (04-10). */
+export const showing = (set: TabSet): TabSet => ({ ...set, shown: (set.shown ?? 0) + 1 });
 
 export const emptyTabs: TabSet = { tabs: [], active: null };
 
@@ -30,10 +35,14 @@ export const tabId = (tab: Tab): string =>
 export const activeTabId = (set: TabSet): string | null =>
   set.activeView === "markdown" ? "markdown-preview" : set.active;
 
-const select = (tabs: ReadonlyArray<Tab>, tab: Tab | undefined): TabSet =>
-  tab?.view === "markdown"
-    ? { tabs, active: tab.path, activeView: "markdown" }
-    : { tabs, active: tab?.path ?? null };
+/** Selects `tab`, keeping `from`'s show count. */
+const select = (from: TabSet, tabs: ReadonlyArray<Tab>, tab: Tab | undefined): TabSet => {
+  const shown = from.shown === undefined ? {} : { shown: from.shown };
+
+  return tab?.view === "markdown"
+    ? { tabs, active: tab.path, activeView: "markdown", ...shown }
+    : { tabs, active: tab?.path ?? null, ...shown };
+};
 
 /** Retarget the rendered view, retaining a source tab when its last view holds unsaved edits. */
 export const followMarkdown = (set: TabSet, path: string, keepPreviousSource = false): TabSet => {
@@ -51,13 +60,13 @@ export const followMarkdown = (set: TabSet, path: string, keepPreviousSource = f
 export const openMarkdown = (set: TabSet, path: string): TabSet => {
   const rendered = set.tabs.find((t) => t.view === "markdown");
 
-  if (rendered !== undefined) return select(set.tabs, rendered);
+  if (rendered !== undefined) return select(set, set.tabs, rendered);
   const tab: Tab = { path, preview: false, view: "markdown", locked: false };
   const tabs = [...set.tabs];
   const at = set.tabs.findIndex((t) => tabId(t) === activeTabId(set));
   tabs.splice(at === -1 ? tabs.length : at + 1, 0, tab);
 
-  return select(tabs, tab);
+  return select(set, tabs, tab);
 };
 
 export const lockMarkdown = (set: TabSet, locked: boolean): TabSet => ({
@@ -68,7 +77,7 @@ export const lockMarkdown = (set: TabSet, locked: boolean): TabSet => ({
 export const activateTab = (set: TabSet, id: string): TabSet => {
   const tab = set.tabs.find((t) => tabId(t) === id);
 
-  return tab === undefined ? set : select(set.tabs, tab);
+  return tab === undefined ? set : select(set, set.tabs, tab);
 };
 
 export const openTab = (set: TabSet, path: string, preview: boolean): TabSet => {
@@ -79,7 +88,7 @@ export const openTab = (set: TabSet, path: string, preview: boolean): TabSet => 
       i === at && t.preview && !preview ? { path, preview: false } : t
     );
 
-    return select(tabs, tabs[at]);
+    return select(set, tabs, tabs[at]);
   }
 
   const tab: Tab = { path, preview };
@@ -87,6 +96,7 @@ export const openTab = (set: TabSet, path: string, preview: boolean): TabSet => 
 
   if (previewAt !== -1)
     return select(
+      set,
       set.tabs.map((t, i) => (i === previewAt ? tab : t)),
       tab
     );
@@ -94,7 +104,7 @@ export const openTab = (set: TabSet, path: string, preview: boolean): TabSet => 
   const atActive = set.tabs.findIndex((t) => tabId(t) === activeTabId(set));
   tabs.splice(atActive === -1 ? tabs.length : atActive + 1, 0, tab);
 
-  return select(tabs, tab);
+  return select(set, tabs, tab);
 };
 
 export const pinTab = (set: TabSet, path: string): TabSet =>
@@ -115,7 +125,7 @@ export const closeTab = (set: TabSet, id: string): TabSet => {
   const tabs = set.tabs.filter((t) => tabId(t) !== id);
 
   return activeTabId(set) === id
-    ? select(tabs, tabs[Math.min(at, tabs.length - 1)])
+    ? select(set, tabs, tabs[Math.min(at, tabs.length - 1)])
     : { ...set, tabs };
 };
 
@@ -124,7 +134,7 @@ export const cycleTab = (set: TabSet, delta: 1 | -1): TabSet => {
   if (set.tabs.length === 0) return set;
   const at = set.tabs.findIndex((t) => tabId(t) === activeTabId(set));
 
-  return select(set.tabs, set.tabs[(at + delta + set.tabs.length) % set.tabs.length]);
+  return select(set, set.tabs, set.tabs[(at + delta + set.tabs.length) % set.tabs.length]);
 };
 
 /** `path` after `from` moved to `to`: the file itself, or anything under a moved folder. */

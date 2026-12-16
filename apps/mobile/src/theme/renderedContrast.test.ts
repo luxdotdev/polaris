@@ -3,6 +3,7 @@ import { Predicate } from "effect";
 import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { session } from "../home/fixtures.testing.ts";
 import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { ReplyView } from "../review/reply.ts";
 import { finding, summary } from "../review/review.testing.ts";
 import { queueItem } from "../review/ReviewTab/queue.ts";
 import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
@@ -79,7 +80,8 @@ const bar = () =>
     bottomInset: 0,
     notice: null,
     onAccept: () => undefined,
-    onSendBack: () => undefined,
+    reply: ReplyView.Closed({ canOpen: true }),
+    onReply: () => undefined,
   });
 
 const queue = () => createElement(QueueAccept, { item });

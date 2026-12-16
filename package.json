@@ -19,6 +19,7 @@
     "daemon:dev": "sh scripts/daemon-dev.sh --watch serve --foreground",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:tear": "bun tooling/test/tear.ts",
     "bench": "turbo run bench --log-prefix=none --",
     "lint": "oxfmt --check && bun tooling/lint/ratchet.ts && bun tooling/test/quarantine.ts --check",
     "lint:baseline": "bun tooling/lint/ratchet.ts --update-baseline",
@@ -33,6 +34,7 @@
     "worktree:setup": "bun run --cwd packages/docs build"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.3.0",
     "@types/bun": "latest",
     "effect": "4.0.0-rc.118",
     "oxfmt": "0.71.0",

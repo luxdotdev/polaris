@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { FileEntry } from "@polaris/protocol";
 import type { Plain } from "../../../shared/api.ts";
+import { polaris } from "../bridge.ts";
 
 export type Listing =
   | { readonly kind: "idle" }
@@ -21,13 +22,15 @@ export const useListing = (hostKey: string | null, dir: string | null): Listing 
   useEffect(() => {
     if (key === null || hostKey === null || dir === null || known) return;
 
-    void window.polaris.request("files.listDir", { hostKey, path: dir }).then((result) => {
-      const listing: Listing = result.ok
-        ? { kind: "listed", entries: result.value }
-        : { kind: "failed", message: result.error.message };
+    void polaris()
+      .request("files.listDir", { hostKey, path: dir })
+      .then((result) => {
+        const listing: Listing = result.ok
+          ? { kind: "listed", entries: result.value }
+          : { kind: "failed", message: result.error.message };
 
-      setListed((prev) => new Map([...prev, [key, listing]]));
-    });
+        setListed((prev) => new Map([...prev, [key, listing]]));
+      });
   }, [key, hostKey, dir, known]);
 
   return key === null ? IDLE : (listed.get(key) ?? LOADING);

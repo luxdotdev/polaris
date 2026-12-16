@@ -19,6 +19,8 @@ import type { DiffFileInput } from "../diffRows.ts";
 import { parsePatch } from "../patch.ts";
 import { summary as testSummary } from "../review.testing.ts";
 import type { AskEntry } from "../ReviewScreen/useAsks.ts";
+import { ReplyView } from "../reply.ts";
+import { DiffView } from "./body.ts";
 import { ReviewView } from "../ReviewView.tsx";
 
 const PATCH = [
@@ -254,8 +256,7 @@ export const ReviewPreview = () => {
       turnNumber={24}
       sessionTitle="Cap artifact uploads"
       harnessName="Claude Code"
-      files={FILES}
-      diffProblem={null}
+      diff={DiffView.Files({ files: FILES })}
       summary={summary}
       accept={{ kind: "paused", critical: 2 }}
       colourblind={false}
@@ -265,7 +266,8 @@ export const ReviewPreview = () => {
       askBlocked={null}
       onBack={noop}
       onAccept={noop}
-      onSendBack={noop}
+      reply={ReplyView.Closed({ canOpen: true })}
+      onReply={noop}
       onAskToFix={(f) => setSent((s) => new Set([...s, f.id]))}
       onVerdict={noop}
       onAskReviewer={(f, question) => {

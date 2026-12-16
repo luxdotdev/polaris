@@ -37,7 +37,7 @@ const setRestart = (at: TracesSessionKey, target: RestartTarget, restart: Restar
 
 /**
  * Restarts `target` unless a restart of it is already in flight; on success the new recording is
- * marked as the user's and handed to `opened`.
+ * marked as the user's and handed to `opened`. A rejected `send` settles as refused, never pending.
  */
 export const startRestart = (
   at: TracesSessionKey,
@@ -48,19 +48,29 @@ export const startRestart = (
   if (restartOf(at, target).kind === "pending") return;
   setRestart(at, target, { kind: "pending" });
 
-  void send().then((result) => {
-    if (!result.ok) {
-      setRestart(at, target, { kind: "refused", error: result.error });
+  void send().then(
+    (result) => {
+      if (!result.ok) {
+        setRestart(at, target, { kind: "refused", error: result.error });
 
-      return;
+        return;
+      }
+
+      update(at, (s) => ({
+        byTarget: { ...s.byTarget, [targetKey(target)]: IDLE },
+        requested: new Set([...s.requested, result.value.id]),
+      }));
+      opened(result.value);
+    },
+    (cause: unknown) => {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+
+      setRestart(at, target, {
+        kind: "refused",
+        error: { code: "Unknown", message: `Couldn't restart ${target.service}: ${reason}` },
+      });
     }
-
-    update(at, (s) => ({
-      byTarget: { ...s.byTarget, [targetKey(target)]: IDLE },
-      requested: new Set([...s.requested, result.value.id]),
-    }));
-    opened(result.value);
-  });
+  );
 };
 
 export const restartOf = (at: TracesSessionKey, target: RestartTarget): Restart =>

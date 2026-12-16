@@ -3,6 +3,7 @@
  * provides: the live IPC one by default, fixtures in previews and tests.
  */
 import type {
+  ConnectionState,
   LogRecord,
   SpanDetail,
   TraceDetail,
@@ -18,6 +19,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { type Answered, answered, answerFor } from "@polaris/view-state";
+import { Option } from "effect";
 import type { IpcError, Result } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import type { TracesSessionKey } from "../model/session.ts";
@@ -42,8 +45,9 @@ type Load<A, Api = TracesApi> = (api: Api, set: (next: Loaded<A>) => void) => ()
 
 /**
  * Reads again when `api`, `key` or `generation` changes (`key` names everything `load` reads);
- * loading shows only when `key` changes, so a new api or generation keeps the last answer until
- * the fresh one arrives. A null `key` reads nothing and drops the last answer.
+ * an answer counts only for the key it was read for, so a new key reads as loading from its first
+ * render, even one read before, and a new api or generation keeps the last answer until the fresh
+ * one arrives. A null `key` reads nothing.
  */
 export const useLoadedWith = <Api, A>(
   api: Api,
@@ -51,22 +55,25 @@ export const useLoadedWith = <Api, A>(
   load: Load<A, Api>,
   generation: number | string = 0
 ): Loaded<A> => {
-  const [state, setState] = useState<Loaded<A>>(LOADING);
-  const shown = useRef<string | null>(null);
+  const [state, setState] = useState<Answered<string, Loaded<A>> | null>(null);
+  const [readFor, setReadFor] = useState(key);
   const latest = useRef(load);
+
+  // A key change, to null too, drops the last answer, so coming back to a key reads it afresh.
+  if (readFor !== key) {
+    setReadFor(key);
+    setState(null);
+  }
 
   latest.current = load;
 
   useEffect(() => {
-    if (shown.current !== key) setState(LOADING);
-    shown.current = key;
-
     if (key === null) return undefined;
 
-    return latest.current(api, setState);
+    return latest.current(api, (next) => setState(answered(key, next)));
   }, [api, key, generation]);
 
-  return state;
+  return key === null ? LOADING : Option.getOrElse(answerFor(state, key), () => LOADING);
 };
 
 const useLoaded = <A,>(
@@ -114,11 +121,11 @@ const useGrowth = (traceId: string | null, version: string | null) => {
 export const useConnectionOf = (hostKey: string) => {
   const epoch = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.epoch ?? 0);
 
-  const connected = useApp(
-    (s) => s.hosts.find((h) => h.key === hostKey)?.status.state === "connected"
+  const state = useApp(
+    (s): ConnectionState => s.hosts.find((h) => h.key === hostKey)?.status.state ?? "offline"
   );
 
-  return { epoch, connected };
+  return { epoch, state, connected: state === "connected" };
 };
 
 /**

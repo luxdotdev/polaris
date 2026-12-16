@@ -26,10 +26,11 @@ const RETRIES = new Set<ConnectionLine["state"]>(["reconnecting", "offline", "ne
 const shortCaption = (line: ConnectionLine) => line.caption?.replace(/^for /, "") ?? null;
 
 export const pill = (machine: MachineView, now: number, restart: RestartPhase = "idle"): Pill => {
-  if (restart === "failed")
-    return { state: "needs-attention", label: "Needs attention", retry: true };
   const line = connectionLine(machine, now);
   const caption = shortCaption(line);
+
+  if (restart === "failed" && line.state !== "connected")
+    return { state: "needs-attention", label: "Needs attention", retry: true };
 
   return {
     state: line.state,

@@ -28,6 +28,7 @@ import {
   shownOf,
 } from "./model/index.ts";
 import type { MessageAuthority } from "@polaris/protocol";
+import { focusedTaskId } from "./model/focusView.ts";
 import { draftAbout, type Focus, leadKey, patchLeadUi, useLeadUi, useSignals } from "./state.ts";
 
 const NONE: ReadonlyArray<ConstellationRecord> = [];
@@ -354,21 +355,30 @@ const leadFactsOf = (state: AppState, hostId: string, sessionId: string) => {
 
 /** The Task the Lead's Intent column has focused, for the sidebar's selected worker row. */
 export const useFocusedTask = (hostKey: string, leadSessionId: string): string | null => {
-  const focus = useLeadUi(leadKey(hostKey, leadSessionId)).focus;
+  const ui = useLeadUi(leadKey(hostKey, leadSessionId));
 
-  return focus?.kind === "task" ? focus.taskId : null;
+  return focusedTaskId(ui.focus, ui.viewing);
 };
 
 export interface FocusTarget {
   readonly hostKey: string;
   readonly leadSessionId: string;
+  /** The Constellation the focus is on; absent, it applies to whichever the Lead shows. */
+  readonly constellationId?: string;
 }
 
 const setFocus = ({ hostKey, leadSessionId }: FocusTarget, focus: Focus | null) =>
-  patchLeadUi(leadKey(hostKey, leadSessionId), (ui) => ({
-    focus,
-    selected: focus?.kind === "task" ? `task:${focus.taskId}` : ui.selected,
-  }));
+  patchLeadUi(leadKey(hostKey, leadSessionId), (ui) => {
+    // Selection follows a focus on the Constellation shown, never one set on another.
+    const taskId = focusedTaskId(focus, ui.viewing);
+
+    return { focus, selected: taskId === null ? ui.selected : `task:${taskId}` };
+  });
+
+const focusOn = (target: FocusTarget, focus: Focus): Focus =>
+  target.constellationId === undefined
+    ? focus
+    : { ...focus, constellationId: target.constellationId };
 
 /** Focus swaps for other features: select the Lead and show a worker, or the handover summary. */
 export const useConstellationActions = () => {
@@ -380,11 +390,11 @@ export const useConstellationActions = () => {
 
   return {
     focusTask: (target: FocusTarget & { readonly taskId: string }) => {
-      setFocus(target, { kind: "task", taskId: target.taskId });
+      setFocus(target, focusOn(target, { kind: "task", taskId: target.taskId }));
       select(target);
     },
     openHandover: (target: FocusTarget & { readonly revision: number }) => {
-      setFocus(target, { kind: "handover", revision: target.revision });
+      setFocus(target, focusOn(target, { kind: "handover", revision: target.revision }));
       select(target);
     },
     /** Selects the Lead with "Message the lead about B1" open (a worker row's menu). */
@@ -409,7 +419,7 @@ export { setFocus };
 
 /** Swaps the Lead's Intent to a worker without selecting the Lead (callers select it). */
 export const focusTask = (target: FocusTarget & { readonly taskId: string }) =>
-  setFocus(target, { kind: "task", taskId: target.taskId });
+  setFocus(target, focusOn(target, { kind: "task", taskId: target.taskId }));
 
 /** Shows the Lead's own conversation again (the sidebar's Lead row). */
 export const unfocusTask = (target: FocusTarget) => setFocus(target, null);

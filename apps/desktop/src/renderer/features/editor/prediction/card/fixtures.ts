@@ -171,6 +171,7 @@ export const BASE: CardInput = {
   connection: "connected",
   hostName: "Pi 4",
   hostKey: "pi",
+  loaded: true,
   enabled: true,
   offer: false,
   preferences: DEFAULT_PREDICTION_PREFERENCES,

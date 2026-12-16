@@ -28,10 +28,16 @@ import {
   placeholderFor,
   submitCommand,
 } from "../model/intent.ts";
-import { patchSessionUi, questionProgress, setQuestionProgress, useSessionUi } from "../state.ts";
-import { typedStep } from "../model/question.ts";
+import {
+  patchSessionUi,
+  questionProgress,
+  readSessionUi,
+  setQuestionProgress,
+  useSessionUi,
+} from "../state.ts";
+import { reopened, typedStep } from "../model/question.ts";
 import type { OutboxActions } from "../outbox.ts";
-import { askFromComposer, showAside } from "../aside/index.ts";
+import { askFromComposer, showAside, useAsideView } from "../aside/index.ts";
 import { sendRoute } from "../model/sendRoute.ts";
 import {
   asideQuestion,
@@ -59,6 +65,11 @@ import { useUsageLow } from "./useUsageLow.ts";
 import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
+import { ComposerEscape, escapeOf } from "./composerKeys.ts";
+import { deleteSchedule } from "../../schedule/data/api.ts";
+import { useSchedules } from "../../schedule/data/feed.ts";
+import { scheduledNotice } from "../model/scheduledTurns.ts";
+import { useAway } from "./subagentLive.ts";
 
 export interface SessionComposerProps {
   readonly hostKey: string;
@@ -130,20 +141,23 @@ const latestFanOut = (turns: SessionModel["turns"]) => {
 export const SessionComposer = (props: SessionComposerProps) => {
   const { hostKey, uiKey, harness, session, model } = props;
   const host = useHost(hostKey);
+  const asideComposer = useAsideView(hostKey, session.id).view.composer;
   const ui = useSessionUi(uiKey);
   const lead = useLeadConstellation(hostKey, session.id) !== null;
   const worker = useWorkerAttempt(hostKey, session.id) !== null;
   const [planFocus, setPlanFocus] = useState(0);
   const lastTurn = model.turns.at(-1)?.turn ?? null;
-  const isWorking = lastTurn?.status === "working";
-  const elapsed = useElapsed(lastTurn?.startedAt ?? null, isWorking);
+  const escape = escapeOf({ lastTurn: lastTurn?.status ?? null, state: session.state });
+  // The working strip, its clock and its verbs all follow `escapeOf`: no strip, no ticking.
+  const stoppable = ComposerEscape.$is("Stop")(escape);
+  const elapsed = useElapsed(lastTurn?.startedAt ?? null, stoppable);
   const stopper = useStop(hostKey, session.id, model.turns.at(-1));
 
   const verbs = useWorkingVerbs({
     hostKey,
     harness,
     cwd: session.cwd,
-    turnId: isWorking ? (lastTurn?.id ?? null) : null,
+    turnId: stoppable ? (lastTurn?.id ?? null) : null,
   });
 
   const mode = composerMode({
@@ -161,6 +175,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [contextDismissedAt, setContextDismissedAt] = useState<number | null>(null);
   const usage = useUsageLow(hostKey, session);
+  const schedules = useSchedules(hostKey);
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
@@ -290,14 +305,20 @@ export const SessionComposer = (props: SessionComposerProps) => {
       return;
     }
 
-    const kept = ui;
-    const answer = mode.kind === "answer" ? answerQuestion(mode.requestId) : null;
+    if (mode.kind === "answer") return answerQuestion(mode.requestId, command);
 
-    if (answer === "next") return;
+    sendDraft(command);
+  };
+
+  /** Sends `command` from the draft; a refusal puts the draft back and runs `refused`. */
+  const sendDraft = (command: Command, refused?: () => void) => {
+    const kept = ui;
 
     patchSessionUi(uiKey, () => ({ draft: "", attachments: [] }));
-    void send(hostKey, answer ?? command, SEND_FAILURES[mode.kind]).then((ok) => {
-      if (!ok) patchSessionUi(uiKey, () => ({ draft: kept.draft, attachments: kept.attachments }));
+    void send(hostKey, command, SEND_FAILURES[mode.kind]).then((ok) => {
+      if (ok) return;
+      patchSessionUi(uiKey, () => ({ draft: kept.draft, attachments: kept.attachments }));
+      refused?.();
     });
   };
 
@@ -309,35 +330,37 @@ export const SessionComposer = (props: SessionComposerProps) => {
     void askFromComposer(
       { hostKey, sessionId: session.id, hostLabel: host?.label ?? "this host" },
       question,
-      hasCapability(host, "session.asides")
+      asideComposer
     ).then((ok) => {
       if (ok) patchSessionUi(uiKey, ({ draft }) => ({ draft: draft === kept ? "" : draft }));
     });
   };
 
-  /** A typed answer fills the question card's current question: "next" moves on, else it sends. */
-  const answerQuestion = (requestId: RequestId): Command | "next" | null => {
+  /**
+   * A typed answer fills the question card's current question and moves on, or sends, marking
+   * the card sent; once sent, nothing more goes until a refusal opens both again.
+   */
+  const answerQuestion = (requestId: RequestId, plain: Command) => {
     const request = model.pendingApprovals.find(
       (r) => r.sessionId === session.id && r.id === requestId
     );
 
-    if (request === undefined) return null;
+    if (request === undefined) return sendDraft(plain);
     const step = typedStep(request, questionProgress(ui, request), text.trim());
 
-    if (step === null) return null;
+    if (step.kind === "held") return;
     setQuestionProgress(uiKey, request, step.progress);
 
-    if (step.kind === "next") {
-      patchSessionUi(uiKey, () => ({ draft: "", attachments: [] }));
+    if (step.kind === "next") return patchSessionUi(uiKey, () => ({ draft: "", attachments: [] }));
 
-      return "next";
-    }
+    sendDraft(
+      Commands.RespondToApproval({ sessionId: session.id, requestId, decision: step.decision }),
+      () => {
+        const open = reopened(questionProgress(readSessionUi(uiKey), request));
 
-    return Commands.RespondToApproval({
-      sessionId: session.id,
-      requestId,
-      decision: step.decision,
-    });
+        if (open !== null) setQuestionProgress(uiKey, request, open);
+      }
+    );
   };
 
   const submitElsewhere = (onSubmit: (text: string) => Promise<boolean>) => {
@@ -350,19 +373,19 @@ export const SessionComposer = (props: SessionComposerProps) => {
     });
   };
 
-  const working =
-    isWorking && session.state === "working"
-      ? workingStrip({
-          stop: stopper,
-          harness,
-          verbs,
-          elapsed: formatElapsed(elapsed),
-          running: runningPhrase(runningCommands(model.turns.at(-1), session.backgroundTasks)),
-        })
-      : undefined;
+  const working = stoppable
+    ? workingStrip({
+        stop: stopper,
+        harness,
+        verbs,
+        elapsed: formatElapsed(elapsed),
+        running: runningPhrase(runningCommands(model.turns.at(-1), session.backgroundTasks)),
+      })
+    : undefined;
 
+  const scheduled = scheduledNotice(schedules, session.id, new Date(usage.now));
   const roster = subagentRoster(model.turns);
-  const picker = useSubagentPicker(uiKey, roster, harness);
+  const picker = useSubagentPicker(uiKey, roster, harness, useAway(hostKey));
 
   const fanned = fanOut({
     turn: latestFanOut(model.turns),
@@ -387,6 +410,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
           stopping: working?.status !== undefined,
           todo: todoList(model.turns.at(-1)),
           outbox: ui.outbox,
+          scheduled,
           contextShare: contextShare(session),
           contextDismissedAt,
           usage: usage.low,
@@ -397,6 +421,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
         })}
         working={working}
         onUnqueue={props.outbox.edit}
+        onCancelSchedule={(id) => void deleteSchedule(hostKey, id)}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
         onDismissUsage={usage.dismiss}
@@ -426,8 +451,9 @@ export const SessionComposer = (props: SessionComposerProps) => {
             model={session.model}
             effort={session.effort}
             serviceTier={session.serviceTier}
+            daybreak={session.daybreak}
             fastAvailable={fastAvailable}
-            working={isWorking && session.state === "working"}
+            working={stoppable}
             celestial={sessionCelestial(session.celestial, lead)}
             modelNote={change.note}
             modelBlocked={change.blocked}
@@ -469,7 +495,10 @@ export const SessionComposer = (props: SessionComposerProps) => {
           draft={recall.caption ?? draftCaption(ui.draft, ui.draftStatus)}
         />
       }
-      onEscape={isWorking ? stopper.stop : shell.escape}
+      onEscape={ComposerEscape.$match(escape, {
+        Stop: () => stopper.stop,
+        LeaveShell: () => shell.escape,
+      })}
       shell={shell.cue}
       attachments={ui.attachments}
       uploads={uploads}

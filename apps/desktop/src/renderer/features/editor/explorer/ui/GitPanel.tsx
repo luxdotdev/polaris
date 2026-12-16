@@ -3,7 +3,7 @@
  * and Changes. Hooks run on the Host; their output streams in under the button.
  */
 import { Button, CodeWell, CopyButton, cn } from "@polaris/ui";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { saveFile, type TabsView } from "../../index.ts";
 import { selectedPath } from "../../diff/index.ts";
 import type { Place } from "../data/actions.ts";
@@ -14,12 +14,13 @@ import {
   stage,
   unstage,
   useCommitDraft,
-  type CommitDraft,
+  useCommitRun,
 } from "../data/git.ts";
+import { CommitNote, type CommitView, commitViewOf } from "../model/commitBox.ts";
+import type { CommitRunSnapshot } from "../model/commitRun.ts";
 import type { GitFacts } from "../data/store.ts";
-import type { AgentMarks } from "../model/agents.ts";
 import { isUnder } from "../model/paths.ts";
-import { allPaths, canCommit, commitLabel, type StageRow, stageLists } from "../model/stage.ts";
+import { allPaths, commitLabel, type StageLists, type StageRow } from "../model/stage.ts";
 import { MessageField, WriteFailed } from "./CommitMessage.tsx";
 import { ConfirmDelete } from "./ConfirmDelete.tsx";
 import { useSeconds } from "./useSeconds.ts";
@@ -30,7 +31,8 @@ import { FIELD_CHORDS } from "../../../../../shared/keymap.ts";
 export interface GitPanelProps {
   readonly place: Place;
   readonly git: GitFacts;
-  readonly agents: AgentMarks;
+  /** Staged and Changes, as the explorer's badge counts them. */
+  readonly lists: StageLists;
   readonly tabs: TabsView;
   readonly hostLabel: string;
   readonly onOpen: (path: string, pin: boolean) => void;
@@ -40,10 +42,11 @@ export interface GitPanelProps {
   readonly shownDiff: string | null;
 }
 
-const Unsaved = ({ place, tabs }: { readonly place: Place; readonly tabs: TabsView }) => {
-  const dirty = tabs.tabs.filter((tab) => tab.dirty && isUnder(tab.path, place.root));
+const dirtyUnder = (place: Place, tabs: TabsView) =>
+  tabs.tabs.filter((tab) => tab.dirty && isUnder(tab.path, place.root));
 
-  if (dirty.length === 0) return null;
+const Unsaved = ({ place, tabs }: { readonly place: Place; readonly tabs: TabsView }) => {
+  const dirty = dirtyUnder(place, tabs);
   const what = dirty.length === 1 ? `${dirty[0]?.label} isn't` : `${dirty.length} files aren't`;
 
   return (
@@ -65,11 +68,10 @@ const Unsaved = ({ place, tabs }: { readonly place: Place; readonly tabs: TabsVi
   );
 };
 
-const RunOutput = ({ run }: { readonly run: CommitDraft["run"] }) => {
-  const seconds = useSeconds(run.kind === "running" ? run.startedAt : null);
-
-  if (run.kind === "idle") return null;
-  const running = run.kind === "running";
+const RunOutput = ({ run }: { readonly run: CommitRunSnapshot }) => {
+  const running = run.value === "running";
+  const seconds = useSeconds(running ? run.context.startedAt : null);
+  const { output, exitCode } = run.context;
 
   return (
     <div
@@ -85,12 +87,12 @@ const RunOutput = ({ run }: { readonly run: CommitDraft["run"] }) => {
         >
           {running
             ? "Running hooks"
-            : `Commit failed${run.exitCode === null ? "" : ` (exit ${run.exitCode})`}`}
+            : `Commit failed${exitCode === null ? "" : ` (exit ${exitCode})`}`}
           {running ? <span className="text-text-subtle"> · {seconds}s</span> : null}
         </p>
-        {running || run.output === "" ? null : (
+        {running || output === "" ? null : (
           <CopyButton
-            text={run.output}
+            text={output}
             variant="button"
             buttonVariant="ghost"
             buttonSize="xs"
@@ -98,13 +100,13 @@ const RunOutput = ({ run }: { readonly run: CommitDraft["run"] }) => {
           />
         )}
       </div>
-      {run.output === "" ? null : (
+      {output === "" ? null : (
         <CodeWell
           size="sm"
           className="bg-surface-base max-h-48 overflow-y-auto"
           data-testid="commit-output"
         >
-          {run.output.trimEnd()}
+          {output.trimEnd()}
         </CodeWell>
       )}
     </div>
@@ -113,31 +115,35 @@ const RunOutput = ({ run }: { readonly run: CommitDraft["run"] }) => {
 
 const CommitBox = ({
   place,
+  view,
   staged,
+  run,
   tabs,
 }: {
   readonly place: Place;
+  readonly view: CommitView;
   readonly staged: number;
+  readonly run: CommitRunSnapshot;
   readonly tabs: TabsView;
 }) => {
-  const draft = useCommitDraft(place.key);
-  const running = draft.run.kind === "running";
-  const writing = draft.suggestion.kind === "writing";
-  const ready = canCommit(draft.message, staged, running) && !writing;
-  const go = () => (ready ? commit(place, place.root) : undefined);
+  const go = () => (view.canCommit ? commit(place, place.root) : undefined);
 
   return (
     <div className="flex flex-col gap-2 px-2 pb-1" data-testid="commit-box">
-      <MessageField place={place} staged={staged} committing={running} onSubmit={go} />
-      <Button variant="primary" disabled={!ready} onClick={go} data-testid="commit-button">
-        {running ? "Committing…" : commitLabel(staged)}
-        {running ? null : (
+      <MessageField place={place} view={view} onSubmit={go} />
+      <Button variant="primary" disabled={!view.canCommit} onClick={go} data-testid="commit-button">
+        {view.committing ? "Committing…" : commitLabel(staged)}
+        {view.committing ? null : (
           <span className="text-micro opacity-60">{shortcutLabel(FIELD_CHORDS.submit)}</span>
         )}
       </Button>
-      <WriteFailed place={place} />
-      <Unsaved place={place} tabs={tabs} />
-      <RunOutput run={draft.run} />
+      {CommitNote.$match(view.note, {
+        Running: () => <RunOutput run={run} />,
+        CommitFailed: () => <RunOutput run={run} />,
+        WriteFailed: () => <WriteFailed place={place} />,
+        Unsaved: () => <Unsaved place={place} tabs={tabs} />,
+        None: () => null,
+      })}
     </div>
   );
 };
@@ -163,20 +169,35 @@ const Clean = ({
 );
 
 export const GitPanel = (props: GitPanelProps) => {
-  const { place, git, agents, tabs, hostLabel, onOpen, onOpenChanges, shownDiff } = props;
-
-  const lists = useMemo(
-    () => stageLists(git.toplevel, place.root, git.entries, agents),
-    [git.toplevel, git.entries, place.root, agents]
-  );
+  const { place, git, lists, tabs, hostLabel, onOpen, onOpenChanges, shownDiff } = props;
 
   const draft = useCommitDraft(place.key);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  const run = useCommitRun(place.key);
+  const [asked, setConfirming] = useState<string | null>(null);
   const [forGood, setForGood] = useState<string | null>(null);
-  const locked = draft.run.kind === "running";
 
-  if (lists.staged.length === 0 && lists.unstaged.length === 0 && draft.run.kind === "idle")
-    return <Clean branch={git.branch} committed={draft.committed} />;
+  const view = commitViewOf({
+    message: draft.message,
+    staged: lists.staged.length,
+    unstaged: lists.unstaged.length,
+    run: run.value,
+    suggestion: draft.suggestion,
+    unsaved: dirtyUnder(place, tabs).length > 0,
+  });
+
+  const locked = view.committing;
+
+  const rowKeys = new Set([
+    ...lists.staged.map((row) => rowKey("staged", row)),
+    ...lists.unstaged.map((row) => rowKey("unstaged", row)),
+  ]);
+
+  // A Discard closes when a commit locks the rows or its row goes; it never reopens by itself.
+  const confirming = asked !== null && !locked && rowKeys.has(asked) ? asked : null;
+
+  if (asked !== null && confirming === null) setConfirming(null);
+
+  if (view.clean) return <Clean branch={git.branch} committed={draft.committed} />;
 
   const section = (side: StageSide, rows: ReadonlyArray<StageRow>) => (
     <StageSection
@@ -206,7 +227,7 @@ export const GitPanel = (props: GitPanelProps) => {
       className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pt-1 pb-2"
       data-testid="git-panel"
     >
-      <CommitBox place={place} staged={lists.staged.length} tabs={tabs} />
+      <CommitBox place={place} view={view} staged={lists.staged.length} run={run} tabs={tabs} />
       {section("staged", lists.staged)}
       {section("unstaged", lists.unstaged)}
       <ConfirmDelete

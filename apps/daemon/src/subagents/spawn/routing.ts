@@ -1,5 +1,8 @@
 import {
   HARNESS_CATALOGUE,
+  normalizeDaybreak,
+  DAYBREAK_DEFAULT_MODEL,
+  DAYBREAK_UNAVAILABLE_ON_MODEL,
   isKnownHarness,
   MODEL_ACCESS_DENIED,
   type ModelGate,
@@ -11,7 +14,7 @@ import {
   type Model,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Clock, Context, Effect, Option, Schema } from "effect";
+import { Clock, Context, Effect, Option, Result, Schema } from "effect";
 import { resetOf } from "../../constellation/liveness/limitWindows.ts";
 import { decideSeatQuota } from "../../constellation/liveness/seatQuota.ts";
 import { capPermission } from "../../engine/sessionGrantPolicy.ts";
@@ -33,6 +36,7 @@ import {
 
 interface Selection {
   readonly model: string;
+  readonly daybreak?: boolean;
   readonly harness?: HarnessKind;
   readonly effort?: string;
 }
@@ -109,11 +113,21 @@ const findModel = (
   const model = selected?.model;
   const key = modelKey(asked);
 
+  if (input.daybreak && model?.daybreak === "unavailable")
+    return Effect.fail(
+      rejection(
+        "E-SUBAGENT-MODEL",
+        DAYBREAK_UNAVAILABLE_ON_MODEL,
+        "Turn off Daybreak or choose a supported Codex model."
+      )
+    );
+
   const denied: ModelGate | null = (() => {
     if (
       harness === "codex" &&
-      access.daybreak === "notGranted" &&
-      (model?.gate === "daybreak" || /\bdaybreak\b/.test(key))
+      input.daybreak &&
+      (model?.daybreak === "enrollmentRequired" ||
+        (access.daybreak === "notGranted" && model?.daybreak !== "available"))
     )
       return "daybreak";
 
@@ -274,6 +288,37 @@ export class SubagentSettingsPath extends Context.Reference<() => string>(
 const preferenceAt = (path: string) =>
   Schema.decodeUnknownSync(SubagentHarnesses)(hostSettings(path).get(SUBAGENT_HARNESSES_KEY).value);
 
+const requestedPick = (input: Selection) => {
+  const variant = effortVariant(input);
+  const base = variant?.baseId ?? input.model;
+  const nickname = modelKey(base) === "daybreak";
+
+  const pick = normalizeDaybreak({
+    model: nickname ? DAYBREAK_DEFAULT_MODEL : base,
+    daybreak: nickname || input.daybreak,
+  });
+
+  if (Result.isFailure(pick))
+    return Effect.fail(
+      rejection("E-SUBAGENT-MODEL", pick.failure.message, "Choose a supported Codex model.")
+    );
+
+  if (!pick.success.daybreak) return Effect.succeed(input);
+
+  if (input.harness !== undefined && input.harness !== "codex")
+    return Effect.fail(
+      rejection(
+        "E-SUBAGENT-HARNESS",
+        "Only Codex supports Daybreak.",
+        "Set harness to codex or turn off Daybreak."
+      )
+    );
+
+  const chosen = { ...input, harness: "codex", model: pick.success.model ?? base, daybreak: true };
+
+  return Effect.succeed(variant === undefined ? chosen : { ...chosen, effort: variant.effort });
+};
+
 export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDefaultsFor) {
   const settingsPath = yield* SubagentSettingsPath;
   const available = Option.getOrUndefined(yield* Effect.serviceOption(Availability));
@@ -282,7 +327,8 @@ export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDef
 
   const list = Option.getOrUndefined(yield* Effect.serviceOption(HarnessModelLists));
 
-  const select = Effect.fnUntraced(function* (input: Selection, cap: PermissionMode) {
+  const select = Effect.fnUntraced(function* (request: Selection, cap: PermissionMode) {
+    const input = yield* requestedPick(request);
     const variant = effortVariant(input);
 
     const harness =
@@ -320,7 +366,9 @@ export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDef
 
     const picked = yield* findModel(input, listing, variant);
 
-    return yield* validateSelection(picked, driver, defaults, cap, row, usage);
+    const selected = yield* validateSelection(picked, driver, defaults, cap, row, usage);
+
+    return { ...selected, daybreak: input.daybreak === true };
   });
 
   return { select, checkFollowUp: checkFollowUp(registry) };

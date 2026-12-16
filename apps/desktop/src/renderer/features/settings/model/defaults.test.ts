@@ -19,3 +19,25 @@ describe("withSavedModels", () => {
     expect("claude" in withSavedModels({}, defaults)).toBe(false);
   });
 });
+
+describe("a saved retired Daybreak id (ADR 0147)", () => {
+  const saved = {
+    codex: {
+      model: "gpt-daybreak-blue-latest",
+      effort: "high",
+      permissionMode: "supervised" as const,
+    },
+  };
+
+  test("reads as gpt-6-sol with Daybreak on, for a Host that takes Daybreak", () => {
+    expect(withSavedModels({}, saved, { daybreak: true })).toEqual({
+      codex: { model: "gpt-6-sol", effort: "high", daybreak: true },
+    });
+  });
+
+  test("stays the alias for an older Daemon, which still runs it", () => {
+    expect(withSavedModels({}, saved)).toEqual({
+      codex: { model: "gpt-daybreak-blue-latest", effort: "high" },
+    });
+  });
+});

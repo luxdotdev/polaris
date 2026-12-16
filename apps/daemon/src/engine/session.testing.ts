@@ -149,7 +149,7 @@ export const channelOf = (
       ? "follower"
       : null;
 
-const newSession = (harness: HarnessKind, state: SessionState): AgentSession =>
+export const newSession = (harness: HarnessKind, state: SessionState): AgentSession =>
   new AgentSession({
     id: SESSION,
     workspaceId: WorkspaceId.make("ws-model"),
@@ -365,6 +365,8 @@ const INPUTS = {
       model: `m${c.n}`,
       effort: null,
       serviceTier: c.record?.session.serviceTier ?? null,
+      daybreak: c.record?.session.daybreak ?? false,
+      daybreakRefusal: null,
       canSwitchModel: c.options.switchModel,
     },
   ],

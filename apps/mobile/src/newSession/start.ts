@@ -7,6 +7,7 @@ import type { AttachmentId } from "@polaris/protocol";
 import type { SheetHost, StartChoices, Target } from "./model.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
 import type { ModelView } from "./selection/index.ts";
+import { StartView } from "./startView.ts";
 import type { HarnessChoice } from "./useSelection.ts";
 
 type Choice = Pick<HarnessChoice, "load" | "harness" | "awaitingModel">;
@@ -23,11 +24,7 @@ const awayLine = (host: SheetHost) =>
 
 /** The Harness's state as one sentence while nothing can start; null once one can. */
 const harnessBlocker = (choice: Choice): string | null => {
-  if (choice.load.kind === "failed") return `Couldn't check harnesses: ${choice.load.message}`;
-
-  if (choice.load.kind === "loading") return "Checking harnesses…";
-
-  if (choice.harness === null) return "No harness is ready on this host";
+  if (choice.load.kind !== "loaded") return "Checking harnesses…";
   const chosen = choice.load.options.find((o) => o.kind === choice.harness);
 
   if (chosen !== undefined && !chosen.startable) return `${chosen.name} can't start yet`;
@@ -40,15 +37,20 @@ export const sendBlocker = (
   host: SheetHost | null,
   prompt: string,
   choice: Choice,
-  staging: boolean
+  staging: boolean,
+  view: StartView
 ): string | null => {
-  if (host === null) return "Add a workspace on the Mac first";
+  const reason = StartView.$match(view, {
+    NoWorkspace: () => "Add a workspace on the Mac first",
+    HostAway: ({ hostName }) => (host === null ? `${hostName} isn't connected` : awayLine(host)),
+    Checking: () => "Checking harnesses…",
+    CheckFailed: ({ message }) => `Couldn't check harnesses: ${message}`,
+    NotReady: () => "No harness is ready on this host",
+    Starting: () => "Starting…",
+    Ready: () => harnessBlocker(choice),
+  });
 
-  if (!host.connected) return awayLine(host);
-
-  const harness = harnessBlocker(choice);
-
-  if (harness !== null) return harness;
+  if (reason !== null) return reason;
 
   if (staging) return "Attaching files…";
 

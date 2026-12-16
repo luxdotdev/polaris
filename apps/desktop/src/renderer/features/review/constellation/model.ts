@@ -3,7 +3,7 @@
  * its header caption, which action leads, and a send-back reason from the feedback batch.
  */
 import type { Attempt } from "@polaris/protocol";
-import { Match } from "effect";
+import { Data, Match } from "effect";
 import type { Plain } from "../../../store/plain.ts";
 import { type DraftBatch, draftPlace } from "../../comments/model/feedback.ts";
 
@@ -86,3 +86,61 @@ const indent = (code: string) =>
     .split("\n")
     .map((line) => `    ${line}`)
     .join("\n");
+
+/** What the header's Approve says: approvable, approved for the head shown, or held by an amendment. */
+export type ApproveWord = "approve" | "approved" | "amended";
+
+export type WorkerActionView = Data.TaggedEnum<{
+  Working: Record<never, never>;
+  Settled: Record<never, never>;
+  /** A Claim in review, but the Lead's Host (where reviews go) isn't listed. */
+  NoLead: Record<never, never>;
+  Review: {
+    readonly approve: ApproveWord;
+    /** A review of this Attempt is in flight or just taken, from here, the row or the card. */
+    readonly locked: boolean;
+    /** A newer head than the one read here: its banner leads, Accept waits for it. */
+    readonly amended: boolean;
+  };
+}>;
+
+export const WorkerActionView = Data.taggedEnum<WorkerActionView>();
+
+export interface WorkerActionInput {
+  readonly kind: WorkerActionKind;
+  readonly leadKnown: boolean;
+  /** The Attempt's review store: idle-ish, submitting, or settled (taken, not yet folded). */
+  readonly review: "open" | "submitting" | "settled";
+  /** Approved by the user, live or as the store took it, for the head shown live. */
+  readonly approved: boolean;
+  readonly amended: boolean;
+}
+
+const approveWord = (input: WorkerActionInput): ApproveWord => {
+  if (input.amended) return "amended";
+
+  return input.approved ? "approved" : "approve";
+};
+
+/** The review store's state, as the header needs it. */
+export const reviewPhase = (value: string): WorkerActionInput["review"] => {
+  if (value === "submitting") return "submitting";
+
+  return value === "settled" ? "settled" : "open";
+};
+
+export const workerActionViewOf = (input: WorkerActionInput): WorkerActionView =>
+  Match.value(input.kind).pipe(
+    Match.when("working", () => WorkerActionView.Working()),
+    Match.when("settled", () => WorkerActionView.Settled()),
+    Match.when("review", () =>
+      input.leadKnown
+        ? WorkerActionView.Review({
+            approve: approveWord(input),
+            locked: input.review !== "open",
+            amended: input.amended,
+          })
+        : WorkerActionView.NoLead()
+    ),
+    Match.exhaustive
+  );

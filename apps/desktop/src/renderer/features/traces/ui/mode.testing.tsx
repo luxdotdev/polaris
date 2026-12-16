@@ -206,11 +206,10 @@ export const providers = (api: TracesApi) => {
 
   navigation.actions.selectSession(AT);
   navigation.actions.setMode("traces");
+  const commands = createCommandRegistry({ platform: "mac" });
 
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <AppProvider
-      value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
-    >
+    <AppProvider value={{ connection, navigation, commands }}>
       <TooltipProvider>
         <DataLayer api={fixtureDataApi()}>
           <TracesSettingsLayer api={fixtureTracesSettingsApi({}, FRESH_SETTINGS)}>
@@ -223,14 +222,14 @@ export const providers = (api: TracesApi) => {
     </AppProvider>
   );
 
-  return { store, navigation, wrapper };
+  return { store, navigation, commands, wrapper };
 };
 
 export const mountTraces = (api: TracesApi, children: ReactNode = <TracesMode />) => {
-  const { store, navigation, wrapper: Wrapper } = providers(api);
+  const { store, navigation, commands, wrapper: Wrapper } = providers(api);
   const view = render(<Wrapper>{children}</Wrapper>);
 
-  return { view, store, navigation };
+  return { view, store, navigation, commands };
 };
 
 const KEYS = ["offsetWidth", "offsetHeight"] as const;

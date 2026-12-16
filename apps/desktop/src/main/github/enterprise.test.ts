@@ -116,6 +116,26 @@ describe("GitHub Enterprise hosts", () => {
     expect(h.ghe.requests).toEqual([]);
   });
 
+  test("a removed Enterprise account's id is never given to the next one (V-239)", async () => {
+    const h = open();
+
+    const view = await h.run(
+      Effect.gen(function* () {
+        const gh = yield* GitHub;
+
+        yield* addGhe;
+        yield* signIn(h, "mona-ent", GHE_HOST);
+        yield* gh.removeAccount(-1);
+        yield* signIn(h, "mona-ent", GHE_HOST);
+
+        return yield* until(gh.accounts, (v) => v.accounts.length === 1);
+      })
+    );
+
+    expect(view.accounts.map((a) => [a.id, a.login])).toEqual([[-2, "mona-ent"]]);
+    expect(existsSync(h.tokenPath(-1))).toBe(false);
+  });
+
   test("the same user id on two hosts is two accounts; GHE's device flow uses its own app and paths", async () => {
     const h = open();
 

@@ -47,7 +47,14 @@ import {
   pageHeights,
   pageIndex,
 } from "./model/hero.ts";
-import { buildHome, type HomeRow, type SessionRow as Row, unreachableOf } from "./model/home.ts";
+import { emptyViewOf } from "./model/empty.ts";
+import {
+  buildHome,
+  type HomeRow,
+  refusalOf,
+  type SessionRow as Row,
+  unreachableOf,
+} from "./model/home.ts";
 import { matcherOf, searchHome, searchShared, workspaceOfRow } from "./model/search.ts";
 import {
   constellationsOnScreen,
@@ -57,7 +64,7 @@ import {
 } from "./model/sections.ts";
 import { useConstellationProgress } from "./ui/constellationProgress.ts";
 import { DevDataToggle } from "./ui/DevDataToggle.tsx";
-import { EmptyHome, NoMatches, raisesHorizon } from "./ui/EmptyHome.tsx";
+import { EmptyHome, raisesHorizon } from "./ui/EmptyHome.tsx";
 import { NeedsYouStar } from "./ui/glyphs.tsx";
 import { Header } from "./ui/Header.tsx";
 import { NeedsYouCard, titleOf } from "./ui/NeedsYouCard.tsx";
@@ -473,7 +480,9 @@ export const HomeScreen = ({
     [all, search, shownHosts, shared, matches]
   );
 
+  const empty = home.empty ?? (noMatches ? "no-matches" : null);
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
+  const refusal = useMemo(() => refusalOf(shownHosts), [shownHosts]);
 
   const hero: HeroActions = {
     now,
@@ -524,15 +533,9 @@ export const HomeScreen = ({
             </>
           }
           ListEmptyComponent={
-            home.empty === null ? (
-              noMatches ? (
-                <NoMatches />
-              ) : undefined
-            ) : (
+            empty === null ? undefined : (
               <EmptyHome
-                empty={home.empty}
-                unreachable={unreachable}
-                workspace={workspace}
+                view={emptyViewOf({ empty, unreachable, refusal, workspace })}
                 onLink={actions.link}
                 onHosts={actions.openHosts}
                 onAll={() => setWorkspace(null)}

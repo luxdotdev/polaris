@@ -33,12 +33,22 @@ import {
   type ViewerRole,
 } from "../model/index.ts";
 import { showLeadTab } from "../leadTab.ts";
-import { type LeadTab, leadKey, patchLeadUi, useLeadUi, useViewConstellation } from "../state.ts";
+import {
+  draftKey,
+  type LeadTab,
+  leadKey,
+  newDraft,
+  patchLeadUi,
+  useLeadUi,
+  useViewConstellation,
+} from "../state.ts";
 import { DigestCard } from "./cards.tsx";
 import { ConstellationTab } from "./ConstellationTab.tsx";
-import { HandoverFocus, useWorkerChrome, WorkerFocus } from "./focus.tsx";
+import { FocusOn, useLeadFocusView, useWorkerChrome } from "./focus.tsx";
+import { FocusView, focusedTaskId } from "../model/focusView.ts";
 import { LeadQuestions } from "./questions.tsx";
 import { LogbookTab } from "./logbook/LogbookTab.tsx";
+import { MessageLeadDialog } from "./MessageLead.tsx";
 import { ViewerContext } from "./viewer.ts";
 
 export interface SessionSlot {
@@ -61,6 +71,7 @@ const LeadIntent = ({
 
   useViewConstellation(leadKey(hostKey, sessionId), record.constellation.id);
   const facts = useFacts(record);
+  const focus = useLeadFocusView(hostKey, record, ui.focus);
 
   // Only a digest Polaris started a Turn for takes that Turn's prompt; a steered one doesn't.
   const digests = new Map<string, Digest>(
@@ -74,29 +85,14 @@ const LeadIntent = ({
     offerOutput(hostKey, sessionId);
   }, [hostKey, sessionId]);
 
-  if (ui.focus?.kind === "task")
-    return (
-      <WorkerFocus
-        leadHostKey={hostKey}
-        record={record}
-        taskId={ui.focus.taskId}
-        leadTitle={leadTitle}
-      />
-    );
-
-  if (ui.focus?.kind === "handover")
-    return (
-      <HandoverFocus
-        leadHostKey={hostKey}
-        record={record}
-        revision={ui.focus.revision}
-        leadTitle={leadTitle}
-      />
-    );
+  if (!FocusView.$is("Lead")(focus))
+    return <FocusOn view={focus} leadHostKey={hostKey} record={record} leadTitle={leadTitle} />;
 
   const chrome: SessionChrome = {
     openTask: (taskId) =>
-      patchLeadUi(leadKey(hostKey, sessionId), () => ({ focus: { kind: "task", taskId } })),
+      patchLeadUi(leadKey(hostKey, sessionId), () => ({
+        focus: { kind: "task", taskId, constellationId: record.constellation.id },
+      })),
     promptCard: ({ turnId, folded, canFold, onToggle }) => {
       const digest = digests.get(turnId);
       const view = turns.find((t) => t.turn.id === turnId);
@@ -169,19 +165,54 @@ const NavigatorIntent = ({ hostKey, sessionId }: SessionSlot) => {
   return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
 };
 
+/**
+ * The viewer's "Message the lead" dialog (02-2), mounted with its Intent so a draft opens
+ * whichever Output tab shows, or none; each viewer has its own draft.
+ */
+export const ConstellationMessage = ({ hostKey, sessionId }: SessionSlot) => {
+  const viewed = useViewedConstellation(hostKey, sessionId);
+  const key = draftKey(hostKey, sessionId);
+  const { draft } = useLeadUi(key);
+
+  if (viewed === null) return null;
+  const { record, role } = viewed;
+
+  return (
+    <MessageLeadDialog
+      hostKey={hostKey}
+      constellationId={record.constellation.id}
+      draft={draft}
+      onClose={() => patchLeadUi(key, () => ({ draft: null }))}
+      allowed={allowedFor(role, record.constellation.state).message}
+    />
+  );
+};
+
 /** The `SessionIntent` slot. */
 export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
   const viewed = useViewedConstellation(hostKey, sessionId);
   const worker = useWorkerAttempt(hostKey, sessionId);
 
+  const message = <ConstellationMessage hostKey={hostKey} sessionId={sessionId} />;
+
   if (viewed?.role === "lead")
-    return <LeadIntent hostKey={hostKey} sessionId={sessionId} record={viewed.record} />;
+    return (
+      <>
+        <LeadIntent hostKey={hostKey} sessionId={sessionId} record={viewed.record} />
+        {message}
+      </>
+    );
 
   if (worker !== null)
     return <WorkerIntent hostKey={hostKey} sessionId={sessionId} worker={worker} />;
 
   if (viewed?.role === "navigator")
-    return <NavigatorIntent hostKey={hostKey} sessionId={sessionId} />;
+    return (
+      <>
+        <NavigatorIntent hostKey={hostKey} sessionId={sessionId} />
+        {message}
+      </>
+    );
 
   return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
 };
@@ -189,10 +220,12 @@ export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
 /** The Output's trailing action: the Lead's back to its composer, a Navigator's to the Lead. */
 const MessageLeadAction = ({
   hostKey,
+  sessionId,
   record,
   role,
 }: {
   readonly hostKey: string;
+  readonly sessionId: string;
   readonly record: ConstellationRecord;
   readonly role: ViewerRole;
 }) => {
@@ -205,8 +238,8 @@ const MessageLeadAction = ({
       <Button
         variant="secondary"
         onClick={() =>
-          patchLeadUi(key, () => ({
-            draft: { title: "Message the lead", authority: "conversation", text: "" },
+          patchLeadUi(draftKey(hostKey, sessionId), () => ({
+            draft: newDraft("Message the lead", "conversation"),
           }))
         }
         data-testid="navigator-message-lead"
@@ -215,7 +248,7 @@ const MessageLeadAction = ({
       </Button>
     ) : null;
 
-  return ui.focus?.kind === "task" ? (
+  return focusedTaskId(ui.focus, record.constellation.id) !== null ? (
     <Button
       variant="secondary"
       onClick={() => {
@@ -275,7 +308,14 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
       ) : (
         <ConstellationTab hostKey={hostKey} record={record} />
       ),
-    actions: <MessageLeadAction hostKey={hostKey} record={record} role={viewed.role} />,
+    actions: (
+      <MessageLeadAction
+        hostKey={hostKey}
+        sessionId={sessionId}
+        record={record}
+        role={viewed.role}
+      />
+    ),
   };
 
   return (

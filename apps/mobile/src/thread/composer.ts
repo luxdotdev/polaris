@@ -13,7 +13,7 @@ import {
   type SessionState,
   type TurnStatus,
 } from "@polaris/protocol";
-import { sendDisabled } from "../composer/controlRow.ts";
+import { composerViewOf, SendButtonView } from "./composerView.ts";
 import { approvalCommand } from "../home/model/respond.ts";
 
 export type ComposerMode =
@@ -156,7 +156,7 @@ export const composerRests = (input: {
   !input.notice &&
   !input.settled;
 
-/** Send, or Stop while a Turn works and the field is empty; the same at rest and open. */
+/** The same Send or Stop at rest and open, with a notice for files a text answer can't carry. */
 export const sendControl = (input: {
   readonly mode: ComposerMode;
   readonly text: string;
@@ -167,15 +167,24 @@ export const sendControl = (input: {
   /** The Host is away: Stop can't reach it. */
   readonly away: boolean;
 }) => {
-  const empty = input.text.trim() === "";
-  const stop = input.working && empty;
   const notice = answerNotice(input.mode, input.staged === true);
-  const blocked = input.mode.kind === "blocked" || notice !== null;
+
+  const view = composerViewOf({
+    mode: input.mode.kind,
+    working: input.working,
+    text: input.text.trim() === "" ? "empty" : "filled",
+    attaching: input.holding,
+    canSend: notice === null,
+    away: input.away,
+  });
 
   return {
-    stop,
     notice,
-    disabled: sendDisabled({ stop, empty: empty || input.holding, blocked, away: input.away }),
-    label: input.mode.kind === "queue" ? "Queue a follow-up" : "Send",
+    editable: view.editable,
+    queue: view.queue,
+    ...SendButtonView.$match(view.button, {
+      Stop: ({ disabled }) => ({ stop: true, disabled, label: "Send" }),
+      Send: ({ label, disabled }) => ({ stop: false, disabled, label }),
+    }),
   };
 };

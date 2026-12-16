@@ -88,7 +88,8 @@ export const UpdateInput = Schema.Struct({
   ),
   proposeDismissal: Schema.optionalKey(
     Schema.Struct({ reason: DismissalReason, note: Text }).annotate({
-      description: "Propose that the user dismiss it; only the user dismisses.",
+      description:
+        "Propose that it be dismissed: the user, or the Lead of the Constellation whose Sweep found it, decides. You can't dismiss it yourself.",
     })
   ),
   commits: Schema.optionalKey(
@@ -99,7 +100,32 @@ export const UpdateInput = Schema.Struct({
       })
   ),
   duplicateOf: Schema.optionalKey(VulnerabilityId).annotate({
-    description: "This is the same flaw as that one: merge it into it. Pass it with id alone.",
+    description:
+      "This is the same flaw as that one: merge it into it. Pass it with id alone. Refused while your paired Sweep's review runs.",
+  }),
+});
+
+/** `all`, `workspace`, or a book's handle as `vulnerabilities { checkout: "all" }` lists it (ADR 0146). */
+export const CheckoutInput = Schema.String.check(
+  Schema.isPattern(/^(all|workspace|S-[1-9]\d*)$/, {
+    expected:
+      '"all", "workspace", or a checkout\'s handle: the id of a Sweep run there, such as "S-12" (vulnerabilities { checkout: "all" } lists them)',
+  })
+).annotate({
+  description:
+    'Another checkout\'s records instead of your own: "all" for every checkout of this workspace with the books that hold them, "workspace" for the workspace directory, or a book as "all" lists it ("S-12"). Leave it out for your own checkout.',
+});
+
+/** What a Lead's `vulnerability_dismiss` takes (ADR 0146); the Lead itself is never input. */
+export const LeadDismissInput = Schema.Struct({
+  id: VulnerabilityId.annotate({ description: "The Open Vulnerability to dismiss (V-12)." }),
+  reason: DismissalReason.annotate({
+    description:
+      "false-positive (not a flaw), mitigated (something else stops it), used-in-tests (only test code reaches it) or wont-fix (a flaw the user accepts).",
+  }),
+  note: Text.annotate({
+    description:
+      "Why, from what you verified yourself: the user reads it beside the record and in the Loop's exit report.",
   }),
 });
 
@@ -107,14 +133,17 @@ const CoverageInput = Schema.Array(Line).check(Schema.isMaxLength(LIMIT.coverage
 
 export const FinishInput = Schema.Struct({
   clean: CoverageInput.annotate({
-    description: "What you checked and found nothing in: paths, Services or areas, one per entry.",
+    description:
+      "What you checked and found nothing in: paths, Services or areas, one per entry (up to 200 entries, 8,000 characters total).",
   }),
   notChecked: CoverageInput.annotate({
-    description: "What in the Sweep's scope you did not check.",
+    description:
+      "What in the Sweep's scope you did not check (up to 200 entries, 8,000 characters total).",
   }),
   noLongerFinds: Schema.optionalKey(
     Schema.Array(VulnerabilityId).check(Schema.isMaxLength(LIMIT.coverage)).annotate({
-      description: "Earlier Open Vulnerabilities in your scope you looked for and no longer find.",
+      description:
+        "Earlier Open Vulnerabilities in your scope you looked for and no longer find (up to 200 ids).",
     })
   ),
 });

@@ -114,5 +114,6 @@ export const useMemoryLine = (
     };
   }, [api, open, wanted, clientName]);
 
-  return memory;
+  // An earlier target's line never stands in for this one.
+  return wanted ? memory : null;
 };

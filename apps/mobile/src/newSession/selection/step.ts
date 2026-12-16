@@ -3,6 +3,7 @@
  * `step`. Answers carry the id of the ask they answer, so a late or superseded one changes nothing.
  */
 import type { HarnessKind, Model } from "@polaris/protocol";
+import { daybreakPin } from "../startSheetPin.ts";
 import { defaultHarness, harnessOptions, notReadyHarnesses } from "../harness.ts";
 import {
   type HostEntry,
@@ -10,6 +11,7 @@ import {
   keyOf,
   type Listing,
   LOADING,
+  NO_PICK,
   type Selection,
   type SelectionEvent,
 } from "./state.ts";
@@ -177,9 +179,29 @@ const onPick = (state: Selection, event: Of<"pick">): Selection => {
   const key = keyOf(event.hostId, event.harness);
   const { model } = event;
   const taken = model !== null && event.effort !== null && model.efforts.includes(event.effort);
-  const picks = new Map(state.picks).set(key, { model, effort: taken ? event.effort : null });
+  const daybreak = model?.daybreak === "available" && state.picks.get(key)?.daybreak === true;
+
+  const picks = new Map(state.picks).set(key, {
+    model,
+    effort: taken ? event.effort : null,
+    daybreak,
+  });
 
   return pin({ ...state, picks }, event.hostId, event.harness);
+};
+
+/** A switch tap holds the Model it was offered on, even when that was the Host's default. */
+const onDaybreak = (state: Selection, event: Of<"daybreak">): Selection => {
+  const { hostId, harness, shown, on } = event;
+
+  if (!state.hosts.has(hostId) || harness !== "codex" || shown.daybreak !== "available")
+    return state;
+  const key = keyOf(hostId, harness);
+  const was = state.picks.get(key) ?? NO_PICK;
+  const model = daybreakPin({ on, chosen: was.model ?? null, shown }) ?? was.model;
+  const picks = new Map(state.picks).set(key, { ...was, model, daybreak: on });
+
+  return pin({ ...state, picks }, hostId, harness);
 };
 
 const onRefresh = (state: Selection, hostId: string): Selection => {
@@ -208,6 +230,8 @@ const reduce = (state: Selection, event: SelectionEvent): Selection => {
       return pin(state, event.hostId, event.harness);
     case "pick":
       return onPick(state, event);
+    case "daybreak":
+      return onDaybreak(state, event);
     case "refresh":
       return onRefresh(state, event.hostId);
   }

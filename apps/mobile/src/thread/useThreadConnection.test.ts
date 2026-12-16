@@ -1,5 +1,9 @@
 import { afterEach, expect, jest, mock, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
+import { asideSheetOf } from "../aside/sheetView.ts";
+import { snapshot, turn } from "./daemon.testing.ts";
+import { applySessionItem } from "./fold.ts";
+import { STOPPED_COMPOSER, ThreadLine } from "./threadView.ts";
 import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
 import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
 
@@ -26,7 +30,7 @@ void mock.module("../sheet/index.tsx", () => ({
   Well: "Well",
 }));
 
-void mock.module("../aside/Exchange.tsx", () => ({ Exchange: "Exchange" }));
+void mock.module("../aside/Exchange.tsx", () => ({ Exchange: "Exchange", Pending: "Pending" }));
 
 const { AsideSheet } = await import("../aside/AsideSheet.tsx");
 
@@ -40,6 +44,34 @@ const noop = () => undefined;
 
 afterEach(() => {
   jest.useRealTimers();
+});
+
+test("a Host coming back reveals a stopped feed, not a live Working session", () => {
+  let state: ConnectionState = "offline";
+  let notify: () => void = noop;
+
+  const host = {
+    name: "garden-pi.local",
+    status: () => ({ state }),
+    subscribe: (listener: () => void) => {
+      notify = listener;
+
+      return noop;
+    },
+  };
+
+  const fold = applySessionItem(null, snapshot([{ turn: turn(0) }], { state: "working" }));
+  const failure = "This session's feed stopped";
+  const screen = mount(() => useThreadConnection(host, fold, failure));
+
+  expect(screen.current().line).toBe("garden-pi offline");
+  state = "connected";
+  notify();
+  expect(screen.current().view).toMatchObject({
+    line: ThreadLine.Stopped({ reason: failure }),
+    blocked: STOPPED_COMPOSER,
+    working: false,
+  });
 });
 
 test("cold open, thread and Aside follow status changes even when live stays null", () => {
@@ -58,15 +90,20 @@ test("cold open, thread and Aside follow status changes even when live stays nul
   };
 
   const screen = mount(() => {
-    const { label, line, openingText } = useThreadConnection(host, true, null);
+    const { label, line, openingText } = useThreadConnection(host, null, null);
+
+    const view = { open: null, earlier: [], answering: null };
 
     const aside = AsideSheet({
       open: true,
       host: host.name,
       awayLabel: label,
       sessionHarness: "claude",
-      view: { open: null, earlier: [], answering: null },
-      state: { draft: "", asking: false, failure: null, shown: 0 },
+      view,
+      sheet: asideSheetOf({ view, asking: null, failure: null, draft: "", away: label !== null }),
+      draft: "",
+      earlierShown: false,
+      onEarlier: noop,
       onAsk: noop,
       onBringIn: noop,
       onClose: noop,

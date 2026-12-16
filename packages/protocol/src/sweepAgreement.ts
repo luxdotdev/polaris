@@ -3,6 +3,7 @@
  * workers over one scope, which Vulnerabilities every pair found, which only some did, and
  * where they gave different Severities. Computed from what `vulnerabilities.watch` carries.
  */
+import { Struct } from "effect";
 import type { ConstellationId, TaskId } from "./constellation/domain.ts";
 import type { HarnessKind } from "./harnesses.ts";
 import type { SweepId, VulnerabilityId } from "./ids.ts";
@@ -20,6 +21,7 @@ export interface AgreementSide {
   readonly worker: TaskId;
   readonly harness: HarnessKind;
   readonly model: ModelId;
+  readonly daybreak?: boolean;
   /** Oldest first: a worker sent back sweeps again. */
   readonly sweeps: ReadonlyArray<SweepId>;
   /** None of its Sweeps is still running, so what it has not found it missed. */
@@ -147,6 +149,7 @@ const agreementOf = (
     worker,
     harness: side.pairing.harness,
     model: side.pairing.model,
+    ...Struct.pick(side.pairing, ["daybreak"]),
     sweeps: side.sweeps.map((sweep) => sweep.id),
     finished: side.sweeps.every((sweep) => sweep.endedAt !== null),
   }));

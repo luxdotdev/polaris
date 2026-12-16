@@ -20,7 +20,7 @@ export const SHARED_PAIRS: ReadonlyArray<ColourPair> = [
   ...onAnySurface(QUEUED_TURNS, "the edit's placeholder", "text", ["textSubtle"]),
   ...onAnySurface(ROW_PARTS, "text", "text", ["textDefault", "textSubtle", "textStrong"]),
   ...onAnySurface(ROW_PARTS, "marks", "symbol", ["textSubtle"]),
-  ...onAnySurface(SHARE_SHEET, "text", "text", ["textDefault", "textStrong"]),
+  ...onAnySurface(SHARE_SHEET, "text", "text", ["textDefault", "textStrong", "failedText"]),
   ...onAnySurface(SHARE_SHEET, "the note's placeholder", "text", ["textSubtle"]),
   ...pairsOf(SHARE_SHEET, "Share, filled", "text", ["ground"], ["starlightText"]),
   ...onAnySurface(SHARED_WITH_YOU, "text", "text", ["textDefault", "textStrong", "textSubtle"]),

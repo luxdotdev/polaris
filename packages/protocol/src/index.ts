@@ -114,6 +114,8 @@ export * from "./gitResults/index.ts";
 
 export * from "./models.ts";
 
+export * from "./daybreak.ts";
+
 export * from "./modelCatalogue.ts";
 
 export * from "./review.ts";
@@ -176,6 +178,10 @@ export * from "./origins.ts";
 
 export * from "./vulnerabilities.ts";
 
+export * from "./vulnerabilityBooks.ts";
+
+export * from "./leadDismissals.ts";
+
 export * from "./sweepAgreement.ts";
 
 export * from "./vulnerabilityToolView.ts";
@@ -197,6 +203,8 @@ export * from "./telemetryRpcs.ts";
 export * from "./commandAnnotations.ts";
 
 export * from "./sessionGrants.ts";
+
+export * from "./schedules.ts";
 
 export * from "./clientSettings.ts";
 
