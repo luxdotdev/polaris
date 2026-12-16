@@ -8,16 +8,21 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { AnswerQuestion } from "./answer.ts";
+import {
+  ANSWERED,
+  askKey,
+  askSlotView,
+  beginAnswer,
+  type ClosedAsk,
+  type Held,
+  settleSend,
+  startSend,
+} from "./askState.ts";
 import type { Ask } from "./model.ts";
 
-type Step =
-  | { readonly kind: "idle" }
-  | { readonly kind: "typing"; readonly error: string | null }
-  | { readonly kind: "sending" }
-  | { readonly kind: "sent" };
-
-export interface AskBlockProps {
-  readonly ask: Ask;
+export interface AskSlotProps {
+  /** The live question, or null once it closed. */
+  readonly ask: Ask | null;
   readonly taskId: string;
   /** The viewer is the worker that asked. */
   readonly here: boolean;
@@ -25,36 +30,26 @@ export interface AskBlockProps {
   readonly onOpenSession: ((hostId: string, sessionId: string) => void) | null;
 }
 
-const AnswerField = ({
-  ask,
-  taskId,
-  onAnswer,
-  step,
-  setStep,
-}: Pick<AskBlockProps, "ask" | "taskId"> & {
-  readonly onAnswer: AnswerQuestion;
-  readonly step: Step;
-  readonly setStep: (next: Step) => void;
-}) => {
+interface FieldProps {
+  readonly taskId: string;
+  readonly held: Held;
+  readonly onText: (text: string) => void;
+  readonly onSend: () => void;
+  readonly onCancel: () => void;
+}
+
+const AnswerField = ({ taskId, held, onText, onSend, onCancel }: FieldProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const [text, setText] = useState("");
-  const sending = step.kind === "sending";
-  const ready = text.trim() !== "" && !sending;
-
-  const send = async () => {
-    setStep({ kind: "sending" });
-    const error = await onAnswer(ask, text);
-
-    setStep(error === null ? { kind: "sent" } : { kind: "typing", error });
-  };
+  const sending = held.step.kind === "sending";
+  const ready = held.text.trim() !== "" && !sending;
 
   return (
     <View style={styles.answering}>
       <TextInput
         style={styles.input}
-        value={text}
-        onChangeText={setText}
+        value={held.text}
+        onChangeText={onText}
         accessibilityLabel={`Answer ${taskId}`}
         placeholder="Your answer"
         placeholderTextColor={colours.textFaint}
@@ -62,9 +57,9 @@ const AnswerField = ({
         multiline
         editable={!sending}
       />
-      {step.kind === "typing" && step.error !== null ? (
+      {held.step.kind === "typing" && held.step.error !== null ? (
         <Text style={[styles.caption, { color: colours.failedText }]}>
-          Couldn't answer: {step.error}
+          Couldn't answer: {held.step.error}
         </Text>
       ) : null}
       <View style={styles.actions}>
@@ -72,7 +67,7 @@ const AnswerField = ({
           accessibilityRole="button"
           accessibilityState={{ disabled: !ready }}
           disabled={!ready}
-          onPress={() => void send()}
+          onPress={onSend}
           style={[styles.primary, !ready && styles.off]}
         >
           <Text style={styles.primaryText}>{sending ? "Sending…" : `Send to ${taskId}`}</Text>
@@ -80,7 +75,7 @@ const AnswerField = ({
         <Pressable
           accessibilityRole="button"
           disabled={sending}
-          onPress={() => setStep({ kind: "idle" })}
+          onPress={onCancel}
           style={styles.ghost}
         >
           <Text style={styles.ghostText}>Cancel</Text>
@@ -91,30 +86,75 @@ const AnswerField = ({
   );
 };
 
-export const AskBlock = ({ ask, taskId, here, onAnswer, onOpenSession }: AskBlockProps) => {
+const Question = ({ text }: { readonly text: string }) => {
   const styles = useStyles();
   const { colours } = useTheme();
-  const [step, setStep] = useState<Step>({ kind: "idle" });
+
+  return (
+    <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.text}>
+      <Text style={{ color: colours.needsYouText }}>Asks · </Text>
+      {text}
+    </Text>
+  );
+};
+
+/** A question that closed under the user's answer: what became of it, and Dismiss. */
+const ClosedBlock = ({
+  closed,
+  onDismiss,
+}: {
+  readonly closed: ClosedAsk;
+  readonly onDismiss: () => void;
+}) => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.block}>
+      <Question text={closed.ask.text} />
+      <View style={styles.actions}>
+        <Text style={styles.caption}>{closed.note}</Text>
+        {closed.waiting ? null : (
+          <Pressable accessibilityRole="button" onPress={onDismiss} style={styles.ghost}>
+            <Text style={styles.ghostText}>Dismiss</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+};
+
+interface AskBlockProps extends Omit<AskSlotProps, "ask"> {
+  readonly ask: Ask;
+  readonly held: Held | null;
+  readonly onBegin: () => void;
+  readonly field: Omit<FieldProps, "taskId" | "held">;
+}
+
+/** One live question; the slot keys it by Attempt and question, so nothing carries over. */
+const AskBlock = ({
+  ask,
+  taskId,
+  here,
+  onAnswer,
+  onOpenSession,
+  held,
+  onBegin,
+  field,
+}: AskBlockProps) => {
+  const styles = useStyles();
   const open = !here && onOpenSession !== null ? onOpenSession : null;
 
   return (
     <View style={styles.block}>
-      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.text}>
-        <Text style={{ color: colours.needsYouText }}>Asks · </Text>
-        {ask.text}
-      </Text>
-      {step.kind === "sent" ? <Text style={styles.caption}>Answered.</Text> : null}
-      {onAnswer !== null && (step.kind === "typing" || step.kind === "sending") ? (
-        <AnswerField ask={ask} taskId={taskId} onAnswer={onAnswer} step={step} setStep={setStep} />
+      <Question text={ask.text} />
+      {held?.step.kind === "sent" ? <Text style={styles.caption}>{ANSWERED}</Text> : null}
+      {onAnswer !== null && held !== null && held.step.kind !== "sent" ? (
+        <AnswerField taskId={taskId} held={held} {...field} />
       ) : null}
-      {step.kind === "idle" ? (
+      {held === null ? (
         <View style={styles.actions}>
           {onAnswer === null ? null : (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setStep({ kind: "typing", error: null })}
-              style={styles.primary}
-            >
+            <Pressable accessibilityRole="button" onPress={onBegin} style={styles.primary}>
               <Text style={styles.primaryText}>Answer</Text>
             </Pressable>
           )}
@@ -130,6 +170,50 @@ export const AskBlock = ({ ask, taskId, here, onAnswer, onOpenSession }: AskBloc
         </View>
       ) : null}
     </View>
+  );
+};
+
+/**
+ * A row's question to the user. The answer is held by the question's identity: when the live
+ * question changes or closes, the old one says what became of the answer, and the next starts clean.
+ */
+export const AskSlot = (props: AskSlotProps) => {
+  const { ask, onAnswer } = props;
+  const [held, setHeld] = useState<Held | null>(null);
+  const view = askSlotView(held, ask);
+
+  const send = async () => {
+    const next = startSend(held, ask);
+
+    if (next === null || onAnswer === null) return;
+    setHeld(next);
+    const error = await onAnswer(next.ask, next.text);
+
+    setHeld((h) => settleSend(h, askKey(next.ask), error));
+  };
+
+  const field = {
+    onText: (text: string) => setHeld((h) => (h === null ? h : { ...h, text })),
+    onSend: () => void send(),
+    onCancel: () => setHeld(null),
+  };
+
+  return (
+    <>
+      {view.closed === null ? null : (
+        <ClosedBlock closed={view.closed} onDismiss={() => setHeld(null)} />
+      )}
+      {view.live === null ? null : (
+        <AskBlock
+          key={askKey(view.live.ask)}
+          {...props}
+          ask={view.live.ask}
+          held={view.live.held}
+          onBegin={() => view.live && setHeld(beginAnswer(view.live.ask))}
+          field={field}
+        />
+      )}
+    </>
   );
 };
 

@@ -5,7 +5,7 @@
  */
 import { AttemptCause, type Constellation, type HarnessKind } from "@polaris/protocol";
 import { Match } from "effect";
-import { elapsed, idRanges } from "../copy.ts";
+import { elapsed, idRanges, shortSha } from "../copy.ts";
 import {
   type Check,
   type ConstellationSource,
@@ -16,7 +16,7 @@ import {
   taskRow,
   type Tone,
 } from "../model.ts";
-import type { Delivery } from "../outbox.ts";
+import type { ClaimIdentity, Delivery } from "../outbox.ts";
 import { harnessName } from "../../home/model/format.ts";
 import { type GraphIndex, graphIndex } from "./graphIndex.ts";
 
@@ -70,6 +70,8 @@ export interface TaskDetail {
 export interface ClaimView {
   readonly summary: string;
   readonly handed: boolean;
+  /** The claim's own question to the user, as written: copy, never itself answerable. */
+  readonly question: { readonly id: string; readonly text: string } | null;
 }
 
 export type OutputRow = GroupRow | LoopRow | (TaskRow & { readonly stateWord: string });
@@ -374,8 +376,43 @@ export const claimOf = (source: ConstellationSource, row: TaskRow): ClaimView | 
   const attempt = id === null ? (index.latest.get(row.id) ?? null) : (index.byId.get(id) ?? null);
 
   if (attempt?.claim == null || (row.handed === null && row.tone !== "review")) return null;
+  const asked = attempt.claim.questions.find((q) => q.to === "user") ?? null;
 
-  return { summary: attempt.claim.summary, handed: row.handed !== null };
+  return {
+    summary: attempt.claim.summary,
+    handed: row.handed !== null,
+    question: asked === null ? null : { id: asked.id, text: asked.text },
+  };
+};
+
+/** The Task's latest claim, which a delivery must match to sit on its row. */
+export const claimIdentityOf = (
+  source: ConstellationSource,
+  taskId: string
+): ClaimIdentity | null => {
+  const attempt = graphIndex(source).latest.get(taskId);
+
+  return attempt?.claim == null
+    ? null
+    : { attemptId: attempt.id, head: shortSha(attempt.claim.head) };
+};
+
+/** What an open row shows of its questions. */
+export interface OpenedParts {
+  /** The claim's own question, as copy. */
+  readonly claimQuestion: string | null;
+  /** The live question, answerable. */
+  readonly ask: Ask | null;
+}
+
+/**
+ * An open row's parts. The live question gets its Answer whether or not the claim is handed, once;
+ * the claim's own question is copy, left out when it is that live question.
+ */
+export const openedParts = (claim: ClaimView | null, ask: Ask | null): OpenedParts => {
+  const q = claim?.question ?? null;
+
+  return { claimQuestion: q === null || q.id === ask?.questionId ? null : q.text, ask };
 };
 
 /** A narrow row's one mark: ✗ if any failed, ✓ only when every check passed, else ○. */
@@ -443,12 +480,16 @@ export const strayOf = <T extends { readonly delivery: Delivery }>(
   deliveryOf: (row: TaskRow) => Delivery | null
 ): ReadonlyArray<T> => {
   if (undelivered.length === 0) return undelivered;
+  const visible = new Map<string, TaskRow>();
 
-  const shown = new Set(
-    rows.flatMap((r) => (r.kind === "task" ? [deliveryOf(r)?.key ?? null] : []))
-  );
+  for (const r of rows) if (r.kind === "task") visible.set(r.id, r);
 
-  return undelivered.filter((s) => !shown.has(s.delivery.key));
+  // Only the rows a delivery names are asked, so the cost is the rows plus the deliveries.
+  return undelivered.filter((s) => {
+    const row = visible.get(s.delivery.input.taskId);
+
+    return row === undefined || deliveryOf(row)?.key !== s.delivery.key;
+  });
 };
 
 export const rowKey = (row: OutputRow): string =>

@@ -42,6 +42,9 @@ export interface Delivery {
 
 type ClaimRef = Pick<VerdictInput, "attemptId" | "revision" | "head">;
 
+/** Which claim a delivery answered: its Attempt and claimed head, whatever revision followed. */
+export type ClaimIdentity = Pick<VerdictInput, "attemptId" | "head">;
+
 /** A delivery belongs to one claim: its Attempt, the revision the user saw, and its head. */
 export const deliveryKey = (
   input: Pick<VerdictInput, "constellationId" | "taskId"> & ClaimRef
@@ -126,26 +129,72 @@ export interface VerdictOutbox {
     taskId: string,
     claim: ClaimRef | null
   ) => Delivery | null;
+  /** A Task's undelivered verdict on exactly this claim; null when its claim was replaced. */
+  readonly ofClaim: (
+    constellationId: string,
+    taskId: string,
+    claim: ClaimIdentity | null
+  ) => Delivery | null;
   /** Every delivery in a constellation not yet delivered, whichever claim it was for. */
   readonly undelivered: (constellationId: string) => ReadonlyArray<Delivery>;
   readonly subscribe: (listener: () => void) => () => void;
   readonly version: () => number;
 }
 
+/** Undelivered deliveries by constellation, then Task, so a row's lookup never scans history. */
+type Pending = Map<string, Map<string, Map<string, Delivery>>>;
+
+const unpend = (pending: Pending, d: Delivery) => {
+  const tasks = pending.get(d.input.constellationId);
+  const forTask = tasks?.get(d.input.taskId);
+
+  forTask?.delete(d.key);
+
+  if (forTask?.size === 0) tasks?.delete(d.input.taskId);
+
+  if (tasks?.size === 0) pending.delete(d.input.constellationId);
+};
+
+const pend = (pending: Pending, d: Delivery) => {
+  const { constellationId, taskId } = d.input;
+  const tasks = pending.get(constellationId) ?? new Map<string, Map<string, Delivery>>();
+  const forTask = tasks.get(taskId) ?? new Map<string, Delivery>();
+
+  forTask.set(d.key, d);
+  tasks.set(taskId, forTask);
+  pending.set(constellationId, tasks);
+};
+
 export const createVerdictOutbox = (): VerdictOutbox => {
   const entries = new Map<string, Delivery>();
+  const pending: Pending = new Map();
   const inflight = new Map<string, Promise<Delivery>>();
   const listeners = new Set<() => void>();
   let version = 0;
 
-  const put = (d: Delivery) => {
-    entries.set(d.key, d);
+  const changed = () => {
     version += 1;
 
     for (const listener of listeners) listener();
+  };
+
+  const put = (d: Delivery) => {
+    const before = entries.get(d.key);
+
+    if (before !== undefined) unpend(pending, before);
+    entries.set(d.key, d);
+
+    if (d.state !== "delivered") pend(pending, d);
+    changed();
 
     return d;
   };
+
+  const pendingOf = (constellationId: string, taskId: string) =>
+    pending.get(constellationId)?.get(taskId)?.values() ?? [];
+
+  const undelivered = (constellationId: string) =>
+    [...(pending.get(constellationId)?.values() ?? [])].flatMap((forTask) => [...forTask.values()]);
 
   const deliver = async (steps: VerdictSteps, start: Delivery): Promise<Delivery> => {
     let d = put(start);
@@ -183,41 +232,32 @@ export const createVerdictOutbox = (): VerdictOutbox => {
   return {
     submit,
     retryLost: (steps, constellationId) => {
-      for (const d of entries.values())
-        if (
-          d.input.constellationId === constellationId &&
-          d.state === "failed" &&
-          !d.failure?.refused
-        )
-          void submit(steps, d.input);
+      for (const d of undelivered(constellationId))
+        if (d.state === "failed" && !d.failure?.refused) void submit(steps, d.input);
     },
     cancel: (key) => {
       const d = entries.get(key);
 
       if (d === undefined || !cancellable(d) || inflight.has(key)) return;
       entries.delete(key);
-      version += 1;
-
-      for (const listener of listeners) listener();
+      unpend(pending, d);
+      changed();
     },
     find: (constellationId, taskId, claim) => {
       if (claim !== null)
         return entries.get(deliveryKey({ constellationId, taskId, ...claim })) ?? null;
 
-      for (const d of entries.values())
-        if (
-          d.input.constellationId === constellationId &&
-          d.input.taskId === taskId &&
-          d.state !== "delivered"
-        )
-          return d;
+      return [...pendingOf(constellationId, taskId)][0] ?? null;
+    },
+    ofClaim: (constellationId, taskId, claim) => {
+      if (claim === null) return null;
+
+      for (const d of pendingOf(constellationId, taskId))
+        if (d.input.attemptId === claim.attemptId && d.input.head === claim.head) return d;
 
       return null;
     },
-    undelivered: (constellationId) =>
-      [...entries.values()].filter(
-        (d) => d.input.constellationId === constellationId && d.state !== "delivered"
-      ),
+    undelivered,
     subscribe: (listener) => {
       listeners.add(listener);
 

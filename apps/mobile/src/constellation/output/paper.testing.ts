@@ -10,6 +10,7 @@ import {
   Claim,
   Constellation,
   ConstellationId,
+  type ConstellationQuestion,
   ConstellationSettings,
   ExitCondition,
   Loop,
@@ -89,15 +90,19 @@ const task = ([id, title, deps]: (typeof TASKS)[number], parent: string | null) 
 const passed = (label: string) =>
   CheckReceipt.cases.Reported.make({ label, text: "ok", command: label, exitCode: 0 });
 
-const claim = (summary: string) =>
+const claim = (
+  summary: string,
+  head = "4c19e2a7d0b1",
+  questions: ReadonlyArray<ConstellationQuestion> = []
+) =>
   new Claim({
     branch: "lucas/eng-559-hosts",
-    head: "4c19e2a7d0b1",
+    head,
     commits: ["4c19e2a7d0b1", "9a01f3c2b7e4", "d2e8c1a0f5b6", "71b0c4e2a9d3"],
     receipts: [passed("bun run typecheck"), passed("bun test apps/mobile"), passed("bun run lint")],
     notDone: [],
     followups: [],
-    questions: [],
+    questions,
     outsideArea: [],
     decisions: [],
     summary,
@@ -123,15 +128,6 @@ const attempt = (id: string, now: number, extra: Partial<Attempt>) =>
     nudgedAt: null,
     startedAt: ago(now, 60),
     ...extra,
-  });
-
-const handed = (id: string, now: number, summary: string, revision: number) =>
-  attempt(id, now, {
-    revision,
-    state: "review",
-    claimedAt: ago(now, 18),
-    handedUpAt: ago(now, 12),
-    claim: claim(summary),
   });
 
 /** `lostLast` lists B3's lost first attempt after its handed one, as a Host may order them. */
@@ -179,6 +175,10 @@ export interface PaperOptions {
   /** Tasks the Host projects as ready, nothing blocking them. */
   readonly ready?: ReadonlyArray<string>;
   readonly openQuestions?: ReadonlyArray<OpenQuestion>;
+  /** Questions to the user in B3's or C3's claim. */
+  readonly claimQuestions?: Readonly<Record<string, ReadonlyArray<ConstellationQuestion>>>;
+  /** B3 or C3 claimed again on the same Attempt at this head: no longer handed to the user. */
+  readonly reclaimed?: Readonly<Record<string, string>>;
   /** A3 or D3 (the working Tasks) with its Worker on another Host than the graph's. */
   readonly workerHosts?: Readonly<Record<string, string>>;
 }
@@ -235,7 +235,16 @@ export const paperConstellation = (
   const ready = new Set(options.ready ?? []);
 
   const handedUp = (id: string, summary: string, revision: number) => {
-    const a = handed(id, now, summary, revision);
+    const asked = options.claimQuestions?.[id] ?? [];
+    const head = options.reclaimed?.[id];
+
+    const a = attempt(id, now, {
+      revision,
+      state: "review",
+      claimedAt: ago(now, 18),
+      handedUpAt: head === undefined ? ago(now, 12) : null,
+      claim: claim(summary, head, asked),
+    });
 
     return approved.has(a.id)
       ? attempt(id, now, {

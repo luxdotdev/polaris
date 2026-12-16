@@ -15,6 +15,7 @@ import type { ConstellationSource } from "../model.ts";
 import { useConstellation } from "../useConstellation.ts";
 import {
   askOf,
+  claimIdentityOf,
   claimOf,
   type OutputRow,
   type OutputView,
@@ -279,7 +280,10 @@ export const ConstellationTabView = ({
     if (item.kind === "loop")
       return <RowView kind="loop" row={item} narrow={compact} edge={edge} />;
     const open = openId === item.id;
-    const verdicts = tabVerdicts === null ? null : tabVerdicts.forRow(item);
+
+    const verdicts =
+      tabVerdicts === null ? null : tabVerdicts.forRow(item, claimIdentityOf(source, item.id));
+
     const ask = open ? askOf(source, item.id) : null;
 
     return (
@@ -304,7 +308,11 @@ export const ConstellationTabView = ({
   const strays =
     tabVerdicts === null
       ? NONE
-      : strayOf(tabVerdicts.undelivered, rows, (row) => tabVerdicts.forRow(row).delivery);
+      : strayOf(
+          tabVerdicts.undelivered,
+          rows,
+          (row) => tabVerdicts.forRow(row, claimIdentityOf(source, row.id)).delivery
+        );
 
   return (
     <FlatList

@@ -5,10 +5,9 @@ import { Effect } from "effect";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
 import type { TaskRow } from "../model.ts";
 import { createVerdictOutbox, type Delivery, hostSteps, type VerdictSteps } from "../outbox.ts";
-import { verdictsOf } from "../useVerdicts.ts";
-import { VerdictRefused } from "../verdict.ts";
-import { outputView, strayOf, verdictShown } from "./model.ts";
-import { paperConstellation } from "./paper.testing.ts";
+import { type VerdictInput, VerdictRefused } from "../verdict.ts";
+import { claimIdentityOf, outputView, strayOf, verdictShown } from "./model.ts";
+import { largeConstellation, paperConstellation } from "./paper.testing.ts";
 import { paneVerdictsOf, strayVerdictsOf } from "./verdicts.ts";
 
 type ReviewInput = Parameters<DaemonClient["constellation.review"]>[0];
@@ -75,13 +74,21 @@ const delivered = (outbox: ReturnType<typeof createVerdictOutbox>, row: TaskRow)
     check();
   });
 
+/** A row's verdicts as the tab reads them: matched against the Task's latest claim in `source`. */
+const paneOf =
+  (outbox: ReturnType<typeof createVerdictOutbox>, steps: VerdictSteps) =>
+  (row: TaskRow, source = paperConstellation(NOW)) =>
+    paneVerdictsOf(
+      outbox,
+      steps,
+      "paper",
+      (r) => r.id,
+      new Map(),
+      () => undefined
+    )(row, claimIdentityOf(source, row.id));
+
 const paneFor = (outbox: ReturnType<typeof createVerdictOutbox>, connection: HostConnection) =>
-  paneVerdictsOf(
-    verdictsOf(outbox, hostSteps(connection), "paper"),
-    (r) => r.id,
-    new Map(),
-    () => undefined
-  );
+  paneOf(outbox, hostSteps(connection));
 
 test("Accept on the Output pane's open claim approves that Attempt on the Host, then tells the lead", async () => {
   const { sent, connection } = fakeHost();
@@ -131,12 +138,7 @@ test("an approved Accept whose message to the lead failed stays on its own row, 
     },
   };
 
-  const pane = paneVerdictsOf(
-    verdictsOf(outbox, steps, "paper"),
-    (r) => r.id,
-    new Map(),
-    () => undefined
-  );
+  const pane = paneOf(outbox, steps);
 
   const lead = { role: "lead", sessionId: "lead", taskId: null } as const;
 
@@ -213,12 +215,7 @@ test("a refused verdict stays visible with Retry on its own claim after a replac
   const outbox = createVerdictOutbox();
   const { steps, approved } = refusingHost(1);
 
-  const pane = paneVerdictsOf(
-    verdictsOf(outbox, steps, "paper"),
-    (r) => r.id,
-    new Map(),
-    () => undefined
-  );
+  const pane = paneOf(outbox, steps);
 
   const b3 = rowOf("B3");
 
@@ -268,12 +265,7 @@ test("an undelivered verdict stays visible while its group is folded, and only o
     tell: () => Promise.reject(new VerdictRefused([])),
   };
 
-  const pane = paneVerdictsOf(
-    verdictsOf(outbox, steps, "paper"),
-    (r) => r.id,
-    new Map(),
-    () => undefined
-  );
+  const pane = paneOf(outbox, steps);
 
   const lead = { role: "lead", sessionId: "lead", taskId: null } as const;
 
@@ -290,4 +282,95 @@ test("an undelivered verdict stays visible while its group is folded, and only o
   expect(strayOf(all, folded, deliveryOf).map((s) => s.delivery.input.taskId)).toEqual(["B3"]);
   // Unfolded, B3's own row carries it, so it isn't shown twice.
   expect(strayOf(all, open, deliveryOf)).toEqual([]);
+});
+
+test("a refused verdict whose claim was re-claimed stays labelled on its own claim, not under the new one", async () => {
+  const outbox = createVerdictOutbox();
+  const { steps, approved } = refusingHost(1);
+  const pane = paneOf(outbox, steps);
+  const lead = { role: "lead", sessionId: "lead", taskId: null } as const;
+
+  pane(rowOf("B3")).send("accept", "Ship it");
+  await settled(outbox, "failed");
+
+  // The worker claims again on the same Attempt: the new head clears the hand-off.
+  const reclaimed = paperConstellation(NOW, false, false, { reclaimed: { B3: "abcdef0123" } });
+  const rows = outputView(reclaimed, lead, null, NOW, new Map([["hosts", true]])).rows;
+  const b3 = rows.find((r) => r.kind === "task" && r.id === "B3");
+
+  if (b3?.kind !== "task") throw new Error("no row B3");
+
+  expect(b3.handed).toBeNull();
+  expect(pane(b3, reclaimed).delivery).toBeNull();
+
+  const strays = strayOf(
+    strayVerdictsOf(outbox, steps, "paper"),
+    rows,
+    (r) => pane(r, reclaimed).delivery
+  );
+
+  expect(strays.map((s) => `${s.delivery.input.taskId} · claim ${s.delivery.input.head}`)).toEqual([
+    "B3 · claim 4c19e2a",
+  ]);
+
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  strays[0]?.send("accept", "Ship it");
+  await new Promise<void>((resolve) => {
+    const check = () => outbox.undelivered("paper").length === 0 && resolve();
+
+    outbox.subscribe(check);
+    check();
+  });
+
+  expect(approved).toEqual(["B3-a2@4c19e2a"]);
+});
+
+test("a render with one pending verdict among 1,000 delivered reads each delivery a bounded number of times", async () => {
+  const tasks = 1000;
+  const big = largeConstellation(tasks, NOW);
+  const outbox = createVerdictOutbox();
+  let reads = 0;
+
+  // Counts every read of a delivery's constellation and Task, as a scan over history would make.
+  const counted = (input: VerdictInput): VerdictInput => {
+    const { constellationId, taskId, ...rest } = input;
+
+    // SAFETY: both keys taken out of `rest` are put back as getters, so it is a whole VerdictInput.
+    return Object.defineProperties(rest, {
+      constellationId: { enumerable: true, get: () => ((reads += 1), constellationId) },
+      taskId: { enumerable: true, get: () => ((reads += 1), taskId) },
+    }) as VerdictInput;
+  };
+
+  const input = (taskId: string, attemptId: string): VerdictInput => ({
+    verdict: "send-back",
+    constellationId: "paper",
+    taskId,
+    attemptId,
+    revision: 1,
+    head: "4c19e2a",
+    reply: "",
+  });
+
+  const ok: VerdictSteps = { approve: () => Promise.resolve(), tell: () => Promise.resolve() };
+  const refuse: VerdictSteps = { ...ok, tell: () => Promise.reject(new VerdictRefused([])) };
+
+  await Promise.all(
+    Array.from({ length: tasks }, (_, k) =>
+      outbox.submit(ok, counted(input(`T${k + 1}`, `T${k + 1}-a1`)))
+    )
+  );
+  await outbox.submit(refuse, counted(input("T1", "T1-a0")));
+
+  const pane = paneOf(outbox, ok);
+  const rows = outputView(big, { role: "lead", sessionId: "lead", taskId: null }, null, NOW).rows;
+
+  reads = 0;
+
+  for (const r of rows) if (r.kind === "task") pane(r, big);
+  const strays = strayOf(strayVerdictsOf(outbox, ok, "paper"), rows, (r) => pane(r, big).delivery);
+
+  // Linear in rows plus history; a scan per row would be about a million.
+  expect(reads).toBeLessThan(2 * (tasks + tasks));
+  expect(strays.map((s) => s.delivery.input.attemptId)).toEqual(["T1-a0"]);
 });

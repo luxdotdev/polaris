@@ -13,13 +13,14 @@ import { HandedClaimActions } from "../claim.tsx";
 import { GroupGlyph, TaskGlyph } from "../glyphs.tsx";
 import type { Check, GroupRow, TaskRow, Tone } from "../model.ts";
 import type { AnswerQuestion } from "./answer.ts";
-import { AskBlock } from "./ask.tsx";
+import { AskSlot } from "./ask.tsx";
 import type { PaneVerdicts } from "./verdicts.ts";
 import {
   type Ask,
   checksMark,
   type ClaimView,
   type LoopRow,
+  openedParts,
   type TaskDetail,
   verdictShown,
 } from "./model.ts";
@@ -92,10 +93,13 @@ const Checks = ({
 
 const ClaimBlock = ({
   claim,
+  question,
   row,
   narrow,
 }: {
   readonly claim: ClaimView;
+  /** The claim's own question, unless the live one below answers it. */
+  readonly question: string | null;
   readonly row: TaskRow;
   readonly narrow: boolean;
 }) => {
@@ -109,10 +113,10 @@ const ClaimBlock = ({
         {claim.summary}
       </Text>
       <Checks checks={checks} narrow={narrow} />
-      {row.handed?.question == null ? null : (
+      {question === null ? null : (
         <Text style={styles.summary}>
           <Text style={{ color: colours.needsYouText }}>Question </Text>
-          {row.handed.question}
+          {question}
         </Text>
       )}
     </View>
@@ -253,7 +257,7 @@ const TaskRowView = ({
   );
 };
 
-/** An open row's claim, its question to the user, or its facts. */
+/** An open row's claim, its live question to the user (handed or not), or its facts. */
 const Opened = ({
   row,
   narrow,
@@ -266,21 +270,25 @@ const Opened = ({
 }: Pick<
   TaskRowProps,
   "row" | "narrow" | "claim" | "details" | "ask" | "here" | "onAnswer" | "onOpenSession"
->) => (
-  <>
-    {claim === null ? null : <ClaimBlock claim={claim} row={row} narrow={narrow} />}
-    {row.handed === null && ask !== null ? (
-      <AskBlock
-        ask={ask}
+>) => {
+  const parts = openedParts(claim, ask);
+
+  return (
+    <>
+      {claim === null ? null : (
+        <ClaimBlock claim={claim} question={parts.claimQuestion} row={row} narrow={narrow} />
+      )}
+      <AskSlot
+        ask={parts.ask}
         taskId={row.id}
         here={here}
         onAnswer={onAnswer}
         onOpenSession={onOpenSession}
       />
-    ) : null}
-    {claim === null && details.length > 0 ? <Details details={details} /> : null}
-  </>
-);
+      {claim === null && details.length > 0 ? <Details details={details} /> : null}
+    </>
+  );
+};
 
 const GroupRowView = ({
   row,

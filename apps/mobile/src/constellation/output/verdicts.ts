@@ -5,6 +5,7 @@ import type { HostConnection } from "../../runtime/hostConnection.ts";
 import type { SendVerdict } from "../claim.tsx";
 import type { TaskRow } from "../model.ts";
 import {
+  type ClaimIdentity,
   type Delivery,
   hostSteps,
   verdictOutbox,
@@ -12,7 +13,7 @@ import {
   type VerdictSteps,
 } from "../outbox.ts";
 import type { Unsent } from "../unsent.ts";
-import { useVerdicts, type Verdicts } from "../useVerdicts.ts";
+import { useVerdicts } from "../useVerdicts.ts";
 
 export interface PaneVerdicts {
   readonly delivery: Delivery | null;
@@ -29,21 +30,48 @@ export interface StrayVerdict {
   readonly cancel: () => void;
 }
 
-/** An open row's controls over a constellation's verdicts and the kept unsent choices. */
+/**
+ * A row's controls over a constellation's verdicts. A handed row carries its claim's delivery; any
+ * other row only an undelivered one on `current`, the Task's latest claim, so a replaced claim's
+ * delivery never sits under the new summary.
+ */
 export const paneVerdictsOf =
   (
-    verdicts: Verdicts,
+    outbox: VerdictOutbox,
+    steps: VerdictSteps,
+    constellationId: string,
     key: (row: TaskRow) => string,
     choices: ReadonlyMap<string, Unsent>,
     setChoice: (key: string, next: Unsent) => void
   ) =>
-  (row: TaskRow): PaneVerdicts => {
+  (row: TaskRow, current: ClaimIdentity | null): PaneVerdicts => {
     const slot = key(row);
+    const { handed } = row;
+
+    const delivery =
+      handed === null
+        ? outbox.ofClaim(constellationId, row.id, current)
+        : outbox.find(constellationId, row.id, handed);
+
+    const claim = handed ?? delivery?.input ?? null;
 
     return {
-      delivery: verdicts.find(row),
-      send: verdicts.send(row),
-      cancel: () => verdicts.cancel(row),
+      delivery,
+      send: (verdict, reply) => {
+        if (claim === null) return;
+        void outbox.submit(steps, {
+          verdict,
+          constellationId,
+          taskId: row.id,
+          attemptId: claim.attemptId,
+          revision: claim.revision,
+          head: claim.head,
+          reply,
+        });
+      },
+      cancel: () => {
+        if (delivery !== null) outbox.cancel(delivery.key);
+      },
       unsent: choices.get(slot) ?? null,
       onUnsent: (next) => setChoice(slot, next),
     };
@@ -63,7 +91,7 @@ export const strayVerdictsOf = (
 
 /** The tab's verdicts: each row's, and every undelivered one, wherever its row went. */
 export interface TabVerdicts {
-  readonly forRow: (row: TaskRow) => PaneVerdicts;
+  readonly forRow: (row: TaskRow, current: ClaimIdentity | null) => PaneVerdicts;
   readonly undelivered: ReadonlyArray<StrayVerdict>;
 }
 
@@ -72,14 +100,16 @@ export const usePaneVerdicts = (
   connection: HostConnection,
   constellationId: string
 ): TabVerdicts => {
-  // Subscribes to the outbox, so `undelivered` is read again as deliveries move.
-  const verdicts = useVerdicts(connection, constellationId);
+  // Subscribes to the outbox and retries lost deliveries on reconnect.
+  useVerdicts(connection, constellationId);
   const [choices, setChoice] = useKept(claimChoices);
   const steps = useMemo(() => hostSteps(connection), [connection]);
 
   return {
     forRow: paneVerdictsOf(
-      verdicts,
+      verdictOutbox,
+      steps,
+      constellationId,
       (row) => taskKey(connection.hostId, constellationId, row.id),
       choices,
       setChoice

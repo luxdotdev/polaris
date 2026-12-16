@@ -13,6 +13,7 @@ import {
   askOf,
   checksMark,
   claimOf,
+  openedParts,
   outputView,
   reuseRows,
   reveal,
@@ -110,7 +111,7 @@ describe("an open row", () => {
   test("a handed claim shows its summary for the verdict", () => {
     const row = taskRow(outputView(source, lead, null, NOW), "B3");
 
-    expect(claimOf(source, row)).toEqual({ summary: B3_SUMMARY, handed: true });
+    expect(claimOf(source, row)).toEqual({ summary: B3_SUMMARY, handed: true, question: null });
   });
 
   test("a working Task shows its Attempt, worker, branch and what it unblocks (MR-3c)", () => {
@@ -183,6 +184,58 @@ describe("Needs you", () => {
     const ask = askOf(asked, "A3");
 
     expect([ask?.sessionId, ask?.hostId]).toEqual(["A3-worker", "linux-box"]);
+  });
+});
+
+describe("a live question on a Task whose claim is handed to you", () => {
+  const live = (id: string, text: string) =>
+    new OpenQuestion({
+      attemptId: AttemptId.make("B3-a2"),
+      question: new ConstellationQuestion({ id, to: "user", text, blocking: true }),
+      askedAt: new Date(NOW).toISOString(),
+    });
+
+  const inClaim = (id: string, text: string) =>
+    new ConstellationQuestion({ id, to: "user", text, blocking: false });
+
+  const partsOf = (s: ReturnType<typeof paperConstellation>) => {
+    const row = taskRow(outputView(s, lead, null, NOW), "B3");
+
+    expect(row.handed).not.toBeNull();
+
+    return openedParts(claimOf(s, row), askOf(s, "B3"));
+  };
+
+  test("gets its own Answer on the claim's Attempt, and the claim's own copy of it isn't repeated", () => {
+    const s = paperConstellation(NOW, false, false, {
+      openQuestions: [live("q1", "Keep the old dots?")],
+      claimQuestions: { B3: [inClaim("q1", "Keep the old dots?")] },
+    });
+
+    const parts = partsOf(s);
+
+    expect(parts.claimQuestion).toBeNull();
+    expect([parts.ask?.attemptId, parts.ask?.questionId]).toEqual(["B3-a2", "q1"]);
+  });
+
+  test("a later question is answerable while the claim's earlier one stays copy", () => {
+    const s = paperConstellation(NOW, false, false, {
+      openQuestions: [live("q2", "Ship behind a flag?")],
+      claimQuestions: { B3: [inClaim("q1", "Keep the old dots?")] },
+    });
+
+    const parts = partsOf(s);
+
+    expect(parts.claimQuestion).toBe("Keep the old dots?");
+    expect([parts.ask?.questionId, parts.ask?.text]).toEqual(["q2", "Ship behind a flag?"]);
+  });
+
+  test("with no live question, the claim's question is copy and nothing is answerable", () => {
+    const s = paperConstellation(NOW, false, false, {
+      claimQuestions: { B3: [inClaim("q1", "Keep the old dots?")] },
+    });
+
+    expect(partsOf(s)).toEqual({ claimQuestion: "Keep the old dots?", ask: null });
   });
 });
 

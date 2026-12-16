@@ -13,7 +13,6 @@ import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ConstellationTab, ConstellationTabView } from "./ConstellationTab.tsx";
 import { claimChoices, useKept } from "../../duo/kept.ts";
 import { createVerdictOutbox, type VerdictSteps } from "../outbox.ts";
-import { verdictsOf } from "../useVerdicts.ts";
 import { paperConstellation } from "./paper.testing.ts";
 import { paneVerdictsOf, strayVerdictsOf } from "./verdicts.ts";
 import type { OutputSubject } from "./subject.ts";
@@ -66,15 +65,13 @@ const DevConstellation = ({
     []
   );
 
-  const verdicts = useMemo(() => verdictsOf(outbox, steps, "paper"), [outbox, steps]);
-
   return (
     <ConstellationTabView
       source={source}
       subject={devSubject(role)}
       compact={compact}
       verdicts={{
-        forRow: paneVerdictsOf(verdicts, (row) => row.id, choices, setChoice),
+        forRow: paneVerdictsOf(outbox, steps, "paper", (row) => row.id, choices, setChoice),
         undelivered: strayVerdictsOf(outbox, steps, "paper"),
       }}
       onAnswer={null}
