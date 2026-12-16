@@ -7,21 +7,14 @@ import {
   webAppHostRegistrationMessage,
 } from "@polaris/protocol";
 import { relayAddress, verifyEd25519 } from "@polaris/protocol/relay";
-import { and, eq, gt, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Option, Schema } from "effect";
 import type { Database } from "../db/index.ts";
-import { session, webHost, webPasskey } from "../db/schema.ts";
+import { user, webHost, webPasskey } from "../db/schema.ts";
 import { checkRelayUrl } from "../invites/relayUrl.ts";
-import {
-  digest,
-  error,
-  lockPerson,
-  opaque,
-  sessionOf,
-  type WebContext,
-  webAccess,
-} from "./context.ts";
+import { digest, error, opaque, sessionOf, type WebContext, webAccess } from "./context.ts";
 import { hostFeed } from "./hostFeed.ts";
+import { withPerson, takeRemovalApproval } from "./passkeys.ts";
 
 const readEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(SignedWebAppHostRegistration)
@@ -108,30 +101,14 @@ const bind = async (ctx: WebContext, request: Request) => {
   const person = await sessionOf(ctx, request);
 
   if (!person) return unauthorized();
-  const { userId, sessionId } = person;
+  const { userId } = person;
   const registration = await registrationOf(request, ctx.config.origin, userId);
 
   if (!registration) return invalid();
   const { hostId } = registration;
   const hostCapability = opaque();
 
-  const result = await ctx.db.transaction(async (tx) => {
-    await lockPerson(tx, userId);
-
-    const [active] = await tx
-      .select({ id: session.id })
-      .from(session)
-      .where(
-        and(
-          eq(session.id, sessionId),
-          eq(session.userId, userId),
-          gt(session.expiresAt, new Date())
-        )
-      )
-      .for("share");
-
-    if (!active) return unauthorized();
-
+  const result = await withPerson(ctx, person, async (tx) => {
     const [passkey] = await tx
       .select({ id: webPasskey.id })
       .from(webPasskey)
@@ -141,35 +118,17 @@ const bind = async (ctx: WebContext, request: Request) => {
     if (!passkey) return error("PasskeyRequired", 403);
 
     const rows = await tx
-      .select({ hostId: webHost.hostId, userId: webHost.userId })
+      .select({ hostId: webHost.hostId })
       .from(webHost)
-      .where(or(eq(webHost.userId, userId), eq(webHost.hostId, hostId)));
+      .where(eq(webHost.userId, userId));
 
-    const current = rows.find((row) => row.hostId === hostId);
+    if (rows.some((row) => row.hostId === hostId)) return invalid();
 
-    if (current && current.userId !== userId) return invalid();
-
-    if (!current && rows.length >= WEB_APP_MAX_HOSTS) return error("HostLimit", 409);
-
-    const replacement = {
-      ...registration,
-      capabilityHash: digest(hostCapability),
-      registeredAt: new Date(),
-      lastSeenAt: null,
-    };
-
-    // Two different people may race to claim an unbound ID despite the per-person lock.
-    const [bound] = await tx
+    if (rows.length >= WEB_APP_MAX_HOSTS) return error("HostLimit", 409);
+    await tx
       .insert(webHost)
-      .values({ ...replacement, userId })
-      .onConflictDoUpdate({
-        target: webHost.hostId,
-        set: replacement,
-        setWhere: eq(webHost.userId, userId),
-      })
-      .returning({ hostId: webHost.hostId });
-
-    if (!bound) return invalid();
+      .values({ ...registration, userId, capabilityHash: digest(hostCapability) });
+    await tx.update(user).set({ hasBoundHost: true }).where(eq(user.id, userId));
 
     return Response.json({ hostId, hostCapability }, { headers: { "cache-control": "no-store" } });
   });
@@ -209,18 +168,34 @@ const remove = async (
   hostId: string,
   hash: string | undefined
 ) => {
-  const person = hash === undefined ? await sessionOf(ctx, request) : undefined;
-  const owner = person ? eq(webHost.userId, person.userId) : undefined;
-  const auth = hash === undefined ? owner : eq(webHost.capabilityHash, hash);
+  if (hash === undefined) {
+    const person = await sessionOf(ctx, request);
 
-  if (!auth) return unauthorized();
+    if (!person) return unauthorized();
+
+    const result = await withPerson(ctx, person, async (tx) => {
+      if (!(await takeRemovalApproval(tx, person, "remove-host", hostId)))
+        return error("PasskeyRequired", 403);
+
+      const [removed] = await tx
+        .delete(webHost)
+        .where(and(eq(webHost.hostId, hostId), eq(webHost.userId, person.userId)))
+        .returning({ id: webHost.hostId });
+
+      return removed ? empty() : error("HostNotFound", 404);
+    });
+
+    if (result.ok) ctx.changed(person.userId);
+
+    return result;
+  }
 
   const [removed] = await ctx.db
     .delete(webHost)
-    .where(and(eq(webHost.hostId, hostId), auth))
+    .where(and(eq(webHost.hostId, hostId), eq(webHost.capabilityHash, hash)))
     .returning({ userId: webHost.userId });
 
-  if (!removed) return person ? error("HostNotFound", 404) : unauthorized();
+  if (!removed) return unauthorized();
   ctx.changed(removed.userId);
 
   return empty();

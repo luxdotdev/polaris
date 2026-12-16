@@ -1,7 +1,7 @@
 import { constantTimeEqual, symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { Redacted } from "effect";
-import { session, user, webGrant } from "../db/schema.ts";
+import { session, user, webGrant, webSpentRefresh } from "../db/schema.ts";
 import { ACCESS_TOKEN_TTL_S, REFRESH_TOKEN_TTL_S } from "../remoteAgents/plugin.ts";
 import { challengeOf } from "../signIn/index.ts";
 import { uniqueParameters } from "./authorize.ts";
@@ -93,70 +93,96 @@ const codeMatches = (grant: Grant, form: URLSearchParams) => {
   );
 };
 
-/** A spent code never returns. A retry within the refresh grace period returns the same successor. */
+type Transaction = Parameters<Parameters<WebContext["db"]["transaction"]>[0]>[0];
+
+// Lock the same row for every generation. After waiting on a rotation the digest may be in the spent list.
+const refreshGrant = async (tx: Transaction, hash: string) => {
+  const [current] = await tx
+    .select()
+    .from(webGrant)
+    .where(and(eq(webGrant.kind, "refresh"), eq(webGrant.hash, hash)))
+    .for("update");
+
+  if (current) return current;
+  const [spent] = await tx.select().from(webSpentRefresh).where(eq(webSpentRefresh.hash, hash));
+
+  if (!spent) return undefined;
+
+  const [grant] = await tx
+    .select()
+    .from(webGrant)
+    .where(eq(webGrant.familyId, spent.familyId))
+    .for("update");
+
+  if (!grant) return undefined;
+
+  if (grant.previousHash === hash && spent.retryUntil > new Date()) return grant;
+  await tx.delete(webGrant).where(eq(webGrant.familyId, spent.familyId));
+
+  return undefined;
+};
+
+const rotate = async (tx: Transaction, grant: Grant, hash: string, key: string) => {
+  if (grant.hash !== hash) {
+    if (!grant.replay) return undefined;
+
+    return { grant, refreshToken: await symmetricDecrypt({ key, data: grant.replay }) };
+  }
+
+  const refreshToken = opaque();
+  const replay = await symmetricEncrypt({ key, data: refreshToken });
+  await tx
+    .insert(webSpentRefresh)
+    .values({ hash, familyId: grant.familyId, retryUntil: new Date(Date.now() + GRACE_MS) });
+  await tx
+    .update(webGrant)
+    .set({
+      hash: digest(refreshToken),
+      previousHash: hash,
+      replay,
+      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_S * 1000),
+    })
+    .where(eq(webGrant.familyId, grant.familyId));
+
+  return { grant, refreshToken };
+};
+
 const exchange = async (ctx: WebContext, form: URLSearchParams, code: boolean) => {
   const hash = digest(form.get(code ? "code" : "refresh_token") ?? "");
-  const key = Redacted.value(ctx.config.secret);
 
   const result = await ctx.db.transaction(async (tx) => {
-    const [grant] = await tx
-      .select()
-      .from(webGrant)
-      .where(
-        and(
-          eq(webGrant.hash, hash),
-          gt(webGrant.expiresAt, new Date()),
-          inArray(webGrant.kind, code ? ["code"] : ["refresh", "retry"])
-        )
-      )
-      .for("update");
+    const grant = code
+      ? (
+          await tx
+            .select()
+            .from(webGrant)
+            .where(and(eq(webGrant.hash, hash), eq(webGrant.kind, "code")))
+            .for("update")
+        )[0]
+      : await refreshGrant(tx, hash);
 
-    if (!grant) return undefined;
+    if (!grant || grant.expiresAt <= new Date()) return undefined;
 
     if (form.has("scope") && form.get("scope") !== grant.scope) return undefined;
 
-    if (grant.kind === "retry") {
-      if (!grant.replay) return undefined;
-      const refreshToken = await symmetricDecrypt({ key, data: grant.replay });
+    if (!code) return rotate(tx, grant, hash, Redacted.value(ctx.config.secret));
+    const valid = codeMatches(grant, form);
 
-      const [active] = await tx
-        .select()
-        .from(webGrant)
-        .where(
-          and(
-            eq(webGrant.hash, digest(refreshToken)),
-            eq(webGrant.kind, "refresh"),
-            gt(webGrant.expiresAt, new Date())
-          )
-        );
-
-      return active ? { grant, refreshToken } : undefined;
-    }
-
-    if (code) {
+    if (!valid || !grant.scope.split(" ").includes("offline_access")) {
       await tx.delete(webGrant).where(eq(webGrant.hash, hash));
 
-      if (!codeMatches(grant, form)) return undefined;
+      return valid ? { grant, refreshToken: undefined } : undefined;
     }
 
-    if (!grant.scope.split(" ").includes("offline_access"))
-      return { grant, refreshToken: undefined };
     const refreshToken = opaque();
-
-    if (!code) {
-      const replay = await symmetricEncrypt({ key, data: refreshToken });
-      await tx
-        .update(webGrant)
-        .set({ kind: "retry", replay, expiresAt: new Date(Date.now() + GRACE_MS) })
-        .where(eq(webGrant.hash, hash));
-    }
-
-    await tx.insert(webGrant).values({
-      ...grant,
-      kind: "refresh",
-      hash: digest(refreshToken),
-      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_S * 1000),
-    });
+    await tx
+      .update(webGrant)
+      .set({
+        kind: "refresh",
+        hash: digest(refreshToken),
+        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_S * 1000),
+      })
+      .where(eq(webGrant.hash, hash));
 
     return { grant, refreshToken };
   });

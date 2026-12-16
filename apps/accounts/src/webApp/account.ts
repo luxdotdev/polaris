@@ -7,19 +7,12 @@ import { error, redirect, sessionOf, type WebContext } from "./context.ts";
 import { listHosts } from "./hosts.ts";
 import { listPasskeys } from "./passkeys.ts";
 
-const kindOf = (agent: string | null) => {
-  if (/polaris.*(?:iphone|android)|okhttp|cfnetwork/i.test(agent ?? "")) return "mobile";
-
-  if (/electron|polaris/i.test(agent ?? "")) return "desktop";
-
-  return "browser";
-};
-
 const signIns = async ({ db }: WebContext, userId: string, sessionId: string) => {
   const rows = await db
     .select({
       id: session.id,
-      userAgent: session.userAgent,
+      clientKind: session.clientKind,
+      deviceName: session.deviceName,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
     })
@@ -45,7 +38,7 @@ const signIns = async ({ db }: WebContext, userId: string, sessionId: string) =>
       )
     );
 
-  return rows.map(({ id, userAgent, ...times }) => {
+  return rows.map(({ id, clientKind, deviceName, ...times }) => {
     const device = devices.find((d) => d.sid === id);
     const grants = steppedUp.filter((g) => g.sid === id);
 
@@ -53,8 +46,8 @@ const signIns = async ({ db }: WebContext, userId: string, sessionId: string) =>
       id,
       ...times,
       current: id === sessionId,
-      kind: device || grants.length ? "web-app" : kindOf(userAgent),
-      deviceName: device?.name ?? null,
+      kind: device || grants.length ? "web-app" : (clientKind ?? "browser"),
+      deviceName: device?.name ?? deviceName,
       method: device || grants.some((g) => g.passkeyId !== null) ? "passkey" : "github",
     };
   });
@@ -70,14 +63,9 @@ export const endSignIns = async (
 
   await removeAgentsOfSessions(ctx.db, userId, ended);
 
-  const rows = await ctx.db
-    .delete(session)
-    .where(and(eq(session.userId, userId), target))
-    .returning({ id: session.id });
+  await ctx.db.delete(session).where(and(eq(session.userId, userId), target));
 
   ctx.changed(userId);
-
-  if (!rows.length && ended.kind === "one") return error("SignInNotFound", 404);
 
   return new Response(null, { status: 204 });
 };
@@ -86,7 +74,13 @@ const summary = async (ctx: WebContext, userId: string, sessionId: string) => {
   const { db } = ctx;
 
   const [person] = await db
-    .select({ personId: user.id, login: user.login, name: user.name, avatarUrl: user.image })
+    .select({
+      personId: user.id,
+      login: user.login,
+      name: user.name,
+      avatarUrl: user.image,
+      hasBoundHost: user.hasBoundHost,
+    })
     .from(user)
     .where(eq(user.id, userId));
 

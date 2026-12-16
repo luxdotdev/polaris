@@ -55,6 +55,12 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
       },
     },
     telemetry: { enabled: false },
+    session: {
+      additionalFields: {
+        clientKind: { type: "string", required: false, input: false },
+        deviceName: { type: "string", required: false, input: false },
+      },
+    },
     user: {
       additionalFields: {
         login: { type: "string", required: true },

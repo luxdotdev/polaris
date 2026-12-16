@@ -9,10 +9,10 @@ import {
 } from "@polaris/protocol";
 import { eq } from "drizzle-orm";
 import { Schema } from "effect";
-import { webHost } from "../db/schema.ts";
+import { webHost, webPasskey } from "../db/schema.ts";
 import { type Accounts, randomNoiseKey, readJson, startAccounts } from "../testing/harness.ts";
 import { postgresSuite } from "../testing/postgresTests.ts";
-import { testGrant } from "./testing.ts";
+import { testGrant, passkeyBrowser } from "./testing.ts";
 
 const { afterAll, beforeAll, test } = postgresSuite();
 
@@ -160,8 +160,8 @@ test("binding needs a session and a passkey; the Web App token only lists this p
   );
   await problem(
     await accounts.call("DELETE", `${path}/${hostId}`, { token: other.session }),
-    404,
-    "HostNotFound"
+    403,
+    "PasskeyRequired"
   );
   expect(await list(other.token)).toEqual([]);
   const response = await accounts.call("GET", path, { token: owner.token });
@@ -187,8 +187,20 @@ test("binding needs a session and a passkey; the Web App token only lists this p
   ]);
   expect((await poll(hostId, hostCapability)).status).toBe(200);
   expect(Date.parse((await list(owner.token))[1]?.lastSeenAt ?? "")).not.toBeNaN();
+  await problem(
+    await accounts.call("DELETE", `${path}/${hostId}`, { token: owner.session }),
+    403,
+    "PasskeyRequired"
+  );
+  await problem(
+    await accounts.call("DELETE", `${path}/${hostId}`, {
+      headers: { cookie: owner.cookie, origin: accounts.origin },
+    }),
+    403,
+    "PasskeyRequired"
+  );
   expect(
-    (await accounts.call("DELETE", `${path}/${hostId}`, { token: owner.session })).status
+    (await accounts.call("DELETE", `${path}/${hostId}`, { capability: hostCapability })).status
   ).toBe(204);
   await problem(await poll(hostId, hostCapability), 401, "Unauthorized");
   expect((await list(owner.token)).map((entry) => entry.name)).toEqual(["Air"]);
@@ -229,34 +241,37 @@ test("a capability re-registers only its own Host with its original signing iden
   await problem(await put({ ...updated, sig: studio.signed().sig }), 400, "InvalidRegistration");
   expect((await put(updated)).status).toBe(204);
   expect((await list(owner.token)).find((row) => row.hostId === hostId)).toMatchObject(changes);
-  const replacement = await bind(owner.session, studio.signed());
-  await problem(await put(updated), 401, "Unauthorized");
+  await problem(await post(owner.session, studio.signed()), 400, "InvalidRegistration");
+  await problem(await post(owner.session, laptop.signed({ hostId })), 400, "InvalidRegistration");
+  expect((await list(owner.token)).find((row) => row.hostId === hostId)).toMatchObject(changes);
+  expect((await poll(hostId, capability)).status).toBe(200);
+  expect((await accounts.call("DELETE", url, { capability })).status).toBe(204);
   await problem(await poll(hostId, capability), 401, "Unauthorized");
-  expect(
-    (await accounts.call("DELETE", url, { capability: replacement.hostCapability })).status
-  ).toBe(204);
-  await problem(await poll(hostId, replacement.hostCapability), 401, "Unauthorized");
 });
 
-test("two people racing to bind one Host ID cannot replace one another", async () => {
+test("two people can bind the same Host ID independently, even concurrently", async () => {
   const left = await person();
   const right = await person();
   const hostId = crypto.randomUUID();
+  const a = host(left.userId);
+  const b = host(right.userId);
 
-  const attempts = await Promise.all(
-    [left, right].map((owner) => post(owner.session, host(owner.userId).signed({ hostId })))
-  );
+  const [first, second] = await Promise.all([
+    bind(left.session, a.signed({ hostId })),
+    bind(right.session, b.signed({ hostId })),
+  ]);
 
-  expect(attempts.map((answer) => answer.status).sort((a, b) => a - b)).toEqual([200, 400]);
-  const failed = attempts.find((answer) => !answer.ok);
-
-  if (!failed) throw new Error("Expected one binding to be refused");
-  await problem(failed, 400, "InvalidRegistration");
-  const lists = await Promise.all([list(left.token), list(right.token)]);
-  expect(lists.map((rows) => rows.length)).toEqual(attempts.map((answer) => Number(answer.ok)));
+  expect(await list(left.token)).toMatchObject([{ hostId, noiseKey: a.noiseKey }]);
+  expect(await list(right.token)).toMatchObject([{ hostId, noiseKey: b.noiseKey }]);
+  expect(
+    (await accounts.call("DELETE", `${path}/${hostId}`, { capability: first.hostCapability }))
+      .status
+  ).toBe(204);
+  expect(await list(left.token)).toEqual([]);
+  expect((await poll(hostId, second.hostCapability)).status).toBe(200);
 });
 
-test("parallel registrations stop at sixteen Hosts; replacing one at the limit still rotates its capability", async () => {
+test("parallel registrations stop at sixteen Hosts; another POST cannot rotate a capability", async () => {
   const owner = await person();
   const machines = Array.from({ length: 17 }, () => host(owner.userId));
 
@@ -272,8 +287,12 @@ test("parallel registrations stop at sixteen Hosts; replacing one at the limit s
 
   if (!first) throw new Error("Expected a bound Host");
   const { hostId, hostCapability } = await readJson(first, Created);
-  await bind(owner.session, host(owner.userId).signed({ hostId }));
-  await problem(await poll(hostId, hostCapability), 401, "Unauthorized");
+  await problem(
+    await post(owner.session, host(owner.userId).signed({ hostId })),
+    400,
+    "InvalidRegistration"
+  );
+  expect((await poll(hostId, hostCapability)).status).toBe(200);
   expect(await list(owner.token)).toHaveLength(16);
 });
 
@@ -386,20 +405,18 @@ test("signing out everywhere wakes a waiting Host and stops new statements witho
 }, 4000);
 
 test("a passkey change alone wakes the feed, and unbinding cuts off an outstanding poll", async () => {
-  const owner = await person();
-  const { hostId, hostCapability } = await bind(owner.session, host(owner.userId).signed());
+  const owner = await passkeyBrowser(accounts, 801);
+  const first = await owner.add();
+  const { hostId, hostCapability } = await bind(owner.token, host(owner.userId).signed());
   const before = await poll(hostId, hostCapability);
   const waiting = poll(hostId, hostCapability, tagOf(before), 30);
   await Bun.sleep(50);
-
-  const deletion = await accounts.call("DELETE", `/v1/account/passkeys/${owner.passkeyId}`, {
-    headers: { cookie: owner.cookie, origin: accounts.origin },
-  });
-
-  expect(deletion.status).toBe(204);
+  await owner.approve(first.key);
+  const second = await owner.add();
   const after = await waiting;
   expect(tagOf(after)).not.toBe(tagOf(before));
-  expect(await after.json()).toEqual({ browsers: [], passkeys: [] });
+  const feed = await readJson(after, WebAppHostFeed);
+  expect(feed.passkeys.map((k) => k.passkeyId)).toEqual([first.passkeyId, second.passkeyId]);
   const pending = poll(hostId, hostCapability, tagOf(after), 30);
   await Bun.sleep(50);
 
@@ -409,4 +426,33 @@ test("a passkey change alone wakes the feed, and unbinding cuts off an outstandi
 
   expect(removed.status).toBe(204);
   await problem(await pending, 401, "Unauthorized");
+});
+
+test("only a targeted assertion can remove a listing; binding history survives both removal paths", async () => {
+  const owner = await passkeyBrowser(accounts, 802);
+  const { key, passkeyId } = await owner.add();
+  const bindOne = () => bind(owner.token, host(owner.userId).signed());
+  const a = await bindOne();
+  const b = await bindOne();
+
+  const remove = (id: string) =>
+    accounts.call("DELETE", `${path}/${id}`, { headers: owner.headers });
+
+  await problem(await remove(a.hostId), 403, "PasskeyRequired");
+  await owner.approve(key, { removeHost: a.hostId });
+  await problem(await owner.remove(passkeyId), 403, "PasskeyRequired");
+  await problem(await remove(b.hostId), 403, "PasskeyRequired");
+  expect((await remove(a.hostId)).status).toBe(204);
+  await problem(await remove(a.hostId), 403, "PasskeyRequired");
+  await problem(await poll(a.hostId, a.hostCapability), 401, "Unauthorized");
+  expect(
+    (await accounts.call("DELETE", `${path}/${b.hostId}`, { capability: b.hostCapability })).status
+  ).toBe(204);
+  const summary = await accounts.call("GET", "/v1/account", { headers: owner.headers });
+  expect(await summary.json()).toMatchObject({ hosts: [], hasBoundHost: true });
+  await owner.approve(key, { removePasskey: passkeyId });
+  await problem(await owner.remove(passkeyId), 403, "LastPasskeyRequired");
+  // Even a legacy Account with no passkeys left cannot bootstrap again after unbinding.
+  await accounts.db.delete(webPasskey).where(eq(webPasskey.id, passkeyId));
+  await problem(await owner.post("register-options"), 403, "PasskeyRequired");
 });

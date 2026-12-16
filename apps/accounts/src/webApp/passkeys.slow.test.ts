@@ -1,12 +1,12 @@
 import { expect } from "bun:test";
-import type { PublicKeyCredentialJSON } from "@simplewebauthn/server";
 import { eq } from "drizzle-orm";
 import { Schema } from "effect";
-import { webBrowser, webChallenge, webHost } from "../db/schema.ts";
+import { webChallenge } from "../db/schema.ts";
 import { type Accounts, randomNoiseKey, readJson, startAccounts } from "../testing/harness.ts";
 import { postgresSuite } from "../testing/postgresTests.ts";
 import { fakeAuthenticator } from "./fakeAuthenticator.ts";
 import { listPasskeys } from "./passkeys.ts";
+import { passkeyBrowser } from "./testing.ts";
 
 const { beforeAll, afterAll, test } = postgresSuite();
 
@@ -26,63 +26,7 @@ beforeAll(async () => {
 
 afterAll(() => accounts.stop());
 
-interface ChallengeRequest {
-  readonly continue?: string;
-}
-
-type PasskeyRequest =
-  | ChallengeRequest
-  | { readonly response: PublicKeyCredentialJSON; readonly name?: string };
-
-const browser = async (id = ++nextId) => {
-  const login = `person-${id}`;
-  const { jar, token } = await accounts.signIn({ id, login, name: login, emails: [] });
-  const headers = { cookie: jar.header(), origin: accounts.origin };
-  const signedIn = await accounts.auth.api.getSession({ headers: new Headers(headers) });
-
-  if (!signedIn) throw new Error("Expected a signed-in browser");
-  const userId = signedIn.user.id;
-
-  const post = (action: string, body?: PasskeyRequest) =>
-    accounts.call("POST", `${path}/${action}`, { headers, ...(body && { body }) });
-
-  const remove = (passkeyId: string) =>
-    accounts.call("DELETE", `${path}/${passkeyId}`, { headers });
-
-  const challenge = async (action: "register" | "assert", body?: ChallengeRequest) => {
-    const result = await post(`${action}-options`, body);
-    expect(result.status).toBe(200);
-
-    return (await readJson(result, Challenge)).challenge;
-  };
-
-  const add = async (key = fakeAuthenticator(accounts.origin)) => {
-    const response = key.register(await challenge("register"));
-    const result = await post("register", { name: "Laptop", response });
-    expect(result.status).toBe(200);
-
-    return { key, ...(await readJson(result, Added)) };
-  };
-
-  const approve = async (key: ReturnType<typeof fakeAuthenticator>) => {
-    const result = await post("assert", { response: key.assert(await challenge("assert")) });
-    expect(result.status).toBe(200);
-    expect(await result.json()).toEqual({});
-  };
-
-  return {
-    id,
-    userId,
-    sessionId: signedIn.session.id,
-    headers,
-    token,
-    post,
-    remove,
-    challenge,
-    add,
-    approve,
-  };
-};
+const browser = (id = ++nextId) => passkeyBrowser(accounts, id);
 
 const refused = async (response: Response) => {
   expect(response.status).toBe(403);
@@ -123,6 +67,7 @@ test("challenges belong to the sign-in and to their ceremony; registration is si
   expect((await second.post("register", body)).status).toBe(400);
   expect((await first.post("assert", { response: key.assert(challenge) })).status).toBe(400);
   const { passkeyId } = await readJson(await first.post("register", body), Added);
+  await first.approve(key, { removePasskey: passkeyId });
   expect((await first.remove(passkeyId)).status).toBe(204);
   expect((await first.post("register", body)).status).toBe(400);
   const expired = await first.challenge("register");
@@ -269,6 +214,30 @@ test("a mismatched user handle and an expired approval cannot authorize a second
   await refused(await owner.post("register-options"));
 });
 
+test("removing a passkey needs a fresh assertion for this action, key and sign-in", async () => {
+  const owner = await browser();
+  const other = await browser(owner.id);
+  const { key, passkeyId } = await owner.add();
+  await refused(await owner.remove(passkeyId));
+  await owner.approve(key);
+  await refused(await owner.remove(passkeyId));
+  const second = await owner.add();
+  await owner.approve(key, { removePasskey: passkeyId });
+  await accounts.db
+    .update(webChallenge)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(webChallenge.sessionId, owner.sessionId));
+  await refused(await owner.remove(passkeyId));
+  await owner.approve(key, { removePasskey: passkeyId });
+  await refused(await other.remove(passkeyId));
+  await refused(await owner.remove(second.passkeyId));
+  await refused(await owner.post("register-options"));
+  expect(await statuses(owner.remove(passkeyId), owner.remove(passkeyId))).toEqual([204, 403]);
+  expect(await listPasskeys(accounts.db, owner.userId)).toMatchObject([
+    { passkeyId: second.passkeyId },
+  ]);
+});
+
 test("removing the approving passkey invalidates an enrollment already in flight", async () => {
   const owner = await browser();
   const { key, passkeyId } = await owner.add();
@@ -276,6 +245,7 @@ test("removing the approving passkey invalidates an enrollment already in flight
   await owner.add();
   await owner.approve(key);
   const challenge = await owner.challenge("register");
+  await owner.approve(key, { removePasskey: passkeyId });
   expect((await owner.remove(passkeyId)).status).toBe(204);
   const response = fakeAuthenticator(accounts.origin).register(challenge);
   await refused(await owner.post("register", { response, name: "Tablet" }));
@@ -286,59 +256,10 @@ test("a discarded approval cannot block a fresh first passkey on an unbound Acco
   const owner = await browser();
   const { key, passkeyId } = await owner.add();
   await owner.approve(key);
+  await owner.approve(key, { removePasskey: passkeyId });
   expect((await owner.remove(passkeyId)).status).toBe(204);
   const replacement = await owner.add();
   expect((await listPasskeys(accounts.db, owner.userId)).map((k) => k.passkeyId)).toEqual([
     replacement.passkeyId,
   ]);
-});
-
-test("only the last removal revokes every browser, and a bound Host prevents a GitHub-only replacement", async () => {
-  const owner = await browser();
-  const { userId, sessionId } = owner;
-  const other = await browser();
-  const { key, passkeyId } = await owner.add();
-  expect((await other.remove(passkeyId)).status).toBe(404);
-  await owner.approve(key);
-  const second = await owner.add();
-  const hostId = crypto.randomUUID();
-  await accounts.db.insert(webHost).values({
-    userId,
-    hostId,
-    name: "Studio",
-    relayUrl: "wss://relay.example/v1",
-    relayAddress: randomNoiseKey().slice(0, 22),
-    noiseKey: randomNoiseKey(),
-    protocolVersion: 1,
-    daemonVersion: "1.0.0",
-    capabilityHash: randomNoiseKey(),
-  });
-  const another = await browser(owner.id);
-  await accounts.db.insert(webBrowser).values(
-    [sessionId, another.sessionId].map((sid) => ({
-      userId,
-      sessionId: sid,
-      id: crypto.randomUUID(),
-      deviceName: "Browser",
-      noiseKey: randomNoiseKey(),
-      relayAddress: randomNoiseKey().slice(0, 22),
-      authTime: Math.floor(Date.now() / 1000),
-    }))
-  );
-
-  const revoked = async () =>
-    (await accounts.db.select().from(webBrowser).where(eq(webBrowser.userId, userId))).map(
-      (r) => r.revokedAt !== null
-    );
-
-  expect((await owner.remove(second.passkeyId)).status).toBe(204);
-  expect(await revoked()).toEqual([false, false]);
-  expect((await owner.remove(passkeyId)).status).toBe(204);
-  expect(await revoked()).toEqual([true, true]);
-  await refused(await owner.post("register-options"));
-  expect(
-    (await accounts.call("DELETE", `/v1/hosts/${hostId}`, { token: owner.token })).status
-  ).toBe(204);
-  await owner.add();
-  expect(await revoked()).toEqual([true, true]);
 });
