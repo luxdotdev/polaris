@@ -117,7 +117,8 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "cache.flushed": browserLocal("Browser-local cache flush acknowledgement"),
   "shell.openExternal": browserLocal("Validated http/https window.open(_, _blank, noopener)"),
   "visualization.serve": mainHidden(
-    "Main frame server; renderer falls back to sandboxed srcdoc iframe"
+    "Main frame server; the Web App's CSP leaves srcdoc frames inert, so cards say Desktop App",
+    "visualizationFrames"
   ),
   "shell.revealInFinder": mainHidden("Local/WSL Finder or Explorer reveal", "fileDialogs"),
   "host.retryNow": browserLocal("Triggers immediate reconnect on Relay Host connection"),

@@ -15,6 +15,8 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 
 The Web App connects as a Linked Device (ADR 0148). `localHostRpcs` hides methods whose underlying RPCs are local-only in `DEVICE_RPCS`. The Daemon still checks each command in `dispatch` and each action in `constellation.set_state`. A Host may support fewer methods.
 
+Visualizations (ADR 0101) need a frame document on its own origin with its own CSP, which only the Desktop App's main process serves. Under the Web App's policy (ADR 0149: script and style pinned to the entry) a sandboxed `srcdoc` frame inherits that policy and its scripts never run, so the Web App turns `visualizationFrames` off: each Visualization card keeps its title and says it is in the Desktop App, and no frame is mounted. The parent policy is not relaxed.
+
 ## Requests (`RequestInputs`, 331)
 
 | Method | Desktop main | Web App v1 | Notes |
@@ -340,7 +342,7 @@ The Web App connects as a Linked Device (ADR 0148). `localHostRpcs` hides method
 | `userAccess.allow` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.allow` (Web App never holds User access per ADR 0148) |
 | `userAccess.deny` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.deny` (Web App never holds User access per ADR 0148) |
 | `userAccess.revoke` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.revoke` (Web App never holds User access per ADR 0148) |
-| `visualization.serve` | Computed in main | Unsupported | Main frame server; renderer falls back to sandboxed srcdoc iframe |
+| `visualization.serve` | Computed in main | Hidden (`visualizationFrames`) | Main frame server; the Web App's CSP leaves srcdoc frames inert, so cards say Desktop App |
 | `voice.setKey` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `voice.setKey` (Redacted) |
 | `voice.settings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `voice.settings` |
 | `vulnerabilities.books` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `vulnerabilities.books` |
