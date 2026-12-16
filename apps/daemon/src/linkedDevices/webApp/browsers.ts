@@ -22,6 +22,7 @@ interface Open {
   readonly session: DeviceSession;
   readonly browser: LinkedDevice;
   expires: number;
+  unlinking?: boolean;
 }
 
 /** One session per key. The connection's own LinkedDevice object, not just its id, authorizes a renewal. */
@@ -36,9 +37,14 @@ export class Browsers {
   ) {}
 
   peers(): ReadonlyArray<RelayAddress> {
-    return this.listed
+    // A concurrent feed must not withdraw the route for a self-unlink reply.
+    const replying = [...this.sessions.values()].filter((open) => open.unlinking);
+
+    const listed = this.listed
       .filter((browser) => !this.store.blocked(browser.noiseKey))
       .map((browser) => browser.relayAddress);
+
+    return [...replying.map((open) => open.session.peer), ...listed];
   }
 
   feed(browsers: ReadonlyArray<WebAppBrowser>): void {
@@ -55,24 +61,35 @@ export class Browsers {
   }
 
   ended(session: DeviceSession): void {
-    for (const [id, open] of this.sessions) if (open.session === session) this.sessions.delete(id);
+    for (const [id, open] of this.sessions) {
+      if (open.session !== session) continue;
+      this.sessions.delete(id);
+
+      if (open.unlinking) this.events.peersChanged();
+    }
   }
 
-  unlink(id: LinkedDeviceId): LinkedDevice | null {
+  unlink(id: LinkedDeviceId, self?: LinkedDevice): LinkedDevice | null {
+    const open = this.sessions.get(id);
+
+    if (self && (open?.browser !== self || open.unlinking)) return null;
     const browser = this.store.unlink(id, Date.now());
 
     if (browser !== null) {
-      this.sessions.get(id)?.session.end();
+      // The Wire closes this exact session after writing the self-unlink reply.
+      if (self && open) open.unlinking = true;
+      else open?.session.end();
       this.schedule();
-      this.changed();
+      this.changed(!self);
     }
 
     return browser;
   }
 
-  private changed(): void {
+  private changed(updatePeers = true): void {
     this.events.changed();
-    this.events.peersChanged();
+
+    if (updatePeers) this.events.peersChanged();
     this.events.announce([]);
   }
 

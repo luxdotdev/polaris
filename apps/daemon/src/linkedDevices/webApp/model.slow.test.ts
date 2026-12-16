@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import {
+  type LinkedDevice,
   PersonId,
   WebAppAccount,
   WebAppPasskey,
@@ -8,8 +9,15 @@ import {
   WebAppStatementRejected,
 } from "@polaris/protocol";
 import { RelayAddress } from "@polaris/protocol/relay";
+import {
+  acceptHandshake,
+  generateStaticKeyPair,
+  RelayInitiator,
+} from "@polaris/protocol/relay/party";
 import { Match } from "effect";
 import fc from "fast-check";
+import { DeviceSession } from "../session.ts";
+import { Browsers } from "./browsers.ts";
 import { webAppStore, type WebAppStore } from "./store.ts";
 
 const day = 86_400_000;
@@ -73,6 +81,51 @@ test("an explicit unlink survives disabling, restarting and binding another Acco
     ).toMatchObject({ reason: "unlinked" });
     accepted(restored.admit(person, claims(person, 2, start + day, start), start + day));
     expect(restored.active().map((item) => item.name)).toEqual(["browser-2"]);
+  }
+});
+
+test("a self-unlink tombstones now but keeps its relay peer across a feed until the reply is written", () => {
+  using db = new Database(":memory:");
+  const store = webAppStore(db);
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  bind(store, first, now);
+  const statement = claims(first, 1, now, now);
+  const { relayAddress, noiseKey } = statement.cnf;
+  const served: LinkedDevice[] = [];
+  const peers: Array<ReadonlyArray<RelayAddress>> = [];
+
+  const browsers = new Browsers(store, {
+    serve: (_, browser) => served.push(browser),
+    changed: () => {},
+    announce: () => {},
+    peersChanged: () => peers.push(browsers.peers()),
+  });
+
+  const host = generateStaticKeyPair();
+  const init = new RelayInitiator(generateStaticKeyPair(), host.publicKey).init;
+
+  const session = new DeviceSession(relayAddress, acceptHandshake(host, init, () => true).session, {
+    send: () => Promise.resolve(),
+    ended: (ended) => browsers.ended(ended),
+  });
+
+  try {
+    browsers.feed([{ relayAddress, noiseKey, deviceName: statement.deviceName }]);
+    browsers.commit(first, statement)?.(session);
+    const [caller] = served;
+
+    if (!caller) throw new Error("browser was not served");
+    expect(browsers.unlink(caller.id, caller)?.unlinkedAt).toBeString();
+    expect(store.blocked(noiseKey)).toBe(true);
+    expect(browsers.commit(first, statement)).toBeNull();
+    browsers.feed([]);
+    expect(session.isClosed).toBe(false);
+    expect(peers.at(-1)).toEqual([relayAddress]);
+    session.end();
+    expect(peers.at(-1)).toEqual([]);
+  } finally {
+    browsers.stop();
+    session.end();
   }
 });
 

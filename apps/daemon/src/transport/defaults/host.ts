@@ -199,9 +199,9 @@ const linkedDeviceDefaults = LinkedDeviceRpcs.toLayer({
   "devices.unlinkSelf": (_, { client }) => {
     const device = deviceOf(client);
 
-    return device?.kind !== "app"
+    return device?.kind !== "app" && device?.kind !== "web-app"
       ? Effect.fail(new NotFound({ what: "linked device", id: "this connection" }))
-      : Effect.flatMap(RelayRoute, (route) => route.unlinkSelf(device.id));
+      : Effect.flatMap(RelayRoute, (route) => route.unlinkSelf(device));
   },
   // A Linked Device's own connection only: the device registers itself (ADR 0083).
   "devices.registerPush": (registration, { client }) => {

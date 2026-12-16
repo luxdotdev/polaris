@@ -147,7 +147,7 @@ export class RelayRoute extends Context.Service<
       caller: LinkedDevice | null
     ) => Effect.Effect<LinkedDevice, NotFound | NotGranted>;
     /** Unlinks the device whose own session asks; that session ends once its answer is out. */
-    readonly unlinkSelf: (id: LinkedDeviceId) => Effect.Effect<LinkedDevice, NotFound>;
+    readonly unlinkSelf: (caller: LinkedDevice) => Effect.Effect<LinkedDevice, NotFound>;
     /** Stores `device`'s push registration once its ticket signs this Host's relay address. */
     readonly registerPush: (
       device: LinkedDevice,
@@ -733,7 +733,17 @@ const makeRelayRoute = Effect.fn("makeRelayRoute")(function* (options: {
 
       return device;
     }, Effect.uninterruptible),
-    unlinkSelf: Effect.fn("RelayRoute.unlinkSelf")(function* (id: LinkedDeviceId) {
+    unlinkSelf: Effect.fn("RelayRoute.unlinkSelf")(function* (caller: LinkedDevice) {
+      const { id } = caller;
+
+      if (caller.kind === "web-app") {
+        const browser = web.browsers.unlink(id, caller);
+
+        if (browser === null) return yield* new NotFound({ what: "linked device", id });
+
+        return browser;
+      }
+
       const device = yield* Effect.orDie(store.unlink(id));
 
       if (device === null) return yield* new NotFound({ what: "linked device", id });

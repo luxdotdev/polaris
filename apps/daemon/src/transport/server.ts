@@ -297,6 +297,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
         readonly authenticated: () => void;
         rpcLimited: boolean;
         closing: boolean;
+        finalReply?: string | number;
       }
     >();
 
@@ -422,13 +423,19 @@ export const startServer = <ROut = never, E = never, RIn = never>(
           // The JSON serialization always encodes to a string.
           if (!Predicate.isString(text)) return Effect.void;
 
-          if (![...connection.clients].some(connectionRejected))
-            return Effect.ignore(connection.wire.sendJson(text));
+          const { finalReply, wire } = connection;
 
-          // Flush the typed hello error before closing, bounded even if the peer stopped reading.
-          return connection.wire
-            .sendJson(text, { awaitWritten: true })
-            .pipe(Effect.timeout("1 second"), Effect.ignore, Effect.ensuring(connection.close));
+          if (finalReply !== undefined) {
+            if (!Predicate.isTagged(response, "Exit") || response.requestId !== finalReply)
+              return Effect.void;
+          } else if (![...connection.clients].some(connectionRejected))
+            return Effect.ignore(wire.sendJson(text));
+
+          // Bound rejected hellos. A paced self-unlink reply has the browser's statement deadline.
+          const write = wire.sendJson(text, { awaitWritten: true });
+          const flush = finalReply === undefined ? Effect.timeout(write, "1 second") : write;
+
+          return flush.pipe(Effect.ignore, Effect.ensuring(connection.close));
         },
         end: () => Effect.void,
         clientIds: Effect.sync(() => new Set(connections.keys())),
@@ -452,7 +459,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
           : userActor,
     };
 
-    const connectionMiddleware = ConnectionBlobs.of((effect, { client, rpc, payload }) => {
+    const connectionMiddleware = ConnectionBlobs.of((effect, request) => {
+      const { client, rpc, payload, requestId } = request;
       const connection = connections.get(client.id);
 
       if (connection === undefined || connection.closing) {
@@ -513,10 +521,18 @@ export const startServer = <ROut = never, E = never, RIn = never>(
         connection.lifetimes.set(client, lifetime);
       }
 
-      return authorized.pipe(
+      const selfUnlink =
+        connection.device?.kind === "web-app" && Predicate.isTagged(rpc, "devices.unlinkSelf");
+
+      const handled = authorized.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             if (Predicate.isTagged(rpc, "hello")) connection.authenticated();
+
+            if (selfUnlink) {
+              connection.closing = true;
+              connection.finalReply = requestId;
+            }
           })
         ),
         Effect.provideService(BlobChannel, connection.blobs),
@@ -532,6 +548,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
             ),
         })
       );
+
+      return selfUnlink ? Effect.uninterruptible(handled) : handled;
     });
 
     const blobsMiddleware = ConnectionBlobs.of((effect, options) => {
