@@ -45,6 +45,7 @@ import { hostThreadSource } from "./hostSource.ts";
 import { useMenuActions } from "../menus/index.ts";
 import { type MobileColours, themedStyles, useReducedMotion } from "../theme/index.ts";
 import { RiseHorizon, RiseLayer, useRise } from "./Rise.tsx";
+import { JumpToLatest } from "./chrome/JumpToLatest.tsx";
 import { jumpToLatest, moreMenu } from "./chrome/more.ts";
 import { type SlotNode, StateLine, ThreadHeader } from "./chrome/ThreadHeader.tsx";
 import {
@@ -663,25 +664,6 @@ const Missing = ({ text, onBack }: { readonly text: string; readonly onBack: () 
 
 const stateLine = (line: HeaderLine) => <StateLine line={line} />;
 
-/** MR-1b: back to the newest Turn while the chrome is away. */
-const JumpToLatest = ({ onPress }: { readonly onPress: () => void }) => {
-  const styles = useStyles();
-
-  return (
-    <Pressable
-      style={styles.jump}
-      onPress={onPress}
-      hitSlop={8}
-      accessibilityRole="button"
-      accessibilityLabel="Jump to latest"
-    >
-      <Text style={styles.jumpGlyph} allowFontScaling={false}>
-        ↓
-      </Text>
-    </Pressable>
-  );
-};
-
 /** The floating chrome's state: shown or away as the list scrolls, its arrangement and its height. */
 const useChrome = (listRef: RefObject<FlatList<ThreadRow> | null>) => {
   const [shown, setShown] = useState(true);
@@ -748,18 +730,4 @@ const makeStyles = (colours: MobileColours) =>
     noTurns: { ...mobileType.callout, color: colours.textSubtle, textAlign: "center", padding: 12 },
     older: { ...mobileType.footnote, color: colours.textSubtle, textAlign: "center", padding: 12 },
     missing: { ...mobileType.callout, color: colours.textSubtle, padding: 16 },
-    jump: {
-      position: "absolute",
-      bottom: 12,
-      alignSelf: "center",
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: colours.hairline,
-      backgroundColor: colours.panel,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    jumpGlyph: { fontSize: 20, lineHeight: 24, color: colours.textStrong },
   }) as const;

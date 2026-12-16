@@ -85,6 +85,8 @@ export interface HarnessCardsProps {
   readonly models: (kind: HarnessKind) => ReadonlyArray<Model>;
   /** The Model a tap on the card selects and Send dispatches; null for the default. */
   readonly modelFor: (kind: HarnessKind) => Model | null;
+  /** Its last-used Model is still being listed: the caption says so instead of a name. */
+  readonly pendingFor: (kind: HarnessKind) => boolean;
   readonly onChoose: (kind: HarnessKind) => void;
 }
 
@@ -94,6 +96,7 @@ export const HarnessCards = ({
   columns,
   models,
   modelFor,
+  pendingFor,
   onChoose,
 }: HarnessCardsProps) => {
   const styles = useStyles();
@@ -105,7 +108,12 @@ export const HarnessCards = ({
         <View key={option.kind} style={grid ? styles.cell : null}>
           <Card
             option={option}
-            caption={cardCaption(option, models(option.kind), modelFor(option.kind))}
+            caption={cardCaption(
+              option,
+              models(option.kind),
+              modelFor(option.kind),
+              pendingFor(option.kind)
+            )}
             selected={option.kind === chosen}
             boxed={grid}
             onSelect={() => onChoose(option.kind)}

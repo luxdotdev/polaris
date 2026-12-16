@@ -51,32 +51,59 @@ let snapshot = dataset == "worst" ? worst : dataset == "empty" ? empty : demo
 
 let size = CGSize(width: 345, height: 162)
 
-@MainActor func render() -> CGImage? {
+@MainActor func render(scale: CGFloat) -> CGImage? {
   let view = HomeWidgetView(snapshot: snapshot, date: now, palette: palette, linked: false)
     .frame(width: size.width, height: size.height)
     .background(palette.panel.color)
     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     .environment(\.colorScheme, .dark)
   let renderer = ImageRenderer(content: view)
-  renderer.scale = output == "-" ? 1 : 3
+  renderer.scale = scale
   return renderer.cgImage
+}
+
+func hex(_ colour: NSColor?) -> String {
+  guard let colour else { return "none" }
+  let channels = [colour.redComponent, colour.greenComponent, colour.blueComponent]
+  return "#" + channels.map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
 }
 
 /// The pixel at (x, y) in points of a 1x render, as lowercase #rrggbb.
 func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> String {
   // The image is sRGB already; AppKit tags its pixels calibrated RGB, so read them unconverted.
-  guard let colour = NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y) else { return "none" }
-  let channels = [colour.redComponent, colour.greenComponent, colour.blueComponent]
-  return "#" + channels.map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
+  hex(NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y))
+}
+
+/// The pixel furthest in luma from the panel within a box of points on a 3x render: a glyph's stem.
+func strongest(_ image: CGImage, x: ClosedRange<Int>, y: ClosedRange<Int>) -> String {
+  let bitmap = NSBitmapImageRep(cgImage: image)
+  let luma = { (c: NSColor) in 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent }
+  let h = palette.panel.hex
+  let panel = luma(
+    NSColor(
+      srgbRed: Double((h >> 16) & 0xFF) / 255, green: Double((h >> 8) & 0xFF) / 255,
+      blue: Double(h & 0xFF) / 255, alpha: 1))
+  var best: NSColor?
+  for px in (x.lowerBound * 3)...(x.upperBound * 3) {
+    for py in (y.lowerBound * 3)...(y.upperBound * 3) {
+      guard let c = bitmap.colorAt(x: px, y: py) else { continue }
+      if best == nil || abs(luma(c) - panel) > abs(luma(best!) - panel) { best = c }
+    }
+  }
+  return hex(best)
 }
 
 @main
 enum Render {
   @MainActor static func main() {
-    guard let image = render() else { fatalError("nothing rendered") }
+    guard let image = render(scale: output == "-" ? 1 : 3) else { fatalError("nothing rendered") }
     if output == "-" {
-      // The ridge's foot, mid-width.
-      let samples = ["ridge": pixel(image, 172, 158)]
+      guard let fine = render(scale: 3) else { fatalError("nothing rendered") }
+      // The ridge's foot, mid-width; then the second row's title and its trailing turn or age.
+      let samples = [
+        "ridge": pixel(image, 172, 158), "title": strongest(fine, x: 40...120, y: 72...98),
+        "trailing": strongest(fine, x: 296...329, y: 72...98),
+      ]
       print(String(data: try! JSONEncoder().encode(samples), encoding: .utf8)!)
     } else {
       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!

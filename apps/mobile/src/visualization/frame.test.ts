@@ -10,6 +10,18 @@ describe("the frame's theme", () => {
     expect(sync.loaded("light")).toBe("light");
   });
 
+  test("a flip and back while the document loads still ends on the app's theme", () => {
+    const sync = frameThemeSync("midnight");
+
+    // Light may land on the bootstrap before load-end; only a final send restores Midnight.
+    expect([sync.changed("light"), sync.changed("midnight"), sync.loaded("midnight")]).toEqual([
+      "light",
+      "midnight",
+      "midnight",
+    ]);
+    expect(sync.changed("midnight")).toBeNull();
+  });
+
   test("a document built with an older theme is brought up to date on load", () => {
     const replaced = frameThemeSync("midnight");
 

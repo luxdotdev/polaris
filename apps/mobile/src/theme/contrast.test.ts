@@ -8,9 +8,11 @@ import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { diffPalette } from "../review/palette.ts";
+import { STALE } from "../review/ReviewTab/stale.ts";
 import { harnessWordHue } from "../thread/labels.ts";
 import { themes } from "./appearance.ts";
 import { contrast, TEXT_CONTRAST } from "./contrast.ts";
+import type { MobileColours } from "./appearance.ts";
 
 const THEMES = Object.entries(themes);
 
@@ -35,6 +37,93 @@ describe("information text", () => {
         ]).toEqual([harness, true]);
     }
   );
+});
+
+/** `fg` (its own alpha too) at `alpha` over opaque `bg`, as the compositor blends a faded view. */
+const over = (fg: string, bg: string, alpha: number): string => {
+  const own = fg.length === 9 ? Number.parseInt(fg.slice(7), 16) / 255 : 1;
+
+  const blend = (at: number) =>
+    Math.round(
+      alpha * own * Number.parseInt(fg.slice(at, at + 2), 16) +
+        (1 - alpha * own) * Number.parseInt(bg.slice(at, at + 2), 16)
+    )
+      .toString(16)
+      .padStart(2, "0");
+
+  return `#${[1, 3, 5].map(blend).join("")}`;
+};
+
+describe("a stale Review row (its Host offline)", () => {
+  /** Each surface a stale row's text sits on, over what shows through it, and that text's tokens. */
+  const pairs = (c: MobileColours) => {
+    const severities = [
+      c.severityCriticalText,
+      c.severityHighText,
+      c.severityMediumText,
+      c.severityLowText,
+    ];
+
+    return [
+      {
+        where: "hero on raised",
+        surface: c.raised,
+        under: c.raised,
+        texts: [c.textStrong, c.textSubtle, c.diffAddedText, c.diffRemovedText],
+      },
+      {
+        where: "hero well",
+        surface: c.wellRaised,
+        under: c.raised,
+        texts: [c.textStrong, c.textSubtle, ...severities],
+      },
+      {
+        where: "critical cell",
+        surface: c.severityCriticalFill,
+        under: c.raised,
+        texts: [c.severityCriticalText],
+      },
+      {
+        where: "well on ground",
+        surface: c.well,
+        under: c.ground,
+        texts: [c.textStrong, c.textSubtle, ...severities],
+      },
+    ];
+  };
+
+  test.each(THEMES)("its text, as composed, clears 4.5:1 in %s", (_name, colours) => {
+    const failing = pairs(colours).flatMap(({ where, surface, under, texts }) => {
+      const ground = over(surface, under, STALE.textOpacity);
+
+      return texts
+        .map((text) => contrast(over(text, ground, STALE.textOpacity), ground))
+        .filter((ratio) => ratio < TEXT_CONTRAST)
+        .map((ratio) => `${where} ${ratio.toFixed(2)}`);
+    });
+
+    expect(failing).toEqual([]);
+  });
+
+  test("fades only its marks: no Review row view takes a stale opacity of its own", () => {
+    const root = join(import.meta.dir, "../review/ReviewTab");
+
+    const faded = [...new Glob("*.tsx").scanSync(root)].filter((file) =>
+      /stale: \{ opacity|\.stale \? styles\./.test(readFileSync(join(root, file), "utf8"))
+    );
+
+    expect(faded).toEqual([]);
+  });
+
+  test("fades only its marks: Home's rows and the Needs you card take no stale opacity either", () => {
+    const home = join(import.meta.dir, "../home/ui");
+
+    const faded = ["rows.tsx", "NeedsYouCard.tsx"].filter((file) =>
+      /stale: \{ opacity|\.stale \? styles\./.test(readFileSync(join(home, file), "utf8"))
+    );
+
+    expect(faded).toEqual([]);
+  });
 });
 
 describe("the diff's changed tokens", () => {
