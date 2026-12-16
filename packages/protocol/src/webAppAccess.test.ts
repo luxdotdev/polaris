@@ -191,7 +191,7 @@ test("the Web App opens a Host only with the protocol and capabilities it needs"
   ).toEqual(
     WebAppHostSupport.cases.HostTooOld.make({
       protocolVersion: 1,
-      missing: ["actor.linked-device", "web-app-access"],
+      missing: ["web-app-access"],
     })
   );
   expect(webAppHostSupport({ protocolVersion: 0, capabilities })).toEqual(
