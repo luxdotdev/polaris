@@ -1,35 +1,43 @@
 import { describe, expect, mock, test } from "bun:test";
-import * as React from "react";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { Predicate } from "effect";
-import type { ModelSheetContext, ModelSheetInput } from "../composer/useModelSheet.ts";
+import type { ModelSheetContext } from "../composer/useModelSheet.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
-import { themes } from "../theme/appearance.ts";
+import * as celestialCells from "@polaris/ui/celestial";
+import * as appearance from "../theme/appearance.ts";
+import { type MobileColours, themes } from "../theme/appearance.ts";
+import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
 import { session } from "./daemon.testing.ts";
 
 const leaf = (): null => null;
 
 const ModelSheet = (): null => null;
 
-void mock.module("react", () => ({
-  ...React,
-  // The composer as it starts: unfocused, its control row not measured yet.
-  useState: <T>(initial: T) => [initial, () => undefined],
-  useRef: <T>(current: T) => ({ current }),
-}));
+// The same fake as the other hook tests, so a shared run links one `react`.
+void mock.module("react", () => fakeReact);
 
+// A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  ActivityIndicator: "ActivityIndicator",
+  Keyboard: { dismiss: () => undefined },
+  Linking: { openURL: async () => undefined },
+  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
   Pressable: "Pressable",
+  ScrollView: "ScrollView",
+  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+  Switch: "Switch",
   Text: "Text",
   TextInput: "TextInput",
   View: "View",
-  StyleSheet: { create: <T>(styles: T) => styles },
-  useWindowDimensions: () => ({ width: 700, height: 390, fontScale: 1 }),
+  useWindowDimensions: () => ({ width: 700, height: 390, fontScale: 1, scale: 3 }),
 }));
 
+// Module mocks outlive this file in a single-process run: each one names every export.
 void mock.module("../composer/ControlRow.tsx", () => ({
+  Chevron: leaf,
   ContextRing: leaf,
   ModelChip: "ModelChip",
+  QuietChip: leaf,
   SendButton: leaf,
   SubagentMoons: leaf,
 }));
@@ -40,33 +48,41 @@ void mock.module("../composer/controls.tsx", () => ({
   MicButton: leaf,
 }));
 
-void mock.module("../composer/ModelSheet.tsx", () => ({ ModelSheet }));
+void mock.module("../composer/ModelSheet.tsx", () => ({ ModelSheet, SheetOption: leaf }));
 
 void mock.module("../composer/usePastedImages.ts", () => ({ usePastedImages: () => "field" }));
 
-void mock.module("../celestial", () => ({ Celestial: leaf, sessionCelestial: () => "moon" }));
+void mock.module("../celestial", () => ({ ...celestialCells, Celestial: leaf }));
 
 void mock.module("../motion", () => ({ haptics: { send: leaf, stop: leaf } }));
 
 void mock.module("./PendingRequests.tsx", () => ({ PendingRequests: leaf }));
 
-void mock.module("./Row.tsx", () => ({ Diamond: leaf }));
+void mock.module("./Row.tsx", () => ({ Diamond: leaf, Row: leaf }));
 
-void mock.module("../theme", () => ({ useTheme: () => ({ colours: themes.midnight }) }));
+void mock.module("../theme", () => ({
+  ...appearance,
+  ThemeProvider: leaf,
+  themedStyles:
+    <T>(factory: (colours: MobileColours) => T) =>
+    () =>
+      factory(themes.midnight),
+  useMotionPreference: () => "system",
+  useReducedMotion: () => false,
+  useTheme: () => ({ colours: themes.midnight }),
+}));
 
-/** Every `setOpen` the chips asked for, in order. */
-const opened: Array<boolean> = [];
-
-const sheet: Pick<ModelSheetInput, "open" | "setOpen" | "harness" | "label"> = {
-  open: true,
-  setOpen: (open) => {
-    opened.push(open);
+void mock.module("../composer/useModelSheet.ts", () => ({
+  sheetContextOf: () => {
+    throw new Error("sheetContextOf is mocked by modelSheetOwner.test.ts");
   },
-  harness: "claude",
-  label: "Opus 5.5",
-};
+  // The sheet's own state, where the composer keeps it: its open flag.
+  useModelSheet: () => {
+    const [open, setOpen] = fakeReact.useState(false);
 
-void mock.module("../composer/useModelSheet.ts", () => ({ useModelSheet: () => sheet }));
+    return { open, setOpen, harness: "claude", label: "Opus 5.5" };
+  },
+}));
 
 const { Composer } = await import("./Composer.tsx");
 
@@ -76,7 +92,9 @@ interface Props {
   readonly children?: ReactNode;
   readonly onPress?: (() => void) | null;
   readonly accessibilityLabel?: string;
-  readonly input?: unknown;
+  readonly input?: { readonly open: boolean };
+  readonly onFocus?: () => void;
+  readonly onBlur?: () => void;
 }
 
 /** What one component renders, its children left as elements; mocks stay as they are. */
@@ -124,51 +142,65 @@ const context: ModelSheetContext = {
   lastFinished: null,
 };
 
-const composer = (oneLine: boolean) =>
-  Composer({
-    mode: { kind: "send" },
-    text: "",
-    harness: "claude",
-    model: "opus",
-    workingSince: null,
-    draftStatus: null,
-    error: null,
-    sheet: context,
-    oneLine,
-    onChange: () => undefined,
-    onSend: () => undefined,
-    onQueue: () => undefined,
-    onStop: () => undefined,
+const isSheet = (node: ReactNode) => isValidElement(node) && node.type === ModelSheet;
+
+/** The folded-landscape composer: the sheets its top level owns, and its layout expanded. */
+const mounted = () =>
+  mount(() => {
+    const owned = childrenOf(
+      render(
+        Composer({
+          mode: { kind: "send" },
+          text: "",
+          harness: "claude",
+          model: "opus",
+          workingSince: null,
+          draftStatus: null,
+          error: null,
+          sheet: context,
+          oneLine: true,
+          onChange: () => undefined,
+          onSend: () => undefined,
+          onQueue: () => undefined,
+          onStop: () => undefined,
+        })
+      )
+    );
+
+    return {
+      sheets: owned.flatMap((node) => (isValidElement<Props>(node) && isSheet(node) ? [node] : [])),
+      layout: elements(expand(owned.filter((node) => !isSheet(node)))),
+    };
   });
 
+const field = (layout: ReadonlyArray<ReactElement<Props>>) => {
+  const input = layout.find((element) => element.type === "TextInput");
+
+  if (input === undefined) throw new Error("no field");
+
+  return input.props;
+};
+
 describe("the model sheet across the composer's layouts (MR-1c)", () => {
-  test.each([
-    ["resting", true],
-    ["open", false],
-  ])(
-    "%s, its one sheet sits beside the layout, so a blur that rests it keeps the sheet",
-    (_, one) => {
-      const owned = childrenOf(render(composer(one)));
-      const isSheet = (node: ReactNode) => isValidElement(node) && node.type === ModelSheet;
+  test("opened from the focused composer, it stays open when Keyboard.dismiss blurs the field", () => {
+    const composer = mounted();
 
-      expect(
-        owned.filter(isSheet).map((node) => isValidElement<Props>(node) && node.props.input)
-      ).toEqual([sheet]);
+    field(composer.current().layout).onFocus?.();
 
-      const layout = expand(owned.filter((node) => !isSheet(node)));
+    const chip = composer
+      .current()
+      .layout.find((element) => element.type === "ModelChip" && element.props.onPress != null);
 
-      expect(elements(layout).filter(isSheet)).toEqual([]);
+    chip?.props.onPress?.();
+    expect(composer.current().sheets.map((sheet) => sheet.props.input?.open)).toEqual([true]);
 
-      opened.length = 0;
+    // The sheet dismisses the keyboard; the field blurs and the composer rests on one line.
+    field(composer.current().layout).onBlur?.();
 
-      const chip = elements(layout).find(
-        (element) =>
-          element.props.accessibilityLabel === "Model: Opus 5.5" ||
-          (element.type === "ModelChip" && element.props.onPress != null)
-      );
+    const rested = composer.current();
 
-      chip?.props.onPress?.();
-      expect(opened).toEqual([true]);
-    }
-  );
+    expect(rested.layout.some((element) => element.type === "ModelChip")).toBe(false);
+    expect(rested.layout.filter(isSheet)).toEqual([]);
+    expect(rested.sheets.map((sheet) => sheet.props.input?.open)).toEqual([true]);
+  });
 });

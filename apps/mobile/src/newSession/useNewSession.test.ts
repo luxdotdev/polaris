@@ -3,6 +3,7 @@
  * Host API, with only the native boundaries stubbed. Each test drives the screen's own callbacks.
  */
 import { describe, expect, mock, test } from "bun:test";
+import * as celestialCells from "@polaris/ui/celestial";
 import {
   type Command,
   type CommandId,
@@ -40,7 +41,9 @@ void mock.module("react-native", () => ({
   Pressable: Stub,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
   Text: Stub,
+  TextInput: Stub,
   View: Stub,
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 
 void mock.module("react-native-svg", () => ({ default: Stub, Path: Stub }));
@@ -57,13 +60,26 @@ void mock.module("../composer/useAttachments.ts", () => ({
 
 void mock.module("../composer/useVoiceInput.ts", () => ({ useVoiceInput: () => null }));
 
-void mock.module("../composer/ControlRow.tsx", () => ({ Chevron: Stub }));
+// Every export: a later file in the same run links against this set.
+void mock.module("../composer/ControlRow.tsx", () => ({
+  Chevron: Stub,
+  ContextRing: Stub,
+  ModelChip: Stub,
+  QuietChip: Stub,
+  SendButton: Stub,
+  SubagentMoons: Stub,
+}));
 
 void mock.module("../composer/ModelSheet.tsx", () => ({ SheetOption: Stub, ModelSheet: Stub }));
 
 void mock.module("../sheet", () => ({ InstrumentSheet: Stub, SheetHeader: Stub, Well: Stub }));
 
-void mock.module("../celestial", () => ({ Celestial: Stub, sessionCelestial: () => null }));
+// The real cells, so later files in the same run still find every export; only the drawing is stubbed.
+void mock.module("../celestial", () => ({
+  ...celestialCells,
+  Celestial: Stub,
+  sessionCelestial: () => null,
+}));
 
 void mock.module("../theme/index.ts", () => ({
   themedStyles:

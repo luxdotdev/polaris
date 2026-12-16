@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import * as celestialCells from "@polaris/ui/celestial";
 import * as React from "react";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { type MobileColours, themes } from "../theme/appearance.ts";
@@ -26,14 +27,28 @@ void mock.module("react", () => ({
   useState: () => [opened, () => undefined],
 }));
 
+// A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  ActivityIndicator: View,
+  Keyboard: { dismiss: () => undefined },
+  Linking: { openURL: async () => undefined },
+  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
   Pressable,
+  ScrollView: View,
+  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+  Switch: View,
   Text,
+  TextInput: Text,
   View,
-  StyleSheet: { create: <T>(styles: T) => styles },
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 
-void mock.module("../celestial", () => ({ Celestial, subagentMoon: (index: number) => index }));
+// The real cells, so later files in the same run still find every export; only the drawing is stubbed.
+void mock.module("../celestial", () => ({
+  ...celestialCells,
+  Celestial,
+  subagentMoon: (index: number) => index,
+}));
 
 void mock.module("../markdown/index.ts", () => ({ Markdown, MarkdownLine }));
 

@@ -22,9 +22,12 @@ void mock.module("react-native", () => ({
   Keyboard: { dismiss: () => undefined },
   Pressable: Stub,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
   Switch: Stub,
   Text: Stub,
+  TextInput: Stub,
   View: Stub,
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 
 void mock.module("../hosts/StateDot.tsx", () => ({ StateDot: Stub, stateLineColour: () => "" }));
