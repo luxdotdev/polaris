@@ -1,6 +1,6 @@
 # @polaris/feedback
 
-Feedback wire contract, Crash Signature fingerprinting, classification types, R2 record schema and `FeedbackSender` boundary shared by the Desktop App, Mobile App, ingest route (`POST /api/feedback/v1`), classification workflow, weekly digest and admin page ([ADR 0148](../../docs/adr/0148-feedback-is-identified-separate-from-telemetry-and-reaches-agents-through-a-human.md), ENG-1674).
+Feedback wire contract, Crash Signature fingerprinting, classification types, R2 record schema and `FeedbackSender` boundary shared by the Desktop App, Mobile App, ingest route (`POST /api/feedback/v1`), classification workflow, weekly digest and admin page ([ADR 0150](../../docs/adr/0150-feedback-is-identified-separate-from-telemetry-and-reaches-agents-through-a-human.md), ENG-1674).
 
 Pure TypeScript + Effect 4 + `@noble/hashes` + standard Web APIs (Hermes-safe; no Node APIs).
 

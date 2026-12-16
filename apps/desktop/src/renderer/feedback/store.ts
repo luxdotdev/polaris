@@ -1,5 +1,5 @@
 /**
- * The Feedback dialog's state (ADR 0148, ENG-1674): whether it is open, what it opened with, the
+ * The Feedback dialog's state (ADR 0150, ENG-1674): whether it is open, what it opened with, the
  * draft, and the send in flight. The send lives here, not in the dialog, so closing and reopening
  * it while sending can't send twice or lose the draft. The crash prompt opens it with a signature.
  */

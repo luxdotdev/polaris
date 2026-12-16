@@ -1,4 +1,4 @@
-/** Local Feedback prompts, separate from the consent-gated Diagnostics queue (ADR 0148). */
+/** Local Feedback prompts, separate from the consent-gated Diagnostics queue (ADR 0150). */
 import { join } from "node:path";
 import { MAX_RECENT_CRASHES, RecentDaemonCrashes } from "@polaris/protocol";
 import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send/files";

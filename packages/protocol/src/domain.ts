@@ -126,7 +126,7 @@ export class DaemonStop extends Schema.Class<DaemonStop>("DaemonStop")({
   at: Timestamp,
 }) {}
 
-/** Only the Crash Signature leaves the Host, never the frames (ADR 0148). */
+/** Only the Crash Signature leaves the Host, never the frames (ADR 0150). */
 export const MAX_RECENT_CRASHES = 4;
 
 export const RecentDaemonCrashes = Schema.Array(

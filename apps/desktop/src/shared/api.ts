@@ -690,7 +690,7 @@ export type AppEvent =
     }
   /** A command from the native menu (`shared/keymap.ts`); the renderer runs it. */
   | { readonly kind: "command"; readonly id: CommandId }
-  /** A crash to offer Feedback for (ADR 0148); main has already throttled it. */
+  /** A crash to offer Feedback for (ADR 0150); main has already throttled it. */
   | { readonly kind: "crash-prompt"; readonly prompt: import("./crashPrompt.ts").CrashPrompt }
   | { readonly kind: "appearance"; readonly appearance: Appearance }
   | { readonly kind: "updates"; readonly updates: AppUpdateView }

@@ -1,5 +1,5 @@
 /**
- * Feedback over IPC (ADR 0148, ENG-1674): the dialog asks main for the always-sent context, then
+ * Feedback over IPC (ADR 0150, ENG-1674): the dialog asks main for the always-sent context, then
  * sends a draft that main builds, signs and posts. "What's sent" rows come from the same payload.
  */
 import {

@@ -12,7 +12,7 @@ import {
   type FeedbackKind,
 } from "./classification.ts";
 
-// ADR 0148 explicit routing contract: do not derive expectations from production arrays.
+// ADR 0150 explicit routing contract: do not derive expectations from production arrays.
 const ADR_ROUTING: ReadonlyArray<readonly [FeedbackKind, boolean]> = [
   ["Bug", true],
   ["Crash", true],
@@ -24,7 +24,7 @@ const ADR_ROUTING: ReadonlyArray<readonly [FeedbackKind, boolean]> = [
 ];
 
 describe("Feedback classification", () => {
-  test("matches ADR 0148 kind lists exactly", () => {
+  test("matches ADR 0150 kind lists exactly", () => {
     expect(FEEDBACK_KINDS).toEqual([
       "Bug",
       "Crash",
@@ -39,7 +39,7 @@ describe("Feedback classification", () => {
   });
 
   test.each(ADR_ROUTING)(
-    "routes %s per ADR 0148 (files Linear issue = %p when non-spam, always dropped when spam)",
+    "routes %s per ADR 0150 (files Linear issue = %p when non-spam, always dropped when spam)",
     (kind, expectedFileLinear) => {
       const clean: FeedbackClassification = decodeFeedbackClassification({
         kind,

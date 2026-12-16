@@ -1,5 +1,5 @@
 /**
- * Sender boundary for submitting Feedback to `POST /api/feedback/v1` (ADR 0148, ENG-1674).
+ * Sender boundary for submitting Feedback to `POST /api/feedback/v1` (ADR 0150, ENG-1674).
  * Declares only the interface and Effect service tag so Clients and routes build against it
  * without coupling to an HTTP or test implementation.
  */
