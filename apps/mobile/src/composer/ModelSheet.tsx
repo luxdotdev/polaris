@@ -7,6 +7,7 @@ import { mobileType } from "@polaris/ui/tokens";
 import { type ReactNode, useEffect } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { InstrumentSheet, SheetHeader, SheetKicker, Well } from "../sheet";
+import { MODEL_PENDING } from "../newSession/cards.ts";
 import { type MobileColours, useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
 import { effortFor } from "./modelSheet.ts";
@@ -113,10 +114,21 @@ const notes = (input: ModelSheetInput, colours: MobileColours) => {
   ));
 };
 
+/** In place of the rows of a Harness that shows none: still asking, couldn't ask, or it lists none. */
+const noModels = (input: ModelSheetInput): string => {
+  if (input.listing === "pending") return MODEL_PENDING;
+
+  return input.listing === "failed"
+    ? `${input.label} · couldn't list this harness's models`
+    : `${input.label} · this harness doesn't list its models`;
+};
+
 export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
   const { colours } = useTheme();
   const close = () => input.setOpen(false);
   const locked = input.change.kind === "blocked";
+  // Before the session exists a tap on the row shown is still a pick: it holds that Model and Harness.
+  const repick = input.harnessPick === "choose";
 
   // Nothing here is typed: the composer's keyboard goes down rather than hide the choices.
   useEffect(() => {
@@ -145,9 +157,7 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
       </Section>
       <Section title="Model">
         {input.models.length === 0 ? (
-          <Text style={[styles.note, { color: colours.textSubtle }]}>
-            {input.label} · this harness doesn't list its models
-          </Text>
+          <Text style={[styles.note, { color: colours.textSubtle }]}>{noModels(input)}</Text>
         ) : (
           input.models.map((model) => (
             <SheetOption
@@ -157,7 +167,7 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
               on={model.id === input.model?.id}
               disabled={locked}
               onPress={() => {
-                if (model.id !== input.model?.id) input.pickModel(model, input.effort);
+                if (repick || model.id !== input.model?.id) input.pickModel(model, input.effort);
               }}
             />
           ))

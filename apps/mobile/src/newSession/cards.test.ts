@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Model, ModelId } from "@polaris/protocol";
 import { cardCaption, cardColumns, cardOptions } from "./cards.ts";
 import type { HarnessOption } from "./harness.ts";
 
@@ -10,16 +9,6 @@ const option = (kind: string, status: HarnessOption["status"] = "ready"): Harnes
   startable: status === "ready" || status === "unknown",
   permissionModes: [],
 });
-
-const model = (id: string, name: string, isDefault = false) =>
-  Model.make({
-    id: ModelId.make(id),
-    name,
-    description: null,
-    efforts: [],
-    defaultEffort: null,
-    isDefault,
-  });
 
 const kinds = (options: ReadonlyArray<HarnessOption>) => options.map((o) => o.kind);
 
@@ -49,17 +38,12 @@ describe("cardOptions", () => {
   });
 });
 
-describe("cardCaption", () => {
-  const models = [model("opus", "Opus 5.5", true), model("sonnet", "Sonnet 5.5")];
-
-  test("a startable Harness names the Model it would start on: the pick, else the default", () => {
-    expect(cardCaption(option("claude"), models, null)).toBe("Opus 5.5");
-    expect(cardCaption(option("claude"), models, models[1] ?? null)).toBe("Sonnet 5.5");
-  });
-
-  test("one that can't start says why, in the Desktop App's words", () => {
-    expect(cardCaption(option("opencode", "needs-sign-in"), models, null)).toBe("Needs sign-in");
-  });
+test("a card that can't start says why, in the Desktop App's words, instead of its Model", () => {
+  expect([
+    cardCaption(option("claude"), "Opus 5.5"),
+    cardCaption(option("gemini", "unknown"), "Default"),
+    cardCaption(option("opencode", "needs-sign-in"), "Default"),
+  ]).toEqual(["Opus 5.5", "Default", "Needs sign-in"]);
 });
 
 test("cards side by side only once the column is wide (unfolded), compact rows before it's measured", () => {

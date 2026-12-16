@@ -2,8 +2,8 @@
  * The Harness cards under the composer (DESIGN.md, New session; Paper MR-4a/4b): the Desktop App's
  * `cardOptions` and card captions, and how the cards lay out in the column's width.
  */
-import type { HarnessKind, HarnessStatus, Model } from "@polaris/protocol";
-import { type HarnessOption, type LastUsed, modelLabel } from "./harness.ts";
+import type { HarnessKind, HarnessStatus } from "@polaris/protocol";
+import type { HarnessOption, LastUsed } from "./harness.ts";
 
 /** At most three cards, as the Desktop App (its `MAX_HARNESS_CARDS`). */
 export const MAX_HARNESS_CARDS = 3;
@@ -51,19 +51,11 @@ export const STATUS_LABELS: Readonly<Record<HarnessStatus, string>> = {
 export const MODEL_PENDING = "Checking models…";
 
 /**
- * A card's caption: the Model it would start on when it can start (or that it's still being
- * listed), else its status.
+ * A card's caption: when it can start, `model`, the chip's words for the Model it would start on (or
+ * that it's still being listed); else its status.
  */
-export const cardCaption = (
-  option: Pick<HarnessOption, "kind" | "status">,
-  models: ReadonlyArray<Model>,
-  picked: Model | null,
-  pending = false
-): string => {
-  if (option.status !== "ready" && option.status !== "unknown") return STATUS_LABELS[option.status];
-
-  return pending ? MODEL_PENDING : modelLabel(option.kind, models, picked);
-};
+export const cardCaption = (option: Pick<HarnessOption, "status">, model: string): string =>
+  option.status === "ready" || option.status === "unknown" ? model : STATUS_LABELS[option.status];
 
 /** Side by side in a wide column (2), one compact row each otherwise (1). */
 export const cardColumns = (width: number | null): 1 | 2 =>

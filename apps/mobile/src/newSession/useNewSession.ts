@@ -3,12 +3,11 @@
  * Model and permission mode, New worktree, and the first send, which creates the session.
  */
 import { type SessionId, type Workspace, WorkspaceId } from "@polaris/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useAttachments } from "../composer/useAttachments.ts";
 import { useVoiceInput } from "../composer/useVoiceInput.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import type { NewSessionApi } from "./api.ts";
-import { cardOptions } from "./cards.ts";
 import { type Draft, type DraftStore, useDraft } from "./draft.ts";
 import type { HarnessOption } from "./harness.ts";
 import { startLatch, takePrompt } from "./latch.ts";
@@ -16,7 +15,6 @@ import {
   branchFromPrompt,
   defaultTarget,
   failureText,
-  lastUsedHarnesses,
   newSessionId,
   type RecentChip,
   recentChips,
@@ -30,9 +28,8 @@ import {
   type PermissionModeStore,
   usePermissionChoice,
 } from "./permissionModes.ts";
-import { modelListing } from "./modelListing.ts";
 import { type Blocker, blockerOf, sendBlocker, startChoicesOf } from "./start.ts";
-import { type HarnessChoice, useHarnessChoice } from "./useHarnessChoice.ts";
+import { type HarnessChoice, useSelection } from "./useSelection.ts";
 
 export interface NewSessionInput {
   readonly hosts: ReadonlyArray<SheetHost>;
@@ -90,23 +87,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
   const workspace = host?.workspaces.find((w) => w.id === target?.workspaceId) ?? null;
   const draft = useDraft(target, input.draftStore);
   // Above the keyboard's collapse: hiding the cards never asks a Host for Models again.
-  const [listing] = useState(() => modelListing(api));
-  const choice = useHarnessChoice(api, host, listing, input.harness);
-  const hostId = host?.hostId ?? null;
-  const options = choice.load.kind === "loaded" ? choice.load.options : [];
-  const cards = host === null ? [] : cardOptions(options, lastUsedHarnesses(host), choice.harness);
-
-  // The startable cards' Models and the chosen Harness's, each asked once per Host.
-  const listed = [
-    ...new Set([
-      ...cards.filter((o) => o.startable).map((o) => o.kind),
-      ...(choice.harness === null ? [] : [choice.harness]),
-    ]),
-  ].join(",");
-
-  useEffect(() => {
-    if (hostId !== null && listed !== "") listing.ensure(hostId, listed.split(","));
-  }, [listing, hostId, listed]);
+  const choice = useSelection(api, host, input.harness);
 
   const chosen =
     choice.load.kind === "loaded"
@@ -177,7 +158,7 @@ export const useNewSession = (input: NewSessionInput): NewSession => {
     recents: recentChips(hosts, target),
     draft,
     choice,
-    cards,
+    cards: choice.cards,
     permission,
     newWorktree: newWorktree && gitRepo,
     setNewWorktree,

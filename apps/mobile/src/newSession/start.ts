@@ -6,7 +6,8 @@ import { type SessionId, type ConnectionState, WorkspaceId } from "@polaris/prot
 import type { AttachmentId } from "@polaris/protocol";
 import type { SheetHost, StartChoices, Target } from "./model.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
-import type { HarnessChoice } from "./useHarnessChoice.ts";
+import type { ModelView } from "./selection/index.ts";
+import type { HarnessChoice } from "./useSelection.ts";
 
 type Choice = Pick<HarnessChoice, "load" | "harness" | "awaitingModel">;
 
@@ -101,22 +102,25 @@ export const startChoicesOf = (input: {
   readonly sessionId: SessionId;
   readonly target: Target;
   readonly host: SheetHost | null;
-  readonly choice: Pick<HarnessChoice, "harness" | "model" | "effort">;
+  /** The Harness and its Model, as the chip shows them. */
+  readonly choice: Pick<HarnessChoice, "harness"> & {
+    readonly chosen: Pick<ModelView, "model" | "effort"> | null;
+  };
   readonly permission: Pick<PermissionChoice, "mode">;
   readonly prompt: string;
   readonly newWorktree: boolean;
   readonly attachments: ReadonlyArray<AttachmentId>;
 }): StartChoices | null => {
-  const { choice } = input;
+  const { harness, chosen } = input.choice;
 
-  if (choice.harness === null) return null;
+  if (harness === null || chosen === null) return null;
 
   return {
     sessionId: input.sessionId,
     workspaceId: WorkspaceId.make(input.target.workspaceId),
-    harness: choice.harness,
-    model: choice.model?.id ?? null,
-    effort: choice.model === null ? null : choice.effort,
+    harness,
+    model: chosen.model?.id ?? null,
+    effort: chosen.model === null ? null : chosen.effort,
     prompt: input.prompt,
     newWorktree: input.newWorktree,
     permissionMode: input.permission.mode,

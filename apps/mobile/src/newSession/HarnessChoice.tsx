@@ -31,9 +31,7 @@ export const HarnessChoice = ({
       options={cards}
       chosen={choice.harness}
       columns={columns}
-      models={choice.modelsOf}
-      modelFor={choice.modelFor}
-      pendingFor={choice.pendingFor}
+      labelFor={(kind) => choice.modelOf(kind).label}
       onChoose={choice.setHarness}
     />
   );

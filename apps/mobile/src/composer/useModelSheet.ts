@@ -38,6 +38,9 @@ export interface ModelSheetInput {
   readonly harness: HarnessKind;
   /** The Harness's Models, in its order; empty while loading or when it won't say. */
   readonly models: ReadonlyArray<Model>;
+  /** Whether the Harness has said which Models it lists; left out, it has ("answered"). */
+  readonly listing?: "pending" | "answered" | "failed";
+  /** The row the sheet checks; null when none is. */
   readonly model: Model | null;
   /** The chip's words: the Model's name, else its id, else "Default". */
   readonly label: string;

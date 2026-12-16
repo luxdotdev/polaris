@@ -1,0 +1,328 @@
+/**
+ * A mounted new session for tests: the real `useNewSession`, start sheet, ModelSheet, cards, Blocker
+ * and PermissionChip over a fake Host API, with only the native boundaries stubbed.
+ */
+import { mock } from "bun:test";
+import {
+  type Command,
+  type CommandId,
+  HarnessAvailability,
+  type HarnessKind,
+  HarnessModels,
+  type HarnessStatus,
+  HostHarnesses,
+  Model,
+  ModelId,
+  Timestamp,
+  Workspace,
+  WorkspaceId,
+} from "@polaris/protocol";
+import { Predicate } from "effect";
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import type { MobileColours } from "../theme/appearance.ts";
+import type { NewSessionApi } from "./api.ts";
+import { fakeReact, mount } from "./hookHarness.testing.ts";
+import type { SessionUse, SheetHost } from "./model.ts";
+
+const Stub = (): null => null;
+
+// SAFETY: the styles only read colour names off it, and each one answers with a string.
+const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
+
+void mock.module("react", () => fakeReact);
+
+void mock.module("react-native", () => ({
+  ActivityIndicator: Stub,
+  Linking: { openURL: async () => undefined },
+  Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
+  ScrollView: Stub,
+  Switch: Stub,
+  Keyboard: { dismiss: () => undefined },
+  Pressable: Stub,
+  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+  Text: Stub,
+  View: Stub,
+}));
+
+void mock.module("react-native-svg", () => ({ default: Stub, Path: Stub }));
+
+void mock.module("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+  deleteItemAsync: async () => undefined,
+}));
+
+void mock.module("../composer/useAttachments.ts", () => ({
+  useAttachments: () => ({ staging: false, ids: [], input: null, clear: () => undefined }),
+}));
+
+void mock.module("../composer/useVoiceInput.ts", () => ({ useVoiceInput: () => null }));
+
+void mock.module("../composer/ControlRow.tsx", () => ({ Chevron: Stub }));
+
+// The first mock of a module wins in one process: WorkspaceSheet.test.ts lists the same exports.
+void mock.module("../sheet", () => ({
+  // Its own stub: a test tells a sheet from a View to see whether it is open.
+  InstrumentSheet: (): null => null,
+  SheetHeader: Stub,
+  SheetKicker: Stub,
+  Well: Stub,
+}));
+
+void mock.module("../celestial", () => ({ Celestial: Stub, sessionCelestial: () => null }));
+
+void mock.module("../theme/index.ts", () => ({
+  themedStyles:
+    <T>(factory: (c: MobileColours) => T) =>
+    () =>
+      factory(colours),
+  useTheme: () => ({ colours }),
+}));
+
+const { useNewSession } = await import("./useNewSession.ts");
+
+const { useStartSheet } = await import("./useStartSheet.ts");
+
+const { HarnessChoice } = await import("./HarnessChoice.tsx");
+
+const { HarnessCards } = await import("./HarnessCards.tsx");
+
+const { PermissionChip } = await import("../composer/PermissionChip.tsx");
+
+const { ModelSheet } = await import("../composer/ModelSheet.tsx");
+
+const { permissionChipProps } = await import("./permissionChoice.ts");
+
+const { InstrumentSheet } = await import("../sheet");
+
+export const { Blocker } = await import("./Blocker.tsx");
+
+/** The props the tests read off rendered elements. */
+interface Props {
+  readonly children?: ReactNode;
+  readonly testID?: string;
+  readonly title?: string;
+  readonly caption?: string;
+  readonly open?: boolean;
+  readonly on?: boolean;
+  readonly disabled?: boolean;
+  readonly selected?: boolean;
+  readonly option?: { readonly kind: string; readonly startable?: boolean };
+  readonly onPress?: () => void;
+  readonly onSelect?: () => void;
+}
+
+/** Every element a user could see under `node`, depth first: a closed sheet shows none of its own. */
+export const visible = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
+  if (!isValidElement<Props>(node)) return [];
+
+  if (node.type === InstrumentSheet && node.props.open !== true) return [];
+
+  return [node, ...Children.toArray(node.props.children).flatMap(visible)];
+};
+
+/** The words on screen under `node`, joined. */
+export const wordsIn = (node: ReactNode): string =>
+  visible(node)
+    .flatMap((e) => Children.toArray(e.props.children).filter(Predicate.isString))
+    .join("");
+
+export const model = (id: string, name: string, isDefault = false) =>
+  Model.make({
+    id: ModelId.make(id),
+    name,
+    description: null,
+    efforts: [],
+    defaultEffort: null,
+    isDefault,
+  });
+
+export const OPUS = model("opus", "Opus 5.5", true);
+
+export const SONNET = model("sonnet", "Sonnet 5.5");
+
+const available = (harness: string, status: HarnessStatus) =>
+  HarnessAvailability.make({
+    harness,
+    status,
+    version: status === "not-installed" ? null : "2.1.4",
+    minVersion: "2.1.0",
+    olderThanTested: null,
+    signInKind: null,
+    detail: null,
+    signInArgv: null,
+  });
+
+export const report = (statuses: Readonly<Record<string, HarnessStatus>>) =>
+  HostHarnesses.make({
+    harnesses: Object.entries(statuses).map(([harness, status]) => available(harness, status)),
+    checkedAt: "2026-12-15T09:00:00Z",
+  });
+
+export const READY = report({ claude: "ready", codex: "ready", opencode: "needs-sign-in" });
+
+export const ran = (
+  hostId: string,
+  harness: string,
+  id: string | null,
+  at: string
+): SessionUse => ({
+  workspaceId: `${hostId}-w`,
+  harness,
+  model: id,
+  updatedAt: at,
+});
+
+/** A Host whose last Claude Code session ran Sonnet; ids differ per test, as the Model cache is shared. */
+export const host = (hostId: string, hostName = hostId): SheetHost => ({
+  hostId,
+  hostName,
+  connected: true,
+  state: "connected",
+  latencyMs: 4,
+  route: null,
+  homeDir: null,
+  workspaces: [
+    Workspace.make({
+      id: WorkspaceId.make(`${hostId}-w`),
+      path: `/code/${hostId}`,
+      name: hostId,
+      isGitRepo: false,
+      worktreeRoot: `/code/${hostId}.worktrees`,
+      hidden: false,
+      registeredAt: Timestamp.make("2026-12-01T00:00:00Z"),
+    }),
+  ],
+  sessions: [ran(hostId, "claude", "sonnet", "2026-12-14T09:00:00Z")],
+  capabilities: ["session.plan-mode"],
+});
+
+export const listed = (harness: HarnessKind, models: ReadonlyArray<Model>) =>
+  HarnessModels.make({
+    harness,
+    models: [...models],
+    switchesModel: true,
+    backgroundsCommands: false,
+    runsShellCommands: false,
+    fetchedAt: Timestamp.make("2026-12-15T09:00:00Z"),
+  });
+
+/** Claude Code lists Opus (its default) and Sonnet; every other Harness lists nothing. */
+export const claudeOnly = (harness: HarnessKind) =>
+  listed(harness, harness === "claude" ? [OPUS, SONNET] : []);
+
+/** Answers kept back until `release`, as a slow Host's are. */
+export const holding = () => {
+  const waiting: Array<() => void> = [];
+
+  return {
+    hold: <T>(answer: () => T | Promise<T>) =>
+      new Promise<T>((resolve) => waiting.push(() => resolve(answer()))),
+    release: () => {
+      for (const go of waiting.splice(0)) go();
+    },
+  };
+};
+
+export interface FakeScript {
+  readonly availability: (hostId: string, refresh: boolean) => Promise<HostHarnesses>;
+  /** Left out, `claudeOnly` at once. */
+  readonly models?: (hostId: string, harness: HarnessKind) => Promise<HarnessModels>;
+  /** The Host refuses each StartSession after it is kept, so the screen stays to send again. */
+  readonly refuseStart?: boolean;
+}
+
+/**
+ * The Host API: `checks` holds each availability ask ("host", or "host fresh" for a refresh),
+ * `asked` each Models ask, and `started` each StartSession dispatched.
+ */
+export const fakeApi = (script: FakeScript) => {
+  const asked: Array<string> = [];
+  const checks: Array<string> = [];
+  const started: Array<Command> = [];
+
+  const api: NewSessionApi = {
+    availability: (hostId, refresh = false) => {
+      checks.push(refresh ? `${hostId} fresh` : hostId);
+
+      return script.availability(hostId, refresh);
+    },
+    models: (hostId, harness) => {
+      asked.push(`${hostId}/${harness}`);
+
+      return script.models?.(hostId, harness) ?? Promise.resolve(claudeOnly(harness));
+    },
+    dispatch: async (_hostId: string, _id: CommandId, command: Command) => {
+      started.push(command);
+
+      if (script.refuseStart === true) throw new Error("refused");
+    },
+  };
+
+  return { asked, checks, started, api };
+};
+
+const memoryStore = {
+  load: async () => null,
+  save: async () => undefined,
+};
+
+export interface Screen {
+  readonly hosts: () => ReadonlyArray<SheetHost>;
+  readonly api: () => NewSessionApi;
+}
+
+/** The mounted screen: the session, the chip's sheet as rendered, and the permission chip. */
+export const open = (input: Screen) =>
+  mount(() => {
+    const session = useNewSession({
+      hosts: input.hosts(),
+      api: input.api(),
+      connectionFor: () => null,
+      onStarted: () => undefined,
+      draftStore: memoryStore,
+      permissionModeStore: memoryStore,
+    });
+
+    const sheet = useStartSheet(session.choice, session.permission);
+    const chip = PermissionChip(permissionChipProps(session.permission));
+    // Last: it has an effect, and a null sheet renders none.
+    const modelSheet = sheet === null ? null : ModelSheet({ input: sheet });
+
+    return { session, sheet, chip, modelSheet };
+  });
+
+export type Mounted = ReturnType<typeof open>;
+
+type Session = ReturnType<Mounted["current"]>["session"];
+
+/** The Harness cards as `HarnessChoice` lays them out (keyboard down). */
+export const cardsOf = (session: Session) => {
+  const cards = HarnessChoice({ session, columns: 1 });
+
+  if (!isValidElement<Parameters<typeof HarnessCards>[0]>(cards)) return [];
+
+  return visible(HarnessCards(cards.props)).filter((e) => e.props.option !== undefined);
+};
+
+/** Each card's caption by Harness. */
+export const captions = (session: Session): ReadonlyMap<string | undefined, string | undefined> =>
+  new Map(cardsOf(session).map((e) => [e.props.option?.kind, e.props.caption]));
+
+/** The Model sheet's rows for `names`, once the chip has opened it (its header has a title too). */
+export const modelRows = (screen: Mounted, names: ReadonlyArray<string>) =>
+  visible(screen.current().modelSheet).filter(
+    (e) =>
+      e.props.onPress !== undefined && e.props.title !== undefined && names.includes(e.props.title)
+  );
+
+export const startedWith = (command: Command | undefined) =>
+  command !== undefined && Predicate.isTagged(command, "StartSession")
+    ? { harness: command.harness, model: command.model, permissionMode: command.permissionMode }
+    : null;
+
+export const typeAndSend = async (screen: Mounted) => {
+  screen.current().session.draft.setText("Fix the relay");
+  await screen.settle();
+  await screen.current().session.send();
+};

@@ -2,7 +2,7 @@
  * The Harness choice under the composer (Paper MR-4a/4b; the Desktop App's `HarnessChoiceRow`):
  * a card per Harness, up to three, side by side in a wide column and compact rows in a narrow one.
  */
-import type { HarnessKind, Model } from "@polaris/protocol";
+import type { HarnessKind } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -81,12 +81,8 @@ export interface HarnessCardsProps {
   readonly options: ReadonlyArray<HarnessOption>;
   readonly chosen: HarnessKind | null;
   readonly columns: 1 | 2;
-  /** Each card's Models, as far as they are known. */
-  readonly models: (kind: HarnessKind) => ReadonlyArray<Model>;
-  /** The Model a tap on the card selects and Send dispatches; null for the default. */
-  readonly modelFor: (kind: HarnessKind) => Model | null;
-  /** Its last-used Model is still being listed: the caption says so instead of a name. */
-  readonly pendingFor: (kind: HarnessKind) => boolean;
+  /** The Model a tap on the card selects and Send dispatches, in the chip's words. */
+  readonly labelFor: (kind: HarnessKind) => string;
   readonly onChoose: (kind: HarnessKind) => void;
 }
 
@@ -94,9 +90,7 @@ export const HarnessCards = ({
   options,
   chosen,
   columns,
-  models,
-  modelFor,
-  pendingFor,
+  labelFor,
   onChoose,
 }: HarnessCardsProps) => {
   const styles = useStyles();
@@ -108,12 +102,7 @@ export const HarnessCards = ({
         <View key={option.kind} style={grid ? styles.cell : null}>
           <Card
             option={option}
-            caption={cardCaption(
-              option,
-              models(option.kind),
-              modelFor(option.kind),
-              pendingFor(option.kind)
-            )}
+            caption={cardCaption(option, labelFor(option.kind))}
             selected={option.kind === chosen}
             boxed={grid}
             onSelect={() => onChoose(option.kind)}

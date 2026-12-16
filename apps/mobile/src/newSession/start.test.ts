@@ -3,7 +3,7 @@ import type { ConnectionState } from "@polaris/protocol";
 import type { HarnessOption, NotReadyHarness } from "./harness.ts";
 import type { SheetHost } from "./model.ts";
 import { blockerOf, sendBlocker } from "./start.ts";
-import type { HarnessLoad } from "./useHarnessChoice.ts";
+import type { HarnessLoad } from "./selection/index.ts";
 
 const host = (state: ConnectionState = "connected"): SheetHost => ({
   hostId: "studio",

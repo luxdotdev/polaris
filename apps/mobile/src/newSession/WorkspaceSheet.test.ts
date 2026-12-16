@@ -29,7 +29,13 @@ void mock.module("react-native", () => ({
 
 void mock.module("../hosts/StateDot.tsx", () => ({ StateDot: Stub, stateLineColour: () => "" }));
 
-void mock.module("../sheet", () => ({ InstrumentSheet: Stub, SheetHeader: Stub, Well: Stub }));
+void mock.module("../sheet", () => ({
+  // Its own stub: a test tells a sheet from a View to see whether it is open.
+  InstrumentSheet: (): null => null,
+  SheetHeader: Stub,
+  SheetKicker: Stub,
+  Well: Stub,
+}));
 
 void mock.module("../theme/index.ts", () => ({
   themedStyles:
