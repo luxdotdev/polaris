@@ -454,6 +454,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.shell-command",
   "session.continuity",
   "files.read",
+  "files.archive",
   "files.versioned",
   "files.write",
   "files.manage",

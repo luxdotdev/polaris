@@ -112,6 +112,7 @@ test("a socket-only process can't read files, reach the Host's loopback, use sto
   const handlers = Layer.mergeAll(
     ServerRpcs.toLayerHandler("hostAddress.open", () => Stream.fromEffect(reach("open"))),
     ServerRpcs.toLayerHandler("files.read", () => reach("read")),
+    ServerRpcs.toLayerHandler("files.archive", () => Stream.fromEffect(reach("archive"))),
     ServerRpcs.toLayerHandler("files.readVersioned", () => reach("readVersioned")),
     ServerRpcs.toLayerHandler("files.grep", () => reach("grep")),
     ServerRpcs.toLayerHandler("data.describe", () => reach("describe")),
@@ -139,6 +140,7 @@ test("a socket-only process can't read files, reach the Host's loopback, use sto
           })
         )
       ),
+      archive: outcome(Stream.runDrain(client["files.archive"]({ path: root }))),
       read: outcome(client["files.read"]({ path, offset: null, length: null })),
       readVersioned: outcome(client["files.readVersioned"]({ path })),
       grep: outcome(
@@ -175,6 +177,7 @@ test("a socket-only process can't read files, reach the Host's loopback, use sto
 
   expect(result.refused).toEqual({
     open: "UserAccessRequired:hostAddress.open",
+    archive: "UserAccessRequired:files.archive",
     read: "UserAccessRequired:files.read",
     readVersioned: "UserAccessRequired:files.readVersioned",
     grep: "UserAccessRequired:files.grep",
@@ -192,6 +195,7 @@ test("a socket-only process can't read files, reach the Host's loopback, use sto
   expect(new Set(Object.values(result.admitted))).toEqual(new Set(["defect"]));
   expect(result.after).toEqual(
     [
+      "archive",
       "attachment",
       "show",
       "capability",

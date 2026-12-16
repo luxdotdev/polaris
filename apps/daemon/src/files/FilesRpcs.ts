@@ -14,12 +14,13 @@ import {
   Stat,
   WatchFiles,
 } from "@polaris/protocol";
-import { Effect, Layer, Stream } from "effect";
+import { Cause, Effect, Layer, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { noteFileRead } from "../memory/fileReads.ts";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { noteWorkspaceWatchFailure } from "../workspaces/presence.ts";
+import { archiveFolder } from "./archive/index.ts";
 import { EditorFilesRpcsLive } from "./EditorFilesRpcs.ts";
 import { FileSearch } from "./FileSearch.ts";
 import {
@@ -105,6 +106,29 @@ export const handleReadFile = Effect.fn("files.read")(function* ({
   };
 });
 
+export const handleArchive = ({ path }: typeof FilesArchive.payloadSchema.Type) =>
+  Stream.fromPull(
+    Effect.gen(function* () {
+      const stop = new AbortController();
+
+      const archive = yield* Effect.acquireRelease(
+        Effect.sync(() => archiveFolder(resolveHostPath(path), stop.signal)),
+        (iterator) =>
+          Effect.promise(async () => {
+            // A generator queues return() behind an outstanding next(), including the initial walk.
+            stop.abort();
+            await iterator.return();
+          })
+      );
+
+      return Effect.tryPromise({ try: () => archive.next(), catch: fileError(path) }).pipe(
+        Effect.flatMap((result) =>
+          result.done ? Cause.done() : Effect.succeed([result.value] as const)
+        )
+      );
+    })
+  ).pipe(Stream.scoped);
+
 export const handleSearchPaths = Effect.fn("files.searchPaths")(function* ({
   root,
   query,
@@ -158,10 +182,7 @@ export const FilesRpcsLive = Layer.merge(
   ).toLayer({
     "files.listDir": handleListDir,
     "files.stat": handleStat,
-    "files.archive": ({ path }) =>
-      Stream.fail(
-        new FileError({ path, code: "ENOTSUP", message: "files.archive not implemented" })
-      ),
+    "files.archive": handleArchive,
     "files.read": handleReadFile,
     "files.searchPaths": handleSearchPaths,
     "files.grep": handleGrep,

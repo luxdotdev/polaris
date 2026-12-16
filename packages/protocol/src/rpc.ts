@@ -8,9 +8,26 @@ import { Schema } from "effect";
 import { CommandAnnotation, defineCommands } from "./commandAnnotations.ts";
 import * as CommandBindings from "./commandBindings.ts";
 
-import { FileContent, FileEntry, FileError, Grep, SearchPaths, EditorFileRpcs } from "./files.ts";
+import {
+  FilesArchive,
+  FileContent,
+  FileEntry,
+  FileError,
+  Grep,
+  SearchPaths,
+  EditorFileRpcs,
+} from "./files.ts";
 
-export { FileContent, FileEntry, FileError, FileKind, Grep, SearchPaths } from "./files.ts";
+export {
+  ArchiveChunk,
+  FilesArchive,
+  FileContent,
+  FileEntry,
+  FileError,
+  FileKind,
+  Grep,
+  SearchPaths,
+} from "./files.ts";
 
 import { ResourceRpcs } from "./resources.ts";
 import { LanguageRpcs } from "./languages/rpc.ts";
@@ -413,30 +430,6 @@ export const ReadFile = Rpc.make("files.read", {
     content: FileContent,
   }),
   error: FileError,
-});
-
-const ArchiveCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
-/** One ordered ZIP fragment. Counts are cumulative through this fragment; bytesDone counts ZIP bytes. */
-export const ArchiveChunk = Schema.Struct({
-  bytes: Schema.Uint8ArrayFromBase64,
-  entriesDone: ArchiveCount,
-  entriesTotal: ArchiveCount,
-  bytesDone: ArchiveCount,
-});
-
-export type ArchiveChunk = typeof ArchiveChunk.Type;
-
-/**
- * Stream a folder as a ZIP. Send bounded fragments (one per RPC chunk) so stream acknowledgements
- * backpressure the producer and cancellation stops it. Unlike a single ReadFile BlobId, this keeps
- * progress with its bytes and lets the Client write each fragment without assembling the archive.
- */
-export const FilesArchive = Rpc.make("files.archive", {
-  payload: { path: Schema.String },
-  success: ArchiveChunk,
-  error: FileError,
-  stream: true,
 });
 
 export const FileChangeEvent = Schema.Struct({
