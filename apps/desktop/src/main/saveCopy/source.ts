@@ -1,6 +1,6 @@
 import type { LiveSession } from "@polaris/client";
 import type { ArchiveChunk, FileContent, FileEntry } from "@polaris/protocol";
-import { Effect, Match, Schema, Stream } from "effect";
+import { Effect, Match, Queue, Schema, Stream } from "effect";
 import { RpcClientError } from "effect/rpc/RpcClientError";
 import { SocketErrorReason } from "effect/socket/Socket";
 import type { SaveCopyInput } from "../../shared/saveCopyContract.ts";
@@ -21,12 +21,17 @@ export interface Source {
   }) => Stream.Stream<ArchiveChunk, { readonly _tag: string }>;
 }
 
-export const sourceOf = (session: LiveSession): Source => ({
+export const sourceOf = (session: Pick<LiveSession, "client" | "blobs" | "signal">): Source => ({
   ...(session.signal && { signal: session.signal }),
   stat: (request) => session.client["files.stat"](request),
   read: (request) => session.client["files.read"](request),
   take: session.blobs.take,
-  archive: (request) => session.client["files.archive"](request),
+  archive: (request) =>
+    Effect.acquireRelease(
+      session.client["files.archive"](request, { asQueue: true }),
+      // RpcClient interrupts the request, but only shutdown releases a full queue's blocked wire reader.
+      (queue) => (Queue.isEnqueue(queue) ? Queue.shutdown(queue) : Effect.void)
+    ).pipe(Effect.map(Stream.fromQueue), Stream.unwrap),
 });
 
 const readError = (error: { readonly _tag: string }) =>
