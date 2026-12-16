@@ -29,6 +29,8 @@ export interface ToastProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"
   readonly action?: ToastAction | undefined;
   /** A second way on, beside the action ("Open session"). */
   readonly secondaryAction?: ToastAction | undefined;
+  /** Work in flight: a 3px Starlight bar under the message, 0 to 1; null when the total is unknown. */
+  readonly progress?: number | null | undefined;
 }
 
 /** The source as the kicker names it: the Harness's product name, or Polaris for Starlight. */
@@ -87,6 +89,33 @@ const Actions = ({
   );
 };
 
+/** Polaris's own work, so the bar is Starlight; an unknown total shows the bare track. */
+const ToastProgress = ({
+  value,
+  label,
+}: {
+  readonly value: number | null;
+  readonly label: string;
+}) => {
+  const clamped = value === null ? 0 : Math.min(Math.max(value, 0), 1);
+
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value === null ? undefined : Math.round(clamped * 100)}
+      className="bg-surface-sunken mt-1.5 h-[3px] overflow-clip rounded-full"
+    >
+      <div
+        className="bg-starlight h-full w-full origin-left transition-transform duration-200 ease-out"
+        style={{ transform: `scaleX(${clamped})` }}
+      />
+    </div>
+  );
+};
+
 /**
  * DESIGN.md, Toasts (Paper X-F 08): 380px on the raised surface, the source's 32px mark, a mono
  * kicker (source · Needs you · time), the sentence, then its actions and the key hint at the right.
@@ -100,6 +129,7 @@ export function Toast({
   needsYou = false,
   action,
   secondaryAction,
+  progress,
   className,
   ...props
 }: ToastProps) {
@@ -129,6 +159,7 @@ export function Toast({
         {message === undefined ? null : (
           <p className="text-body text-text-subtle line-clamp-2">{message}</p>
         )}
+        {progress === undefined ? null : <ToastProgress value={progress} label="Progress" />}
         <Actions action={action} secondary={secondaryAction} />
       </div>
     </div>
@@ -162,11 +193,14 @@ export interface ShowToastOptions extends Omit<ToastProps, "action" | "secondary
   readonly secondaryAction?: ToastAction;
   /** Milliseconds; defaults to 6s. */
   readonly duration?: number;
+  /** Showing again with the same id replaces that toast in place (a transfer's progress). */
+  readonly id?: string;
 }
 
 /** Show a Polaris toast. Running the action also dismisses it. */
 export function showToast({
   duration = 6000,
+  id: replaces,
   action,
   secondaryAction,
   ...props
@@ -190,7 +224,7 @@ export function showToast({
         secondaryAction={dismissing(id, secondaryAction)}
       />
     ),
-    { duration }
+    replaces === undefined ? { duration } : { duration, id: replaces }
   );
 }
 

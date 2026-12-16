@@ -1,7 +1,8 @@
 /**
  * The 32px breadcrumb row (DESIGN.md, Editor: breadcrumbs; Paper E1): the
  * path from the Workspace's root in `caption` `text-subtle`, the file and the
- * symbol at the cursor in `text-default`, and the "Ask about this file ⌘I" hint.
+ * symbol at the cursor in `text-default`, Save a copy for a remote Host's file (Paper DL1),
+ * and the "Ask about this file ⌘I" hint.
  */
 import { Kbd } from "@polaris/ui";
 import { Fragment, useMemo } from "react";
@@ -11,6 +12,7 @@ import { crumbs } from "../model/paths.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { useEditor } from "../runtime/store.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
+import { SaveCopyButton } from "../../save-copy/index.ts";
 
 export interface BreadcrumbsProps {
   readonly hostKey: string;
@@ -68,6 +70,7 @@ export const Breadcrumbs = ({ hostKey, path, root, outside = false }: Breadcrumb
         )}
       </nav>
       <span className="flex-1" />
+      <SaveCopyButton hostKey={hostKey} path={path} />
       <span className="flex shrink-0 items-center gap-1.5">
         Ask about this file
         <Kbd>{commandShortcut("editor.inlineChat")}</Kbd>

@@ -65,6 +65,7 @@ import {
 } from "../diff/index.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { PANE_CLASS } from "./paneLayout.ts";
+import { useStartSave } from "../../save-copy/index.ts";
 import { bindOriginNavigation } from "../origins/navigate.ts";
 
 export interface EditorPaneProps {
@@ -101,9 +102,14 @@ const useEditorCommands = (
   extraTabs: ReadonlyArray<{ readonly id: string }>
 ) => {
   const commands = useCommands();
+  const saveCopy = useStartSave(hostKey, active, "file");
 
   useEffect(() => {
     return commands.register({
+      "editor.saveCopy": {
+        run: () => saveCopy?.(),
+        enabled: () => saveCopy !== null,
+      },
       "editor.markdownPreview": {
         run: () => openMarkdownPreview(hostKey, workspaceId),
         enabled: () => active !== null && languageFor(active) === "markdown",
@@ -130,7 +136,7 @@ const useEditorCommands = (
       "editor.nextTab": { run: () => cycleTabs(hostKey, workspaceId, 1) },
       "editor.previousTab": { run: () => cycleTabs(hostKey, workspaceId, -1) },
     });
-  }, [commands, hostKey, workspaceId, active, current, extraTabs]);
+  }, [commands, hostKey, workspaceId, active, current, extraTabs, saveCopy]);
 };
 
 /** The strip's tabs, files then diffs then logs, and the diff or log shown instead of a file. */

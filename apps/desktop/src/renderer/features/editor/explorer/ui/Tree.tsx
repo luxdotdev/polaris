@@ -19,6 +19,9 @@ import { cancelDraft, commitDraft, deleteEntry, type Place, startDraft } from ".
 import { type Draft, patchExplorer, toggleFolder } from "../data/store.ts";
 import type { TabsView } from "../../index.ts";
 import { TREE_CHORDS, treeKey } from "../model/keys.ts";
+import { commandShortcut } from "../../../../../shared/keymap.ts";
+import { saveCopyLabel, startSaveFor, useHostView } from "../../../save-copy/index.ts";
+import { suggestedNameOf } from "../../../save-copy/model.ts";
 import { basename, dirname, relative } from "../model/paths.ts";
 import type { TreeRow as Row } from "../model/tree.ts";
 import { ConfirmDelete } from "./ConfirmDelete.tsx";
@@ -74,6 +77,29 @@ export interface TreeProps {
   readonly onOpen: (path: string, pin: boolean) => void;
 }
 
+/** "Save a copy to this Mac…" for a row on a remote Host (Paper DL4); a folder goes as a ZIP. */
+const saveCopyEntry = (
+  host: ReturnType<typeof useHostView>,
+  row: Row,
+  active: string | null
+): MenuEntryInput => {
+  const entry = row.kind === "folder" ? "folder" : "file";
+  const start = row.deleted ? null : startSaveFor(host, row.path, entry);
+
+  return (
+    start !== null && {
+      kind: "item",
+      label: saveCopyLabel(),
+      needsInput: true,
+      detail: entry === "folder" ? `Saves as ${suggestedNameOf(row.path, entry)}` : undefined,
+      // ⇧⌘S acts on the open file, so the menu shows it only on that file's row.
+      shortcut: row.path === active ? commandShortcut("editor.saveCopy") : undefined,
+      onSelect: start,
+      testId: "menu-save-copy",
+    }
+  );
+};
+
 /** The folder a new entry goes in from a row: the folder itself, or a file's folder. */
 const folderFor = (row: Row | undefined, root: string) =>
   row === undefined ? root : row.kind === "folder" ? row.path : dirname(row.path);
@@ -90,6 +116,7 @@ export const Tree = ({
 }: TreeProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const density = useApp((s) => s.density);
+  const host = useHostView(place.hostKey);
   const [confirming, setConfirming] = useState<string | null>(null);
   const items = itemsOf(rows, draft);
   const target = rows.find((r) => r.path === focused);
@@ -186,6 +213,8 @@ export const Tree = ({
           copyEntry("Copy path", target.path),
           copyEntry("Copy relative path", relative(target.path, place.root)),
           revealInFinderEntry(place.hostKey, target.path),
+          MENU_SEPARATOR_ENTRY,
+          saveCopyEntry(host, target, tabs.active),
           MENU_SEPARATOR_ENTRY,
           editable && {
             kind: "item",
