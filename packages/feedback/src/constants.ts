@@ -20,7 +20,7 @@ export const FEEDBACK_TEXT_MAX_LENGTH = 4_000;
 export const FEEDBACK_MAX_REQUEST_BYTES = 32_768;
 
 /** Maximum byte length for an opt-in diagnostics bundle referenced by a Feedback submission. */
-export const FEEDBACK_MAX_DIAGNOSTICS_BYTES = 512 * 1024;
+export const FEEDBACK_MAX_DIAGNOSTICS_BYTES = 2 * 1024 * 1024;
 
 /** Maximum scrubbed log lines carried inside a diagnostics bundle. */
 export const FEEDBACK_MAX_DIAGNOSTICS_LOG_LINES = 500;

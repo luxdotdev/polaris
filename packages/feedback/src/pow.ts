@@ -7,7 +7,25 @@ import { concatBytes } from "@noble/hashes/utils.js";
 import { solveProofOfWork, verifyProofOfWork } from "@polaris/telemetry/identity";
 import { Predicate, type Schema } from "effect";
 import { FEEDBACK_POW_DIFFICULTY_BITS, FEEDBACK_POW_DOMAIN } from "./constants.ts";
-import type { FeedbackProofOfWork, FeedbackRequest } from "./schema.ts";
+import type { DiagnosticsBundleRef, FeedbackProofOfWork, FeedbackRequest } from "./schema.ts";
+
+function bundleInput({ bundleId, sha256Hex, byteLength }: DiagnosticsBundleRef) {
+  return encoder.encode(
+    `polaris.feedback.diagnostics.pow.v1\0${JSON.stringify({ bundleId, sha256Hex, byteLength })}`
+  );
+}
+
+export const solveDiagnosticsBundleProofOfWork = (
+  ref: DiagnosticsBundleRef,
+  difficultyBits = FEEDBACK_POW_DIFFICULTY_BITS,
+  signal?: AbortSignal
+) => solveProofOfWork(bundleInput(ref), difficultyBits, signal);
+
+export const verifyDiagnosticsBundleProofOfWork = (
+  ref: DiagnosticsBundleRef,
+  pow: FeedbackProofOfWork,
+  minDifficultyBits = FEEDBACK_POW_DIFFICULTY_BITS
+) => pow.difficultyBits >= minDifficultyBits && verifyProofOfWork(bundleInput(ref), pow);
 
 const encoder = new TextEncoder();
 
