@@ -116,9 +116,7 @@ export const enable = Effect.fn("WebAppAccess.enable")(function* (
       },
       Redacted.make(bound.hostCapability)
     )
-    .pipe(
-      Effect.tapError(() => Effect.ignore(accounts.unbindWebAppHost(account.id, bound.hostId)))
-    );
+    .pipe(Effect.tapError(() => Effect.ignore(accounts.unbindWebAppHost(account.id, bound))));
 
   return yield* viewOf(next);
 });

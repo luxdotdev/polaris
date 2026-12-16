@@ -76,20 +76,32 @@ const accountServer = (options: { readonly passkey?: boolean } = {}) => {
 
     if (!pathname.startsWith("/v1/hosts")) return server.fetch(url, init);
 
-    if (!(await signedIn(init))) return refusal("Unauthorized", 401);
-
     if (init?.method === "DELETE") {
-      hosts.delete(decodeURIComponent(pathname.replace("/v1/hosts/", "")));
+      const hostId = decodeURIComponent(pathname.replace("/v1/hosts/", ""));
+      const capability = hosts.get(hostId);
+
+      if (
+        !capability ||
+        new Headers(init.headers).get("authorization") !== `Capability ${capability}`
+      )
+        return refusal("Unauthorized", 401);
+
+      hosts.delete(hostId);
 
       return new Response(null, { status: 204 });
     }
 
+    if (!(await signedIn(init))) return refusal("Unauthorized", 401);
+
+    if (hosts.has("host-1")) return refusal("InvalidRegistration", 400);
+
     if (options.passkey === false) return refusal("PasskeyRequired", 403);
 
     posted.push(await new Request(url, init).json());
-    hosts.set("host-1", "cap-1");
+    const hostCapability = `cap-${posted.length}`;
+    hosts.set("host-1", hostCapability);
 
-    return Response.json({ hostId: "host-1", hostCapability: "cap-1" });
+    return Response.json({ hostId: "host-1", hostCapability });
   };
 
   return { server, fetch, hosts, posted };
@@ -162,13 +174,20 @@ describe("turning Web App access on", () => {
     expect(host.bound()).toBeNull();
   });
 
-  test("when the Host refuses, the Account Server forgets the binding", async () => {
-    const { cloud, host, account, run } = await setup({ refusesEnable: true });
+  test("a refused enable leaves no listing and the same Host can retry", async () => {
+    const options = { refusesEnable: true };
+    const { cloud, host, account, run } = await setup(options);
 
     const result = await run(enable(host.route, account.id));
 
     expect(result.ok ? null : result.error.message).toBe("Turn on the relay");
     expect(cloud.hosts.size).toBe(0);
+
+    options.refusesEnable = false;
+    const retry = await run(enable(host.route, account.id));
+
+    expect(retry.ok && retry.value.state).toBe("on");
+    expect(host.bound()?.capability).toBe(cloud.hosts.get("host-1"));
   });
 
   test("an Account not signed in here can't turn it on, and nothing is bound", async () => {

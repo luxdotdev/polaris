@@ -359,9 +359,11 @@ const make = Effect.fn("Accounts.make")(function* (input: AccountsInput) {
       signed: SignedWebAppHostRegistration
     ): Effect.Effect<BoundWebAppHost, AccountsError> =>
       withToken(id, (server, token) => server.bindWebAppHost(token, signed)),
-    /** Removes a Host from the Account's list and kills its capability. */
-    unbindWebAppHost: (id: string, hostId: string): Effect.Effect<void, AccountsError> =>
-      withToken(id, (server, token) => server.unbindWebAppHost(token, hostId)),
+    /** Rolls back a failed enable with the capability issued for that binding. */
+    unbindWebAppHost: (id: string, bound: BoundWebAppHost): Effect.Effect<void, AccountsError> =>
+      Effect.flatMap(recordOf(id), (record) =>
+        serverAt(record.server).unbindWebAppHost(bound.hostId, bound.hostCapability)
+      ),
     person: (id: string, login: string): Effect.Effect<Person, AccountsError> =>
       withToken(id, (server, token) => server.person(token, login)),
     invites: (id: string): Effect.Effect<ReadonlyArray<PendingInvite>, AccountsError> =>
