@@ -11,6 +11,7 @@ const claims = Schema.decodeUnknownSync(StatementClaims);
 
 export async function verifyStatement(
   statement: string,
+  binding: string,
   keys: JWTVerifyGetKey = jwks
 ): Promise<StoredFeedbackSenderAccount | null> {
   if (!Schema.is(AccountStatementJwt)(statement)) return null;
@@ -19,18 +20,18 @@ export async function verifyStatement(
     const { payload } = await jwtVerify(statement, keys, {
       issuer,
       algorithms: ["EdDSA"],
-      maxTokenAge: 900,
+      audience: issuer,
+      maxTokenAge: 600,
       requiredClaims: ["exp", "iat"],
     });
 
     const value = claims(payload);
 
     if (
-      (value.aud !== undefined && value.aud !== issuer) ||
       value.iat === undefined ||
       value.exp - value.iat > 900 ||
       !/^[\w-]{1,128}$/.test(value.sub) ||
-      !/^[\w-]{43}$/.test(value.cnf.noiseKey)
+      value.cnf.noiseKey !== binding
     )
       return null;
 

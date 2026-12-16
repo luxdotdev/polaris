@@ -2,6 +2,9 @@ import type { Schema } from "effect";
 import { PersonId } from "@polaris/protocol";
 import { expect, test } from "bun:test";
 import {
+  CrashSignature,
+  DiagnosticsBundleId,
+  decodeFeedbackChallenge,
   decodeFeedbackAccepted,
   decodeFeedbackRecordJson,
   decodeFeedbackWireResponse,
@@ -11,7 +14,7 @@ import {
 import { memoryStore } from "../../../email/_lib/limiter";
 import { loadFeedback, recordKey, recordTriage, type FeedbackBucket } from "../../_lib/store";
 import { lookupBundle, saveBundle } from "../../_lib/store/bundles";
-import { CrashSignature, DiagnosticsBundleId } from "@polaris/feedback";
+import { begin } from "./admission";
 import { routes } from "./ingest";
 
 // Fixed solved stamps keep real 17-bit verification in the fast tier.
@@ -20,6 +23,18 @@ const submittedAt = "2030-01-15T12:00:00Z";
 const now = () => Date.parse(submittedAt);
 
 const stamp = (nonce: number) => ({ difficultyBits: 17, nonce });
+
+const challenge =
+  "1894708800000.00000000000000000000000000000001.c4bde067da111de341c5f1e7d70e69d15afb50a1638bc71cfe77a564c4456e02";
+
+const retry =
+  "1894708800000.00000000000000000000000000000002.c0a85eef756b3ed72fa295ea62cd73ad3af533e193a72dd75d301332feacf715";
+
+const other =
+  "1894708800000.00000000000000000000000000000001.ee2b024a10188c93cc15a9e2140ac6603f58f146f4f458ede6d1ff2e85b684a4";
+
+const dev =
+  "1894708800000.00000000000000000000000000000001.478735565433a928824203f589bbb92f932a9f93b51cc8f063938d8b8bbe8c12";
 
 const anonymous = {
   schemaVersion: 1,
@@ -35,13 +50,13 @@ const anonymous = {
   },
   submittedAt,
   sender: { kind: "anonymous" },
-  pow: stamp(36269),
+  pow: stamp(134695),
 };
 
 const account = {
   ...anonymous,
   sender: { kind: "account", statement: "aaa.bbb.ccc" },
-  pow: stamp(70508),
+  pow: stamp(390800),
 };
 
 const bundle = JSON.stringify({ schemaVersion: 1, logTail: ["ready"], recentCrashSignatures: [] });
@@ -54,23 +69,38 @@ const diagnostics = {
   byteLength: 66,
 };
 
-const attached = { ...anonymous, diagnostics, pow: stamp(237870) };
+const attached = { ...anonymous, diagnostics, pow: stamp(111797) };
 
 const ip = "192.0.2.1";
 
-const post = (body: Schema.Json, address = ip) =>
+const post = (body: Schema.Json, address = ip, token = challenge) =>
   new Request("https://example.org", {
     method: "POST",
     body: JSON.stringify(body),
-    headers: { "x-vercel-forwarded-for": address, "content-type": "application/json" },
+    headers: {
+      "feedback-challenge": token,
+      "x-vercel-forwarded-for": address,
+      "content-type": "application/json",
+    },
   });
 
-const upload = (nonce = 36631) =>
+const upload = (nonce = 266519, token = challenge) =>
   new Request("https://example.org", {
     method: "POST",
     body: bundle,
-    headers: { "x-vercel-forwarded-for": ip, "feedback-proof": JSON.stringify(stamp(nonce)) },
+    headers: {
+      "feedback-challenge": token,
+      "x-vercel-forwarded-for": ip,
+      "feedback-proof": JSON.stringify(stamp(nonce)),
+    },
   });
+
+function signed(address = ip, token = challenge) {
+  const request = post(account, address, token);
+  request.headers.set("feedback-statement", account.sender.statement);
+
+  return request;
+}
 
 function fixture() {
   const objects = new Map<string, string>();
@@ -127,7 +157,7 @@ async function rejected(response: Response, status: number, code: string) {
 }
 
 test("invalid requests, oversize streams and missing or altered proofs never reach storage", async () => {
-  const { api, objects, started } = fixture();
+  const { api, live, objects, started } = fixture();
 
   for (const value of [
     { ...anonymous, text: " " },
@@ -141,11 +171,13 @@ test("invalid requests, oversize streams and missing or altered proofs never rea
     413,
     "too_long"
   );
+  live.limits = memoryStore();
   await rejected(await api.feedback(post("a".repeat(32769))), 413, "too_long");
   await rejected(await api.feedback(post({ ...anonymous, pow: null })), 400, "bad_proof");
   await rejected(await api.feedback(post({ ...anonymous, text: "Changed" })), 400, "bad_proof");
   await rejected(await api.diagnostics(upload(1), bundleId), 400, "bad_proof");
   await rejected(await api.diagnostics(upload(), "0".repeat(32)), 400, "invalid");
+  live.limits = memoryStore();
   await rejected(await api.diagnostics(post("a".repeat(2097153)), bundleId), 413, "too_long");
   expect(objects.size).toBe(0);
   expect(started).toHaveLength(0);
@@ -155,18 +187,22 @@ test("anonymous requests share five slots with uploads, isolated by source", asy
   const { api, started } = fixture();
   expect((await api.diagnostics(upload(), bundleId)).status).toBe(204);
 
-  for (let i = 0; i < 4; i++) expect((await api.feedback(post(anonymous))).status).toBe(202);
+  expect((await api.feedback(post(anonymous))).status).toBe(202);
+
+  for (let i = 0; i < 3; i++) await api.feedback(post({}));
   const limited = await api.feedback(post(anonymous));
   expect(limited.headers.get("retry-after")).toBe("3600");
   await rejected(limited, 429, "rate_limited");
-  expect((await api.feedback(post(anonymous, "192.0.2.2"))).status).toBe(202);
-  expect(started).toHaveLength(5);
+  expect(
+    (await api.feedback(post({ ...anonymous, pow: stamp(216036) }, "192.0.2.4", other))).status
+  ).toBe(202);
+  expect(started).toHaveLength(2);
 });
 
 test("Account quota follows verified person across networks; only the snapshot is persisted", async () => {
   const { api, live, read, objects, started } = fixture();
-  await rejected(await routes(live, now, async () => null).feedback(post(account)), 400, "invalid");
-  const record = await read(await api.feedback(post(account)));
+  await rejected(await routes(live, now, async () => null).feedback(signed()), 400, "invalid");
+  const record = await read(await api.feedback(signed()));
   expect(record.sender).toEqual({
     kind: "account",
     personId: PersonId.make("alex"),
@@ -177,25 +213,44 @@ test("Account quota follows verified person across networks; only the snapshot i
   expect(objects.has(`by-account/v1/alex/${record.id}.json`)).toBe(true);
   expect([...objects.values()].join(" ")).not.toMatch(/installationId|aaa\.bbb|192\.0\.2|nonce/);
 
-  for (let i = 1; i < 20; i++) expect((await api.feedback(post(account))).status).toBe(202);
-  await rejected(await api.feedback(post(account, "192.0.2.2")), 429, "rate_limited");
-  expect(started).toHaveLength(20);
+  for (let i = 1; i <= 20; i++) {
+    const address = `192.0.${i}.4`;
+    const response = await api.challenge(post({}, address));
+    const token = decodeFeedbackChallenge(await response.json()).challenge;
+    const attempt = await begin(live, signed(address, token), now);
+
+    if (attempt instanceof Response) throw new Error("Unexpected source refusal");
+    const result = await attempt.consume("feedback", record.sender);
+
+    if (i < 20) expect(result).toBeString();
+    else expect(result).toHaveProperty("status", 429);
+  }
+
+  expect(started).toHaveLength(1);
 });
 
 test("only a matching upload is linked, idempotently and separately from Feedback", async () => {
   const { api, read, objects } = fixture();
   expect((await read(await api.feedback(post(attached)))).diagnostics).toBeNull();
 
-  for (let i = 0; i < 2; i++) expect((await api.diagnostics(upload(), bundleId)).status).toBe(204);
+  expect((await api.diagnostics(upload(), bundleId)).status).toBe(204);
+  expect((await api.diagnostics(upload(11646, retry), bundleId)).status).toBe(204);
   expect(objects.size).toBe(2);
-  const record = await read(await api.feedback(post(attached)));
+
+  const record = await read(
+    await api.feedback(post({ ...attached, pow: stamp(10261) }, ip, retry))
+  );
+
   expect(record.diagnostics).toMatchObject({
     ...diagnostics,
     expiresAt: "2030-02-14T12:00:00.000Z",
   });
   expect(objects.get(record.diagnostics?.r2Key ?? "")).toBe(bundle);
   expect(JSON.stringify(record)).not.toContain("ready");
-  expect((await read(await api.feedback(post(attached, "192.0.2.4")))).diagnostics).toBeNull();
+  expect(
+    (await read(await api.feedback(post({ ...attached, pow: stamp(394744) }, "192.0.2.4", other))))
+      .diagnostics
+  ).toBeNull();
 });
 
 test("the 180-day reference contains only lookup metadata, never bundle content", async () => {
@@ -211,7 +266,8 @@ test("the 180-day reference contains only lookup metadata, never bundle content"
   const linked = await lookupBundle(live.bucket, "sender", ref, submittedAt);
   expect(linked).toEqual({
     ...diagnostics,
-    r2Key: linked?.r2Key,
+    bundleId: ref.bundleId,
+    r2Key: linked?.r2Key ?? "",
     expiresAt: "2030-02-14T12:00:00.000Z",
   });
 });
@@ -284,9 +340,124 @@ test("untrusted source or provider errors never acknowledge a submission or expo
   expect(objects.size).toBe(1);
 });
 
-test("dry runs validate both payloads without a store or Workflow", async () => {
-  const dry = routes(null, now);
-  expect((await dry.diagnostics(upload(), bundleId)).status).toBe(204);
-  expect((await dry.feedback(post(attached))).status).toBe(202);
-  await rejected(await dry.feedback(post({ ...anonymous, text: "changed" })), 400, "bad_proof");
+test("dry runs share the size caps, never create objects or start Workflows, and reject live challenges", async () => {
+  const { live, objects, started } = fixture();
+  const dry = routes({ ...live, dry: true }, now);
+  expect((await dry.diagnostics(upload(65339, dev), bundleId)).status).toBe(204);
+  expect((await dry.feedback(post({ ...attached, pow: stamp(15055) }, ip, dev))).status).toBe(202);
+  await rejected(await dry.feedback(post(anonymous)), 400, "bad_proof");
+  await rejected(await dry.feedback(post("a".repeat(32769), ip, dev)), 413, "too_long");
+  await rejected(
+    await dry.diagnostics(post("a".repeat(2097153), ip, dev), bundleId),
+    413,
+    "too_long"
+  );
+  expect(objects.size).toBe(0);
+  expect(started).toHaveLength(0);
+});
+
+for (const dry of [false, true]) {
+  for (const diagnostics of [false, true]) {
+    test(`V-443/V-449/V-453: dry=${dry} upload=${diagnostics} limits attempts before reading`, async () => {
+      const { live } = fixture();
+      const api = routes(dry ? { ...live, dry: true } : live, now);
+
+      const send = (req: Request) =>
+        diagnostics ? api.diagnostics(req, bundleId) : api.feedback(req);
+
+      for (let i = 0; i < 5; i++) await send(post({}));
+      const request = diagnostics ? upload() : post(anonymous);
+      await rejected(await send(request), 429, "rate_limited");
+      expect(request.bodyUsed).toBe(false);
+    });
+  }
+}
+
+test("V-445: anonymous ceiling cuts off new sources across networks before any read", async () => {
+  const { api } = fixture();
+
+  for (let i = 0; i < 100; i++) await api.feedback(post({}, `192.0.${i}.10`));
+  const request = post(anonymous);
+  await rejected(await api.feedback(request), 429, "rate_limited");
+  expect(request.bodyUsed).toBe(false);
+});
+
+test("V-454: concurrent Feedback retries cannot start two Workflows", async () => {
+  const { api, started } = fixture();
+  const replies = await Promise.all([api.feedback(post(anonymous)), api.feedback(post(anonymous))]);
+  expect(replies.map((r) => r.status).sort((a, b) => a - b)).toEqual([202, 400]);
+  expect(started).toHaveLength(1);
+});
+
+test("V-444: one diagnostics stamp admits only one upload", async () => {
+  const { api } = fixture();
+  expect((await api.diagnostics(upload(), bundleId)).status).toBe(204);
+  await rejected(await api.diagnostics(upload(), bundleId), 400, "bad_proof");
+});
+
+test("V-447: diagnostics stamp cannot move to a new sender or survive the window", async () => {
+  const { api, live } = fixture();
+  const moved = upload();
+  moved.headers.set("x-vercel-forwarded-for", "192.0.2.2");
+  await rejected(await api.diagnostics(moved, bundleId), 400, "bad_proof");
+  await rejected(
+    await routes(live, () => now() + 900001).diagnostics(upload(), bundleId),
+    400,
+    "bad_proof"
+  );
+});
+
+test("the challenge GET is bounded, uncached and separate from POST attempts", async () => {
+  const { api, objects, started } = fixture();
+  const request = new Request("https://example.org", { headers: { "x-vercel-forwarded-for": ip } });
+  const first = await api.challenge(request);
+  expect(first.headers.get("cache-control")).toBe("no-store");
+  const second = await api.challenge(request);
+  expect(decodeFeedbackChallenge(await first.json())).not.toEqual(
+    decodeFeedbackChallenge(await second.json())
+  );
+
+  for (let i = 2; i < 40; i++) await api.challenge(request);
+  await rejected(await api.challenge(request), 429, "rate_limited");
+  expect(objects.size).toBe(0);
+  expect(started).toHaveLength(0);
+  expect((await api.feedback(post(anonymous))).status).toBe(202);
+});
+
+test("V-449: claiming an Account cannot bypass admission or authorize anonymous Feedback", async () => {
+  const { api, started } = fixture();
+  await rejected(await api.feedback(post(account)), 400, "invalid");
+  const mismatch = post(anonymous);
+  mismatch.headers.set("feedback-statement", account.sender.statement);
+  await rejected(await api.feedback(mismatch), 400, "invalid");
+
+  for (let i = 1; i < 20; i++) await api.feedback(signed(ip, "invalid"));
+  const request = signed();
+  await rejected(await api.feedback(request), 429, "rate_limited");
+  expect(request.bodyUsed).toBe(false);
+  expect(started).toHaveLength(0);
+});
+
+test("V-454: Feedback proof cannot move networks, be rebound or outlive the challenge", async () => {
+  const { api, live, started } = fixture();
+  await rejected(await api.feedback(post(anonymous, "192.0.2.4")), 400, "bad_proof");
+  await rejected(await api.feedback(post(anonymous, ip, retry)), 400, "bad_proof");
+  await rejected(
+    await routes(live, () => now() + 900000).feedback(post(anonymous)),
+    400,
+    "bad_proof"
+  );
+  expect(started).toHaveLength(0);
+});
+
+test("the replay ledger fails closed before storage and Workflow start", async () => {
+  const { api, live, objects, started } = fixture();
+  live.limits.claim = async () => {
+    throw new Error("unavailable");
+  };
+
+  await rejected(await api.feedback(post(anonymous)), 503, "unavailable");
+  await rejected(await api.diagnostics(upload(), bundleId), 503, "unavailable");
+  expect(objects.size).toBe(0);
+  expect(started).toHaveLength(0);
 });

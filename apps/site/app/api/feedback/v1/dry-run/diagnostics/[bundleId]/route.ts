@@ -1,8 +1,8 @@
-import { routes } from "../../../_lib/ingest";
+import { dryRun } from "../../../_lib/runtime";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ bundleId: string }> }
 ) {
-  return routes(null).diagnostics(request, (await params).bundleId);
+  return dryRun.diagnostics(request, (await params).bundleId);
 }
