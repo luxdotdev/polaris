@@ -1,0 +1,45 @@
+Feedback is a message you send the Polaris team from inside the Desktop App: a bug, a crash, a request, praise or a dislike. You only write it; the Polaris team labels it.
+
+Feedback is separate from [Product telemetry](/docs/product-telemetry). Sending it is an explicit act, so it ignores the product telemetry switch, `DO_NOT_TRACK` and `POLARIS_TELEMETRY=0`, and never carries an installation ID.
+
+## Open the feedback dialog
+
+You can open the feedback dialog from anywhere in the Desktop App:
+
+- Click the <Ui>Send feedback</Ui> button in the title bar, between <Ui>Go anywhere</Ui> and <Ui>New session</Ui> (in Review, where <Ui>New session</Ui> is hidden, it is the last control).
+- Press <Kbd>⇧⌘/</Kbd>.
+
+Write up to 4,000 characters, then press <Kbd>⌘↵</Kbd> or click <Ui>Send</Ui> (press <Kbd>Esc</Kbd> to close). If Polaris cannot reach `polaris.lux.dev`, the dialog stays open and keeps your text so you can try again; nothing is queued silently.
+
+When you are signed in to a Polaris account, Feedback is sent as your account so the team can follow up. Tick <Ui>Send anonymously</Ui> to leave your account out. When you are signed out, Feedback is sent anonymously.
+
+## When a daemon or client crashes
+
+When the Desktop App sees a daemon or the Desktop App itself crash and restart, it shows a prompt at the bottom right of the window with the crash signature (for example, `7F3A·C21E`):
+
+- Click <Ui>Tell us</Ui> to open the feedback dialog with that crash signature attached.
+- Click <Ui>Don't ask about crashes</Ui> to dismiss the prompt.
+
+Polaris asks at most once per crash signature per host per week.
+
+A **crash signature** is a fingerprint of stack frames in Polaris's own code, stripped of host paths, home directories, user names, line and column numbers, and third-party frames. Every host that hits the same fault produces the same crash signature, linking Feedback and Diagnostics without identifying you.
+
+## What is sent
+
+The <Ui>What's sent</Ui> disclosure inside the dialog lists every field before you send, updated live as you change the checkboxes:
+
+| Field | When it is sent | What it contains |
+| --- | --- | --- |
+| Message | Always | The text you wrote (1 to 4,000 characters). |
+| Context | Always | Polaris release version, channel (`stable` or `nightly`), client (`desktop` or `mobile`), OS, CPU architecture, performance class (`low`, `mid` or `high`), current view, submission timestamp and a proof-of-work stamp. |
+| Crash signature | From a crash prompt | Fingerprint of Polaris stack frames for the crash. |
+| Account | When signed in (unless <Ui>Send anonymously</Ui> is ticked) | A short-lived signed statement identifying your Polaris account. |
+| Diagnostics bundle | Only when <Ui>Include diagnostics</Ui> is ticked (off by default) | A scrubbed log tail (up to 500 lines, user paths removed) and recent crash signatures. |
+
+Feedback is kept for **180 days**, and opt-in diagnostics bundles are kept for **30 days**. Feedback sent as your account can be deleted on request; anonymous Feedback cannot be looked up for deletion and expires after 180 days. See [Privacy](/privacy#feedback).
+
+## Next steps
+
+- [Product telemetry](/docs/product-telemetry)
+- [Settings](/docs/settings)
+- [Privacy](/privacy#feedback)

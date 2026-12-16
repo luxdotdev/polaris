@@ -1,0 +1,53 @@
+{
+  "": {
+    "hash": "33bc373977c909c9",
+    "questions": [
+      "how do i send a bug report to polaris",
+      "does feedback send if telemetry is turned off",
+      "request a feature from inside the app",
+      "is feedback tied to my installation id",
+      "does DO_NOT_TRACK block sending feedback"
+    ]
+  },
+  "open-the-feedback-dialog": {
+    "hash": "0ba7a33c32a1b242",
+    "questions": [
+      "keyboard shortcut for feedback",
+      "where is the feedback button in polaris",
+      "can i submit feedback without signing in",
+      "why did my feedback fail to send offline",
+      "how long can a feedback message be",
+      "send feedback without attaching my account"
+    ]
+  },
+  "when-a-daemon-or-client-crashes": {
+    "hash": "df56ada7802899cc",
+    "questions": [
+      "why did a crash prompt pop up at the bottom right",
+      "what does the hex code in the crash toast mean",
+      "stop polaris from asking after a crash",
+      "how often does polaris show the crash dialog",
+      "does a crash signature leak file paths or usernames"
+    ]
+  },
+  "what-is-sent": {
+    "hash": "eb2de47ee1de8833",
+    "questions": [
+      "does feedback upload my logs automatically",
+      "how long does polaris store feedback and logs",
+      "can i delete feedback i sent earlier",
+      "what details are included with feedback by default",
+      "how do i attach logs when reporting a bug",
+      "are recent crash signatures sent without ticking diagnostics"
+    ]
+  },
+  "next-steps": {
+    "hash": "c41962580bc4845e",
+    "questions": [
+      "where is the feedback privacy policy",
+      "difference between feedback and analytics telemetry",
+      "docs for telemetry and app settings",
+      "where to check retention rules for feedback"
+    ]
+  }
+}

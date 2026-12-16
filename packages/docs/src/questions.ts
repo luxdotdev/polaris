@@ -376,4 +376,12 @@ export const questions: readonly Question[] = [
     question: "can I reset my anonymous telemetry id",
     answers: ["product-telemetry#installation-ids-and-resetting-them"],
   },
+  {
+    question: "how do I send feedback or a bug report from Polaris",
+    answers: ["sending-feedback#open-the-feedback-dialog", "sending-feedback#"],
+  },
+  {
+    question: "how long does polaris keep my feedback and diagnostics bundle",
+    answers: ["sending-feedback#what-is-sent"],
+  },
 ];
