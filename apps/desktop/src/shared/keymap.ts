@@ -54,6 +54,7 @@ export type CommandId =
   | "editor.markdownPreview"
   | "git.writeMessage"
   | "editor.save"
+  | "editor.saveCopy"
   | "editor.nextTab"
   | "editor.previousTab"
   | DiffCommandId
@@ -532,6 +533,14 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
     palette: FILE({ keywords: ["render"] }),
   },
   { id: "editor.save", title: "Save file", keys: ["CmdOrCtrl+S"], palette: FILE() },
+  // Only for a file on a remote Host (ENG-1671); a local file is already on this machine.
+  {
+    id: "editor.saveCopy",
+    title: "Save a copy…",
+    needsInput: true,
+    keys: ["CmdOrCtrl+Shift+S"],
+    palette: FILE({ keywords: ["download", "save as", "copy", "remote"] }),
+  },
   {
     id: "git.writeMessage",
     title: "Write commit message",

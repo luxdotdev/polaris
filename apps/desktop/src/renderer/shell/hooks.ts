@@ -25,6 +25,9 @@ const useAppContext = (): AppContextValue => {
   return value;
 };
 
+/** False for a component mounted alone (a markdown test, a standalone preview). */
+export const useInApp = (): boolean => useContext(AppContext) !== null;
+
 export const useConnection = (): Connection => useAppContext().connection;
 
 /** Re-renders only when the selected slice changes (by `Object.is`). */

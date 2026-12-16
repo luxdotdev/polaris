@@ -22,6 +22,7 @@ import { explorerKey, patchExplorer } from "../data/store.ts";
 import { setSyncRun } from "../data/sync.ts";
 import { SYNC, SYNC_SCENES, type SyncScene } from "./syncFixtures.ts";
 import { openFile } from "../../index.ts";
+import { onSaveCopyEvent } from "../../../save-copy/index.ts";
 import { openDiff, targetOf } from "../../diff/index.ts";
 import { setDiffPrefs } from "../../diff/model/prefs.ts";
 import {
@@ -61,6 +62,9 @@ const SCENES = [
   "remote",
   "checkout",
   "agent",
+  "save-copy",
+  "save-toasts",
+  "save-failed",
   ...DIFF_SCENES,
   ...SYNC_SCENES,
 ] as const;
@@ -74,12 +78,17 @@ const isSyncScene = (scene: Scene): scene is SyncScene => scene.startsWith("sync
 const reconnecting = (scene: Scene) =>
   scene === "remote" || (isSyncScene(scene) && SYNC[scene].reconnecting === true);
 
+/** The Save a copy scenes (Paper DL1–DL4) need a remote Host, connected. */
+const isSaveScene = (scene: Scene) => scene.startsWith("save");
+
+const remote = (scene: Scene) => reconnecting(scene) || isSaveScene(scene);
+
 const host = (scene: Scene): HostView => ({
   key: LOCAL,
-  label: reconnecting(scene) ? "Linux VM" : "Mac Studio",
+  label: remote(scene) ? "Linux VM" : "Mac Studio",
   colour: null,
-  alias: reconnecting(scene) ? "linux-vm" : null,
-  kind: reconnecting(scene) ? "ssh" : "local",
+  alias: remote(scene) ? "linux-vm" : null,
+  kind: remote(scene) ? "ssh" : "local",
   proofHarness: false,
   status: {
     state: reconnecting(scene) ? "reconnecting" : "connected",
@@ -177,10 +186,14 @@ const handlers = (scene: Scene) =>
 
       return entries === undefined ? refuse("FileError") : ok(entries);
     },
-    "files.stat": ({ path }) =>
-      scene !== "no-git" && (path === `${ROOT}/.git` || path === `${CHECKOUT}/.git`)
-        ? ok({ name: ".git", path, kind: "directory", size: 0, modifiedAt: "" })
-        : refuse("FileError"),
+    "files.stat": ({ path }) => {
+      if (scene !== "no-git" && (path === `${ROOT}/.git` || path === `${CHECKOUT}/.git`))
+        return ok({ name: ".git", path, kind: "directory", size: 0, modifiedAt: "" });
+
+      return isSaveScene(scene)
+        ? ok({ name: "", path: path ?? "", kind: "file", size: 4301, modifiedAt: "" })
+        : refuse("FileError");
+    },
     "git.status": ({ cwd }) => ok(statusFor(scene, cwd)),
     "files.read": ({ path }) =>
       ok({ size: 0, mimeType: "text/plain", content: worktree(path ?? "") }),
@@ -243,7 +256,35 @@ const openSceneDiff = (scene: DiffScene) => {
   if (target !== null) openDiff(target, true);
 };
 
+const MB = 1024 * 1024;
+
+/** Paper DL3's toasts, from the same events main sends. */
+const saveToasts = (scene: Scene) => {
+  const base = { name: "trace-export.parquet", hostLabel: "Linux VM", bytesTotal: 180 * MB };
+  const now = Date.now();
+
+  if (scene === "save-failed") {
+    onSaveCopyEvent({ ...base, id: "f1", state: "failed", bytesDone: 0, error: "host-offline" });
+
+    return;
+  }
+
+  onSaveCopyEvent({ ...base, id: "s1", state: "saving", bytesDone: 0 }, now - 3000);
+  onSaveCopyEvent({ ...base, id: "s1", state: "saving", bytesDone: 42 * MB }, now);
+  onSaveCopyEvent({
+    id: "s2",
+    name: "reconnect.ts",
+    hostLabel: "Linux VM",
+    state: "saved",
+    bytesDone: 4301,
+    bytesTotal: 4301,
+    localPath: "~/Downloads/reconnect.ts",
+  });
+};
+
 const prepare = (scene: Scene) => {
+  if (scene === "save-toasts" || scene === "save-failed") setTimeout(() => saveToasts(scene), 400);
+
   if (isSyncScene(scene)) setSyncRun(KEY, SYNC[scene].run);
 
   patchExplorer(KEY, () => ({
