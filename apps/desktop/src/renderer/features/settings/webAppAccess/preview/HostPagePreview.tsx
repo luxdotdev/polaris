@@ -52,6 +52,7 @@ const ON: WebAppAccessView = {
     serverLabel: "Polaris Cloud",
   },
   accountId: "a1",
+  bindingGone: false,
 };
 
 const ROUTE = Schema.decodeUnknownSync(RelayRouteStatus)({

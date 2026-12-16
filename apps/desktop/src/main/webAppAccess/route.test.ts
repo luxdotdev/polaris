@@ -2,22 +2,26 @@ import { describe, expect, test } from "bun:test";
 import { Accounts, memoryAccountStore } from "@polaris/client/accounts";
 import { fakeAccountServer } from "@polaris/client/accounts/testing";
 import {
+  PersonId,
   POLARIS_CLOUD_ACCOUNTS_URL,
   WebAppAccessError,
   WebAppAccessStatus,
   type WebAppAccount,
 } from "@polaris/protocol";
-import { Effect, ManagedRuntime, Redacted } from "effect";
+import { createHash } from "node:crypto";
+import { Deferred, Effect, ManagedRuntime, Redacted } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import { toIpcError } from "../hosts.ts";
-import { disable, enable, type WebAppHost } from "./route.ts";
+import { disable, enable, finishEnable, type PendingBind, type WebAppHost } from "./route.ts";
 
 const sig = "s".repeat(86);
 
 const relayKey = "k".repeat(43);
 
 /** A Host's route as the Daemon keeps it: off until enabled with an Account and a capability. */
-const fakeHost = (options: { readonly refusesEnable?: boolean } = {}) => {
+const fakeHost = (
+  options: { readonly refusesEnable?: boolean; readonly issuedAt?: string } = {}
+) => {
   let bound: { account: WebAppAccount; capability: string } | null = null;
   const prepared: Array<{ issuer: string; personId: string }> = [];
 
@@ -36,7 +40,18 @@ const fakeHost = (options: { readonly refusesEnable?: boolean } = {}) => {
         prepared.push({ issuer, personId });
 
         return {
-          registration: JSON.stringify({ hostId: "host-1", issuer, personId }),
+          registration: JSON.stringify({
+            v: 1,
+            hostId: "host-1",
+            name: "studio",
+            issuer,
+            personId,
+            relayAddress: "r".repeat(43),
+            relayUrl: "wss://relay.example",
+            noiseKey: "n".repeat(43),
+            daemonVersion: "0.0.0",
+            issuedAt: options.issuedAt ?? new Date().toISOString(),
+          }),
           key: relayKey,
           sig,
         };
@@ -63,10 +78,15 @@ const fakeHost = (options: { readonly refusesEnable?: boolean } = {}) => {
 };
 
 /** The Account Server's `/v1/hosts`, over the fake server's sessions. */
-const accountServer = (options: { readonly passkey?: boolean } = {}) => {
+const accountServer = (
+  options: { readonly passkey?: boolean; readonly approval?: boolean } = {}
+) => {
   const server = fakeAccountServer(POLARIS_CLOUD_ACCOUNTS_URL);
   const hosts = new Map<string, string>();
   const posted: Array<unknown> = [];
+  /** Registrations approved in Account Settings, by the hex SHA-256 the URL carries. */
+  const approved = new Set<string>();
+  let asked = 0;
 
   const signedIn = async (init?: RequestInit) =>
     (await server.fetch(`${server.origin}/v1/me`, { headers: init?.headers })).ok;
@@ -96,15 +116,21 @@ const accountServer = (options: { readonly passkey?: boolean } = {}) => {
     if (hosts.has("host-1")) return refusal("InvalidRegistration", 400);
 
     if (options.passkey === false) return refusal("PasskeyRequired", 403);
+    const body: { registration: string } = await new Request(url, init).json();
+    const hash = createHash("sha256").update(body.registration).digest("hex");
+    asked += 1;
 
-    posted.push(await new Request(url, init).json());
+    if (options.approval === true && !approved.has(hash))
+      return refusal("HostApprovalRequired", 403);
+
+    posted.push(body);
     const hostCapability = `cap-${posted.length}`;
     hosts.set("host-1", hostCapability);
 
     return Response.json({ hostId: "host-1", hostCapability });
   };
 
-  return { server, fetch, hosts, posted };
+  return { server, fetch, hosts, posted, approved, asked: () => asked };
 };
 
 /** The Account Server's tagged refusal body, as it sends it on the wire. */
@@ -112,7 +138,12 @@ const refusal = (tag: string, status: number) =>
   Response.json(Object.fromEntries([["_tag", tag]]), { status });
 
 const setup = async (
-  options: { readonly passkey?: boolean; readonly refusesEnable?: boolean } = {}
+  options: {
+    readonly passkey?: boolean;
+    readonly refusesEnable?: boolean;
+    readonly approval?: boolean;
+    readonly issuedAt?: string;
+  } = {}
 ) => {
   const cloud = accountServer(options);
   const host = fakeHost(options);
@@ -133,14 +164,20 @@ const setup = async (
       })
     );
 
-  return { cloud, host, account, run };
+  const turnOn = async (accountId: string) => {
+    const result = await run(enable(host.route, accountId));
+
+    return result.ok ? { ok: true as const, value: result.value.step } : result;
+  };
+
+  return { cloud, host, account, run, turnOn };
 };
 
 describe("turning Web App access on", () => {
   test("the Host's signed registration is bound with the session, and its capability reaches the Host", async () => {
-    const { cloud, host, account, run } = await setup();
+    const { cloud, host, account, turnOn } = await setup();
 
-    const result = await run(enable(host.route, account.id));
+    const result = await turnOn(account.id);
 
     expect(host.prepared).toEqual([
       { issuer: POLARIS_CLOUD_ACCOUNTS_URL, personId: account.personId },
@@ -150,22 +187,26 @@ describe("turning Web App access on", () => {
     expect(host.bound()?.capability).toBe("cap-1");
     expect(host.bound()?.account.login).toBe("octocat");
     expect(result.ok && result.value).toEqual({
-      state: "on",
-      connected: true,
-      account: {
-        issuer: POLARIS_CLOUD_ACCOUNTS_URL,
-        personId: account.personId,
-        login: "octocat",
-        serverLabel: "Polaris Cloud",
+      kind: "on",
+      view: {
+        state: "on",
+        connected: true,
+        account: {
+          issuer: POLARIS_CLOUD_ACCOUNTS_URL,
+          personId: account.personId,
+          login: "octocat",
+          serverLabel: "Polaris Cloud",
+        },
+        accountId: account.id,
+        bindingGone: false,
       },
-      accountId: account.id,
     });
   });
 
   test("an Account without a passkey is refused as PasskeyRequired, and the Host stays off", async () => {
-    const { host, account, run } = await setup({ passkey: false });
+    const { host, account, turnOn } = await setup({ passkey: false });
 
-    const result = await run(enable(host.route, account.id));
+    const result = await turnOn(account.id);
 
     expect(result.ok ? null : result.error).toEqual({
       code: "PasskeyRequired",
@@ -176,24 +217,24 @@ describe("turning Web App access on", () => {
 
   test("a refused enable leaves no listing and the same Host can retry", async () => {
     const options = { refusesEnable: true };
-    const { cloud, host, account, run } = await setup(options);
+    const { cloud, host, account, turnOn } = await setup(options);
 
-    const result = await run(enable(host.route, account.id));
+    const result = await turnOn(account.id);
 
     expect(result.ok ? null : result.error.message).toBe("Turn on the relay");
     expect(cloud.hosts.size).toBe(0);
 
     options.refusesEnable = false;
-    const retry = await run(enable(host.route, account.id));
+    const retry = await turnOn(account.id);
 
-    expect(retry.ok && retry.value.state).toBe("on");
+    expect(retry.ok && retry.value.kind).toBe("on");
     expect(host.bound()?.capability).toBe(cloud.hosts.get("host-1"));
   });
 
   test("an Account not signed in here can't turn it on, and nothing is bound", async () => {
-    const { cloud, host, run } = await setup();
+    const { cloud, host, turnOn } = await setup();
 
-    const result = await run(enable(host.route, "someone-else"));
+    const result = await turnOn("someone-else");
 
     expect(result.ok ? null : result.error.code).toBe("SignedOut");
     expect(host.prepared).toEqual([]);
@@ -212,5 +253,99 @@ test("turning it off reads the Host as off, with no Account", async () => {
     connected: false,
     account: null,
     accountId: null,
+    bindingGone: false,
   });
+});
+
+describe("binding with a passkey approval (apps/accounts/README.md, Binding step-up)", () => {
+  const approvalOf = async (options: { readonly issuedAt?: string } = {}) => {
+    const harness = await setup({ approval: true, ...options });
+    const started = await harness.run(enable(harness.host.route, harness.account.id));
+
+    if (!started.ok || started.value.pending === null) throw new Error("no approval asked");
+
+    return { ...harness, step: started.value.step, pending: started.value.pending };
+  };
+
+  const hashOf = (pending: PendingBind) => new URL(pending.url).hash.slice("#bindHost=".length);
+
+  test("an unapproved registration stops at Account Settings for this exact registration", async () => {
+    const { step, pending, host } = await approvalOf();
+    const registration = pending.signed.registration;
+
+    expect(step).toMatchObject({ kind: "approve", login: "octocat" });
+    expect(step.kind === "approve" && step.url).toBe(
+      `${POLARIS_CLOUD_ACCOUNTS_URL}/account#bindHost=${createHash("sha256").update(registration).digest("hex")}`
+    );
+    expect(host.bound()).toBeNull();
+  });
+
+  test("once approved, the same signed registration binds and the Host turns on", async () => {
+    const { cloud, host, pending, run } = await approvalOf();
+    const finishing = run(finishEnable(host.route, pending, 5));
+
+    await Bun.sleep(20);
+    cloud.approved.add(hashOf(pending));
+    const result = await finishing;
+
+    expect(result.ok && result.value.state).toBe("on");
+    expect(cloud.posted).toEqual([JSON.parse(JSON.stringify(pending.signed))]);
+    expect(host.prepared).toHaveLength(1);
+    expect(host.bound()?.capability).toBe("cap-1");
+  });
+
+  test("cancelling stops the wait and binds nothing", async () => {
+    const { cloud, host, pending, run } = await approvalOf();
+    const finishing = run(finishEnable(host.route, pending, 5));
+
+    await Bun.sleep(20);
+    await Effect.runPromise(Deferred.succeed(pending.cancelled, undefined));
+    const result = await finishing;
+    const asked = cloud.asked();
+
+    cloud.approved.add(hashOf(pending));
+    await Bun.sleep(20);
+
+    expect(result.ok ? null : result.error.code).toBe("ApprovalCancelled");
+    expect(cloud.asked()).toBe(asked);
+    expect(host.bound()).toBeNull();
+  });
+
+  test("a registration past its five minutes stops as expired without asking again", async () => {
+    const issuedAt = new Date(Date.now() - 6 * 60_000).toISOString();
+    const { cloud, host, pending, run } = await approvalOf({ issuedAt });
+    const asked = cloud.asked();
+
+    const result = await run(finishEnable(host.route, pending, 5));
+
+    expect(result.ok ? null : result.error).toEqual({
+      code: "ApprovalExpired",
+      message:
+        "The passkey approval for @octocat wasn't given within five minutes. Turn Web App access on to try again.",
+    });
+    expect(cloud.asked()).toBe(asked);
+    expect(host.bound()).toBeNull();
+  });
+});
+
+test("a route the Account Server no longer recognises reads as binding gone", async () => {
+  const { account, run } = await setup();
+  const { viewOf } = await import("./route.ts");
+
+  const status = new WebAppAccessStatus({
+    state: "on",
+    account: {
+      issuer: POLARIS_CLOUD_ACCOUNTS_URL,
+      personId: PersonId.make(account.personId),
+      login: "octocat",
+      name: "Octo Cat",
+    },
+    connected: false,
+    issuerSeenAt: null,
+    needsAttention: "binding-gone",
+  });
+
+  const result = await run(viewOf(status));
+
+  expect(result.ok && result.value.bindingGone).toBe(true);
 });

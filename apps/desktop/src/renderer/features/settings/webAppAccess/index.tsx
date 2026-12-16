@@ -3,9 +3,13 @@
  * connects; turning it on fails inline (a missing passkey marks the Account in the menu), turning
  * it off toasts. Its machine keeps the last answer by Host, so an offline host says what it had.
  */
-import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { Option } from "effect";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import type { Result } from "../../../../shared/api.ts";
 import {
+  APPROVAL_CANCELLED,
   PASSKEY_REQUIRED,
+  type WebAppAccessView,
   type WebAppAccountView,
 } from "../../../../shared/webAppAccessContract.ts";
 import { usePolarisAccounts } from "../../accounts/index.ts";
@@ -15,7 +19,8 @@ import { useApp, useInApp } from "../../../shell/hooks.ts";
 import { actsOn, enrolsOf, hostAccessOf } from "../../devices/model.ts";
 import { userAccess, useUserAccess } from "../../userAccess/store.ts";
 import { switchReady, wantsRead, webAppAccessRoutes } from "./machine.ts";
-import { accountSettingsUrl, bindable, phaseOf } from "./model.ts";
+import { type Approval, accountSettingsUrl, bindable, phaseOf } from "./model.ts";
+import { codeOf, recoveryApprovals, recoveryViewOf, refusalLine } from "./recovery.ts";
 import { createStatusReads } from "./status.ts";
 import { WebAppAccessRow } from "./WebAppAccessRow.tsx";
 
@@ -47,6 +52,35 @@ const read = (hostKey: string, type: "read" | "poll" = "read") => {
   );
 };
 
+const failedTurnOn = (
+  hostKey: string,
+  attempt: number,
+  error: { readonly code: string; readonly message: string }
+) =>
+  webAppAccessRoutes.send(hostKey, {
+    type: "turnOnFailed",
+    attempt,
+    failure: { message: error.message, passkey: error.code === PASSKEY_REQUIRED },
+  });
+
+const settleTurnOn = (hostKey: string, attempt: number, result: Result<WebAppAccessView>) => {
+  if (result.ok) webAppAccessRoutes.send(hostKey, { type: "changed", attempt, view: result.value });
+  // A cancel already moved the attempt on; its refusal has nothing to say.
+  else if (result.error.code !== APPROVAL_CANCELLED) failedTurnOn(hostKey, attempt, result.error);
+};
+
+const openExternal = (url: string) => void polaris().request("shell.openExternal", { url });
+
+/** Account Settings approves this exact registration; the same attempt waits for it. */
+const awaitApproval = (hostKey: string, attempt: number, approval: Approval) => {
+  if (!webAppAccessRoutes.send(hostKey, { type: "approve", attempt, approval })) return;
+  openExternal(approval.url);
+
+  void polaris()
+    .request("webAppAccess.finishEnable", { hostKey })
+    .then((result) => settleTurnOn(hostKey, attempt, result));
+};
+
 const turnOn = (hostKey: string) => {
   const accountId = webAppAccessRoutes.get(hostKey).context.chosenId;
 
@@ -55,21 +89,19 @@ const turnOn = (hostKey: string) => {
 
   void polaris()
     .request("webAppAccess.enable", { hostKey, accountId })
-    .then((result) =>
-      webAppAccessRoutes.send(
-        hostKey,
-        result.ok
-          ? { type: "changed", attempt, view: result.value }
-          : {
-              type: "turnOnFailed",
-              attempt,
-              failure: {
-                message: result.error.message,
-                passkey: result.error.code === PASSKEY_REQUIRED,
-              },
-            }
-      )
-    );
+    .then((result) => {
+      if (!result.ok) return failedTurnOn(hostKey, attempt, result.error);
+      const step = result.value;
+
+      if (step.kind === "on")
+        return webAppAccessRoutes.send(hostKey, { type: "changed", attempt, view: step.view });
+      awaitApproval(hostKey, attempt, step);
+    });
+};
+
+const cancelApproval = (hostKey: string) => {
+  if (!webAppAccessRoutes.send(hostKey, { type: "cancel" })) return;
+  void polaris().request("webAppAccess.cancelEnable", { hostKey });
 };
 
 const turnOff = (hostKey: string, binding: WebAppAccountView | null) => {
@@ -99,9 +131,12 @@ export const useWebAppAccess = (
     webAppAccessRoutes.get(hostKey)
   );
 
-  const { view, confirmed, readFailure, failure, chosenId, needsPasskey } = snapshot.context;
+  const { view, confirmed, readFailure, failure, chosenId, needsPasskey, approval } =
+    snapshot.context;
+
   const accounts = usePolarisAccounts();
   const access = useUserAccess(hostKey);
+  const recovery = useRecovery(hostKey);
 
   useLayoutEffect(() => {
     if (!online) return undefined;
@@ -121,7 +156,15 @@ export const useWebAppAccess = (
   }, [reread, hostKey]);
 
   const idle = snapshot.value === "idle";
-  const connecting = online && idle && confirmed && view?.state === "on" && !view.connected;
+
+  // A binding the Account Server forgot isn't retried by the Host: nothing to poll for.
+  const connecting =
+    online &&
+    idle &&
+    confirmed &&
+    view?.state === "on" &&
+    !view.connected &&
+    view.bindingGone !== true;
 
   useEffect(() => {
     if (!connecting) return undefined;
@@ -140,6 +183,7 @@ export const useWebAppAccess = (
     accounts,
     chosenId,
     turningOn: snapshot.value === "turningOn",
+    approval,
     failure,
   });
 
@@ -167,6 +211,57 @@ export const useWebAppAccess = (
               url: accountSettingsUrl(chosen.server),
             }),
     onRetry: () => read(hostKey),
+    onOpenApproval: () => {
+      if (approval !== null) openExternal(approval.url);
+    },
+    onCancelApproval: () => cancelApproval(hostKey),
+    recovery,
+  };
+};
+
+/** The recovery form on this Host: what is typed stays per mount, the approval by Host. */
+const useRecovery = (hostKey: string) => {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+
+  const action = useSyncExternalStore(recoveryApprovals.subscribe, () =>
+    recoveryApprovals.get(hostKey)
+  );
+
+  const error = Option.getOrNull(action.context.error);
+
+  const view = recoveryViewOf({
+    open,
+    typed,
+    action: action.value,
+    refusal: error === null ? null : refusalLine(error.message),
+  });
+
+  return {
+    view,
+    typed,
+    onOpen: () => {
+      recoveryApprovals.reset(hostKey);
+      setTyped("");
+      setOpen(true);
+    },
+    onType: setTyped,
+    onCancel: () => {
+      recoveryApprovals.reset(hostKey);
+      setOpen(false);
+    },
+    onApprove: () => {
+      const code = codeOf(typed);
+
+      void recoveryApprovals
+        .run(hostKey, () => polaris().request("webAppAccess.approveRecovery", { hostKey, code }))
+        .then((settled) => {
+          if (Option.getOrNull(settled)?.ok === true) {
+            setTyped("");
+            setOpen(false);
+          }
+        });
+    },
   };
 };
 
@@ -211,4 +306,5 @@ export const WebAppAccess = (props: WebAppAccessProps) =>
 export const resetWebAppAccess = () => {
   hostReads.clear();
   webAppAccessRoutes.clear();
+  recoveryApprovals.clear();
 };

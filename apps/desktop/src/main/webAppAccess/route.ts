@@ -3,16 +3,30 @@
  * Hosts): the Host signs a registration, the Account Server takes it with this app's session and
  * answers a capability, and the Host turns the route on with it. Off is the Host's alone.
  */
-import { type AccountsError, Accounts, isPolarisCloud } from "@polaris/client/accounts";
+import { createHash } from "node:crypto";
+import {
+  type AccountsError,
+  Accounts,
+  type BoundWebAppHost,
+  isPolarisCloud,
+} from "@polaris/client/accounts";
 import {
   PersonId,
   type SignedWebAppHostRegistration,
+  WEB_APP_HOST_REGISTRATION_LIFETIME_S,
   type WebAppAccessStatus,
   type WebAppAccount,
+  WebAppHostRegistration,
 } from "@polaris/protocol";
-import { Effect, Redacted } from "effect";
+import { Deferred, Effect, Option, Redacted, Schema } from "effect";
 import type { IpcError } from "../../shared/api.ts";
-import { PASSKEY_REQUIRED, type WebAppAccessView } from "../../shared/webAppAccessContract.ts";
+import {
+  APPROVAL_CANCELLED,
+  APPROVAL_EXPIRED,
+  PASSKEY_REQUIRED,
+  type WebAppAccessView,
+  type WebAppEnableStep,
+} from "../../shared/webAppAccessContract.ts";
 import { toIpcError } from "../hosts.ts";
 
 /** The Host's route RPCs, each failing with what the user reads. */
@@ -62,6 +76,7 @@ export const viewOf = (status: WebAppAccessStatus) =>
             serverLabel: serverLabel(status.account.issuer),
           },
     accountId,
+    bindingGone: status.state === "on" && status.needsAttention === "binding-gone",
   }));
 
 const signedIn = (accountId: string) =>
@@ -93,32 +108,143 @@ const bindRefusal =
     return toIpcError(error);
   };
 
+/** The Account Server's answer while the person hasn't approved this registration with a passkey. */
+const HOST_APPROVAL_REQUIRED = "HostApprovalRequired";
+
+/** How often a bind waiting for its approval asks again. */
+export const APPROVAL_POLL_MS = 2_000;
+
+/** A bind waiting for a passkey in Account Settings: it retries this exact signed registration. */
+export interface PendingBind {
+  readonly accountId: string;
+  readonly signed: SignedWebAppHostRegistration;
+  readonly url: string;
+  readonly expiresAt: Date;
+  readonly cancelled: Deferred.Deferred<void>;
+}
+
+const readIssuedAt = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ issuedAt: WebAppHostRegistration.fields.issuedAt }))
+);
+
+/** Where Account Settings approves `signed`: `#bindHost=` the hex SHA-256 of its registration text. */
+export const approvalUrl = (server: string, signed: SignedWebAppHostRegistration) =>
+  `${new URL("/account", server).toString()}#bindHost=${createHash("sha256").update(signed.registration, "utf8").digest("hex")}`;
+
+/** The registration's five minutes from `issuedAt`; a registration that won't parse has none left. */
+const expiryOf = (signed: SignedWebAppHostRegistration) =>
+  Option.match(readIssuedAt(signed.registration), {
+    onNone: () => new Date(0),
+    onSome: ({ issuedAt }) =>
+      new Date(Date.parse(issuedAt) + WEB_APP_HOST_REGISTRATION_LIFETIME_S * 1000),
+  });
+
+const awaitingApproval = (error: AccountsError) => error.serverTag === HOST_APPROVAL_REQUIRED;
+
+type Account = Effect.Success<ReturnType<typeof signedIn>>;
+
+/** Hands the capability to the Host; a Host that refuses leaves no listing behind. */
+const turnOn = (host: WebAppHost, account: Account, bound: BoundWebAppHost) =>
+  Effect.gen(function* () {
+    const accounts = yield* Accounts;
+
+    const next = yield* host
+      .enable(
+        {
+          issuer: account.server,
+          personId: PersonId.make(account.personId),
+          login: account.login,
+          name: account.name ?? account.login,
+        },
+        Redacted.make(bound.hostCapability)
+      )
+      .pipe(Effect.tapError(() => Effect.ignore(accounts.unbindWebAppHost(account.id, bound))));
+
+    return yield* viewOf(next);
+  });
+
+/** One `POST /v1/hosts`: bound, still waiting for the approval (None), or refused. */
+const bindOnce = (account: Account, signed: SignedWebAppHostRegistration) =>
+  Effect.gen(function* () {
+    const accounts = yield* Accounts;
+
+    return yield* accounts.bindWebAppHost(account.id, signed).pipe(
+      Effect.map(Option.some),
+      Effect.catch((error) =>
+        awaitingApproval(error)
+          ? Effect.succeed(Option.none<BoundWebAppHost>())
+          : Effect.fail(bindRefusal(account.login)(error))
+      )
+    );
+  });
+
+/**
+ * Binds the Host to `accountId` and turns the route on, or stops at the passkey approval binding
+ * now asks for (`approve`), handing back the bind for `finishEnable` to wait on.
+ */
 export const enable = Effect.fn("WebAppAccess.enable")(function* (
   host: WebAppHost,
   accountId: string
 ) {
   const account = yield* signedIn(accountId);
-  const accounts = yield* Accounts;
-  const personId = PersonId.make(account.personId);
-  const signed = yield* host.prepare(account.server, personId);
+  const signed = yield* host.prepare(account.server, PersonId.make(account.personId));
+  const bound = yield* bindOnce(account, signed);
 
-  const bound = yield* accounts
-    .bindWebAppHost(account.id, signed)
-    .pipe(Effect.mapError(bindRefusal(account.login)));
+  if (Option.isSome(bound)) {
+    const step: WebAppEnableStep = { kind: "on", view: yield* turnOn(host, account, bound.value) };
 
-  const next = yield* host
-    .enable(
-      {
-        issuer: account.server,
-        personId,
-        login: account.login,
-        name: account.name ?? account.login,
-      },
-      Redacted.make(bound.hostCapability)
-    )
-    .pipe(Effect.tapError(() => Effect.ignore(accounts.unbindWebAppHost(account.id, bound))));
+    return { step, pending: null };
+  }
 
-  return yield* viewOf(next);
+  const pending: PendingBind = {
+    accountId,
+    signed,
+    url: approvalUrl(account.server, signed),
+    expiresAt: expiryOf(signed),
+    cancelled: yield* Deferred.make<void>(),
+  };
+
+  const step: WebAppEnableStep = {
+    kind: "approve",
+    url: pending.url,
+    expiresAt: pending.expiresAt.toISOString(),
+    login: account.login,
+  };
+
+  return { step, pending };
+});
+
+const expired = (login: string): IpcError => ({
+  code: APPROVAL_EXPIRED,
+  message: `The passkey approval for @${login} wasn't given within five minutes. Turn Web App access on to try again.`,
+});
+
+/** Asks again every `pollMs` with the same registration until bound, refused, expired or cancelled. */
+export const finishEnable = Effect.fn("WebAppAccess.finishEnable")(function* (
+  host: WebAppHost,
+  pending: PendingBind,
+  pollMs: number = APPROVAL_POLL_MS
+) {
+  const account = yield* signedIn(pending.accountId);
+
+  const wait: Effect.Effect<BoundWebAppHost, IpcError, Accounts> = Effect.gen(function* () {
+    if (Date.now() >= pending.expiresAt.getTime())
+      return yield* Effect.fail(expired(account.login));
+    const bound = yield* bindOnce(account, pending.signed);
+
+    if (Option.isSome(bound)) return bound.value;
+    yield* Effect.sleep(pollMs);
+
+    return yield* wait;
+  });
+
+  const cancelled = Effect.flatMap(Deferred.await(pending.cancelled), () =>
+    Effect.fail<IpcError>({ code: APPROVAL_CANCELLED, message: "Cancelled." })
+  );
+
+  const bound = yield* Effect.raceFirst(wait, cancelled);
+
+  return yield* turnOn(host, account, bound);
 });
 
 /** The Host unlinks every browser and leaves the Account's list itself, with its capability. */

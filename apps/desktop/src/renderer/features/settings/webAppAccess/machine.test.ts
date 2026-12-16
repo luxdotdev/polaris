@@ -13,6 +13,12 @@ import {
 
 const OFF: WebAppAccessView = { state: "off", connected: false, account: null, accountId: null };
 
+const APPROVAL = {
+  url: "https://auth.polaris.lux.dev/account#bindHost=ab",
+  expiresAt: "",
+  login: "rvale",
+};
+
 const ON: WebAppAccessView = {
   state: "on",
   connected: true,
@@ -97,6 +103,60 @@ describe("the Web App access route", () => {
     expect(switchReady(webAppAccessRoutes.get(H))).toBe(false);
   });
 
+  test("a turn-on that asks for approval waits on the same attempt, and lands when it's given", () => {
+    readAs(OFF);
+    webAppAccessRoutes.send(H, { type: "choose", accountId: "a1" });
+    webAppAccessRoutes.send(H, { type: "turnOn" });
+    const attempt = context().attempt;
+
+    webAppAccessRoutes.send(H, { type: "approve", attempt, approval: APPROVAL });
+    expect(webAppAccessRoutes.get(H).value).toBe("approving");
+    expect(context().approval).toEqual(APPROVAL);
+
+    webAppAccessRoutes.send(H, { type: "changed", attempt, view: ON });
+    expect(webAppAccessRoutes.get(H).value).toBe("idle");
+    expect(context().approval).toBeNull();
+    expect(context().view).toEqual(ON);
+  });
+
+  test("a cancelled approval drops the late answer and leaves the route off with no failure", () => {
+    readAs(OFF);
+    webAppAccessRoutes.send(H, { type: "choose", accountId: "a1" });
+    webAppAccessRoutes.send(H, { type: "turnOn" });
+    const attempt = context().attempt;
+    webAppAccessRoutes.send(H, { type: "approve", attempt, approval: APPROVAL });
+
+    expect(webAppAccessRoutes.send(H, { type: "cancel" })).toBe(true);
+    webAppAccessRoutes.send(H, { type: "changed", attempt, view: ON });
+    webAppAccessRoutes.send(H, {
+      type: "turnOnFailed",
+      attempt,
+      failure: { message: "Cancelled.", passkey: false },
+    });
+
+    expect(context().view).toEqual(OFF);
+    expect(context().failure).toBeNull();
+    expect(context().approval).toBeNull();
+    expect(switchReady(webAppAccessRoutes.get(H))).toBe(true);
+  });
+
+  test("an approval that lapses fails the turn-on with its reason", () => {
+    readAs(OFF);
+    webAppAccessRoutes.send(H, { type: "choose", accountId: "a1" });
+    webAppAccessRoutes.send(H, { type: "turnOn" });
+    const attempt = context().attempt;
+    webAppAccessRoutes.send(H, { type: "approve", attempt, approval: APPROVAL });
+    webAppAccessRoutes.send(H, {
+      type: "turnOnFailed",
+      attempt,
+      failure: { message: "lapsed", passkey: false },
+    });
+
+    expect(webAppAccessRoutes.get(H).value).toBe("idle");
+    expect(context().failure?.message).toBe("lapsed");
+    expect(context().approval).toBeNull();
+  });
+
   test("turning off needs the route on", () => {
     readAs(OFF);
     expect(webAppAccessRoutes.send(H, { type: "turnOff", binding: ON.account })).toBe(false);
@@ -115,6 +175,7 @@ const EVENTS: ReadonlyArray<WebAppEvent> = [
   { type: "turnOn" },
   { type: "turnOff", binding: ON.account },
   { type: "leave" },
+  { type: "cancel" },
   ...ATTEMPTS.flatMap((attempt): ReadonlyArray<WebAppEvent> => [
     { type: "answered", attempt, view: OFF },
     { type: "answered", attempt, view: ON },
@@ -123,6 +184,7 @@ const EVENTS: ReadonlyArray<WebAppEvent> = [
     { type: "changed", attempt, view: ON },
     { type: "changed", attempt, view: null },
     { type: "turnOnFailed", attempt, failure: { message: "no", passkey: false } },
+    { type: "approve", attempt, approval: APPROVAL },
   ]),
 ];
 
@@ -131,7 +193,9 @@ const walk = walkMachine(webAppAccessMachine, {
   events: EVENTS,
   eventsIn: (s) =>
     s.context.attempt >= ATTEMPTS.length
-      ? EVENTS.filter((e) => "attempt" in e || e.type === "leave" || e.type === "choose")
+      ? EVENTS.filter(
+          (e) => "attempt" in e || e.type === "leave" || e.type === "choose" || e.type === "cancel"
+        )
       : EVENTS,
 });
 
@@ -145,7 +209,7 @@ const settleShown = (s: WebAppSnapshot, view: WebAppAccessView) => {
 
   if (s.value === "reading") next = step(next, { type: "answered", attempt, view });
 
-  if (s.value === "turningOn" || s.value === "turningOff")
+  if (s.value === "turningOn" || s.value === "turningOff" || s.value === "approving")
     next = step(next, { type: "changed", attempt, view });
 
   if (wantsRead(next)) {
@@ -245,4 +309,8 @@ describe("the Web App access route, walked", () => {
     expect(switchReady(settled)).toBe(false);
     expect(wantsRead(settled)).toBe(true);
   });
+});
+
+test("walked, an approval is never shown outside the wait for it", () => {
+  for (const s of walk.states) expect(s.context.approval !== null).toBe(s.value === "approving");
 });

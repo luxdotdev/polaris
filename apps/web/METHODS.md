@@ -6,18 +6,18 @@ Classification of every request method and subscription kind in `apps/desktop/sr
 
 | Surface | Total | Daemon-forwarded (enabled) | Daemon-forwarded (hidden v1) | Computed in main (browser-local) | Computed in main (hidden / unsupported) |
 |---|---:|---:|---:|---:|---:|
-| Requests (`RequestInputs`) | 332 | 36 | 140 | 20 | 136 |
+| Requests (`RequestInputs`) | 334 | 36 | 140 | 20 | 138 |
 | Subscriptions (`SubscriptionInputs`) | 51 | 6 | 28 | 1 | 16 |
 | Optional `PolarisApi.languages` requests | 44 | 0 | 44 | 0 | 0 |
 | Optional `PolarisApi.languages` subscriptions | 5 | 0 | 5 | 0 | 0 |
 
-Totals across `RequestInputs` + `SubscriptionInputs`: **383** entries (**210** Daemon-forwarded: 42 active over Relay, 168 hidden in Web App v1; **173** computed in main: 21 browser-local, 152 hidden/unsupported).
+Totals across `RequestInputs` + `SubscriptionInputs`: **385** entries (**210** Daemon-forwarded: 42 active over Relay, 168 hidden in Web App v1; **175** computed in main: 21 browser-local, 154 hidden/unsupported).
 
 The Web App connects as a Linked Device (ADR 0148). `localHostRpcs` hides methods whose underlying RPCs are local-only in `DEVICE_RPCS`. The Daemon still checks each command in `dispatch` and each action in `constellation.set_state`. A Host may support fewer methods.
 
 Visualizations (ADR 0101) need a frame document on its own origin with its own CSP, which only the Desktop App's main process serves. Under the Web App's policy (ADR 0149: script and style pinned to the entry) a sandboxed `srcdoc` frame inherits that policy and its scripts never run, so the Web App turns `visualizationFrames` off: each Visualization card keeps its title and says it is in the Desktop App, and no frame is mounted. The parent policy is not relaxed.
 
-## Requests (`RequestInputs`, 332)
+## Requests (`RequestInputs`, 334)
 
 | Method | Desktop main | Web App v1 | Notes |
 |---|---|---|---|
@@ -350,8 +350,10 @@ Visualizations (ADR 0101) need a frame document on its own origin with its own C
 | `vulnerabilities.reopen` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `vulnerabilities.reopen` |
 | `webAppAccess.acknowledge` | Computed in main | Hidden (`accounts`) | Desktop App announcement acknowledgement |
 | `webAppAccess.approveRecovery` | Computed in main | Hidden (`accounts`) | Desktop App passkey recovery approval |
+| `webAppAccess.cancelEnable` | Computed in main | Hidden (`accounts`) | Desktop App Host binding cancel |
 | `webAppAccess.disable` | Computed in main | Hidden (`accounts`) | Desktop App Host unbinding |
 | `webAppAccess.enable` | Computed in main | Hidden (`accounts`) | Desktop App Account selection and Host binding |
+| `webAppAccess.finishEnable` | Computed in main | Hidden (`accounts`) | Desktop App Host binding passkey approval |
 | `webAppAccess.status` | Computed in main | Hidden (`accounts`) | Desktop App Account and Host status |
 
 ## Subscriptions (`SubscriptionInputs`, 51)

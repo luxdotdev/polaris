@@ -4,6 +4,7 @@ import type { PolarisAccountView } from "../../../../shared/accountsContract.ts"
 import type { WebAppAccessView } from "../../../../shared/webAppAccessContract.ts";
 import {
   ANNOUNCED,
+  type Approval,
   bindable,
   noteOf,
   type Phase,
@@ -73,7 +74,7 @@ const phase = (c: {
   readonly accounts: ReadonlyArray<PolarisAccountView>;
   readonly chosenId: string | null;
   readonly turningOn: boolean;
-}): Phase => phaseOf({ ...c, accounts: accountsView(c.accounts), failure: null });
+}): Phase => phaseOf({ ...c, accounts: accountsView(c.accounts), failure: null, approval: null });
 
 describe("the Web App access row", () => {
   test("the switch turns it on only with an Account the user chose, and never while offline or checking", () => {
@@ -137,6 +138,7 @@ describe("the Web App access row", () => {
   test("a refusal for a missing passkey says what to do", () => {
     const p = phaseOf({
       ...base,
+      approval: null,
       accounts: accountsView([RVALE]),
       failure: { message: "Add a passkey to @rvale in Account Settings first.", passkey: true },
     });
@@ -162,3 +164,60 @@ const base = {
   chosenId: "a1",
   turningOn: false,
 } as const;
+
+const APPROVAL: Approval = {
+  url: "https://auth.polaris.lux.dev/account#bindHost=ab12",
+  expiresAt: "2026-12-16T09:50:00.000Z",
+  login: "rvale",
+};
+
+describe("binding with a passkey approval", () => {
+  test("a turn-on waiting for its approval says so, names the Account and keeps the switch still", () => {
+    const p = phaseOf({
+      ...base,
+      accounts: accountsView([RVALE]),
+      failure: null,
+      approval: APPROVAL,
+    });
+
+    expect(p).toEqual({ kind: "approving", account: RVALE, approval: APPROVAL });
+    expect(stateLine(p)).toBe("Waiting for your passkey · @rvale");
+    expect(noteOf(p)).toBe(
+      "Approve binding this host to @rvale with your passkey in Account Settings, open in your browser. Nothing is bound until you do, and the request lapses after five minutes."
+    );
+    expect(switchable(p, false)).toBe(false);
+    expect(triggerText(p)).toBe("@rvale · Polaris Cloud");
+  });
+
+  test("offline and a failed read still win over a waiting approval", () => {
+    const input = { ...base, accounts: accountsView([RVALE]), failure: null, approval: APPROVAL };
+
+    expect(phaseOf({ ...input, online: false }).kind).toBe("offline");
+    expect(phaseOf({ ...input, readFailure: "timed out" }).kind).toBe("failed");
+  });
+});
+
+describe("a binding the Account Server no longer knows", () => {
+  const GONE: WebAppAccessView = { ...ON, connected: false, bindingGone: true };
+
+  test("reads Needs attention with the way back, whoever looks", () => {
+    forEveryCombination({ userAccess: [true, false] }, ({ userAccess }) => {
+      const p = phase({ ...base, userAccess, view: GONE });
+
+      expect(stateLine(p)).toBe("Needs attention · bound to @rvale");
+      expect(noteOf(p)).toBe(
+        userAccess
+          ? "Polaris Cloud no longer recognises this host's binding, so browsers can't reach it. Turn Web App access off and on again to bind it again."
+          : "Polaris Cloud no longer recognises this host's binding, so browsers can't reach it. A desktop app with user access on this host can turn Web App access off and on again to bind it again."
+      );
+      // Off is the first half of the fix, so it stays in reach with user access.
+      expect(switchable(p, false)).toBe(userAccess);
+    });
+  });
+
+  test("a route that only connects slowly isn't one", () => {
+    const p = phase({ ...base, view: { ...ON, connected: false } });
+
+    expect(stateLine(p)).toBe("On · connecting… · bound to @rvale");
+  });
+});
