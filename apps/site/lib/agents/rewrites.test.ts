@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import config from "../../next.config";
+import { siteConfig as config } from "../../next.config";
 
 // SAFETY: next.config.ts returns the object form of rewrites, with beforeFiles.
 const rewrites = (await config.rewrites!()) as {

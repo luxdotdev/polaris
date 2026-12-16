@@ -2,11 +2,29 @@ import { describe, expect, test } from "bun:test";
 import { verifyProofOfWork } from "@polaris/telemetry/identity";
 import {
   feedbackPowInput,
+  solveDiagnosticsBundleProofOfWork,
+  verifyDiagnosticsBundleProofOfWork,
   solveFeedbackProofOfWork,
   verifyFeedbackProofOfWork,
   type FeedbackPowPayload,
 } from "./pow.ts";
-import type { FeedbackRequest } from "./schema.ts";
+import { DiagnosticsBundleId, type FeedbackRequest } from "./schema.ts";
+
+test("diagnostics proof binds the exact hash and length independently of the Feedback proof", async () => {
+  const ref = {
+    bundleId: DiagnosticsBundleId.make("a".repeat(32)),
+    sha256Hex: "a".repeat(64),
+    byteLength: 100,
+  };
+
+  const pow = await solveDiagnosticsBundleProofOfWork(ref);
+  expect(verifyDiagnosticsBundleProofOfWork(ref, pow)).toBe(true);
+  expect(verifyDiagnosticsBundleProofOfWork(ref, pow, 18)).toBe(false);
+  expect(verifyDiagnosticsBundleProofOfWork({ ...ref, byteLength: 101 }, pow)).toBe(false);
+  expect(verifyDiagnosticsBundleProofOfWork({ ...ref, sha256Hex: "b".repeat(64) }, pow)).toBe(
+    false
+  );
+});
 
 const payload: FeedbackPowPayload = {
   schemaVersion: 1,
