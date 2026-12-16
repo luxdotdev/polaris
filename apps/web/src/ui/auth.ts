@@ -26,9 +26,9 @@ export type WebAuthGap =
   | { readonly needs: "sign-in" }
   | { readonly needs: "other-tab"; readonly close?: () => void }
   /** Signed in without a passkey ceremony: the step-up opens the Hosts. */
-  | { readonly needs: "passkey"; readonly account: WebAccount }
+  | { readonly needs: "passkey"; readonly account: WebAccount; readonly close?: () => void }
   /** The Account already holds its most live browsers; one is revoked in Account Settings first. */
-  | { readonly needs: "browser-limit"; readonly account: WebAccount }
+  | { readonly needs: "browser-limit"; readonly account: WebAccount; readonly close?: () => void }
   /** The Account has no passkey yet; one is added in Account Settings first. */
   | { readonly needs: "add-passkey"; readonly account: WebAccount };
 
@@ -36,9 +36,12 @@ export type SignInMethod = "passkey" | "github";
 
 export type ExpiredReason = "passkey" | "signed-out";
 
+/** A session that drops back to the passkey step hands its new sign-out watcher to the view. */
+export type OnExpired = (reason: ExpiredReason, close?: () => void) => void;
+
 export interface WebAuth {
   /** The session this browser holds, or what it lacks. Rejects when the Account Server is out. */
-  readonly open: (onExpired: (reason: ExpiredReason) => void) => Promise<WebSession | WebAuthGap>;
+  readonly open: (onExpired: OnExpired) => Promise<WebSession | WebAuthGap>;
   /** Leaves for the Account Server; the page comes back signed in. */
   readonly signIn: (method: SignInMethod) => void;
   /** Leaves for the passkey ceremony (`acr=urn:polaris:acr:passkey`). */

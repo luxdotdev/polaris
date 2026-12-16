@@ -7,7 +7,7 @@ import {
   type WebHostDescriptor,
   type WebRelayCredentials,
 } from "../bridge/credentials.ts";
-import type { WebAuth, ExpiredReason } from "../ui/auth.ts";
+import type { WebAuth, ExpiredReason, OnExpired } from "../ui/auth.ts";
 import { checkedRequest, currentSignIn, type RequestAuth } from "./signIn.ts";
 import { reserveRelayTab, type RequestTabLock } from "./relayTab.ts";
 import { BrowserUnsupported, deviceKeys, deviceStore } from "./device.ts";
@@ -41,8 +41,6 @@ const descriptor = (host: WebAppHostListing): WebHostDescriptor => ({
   daemonVersion: host.daemonVersion,
   lastSeenAt: seenAt(host.lastSeenAt),
 });
-
-type Expired = (reason: ExpiredReason) => void;
 
 const issuer = import.meta.env?.VITE_ACCOUNT_SERVER_ORIGIN ?? "https://auth.polaris.lux.dev";
 
@@ -163,14 +161,24 @@ const watch = (env: SignedIn, expire: () => void, refresh?: () => void) => {
 };
 
 // An inactive tab or one waiting for a passkey has no live Host session but still owns its session storage.
-const waitForSignOut = (env: SignedIn, onExpired: Expired) => {
-  const stop = watch(env, () => {
+const waitForSignOut = (env: SignedIn, onExpired: OnExpired) => {
+  let active = true;
+
+  const close = () => {
+    if (!active) return;
+    active = false;
     stop();
+  };
+
+  const stop = watch(env, () => {
+    // A focus check may finish after Check again has replaced this watcher.
+    if (!active) return;
+    close();
     clearRendererState(env);
     onExpired("signed-out");
   });
 
-  return stop;
+  return close;
 };
 
 const loadHosts = async (env: Browser) => {
@@ -183,7 +191,7 @@ const loadHosts = async (env: Browser) => {
   return decodeHosts(await response.json());
 };
 
-const open = async (env: SignedIn, onExpired: Expired) => {
+const open = async (env: SignedIn, onExpired: OnExpired) => {
   const listing = await loadHosts(env);
 
   if (listing === null) return signedOut(env);
@@ -229,9 +237,7 @@ const open = async (env: SignedIn, onExpired: Expired) => {
   if (initial === "signed-out") return signedOut(env);
 
   if (initial === "passkey" || initial === "browser-limit") {
-    waitForSignOut(env, onExpired);
-
-    return { needs: initial, account } as const;
+    return { needs: initial, account, close: waitForSignOut(env, onExpired) } as const;
   }
 
   // A second Relay socket for this browser identity would continually replace the first (4409).
@@ -251,12 +257,13 @@ const open = async (env: SignedIn, onExpired: Expired) => {
     if (!active) return;
     close();
 
+    if (reason === "passkey") return onExpired(reason, waitForSignOut(env, onExpired));
+
     try {
       onExpired(reason);
     } finally {
       // Renderer teardown can flush a pending navigation write.
-      if (reason === "signed-out") clearRendererState(env);
-      else waitForSignOut(env, onExpired);
+      clearRendererState(env);
     }
   };
 
@@ -318,7 +325,7 @@ export const createWebAuth = (getBrowser: () => Browser) => ({
 
     if (!(await currentSignIn(env.request))) clearRendererState(env);
   },
-  open: async (onExpired: Expired) => {
+  open: async (onExpired: OnExpired) => {
     const env = getBrowser();
 
     const generation = await currentSignIn(env.request);

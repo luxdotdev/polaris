@@ -12,7 +12,7 @@ import { checkedRequest } from "./signIn.ts";
 import { RendererStorage } from "./storage.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
-const setup = async () => {
+const setup = async (proofLifetime = 900_000) => {
   const host = new FakeRelayHost();
   const descriptor = await host.descriptor();
 
@@ -42,6 +42,9 @@ const setup = async () => {
   let lastInput: object | undefined;
   const listeners = new Set<(generation?: string) => void>();
 
+  const refreshes = new Set<() => void>();
+  let offline = false;
+  let pending: Promise<Response> | undefined;
   const localStorage = new RendererStorage();
 
   const requestTabLock = tabLocks();
@@ -55,6 +58,15 @@ const setup = async () => {
       requestTabLock,
       exclusive: (run) => run(),
       request: async (path, body) => {
+        if (offline) throw new Error("Offline");
+
+        if (path === "session" && pending) {
+          const response = pending;
+          pending = undefined;
+
+          return response;
+        }
+
         if (path === unauthorized) return new Response(null, { status: 401 });
         const headers = { "x-polaris-session": generation };
 
@@ -66,14 +78,19 @@ const setup = async () => {
         lastInput = body;
 
         return Response.json(
-          { jwt: "proof", expiresAt: new Date(Date.now() + 900_000).toISOString() },
+          { jwt: "proof", expiresAt: new Date(Date.now() + proofLifetime).toISOString() },
           { status, headers }
         );
       },
-      listen: (listener) => {
+      listen: (listener, refresh) => {
         listeners.add(listener);
 
-        return () => listeners.delete(listener);
+        refreshes.add(refresh);
+
+        return () => {
+          listeners.delete(listener);
+          refreshes.delete(refresh);
+        };
       },
       broadcast: (scope) => {
         for (const listener of listeners) listener(scope);
@@ -104,6 +121,22 @@ const setup = async () => {
     },
     fillBrowsers: () => {
       status = 409;
+    },
+    retry: () => {
+      status = 200;
+    },
+    setOffline: (value: boolean) => {
+      offline = value;
+    },
+    focus: () => {
+      for (const refresh of refreshes) refresh();
+    },
+    watchers: () => [listeners.size, refreshes.size],
+    deferCheck: () => {
+      const check = Promise.withResolvers<Response>();
+      pending = check.promise;
+
+      return check;
     },
     failLogout: () => {
       logout = 502;
@@ -278,7 +311,7 @@ test("step-up keeps the browser key and failed remote logout still removes it", 
   const { auth, devices, stepUp, failLogout } = await setup();
   const device = await devices.load("one");
   stepUp();
-  expect(await auth.open(() => {})).toEqual({
+  expect(await auth.open(() => {})).toMatchObject({
     needs: "passkey",
     account: { handle: "rvale", hostCount: 1 },
   });
@@ -293,10 +326,108 @@ test("step-up keeps the browser key and failed remote logout still removes it", 
 test("a 17th browser is sent to revoke one in Account Settings, not told the network failed", async () => {
   const { auth, fillBrowsers } = await setup();
   fillBrowsers();
-  expect(await auth.open(() => {})).toEqual({
+  expect(await auth.open(() => {})).toMatchObject({
     needs: "browser-limit",
     account: { handle: "rvale", hostCount: 1 },
   });
+});
+
+test("two browser-limit retries leave only the recovered session watching offline focus", async () => {
+  const browser = await setup();
+  const expired: string[] = [];
+  const open = () => browser.auth.open((reason) => expired.push(reason));
+
+  try {
+    browser.fillBrowsers();
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const gap = await open();
+      expect(gap).toMatchObject({ needs: "browser-limit" });
+
+      if ("close" in gap) gap.close();
+    }
+
+    browser.retry();
+    const session = await open();
+
+    if ("needs" in session) throw new Error(session.needs);
+    browser.localStorage.set(draft, "keep");
+    const watchers = browser.watchers();
+    browser.setOffline(true);
+    browser.focus();
+    await Bun.sleep(0);
+    expect({ watchers, expired, draft: browser.localStorage.get(draft) }).toEqual({
+      watchers: [1, 1],
+      expired: [],
+      draft: "keep",
+    });
+    expect(session.hosts.hosts()).toHaveLength(1);
+    await browser
+      .tab()
+      .auth.signOut()
+      .catch(() => {});
+    expect(expired).toEqual(["signed-out"]);
+    expect(browser.localStorage.has(draft)).toBe(false);
+    expect(browser.watchers()).toEqual([0, 0]);
+  } finally {
+    await browser.host.close();
+  }
+});
+
+test.each(["401", "offline"])(
+  "a disposed passkey check cannot expire its replacement (%s)",
+  async (result) => {
+    const browser = await setup();
+    const expired: string[] = [];
+
+    try {
+      browser.stepUp();
+      const gap = await browser.auth.open((reason) => expired.push(reason));
+
+      if (!("needs" in gap) || gap.needs !== "passkey") throw new Error("Expected passkey");
+      const check = browser.deferCheck();
+      browser.focus();
+      gap.close();
+      browser.retry();
+      const session = await browser.auth.open((reason) => expired.push(reason));
+
+      if ("needs" in session) throw new Error(session.needs);
+      browser.sessionStorage.set("navigation", "keep");
+
+      if (result === "401") check.resolve(new Response(null, { status: 401 }));
+      else check.reject(new Error("Offline"));
+      await Bun.sleep(0);
+      expect(expired).toEqual([]);
+      expect(browser.sessionStorage.get("navigation")).toBe("keep");
+      session.close();
+      expect(browser.watchers()).toEqual([0, 0]);
+    } finally {
+      await browser.host.close();
+    }
+  }
+);
+
+test("renewal hands the passkey watcher to the view for disposal", async () => {
+  const browser = await setup(60_000);
+  let release: (() => void) | undefined;
+  const expired: string[] = [];
+
+  try {
+    const session = await browser.auth.open((reason, close) => {
+      expired.push(reason);
+      release = close;
+    });
+
+    if ("needs" in session) throw new Error(session.needs);
+    browser.stepUp();
+    await session.credentials.statement?.("host").catch(() => null);
+    expect(expired).toEqual(["passkey"]);
+    expect(browser.watchers()).toEqual([1, 1]);
+    release?.();
+    expect(browser.watchers()).toEqual([0, 0]);
+  } finally {
+    await browser.host.close();
+  }
 });
 
 test("the listing's Daemon version and last-seen time reach the Host source", async () => {
