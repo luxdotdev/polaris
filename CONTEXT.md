@@ -15,7 +15,7 @@ The headless Polaris process running on a Host; it owns that Host's Agent Sessio
 _Avoid_: Backend, agent server
 
 **Client**:
-A user-facing Polaris front end (the Desktop App, and later the Mobile App) that connects to one or more Daemons.
+A user-facing Polaris front end (the Desktop App, the Mobile App or the Web App) that connects to one or more Daemons.
 _Avoid_: Frontend, UI
 
 **Desktop App**:
@@ -25,8 +25,12 @@ _Avoid_: IDE window, workspace window
 **Mobile App**:
 The iPhone Client (a Linked Device): for starting, continuing, and supervising Agent Sessions on any of the user's Hosts away from the desk; it has no Editor.
 
+**Web App**:
+The browser Client, opened at a web address and signed in with the user's Account; it reaches the user's Hosts through the Polaris Relay.
+_Avoid_: Web client, web UI, dashboard
+
 **Linked Device**:
-A Client the user links once through the Desktop App, after which it sees every Host the Desktop App knows; it reaches them through the Polaris Relay.
+A Client the user links once, through the Desktop App or, for the Web App, by signing in to the Account a Host is bound to; it reaches its Hosts through the Polaris Relay.
 _Avoid_: Pairing (that is an Extension's), paired phone
 
 **User access**:
@@ -66,7 +70,7 @@ The settings one Client keeps for itself on its device, such as theme, density, 
 _Avoid_: Preferences, app settings (unqualified)
 
 **Remote Access**:
-A Host the user has made reachable from their other devices, over Tailscale (for Extensions), the Polaris Relay (for Linked Devices) or the Polaris Gateway (for Remote Agents); each route is off until the user turns it on.
+A Host the user has made reachable from their other devices, over Tailscale (for Extensions), the Polaris Relay (for Linked Devices, with Web App access a separate switch that binds the Host to one Account) or the Polaris Gateway (for Remote Agents); each route is off until the user turns it on.
 _Avoid_: Port forwarding, tunnel
 
 **Connection State**:
@@ -333,15 +337,19 @@ _Avoid_: Delegate, consult, helper session, child session
 ### Sharing
 
 **Account**:
-An optional identity for a person on one Account Server, used only for sharing and team work; it vouches for that person's devices and names their commit email, but never decides what they may do on a Host. A person may hold several (work, personal); working alone on your own Hosts needs none.
+An optional identity for a person on one Account Server, used for sharing, team work and the Web App; it vouches for that person's devices and names their commit email. It decides access only on Hosts the user bound to it for Web App access, and never grants User access. A person may hold several (work, personal); working alone on your own Hosts needs none.
 _Avoid_: Login (that is a Harness's), user (unqualified), profile
+
+**Account Settings**:
+Where a person manages their Account on its Account Server: passkeys, devices, the Hosts bound to it and active sign-ins.
+_Avoid_: Dashboard, console, admin
 
 **Account Server**:
 The service an Account lives on, which vouches for its people's devices; Polaris Cloud is one, and a team can run its own. Invites reach only people on the same Account Server.
 _Avoid_: Backend, directory, auth server
 
 **Polaris Cloud**:
-The Account Server (`auth.polaris.lux.dev`), Polaris Relay (`relay.polaris.lux.dev`) and Polaris Gateway (`mcp.polaris.lux.dev`) that Polaris runs, and every Client's default; a self-hosted one replaces any of them. Never the name of a plan.
+The Account Server (`auth.polaris.lux.dev`), Polaris Relay (`relay.polaris.lux.dev`) and Polaris Gateway (`mcp.polaris.lux.dev`) and Web App (`app.polaris.lux.dev`) that Polaris runs, and every Client's default; a self-hosted one replaces any of them. Never the name of a plan.
 
 **Share**:
 One person's time-limited access to one Agent Session or one Constellation (shared through its Lead, never a single Worker) on someone else's Host, with its Grants; the owner can revoke it at any time.
