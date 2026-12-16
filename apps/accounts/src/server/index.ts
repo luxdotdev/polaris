@@ -7,6 +7,7 @@ import { AUTH_BASE_PATH, type AuthOptions, authFor } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { remoteAgentPages } from "../remoteAgents/pages.ts";
+import { webAppRoutes } from "../webApp/index.ts";
 import { pages } from "./pages.ts";
 import { Accounts, ShareChanges } from "./services.ts";
 
@@ -17,7 +18,14 @@ const AUTHORIZATION_SERVER_METADATA = new Set([METADATA_PATH, `${METADATA_PATH}$
 
 /** One Account Server: Better Auth under `/api/auth`, the browser pages, and the `/v1` API. */
 export const accountServer = (config: AccountsConfig, db: Database, options: AuthOptions = {}) => {
-  const auth = authFor(config, db, options);
+  const events = new EventTarget();
+
+  const auth = authFor(config, db, {
+    ...options,
+    sessionEnded: (id) => {
+      events.dispatchEvent(new Event(id));
+    },
+  });
 
   const services = Context.make(Accounts, { config, db, auth }).pipe(
     Context.add(ShareChanges, ShareChanges.make())
@@ -30,14 +38,25 @@ export const accountServer = (config: AccountsConfig, db: Database, options: Aut
 
   const api = HttpRouter.toWebHandler(routes);
   const page = pages(config, auth, db);
+  const web = webAppRoutes(config, auth, db, events);
   const remoteOn = config.mcpResources.length > 0;
   const remotePage = remoteAgentPages(config, auth, db);
 
   const fetch = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
 
-    if (path === AUTH_BASE_PATH || path.startsWith(`${AUTH_BASE_PATH}/`))
-      return auth.handler(request);
+    const webResponse = await web(request);
+
+    if (webResponse) return webResponse;
+
+    if (path === AUTH_BASE_PATH || path.startsWith(`${AUTH_BASE_PATH}/`)) {
+      const response = await auth.handler(request);
+
+      if (path === `${AUTH_BASE_PATH}/jwks` && response.ok)
+        response.headers.set("cache-control", "public, max-age=60, must-revalidate");
+
+      return response;
+    }
 
     if (path === "/healthz") return new Response("ok");
 

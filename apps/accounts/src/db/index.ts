@@ -8,8 +8,8 @@ import * as tables from "./schema.ts";
 /** Every table, keyed as Better Auth's Drizzle adapter looks models up. */
 export const schema = { ...tables, ...oauth };
 
-export const openDatabase = (url: string) => {
-  const client = new SQL(url);
+export const openDatabase = (url: string, options: { max?: number } = {}) => {
+  const client = new SQL(url, options);
 
   return { db: drizzle({ client, schema }), close: () => client.close() };
 };

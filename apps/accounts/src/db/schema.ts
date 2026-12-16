@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -169,5 +170,110 @@ export const shareDevice = pgTable(
   (t) => [
     uniqueIndex("share_device_key_idx").on(t.inviteId, t.noiseKey),
     index("share_device_session_idx").on(t.sessionId),
+  ]
+);
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+
+const owner = () =>
+  text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" });
+
+const signInId = () =>
+  text("session_id")
+    .notNull()
+    .references(() => session.id, { onDelete: "cascade" });
+
+export const webHost = pgTable(
+  "web_host",
+  {
+    hostId: text("host_id").primaryKey(),
+    userId: owner(),
+    name: text("name").notNull(),
+    relayUrl: text("relay_url").notNull(),
+    relayAddress: text("relay_address").notNull(),
+    noiseKey: text("noise_key").notNull(),
+    protocolVersion: integer("protocol_version").notNull(),
+    daemonVersion: text("daemon_version").notNull(),
+    registeredAt: at("registered_at").notNull().defaultNow(),
+    lastSeenAt: at("last_seen_at"),
+    capabilityHash: text("capability_hash").notNull().unique(),
+  },
+  (t) => [index("web_host_user_idx").on(t.userId)]
+);
+
+export const webPasskey = pgTable(
+  "web_passkey",
+  {
+    id: text("id").primaryKey(),
+    userId: owner(),
+    name: text("name").notNull(),
+    credentialId: text("credential_id").notNull().unique(),
+    publicKey: text("public_key").notNull(),
+    lastUsedAt: at("last_used_at"),
+    counter: bigint("counter", { mode: "number" }).notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("web_passkey_user_idx").on(t.userId)]
+);
+
+export const webBrowser = pgTable(
+  "web_browser",
+  {
+    id: text("id").primaryKey(),
+    userId: owner(),
+    sessionId: signInId(),
+    noiseKey: text("noise_key").notNull(),
+    relayAddress: text("relay_address").notNull(),
+    deviceName: text("device_name").notNull(),
+    authTime: integer("auth_time").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    lastStatementAt: at("last_statement_at").notNull().defaultNow(),
+    revokedAt: at("revoked_at"),
+  },
+  (t) => [
+    uniqueIndex("web_browser_key_idx").on(t.userId, t.noiseKey),
+    index("web_browser_session_idx").on(t.sessionId),
+  ]
+);
+
+export const webChallenge = pgTable(
+  "web_challenge",
+  {
+    id: text("id").primaryKey(),
+    sessionId: signInId(),
+    purpose: text("purpose").notNull(),
+    challenge: text("challenge").notNull(),
+    passkeyId: text("passkey_id"),
+    expiresAt: at("expires_at").notNull(),
+    continuation: text("continuation"),
+  },
+  (t) => [
+    index("web_challenge_session_idx").on(t.sessionId),
+    index("web_challenge_expiry_idx").on(t.expiresAt),
+  ]
+);
+
+/** Grants are keyed by digest. A spent refresh grant holds its encrypted successor for the retry window. */
+export const webGrant = pgTable(
+  "web_grant",
+  {
+    hash: text("hash").primaryKey(),
+    kind: text("kind").notNull(),
+    sessionId: signInId(),
+    expiresAt: at("expires_at").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    state: text("state").notNull(),
+    challenge: text("challenge").notNull(),
+    scope: text("scope").notNull(),
+    replay: text("replay"),
+    nonce: text("nonce"),
+    passkeyId: text("passkey_id"),
+    authTime: integer("auth_time").notNull(),
+  },
+  (t) => [
+    index("web_grant_session_idx").on(t.sessionId),
+    index("web_grant_expiry_idx").on(t.expiresAt),
   ]
 );

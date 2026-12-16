@@ -9,6 +9,7 @@ import { type Database, schema } from "../db/index.ts";
 import { mcpPlugins, remoteAgentAccounts } from "../remoteAgents/plugin.ts";
 import { type MetadataFetch, metadataTransport } from "../remoteAgents/transport.ts";
 import { pendingGitHubSignIn } from "../signIn/github.ts";
+import { webSigning } from "../webApp/tokens.ts";
 import { githubHost, githubProvider } from "./github.ts";
 
 /** Where Better Auth's routes live; the JWKS is `{origin}${AUTH_BASE_PATH}/jwks`. */
@@ -33,6 +34,7 @@ const jwtOptions = (config: AccountsConfig): JwtOptions => ({
 export interface AuthOptions {
   /** How client metadata documents are fetched; tests stand in for the internet here. */
   readonly fetchClientMetadata?: MetadataFetch;
+  readonly sessionEnded?: (userId: string) => void;
 }
 
 export const authFor = (config: AccountsConfig, db: Database, options: AuthOptions = {}) =>
@@ -43,6 +45,15 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
     secret: Redacted.value(config.secret),
     trustedOrigins: [...config.trustedOrigins],
     database: drizzleAdapter(db, { provider: "pg", schema }),
+    databaseHooks: {
+      session: {
+        delete: {
+          after: async (ended) => {
+            options.sessionEnded?.(ended.userId);
+          },
+        },
+      },
+    },
     telemetry: { enabled: false },
     user: {
       additionalFields: {
@@ -62,6 +73,7 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
       pendingGitHubSignIn(db),
       bearer(),
       jwt(jwtOptions(config)),
+      webSigning(jwtOptions(config)),
       deviceAuthorization({ verificationUri: "/device", expiresIn: "15m", interval: "5s" }),
       remoteAgentAccounts(db, jwtOptions(config)),
       ...mcpPlugins(config, db, options.fetchClientMetadata ?? metadataTransport()),

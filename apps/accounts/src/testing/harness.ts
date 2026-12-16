@@ -41,7 +41,12 @@ const Token = Schema.Struct({ token: Schema.String });
 const randomToken = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
+export const TEST_WEB_ORIGIN = "https://web.example";
+
+export const TEST_WEB_SECRET = "test-only-web-app-confidential-client +&:%";
+
 export interface StartOptions {
+  readonly webApp?: boolean;
   /** `MCP_RESOURCES`; empty (the default) leaves MCP OAuth off. */
   readonly mcpResources?: ReadonlyArray<string>;
   readonly telemetryRedirect?: string;
@@ -53,7 +58,8 @@ export interface StartOptions {
 export const startAccounts = async (options: StartOptions = {}) => {
   const github = startFakeGitHub();
   const database = await freshDatabase();
-  const { db, close } = openDatabase(database.url);
+  // Parallel suites share one Postgres server; leave room for each suite's admin connection too.
+  const { db, close } = openDatabase(database.url, { max: 4 });
   await migrateDatabase(db);
 
   let handle: (request: Request) => Promise<Response> = async () =>
@@ -82,6 +88,9 @@ export const startAccounts = async (options: StartOptions = {}) => {
     port: http.port ?? 0,
     trustedOrigins: [],
     mcpResources: options.mcpResources ?? [],
+    webApp: options.webApp
+      ? { origins: [TEST_WEB_ORIGIN], secret: Redacted.make(TEST_WEB_SECRET) }
+      : undefined,
     telemetryRedirect: options.telemetryRedirect,
   };
 
@@ -186,6 +195,7 @@ export const startAccounts = async (options: StartOptions = {}) => {
   return {
     origin,
     github,
+    auth: server.auth,
     db,
     browse,
     authorize,

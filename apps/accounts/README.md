@@ -259,9 +259,8 @@ What the Desktop App's Remote agents row (Settings › Hosts › a host › Remo
 
 ### Web App: OIDC, passkeys and bound Hosts
 
-> **Frozen contract, not served yet** (ENG-1701). ENG-1702 implements this section; until it
-> lands every path below is 404. The schemas named here are in `@polaris/protocol`'s
-> `webAppAccess.ts`. The questions behind it are answered on ENG-1701.
+Set `WEB_APP_ORIGINS` and `WEB_APP_CLIENT_SECRET` to enable this section. The schemas named here
+are in `@polaris/protocol`'s `webAppAccess.ts`. The questions behind it are answered on ENG-1701.
 
 The Account Server grows into an OpenID Connect provider with a hosted portal, Account Settings
 ([ADR 0148](../../docs/adr/0148-an-account-opens-the-hosts-bound-to-it-for-the-web-app.md),
@@ -463,6 +462,23 @@ browsers and other devices with Revoke, bound Hosts with Remove, and active sign
 out. `GET /v1/web-app/browsers` gives `[{browserId, deviceName, createdAt, lastStatementAt,
 current}]` and `DELETE /v1/web-app/browsers/{browserId}` revokes one, both with a session.
 
+#### Account Settings API
+
+These routes use the signed-in browser's Account Server cookie, not an access token. Mutations
+also require `Origin` equal to the issuer. `GET /account/sign-in` starts GitHub sign-in.
+
+- `GET /v1/account` returns `{personId, login, name, avatarUrl, passkeys, hosts, browsers, signIns}`.
+  Passkeys include `lastUsedAt` (nullable); sign-ins include `id`, `kind`, `deviceName`, `method`,
+  `createdAt`, `updatedAt` and `current`, never a session token. `DELETE /v1/account/sign-ins/{id}`
+  ends one; `POST /v1/account/sign-ins/sign-out-others` ends all but this one.
+- Under `/v1/account/passkeys`, `POST /register-options` and `POST /assert-options` return WebAuthn
+  creation and request options. Send the resulting credential as JSON to `POST /register
+  {response, name}` or `POST /assert {response}`. `DELETE /{passkeyId}` removes a credential.
+- The passkey step of authorization redirects to `/account?continue=…`. Pass that value to
+  `POST /assert-options {continue}`; the assertion then answers `{redirect}` to finish sign-in.
+  Without it, the assertion instead approves one more enrollment in this sign-in. Challenges
+  are single-use and expire after five minutes.
+
 ## Running it
 
 ### Configuration
@@ -477,8 +493,8 @@ current}]` and `DELETE /v1/web-app/browsers/{browserId}` revokes one, both with 
 | `PORT` | no | Default 3000. |
 | `TRUSTED_ORIGINS` | no | Comma-separated extra origins allowed to call Better Auth from a browser. |
 | `TELEMETRY_ADMIN_REDIRECT_URI` | no | Set to `https://polaris.lux.dev/telemetry/sign-in/callback` to allow this exact HTTPS callback for the site's telemetry admin sign-in. Unset refuses the HTTPS callback. |
-| `WEB_APP_ORIGINS` | no | Comma-separated origins of the Web App allowed as the `polaris-web-app` client, e.g. `https://app.polaris.lux.dev`. Unset turns the Web App contract off (404). Planned with ENG-1702. |
-| `WEB_APP_CLIENT_SECRET` | with `WEB_APP_ORIGINS` | The `polaris-web-app` client's secret, held by the Web App's route handlers. Planned with ENG-1702. |
+| `WEB_APP_ORIGINS` | no | Comma-separated Web App origins (HTTPS or HTTP on loopback), e.g. `https://app.polaris.lux.dev`. No path or trailing slash. Unset turns the Web App contract off (404). |
+| `WEB_APP_CLIENT_SECRET` | with `WEB_APP_ORIGINS` | The `polaris-web-app` client's secret, held by the Web App's route handlers. Generate separately from `BETTER_AUTH_SECRET`. |
 | `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`: `https://` (or `http://` on loopback), no query or fragment. Unset turns MCP OAuth, its pages and the Remote Agents API off (404). |
 
 ### A GitHub OAuth app
@@ -530,7 +546,9 @@ BETTER_AUTH_URL=http://localhost:3000 DATABASE_URL=postgres://… BETTER_AUTH_SE
   it. `src/auth/` configures Better Auth; `src/server/pages.ts` holds the browser pages and
   `src/signIn/` the pending sign-ins and code exchange behind them. `src/remoteAgents/` is MCP OAuth:
   the `mcp()` and `cimd()` setup, the CIMD fetch transport, the Remote Agents list and revoke, and
-  their pages.
+  their pages. `src/webApp/` handles OIDC for `polaris-web-app`, Account Settings, browser keys and
+  Host binding. It shares Better Auth's sign-ins and JWKS; SimpleWebAuthn verifies the ceremonies
+  without creating a new sign-in or letting an assertion for one purpose authorize another.
 - Schema changes: edit `src/db/schema.ts`, then `bunx drizzle-kit generate --name <what>` in this
   directory, and commit the new file under `drizzle/`.
 - Tests: `bun run --cwd apps/accounts test`. The slow tier runs the whole server against a fake
