@@ -1,3 +1,4 @@
+import { saveCopyHandlers } from "./saveCopy.ts";
 import { imageAdmission } from "../imageAdmission.ts";
 import { PREVIEW_IMAGE_MAX_BYTES } from "../../shared/languages.ts";
 import { loadSessionDefaults, migrateSessionDefaults } from "../hostSessionDefaults.ts";
@@ -468,6 +469,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   "host.retryNow": ({ hostKey }) => onHost(hostKey, (c) => c.retryNow).pipe(done),
   dispatch: ({ hostKey, commandId, command }) =>
     onLive(hostKey, (s) => s.client.dispatch({ commandId, command })),
+  ...saveCopyHandlers(ctx.diagnostics),
   "files.listDir": ({ hostKey, path }) =>
     onLive(hostKey, (s) => s.client["files.listDir"]({ path })),
   "files.stat": ({ hostKey, path }) => onLive(hostKey, (s) => s.client["files.stat"]({ path })),

@@ -1,3 +1,4 @@
+import { SaveCopies } from "./saveCopy/index.ts";
 /**
  * The Client runtime in the main process: one Effect runtime holding
  * `@polaris/client`'s HostRegistry, the local Host plus the remote Hosts from
@@ -512,6 +513,7 @@ export class HostDirectory extends Context.Service<
 /** The services the IPC handlers run on. */
 export type ClientServices =
   | HostDirectory
+  | SaveCopies
   | Machines
   | GitHub
   | DesktopAccounts
@@ -532,7 +534,12 @@ export const startClientRuntime = (
 ): ClientRuntime => {
   const services = Layer.provideMerge(
     sharing,
-    Layer.mergeAll(Layer.provideMerge(machines, HostDirectory.layer(input)), github, accounts)
+    Layer.mergeAll(
+      Layer.provideMerge(machines, HostDirectory.layer(input)),
+      github,
+      accounts,
+      SaveCopies.layer
+    )
   );
 
   return ManagedRuntime.make(

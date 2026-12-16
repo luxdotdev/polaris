@@ -201,6 +201,20 @@ export const spikeModel = model(
   []
 );
 
+/** Save a copy from the transcript (Paper DL5): a reply naming a file and showing an image. */
+export const spikeReplyModel = model(
+  spike,
+  "t-spike",
+  [
+    change("c3", "daemon/src/sessions/engine.ts", "completed"),
+    TurnItem.cases.AssistantMessage.make({
+      id: "m-export",
+      text: "Exported the trace to [trace-export.parquet](out/trace-export.parquet). The hot path:\n\n![Flame graph](out/flame.png)",
+    }),
+  ],
+  []
+);
+
 /** daemon/src/hosts/reconnect.ts as in Paper E1, and its HEAD for the git gutter. */
 export const RECONNECT = `import { type Host, type ConnectionState } from "../context";
 import { dial, DialError } from "./transport";

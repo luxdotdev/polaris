@@ -1,3 +1,4 @@
+import { SaveCopyRequestInputs } from "./saveCopyContract.ts";
 import { HostSessionDefault } from "@polaris/protocol";
 /**
  * The IPC contract's inputs as Effect Schemas: the main process decodes every
@@ -383,6 +384,7 @@ export const RequestInputs = {
   "shell.revealInFinder": onHost({ path: Schema.String.check(Schema.isPattern(/^\//)) }),
   "host.retryNow": onHost({}),
   dispatch: onHost({ commandId: CommandId, command: Command }),
+  ...SaveCopyRequestInputs,
   "files.listDir": onHost({ path: Schema.String }),
   "files.stat": onHost({ path: Schema.String }),
   "images.read": onHost({ path: Schema.String }),
@@ -748,6 +750,7 @@ export const SubscriptionInputs = {
   host: onHost({}),
   session: onHost({ sessionId: SessionId, turnLimit: Schema.NullOr(Schema.Int) }),
   terminal: onHost({ terminalId: TerminalId }),
+  "files.saveCopyEvents": Schema.Struct({}),
   "files.watch": onHost({ root: Schema.String }),
   /** One open file's version, then a change per write and null once deleted (`files.watch-file`). */
   "files.watchFile": onHost({ path: Schema.String }),

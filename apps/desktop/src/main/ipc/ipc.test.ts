@@ -1,3 +1,4 @@
+import { SaveCopies } from "../saveCopy/index.ts";
 /**
  * The IPC contract against a stand-in HostDirectory: methods and feeds are
  * wired, untrusted input is decoded before anything runs, and failures cross
@@ -140,7 +141,10 @@ const sharing = DesktopSharing.layer({
   store: memorySharedStore(),
 });
 
-const services = Layer.provideMerge(sharing, Layer.mergeAll(clientServices, github, accounts));
+const services = Layer.provideMerge(
+  sharing,
+  Layer.mergeAll(clientServices, github, accounts, SaveCopies.layer)
+);
 
 const revealed: Array<string> = [];
 
@@ -244,6 +248,40 @@ const until = async (ready: () => boolean) => {
 };
 
 describe("requests", () => {
+  test("save panel receives only a leaf and cancellation returns no transfer ID", async () => {
+    const names: string[] = [];
+
+    const panel = requestHandlers({
+      ...context,
+      diagnostics: {
+        logsDir: "",
+        redaction: { home: "", secrets: [] },
+        choosePath: async (name) => {
+          names.push(name);
+
+          return null;
+        },
+        reveal: () => undefined,
+        now: () => new Date(),
+      },
+    });
+
+    const result = await run(
+      requestRunner(
+        panel,
+        "files.saveCopy"
+      )({
+        hostId: "studio",
+        path: "/remote/source",
+        kind: "file",
+        suggestedName: "../../.ssh/authorized_keys",
+      })
+    );
+
+    expect(names).toEqual(["authorized_keys"]);
+    expect(result).toEqual(Exit.succeed(null));
+  });
+
   test("installs go only through machines, which pick ssh, wsl.exe or the local shell", () => {
     expect(Object.keys(RequestInputs).filter((method) => method.startsWith("install."))).toEqual(
       []

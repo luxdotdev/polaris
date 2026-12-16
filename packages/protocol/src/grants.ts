@@ -220,6 +220,7 @@ export const RPC_GRANTS = {
   "prediction.server": "client",
   "files.listDir": "client",
   "files.stat": "client",
+  "files.archive": "client",
   "files.read": "client",
   "files.readVersioned": "client",
   "files.searchPaths": "client",

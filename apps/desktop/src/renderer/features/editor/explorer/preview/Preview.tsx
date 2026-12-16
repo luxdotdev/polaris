@@ -22,6 +22,7 @@ import { explorerKey, patchExplorer } from "../data/store.ts";
 import { setSyncRun } from "../data/sync.ts";
 import { SYNC, SYNC_SCENES, type SyncScene } from "./syncFixtures.ts";
 import { openFile } from "../../index.ts";
+import { onSaveCopyEvent } from "../../../save-copy/index.ts";
 import { openDiff, targetOf } from "../../diff/index.ts";
 import { setDiffPrefs } from "../../diff/model/prefs.ts";
 import {
@@ -46,6 +47,7 @@ import {
   spike,
   spikeApproval,
   spikeModel,
+  spikeReplyModel,
   STATUS,
   WORKSPACE,
   workspace,
@@ -61,6 +63,10 @@ const SCENES = [
   "remote",
   "checkout",
   "agent",
+  "save-copy",
+  "save-toasts",
+  "save-failed",
+  "save-transcript",
   ...DIFF_SCENES,
   ...SYNC_SCENES,
 ] as const;
@@ -74,12 +80,17 @@ const isSyncScene = (scene: Scene): scene is SyncScene => scene.startsWith("sync
 const reconnecting = (scene: Scene) =>
   scene === "remote" || (isSyncScene(scene) && SYNC[scene].reconnecting === true);
 
+/** The Save a copy scenes (Paper DL1–DL4) need a remote Host, connected. */
+const isSaveScene = (scene: Scene) => scene.startsWith("save");
+
+const remote = (scene: Scene) => reconnecting(scene) || isSaveScene(scene);
+
 const host = (scene: Scene): HostView => ({
   key: LOCAL,
-  label: reconnecting(scene) ? "Linux VM" : "Mac Studio",
+  label: remote(scene) ? "Linux VM" : "Mac Studio",
   colour: null,
-  alias: reconnecting(scene) ? "linux-vm" : null,
-  kind: reconnecting(scene) ? "ssh" : "local",
+  alias: remote(scene) ? "linux-vm" : null,
+  kind: remote(scene) ? "ssh" : "local",
   proofHarness: false,
   status: {
     state: reconnecting(scene) ? "reconnecting" : "connected",
@@ -125,7 +136,7 @@ const stateFor = (scene: Scene): AppState => ({
     },
   },
   sessions: {
-    [sessionKey(LOCAL, SPIKE)]: spikeModel,
+    [sessionKey(LOCAL, SPIKE)]: scene === "save-transcript" ? spikeReplyModel : spikeModel,
     [sessionKey(LOCAL, PLANNING)]: planningModel,
   },
 });
@@ -161,6 +172,38 @@ const statusFor = (scene: Scene, cwd: string | undefined) => {
   return { ...STATUS, branch, ahead, behind, tracking };
 };
 
+/** A small stand-in flame graph for the transcript image: [x, width, colour] per frame, by row. */
+const FRAMES: ReadonlyArray<ReadonlyArray<readonly [number, number, string]>> = [
+  [[0, 358, "#c8743a"]],
+  [
+    [0, 248, "#d9964f"],
+    [260, 80, "#d9964f"],
+  ],
+  [
+    [20, 158, "#e3b36a"],
+    [270, 48, "#e3b36a"],
+  ],
+  [
+    [40, 78, "#ecd08c"],
+    [140, 28, "#ecd08c"],
+  ],
+];
+
+const flame = async () => {
+  const canvas = new OffscreenCanvas(360, 120);
+  const context = canvas.getContext("2d");
+
+  FRAMES.forEach((frames, row) => {
+    for (const [x, width, colour] of frames) {
+      if (context === null) return;
+      context.fillStyle = colour;
+      context.fillRect(x, 96 - row * 26, width, 22);
+    }
+  });
+
+  return new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+};
+
 const VERSION = { mtimeMs: 0, size: 0, hash: "preview" };
 
 /** What the stand-in bridge answers: a request's Result, success or refusal. */
@@ -177,13 +220,23 @@ const handlers = (scene: Scene) =>
 
       return entries === undefined ? refuse("FileError") : ok(entries);
     },
-    "files.stat": ({ path }) =>
-      scene !== "no-git" && (path === `${ROOT}/.git` || path === `${CHECKOUT}/.git`)
-        ? ok({ name: ".git", path, kind: "directory", size: 0, modifiedAt: "" })
-        : refuse("FileError"),
+    "files.stat": ({ path }) => {
+      if (scene !== "no-git" && (path === `${ROOT}/.git` || path === `${CHECKOUT}/.git`))
+        return ok({ name: ".git", path, kind: "directory", size: 0, modifiedAt: "" });
+
+      return isSaveScene(scene)
+        ? ok({ name: "", path: path ?? "", kind: "file", size: 4301, modifiedAt: "" })
+        : refuse("FileError");
+    },
     "git.status": ({ cwd }) => ok(statusFor(scene, cwd)),
-    "files.read": ({ path }) =>
-      ok({ size: 0, mimeType: "text/plain", content: worktree(path ?? "") }),
+    "files.read": async ({ path }) =>
+      path?.endsWith(".png") === true
+        ? ok({
+            size: 2048,
+            mimeType: "image/png",
+            content: { kind: "bytes", bytes: await flame() },
+          })
+        : ok({ size: 0, mimeType: "text/plain", content: worktree(path ?? "") }),
     "files.readVersioned": ({ path }) =>
       ok({ version: VERSION, mimeType: "text/plain", content: { kind: "text", text: text(path) } }),
     "git.show": ({ path, revision }) =>
@@ -243,7 +296,35 @@ const openSceneDiff = (scene: DiffScene) => {
   if (target !== null) openDiff(target, true);
 };
 
+const MB = 1024 * 1024;
+
+/** Paper DL3's toasts, from the same events main sends. */
+const saveToasts = (scene: Scene) => {
+  const base = { name: "trace-export.parquet", hostLabel: "Linux VM", bytesTotal: 180 * MB };
+  const now = Date.now();
+
+  if (scene === "save-failed") {
+    onSaveCopyEvent({ ...base, id: "f1", state: "failed", bytesDone: 0, error: "host-offline" });
+
+    return;
+  }
+
+  onSaveCopyEvent({ ...base, id: "s1", state: "saving", bytesDone: 0 }, now - 3000);
+  onSaveCopyEvent({ ...base, id: "s1", state: "saving", bytesDone: 42 * MB }, now);
+  onSaveCopyEvent({
+    id: "s2",
+    name: "reconnect.ts",
+    hostLabel: "Linux VM",
+    state: "saved",
+    bytesDone: 4301,
+    bytesTotal: 4301,
+    localPath: "~/Downloads/reconnect.ts",
+  });
+};
+
 const prepare = (scene: Scene) => {
+  if (scene === "save-toasts" || scene === "save-failed") setTimeout(() => saveToasts(scene), 400);
+
   if (isSyncScene(scene)) setSyncRun(KEY, SYNC[scene].run);
 
   patchExplorer(KEY, () => ({
@@ -284,7 +365,10 @@ export const mountExplorerPreview = (root: HTMLElement, hash: string) => {
   standInBridge(bridgeFor(scene));
   prepare(scene);
   navigation.actions.selectWorkspace({ hostKey: LOCAL, workspaceId: WORKSPACE });
-  navigation.actions.setMode("edit");
+
+  if (scene === "save-transcript")
+    navigation.actions.selectSession({ hostKey: LOCAL, sessionId: SPIKE });
+  else navigation.actions.setMode("edit");
 
   createRoot(root).render(
     <App value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }} />

@@ -65,6 +65,7 @@ import {
 } from "../diff/index.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { PANE_CLASS } from "./paneLayout.ts";
+import { useStartSave } from "../../save-copy/index.ts";
 import { bindOriginNavigation } from "../origins/navigate.ts";
 
 export interface EditorPaneProps {
@@ -98,12 +99,19 @@ const useEditorCommands = (
   workspaceId: string,
   active: string | null,
   current: string | null,
-  extraTabs: ReadonlyArray<{ readonly id: string }>
+  extraTabs: ReadonlyArray<{ readonly id: string }>,
+  shown: string | null
 ) => {
   const commands = useCommands();
+  // ⇧⌘S saves the file on screen; a log or diff on top hides the retained file.
+  const saveCopy = useStartSave(hostKey, shown, "file");
 
   useEffect(() => {
     return commands.register({
+      "editor.saveCopy": {
+        run: () => saveCopy?.(),
+        enabled: () => saveCopy !== null,
+      },
       "editor.markdownPreview": {
         run: () => openMarkdownPreview(hostKey, workspaceId),
         enabled: () => active !== null && languageFor(active) === "markdown",
@@ -130,7 +138,7 @@ const useEditorCommands = (
       "editor.nextTab": { run: () => cycleTabs(hostKey, workspaceId, 1) },
       "editor.previousTab": { run: () => cycleTabs(hostKey, workspaceId, -1) },
     });
-  }, [commands, hostKey, workspaceId, active, current, extraTabs]);
+  }, [commands, hostKey, workspaceId, active, current, extraTabs, saveCopy]);
 };
 
 /** The strip's tabs, files then diffs then logs, and the diff or log shown instead of a file. */
@@ -217,7 +225,14 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     if (active !== null && buffer === null) loadTab(hostKey, workspaceId, active);
   }, [hostKey, workspaceId, active, buffer]);
 
-  useEditorCommands(hostKey, workspaceId, active, current, extraTabs);
+  useEditorCommands(
+    hostKey,
+    workspaceId,
+    active,
+    current,
+    extraTabs,
+    PaneView.$is("File")(view) ? view.path : null
+  );
   useOpenChanges(hostKey, workspaceId, active);
   useLanguageNavigationCommands();
   usePredictionCommands();

@@ -8,9 +8,26 @@ import { Schema } from "effect";
 import { CommandAnnotation, defineCommands } from "./commandAnnotations.ts";
 import * as CommandBindings from "./commandBindings.ts";
 
-import { FileContent, FileEntry, FileError, EditorFileRpcs } from "./files.ts";
+import {
+  FilesArchive,
+  FileContent,
+  FileEntry,
+  FileError,
+  Grep,
+  SearchPaths,
+  EditorFileRpcs,
+} from "./files.ts";
 
-export { FileContent, FileEntry, FileError, FileKind } from "./files.ts";
+export {
+  ArchiveChunk,
+  FilesArchive,
+  FileContent,
+  FileEntry,
+  FileError,
+  FileKind,
+  Grep,
+  SearchPaths,
+} from "./files.ts";
 
 import { ResourceRpcs } from "./resources.ts";
 import { LanguageRpcs } from "./languages/rpc.ts";
@@ -415,31 +432,6 @@ export const ReadFile = Rpc.make("files.read", {
   error: FileError,
 });
 
-export const SearchPaths = Rpc.make("files.searchPaths", {
-  payload: { root: Schema.String, query: Schema.String, limit: Schema.Int },
-  success: Schema.Array(Schema.Struct({ path: Schema.String, score: Schema.Number })),
-  error: FileError,
-});
-
-export const Grep = Rpc.make("files.grep", {
-  payload: {
-    root: Schema.String,
-    pattern: Schema.String,
-    regex: Schema.Boolean,
-    caseSensitive: Schema.Boolean,
-    limit: Schema.Int,
-  },
-  success: Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      line: Schema.Int,
-      column: Schema.Int,
-      text: Schema.String,
-    })
-  ),
-  error: FileError,
-});
-
 export const FileChangeEvent = Schema.Struct({
   path: Schema.String,
   kind: Schema.Literals(["created", "modified", "deleted", "renamed"]),
@@ -753,6 +745,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   ListDir,
   Stat,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Grep,
   WatchFiles,

@@ -230,6 +230,7 @@ export const USER_RPCS = {
   "prediction.server": "user",
   "files.listDir": "any",
   "files.stat": "any",
+  "files.archive": "user",
   "files.read": "user",
   "files.readVersioned": "user",
   "files.searchPaths": "any",

@@ -29,6 +29,7 @@ import {
   QueryUsage,
   ReadAttachment,
   ReadFile,
+  FilesArchive,
   ReviewCheckoutStatusQuery,
   RunRiskSummary,
   RunWalkthrough,
@@ -81,6 +82,7 @@ const CoreRpcs = RpcGroup.make(
   ListDir,
   Stat,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Grep,
   WatchFiles,
@@ -229,6 +231,7 @@ export const coreDefaults = (options: DefaultOptions) =>
 
     "files.listDir": ({ path }) => Effect.fail(fileError(path, "files")),
     "files.stat": ({ path }) => Effect.fail(fileError(path, "files")),
+    "files.archive": ({ path }) => Stream.fail(fileError(path, "folder archives")),
     "files.read": ({ path }) => Effect.fail(fileError(path, "files")),
     "files.searchPaths": ({ root }) => Effect.fail(fileError(root, "file search")),
     "files.grep": ({ root }) => Effect.fail(fileError(root, "file search")),

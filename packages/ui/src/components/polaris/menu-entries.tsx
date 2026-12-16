@@ -37,6 +37,8 @@ export interface MenuAction {
   readonly reason?: string | undefined;
   /** Its chord, already formatted ("⌥⌘T"), shown only when it would act on this target. */
   readonly shortcut?: string | undefined;
+  /** A `caption` line under the label for what isn't obvious ("Saves as exports.zip"). */
+  readonly detail?: string | undefined;
   readonly testId?: string | undefined;
 }
 
@@ -133,7 +135,14 @@ const Action = ({ kit, entry }: { readonly kit: Kit; readonly entry: MenuAction 
       destructive={entry.destructive === true}
       {...testId(entry.testId)}
     >
-      <span className={MENU_LABEL_TEXT}>{entry.label}</span>
+      {entry.detail === undefined ? (
+        <span className={MENU_LABEL_TEXT}>{entry.label}</span>
+      ) : (
+        <span className="flex min-w-0 flex-1 flex-col py-1">
+          <span className="truncate">{entry.label}</span>
+          <span className="text-caption text-text-subtle truncate">{entry.detail}</span>
+        </span>
+      )}
       {trailing === undefined ? null : <kit.Shortcut title={trailing}>{trailing}</kit.Shortcut>}
     </kit.Item>
   );
