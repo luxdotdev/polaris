@@ -1275,14 +1275,8 @@
     "apps/mobile/src/diff/dev.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
-    "apps/mobile/src/diff/FilePage.tsx": {
-      "react/refs": 1
-    },
     "apps/mobile/src/dither/Dither.tsx": {
       "react/refs": 1
-    },
-    "apps/mobile/src/duo/ConstellationSpan.tsx": {
-      "react/purity": 2
     },
     "apps/mobile/src/duo/ContextGallery.tsx": {
       "react-hooks/exhaustive-deps": 1
@@ -1340,9 +1334,6 @@
     "apps/mobile/src/newSession/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
     },
-    "apps/mobile/src/newSession/useHarnessChoice.ts": {
-      "react/refs": 1
-    },
     "apps/mobile/src/newSession/useNewSession.ts": {
       "react-hooks/exhaustive-deps": 1
     },
@@ -1389,15 +1380,6 @@
     },
     "apps/mobile/src/sheet/demo.tsx": {
       "react-hooks/exhaustive-deps": 1
-    },
-    "apps/mobile/src/sheet/frame.tsx": {
-      "react/refs": 1
-    },
-    "apps/mobile/src/sheet/motion.ts": {
-      "react/refs": 3
-    },
-    "apps/mobile/src/sheet/useKeyboard.ts": {
-      "react/set-state-in-effect": 1
     },
     "apps/mobile/src/starChart/Gallery.tsx": {
       "react-hooks/exhaustive-deps": 1
