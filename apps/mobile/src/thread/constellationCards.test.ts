@@ -137,7 +137,7 @@ describe("a worker's transcript", () => {
 
   const turns = (attemptId: string) => [
     turn("before", 40, "2026-12-15T09:00:00.000Z"),
-    turn("brief", 41, started(attemptId)),
+    turn(`${attemptId}:start`, 41, started(attemptId)),
     turn("later", 42, "2026-12-15T11:59:00.000Z"),
   ];
 
@@ -159,8 +159,8 @@ describe("a worker's transcript", () => {
       []
     );
 
-    expect([...cards.prompts.keys()]).toEqual(["brief"]);
-    const card = cards.prompts.get("brief");
+    expect([...cards.prompts.keys()]).toEqual([`${attemptId}:start`]);
+    const card = cards.prompts.get(`${attemptId}:start`);
 
     if (card?.kind !== "brief") throw new Error("not a brief card");
 
@@ -182,16 +182,33 @@ describe("a worker's transcript", () => {
     expect(brief("A3-worker", "A3-a1").folded).toBe(false);
   });
 
-  test("a partial page's oldest Turn isn't taken for the Brief; the complete history's is", () => {
+  test("the assignment Turn is matched by id, on a partial or a complete page, whatever the clocks say", () => {
     const at = started("A3-a1");
+    const skewed = "2026-12-15T00:00:00.000Z";
+    const other = [turn("follow-up-1", 1, at), turn("follow-up-2", 2, skewed)];
 
-    // The latest 30 of 31 Turns: index 0, the assignment, is on the page not yet loaded.
-    const partial = [turn("follow-up-1", 1, at), turn("follow-up-2", 2, at)];
+    // A Worker clock trailing the Lead's stamps the assignment before the Attempt's start.
+    const complete = [turn("A3-a1:start", 0, skewed), ...other];
+    const partial = [turn("A3-a1:start", 3, skewed), turn("follow-up-3", 4, at)];
 
-    expect(workerCards(partial).prompts.size).toBe(0);
-    expect([...workerCards([turn("assignment", 0, at), ...partial]).prompts.keys()]).toEqual([
-      "assignment",
-    ]);
+    expect([...workerCards(complete).prompts.keys()]).toEqual(["A3-a1:start"]);
+    expect([...workerCards(partial).prompts.keys()]).toEqual(["A3-a1:start"]);
+  });
+
+  test("a reused session's oldest loaded Turn is the Brief when it is the assignment", () => {
+    const page = [
+      turn("A3-a1:start", 7, "2026-12-15T00:00:00.000Z"),
+      turn("x", 8, "2026-12-16T00:00:00.000Z"),
+    ];
+
+    expect([...workerCards(page).prompts.keys()]).toEqual(["A3-a1:start"]);
+  });
+
+  test("no card when the assignment Turn isn't loaded, however the clocks fall", () => {
+    const at = started("A3-a1");
+    const page = [turn("other-1", 1, at), turn("other-2", 2, "2026-12-16T00:00:00.000Z")];
+
+    expect(workerCards(page).prompts.size).toBe(0);
   });
 });
 
