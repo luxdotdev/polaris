@@ -1,5 +1,5 @@
 /** Renderer crash details stay in the renderer, where the user can choose to copy them. */
-import { CrashSignature } from "@polaris/feedback/crashSignature";
+import type { CrashSignature } from "@polaris/feedback/crashSignature";
 import { MAX_CRASH_FRAMES } from "@polaris/telemetry/crash";
 import { Schema } from "effect";
 
@@ -20,11 +20,16 @@ export interface RendererCrashDetails {
   readonly componentStack?: string;
 }
 
+/** `@polaris/feedback`'s CrashSignature, typed to it, without loading its hashing into main's startup. */
+const RendererCrashSignature: Schema.Codec<CrashSignature, string> = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{32}$/)
+).pipe(Schema.brand("CrashSignature"));
+
 /** IPC holds a crash kind, the count of opaque frames, and the Polaris-only Crash Signature. */
 export const RendererCrash = Schema.Struct({
   kind: RendererCrashKind,
   externalFrames: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_CRASH_FRAMES })),
-  signature: Schema.optionalKey(CrashSignature),
+  signature: Schema.optionalKey(RendererCrashSignature),
 });
 
 export type RendererCrash = typeof RendererCrash.Type;
