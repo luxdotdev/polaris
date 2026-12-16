@@ -468,6 +468,9 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   "host.retryNow": ({ hostKey }) => onHost(hostKey, (c) => c.retryNow).pipe(done),
   dispatch: ({ hostKey, commandId, command }) =>
     onLive(hostKey, (s) => s.client.dispatch({ commandId, command })),
+  "files.saveCopy": () => Effect.succeed(null),
+  "files.cancelSaveCopy": () => Effect.void,
+  "files.revealSaved": () => Effect.void,
   "files.listDir": ({ hostKey, path }) =>
     onLive(hostKey, (s) => s.client["files.listDir"]({ path })),
   "files.stat": ({ hostKey, path }) => onLive(hostKey, (s) => s.client["files.stat"]({ path })),

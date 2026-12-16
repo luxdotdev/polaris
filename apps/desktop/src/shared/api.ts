@@ -1,3 +1,4 @@
+import type { SaveCopyEvent, SaveCopyId } from "./saveCopyContract.ts";
 import type { SettingsView } from "./settingsView.ts";
 import type { InstallFlowView } from "./installFlowView.ts";
 
@@ -452,6 +453,10 @@ export interface RequestOutputs
   "shell.revealInFinder": null;
   "host.retryNow": null;
   dispatch: import("@polaris/protocol").DispatchAck;
+  /** Null means the save panel was cancelled and no transfer started. */
+  "files.saveCopy": SaveCopyId | null;
+  "files.cancelSaveCopy": void;
+  "files.revealSaved": void;
   "files.listDir": ReadonlyArray<FileEntry>;
   "files.stat": FileEntry;
   "images.read": {
@@ -612,6 +617,7 @@ export interface SubscriptionItems
   host: HostStreamItem;
   session: SessionStreamItem;
   terminal: TerminalItem;
+  "files.saveCopyEvents": SaveCopyEvent;
   "files.watch": ReadonlyArray<typeof FileChangeEvent.Type>;
   "files.watchFile": { readonly path: string; readonly version: FileVersionView | null };
   usage: UsageStreamItem;

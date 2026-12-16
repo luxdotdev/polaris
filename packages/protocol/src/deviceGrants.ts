@@ -210,6 +210,7 @@ export const DEVICE_RPCS = {
   "prediction.server": "local",
   "files.listDir": "local",
   "files.stat": "local",
+  "files.archive": "local",
   "files.read": "local",
   "files.readVersioned": "local",
   "files.searchPaths": "local",

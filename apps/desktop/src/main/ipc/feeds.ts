@@ -117,6 +117,7 @@ const openers: Openers = {
     onHost(hostKey, (connection) => connection.subscribeSession(sessionId, { turnLimit })),
   terminal: ({ hostKey, terminalId }) =>
     onLive(hostKey, (session) => attachTerminal(session, terminalId)),
+  "files.saveCopyEvents": () => Stream.never,
   "files.watch": ({ hostKey, root }) =>
     onLive(hostKey, (session) => session.client["files.watch"]({ root })),
   "files.watchFile": ({ hostKey, path }) =>

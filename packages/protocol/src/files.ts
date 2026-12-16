@@ -8,6 +8,31 @@ export class FileError extends Schema.TaggedError<FileError>()("FileError", {
   message: Schema.String,
 }) {}
 
+export const SearchPaths = Rpc.make("files.searchPaths", {
+  payload: { root: Schema.String, query: Schema.String, limit: Schema.Int },
+  success: Schema.Array(Schema.Struct({ path: Schema.String, score: Schema.Number })),
+  error: FileError,
+});
+
+export const Grep = Rpc.make("files.grep", {
+  payload: {
+    root: Schema.String,
+    pattern: Schema.String,
+    regex: Schema.Boolean,
+    caseSensitive: Schema.Boolean,
+    limit: Schema.Int,
+  },
+  success: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      line: Schema.Int,
+      column: Schema.Int,
+      text: Schema.String,
+    })
+  ),
+  error: FileError,
+});
+
 export const FileKind = Schema.Literals(["file", "directory", "symlink", "other"]);
 
 export class FileEntry extends Schema.Class<FileEntry>("FileEntry")({

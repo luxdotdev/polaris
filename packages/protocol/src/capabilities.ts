@@ -242,6 +242,7 @@ export const Capability = Schema.Literals([
   "session.user-turns",
   /** `RunShellCommand`, `Turn.shellCommand`, `CommandExecution.origin` and `HarnessModels.runsShellCommands`. */
   "session.shell-command",
+  "files.archive",
   "files.read",
   "files.versioned",
   "files.write",

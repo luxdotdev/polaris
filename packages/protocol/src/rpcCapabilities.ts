@@ -81,6 +81,7 @@ export const RPC_CAPABILITIES = {
   "usage.watch": "usage",
   "files.listDir": files,
   "files.stat": files,
+  "files.archive": "files.archive",
   "files.read": files,
   "files.searchPaths": "files.search",
   "files.grep": "files.search",

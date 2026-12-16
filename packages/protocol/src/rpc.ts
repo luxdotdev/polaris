@@ -8,9 +8,9 @@ import { Schema } from "effect";
 import { CommandAnnotation, defineCommands } from "./commandAnnotations.ts";
 import * as CommandBindings from "./commandBindings.ts";
 
-import { FileContent, FileEntry, FileError, EditorFileRpcs } from "./files.ts";
+import { FileContent, FileEntry, FileError, Grep, SearchPaths, EditorFileRpcs } from "./files.ts";
 
-export { FileContent, FileEntry, FileError, FileKind } from "./files.ts";
+export { FileContent, FileEntry, FileError, FileKind, Grep, SearchPaths } from "./files.ts";
 
 import { ResourceRpcs } from "./resources.ts";
 import { LanguageRpcs } from "./languages/rpc.ts";
@@ -415,29 +415,28 @@ export const ReadFile = Rpc.make("files.read", {
   error: FileError,
 });
 
-export const SearchPaths = Rpc.make("files.searchPaths", {
-  payload: { root: Schema.String, query: Schema.String, limit: Schema.Int },
-  success: Schema.Array(Schema.Struct({ path: Schema.String, score: Schema.Number })),
-  error: FileError,
+const ArchiveCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** One ordered ZIP fragment. Counts are cumulative through this fragment; bytesDone counts ZIP bytes. */
+export const ArchiveChunk = Schema.Struct({
+  bytes: Schema.Uint8ArrayFromBase64,
+  entriesDone: ArchiveCount,
+  entriesTotal: ArchiveCount,
+  bytesDone: ArchiveCount,
 });
 
-export const Grep = Rpc.make("files.grep", {
-  payload: {
-    root: Schema.String,
-    pattern: Schema.String,
-    regex: Schema.Boolean,
-    caseSensitive: Schema.Boolean,
-    limit: Schema.Int,
-  },
-  success: Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      line: Schema.Int,
-      column: Schema.Int,
-      text: Schema.String,
-    })
-  ),
+export type ArchiveChunk = typeof ArchiveChunk.Type;
+
+/**
+ * Stream a folder as a ZIP. Send bounded fragments (one per RPC chunk) so stream acknowledgements
+ * backpressure the producer and cancellation stops it. Unlike a single ReadFile BlobId, this keeps
+ * progress with its bytes and lets the Client write each fragment without assembling the archive.
+ */
+export const FilesArchive = Rpc.make("files.archive", {
+  payload: { path: Schema.String },
+  success: ArchiveChunk,
   error: FileError,
+  stream: true,
 });
 
 export const FileChangeEvent = Schema.Struct({
@@ -753,6 +752,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   ListDir,
   Stat,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Grep,
   WatchFiles,

@@ -9,6 +9,7 @@ import {
   Grep,
   ListDir,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Stat,
   WatchFiles,
@@ -35,6 +36,7 @@ export class FilesRpcs extends RpcGroup.make(
   ListDir,
   Stat,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Grep,
   WatchFiles
@@ -156,6 +158,10 @@ export const FilesRpcsLive = Layer.merge(
   ).toLayer({
     "files.listDir": handleListDir,
     "files.stat": handleStat,
+    "files.archive": ({ path }) =>
+      Stream.fail(
+        new FileError({ path, code: "ENOTSUP", message: "files.archive not implemented" })
+      ),
     "files.read": handleReadFile,
     "files.searchPaths": handleSearchPaths,
     "files.grep": handleGrep,
