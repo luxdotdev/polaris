@@ -132,7 +132,10 @@ export const webAppStore = (db: Database) => {
   };
 
   const remove = (browser: LinkedDevice, now: number, reason: "idle" | "unlink" | "disable") => {
-    const removed = new LinkedDevice(Struct.assign(browser, { unlinkedAt: iso(now) }));
+    const removed =
+      browser.unlinkedAt === null
+        ? new LinkedDevice(Struct.assign(browser, { unlinkedAt: iso(now) }))
+        : browser;
 
     db.query(
       "UPDATE web_app_devices SET json=?, active=0, blocked=?, idle_cutoff=? WHERE id=?"
@@ -159,7 +162,13 @@ export const webAppStore = (db: Database) => {
     if (result === null) return null;
     const browser = device(row(result).json);
 
-    return browser.unlinkedAt === null ? remove(browser, now, "unlink") : browser;
+    if (browser.unlinkedAt === null) return remove(browser, now, "unlink");
+
+    // An old device id still revokes the key, including any newer admission under another id.
+    const replacement = active().find((item) => item.noiseKey === browser.noiseKey);
+    remove(replacement ?? browser, now, "unlink");
+
+    return browser;
   });
 
   const expire = db.transaction((now: number) =>

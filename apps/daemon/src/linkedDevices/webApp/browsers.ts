@@ -78,7 +78,13 @@ export class Browsers {
     if (browser !== null) {
       // The Wire closes this exact session after writing the self-unlink reply.
       if (self && open) open.unlinking = true;
-      else open?.session.end();
+      else {
+        for (const current of this.sessions.values()) {
+          if (current.browser.noiseKey === browser.noiseKey && !current.unlinking)
+            current.session.end();
+        }
+      }
+
       this.schedule();
       this.changed(!self);
     }
