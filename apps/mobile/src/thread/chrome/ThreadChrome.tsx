@@ -1,6 +1,6 @@
 /**
  * The thread's floating chrome (Paper MR-1a to MR-1d; ENG-1660): round buttons (back; compose and
- * more) and a compact two-line title over the transcript, under a scroll-edge fade. It hides on
+ * more) and a compact two-line title over the transcript, on a scroll edge (`ScrollEdge.tsx`). It hides on
  * scrolling back and returns on scrolling forward (`visibility.ts`); Reduce Motion cuts, no slide.
  * Folded landscape (MR-1c) carries it all in one pill. On iOS 26 it stands on Liquid Glass with SF
  * Symbols (`Glass.tsx`); elsewhere on P2's plain panels.
@@ -10,10 +10,10 @@ import type { GlassEffectStyleConfig } from "expo-glass-effect";
 import { type ReactNode, useEffect } from "react";
 import { type LayoutChangeEvent, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { type MobileColours, themedStyles, useReducedMotion, useTheme } from "../../theme/index.ts";
+import { themedStyles, useReducedMotion } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ChromeIcon, Surface } from "./Glass.tsx";
+import { ScrollEdge } from "./ScrollEdge.tsx";
 import type { ChromeSurface } from "./surface.ts";
 import { useChromeSurface } from "./useChromeSurface.ts";
 
@@ -115,46 +115,6 @@ const Titles = ({
   );
 };
 
-/** How far the fade runs past the chrome, so text never sits under the subtitle. */
-const FADE_TAIL = 24;
-
-/**
- * The fade behind the chrome: the ground at the top, clear where the transcript shows through. Over
- * glass it is a light scroll edge, so the transcript shows through the glass, blurred.
- */
-const EdgeFade = ({
-  colours,
-  surface,
-}: {
-  readonly colours: MobileColours;
-  readonly surface: ChromeSurface;
-}) => {
-  const styles = useStyles();
-  const solid = surface === "plain";
-
-  return (
-    <Svg
-      style={solid ? styles.fade : styles.fadeGlass}
-      width="100%"
-      height="100%"
-      preserveAspectRatio="none"
-    >
-      <Defs>
-        <LinearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor={colours.ground} stopOpacity={solid ? 1 : 0.7} />
-          <Stop
-            offset={solid ? 0.8 : 0.4}
-            stopColor={colours.ground}
-            stopOpacity={solid ? 1 : 0.35}
-          />
-          <Stop offset="1" stopColor={colours.ground} stopOpacity={0} />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill="url(#edge)" />
-    </Svg>
-  );
-};
-
 interface Arranged {
   readonly surface: ChromeSurface;
   /** Glass dissolves natively as the chrome hides, rather than fading with it. */
@@ -244,7 +204,6 @@ export const ThreadChrome = ({
   onHeight,
 }: ThreadChromeProps) => {
   const styles = useStyles();
-  const { colours } = useTheme();
   const reduced = useReducedMotion();
   const surface = useChromeSurface();
   const progress = useSharedValue(shown ? 1 : 0);
@@ -291,7 +250,7 @@ export const ThreadChrome = ({
       pointerEvents={shown ? "box-none" : "none"}
       onLayout={measure}
     >
-      <EdgeFade colours={colours} surface={surface} />
+      <ScrollEdge shown={shown} />
       {inline ? <Pill {...arranged} /> : <Buttons {...arranged} />}
       {extras === undefined ? null : <View style={styles.extras}>{extras}</View>}
     </Animated.View>
@@ -302,8 +261,6 @@ const BUTTON = 44;
 
 const useStyles = themedStyles((colours) => ({
   chrome: { position: "absolute", top: 0, left: 0, right: 0, paddingBottom: 18 },
-  fade: { position: "absolute", top: 0, left: 0, right: 0, bottom: -FADE_TAIL },
-  fadeGlass: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   row: {
     flexDirection: "row",
     alignItems: "center",
