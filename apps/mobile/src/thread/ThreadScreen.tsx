@@ -46,6 +46,7 @@ import { type MobileColours, themedStyles, useReducedMotion } from "../theme/ind
 import { RiseHorizon, RiseLayer, useRise } from "./Rise.tsx";
 import { JumpToLatest } from "./chrome/JumpToLatest.tsx";
 import { jumpToLatest, moreMenu } from "./chrome/more.ts";
+import { SCROLL_EDGE_TAIL } from "./chrome/ScrollEdge.tsx";
 import { type SlotNode, StateLine, ThreadHeader } from "./chrome/ThreadHeader.tsx";
 import {
   CHROME_AT_LATEST,
@@ -442,7 +443,10 @@ export const ThreadScreen = ({
           <FlatList
             ref={listRef}
             style={styles.list}
-            contentContainerStyle={[styles.listContent, { paddingBottom: chrome.height + 12 }]}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: chrome.height + SCROLL_EDGE_TAIL },
+            ]}
             data={rows}
             inverted
             keyExtractor={keyOf}
@@ -634,7 +638,7 @@ const Missing = ({
   return (
     <PaneSafeArea style={styles.screen}>
       <View style={styles.screen}>
-        <View style={{ paddingTop: height }}>
+        <View style={{ paddingTop: height + SCROLL_EDGE_TAIL }}>
           {onRetry === undefined ? (
             <Text style={styles.missing}>{text}</Text>
           ) : (
