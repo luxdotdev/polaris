@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
 import { blockedB3, digestOf, settledC3 } from "../thread/digests.testing.ts";
+import { constellationView } from "./model.ts";
 import { paperConstellation } from "./output/paper.testing.ts";
 import {
   type ConstellationFeed,
@@ -245,3 +246,88 @@ test("the Snapshot's digests outlive the status read, and LeadNotified adds one 
     ["t2", ["n2"], "2026-12-15T11:51:00.000Z"],
   ]);
 });
+
+for (const delayed of ["status", "Lead"]) {
+  test(`a late ${delayed} read cannot publish over a newer approval`, async () => {
+    const approved = paperConstellation(Date.parse("2026-12-15T12:00:00Z"), false, false, {
+      approved: ["B3-a2"],
+    });
+
+    const release = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const feeds: Array<ConstellationFeed> = [];
+
+    const change = event(
+      2,
+      ConstellationEvent.cases.NotificationQueued.make({
+        constellationId: source.constellation.id,
+        revision: Revision.make(12),
+        notification: blockedB3,
+      })
+    );
+
+    let reads = 0;
+
+    const status = () =>
+      Effect.promise(async () => {
+        const n = ++reads;
+
+        if (n === 1 && delayed === "status") {
+          started.resolve();
+          await release.promise;
+        }
+
+        return new ConstellationResult({
+          summary: "",
+          next: "",
+          revision: Revision.make(11 + n),
+          sequence: Sequence.make(n),
+          proposals: [],
+          ...(n === 1 ? source : approved),
+        });
+      });
+
+    const session = () => {
+      if (reads !== 1) return Stream.empty;
+      started.resolve();
+
+      return Stream.fromEffect(Effect.promise(() => release.promise)).pipe(Stream.drain);
+    };
+
+    const subscribe = () =>
+      Stream.concat(
+        Stream.make(snapshot),
+        Stream.fromEffect(Effect.promise(() => started.promise)).pipe(Stream.as(change))
+      );
+
+    const methods = {
+      // SAFETY: follow consumes the Stream form of this subscription.
+      "constellation.subscribe": subscribe as DaemonClient["constellation.subscribe"],
+      // SAFETY: follow consumes the Effect result, never discarding it.
+      "constellation.status": status as DaemonClient["constellation.status"],
+      // SAFETY: an empty session stream reads as no Lead.
+      subscribeSession: session as DaemonClient["subscribeSession"],
+    };
+
+    // SAFETY: follow calls only these three methods.
+    const client = methods as DaemonClient;
+
+    const close = follow(client, source.constellation.id, (feed) => feeds.push(feed));
+
+    const handed = () =>
+      constellationView(lastLive(feeds).source, 0).tasks.find((t) => t.id === "B3")?.handed;
+
+    try {
+      await until(() => reads === 2 && handed() === null);
+      expect(handed()).toBeNull();
+      const count = feeds.length;
+      release.resolve();
+      await Bun.sleep(20);
+      expect(handed()).toBeNull();
+      expect(feeds).toHaveLength(count);
+    } finally {
+      release.resolve();
+      close();
+    }
+  });
+}
