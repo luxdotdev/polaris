@@ -14,6 +14,7 @@ import { sections } from "./layout.tsx";
 import { formSheetOptions } from "./options.ts";
 import { type SheetPresentation, sheets } from "./registry.ts";
 import { useKeyboardOverlap } from "./useKeyboardOverlap.ts";
+import { useRevealFocused } from "./useRevealFocused.ts";
 
 /** Room above the content for the system grabber: its 5pt bar sits 5pt below the sheet's top. */
 export const SHEET_TOP = 27;
@@ -39,6 +40,7 @@ export const SheetScreen = () => {
   const current = entry !== undefined && entry.open && entry.generation === generation;
   const left = useRef(false);
   const { probeRef, onLayout: onProbeLayout, overlap } = useKeyboardOverlap();
+  const { scrollRef, onLayout: onBodyLayout, onScroll } = useRevealFocused(overlap);
 
   // The owner closed it, or opened it again under a newer screen: this one goes.
   useEffect(() => {
@@ -60,7 +62,11 @@ export const SheetScreen = () => {
     if (latest.current !== null) navigation.setOptions(latest.current);
   }, [optionsKey, navigation]);
 
-  useEffect(() => () => sheets.dismissed(id, generation), [id, generation]);
+  useEffect(() => {
+    sheets.shown(id, generation);
+
+    return () => sheets.dismissed(id, generation);
+  }, [id, generation]);
 
   if (entry === undefined || entry.generation !== generation) return null;
 
@@ -90,6 +96,12 @@ export const SheetScreen = () => {
       />
       {header}
       <ScrollView
+        ref={scrollRef}
+        onLayout={onBodyLayout}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        // The padding above already shrinks the body: no keyboard inset on top of it.
+        automaticallyAdjustKeyboardInsets={false}
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         keyboardShouldPersistTaps="handled"

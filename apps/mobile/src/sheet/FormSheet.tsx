@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DEFAULT_DETENTS, type Detent, detentFractions } from "./detents.ts";
-import { sheetHref, sheets, stackMounted } from "./registry.ts";
+import { presentSheet, sheets, stackMounted } from "./registry.ts";
 
 export interface FormSheetProps {
   readonly open: boolean;
@@ -70,9 +70,9 @@ export const FormSheet = ({
 
     if (!ready || presented.current) return;
 
-    // Presented once per opening; `update` carries later changes.
+    // Presented once per opening, after any sheet it replaces has gone; `update` carries changes.
     presented.current = true;
-    router.push(sheetHref(id, sheets.open(id, latest.current)));
+    presentSheet(sheets, id, sheets.open(id, latest.current), (href) => router.push(href));
   }, [open, id, ready]);
 
   useEffect(() => () => sheets.remove(id), [id]);

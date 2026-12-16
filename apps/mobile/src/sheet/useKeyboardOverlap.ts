@@ -1,10 +1,20 @@
 /** How far the software keyboard covers one sheet, followed as the keyboard and the sheet move. */
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, type KeyboardEvent, LayoutAnimation, Platform, View } from "react-native";
-import { keyboardOverlap } from "./keyboard.ts";
+import {
+  Dimensions,
+  Keyboard,
+  type KeyboardEvent,
+  LayoutAnimation,
+  Platform,
+  View,
+} from "react-native";
+import { type KeyboardFrame, keyboardOverlap, keyboardTopOf } from "./keyboard.ts";
+
+const topOf = (frame: KeyboardFrame | null | undefined): number | null =>
+  keyboardTopOf(frame, Dimensions.get("screen").height);
 
 /** A keyboard already up sends no show event: start from where it is. */
-const topNow = (): number | null => Keyboard.metrics()?.screenY ?? null;
+const topNow = (): number | null => topOf(Keyboard.metrics());
 
 export const useKeyboardOverlap = () => {
   const ref = useRef<ComponentRef<typeof View>>(null);
@@ -33,7 +43,7 @@ export const useKeyboardOverlap = () => {
     const ios = Platform.OS === "ios";
 
     const moved = (event: KeyboardEvent) => {
-      keyboardTop.current = event.endCoordinates.screenY;
+      keyboardTop.current = topOf(event.endCoordinates);
       measure(event.duration);
     };
 
@@ -44,7 +54,7 @@ export const useKeyboardOverlap = () => {
 
     // After the keyboard lands the sheet may have moved with it: measure again where it rests.
     const settled = (event: KeyboardEvent) => {
-      keyboardTop.current = event.endCoordinates.screenY;
+      keyboardTop.current = topOf(event.endCoordinates);
       measure(0);
     };
 

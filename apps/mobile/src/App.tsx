@@ -30,6 +30,7 @@ import { AccountsProvider } from "./accounts/index.ts";
 import { runSelfCheck } from "./runtime/selfCheck.ts";
 import { AcceptDemo } from "./review/accept/index.ts";
 import { ReviewGallery, reviewGalleryOn } from "./review/gallery/Gallery.tsx";
+import { ReviewPreview, reviewPreviewOn } from "./review/ReviewView/dev.tsx";
 import { SheetDemo } from "./sheet/index.tsx";
 import { CheckAlive } from "./runtime/CheckAlive.tsx";
 import { HostsProvider } from "./runtime/hosts.tsx";
@@ -106,6 +107,8 @@ const galleryOf = (): ReactNode => {
   if (constellationGalleryOn()) return <ConstellationGallery />;
 
   if (reviewGalleryOn()) return <ReviewGallery />;
+
+  if (reviewPreviewOn()) return <ReviewPreview />;
 
   if (newSessionGalleryOn()) return <NewSessionGallery />;
 

@@ -58,6 +58,15 @@ const underOf = (
   return [state.routes.map((route) => route.name), ...underOf(focused?.state)];
 };
 
+/** One presented `sheet/[id]` screen instance. */
+export interface SheetScreenRoute {
+  readonly key: string;
+  readonly id: string;
+  readonly generation: number;
+}
+
+const SheetParams = Schema.Struct({ id: Schema.String, generation: Schema.String });
+
 export interface TestRouter extends RouterPort {
   /** The root stack's Routes, bottom first. */
   readonly stack: () => ReadonlyArray<Route>;
@@ -78,6 +87,12 @@ export interface TestRouter extends RouterPort {
   readonly entered: () => ReadonlyArray<ReadonlyArray<string>>;
   /** Actions the root stack refused, e.g. a Back with nothing under it. */
   readonly unhandled: () => ReadonlyArray<string>;
+  /** The sheet screens on the root stack, as `SheetScreen` reads its params, bottom first. */
+  readonly sheetScreens: () => ReadonlyArray<SheetScreenRoute>;
+  /** Each root stack the reducer committed, as `names` reads it, oldest first. */
+  readonly commits: () => ReadonlyArray<ReadonlyArray<string>>;
+  /** Hears each committed root stack, as a screen re-renders when its navigator's state moves. */
+  readonly subscribe: (listener: () => void) => () => void;
 }
 
 export const testRouter = (): TestRouter => {
@@ -111,6 +126,8 @@ export const testRouter = (): TestRouter => {
 
   let entered: ReadonlyArray<ReadonlyArray<string>> = [];
   const unhandled: Array<string> = [];
+  const commits: Array<ReadonlyArray<string>> = [];
+  const listeners = new Set<() => void>();
 
   const queue: Array<() => void> = [];
   let held = false;
@@ -128,10 +145,21 @@ export const testRouter = (): TestRouter => {
   const reduce = (action: Parameters<typeof root.getStateForAction>[1]) => {
     const result = root.getStateForAction(state, action, options);
 
-    if (!Predicate.isString(result) && result !== null) state = result.state;
+    if (!Predicate.isString(result) && result !== null) {
+      state = result.state;
+      commits.push(namesOf());
+      listeners.forEach((listener) => listener());
+    }
     // An action addressed to this stack that it refuses is a no-op, as in reduceNavigationTree.
     else if (!("target" in action) || action.target !== state.key) unhandled.push(action.type);
   };
+
+  const namesOf = () =>
+    state.routes
+      .slice(0, state.index + 1)
+      .map((route) =>
+        isSheetParams(route.params) ? `${route.name} ${route.params.id}` : route.name
+      );
 
   /** The root route an href resolves to, as Expo Router's `router.navigate` works it out. */
   const resolve = (href: string, withAnchor: boolean | undefined): Entered => {
@@ -232,16 +260,25 @@ export const testRouter = (): TestRouter => {
         .map((route) =>
           routeOfFocus(route.name.split("/"), Schema.is(Params)(route.params) ? route.params : {})
         ),
-    names: () =>
+    names: namesOf,
+    sheetScreens: () =>
       state.routes
         .slice(0, state.index + 1)
-        .map((route) =>
-          isSheetParams(route.params) ? `${route.name} ${route.params.id}` : route.name
+        .flatMap((route) =>
+          Schema.is(SheetParams)(route.params)
+            ? [{ key: route.key, id: route.params.id, generation: Number(route.params.generation) }]
+            : []
         ),
     rootStack: () => state,
     topKey: () => top().key,
     isFocused: (key) => top().key === key,
     entered: () => entered,
     unhandled: () => unhandled,
+    commits: () => commits,
+    subscribe: (listener) => {
+      listeners.add(listener);
+
+      return () => listeners.delete(listener);
+    },
   };
 };

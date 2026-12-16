@@ -6,6 +6,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { useMemo } from "react";
 import { App } from "../App.tsx";
 import { risesIn } from "../navigation/href.ts";
+import { ROOT_SCREEN_OPTIONS, threadOptions } from "../navigation/presentation.ts";
 import { isSheetParams, SHEET_ROUTE, sheets } from "../sheet/registry.ts";
 import { sheetOptions } from "../sheet/SheetScreen.tsx";
 import { useTheme } from "../theme/index.ts";
@@ -35,12 +36,11 @@ const Screens = () => {
 
   return (
     <ThemeProvider value={theme}>
-      <Stack screenOptions={{ headerShown: false }}>
+      <Stack screenOptions={ROOT_SCREEN_OPTIONS}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen
           name="thread/[hostId]/[sessionId]"
-          // A thread that takes a new agent session's place appears at once: only the rise moves.
-          options={({ route }) => ({ animation: risesIn(route.params) ? "none" : "default" })}
+          options={({ route }) => threadOptions(risesIn(route.params))}
         />
         <Stack.Screen
           name={SHEET_ROUTE}
