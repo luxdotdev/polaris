@@ -54,7 +54,7 @@ const titleOf = (page: Page) =>
     Create: () => "Create a Polaris account",
     AddPasskey: () => "Add a passkey",
     StepUp: () => "Use your passkey",
-    Recover: () => "Recover with a desktop app",
+    Recover: () => "Recover with a Desktop App",
     BindHost: () => "Approve binding a host",
   });
 

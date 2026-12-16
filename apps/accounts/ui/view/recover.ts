@@ -44,7 +44,7 @@ const consequences = html`<ul class="list">
 const offer = (login: string | null, recovery: Recovery) =>
   html`${title(
     "Lost every passkey?",
-    `A desktop app with user access on one of your hosts can approve a new passkey for ${login === null ? "this account" : `@${login}`}. Recovering does two things:`
+    `A Desktop App with User access on one of your Hosts can approve a new passkey for ${login === null ? "this account" : `@${login}`}. Recovering does two things:`
   )}
   ${consequences}
   ${actions(
@@ -58,7 +58,7 @@ const offer = (login: string | null, recovery: Recovery) =>
 const waiting = (started: Started, clock: Clock) =>
   html`${title(
       "Enter this code in the Desktop App",
-      "On a computer whose desktop app has user access to one of your hosts, open Settings, then that host, and under Web App access choose Approve a passkey recovery."
+      "On a computer whose Desktop App has User access to one of your Hosts, open Settings, then that Host, and under Web App access choose Approve a passkey recovery."
     )}
     <p class="code mono" aria-label="Recovery code ${started.code.split("").join(" ")}">
       ${spacedCode(started.code)}
@@ -80,13 +80,13 @@ const recoveryInner = (login: string | null, recovery: Recovery, clock: Clock): 
     Approved: ({ reason }) =>
       html`${title(
         "Approved. Add your new passkey",
-        "A desktop app approved this recovery. Adding the passkey removes every old one and signs out every browser, this one too."
+        "A Desktop App approved this recovery. Adding the passkey removes every old one and signs out every browser, this one too."
       )}
       ${actions(button("recover-add", "Add the new passkey"), refusal(reason))}`,
     Adding: () =>
       html`${title(
         "Approved. Add your new passkey",
-        "A desktop app approved this recovery. Adding the passkey removes every old one and signs out every browser, this one too."
+        "A Desktop App approved this recovery. Adding the passkey removes every old one and signs out every browser, this one too."
       )}
       ${actions(busy("Waiting for your passkey…"))}`,
     Expired: () =>
@@ -103,7 +103,7 @@ const recoveryInner = (login: string | null, recovery: Recovery, clock: Clock): 
     Unavailable: () =>
       html`${title(
         "No host can approve a recovery",
-        "Only a desktop app with user access on a host bound to this account can approve a new passkey, and no host is bound now. Your hosts still open in the Desktop App and the Mobile App."
+        "Only a Desktop App with User access on a Host bound to this account can approve a new passkey, and no Host is bound now. Your Hosts still open in the Desktop App and the Mobile App."
       )}
       ${actions(SETTINGS_LINK)}`,
     Limited: () =>
@@ -136,7 +136,7 @@ const details = (found: BindDetails, clock: Clock) =>
       <span class="subtle">Host</span><span class="strong">${found.name}</span>
     </div>
     <div class="field">
-      <span class="subtle">Asked by</span><span>${found.deviceName ?? "A desktop app"}</span>
+      <span class="subtle">Asked by</span><span>${found.deviceName ?? "A Desktop App"}</span>
     </div>
     <div class="field">
       <span class="subtle">Signed in</span><span>${dayOf(found.signedInAt, clock)}</span>
@@ -159,7 +159,7 @@ const BIND_TITLE = "Approve binding a host";
 const asking = (login: string | null, found: BindDetails, clock: Clock, inner: Markup) =>
   html`${title(
     BIND_TITLE,
-    `A desktop app asked to open ${found.name} in the Web App for ${login === null ? "this account" : `@${login}`}. Approve only if you just turned on Web App access there.`
+    `A Desktop App asked to open ${found.name} in the Web App for ${login === null ? "this account" : `@${login}`}. Approve only if you just turned on Web App access there.`
   )}
   ${details(found, clock)} ${inner}`;
 

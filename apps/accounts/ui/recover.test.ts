@@ -93,7 +93,7 @@ describe("passkey recovery", () => {
     expect(screen()).toContain("for @rvale");
   });
 
-  test("the code waits for a desktop app, and once approved the new passkey replaces every old one", async () => {
+  test("the code waits for a Desktop App, and once approved the new passkey replaces every old one", async () => {
     const { api, controller, screen, started, tick, settle, recovery } = recovering("full");
     await started();
 
@@ -199,7 +199,7 @@ describe("passkey recovery", () => {
     const unbound = recovering("unbound");
     await unbound.started();
     expect(unbound.recovery()).toEqual(Recovery.Unavailable());
-    expect(unbound.screen()).toContain("no host is bound now");
+    expect(unbound.screen()).toContain("no Host is bound now");
 
     const busy = recovering();
 

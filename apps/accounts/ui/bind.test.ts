@@ -63,7 +63,7 @@ describe("approving a host's binding", () => {
     const { controller, screen } = binding();
     await controller.start();
 
-    expect(screen()).toContain("A desktop app asked to open Mac mini in the Web App for @rvale");
+    expect(screen()).toContain("A Desktop App asked to open Mac mini in the Web App for @rvale");
     expect(screen()).toContain("Polaris on Rowan&#39;s MacBook Pro");
     expect(screen()).toContain("relay.polaris.lux.dev");
     expect(screen()).toContain("Approve binding Mac mini");
