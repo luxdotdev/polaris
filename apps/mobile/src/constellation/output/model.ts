@@ -338,10 +338,14 @@ export const reveal = (
 export const rowIndexOf = (rows: ReadonlyArray<OutputRow>, taskId: string): number =>
   rows.findIndex((r) => r.kind === "task" && r.id === taskId);
 
-/** A worker's open question to the user and the Agent Session it is answered in. */
+/** A worker's open question to the user: what answers it, and the Worker's own session. */
 export interface Ask {
   readonly text: string;
+  readonly attemptId: string;
+  readonly questionId: string;
   readonly sessionId: string;
+  /** The Host the Worker runs on, which need not be the graph's. */
+  readonly hostId: string;
 }
 
 export const askOf = (source: ConstellationSource, taskId: string): Ask | null => {
@@ -354,7 +358,15 @@ export const askOf = (source: ConstellationSource, taskId: string): Ask | null =
     (q) => q.attemptId === attempt.id && waitsOnUser(q)
   );
 
-  return open === undefined ? null : { text: open.question.text, sessionId: attempt.sessionId };
+  return open === undefined
+    ? null
+    : {
+        text: open.question.text,
+        attemptId: attempt.id,
+        questionId: open.question.id,
+        sessionId: attempt.sessionId,
+        hostId: attempt.hostId,
+      };
 };
 
 /**
@@ -363,6 +375,21 @@ export const askOf = (source: ConstellationSource, taskId: string): Ask | null =
  */
 export const verdictShown = (row: TaskRow, open: boolean, delivery: Delivery | null): boolean =>
   delivery !== null || (open && row.handed !== null);
+
+/** Undelivered verdicts no visible row carries: a replacement claim or a fold would hide them. */
+export const strayOf = <T extends { readonly delivery: Delivery }>(
+  undelivered: ReadonlyArray<T>,
+  rows: ReadonlyArray<OutputRow>,
+  deliveryOf: (row: TaskRow) => Delivery | null
+): ReadonlyArray<T> => {
+  if (undelivered.length === 0) return undelivered;
+
+  const shown = new Set(
+    rows.flatMap((r) => (r.kind === "task" ? [deliveryOf(r)?.key ?? null] : []))
+  );
+
+  return undelivered.filter((s) => !shown.has(s.delivery.key));
+};
 
 export const rowKey = (row: OutputRow): string =>
   `${row.kind}:${row.kind === "group" ? row.name : row.id}`;

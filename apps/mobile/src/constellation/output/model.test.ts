@@ -129,16 +129,15 @@ describe("a narrow row's checks mark", () => {
   });
 });
 
-const withQuestion = (attemptId: string, text: string) =>
-  paperConstellation(NOW, false, false, {
-    openQuestions: [
-      new OpenQuestion({
-        attemptId: AttemptId.make(attemptId),
-        question: new ConstellationQuestion({ id: "q1", to: "user", text, blocking: true }),
-        askedAt: new Date(NOW).toISOString(),
-      }),
-    ],
+const question = (attemptId: string, text: string) =>
+  new OpenQuestion({
+    attemptId: AttemptId.make(attemptId),
+    question: new ConstellationQuestion({ id: "q1", to: "user", text, blocking: true }),
+    askedAt: new Date(NOW).toISOString(),
   });
+
+const withQuestion = (attemptId: string, text: string) =>
+  paperConstellation(NOW, false, false, { openQuestions: [question(attemptId, text)] });
 
 describe("Needs you", () => {
   test("a jump into a folded group unfolds it, so the target has a row to scroll to", () => {
@@ -157,9 +156,25 @@ describe("Needs you", () => {
     expect(view.attention).toEqual({ taskId: "A3", text: "A3 asks you" });
     expect(askOf(asked, "A3")).toEqual({
       text: "Which base should I use?",
+      attemptId: "A3-a1",
+      questionId: "q1",
       sessionId: "A3-worker",
+      hostId: "mac-studio",
     });
     expect(askOf(asked, "C3")).toBeNull();
+  });
+
+  test("a remote Worker's question opens its session on the Worker's own Host, not the graph's", () => {
+    const asked = paperConstellation(NOW, false, false, {
+      openQuestions: [question("A3-a1", "Which base should I use?")],
+      workerHosts: { A3: "linux-box" },
+    });
+
+    expect(String(asked.constellation.hostId)).toBe("mac-studio");
+
+    const ask = askOf(asked, "A3");
+
+    expect([ask?.sessionId, ask?.hostId]).toEqual(["A3-worker", "linux-box"]);
   });
 });
 

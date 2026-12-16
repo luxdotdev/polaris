@@ -12,6 +12,8 @@ import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { HandedClaimActions } from "../claim.tsx";
 import { GroupGlyph, TaskGlyph } from "../glyphs.tsx";
 import type { Check, GroupRow, TaskRow, Tone } from "../model.ts";
+import type { AnswerQuestion } from "./answer.ts";
+import { AskBlock } from "./ask.tsx";
 import type { PaneVerdicts } from "./verdicts.ts";
 import {
   type Ask,
@@ -117,41 +119,6 @@ const ClaimBlock = ({
   );
 };
 
-/** A worker's question to the user, and where to answer it: its own Agent Session. */
-const AskBlock = ({
-  ask,
-  taskId,
-  here,
-  onOpenSession,
-}: {
-  readonly ask: Ask;
-  readonly taskId: string;
-  readonly here: boolean;
-  readonly onOpenSession: ((sessionId: string) => void) | null;
-}) => {
-  const styles = useStyles();
-  const { colours } = useTheme();
-
-  return (
-    <View style={styles.open}>
-      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.summary}>
-        <Text style={{ color: colours.needsYouText }}>Asks · </Text>
-        {ask.text}
-      </Text>
-      {here ? <Text style={styles.caption}>Answer it in this session's thread.</Text> : null}
-      {!here && onOpenSession !== null ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => onOpenSession(ask.sessionId)}
-          style={styles.answer}
-        >
-          <Text style={styles.answerText}>Answer in {taskId}'s session</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-};
-
 const Details = ({ details }: { readonly details: ReadonlyArray<TaskDetail> }) => {
   const styles = useStyles();
 
@@ -200,7 +167,9 @@ export interface TaskRowProps {
   readonly verdicts: PaneVerdicts | null;
   readonly ask: Ask | null;
   readonly here: boolean;
-  readonly onOpenSession: ((sessionId: string) => void) | null;
+  readonly onAnswer: AnswerQuestion | null;
+  /** Opens a session on its own Host: a Worker's may not be the graph's. */
+  readonly onOpenSession: ((hostId: string, sessionId: string) => void) | null;
 }
 
 const TaskRowView = ({
@@ -213,6 +182,7 @@ const TaskRowView = ({
   verdicts,
   ask,
   here,
+  onAnswer,
   onOpenSession,
 }: TaskRowProps) => {
   const styles = useStyles();
@@ -262,6 +232,7 @@ const TaskRowView = ({
           details={details}
           ask={ask}
           here={here}
+          onAnswer={onAnswer}
           onOpenSession={onOpenSession}
         />
       ) : null}
@@ -290,15 +261,22 @@ const Opened = ({
   details,
   ask,
   here,
+  onAnswer,
   onOpenSession,
 }: Pick<
   TaskRowProps,
-  "row" | "narrow" | "claim" | "details" | "ask" | "here" | "onOpenSession"
+  "row" | "narrow" | "claim" | "details" | "ask" | "here" | "onAnswer" | "onOpenSession"
 >) => (
   <>
     {claim === null ? null : <ClaimBlock claim={claim} row={row} narrow={narrow} />}
     {row.handed === null && ask !== null ? (
-      <AskBlock ask={ask} taskId={row.id} here={here} onOpenSession={onOpenSession} />
+      <AskBlock
+        ask={ask}
+        taskId={row.id}
+        here={here}
+        onAnswer={onAnswer}
+        onOpenSession={onOpenSession}
+      />
     ) : null}
     {claim === null && details.length > 0 ? <Details details={details} /> : null}
   </>
@@ -416,15 +394,6 @@ const useStyles = themedStyles((c) => ({
   open: { paddingLeft: 62, paddingTop: 6, paddingBottom: 4, gap: 8 },
   actions: { paddingLeft: 62, paddingTop: 2, paddingBottom: 4 },
   summary: { ...mobileType.callout, color: c.textDefault },
-  answer: {
-    alignSelf: "flex-start",
-    minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    justifyContent: "center",
-    backgroundColor: c.needsYouFill,
-  },
-  answerText: { ...mobileType.label, color: c.needsYouText },
   detail: { flexDirection: "row", gap: 12 },
   detailLabel: { ...mobileType.subhead, width: 76, color: c.textSubtle },
   detailValue: { ...mobileType.subhead, flex: 1, color: c.textDefault },
