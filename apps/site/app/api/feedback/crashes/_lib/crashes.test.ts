@@ -1,161 +1,21 @@
 import { expect, test } from "bun:test";
 import { CrashSignature, LinearIssueIdentifier } from "@polaris/feedback";
-import {
-  CRASH_ROLLING_WINDOW_DAYS,
-  type DailyCrashBucket,
-  type RollingCrashSummary,
-} from "./axiom";
-import {
-  crashCommentUuid,
-  crashIssueUuid,
-  priorityForHosts,
-  type TrackedCrashIssue,
-} from "./format";
-import type {
-  CommentCrashIssueInput,
-  CrashIssueTracker,
-  CreateCrashIssueInput,
-  EngMetadata,
-  ReopenCrashIssueInput,
-  UpdateCrashCommentInput,
-} from "./linear";
+import { CRASH_ROLLING_WINDOW_DAYS } from "./axiom";
+import { crashCommentUuid, crashIssueUuid, priorityForHosts } from "./format";
 import { MAX_ISSUES_OPENED_PER_DAY, MIN_HOSTS_TO_OPEN, syncDailyCrashes } from "./sync";
-
-const DAY = "2026-12-15";
-
-const SIG_OPEN = CrashSignature.make("11111111111111111111111111111111");
-
-const SIG_COMMENT = CrashSignature.make("22222222222222222222222222222222");
-
-const SIG_REGRESS = CrashSignature.make("33333333333333333333333333333333");
-
-const SIG_OLD = CrashSignature.make("44444444444444444444444444444444");
-
-const SIG_SINGLE_HOST = CrashSignature.make("55555555555555555555555555555555");
-
-const META: EngMetadata = {
-  teamId: "team-eng",
-  stateId: "state-triage",
-  labels: new Map([
-    ["Crash", "lbl-crash"],
-    ["Daemon", "lbl-daemon"],
-    ["Desktop", "lbl-desktop"],
-    ["Feedback", "lbl-feedback"],
-    ["Regression", "lbl-regression"],
-  ]),
-};
-
-function dayBucketOf(day: string, overrides: Partial<DailyCrashBucket> = {}): DailyCrashBucket {
-  return {
-    day,
-    crashes: 10,
-    affectedHosts: 5,
-    firstSeen: `${day}T01:00:00Z`,
-    lastSeen: `${day}T21:00:00Z`,
-    breakdowns: [
-      {
-        appVersion: "0.14.0",
-        channel: "stable",
-        processKind: "daemon",
-        tag: "crash-uncaught",
-        crashes: 10,
-        affectedHosts: 5,
-      },
-    ],
-    ...overrides,
-  };
-}
-
-function summaryOf(
-  signature: CrashSignature,
-  overrides: Partial<RollingCrashSummary> = {}
-): RollingCrashSummary {
-  const days = overrides.days ?? [dayBucketOf(DAY)];
-  const firstSeen = overrides.firstSeen ?? days[0]?.firstSeen ?? `${DAY}T01:00:00Z`;
-  const lastSeen = overrides.lastSeen ?? days[days.length - 1]?.lastSeen ?? `${DAY}T21:00:00Z`;
-  const crashes = overrides.crashes ?? days.reduce((sum, d) => sum + d.crashes, 0);
-  const affectedHosts = overrides.affectedHosts ?? 5;
-
-  const versions = overrides.versions ?? [
-    { appVersion: "0.14.0", channel: "stable", crashes, affectedHosts },
-  ];
-
-  return {
-    signature,
-    crashes,
-    affectedHosts,
-    firstSeen,
-    lastSeen,
-    versions,
-    days,
-    ...overrides,
-  };
-}
-
-function issueOf(
-  signature: CrashSignature,
-  overrides: Partial<TrackedCrashIssue> = {}
-): TrackedCrashIssue {
-  return {
-    id: crashIssueUuid(signature),
-    identifier: LinearIssueIdentifier.make("ENG-101"),
-    description: [
-      `Crash Signature: ${signature}`,
-      "Anonymous Diagnostics crash counts (no Feedback attached).",
-      "- Window: 2026-12-07..2026-12-14",
-      "- Affected Hosts: 5",
-      "- Crashes: 10",
-      "- First seen: 2026-12-14T01:00:00Z",
-      "- Last seen: 2026-12-14T21:00:00Z",
-      "- Versions: 0.14.0 (stable)",
-    ].join("\n\n"),
-    priority: 3,
-    createdAt: "2026-12-14T02:23:00Z",
-    completedAt: null,
-    canceledAt: null,
-    state: { id: "state-triage", name: "Triage", type: "triage" },
-    labels: [{ id: "lbl-crash", name: "Crash" }],
-    comments: [],
-    ...overrides,
-  };
-}
-
-function fakeTracker(
-  existing: ReadonlyMap<CrashSignature, TrackedCrashIssue> = new Map(),
-  meta: EngMetadata = META
-) {
-  const created: Array<CreateCrashIssueInput> = [];
-  const reopened: Array<ReopenCrashIssueInput> = [];
-  const commented: Array<CommentCrashIssueInput> = [];
-  const updatedComments: Array<UpdateCrashCommentInput> = [];
-
-  const tracker: CrashIssueTracker = {
-    eng: async () => meta,
-    findCanonical: async (signature) => existing.get(signature) ?? null,
-    create: async (input) => {
-      created.push(input);
-
-      return { id: input.id, identifier: LinearIssueIdentifier.make("ENG-200") };
-    },
-    reopen: async (input) => {
-      reopened.push(input);
-
-      return { id: input.id, identifier: LinearIssueIdentifier.make("ENG-101") };
-    },
-    comment: async (input) => {
-      commented.push(input);
-
-      return { id: input.id };
-    },
-    updateComment: async (input) => {
-      updatedComments.push(input);
-
-      return { id: input.id };
-    },
-  };
-
-  return { tracker, created, reopened, commented, updatedComments };
-}
+import {
+  DAY,
+  META,
+  SIG_OPEN,
+  SIG_COMMENT,
+  SIG_REGRESS,
+  SIG_OLD,
+  SIG_SINGLE_HOST,
+  dayBucketOf,
+  summaryOf,
+  issueOf,
+  fakeTracker,
+} from "./test-fixtures";
 
 test.each([
   [1, 4],
@@ -163,9 +23,9 @@ test.each([
   [4, 3],
   [5, 2],
   [24, 2],
-  [25, 1],
-  [100, 1],
-] as const)("maps %d affected Hosts to Linear priority %d", (hosts, expected) => {
+  [25, 2],
+  [100, 2],
+] as const)("maps %d established Hosts to Linear priority %d, never Urgent", (hosts, expected) => {
   expect(priorityForHosts(hosts)).toBe(expected);
 });
 
@@ -181,8 +41,20 @@ test("V-448: single installation and below-floor Hosts never open an issue; corr
           crashes: 100,
           affectedHosts: 1,
           versions: [
-            { appVersion: "0.14.0", channel: "stable", crashes: 100, affectedHosts: 1 },
-            { appVersion: "9.9.9", channel: "stable", crashes: 50, affectedHosts: 20 },
+            {
+              appVersion: "0.14.0",
+              channel: "stable",
+              crashes: 100,
+              affectedHosts: 1,
+              establishedHosts: 1,
+            },
+            {
+              appVersion: "9.9.9",
+              channel: "stable",
+              crashes: 50,
+              affectedHosts: 20,
+              establishedHosts: 20,
+            },
           ],
           days: [
             dayBucketOf("2026-12-13", {
@@ -219,8 +91,20 @@ test("V-448: single installation and below-floor Hosts never open an issue; corr
           firstSeen: "2026-12-15T02:00:00Z",
           lastSeen: "2026-12-15T22:00:00Z",
           versions: [
-            { appVersion: "0.14.0", channel: "stable", crashes: 40, affectedHosts: 24 },
-            { appVersion: "0.14.0-dev.1", channel: "nightly", crashes: 2, affectedHosts: 1 },
+            {
+              appVersion: "0.14.0",
+              channel: "stable",
+              crashes: 40,
+              affectedHosts: 24,
+              establishedHosts: 24,
+            },
+            {
+              appVersion: "0.14.0-dev.1",
+              channel: "nightly",
+              crashes: 2,
+              affectedHosts: 1,
+              establishedHosts: 1,
+            },
           ],
           days: [
             dayBucketOf(DAY, {
@@ -499,8 +383,20 @@ test("V-448 & canonical roots: reopening requires corroborated Hosts on newer pu
           crashes: 21,
           affectedHosts: 16,
           versions: [
-            { appVersion: "0.14.0", channel: "stable", crashes: 20, affectedHosts: 15 },
-            { appVersion: "0.14.1", channel: "stable", crashes: 1, affectedHosts: 1 },
+            {
+              appVersion: "0.14.0",
+              channel: "stable",
+              crashes: 20,
+              affectedHosts: 15,
+              establishedHosts: 15,
+            },
+            {
+              appVersion: "0.14.1",
+              channel: "stable",
+              crashes: 1,
+              affectedHosts: 1,
+              establishedHosts: 1,
+            },
           ],
           days: [
             dayBucketOf(DAY, {
@@ -530,7 +426,15 @@ test("V-448 & canonical roots: reopening requires corroborated Hosts on newer pu
         summaryOf(SIG_OLD, {
           crashes: 12,
           affectedHosts: 6,
-          versions: [{ appVersion: "0.14.1", channel: "stable", crashes: 12, affectedHosts: 6 }],
+          versions: [
+            {
+              appVersion: "0.14.1",
+              channel: "stable",
+              crashes: 12,
+              affectedHosts: 6,
+              establishedHosts: 6,
+            },
+          ],
           days: [
             dayBucketOf(DAY, {
               crashes: 12,
@@ -573,7 +477,15 @@ test("V-448 & canonical roots: reopening requires corroborated Hosts on newer pu
         summaryOf(SIG_REGRESS, {
           crashes: 18,
           affectedHosts: 9,
-          versions: [{ appVersion: "0.14.1", channel: "stable", crashes: 18, affectedHosts: 9 }],
+          versions: [
+            {
+              appVersion: "0.14.1",
+              channel: "stable",
+              crashes: 18,
+              affectedHosts: 9,
+              establishedHosts: 9,
+            },
+          ],
           days: [
             dayBucketOf(DAY, {
               crashes: 18,
@@ -641,6 +553,7 @@ test("reopen fails loudly when ENG Regression label is missing and never downgra
         channel: "nightly",
         crashes: 5,
         affectedHosts: 3,
+        establishedHosts: 3,
       },
     ],
     days: [

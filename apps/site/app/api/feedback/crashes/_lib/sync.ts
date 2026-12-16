@@ -29,13 +29,13 @@ import {
 } from "./format";
 import type { CrashIssueTracker, EngMetadata, ReopenCrashIssueInput } from "./linear";
 
-/** Minimum distinct Hosts (from Axiom `dcount`) on published Releases before opening an issue (V-448). */
+/** Minimum established Hosts on published Releases before opening an issue (V-448, V-459). */
 export const MIN_HOSTS_TO_OPEN = 3;
 
-/** Minimum distinct Hosts (from Axiom `dcount`) on strictly newer published Releases before reopening (V-448). */
+/** Minimum established Hosts on strictly newer published Releases before reopening (V-448, V-463). */
 export const MIN_HOSTS_TO_REOPEN = 3;
 
-/** Maximum new Crash Signature issues opened per UTC day (V-448). */
+/** Maximum issues opened or reopened per UTC day, shared by both (V-448, V-463). */
 export const MAX_ISSUES_OPENED_PER_DAY = 10;
 
 export type ReleaseCheck = (entry: {
@@ -126,15 +126,21 @@ function selectNewIssueLabels(
   return ids;
 }
 
-function maxHosts(rows: ReadonlyArray<{ readonly affectedHosts: number }>): number {
+function maxOf<K extends "affectedHosts" | "establishedHosts">(
+  rows: ReadonlyArray<Readonly<Record<K, number>>>,
+  key: K
+): number {
   let best = 0;
 
   for (const row of rows) {
-    if (row.affectedHosts > best) best = row.affectedHosts;
+    if (row[key] > best) best = row[key];
   }
 
   return best;
 }
+
+const maxHosts = (rows: ReadonlyArray<{ readonly affectedHosts: number }>) =>
+  maxOf(rows, "affectedHosts");
 
 function filterDayBucket(
   bucket: DailyCrashBucket,
@@ -233,6 +239,7 @@ function createReleaseFilter(isReleased: ReleaseCheck) {
       signature: summary.signature,
       crashes: days.reduce((sum, d) => sum + d.crashes, 0),
       affectedHosts: Math.min(summary.affectedHosts, maxHosts(versions)),
+      establishedHosts: Math.min(summary.establishedHosts, maxOf(versions, "establishedHosts")),
       firstSeen,
       lastSeen,
       versions,
@@ -242,7 +249,7 @@ function createReleaseFilter(isReleased: ReleaseCheck) {
 }
 
 async function openIssue(summary: RollingCrashSummary, ctx: SyncContext): Promise<Outcome> {
-  if (summary.affectedHosts < ctx.minHostsToOpen) return "skipped";
+  if (summary.establishedHosts < ctx.minHostsToOpen) return "skipped";
 
   if (!(await ctx.openBudget.consume(ctx.runDay, ctx.maxIssuesPerDay))) return "skipped";
 
@@ -250,7 +257,7 @@ async function openIssue(summary: RollingCrashSummary, ctx: SyncContext): Promis
     id: crashIssueUuid(summary.signature),
     teamId: ctx.meta.teamId,
     stateId: ctx.meta.stateId,
-    priority: priorityForHosts(summary.affectedHosts),
+    priority: priorityForHosts(summary.establishedHosts),
     title: formatCrashTitle(summary),
     description: formatNewIssueDescription(ctx.startDay, ctx.endDay, summary),
     labelIds: selectNewIssueLabels(ctx.meta, summary),
@@ -349,6 +356,8 @@ async function handleClosedIssue(
   summary: RollingCrashSummary,
   ctx: SyncContext
 ): Promise<Outcome> {
+  if (issue.state.type === "canceled") return "skipped";
+
   const previous = highestVersion(extractRecordedVersions(summary.signature, issue));
 
   if (!previous) return "skipped";
@@ -359,8 +368,8 @@ async function handleClosedIssue(
 
   const newerHosts =
     newer.length === summary.versions.length
-      ? summary.affectedHosts
-      : Math.min(summary.affectedHosts, maxHosts(newer));
+      ? summary.establishedHosts
+      : Math.min(summary.establishedHosts, maxOf(newer, "establishedHosts"));
 
   if (newerHosts < ctx.minHostsToReopen) return "skipped";
 
@@ -377,6 +386,8 @@ async function handleClosedIssue(
   const hasRegression = issue.labels.some(
     (label) => label.id === regressionId || label.name === "Regression"
   );
+
+  if (!(await ctx.openBudget.consume(ctx.runDay, ctx.maxIssuesPerDay))) return "skipped";
 
   const candidatePriority = priorityForHosts(newerHosts);
   const update: ReopenDraft = { id: issue.id, stateId: ctx.meta.stateId };
@@ -447,7 +458,12 @@ export async function syncDailyCrashes({
     else counts.skipped += 1;
   }
 
-  released.sort((a, b) => b.affectedHosts - a.affectedHosts || b.crashes - a.crashes);
+  released.sort(
+    (a, b) =>
+      b.establishedHosts - a.establishedHosts ||
+      b.affectedHosts - a.affectedHosts ||
+      b.crashes - a.crashes
+  );
 
   const ctx: SyncContext = {
     runDay: day,

@@ -89,8 +89,9 @@ export const reportsRoute = ({
 
     const reservation = reservationOf(report, pin.registeredAt, time, seedAllowed);
 
+    // Client installs need activity days too, or their crashes never count as established Hosts.
     const activity =
-      report.processKind === "daemon" && report.origin === "live"
+      report.origin === "live"
         ? {
             registrationDay: pin.registrationDay,
             receivedDay: new Date(time).toISOString().slice(0, 10),

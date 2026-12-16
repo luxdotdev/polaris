@@ -1,12 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { AxiomQueryConfig } from "@polaris/telemetry/query";
 import { Schema } from "effect";
 import { apiNotFound } from "../../../../../lib/api-error";
 import type { Fetcher } from "../../../telemetry/v1/_lib/http";
 import { createReleasedVersions } from "../../../telemetry/v1/_lib/releases";
 import { upstashTelemetry } from "../../../telemetry/v1/_lib/store";
 import { unavailable } from "../../v1/_lib/http";
-import { createAxiomCrashSource, previousUtcDay } from "./axiom";
+import { createAxiomCrashSource, previousUtcDay, type CrashSourceConfig } from "./axiom";
 import { linearCrashTracker } from "./linear";
 import { syncDailyCrashes, type CrashSyncResult, type DailyOpenBudget } from "./sync";
 
@@ -86,16 +85,18 @@ export function crashCronRoute(
   };
 }
 
-type AxiomConfigDraft = { -readonly [K in keyof AxiomQueryConfig]: AxiomQueryConfig[K] };
+type AxiomConfigDraft = { -readonly [K in keyof CrashSourceConfig]: CrashSourceConfig[K] };
 
-function axiomCrashConfig(env: Env, fetcher: Fetcher): AxiomQueryConfig | null {
+// Without the Reports dataset no installation can be shown established, so the cron stays off.
+function axiomCrashConfig(env: Env, fetcher: Fetcher): CrashSourceConfig | null {
   const token = env.TELEMETRY_AXIOM_QUERY_TOKEN?.trim();
+  const reportsDataset = env.TELEMETRY_AXIOM_DATASET?.trim();
 
-  if (!token) return null;
+  if (!token || !reportsDataset) return null;
   const dataset = env.TELEMETRY_AXIOM_CRASH_DATASET?.trim() || "telemetry-crashes";
   const domain = env.AXIOM_QUERY_DOMAIN?.trim();
   const orgId = env.AXIOM_ORG_ID?.trim();
-  const config: AxiomConfigDraft = { token, dataset, fetch: fetcher };
+  const config: AxiomConfigDraft = { token, dataset, reportsDataset, fetch: fetcher };
 
   if (domain) config.domain = domain;
 
