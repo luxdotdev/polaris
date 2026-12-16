@@ -6,6 +6,8 @@ import { IDBFactory } from "fake-indexeddb";
 import { FakeRelayHost } from "../bridge/fakeHost.testing.ts";
 import { createRelayBridge } from "../bridge/index.ts";
 import { RelaySocketPool } from "../bridge/hostConnection.ts";
+import { createBrowserLocalState } from "../bridge/localState.ts";
+import { FirstRunEvent, initialFirstRun, stepFirstRun } from "../ui/firstRun.ts";
 import { BrowserUnsupported, deviceStore } from "./device.ts";
 import { tabLocks } from "./relayTab.testing.ts";
 import { checkedRequest } from "./signIn.ts";
@@ -51,6 +53,7 @@ const setup = async (proofLifetime = 900_000) => {
 
   const tab = () => {
     const sessionStorage = new RendererStorage();
+    const events = new Set<() => void>();
 
     const auth = createWebAuth(() => ({
       storage: { localStorage, sessionStorage },
@@ -89,11 +92,12 @@ const setup = async (proofLifetime = 900_000) => {
       },
       listen: (listener, refresh) => {
         listeners.add(listener);
-
+        events.add(refresh);
         refreshes.add(refresh);
 
         return () => {
           listeners.delete(listener);
+          events.delete(refresh);
           refreshes.delete(refresh);
         };
       },
@@ -102,7 +106,13 @@ const setup = async (proofLifetime = 900_000) => {
       },
     }));
 
-    return { auth, sessionStorage };
+    return {
+      auth,
+      sessionStorage,
+      refresh: () => {
+        for (const event of events) event();
+      },
+    };
   };
 
   return {
@@ -132,6 +142,9 @@ const setup = async (proofLifetime = 900_000) => {
     },
     setOffline: (value: boolean) => {
       offline = value;
+    },
+    announceSignIn: () => {
+      for (const listener of listeners) listener(generation);
     },
     focus: () => {
       for (const refresh of refreshes) refresh();
@@ -414,6 +427,100 @@ test("two browser-limit retries leave only the recovered session watching offlin
     expect(expired).toEqual(["signed-out"]);
     expect(browser.localStorage.has(draft)).toBe(false);
     expect(browser.watchers()).toEqual([0, 0]);
+  } finally {
+    await browser.host.close();
+  }
+});
+
+test.each(["other-tab", "browser-limit", "passkey"])(
+  "%s keeps the active tab's drafts through transient checks and still observes sign-out",
+  async (needs) => {
+    const browser = await setup();
+    const waiting = browser.tab();
+
+    const reload = () =>
+      createBrowserLocalState({ storage: browser.localStorage, version: "test" });
+
+    const expired: string[] = [];
+    let state = initialFirstRun;
+
+    try {
+      const first = await browser.auth.open((reason) => expired.push(reason));
+
+      if ("needs" in first) throw new Error(first.needs);
+
+      if (needs === "browser-limit") browser.fillBrowsers();
+
+      if (needs === "passkey") browser.stepUp();
+
+      const result = await waiting.auth.open((reason) => {
+        state = stepFirstRun(state, FirstRunEvent.Expired({ reason }));
+      });
+
+      expect(result).toMatchObject({ needs });
+      state = stepFirstRun(state, FirstRunEvent.Opened({ result }));
+      const before = state;
+      browser.localStorage.set(draft, "unsent review");
+      reload().patchSessions({ branchPrefix: "review/" });
+      waiting.sessionStorage.set("navigation", "keep");
+
+      browser.setOffline(true);
+      waiting.refresh();
+      await Bun.sleep(0);
+      expect(browser.localStorage.get(draft)).toBe("unsent review");
+      browser.announceSignIn();
+      await Bun.sleep(0);
+      browser.setOffline(false);
+      const check = browser.deferCheck();
+      waiting.refresh();
+      check.resolve(new Response(null, { status: 503 }));
+      await Bun.sleep(0);
+      expect(state).toBe(before);
+      expect(expired).toEqual([]);
+      expect(browser.localStorage.get(draft)).toBe("unsent review");
+      expect(reload().settingsView().sessions.branchPrefix).toBe("review/");
+      expect(waiting.sessionStorage.get("navigation")).toBe("keep");
+      expect(first.hosts.hosts()).toHaveLength(1);
+
+      if (needs === "passkey") await browser.auth.signOut();
+      else {
+        if (needs === "browser-limit") browser.replace();
+        else browser.lose("session");
+        waiting.refresh();
+        await Bun.sleep(0);
+      }
+
+      expect(state._tag).toBe("SignIn");
+      expect(browser.localStorage.has(draft)).toBe(false);
+      expect(waiting.sessionStorage.size).toBe(0);
+      first.close();
+      expect(browser.watchers()).toEqual([0, 0]);
+    } finally {
+      await browser.host.close();
+    }
+  }
+);
+
+test("a missing session header during directory refresh is not a confirmed sign-out", async () => {
+  const browser = await setup();
+
+  try {
+    const session = await browser.auth.open(() => {});
+
+    if ("needs" in session) throw new Error(session.needs);
+    browser.localStorage.set(draft, "keep");
+    const check = browser.deferCheck();
+    browser.refresh();
+    check.resolve(new Response(null, { status: 204 }));
+    await Bun.sleep(0);
+    expect(browser.localStorage.get(draft)).toBe("keep");
+    expect(session.hosts.hosts()).toHaveLength(1);
+    browser.setOffline(true);
+    expect(await session.credentials.statement?.("host").catch(() => null)).toBeNull();
+    browser.setOffline(false);
+    expect(await session.credentials.statement?.("host")).toBe("proof");
+    expect(browser.localStorage.get(draft)).toBe("keep");
+    session.close();
   } finally {
     await browser.host.close();
   }
