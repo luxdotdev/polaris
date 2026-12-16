@@ -40,6 +40,7 @@ const row = (
   replyPreview: null,
   since: 0,
   stale,
+  connection: stale ? "offline" : "connected",
 });
 
 const constellationRow = (
@@ -55,6 +56,7 @@ const constellationRow = (
   navigator: null,
   since: 0,
   stale: false,
+  connection: "connected",
 });
 
 const titles = (menu: Menu) => menu.map((group) => group.map((item) => item.title));

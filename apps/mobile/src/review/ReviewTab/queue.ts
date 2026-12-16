@@ -6,6 +6,7 @@
 import type { RiskFinding, RiskSummary } from "@polaris/protocol";
 import { Match } from "effect";
 import { openCriticals as criticalsOf } from "../accept/confirmation.ts";
+import { awayLabel } from "../../home/model/away.ts";
 import { counted, grouped, shortHostName } from "../../home/model/format.ts";
 import type { SessionRow } from "../../home/model/home.ts";
 import {
@@ -158,14 +159,14 @@ const parts = (...all: ReadonlyArray<string | null>) =>
 const hostLabel = (item: QueueItem, withHost: boolean): string | null =>
   withHost ? shortHostName(item.row.hostName) : null;
 
-/** A stale row leads with its offline Host, so the label survives truncation. */
-const offline = (item: QueueItem, withHost: boolean): string | null =>
-  item.row.stale ? `${hostLabel(item, withHost) ?? "Host"} offline` : null;
+/** A stale row leads with its Host's Connection State, so the label survives truncation. */
+const away = (item: QueueItem, withHost: boolean): string | null =>
+  awayLabel(item.row.connection, withHost ? item.row.hostName : null);
 
-/** The hero's line: "Turn 24 · mac-studio · 3 files"; a stale one "mac-studio offline · Turn 24 · 3 files". */
+/** The hero's line: "Turn 24 · mac-studio · 3 files"; a stale one "mac-studio reconnecting · Turn 24 · 3 files". */
 export const heroMeta = (item: QueueItem, withHost: boolean): string =>
   parts(
-    offline(item, withHost),
+    away(item, withHost),
     turnLabel(item),
     item.row.stale ? null : hostLabel(item, withHost),
     filesLabel(item.turn)
@@ -174,7 +175,7 @@ export const heroMeta = (item: QueueItem, withHost: boolean): string =>
 /** A well's line: "Turn 3 · 2 files · lucas-rpi"; a clean one says "no findings" before the host. */
 export const wellMeta = (item: QueueItem, withHost: boolean): string =>
   parts(
-    offline(item, withHost),
+    away(item, withHost),
     turnLabel(item),
     filesLabel(item.turn),
     isClean(item) ? "no findings" : null,

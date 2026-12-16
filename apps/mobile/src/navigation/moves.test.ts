@@ -318,6 +318,7 @@ describe("opening a request from the needs you sheet", () => {
     replyPreview: null,
     since: 0,
     stale: false,
+    connection: "connected",
   };
 
   const chosen = (id: string): MenuAction => {

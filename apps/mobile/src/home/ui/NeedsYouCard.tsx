@@ -9,10 +9,10 @@ import { LongPressMenu, type Menu, type MenuAction } from "../../menus/index.ts"
 import { useHost } from "../../runtime/hosts.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { age } from "../model/format.ts";
-import { type SessionRow, whereLine } from "../model/home.ts";
+import type { SessionRow } from "../model/home.ts";
 import { type Reply, respond } from "../model/respond.ts";
 import { staleMark } from "../../review/ReviewTab/stale.ts";
-import { offlineLabel } from "./rowLook.ts";
+import { cardWhere } from "./rowLook.ts";
 import { ApprovalActions, OpenToAnswer } from "./ApprovalActions.tsx";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
@@ -51,7 +51,7 @@ export const NeedsYouPage = ({ item, now, onOpen, onReply, menu }: NeedsYouPageP
         </Text>
       </View>
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.where} numberOfLines={1}>
-        {item.stale ? `${offlineLabel(null)} · ${whereLine(item)}` : whereLine(item)}
+        {cardWhere(item)}
       </Text>
     </Pressable>
   );

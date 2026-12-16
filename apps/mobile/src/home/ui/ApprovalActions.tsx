@@ -167,7 +167,7 @@ const ReplyField = ({
       value={text}
       onChangeText={setText}
       placeholder="Reply…"
-      placeholderTextColor={colours.textFaint}
+      placeholderTextColor={colours.textSubtle}
       returnKeyType="send"
       onSubmitEditing={() => (text.trim() === "" ? onCancel() : onSend(text.trim()))}
       onBlur={() => {
