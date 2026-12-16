@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 
 const root = join(import.meta.dirname, "../../..");
 
-const config: NextConfig = {
+export const webConfig = (readCsp: () => string): NextConfig => ({
   turbopack: { root },
   outputFileTracingRoot: root,
   poweredByHeader: false,
@@ -17,13 +17,15 @@ const config: NextConfig = {
       headers: [
         {
           key: "Content-Security-Policy",
-          value: readFileSync(join(import.meta.dirname, ".csp"), "utf8"),
+          value: readCsp(),
         },
+        { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+        { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
         { key: "Referrer-Policy", value: "no-referrer" },
         { key: "X-Content-Type-Options", value: "nosniff" },
       ],
     },
   ],
-};
+});
 
-export default config;
+export default webConfig(() => readFileSync(join(import.meta.dirname, ".csp"), "utf8"));

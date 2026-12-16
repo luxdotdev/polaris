@@ -88,13 +88,32 @@ export class InitiatorWithRandomness {
   }
 
   /** One call ends the handshake: a record that is not its reply wipes it as a bad reply does. */
-  finish(reply: Uint8Array, se?: Uint8Array): RelaySession {
+  finish(reply: Uint8Array): RelaySession {
     try {
       const body = replyBody(reply, this.tag);
 
       const result = attempt("decrypt-failed", "handshake reply failed", () =>
-        this.handshake.finish(body, se)
+        this.handshake.finish(body)
       );
+
+      return sessionOf(result, this.tag, result.toResponder, result.toInitiator);
+    } finally {
+      this.handshake.dispose();
+    }
+  }
+
+  async finishWithDh(reply: Uint8Array, local: StaticDh): Promise<RelaySession> {
+    try {
+      const body = Uint8Array.from(replyBody(reply, this.tag));
+
+      const result = await this.handshake
+        .finishWithDh(body, (peer) => local.derive(peer))
+        .catch(() => {
+          throw new RelayChannelError({
+            reason: "decrypt-failed",
+            message: "handshake reply failed",
+          });
+        });
 
       return sessionOf(result, this.tag, result.toResponder, result.toInitiator);
     } finally {
@@ -141,18 +160,8 @@ export const beginWithDh = async (
     finish: async (record: Uint8Array) => {
       if (!open) throw new Error("the handshake is over");
       open = false;
-      let se: Uint8Array | undefined;
 
-      try {
-        const reply = Uint8Array.from(record);
-        const body = replyBody(reply, pending.tag);
-        se = await local.derive(body.subarray(0, 32));
-
-        return pending.finish(reply, se);
-      } finally {
-        se?.fill(0);
-        pending.dispose();
-      }
+      return pending.finishWithDh(record, local);
     },
   };
 };
