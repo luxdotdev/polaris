@@ -21,10 +21,16 @@ import { Effect, Exit, Schema } from "effect";
 import {
   type FeedbackContextView,
   type FeedbackDraft,
+  FeedbackRequestInputs,
   previewSource,
+  WIRE_FIELD_ROWS,
   whatsSent,
 } from "../../shared/feedbackContract.ts";
-import { createFeedbackSender, type FeedbackSenderDeps } from "./index.ts";
+import {
+  createFeedbackSender,
+  FeedbackAccountChangedError,
+  type FeedbackSenderDeps,
+} from "./index.ts";
 
 const STATEMENT = "aaaa.bbbb.cccc";
 
@@ -39,7 +45,7 @@ const VIEW: FeedbackContextView = {
     arch: "arm64",
     performanceClass: "high",
   },
-  account: { label: "sam@example.dev" },
+  account: { id: "acct_sam", label: "sam@example.dev" },
   diagnosticsFit: true,
 };
 
@@ -62,17 +68,23 @@ const harness = (
   const sent: Array<Sent> = [];
   let signed = 0;
   let bundlesRead = 0;
+  let accountsRead = 0;
 
   const { submit } = createFeedbackSender({
     context: () => VIEW.context,
-    account: () => ({
-      label: "sam@example.dev",
-      statement: async () => {
-        signed += 1;
+    account: () => {
+      accountsRead += 1;
 
-        return STATEMENT;
-      },
-    }),
+      return {
+        id: "acct_sam",
+        label: "sam@example.dev",
+        statement: async () => {
+          signed += 1;
+
+          return STATEMENT;
+        },
+      };
+    },
     diagnostics: () => {
       bundlesRead += 1;
 
@@ -103,6 +115,7 @@ const harness = (
     sent,
     signed: () => signed,
     bundlesRead: () => bundlesRead,
+    accountsRead: () => accountsRead,
     run: (draft: FeedbackDraft) => Effect.runPromiseExit(submit(draft)),
     error: (draft: FeedbackDraft) => Effect.runPromise(Effect.flip(submit(draft))),
     sent_: (draft: FeedbackDraft) => Effect.runPromise(submit(draft)),
@@ -113,9 +126,11 @@ const draft = (over: Partial<FeedbackDraft> = {}): FeedbackDraft => ({
   text: "Review jumps back to the top of a long diff.",
   view: "review",
   includeDiagnostics: false,
-  anonymous: false,
+  sender: { kind: "account", accountId: "acct_sam" },
   ...over,
 });
+
+const ANONYMOUS = { kind: "anonymous" } as const;
 
 const requestOf = (h: ReturnType<typeof harness>) => {
   const last = h.sent.at(-1)!;
@@ -125,24 +140,69 @@ const requestOf = (h: ReturnType<typeof harness>) => {
   return decodeFeedbackRequestJson(last.body);
 };
 
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
+const isJsonObject = Schema.is(Schema.JsonObject);
+
+/** Every leaf field of a JSON body, as dotted paths ("context.os"); arrays count as one field. */
+const wireFields = (value: Schema.Json, prefix = ""): ReadonlyArray<string> =>
+  isJsonObject(value)
+    ? Object.entries(value).flatMap(([key, child]) =>
+        wireFields(child, prefix === "" ? key : `${prefix}.${key}`)
+      )
+    : [prefix];
+
+const ROW_OF: ReadonlyMap<string, string> = new Map(Object.entries(WIRE_FIELD_ROWS));
+
+const VARIANTS = [
+  ["as the Account", draft()],
+  ["anonymously", draft({ sender: ANONYMOUS })],
+  ["with diagnostics", draft({ includeDiagnostics: true })],
+  [
+    "from a crash, with diagnostics",
+    draft({
+      includeDiagnostics: true,
+      crashSignature: CrashSignature.make("7f3ac21e0011223344556677889900aa"),
+    }),
+  ],
+] as const;
+
 describe("What's sent", () => {
-  test.each([
-    ["as the Account", draft()],
-    ["anonymously", draft({ anonymous: true })],
-    ["with diagnostics", draft({ includeDiagnostics: true })],
-    [
-      "from a crash",
-      draft({ crashSignature: CrashSignature.make("7f3ac21e0011223344556677889900aa") }),
-    ],
-  ])("%s, the dialog's rows describe the request actually sent", async (_, d) => {
-    const h = harness();
+  test.each(VARIANTS)("%s, every field on the wire has a row", async (_, d) => {
+    const h = harness(undefined, {
+      diagnostics: () => ({
+        ...BUNDLE,
+        recentCrashSignatures: [CrashSignature.make("00112233445566778899aabbccddeeff")],
+      }),
+    });
 
     expect(Exit.isSuccess(await h.run(d))).toBe(true);
-    const request = requestOf(h);
+    const posted = decodeJson(h.sent.at(-1)!.body);
+    const rows = whatsSent(requestOf(h), VIEW.account).map((r) => r.label);
 
-    expect(whatsSent(request, VIEW.account)).toEqual(
-      whatsSent(previewSource(d, VIEW), VIEW.account)
+    for (const field of wireFields(posted)) {
+      expect(ROW_OF.has(field) ? field : `no row lists ${field}`).toBe(field);
+      expect(rows).toContain(ROW_OF.get(field)!);
+    }
+  });
+
+  test.each(VARIANTS)("%s, the preview lists the rows the request gets", async (_, d) => {
+    const h = harness();
+
+    await h.run(d);
+
+    expect(whatsSent(previewSource(d, VIEW), VIEW.account).map((r) => r.label)).toEqual(
+      whatsSent(requestOf(h), VIEW.account).map((r) => r.label)
     );
+  });
+
+  test("the sent time is the one on the wire", async () => {
+    const h = harness();
+
+    await h.run(draft());
+    const row = whatsSent(requestOf(h), VIEW.account).find((r) => r.label === "sent at");
+
+    expect(row?.value).toBe("2026-12-15T10:00:00.000Z");
   });
 });
 
@@ -158,7 +218,7 @@ describe("identity", () => {
   test("anonymous sends no Account identity and never asks for a statement", async () => {
     const h = harness();
 
-    await h.run(draft({ anonymous: true, includeDiagnostics: true }));
+    await h.run(draft({ sender: ANONYMOUS, includeDiagnostics: true }));
 
     expect(requestOf(h).sender).toEqual({ kind: "anonymous" });
     expect(h.signed()).toBe(0);
@@ -167,6 +227,29 @@ describe("identity", () => {
       expect(s.body).not.toContain(STATEMENT);
       expect(Object.keys(s.headers)).not.toContain("feedback-statement");
     }
+  });
+
+  test("anonymous never reads the signed-in Account", async () => {
+    const h = harness();
+
+    await h.run(draft({ sender: ANONYMOUS }));
+
+    expect(h.accountsRead()).toBe(0);
+  });
+
+  test.each([
+    [
+      "another Account signed in",
+      () => ({ id: "acct_kim", label: "kim@example.dev", statement: async () => STATEMENT }),
+    ],
+    ["signed out since", () => null],
+  ])("%s, it refuses and sends nothing", async (_, account) => {
+    const h = harness(undefined, { account });
+
+    const error = await h.error(draft({ includeDiagnostics: true }));
+
+    expect(error).toBeInstanceOf(FeedbackAccountChangedError);
+    expect(h.sent).toHaveLength(0);
   });
 
   test("signed in, it is sent as the Account", async () => {
@@ -253,13 +336,24 @@ describe("failures", () => {
     expect(error).toMatchObject({ retryAfterSeconds: 600 });
   });
 
-  test("blank text is refused before anything is sent", async () => {
+  test("blank text with diagnostics ticked is refused before anything is uploaded or signed", async () => {
     const h = harness();
 
-    const exit = await h.run(draft({ text: "   " }));
+    const exit = await h.run(draft({ text: " \n  ", includeDiagnostics: true }));
 
     expect(Exit.isFailure(exit)).toBe(true);
     expect(h.sent).toHaveLength(0);
+    expect(h.bundlesRead()).toBe(0);
+    expect(h.signed()).toBe(0);
+  });
+
+  test("the IPC boundary refuses blank text and a draft that doesn't say who it's from", () => {
+    const decode = Schema.decodeUnknownExit(FeedbackRequestInputs["feedback.send"]);
+    const { sender: _sender, ...unnamed } = draft();
+
+    expect(Exit.isFailure(decode(draft({ text: "   " })))).toBe(true);
+    expect(Exit.isFailure(decode({ ...unnamed, anonymous: false }))).toBe(true);
+    expect(Exit.isSuccess(decode(draft()))).toBe(true);
   });
 });
 

@@ -5,19 +5,31 @@
 import {
   CrashSignature,
   type FeedbackContext,
-  FEEDBACK_TEXT_MAX_LENGTH,
   type FeedbackPowPayload,
+  FEEDBACK_SCHEMA_VERSION,
+  FeedbackText,
   FeedbackView,
   formatCrashSignature,
 } from "@polaris/feedback";
 import { Match, Schema } from "effect";
 
+/** Who the dialog showed it is sent as: anonymous, or exactly the Account with this id. */
+export const FeedbackDraftSender = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("anonymous") }),
+  Schema.Struct({
+    kind: Schema.Literal("account"),
+    accountId: Schema.String.check(Schema.isMinLength(1)),
+  }),
+]);
+
+export type FeedbackDraftSender = typeof FeedbackDraftSender.Type;
+
 /** What the person chose in the dialog; main turns it into a `FeedbackRequest`. */
 export const FeedbackDraft = Schema.Struct({
-  text: Schema.String.check(Schema.isMaxLength(FEEDBACK_TEXT_MAX_LENGTH)),
+  text: FeedbackText,
   view: FeedbackView,
   includeDiagnostics: Schema.Boolean,
-  anonymous: Schema.Boolean,
+  sender: FeedbackDraftSender,
   crashSignature: Schema.optionalKey(CrashSignature),
 });
 
@@ -26,6 +38,9 @@ export type FeedbackDraft = typeof FeedbackDraft.Type;
 /** Why an over-cap diagnostics bundle is left out, in the dialog's and the toast's words. */
 export const DIAGNOSTICS_TOO_LARGE = "over 2 MB";
 
+/** The IPC error code when the signed-in Account isn't the one the dialog showed. */
+export const FEEDBACK_ACCOUNT_CHANGED = "FeedbackAccountChanged";
+
 export const FeedbackRequestInputs = {
   "feedback.context": Schema.Struct({}),
   "feedback.send": FeedbackDraft,
@@ -33,6 +48,8 @@ export const FeedbackRequestInputs = {
 
 /** The signed-in Polaris Cloud Account Feedback is sent as, by what the dialog calls it. */
 export interface FeedbackAccountView {
+  /** The Account's id; a send names it, and main refuses it if another Account is signed in. */
+  readonly id: string;
   readonly label: string;
 }
 
@@ -63,7 +80,35 @@ export type WhatsSentSource = Pick<FeedbackPowPayload, "text" | "context" | "cra
   readonly diagnostics?: unknown;
   /** Ticked, but left out: the reason the row gives. */
   readonly diagnosticsLeftOut?: string;
+  /** Set once sent; the preview says when it will be. */
+  readonly submittedAt?: string;
 };
+
+/**
+ * Every field of the wire request and the row that lists it; a field missing here is a field
+ * "What's sent" doesn't mention.
+ */
+export const WIRE_FIELD_ROWS = {
+  schemaVersion: "format",
+  text: "message",
+  "sender.kind": "account",
+  "sender.statement": "account",
+  "context.appVersion": "polaris",
+  "context.channel": "polaris",
+  "context.client": "client",
+  "context.os": "system",
+  "context.arch": "system",
+  "context.performanceClass": "system",
+  "context.view": "view",
+  crashSignature: "crash",
+  "diagnostics.bundleId": "diagnostics",
+  "diagnostics.sha256Hex": "diagnostics",
+  "diagnostics.byteLength": "diagnostics",
+  "diagnostics.recentCrashSignatures": "diagnostics",
+  submittedAt: "sent at",
+  "pow.nonce": "proof of work",
+  "pow.difficultyBits": "proof of work",
+} as const satisfies Readonly<Record<string, string>>;
 
 export interface WhatsSentRow {
   readonly label: string;
@@ -92,6 +137,9 @@ const VIEW_NAMES: Readonly<Record<FeedbackContext["view"], string>> = {
   other: "Other",
 };
 
+const clientName = (client: FeedbackContext["client"]) =>
+  client === "mobile" ? "Mobile App" : "Desktop App";
+
 const characters = (n: number) =>
   `your text, ${n.toLocaleString("en-US")} character${n === 1 ? "" : "s"}`;
 
@@ -106,6 +154,7 @@ export const whatsSent = (
   const rows: Array<WhatsSentRow> = [
     { label: "message", value: characters(payload.text.length) },
     { label: "polaris", value: `${context.appVersion} · ${channel}` },
+    { label: "client", value: clientName(context.client) },
     {
       label: "system",
       value: `${osName(context.os)} · ${context.arch} · ${context.performanceClass}`,
@@ -117,7 +166,10 @@ export const whatsSent = (
     rows.push({ label: "crash", value: formatCrashSignature(payload.crashSignature) });
 
   if (payload.diagnostics !== undefined)
-    rows.push({ label: "diagnostics", value: "recent logs and crash signatures, paths removed" });
+    rows.push({
+      label: "diagnostics",
+      value: "recent Polaris log lines and crash signatures; paths, emails and hostnames removed",
+    });
 
   if (payload.diagnosticsLeftOut !== undefined)
     rows.push({ label: "diagnostics", value: `not attached: ${payload.diagnosticsLeftOut}` });
@@ -126,6 +178,11 @@ export const whatsSent = (
     label: "account",
     value: payload.sender.kind === "account" && account !== null ? account.label : "anonymous",
   });
+  rows.push(
+    { label: "sent at", value: payload.submittedAt ?? "the time you press Send" },
+    { label: "proof of work", value: "a stamp this computer computes, no identity" },
+    { label: "format", value: `Feedback v${FEEDBACK_SCHEMA_VERSION}` }
+  );
 
   return rows;
 };
@@ -135,7 +192,9 @@ export const previewSource = (draft: FeedbackDraft, view: FeedbackContextView): 
   const preview: WhatsSentSource = {
     text: draft.text,
     context: { ...view.context, view: draft.view },
-    sender: { kind: draft.anonymous || view.account === null ? "anonymous" : "account" },
+    sender: {
+      kind: draft.sender.kind === "account" && view.account !== null ? "account" : "anonymous",
+    },
   };
 
   const { crashSignature } = draft;

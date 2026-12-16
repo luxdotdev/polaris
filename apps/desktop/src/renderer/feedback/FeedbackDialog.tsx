@@ -2,20 +2,31 @@
  * The Feedback dialog (DESIGN.md, Feedback; Paper F2): one textarea, two choices, a live
  * "What's sent" and Send. A failed send keeps the text and says why; nothing is queued.
  */
-import { Predicate } from "effect";
 import { FEEDBACK_TEXT_MAX_LENGTH } from "@polaris/feedback/constants";
 import type { FeedbackView } from "@polaris/feedback/schema";
-import { Button, DisclosureChevron, Kbd, PixelCheckIcon, showToast } from "@polaris/ui";
+import { Button, DisclosureChevron, Kbd } from "@polaris/ui";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { modKey, shortcutLabel } from "../../shared/chord.ts";
 import {
+  FEEDBACK_ACCOUNT_CHANGED,
   type FeedbackContextView,
   type FeedbackDraft,
-  type FeedbackSent,
+  type FeedbackDraftSender,
   previewSource,
   whatsSent,
 } from "../../shared/feedbackContract.ts";
 import { hasBridge, polaris } from "../features/bridge.ts";
-import { clearFeedback, setFeedbackText, useFeedback } from "./store.ts";
+import { sentToast } from "./sent.tsx";
+import {
+  setAnonymous,
+  setFeedbackText,
+  setIncludeDiagnostics,
+  feedbackStore,
+  submitFeedback,
+  useFeedback,
+} from "./store.ts";
+
+export { sentMessage } from "./sent.tsx";
 
 type Phase =
   | { readonly kind: "editing" }
@@ -28,6 +39,15 @@ const SEND_LABEL: Readonly<Record<Phase["kind"], string>> = {
   failed: "Try again",
 };
 
+/** The always-sent context and the Account, as main answers them; nothing is sent before it. */
+type ContextState =
+  | { readonly kind: "loading" }
+  | { readonly kind: "ready"; readonly view: FeedbackContextView }
+  | { readonly kind: "failed"; readonly reason: string };
+
+/** The send hint's chord on this platform ("⌘↵", "Ctrl+Enter"). */
+export const sendShortcut = () => shortcutLabel("CmdOrCtrl+Enter");
+
 const count = (n: number) => n.toLocaleString("en-US");
 
 const MONO = "font-mono text-[11px] leading-[14px] tabular";
@@ -36,11 +56,13 @@ const Choice = ({
   label,
   caption,
   checked,
+  disabled,
   onChange,
 }: {
   readonly label: string;
   readonly caption: string;
   readonly checked: boolean;
+  readonly disabled: boolean;
   readonly onChange: (on: boolean) => void;
 }) => {
   const id = useId();
@@ -52,6 +74,7 @@ const Choice = ({
         type="checkbox"
         className="mt-[2px] size-3.5 shrink-0 accent-current"
         checked={checked}
+        disabled={disabled}
         onChange={(e) => onChange(e.currentTarget.checked)}
       />
       <label htmlFor={id} className="flex min-w-0 flex-col">
@@ -97,21 +120,45 @@ const WhatsSent = ({
   );
 };
 
-const Footer = ({ phase, send, empty }: { phase: Phase; send: () => void; empty: boolean }) => (
-  <footer className="border-hairline flex min-h-12 items-center gap-3 border-t py-2 pr-2 pl-4">
-    {phase.kind === "failed" ? (
+const FooterLine = ({ phase, context }: { phase: Phase; context: ContextState }) => {
+  if (phase.kind === "failed")
+    return (
       <span role="status" className="text-caption text-text-default min-w-0 flex-1">
         Couldn't send: {phase.reason}. Your text is kept.
       </span>
-    ) : (
-      <span className={`${MONO} text-text-subtle flex-1 uppercase`}>
-        To the Polaris team · ⌘↵ sends
+    );
+
+  if (context.kind === "failed")
+    return (
+      <span role="status" className="text-caption text-text-default min-w-0 flex-1">
+        Couldn't check what's sent: {context.reason}. Close and open it again.
       </span>
-    )}
+    );
+
+  return (
+    <span className={`${MONO} text-text-subtle flex-1 uppercase`}>
+      To the Polaris team · {sendShortcut()} sends
+    </span>
+  );
+};
+
+const Footer = ({
+  phase,
+  context,
+  send,
+  ready,
+}: {
+  phase: Phase;
+  context: ContextState;
+  send: () => void;
+  ready: boolean;
+}) => (
+  <footer className="border-hairline flex min-h-12 items-center gap-3 border-t py-2 pr-2 pl-4">
+    <FooterLine phase={phase} context={context} />
     <Button
       variant="primary"
       className="h-[30px] shrink-0 rounded-full px-3.5"
-      disabled={empty || phase.kind === "sending"}
+      disabled={!ready}
       onClick={send}
     >
       {SEND_LABEL[phase.kind]}
@@ -119,44 +166,49 @@ const Footer = ({ phase, send, empty }: { phase: Phase; send: () => void; empty:
   </footer>
 );
 
-export const sentMessage = (sent: FeedbackSent): string | undefined => {
-  const lines = [
-    sent.replyTo === null ? null : `If we need more, we'll write to ${sent.replyTo}.`,
-    sent.diagnosticsMissing === null
-      ? null
-      : `Diagnostics weren't attached: ${sent.diagnosticsMissing}.`,
-  ].filter(Predicate.isNotNull);
-
-  return lines.length === 0 ? undefined : lines.join(" ");
-};
-
-const sentToast = (sent: FeedbackSent) =>
-  showToast({
-    source: "starlight",
-    icon: <PixelCheckIcon />,
-    title: "Feedback sent. Thank you.",
-    message: sentMessage(sent),
-  });
-
-const useContextView = () => {
-  const [view, setView] = useState<FeedbackContextView | null>(null);
+/** Asks main for the context again whenever `epoch` changes (an Account change refetches it). */
+const useContextView = (epoch: number): ContextState => {
+  const [answered, setAnswered] = useState<{ epoch: number; state: ContextState } | null>(null);
 
   useEffect(() => {
     let live = true;
 
     if (!hasBridge()) return;
-    void polaris()
+
+    const answer = (state: ContextState) => {
+      if (live) setAnswered({ epoch, state });
+    };
+
+    polaris()
       .request("feedback.context", {})
-      .then((result) => {
-        if (live && result.ok) setView(result.value);
-      });
+      .then(
+        (result) =>
+          answer(
+            result.ok
+              ? { kind: "ready", view: result.value }
+              : { kind: "failed", reason: result.error.message }
+          ),
+        () => answer({ kind: "failed", reason: "Polaris didn't answer" })
+      );
 
     return () => {
       live = false;
     };
-  }, []);
+  }, [epoch]);
 
-  return view;
+  return answered?.epoch === epoch ? answered.state : { kind: "loading" };
+};
+
+/** Who the draft says it is sent as: exactly the Account shown, or anonymous when there's none. */
+const senderOf = (view: FeedbackContextView, anonymous: boolean): FeedbackDraftSender =>
+  anonymous || view.account === null
+    ? { kind: "anonymous" }
+    : { kind: "account", accountId: view.account.id };
+
+const phaseOf = (sending: boolean, failure: string | null): Phase => {
+  if (sending) return { kind: "sending" };
+
+  return failure === null ? { kind: "editing" } : { kind: "failed", reason: failure };
 };
 
 export interface FeedbackDialogProps {
@@ -168,33 +220,41 @@ export interface FeedbackDialogProps {
 export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNode => {
   const text = useFeedback((s) => s.text);
   const crashSignature = useFeedback((s) => s.opening.crashSignature);
-  const context = useContextView();
-  const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
-  const [anonymous, setAnonymous] = useState(false);
-  const [phase, setPhase] = useState<Phase>({ kind: "editing" });
+  const includeDiagnostics = useFeedback((s) => s.includeDiagnostics);
+  const anonymous = useFeedback((s) => s.anonymous);
+  const sending = useFeedback((s) => s.pending !== null);
+  const failure = useFeedback((s) => s.failure);
+  const [epoch, setEpoch] = useState(0);
+  const context = useContextView(epoch);
+  const phase = phaseOf(sending, failure?.message ?? null);
   const empty = text.trim().length === 0;
+  const ready = context.kind === "ready" && !empty && !sending;
+  const contextView = context.kind === "ready" ? context.view : null;
+  const account = contextView?.account ?? null;
 
-  const chosen: FeedbackDraft = { text, view, includeDiagnostics, anonymous };
-  const draft = crashSignature === undefined ? chosen : { ...chosen, crashSignature };
+  const chosen = contextView && {
+    text,
+    view,
+    includeDiagnostics,
+    sender: senderOf(contextView, anonymous),
+  };
+
+  const draft: FeedbackDraft | null =
+    chosen === null || crashSignature === undefined ? chosen : { ...chosen, crashSignature };
 
   const send = async () => {
-    if (empty || phase.kind === "sending") return;
-    setPhase({ kind: "sending" });
-    const result = await polaris().request("feedback.send", draft);
+    if (!ready || draft === null) return;
+    await submitFeedback(draft, (d) => polaris().request("feedback.send", d), sentToast);
 
-    if (!result.ok) return setPhase({ kind: "failed", reason: result.error.message });
-    clearFeedback();
-    sentToast(result.value);
+    if (feedbackStore.getState().failure?.code === FEEDBACK_ACCOUNT_CHANGED) setEpoch((n) => n + 1);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (event.key === "Enter" && modKey(event)) {
       event.preventDefault();
       void send();
     }
   };
-
-  const account = context?.account ?? null;
 
   return (
     <div className="flex flex-col">
@@ -214,6 +274,7 @@ export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNod
           <textarea
             aria-label="Feedback"
             autoFocus
+            readOnly={sending}
             maxLength={FEEDBACK_TEXT_MAX_LENGTH}
             value={text}
             onChange={(e) => setFeedbackText(e.currentTarget.value)}
@@ -228,14 +289,17 @@ export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNod
         </div>
         <Choice
           label="Include diagnostics"
-          caption="Recent logs and crash signatures, with paths removed"
+          caption="Recent Polaris log lines and crash signatures, with paths, emails and hostnames removed"
           checked={includeDiagnostics}
+          disabled={sending}
           onChange={setIncludeDiagnostics}
         />
         {account === null ? (
-          <p className="text-caption text-text-subtle px-1">
-            Sent anonymously; sign in to get a reply
-          </p>
+          contextView !== null && (
+            <p className="text-caption text-text-subtle px-1">
+              Sent anonymously; sign in to get a reply
+            </p>
+          )
         ) : (
           <Choice
             label="Send anonymously"
@@ -245,12 +309,15 @@ export const FeedbackDialog = ({ view, onClose }: FeedbackDialogProps): ReactNod
                 : `Otherwise it's sent as ${account.label}, so we can reply`
             }
             checked={anonymous}
+            disabled={sending}
             onChange={setAnonymous}
           />
         )}
-        {context !== null && <WhatsSent rows={whatsSent(previewSource(draft, context), account)} />}
+        {contextView !== null && draft !== null && (
+          <WhatsSent rows={whatsSent(previewSource(draft, contextView), account)} />
+        )}
       </div>
-      <Footer phase={phase} send={() => void send()} empty={empty} />
+      <Footer phase={phase} context={context} send={() => void send()} ready={ready} />
     </div>
   );
 };

@@ -2,7 +2,7 @@
  * Feedback's `feedback.*` requests (ADR 0145, ENG-1674): the always-sent context and the send.
  * The Account's statement is made in main and never crosses the bridge.
  */
-import { availableParallelism, totalmem } from "node:os";
+import { availableParallelism, hostname, totalmem } from "node:os";
 import { type AccountRecord, Accounts, isPolarisCloud } from "@polaris/client/accounts";
 import {
   AppVersion,
@@ -16,11 +16,12 @@ import type { IpcError } from "../../shared/api.ts";
 import type { RequestInput } from "../../shared/contract.ts";
 import type { FeedbackContextView } from "../../shared/feedbackContract.ts";
 import { clientTelemetryBuild } from "../telemetry/consent.ts";
-import { diagnosticsBundle } from "../feedback/diagnostics.ts";
+import { diagnosticsBundle, type FeedbackDiagnosticsSource } from "../feedback/diagnostics.ts";
 import {
   bundleFits,
   createFeedbackSender,
   type FeedbackAccount,
+  type FeedbackAccountChangedError,
   feedbackOrigin,
 } from "../feedback/index.ts";
 import type { InternetFetch } from "../net.ts";
@@ -29,7 +30,7 @@ import type { RequestContext } from "./requests.ts";
 /** What Feedback reads from the request context; `relayDevice` and the saver are absent in some tests. */
 export type FeedbackIpcContext = Pick<
   RequestContext,
-  "appVersion" | "developmentBuild" | "settings" | "relayDevice" | "diagnostics"
+  "appVersion" | "developmentBuild" | "settings" | "relayDevice" | "diagnostics" | "crashPrompts"
 >;
 
 // Loaded on send: Electron's `net` isn't there in tests that build these handlers.
@@ -37,6 +38,13 @@ const internet: InternetFetch = (url, init) =>
   import("../net.ts").then((net) => net.internetFetch(url, init));
 
 const NO_LOGS = { logsDir: "", redaction: { home: null, secrets: [] } };
+
+const diagnosticsSource = (ctx: FeedbackIpcContext): FeedbackDiagnosticsSource => {
+  const base = { ...NO_LOGS, ...ctx.diagnostics, hostname: hostname() };
+  const recentSignatures = ctx.crashPrompts?.recentSignatures;
+
+  return recentSignatures === undefined ? base : { ...base, recentSignatures };
+};
 
 /** A dev build's version isn't a release one; it reports as 0.0.0 rather than failing. */
 const DEV_VERSION = AppVersion.make("0.0.0");
@@ -73,6 +81,7 @@ const accountOf = (
   record === null
     ? null
     : {
+        id: record.id,
         label: record.commitEmail || record.login,
         statement: () =>
           Effect.runPromise(
@@ -93,7 +102,7 @@ const currentAccount = Effect.gen(function* () {
 });
 
 /** The dialog's failure line, after "Couldn't send: ". */
-export const feedbackFailure = (error: FeedbackError): IpcError => ({
+export const feedbackFailure = (error: FeedbackError | FeedbackAccountChangedError): IpcError => ({
   code: error._tag,
   message:
     error instanceof FeedbackRateLimitedError
@@ -105,8 +114,9 @@ export const feedbackHandlers = (ctx: FeedbackIpcContext) => ({
   "feedback.context": () =>
     Effect.map(currentAccount, ({ record }): FeedbackContextView => ({
       context: contextOf(ctx),
-      account: record === null ? null : { label: record.commitEmail || record.login },
-      diagnosticsFit: bundleFits(diagnosticsBundle(ctx.diagnostics ?? NO_LOGS)),
+      account:
+        record === null ? null : { id: record.id, label: record.commitEmail || record.login },
+      diagnosticsFit: bundleFits(diagnosticsBundle(diagnosticsSource(ctx))),
     })),
   "feedback.send": (draft: RequestInput<"feedback.send">) =>
     Effect.gen(function* () {
@@ -115,7 +125,7 @@ export const feedbackHandlers = (ctx: FeedbackIpcContext) => ({
       const { submit } = createFeedbackSender({
         context: () => contextOf(ctx),
         account: () => accountOf(ctx, record, accounts),
-        diagnostics: () => diagnosticsBundle(ctx.diagnostics ?? NO_LOGS),
+        diagnostics: () => diagnosticsBundle(diagnosticsSource(ctx)),
         fetch: internet,
         development: ctx.developmentBuild,
         origin: feedbackOrigin(ctx.developmentBuild, process.env),

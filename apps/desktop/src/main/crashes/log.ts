@@ -4,6 +4,7 @@
  */
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { CrashSignature } from "@polaris/feedback/crashSignature";
 import { clip, CRASH_MESSAGE_MAX, CRASH_STACK_MAX } from "../../shared/crash.ts";
 
 export const CRASH_LOG = "crashes.log";
@@ -21,6 +22,8 @@ export interface CrashEntry {
   readonly stack?: string;
   readonly componentStack?: string;
   readonly externalFrames?: number;
+  /** A renderer crash's Crash Signature: a hash of Polaris's own frames, never the stack. */
+  readonly signature?: CrashSignature;
   readonly detail?: Readonly<Record<string, string | number>>;
 }
 

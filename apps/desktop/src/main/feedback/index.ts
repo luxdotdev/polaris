@@ -23,6 +23,7 @@ import {
   type FeedbackRequest,
   type FeedbackSender,
   type FeedbackSenderIdentity,
+  FeedbackText,
   FeedbackUnavailableError,
   decodeFeedbackRequest,
   FEEDBACK_MAX_DIAGNOSTICS_BYTES,
@@ -32,15 +33,24 @@ import {
 import { Effect, Option, Predicate, Schema } from "effect";
 import {
   DIAGNOSTICS_TOO_LARGE,
+  FEEDBACK_ACCOUNT_CHANGED,
   type FeedbackAccountView,
   type FeedbackDraft,
   type FeedbackSent,
 } from "../../shared/feedbackContract.ts";
 
-/** The signed-in Account: what the dialog calls it, and a fresh statement to sign with. */
+/** The signed-in Account: its id, what the dialog calls it, and a fresh statement to sign with. */
 export interface FeedbackAccount extends FeedbackAccountView {
   readonly statement: () => Promise<string>;
 }
+
+/** The dialog showed one Account and another (or none) is signed in now; nothing was sent. */
+export class FeedbackAccountChangedError extends Schema.TaggedError<FeedbackAccountChangedError>()(
+  FEEDBACK_ACCOUNT_CHANGED,
+  { message: Schema.String }
+) {}
+
+const decodeText = Schema.decodeUnknownEffect(FeedbackText);
 
 export interface FeedbackSenderDeps {
   readonly context: () => Omit<FeedbackContext, "view">;
@@ -187,10 +197,29 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
       }),
   };
 
-  /** Builds, signs and sends one draft; the payload is exactly what "What's sent" describes. */
-  const submit = (draft: FeedbackDraft): Effect.Effect<FeedbackSent, FeedbackError> =>
+  /** The Account the draft names, if it is still the one signed in; anonymous reads none. */
+  const accountFor = (draft: FeedbackDraft) =>
     Effect.gen(function* () {
-      const account = draft.anonymous ? null : deps.account();
+      if (draft.sender.kind === "anonymous") return null;
+      const account = deps.account();
+
+      if (account?.id === draft.sender.accountId) return account;
+
+      return yield* new FeedbackAccountChangedError({
+        message: "the signed-in Account changed; check who it's sent as and send again",
+      });
+    });
+
+  /** Builds, signs and sends one draft; the payload is exactly what "What's sent" describes. */
+  const submit = (
+    draft: FeedbackDraft
+  ): Effect.Effect<FeedbackSent, FeedbackError | FeedbackAccountChangedError> =>
+    Effect.gen(function* () {
+      const text = yield* decodeText(draft.text).pipe(
+        Effect.mapError(() => new FeedbackInvalidError({ message: "Write something to send" }))
+      );
+
+      const account = yield* accountFor(draft);
       const sender_ = yield* signedAs(account);
       const statement = sender_.kind === "account" ? sender_.statement : null;
       const upload = draft.includeDiagnostics ? yield* uploadDiagnostics(statement) : null;
@@ -198,7 +227,7 @@ export const createFeedbackSender = (deps: FeedbackSenderDeps) => {
 
       const base_: FeedbackPowPayload = {
         schemaVersion: FEEDBACK_SCHEMA_VERSION,
-        text: draft.text,
+        text,
         sender: sender_,
         context: { ...deps.context(), view: draft.view },
         submittedAt: now().toISOString(),

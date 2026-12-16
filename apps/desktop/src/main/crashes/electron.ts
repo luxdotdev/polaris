@@ -5,11 +5,14 @@ import type { RendererCrash } from "../../shared/crash.ts";
 import { LOCAL_HOST_KEY } from "../hosts.ts";
 import type { Settings } from "../settings.ts";
 import { clientConsent, clientTelemetryBuild, clientTelemetryEnv } from "../telemetry/consent.ts";
+import { createCrashSignatures, type CrashSignatures } from "./index.ts";
 import { createCrashPrompts, type CrashPrompts } from "./prompt.ts";
 
 export interface AppCrashPrompts extends Pick<CrashPrompts, "offer" | "optOut"> {
   /** Wraps the renderer crash sink: a crash with a Crash Signature offers the prompt. */
   readonly recording: (record: (report: RendererCrash) => void) => (report: RendererCrash) => void;
+  /** Every Crash Signature offered (this app's and its Daemons'), for Feedback's diagnostics. */
+  readonly recentSignatures: CrashSignatures["recent"];
 }
 
 export const startCrashPrompts = (settings: () => Settings, dev: boolean): AppCrashPrompts => {
@@ -28,13 +31,23 @@ export const startCrashPrompts = (settings: () => Settings, dev: boolean): AppCr
     },
   });
 
+  const signatures = createCrashSignatures(app.getPath("logs"));
+
+  const offer: CrashPrompts["offer"] = (notice) => {
+    signatures.add(notice.signature);
+
+    return prompts.offer(notice);
+  };
+
   return {
     ...prompts,
+    offer,
+    recentSignatures: signatures.recent,
     recording: (record) => (report) => {
       record(report);
 
       if (report.signature === undefined) return;
-      prompts.offer({
+      offer({
         hostKey: LOCAL_HOST_KEY,
         hostLabel: "this computer",
         process: "client",

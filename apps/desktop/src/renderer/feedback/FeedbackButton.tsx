@@ -12,17 +12,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@polaris/ui";
-import { formatChord, parseChord } from "../../shared/chord.ts";
-import { bindingOf } from "../../shared/keymap.ts";
+import { commandShortcut } from "../../shared/keymap.ts";
 import { FeedbackDialog } from "./FeedbackDialog.tsx";
 import { closeFeedback, openFeedback, useFeedback } from "./store.ts";
 
-/** The tooltip's chord, from the keymap so it follows a rebinding's default. */
-export const feedbackShortcut = () => {
-  const key = bindingOf("feedback.open")?.keys[0];
-
-  return key === undefined ? undefined : formatChord(parseChord(key));
-};
+/** The tooltip's chord on this platform, after the person's rebinding; none when unbound. */
+export const feedbackShortcut = () => commandShortcut("feedback.open") || undefined;
 
 export const FeedbackButton = ({ view }: { readonly view: FeedbackView }) => {
   const open = useFeedback((s) => s.open);
