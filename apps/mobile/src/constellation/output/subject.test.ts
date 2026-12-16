@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ConstellationId, SessionId, type SessionWorker } from "@polaris/protocol";
 import type { ConstellationListing, SessionEntry } from "../../home/feed/fold.ts";
-import { markFor, openOnHost, ownTask, outputSubject, sessionKey } from "./subject.ts";
+import { markFor, ownTask, outputSubject, sessionKey } from "./subject.ts";
 
 const listing = (fields: Partial<ConstellationListing>) =>
   // SAFETY: the subject reads only id, state, createdAt, leadSessionId and navigatorSessionId.
@@ -136,22 +136,4 @@ test("a worker mark read for the previous session is not used for the next one",
   expect(markFor(read, sessionKey("h1", "w1"))).toBe(mark);
   expect(markFor(read, sessionKey("h1", "w2"))).toBeNull();
   expect(markFor(read, sessionKey("h2", "w1"))).toBeNull();
-});
-
-describe("openOnHost", () => {
-  test("a row's open goes to the subject's Host, not another", () => {
-    const opened: Array<readonly [string, string]> = [];
-
-    const open = openOnHost("remote-host", (hostId, sessionId) => {
-      opened.push([hostId, sessionId]);
-    });
-
-    open?.("worker-session");
-
-    expect(opened).toEqual([["remote-host", "worker-session"]]);
-  });
-
-  test("no opener stays no opener", () => {
-    expect(openOnHost("remote-host", null)).toBeNull();
-  });
 });

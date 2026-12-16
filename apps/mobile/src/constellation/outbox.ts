@@ -126,6 +126,8 @@ export interface VerdictOutbox {
     taskId: string,
     claim: ClaimRef | null
   ) => Delivery | null;
+  /** Every delivery in a constellation not yet delivered, whichever claim it was for. */
+  readonly undelivered: (constellationId: string) => ReadonlyArray<Delivery>;
   readonly subscribe: (listener: () => void) => () => void;
   readonly version: () => number;
 }
@@ -212,6 +214,10 @@ export const createVerdictOutbox = (): VerdictOutbox => {
 
       return null;
     },
+    undelivered: (constellationId) =>
+      [...entries.values()].filter(
+        (d) => d.input.constellationId === constellationId && d.state !== "delivered"
+      ),
     subscribe: (listener) => {
       listeners.add(listener);
 
