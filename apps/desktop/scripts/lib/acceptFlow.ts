@@ -33,7 +33,7 @@ const startSession = async (page: Page) => {
   await page.getByRole("button", { name: "New session" }).first().click();
   await page.getByTestId("new-session").waitFor();
   await page.getByTestId("composer-input").fill(PROMPT);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
   await page.getByTestId("session-state").filter({ hasText: /^Idle/ }).waitFor({ timeout: 60_000 });
 };

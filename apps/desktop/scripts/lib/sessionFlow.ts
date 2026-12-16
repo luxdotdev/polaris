@@ -159,7 +159,7 @@ export const sessionFlow = async ({ page, repo, step, shoot, atFirstApproval }: 
   await input.fill("Remove stale review checkouts once their pull request merges");
   await shoot("new-session");
   await input.fill(FIRST_TURN);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
   step("session started from the new-session page");
   // A new session starts with Output collapsed to its rail; the first edit opens it.
@@ -282,7 +282,7 @@ export const checkNoneReady = async (page: Page, step: (m: string) => void) => {
     .count();
 
   const chip = await page.getByTestId("model-picker").textContent();
-  const sendOff = await page.getByRole("button", { name: "Send" }).isDisabled();
+  const sendOff = await page.getByRole("button", { name: "Send", exact: true }).isDisabled();
   const claude = await page.getByTestId("not-ready-claude").textContent();
   const installs = await page.getByRole("button", { name: /install|update/i }).count();
 
