@@ -2,6 +2,7 @@
  * A fake `/v1` Account Settings API for tests and the preview, with synthetic people and
  * machines only (Rowan Vale, Mac Studio, build-box, Raspberry Pi 4).
  */
+import { Option, Schema } from "effect";
 import type { Account } from "./model.ts";
 import { toBase64url } from "./webauthn.ts";
 
@@ -18,12 +19,13 @@ const ago = (now: Date, minutes: number) =>
 const at = (now: Date, month: number, day: number, hour = 10) =>
   new Date(Date.UTC(now.getUTCFullYear(), month - 1, day, hour, 0)).toISOString();
 
-/** The account the mockups show: four devices, three bound hosts, three sign-ins. */
+/** The account the mockups show: four devices, three bound hosts, four sign-ins. */
 export const fullAccount = (now: Date): Account => ({
   personId: "person-rvale",
   login: "rvale",
   name: "Rowan Vale",
   avatarUrl: null,
+  hasBoundHost: true,
   passkeys: [
     {
       passkeyId: "pk-icloud",
@@ -86,18 +88,18 @@ export const fullAccount = (now: Date): Account => ({
       current: true,
     },
     {
-      id: "si-macbook",
+      id: "si-desktop",
       kind: "desktop",
-      deviceName: "MacBook Pro",
+      deviceName: "Polaris Desktop App",
       method: "github",
       createdAt: at(now, 10, 3),
       updatedAt: ago(now, 2),
       current: false,
     },
     {
-      id: "si-iphone",
+      id: "si-mobile",
       kind: "mobile",
-      deviceName: "Rowan's iPhone",
+      deviceName: "Polaris Mobile App",
       method: "github",
       createdAt: at(now, 10, 20),
       updatedAt: ago(now, 4),
@@ -118,6 +120,7 @@ export const fullAccount = (now: Date): Account => ({
 /** A new account: signed in here only, no passkey, no host. */
 export const emptyAccount = (now: Date): Account => ({
   ...fullAccount(now),
+  hasBoundHost: false,
   passkeys: [],
   hosts: [],
   browsers: [],
@@ -127,24 +130,153 @@ export const emptyAccount = (now: Date): Account => ({
   })),
 });
 
-export type Scenario = "full" | "empty" | "failing" | "signed-out" | "loading" | "refusing";
+/** One passkey left on an Account with bound Hosts: it can't be removed. */
+export const lonePasskeyAccount = (now: Date): Account => ({
+  ...fullAccount(now),
+  passkeys: fullAccount(now).passkeys.slice(0, 1),
+});
+
+/** Every passkey gone after a Host was bound: it can't add one on its own. */
+export const lockedAccount = (now: Date): Account => ({
+  ...fullAccount(now),
+  passkeys: [],
+  browsers: [],
+});
+
+export type Scenario =
+  | "full"
+  | "empty"
+  | "lone"
+  | "locked"
+  | "long"
+  | "failing"
+  | "signed-out"
+  | "loading"
+  | "refusing";
+
+/** Another browser with a device name long enough to wrap on a phone. */
+export const longNameAccount = (now: Date): Account => ({
+  ...fullAccount(now),
+  browsers: fullAccount(now).browsers.map((browser) =>
+    browser.current
+      ? browser
+      : { ...browser, deviceName: "Firefox Developer Edition, Linux on build-box-workstation-02" }
+  ),
+});
+
+const ACCOUNTS: Partial<Record<Scenario, (now: Date) => Account>> = {
+  long: longNameAccount,
+  empty: emptyAccount,
+  lone: lonePasskeyAccount,
+  locked: lockedAccount,
+};
+
+/** WebAuthn options shaped as the server sends them; only a fake authenticator answers them. */
+export const FAKE_OPTIONS = {
+  challenge: "AAAA",
+  user: { id: "AQID", name: "rvale", displayName: "Rowan Vale" },
+  rp: { id: "auth.example", name: "Polaris" },
+  pubKeyCredParams: [],
+};
+
+const Ask = Schema.Struct({
+  continue: Schema.optionalKey(Schema.String),
+  removePasskey: Schema.optionalKey(Schema.String),
+});
+
+const readAsk = Schema.decodeUnknownOption(Schema.fromJsonString(Ask));
 
 /** A JSON error body as the Account Server sends one. */
 export const refusal = (tag: string, status: number) => Response.json({ _tag: tag }, { status });
 
-/** A fake `/v1` for one scenario, holding its account so revokes and removals show. */
-export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
-  let account = scenario === "empty" ? emptyAccount(now()) : fullAccount(now());
-  const without = (path: string, prefix: string) => decodeURIComponent(path.slice(prefix.length));
+const noContent = () => new Response(null, { status: 204 });
 
-  const mutate = (method: string, path: string): Response | undefined => {
+/**
+ * A fake `/v1` for one scenario, holding its account so revokes and removals show. Passkeys
+ * follow the README: another passkey or a removal needs an assertion first, and the last one
+ * stays once a Host was bound.
+ */
+export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
+  let account = (ACCOUNTS[scenario] ?? fullAccount)(now());
+  const without = (path: string, prefix: string) => decodeURIComponent(path.slice(prefix.length));
+  /** What the last assertion approved: one more passkey, or removing this one. */
+  let asked: typeof Ask.Type | null = null;
+  let approved: typeof Ask.Type | null = null;
+
+  const passkeyStep = (action: string, body: string): Response | undefined => {
+    if (action === "assert-options") {
+      if (account.passkeys.length === 0) return refusal("PasskeyRequired", 403);
+      asked = Option.getOrElse(readAsk(body || "{}"), () => ({}));
+
+      return Response.json(FAKE_OPTIONS);
+    }
+
+    if (action === "assert") {
+      const was = asked;
+      asked = null;
+
+      if (was === null) return refusal("InvalidRegistration", 400);
+
+      if (was.continue !== undefined)
+        return Response.json({ redirect: `https://app.example/back?from=${was.continue}` });
+      approved = was;
+
+      return Response.json({});
+    }
+
+    const mayAdd =
+      account.passkeys.length === 0
+        ? !account.hasBoundHost
+        : approved !== null && approved.removePasskey === undefined;
+
+    if (action === "register-options")
+      return mayAdd ? Response.json(FAKE_OPTIONS) : refusal("PasskeyRequired", 403);
+
+    if (action !== "register") return undefined;
+
+    if (!mayAdd) return refusal("PasskeyRequired", 403);
+    approved = null;
+
+    const passkeyId = `pk-${account.passkeys.length + 1}`;
+
+    const passkey = {
+      passkeyId,
+      name: "Safari, macOS",
+      createdAt: now().toISOString(),
+      lastUsedAt: null,
+    };
+
+    account = { ...account, passkeys: [...account.passkeys, passkey] };
+
+    return Response.json({ passkeyId });
+  };
+
+  const removePasskey = (id: string) => {
+    const allowed = approved?.removePasskey === id;
+    approved = null;
+
+    if (!allowed) return refusal("PasskeyRequired", 403);
+
+    if (!account.passkeys.some((p) => p.passkeyId === id)) return refusal("PasskeyNotFound", 404);
+
+    if (account.passkeys.length === 1 && account.hasBoundHost)
+      return refusal("LastPasskeyRequired", 403);
+    account = { ...account, passkeys: account.passkeys.filter((p) => p.passkeyId !== id) };
+
+    return noContent();
+  };
+
+  const mutate = (method: string, path: string, body: string): Response | undefined => {
     if (scenario === "refusing") return refusal("Unavailable", 503);
 
     if (method === "POST" && path === "/v1/account/sign-ins/sign-out-others") {
       account = { ...account, signIns: account.signIns.filter((s) => s.current) };
 
-      return new Response(null, { status: 204 });
+      return noContent();
     }
+
+    if (method === "POST" && path.startsWith("/v1/account/passkeys/"))
+      return passkeyStep(without(path, "/v1/account/passkeys/"), body);
 
     if (method !== "DELETE") return undefined;
 
@@ -155,11 +287,10 @@ export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
       const id = without(path, "/v1/account/sign-ins/");
       account = { ...account, signIns: account.signIns.filter((s) => s.id !== id) };
     } else if (path.startsWith("/v1/account/passkeys/")) {
-      const id = without(path, "/v1/account/passkeys/");
-      account = { ...account, passkeys: account.passkeys.filter((p) => p.passkeyId !== id) };
+      return removePasskey(without(path, "/v1/account/passkeys/"));
     } else return undefined;
 
-    return new Response(null, { status: 204 });
+    return noContent();
   };
 
   return async (request: Request): Promise<Response> => {
@@ -175,6 +306,6 @@ export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
       return Response.json(account);
     }
 
-    return mutate(request.method, path) ?? refusal("NotFound", 404);
+    return mutate(request.method, path, await request.text()) ?? refusal("NotFound", 404);
   };
 };

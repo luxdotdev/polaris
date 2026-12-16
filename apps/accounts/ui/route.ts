@@ -5,7 +5,11 @@ import { SETTINGS_PAGES, type SettingsPage } from "./view/settings.ts";
 export type Page = Data.TaggedEnum<{
   Settings: { readonly page: SettingsPage };
   Create: Record<never, never>;
-  AddPasskey: Record<never, never>;
+  /**
+   * `/account/passkey/new`: `resume` is a pending Web App sign-in's continuation, `another` that
+   * Account Settings sent the person to add a second passkey.
+   */
+  AddPasskey: { readonly resume: string | null; readonly another: boolean };
   /** `/account?continue=…`: the passkey step a Web App sign-in asks for. */
   StepUp: { readonly resume: string };
 }>;
@@ -30,13 +34,30 @@ export const pageOf = (url: URL): Page | undefined => {
 
   if (path === "/account/create") return Page.Create();
 
-  if (path === "/account/passkey/new") return Page.AddPasskey();
+  if (path === "/account/passkey/new") {
+    const resume = url.searchParams.get("continue");
+
+    return Page.AddPasskey({
+      resume: resume === "" ? null : resume,
+      another: url.searchParams.has("another"),
+    });
+  }
+
   const name = path.slice("/account/".length);
 
   return path.startsWith("/account/") && isSettingsPage(name)
     ? Page.Settings({ page: name })
     : undefined;
 };
+
+/** The passkey step of a pending Web App sign-in. */
+export const stepUpPath = (resume: string) => `/account?continue=${encodeURIComponent(resume)}`;
+
+/** Adding a first passkey, carrying a pending sign-in's continuation through enrollment. */
+export const addPasskeyPath = (resume: string | null) =>
+  resume === null
+    ? "/account/passkey/new"
+    : `/account/passkey/new?continue=${encodeURIComponent(resume)}`;
 
 /** How the page names its Account Server: "Polaris Cloud", else the issuer's host. */
 export const serverLabelOf = (origin: string) =>

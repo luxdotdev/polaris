@@ -1,6 +1,7 @@
 /**
  * Account Settings' state: what the account read gave, and each row action's step. A pure
- * reducer: a key that is Working takes no new ask, and signed out is final.
+ * reducer: a key that is Working takes no new ask, a finished action's row goes at once, and
+ * signed out is final.
  */
 import { Data, Match } from "effect";
 import type { Account } from "./model.ts";
@@ -74,6 +75,43 @@ const ask = (state: State, key: string): State => {
 const unlessWorking = (state: State, key: string, next: () => State) =>
   isWorking(stepOf(state, key)) ? state : next();
 
+/** The account without what a finished action on `key` removed, until the next read confirms it. */
+export const withoutKey = (account: Account, key: string): Account => {
+  const [kind, ...rest] = key.split(":");
+  const id = rest.join(":");
+
+  return Match.value(kind).pipe(
+    Match.when("sign-in", () => ({
+      ...account,
+      signIns: account.signIns.filter((signIn) => signIn.id !== id),
+    })),
+    Match.when("browser", () => ({
+      ...account,
+      browsers: account.browsers.filter((browser) => browser.browserId !== id),
+    })),
+    Match.when("passkey", () => ({
+      ...account,
+      passkeys: account.passkeys.filter((passkey) => passkey.passkeyId !== id),
+    })),
+    Match.when("others", () => ({
+      ...account,
+      signIns: account.signIns.filter((signIn) => signIn.current),
+    })),
+    Match.orElse(() => account)
+  );
+};
+
+const done = (state: State, key: string, notice: string): State => ({
+  ...withStep(state, key, undefined),
+  notice,
+  load: Match.valueTags(state.load, {
+    Ready: ({ account }) => Load.Ready({ account: withoutKey(account, key) }),
+    Loading: () => state.load,
+    Failed: () => state.load,
+    SignedOut: () => state.load,
+  }),
+});
+
 /** Signed out is final for this page: a read that lands late can't bring the account back. */
 const signedOut = (state: State) => Load.$is("SignedOut")(state.load);
 
@@ -88,6 +126,6 @@ export const reduce = (state: State, event: Event): State =>
     Cancel: ({ key }) => unlessWorking(state, key, () => withStep(state, key, undefined)),
     Start: ({ key }) =>
       unlessWorking(state, key, () => ({ ...withStep(state, key, Step.Working()), notice: null })),
-    Done: ({ key, notice }) => ({ ...withStep(state, key, undefined), notice }),
+    Done: ({ key, notice }) => done(state, key, notice),
     Refused: ({ key, reason }) => withStep(state, key, Step.Refused({ reason })),
   });

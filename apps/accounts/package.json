@@ -16,6 +16,7 @@
     "@better-auth/mcp": "1.7.25",
     "@better-auth/oauth-provider": "1.7.25",
     "@polaris/protocol": "workspace:*",
+    "@polaris/view-state": "workspace:*",
     "@simplewebauthn/server": "14.2.1",
     "better-auth": "1.7.25",
     "drizzle-orm": "0.45.4",

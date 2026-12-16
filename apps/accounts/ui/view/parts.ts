@@ -1,6 +1,6 @@
 /** The pieces every Account Settings page is built from: the star, cards, wells, rows, confirms. */
 import { Match } from "effect";
-import { rowControlsOf, type Row } from "../rows.ts";
+import { rowControlsOf, type RowControls, type Row } from "../rows.ts";
 import type { Step } from "../state.ts";
 import { html, Markup } from "./html.ts";
 
@@ -59,33 +59,39 @@ export const actButton = (
   key: string,
   label: string,
   variant: "outline" | "cancel" | "danger" | "text",
-  busy = false
+  busy = false,
+  name?: string
 ) =>
   html`<button
     type="button"
     class="btn ${variant}"
     data-act="${act}"
     data-key="${key}"
+    ${name === undefined || name === label ? html`` : html` aria-label="${name}"`}
     ${busy ? html` disabled aria-busy="true"` : html``}
   >
     ${label}
   </button>`;
 
-const confirmView = (
-  key: string,
-  confirm: { text: string; label: string; busy: boolean; refusal: string | null }
-) => html`<div class="confirm" role="group" aria-label="${confirm.label}">
-  <div class="confirm-body">
-    <p>${confirm.text}</p>
-    ${
-      confirm.refusal === null || confirm.refusal === confirm.text
-        ? html``
-        : html`<p class="refusal" role="alert">${confirm.refusal}</p>`
-    }
-  </div>
-  ${actButton("cancel", key, "Cancel", "cancel", confirm.busy)}
-  ${actButton("run", key, confirm.label, "danger", confirm.busy)}
-</div>`;
+const confirmView = (key: string, confirm: Extract<RowControls, { _tag: "Confirm" }>) =>
+  html`<div class="confirm" role="group" aria-label="${confirm.label}">
+    <div class="confirm-body">
+      <p>${confirm.text}</p>
+      ${
+        confirm.refusal === null || confirm.refusal === confirm.text
+          ? html``
+          : html`<p class="refusal" role="alert">${confirm.refusal}</p>`
+      }
+    </div>
+    <div class="confirm-actions">
+      ${actButton("cancel", key, "Cancel", "cancel", confirm.busy)}
+      ${
+        confirm.instead === undefined
+          ? actButton("run", key, confirm.verb, "danger", confirm.busy, confirm.label)
+          : html`<a class="btn outline" href="${confirm.instead.href}">${confirm.instead.label}</a>`
+      }
+    </div>
+  </div>`;
 
 /** A row with its name, second line and Revoke/Remove/Sign out, confirmed in place. */
 export const actionRow = (row: Row, step: Step) => {

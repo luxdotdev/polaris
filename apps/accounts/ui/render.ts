@@ -44,6 +44,6 @@ export const renderScreen = (screen: Screen) => {
       settingsView({ page, state: screen.state, clock: screen.clock, server: screen.server }),
     Create: () => createView(screen.server),
     AddPasskey: () => addPasskeyView(screen.server, loginOf(screen.state), screen.ceremony),
-    StepUp: () => stepUpView(screen.server, screen.ceremony),
+    StepUp: ({ resume }) => stepUpView(screen.server, screen.ceremony, resume),
   });
 };

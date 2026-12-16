@@ -49,6 +49,7 @@ button:disabled{cursor:default}
 .nav-item:hover:not([aria-current=page]){background:var(--hairline)}
 .nav-spacer{flex-grow:1}
 .nav-out{font-weight:400;color:var(--subtle)}
+.nav-refusal{padding:4px 11px 0}
 .panel{flex-grow:1;display:flex;justify-content:center;background:var(--panel);border-radius:18px;margin:8px 8px 8px 0;padding:0 24px 40px}
 .page{width:760px;max-width:100%;display:flex;flex-direction:column;gap:20px;padding-top:30px}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding-bottom:4px}
@@ -84,7 +85,8 @@ button:disabled{cursor:default}
 .btn:disabled{opacity:.6}
 .btn.outline:hover:not(:disabled),.btn.cancel:hover:not(:disabled){background:var(--hairline)}
 .confirm{display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;background:var(--confirm);border:1px solid var(--hairline)}
-.confirm-body{flex:1 1 0}
+.confirm-body{flex:1 1 0;min-width:0}
+.confirm-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .refusal{color:var(--danger-text);margin-top:4px}
 .notice{display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--hairline);color:var(--text)}
 .empty{padding:28px 16px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
@@ -117,7 +119,8 @@ button:disabled{cursor:default}
   .panel{margin:0 8px 8px;padding:0 12px 24px}
   .signin{flex-wrap:wrap}
   .signin .row-name{width:auto}
-  .confirm{flex-wrap:wrap}
+  .confirm{flex-direction:column;align-items:stretch}
+  .confirm-actions{justify-content:flex-end;flex-wrap:wrap}
 }
 @media (prefers-reduced-motion:no-preference){.btn,.nav-item{transition:background-color .12s ease-out}}
 `;
