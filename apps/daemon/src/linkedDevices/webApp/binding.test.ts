@@ -242,7 +242,7 @@ test("a Host that restarts with the Relay route off still expires idle browsers 
   const { build, store, requests, state } = fixture(db);
   state.relay = false;
   const iat = Math.floor(Date.now() / 1000) - 15 * 86_400;
-  store.bind({ account: first, id: crypto.randomUUID() }, iat * 1000);
+  store.bind({ account: first, id: crypto.randomUUID() }, iat * 1000, host.hostId);
 
   const claims = new WebAppStatementClaims({
     iss: first.issuer,

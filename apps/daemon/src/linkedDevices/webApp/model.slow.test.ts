@@ -37,7 +37,7 @@ const first = account("first");
 const second = account("second");
 
 const bind = (store: WebAppStore, person: WebAppAccount, now: number) =>
-  store.bind({ account: person, id: crypto.randomUUID() }, now);
+  store.bind({ account: person, id: crypto.randomUUID() }, now, "host");
 
 const noise = (key: number) => Buffer.alloc(32, key).toString("base64url");
 
@@ -70,7 +70,7 @@ test("an explicit unlink survives disabling, restarting and binding another Acco
   const browser = accepted(store.admit(first, claims(first, 1, start, start), start));
   accepted(store.admit(first, claims(first, 2, start, start), start));
   store.unlink(browser.id, start);
-  store.bind(null, start);
+  store.bind(null, start, "host");
   expect(store.pending()).toEqual([]);
   const restored = webAppStore(db);
 
@@ -139,7 +139,7 @@ test("a late sweep requires a ceremony strictly after the idle deadline, not aft
   const now = expiry + day;
   expect(store.expire(now).map((item) => item.id)).toEqual([browser.id]);
   expect(store.pending()).toEqual([]);
-  store.bind(null, now);
+  store.bind(null, now, "host");
   bind(store, first, now);
 
   for (const auth of [start, expiry])
@@ -230,7 +230,7 @@ const run = (steps: ReadonlyArray<Step>) => {
 
   const toggle = (rebind: boolean) => {
     if (rebind) person = person === first ? second : first;
-    else store.bind(null, now);
+    else store.bind(null, now, "host");
     bind(store, person, now);
     pending = [];
     previous = 0;

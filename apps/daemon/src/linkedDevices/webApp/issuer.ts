@@ -9,9 +9,9 @@ import {
   webAppHostRegistrationMessage,
 } from "@polaris/protocol";
 import { toBase64Url } from "@polaris/protocol/relay";
-import { Redacted, Schema } from "effect";
+import { Redacted, Schedule, Schema } from "effect";
 import { fromIssuer, readCapped } from "../../shares/body.ts";
-import type { Fetch } from "../../shares/jwks.ts";
+import { type Fetch, isIssuerUrl } from "../../shares/jwks.ts";
 import type { HostRelayKeys } from "../keys.ts";
 
 const encode = Schema.encodeSync(Schema.fromJsonString(WebAppHostRegistration));
@@ -21,6 +21,13 @@ const decode = Schema.decodeUnknownSync(Schema.fromJsonString(WebAppHostFeed));
 const MAX_FEED_BYTES = 128 * 1024;
 
 const WAIT_SECONDS = 60;
+
+export const valid = (issuer: string) => issuer.startsWith("https://") && isIssuerUrl(issuer);
+
+export const backoff = Schedule.min([
+  Schedule.exponential("1 second"),
+  Schedule.spaced("1 minute"),
+]);
 
 export const signRegistration = async (
   account: Pick<WebAppAccount, "issuer" | "personId">,
@@ -67,20 +74,24 @@ const auth = (endpoint: Endpoint) => `Capability ${Redacted.value(endpoint.capab
 export const updateListing = async (
   endpoint: Endpoint,
   signed: SignedWebAppHostRegistration | null,
-  signal?: AbortSignal
+  signal: AbortSignal
 ) => {
+  signal.throwIfAborted();
   const timeout = AbortSignal.timeout(10_000);
 
   const response = await endpoint.request(hostUrl(endpoint), {
     redirect: "error",
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: AbortSignal.any([signal, timeout]),
     headers: { Authorization: auth(endpoint), "Content-Type": "application/json" },
     ...(signed === null ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify(signed) }),
   });
 
   await response.body?.cancel();
 
-  if (!fromIssuer(response, endpoint.issuer) || !response.ok)
+  if (!fromIssuer(response, endpoint.issuer)) throw new Error("Unexpected account server");
+
+  // A missing or revoked binding is terminal: there is nothing this capability can update or delete.
+  if (!response.ok && response.status !== 401 && response.status !== 404)
     throw new Error("Could not update the host listing");
 };
 

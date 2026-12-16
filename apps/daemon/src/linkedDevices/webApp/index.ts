@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   decodeWebAppInit,
   type HostInfo,
@@ -14,13 +13,21 @@ import {
 import type { PushMessage, RelayAddress } from "@polaris/protocol/relay";
 import { Context, Effect, Match, Option, Queue, Redacted, Semaphore, Stream } from "effect";
 import { HostSecrets } from "../../secrets/index.ts";
-import { type Fetch, isIssuerUrl } from "../../shares/jwks.ts";
+import type { Fetch } from "../../shares/jwks.ts";
 import type { HostRelayKeys } from "../keys.ts";
 import type { Admission } from "../link.ts";
 import { Browsers, type BrowserEvents } from "./browsers.ts";
-import { type Endpoint, signRegistration, updateListing, watchIssuer } from "./issuer.ts";
+import {
+  backoff,
+  type Endpoint,
+  signRegistration,
+  updateListing,
+  valid,
+  watchIssuer,
+} from "./issuer.ts";
 import { StatementVerifier } from "./statement.ts";
-import type { Binding, WebAppStore } from "./store.ts";
+import { removals, secretKey } from "./removals.ts";
+import type { WebAppStore } from "./store.ts";
 
 interface Options extends Omit<BrowserEvents, "announce"> {
   readonly host: HostInfo;
@@ -85,17 +92,6 @@ const unreachable = () =>
     message: "Could not fetch the account server’s signing keys",
   });
 
-const valid = (issuer: string) => issuer.startsWith("https://") && isIssuerUrl(issuer);
-
-// A changed issuer or person must never pick up a capability saved for the previous binding.
-const secretKey = ({ account, id }: Binding) => {
-  const key = createHash("sha256")
-    .update(JSON.stringify([account.issuer, account.personId, id]))
-    .digest("hex");
-
-  return `web-app/${key}`;
-};
-
 interface Running {
   readonly verifier: StatementVerifier;
   readonly cancel: AbortController;
@@ -108,6 +104,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
   const secrets = yield* HostSecrets;
   const request = options.request ?? fetch;
   const lock = Semaphore.makeUnsafe(1);
+  const cleanup = yield* removals(store, request);
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((listener) => listener());
 
@@ -142,7 +139,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       })
   );
 
-  const prepare = Effect.fn("WebAppAccess.prepare")(function* (
+  const sign = Effect.fn("WebAppAccess.sign")(function* (
     account: Pick<WebAppAccount, "issuer" | "personId">
   ) {
     if (!valid(account.issuer)) return yield* invalid();
@@ -154,6 +151,17 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       try: () => signRegistration(account, host, options.relayUrl(), keys),
       catch: failed,
     });
+  });
+
+  const prepare = Effect.fn("WebAppAccess.prepare")(function* (
+    account: Pick<WebAppAccount, "issuer" | "personId">
+  ) {
+    if (!valid(account.issuer)) return yield* invalid();
+
+    if (!options.enabled()) return yield* relayOff();
+    yield* cleanup.beforePost;
+
+    return yield* sign(account);
   });
 
   const endpoint = (account: WebAppAccount, capability: Redacted.Redacted<string>): Endpoint => ({
@@ -213,33 +221,20 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
     );
 
     // Re-register on restart (including upgrades and renames) and after changing relays.
-    yield* prepare(account).pipe(
+    const registration = yield* sign(account).pipe(
       Effect.flatMap((signed) =>
         Effect.tryPromise(() => updateListing(active.endpoint, signed, active.cancel.signal))
       ),
-      Effect.ignore,
+      Effect.retry(backoff),
       Effect.forkIn(scope)
     );
+
+    const cancelRegistration = () => registration.interruptUnsafe();
+    active.cancel.signal.addEventListener("abort", cancelRegistration, { once: true });
   });
 
   const relayChanged = lock.withPermit(restore);
   yield* relayChanged;
-
-  const forget = (prior: Binding, removeListing: boolean) =>
-    Effect.gen(function* () {
-      if (removeListing && valid(prior.account.issuer)) {
-        const capability = yield* secrets
-          .get(secretKey(prior))
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-
-        if (Option.isSome(capability))
-          yield* Effect.ignore(
-            Effect.tryPromise(() => updateListing(endpoint(prior.account, capability.value), null))
-          );
-      }
-
-      yield* Effect.mapError(secrets.remove(secretKey(prior)), failed);
-    });
 
   const enable = Effect.fn("WebAppAccess.enable")(
     function* (account: WebAppAccount, capability: Redacted.Redacted<string>) {
@@ -252,10 +247,9 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       if (!options.enabled()) return yield* relayOff();
       const next = { account, id: crypto.randomUUID() };
       yield* Effect.mapError(secrets.set(secretKey(next), capability), failed);
-      const prior = binding;
 
-      const replace = yield* Effect.try({
-        try: () => store.bind(next, Date.now()),
+      const removal = yield* Effect.try({
+        try: () => store.bind(next, Date.now(), host.hostId),
         catch: failed,
       }).pipe(Effect.tapError(() => Effect.ignore(secrets.remove(secretKey(next)))));
 
@@ -272,7 +266,7 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
       options.changed();
       changed();
 
-      if (prior !== null) yield* forget(prior, replace);
+      if (removal) yield* cleanup.schedule(removal);
 
       return yield* status;
     },
@@ -283,21 +277,22 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
   const disable = lock.withPermit(
     Effect.uninterruptible(
       Effect.gen(function* () {
-        const prior = binding;
-
-        if (prior !== null) {
-          yield* Effect.try({
+        if (binding) {
+          const removal = yield* Effect.try({
             try: () => {
-              store.bind(null, Date.now());
+              const pending = store.bind(null, Date.now(), host.hostId);
               stop();
               binding = null;
               options.peersChanged();
               options.changed();
               changed();
+
+              return pending;
             },
             catch: failed,
           });
-          yield* forget(prior, true);
+
+          if (removal) yield* cleanup.schedule(removal);
         }
 
         return yield* status;
