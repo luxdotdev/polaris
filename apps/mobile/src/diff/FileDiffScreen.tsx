@@ -21,6 +21,7 @@ import { fileSeverities, highest, listedFindings } from "../review/model.ts";
 import { diffPalette } from "../review/palette.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
+import { scrollDiff } from "./anchor.ts";
 import {
   BackButton,
   Counts,
@@ -153,8 +154,7 @@ const useReflow = (
 
     was.current = { layout, pageWidth };
 
-    if (change.kind === "move")
-      pager.current?.scrollToOffset({ offset: change.offset, animated: false });
+    if (change.kind === "move") scrollDiff(pager.current, index, { offset: change.offset });
   }, [pager, layout, pageWidth, index]);
 };
 
@@ -186,7 +186,7 @@ export const FileDiffScreen = ({
   useEffect(() => {
     if (shown.current === index || files[index] === undefined) return;
     shown.current = index;
-    pager.current?.scrollToIndex({ index, animated: true });
+    scrollDiff(pager.current, index, { animated: true });
   }, [index, files]);
 
   const go = useCallback(

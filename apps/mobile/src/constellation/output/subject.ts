@@ -122,3 +122,10 @@ export const ownTask = (
       (latest, a) => (latest === null || a.startedAt >= latest.startedAt ? a : latest),
       null
     )?.taskId ?? null;
+
+/** Binds a Host to a session opener, so every open from a tab row lands on the subject's Host. */
+export const openOnHost = (
+  hostId: string,
+  open: ((hostId: string, sessionId: string) => void) | null
+): ((sessionId: string) => void) | null =>
+  open === null ? null : (sessionId) => open(hostId, sessionId);

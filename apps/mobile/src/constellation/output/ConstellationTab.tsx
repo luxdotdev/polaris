@@ -26,7 +26,7 @@ import {
   type Viewer,
 } from "./model.ts";
 import { RowView } from "./rows.tsx";
-import { ownTask, type OutputSubject } from "./subject.ts";
+import { openOnHost, ownTask, type OutputSubject } from "./subject.ts";
 import { type PaneVerdicts, usePaneVerdicts } from "./verdicts.ts";
 import type { TaskRow } from "../model.ts";
 
@@ -304,7 +304,8 @@ export const ConstellationTabView = ({
 const Live = ({
   connection,
   ...props
-}: Omit<LiveProps, "source" | "verdictsFor"> & { readonly connection: HostConnection }) => {
+}: Omit<LiveProps, "source" | "verdictsFor" | "onOpenSession"> &
+  Pick<ConstellationTabProps, "onOpenSession"> & { readonly connection: HostConnection }) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const feed = useConstellation(connection, props.subject.constellationId);
@@ -320,7 +321,16 @@ const Live = ({
       </View>
     );
 
-  return <ConstellationTabView source={feed.source} verdictsFor={verdictsFor} {...props} />;
+  const { onOpenSession, ...rest } = props;
+
+  return (
+    <ConstellationTabView
+      source={feed.source}
+      verdictsFor={verdictsFor}
+      onOpenSession={openOnHost(props.subject.hostId, onOpenSession)}
+      {...rest}
+    />
+  );
 };
 
 export interface ConstellationTabProps {
@@ -328,7 +338,8 @@ export interface ConstellationTabProps {
   readonly subject: OutputSubject;
   readonly compact: boolean;
   readonly onOpenLead: (() => void) | null;
-  readonly onOpenSession: ((sessionId: string) => void) | null;
+  /** Opens an Agent Session on its Host; the tab passes the subject's Host with every session. */
+  readonly onOpenSession: ((hostId: string, sessionId: string) => void) | null;
 }
 
 /** The thread beside it keeps Back, so every state here is content only (RV0 finding 3). */

@@ -184,7 +184,7 @@ export const OutputPane = (props: OutputPaneProps) => {
                 ? null
                 : () => props.onOpenSession(subject.hostId, subject.leadSessionId)
             }
-            onOpenSession={(sessionId) => props.onOpenSession(subject.hostId, sessionId)}
+            onOpenSession={props.onOpenSession}
           />
         ) : null}
         {shown === "changes" ? props.changes : null}

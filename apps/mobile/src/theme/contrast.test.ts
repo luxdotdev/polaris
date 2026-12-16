@@ -114,6 +114,16 @@ describe("a stale Review row (its Host offline)", () => {
 
     expect(faded).toEqual([]);
   });
+
+  test("fades only its marks: Home's rows and the Needs you card take no stale opacity either", () => {
+    const home = join(import.meta.dir, "../home/ui");
+
+    const faded = ["rows.tsx", "NeedsYouCard.tsx"].filter((file) =>
+      /stale: \{ opacity|\.stale \? styles\./.test(readFileSync(join(home, file), "utf8"))
+    );
+
+    expect(faded).toEqual([]);
+  });
 });
 
 describe("the diff's changed tokens", () => {
