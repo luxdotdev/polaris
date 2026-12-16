@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type CrashReport, sign } from "@polaris/telemetry";
+import { crashSignatureFromFrames } from "@polaris/feedback";
+import { EXTERNAL_CRASH_FRAME, type CrashReport, sign } from "@polaris/telemetry";
 import { crashesRoute } from "./crashes";
 import {
   corrupt,
@@ -75,13 +76,27 @@ function setup({ registered = true, released = true, admit = true } = {}) {
   };
 }
 
-test("an authenticated crash stack goes exclusively to the crash dataset, without the IP or envelope", async () => {
+test("an authenticated crash stack goes exclusively to the crash dataset with its Crash Signature, without the IP or envelope", async () => {
   const { post, writes } = setup();
+  const crashSignature = crashSignatureFromFrames(crash.frames);
 
+  expect(crashSignature).toMatch(/^[0-9a-f]{32}$/);
   expect((await post(request(envelope))).status).toBe(204);
   expect((await post(request(envelope))).status).toBe(204);
   expectOnlyAxiomRow(writes, "telemetry-crashes", {
     ...crash,
+    crashSignature,
+    installationId: identity.installationId,
+  });
+});
+
+test("an external-only crash stack is stored without a Crash Signature", async () => {
+  const { post, writes } = setup();
+  const externalCrash: CrashReport = { ...crash, frames: [EXTERNAL_CRASH_FRAME] };
+
+  expect((await post(request(await signCrash(externalCrash)))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-crashes", {
+    ...externalCrash,
     installationId: identity.installationId,
   });
 });
