@@ -1,7 +1,9 @@
 import { constants } from "node:fs";
-import { lstat, open, opendir, readlink, realpath } from "node:fs/promises";
+import { lstat, open, readlink, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { FsFailure } from "../fs.ts";
+import { directoryEntries } from "./directory.ts";
 import type { ZipEntry } from "./zip.ts";
 
 // Keep the metadata for progress and the central directory bounded independently of file sizes.
@@ -19,46 +21,69 @@ const safeComponent = (name: string) =>
 
 const changed = (path: string) => new FsFailure(path, "ESTALE", `Archive source changed: ${path}`);
 
-export const scanFolder = async (path: string, signal: AbortSignal) => {
+const checkDirectory = async (directory: string, expected: Pick<Entry, "dev" | "ino">) => {
+  const current = await lstat(directory);
+
+  if (
+    !current.isDirectory() ||
+    current.dev !== expected.dev ||
+    current.ino !== expected.ino ||
+    (await realpath(directory)) !== directory
+  )
+    throw changed(directory);
+};
+
+export const scanFolder = async (
+  path: string,
+  signal: AbortSignal,
+  readDirectory = directoryEntries
+) => {
   const source = await lstat(path);
 
   if (!source.isDirectory()) throw new FsFailure(path, "ENOTDIR", `not a directory: ${path}`);
   const root = await realpath(path);
   const entries: Entry[] = [];
+  let visited = 0;
   let nameBytes = 0;
+
+  const charge = (name: string) => {
+    const length = Buffer.byteLength(name);
+    nameBytes += length;
+
+    if (visited > MAX_ENTRIES || length > 65535 || nameBytes > MAX_NAMES) {
+      throw new FsFailure(path, "EFBIG", "Too many or too long paths for a folder archive");
+    }
+  };
 
   const scan = async (prefix: string, expected: Pick<Entry, "dev" | "ino">) => {
     const directory = resolve(root, prefix);
     signal.throwIfAborted();
 
-    const current = await lstat(directory);
+    await checkDirectory(directory, expected);
+    signal.throwIfAborted();
 
-    if (
-      !current.isDirectory() ||
-      current.dev !== expected.dev ||
-      current.ino !== expected.ino ||
-      (await realpath(directory)) !== directory
-    )
-      throw changed(directory);
+    for await (const child of readDirectory(directory)) {
+      // Links can skip every asynchronous stat. Give the RPC a turn to cancel anyway.
+      visited++;
 
-    for await (const child of await opendir(directory)) {
+      if (visited % 128 === 0) await setImmediate();
       signal.throwIfAborted();
 
-      if (child.isSymbolicLink()) continue;
+      const relative = prefix + child.name;
+
+      if (child.link) {
+        charge(relative);
+        continue;
+      }
 
       if (!safeComponent(child.name))
         throw new FsFailure(directory, "EINVAL", "Unsafe ZIP entry name");
-      const relative = prefix + child.name;
       const stat = await lstat(join(root, relative));
 
-      if (!stat.isFile() && !stat.isDirectory()) continue;
       const name = stat.isDirectory() ? `${relative}/` : relative;
-      const length = Buffer.byteLength(name);
-      nameBytes += length;
+      charge(name);
 
-      if (entries.length >= MAX_ENTRIES || length > 65535 || nameBytes > MAX_NAMES) {
-        throw new FsFailure(path, "EFBIG", "Too many or too long paths for a folder archive");
-      }
+      if (!stat.isFile() && !stat.isDirectory()) continue;
 
       entries.push({
         name,
@@ -77,6 +102,8 @@ export const scanFolder = async (path: string, signal: AbortSignal) => {
 
   // Breadth first: one directory open even in a deeply nested tree.
   for (const entry of entries) if (entry.name.endsWith("/")) await scan(entry.name, entry);
+
+  signal.throwIfAborted();
 
   return { root, entries };
 };
