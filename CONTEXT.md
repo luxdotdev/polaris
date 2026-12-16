@@ -362,7 +362,7 @@ _Avoid_: Reviewer (that is the Harness and Model writing Risk Findings), viewer,
 
 **Comment**:
 A note anchored to a diff line or a message in a shared Agent Session; it reaches the agent only when someone sends it as a Turn.
-_Avoid_: Review comment (that is GitHub's), feedback (that is the Turn it is sent in)
+_Avoid_: Review comment (that is GitHub's), feedback (that is a message to the Polaris team)
 
 ### Views
 
@@ -463,7 +463,7 @@ _Avoid_: Nit (as a Severity name), info
 
 **Verdict**:
 The user's thumbs-up or thumbs-down on a Risk Finding; a thumbs-down carries reason badges or free text and a scope (this change, this repo, everywhere), and Verdicts are what the reviewer learns from.
-_Avoid_: Dismissal, feedback, rating
+_Avoid_: Dismissal, feedback (that is a message to the Polaris team), rating
 
 **Risk Memory**:
 A scoped review instruction learned from Verdicts that only takes effect once the user approves it; kept either committed in the repo or privately on the Host.
@@ -572,6 +572,16 @@ _Avoid_: Adoption, popularity
 **Preference**:
 The share of active Hosts whose most-used Model on a given day, by output tokens, is that Model.
 _Avoid_: Favourite, default Model (that is a Host Setting)
+
+### Feedback
+
+**Feedback**:
+A message a person sends the Polaris team from inside Polaris, about anything: a bug, a request, praise or a dislike. The person only writes it; the Polaris team labels it. It is sent as their Account when they are signed in, unless they choose to send it anonymously. Unlike Product Telemetry, it is written by the person and can hold whatever they choose to include.
+_Avoid_: Bug report, support ticket, rating, Diagnostics (that is crash reports sent without anyone writing anything)
+
+**Crash Signature**:
+A fingerprint of a crash's stack in Polaris's own code, the same on every Host that hits the same fault; it links Diagnostics and Feedback about one crash without identifying who sent either.
+_Avoid_: Crash ID, stack hash
 
 ### Data
 
