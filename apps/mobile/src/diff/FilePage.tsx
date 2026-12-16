@@ -11,6 +11,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { FlatList, type ListRenderItem, Text, useWindowDimensions, View } from "react-native";
 import type { RefObject } from "react";
@@ -19,6 +20,7 @@ import type { DiffPalette } from "../review/palette.ts";
 import { severityColour } from "../review/severity.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { rowAnchor } from "./anchor.ts";
 import { DiffFindingCard } from "./FindingCard.tsx";
 import { gutterWidth, SplitLine, UnifiedLine } from "./lines.tsx";
 import {
@@ -56,16 +58,31 @@ export const nextHunk = (
 ): number | undefined =>
   direction === 1 ? starts.find((s) => s > top) : [...starts].reverse().find((s) => s < top);
 
-/**
- * The row at the top when the page changes width, read before the rows reflow and scrolled back to
- * on the next frame: wrapped lines change height, so the old offset would land elsewhere.
- */
-const useWidthAnchor = (
+/** Ties the page's row anchor to its list: rows first, so a restore never outlives its rows. */
+const useRowAnchor = (
   list: RefObject<FlatList<ScreenRow> | null>,
-  top: RefObject<number>,
+  rows: ReadonlyArray<ScreenRow>,
   width: number
 ) => {
+  const [anchor] = useState(() =>
+    rowAnchor(
+      {
+        scrollTo: (index) => list.current?.scrollToIndex({ index, animated: false }),
+        frame: (run) => {
+          const frame = requestAnimationFrame(run);
+
+          return () => cancelAnimationFrame(frame);
+        },
+      },
+      rows.length
+    )
+  );
+
   const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    anchor.rows(rows.length);
+  }, [anchor, rows]);
 
   useLayoutEffect(() => {
     if (!mounted.current) {
@@ -74,16 +91,14 @@ const useWidthAnchor = (
       return;
     }
 
-    const index = top.current;
+    anchor.resize();
+  }, [anchor, width]);
 
-    if (index <= 0) return;
+  useLayoutEffect(() => {
+    return anchor.dispose;
+  }, [anchor]);
 
-    const frame = requestAnimationFrame(() =>
-      list.current?.scrollToIndex({ index, animated: false })
-    );
-
-    return () => cancelAnimationFrame(frame);
-  }, [list, top, width]);
+  return anchor;
 };
 
 export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FilePage(
@@ -94,33 +109,31 @@ export const FilePage = forwardRef<FilePageHandle, FilePageProps>(function FileP
   const { colours, scheme } = useTheme();
   const { fontScale } = useWindowDimensions();
   const list = useRef<FlatList<ScreenRow>>(null);
-  const top = useRef(0);
   const rows = useMemo(() => fileRows(file.diff, findings, layout), [file, findings, layout]);
   const starts = useMemo(() => hunkStarts(rows), [rows]);
   const gutter = gutterWidth(largestNumber(file.diff)) * Math.min(fontScale, 2);
-  useWidthAnchor(list, top, width);
+  const anchor = useRowAnchor(list, rows, width);
 
   useImperativeHandle(
     ref,
     () => ({
       step: (direction) => {
-        const index = nextHunk(starts, top.current, direction);
+        const index = nextHunk(starts, anchor.top(), direction);
 
         if (index !== undefined) list.current?.scrollToIndex({ index, animated: true });
       },
     }),
-    [starts]
+    [starts, anchor]
   );
 
-  const onViewable = useRef(
+  const onViewable = useCallback(
     ({
       viewableItems,
     }: {
       viewableItems: ReadonlyArray<{ readonly index?: number | null | undefined }>;
-    }) => {
-      top.current = Math.min(...viewableItems.map((v) => v.index ?? 0), Number.MAX_SAFE_INTEGER);
-    }
-  ).current;
+    }) => anchor.seen(viewableItems.map((v) => v.index)),
+    [anchor]
+  );
 
   const render = useCallback<ListRenderItem<ScreenRow>>(
     ({ item }) => {
