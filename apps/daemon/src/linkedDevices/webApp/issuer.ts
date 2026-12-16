@@ -88,6 +88,7 @@ export const approveRecovery = async (
   cancel: AbortSignal
 ) => {
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(10_000)]);
+  const { fromIssuer, readCapped } = await import("../../shares/body.ts");
 
   const post = async (path: string, body: Record<string, string>) => {
     signal.throwIfAborted();
