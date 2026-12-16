@@ -202,7 +202,7 @@ test("stopping a background command terminates its process over an experimental 
 
   const initializes = server.requests("initialize").map((r) => r.params);
   expect(initializes.at(-1)).toMatchObject({ capabilities: { experimentalApi: true } });
-  expect(initializes[0]).toMatchObject({ capabilities: { experimentalApi: false } });
+  expect(initializes[0]).toMatchObject({ capabilities: { experimentalApi: true } });
   expect(server.requests("thread/backgroundTerminals/terminate").map((r) => r.params)).toEqual([
     { threadId: THREAD, processId: "pid-sleep" },
   ]);

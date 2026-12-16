@@ -116,6 +116,8 @@ type Entry = Start["start"][number];
 
 type Control = Exclude<SubagentInput, Start>;
 
+const daybreakOption = (on: boolean) => (on ? { daybreak: true } : {});
+
 const prepareStart = (
   context: StartContext & { readonly parentTurnId: TurnId },
   entry: Entry,
@@ -129,7 +131,10 @@ const prepareStart = (
 
   const name =
     entry.name ??
-    firstFreeName(shortName(selected.model.id), new Set([...taken, ...context.reserved]));
+    firstFreeName(
+      selected.daybreak ? "daybreak" : shortName(selected.model.id),
+      new Set([...taken, ...context.reserved])
+    );
 
   const placement =
     entry.worktree === true
@@ -147,6 +152,7 @@ const prepareStart = (
     permissionMode: selected.permissionMode,
     model: selected.model.id,
     effort: selected.effort,
+    ...daybreakOption(selected.daybreak),
     prompt: entry.prompt,
     attachments: [],
   });

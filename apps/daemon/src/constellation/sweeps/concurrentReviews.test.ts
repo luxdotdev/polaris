@@ -426,9 +426,9 @@ test("V-354 (same Loop): a pair sees its own work and nothing another running re
             worktreeId: null,
           }),
         }),
-        ...pairSession(A1, attempts.a1.worktree, "codex", "daybreak-blue"),
+        ...pairSession(A1, attempts.a1.worktree, "codex", "gpt-6-sol"),
         ...pairSession(A2, attempts.a2.worktree, "claude", "claude-mythos-5-2"),
-        ...pairSession(B1, attempts.b1.worktree, "codex", "daybreak-blue"),
+        ...pairSession(B1, attempts.b1.worktree, "codex", "gpt-6-sol"),
         ...pairSession(B2, attempts.b2.worktree, "claude", "claude-mythos-5-2"),
         ...events.slice(0, firstDispatch),
       ]);
@@ -613,9 +613,9 @@ test("V-354 (same checkout, two Constellations): concurrent paired reviews stay 
             worktreeId: null,
           }),
         }),
-        ...pairSession(A1, null, "codex", "daybreak-blue"),
+        ...pairSession(A1, null, "codex", "gpt-6-sol"),
         ...pairSession(A2, null, "claude", "claude-mythos-5-2"),
-        ...pairSession(B1, null, "codex", "daybreak-blue"),
+        ...pairSession(B1, null, "codex", "gpt-6-sol"),
         ...pairSession(B2, null, "claude", "claude-mythos-5-2"),
         ...twoConstellationsInRoot(),
       ]);

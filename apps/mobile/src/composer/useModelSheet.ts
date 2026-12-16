@@ -23,6 +23,9 @@ import { newCommandId } from "../thread/source.ts";
 import {
   changeNote,
   currentModel,
+  DaybreakChoice,
+  daybreakChoiceOf,
+  daybreakFor,
   modelLabel,
   forkCommand,
   ModelChange,
@@ -48,6 +51,8 @@ export interface ModelSheetInput {
   /** The Harness's Models, in its order; empty while loading or when it won't say. */
   readonly models: ReadonlyArray<Model>;
   readonly model: Model | null;
+  /** The shown Model is only a displayed default, so a tap on it still picks it (pins it). */
+  readonly reselect?: boolean;
   /** The chip's words: the Model's name, else its id, else "Default". */
   readonly label: string;
   readonly effort: ReasoningEffort | null;
@@ -61,7 +66,10 @@ export interface ModelSheetInput {
   readonly permissions: ReadonlyArray<PermissionOption>;
   /** Why the last change didn't go through; null when it did. */
   readonly error: string | null;
+  /** Daybreak for the session (ADR 0147): a switch on a Model that takes it. */
+  readonly daybreak: DaybreakChoice;
   readonly pickModel: (model: Model, effort: ReasoningEffort | null) => void;
+  readonly setDaybreak: (on: boolean) => void;
   readonly pickPermission: (mode: PermissionMode) => void;
   readonly forkOn: (harness: HarnessKind) => void;
 }
@@ -196,7 +204,12 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
     );
   };
 
-  const fork = (harness: HarnessKind, picked: Model | null, effort: ReasoningEffort | null) => {
+  const fork = (
+    harness: HarnessKind,
+    picked: Model | null,
+    effort: ReasoningEffort | null,
+    daybreak?: boolean
+  ) => {
     if (ctx.lastFinished === null) return;
     const sessionId = newSessionId();
 
@@ -207,6 +220,7 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
       harness,
       model: picked,
       effort,
+      daybreak,
     });
 
     void send(command).then((ok) => {
@@ -217,6 +231,17 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
         hostId: connection?.hostId ?? "",
         sessionId: String(sessionId),
       });
+    });
+  };
+
+  const pick = (picked: Model, effort: ReasoningEffort | null, wanted: boolean) => {
+    const daybreak = daybreakFor(ctx.capabilities, picked, wanted);
+
+    ModelChange.$match(change, {
+      Set: () => void send(setModelCommand(session.id, picked, effort, daybreak)),
+      Fork: () => fork(session.harness, picked, effort, daybreak),
+      Blocked: () => undefined,
+      Unchecked: () => undefined,
     });
   };
 
@@ -235,13 +260,16 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
     permission: session.permissionMode,
     permissions: permissionModesFor(ctx.capabilities, kept),
     error,
-    pickModel: (picked, effort) =>
-      ModelChange.$match(change, {
-        Set: () => void send(setModelCommand(session.id, picked, effort)),
-        Fork: () => fork(session.harness, picked, effort),
-        Blocked: () => undefined,
-        Unchecked: () => undefined,
-      }),
+    daybreak: daybreakChoiceOf({
+      harness: session.harness,
+      capabilities: ctx.capabilities,
+      model,
+      on: session.daybreak,
+    }),
+    pickModel: (picked, effort) => pick(picked, effort, session.daybreak),
+    setDaybreak: (on) => {
+      if (model !== null) pick(model, session.effort, on);
+    },
     pickPermission: (mode) => {
       if (mode !== session.permissionMode) void send(setPermissionCommand(session.id, mode));
     },

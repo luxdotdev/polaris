@@ -60,7 +60,7 @@ import { CodexSteers } from "./steers.ts";
 import { type CodexReply, CodexReplyTimer, withStats } from "./replyStats.ts";
 import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat } from "./compat.ts";
-import { daybreakSession, turnFailure } from "./daybreak.ts";
+import { checkOpen, codexPick, turnFailure, turnPick, chosenFor } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
@@ -129,9 +129,10 @@ const asyncQuestions = (item: P.ThreadItem): AgentMessage["questions"] =>
 
 export const openSession = (
   config: SessionConfig,
-  options: OpenOptions
+  original: OpenOptions
 ): Effect.Effect<HarnessSession, HarnessError, Scope.Scope> =>
   Effect.gen(function* () {
+    const options = { ...original, ...(yield* codexPick(original.model, original.daybreak)) };
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
     const clock = new ItemClock();
     const replies = new CodexReplyTimer<CodexReply>();
@@ -142,13 +143,15 @@ export const openSession = (
 
     yield* logStart(options.sessionId, `connecting to the Codex app-server (${config.codexPath})`);
     const conn = yield* config.appServer.connect;
-    const daybreak = daybreakSession(options.model);
     const startup = startupMemory(options);
+
+    const experimentalApi = true;
 
     const initialized = yield* conn.request("initialize", {
       clientInfo: { name: "polaris", title: "Polaris", version: config.clientVersion },
       capabilities: {
-        experimentalApi: daybreak.optedIn || startup.enabled,
+        // SetModel can enable Daybreak between Turns on this same connection.
+        experimentalApi,
         requestAttestation: false,
       },
     } satisfies P.ClientParams["initialize"]);
@@ -157,7 +160,7 @@ export const openSession = (
     const memory = memoryForCodexServer(startup, userAgent);
     yield* conn.notify("initialized");
 
-    yield* daybreak.check(conn);
+    yield* checkOpen(conn, options);
 
     if (config.planLimits) yield* Effect.forkScoped(readRateLimits(conn, config.planLimits));
 
@@ -253,6 +256,10 @@ export const openSession = (
     if (writable !== null) return yield* codexError(writable);
     const threadId = thread.thread.id;
     const threadModel = thread.model ?? null;
+    /** The Model and effort of the latest Turn Polaris sent; answers to async questions reuse them. */
+    let chosen = chosenFor(options, options.daybreak);
+    let checked: Chosen | null = chosen;
+
     let modelNow = threadModel ?? options.model; // What a Turn naming no Model runs on.
     yield* logStart(
       options.sessionId,
@@ -522,7 +529,12 @@ export const openSession = (
       if (activeCodexTurn === p.turn.id) activeCodexTurn = null;
 
       if (reviewTurn === p.turn.id) reviewTurn = null;
-      const failure = p.turn.error ? turnFailure(p.turn.error, modelNow) : null;
+
+      const failure = p.turn.error
+        ? turnFailure(p.turn.error, chosen.model ?? modelNow, chosen.daybreak === true)
+        : null;
+
+      if (failure?.recheckDaybreak) checked = null;
       emit(
         HarnessEvent.TurnEnded({
           turnId,
@@ -612,7 +624,8 @@ export const openSession = (
               turnId: turnFor(p.turnId),
               item: TurnItem.cases.Error.make({
                 id: `${p.turnId}:error:${++errorCount}`,
-                message: turnFailure(p.error, modelNow).message,
+                message: turnFailure(p.error, chosen.model ?? modelNow, chosen.daybreak === true)
+                  .message,
               }),
             })
           );
@@ -696,16 +709,8 @@ export const openSession = (
 
     // --- Commands ---------------------------------------------------------
 
-    /** The Model and effort of the latest Turn Polaris sent; answers to async questions reuse them. */
-    let chosen: Chosen = {
-      model: options.model,
-      effort: options.effort,
-      serviceTier: options.serviceTier ?? null,
-    };
-
     const collaboration = new Collaboration(config, threadId, thread.collaborationMode?.mode, {
       readOnly: options.readOnly,
-      strict: daybreak.optedIn,
     });
 
     /** Binds the Codex turn a request started to the Polaris Turn, and announces it. */
@@ -760,26 +765,31 @@ export const openSession = (
     const alreadyInProgress = () =>
       unsubmitted(codexError("A Turn is already in progress; steer or interrupt it"));
 
-    const startBase = { threadId, readOnly: options.readOnly };
+    const startBase = { threadId, experimentalApi, readOnly: options.readOnly };
 
     /** Starts a Turn with the Model and effort captured for it, whatever later Turns ask for. */
-    const startTurn = (turn: TurnStartInput, pick: Chosen, delivery?: TurnDelivery) =>
+    const startTurn = (turn: TurnStartInput, requested: Chosen, delivery?: TurnDelivery) =>
       Effect.gen(function* () {
         const { turnId, prompt, attachments, admitsStartupMemory } = turn;
 
         if (busy() || !starting.take(turnId)) return yield* alreadyInProgress();
-        chosen = pick;
+
+        const call = harnessCallOf(prompt, threadId);
+
+        const pick = yield* turnPick(conn, requested, checked, modelNow, call).pipe(
+          Effect.mapError(unsubmitted)
+        );
+
         // One mode for both the collaboration settings and the start policy, whatever changes meanwhile.
         const mode = permissionMode;
         const readMemory = memory.take(turnId, admitsStartupMemory);
         const model = pick.model ?? modelNow;
 
-        const cyberAccessProgram = yield* daybreak
-          .programFor(model)
+        yield* collaboration
+          .apply(mode, model, pick.effort, pick.daybreak)
           .pipe(Effect.mapError(unsubmitted));
-
-        yield* collaboration.apply(mode, model, pick.effort).pipe(Effect.mapError(unsubmitted));
-        const call = harnessCallOf(prompt, threadId);
+        chosen = pick;
+        checked = pick;
 
         // A Turn started elsewhere (the TUI) while this one was being prepared wins.
         if (call !== null)
@@ -789,7 +799,6 @@ export const openSession = (
         const req = turnStartParams(startBase, {
           input,
           permissionMode: mode,
-          cyberAccessProgram,
           pick,
         });
 
@@ -832,12 +841,7 @@ export const openSession = (
 
     const session: HarnessSession = {
       events: Stream.fromQueue(events),
-      sendTurn: (input, delivery) =>
-        startTurn(
-          input,
-          { model: input.model, effort: input.effort, serviceTier: input.serviceTier ?? null },
-          delivery
-        ),
+      sendTurn: (input, delivery) => startTurn(input, chosenFor(input, options.daybreak), delivery),
       steer: steerText,
       stopBackground: (taskIds) =>
         Effect.forEach(

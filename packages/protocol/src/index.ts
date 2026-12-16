@@ -114,6 +114,8 @@ export * from "./gitResults/index.ts";
 
 export * from "./models.ts";
 
+export * from "./daybreak.ts";
+
 export * from "./modelCatalogue.ts";
 
 export * from "./review.ts";

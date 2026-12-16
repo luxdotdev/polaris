@@ -62,9 +62,9 @@ test("a planning session plans in Codex's plan mode and asks before it edits; le
     planned("plan", "gpt-5"),
     planned("default", "gpt-5"),
   ]);
-  // The side connection opts into the experimental API; the session's own doesn't.
+  // Both the session and the settings connections take experimental fields.
   expect(server.requests("initialize").map((r) => r.params)).toMatchObject([
-    { capabilities: { experimentalApi: false } },
+    { capabilities: { experimentalApi: true } },
     { capabilities: { experimentalApi: true } },
     { capabilities: { experimentalApi: true } },
   ]);

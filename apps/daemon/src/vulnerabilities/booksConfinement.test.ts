@@ -180,7 +180,7 @@ test("heldVisibility strips a running Round's Sweeps, contributions and book cou
                 scope: "src",
                 pairs: [
                   { harness: "claude", model: "claude-mythos-5-2" },
-                  { harness: "codex", model: "gpt-daybreak-blue-latest" },
+                  { harness: "codex", model: "gpt-6-sol", daybreak: true },
                 ],
               })
             ),
@@ -284,13 +284,7 @@ test("a Subagent under a running pair inherits its parent's visibility, pairing 
             session: fixtureSession(PAIR_ONE, HOME, "claude", "claude-mythos-5-2", wtPlacement),
           }),
           DomainEvent.cases.SessionCreated.make({
-            session: fixtureSession(
-              PAIR_TWO,
-              HOME,
-              "codex",
-              "gpt-daybreak-blue-latest",
-              wtPlacement
-            ),
+            session: fixtureSession(PAIR_TWO, HOME, "codex", "gpt-6-sol", wtPlacement),
           }),
           DomainEvent.cases.SessionCreated.make({
             session: subagentSession(SUB, PAIR_ONE),
@@ -316,7 +310,7 @@ test("a Subagent under a running pair inherits its parent's visibility, pairing 
                     scope: "src",
                     pairs: [
                       { harness: "claude", model: "claude-mythos-5-2" },
-                      { harness: "codex", model: "gpt-daybreak-blue-latest" },
+                      { harness: "codex", model: "gpt-6-sol", daybreak: true },
                     ],
                   })
                 ),
@@ -340,7 +334,8 @@ test("a Subagent under a running pair inherits its parent's visibility, pairing 
                     of: TaskId.make("R1"),
                     scope: "src",
                     harness: "codex",
-                    model: "gpt-daybreak-blue-latest",
+                    model: "gpt-6-sol",
+                    daybreak: true,
                     effort: null,
                   })
                 ),

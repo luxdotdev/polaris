@@ -18,8 +18,8 @@ module polaris {
   import quota_ownership.* from "./quota-ownership"
   // SessionSetupChanged is capability-gated metadata; setup failures use Session failure,
   // outside this Turn/approval abstraction (README mapping and real preparation tests).
-  // SetModel serviceTier is Session metadata: refused during a Turn, recorded on the next Turn.
-  // It changes no lifecycle/approval semantics; Engine and Session model tests check it.
+  // SetModel serviceTier and Daybreak are Session metadata: refused during a Turn, recorded on the next Turn.
+  // Turn commands here assume a valid Model pick. Invalid replayed picks are refused before decideClient.
   // ── Parameters ────────────────────────────────────────────────────────────
 
   /**

@@ -131,7 +131,7 @@ export const NewSchedulePage = ({
   onCancel,
   now = wallClock,
 }: NewSchedulePageProps) => {
-  const start = useStartChoices(hostKey);
+  const start = useStartChoices(hostKey, null, { daybreak: false });
   const { host, hostModel } = start;
   const workspace = hostModel.workspaces.get(workspaceId);
   const key = uiKey(hostKey, `schedule:${workspaceId}`);

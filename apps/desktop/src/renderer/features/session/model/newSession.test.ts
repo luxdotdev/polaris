@@ -14,6 +14,7 @@ import {
   startCommand,
   whereLine,
 } from "./newSession.ts";
+import type { ModelChoice } from "../../harness/model/models.ts";
 
 const ID_A = SessionId.make("3F9A2C1D-0000-4000-8000-000000000000");
 
@@ -67,6 +68,27 @@ describe("new session", () => {
         prompt: "go",
       })
     );
+  });
+
+  test("StartSession carries Daybreak only when on, so a start without it encodes as before", () => {
+    const daybreakOf = (model: ModelChoice) => {
+      const command = startCommand({
+        ...input,
+        placement: { kind: "in-place" },
+        prompt: "go",
+        model,
+      });
+
+      return command !== null && "daybreak" in command ? command.daybreak : "absent";
+    };
+
+    const sol = { model: "gpt-6-sol", effort: null };
+
+    expect([
+      daybreakOf({ ...sol, daybreak: true }),
+      daybreakOf({ ...sol, daybreak: false }),
+      daybreakOf(sol),
+    ]).toEqual([true, "absent", "absent"]);
   });
 
   test("an invalid branch or an empty draft starts nothing", () => {

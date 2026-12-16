@@ -160,6 +160,8 @@ export class SweepPairing extends Schema.Class<SweepPairing>("SweepPairing")({
   /** The Harness and Model the review Task named for this pair. */
   harness: HarnessKind,
   model: ModelId,
+  /** The pair ran with Daybreak (ADR 0147); absent is off, or a pair from before it. */
+  daybreak: Schema.optionalKey(Schema.Boolean),
   /** How many pairs the review Task was running when this Sweep started. */
   pairs: Schema.Int,
   /** The pairs were given different parts of the scope, so one pair alone finding a flaw is expected. */

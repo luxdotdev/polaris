@@ -36,11 +36,17 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { modelFromSnapshot } from "../../../store/hostModel.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
+import { settingsStore } from "../../settings/store.ts";
 import { standInBridge } from "../../bridge.ts";
 import { fixtureSchedule } from "./fixtures.ts";
 import { cronNext, localZone, readingLine } from "../model/when.ts";
 
-export const SCHEDULE_SCENES = ["schedule", "schedule-empty", "schedule-offline"] as const;
+export const SCHEDULE_SCENES = [
+  "schedule",
+  "schedule-empty",
+  "schedule-offline",
+  "schedule-daybreak",
+] as const;
 
 export type ScheduleScene = (typeof SCHEDULE_SCENES)[number];
 
@@ -256,14 +262,69 @@ const readTime = (words: string, zone: string) => {
       });
 };
 
+/** `schedule-daybreak`: Codex alone, its Models as `model/list` reported them (ADR 0147). */
+const CODEX_READY: RequestOutput<"harness.availability"> = {
+  harnesses: [
+    {
+      harness: "codex",
+      status: "ready",
+      version: "0.177.1",
+      minVersion: "0.100.0",
+      signInKind: null,
+      olderThanTested: null,
+      detail: null,
+      signInArgv: ["codex", "login"],
+      permissionModes: ["supervised", "auto-edits", "auto"],
+    },
+  ],
+  checkedAt: "2026-12-15T00:00:00.000Z",
+};
+
+const codexModel = (id: string, name: string, daybreak: "available" | "unavailable") => ({
+  id,
+  name,
+  description: null,
+  efforts: ["low", "medium", "high"],
+  defaultEffort: "medium",
+  isDefault: id === "gpt-6-sol",
+  security: false,
+  gate: null,
+  daybreak,
+});
+
+const CODEX_MODELS: RequestOutput<"harness.models"> = {
+  harness: "codex",
+  models: [
+    codexModel("gpt-6-sol", "GPT-6-Sol", "available"),
+    codexModel("gpt-6.3-astra", "GPT-6.3-Astra", "unavailable"),
+    codexModel("gpt-6-luna", "GPT-6-Luna", "available"),
+  ],
+  switchesModel: true,
+  backgroundsCommands: false,
+  stopsSubagents: false,
+  runsShellCommands: false,
+  steersAttachments: false,
+  access: { daybreak: "granted", cvp: "unknown" },
+  fetchedAt: "2026-12-15T00:00:00.000Z",
+};
+
 type Answer = Result<
+  | RequestOutput<"harness.models">
   | RequestOutput<"harness.availability">
   | RequestOutput<"schedules.readTime">
   | RequestOutput<"schedules.hostSettings">
 >;
 
-const answer = (method: RequestMethod, input: RequestInput<RequestMethod>): Answer => {
-  if (method === "harness.availability") return { ok: true, value: READY };
+const answer = (
+  scene: ScheduleScene,
+  method: RequestMethod,
+  input: RequestInput<RequestMethod>
+): Answer => {
+  const daybreak = scene === "schedule-daybreak";
+
+  if (method === "harness.availability") return { ok: true, value: daybreak ? CODEX_READY : READY };
+
+  if (method === "harness.models" && daybreak) return { ok: true, value: CODEX_MODELS };
 
   if (method === "schedules.readTime" && "words" in input && "zone" in input)
     return { ok: true, value: readTime(input.words, input.zone) };
@@ -274,20 +335,22 @@ const answer = (method: RequestMethod, input: RequestInput<RequestMethod>): Answ
   return { ok: false, error: { code: "Unsupported", message: "preview" } };
 };
 
-const feed = (kind: SubscriptionKind): ReadonlyArray<unknown> => {
+const feed = (scene: ScheduleScene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
   if (kind === "machines") return [[MACHINE]];
 
-  return kind === "harness.availability" ? [READY] : [];
+  if (kind !== "harness.availability") return [];
+
+  return [scene === "schedule-daybreak" ? CODEX_READY : READY];
 };
 
-const bridge = (): PolarisApi => ({
+const bridge = (scene: ScheduleScene): PolarisApi => ({
   // SAFETY: the fixture answers match RequestOutputs for the methods these scenes call.
-  request: (method, input) => Promise.resolve(answer(method, input)) as never,
+  request: (method, input) => Promise.resolve(answer(scene, method, input)) as never,
   subscribe: (kind, _input, listener) => {
     // SAFETY: each fixture feed's items match SubscriptionItems for its kind.
-    const items = feed(kind) as never;
+    const items = feed(scene, kind) as never;
 
-    if (feed(kind).length > 0) queueMicrotask(() => listener.items(items));
+    if (feed(scene, kind).length > 0) queueMicrotask(() => listener.items(items));
 
     return () => undefined;
   },
@@ -307,7 +370,18 @@ export const mountSchedulePreview = (root: HTMLElement, scene: ScheduleScene) =>
 
   const navigation = createNavigation({ app: store, storage: null });
 
-  standInBridge(bridge());
+  standInBridge(bridge(scene));
+
+  // A saved retired Daybreak default; the app's own settings don't know this fixture Host.
+  if (scene === "schedule-daybreak")
+    settingsStore.setState((s) => ({
+      sessionDefaults: {
+        ...s.sessionDefaults,
+        [HOST]: {
+          codex: { model: "gpt-daybreak-blue-latest", effort: null, permissionMode: "auto" },
+        },
+      },
+    }));
   navigation.actions.openSchedules(HOST, WORKSPACE);
 
   const commands = createCommandRegistry({ platform: "mac" });

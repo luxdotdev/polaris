@@ -185,7 +185,7 @@ const quietLabel = (view: StartView): string =>
 
 /** The model chip: the session-to-be's Harness and Model, or why there is none yet. */
 const StartModelControl = ({ session }: { readonly session: NewSession }) => {
-  const sheet = useStartSheet(session.choice, session.permission);
+  const sheet = useStartSheet(session.choice, session.permission, session.host?.capabilities ?? []);
 
   if (sheet === null || !StartView.$is("Ready")(session.view))
     return <QuietChip label={quietLabel(session.view)} />;

@@ -20,6 +20,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
+import { checkDelivery, turnForDelivery } from "./session.model.ts";
 import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { AcpOpenOptions } from "../harness/acp/AcpDriver.ts";
 import { ApprovalPolicy, type ServiceError } from "../services.ts";
@@ -187,6 +188,7 @@ const make = (
         return yield* new NotFound({ what: "session", id: sessionId });
       }
 
+      yield* checkDelivery(record.session);
       const driver = existing?.driver ?? (yield* rt.registry.get(record.session.harness));
       yield* prepareSubagentMode(driver, model, record, existing);
 
@@ -232,6 +234,7 @@ const make = (
         model: record.session.model,
         effort: record.session.effort,
         serviceTier: record.session.serviceTier,
+        daybreak: record.session.daybreak,
         resumeCursor: record.session.harnessCursor,
         delivery,
         readOnly,
@@ -646,10 +649,9 @@ const make = (
       return Effect.scoped(
         Effect.gen(function* () {
           const { sessionId, turnId, prompt, attachments } = input;
-          const model = yield* store.model;
-          const turn = model.sessions.get(sessionId)?.turns.find((t) => t.id === turnId);
+          const turn = yield* turnForDelivery((yield* store.model).sessions.get(sessionId), turnId);
 
-          if (turn === undefined || turn.status !== "working") return false;
+          if (turn === undefined) return false;
 
           if (turn.checkpointBefore === null) yield* recordBefore(sessionId, turnId);
 
@@ -719,6 +721,7 @@ const make = (
             model: turn.model,
             effort: turn.effort,
             serviceTier: turn.serviceTier,
+            daybreak: turn.daybreak,
           };
 
           if (yield* blocksDelivery(rt, entry, input, delivery, wasLive)) return true;

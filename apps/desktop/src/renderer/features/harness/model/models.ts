@@ -14,6 +14,8 @@ export interface ModelChoice {
   /** Always concrete when the Model takes effort: the pick, else its default. */
   readonly effort: string | null;
   readonly serviceTier?: "default" | "priority" | null;
+  /** Daybreak for the session (ADR 0147); left out for a Daemon without `session.daybreak`. */
+  readonly daybreak?: boolean;
 }
 
 const CLAUDE_DEFAULT_ROW = "default";

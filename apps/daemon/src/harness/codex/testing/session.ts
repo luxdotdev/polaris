@@ -69,6 +69,7 @@ export const sessionWith =
     options: {
       readonly model?: string | null;
       readonly resumeCursor?: string;
+      readonly daybreak?: boolean;
       readonly serviceTier?: "default" | "priority";
       readonly permissionMode?: PermissionMode;
       readonly readOnly?: boolean;

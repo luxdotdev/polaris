@@ -89,7 +89,7 @@ for (const transport of ["http", "claude"] as const) {
                       FriendlyReview.cases.SendBack.make({
                         reason: "Rebase onto the merge result",
                         mergeConflictBase: "base",
-                        worker: { host: "local", selection: { model: "Sol" } },
+                        worker: { host: "local", selection: { model: "Sol", daybreak: true } },
                       })
                     ),
                   },
@@ -98,7 +98,10 @@ for (const transport of ["http", "claude"] as const) {
                 expect(result.isError).not.toBe(true);
                 expect(fake.calls[0]?.command).toMatchObject({
                   action: {
-                    worker: { hostId: "host-local", selection: { model: "model-Sol" } },
+                    worker: {
+                      hostId: "host-local",
+                      selection: { model: "model-Sol", daybreak: true },
+                    },
                     mergeConflictBase: "base",
                   },
                 });

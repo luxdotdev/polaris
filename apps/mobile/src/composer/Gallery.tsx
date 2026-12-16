@@ -11,7 +11,7 @@ import { ThemeName, useTheme } from "../theme";
 import { Composer } from "../thread/Composer.tsx";
 import type { ComposerMode } from "../thread/composer.ts";
 import { ModelSheet } from "./ModelSheet.tsx";
-import { ModelChange, SET_NOTE } from "./modelSheet.ts";
+import { DaybreakChoice, ModelChange, SET_NOTE } from "./modelSheet.ts";
 import { PERMISSION_MODES } from "../newSession/model.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 import { at, REQUESTS, SAVED, sceneOf } from "./galleryScenes.testing.ts";
@@ -102,7 +102,9 @@ const sheetInput = (
     permission: "auto-edits",
     permissions: PERMISSION_MODES,
     error: null,
+    daybreak: DaybreakChoice.Hidden(),
     pickModel: () => undefined,
+    setDaybreak: () => undefined,
     pickPermission: () => undefined,
     forkOn: () => undefined,
   };

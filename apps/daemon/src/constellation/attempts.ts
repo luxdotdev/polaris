@@ -29,6 +29,7 @@ import {
   pairedOf,
   sharedPlacements,
   sharedWorktree,
+  validateSweepDispatch,
 } from "./sweeps/index.ts";
 
 /** What the Attempt checks need: the folded record and somewhere to put findings. */
@@ -207,6 +208,8 @@ export const dispatch = (d: GraphDecision, command: GraphCommand<"Dispatch">) =>
         .map((t) => t.id);
 
   const seen = new Set<TaskId>();
+
+  validateSweepDispatch(d, ids);
 
   for (const shared of sharedPlacements(d.record, command.tasks))
     d.reject(shared.code, shared.message, shared.fix);

@@ -3,6 +3,9 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { type Capability, Command, Model, ModelId, SessionId, TurnId } from "@polaris/protocol";
 import {
   currentModel,
+  DaybreakChoice,
+  daybreakChoiceOf,
+  daybreakFor,
   effortFor,
   forkCommand,
   ModelChange,
@@ -11,6 +14,7 @@ import {
   modelSectionOf,
   modelLabel,
   permissionModesFor,
+  setModelCommand,
 } from "./modelSheet.ts";
 
 const model = (fields: Partial<Model> = {}) =>
@@ -168,5 +172,59 @@ describe("the sheet's Model section", () => {
         name === "blocked" || name === "unchecked",
       ]);
     }
+  });
+});
+
+describe("Daybreak (ADR 0147)", () => {
+  const sol = model({ id: ModelId.make("gpt-6-sol"), daybreak: "available" });
+  const astra = model({ id: ModelId.make("gpt-6.3-astra"), daybreak: "unavailable" });
+  const daybreak: ReadonlyArray<Capability> = ["session.daybreak"];
+
+  test("offered on Codex, on a Host that takes it, for a Model that reports it", () => {
+    forEveryCombination(
+      {
+        harness: ["codex", "claude"],
+        capable: [true, false],
+        row: ["available", "enrollmentRequired", "unavailable", null, "unlisted"],
+      },
+      ({ harness, capable, row }) => {
+        const choice = daybreakChoiceOf({
+          harness,
+          capabilities: capable ? daybreak : [],
+          model: row === "unlisted" ? null : model({ daybreak: row }),
+          on: true,
+        });
+
+        const shown =
+          harness === "codex" && capable && (row === "available" || row === "enrollmentRequired");
+
+        expect(DaybreakChoice.$is("Hidden")(choice)).toBe(!shown);
+        expect(DaybreakChoice.$is("Offered")(choice)).toBe(shown && row === "available");
+      }
+    );
+  });
+
+  test("off with the Daemon's words on a Model that needs enrolment", () => {
+    expect(
+      daybreakChoiceOf({
+        harness: "codex",
+        capabilities: daybreak,
+        model: model({ daybreak: "enrollmentRequired" }),
+        on: false,
+      })
+    ).toEqual(
+      DaybreakChoice.Refused({ reason: "Daybreak access isn't granted for this ChatGPT account" })
+    );
+  });
+
+  test("a switch sends Daybreak only onto a Model that takes it, and none to an older Host", () => {
+    expect(daybreakFor(daybreak, sol, true)).toBe(true);
+    expect(daybreakFor(daybreak, astra, true)).toBe(false);
+    expect(daybreakFor([], sol, true)).toBeUndefined();
+    expect(setModelCommand(SessionId.make("s1"), astra, null, false)).toMatchObject({
+      model: "gpt-6.3-astra",
+      daybreak: false,
+    });
+    expect("daybreak" in setModelCommand(SessionId.make("s1"), sol, null)).toBe(false);
   });
 });

@@ -277,7 +277,7 @@ test("a review Task mapped as a Round's fix Task gives its pairs' worker Tasks t
         sweep: TaskSweep.cases.Paired.make({
           scope: "apps/api",
           pairs: [
-            { harness: "codex", model: "daybreak-blue" },
+            { harness: "codex", model: "gpt-6-sol", daybreak: true },
             { harness: "claude", model: "claude-mythos-5-2" },
           ],
         }),

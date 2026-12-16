@@ -8,11 +8,17 @@
  */
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { type DaybreakAccess, Model, ModelAccess } from "@polaris/protocol";
+import {
+  DAYBREAK_UNAVAILABLE_ON_MODEL,
+  daybreakAccessOf,
+  isLegacyDaybreakId,
+  Model,
+  ModelAccess,
+} from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import type { HarnessError, ModelListing } from "../HarnessDriver.ts";
 import { codexHome } from "../limits/rollout.ts";
-import { accessDenied, DAYBREAK_BLUE, gateOf, isSecurityModel } from "../modelAccess.ts";
+import { accessDenied } from "../modelAccess.ts";
 import * as P from "./protocol.ts";
 import { connectAppServer } from "./AppServer.ts";
 import {
@@ -26,17 +32,22 @@ const decodePage = Schema.decodeUnknownOption(P.ModelListResponse);
 
 type CodexModel = (typeof P.ModelListResponse.Type)["data"][number];
 
-export const toModel = (model: CodexModel): Model =>
-  new Model({
+export const toModel = (model: CodexModel): Model => {
+  const daybreak = availability(model);
+
+  const fields = {
     id: model.model,
     name: model.displayName,
     description: model.description === "" ? null : model.description,
     efforts: model.supportedReasoningEfforts.map((option) => option.reasoningEffort),
     defaultEffort: model.defaultReasoningEffort,
     isDefault: model.isDefault,
-    security: isSecurityModel(model.model),
-    gate: gateOf(model.model),
-  });
+    security: false,
+    gate: null,
+  };
+
+  return new Model(daybreak == null ? fields : { ...fields, daybreak });
+};
 
 /** Every page of `model/list`, without the Models Codex hides from its own picker. */
 export const listRows = (conn: RpcConnection) =>
@@ -50,43 +61,60 @@ export const listRows = (conn: RpcConnection) =>
 
       if (Option.isNone(page))
         return yield* codexError("Unexpected model/list response from Codex");
-      rows.push(...page.value.data.filter((m) => !m.hidden));
+      rows.push(...page.value.data.filter((m) => !m.hidden && !isLegacyDaybreakId(m.model)));
       cursor = page.value.nextCursor;
     } while (cursor !== null);
 
     return rows;
   });
 
-/** codex 0.172's `DaybreakAvailability` values that mean the caller can't use it. */
-const UNAVAILABLE: ReadonlySet<string> = new Set(["enrollmentRequired", "unavailableForModel"]);
+const availability = ({ availableAccessPrograms: programs }: CodexModel): Model["daybreak"] => {
+  if (programs == null) return null;
 
-/** Daybreak Blue's row decides; without it, a catalog that reports programs hasn't granted it. */
-export const daybreakAccess = (rows: ReadonlyArray<CodexModel>): DaybreakAccess => {
-  const row = rows.find((model) => model.model === DAYBREAK_BLUE);
-
-  if (row === undefined)
-    return rows.some((model) => model.availableAccessPrograms != null) ? "notGranted" : "unknown";
-  const programs = row.availableAccessPrograms;
-
-  if (programs == null) return "unknown";
-  const blocked = UNAVAILABLE.has(programs.daybreakAvailability ?? "");
-
-  return programs.cyber.includes("daybreakBlue") && !blocked ? "granted" : "notGranted";
+  switch (programs.daybreakAvailability) {
+    case "enrollmentRequired":
+      return "enrollmentRequired";
+    case "unavailableForModel":
+      return "unavailable";
+    case "available":
+      return programs.cyber.includes("daybreakBlue") ? "available" : "unavailable";
+    case undefined:
+      return programs.cyber.includes("daybreakBlue") ? null : "unavailable";
+    default:
+      return null;
+  }
 };
 
-/** Refuses Daybreak Blue when the account's catalog says Daybreak isn't granted; unknown passes. */
-export const requireDaybreak = (conn: RpcConnection, model: string) =>
-  Effect.flatMap(listRows(conn), (rows) =>
-    daybreakAccess(rows) === "notGranted"
-      ? Effect.fail(accessDenied("codex", model, "daybreak"))
-      : Effect.void
+export const daybreakRefusal = (models: ReadonlyArray<Model>, model: string | null) => {
+  const row = models.find((m) => m.id === model);
+
+  if (row?.daybreak === "available") return null;
+
+  if (
+    model !== null &&
+    (row?.daybreak === "enrollmentRequired" ||
+      (row?.daybreak == null && daybreakAccessOf(models) === "notGranted"))
+  )
+    return accessDenied("codex", model, "daybreak");
+
+  return codexError(DAYBREAK_UNAVAILABLE_ON_MODEL);
+};
+
+export const requireDaybreak = (conn: RpcConnection, model: string | null) =>
+  Effect.flatMap(
+    listRows(conn),
+    (rows) => daybreakRefusal(rows.map(toModel), model) ?? Effect.void
   );
 
 const listPages = (conn: RpcConnection): Effect.Effect<ModelListing, HarnessError> =>
-  Effect.map(listRows(conn), (rows) => ({
-    models: rows.map(toModel),
-    access: new ModelAccess({ daybreak: daybreakAccess(rows), cvp: "unknown" }),
-  }));
+  Effect.map(listRows(conn), (rows) => {
+    const models = rows.map(toModel);
+
+    return {
+      models,
+      access: new ModelAccess({ daybreak: daybreakAccessOf(models), cvp: "unknown" }),
+    };
+  });
 
 export interface ListingConfig {
   readonly codexPath: string | null;

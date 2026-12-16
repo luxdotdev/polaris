@@ -22,16 +22,29 @@
     ]
   },
   "gated-security-models": {
-    "hash": "d6ca7b0f5ef6e83e",
+    "hash": "1347665b496e36ca",
     "questions": [
       "what access do I need to use Mythos?",
-      "does Polaris give me access to Daybreak Blue?",
-      "which agent programs can run the restricted security models?",
-      "can I use my existing ChatGPT security model access?"
+      "does Polaris give me access to Daybreak?",
+      "which security features need special account access?",
+      "can I use my existing ChatGPT security access?",
+      "do I need a Claude program to run security models?"
+    ]
+  },
+  "daybreak-is-a-switch-on-a-model": {
+    "hash": "aee4486e9a8d9586",
+    "questions": [
+      "where did Daybreak Blue go?",
+      "how do I turn on Daybreak?",
+      "which model does Daybreak run on?",
+      "can I use Daybreak with fx?",
+      "what happened to my saved Daybreak Blue choice?",
+      "is Daybreak Red available?",
+      "why is there no Daybreak switch on my model?"
     ]
   },
   "the-security-filter": {
-    "hash": "f34c04744d1c8a7a",
+    "hash": "4fa8340c88cb16fe",
     "questions": [
       "how do I show only models useful for security audits?",
       "why does the model list have an All and Security switch?",
@@ -40,7 +53,7 @@
     ]
   },
   "badges": {
-    "hash": "04519efa4710f861",
+    "hash": "ed3a8d369344e5b2",
     "questions": [
       "what does CVP on the model chip mean?",
       "how can I tell if my account has Daybreak access?",
@@ -49,14 +62,14 @@
     ]
   },
   "when-access-is-denied": {
-    "hash": "cbafbc1438f8a107",
+    "hash": "0fcdae71f9312d1c",
     "questions": [
-      "why is Daybreak Blue disabled in the model list?",
+      "why is the Daybreak switch off in my session?",
       "why can’t I find Mythos in Claude Code?",
       "why did a new chat start with a different model than my default?",
-      "can I switch an existing Codex chat to Daybreak Blue?",
+      "can I turn Daybreak on in an existing Codex chat?",
       "why did switching models show Couldn’t switch?",
-      "what happens if my account cannot run the saved model?"
+      "what happens if Daybreak is on for a model that doesn’t take it?"
     ]
   },
   "choose-the-security-view-preset": {

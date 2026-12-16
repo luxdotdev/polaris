@@ -2,7 +2,6 @@ import type { PermissionMode, TurnId } from "@polaris/protocol";
 import { Effect } from "effect";
 import { HarnessError, type TurnDelivery, type TurnInput } from "../HarnessDriver.ts";
 import type { DaybreakTurnStart } from "./daybreak.ts";
-import type { CyberAccessProgram } from "./generated/v2/CyberAccessProgram.ts";
 import { policyFor, sandboxPolicyFor } from "./mapping.ts";
 
 /** Refuses to deliver a Turn whose Stop arrived while it was being prepared. */
@@ -20,7 +19,7 @@ export const beforeTurnDelivery = (delivery: TurnDelivery | undefined) =>
   ) ?? Effect.void;
 
 /** The Model, effort and service tier one Turn was sent with. */
-export type Chosen = Pick<TurnInput, "model" | "effort" | "serviceTier">;
+export type Chosen = Pick<TurnInput, "model" | "effort" | "serviceTier" | "daybreak">;
 
 /**
  * One Turn start at a time (ENG-1470): taken before any yield, released only by the
@@ -48,13 +47,13 @@ export class TurnStartGuard {
 /** What every Turn of one session starts with. */
 export interface TurnStartBase {
   readonly threadId: string;
+  readonly experimentalApi: boolean;
   readonly readOnly: boolean | undefined;
 }
 
 export interface TurnStartRequest {
   readonly input: DaybreakTurnStart["input"];
   readonly permissionMode: PermissionMode;
-  readonly cyberAccessProgram: CyberAccessProgram | null;
   readonly pick: Chosen;
 }
 
@@ -71,7 +70,8 @@ export const turnStartParams = (base: TurnStartBase, request: TurnStartRequest) 
   };
 
   // Kept in `older` too: a Daybreak Turn is refused rather than run without it.
-  if (request.cyberAccessProgram !== null) params.cyberAccessProgram = request.cyberAccessProgram;
+  if (base.experimentalApi)
+    params.cyberAccessProgram = pick.daybreak === true ? "daybreakBlue" : "standard";
 
   // A legacy policy here would replace a read-only thread's profile for good.
   if (base.readOnly !== true) params.sandboxPolicy = sandboxPolicyFor(policy.sandbox);

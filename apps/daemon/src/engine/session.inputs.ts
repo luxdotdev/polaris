@@ -118,6 +118,8 @@ export const eventSchemas = {
       model: Schema.NullOr(ModelId),
       effort: Schema.NullOr(ReasoningEffort),
       serviceTier: Schema.NullOr(ServiceTier),
+      daybreak: Schema.Boolean,
+      daybreakRefusal: Schema.NullOr(Schema.String),
       canSwitchModel: Schema.Boolean,
     })
   ),

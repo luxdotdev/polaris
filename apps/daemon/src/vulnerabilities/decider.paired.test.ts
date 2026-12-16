@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, SweepPairing } from "@polaris/protocol";
 import {
   graphsOf,
   ONE,
@@ -11,10 +11,11 @@ import {
   TWO,
   withAccepted,
 } from "../constellation/sweeps/testing.ts";
+import { samePair } from "./storedGate.ts";
 import { VulnerabilityCommand } from "./commands.ts";
 import { agent, draft, OPUS, Scenario, USER, v } from "./decider.testing.ts";
 
-const FIRST = agent(ONE, "codex", "daybreak-blue");
+const FIRST = agent(ONE, "codex", "gpt-6-sol");
 
 const SECOND = agent(TWO, "claude", "claude-mythos-5-2");
 
@@ -51,6 +52,22 @@ const pairingOf = (s: Scenario, sweep: string) => {
 };
 
 describe("a Sweep's pairing comes from the graph the decision is made against", () => {
+  test("an old pairing matches the same worker on Sol with Daybreak, not ordinary Sol", () => {
+    const current = [...paired().book.sweeps.values()][0]!.pairing!;
+
+    const fields = {
+      constellationId: current.constellationId,
+      taskId: SR,
+      worker: SR1,
+      harness: "codex",
+      pairs: 2,
+      partitioned: false,
+    };
+
+    expect(samePair(current, new SweepPairing({ ...fields, model: "daybreak-blue" }))).toBe(true);
+    expect(samePair(current, new SweepPairing({ ...fields, model: "gpt-6-sol" }))).toBe(false);
+  });
+
   test("a pair's worker gets its worker Task; any other session gets none", () => {
     const s = paired();
 
@@ -174,7 +191,7 @@ describe("a Sweep belongs to the pair its session works when it records", () => 
 
     s.graphs = graphsOf(reassigned(sweeping(), SR1, "w3", THIRD));
 
-    expect(s.start(agent(THIRD, "codex", "daybreak-blue"))).toBeNull();
+    expect(s.start(agent(THIRD, "codex", "gpt-6-sol"))).toBeNull();
 
     const [left, , taken] = [...s.book.sweeps.values()];
 

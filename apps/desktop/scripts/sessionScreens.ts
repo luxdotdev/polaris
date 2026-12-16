@@ -52,6 +52,11 @@ const scrollFrames = `new Promise((resolve) => {
 const SHOT_SCENES = new Map([
   ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
+  ["daybreak-on", "daybreak"],
+  ["daybreak-off", "daybreak"],
+  ["daybreak-denied-picker", "daybreak-denied"],
+  ["daybreak-security", "daybreak"],
+  ["schedule-daybreak-picker", "schedule-daybreak"],
   ["availability", "new"],
   ["new-cursor", "new"],
   ["viewer", "attachments"],
@@ -497,7 +502,27 @@ const escapeTodos = async (page: Page) => {
   console.log("screens: checklist escape returns focus to its line; Stop still shown");
 };
 
+/** The Fork dialog on a session running with Daybreak, its picker open. */
+const forkDaybreak = async (page: Page) => {
+  await page
+    .getByText("Reply with the single word: pong", { exact: true })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fork…" }).click();
+  await page.getByRole("dialog").getByTestId("model-picker").click();
+  await page.getByTestId("daybreak-toggle").waitFor();
+};
+
+/** A Schedule from a saved retired Daybreak default: GPT-6-Sol, no Daybreak row, and the note. */
+const scheduleDaybreak = async (page: Page) => {
+  await page.getByTestId("daybreak-note").waitFor();
+  await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("model-card").waitFor();
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["fork-daybreak", forkDaybreak],
+  ["schedule-daybreak-picker", scheduleDaybreak],
   ["todos-long-keys", keyTodos],
   ["todos-long-escaped", escapeTodos],
   ["todos-antigravity-open", openTodos],
@@ -526,6 +551,18 @@ const OPENERS = new Map<string, (page: Page) => Promise<void>>([
   ["scheduled-confirm", confirmScheduled],
 ]);
 
+/** Daybreak on GPT-6-Luna, none on GPT-6-Astra, or off with the Daemon's words. */
+const openDaybreak = async (page: Page, scene: string) => {
+  await page.getByTestId("model-picker").first().click();
+  await page.getByTestId("daybreak-toggle").waitFor();
+
+  if (scene === "daybreak-on") await page.getByTestId("daybreak-toggle").click();
+
+  if (scene === "daybreak-off") await page.getByText("GPT-6-Astra", { exact: true }).click();
+
+  if (scene === "daybreak-security") await page.getByRole("radio", { name: "Security" }).click();
+};
+
 /** Opens what a shot shows, again after each theme or density change closes it. */
 const open = async (page: Page, scene: string) => {
   // Close what's open first; esc elsewhere would leave the new-session page.
@@ -537,6 +574,8 @@ const open = async (page: Page, scene: string) => {
   if (scene === "picker") {
     await page.getByTestId("model-picker").first().click();
     await page.getByTestId("plan-limits").waitFor();
+  } else if (scene.startsWith("daybreak-")) {
+    await openDaybreak(page, scene);
   } else if (scene === "availability") {
     await page.getByTestId("other-harnesses").first().click();
     await page.getByTestId("availability-sheet").waitFor();
@@ -581,6 +620,22 @@ const setTheme = (theme: string) =>
 /** The open card's bottom edge: a popover must stay 12px clear of the window (rule/popover-fits-window). */
 const cardBottom = `(() => { const card = document.querySelector('[data-slot="instrument-card"]'); return card === null ? null : Math.round(card.getBoundingClientRect().bottom); })()`;
 
+/** Anything inside the card scrolled sideways (a focus scrolls even an overflow-hidden box), and what sticks out. */
+const cardScroll = `(() => {
+  const card = document.querySelector('[data-slot="instrument-card"]');
+  if (card === null) return null;
+  const edge = card.getBoundingClientRect();
+  const scrolled = [card, ...card.querySelectorAll("*")]
+    .filter((el) => el.scrollLeft > 0)
+    .map((el) => (el.getAttribute("data-slot") ?? el.getAttribute("data-testid") ?? el.tagName) + " scrollLeft " + el.scrollLeft + " of " + (el.scrollWidth - el.clientWidth));
+  const out = [...card.querySelectorAll("*")]
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && (r.right > edge.right + 0.5 || r.left < edge.left - 0.5))
+    .slice(0, 6)
+    .map(({ el, r }) => el.tagName + "." + String(el.className).slice(0, 80) + " [" + Math.round(r.left) + "," + Math.round(r.right) + "]");
+  return { scrolled, out };
+})()`;
+
 const home = mkdtempSync(join(tmpdir(), "polaris-screens-"));
 
 const daemon = await startDaemon({ home, benchHarness: true });
@@ -624,15 +679,16 @@ try {
     await page.waitForLoadState("domcontentloaded");
     const isNew = ["new", "new-docs", "new-docs-kept", "setup", "none-ready"].includes(base);
 
-    const ready = ["schedule", "schedule-empty", "schedule-offline"].includes(base)
-      ? "new-schedule"
-      : base.startsWith("usage-")
-        ? "plan-meter"
-        : base === "no-host"
-          ? "no-host-stage"
-          : isNew
-            ? "new-session"
-            : "session-panel";
+    const ready =
+      base === "schedule" || base.startsWith("schedule-")
+        ? "new-schedule"
+        : base.startsWith("usage-")
+          ? "plan-meter"
+          : base === "no-host"
+            ? "no-host-stage"
+            : isNew
+              ? "new-session"
+              : "session-panel";
 
     await page.getByTestId(ready).first().waitFor();
 
@@ -706,6 +762,14 @@ try {
 
         await page.screenshot({ path });
         const bottom = await page.evaluate<number | null>(cardBottom);
+
+        const sideways = await page.evaluate<{
+          scrolled: ReadonlyArray<string>;
+          out: ReadonlyArray<string>;
+        } | null>(cardScroll);
+
+        if (sideways !== null && sideways.scrolled.length > 0)
+          throw new Error(`${scene}: the card is scrolled sideways: ${JSON.stringify(sideways)}`);
 
         console.log(
           `screens: ${path}${bottom === null ? "" : ` · card bottom ${bottom} of ${height}`}`

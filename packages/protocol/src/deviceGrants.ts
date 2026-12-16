@@ -23,7 +23,7 @@ export type DeviceCommandAccess = DeviceAccess | ((command: Command) => boolean)
 const absentOrNull = Schema.optionalKey(Schema.Null);
 
 /**
- * StartSession as the Mobile App sends it, in any PermissionMode, effort and service tier (RX3-1,
+ * StartSession as the Mobile App sends it, in any PermissionMode, effort, service tier and Daybreak (RX3-1,
  * ENG-458, ENG-627): exhaustive over the Command's fields, so a new field fails typecheck until
  * someone decides what a phone may put in it.
  */
@@ -40,6 +40,7 @@ const DEVICE_START_SESSION = {
   model: Schema.NullOr(ModelId),
   effort: addedNullable(ReasoningEffort),
   serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+  daybreak: Schema.optionalKey(Schema.Boolean),
   prompt: Schema.String,
   attachments: Schema.Array(AttachmentId),
   origin: absentOrNull,
