@@ -127,7 +127,7 @@ const AccountMenu = ({
 /** The well under the row at card width: what binding means, then the menu (D1, stacked). */
 const AccountWell = (props: WebAppAccessRowProps) => (
   <div
-    className="bg-bg border-hairline mt-gap gap-gap px-row-x py-gap flex flex-col rounded-[10px] border"
+    className="bg-well border-hairline mt-gap gap-gap px-row-x py-gap flex flex-col rounded-[10px] border"
     data-testid="web-app-account"
   >
     <div className="flex min-w-0 flex-col">
