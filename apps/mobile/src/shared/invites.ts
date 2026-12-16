@@ -1,7 +1,8 @@
 /**
  * Shared with you on Home (DESIGN.md "Shared Sessions", SS4): unanswered Invites, then what
- * others shared, grouped by owner, each with its role and "Host offline" while unreachable.
+ * others shared, grouped by owner, each with its role and its Host's state while it's away.
  */
+import type { AwayState } from "../home/model/away.ts";
 import type { AccountRecord, PendingInvite, Person } from "@polaris/client/accounts";
 import { roleWord } from "./model.ts";
 import { type AcceptedShare, sharedHostKey } from "./store.ts";
@@ -50,8 +51,8 @@ export interface SharedRow {
   readonly share: AcceptedShare;
   readonly title: string;
   readonly role: string;
-  /** The owner's Host can't be reached: "Host offline", neutral. */
-  readonly offline: boolean;
+  /** The owner's Host's state while it isn't Connected ("Host reconnecting", neutral); else null. */
+  readonly away: AwayState | null;
   /** Only sessions open on the phone; a Constellation says where it does. */
   readonly opens: boolean;
   readonly through: string | null;
@@ -66,7 +67,7 @@ export interface SharedGroup {
 export const sharedGroups = (
   shares: ReadonlyArray<AcceptedShare>,
   accounts: ReadonlyArray<AccountRecord>,
-  offline: (hostKey: string) => boolean
+  awayOf: (hostKey: string) => AwayState | null
 ): ReadonlyArray<SharedGroup> => {
   const groups = new Map<string, Array<SharedRow>>();
   const owners = new Map<string, string>();
@@ -86,7 +87,7 @@ export const sharedGroups = (
         share,
         title: share.share.title,
         role: roleWord(share.role),
-        offline: offline(hostKey),
+        away: awayOf(hostKey),
         opens: share.share.kind === "session",
         through: throughOf(account, accounts),
       },

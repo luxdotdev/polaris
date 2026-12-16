@@ -124,7 +124,7 @@ export const SecretCard = ({ request, headline, live, onProvide, onDecline }: Se
         returnKeyType="done"
         onSubmitEditing={save}
         placeholder={request.placeholder ?? SECRET_PLACEHOLDER}
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         style={[
           styles.field,

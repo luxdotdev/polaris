@@ -5,7 +5,7 @@ import type { SessionRow } from "../../home/model/home.ts";
 import { finding, summary } from "../review.testing.ts";
 import {
   buildQueue,
-  heroMeta,
+  heroLine,
   type QueueItem,
   queueAcceptState,
   queueItem,
@@ -149,7 +149,7 @@ describe("a queued turn's lines", () => {
   const clean = item("clean", 1, reviewed());
 
   test("the hero names the host before the files; a well after, and a clean one says so", () => {
-    expect(heroMeta(clean, true)).toBe("Turn 3 · Mac Studio · 2 files");
+    expect(heroLine(clean, true)).toEqual({ away: null, detail: "Turn 3 · Mac Studio · 2 files" });
     expect(wellMeta(clean, true)).toBe("Turn 3 · 2 files · no findings · Mac Studio");
     expect(wellMeta(item("x", 1, { kind: "unreviewed" }), false)).toBe("Turn 3 · 2 files");
   });
@@ -163,7 +163,10 @@ describe("a queued turn's lines", () => {
     (connection, word) => {
       const stale = { ...clean, row: { ...clean.row, stale: true, connection } };
 
-      expect(heroMeta(stale, true)).toBe(`Mac Studio ${word} · Turn 3 · 2 files`);
+      expect(heroLine(stale, true)).toEqual({
+        away: `Mac Studio ${word}`,
+        detail: "Turn 3 · 2 files",
+      });
       expect(wellMeta(stale, true)).toBe(`Mac Studio ${word} · Turn 3 · 2 files · no findings`);
       expect(wellMeta(stale, false)).toBe(`Host ${word} · Turn 3 · 2 files · no findings`);
     }

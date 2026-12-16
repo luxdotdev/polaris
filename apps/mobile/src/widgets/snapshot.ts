@@ -82,7 +82,7 @@ const widgetRow = (row: SessionRow, needsYou: boolean): WidgetRow => {
 const sessionsOf = (rows: ReadonlyArray<HomeRow>) =>
   rows.filter((row): row is SessionRow => row.kind === "session");
 
-const summaryOf = (home: Home, stale: boolean): ReadonlyArray<SummaryPart> => {
+const summaryOf = (home: Home, lastSeen: boolean): ReadonlyArray<SummaryPart> => {
   const parts: Array<SummaryPart> = [];
 
   if (home.needsYou > 0) parts.push({ text: `${home.needsYou} need you`, tone: "needs-you" });
@@ -95,7 +95,7 @@ const summaryOf = (home: Home, stale: boolean): ReadonlyArray<SummaryPart> => {
       tone: "subtle",
     });
 
-  if (stale && home.attention !== null) parts.push({ text: home.attention, tone: "faint" });
+  if (lastSeen && home.attention !== null) parts.push({ text: home.attention, tone: "faint" });
 
   return parts;
 };
@@ -113,17 +113,21 @@ export const widgetSnapshot = (home: Home, connectedHosts: number): WidgetSnapsh
   const stale = home.hostCount > 0 && connectedHosts === 0;
   const { needsYou, working, recent } = home.sections;
 
-  const rows = [
-    ...needsYou.map((row) => widgetRow(row, true)),
-    ...sessionsOf(working).map((row) => widgetRow(row, false)),
-    ...sessionsOf(recent).map((row) => widgetRow(row, false)),
+  const shown = [
+    ...needsYou.map((row) => [row, true] as const),
+    ...sessionsOf(working).map((row) => [row, false] as const),
+    ...sessionsOf(recent).map((row) => [row, false] as const),
   ].slice(0, WIDGET_ROWS);
+
+  const rows = shown.map(([row, isNeedsYou]) => widgetRow(row, isNeedsYou));
+  // A row from an away Host is as last seen too, so the summary names its Host even when others connect.
+  const lastSeen = stale || shown.some(([row]) => row.stale);
 
   return {
     version: WIDGET_SNAPSHOT_VERSION,
     needsYou: home.needsYou,
     working: home.working,
-    summary: summaryOf(home, stale),
+    summary: summaryOf(home, lastSeen),
     rows,
     empty: rows.length === 0 ? emptyOf(home) : null,
     stale,

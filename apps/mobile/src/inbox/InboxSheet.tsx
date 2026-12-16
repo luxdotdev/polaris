@@ -109,9 +109,9 @@ const Requests = ({ inbox, now, onClose }: RequestsProps) => {
 const dotColour = (colours: MobileColours, connection: FooterHost["connection"]) =>
   ({
     connected: colours.diffAddedText,
-    reconnecting: colours.needsYou,
-    "needs-attention": colours.failed,
-    offline: colours.textFaint,
+    reconnecting: colours.needsYouText,
+    "needs-attention": colours.failedText,
+    offline: colours.textSubtle,
   })[connection];
 
 export const InboxSheet = ({

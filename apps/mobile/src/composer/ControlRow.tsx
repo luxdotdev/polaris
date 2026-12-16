@@ -172,7 +172,7 @@ export const ContextRing = ({
             key={d}
             d={d}
             fill="none"
-            stroke={ring.nearlyFull && i < lit ? colours.needsYou : colours.textDefault}
+            stroke={ring.nearlyFull && i < lit ? colours.needsYouText : colours.textDefault}
             strokeOpacity={i < lit ? 1 : 0.15}
             strokeWidth={2}
           />

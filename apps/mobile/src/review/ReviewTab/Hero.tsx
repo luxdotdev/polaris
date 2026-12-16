@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { Celestial, sessionCelestial } from "../../celestial/index.tsx";
-import { age, grouped } from "../../home/model/format.ts";
+import { age } from "../../home/model/format.ts";
 import { titleOf } from "../../home/ui/NeedsYouCard.tsx";
 import { LongPressMenu, type MenuAction, sessionMenu } from "../../menus/index.ts";
 import { themedStyles, useReducedMotion, useTheme } from "../../theme/index.ts";
@@ -27,7 +27,8 @@ import {
 import { highest, isDismissed, SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { AskToFix, QueueAccept } from "./actions.tsx";
-import { heroKicker, heroMeta, type QueueItem, riskNote } from "./queue.ts";
+import { HeroMeta } from "./HeroMeta.tsx";
+import { heroKicker, type QueueItem, riskNote } from "./queue.ts";
 import { staleMark } from "./stale.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
 
@@ -99,7 +100,6 @@ const TopFinding = ({
 const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: HeroActions }) => {
   const styles = useStyles();
   const { session } = item.row;
-  const files = item.turn?.files ?? null;
   const top = item.findings.find((f) => !isDismissed(f));
   const wraps = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
   const note = riskNote(item);
@@ -132,26 +132,7 @@ const Page = ({ item, actions }: { readonly item: QueueItem; readonly actions: H
                 {age(item.row.since, actions.now)}
               </Text>
             </View>
-            <View style={[styles.metaRow, wraps ? styles.metaWraps : null]}>
-              <Text
-                maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-                style={[styles.meta, wraps ? styles.metaWhole : null]}
-                numberOfLines={wraps ? 2 : 1}
-                ellipsizeMode="middle"
-              >
-                {heroMeta(item, actions.withHost)}
-              </Text>
-              {files === null ? null : (
-                <>
-                  <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.added}>
-                    +{grouped(files.added)}
-                  </Text>
-                  <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.removed}>
-                    −{grouped(files.removed)}
-                  </Text>
-                </>
-              )}
-            </View>
+            <HeroMeta item={item} withHost={actions.withHost} wraps={wraps} />
           </View>
         </Pressable>
       </LongPressMenu>
@@ -324,13 +305,6 @@ const useStyles = themedStyles((c) => ({
     color: c.textStrong,
   },
   age: { ...mono, paddingTop: 2, color: c.textSubtle, fontVariant: ["tabular-nums"] },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  /** At accessibility sizes the counts move under the meta line instead of squeezing it. */
-  metaWraps: { flexWrap: "wrap" },
-  metaWhole: { width: "100%" },
-  meta: { ...mobileType.footnote, lineHeight: 18, color: c.textSubtle, flexShrink: 1 },
-  added: { ...mono, color: c.diffAddedText },
-  removed: { ...mono, color: c.diffRemovedText },
   note: { ...mono, color: c.textSubtle },
   finding: {
     gap: 4,

@@ -72,18 +72,21 @@ describe("Invites", () => {
 });
 
 describe("Shared with you", () => {
-  test("Shares group by owner, sorted by name, each saying when its Host is offline", () => {
+  test("Shares group by owner, sorted by name, each with its Host's state while away", () => {
     const shares = [accepted("1"), accepted("2", ana), accepted("3")];
     const down = sharedHostKey(shares[1]!);
-    const groups = sharedGroups(shares, [account("a1", "maya")], (key) => key === down);
 
-    expect(groups.map((g) => [g.owner, g.rows.map((r) => [r.title, r.offline])])).toEqual([
-      ["ana", [["Session 2", true]]],
+    const groups = sharedGroups(shares, [account("a1", "maya")], (key) =>
+      key === down ? "reconnecting" : null
+    );
+
+    expect(groups.map((g) => [g.owner, g.rows.map((r) => [r.title, r.away])])).toEqual([
+      ["ana", [["Session 2", "reconnecting"]]],
       [
         "Lucas Doell",
         [
-          ["Session 1", false],
-          ["Session 3", false],
+          ["Session 1", null],
+          ["Session 3", null],
         ],
       ],
     ]);
@@ -92,7 +95,7 @@ describe("Shared with you", () => {
   test("a signed-out Account's Shares leave the list", () => {
     const out = account("a1", "maya", { signedOutAt: 1 });
 
-    expect(sharedGroups([accepted("1")], [out], () => false)).toEqual([]);
+    expect(sharedGroups([accepted("1")], [out], () => null)).toEqual([]);
   });
 });
 

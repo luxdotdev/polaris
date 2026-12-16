@@ -54,7 +54,7 @@ const Reply = ({ onSend, onCancel }: { onSend: (reply: string) => void; onCancel
         value={text}
         onChangeText={setText}
         placeholder="What should change?"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoFocus
         returnKeyType="send"
         onSubmitEditing={() => ready && onSend(text)}
@@ -147,7 +147,7 @@ export const ActionBar = (props: ActionBarProps) => {
           >
             {acceptLabel(props.accept, props.turnNumber, !large)}
           </Text>
-          {enabled ? <AcceptChip count={props.criticals} /> : null}
+          {enabled ? <AcceptChip count={props.criticals} inverted /> : null}
         </Pressable>
       </View>
     </View>

@@ -110,7 +110,7 @@ export interface HostTelemetryRow {
   readonly telemetry: HostTelemetry;
 }
 
-/** Each Host's row, in the order given; offline and older Hosts say so without a call. */
+/** Each Host's row, in the order given; away and older Hosts say so without a call. */
 export const useHostTelemetry = (
   hosts: ReadonlyArray<TelemetryHost>
 ): ReadonlyArray<HostTelemetryRow> => {
@@ -149,7 +149,7 @@ export const useHostTelemetry = (
 };
 
 const telemetryOf = (status: HostStatus, answer: HostTelemetry | undefined): HostTelemetry => {
-  if (status.state !== "connected") return { kind: "offline" };
+  if (status.state !== "connected") return { kind: "away", state: status.state };
 
   if (!status.capabilities.includes(PRODUCT_TELEMETRY_CAPABILITY)) return { kind: "unsupported" };
 

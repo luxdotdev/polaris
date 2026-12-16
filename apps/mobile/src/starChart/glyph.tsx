@@ -33,7 +33,14 @@ interface BodyProps {
 export const StarBody = ({ state, x, y, r, colours }: BodyProps) =>
   Match.value(state).pipe(
     Match.when("waiting", () => (
-      <Circle cx={x} cy={y} r={r} fill={colours.panel} stroke={colours.textFaint} strokeWidth={1} />
+      <Circle
+        cx={x}
+        cy={y}
+        r={r}
+        fill={colours.panel}
+        stroke={colours.textSubtle}
+        strokeWidth={1}
+      />
     )),
     Match.when("working", () => (
       <G>
@@ -46,7 +53,7 @@ export const StarBody = ({ state, x, y, r, colours }: BodyProps) =>
 
 export const fillOf = (state: StarState, colours: MobileColours): string =>
   Match.value(state).pipe(
-    Match.when("review", () => colours.needsYou),
+    Match.when("review", () => colours.needsYouText),
     Match.whenOr("blocked", "failed", () => colours.failed),
     Match.when("waiting", () => colours.panel),
     Match.orElse(() => colours.textDefault)

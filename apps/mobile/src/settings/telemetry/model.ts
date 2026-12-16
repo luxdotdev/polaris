@@ -9,7 +9,10 @@ import type {
   TelemetryTiers,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { AWAY_WORD, type AwayState } from "../../home/model/away.ts";
 import { type HostConsent, type Tier, tierState } from "./actions.ts";
+
+const capitalise = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 
 export const TELEMETRY_TITLE = "Product telemetry";
 
@@ -129,7 +132,8 @@ export const EVERY_METRIC = {
 /** One Host's row on the page. */
 export type HostTelemetry =
   | { readonly kind: "loading" }
-  | { readonly kind: "offline" }
+  /** Not Connected: its real Connection State, never "offline" for a Host that's reconnecting. */
+  | { readonly kind: "away"; readonly state: AwayState }
   /** Its Daemon predates Product telemetry, or doesn't implement it yet. */
   | { readonly kind: "unsupported" }
   /** It answered with something else: a dropped link, a storage error. */
@@ -169,7 +173,7 @@ export const hostLine = (host: HostTelemetry, timeZone?: string): string =>
   Match.value(host).pipe(
     Match.discriminatorsExhaustive("kind")({
       loading: () => "Checking…",
-      offline: () => "Offline",
+      away: ({ state }) => capitalise(AWAY_WORD[state]),
       unsupported: () => "Needs a newer Polaris on this host",
       failed: () => "Couldn't read its status",
       status: ({ status }) => {

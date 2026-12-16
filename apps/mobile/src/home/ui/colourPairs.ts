@@ -1,5 +1,6 @@
 /** The colour pairs Home draws (Paper H4, MX-C, MX-I), measured by theme/contrast.test.ts. */
-import { type ColourPair, type Paint, pairsOf } from "../../theme/pairs.ts";
+import { type ColourPair, onAnySurface, type Paint, pairsOf } from "../../theme/pairs.ts";
+import { BESIDE_WORDS } from "../../theme/reasons.ts";
 
 const ROWS = "home/ui/rows.tsx";
 
@@ -20,11 +21,6 @@ const GLYPHS = "home/ui/glyphs.tsx";
 /** A row's well, and pressed. */
 const ROW_GROUNDS: ReadonlyArray<Paint> = ["panel", "raised"];
 
-/** The needs you card: Home's raised hero, and the inbox sheet's panel. */
-const CARD_GROUNDS: ReadonlyArray<Paint> = ["raised", "panel"];
-
-const BESIDE_WORDS = "it sits beside the words it marks";
-
 export const HOME_PAIRS: ReadonlyArray<ColourPair> = [
   ...pairsOf(
     ROWS,
@@ -37,21 +33,21 @@ export const HOME_PAIRS: ReadonlyArray<ColourPair> = [
   ...pairsOf(ROWS, "task bar, to do", "exempt", ["fillSelected"], ["panel"], {
     reason: "the track; the progress line says the counts",
   }),
-  ...pairsOf(CARD, "card text", "text", ["textStrong", "textSubtle"], CARD_GROUNDS),
-  ...pairsOf(
-    APPROVAL,
-    "the ask and its answers",
-    "text",
-    ["needsYouText", "textDefault", "textStrong", "textSubtle", "failedText"],
-    CARD_GROUNDS
-  ),
+  ...onAnySurface(CARD, "card text", "text", ["textStrong", "textSubtle"]),
+  ...onAnySurface(APPROVAL, "the ask and its answers", "text", [
+    "needsYouText",
+    "textDefault",
+    "textStrong",
+    "textSubtle",
+    "failedText",
+  ]),
   ...pairsOf(APPROVAL, "the command", "text", ["textDefault"], ["ground"]),
   ...pairsOf(APPROVAL, "a filled answer", "text", ["panel"], ["textStrong"]),
-  ...pairsOf(APPROVAL, "answers while the Host is away", "exempt", ["textDefault"], CARD_GROUNDS, {
+  ...onAnySurface(APPROVAL, "answers while the Host is away", "exempt", ["textDefault"], {
     opacity: 0.55,
     reason: "disabled controls (WCAG 1.4.3's exception)",
   }),
-  ...pairsOf(HEADER, "summary", "text", ["needsYouText", "textSubtle"], ["ground"]),
+  ...onAnySurface(HEADER, "summary", "text", ["needsYouText", "textSubtle"]),
   ...pairsOf(
     HEADER,
     "hosts pill and workspace chips",
@@ -66,15 +62,14 @@ export const HOME_PAIRS: ReadonlyArray<ColourPair> = [
   ...pairsOf(SWIPE, "swipe action", "text", ["textStrong"], ["raised"]),
   ...pairsOf(EMPTY, "empty Home", "text", ["textStrong", "textSubtle"], ["well"]),
   ...pairsOf(EMPTY, "its action", "text", ["textDefault"], ["raised"]),
-  ...pairsOf(EMPTY, "ghost rows", "exempt", ["well"], ["ground"], {
+  ...onAnySurface(EMPTY, "ghost rows", "exempt", ["well"], {
     reason: "a placeholder drawing with no content",
   }),
-  ...pairsOf(
+  ...onAnySurface(
     GLYPHS,
     "section marks and the needs you star",
     "exempt",
     ["needsYou", "textSubtle"],
-    ["ground", "raised", "panel"],
     {
       reason: BESIDE_WORDS,
     }

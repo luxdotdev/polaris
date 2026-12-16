@@ -197,7 +197,7 @@ const ShareForm = ({
         value={login}
         onChangeText={setLogin}
         placeholder="GitHub login"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoCapitalize="none"
         autoCorrect={false}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -299,7 +299,7 @@ const useStyles = themedStyles((c) => ({
     height: 40,
     paddingHorizontal: 20,
     borderRadius: 999,
-    backgroundColor: c.starlight,
+    backgroundColor: c.starlightText,
     justifyContent: "center",
   },
   disabled: { opacity: 0.45 },
