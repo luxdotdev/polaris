@@ -26,7 +26,16 @@ void mock.module("react-native-safe-area-context", () => ({
 
 void mock.module("../motion/index.ts", () => ({ haptics: {} }));
 
-void mock.module("../runtime/hosts.tsx", () => ({ useHost: () => null, useLiveHost: () => null }));
+// Bun keeps one export set per mocked module across a single-process run, so mock every export.
+void mock.module("../runtime/hosts.tsx", () => ({
+  HostsProvider: ({ children }: { readonly children: unknown }) => children,
+  GalleryHosts: ({ children }: { readonly children: unknown }) => children,
+  useHostRegistry: () => ({ hosts: [] }),
+  useHosts: () => [],
+  useHost: () => null,
+  useHostStatus: () => null,
+  useLiveHost: () => null,
+}));
 
 void mock.module("../review/useSubmissions.ts", () => ({
   useReviewSubmissions: () => ({ state: () => null }),
