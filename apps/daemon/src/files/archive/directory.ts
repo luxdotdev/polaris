@@ -2,15 +2,14 @@ import { CString, dlopen, read, toArrayBuffer } from "bun:ffi";
 import { opendir } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
 import { getSystemErrorName } from "node:util";
-import { hostPlatform, libcPath } from "../../platform/index.ts";
-import { FsFailure } from "../fs.ts";
+import { libcPathOf, type PlatformFacts } from "../../platform/detect.ts";
 
-interface Child {
+export interface Child {
   readonly name: string;
   readonly link: boolean;
 }
 
-type ReadDirectory = (path: string) => Iterable<Child> | AsyncIterable<Child>;
+export type ReadDirectory = (path: string) => Iterable<Child> | AsyncIterable<Child>;
 
 // Bun 1.4.4 caches readdir's entire array on first read. Only use this when native loading fails.
 async function* portableEntries(path: string) {
@@ -19,8 +18,8 @@ async function* portableEntries(path: string) {
   }
 }
 
-const loadNative = (): ReadDirectory => {
-  const { os, arch, libc } = hostPlatform();
+export const loadNative = (platform: PlatformFacts): ReadDirectory => {
+  const { os, arch, libc } = platform;
 
   if (os === "win32" && arch === "x64") {
     const api = loadWindows();
@@ -33,12 +32,12 @@ const loadNative = (): ReadDirectory => {
 
   if (os !== "darwin" && !linux) return portableEntries;
 
-  const api = loadPosix(os, arch);
+  const api = loadPosix(os, arch, libcPathOf(platform));
 
   return (path) => posixEntries(path, api);
 };
 
-export const createDirectoryReader = (load = loadNative): ReadDirectory => {
+export const createDirectoryReader = (load: () => ReadDirectory): ReadDirectory => {
   let reader: ReadDirectory | undefined;
 
   return (path) => {
@@ -55,9 +54,7 @@ export const createDirectoryReader = (load = loadNative): ReadDirectory => {
   };
 };
 
-export const directoryEntries = createDirectoryReader();
-
-const loadPosix = (os: string, arch: string) => {
+const loadPosix = (os: string, arch: string, library: string) => {
   const common = {
     opendir: { args: ["ptr"], returns: "ptr" },
     readdir: { args: ["ptr"], returns: "ptr" },
@@ -67,10 +64,10 @@ const loadPosix = (os: string, arch: string) => {
   const errno = { args: [], returns: "ptr" } as const;
 
   const loadDarwin = () => {
-    if (arch === "arm64") return dlopen(libcPath(), { ...common, __error: errno }).symbols;
+    if (arch === "arm64") return dlopen(library, { ...common, __error: errno }).symbols;
 
     // The Intel macOS SDK aliases these two calls to the 64-bit-inode ABI.
-    const { symbols } = dlopen(libcPath(), {
+    const { symbols } = dlopen(library, {
       opendir$INODE64: common.opendir,
       readdir$INODE64: common.readdir,
       closedir: common.closedir,
@@ -83,7 +80,7 @@ const loadPosix = (os: string, arch: string) => {
   const symbols =
     os === "darwin"
       ? loadDarwin()
-      : dlopen(libcPath(), { ...common, __errno_location: errno }).symbols;
+      : dlopen(library, { ...common, __errno_location: errno }).symbols;
 
   const address = "__error" in symbols ? symbols.__error() : symbols.__errno_location();
 
@@ -100,7 +97,7 @@ const loadPosix = (os: string, arch: string) => {
 const posixError = (path: string, errno: number) => {
   const code = errno > 0 ? getSystemErrorName(-errno) : "EIO";
 
-  return new FsFailure(path, code, `${code}: cannot list directory '${path}'`);
+  return Object.assign(new Error(`${code}: cannot list directory '${path}'`), { code });
 };
 
 function* posixEntries(path: string, { symbols, errno, nameOffset }: ReturnType<typeof loadPosix>) {
@@ -147,7 +144,9 @@ const windowsError = (path: string, error: number) => {
       [267, "ENOTDIR"],
     ]).get(error) ?? "EIO";
 
-  return new FsFailure(path, code, `Win32 error ${error}: cannot list directory '${path}'`);
+  return Object.assign(new Error(`Win32 error ${error}: cannot list directory '${path}'`), {
+    code,
+  });
 };
 
 function* windowsEntries(path: string, api: ReturnType<typeof loadWindows>) {

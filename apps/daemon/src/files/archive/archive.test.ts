@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   fstatSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -79,6 +80,73 @@ posixTest("system unzip, Unix links and FIFO")(
     }
   }
 );
+
+posixTest("Unix hard links and unzip")("hard links extract as independent files", async () => {
+  const root = tempDir();
+  const tree = join(root, "tree");
+  mkdirSync(join(tree, "sub"), { recursive: true });
+  write(tree, "one", "same bytes");
+  linkSync(join(tree, "one"), join(tree, "two"));
+  const chunks = await collect(tree);
+  const zip = join(root, "archive.zip");
+  writeFileSync(zip, Buffer.concat(chunks.map((c) => c.bytes)));
+  const out = join(root, "out");
+  const unzip = Bun.spawnSync(["unzip", "-q", zip, "-d", out]);
+  expect(unzip.exitCode, unzip.stderr.toString()).toBe(0);
+
+  for (const name of ["one", "two"]) {
+    expect(readFileSync(join(out, name), "utf8")).toBe("same bytes");
+    expect(statSync(join(out, name)).nlink).toBe(1);
+  }
+});
+
+posixTest("POSIX names")(
+  "omits unsafe components and their subtrees from ZIP progress and data",
+  async () => {
+    const root = tempDir();
+    write(root, "ok", "keep");
+
+    for (const name of [
+      "line\nbreak",
+      "esc\x1b",
+      "next\u0085",
+      "invoice\u202egpj.exe",
+      "\u2066dir/file",
+      "CON",
+      "lpt9.txt",
+      "Com¹.dat",
+      "nul .txt",
+      "aux",
+      "trail.",
+      "trail ",
+      "bad?",
+    ]) {
+      write(root, name, "omit");
+    }
+
+    const chunks = await collect(root);
+    expect(chunks.at(-1)?.entriesTotal).toBe(1);
+    expect(chunks.at(-1)?.entriesDone).toBe(1);
+    const bytes = Buffer.concat(chunks.map((c) => c.bytes));
+    expect(bytes.includes("keep")).toBe(true);
+    expect(bytes.includes("omit")).toBe(false);
+  }
+);
+
+test("case and Unicode collisions keep the same spelling regardless of directory order", async () => {
+  const root = tempDir();
+  const names = ["makefile", "Makefile", "e\u0301", "é", "straße", "STRASSE"];
+
+  for (const name of names) write(root, name, "contents");
+
+  for (const order of [names, names.toReversed()]) {
+    const { entries } = await scanFolder(root, new AbortController().signal, () =>
+      order.map((name) => ({ name, link: false }))
+    );
+
+    expect(entries.map((entry) => entry.name).sort()).toEqual(["Makefile", "STRASSE", "e\u0301"]);
+  }
+});
 
 posixTest("Unix sockets")("a skipped socket need not have a valid ZIP name", async () => {
   const path = tempDir("zip-", { short: true });
@@ -296,22 +364,26 @@ for (const { when, size, name } of [
   });
 }
 
-posixTest("Unix symlinks")(
-  "a folder replaced by a symlink after the scan cannot supply bytes",
-  async () => {
-    const root = tempDir();
-    const path = join(root, "tree");
-    write(path, "first", "x".repeat(300_000));
-    write(path, "nested/file", "original");
-    const nested = join(path, "nested");
-    const moved = join(root, "elsewhere");
+for (const links of [1, 2]) {
+  posixTest("Unix symlinks")(
+    `a folder replaced by a symlink after the scan cannot supply bytes (nlink=${links})`,
+    async () => {
+      const root = tempDir();
+      const path = join(root, "tree");
+      write(path, "first", "x".repeat(300_000));
+      write(path, "nested/file", "original");
 
-    const result = await changeAfterFirstPull(path, () => {
-      renameSync(nested, moved);
-      symlinkSync(moved, nested);
-    });
+      if (links > 1) linkSync(join(path, "nested/file"), join(root, "sibling"));
+      const nested = join(path, "nested");
+      const moved = join(root, "elsewhere");
 
-    expect(result.bytes.includes("original")).toBe(false);
-    expect(result.code).toBe("ESTALE");
-  }
-);
+      const result = await changeAfterFirstPull(path, () => {
+        renameSync(nested, moved);
+        symlinkSync(moved, nested);
+      });
+
+      expect(result.bytes.includes("original")).toBe(false);
+      expect(result.code).toBe("ESTALE");
+    }
+  );
+}
