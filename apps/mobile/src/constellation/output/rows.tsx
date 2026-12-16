@@ -2,8 +2,10 @@
  * The Constellation tab's rows (Desktop App rows.tsx, narrowed): glyph, id, title, "← deps" and
  * the state word, a caption line, and an open row's claim or facts (MR-3a, MR-3c). In a narrow
  * pane the state word drops and the glyph carries state; checks collapse to "2 checks passed".
+ * Each row is its own slice of the card, so the tab can virtualise them.
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { memo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type MobileColours, themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
@@ -11,7 +13,14 @@ import { HandedClaimActions } from "../claim.tsx";
 import { GroupGlyph, TaskGlyph } from "../glyphs.tsx";
 import type { Check, GroupRow, TaskRow, Tone } from "../model.ts";
 import type { PaneVerdicts } from "./verdicts.ts";
-import type { ClaimView, LoopRow, OutputRow, TaskDetail } from "./model.ts";
+import {
+  type Ask,
+  checksMark,
+  type ClaimView,
+  type LoopRow,
+  type TaskDetail,
+  verdictShown,
+} from "./model.ts";
 
 export const idColour = (colours: MobileColours, tone: Tone): string => {
   if (tone === "needs-you") return colours.needsYouText;
@@ -59,7 +68,7 @@ const Checks = ({
   if (checks.length === 0) return <Text style={styles.caption}>no checks</Text>;
 
   if (narrow) {
-    const worst = checks.some((c) => c.result === "failed") ? "failed" : "passed";
+    const worst = checksMark(checks);
 
     return (
       <Text style={[styles.command, { color: tone(worst) }]}>
@@ -82,12 +91,10 @@ const Checks = ({
 const ClaimBlock = ({
   claim,
   row,
-  verdicts,
   narrow,
 }: {
   readonly claim: ClaimView;
   readonly row: TaskRow;
-  readonly verdicts: PaneVerdicts | null;
   readonly narrow: boolean;
 }) => {
   const styles = useStyles();
@@ -106,16 +113,40 @@ const ClaimBlock = ({
           {row.handed.question}
         </Text>
       )}
-      {claim.handed && verdicts !== null ? (
-        <HandedClaimActions
-          bare
-          claim={row.handed}
-          delivery={verdicts.delivery}
-          onVerdict={verdicts.send}
-          onCancel={verdicts.cancel}
-          unsent={verdicts.unsent}
-          onUnsent={verdicts.onUnsent}
-        />
+    </View>
+  );
+};
+
+/** A worker's question to the user, and where to answer it: its own Agent Session. */
+const AskBlock = ({
+  ask,
+  taskId,
+  here,
+  onOpenSession,
+}: {
+  readonly ask: Ask;
+  readonly taskId: string;
+  readonly here: boolean;
+  readonly onOpenSession: ((sessionId: string) => void) | null;
+}) => {
+  const styles = useStyles();
+  const { colours } = useTheme();
+
+  return (
+    <View style={styles.open}>
+      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.summary}>
+        <Text style={{ color: colours.needsYouText }}>Asks · </Text>
+        {ask.text}
+      </Text>
+      {here ? <Text style={styles.caption}>Answer it in this session's thread.</Text> : null}
+      {!here && onOpenSession !== null ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => onOpenSession(ask.sessionId)}
+          style={styles.answer}
+        >
+          <Text style={styles.answerText}>Answer in {taskId}'s session</Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -162,16 +193,32 @@ export interface TaskRowProps {
   readonly row: TaskRow & { readonly stateWord: string };
   readonly open: boolean;
   readonly narrow: boolean;
-  readonly onPress: () => void;
+  readonly onOpen: (taskId: string) => void;
   readonly claim: ClaimView | null;
   readonly details: ReadonlyArray<TaskDetail>;
+  /** Null unless the row is open or a verdict on it is still on its way. */
   readonly verdicts: PaneVerdicts | null;
+  readonly ask: Ask | null;
+  readonly here: boolean;
+  readonly onOpenSession: ((sessionId: string) => void) | null;
 }
 
-const TaskRowView = ({ row, open, narrow, onPress, claim, details, verdicts }: TaskRowProps) => {
+const TaskRowView = ({
+  row,
+  open,
+  narrow,
+  onOpen,
+  claim,
+  details,
+  verdicts,
+  ask,
+  here,
+  onOpenSession,
+}: TaskRowProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const handed = row.handed !== null;
+  const delivery = verdicts?.delivery ?? null;
 
   return (
     <View
@@ -185,7 +232,7 @@ const TaskRowView = ({ row, open, narrow, onPress, claim, details, verdicts }: T
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel={`${row.id} ${row.title}, ${row.stateWord}`}
-        onPress={onPress}
+        onPress={() => onOpen(row.id)}
         style={styles.line}
       >
         <TaskGlyph tone={row.tone} harness={row.harness} gate={row.gate} />
@@ -207,13 +254,55 @@ const TaskRowView = ({ row, open, narrow, onPress, claim, details, verdicts }: T
       <View style={styles.indent}>
         <Caption row={row} />
       </View>
-      {open && claim !== null ? (
-        <ClaimBlock claim={claim} row={row} verdicts={verdicts} narrow={narrow} />
+      {open ? (
+        <Opened
+          row={row}
+          narrow={narrow}
+          claim={claim}
+          details={details}
+          ask={ask}
+          here={here}
+          onOpenSession={onOpenSession}
+        />
       ) : null}
-      {open && claim === null && details.length > 0 ? <Details details={details} /> : null}
+      {verdicts !== null && verdictShown(row, open, delivery) ? (
+        <View style={styles.actions}>
+          <HandedClaimActions
+            bare
+            claim={row.handed}
+            delivery={delivery}
+            onVerdict={verdicts.send}
+            onCancel={verdicts.cancel}
+            unsent={verdicts.unsent}
+            onUnsent={verdicts.onUnsent}
+          />
+        </View>
+      ) : null}
     </View>
   );
 };
+
+/** An open row's claim, its question to the user, or its facts. */
+const Opened = ({
+  row,
+  narrow,
+  claim,
+  details,
+  ask,
+  here,
+  onOpenSession,
+}: Pick<
+  TaskRowProps,
+  "row" | "narrow" | "claim" | "details" | "ask" | "here" | "onOpenSession"
+>) => (
+  <>
+    {claim === null ? null : <ClaimBlock claim={claim} row={row} narrow={narrow} />}
+    {row.handed === null && ask !== null ? (
+      <AskBlock ask={ask} taskId={row.id} here={here} onOpenSession={onOpenSession} />
+    ) : null}
+    {claim === null && details.length > 0 ? <Details details={details} /> : null}
+  </>
+);
 
 const GroupRowView = ({
   row,
@@ -265,61 +354,53 @@ const LoopRowView = ({ row, narrow }: { readonly row: LoopRow; readonly narrow: 
   );
 };
 
-export interface RowsProps {
-  readonly rows: ReadonlyArray<OutputRow>;
-  readonly openId: string | null;
-  readonly narrow: boolean;
-  readonly onOpen: (taskId: string) => void;
-  readonly onToggleGroup: (name: string) => void;
-  readonly claimOf: (row: TaskRow) => ClaimView | null;
-  readonly detailsOf: (taskId: string) => ReadonlyArray<TaskDetail>;
-  readonly verdictsFor: (row: TaskRow) => PaneVerdicts | null;
-}
+export type RowViewProps =
+  | { readonly kind: "group"; readonly row: GroupRow; readonly onToggle: (name: string) => void }
+  | { readonly kind: "loop"; readonly row: LoopRow; readonly narrow: boolean }
+  | ({ readonly kind: "task" } & TaskRowProps);
 
-export const Rows = (props: RowsProps) => {
-  const styles = useStyles();
+/** One rail row, memoised: an unchanged row with unchanged props skips its render. */
+export const RowView = memo(
+  (props: RowViewProps & { readonly edge: "first" | "last" | "both" | null }) => {
+    const styles = useStyles();
 
-  return (
-    <View style={styles.card}>
-      {props.rows.map((row) => {
-        if (row.kind === "group")
-          return (
-            <GroupRowView
-              key={`group:${row.name}`}
-              row={row}
-              onPress={() => props.onToggleGroup(row.name)}
-            />
-          );
+    const body = (() => {
+      if (props.kind === "group")
+        return <GroupRowView row={props.row} onPress={() => props.onToggle(props.row.name)} />;
 
-        if (row.kind === "loop")
-          return <LoopRowView key={`loop:${row.id}`} row={row} narrow={props.narrow} />;
-        const open = props.openId === row.id;
+      if (props.kind === "loop") return <LoopRowView row={props.row} narrow={props.narrow} />;
 
-        return (
-          <TaskRowView
-            key={row.id}
-            row={row}
-            open={open}
-            narrow={props.narrow}
-            onPress={() => props.onOpen(row.id)}
-            claim={open ? props.claimOf(row) : null}
-            details={open ? props.detailsOf(row.id) : []}
-            verdicts={open ? props.verdictsFor(row) : null}
-          />
-        );
-      })}
-    </View>
-  );
-};
+      return <TaskRowView {...props} />;
+    })();
+
+    return (
+      <View
+        style={[
+          styles.card,
+          (props.edge === "first" || props.edge === "both") && styles.cardTop,
+          (props.edge === "last" || props.edge === "both") && styles.cardBottom,
+        ]}
+      >
+        {body}
+      </View>
+    );
+  }
+);
 
 const useStyles = themedStyles((c) => ({
   card: {
-    borderRadius: 16,
-    borderWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     borderColor: c.hairline,
     backgroundColor: c.panel,
-    paddingVertical: 6,
     paddingHorizontal: 6,
+  },
+  cardTop: { borderTopWidth: 1, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 6 },
+  cardBottom: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingBottom: 6,
   },
   row: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, minHeight: 44 },
   selected: { backgroundColor: c.raised },
@@ -333,7 +414,17 @@ const useStyles = themedStyles((c) => ({
   caption: { ...mobileType.footnote, color: c.textSubtle },
   command: { ...mobileType.index, fontFamily: mobileFont.mono, color: c.textSubtle },
   open: { paddingLeft: 62, paddingTop: 6, paddingBottom: 4, gap: 8 },
+  actions: { paddingLeft: 62, paddingTop: 2, paddingBottom: 4 },
   summary: { ...mobileType.callout, color: c.textDefault },
+  answer: {
+    alignSelf: "flex-start",
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    justifyContent: "center",
+    backgroundColor: c.needsYouFill,
+  },
+  answerText: { ...mobileType.label, color: c.needsYouText },
   detail: { flexDirection: "row", gap: 12 },
   detailLabel: { ...mobileType.subhead, width: 76, color: c.textSubtle },
   detailValue: { ...mobileType.subhead, flex: 1, color: c.textDefault },
