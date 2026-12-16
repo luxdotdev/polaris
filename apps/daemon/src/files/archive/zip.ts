@@ -18,7 +18,8 @@ const DESCRIPTOR = 1 << 3;
 
 // ZIP64 extra fields occur in this order, only for values whose ordinary field is saturated.
 const extraFields = (entry: ZipEntry, central: boolean) => {
-  const values = entry.size >= MAX32 ? [entry.size, entry.size] : [];
+  const size = central ? entry.size : 0;
+  const values = entry.size >= MAX32 ? [size, size] : [];
 
   if (central && entry.offset >= MAX32) values.push(entry.offset);
 
@@ -53,8 +54,10 @@ export const header = (entry: ZipEntry, central: boolean) => {
     start + 8
   );
   record.writeUInt32LE(central ? entry.crc : 0, start + 10);
-  record.writeUInt32LE(Math.min(MAX32, entry.size), start + 14);
-  record.writeUInt32LE(Math.min(MAX32, entry.size), start + 18);
+  // Bit 3 defers sizes to the descriptor. ZIP64 keeps its markers and zeros the extra sizes.
+  const size = central || entry.size >= MAX32 ? Math.min(MAX32, entry.size) : 0;
+  record.writeUInt32LE(size, start + 14);
+  record.writeUInt32LE(size, start + 18);
   record.writeUInt16LE(name.length, start + 22);
   record.writeUInt16LE(extra.length, start + 24);
 

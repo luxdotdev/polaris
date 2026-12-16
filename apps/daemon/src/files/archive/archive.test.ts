@@ -9,6 +9,7 @@ import {
   renameSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -68,8 +69,30 @@ posixTest("system unzip, Unix links and FIFO")(
     expect(readFileSync(join(output, "nested/.hidden"), "utf8")).toBe("contents\n");
     expect(statSync(join(output, "zero")).size).toBe(0);
     expect(statSync(join(output, "nested/empty")).isDirectory()).toBe(true);
+
+    if (process.platform === "darwin") {
+      const destination = join(root, "ditto");
+      const ditto = Bun.spawnSync(["ditto", "-x", "-k", zip, destination]);
+      expect(ditto.exitCode, ditto.stderr.toString()).toBe(0);
+      expect(readFileSync(join(destination, "big")).equals(binary)).toBe(true);
+      expect(readFileSync(join(destination, "nested/.hidden"), "utf8")).toBe("contents\n");
+    }
   }
 );
+
+posixTest("Unix sockets")("a skipped socket need not have a valid ZIP name", async () => {
+  const path = tempDir("zip-", { short: true });
+  write(path, "keep", "contents");
+  const socket = Bun.listen({ unix: join(path, "service:123"), socket: { data() {} } });
+
+  try {
+    const chunks = await collect(path);
+    expect(chunks.at(-1)).toMatchObject({ entriesDone: 1, entriesTotal: 1 });
+    expect(Buffer.from(chunks[0]!.bytes).includes("contents")).toBe(true);
+  } finally {
+    socket.stop();
+  }
+});
 
 test("an empty folder has a complete, empty ZIP directory", async () => {
   const chunks = await collect(tempDir());
@@ -225,6 +248,54 @@ posixTest("/dev/fd")(
   }
 );
 
+const changeAfterFirstPull = async (path: string, change: () => void) => {
+  const emitted: Uint8Array[] = [];
+  let done = 0;
+
+  const code = await Effect.runPromise(
+    handleArchive({ path }).pipe(
+      Stream.runForEach((chunk) =>
+        Effect.sync(() => {
+          emitted.push(chunk.bytes);
+          done = chunk.entriesDone;
+
+          if (emitted.length === 1) change();
+        })
+      ),
+      Effect.match({ onFailure: (error) => error.code, onSuccess: () => "complete" })
+    )
+  );
+
+  expect(emitted.length).toBeGreaterThan(0);
+
+  return { bytes: Buffer.concat(emitted), done, code };
+};
+
+for (const { when, size, name } of [
+  { when: "before another full fragment", size: 400_000, name: "target" },
+  { when: "before the final partial fragment", size: 150_000, name: "target" },
+  { when: "before opening the file", size: 400_000, name: "nested/target" },
+]) {
+  test(`an equal-size rewrite ${when} emits no replacement data or completed entry`, async () => {
+    const path = tempDir();
+    // The scan visits root files before nested files regardless of directory order.
+    const nested = name.includes("/");
+
+    if (nested) write(path, "first", "x".repeat(300_000));
+    const target = join(path, name);
+    write(path, name, "a".repeat(size));
+    utimesSync(target, 1_000_000_000, 1_000_000_000);
+
+    const { bytes, done, code } = await changeAfterFirstPull(path, () => {
+      writeFileSync(target, "b".repeat(size), { flag: "r+" });
+    });
+
+    expect(bytes.includes("b".repeat(32))).toBe(false);
+    expect(done).toBeLessThan(nested ? 3 : 1);
+    expect(code).toBe("ESTALE");
+  });
+}
+
 posixTest("Unix symlinks")(
   "a folder replaced by a symlink after the scan cannot supply bytes",
   async () => {
@@ -234,23 +305,13 @@ posixTest("Unix symlinks")(
     write(path, "nested/file", "original");
     const nested = join(path, "nested");
     const moved = join(root, "elsewhere");
-    let replaced = false;
 
-    const result = await Effect.runPromise(
-      handleArchive({ path }).pipe(
-        Stream.tap(() =>
-          Effect.sync(() => {
-            if (replaced) return;
-            replaced = true;
-            renameSync(nested, moved);
-            symlinkSync(moved, nested);
-          })
-        ),
-        Stream.runDrain,
-        Effect.flip
-      )
-    );
+    const result = await changeAfterFirstPull(path, () => {
+      renameSync(nested, moved);
+      symlinkSync(moved, nested);
+    });
 
+    expect(result.bytes.includes("original")).toBe(false);
     expect(result.code).toBe("ESTALE");
   }
 );
