@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, readlink, realpath } from "node:fs/promises";
+import { type FileHandle, lstat, open, readlink, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { FsFailure } from "../fs.ts";
@@ -14,6 +14,7 @@ const MAX_NAMES = 8 * 1024 * 1024;
 export interface Entry extends ZipEntry {
   readonly dev: number;
   readonly ino: number;
+  readonly ctimeMs: number;
 }
 
 const safeComponent = (name: string) =>
@@ -76,8 +77,6 @@ export const scanFolder = async (
         continue;
       }
 
-      if (!safeComponent(child.name))
-        throw new FsFailure(directory, "EINVAL", "Unsafe ZIP entry name");
       const stat = await lstat(join(root, relative));
 
       const name = stat.isDirectory() ? `${relative}/` : relative;
@@ -85,11 +84,15 @@ export const scanFolder = async (
 
       if (!stat.isFile() && !stat.isDirectory()) continue;
 
+      if (!safeComponent(child.name))
+        throw new FsFailure(directory, "EINVAL", "Unsafe ZIP entry name");
+
       entries.push({
         name,
         size: stat.isFile() ? stat.size : 0,
         mode: stat.mode,
         modified: stat.mtimeMs,
+        ctimeMs: stat.ctimeMs,
         dev: stat.dev,
         ino: stat.ino,
         offset: 0,
@@ -117,21 +120,28 @@ const descriptorPath = (fd: number, path: string) => {
   return realpath(path);
 };
 
+export const checkEntry = async (root: string, entry: Entry, handle: FileHandle) => {
+  const stat = await handle.stat();
+
+  if (
+    !stat.isFile() ||
+    stat.dev !== entry.dev ||
+    stat.ino !== entry.ino ||
+    stat.size !== entry.size ||
+    stat.mtimeMs !== entry.modified ||
+    stat.ctimeMs !== entry.ctimeMs
+  )
+    throw changed(join(root, entry.name));
+};
+
 export const openEntry = async (root: string, entry: Entry) => {
   const path = join(root, entry.name);
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 
   try {
-    const stat = await handle.stat();
+    await checkEntry(root, entry, handle);
 
-    if (
-      !stat.isFile() ||
-      stat.dev !== entry.dev ||
-      stat.ino !== entry.ino ||
-      stat.size !== entry.size ||
-      (await descriptorPath(handle.fd, path)) !== path
-    )
-      throw changed(path);
+    if ((await descriptorPath(handle.fd, path)) !== path) throw changed(path);
 
     return handle;
   } catch (cause) {

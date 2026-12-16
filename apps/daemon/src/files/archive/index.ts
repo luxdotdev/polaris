@@ -2,7 +2,7 @@ import { crc32 } from "node:zlib";
 import type { ArchiveChunk } from "@polaris/protocol";
 import { noteFileRead } from "../../memory/fileReads.ts";
 import { FsFailure } from "../fs.ts";
-import { type Entry, openEntry, scanFolder } from "./tree.ts";
+import { checkEntry, type Entry, openEntry, scanFolder } from "./tree.ts";
 import { descriptor, endRecord, header } from "./zip.ts";
 
 const CHUNK_SIZE = 128 * 1024;
@@ -47,7 +47,12 @@ async function* fileData(root: string, entry: Entry, out: Output, signal: AbortS
 
   try {
     while (read < entry.size) {
-      if (out.used === CHUNK_SIZE) yield out.flush();
+      if (out.used === CHUNK_SIZE) {
+        // Reject a mixed fragment before it leaves the Daemon, not just at the end of the file.
+        await checkEntry(root, entry, file);
+        yield out.flush();
+      }
+
       signal.throwIfAborted();
       const length = Math.min(CHUNK_SIZE - out.used, entry.size - read);
       const { bytesRead } = await file.read(out.bytes, out.used, length, null);
@@ -57,6 +62,8 @@ async function* fileData(root: string, entry: Entry, out: Output, signal: AbortS
       out.used += bytesRead;
       read += bytesRead;
     }
+
+    await checkEntry(root, entry, file);
   } finally {
     await file.close();
     out.read += read;
