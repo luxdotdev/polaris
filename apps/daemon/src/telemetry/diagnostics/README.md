@@ -37,5 +37,11 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
 hourly clock. The clock cancels its sleep when the enabled tiers have no hourly work. Fatal JS
 errors are queued synchronously from `uncaughtExceptionMonitor` while crash reports can be sent;
 the Daemon never installs an exception or rejection handler that changes Bun's fatal policy.
+
+Separately, `../recentCrashes.ts` listens for fatal errors even with Diagnostics off (ADR 0145).
+It keeps only the last four Crash Signatures and times in `recent-crashes.json` under the Polaris
+home, not the upload queue. The next Daemon includes entries less than a week old in the owner's
+`hello` so the Desktop App can offer Feedback. Neither frames nor error messages go on the wire.
+
 Only live, measured Turn request-to-first-token breaches trigger a Daemon CPU Profile. Resetting
 the Installation ID aborts in-flight Diagnostics and removes the crash queue and profile-day file.
