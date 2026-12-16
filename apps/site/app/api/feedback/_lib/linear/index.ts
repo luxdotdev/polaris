@@ -78,7 +78,6 @@ export function eng() {
 
 const Issue = Schema.Struct({
   identifier: LinearIssueIdentifier,
-  url: Schema.String,
   createdAt: Schema.String,
 });
 
@@ -99,7 +98,7 @@ export async function createIssue(input: {
   try {
     const result = await linear(
       `mutation FileFeedback($input: IssueCreateInput!) {
-      issueCreate(input: $input) { success issue { identifier url createdAt } }
+      issueCreate(input: $input) { success issue { identifier createdAt } }
     }`,
       { input },
       Created
@@ -110,7 +109,7 @@ export async function createIssue(input: {
     // A Workflow retry may follow a lost create response or an interrupted duplicate relation.
     const result = await linear(
       `query FiledFeedback($id: ID!) {
-      issues(filter: {id: {eq: $id}, team: {key: {eq: "ENG"}}}) { nodes { identifier url createdAt } }
+      issues(filter: {id: {eq: $id}, team: {key: {eq: "ENG"}}}) { nodes { identifier createdAt } }
     }`,
       { id: input.id },
       Existing

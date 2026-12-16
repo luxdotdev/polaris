@@ -14,7 +14,12 @@ async function ask<T>(
   model: typeof jev | typeof ember,
   instruction: string,
   data: { text: string; candidates?: readonly { identifier: string; title: string }[] },
-  properties: Record<string, ReturnType<typeof choice> | { type: "boolean" | "string" }>,
+  properties: Record<
+    string,
+    | ReturnType<typeof choice>
+    | { type: "boolean" | "string" }
+    | { type: "number"; minimum: number; maximum: number }
+  >,
   decode: ReturnType<typeof Schema.decodeUnknownSync<Schema.Decoder<T>>>
 ) {
   // JSON escaping keeps quoted text (including a literal closing tag) inside the data block.
@@ -82,20 +87,26 @@ export function draft(text: string) {
   );
 }
 
+const MINIMUM_MATCH_SCORE = 0.9;
+
+const MatchDecision = Schema.Struct({ match: Schema.String, score: Schema.Finite });
+
 export function judge(text: string, candidates: readonly { identifier: string; title: string }[]) {
   const ids = candidates.map((candidate) => candidate.identifier);
 
   return ask(
     jev,
-    "Choose an issue only if it describes the same problem or request as this Feedback. Otherwise choose 'none'.",
+    "Choose an issue only if it describes the same problem or request as this Feedback. Otherwise choose 'none'. Score your confidence that these are duplicates from 0 to 1.",
     { text, candidates },
     {
       match: choice([...ids, "none"]),
+      score: { type: "number", minimum: 0, maximum: 1 },
     },
     (output) => {
-      const { match } = Schema.decodeUnknownSync(Schema.Struct({ match: Schema.String }))(output);
+      if (!Schema.is(MatchDecision)(output)) return null;
+      const { match, score } = output;
 
-      return ids.includes(match) ? match : null;
+      return score >= MINIMUM_MATCH_SCORE && score <= 1 && ids.includes(match) ? match : null;
     }
   );
 }

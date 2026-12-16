@@ -4,7 +4,7 @@ import type {
   FeedbackIssueDraft,
   FeedbackLinearLink,
 } from "@polaris/feedback";
-import { feedbackBucket, loadFeedback, recordTriage, type TriageResult } from "./store";
+import { feedbackBucket, loadFeedback, recordTriage } from "./store";
 import * as triage from "./triage";
 
 export interface Classified {
@@ -22,33 +22,56 @@ async function read(id: FeedbackId) {
   return current.record;
 }
 
-async function classify(id: FeedbackId) {
-  "use step";
+async function readClassified(id: FeedbackId) {
+  const record = await read(id);
+  const { classification, issueDraft } = record;
 
-  return triage.classify(await read(id));
+  if (!classification) throw new Error("Missing Feedback classification");
+
+  return { record, classified: { classification, issueDraft } };
 }
 
-async function dedupe(id: FeedbackId, classified: Classified) {
+// Step arguments and results persist in Workflow history. Keep the draft in R2, including on replay.
+export async function classify(id: FeedbackId): Promise<boolean> {
   "use step";
+  const record = await read(id);
 
-  return triage.dedupe(await read(id), classified);
+  if (record.status !== "received") return record.status === "classified" && !!record.issueDraft;
+
+  const classified = await triage.classify(record);
+  await recordTriage(feedbackBucket(), id, { ...classified, linear: null });
+
+  return classified.issueDraft !== null;
 }
 
-async function file(id: FeedbackId, classified: Classified, duplicate: Duplicate) {
+async function dedupe(id: FeedbackId): Promise<Duplicate> {
   "use step";
+  const { record, classified } = await readClassified(id);
 
-  return triage.file(await read(id), classified, duplicate);
+  return triage.dedupe(record, classified);
 }
 
-async function record(id: FeedbackId, result: TriageResult) {
+async function file(id: FeedbackId, duplicate: Duplicate): Promise<FeedbackLinearLink | null> {
   "use step";
-  await recordTriage(feedbackBucket(), id, result);
+  const { record, classified } = await readClassified(id);
+
+  if (record.linear) return null;
+
+  return triage.file(record, classified, duplicate);
+}
+
+async function record(id: FeedbackId, linear: FeedbackLinearLink) {
+  "use step";
+  const { classified } = await readClassified(id);
+  await recordTriage(feedbackBucket(), id, { ...classified, linear });
 }
 
 export async function feedbackIntake(id: FeedbackId) {
   "use workflow";
-  const classified = await classify(id);
-  const duplicate = await dedupe(id, classified);
-  const linear = await file(id, classified, duplicate);
-  await record(id, { ...classified, linear });
+
+  if (!(await classify(id))) return;
+  const duplicate = await dedupe(id);
+  const linear = await file(id, duplicate);
+
+  if (linear) await record(id, linear);
 }
