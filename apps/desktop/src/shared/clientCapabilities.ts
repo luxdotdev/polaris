@@ -4,6 +4,8 @@
  * computer use, prediction, GitHub/Keychain, accounts) and v1-excluded ones (Editor, terminals).
  */
 export interface ClientCapabilities {
+  /** May use Host RPCs reserved for the Desktop App, not Linked Devices. */
+  readonly localHostRpcs: boolean;
   /** Embedded Agent Session Browser (Electron WebContentsView). */
   readonly browser: boolean;
   /** Native OS menus and window chrome (traffic lights, Windows app menu/caption buttons). */
@@ -36,6 +38,7 @@ export type ClientCapability = keyof ClientCapabilities;
 
 /** The Desktop App default: every capability is on. */
 export const DESKTOP_CLIENT_CAPABILITIES: ClientCapabilities = {
+  localHostRpcs: true,
   browser: true,
   nativeMenus: true,
   fileDialogs: true,
@@ -53,6 +56,7 @@ export const DESKTOP_CLIENT_CAPABILITIES: ClientCapabilities = {
 
 /** The Web App v1 capability set (ENG-1701, ENG-1705). */
 export const WEB_CLIENT_CAPABILITIES: ClientCapabilities = {
+  localHostRpcs: false,
   browser: false,
   nativeMenus: false,
   fileDialogs: false,

@@ -19,6 +19,7 @@ import {
 } from "./coreRequests.ts";
 import { domainDaemonHandlers } from "./domainRequests.ts";
 import { unsupportedError } from "./errors.ts";
+import { REQUEST_CLASSIFICATION } from "./classification.ts";
 import type { BrowserLocalState } from "./localState.ts";
 
 export interface RequestRouterDeps {
@@ -112,7 +113,8 @@ export const createRequestHandler = (deps: RequestRouterDeps) => {
   ): Promise<Result<RequestOutput<M>>> => {
     const handler = table[method];
 
-    if (handler === undefined) return Promise.resolve(fail(unsupportedError(method)));
+    if (handler === undefined || REQUEST_CLASSIFICATION[method].web === "hidden")
+      return Promise.resolve(fail(unsupportedError(method)));
 
     return handler(input);
   };

@@ -4,11 +4,14 @@
  * Typed against `RequestMethod` and `SubscriptionKind` so a new contract entry fails to compile
  * until classified.
  */
+import { type Capability, DEVICE_RPCS, RPC_CAPABILITIES } from "@polaris/protocol";
 import type {
   ClientCapability,
   RequestMethod,
   SubscriptionKind,
 } from "../../../desktop/src/shared/api.ts";
+
+type RelayRpc = keyof typeof RPC_CAPABILITIES;
 
 export type Origin = "daemon-forwarded" | "main-computed";
 
@@ -16,6 +19,8 @@ export type WebStatus = "forwarded" | "browser-local" | "hidden";
 
 export interface EntryClassification {
   readonly origin: Origin;
+  /** All RPCs needed by this Relay handler, including IPC aliases. */
+  readonly rpcs?: readonly RelayRpc[];
   readonly web: WebStatus;
   /** Desktop main handler / Daemon RPC or browser fallback note. */
   readonly detail: string;
@@ -23,11 +28,18 @@ export interface EntryClassification {
   readonly hiddenBy?: ClientCapability;
 }
 
-const forwarded = (detail: string): EntryClassification => ({
-  origin: "daemon-forwarded",
-  web: "forwarded",
-  detail,
-});
+const forwarded = (
+  rpc: RelayRpc,
+  detail = `Daemon \`${rpc}\``,
+  ...also: RelayRpc[]
+): EntryClassification => {
+  const rpcs = [rpc, ...also];
+  const entry = { origin: "daemon-forwarded", rpcs, detail } as const;
+
+  return rpcs.every((tag) => DEVICE_RPCS[tag] === "device")
+    ? { ...entry, web: "forwarded" }
+    : { ...entry, web: "hidden", hiddenBy: "localHostRpcs" };
+};
 
 const forwardedHidden = (detail: string, hiddenBy: ClientCapability): EntryClassification => ({
   origin: "daemon-forwarded",
@@ -128,37 +140,48 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "media.revoke": mainHidden("Main app:// media URL revocation", "editor"),
 
   // ── Host session defaults (Daemon-forwarded) ───────────────────────────────
-  "settings.getSessionDefaults": forwarded("Daemon `settings.get` (sessions.defaults)"),
-  "settings.setSessionDefault": forwarded("Daemon `settings.set` (sessions.defaults.<harness>.*)"),
+  "settings.getSessionDefaults": forwarded(
+    "settings.get",
+    "Daemon `settings.get` (sessions.defaults)"
+  ),
+  "settings.setSessionDefault": forwarded(
+    "settings.set",
+    "Daemon `settings.set` (sessions.defaults.<harness>.*)",
+    "settings.get"
+  ),
 
   // ── Core session & workspace commands (Daemon-forwarded) ───────────────────
-  dispatch: forwarded("Daemon `dispatch`"),
-  "files.listDir": forwarded("Daemon `files.listDir`"),
-  "files.stat": forwarded("Daemon `files.stat`"),
-  "images.read": forwarded("Daemon `files.read` + blob take + browser raster admission"),
-  "files.read": forwarded("Daemon `files.read` + blob take"),
-  "files.searchPaths": forwarded("Daemon `files.searchPaths`"),
-  "files.grep": forwarded("Daemon `files.grep`"),
+  dispatch: forwarded("dispatch"),
+  "files.listDir": forwarded("files.listDir"),
+  "files.stat": forwarded("files.stat"),
+  "images.read": forwarded(
+    "files.read",
+    "Daemon `files.read` + blob take + browser raster admission"
+  ),
+  "files.read": forwarded("files.read", "Daemon `files.read` + blob take"),
+  "files.searchPaths": forwarded("files.searchPaths"),
+  "files.grep": forwarded("files.grep"),
   "files.readVersioned": forwardedHidden("Daemon `files.readVersioned` + blob take", "editor"),
   "files.write": forwardedHidden("Daemon `files.write`", "editor"),
-  "git.diff": forwarded("Daemon `git.diff` + blob take"),
-  "git.show": forwarded("Daemon `git.show` + blob take"),
-  "files.create": forwarded("Daemon `files.create`"),
-  "files.rename": forwarded("Daemon `files.rename`"),
-  "files.delete": forwarded("Daemon `files.delete`"),
-  "harness.models": forwarded("Daemon `harness.models`"),
-  "harness.commands": forwarded("Daemon `harness.commands`"),
-  "harness.spinnerVerbs": forwarded("Daemon `harness.spinnerVerbs`"),
-  "harness.availability": forwarded("Daemon `harness.availability`"),
+  "git.diff": forwarded("git.diff", "Daemon `git.diff` + blob take"),
+  "git.show": forwarded("git.show", "Daemon `git.show` + blob take"),
+  "files.create": forwarded("files.create"),
+  "files.rename": forwarded("files.rename"),
+  "files.delete": forwarded("files.delete"),
+  "harness.models": forwarded("harness.models"),
+  "harness.commands": forwarded("harness.commands"),
+  "harness.spinnerVerbs": forwarded("harness.spinnerVerbs"),
+  "harness.availability": forwarded("harness.availability"),
   "session.terminalCommand": forwardedHidden("Daemon `session.terminalCommand`", "terminal"),
-  "session.turns": forwarded("Daemon `session.turns`"),
+  "session.turns": forwarded("session.turns"),
 
   // ── Usage (Daemon-forwarded) ───────────────────────────────────────────────
   "usage.query": forwarded(
+    "usage.query",
     "Daemon `usage.query` (reported cost; estimates empty without main prices)"
   ),
-  "usage.codexbar": forwarded("Daemon `settings.get` (usage.codexbar)"),
-  "usage.setCodexbar": forwarded("Daemon `settings.set` (usage.codexbar)"),
+  "usage.codexbar": forwarded("settings.get", "Daemon `settings.get` (usage.codexbar)"),
+  "usage.setCodexbar": forwarded("settings.set", "Daemon `settings.set` (usage.codexbar)"),
 
   // ── Terminal (Daemon-forwarded, hidden in Web App v1) ──────────────────────
   "terminal.open": forwardedHidden("Daemon `terminal.open`", "terminal"),
@@ -179,40 +202,40 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   ),
 
   // ── Attachments & Host session settings (Daemon-forwarded) ─────────────────
-  "attachments.stage": forwarded("Daemon blob offer + `attachments.stage`"),
-  "attachments.settings": forwarded("Daemon `attachments.settings`"),
-  "attachments.setSettings": forwarded("Daemon `attachments.setSettings`"),
-  "attachments.clear": forwarded("Daemon `attachments.clear`"),
-  "extensions.list": forwarded("Daemon `extensions.list`"),
-  "extensions.pair": forwarded("Daemon `extensions.pair`"),
-  "extensions.revoke": forwarded("Daemon `extensions.revoke`"),
-  "sessions.autoArchive": forwarded("Daemon `sessions.autoArchive`"),
-  "sessions.setAutoArchive": forwarded("Daemon `sessions.setAutoArchive`"),
-  "sessions.idleCompaction": forwarded("Daemon `sessions.idleCompaction`"),
-  "sessions.setIdleCompaction": forwarded("Daemon `sessions.setIdleCompaction`"),
-  "sessions.suggestedReplies": forwarded("Daemon `sessions.suggestedReplies`"),
-  "sessions.setSuggestedReplies": forwarded("Daemon `sessions.setSuggestedReplies`"),
-  "sessions.visuals": forwarded("Daemon `sessions.visuals`"),
-  "sessions.setVisuals": forwarded("Daemon `sessions.setVisuals`"),
-  "developerMode.get": forwarded("Daemon `developerMode.get`"),
-  "developerMode.set": forwarded("Daemon `developerMode.set`"),
-  "developerMode.setWorkspace": forwarded("Daemon `developerMode.setWorkspace`"),
-  "continuity.markRead": forwarded("Daemon `continuity.markRead`"),
-  "continuity.saveDraft": forwarded("Daemon `continuity.saveDraft`"),
+  "attachments.stage": forwarded("attachments.stage", "Daemon blob offer + `attachments.stage`"),
+  "attachments.settings": forwarded("attachments.settings"),
+  "attachments.setSettings": forwarded("attachments.setSettings"),
+  "attachments.clear": forwarded("attachments.clear"),
+  "extensions.list": forwarded("extensions.list"),
+  "extensions.pair": forwarded("extensions.pair"),
+  "extensions.revoke": forwarded("extensions.revoke"),
+  "sessions.autoArchive": forwarded("sessions.autoArchive"),
+  "sessions.setAutoArchive": forwarded("sessions.setAutoArchive"),
+  "sessions.idleCompaction": forwarded("sessions.idleCompaction"),
+  "sessions.setIdleCompaction": forwarded("sessions.setIdleCompaction"),
+  "sessions.suggestedReplies": forwarded("sessions.suggestedReplies"),
+  "sessions.setSuggestedReplies": forwarded("sessions.setSuggestedReplies"),
+  "sessions.visuals": forwarded("sessions.visuals"),
+  "sessions.setVisuals": forwarded("sessions.setVisuals"),
+  "developerMode.get": forwarded("developerMode.get"),
+  "developerMode.set": forwarded("developerMode.set"),
+  "developerMode.setWorkspace": forwarded("developerMode.setWorkspace"),
+  "continuity.markRead": forwarded("continuity.markRead"),
+  "continuity.saveDraft": forwarded("continuity.saveDraft"),
 
   // ── Review & Session accept (Daemon-forwarded) ─────────────────────────────
-  "review.runRiskSummary": forwarded("Daemon `review.runRiskSummary`"),
-  "review.runWalkthrough": forwarded("Daemon `review.runWalkthrough`"),
-  "review.stopWalkthrough": forwarded("Daemon `review.stopWalkthrough`"),
-  "review.riskSummary": forwarded("Daemon `review.riskSummary`"),
-  "review.verdicts": forwarded("Daemon `review.verdicts`"),
-  "review.askFinding": forwarded("Daemon `review.askFinding`"),
-  "review.reviewerSettings": forwarded("Daemon `review.reviewerSettings`"),
-  "review.setReviewerSettings": forwarded("Daemon `review.setReviewerSettings`"),
-  "session.acceptPlan": forwarded("Daemon `session.acceptPlan`"),
-  "session.draftAccept": forwarded("Daemon `session.draftAccept`"),
-  "session.commitAccepted": forwarded("Daemon `session.commitAccepted`"),
-  "session.pushAccepted": forwarded("Daemon `session.pushAccepted`"),
+  "review.runRiskSummary": forwarded("review.runRiskSummary"),
+  "review.runWalkthrough": forwarded("review.runWalkthrough"),
+  "review.stopWalkthrough": forwarded("review.stopWalkthrough"),
+  "review.riskSummary": forwarded("review.riskSummary"),
+  "review.verdicts": forwarded("review.verdicts"),
+  "review.askFinding": forwarded("review.askFinding"),
+  "review.reviewerSettings": forwarded("review.reviewerSettings"),
+  "review.setReviewerSettings": forwarded("review.setReviewerSettings"),
+  "session.acceptPlan": forwarded("session.acceptPlan"),
+  "session.draftAccept": forwarded("session.draftAccept"),
+  "session.commitAccepted": forwarded("session.commitAccepted"),
+  "session.pushAccepted": forwarded("session.pushAccepted"),
 
   // ── Machines / SSH / WSL (main-computed, hidden) ───────────────────────────
   "machines.sshAliases": mainHidden("Main ~/.ssh/config alias parser", "machines"),
@@ -290,36 +313,37 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "sharing.invites.refresh": mainHidden("Main DesktopSharing refresh Invites", "accounts"),
 
   // ── Git & Origins (Daemon-forwarded) ───────────────────────────────────────
-  "git.status": forwarded("Daemon `git.status`"),
-  "git.init": forwarded("Daemon `git.init`"),
-  "git.stage": forwarded("Daemon `git.stage`"),
-  "git.unstage": forwarded("Daemon `git.unstage`"),
-  "git.discard": forwarded("Daemon `git.discard`"),
-  "git.log": forwarded("Daemon `git.log`"),
-  "git.blame": forwarded("Daemon `git.blame`"),
-  "origins.match": forwarded("Daemon `origins.match`"),
+  "git.status": forwarded("git.status"),
+  "git.init": forwarded("git.init"),
+  "git.stage": forwarded("git.stage"),
+  "git.unstage": forwarded("git.unstage"),
+  "git.discard": forwarded("git.discard"),
+  "git.log": forwarded("git.log"),
+  "git.blame": forwarded("git.blame"),
+  "origins.match": forwarded("origins.match"),
 
   // ── Constellations & Host resources (Daemon-forwarded) ─────────────────────
-  "constellation.plan": forwarded("Daemon `constellation.plan`"),
-  "constellation.dispatch": forwarded("Daemon `constellation.dispatch`"),
-  "constellation.review": forwarded("Daemon `constellation.review`"),
-  "constellation.answer": forwarded("Daemon `constellation.answer`"),
-  "constellation.message": forwarded("Daemon `constellation.message`"),
-  "constellation.set_state": forwarded("Daemon `constellation.set_state`"),
-  "constellation.status": forwarded("Daemon `constellation.status`"),
-  "constellation.worker.start": forwarded("Daemon `constellation.worker.start`"),
-  "constellation.logbook.note": forwarded("Daemon `constellation.logbook.note`"),
-  "constellation.loop": forwarded("Daemon `constellation.loop`"),
-  "constellation.defaults.get": forwarded("Daemon `constellation.defaults.get`"),
-  "constellation.defaults.set": forwarded("Daemon `constellation.defaults.set`"),
+  "constellation.plan": forwarded("constellation.plan"),
+  "constellation.dispatch": forwarded("constellation.dispatch"),
+  "constellation.review": forwarded("constellation.review"),
+  "constellation.answer": forwarded("constellation.answer"),
+  "constellation.message": forwarded("constellation.message"),
+  "constellation.set_state": forwarded("constellation.set_state"),
+  "constellation.status": forwarded("constellation.status"),
+  "constellation.worker.start": forwarded("constellation.worker.start"),
+  "constellation.logbook.note": forwarded("constellation.logbook.note"),
+  "constellation.loop": forwarded("constellation.loop"),
+  "constellation.defaults.get": forwarded("constellation.defaults.get"),
+  "constellation.defaults.set": forwarded("constellation.defaults.set"),
   "constellation.stats": forwarded(
+    "constellation.stats",
     "Daemon `constellation.stats` (reported cost; estimates empty without main prices)"
   ),
-  "host.resources.get": forwarded("Daemon `host.resources.get`"),
-  "host.resources.declare": forwarded("Daemon `host.resources.declare`"),
-  "host.resources.remove": forwarded("Daemon `host.resources.remove`"),
-  "host.resources.release": forwarded("Daemon `host.resources.release`"),
-  "host.workers.setCap": forwarded("Daemon `host.workers.setCap`"),
+  "host.resources.get": forwarded("host.resources.get"),
+  "host.resources.declare": forwarded("host.resources.declare"),
+  "host.resources.remove": forwarded("host.resources.remove"),
+  "host.resources.release": forwarded("host.resources.release"),
+  "host.workers.setCap": forwarded("host.workers.setCap"),
 
   // ── Remote Access, Diagnostics, Remote Agents, Linked Devices, User Access ─
   "remoteAccess.status": forwardedHidden("Daemon `remoteAccess.status`", "machines"),
@@ -378,12 +402,12 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   ),
 
   // ── Telemetry (Host Daemon-forwarded vs Client main-only) ──────────────────
-  "telemetry.status": forwarded("Daemon `telemetry.status`"),
-  "telemetry.lastReport": forwarded("Daemon `telemetry.lastReport`"),
-  "telemetry.installationIds": forwarded("Daemon `telemetry.installationIds`"),
-  "telemetry.resetInstallationIds": forwarded("Daemon `telemetry.resetInstallationIds`"),
-  "telemetry.hostSetting": forwarded("Daemon `settings.get` (productTelemetry)"),
-  "telemetry.setHostSetting": forwarded("Daemon `settings.set` (productTelemetry)"),
+  "telemetry.status": forwarded("telemetry.status"),
+  "telemetry.lastReport": forwarded("telemetry.lastReport"),
+  "telemetry.installationIds": forwarded("telemetry.installationIds"),
+  "telemetry.resetInstallationIds": forwarded("telemetry.resetInstallationIds"),
+  "telemetry.hostSetting": forwarded("settings.get", "Daemon `settings.get` (productTelemetry)"),
+  "telemetry.setHostSetting": forwarded("settings.set", "Daemon `settings.set` (productTelemetry)"),
   "telemetry.client.status": mainHidden("Main Desktop ClientTelemetry status"),
   "telemetry.client.lastReport": mainHidden("Main Desktop ClientTelemetry last report"),
   "telemetry.client.installationIds": mainHidden("Main Desktop ClientTelemetry installation IDs"),
@@ -393,19 +417,19 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "telemetry.client.record": mainHidden("Main Desktop ClientTelemetry renderer metrics sink"),
 
   // ── Shared Memory, Voice, Aside, Secret Request (Daemon-forwarded) ─────────
-  "memory.enabled": forwarded("Daemon `settings.get` (sharedMemory.enabled)"),
-  "memory.setEnabled": forwarded("Daemon `settings.set` (sharedMemory.enabled)"),
-  "memory.search": forwarded("Daemon `memory.search`"),
-  "memory.read": forwarded("Daemon `memory.read`"),
-  "memory.preview": forwarded("Daemon `memory.preview`"),
-  "memory.revise": forwarded("Daemon `memory.revise`"),
-  "memory.forget": forwarded("Daemon `memory.forget`"),
-  "voice.settings": forwarded("Daemon `voice.settings`"),
-  "voice.setKey": forwarded("Daemon `voice.setKey` (Redacted)"),
-  "aside.ask": forwarded("Daemon `aside.ask`"),
-  "aside.stop": forwarded("Daemon `aside.stop`"),
-  "aside.clear": forwarded("Daemon `aside.clear`"),
-  "secret.provide": forwarded("Daemon `secret.provide` (Redacted)"),
+  "memory.enabled": forwarded("settings.get", "Daemon `settings.get` (sharedMemory.enabled)"),
+  "memory.setEnabled": forwarded("settings.set", "Daemon `settings.set` (sharedMemory.enabled)"),
+  "memory.search": forwarded("memory.search"),
+  "memory.read": forwarded("memory.read"),
+  "memory.preview": forwarded("memory.preview"),
+  "memory.revise": forwarded("memory.revise"),
+  "memory.forget": forwarded("memory.forget"),
+  "voice.settings": forwarded("voice.settings"),
+  "voice.setKey": forwarded("voice.setKey", "Daemon `voice.setKey` (Redacted)"),
+  "aside.ask": forwarded("aside.ask"),
+  "aside.stop": forwarded("aside.stop"),
+  "aside.clear": forwarded("aside.clear"),
+  "secret.provide": forwarded("secret.provide", "Daemon `secret.provide` (Redacted)"),
 
   // ── Embedded Browser (main-computed, hidden) ───────────────────────────────
   "browser.openTab": mainHidden("Main Electron WebContentsView registry", "browser"),
@@ -425,49 +449,58 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "browser.working": mainHidden("Main Electron WebContentsView working badge state", "browser"),
 
   // ── Data, Traces, Requests, Vulnerabilities, Exposure (Daemon-forwarded) ───
-  "data.schemaDiff": forwarded("Daemon `data.schemaDiff`"),
-  "data.describe": forwarded("Daemon `data.describe`"),
-  "data.edits.commit": forwarded("Daemon `data.edits.commit`"),
-  "data.query": forwarded("Daemon `data.query`"),
-  "data.source.save": forwarded("Daemon `data.source.save` (Redacted password)"),
-  "data.source.saveFile": forwarded("Daemon `data.source.saveFile`"),
-  "data.source.remove": forwarded("Daemon `data.source.remove`"),
-  "data.source.label": forwarded("Daemon `data.source.label`"),
-  "data.queryLog.page": forwarded("Daemon `data.queryLog.page`"),
-  "data.source.access": forwarded("Daemon `data.source.access`"),
-  "traces.get": forwarded("Daemon `traces.get`"),
-  "traces.span": forwarded("Daemon `traces.span`"),
-  "traces.settings": forwarded("Daemon `traces.settings`"),
-  "traces.setSettings": forwarded("Daemon `traces.setSettings`"),
-  "traces.installSkill": forwarded("Daemon `traces.installSkill`"),
-  "profiles.attach": forwarded("Daemon `profiles.attach`"),
-  "profiles.get": forwarded("Daemon `profiles.get`"),
-  "profiles.restartWithProfiling": forwarded("Daemon `profiles.restartWithProfiling`"),
-  "traces.compare": forwarded("Daemon `traces.compare`"),
-  "requests.save": forwarded("Daemon `requests.save`"),
-  "requests.send": forwarded("Daemon `requests.send`"),
-  "requests.variables": forwarded("Daemon `requests.variables`"),
-  "requests.sendLog.page": forwarded("Daemon `requests.sendLog.page`"),
-  "requests.send.get": forwarded("Daemon `requests.send.get`"),
-  "requests.curl.parse": forwarded("Daemon `requests.curl.parse`"),
-  "requests.curl.format": forwarded("Daemon `requests.curl.format`"),
-  "vulnerabilities.dismiss": forwarded("Daemon `vulnerabilities.dismiss`"),
-  "vulnerabilities.reopen": forwarded("Daemon `vulnerabilities.reopen`"),
-  "vulnerabilities.books": forwarded("Daemon `vulnerabilities.books`"),
-  "exposure.probe": forwarded("Daemon `exposure.probe`"),
+  "data.schemaDiff": forwarded("data.schemaDiff"),
+  "data.describe": forwarded("data.describe"),
+  "data.edits.commit": forwarded("data.edits.commit"),
+  "data.query": forwarded("data.query"),
+  "data.source.save": forwarded(
+    "data.source.save",
+    "Daemon `data.source.save` (Redacted password)"
+  ),
+  "data.source.saveFile": forwarded("data.source.saveFile"),
+  "data.source.remove": forwarded("data.source.remove"),
+  "data.source.label": forwarded("data.source.label"),
+  "data.queryLog.page": forwarded("data.queryLog.page"),
+  "data.source.access": forwarded("data.source.access"),
+  "traces.get": forwarded("traces.get"),
+  "traces.span": forwarded("traces.span"),
+  "traces.settings": forwarded("traces.settings"),
+  "traces.setSettings": forwarded("traces.setSettings"),
+  "traces.installSkill": forwarded("traces.installSkill"),
+  "profiles.attach": forwarded("profiles.attach"),
+  "profiles.get": forwarded("profiles.get"),
+  "profiles.restartWithProfiling": forwarded("profiles.restartWithProfiling"),
+  "traces.compare": forwarded("traces.compare"),
+  "requests.save": forwarded("requests.save"),
+  "requests.send": forwarded("requests.send"),
+  "requests.variables": forwarded("requests.variables"),
+  "requests.sendLog.page": forwarded("requests.sendLog.page"),
+  "requests.send.get": forwarded("requests.send.get"),
+  "requests.curl.parse": forwarded("requests.curl.parse"),
+  "requests.curl.format": forwarded("requests.curl.format"),
+  "vulnerabilities.dismiss": forwarded("vulnerabilities.dismiss"),
+  "vulnerabilities.reopen": forwarded("vulnerabilities.reopen"),
+  "vulnerabilities.books": forwarded("vulnerabilities.books"),
+  "exposure.probe": forwarded("exposure.probe"),
 
   // ── Schedules (Daemon-forwarded) ───────────────────────────────────────────
-  "schedules.create": forwarded("Daemon `schedules.create`"),
-  "schedules.change": forwarded("Daemon `schedules.change`"),
-  "schedules.pause": forwarded("Daemon `schedules.pause`"),
-  "schedules.resume": forwarded("Daemon `schedules.resume`"),
-  "schedules.cancel": forwarded("Daemon `schedules.cancel`"),
-  "schedules.runNow": forwarded("Daemon `schedules.runNow`"),
-  "schedules.readTime": forwarded("Daemon `schedules.readTime`"),
-  "schedules.list": forwarded("Daemon `schedules.list`"),
-  "schedules.hostSettings": forwarded("Daemon `settings.get` (schedules)"),
-  "schedules.setAgentLimit": forwarded("Daemon `settings.set` (schedules.agentLimit)"),
-  "schedules.setTimeReader": forwarded("Daemon `settings.set` (schedules.timeReader)"),
+  "schedules.create": forwarded("schedules.create"),
+  "schedules.change": forwarded("schedules.change"),
+  "schedules.pause": forwarded("schedules.pause"),
+  "schedules.resume": forwarded("schedules.resume"),
+  "schedules.cancel": forwarded("schedules.cancel"),
+  "schedules.runNow": forwarded("schedules.runNow"),
+  "schedules.readTime": forwarded("schedules.readTime"),
+  "schedules.list": forwarded("schedules.list"),
+  "schedules.hostSettings": forwarded("settings.get", "Daemon `settings.get` (schedules)"),
+  "schedules.setAgentLimit": forwarded(
+    "settings.set",
+    "Daemon `settings.set` (schedules.agentLimit)"
+  ),
+  "schedules.setTimeReader": forwarded(
+    "settings.set",
+    "Daemon `settings.set` (schedules.timeReader)"
+  ),
 
   // ── Save copy to local disk (main-computed, hidden) ────────────────────────
   "files.saveCopy": mainHidden("Main native OS save dialog and local file transfer", "fileDialogs"),
@@ -518,27 +551,33 @@ export const SUBSCRIPTION_CLASSIFICATION: Readonly<Record<SubscriptionKind, Entr
     machines: mainHidden("Main Machines service SSH/WSL settings + install flow", "machines"),
 
     // ── Core Daemon feeds (Daemon-forwarded) ───────────────────────────────────
-    host: forwarded("Resumable Daemon `subscribeHost` (`@polaris/client/resume`)"),
-    session: forwarded("Resumable Daemon `subscribeSession` (`@polaris/client/resume`)"),
+    host: forwarded("subscribeHost", "Resumable Daemon `subscribeHost` (`@polaris/client/resume`)"),
+    session: forwarded(
+      "subscribeSession",
+      "Resumable Daemon `subscribeSession` (`@polaris/client/resume`)"
+    ),
     terminal: forwardedHidden("Daemon `terminal.attach` blob stream", "terminal"),
     "files.saveCopyEvents": mainHidden(
       "Main SaveCopies local transfer progress stream",
       "fileDialogs"
     ),
-    "files.watch": forwarded("Daemon `files.watch`"),
-    "files.watchFile": forwarded("Daemon `files.watchFile`"),
-    usage: forwarded("Daemon `usage.watch`"),
-    "harness.availability": forwarded("Daemon `harness.watchAvailability`"),
-    continuity: forwarded("Daemon `continuity.watch`"),
-    "plan-limits": forwarded("Daemon `usage.watch` filtered to PlanLimitChanged"),
-    "host.stats": forwarded("Daemon `host.stats.watch` (empty on older Daemons)"),
+    "files.watch": forwarded("files.watch"),
+    "files.watchFile": forwarded("files.watchFile"),
+    usage: forwarded("usage.watch"),
+    "harness.availability": forwarded("harness.watchAvailability"),
+    continuity: forwarded("continuity.watch"),
+    "plan-limits": forwarded("usage.watch", "Daemon `usage.watch` filtered to PlanLimitChanged"),
+    "host.stats": forwarded(
+      "host.stats.watch",
+      "Daemon `host.stats.watch` (empty on older Daemons)"
+    ),
     "webAppAccess.announcements": mainHidden("Desktop App browser and passkey notices", "accounts"),
     "devices.watch": forwardedHidden("Daemon `devices.watch`", "accounts"),
     "userAccess.watch": forwardedHidden("Daemon `userAccess.watch`", "accounts"),
-    "review.watchRiskSummary": forwarded("Daemon `review.watchRiskSummary`"),
+    "review.watchRiskSummary": forwarded("review.watchRiskSummary"),
     "inline.propose": forwardedHidden("Daemon `inline.propose`", "editor"),
-    constellation: forwarded("Daemon `constellation.subscribe`"),
-    "constellation.logbook": forwarded("Daemon `constellation.logbook.subscribe`"),
+    constellation: forwarded("constellation.subscribe"),
+    "constellation.logbook": forwarded("constellation.logbook.subscribe"),
 
     // ── GitHub, Accounts, Sharing, Browser (main-computed, hidden) ─────────────
     "github.details": mainHidden("Main GitHub PR details store", "github"),
@@ -551,19 +590,19 @@ export const SUBSCRIPTION_CLASSIFICATION: Readonly<Record<SubscriptionKind, Entr
     "browser.tabs": mainHidden("Main Electron Browser registry event stream", "browser"),
 
     // ── Git, Data, Traces, Requests, Vulnerabilities, Exposure (Daemon-forwarded)
-    "git.commit": forwarded("Daemon `git.commit`"),
-    "commit.suggestMessage": forwarded("Daemon `commit.suggestMessage`"),
-    "git.watch": forwarded("Daemon `git.watch`"),
-    "git.sync": forwarded("Daemon `git.sync`"),
-    "data.query.stream": forwarded("Daemon `data.query.stream`"),
-    "data.sources.watch": forwarded("Daemon `data.sources.watch`"),
-    "data.queryLog.watch": forwarded("Daemon `data.queryLog.watch`"),
-    "traces.watch": forwarded("Daemon `traces.watch`"),
-    "profiles.watch": forwarded("Daemon `profiles.watch`"),
-    "requests.watch": forwarded("Daemon `requests.watch`"),
-    "requests.sendLog.watch": forwarded("Daemon `requests.sendLog.watch`"),
-    "vulnerabilities.watch": forwarded("Daemon `vulnerabilities.watch`"),
-    "exposure.watch": forwarded("Daemon `exposure.watch`"),
+    "git.commit": forwarded("git.commit"),
+    "commit.suggestMessage": forwarded("commit.suggestMessage"),
+    "git.watch": forwarded("git.watch"),
+    "git.sync": forwarded("git.sync"),
+    "data.query.stream": forwarded("data.query.stream"),
+    "data.sources.watch": forwarded("data.sources.watch"),
+    "data.queryLog.watch": forwarded("data.queryLog.watch"),
+    "traces.watch": forwarded("traces.watch"),
+    "profiles.watch": forwarded("profiles.watch"),
+    "requests.watch": forwarded("requests.watch"),
+    "requests.sendLog.watch": forwarded("requests.sendLog.watch"),
+    "vulnerabilities.watch": forwarded("vulnerabilities.watch"),
+    "exposure.watch": forwarded("exposure.watch"),
 
     // ── Simulator & Computer use (hidden in Web App) ───────────────────────────
     "simulator.watch": forwardedHidden("Daemon `simulator.watch`", "simulator"),
@@ -577,3 +616,25 @@ export const SUBSCRIPTION_CLASSIFICATION: Readonly<Record<SubscriptionKind, Entr
       "computerUse"
     ),
   };
+
+// A capability can cover both local and Linked Device RPCs (e.g. Harness availability).
+const localOnly = new Set<Capability>();
+
+const enabled = new Set<Capability>();
+
+for (const table of [REQUEST_CLASSIFICATION, SUBSCRIPTION_CLASSIFICATION]) {
+  for (const entry of Object.values(table)) {
+    for (const rpc of entry.rpcs ?? []) {
+      const requirement = RPC_CAPABILITIES[rpc];
+
+      if (requirement === null) continue;
+      const target = entry.web === "forwarded" ? enabled : localOnly;
+
+      for (const capability of [requirement].flat()) target.add(capability);
+    }
+  }
+}
+
+/** Only the renderer's view is narrowed. The wire still negotiates the full protocol. */
+export const webHostCapabilities = (announced: ReadonlyArray<Capability>) =>
+  announced.filter((capability) => !localOnly.has(capability) || enabled.has(capability));

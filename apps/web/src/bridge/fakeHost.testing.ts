@@ -5,12 +5,12 @@
  */
 import {
   type ByteTransport,
-  type Capability,
-  WEB_APP_REQUIRED_CAPABILITIES,
+  Capability,
   Hello,
   HostId,
   HostInfo,
   makeWire,
+  NotGranted,
   PROTOCOL_VERSION,
   type TransportError,
   type Wire,
@@ -29,6 +29,19 @@ import type { ExitEncoded, FromServerEncoded } from "effect/rpc/RpcMessage";
 import type { SessionSocket } from "../../../../packages/client/src/relay/session.ts";
 import type { PeerListener } from "../../../../packages/client/src/relay/socket.ts";
 import type { WebHostDescriptor } from "./credentials.ts";
+
+// Load the actual hello lists at runtime: the Daemon uses Bun's Worker and WebSocket, not DOM types.
+const transport = new URL("../../../daemon/src/transport/", import.meta.url);
+
+const { TRANSPORT_CAPABILITIES } = Schema.decodeUnknownSync(
+  Schema.Struct({ TRANSPORT_CAPABILITIES: Schema.Array(Capability) })
+)(await import(new URL("server.ts", transport).href));
+
+const { daemonCapabilities } = Schema.decodeUnknownSync(
+  Schema.Struct({ daemonCapabilities: Schema.Array(Capability) })
+)(await import(new URL("serve.ts", transport).href));
+
+const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
 const PingMessage = Schema.Struct({ _tag: Schema.Literal("Ping") });
 
@@ -61,7 +74,11 @@ const encodeJson = (message: FromServerEncoded): string => {
 
 const { Exit: ResponseExit, Chunk: ResponseChunk, Pong } = Data.taggedEnum<FromServerEncoded>();
 
-const { Success } = Data.taggedEnum<ExitEncoded<unknown, unknown>>();
+type RpcExit = ExitEncoded<unknown, unknown>;
+
+const { Success, Failure } = Data.taggedEnum<RpcExit>();
+
+const { Fail } = Data.taggedEnum<Extract<RpcExit, { _tag: "Failure" }>["cause"][number]>();
 
 type Pipe = Queue.Queue<Uint8Array, TransportError | Cause.Done>;
 
@@ -78,8 +95,6 @@ export interface FakeHostOptions {
   readonly label?: string | undefined;
   readonly protocolVersion?: number | undefined;
   readonly omitWebAccess?: boolean;
-  /** Capabilities announced beyond the Web App's required set. */
-  readonly extraCapabilities?: ReadonlyArray<Capability> | undefined;
   readonly onRequest?: ((request: HostRequest) => Promise<void> | void) | undefined;
 }
 
@@ -87,6 +102,14 @@ const tagKey = (tag: Uint8Array) => Buffer.from(tag).toString("hex");
 
 export const encodeOk = <T>(id: string | number, value: T): string =>
   encodeJson(ResponseExit({ requestId: id, exit: Success({ value }) }));
+
+export const encodeRefusal = (id: string | number, what: string): string => {
+  const error = Schema.encodeSync(Schema.toCodecJson(NotGranted))(
+    new NotGranted({ what, needed: null })
+  );
+
+  return encodeJson(ResponseExit({ requestId: id, exit: Failure({ cause: [Fail({ error })] }) }));
+};
 
 export const encodeChunk = (
   id: string | number,
@@ -282,15 +305,9 @@ export class FakeRelayHost implements SessionSocket {
           homeDir: "/Users/dev",
           startedAt: "2026-12-16T10:00:00.000Z",
         }),
-        capabilities: [
-          ...(this.options.omitWebAccess ? [] : WEB_APP_REQUIRED_CAPABILITIES),
-          "files.manage",
-          "git.diff-files",
-          "git.show",
-          "harness.availability",
-          "attachments.stage",
-          ...(this.options.extraCapabilities ?? []),
-        ],
+        capabilities: this.options.omitWebAccess
+          ? announced.filter((capability) => capability !== "web-app-access")
+          : announced,
       });
 
       await Effect.runPromise(wire.sendJson(encodeOk(id, encodedHello)));

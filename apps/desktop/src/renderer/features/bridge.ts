@@ -6,6 +6,7 @@ import {
   type ClientCapabilities,
   type ClientCapability,
   type PolarisApi,
+  type IpcError,
   resolveClientCapabilities,
 } from "../../shared/api.ts";
 import { readPlatformFrom } from "../../shared/platform.ts";
@@ -38,3 +39,7 @@ export const clientCapabilities = (): ClientCapabilities =>
 /** Whether this Client supports `capability`. */
 export const hasClientCapability = (capability: ClientCapability): boolean =>
   clientCapabilities()[capability];
+
+/** Reopening on the same connection cannot lift a grant refusal or add a missing feature. */
+export const feedRefused = (error: IpcError | null) =>
+  error?.code === "NotGranted" || error?.code === "Unsupported";

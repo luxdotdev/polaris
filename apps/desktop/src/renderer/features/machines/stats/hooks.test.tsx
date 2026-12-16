@@ -66,6 +66,14 @@ test("a feed that ends while the Host is watched opens again and keeps the sampl
   expect(hook.result.current?.samples.at(-1)?.cpuPercent).toBe(20);
 });
 
+test("a Host refusing stats does not start backoff", async () => {
+  const { feeds, waits } = watched();
+  act(() => feeds()[0]?.listener.end?.({ code: "NotGranted", message: "refused" }));
+  await tick();
+  expect(waits).toEqual([]);
+  expect(feeds()).toHaveLength(1);
+});
+
 test("ends in a row back off further; samples reset the backoff", async () => {
   const { feeds, waits } = watched();
 

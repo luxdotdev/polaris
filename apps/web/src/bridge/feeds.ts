@@ -23,6 +23,7 @@ import type {
   SubscriptionKind,
   SubscriptionListener,
 } from "../../../desktop/src/shared/api.ts";
+import { SUBSCRIPTION_CLASSIFICATION } from "./classification.ts";
 import type { HostLookup } from "./coreRequests.ts";
 import {
   constellationError,
@@ -342,7 +343,7 @@ export const createFeedSubscriber = ({ lookup, subscribeHosts }: FeedRouterDeps)
   ): (() => void) => {
     const opener = openers[kind];
 
-    if (opener === undefined) {
+    if (opener === undefined || SUBSCRIPTION_CLASSIFICATION[kind].web === "hidden") {
       queueMicrotask(() => listener.end?.(unsupportedError(kind)));
 
       return () => {};

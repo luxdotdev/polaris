@@ -8,9 +8,9 @@ import type { HarnessKind } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { HostView } from "../../../shared/api.ts";
+import type { HostView, IpcError } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
-import { polaris } from "../bridge.ts";
+import { feedRefused, hasClientCapability, polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
 import {
@@ -38,6 +38,8 @@ interface Held {
   close: () => void;
 }
 
+type FeedEnd = (error: IpcError | null) => void;
+
 const feeds = new Map<string, Held>();
 
 /** Reopens waiting out REOPEN_MS, so a reset can cancel them. */
@@ -48,9 +50,9 @@ const REOPEN_MS = 1_000;
 
 /**
  * Keeps a feed open while any view holds it; the last release closes it. `open` gets a
- * callback for the feed's end, and a feed that ends while still held is opened again.
+ * callback for the feed's end. A dropped feed reopens, a refused one stays closed.
  */
-const hold = (key: string, open: (ended: () => void) => () => void) => {
+const hold = (key: string, open: (ended: FeedEnd) => () => void) => {
   const existing = feeds.get(key);
 
   if (existing !== undefined) existing.refs++;
@@ -58,8 +60,8 @@ const hold = (key: string, open: (ended: () => void) => () => void) => {
     const held: Held = { refs: 1, close: () => undefined };
 
     const start = () => {
-      held.close = open(() => {
-        if (feeds.get(key) !== held) return;
+      held.close = open((error) => {
+        if (feeds.get(key) !== held || feedRefused(error)) return;
 
         const timer = setTimeout(() => {
           reopening.delete(timer);
@@ -91,7 +93,7 @@ const setReport = (hostKey: string, report: AvailabilityReport) =>
  * The watch, plus a plain ask: a watch whose first attempt was interrupted before its first
  * report can hang on some connections (see FX-settings report), and the ask always answers.
  */
-const openAvailability = (hostKey: string) => (ended: () => void) => {
+const openAvailability = (hostKey: string) => (ended: FeedEnd) => {
   let open = true;
 
   void polaris()
@@ -99,6 +101,11 @@ const openAvailability = (hostKey: string) => (ended: () => void) => {
     .then((result) => {
       if (open && result.ok) setReport(hostKey, result.value);
     });
+
+  if (!hasClientCapability("localHostRpcs"))
+    return () => {
+      open = false;
+    };
 
   const close = polaris().subscribe(
     "harness.availability",
@@ -112,7 +119,7 @@ const openAvailability = (hostKey: string) => (ended: () => void) => {
   };
 };
 
-const openLimits = (hostKey: string) => (ended: () => void) =>
+const openLimits = (hostKey: string) => (ended: FeedEnd) =>
   polaris().subscribe(
     "plan-limits",
     { hostKey },
@@ -225,7 +232,11 @@ const NO_LIMITS: ReadonlyArray<LimitData> = [];
 /** A Host's Plan Limits, live (capability `usage`); empty where the Daemon has none. */
 export const usePlanLimits = (hostKey: string): ReadonlyArray<LimitData> => {
   const host = useHostView(hostKey);
-  const canWatch = host?.status.state === "connected" && has(host, "usage");
+
+  const canWatch =
+    hasClientCapability("localHostRpcs") &&
+    host?.status.state === "connected" &&
+    has(host, "usage");
 
   useEffect(() => {
     return canWatch ? hold(`limits:${hostKey}`, openLimits(hostKey)) : undefined;

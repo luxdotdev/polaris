@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEVICE_RPCS } from "@polaris/protocol";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -31,6 +32,19 @@ const countsOf = (map: Readonly<Record<string, EntryClassification>>) => {
 };
 
 describe("apps/web/METHODS.md classification", () => {
+  test.each([
+    ["request", REQUEST_CLASSIFICATION],
+    ["subscription", SUBSCRIPTION_CLASSIFICATION],
+  ] as const)("every enabled Relay %s only calls Linked Device RPCs", (_, table) => {
+    const refused = Object.entries(table).filter(
+      ([, entry]) =>
+        entry.web === "forwarded" &&
+        (!entry.rpcs?.length || entry.rpcs.some((rpc) => DEVICE_RPCS[rpc] !== "device"))
+    );
+
+    expect(refused.map(([method]) => method)).toEqual([]);
+  });
+
   test("every RequestInputs method is classified and listed in METHODS.md with matching counts", () => {
     const methods = Object.keys(RequestInputs).sort();
     const classified = Object.keys(REQUEST_CLASSIFICATION).sort();
@@ -65,18 +79,30 @@ describe("apps/web/METHODS.md classification", () => {
     );
   });
 
-  test("each METHODS.md row names the same origin as its classification", () => {
+  test("each METHODS.md row names its origin and Web App availability, including IPC aliases", () => {
     const origins = { "daemon-forwarded": "Daemon-forwarded", "main-computed": "Computed in main" };
 
-    const rows = new Map(
-      [...methodsDoc.matchAll(/^\| `([^`]+)` \| ([^|]+) \|/gm)].map((m) => [m[1], m[2]?.trim()])
-    );
+    const labels = {
+      forwarded: "Forwarded over Relay",
+      "browser-local": "Browser-local",
+      hidden: "Unsupported",
+    };
 
-    const wrong = Object.entries({ ...REQUEST_CLASSIFICATION, ...SUBSCRIPTION_CLASSIFICATION })
-      .filter(([method, c]) => rows.get(method) !== origins[c.origin])
-      .map(([method]) => method);
+    const subscriptions = methodsDoc.indexOf("## Subscriptions (");
 
-    expect(wrong).toEqual([]);
+    for (const [table, section] of [
+      [REQUEST_CLASSIFICATION, methodsDoc.slice(0, subscriptions)],
+      [SUBSCRIPTION_CLASSIFICATION, methodsDoc.slice(subscriptions)],
+    ] as const) {
+      const wrong = Object.entries(table).filter(([method, entry]) => {
+        const status =
+          entry.hiddenBy === undefined ? labels[entry.web] : `Hidden (\`${entry.hiddenBy}\`)`;
+
+        return !section.includes(`| \`${method}\` | ${origins[entry.origin]} | ${status} |`);
+      });
+
+      expect(wrong.map(([method]) => method)).toEqual([]);
+    }
   });
 
   test("revoking a Remote Agent is computed in main, through the Account", () => {

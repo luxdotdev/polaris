@@ -6,12 +6,14 @@ Classification of every request method and subscription kind in `apps/desktop/sr
 
 | Surface | Total | Daemon-forwarded (enabled) | Daemon-forwarded (hidden v1) | Computed in main (browser-local) | Computed in main (hidden / unsupported) |
 |---|---:|---:|---:|---:|---:|
-| Requests (`RequestInputs`) | 331 | 140 | 36 | 20 | 135 |
-| Subscriptions (`SubscriptionInputs`) | 51 | 25 | 9 | 1 | 16 |
+| Requests (`RequestInputs`) | 331 | 36 | 140 | 20 | 135 |
+| Subscriptions (`SubscriptionInputs`) | 51 | 6 | 28 | 1 | 16 |
 | Optional `PolarisApi.languages` requests | 44 | 0 | 44 | 0 | 0 |
 | Optional `PolarisApi.languages` subscriptions | 5 | 0 | 5 | 0 | 0 |
 
-Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** Daemon-forwarded: 165 active over Relay, 45 hidden in Web App v1; **172** computed in main: 21 browser-local, 151 hidden/unsupported).
+Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** Daemon-forwarded: 42 active over Relay, 168 hidden in Web App v1; **172** computed in main: 21 browser-local, 151 hidden/unsupported).
+
+The Web App connects as a Linked Device (ADR 0148). `localHostRpcs` hides methods whose underlying RPCs are local-only in `DEVICE_RPCS`. The Daemon still checks each command in `dispatch` and each action in `constellation.set_state`. A Host may support fewer methods.
 
 ## Requests (`RequestInputs`, 331)
 
@@ -27,9 +29,9 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `aside.ask` | Daemon-forwarded | Forwarded over Relay | Daemon `aside.ask` |
 | `aside.clear` | Daemon-forwarded | Forwarded over Relay | Daemon `aside.clear` |
 | `aside.stop` | Daemon-forwarded | Forwarded over Relay | Daemon `aside.stop` |
-| `attachments.clear` | Daemon-forwarded | Forwarded over Relay | Daemon `attachments.clear` |
-| `attachments.setSettings` | Daemon-forwarded | Forwarded over Relay | Daemon `attachments.setSettings` |
-| `attachments.settings` | Daemon-forwarded | Forwarded over Relay | Daemon `attachments.settings` |
+| `attachments.clear` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `attachments.clear` |
+| `attachments.setSettings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `attachments.setSettings` |
+| `attachments.settings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `attachments.settings` |
 | `attachments.stage` | Daemon-forwarded | Forwarded over Relay | Daemon blob offer + `attachments.stage` |
 | `browser.activateTab` | Computed in main | Hidden (`browser`) | Main Electron WebContentsView registry |
 | `browser.back` | Computed in main | Hidden (`browser`) | Main Electron WebContentsView registry |
@@ -65,36 +67,36 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `computerUse.preview.latest` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.preview.latest` + blob take |
 | `computerUse.removeAllowedApp` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.removeAllowedApp` |
 | `computerUse.status` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.status` |
-| `constellation.answer` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.answer` |
-| `constellation.defaults.get` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.defaults.get` |
-| `constellation.defaults.set` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.defaults.set` |
-| `constellation.dispatch` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.dispatch` |
+| `constellation.answer` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.answer` |
+| `constellation.defaults.get` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.defaults.get` |
+| `constellation.defaults.set` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.defaults.set` |
+| `constellation.dispatch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.dispatch` |
 | `constellation.logbook.note` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.logbook.note` |
-| `constellation.loop` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.loop` |
+| `constellation.loop` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.loop` |
 | `constellation.message` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.message` |
-| `constellation.plan` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.plan` |
+| `constellation.plan` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.plan` |
 | `constellation.review` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.review` |
 | `constellation.set_state` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.set_state` |
 | `constellation.stats` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.stats` (reported cost; estimates empty without main prices) |
 | `constellation.status` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.status` |
-| `constellation.worker.start` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.worker.start` |
+| `constellation.worker.start` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `constellation.worker.start` |
 | `continuity.markRead` | Daemon-forwarded | Forwarded over Relay | Daemon `continuity.markRead` |
 | `continuity.saveDraft` | Daemon-forwarded | Forwarded over Relay | Daemon `continuity.saveDraft` |
-| `data.describe` | Daemon-forwarded | Forwarded over Relay | Daemon `data.describe` |
-| `data.edits.commit` | Daemon-forwarded | Forwarded over Relay | Daemon `data.edits.commit` |
-| `data.query` | Daemon-forwarded | Forwarded over Relay | Daemon `data.query` |
-| `data.queryLog.page` | Daemon-forwarded | Forwarded over Relay | Daemon `data.queryLog.page` |
-| `data.schemaDiff` | Daemon-forwarded | Forwarded over Relay | Daemon `data.schemaDiff` |
-| `data.source.access` | Daemon-forwarded | Forwarded over Relay | Daemon `data.source.access` |
-| `data.source.label` | Daemon-forwarded | Forwarded over Relay | Daemon `data.source.label` |
-| `data.source.remove` | Daemon-forwarded | Forwarded over Relay | Daemon `data.source.remove` |
-| `data.source.save` | Daemon-forwarded | Forwarded over Relay | Daemon `data.source.save` (Redacted password) |
-| `data.source.saveFile` | Daemon-forwarded | Forwarded over Relay | Daemon `data.source.saveFile` |
+| `data.describe` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.describe` |
+| `data.edits.commit` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.edits.commit` |
+| `data.query` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.query` |
+| `data.queryLog.page` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.queryLog.page` |
+| `data.schemaDiff` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.schemaDiff` |
+| `data.source.access` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.source.access` |
+| `data.source.label` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.source.label` |
+| `data.source.remove` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.source.remove` |
+| `data.source.save` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.source.save` (Redacted password) |
+| `data.source.saveFile` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.source.saveFile` |
 | `dev.proofWorkspace` | Computed in main | Hidden (`machines`) | Dev-only local temp workspace for bench Harness |
 | `developerMode.get` | Daemon-forwarded | Forwarded over Relay | Daemon `developerMode.get` |
 | `developerMode.hosts` | Computed in main | Browser-local | Aggregated Developer Mode map across connected Relay Hosts |
-| `developerMode.set` | Daemon-forwarded | Forwarded over Relay | Daemon `developerMode.set` |
-| `developerMode.setWorkspace` | Daemon-forwarded | Forwarded over Relay | Daemon `developerMode.setWorkspace` |
+| `developerMode.set` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `developerMode.set` |
+| `developerMode.setWorkspace` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `developerMode.setWorkspace` |
 | `devices.cancelLink` | Daemon-forwarded | Hidden (`accounts`) | Daemon `devices.cancelLink` |
 | `devices.finishLink` | Computed in main | Hidden (`accounts`) | Main link await + fan-out `devices.add` |
 | `devices.list` | Daemon-forwarded | Hidden (`accounts`) | Daemon `devices.list` |
@@ -108,32 +110,32 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `edit.run` | Computed in main | Hidden (`nativeMenus`) | Native Electron Edit menu action |
 | `editor.publishDirty` | Computed in main | Hidden (`editor`) | Main quit-guard dirty Editor files list |
 | `editor.savedAll` | Computed in main | Hidden (`editor`) | Main quit-guard save-all acknowledgement |
-| `exposure.probe` | Daemon-forwarded | Forwarded over Relay | Daemon `exposure.probe` |
-| `extensions.list` | Daemon-forwarded | Forwarded over Relay | Daemon `extensions.list` |
-| `extensions.pair` | Daemon-forwarded | Forwarded over Relay | Daemon `extensions.pair` |
-| `extensions.revoke` | Daemon-forwarded | Forwarded over Relay | Daemon `extensions.revoke` |
+| `exposure.probe` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `exposure.probe` |
+| `extensions.list` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `extensions.list` |
+| `extensions.pair` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `extensions.pair` |
+| `extensions.revoke` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `extensions.revoke` |
 | `files.cancelSaveCopy` | Computed in main | Hidden (`fileDialogs`) | Main SaveCopies transfer cancel |
-| `files.create` | Daemon-forwarded | Forwarded over Relay | Daemon `files.create` |
-| `files.delete` | Daemon-forwarded | Forwarded over Relay | Daemon `files.delete` |
-| `files.grep` | Daemon-forwarded | Forwarded over Relay | Daemon `files.grep` |
-| `files.listDir` | Daemon-forwarded | Forwarded over Relay | Daemon `files.listDir` |
-| `files.read` | Daemon-forwarded | Forwarded over Relay | Daemon `files.read` + blob take |
+| `files.create` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.create` |
+| `files.delete` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.delete` |
+| `files.grep` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.grep` |
+| `files.listDir` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.listDir` |
+| `files.read` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.read` + blob take |
 | `files.readVersioned` | Daemon-forwarded | Hidden (`editor`) | Daemon `files.readVersioned` + blob take |
-| `files.rename` | Daemon-forwarded | Forwarded over Relay | Daemon `files.rename` |
+| `files.rename` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.rename` |
 | `files.revealSaved` | Computed in main | Hidden (`fileDialogs`) | Main native OS file manager reveal for saved copy |
 | `files.saveCopy` | Computed in main | Hidden (`fileDialogs`) | Main native OS save dialog and local file transfer |
-| `files.searchPaths` | Daemon-forwarded | Forwarded over Relay | Daemon `files.searchPaths` |
-| `files.stat` | Daemon-forwarded | Forwarded over Relay | Daemon `files.stat` |
+| `files.searchPaths` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.searchPaths` |
+| `files.stat` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.stat` |
 | `files.write` | Daemon-forwarded | Hidden (`editor`) | Daemon `files.write` |
-| `git.blame` | Daemon-forwarded | Forwarded over Relay | Daemon `git.blame` |
+| `git.blame` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.blame` |
 | `git.diff` | Daemon-forwarded | Forwarded over Relay | Daemon `git.diff` + blob take |
-| `git.discard` | Daemon-forwarded | Forwarded over Relay | Daemon `git.discard` |
-| `git.init` | Daemon-forwarded | Forwarded over Relay | Daemon `git.init` |
-| `git.log` | Daemon-forwarded | Forwarded over Relay | Daemon `git.log` |
-| `git.show` | Daemon-forwarded | Forwarded over Relay | Daemon `git.show` + blob take |
-| `git.stage` | Daemon-forwarded | Forwarded over Relay | Daemon `git.stage` |
-| `git.status` | Daemon-forwarded | Forwarded over Relay | Daemon `git.status` |
-| `git.unstage` | Daemon-forwarded | Forwarded over Relay | Daemon `git.unstage` |
+| `git.discard` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.discard` |
+| `git.init` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.init` |
+| `git.log` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.log` |
+| `git.show` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.show` + blob take |
+| `git.stage` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.stage` |
+| `git.status` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.status` |
+| `git.unstage` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.unstage` |
 | `github.accounts.remove` | Computed in main | Hidden (`github`) | Main GitHub account removal |
 | `github.accounts.reorder` | Computed in main | Hidden (`github`) | Main GitHub account ordering |
 | `github.bot.command` | Computed in main | Hidden (`github`) | Main GitHub bot command comment API |
@@ -167,16 +169,16 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `github.signIn.start` | Computed in main | Hidden (`github`) | Main GitHub device-flow OAuth + safeStorage |
 | `github.watch` | Computed in main | Hidden (`github`) | Main GitHub pull-request watcher |
 | `harness.availability` | Daemon-forwarded | Forwarded over Relay | Daemon `harness.availability` |
-| `harness.commands` | Daemon-forwarded | Forwarded over Relay | Daemon `harness.commands` |
+| `harness.commands` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `harness.commands` |
 | `harness.models` | Daemon-forwarded | Forwarded over Relay | Daemon `harness.models` |
-| `harness.spinnerVerbs` | Daemon-forwarded | Forwarded over Relay | Daemon `harness.spinnerVerbs` |
-| `host.resources.declare` | Daemon-forwarded | Forwarded over Relay | Daemon `host.resources.declare` |
-| `host.resources.get` | Daemon-forwarded | Forwarded over Relay | Daemon `host.resources.get` |
-| `host.resources.release` | Daemon-forwarded | Forwarded over Relay | Daemon `host.resources.release` |
-| `host.resources.remove` | Daemon-forwarded | Forwarded over Relay | Daemon `host.resources.remove` |
+| `harness.spinnerVerbs` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `harness.spinnerVerbs` |
+| `host.resources.declare` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `host.resources.declare` |
+| `host.resources.get` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `host.resources.get` |
+| `host.resources.release` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `host.resources.release` |
+| `host.resources.remove` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `host.resources.remove` |
 | `host.retryNow` | Computed in main | Browser-local | Triggers immediate reconnect on Relay Host connection |
-| `host.workers.setCap` | Daemon-forwarded | Forwarded over Relay | Daemon `host.workers.setCap` |
-| `images.read` | Daemon-forwarded | Forwarded over Relay | Daemon `files.read` + blob take + browser raster admission |
+| `host.workers.setCap` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `host.workers.setCap` |
+| `images.read` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.read` + blob take + browser raster admission |
 | `machines.add` | Computed in main | Hidden (`machines`) | Main Machines service add SSH/WSL Host |
 | `machines.approve` | Computed in main | Hidden (`machines`) | Main Machines service SHA-256 install approval |
 | `machines.check` | Computed in main | Hidden (`machines`) | Main Machines service probe & install plan |
@@ -197,16 +199,16 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `media.open` | Computed in main | Hidden (`editor`) | Main app:// media streaming URL for Editor viewer |
 | `media.revoke` | Computed in main | Hidden (`editor`) | Main app:// media URL revocation |
 | `memory.enabled` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (sharedMemory.enabled) |
-| `memory.forget` | Daemon-forwarded | Forwarded over Relay | Daemon `memory.forget` |
-| `memory.preview` | Daemon-forwarded | Forwarded over Relay | Daemon `memory.preview` |
-| `memory.read` | Daemon-forwarded | Forwarded over Relay | Daemon `memory.read` |
-| `memory.revise` | Daemon-forwarded | Forwarded over Relay | Daemon `memory.revise` |
-| `memory.search` | Daemon-forwarded | Forwarded over Relay | Daemon `memory.search` |
+| `memory.forget` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `memory.forget` |
+| `memory.preview` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `memory.preview` |
+| `memory.read` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `memory.read` |
+| `memory.revise` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `memory.revise` |
+| `memory.search` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `memory.search` |
 | `memory.setEnabled` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (sharedMemory.enabled) |
 | `needsYou.publish` | Computed in main | Browser-local | Browser-local Needs You count (document title / no-op) |
 | `onboarding.found` | Computed in main | Hidden (`machines`) | Local ~/.ssh/config scan + Desktop version |
 | `onboarding.welcomeSeen` | Computed in main | Browser-local | Browser-local welcomeSeen flag |
-| `origins.match` | Daemon-forwarded | Forwarded over Relay | Daemon `origins.match` |
+| `origins.match` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `origins.match` |
 | `prediction.clientEndpoints.get` | Computed in main | Hidden (`prediction`) | Main PredictionSettings client endpoints |
 | `prediction.clientEndpoints.set` | Computed in main | Hidden (`prediction`) | Main PredictionSettings client endpoints write |
 | `prediction.discoveryShown` | Computed in main | Hidden (`prediction`) | Main PredictionBridge discovery state |
@@ -224,8 +226,8 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `prediction.settings.set` | Computed in main | Hidden (`prediction`) | Main PredictionSettings per-host write |
 | `prediction.target` | Computed in main | Hidden (`prediction`) | Main PredictionBridge target lookup |
 | `profiles.attach` | Daemon-forwarded | Forwarded over Relay | Daemon `profiles.attach` |
-| `profiles.get` | Daemon-forwarded | Forwarded over Relay | Daemon `profiles.get` |
-| `profiles.restartWithProfiling` | Daemon-forwarded | Forwarded over Relay | Daemon `profiles.restartWithProfiling` |
+| `profiles.get` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `profiles.get` |
+| `profiles.restartWithProfiling` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `profiles.restartWithProfiling` |
 | `relayRoute.disable` | Daemon-forwarded | Hidden (`accounts`) | Daemon `relayRoute.disable` |
 | `relayRoute.enable` | Daemon-forwarded | Hidden (`accounts`) | Daemon `relayRoute.enable` |
 | `relayRoute.setUrl` | Daemon-forwarded | Hidden (`accounts`) | Daemon `relayRoute.setUrl` |
@@ -238,48 +240,48 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `remoteAgents.revoke` | Computed in main | Hidden (`machines`) | Main DesktopAccounts removes the agent through the Gateway; the Daemon is only read |
 | `remoteAgents.setGrant` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.setGrant`, enriched in main with the Account's agent ids |
 | `remoteAgents.status` | Daemon-forwarded | Hidden (`machines`) | Daemon `remoteAgents.status`, enriched in main with the Account's agent ids |
-| `requests.curl.format` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.curl.format` |
-| `requests.curl.parse` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.curl.parse` |
-| `requests.save` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.save` |
-| `requests.send` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.send` |
-| `requests.send.get` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.send.get` |
-| `requests.sendLog.page` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.sendLog.page` |
-| `requests.variables` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.variables` |
+| `requests.curl.format` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.curl.format` |
+| `requests.curl.parse` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.curl.parse` |
+| `requests.save` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.save` |
+| `requests.send` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.send` |
+| `requests.send.get` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.send.get` |
+| `requests.sendLog.page` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.sendLog.page` |
+| `requests.variables` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.variables` |
 | `review.askFinding` | Daemon-forwarded | Forwarded over Relay | Daemon `review.askFinding` |
-| `review.reviewerSettings` | Daemon-forwarded | Forwarded over Relay | Daemon `review.reviewerSettings` |
+| `review.reviewerSettings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `review.reviewerSettings` |
 | `review.riskSummary` | Daemon-forwarded | Forwarded over Relay | Daemon `review.riskSummary` |
 | `review.runRiskSummary` | Daemon-forwarded | Forwarded over Relay | Daemon `review.runRiskSummary` |
-| `review.runWalkthrough` | Daemon-forwarded | Forwarded over Relay | Daemon `review.runWalkthrough` |
-| `review.setReviewerSettings` | Daemon-forwarded | Forwarded over Relay | Daemon `review.setReviewerSettings` |
-| `review.stopWalkthrough` | Daemon-forwarded | Forwarded over Relay | Daemon `review.stopWalkthrough` |
-| `review.verdicts` | Daemon-forwarded | Forwarded over Relay | Daemon `review.verdicts` |
-| `schedules.cancel` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.cancel` |
-| `schedules.change` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.change` |
-| `schedules.create` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.create` |
+| `review.runWalkthrough` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `review.runWalkthrough` |
+| `review.setReviewerSettings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `review.setReviewerSettings` |
+| `review.stopWalkthrough` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `review.stopWalkthrough` |
+| `review.verdicts` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `review.verdicts` |
+| `schedules.cancel` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.cancel` |
+| `schedules.change` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.change` |
+| `schedules.create` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.create` |
 | `schedules.hostSettings` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (schedules) |
-| `schedules.list` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.list` |
-| `schedules.pause` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.pause` |
-| `schedules.readTime` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.readTime` |
-| `schedules.resume` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.resume` |
-| `schedules.runNow` | Daemon-forwarded | Forwarded over Relay | Daemon `schedules.runNow` |
+| `schedules.list` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.list` |
+| `schedules.pause` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.pause` |
+| `schedules.readTime` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.readTime` |
+| `schedules.resume` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.resume` |
+| `schedules.runNow` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `schedules.runNow` |
 | `schedules.setAgentLimit` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (schedules.agentLimit) |
 | `schedules.setTimeReader` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (schedules.timeReader) |
 | `secret.provide` | Daemon-forwarded | Forwarded over Relay | Daemon `secret.provide` (Redacted) |
 | `selfTraces.state` | Computed in main | Browser-local | Browser-local Self-Traces state (disabled) |
-| `session.acceptPlan` | Daemon-forwarded | Forwarded over Relay | Daemon `session.acceptPlan` |
-| `session.commitAccepted` | Daemon-forwarded | Forwarded over Relay | Daemon `session.commitAccepted` |
-| `session.draftAccept` | Daemon-forwarded | Forwarded over Relay | Daemon `session.draftAccept` |
-| `session.pushAccepted` | Daemon-forwarded | Forwarded over Relay | Daemon `session.pushAccepted` |
+| `session.acceptPlan` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `session.acceptPlan` |
+| `session.commitAccepted` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `session.commitAccepted` |
+| `session.draftAccept` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `session.draftAccept` |
+| `session.pushAccepted` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `session.pushAccepted` |
 | `session.terminalCommand` | Daemon-forwarded | Hidden (`terminal`) | Daemon `session.terminalCommand` |
 | `session.turns` | Daemon-forwarded | Forwarded over Relay | Daemon `session.turns` |
-| `sessions.autoArchive` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.autoArchive` |
-| `sessions.idleCompaction` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.idleCompaction` |
-| `sessions.setAutoArchive` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.setAutoArchive` |
-| `sessions.setIdleCompaction` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.setIdleCompaction` |
-| `sessions.setSuggestedReplies` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.setSuggestedReplies` |
-| `sessions.setVisuals` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.setVisuals` |
-| `sessions.suggestedReplies` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.suggestedReplies` |
-| `sessions.visuals` | Daemon-forwarded | Forwarded over Relay | Daemon `sessions.visuals` |
+| `sessions.autoArchive` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.autoArchive` |
+| `sessions.idleCompaction` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.idleCompaction` |
+| `sessions.setAutoArchive` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.setAutoArchive` |
+| `sessions.setIdleCompaction` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.setIdleCompaction` |
+| `sessions.setSuggestedReplies` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.setSuggestedReplies` |
+| `sessions.setVisuals` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.setVisuals` |
+| `sessions.suggestedReplies` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.suggestedReplies` |
+| `sessions.visuals` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `sessions.visuals` |
 | `settings.get` | Computed in main | Browser-local | Browser-stored Client Settings snapshot |
 | `settings.getSessionDefaults` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (sessions.defaults) |
 | `settings.setAppearance` | Computed in main | Browser-local | Browser-stored appearance patch + AppEvent |
@@ -308,9 +310,9 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `telemetry.client.resetInstallationIds` | Computed in main | Unsupported | Main Desktop ClientTelemetry installation ID reset |
 | `telemetry.client.status` | Computed in main | Unsupported | Main Desktop ClientTelemetry status |
 | `telemetry.hostSetting` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (productTelemetry) |
-| `telemetry.installationIds` | Daemon-forwarded | Forwarded over Relay | Daemon `telemetry.installationIds` |
+| `telemetry.installationIds` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `telemetry.installationIds` |
 | `telemetry.lastReport` | Daemon-forwarded | Forwarded over Relay | Daemon `telemetry.lastReport` |
-| `telemetry.resetInstallationIds` | Daemon-forwarded | Forwarded over Relay | Daemon `telemetry.resetInstallationIds` |
+| `telemetry.resetInstallationIds` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `telemetry.resetInstallationIds` |
 | `telemetry.setHostSetting` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (productTelemetry) |
 | `telemetry.status` | Daemon-forwarded | Forwarded over Relay | Daemon `telemetry.status` |
 | `terminal.close` | Daemon-forwarded | Hidden (`terminal`) | Daemon `terminal.close` |
@@ -320,12 +322,12 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `terminal.resize` | Daemon-forwarded | Hidden (`terminal`) | Daemon `terminal.resize` |
 | `terminal.setShellIntegration` | Daemon-forwarded | Hidden (`terminal`) | Daemon `settings.set` (terminal.shellIntegration) |
 | `terminal.shellIntegration` | Daemon-forwarded | Hidden (`terminal`) | Daemon `settings.get` (terminal.shellIntegration) |
-| `traces.compare` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.compare` |
-| `traces.get` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.get` |
-| `traces.installSkill` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.installSkill` |
-| `traces.setSettings` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.setSettings` |
-| `traces.settings` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.settings` |
-| `traces.span` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.span` |
+| `traces.compare` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.compare` |
+| `traces.get` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.get` |
+| `traces.installSkill` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.installSkill` |
+| `traces.setSettings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.setSettings` |
+| `traces.settings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.settings` |
+| `traces.span` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.span` |
 | `updates.check` | Computed in main | Hidden (`updates`) | Main Electron app update check |
 | `updates.get` | Computed in main | Hidden (`updates`) | Main Electron app auto-updater state |
 | `updates.restart` | Computed in main | Hidden (`updates`) | Main Electron quit-and-install restart |
@@ -333,17 +335,17 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `updates.setChannel` | Computed in main | Hidden (`updates`) | Main Electron Stable/Nightly channel |
 | `updates.showInFinder` | Computed in main | Hidden (`updates`) | Main Finder/Explorer reveal of downloaded app |
 | `usage.codexbar` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (usage.codexbar) |
-| `usage.query` | Daemon-forwarded | Forwarded over Relay | Daemon `usage.query` (reported cost; estimates empty without main prices) |
+| `usage.query` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `usage.query` (reported cost; estimates empty without main prices) |
 | `usage.setCodexbar` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (usage.codexbar) |
 | `userAccess.allow` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.allow` (Web App never holds User access per ADR 0148) |
 | `userAccess.deny` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.deny` (Web App never holds User access per ADR 0148) |
 | `userAccess.revoke` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.revoke` (Web App never holds User access per ADR 0148) |
 | `visualization.serve` | Computed in main | Unsupported | Main frame server; renderer falls back to sandboxed srcdoc iframe |
-| `voice.setKey` | Daemon-forwarded | Forwarded over Relay | Daemon `voice.setKey` (Redacted) |
-| `voice.settings` | Daemon-forwarded | Forwarded over Relay | Daemon `voice.settings` |
-| `vulnerabilities.books` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.books` |
-| `vulnerabilities.dismiss` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.dismiss` |
-| `vulnerabilities.reopen` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.reopen` |
+| `voice.setKey` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `voice.setKey` (Redacted) |
+| `voice.settings` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `voice.settings` |
+| `vulnerabilities.books` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `vulnerabilities.books` |
+| `vulnerabilities.dismiss` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `vulnerabilities.dismiss` |
+| `vulnerabilities.reopen` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `vulnerabilities.reopen` |
 | `webAppAccess.acknowledge` | Computed in main | Hidden (`accounts`) | Desktop App announcement acknowledgement |
 | `webAppAccess.disable` | Computed in main | Hidden (`accounts`) | Desktop App Host unbinding |
 | `webAppAccess.enable` | Computed in main | Hidden (`accounts`) | Desktop App Account selection and Host binding |
@@ -355,40 +357,40 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 |---|---|---|---|
 | `accounts` | Computed in main | Hidden (`accounts`) | Main DesktopAccounts store |
 | `browser.tabs` | Computed in main | Hidden (`browser`) | Main Electron Browser registry event stream |
-| `commit.suggestMessage` | Daemon-forwarded | Forwarded over Relay | Daemon `commit.suggestMessage` |
+| `commit.suggestMessage` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `commit.suggestMessage` |
 | `computerUse.preview.watch` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.preview.watch` + blob take |
 | `computerUse.watch` | Daemon-forwarded | Hidden (`computerUse`) | Daemon `computerUse.watch` |
 | `constellation` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.subscribe` |
 | `constellation.logbook` | Daemon-forwarded | Forwarded over Relay | Daemon `constellation.logbook.subscribe` |
 | `continuity` | Daemon-forwarded | Forwarded over Relay | Daemon `continuity.watch` |
-| `data.query.stream` | Daemon-forwarded | Forwarded over Relay | Daemon `data.query.stream` |
-| `data.queryLog.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `data.queryLog.watch` |
-| `data.sources.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `data.sources.watch` |
+| `data.query.stream` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.query.stream` |
+| `data.queryLog.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.queryLog.watch` |
+| `data.sources.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `data.sources.watch` |
 | `devices.watch` | Daemon-forwarded | Hidden (`accounts`) | Daemon `devices.watch` |
-| `exposure.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `exposure.watch` |
+| `exposure.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `exposure.watch` |
 | `files.saveCopyEvents` | Computed in main | Hidden (`fileDialogs`) | Main SaveCopies local transfer progress stream |
-| `files.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `files.watch` |
-| `files.watchFile` | Daemon-forwarded | Forwarded over Relay | Daemon `files.watchFile` |
-| `git.commit` | Daemon-forwarded | Forwarded over Relay | Daemon `git.commit` |
-| `git.sync` | Daemon-forwarded | Forwarded over Relay | Daemon `git.sync` |
-| `git.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `git.watch` |
+| `files.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.watch` |
+| `files.watchFile` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `files.watchFile` |
+| `git.commit` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.commit` |
+| `git.sync` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.sync` |
+| `git.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `git.watch` |
 | `github.accounts` | Computed in main | Hidden (`github`) | Main GitHub accounts store |
 | `github.checkouts` | Computed in main | Hidden (`github`) | Main GitHub Review Checkouts store |
 | `github.details` | Computed in main | Hidden (`github`) | Main GitHub PR details store |
 | `github.pulls` | Computed in main | Hidden (`github`) | Main GitHub pull requests store |
-| `harness.availability` | Daemon-forwarded | Forwarded over Relay | Daemon `harness.watchAvailability` |
+| `harness.availability` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `harness.watchAvailability` |
 | `host` | Daemon-forwarded | Forwarded over Relay | Resumable Daemon `subscribeHost` (`@polaris/client/resume`) |
-| `host.stats` | Daemon-forwarded | Forwarded over Relay | Daemon `host.stats.watch` (empty on older Daemons) |
+| `host.stats` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `host.stats.watch` (empty on older Daemons) |
 | `hosts` | Computed in main | Browser-local | Web App Relay Host list + Connection States |
 | `inline.propose` | Daemon-forwarded | Hidden (`editor`) | Daemon `inline.propose` |
 | `machines` | Computed in main | Hidden (`machines`) | Main Machines service SSH/WSL settings + install flow |
-| `plan-limits` | Daemon-forwarded | Forwarded over Relay | Daemon `usage.watch` filtered to PlanLimitChanged |
+| `plan-limits` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `usage.watch` filtered to PlanLimitChanged |
 | `prediction.complete` | Computed in main | Hidden (`prediction`) | Main PredictionBridge completion stream |
 | `prediction.edit` | Computed in main | Hidden (`prediction`) | Main PredictionBridge edit-prediction stream |
 | `prediction.managed.watch` | Computed in main | Hidden (`prediction`) | Main PredictionBridge managed server status |
-| `profiles.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `profiles.watch` |
-| `requests.sendLog.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.sendLog.watch` |
-| `requests.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `requests.watch` |
+| `profiles.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `profiles.watch` |
+| `requests.sendLog.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.sendLog.watch` |
+| `requests.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `requests.watch` |
 | `review.watchRiskSummary` | Daemon-forwarded | Forwarded over Relay | Daemon `review.watchRiskSummary` |
 | `session` | Daemon-forwarded | Forwarded over Relay | Resumable Daemon `subscribeSession` (`@polaris/client/resume`) |
 | `sharing.presence` | Computed in main | Hidden (`accounts`) | Main DesktopSharing session presence stream |
@@ -399,10 +401,10 @@ Totals across `RequestInputs` + `SubscriptionInputs`: **382** entries (**210** D
 | `simulator.video` | Computed in main | Hidden (`simulator`) | Main Simulator hub video stream tunnel |
 | `simulator.watch` | Daemon-forwarded | Hidden (`simulator`) | Daemon `simulator.watch` |
 | `terminal` | Daemon-forwarded | Hidden (`terminal`) | Daemon `terminal.attach` blob stream |
-| `traces.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `traces.watch` |
-| `usage` | Daemon-forwarded | Forwarded over Relay | Daemon `usage.watch` |
+| `traces.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `traces.watch` |
+| `usage` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `usage.watch` |
 | `userAccess.watch` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.watch` |
-| `vulnerabilities.watch` | Daemon-forwarded | Forwarded over Relay | Daemon `vulnerabilities.watch` |
+| `vulnerabilities.watch` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `vulnerabilities.watch` |
 | `webAppAccess.announcements` | Computed in main | Hidden (`accounts`) | Desktop App browser and passkey notices |
 
 ## Optional `PolarisApi.languages` (omitted in Web App v1; hidden by `editor`)

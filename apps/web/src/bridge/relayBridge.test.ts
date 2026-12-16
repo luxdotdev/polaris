@@ -1,10 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AgentSession,
-  type Capability,
-  DEVELOPER_MODE_CAPABILITY,
   DeveloperMode,
-  FileContent,
   decodeWebAppInit,
   BlobId,
   Command,
@@ -22,7 +19,13 @@ import { Effect, Option, Predicate, Schema, Stream } from "effect";
 import type { AppEvent, HostView as DesktopHostView } from "../../../desktop/src/shared/api.ts";
 import { createFakeCredentials } from "../fakeCredentials.ts";
 import { createHostSource, createRelayBridge } from "./index.ts";
-import { encodeChunk, encodeOk, FakeRelayHost, type HostRequest } from "./fakeHost.testing.ts";
+import {
+  encodeChunk,
+  encodeOk,
+  encodeRefusal,
+  FakeRelayHost,
+  type HostRequest,
+} from "./fakeHost.testing.ts";
 
 const decodeStagePayload = Schema.decodeUnknownSync(Schema.Struct({ blobId: BlobId }));
 
@@ -36,8 +39,6 @@ const decodeHelloPayload = Schema.decodeUnknownSync(
 const decodeSubscribeHostPayload = Schema.decodeUnknownSync(
   Schema.Struct({ afterSequence: Schema.NullOr(Schema.Int) })
 );
-
-const encodeFileContent = Schema.encodeSync(Schema.toCodecJson(FileContent));
 
 const encodeHostItem = Schema.encodeSync(Schema.toCodecJson(HostStreamItem));
 
@@ -55,7 +56,6 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 4_000): Promise<voi
 const setupBridge = async (options: {
   readonly protocolVersion?: number;
   readonly omitWebAccess?: boolean;
-  readonly extraCapabilities?: ReadonlyArray<Capability>;
   readonly statement?: () => Promise<string | null>;
   readonly onRequest?: (req: HostRequest) => Promise<void> | void;
 }) => {
@@ -64,7 +64,6 @@ const setupBridge = async (options: {
     label: "Alpha Studio",
     protocolVersion: options.protocolVersion,
     omitWebAccess: options.omitWebAccess ?? false,
-    extraCapabilities: options.extraCapabilities,
     onRequest: options.onRequest,
   });
 
@@ -96,24 +95,6 @@ describe("Web App Relay bridge over real relay session code", () => {
     const { fakeHost, descriptor, bridge } = await setupBridge({
       statement: async () => "jwt.passkey.statement",
       onRequest: async ({ id, tag, payload, wire }) => {
-        if (tag === "files.listDir") {
-          await Effect.runPromise(
-            wire.sendJson(
-              encodeOk(id, [
-                {
-                  name: "src",
-                  path: "/Users/dev/repo/src",
-                  kind: "directory",
-                  size: 0,
-                  modifiedAt: "2026-12-16T10:00:00.000Z",
-                },
-              ])
-            )
-          );
-
-          return;
-        }
-
         if (tag === "git.diff") {
           const patch = new TextEncoder().encode("diff --git a/a.ts b/a.ts\n+const x = 1;\n");
           const blobId = await Effect.runPromise(wire.offerBlob(Stream.make(patch)));
@@ -196,24 +177,6 @@ describe("Web App Relay bridge over real relay session code", () => {
         Option.getOrThrow(decodeWebAppInit(fakeHost.inits[0]?.payload ?? new Uint8Array()))
           .statement
       ).toBe("jwt.passkey.statement");
-
-      const listed = await bridge.request("files.listDir", {
-        hostKey: descriptor.key,
-        path: "/Users/dev/repo",
-      });
-
-      expect(listed).toEqual({
-        ok: true,
-        value: [
-          {
-            name: "src",
-            path: "/Users/dev/repo/src",
-            kind: "directory",
-            size: 0,
-            modifiedAt: "2026-12-16T10:00:00.000Z",
-          },
-        ],
-      });
 
       const diff = await bridge.request("git.diff", {
         hostKey: descriptor.key,
@@ -531,7 +494,6 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
     const encodeMode = Schema.encodeSync(Schema.toCodecJson(DeveloperMode));
 
     const { descriptor, bridge } = await setupBridge({
-      extraCapabilities: [DEVELOPER_MODE_CAPABILITY],
       onRequest: async ({ id, tag, wire }) => {
         if (tag !== "developerMode.watch") return;
         await Effect.runPromise(
@@ -571,37 +533,103 @@ describe("Relay Hosts the Desktop App reads in main (RWN)", () => {
     }
   });
 
-  test("images.read admits an SVG as the Desktop App does", async () => {
-    const { descriptor, bridge } = await setupBridge({
-      onRequest: async ({ id, tag, wire }) => {
-        if (tag !== "files.read") return;
-        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"/>';
-
-        await Effect.runPromise(
-          wire.sendJson(
-            encodeOk(id, {
-              size: svg.length,
-              mimeType: "image/svg+xml",
-              content: encodeFileContent(FileContent.cases.Inline.make({ text: svg })),
-            })
-          )
-        );
+  test("a Host refusal reaches requests and subscriptions as NotGranted without retrying", async () => {
+    const { fakeHost, descriptor, bridge } = await setupBridge({
+      onRequest: async ({ tag, id, wire }) => {
+        await Effect.runPromise(wire.sendJson(encodeRefusal(id, tag)));
       },
     });
 
     try {
       await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
 
-      const image = await bridge.request("images.read", {
+      const result = await bridge.request("harness.availability", {
         hostKey: descriptor.key,
-        path: "/repo/logo.svg",
+        refresh: false,
       });
 
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          code: "NotGranted",
+          message: "harness.availability is not available in the Web App",
+        },
+      });
+
+      const ended: string[] = [];
+      bridge.subscribe(
+        "continuity",
+        { hostKey: descriptor.key },
+        {
+          items: () => {},
+          end: (error) => ended.push(error?.code ?? "success"),
+        }
+      );
+      await waitFor(() => ended.length > 0);
+      expect(ended).toEqual(["NotGranted"]);
       expect(
-        image.ok ? [image.value.mimeType, image.value.width, image.value.height] : image
-      ).toEqual(["image/svg+xml", 10, 20]);
+        fakeHost.recordedRequests.filter(({ tag }) => tag === "harness.availability")
+      ).toHaveLength(1);
     } finally {
       await bridge.close();
+      await fakeHost.close();
+    }
+  });
+
+  test("local-only RPCs and their IPC aliases stay off the wire even on a capable Host", async () => {
+    const { fakeHost, descriptor, bridge } = await setupBridge({});
+
+    try {
+      await waitFor(() => bridge.hostViews()[0]?.status.state === "connected");
+      const caps = bridge.hostViews()[0]?.status.capabilities;
+      expect(caps).toContain("harness.availability");
+      expect(caps).toContain("constellation");
+
+      for (const cap of ["files.read", "usage", "session.accept", "data"])
+        expect(caps).not.toContain(cap);
+
+      const hostKey = descriptor.key;
+
+      for (const method of ["images.read", "files.listDir"] as const) {
+        const result = await bridge.request(method, { hostKey, path: "/repo/logo.svg" });
+        expect(result).toMatchObject({ ok: false, error: { code: "Unsupported" } });
+      }
+
+      for (const method of ["session.acceptPlan", "session.draftAccept"] as const) {
+        const result = await bridge.request(method, {
+          hostKey,
+          sessionId: SessionId.make("s"),
+          throughTurnId: TurnId.make("t"),
+        });
+
+        expect(result).toEqual({
+          ok: false,
+          error: { code: "Unsupported", message: `${method} is not available in the Web App` },
+        });
+      }
+
+      const ended: string[] = [];
+
+      for (const kind of ["harness.availability", "plan-limits", "usage"] as const) {
+        bridge.subscribe(
+          kind,
+          { hostKey },
+          {
+            items: () => {},
+            end: (error) => ended.push(error?.code ?? "success"),
+          }
+        );
+      }
+
+      await waitFor(() => ended.length === 3);
+      expect(ended).toEqual(["Unsupported", "Unsupported", "Unsupported"]);
+      expect(fakeHost.recordedRequests.map((request) => request.tag)).toEqual([
+        "hello",
+        "developerMode.watch",
+      ]);
+    } finally {
+      await bridge.close();
+      await fakeHost.close();
     }
   });
 });

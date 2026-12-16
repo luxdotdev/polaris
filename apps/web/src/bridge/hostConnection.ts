@@ -14,14 +14,21 @@ import {
 import { ConnectFailure } from "@polaris/client/failures";
 import { relaySessionTransport, RelaySocket } from "@polaris/client/relay";
 import { type LiveSource, openHostFeed, openSessionFeed } from "@polaris/client/resume";
-import { type ClientBlobs, connectRpc, type DaemonClient } from "@polaris/client/rpc";
+import {
+  type ClientBlobs,
+  connectRpcWith,
+  type DaemonClient,
+  type RpcConnection,
+} from "@polaris/client/rpc";
 import {
   type BlobId,
   type ByteTransport,
   Capability,
+  ExtensionDaemonRpcs,
   type HostInfo,
   type HostStreamItem,
   type NotFound,
+  type NotGranted,
   PROTOCOL_VERSION,
   encodeWebAppInit,
   webAppHostSupport,
@@ -43,10 +50,14 @@ import {
   Scope,
   Stream,
 } from "effect";
+import type { RpcGroup } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import type { ConnectionStatusView, HostView } from "../../../desktop/src/shared/api.ts";
 import type { SessionSocket } from "../../../../packages/client/src/relay/session.ts";
+import { webHostCapabilities } from "./classification.ts";
 import type { WebDeviceKeys, WebHostDescriptor, WebRelayCredentials } from "./credentials.ts";
+
+type DeviceClient = RpcConnection<RpcGroup.Rpcs<typeof ExtensionDaemonRpcs>>["client"];
 
 export const WEB_PING_INTERVAL_MS = 15_000;
 
@@ -59,7 +70,7 @@ export const WEB_CLIENT_VERSION = "0.14.0";
 /** Live connection to a Host's Daemon; invalid once its epoch changes. */
 export interface LiveRelayHost {
   readonly epoch: number;
-  readonly client: DaemonClient;
+  readonly client: DeviceClient;
   readonly blobs: ClientBlobs;
   readonly host: HostInfo;
   readonly capabilities: ReadonlyArray<Capability>;
@@ -84,11 +95,11 @@ export interface RelayHostConnection {
     bytes: Uint8Array,
     use: (blobId: BlobId, live: LiveRelayHost) => Effect.Effect<A, E>
   ) => Promise<A>;
-  readonly hostStream: () => Stream.Stream<HostStreamItem, RpcClientError>;
+  readonly hostStream: () => Stream.Stream<HostStreamItem, NotGranted | RpcClientError>;
   readonly sessionStream: (
     sessionId: SessionId,
     turnLimit: number | null
-  ) => Stream.Stream<SessionStreamItem, NotFound | RpcClientError>;
+  ) => Stream.Stream<SessionStreamItem, NotFound | NotGranted | RpcClientError>;
   readonly retryNow: () => void;
   readonly close: () => Promise<void>;
 }
@@ -266,7 +277,7 @@ export const openRelayHostConnection = (
     }
   };
 
-  const liveSource: LiveSource<DaemonClient> = {
+  const deviceSource: LiveSource<DeviceClient> = {
     next: (minEpoch) =>
       Effect.callback((resume) => {
         if (live !== null && live.epoch >= minEpoch) {
@@ -295,6 +306,9 @@ export const openRelayHostConnection = (
       }),
   };
 
+  // SAFETY: resume uses only subscribeHost and subscribeSession, with identical payloads and items.
+  // It passes through all failures other than disconnects to the IPC error mapper.
+  const liveSource = deviceSource as LiveSource<DaemonClient>;
   const hostFeed = Effect.runSync(Scope.provide(feedScope)(openHostFeed(liveSource)));
 
   const fetchStatement = Effect.tryPromise({
@@ -303,7 +317,7 @@ export const openRelayHostConnection = (
       transient("unreachable", error instanceof Error ? error.message : String(error)),
   });
 
-  const refreshLoop = (client: DaemonClient) =>
+  const refreshLoop = (client: DeviceClient) =>
     Effect.forever(
       Effect.gen(function* () {
         yield* Effect.sleep(Duration.millis(WEB_STATEMENT_REFRESH_MS));
@@ -337,7 +351,8 @@ export const openRelayHostConnection = (
           )
         );
 
-        const connection = yield* connectRpc(transport, {
+        // Plain DaemonRpcs would decode the Grant gate's NotGranted as a SchemaError.
+        const connection = yield* connectRpcWith(ExtensionDaemonRpcs, transport, {
           keepAliveStreams: true,
           pingIntervalMs: options.pingIntervalMs ?? WEB_PING_INTERVAL_MS,
         });
@@ -373,14 +388,14 @@ export const openRelayHostConnection = (
         snapshot = connectionMachine.transition(snapshot, { type: "connected", epoch })[0];
         since = Date.now();
         host = hello.host;
-        capabilities = hello.capabilities;
+        capabilities = webHostCapabilities(hello.capabilities);
         lastSeenAt = Date.now();
         live = {
           epoch,
           client: connection.client,
           blobs: connection.blobs,
           host: hello.host,
-          capabilities,
+          capabilities: hello.capabilities,
           signal: abort.signal,
         };
         notifyChanged();

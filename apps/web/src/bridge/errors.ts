@@ -6,6 +6,7 @@ import {
   BOOK_REFUSALS,
   type ConstellationRejected,
   DataError,
+  NotGranted,
   ExposureError,
   ProfileError,
   RequestsError,
@@ -45,6 +46,9 @@ const isTaggedFailure = (error: BridgeFailure): error is TaggedFailure =>
   Predicate.isObject(error) && "_tag" in error && Predicate.isString(error._tag);
 
 export const toIpcError = (error: BridgeFailure): IpcError => {
+  if (error instanceof NotGranted && error.reason === undefined && error.needed === null)
+    return { code: error._tag, message: unsupportedError(error.what).message };
+
   if (isTaggedFailure(error)) {
     const message = Predicate.isString(error.message) ? error.message : "";
     const reason = Predicate.isString(error.reason) ? error.reason : null;
