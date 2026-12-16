@@ -320,6 +320,6 @@ const useStyles = themedStyles(
       },
       foldedTitle: { ...mobileType.label, flexShrink: 0, color: colours.textStrong },
       foldedRest: { ...mobileType.footnote, flex: 1, minWidth: 0, color: colours.textSubtle },
-      chevron: { ...mobileType.subhead, color: colours.textFaint },
+      chevron: { ...mobileType.subhead, color: colours.textSubtle },
     }) as const
 );
