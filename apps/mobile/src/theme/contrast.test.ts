@@ -8,14 +8,12 @@ import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { diffPalette } from "../review/palette.ts";
-import { ACCEPT_PAIRS } from "../review/accept/colourPairs.ts";
-import { REVIEW_TAB_PAIRS } from "../review/ReviewTab/colourPairs.ts";
-import { HOME_PAIRS } from "../home/ui/colourPairs.ts";
 import { harnessWordHue } from "../thread/labels.ts";
 import { themes } from "./appearance.ts";
-import { coloursUsed, GUARDED_FILES, SRC } from "./colourUse.testing.ts";
+import { coloursUsed, GUARDED_FILES, placedComponents, SRC } from "./colourUse.testing.ts";
 import { contrast, TEXT_CONTRAST } from "./contrast.ts";
-import { type ColourPair, MINIMUM, measure, type PairKind } from "./pairs.ts";
+import { MINIMUM, measure, type PairKind } from "./pairs.ts";
+import { REGISTRY } from "./registry.testing.ts";
 
 const THEMES = Object.entries(themes);
 
@@ -42,18 +40,30 @@ describe("information text", () => {
   );
 });
 
-/** Every pair the guarded components draw, declared beside them. */
-const REGISTRY: ReadonlyArray<ColourPair> = [...REVIEW_TAB_PAIRS, ...ACCEPT_PAIRS, ...HOME_PAIRS];
+const pairsIn = (file: string) => REGISTRY.filter((pair) => pair.file === file);
+
+/** Each pair `file` declares on a surface it doesn't draw itself and names no caller for. */
+const unplaced = (file: string): ReadonlyArray<string> => {
+  const used = coloursUsed(readFileSync(join(SRC, file), "utf8"));
+  const drawn = new Set([...used.backgrounds, ...used.others]);
+
+  return pairsIn(file).flatMap((pair) =>
+    pair.anywhere || pair.caller !== undefined || drawn.has(pair.under ?? pair.on)
+      ? []
+      : [`${pair.where}: ${pair.fg} on ${pair.under ?? pair.on}`]
+  );
+};
 
 describe("the colour-pair registry", () => {
   test.each(THEMES)("every registered pair clears its minimum in %s", (_name, colours) => {
     const failing = REGISTRY.flatMap((pair) => {
       const ratio = measure(colours, pair);
+      const at = `${pair.file}${pair.caller === undefined ? "" : ` in ${pair.caller}`}`;
 
-      if (ratio === null) return [`${pair.file} ${pair.where}: ${pair.on} needs an \`under\``];
+      if (ratio === null) return [`${at} ${pair.where}: ${pair.on} needs an \`under\``];
 
       return ratio < MINIMUM[pair.kind]
-        ? [`${pair.file} ${pair.where}: ${pair.fg} on ${pair.on} ${ratio.toFixed(2)}`]
+        ? [`${at} ${pair.where}: ${pair.fg} on ${pair.under ?? pair.on} ${ratio.toFixed(2)}`]
         : [];
     });
 
@@ -66,7 +76,7 @@ describe("the colour-pair registry", () => {
 
   test.each([...GUARDED_FILES])("%s draws no colour the registry lacks", (file) => {
     const used = coloursUsed(readFileSync(join(SRC, file), "utf8"));
-    const mine = REGISTRY.filter((pair) => pair.file === file);
+    const mine = pairsIn(file);
 
     const drawn = (kinds: ReadonlyArray<PairKind>) =>
       new Set<string>(mine.flatMap((pair) => (kinds.includes(pair.kind) ? [pair.fg] : [])));
@@ -74,19 +84,37 @@ describe("the colour-pair registry", () => {
     const asText = drawn(["text", "large-text", "exempt"]);
     const asMark = drawn(["symbol", "exempt"]);
 
-    const grounds = new Set<string>(
+    const named = new Set<string>(
       mine.flatMap((pair) => [pair.fg, pair.on, ...(pair.under === undefined ? [] : [pair.under])])
     );
 
     expect({
       texts: [...used.texts].filter((paint) => !asText.has(paint)),
       marks: [...used.marks].filter((paint) => !asMark.has(paint)),
-      backgrounds: [...used.backgrounds].filter((paint) => !grounds.has(paint)),
-    }).toEqual({ texts: [], marks: [], backgrounds: [] });
+      backgrounds: [...used.backgrounds].filter((paint) => !named.has(paint)),
+      others: [...used.others].filter((paint) => !named.has(paint)),
+    }).toEqual({ texts: [], marks: [], backgrounds: [], others: [] });
+  });
+
+  test.each([...GUARDED_FILES])("%s names the real underlay of each pair", (file) => {
+    expect(unplaced(file)).toEqual([]);
+  });
+
+  test.each([...GUARDED_FILES])("%s is registered by every file that places it", (file) => {
+    const callers = new Set(pairsIn(file).flatMap((pair) => pair.caller ?? []));
+    const placedBy = GUARDED_FILES.filter((other) => placedComponents(other).has(file));
+
+    expect(callers.size === 0 ? [] : placedBy.filter((other) => !callers.has(other))).toEqual([]);
   });
 
   test("names only files that exist", () => {
-    expect(REGISTRY.filter((pair) => !GUARDED_FILES.includes(pair.file))).toEqual([]);
+    expect(
+      REGISTRY.filter(
+        (pair) =>
+          !GUARDED_FILES.includes(pair.file) ||
+          (pair.caller !== undefined && !GUARDED_FILES.includes(pair.caller))
+      )
+    ).toEqual([]);
   });
 });
 

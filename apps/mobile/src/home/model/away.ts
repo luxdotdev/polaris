@@ -14,6 +14,10 @@ export const AWAY_WORD: Readonly<Record<AwayState, string>> = {
   offline: "offline",
 };
 
+/** Whether `value` names a Connection State short of Connected. */
+export const isAwayState = (value: string | undefined): value is AwayState =>
+  value !== undefined && Object.hasOwn(AWAY_WORD, value);
+
 /** The Host (or "Host" when unnamed) and its state; null while Connected. */
 export const awayLabel = (connection: ConnectionState, hostName: string | null): string | null =>
   connection === "connected"

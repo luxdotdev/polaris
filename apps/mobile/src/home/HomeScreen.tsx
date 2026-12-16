@@ -461,7 +461,7 @@ export const HomeScreen = ({
         // Offline or not, a shared row counts: only whether the query keeps it matters here.
         sharedMatches: searchShared(
           inviteRows(shared.accounts, shared.invites),
-          sharedGroups(shared.accepted, shared.accounts, () => false),
+          sharedGroups(shared.accepted, shared.accounts, () => null),
           matches
         ).count,
       }),

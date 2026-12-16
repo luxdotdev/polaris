@@ -141,7 +141,7 @@ const CommentComposer = ({
         editable={target !== null}
         multiline
         placeholder={target === null ? "" : "Add a comment"}
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoFocus={target !== null}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       />
@@ -321,7 +321,7 @@ const useStyles = themedStyles((c) => ({
     height: 36,
     paddingHorizontal: 18,
     borderRadius: 999,
-    backgroundColor: c.starlight,
+    backgroundColor: c.starlightText,
     justifyContent: "center",
   },
   disabled: { opacity: 0.45 },

@@ -4,6 +4,7 @@
  * answers are read off that session's feed.
  */
 import {
+  type ConnectionState,
   type RiskFindingId,
   type RiskSummary,
   type SessionId,
@@ -12,6 +13,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Fiber, Stream } from "effect";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { awayLabel } from "../../home/model/away.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
 import { applySessionItem, type SessionFold } from "../../thread/fold.ts";
 import { type Answer, answerOf } from "./answer.ts";
@@ -36,9 +38,20 @@ export interface AskEntry {
   readonly answer: Answer;
 }
 
-/** Why the sheet can't send: null when it can. */
-export const askBlocked = (live: LiveHost | null, summary: RiskSummary | null): string | null => {
-  if (live === null) return "The host is offline";
+/** The Host's name and Connection State, as the Review gate reads them; null unlinked. */
+export interface AskHost {
+  readonly name: string;
+  readonly state: ConnectionState;
+}
+
+/** Why the sheet can't send: null when it can. Away, it names the Host's real state (away.ts). */
+export const askBlocked = (
+  live: LiveHost | null,
+  summary: RiskSummary | null,
+  host: AskHost | null
+): string | null => {
+  if (live === null)
+    return (host === null ? null : awayLabel(host.state, host.name)) ?? "The host isn't connected";
 
   if (!live.capabilities.includes("review.ask")) return "This host can’t answer follow-ups yet";
 
@@ -85,7 +98,11 @@ const answerFor = (ask: Ask, fold: SessionFold | null): Answer => {
 
 const newId = () => `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-export const useAsks = (live: LiveHost | null, summary: RiskSummary | null) => {
+export const useAsks = (
+  live: LiveHost | null,
+  summary: RiskSummary | null,
+  host: AskHost | null
+) => {
   const [asks, setAsks] = useState<ReadonlyArray<Ask>>([]);
 
   const put = useCallback(
@@ -131,5 +148,5 @@ export const useAsks = (live: LiveHost | null, summary: RiskSummary | null) => {
     [asks, fold]
   );
 
-  return { asks: entries, ask, blocked: askBlocked(live, summary) };
+  return { asks: entries, ask, blocked: askBlocked(live, summary, host) };
 };

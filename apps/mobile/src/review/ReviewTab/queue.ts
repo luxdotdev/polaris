@@ -163,14 +163,20 @@ const hostLabel = (item: QueueItem, withHost: boolean): string | null =>
 const away = (item: QueueItem, withHost: boolean): string | null =>
   awayLabel(item.row.connection, withHost ? item.row.hostName : null);
 
-/** The hero's line: "Turn 24 · mac-studio · 3 files"; a stale one "mac-studio reconnecting · Turn 24 · 3 files". */
-export const heroMeta = (item: QueueItem, withHost: boolean): string =>
-  parts(
-    away(item, withHost),
+/** The hero's line in two parts, so the away state ("mac-studio reconnecting") never truncates with the rest. */
+export interface HeroLine {
+  readonly away: string | null;
+  readonly detail: string;
+}
+
+export const heroLine = (item: QueueItem, withHost: boolean): HeroLine => ({
+  away: away(item, withHost),
+  detail: parts(
     turnLabel(item),
     item.row.stale ? null : hostLabel(item, withHost),
     filesLabel(item.turn)
-  );
+  ),
+});
 
 /** A well's line: "Turn 3 · 2 files · lucas-rpi"; a clean one says "no findings" before the host. */
 export const wellMeta = (item: QueueItem, withHost: boolean): string =>

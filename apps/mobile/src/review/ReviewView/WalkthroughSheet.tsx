@@ -118,7 +118,7 @@ const useStyles = themedStyles((colours) => ({
     paddingVertical: 2,
     paddingHorizontal: 7,
     borderRadius: 6,
-    backgroundColor: `${colours.severityCritical}1f`,
+    backgroundColor: colours.severityCriticalFill,
   },
   careText: { ...mobileType.tab, fontSize: 11, lineHeight: 14 },
   label: { ...mobileType.heading, color: colours.textStrong },

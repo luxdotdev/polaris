@@ -69,7 +69,7 @@ const useStyles = themedStyles((colours) => ({
   rule: { borderTopWidth: 1, borderTopColor: colours.hairline, paddingTop: 8 },
   item: { flexDirection: "row", alignItems: "center", gap: 5 },
   key: { width: 8, height: 8, borderRadius: 4 },
-  review: { backgroundColor: colours.needsYou },
+  review: { backgroundColor: colours.needsYouText },
   trouble: { backgroundColor: colours.failed },
   strong: { ...caption, color: colours.textDefault },
   subtle: { ...caption, color: colours.textSubtle },

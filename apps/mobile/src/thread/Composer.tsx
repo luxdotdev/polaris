@@ -307,7 +307,7 @@ const RestingComposer = ({
         onChangeText={props.onChange}
         onFocus={onFocus}
         placeholder={props.placeholder ?? placeholderFor(props.mode)}
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         editable={props.mode.kind !== "blocked"}
         accessibilityLabel="Message"
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -430,7 +430,7 @@ const ComposerLayout = ({
           value={text}
           onChangeText={props.onChange}
           placeholder={props.placeholder ?? placeholderFor(mode)}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           editable={!blocked}
           autoFocus={props.autoFocus === true || focused}
           onFocus={() => setFocused(true)}

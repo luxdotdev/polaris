@@ -30,6 +30,10 @@ export interface ColourPair {
   readonly opacity?: number;
   /** Why an exempt pair needs no minimum. */
   readonly reason?: string;
+  /** The file that draws `on` (or `under`) when this component is placed on its caller's surface. */
+  readonly caller?: string;
+  /** Measured on every opaque surface, so whichever one is under it clears the minimum. */
+  readonly anywhere?: true;
 }
 
 export const MINIMUM: Readonly<Record<PairKind, number>> = {
@@ -67,6 +71,59 @@ export const pairsOf = (
   kind: PairKind,
   fgs: ReadonlyArray<Paint>,
   ons: ReadonlyArray<Paint>,
-  extra: Partial<Pick<ColourPair, "under" | "opacity" | "reason">> = {}
+  extra: Partial<Pick<ColourPair, "under" | "opacity" | "reason" | "caller">> = {}
 ): ReadonlyArray<ColourPair> =>
   fgs.flatMap((fg) => ons.map((on) => ({ file, where, kind, fg, on, ...extra })));
+
+/** The opaque surfaces a component can be placed on, from the screen's ground to a selected row. */
+export const ANY_SURFACE: ReadonlyArray<ColourKey> = [
+  "bg",
+  "ground",
+  "panel",
+  "raised",
+  "well",
+  "wellRaised",
+  "raisedControl",
+  "rowSelected",
+  "fillSelected",
+  "fillHover",
+];
+
+/** `fgs` measured on every opaque surface: for text whose underlay is whatever the caller gives it. */
+export const onAnySurface = (
+  file: string,
+  where: string,
+  kind: PairKind,
+  fgs: ReadonlyArray<Paint>,
+  extra: Partial<Pick<ColourPair, "opacity" | "reason">> = {}
+): ReadonlyArray<ColourPair> =>
+  fgs.flatMap((fg) =>
+    ANY_SURFACE.map((on) => ({ file, where, kind, fg, on, anywhere: true as const, ...extra }))
+  );
+
+/** The grounds a tinted chip or cell is laid on: every opaque surface but a control's selected fills. */
+export const ANY_GROUND: ReadonlyArray<ColourKey> = ANY_SURFACE.filter(
+  (key) => key !== "fillSelected" && key !== "fillHover"
+);
+
+/** `fgs` on a translucent `fill`, over every ground it could be laid on. */
+export const onFillAnywhere = (
+  file: string,
+  where: string,
+  kind: PairKind,
+  fgs: ReadonlyArray<Paint>,
+  fill: Paint,
+  extra: Partial<Pick<ColourPair, "opacity" | "reason">> = {}
+): ReadonlyArray<ColourPair> =>
+  fgs.flatMap((fg) =>
+    ANY_GROUND.map((under) => ({
+      file,
+      where,
+      kind,
+      fg,
+      on: fill,
+      under,
+      anywhere: true as const,
+      ...extra,
+    }))
+  );

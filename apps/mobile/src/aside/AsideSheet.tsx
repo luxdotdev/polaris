@@ -129,7 +129,7 @@ const Foot = ({
           value={state.draft}
           onChangeText={props.onType}
           placeholder={fieldPlaceholder({ away, answering: answering !== null, open: hasOpen })}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           multiline
           submitBehavior="submit"
           returnKeyType="send"

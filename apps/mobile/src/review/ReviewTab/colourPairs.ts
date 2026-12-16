@@ -1,5 +1,5 @@
 /** The colour pairs the Review tab draws (Paper MX-K), measured by theme/contrast.test.ts. */
-import { type ColourPair, type Paint, pairsOf } from "../../theme/pairs.ts";
+import { type ColourPair, onAnySurface, type Paint, pairsOf } from "../../theme/pairs.ts";
 
 /** What `severityText` gives a count or a word. */
 export const SEVERITY_TEXT: ReadonlyArray<Paint> = [
@@ -17,6 +17,14 @@ export const SEVERITY_MARK: ReadonlyArray<Paint> = [
   "severityLow",
 ];
 
+/** What `severityFill` tints a cell with. */
+export const SEVERITY_FILL: ReadonlyArray<Paint> = [
+  "severityCriticalFill",
+  "severityHighFill",
+  "severityMediumFill",
+  "severityLowFill",
+];
+
 const HERO = "review/ReviewTab/Hero.tsx";
 
 const WELLS = "review/ReviewTab/Wells.tsx";
@@ -25,12 +33,22 @@ const ACTIONS = "review/ReviewTab/actions.tsx";
 
 const HEADER = "review/ReviewTab/Header.tsx";
 
-/** Accept and Ask to fix sit in the hero and on a clean well. */
-const ACTION_GROUNDS: ReadonlyArray<Paint> = ["raised", "well"];
+/** Accept and Ask to fix sit in the hero (raised) and on a clean well. */
+const ACTION_PLACES: ReadonlyArray<readonly [caller: string, ground: Paint]> = [
+  [HERO, "raised"],
+  [WELLS, "well"],
+];
 
 export const REVIEW_TAB_PAIRS: ReadonlyArray<ColourPair> = [
   ...pairsOf(HERO, "hero text", "text", ["textStrong", "textSubtle"], ["raised", "wellRaised"]),
-  ...pairsOf(HERO, "hero's line counts", "text", ["diffAddedText", "diffRemovedText"], ["raised"]),
+  ...pairsOf(
+    "review/ReviewTab/HeroMeta.tsx",
+    "hero's line and counts",
+    "text",
+    ["textSubtle", "diffAddedText", "diffRemovedText"],
+    ["raised"],
+    { caller: HERO }
+  ),
   ...pairsOf(HERO, "kicker", "text", SEVERITY_TEXT, ["raised"]),
   ...pairsOf(HERO, "kicker's severity", "symbol", SEVERITY_MARK, ["raised"]),
   ...pairsOf(HERO, "readout count", "text", SEVERITY_TEXT, ["wellRaised"]),
@@ -58,18 +76,22 @@ export const REVIEW_TAB_PAIRS: ReadonlyArray<ColourPair> = [
   }),
   ...pairsOf(WELLS, "well text", "text", ["textStrong", "textSubtle", ...SEVERITY_TEXT], ["well"]),
   ...pairsOf(WELLS, "well severity", "symbol", SEVERITY_MARK, ["well"]),
-  ...pairsOf(
-    ACTIONS,
-    "Accept, Ask to fix, a notice",
-    "text",
-    ["textStrong", "textSubtle", "failedText"],
-    ACTION_GROUNDS
-  ),
-  ...pairsOf(ACTIONS, "Accept, disabled", "exempt", ["textStrong"], ACTION_GROUNDS, {
-    opacity: 0.55,
-    reason: "a disabled control (WCAG 1.4.3's exception)",
-  }),
-  ...pairsOf(HEADER, "summary", "text", ["severityCriticalText", "textSubtle"], ["ground"]),
+  ...ACTION_PLACES.flatMap(([caller, ground]) => [
+    ...pairsOf(
+      ACTIONS,
+      "Accept, Ask to fix, a notice",
+      "text",
+      ["textStrong", "textSubtle", "failedText"],
+      [ground],
+      { caller }
+    ),
+    ...pairsOf(ACTIONS, "Accept, disabled", "exempt", ["textStrong"], [ground], {
+      opacity: 0.55,
+      reason: "a disabled control (WCAG 1.4.3's exception)",
+      caller,
+    }),
+  ]),
+  ...onAnySurface(HEADER, "summary", "text", ["severityCriticalText", "textSubtle"]),
   ...pairsOf(
     HEADER,
     "workspace chips",

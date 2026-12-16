@@ -113,7 +113,7 @@ const PasteField = ({
         value={pasted}
         onChangeText={setPasted}
         placeholder="polaris-link:…"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoCapitalize="none"
         autoCorrect={false}
         multiline

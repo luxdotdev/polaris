@@ -69,8 +69,8 @@ export const ReviewScreen = ({
   const submissions = useReviewSubmissions(hostId, live);
   const session = review.session.kind === "ready" ? review.session.value.session : null;
   const summary = review.risk.kind === "ready" ? review.risk.value : null;
-  const asks = useAsks(live, summary);
   const gateHost = useGateHost(connection);
+  const asks = useAsks(live, summary, gateHost);
 
   const submit = useCallback(
     (slot: string, payload: string, build: (itemId: string) => Command) => {

@@ -116,7 +116,7 @@ const Reply = ({
           value={text}
           onChangeText={onDraft}
           placeholder={PLACEHOLDER[verdict]}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           autoFocus={delivery === null}
           editable={open}
           returnKeyType="send"
@@ -422,7 +422,7 @@ export const ClaimSheet = ({
           <SheetHead onClose={onClose}>
             <Kicker
               text={`Claim · ${label ?? detail.taskId} · attempt ${detail.attempt}`}
-              dot={detail.row.handed === null ? colours.textFaint : colours.needsYou}
+              dot={detail.row.handed === null ? colours.textSubtle : colours.needsYouText}
             />
             <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.title}>
               {detail.title}

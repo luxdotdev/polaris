@@ -355,6 +355,6 @@ const useStyles = themedStyles((colours) => ({
   lineState: { fontWeight: "500", color: colours.textDefault },
   lineFixed: { ...mobileType.index, color: colours.textSubtle, flexShrink: 0 },
   lineName: { ...mobileType.index, color: colours.textDefault, flexShrink: 1 },
-  needsYou: { width: 7, height: 7, borderRadius: 4, backgroundColor: colours.needsYou },
+  needsYou: { width: 7, height: 7, borderRadius: 4, backgroundColor: colours.needsYouText },
   pressed: { opacity: 0.6 },
 }));

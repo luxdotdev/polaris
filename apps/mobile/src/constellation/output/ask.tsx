@@ -52,7 +52,7 @@ const AnswerField = ({ taskId, held, onText, onSend, onCancel }: FieldProps) => 
         onChangeText={onText}
         accessibilityLabel={`Answer ${taskId}`}
         placeholder="Your answer"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         autoFocus
         multiline
         editable={!sending}

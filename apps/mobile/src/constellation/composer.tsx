@@ -38,7 +38,7 @@ export const LeadComposer = ({
         value={text}
         onChangeText={input.type}
         placeholder="Message the lead"
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         multiline
       />
       {error === null && disabled === null ? null : (

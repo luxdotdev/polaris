@@ -62,7 +62,7 @@ const Demo = ({ count }: { readonly count: number }) => {
       <Text style={styles.note}>{`accepted ${accepted}×`}</Text>
       <Pressable accessibilityRole="button" style={styles.accept} onPress={review.accept}>
         <Text style={styles.acceptText}>Accept turn 24</Text>
-        <AcceptChip count={openCriticals(findings).length} />
+        <AcceptChip count={openCriticals(findings).length} inverted />
       </Pressable>
       <CriticalConfirmation
         {...review}

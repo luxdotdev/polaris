@@ -55,7 +55,7 @@ const DemoBody = () => {
           value={reply}
           onChangeText={setReply}
           placeholder="Reply…"
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           style={[mobileType.body, { color: colours.textDefault }]}
         />
       </Well>
@@ -129,7 +129,7 @@ export const SheetDemo = () => {
       <DemoBody />
       <StatusFooter note="drag · flick · scroll">
         <StatusItem color={colours.diffAddedText} label="mac-studio" />
-        <StatusItem color={colours.needsYou} label="lucas-rpi reconnecting" />
+        <StatusItem color={colours.needsYouText} label="lucas-rpi reconnecting" />
       </StatusFooter>
     </FormSheet>
   );

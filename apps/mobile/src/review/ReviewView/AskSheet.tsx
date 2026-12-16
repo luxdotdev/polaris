@@ -174,7 +174,7 @@ const Composer = (props: AskSheetProps & { readonly finding: RiskFinding }) => {
           value={text}
           onChangeText={setText}
           placeholder={props.blocked ?? "Ask about this finding"}
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           returnKeyType="send"
           onSubmitEditing={send}
         />

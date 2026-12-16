@@ -140,6 +140,24 @@ describe("the widget snapshot", () => {
   });
 
   test.each([
+    ["reconnecting", "reconnecting"],
+    ["needs-attention", "needs attention"],
+  ] as const)(
+    "a shown row from a %s Host names it in the summary while another Host connects",
+    (connection, word) => {
+      const quiet = host("garden-pi", [
+        snapshot({ workspaces: [workspace("w1")] }),
+        synchronized(),
+      ]);
+
+      const result = snapshotOf([host("Mac Studio", studioItems, connection), quiet]);
+
+      expect(result.stale).toBe(false);
+      expect(result.summary.at(-1)).toEqual({ text: `Mac Studio ${word}`, tone: "faint" });
+    }
+  );
+
+  test.each([
     { hosts: [], summary: "No hosts yet", empty: "Link this iPhone from Polaris on your Mac" },
     {
       hosts: [host("Mac Studio", null)],
