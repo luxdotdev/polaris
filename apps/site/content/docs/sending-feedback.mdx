@@ -36,7 +36,7 @@ The <Ui>What's sent</Ui> disclosure inside the dialog lists every field before y
 | Account | When signed in (unless <Ui>Send anonymously</Ui> is ticked) | A short-lived signed statement identifying your Polaris account. |
 | Diagnostics bundle | Only when <Ui>Include diagnostics</Ui> is ticked (off by default) | A scrubbed log tail (up to 500 lines, user paths removed) and recent crash signatures. |
 
-Your message text (never diagnostics bundles) is processed through Vercel AI Gateway by TypeSafe AI's Jev (which lists zero data retention) to classify it and Meta's Muse Ember to write an issue title and summary.
+Your message text (never diagnostics bundles) is processed through Vercel AI Gateway by TypeSafe AI's Jev to classify it and Meta's Muse Ember to write an issue title and summary; neither keeps it or trains on it.
 
 Feedback is kept for **180 days**, and opt-in diagnostics bundles are kept for **30 days**. Feedback sent as your account can be deleted on request; anonymous Feedback cannot be looked up for deletion and expires after 180 days. See [Privacy](/privacy#feedback).
 
