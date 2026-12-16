@@ -2,7 +2,8 @@
  * Settings → Sessions (DESIGN.md, Settings redesign SR-01): new sessions beside accepting work,
  * what happens while sessions run, Suggested Replies, Visuals, idle compaction beside archive,
  * hidden workspaces, then worker worktree setup beside the Working strip's verbs, on the Settings kit.
- * Each Harness's Model, effort and permissions stay in Settings → Harnesses.
+ * Each Harness's Model, effort and permissions stay in Settings → Harnesses. The Web App shows
+ * only what it can apply: settings Hosts take from the Desktop App alone are hidden (ENG-1705).
  */
 import {
   Input,
@@ -15,13 +16,17 @@ import {
   SettingsToggleRow,
   SettingsWell,
 } from "@polaris/ui";
+import { type Capability, SCHEDULES_CAPABILITY } from "@polaris/protocol";
 import { useState } from "react";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { isBranchPrefix } from "../../../../shared/sessionPrefs.ts";
-import { useShellActions } from "../../../shell/hooks.ts";
-import { mayDispatchKind } from "../../session/deviceGrants.ts";
+import { useApp, useShellActions } from "../../../shell/hooks.ts";
+import { hasClientCapability } from "../../bridge.ts";
+import { mayDeleteMergedBranch, mayDispatchKind } from "../../session/deviceGrants.ts";
+import { hasCapability } from "../../session/hooks.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
+import { SUGGESTED_REPLIES_CAPABILITY } from "../suggestedRepliesSync.ts";
 import { AcceptingWorkCard } from "./AcceptBranch.tsx";
 import { ArchiveCard } from "./AutoArchive.tsx";
 import { HiddenWorkspaces } from "./HiddenWorkspaces.tsx";
@@ -68,6 +73,18 @@ const BranchPrefixField = ({ value }: { readonly value: string }) => {
   );
 };
 
+/** The Desktop App, which writes Host settings and watches this computer's presence. */
+const isDesktopApp = () => hasClientCapability("localHostRpcs");
+
+/** Whether a setting published to Hosts can reach one: always on the Desktop App, else a Host's say. */
+const useReachesHosts = () => {
+  const hosts = useApp((s) => s.hosts);
+  const desktop = isDesktopApp();
+
+  return (capability: Capability) =>
+    desktop || hosts.some((host) => hasCapability(host, capability));
+};
+
 const example = (prefix: string) => `${prefix}fix-the-login-form-3f9a`;
 
 const NewSessionsCard = () => {
@@ -96,13 +113,15 @@ const NewSessionsCard = () => {
 
 const WhileSessionsRunCard = () => {
   const prefs = useSettings((s) => s.sessions);
+  // Main's presence watch tells Hosts to hold the phone; the Web App has none.
+  const quietPhone = isDesktopApp();
 
   const notify = [
     prefs.notifyNeedsYou,
     prefs.notifyConstellations,
     prefs.notifyReviewRequests,
     prefs.notifyTurnEnded,
-    prefs.quietPhoneWhilePresent,
+    ...(quietPhone ? [prefs.quietPhoneWhilePresent] : []),
   ];
 
   return (
@@ -149,12 +168,14 @@ const WhileSessionsRunCard = () => {
           onCheckedChange={(on) => setSessionPrefs({ notifyReviewRequests: on })}
         />
         <TurnNotifications />
-        <SettingsToggleRow
-          title="Quiet my phone while I'm at this computer"
-          caption="Hosts hold your phone's notifications until you step away or lock the screen"
-          checked={prefs.quietPhoneWhilePresent}
-          onCheckedChange={(on) => setSessionPrefs({ quietPhoneWhilePresent: on })}
-        />
+        {quietPhone ? (
+          <SettingsToggleRow
+            title="Quiet my phone while I'm at this computer"
+            caption="Hosts hold your phone's notifications until you step away or lock the screen"
+            checked={prefs.quietPhoneWhilePresent}
+            onCheckedChange={(on) => setSessionPrefs({ quietPhoneWhilePresent: on })}
+          />
+        ) : null}
       </SettingsWell>
     </SettingsCard>
   );
@@ -163,12 +184,17 @@ const WhileSessionsRunCard = () => {
 export const SessionsPage = () => {
   const { openSettings } = useShellActions();
   const info = sectionInfo("sessions");
+  const reaches = useReachesHosts();
+  const idleCompaction = reaches("sessions.idle-compaction");
+  const archive = reaches("sessions.auto-archive") || mayDeleteMergedBranch();
 
   return (
     <SettingsPage
       title={info.title}
       blurb="How new agent sessions start, and what happens while they run."
-      scope={`${clientCopy().localHost} · archive and setup per host`}
+      scope={
+        isDesktopApp() ? `${clientCopy().localHost} · archive and setup per host` : "This browser"
+      }
       scopeIcon={<ScreenGlyph />}
     >
       <SettingsGrid>
@@ -176,13 +202,15 @@ export const SessionsPage = () => {
         <AcceptingWorkCard />
       </SettingsGrid>
       <WhileSessionsRunCard />
-      <SuggestedRepliesCard />
-      <ScheduleTimeReaderCard />
-      <Visuals />
-      <SettingsGrid>
-        <IdleCompactionCard />
-        <ArchiveCard />
-      </SettingsGrid>
+      {reaches(SUGGESTED_REPLIES_CAPABILITY) ? <SuggestedRepliesCard /> : null}
+      {reaches(SCHEDULES_CAPABILITY) ? <ScheduleTimeReaderCard /> : null}
+      {reaches("sessions.visuals") ? <Visuals /> : null}
+      {idleCompaction || archive ? (
+        <SettingsGrid>
+          {idleCompaction ? <IdleCompactionCard /> : null}
+          {archive ? <ArchiveCard /> : null}
+        </SettingsGrid>
+      ) : null}
       {/* Workspace edits are the Desktop App's: a Linked Device can't send them (ENG-1705). */}
       {mayDispatchKind("SetWorkspaceHidden") ? <HiddenWorkspaces /> : null}
       <SettingsGrid>

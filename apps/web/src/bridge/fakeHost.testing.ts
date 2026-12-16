@@ -41,7 +41,8 @@ const { daemonCapabilities } = Schema.decodeUnknownSync(
   Schema.Struct({ daemonCapabilities: Schema.Array(Capability) })
 )(await import(new URL("serve.ts", transport).href));
 
-const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
+/** What a production Daemon announces in its hello. */
+export const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
 const PingMessage = Schema.Struct({ _tag: Schema.Literal("Ping") });
 
