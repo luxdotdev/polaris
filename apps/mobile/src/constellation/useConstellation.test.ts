@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import type { DaemonClient } from "@polaris/client/rpc";
 import {
   ConstellationEvent,
@@ -273,6 +273,7 @@ for (const delayed of ["status", "Lead"]) {
         const n = ++reads;
 
         if (n === 1 && delayed === "status") {
+          jest.useFakeTimers();
           started.resolve();
           await release.promise;
         }
@@ -318,6 +319,21 @@ for (const delayed of ["status", "Lead"]) {
       constellationView(lastLive(feeds).source, 0).tasks.find((t) => t.id === "B3")?.handed;
 
     try {
+      if (delayed === "status") {
+        await started.promise;
+
+        // The next event cannot start a competing read, even past the burst window.
+        try {
+          for (let i = 0; i < 20; i++) await Promise.resolve();
+          jest.advanceTimersByTime(200);
+          expect(reads).toBe(1);
+        } finally {
+          jest.useRealTimers();
+        }
+
+        release.resolve();
+      }
+
       await until(() => reads === 2 && handed() === null);
       expect(handed()).toBeNull();
       const count = feeds.length;
