@@ -34,6 +34,7 @@ import {
   TURN_ATTR,
   TurnAuthor,
 } from "../../comments/index.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { ComputerUseApproval } from "../../computer-use/index.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { Decisions } from "../../../commands.ts";
@@ -577,42 +578,53 @@ const Approval = ({
 }) => {
   const ctx = askingContext(request, shown);
   const { hostKey } = ctx.diff;
+  const cu = hasClientCapability("computerUse");
+
+  const commandCard = (wants: string) => (
+    <CommandApproval
+      request={request}
+      wants={wants}
+      harness={ctx.harness}
+      hostKey={hostKey}
+      where={ctx.where}
+      onRespond={(decision) => void ctx.onRespond(request, decision)}
+    />
+  );
 
   return ApprovalCardView.$match(approvalCardOf(request), {
     Secret: () => <Secret request={request} settled={settled} ctx={ctx} />,
-    ComputerUse: () => (
-      <ComputerUseRequestCard
-        request={request}
-        hostKey={hostKey}
-        harness={ctx.harness}
-        onRespond={ctx.onRespond}
-      />
-    ),
+    ComputerUse: () =>
+      cu ? (
+        <ComputerUseRequestCard
+          request={request}
+          hostKey={hostKey}
+          harness={ctx.harness}
+          onRespond={ctx.onRespond}
+        />
+      ) : (
+        commandCard("wants to control an app on this host")
+      ),
     Question: () => <Question request={request} ctx={ctx} />,
-    App: () => (
-      <ComputerUseApproval
-        request={request}
-        hostKey={hostKey}
-        harness={ctx.harness}
-        onRespond={(decision) => ctx.onRespond(request, decision)}
-      />
-    ),
+    App: () =>
+      cu ? (
+        <ComputerUseApproval
+          request={request}
+          hostKey={hostKey}
+          harness={ctx.harness}
+          onRespond={(decision) => ctx.onRespond(request, decision)}
+        />
+      ) : (
+        commandCard(
+          request.kind === "headed-input" ? "needs keyboard or mouse input" : "wants to use an app"
+        )
+      ),
     Grant: () => <ShownGrant request={request} ctx={ctx} />,
     DataWrite: ({ write }) => (
       <DataWriteApproval request={request} write={write} wrote={wrote} ctx={ctx} />
     ),
     DataSource: ({ target }) => <DataApproval request={request} target={target} ctx={ctx} />,
     Origin: ({ origin }) => <OriginApproval request={request} target={origin} ctx={ctx} />,
-    Command: ({ wants }) => (
-      <CommandApproval
-        request={request}
-        wants={wants}
-        harness={ctx.harness}
-        hostKey={hostKey}
-        where={ctx.where}
-        onRespond={(decision) => void ctx.onRespond(request, decision)}
-      />
-    ),
+    Command: ({ wants }) => commandCard(wants),
   });
 };
 

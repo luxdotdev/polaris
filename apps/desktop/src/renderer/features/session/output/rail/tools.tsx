@@ -5,6 +5,7 @@
 import { ChatIcon, cn, GlobeIcon, hueVar, MobileIcon, type TintHue } from "@polaris/ui";
 import type { SessionId } from "@polaris/protocol";
 import type { ReactNode } from "react";
+import { hasClientCapability } from "../../../bridge.ts";
 import { useBrowserUi } from "../../../browser/index.ts";
 import { useHostSimulators, useSimulatorUi } from "../../../simulator/index.ts";
 import { plural } from "../../model/format.ts";
@@ -174,10 +175,18 @@ const AsideRow = ({ hostKey, sessionId, harness, away }: ToolProps) => {
   );
 };
 
-export const ToolsBlock = (props: ToolProps) => (
-  <Section label="Tools">
-    <BrowserRow {...props} />
-    <SimulatorRow {...props} />
-    {useAsideTabVisible(props.hostKey, props.sessionId) ? <AsideRow {...props} /> : null}
-  </Section>
-);
+export const ToolsBlock = (props: ToolProps) => {
+  const browser = hasClientCapability("browser");
+  const simulator = hasClientCapability("simulator");
+  const aside = useAsideTabVisible(props.hostKey, props.sessionId);
+
+  if (!browser && !simulator && !aside) return null;
+
+  return (
+    <Section label="Tools">
+      {browser ? <BrowserRow {...props} /> : null}
+      {simulator ? <SimulatorRow {...props} /> : null}
+      {aside ? <AsideRow {...props} /> : null}
+    </Section>
+  );
+};

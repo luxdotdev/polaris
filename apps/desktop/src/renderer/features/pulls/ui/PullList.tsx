@@ -27,6 +27,7 @@ import {
 } from "../model/list.ts";
 import { EMPTY_LIST, githubStateOf } from "../model/githubState.ts";
 import { accountNotice, type Notice, noticesOf } from "../model/notices.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { usePulls } from "../store.ts";
 import { AccountMark } from "./AccountMark.tsx";
 import { ByUrl } from "./ByUrl.tsx";
@@ -64,9 +65,15 @@ const moveFocus = (event: KeyboardEvent<HTMLElement>) => {
   next.focus();
 };
 
-const Header = ({ caption }: { readonly caption: string | null }) => (
+const Header = ({
+  title,
+  caption,
+}: {
+  readonly title: string;
+  readonly caption: string | null;
+}) => (
   <div className="flex flex-col gap-1">
-    <h1 className="text-display text-text-strong font-medium tracking-[-0.015em]">Pull requests</h1>
+    <h1 className="text-display text-text-strong font-medium tracking-[-0.015em]">{title}</h1>
     {caption === null ? null : (
       <p className="text-caption text-text-subtle" data-testid="pulls-caption">
         {caption}
@@ -367,6 +374,7 @@ export const PullList = ({ onAddAccount }: PullListProps) => {
   const openRow = (row: RowModel) =>
     row.kind === "pull" ? open(row.pull) : openSessionReview(actions, row.hostKey, row.sessionId);
 
+  const githubEnabled = hasClientCapability("github");
   const github = githubStateOf(accounts, list);
   const page = pullPageOf({ github, total: model.total, filter, offered: model.accounts });
   const showAll = () => setAccountId(null);
@@ -378,28 +386,46 @@ export const PullList = ({ onAddAccount }: PullListProps) => {
     >
       <div className="flex items-end gap-4">
         <div className="min-w-0 flex-1">
-          <Header caption={captionShown(page) ? model.caption : null} />
+          <Header
+            title={githubEnabled ? "Pull requests" : "Review"}
+            caption={githubEnabled && captionShown(page) ? model.caption : null}
+          />
         </div>
-        <AccountFilter accounts={model.accounts} value={filter} onChange={setAccountId} />
-        <ByUrl onOpen={open} />
+        {githubEnabled ? (
+          <>
+            <AccountFilter accounts={model.accounts} value={filter} onChange={setAccountId} />
+            <ByUrl onOpen={open} />
+          </>
+        ) : null}
       </div>
-      {PullPage.$is("Rows")(page) && page.accountNotice !== null ? (
+      {githubEnabled && PullPage.$is("Rows")(page) && page.accountNotice !== null ? (
         <NoticeRow notice={accountNotice(page.accountNotice)} onAddAccount={onAddAccount} />
       ) : null}
       {/* Every page carries the list's notices: an empty list still says what hides rows. */}
-      <Notices notices={notices} onAddAccount={onAddAccount} />
-      {PullPage.$match(page, {
-        Loading: () => <Empty kind="loading" onAddAccount={onAddAccount} />,
-        NoKeychain: () => <Empty kind="no-keychain" onAddAccount={onAddAccount} />,
-        SignedOut: () => <Empty kind="signed-out" onAddAccount={onAddAccount} />,
-        // The failed poll's error notice above says why nothing is listed.
-        Unreachable: () => null,
-        NoneOpen: () => <Empty kind="none" onAddAccount={onAddAccount} />,
-        NoneForAccount: ({ login }) => <NoneForAccount login={login} onShowAll={showAll} />,
-        Rows: () => (
-          <Groups model={model} expanded={expanded} onExpand={setExpanded} onOpen={openRow} />
-        ),
-      })}
+      {githubEnabled ? <Notices notices={notices} onAddAccount={onAddAccount} /> : null}
+      {githubEnabled ? (
+        PullPage.$match(page, {
+          Loading: () => <Empty kind="loading" onAddAccount={onAddAccount} />,
+          NoKeychain: () => <Empty kind="no-keychain" onAddAccount={onAddAccount} />,
+          SignedOut: () => <Empty kind="signed-out" onAddAccount={onAddAccount} />,
+          // The failed poll's error notice above says why nothing is listed.
+          Unreachable: () => null,
+          NoneOpen: () => <Empty kind="none" onAddAccount={onAddAccount} />,
+          NoneForAccount: ({ login }) => <NoneForAccount login={login} onShowAll={showAll} />,
+          Rows: () => (
+            <Groups model={model} expanded={expanded} onExpand={setExpanded} onOpen={openRow} />
+          ),
+        })
+      ) : model.total === 0 ? (
+        <EmptyState
+          data-testid="pulls-empty"
+          icon={<PixelCheckIcon size={24} />}
+          title="No sessions ready for review"
+          fact="Agent sessions with turns to review appear here."
+        />
+      ) : (
+        <Groups model={model} expanded={expanded} onExpand={setExpanded} onOpen={openRow} />
+      )}
     </section>
   );
 };

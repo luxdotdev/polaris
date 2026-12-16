@@ -40,6 +40,7 @@ import { useSettings } from "../store.ts";
 import { AttachmentsPage } from "../../attachments/index.ts";
 import { DevicesPage } from "../../devices/index.ts";
 import { ExtensionsPage } from "../../extensions/index.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { useUpdates } from "../updates/store.ts";
 import { KeyboardPage } from "../keyboard/KeyboardPage.tsx";
 import { AboutPage } from "./AboutPage.tsx";
@@ -194,7 +195,7 @@ const AboutNavItem = ({
               : "nightly"}
           </span>
         </span>
-        {update?.phase === "ready" ? (
+        {hasClientCapability("updates") && update?.phase === "ready" ? (
           <span className="text-caption font-regular text-[light-dark(#4a4c52,var(--color-text-subtle))]">
             Update ready
           </span>

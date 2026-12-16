@@ -33,6 +33,7 @@ import { archiveSession, unarchiveSession } from "../archive.ts";
 import { waitingOn, waitingPhrase } from "../model/background.ts";
 import { BackgroundTasksHover } from "./background.tsx";
 import { useLeadConstellation } from "../../constellation/hooks.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { HeaderShare, HeaderShareView, useHeaderShare } from "../../sharing/index.ts";
 
 export interface SessionHeaderProps {
@@ -269,13 +270,15 @@ export const SessionHeader = (props: SessionHeaderProps) => {
           )}
         </div>
       </div>
-      <HeaderShare
-        hostKey={hostKey}
-        sessionId={session.id}
-        workspaceId={session.workspaceId}
-        title={session.title}
-        view={share}
-      />
+      {hasClientCapability("accounts") ? (
+        <HeaderShare
+          hostKey={hostKey}
+          sessionId={session.id}
+          workspaceId={session.workspaceId}
+          title={session.title}
+          view={share}
+        />
+      ) : null}
       {owner ? <SessionMenu {...props} /> : null}
     </header>
   );

@@ -23,7 +23,7 @@ import {
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { clientPlatform, toClientPlatform } from "../../../../shared/platform.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { useSettings } from "../store.ts";
 import { DeveloperModeCard } from "./DeveloperMode.tsx";
 import { appUpdateRow, checkedAt, type AppUpdateRow } from "../updates/model.ts";
@@ -332,11 +332,17 @@ const Daemons = ({ version }: { readonly version: string }) => {
     (h) => !olderThan(h.status.host?.daemonVersion ?? "", version)
   ).length;
 
+  const machines = hasClientCapability("machines");
+
   return (
     <SettingsCard
       title="Daemons on your hosts"
       aside={connected.length === 0 ? undefined : `${current} of ${connected.length} current`}
-      action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
+      action={
+        machines ? (
+          <SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>
+        ) : undefined
+      }
       data-testid="about-daemons"
     >
       <SettingsWell>
@@ -361,7 +367,11 @@ const Daemons = ({ version }: { readonly version: string }) => {
             </SettingsHostRow>
           );
         })}
-        <p className="px-panel text-caption text-text-subtle py-2.5">Daemons upgrade from Hosts</p>
+        {machines ? (
+          <p className="px-panel text-caption text-text-subtle py-2.5">
+            Daemons upgrade from Hosts
+          </p>
+        ) : null}
       </SettingsWell>
     </SettingsCard>
   );
@@ -370,6 +380,18 @@ const Daemons = ({ version }: { readonly version: string }) => {
 export const AboutPage = () => {
   const { view, problem, changing } = useUpdates((s) => s);
   const appVersion = useSettings((s) => s.version);
+  const updates = hasClientCapability("updates");
+  const machines = hasClientCapability("machines");
+
+  if (!updates) {
+    return (
+      <div className="gap-gap mx-auto flex w-[860px] max-w-[calc(100%-2rem)] flex-col py-[calc(var(--spacing-section)+16px)]">
+        <Header version={appVersion || "Web"} platform="Web App" />
+        <Daemons version={appVersion} />
+        <DeveloperModeCard />
+      </div>
+    );
+  }
 
   if (view === null)
     return (
@@ -395,7 +417,7 @@ export const AboutPage = () => {
         <WhatPolarisSends view={view} />
         <Daemons version={version} />
       </SettingsGrid>
-      <CommandInstallCard />
+      {machines ? <CommandInstallCard /> : null}
       <DeveloperModeCard />
     </div>
   );

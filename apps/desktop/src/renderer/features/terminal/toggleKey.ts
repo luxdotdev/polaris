@@ -3,6 +3,7 @@
  * listener for the app, acting on whichever drawer is mounted in the current mode.
  */
 import { useEffect, useRef } from "react";
+import { hasClientCapability } from "../bridge.ts";
 
 let mounted: { readonly current: () => void } | null = null;
 
@@ -25,6 +26,8 @@ export const useToggleTarget = (toggle: () => void) => {
 /** Mounted once by the shell. */
 export const useTerminalKey = () =>
   useEffect(() => {
+    if (!hasClientCapability("terminal")) return;
+
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== "Backquote" || !event.ctrlKey || event.metaKey || event.altKey) return;
 

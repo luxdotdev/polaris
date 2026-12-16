@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { cleanup, render } from "@testing-library/react";
+import {
+  type PolarisApi,
+  WEB_CLIENT_CAPABILITIES,
+  type HostView,
+} from "../../../desktop/src/shared/api.ts";
+import {
+  clientCapabilities,
+  hasClientCapability,
+  rawBridge,
+  standInBridge,
+} from "../../../desktop/src/renderer/features/bridge.ts";
+import {
+  PLACES,
+  settingsNav,
+  visiblePlaces,
+} from "../../../desktop/src/renderer/features/mission-control/places/index.ts";
+import { buildGroups } from "../../../desktop/src/renderer/features/open-folder/rows.ts";
+import { saveableHost } from "../../../desktop/src/renderer/features/save-copy/target.ts";
+import { TerminalDock } from "../../../desktop/src/renderer/features/terminal/ui/TerminalDock.tsx";
+import { revealInFinderEntry } from "../../../desktop/src/renderer/shell/menu/index.ts";
+import { installFakeBridge } from "../../../desktop/src/renderer/test/bridge.testing.ts";
+import { AppProvider } from "../../../desktop/src/renderer/shell/hooks.ts";
+import { connect } from "../../../desktop/src/renderer/store/store.ts";
+import { createNavigation } from "../../../desktop/src/renderer/routes/navigation.ts";
+import { createCommandRegistry } from "../../../desktop/src/renderer/routes/commands.ts";
+import { TitleBar } from "../../../desktop/src/renderer/shell/TitleBar.tsx";
+import { AboutPage } from "../../../desktop/src/renderer/features/settings/ui/AboutPage.tsx";
+import { PullList } from "../../../desktop/src/renderer/features/pulls/ui/PullList.tsx";
+import { TooltipProvider } from "@polaris/ui";
+
+const makeBridge = (capabilities?: PolarisApi["capabilities"]): PolarisApi => {
+  const fake = installFakeBridge();
+
+  fake.answerOk("cache.get", []);
+  const base = rawBridge();
+
+  if (base === null) throw new Error("expected fake bridge");
+
+  return capabilities === undefined ? base : { ...base, capabilities };
+};
+
+const renderWithShell = (api: PolarisApi, ui: React.ReactElement) => {
+  standInBridge(api);
+  const connection = connect(api);
+  const navigation = createNavigation({ app: connection.store, storage: null });
+  const commands = createCommandRegistry();
+
+  return render(
+    <AppProvider value={{ connection, navigation, commands }}>
+      <TooltipProvider>{ui}</TooltipProvider>
+    </AppProvider>
+  );
+};
+
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
+
+describe("Web App client capability flag hiding", () => {
+  test("Desktop default enables every capability; WEB_CLIENT_CAPABILITIES hides main-only and v1-excluded ones", () => {
+    standInBridge(makeBridge());
+    expect(Object.values(clientCapabilities()).every(Boolean)).toBe(true);
+
+    standInBridge(makeBridge(WEB_CLIENT_CAPABILITIES));
+    expect(hasClientCapability("browser")).toBe(false);
+    expect(hasClientCapability("simulator")).toBe(false);
+    expect(hasClientCapability("editor")).toBe(false);
+    expect(hasClientCapability("terminal")).toBe(false);
+    expect(hasClientCapability("machines")).toBe(false);
+    expect(hasClientCapability("updates")).toBe(false);
+    expect(hasClientCapability("github")).toBe(false);
+    expect(hasClientCapability("accounts")).toBe(false);
+    expect(hasClientCapability("fileDialogs")).toBe(false);
+    expect(hasClientCapability("nativeMenus")).toBe(false);
+    expect(hasClientCapability("computerUse")).toBe(false);
+    expect(hasClientCapability("prediction")).toBe(false);
+  });
+
+  test("Settings nav and Mission Control hide main-only and v1-excluded sections and Edit view", () => {
+    standInBridge(makeBridge(WEB_CLIENT_CAPABILITIES));
+
+    const nav = settingsNav(PLACES);
+    const sections = [...nav.groups.flatMap((g) => g.sections), ...nav.foot];
+
+    expect(sections).not.toContain("hosts");
+    expect(sections).not.toContain("github");
+    expect(sections).not.toContain("account");
+    expect(sections).not.toContain("devices");
+    expect(sections).not.toContain("editor");
+    expect(sections).not.toContain("workspaces");
+    expect(sections).not.toContain("terminal");
+
+    expect(sections).toContain("appearance");
+    expect(sections).toContain("sessions");
+    expect(sections).toContain("harnesses");
+    expect(sections).toContain("constellations");
+    expect(sections).toContain("reviewer");
+    expect(sections).toContain("about");
+
+    const places = visiblePlaces(PLACES, {
+      visibleViews: ["orchestrate", "review", "edit", "data"],
+      hostKey: "h1",
+    });
+
+    expect(places.some((p) => p.id === "view.edit")).toBe(false);
+    expect(places.some((p) => p.id === "view.orchestrate")).toBe(true);
+    expect(places.some((p) => p.id === "view.review")).toBe(true);
+  });
+
+  test("TitleBar hides Edit tab, AboutPage hides Updates/CLI install, PullList hides GitHub chrome, TerminalDock hides strip", () => {
+    const api = makeBridge(WEB_CLIENT_CAPABILITIES);
+    const { queryByText, rerender } = renderWithShell(api, <TitleBar />);
+
+    expect(queryByText("Edit")).toBeNull();
+    expect(queryByText("Orchestrate")).not.toBeNull();
+    expect(queryByText("Review")).not.toBeNull();
+
+    cleanup();
+    const about = renderWithShell(api, <AboutPage />);
+
+    expect(about.queryByTestId("about-updates")).toBeNull();
+    expect(about.queryByTestId("command-install-card")).toBeNull();
+    expect(about.queryByTestId("about-daemons")).not.toBeNull();
+
+    cleanup();
+    const pulls = renderWithShell(api, <PullList onAddAccount={() => {}} />);
+
+    expect(pulls.queryByText("Add GitHub account")).toBeNull();
+    expect(pulls.queryByText("No sessions ready for review")).not.toBeNull();
+
+    cleanup();
+
+    const dock = renderWithShell(
+      api,
+      <TerminalDock hostKey="h1" workspaceId="ws1">
+        <div>panel content</div>
+      </TerminalDock>
+    );
+
+    expect(dock.queryByTestId("terminal-toggle")).toBeNull();
+    expect(dock.queryByText("panel content")).not.toBeNull();
+    expect(rerender).toBeDefined();
+  });
+
+  test("fileDialogs=false hides Finder folder picker row and Reveal in Finder menu entry", () => {
+    standInBridge(makeBridge(WEB_CLIENT_CAPABILITIES));
+
+    const fakeLocalHost: HostView = {
+      key: "local",
+      label: "This Mac",
+      colour: null,
+      alias: null,
+      kind: "local",
+      proofHarness: false,
+      status: {
+        state: "connected",
+        failure: null,
+        attempt: 0,
+        since: 0,
+        nextAttemptAt: null,
+        host: null,
+        capabilities: [],
+        epoch: 1,
+        latencyMs: 1,
+        lastSeenAt: null,
+      },
+    };
+
+    const groups = buildGroups({
+      host: fakeLocalHost,
+      typed: "~",
+      listing: { kind: "listed", entries: [] },
+      workspaces: [],
+      recent: [],
+    });
+
+    expect(groups.flatMap((g) => g.rows).some((r) => r.target.kind === "finder")).toBe(false);
+    expect(revealInFinderEntry("local", "/Users/dev/repo")).toBeNull();
+    expect(saveableHost({ ...fakeLocalHost, kind: "relay" }, "file")).toBeNull();
+  });
+});

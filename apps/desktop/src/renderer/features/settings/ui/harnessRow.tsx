@@ -6,6 +6,7 @@
  */
 import { ArrowUpIcon, Button, CheckIcon, PixelTerminalIcon } from "@polaris/ui";
 import type { ReactNode } from "react";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import type { RowAction, RowGlyph } from "../model/harnesses.ts";
 
 const KeyGlyph = () => (
@@ -39,6 +40,8 @@ export const Action = ({
   readonly onSignIn: () => void;
 }) => {
   if (action.kind === "sign-in") {
+    if (!hasClientCapability("terminal")) return null;
+
     return (
       <Button variant="secondary" className="text-label gap-1.5 px-2.5" onClick={onSignIn}>
         <PixelTerminalIcon size={14} />
@@ -51,7 +54,7 @@ export const Action = ({
     <Button
       variant="ghost"
       className="text-label text-text-default px-2.5"
-      onClick={() => void window.polaris.request("shell.openExternal", { url: action.url })}
+      onClick={() => void polaris().request("shell.openExternal", { url: action.url })}
     >
       Open setup guide
     </Button>

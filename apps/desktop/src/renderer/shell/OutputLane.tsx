@@ -18,6 +18,7 @@ import {
   widthCss,
 } from "../features/session/index.ts";
 import { TerminalDock } from "../features/terminal/index.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 import { useBrowserFeed } from "../features/browser/index.ts";
 import { onAgentSimulator, onAgentTab } from "../features/session/index.ts";
 import { useSimulatorFeed } from "../features/simulator/index.ts";
@@ -105,7 +106,8 @@ export const OutputLane = ({ hostKey, workspaceId, sessionId, lane }: OutputLane
 
   const simulatorCapable = useApp(
     (s) =>
-      s.hosts.find((h) => h.key === hostKey)?.status.capabilities.includes("simulator") ?? false
+      hasClientCapability("simulator") &&
+      (s.hosts.find((h) => h.key === hostKey)?.status.capabilities.includes("simulator") ?? false)
   );
 
   useSimulatorFeed(hostKey, sessionId, `${hostKey}\u0000${sessionId}`, simulatorCapable, () =>

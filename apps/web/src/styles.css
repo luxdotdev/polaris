@@ -1,0 +1,5 @@
+/* The Web App reuses the Desktop App's stylesheet and Tailwind v4 sources. */
+@import "../../desktop/src/renderer/styles.css";
+
+@source "./";
+@source "../../desktop/src/renderer/";

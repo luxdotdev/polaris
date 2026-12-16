@@ -12,7 +12,7 @@ import {
 } from "@polaris/ui";
 import type { ComponentProps, ReactElement } from "react";
 import type { HostView } from "../../shared/api.ts";
-import { polaris } from "../features/bridge.ts";
+import { hasClientCapability, polaris } from "../features/bridge.ts";
 import { send } from "../features/session/dispatch.ts";
 import { slots } from "../app/slots.tsx";
 import { isTyping } from "../routes/keyboard.ts";
@@ -106,7 +106,7 @@ export const WorkspaceChipMenu = ({
         commands.run("session.new");
       },
     },
-    {
+    hasClientCapability("editor") && {
       kind: "item",
       label: "Open in Edit",
       ...unavailable,
@@ -116,7 +116,7 @@ export const WorkspaceChipMenu = ({
         commands.run("view.edit");
       },
     },
-    {
+    hasClientCapability("terminal") && {
       kind: "item",
       label: "Open terminal here",
       ...unavailable,
@@ -174,11 +174,12 @@ export const HostMenu = ({
       needsInput: true,
       onSelect: () => startNewSessionIn(host.key),
     },
-    remote && {
-      kind: "item",
-      label: "Open SSH terminal",
-      onSelect: () => void polaris().request("machines.openSsh", { hostKey: host.key }),
-    },
+    remote &&
+      hasClientCapability("machines") && {
+        kind: "item",
+        label: "Open SSH terminal",
+        onSelect: () => void polaris().request("machines.openSsh", { hostKey: host.key }),
+      },
     hidden.length > 0 && {
       kind: "sub",
       label: `Hidden workspaces (${hidden.length})`,
@@ -199,7 +200,11 @@ export const HostMenu = ({
       label: "Retry now",
       onSelect: () => void polaris().request("host.retryNow", { hostKey: host.key }),
     },
-    { kind: "item", label: "Host details", onSelect: () => openSettings("hosts") },
+    hasClientCapability("machines") && {
+      kind: "item",
+      label: "Host details",
+      onSelect: () => openSettings("hosts"),
+    },
   ];
 
   return (

@@ -3,8 +3,10 @@
  * target, each with an id, a name, aliases, when it is visible and how it opens. Mission Control,
  * the sidebar's Settings list and `routes/deepLink.ts` read it.
  */
+import type { ClientCapability } from "../../../../shared/api.ts";
 import type { DeepLink } from "../../../../shared/deepLink.ts";
 import { VIEW_IDS, type ViewId } from "../../../../shared/views.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import type { SettingsSection } from "../../../routes/selection.ts";
 import { PULL_TABS, TAB_LABELS, type TabId } from "../../review/overview/model/tabs.ts";
 import { SECTION_GROUPS, sectionInfo } from "../../settings/model/sections.ts";
@@ -48,12 +50,26 @@ export interface PlaceRegistry {
   readonly places: ReadonlyArray<Place>;
 }
 
-const always = () => true;
-
 const never = () => false;
 
 const uniq = (words: ReadonlyArray<string>, name: string) =>
   [...new Set(words)].filter((w) => w.toLowerCase() !== name.toLowerCase());
+
+const SECTION_CAPABILITY: Partial<Readonly<Record<SettingsSection, ClientCapability>>> = {
+  account: "accounts",
+  devices: "accounts",
+  editor: "editor",
+  workspaces: "editor",
+  terminal: "terminal",
+  hosts: "machines",
+  github: "github",
+};
+
+const sectionEnabled = (section: SettingsSection): boolean => {
+  const cap = SECTION_CAPABILITY[section];
+
+  return cap === undefined || hasClientCapability(cap);
+};
 
 const viewPlaces = (): ReadonlyArray<Place> =>
   VIEW_IDS.map((view) => ({
@@ -62,7 +78,8 @@ const viewPlaces = (): ReadonlyArray<Place> =>
     name: VIEW_COPY[view].name,
     aliases: uniq([VIEW_COPY[view].label, view], VIEW_COPY[view].name),
     target: { kind: "view", view },
-    visible: (context) => context.visibleViews.includes(view),
+    visible: (context) =>
+      (view !== "edit" || hasClientCapability("editor")) && context.visibleViews.includes(view),
     group: null,
   }));
 
@@ -75,7 +92,7 @@ const settingsPlace = (section: SettingsSection, group: string | null): Place =>
     name: info.title,
     aliases: uniq(["settings", ...info.keywords], info.title),
     target: { kind: "settings", section },
-    visible: always,
+    visible: () => sectionEnabled(section),
     group,
   };
 };
@@ -157,6 +174,8 @@ export const settingsNav = (registry: PlaceRegistry): SettingsNav => {
   for (const place of placesOfKind(registry, "settings")) {
     if (place.target.kind !== "settings") continue;
     const section = place.target.section;
+
+    if (!sectionEnabled(section)) continue;
 
     if (place.group === null) {
       foot.push(section);
