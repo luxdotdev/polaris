@@ -339,24 +339,17 @@ test("a saved Daybreak default starts a Schedule on GPT-6-Sol without it, and sa
     "Daybreak can't be scheduled yet, so each session starts without it."
   );
 
+  await setWeekdays(screen);
   await act(async () => {
     fireEvent.click(chip);
     await Bun.sleep(10);
   });
   expect(screen.queryByTestId("daybreak-toggle")).toBeNull();
   await act(async () => {
-    fireEvent.click(chip);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await Bun.sleep(10);
   });
 
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("when"));
-    await Bun.sleep(10);
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Weekdays 9:00" }));
-    await Bun.sleep(10);
-  });
   await act(async () => {
     fireEvent.click(send(screen));
     await Bun.sleep(10);
