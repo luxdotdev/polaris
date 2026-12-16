@@ -1,6 +1,6 @@
 /** The system tab bar (ADR 0145): Sessions, Review with its count, and Settings. */
 import { NativeTabs } from "expo-router/native-tabs";
-import { TabFootProvider } from "../../home/ui/tabFoot.tsx";
+import { TabFootProvider } from "../../horizon/tab.tsx";
 import { useReadyToReview } from "../../review/index.ts";
 import { useTheme } from "../../theme/index.ts";
 

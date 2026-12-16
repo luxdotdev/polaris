@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { homeFootOf, RAIL_GAP } from "./foot.ts";
+import { tabFootOf, RAIL_GAP } from "./foot.ts";
 
 const HORIZON_INSET = 140;
 
@@ -11,9 +11,9 @@ const TALL_PANE_BAR = { screenBottom: 83, windowBottom: 0 };
 
 const PHONE_BAR = { screenBottom: 83, windowBottom: 34 };
 
-describe("homeFootOf", () => {
+describe("tabFootOf", () => {
   test("on the cover display's rail the scene goes behind and the list runs to the safe area", () => {
-    expect(homeFootOf({ ...COVER_RAIL, scene: true, horizonInset: HORIZON_INSET })).toEqual({
+    expect(tabFootOf({ ...COVER_RAIL, scene: true, horizonInset: HORIZON_INSET })).toEqual({
       scene: "behind",
       contentBottom: RAIL_GAP,
     });
@@ -21,7 +21,7 @@ describe("homeFootOf", () => {
 
   test("over a bottom tab bar the scene stays over the foot and the last row rests above it", () => {
     for (const bar of [TALL_PANE_BAR, PHONE_BAR]) {
-      expect(homeFootOf({ ...bar, scene: true, horizonInset: HORIZON_INSET })).toEqual({
+      expect(tabFootOf({ ...bar, scene: true, horizonInset: HORIZON_INSET })).toEqual({
         scene: "over",
         contentBottom: HORIZON_INSET,
       });
@@ -38,7 +38,7 @@ describe("homeFootOf", () => {
       ({ screenBottom, windowBottom, scene }) => {
         if (windowBottom !== null && screenBottom < windowBottom) return;
 
-        const foot = homeFootOf({ screenBottom, windowBottom, scene, horizonInset: HORIZON_INSET });
+        const foot = tabFootOf({ screenBottom, windowBottom, scene, horizonInset: HORIZON_INSET });
         const barAtFoot = windowBottom === null || screenBottom > windowBottom;
 
         expect(foot.contentBottom).toBe(barAtFoot ? HORIZON_INSET : RAIL_GAP);

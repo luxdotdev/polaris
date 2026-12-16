@@ -1,6 +1,6 @@
 /**
- * Home's foot (ENG-1693): where the horizon goes and how far the list stops short of the foot,
- * from where the tab bar sits, read off the insets rather than the device.
+ * A tab root's foot (ENG-1693): where the horizon goes and how far the list stops short of the
+ * foot, from where the tab bar sits, read off the insets rather than the device.
  */
 
 /**
@@ -9,7 +9,7 @@
  */
 export type ScenePlace = "over" | "behind" | "none";
 
-export interface HomeFoot {
+export interface TabFoot {
   readonly scene: ScenePlace;
   /** The list's bottom padding past the safe area: clear of the scene, or a small gap. */
   readonly contentBottom: number;
@@ -33,12 +33,12 @@ export interface FootInput {
 export const tabBarAtFoot = (screenBottom: number, windowBottom: number | null): boolean =>
   windowBottom === null || screenBottom - windowBottom >= 1;
 
-export const homeFootOf = ({
+export const tabFootOf = ({
   screenBottom,
   windowBottom,
   scene,
   horizonInset,
-}: FootInput): HomeFoot => {
+}: FootInput): TabFoot => {
   const atFoot = tabBarAtFoot(screenBottom, windowBottom);
   const contentBottom = atFoot ? horizonInset : RAIL_GAP;
 

@@ -33,13 +33,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Celestial, sessionCelestial } from "../celestial/index.tsx";
 import { Horizon } from "../horizon/index.tsx";
+import { useTabFoot } from "../horizon/tab.tsx";
 import { constellationMenu, type MenuAction, sessionMenu, useMenuActions } from "../menus/index.ts";
 import { inviteRows, sharedGroups } from "../shared/invites.ts";
 import { useShared } from "../shared/SharedProvider.tsx";
 import { SharedWithYou } from "../shared/SharedWithYou.tsx";
 import { themedStyles, useReducedMotion, useTheme } from "../theme/index.ts";
 import { useHomeHosts } from "./feed/useHomeHosts.ts";
-import { useHomeFoot } from "./ui/tabFoot.tsx";
 import {
   type HeroPage,
   heroKicker,
@@ -457,7 +457,6 @@ export const HomeScreen = ({
   readonly search?: string;
 }) => {
   const styles = useStyles();
-  const { colours } = useTheme();
   const insets = useSafeAreaInsets();
   const shownHosts = useHomeHosts();
   const [workspace, setWorkspace] = useState<string | null>(null);
@@ -484,7 +483,7 @@ export const HomeScreen = ({
   );
 
   const empty = home.empty ?? (noMatches ? "no-matches" : null);
-  const foot = useHomeFoot(!raisesHorizon(home.empty));
+  const foot = useTabFoot(!raisesHorizon(home.empty));
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
   const refusal = useMemo(() => refusalOf(shownHosts), [shownHosts]);
 
@@ -509,7 +508,7 @@ export const HomeScreen = ({
       {/* The screen's first native child, or UIKit won't collapse the large title, tuck the search
             field away or blur the content under the header (ENG-1693). */}
       <SectionList<HomeRow, HomeSection>
-        style={[styles.list, foot.scene === "behind" ? null : { backgroundColor: colours.ground }]}
+        style={styles.list}
         contentInsetAdjustmentBehavior="automatic"
         keyboardDismissMode="on-drag"
         // The rows keep clear of a side cutout (the Duo's cover display); the ground runs under it.
