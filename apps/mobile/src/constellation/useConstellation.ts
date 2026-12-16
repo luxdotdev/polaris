@@ -112,7 +112,7 @@ const EMPTY_LEDGER: DigestLedger = { digests: [], notifications: new Map(), prop
 /** Events arrive in bursts (a claim, then its digest): one re-read per burst. */
 const REFRESH_MS = 150;
 
-const withLiveness = (
+export const withLiveness = (
   source: ConstellationSource,
   attemptId: string,
   patch: Partial<Pick<TaskProjection, "liveness" | "branchFetched">>
@@ -181,6 +181,7 @@ export const follow = (
   let ledger = EMPTY_LEDGER;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let open = true;
+  let generation = 0;
 
   const set = (feed: ConstellationFeed) => {
     if (open) publishTo(feed);
@@ -196,12 +197,16 @@ export const follow = (
     if (timer !== null) return;
     timer = setTimeout(() => {
       timer = null;
+      const request = ++generation;
       void Effect.runPromise(Effect.orElseSucceed(readStatus(client, id), () => null)).then(
         (next) => {
-          if (next === null || !open) return;
+          if (next === null || !open || request !== generation) return;
+
+          if (next.constellation.leadSessionId !== source?.constellation.leadSessionId) lead = null;
           source = next;
           publish();
           void Effect.runPromise(leadOf(client, next.constellation.leadSessionId)).then((l) => {
+            if (!open || request !== generation) return;
             lead = l;
             publish();
           });
@@ -214,6 +219,8 @@ export const follow = (
     Effect.sync(() =>
       Match.value(item).pipe(
         Match.tag("Snapshot", (s) => {
+          generation++;
+          lead = null;
           source = { constellation: s.constellation, projections: s.projections };
           ledger = ledgerFrom(s);
           publish();

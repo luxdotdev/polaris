@@ -13,7 +13,7 @@ import type {
   TaskState,
   WorkerWaiting,
 } from "@polaris/protocol";
-import { liveQuestions, waitsOnUser } from "@polaris/protocol";
+import { graphFacts, graphIndex } from "./output/graphIndex.ts";
 import { Match } from "effect";
 import { elapsed, idRanges, shortSha } from "./copy.ts";
 import { arrange, type Placed } from "./forest.ts";
@@ -116,19 +116,6 @@ export interface ConstellationView {
 
 const LIVE: ReadonlySet<TaskState> = new Set(["working", "blocked", "review"]);
 
-const latestAttempt = (c: Constellation, p: TaskProjection | undefined): Attempt | null =>
-  p?.latestAttemptId == null ? null : (c.attempts.find((a) => a.id === p.latestAttemptId) ?? null);
-
-const userQuestion = (c: Constellation, attempt: Attempt | null): string | null => {
-  if (attempt === null) return null;
-
-  const open = liveQuestions(c.openQuestions, c.attempts).find(
-    (q) => q.attemptId === attempt.id && waitsOnUser(q)
-  );
-
-  return open?.question.text ?? null;
-};
-
 const isHanded = (attempt: Attempt | null, state: TaskState): attempt is Attempt =>
   attempt !== null &&
   state === "review" &&
@@ -173,7 +160,7 @@ export const checkOf = (receipt: CheckReceipt): Check =>
     Match.exhaustive
   );
 
-const handedClaim = (c: Constellation, attempt: Attempt): HandedClaim | null => {
+const handedClaim = (question: string | null, attempt: Attempt): HandedClaim | null => {
   const { claim } = attempt;
 
   if (claim == null) return null;
@@ -184,7 +171,7 @@ const handedClaim = (c: Constellation, attempt: Attempt): HandedClaim | null => 
     revision: attempt.revision,
     head: shortSha(claim.head),
     checks: claim.receipts.map(checkOf),
-    question: userQuestion(c, attempt) ?? toUser?.text ?? null,
+    question: question ?? toUser?.text ?? null,
     reason: attempt.handedUpReason,
   };
 };
@@ -283,9 +270,14 @@ export const taskRow = (
   const p = projections.get(task.id);
 
   if (p === undefined) return null;
-  const attempt = latestAttempt(c, p);
-  const handed = isHanded(attempt, p.state) ? handedClaim(c, attempt) : null;
-  const asks = LIVE.has(p.state) && userQuestion(c, attempt) !== null;
+  const facts = graphFacts(c);
+  const attempt = p.latestAttemptId === null ? null : (facts.byId.get(p.latestAttemptId) ?? null);
+
+  const question =
+    attempt === null ? null : (facts.question.get(attempt.id)?.question.text ?? null);
+
+  const handed = isHanded(attempt, p.state) ? handedClaim(question, attempt) : null;
+  const asks = LIVE.has(p.state) && question !== null;
   const tone: Tone = handed !== null || asks ? "needs-you" : TONE_OF_STATE[p.state];
 
   return {
@@ -420,7 +412,7 @@ export const constellationView = (
   opened: ReadonlyMap<string, boolean> = new Map()
 ): ConstellationView => {
   const { constellation: c } = source;
-  const projections = new Map(source.projections.map((p) => [p.taskId, p]));
+  const projections = graphIndex(source).projection;
 
   // A parent task is a container: its children carry the work, so it has no row of its own.
   const parents = new Set(c.tasks.flatMap((t) => (t.parent == null ? [] : [t.parent])));
