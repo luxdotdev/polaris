@@ -77,3 +77,13 @@ Polaris's issue tracker and sent in the team's weekly digest email remain. Diagn
 never attached to Linear issues or emails and still expire from R2 after 30 days. The privacy page
 (`apps/site/content/pages/privacy.mdx`) and docs (`apps/site/content/docs/sending-feedback.mdx`)
 state this plainly.
+
+## Amendment, 2026-12-16: only established installations file crash issues (ENG-1700)
+
+Installation IDs are self-registered, so the crash cron no longer trusts a raw count of them. When
+it opens, reopens or prioritizes an issue it counts only installations registered at least 7 days
+earlier with live Reports on at least 3 distinct days, the floor the public stats already use (ADR
+0142). The check runs inside Axiom. The cron never sets Urgent or reopens a canceled issue, and
+opens and reopens share one daily cap. Desktop App installations now record registration and
+receipt days on their live Reports too, so their crashes can count. Installations that send only
+Diagnostics still show in the counts but never trigger filing.

@@ -53,15 +53,13 @@ export interface DailyWatermark {
 }
 
 /** Linear priority scale: 1 Urgent, 2 High, 3 Medium, 4 Low. */
-export type CrashPriority = 1 | 2 | 3 | 4;
+export type CrashPriority = 2 | 3 | 4;
 
-/** Maps distinct affected Hosts to a Linear priority (1=Urgent .. 4=Low). */
-export function priorityForHosts(affectedHosts: number): CrashPriority {
-  if (affectedHosts >= 25) return 1;
+/** Linear priority from established Hosts; never Urgent, which stays a human call (V-463). */
+export function priorityForHosts(establishedHosts: number): CrashPriority {
+  if (establishedHosts >= 5) return 2;
 
-  if (affectedHosts >= 5) return 2;
-
-  if (affectedHosts >= 2) return 3;
+  if (establishedHosts >= 2) return 3;
 
   return 4;
 }
@@ -330,6 +328,7 @@ export function formatNewIssueDescription(
   const bullets = [
     `- Window: ${windowStartDay}..${windowEndDay}`,
     `- Affected Hosts: ${summary.affectedHosts}`,
+    `- Established Hosts: ${summary.establishedHosts}`,
     `- Crashes: ${summary.crashes}`,
     `- First seen: ${summary.firstSeen}`,
     `- Last seen: ${summary.lastSeen}`,

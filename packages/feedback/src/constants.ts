@@ -1,5 +1,5 @@
 /**
- * Shared Feedback constants (ADR 0148, ENG-1674).
+ * Shared Feedback constants (ADR 0150, ENG-1674).
  */
 import { INSTALLATION_POW_DIFFICULTY_BITS } from "@polaris/telemetry/identity";
 
@@ -11,7 +11,7 @@ export const FEEDBACK_INGEST_PATH = "/api/feedback/v1";
 
 export const FEEDBACK_INGEST_URL = `${FEEDBACK_ORIGIN}${FEEDBACK_INGEST_PATH}`;
 
-/** Minimum and maximum character lengths for the Feedback body text (ADR 0148). */
+/** Minimum and maximum character lengths for the Feedback body text (ADR 0150). */
 export const FEEDBACK_TEXT_MIN_LENGTH = 1;
 
 export const FEEDBACK_TEXT_MAX_LENGTH = 4_000;
@@ -28,7 +28,7 @@ export const FEEDBACK_MAX_DIAGNOSTICS_LOG_LINES = 500;
 /** Maximum recent Crash Signatures attached to a diagnostics bundle or reference. */
 export const FEEDBACK_MAX_RECENT_CRASH_SIGNATURES = 16;
 
-/** Per-hour rate limits enforced by `POST /api/feedback/v1` (ADR 0148). */
+/** Per-hour rate limits enforced by `POST /api/feedback/v1` (ADR 0150). */
 export const FEEDBACK_ANONYMOUS_RATE_LIMIT_PER_HOUR = 5;
 
 export const FEEDBACK_ACCOUNT_RATE_LIMIT_PER_HOUR = 20;
@@ -37,12 +37,12 @@ export const FEEDBACK_ANONYMOUS_TOTAL_PER_HOUR = 100;
 
 export const FEEDBACK_CHALLENGE_LIFETIME_MS = 15 * 60 * 1000;
 
-/** R2 retention windows documented in ADR 0148 and /privacy. */
+/** R2 retention windows documented in ADR 0150 and /privacy. */
 export const FEEDBACK_RETENTION_DAYS = 180;
 
 export const FEEDBACK_DIAGNOSTICS_RETENTION_DAYS = 30;
 
-/** Crash prompt cooldown: at most once per Crash Signature per Host per week (ADR 0148). */
+/** Crash prompt cooldown: at most once per Crash Signature per Host per week (ADR 0150). */
 export const FEEDBACK_CRASH_PROMPT_COOLDOWN_DAYS = 7;
 
 /** Default SHA3-256 proof-of-work difficulty reused from `@polaris/telemetry`. */

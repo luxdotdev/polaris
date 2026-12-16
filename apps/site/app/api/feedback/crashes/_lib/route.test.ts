@@ -153,6 +153,7 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     CRON_SECRET: cronSecret,
     TELEMETRY_AXIOM_QUERY_TOKEN: "axiom-query-token",
     TELEMETRY_AXIOM_CRASH_DATASET: "telemetry-crashes",
+    TELEMETRY_AXIOM_DATASET: "telemetry-reports",
     KV_REST_API_URL: "https://redis.test",
     KV_REST_API_TOKEN: "redis-token",
     FEEDBACK_LINEAR_CLIENT_ID: "linear-client",
@@ -216,12 +217,13 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
 
     if (body.apl.includes("appVersion")) {
       return tabular(
-        ["signature", "appVersion", "channel", "crashes", "affectedHosts"],
+        ["signature", "appVersion", "channel", "crashes", "affectedHosts", "establishedHosts"],
         [
           [SIG_OPEN, SIG_COMMENT, SIG_REGRESS, SIG_SINGLE_HOST],
           ["0.14.1", "0.14.0", "0.14.1", "0.14.1"],
           ["stable", "stable", "stable", "stable"],
           [12, 8, 9, 40],
+          [5, 4, 3, 1],
           [5, 4, 3, 1],
         ]
       );
@@ -242,10 +244,11 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
     }
 
     return tabular(
-      ["signature", "crashes", "affectedHosts", "firstSeen", "lastSeen"],
+      ["signature", "crashes", "affectedHosts", "establishedHosts", "firstSeen", "lastSeen"],
       [
         [SIG_OPEN, SIG_COMMENT, SIG_REGRESS, SIG_SINGLE_HOST],
         [12, 8, 9, 40],
+        [5, 4, 3, 1],
         [5, 4, 3, 1],
         [`${DAY}T01:00:00Z`, `${DAY}T02:00:00Z`, `${DAY}T03:00:00Z`, `${DAY}T04:00:00Z`],
         [`${DAY}T19:00:00Z`, `${DAY}T20:00:00Z`, `${DAY}T21:00:00Z`, `${DAY}T22:00:00Z`],
@@ -516,18 +519,35 @@ test("end-to-end cron route queries 8-day rolling window via Axiom dcount, resol
 
     // Verify APL queries span the full 8-day rolling window, use dcount(host), and never touch frames.
     expect(aplQueries).toHaveLength(4);
+    // Host-gating queries read 30 days of Reports; crash rows stay inside the 8-day window.
     expect(aplQueries.map((q) => [q.startTime, q.endTime])).toEqual([
-      ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
-      ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
+      ["2026-11-16T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
       ["2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z"],
     ]);
 
+    for (const { apl } of aplQueries) {
+      expect(apl).toContain("_time >= datetime(2026-12-08T00:00:00.000Z)");
+    }
+
+    for (const { apl } of aplQueries.slice(0, 2)) {
+      expect(apl).toContain('["telemetry-reports"]');
+      expect(apl).toContain("| extend established = host in (Established)");
+      expect(apl).not.toContain("join");
+    }
+
+    const window = {
+      startTime: "2026-12-08T00:00:00.000Z",
+      endTime: "2026-12-16T00:00:00.000Z",
+      endDay: DAY,
+    };
+
     for (const query of [
-      rollingCrashCountsApl("telemetry-crashes"),
-      rollingCrashVersionsApl("telemetry-crashes"),
-      rollingCrashDailyCountsApl("telemetry-crashes"),
-      rollingCrashDailyBreakdownsApl("telemetry-crashes"),
+      rollingCrashCountsApl("telemetry-crashes", "telemetry-reports", window),
+      rollingCrashVersionsApl("telemetry-crashes", "telemetry-reports", window, [SIG_OPEN]),
+      rollingCrashDailyCountsApl("telemetry-crashes", window, [SIG_OPEN]),
+      rollingCrashDailyBreakdownsApl("telemetry-crashes", window, [SIG_OPEN]),
     ]) {
       expect(query).toContain("affectedHosts = dcount(host)");
       expect(query).not.toContain("frames");

@@ -1,5 +1,5 @@
 /**
- * Feedback classification schemas used by the server workflow (ADR 0148, ENG-1674):
+ * Feedback classification schemas used by the server workflow (ADR 0150, ENG-1674):
  * Jev classifies kind, severity, spam and area (an existing ENG Linear label name);
  * Muse Ember drafts the Linear issue title and summary.
  */
@@ -20,14 +20,14 @@ export const FeedbackKind = Schema.Literals(FEEDBACK_KINDS);
 
 export type FeedbackKind = typeof FeedbackKind.Type;
 
-/** Feedback kinds that file a Linear issue in ENG Triage (ADR 0148). */
+/** Feedback kinds that file a Linear issue in ENG Triage (ADR 0150). */
 export const FEEDBACK_ISSUE_KINDS = ["Bug", "Crash", "Request", "UX", "Performance"] as const;
 
 export const FeedbackIssueKind = Schema.Literals(FEEDBACK_ISSUE_KINDS);
 
 export type FeedbackIssueKind = typeof FeedbackIssueKind.Type;
 
-/** Feedback kinds included in the weekly digest without filing a Linear issue (ADR 0148). */
+/** Feedback kinds included in the weekly digest without filing a Linear issue (ADR 0150). */
 export const FEEDBACK_DIGEST_ONLY_KINDS = ["Praise", "Other"] as const;
 
 const ISSUE_KIND_SET = new Set<FeedbackKind>(FEEDBACK_ISSUE_KINDS);
@@ -61,7 +61,7 @@ export const FeedbackClassification = Schema.Struct({
 
 export type FeedbackClassification = typeof FeedbackClassification.Type;
 
-/** Issue title and summary drafted by Muse Ember for issue-filing Feedback (ADR 0148). */
+/** Issue title and summary drafted by Muse Ember for issue-filing Feedback (ADR 0150). */
 export const FeedbackIssueDraft = Schema.Struct({
   title: Schema.String.check(
     Schema.isMinLength(1),
