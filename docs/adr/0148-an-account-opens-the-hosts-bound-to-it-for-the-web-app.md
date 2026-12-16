@@ -28,9 +28,12 @@ the Desktop App. Neither allows a seamless browser sign-in.
   ends within 15 minutes. A browser key unused for 14 days expires; signing out deletes it.
 - The Web App acts with a Linked Device's power (approve, send Turns, start Agent Sessions, change
   Host Settings). It never holds User access and cannot add devices or approve Desktop Apps.
+- While Web App access is on, the Host long-polls the Account Server for its person's browser
+  relay addresses and lists them with the relay; it never polls while the route is off. This is
+  the control path only; frames never pass through the Account Server.
 - The Account Server grows into an OIDC provider with a hosted portal (passkeys, devices, bound
-  Hosts, sign-ins); the Web App, Desktop App and Gateway are its clients. It stays off the data
-  path.
+  Hosts, sign-ins); the Web App and Desktop App are its OIDC clients; the Gateway stays a
+  resource server of it. It stays off the data path.
 
 ## Considered Options
 

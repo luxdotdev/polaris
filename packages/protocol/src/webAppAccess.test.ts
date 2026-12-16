@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { Option, Schema } from "effect";
 import { DEVICE_RPCS } from "./deviceGrants.ts";
 import { RPC_GRANTS } from "./grants.ts";
+import { PersonId, Timestamp } from "./ids.ts";
 import { decodeLinkRequest, encodeLinkRequest, LinkedDevice } from "./linkedDevices.ts";
 import { DaemonRpcDefinitions } from "./rpc.ts";
 import { RPC_CAPABILITIES } from "./rpcCapabilities.ts";
+import { decodePushMessage, encodePushMessage, type PushMessage } from "./relay/push.ts";
 import { decodeTeammateInit, encodeTeammateInit } from "./shares.ts";
 import { USER_RPCS } from "./userAccess.ts";
 import {
@@ -12,10 +14,16 @@ import {
   encodeWebAppInit,
   WEB_APP_ACCESS_RPC_ACCESS,
   WEB_APP_INIT_MAX_BYTES,
+  WEB_APP_PASSKEY_MAX_AGE_S,
+  WEB_APP_PUSH_KIND,
   WEB_APP_REQUIRED_CAPABILITIES,
   WebAppAccessRpcs,
+  WebAppAccount,
+  WebAppAnnouncement,
   WebAppHostSupport,
   webAppHostSupport,
+  WebAppPasskey,
+  webAppPasskeyStale,
   WebAppStatementClaims,
 } from "./webAppAccess.ts";
 
@@ -69,6 +77,63 @@ test("a statement binds a Noise key and a relay address, or it is not one", () =
   expect(Option.isSome(decode({ ...claims, cnf: { noiseKey: KEY } }))).toBe(false);
   expect(Option.isSome(decode({ ...claims, amr: undefined }))).toBe(false);
   expect(Option.isSome(decode({ ...claims, auth_time: undefined }))).toBe(false);
+});
+
+test("a statement is refused once its passkey ceremony is over 30 days old, or dated ahead", () => {
+  const now = claims.auth_time + 30 * 24 * 60 * 60;
+
+  expect(WEB_APP_PASSKEY_MAX_AGE_S).toBe(2_592_000);
+  expect(webAppPasskeyStale(claims, now)).toBe(false);
+  expect(webAppPasskeyStale(claims, now + 1)).toBe(true);
+  expect(webAppPasskeyStale(claims, claims.auth_time - 30)).toBe(false);
+  expect(webAppPasskeyStale(claims, claims.auth_time - 31)).toBe(true);
+});
+
+test("a passkey change is announced as its own case, and never decodes as a browser's", () => {
+  const json = Schema.fromJsonString(WebAppAnnouncement);
+
+  const decode = Schema.decodeUnknownOption(json);
+
+  const at = Timestamp.make("2026-12-16T00:00:00.000Z");
+
+  const added = WebAppAnnouncement.cases.PasskeyAdded.make({
+    id: "passkey:pk_1:added",
+    account: new WebAppAccount({
+      issuer: "https://auth.polaris.lux.dev",
+      personId: PersonId.make("person_1"),
+      login: "ada",
+      name: "Ada",
+    }),
+    at,
+    passkey: new WebAppPasskey({ passkeyId: "pk_1", name: "Security key", createdAt: at }),
+  });
+
+  const wire = Schema.encodeSync(json)(added);
+
+  expect(decode(wire)).toEqual(Option.some(added));
+  expect(Option.map(decode(wire.replace("PasskeyAdded", "PasskeyRemoved")), (a) => a.id)).toEqual(
+    Option.some(added.id)
+  );
+  expect(Option.isNone(decode(wire.replace("PasskeyAdded", "BrowserAdmitted")))).toBe(true);
+});
+
+test("a Web App access push needs no Agent Session and survives sealing's JSON", () => {
+  const push: PushMessage = {
+    v: 1,
+    kind: WEB_APP_PUSH_KIND,
+    hostId: "host_1",
+    hostName: "Studio",
+    sessionId: "",
+    requestId: null,
+    category: null,
+    title: "New browser signed in",
+    subtitle: "Studio",
+    body: "Chrome on macOS",
+    at: "2026-12-16T00:00:00.000Z",
+  };
+
+  expect(decodePushMessage(encodePushMessage(push))).toEqual(Option.some(push));
+  expect(Option.isNone(decodePushMessage(JSON.stringify({ ...push, kind: "web-app" })))).toBe(true);
 });
 
 test("a browser's init carries its statement, within the size a Host reads", () => {

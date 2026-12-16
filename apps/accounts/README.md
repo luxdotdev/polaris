@@ -261,7 +261,7 @@ What the Desktop App's Remote agents row (Settings › Hosts › a host › Remo
 
 > **Frozen contract, not served yet** (ENG-1701). ENG-1702 implements this section; until it
 > lands every path below is 404. The schemas named here are in `@polaris/protocol`'s
-> `webAppAccess.ts`. Open questions are listed on ENG-1701.
+> `webAppAccess.ts`. The questions behind it are answered on ENG-1701.
 
 The Account Server grows into an OpenID Connect provider with a hosted portal, Account Settings
 ([ADR 0148](../../docs/adr/0148-an-account-opens-the-hosts-bound-to-it-for-the-web-app.md),
@@ -283,28 +283,30 @@ Errors added here: `PasskeyRequired` 403, `HostNotFound` 404, `BrowserNotFound` 
   and `acr`. Clients read every endpoint from it and never hard-code one.
 - **Flow.** Authorization code with PKCE S256 only; no implicit or hybrid flow, no password
   grant. `sub` is the person ID everywhere, the same as in a statement.
-- **Clients.** Three first-party clients, registered in the server's configuration (never
+- **Clients.** Two first-party clients, registered in the server's configuration (never
   dynamically), each with exact redirect URIs. First-party clients skip the consent page.
 
   | Client | `client_id` | Type | Redirect URIs | Scopes |
   |---|---|---|---|---|
   | Web App BFF | `polaris-web-app` | confidential (`client_secret_basic`) | `{WEB_APP_ORIGINS}/api/auth/callback` | `openid profile offline_access web-app` |
-  | Desktop App | `polaris-desktop` | public | loopback (`http://127.0.0.1:<port>/…`, `http://localhost:<port>/…`, `http://[::1]:<port>/…`) | `openid profile offline_access` |
-  | Polaris Gateway | `polaris-gateway` | confidential | not settled | not settled |
+  | Desktop App (**planned**) | `polaris-desktop` | public | loopback (`http://127.0.0.1:<port>/…`, `http://localhost:<port>/…`, `http://[::1]:<port>/…`) | `openid profile offline_access` |
 
-  ADR 0148 names the Gateway as a client; what it signs people in for is an open question on
-  ENG-1701, so its row is a placeholder. Remote Agents stay Client ID Metadata Document clients, as above; they are never offered
-  `openid` or `web-app`. The Desktop App's and Mobile App's `/sign-in` flow and session tokens
-  above keep working unchanged; moving them onto the OIDC client is ENG-1702's to schedule.
+  `polaris-desktop` is planned, not part of ENG-1702: for now the Desktop App and the Mobile App
+  keep the `/sign-in` flow and session tokens above, unchanged. The Polaris Gateway signs no one
+  in and is not a client: it stays a resource server of this authorization server, as above.
+  Remote Agents stay Client ID Metadata Document clients; they are never offered `openid` or
+  `web-app`.
 - **ID token.** An EdDSA JWT with `iss`, `aud` = the `client_id`, `sub`, `iat`, `exp`,
   `auth_time`, `nonce` when one was sent, `amr` and `acr`. `amr` holds `"passkey"` and `acr` is
   `urn:polaris:acr:passkey` only when this sign-in included a passkey ceremony (below).
 - **The Web App's access token.** Issued only to `polaris-web-app`, only with
   `resource={iss}` and scope `web-app`: an EdDSA JWT, `typ: "at+jwt"`, valid 15 minutes, with
   `aud` = `{iss}`, `sub`, `azp: "polaris-web-app"`, `scope`, `sid` (the sign-in it belongs to),
-  `auth_time` and `amr`. It opens only the Web App endpoints below; every other `/v1` route
-  refuses it, and no Host admits it (it has no `cnf`). This is the one token an OAuth client
-  gets for the Account Server's own API.
+  `auth_time` and `amr`. **This is the one named exception** to "no token for the Account
+  Server's own API is issued to an OAuth client" above: it exists only with scope `web-app` and
+  `aud` = the issuer, and it opens only the Web App endpoints below (`/v1/web-app/*` and
+  `GET /v1/hosts`). Every other `/v1` route refuses it, the Gateway refuses it (wrong `aud`),
+  and no Host admits it (it has no `cnf`).
 - **Refresh token.** Opaque, 30 days, rotated on every use, as for Remote Agents. The Web App's
   route handlers keep it in an `httpOnly`, `Secure`, `SameSite=Strict` cookie on the Web App's
   origin; the page never sees it (ADR 0149).
@@ -323,10 +325,21 @@ Errors added here: `PasskeyRequired` 403, `HostNotFound` 404, `BrowserNotFound` 
   the tokens then carry `amr: ["passkey"]` and the ceremony's time as `auth_time`. Without a
   passkey on the Account the person is sent to Account Settings to add one first.
 - GitHub sign-in alone never yields `amr: ["passkey"]`, and so never a Web App statement.
-- **Adding and removing passkeys** (Account Settings, `{iss}/account`). The first passkey may
-  be added on a GitHub sign-in only while no Host is bound to the Account. Once a Host is bound,
-  adding one needs an assertion from an existing passkey. Removing the last passkey revokes
-  every browser key; the bound Hosts stay listed but admit nobody until a passkey exists again.
+- **Adding and removing passkeys** (Account Settings, `{iss}/account`).
+  - The first passkey may be added on a GitHub sign-in alone, and only while no Host is bound
+    to the Account.
+  - Whenever the Account already has a passkey, adding another needs an assertion from an
+    existing one, Host bound or not.
+  - Removing the last passkey revokes every browser key; the bound Hosts stay listed but admit
+    nobody until a passkey exists again.
+  - **Lost every passkey.** With a Host bound there is no way to add one here. Recovery is per
+    Host: turn Web App access off on each bound Host from a Desktop App, add a passkey, and
+    bind again.
+  - **Every passkey added or removed is announced on the bound Hosts**, the same way a new
+    browser is: each Host learns the Account's passkeys from its long-poll (below) and shows
+    the change in the Desktop App and the Mobile App until someone acknowledges it
+    (`WebAppAnnouncement`). A Host that is being bound announces every passkey the Account
+    already holds, so one added on a stolen GitHub sign-in before binding still shows.
 
 #### Browsers and Web App statements
 
@@ -344,9 +357,12 @@ With the Web App's access token as `Authorization: Bearer`:
   person through the step-up). `noiseKey` is the browser's X25519 Noise static public key,
   `relayAddress` its relay address, `deviceName` 1 to 100 characters ("Chrome on macOS"). A
   person holds at most 16 live browser keys (`BrowserLimit`). Registering the same key again
-  under the same sign-in is fine and changes nothing but the name.
+  under the same sign-in is fine: it takes the new name and the token's `auth_time`, which is
+  how a key whose ceremony grew too old is made good again.
 - **A statement** is issued without a new ceremony, to the sign-in (`sid`) that registered the
-  key, while the key is neither revoked nor expired; else 404 `BrowserNotFound`. It is an EdDSA
+  key, while the key is neither revoked nor expired; else 404 `BrowserNotFound`. Once the key's
+  passkey ceremony is **30 days** old it is 403 `PasskeyRequired` instead: the Web App sends the
+  person through the step-up and registers the same key again. It is an EdDSA
   JWT, header `typ: "polaris-web-app+jwt"`, valid **15 minutes**
   (`WebAppStatementClaims`):
 
@@ -367,14 +383,21 @@ With the Web App's access token as `Authorization: Bearer`:
   }
   ```
 
-  `auth_time` is the passkey ceremony that registered the key. The browser sends the statement
+  `auth_time` is the passkey ceremony that last registered the key. The browser sends the statement
   as the payload of its Noise init to each Host (`WebAppInit`) and renews it on an open
   connection with `webAppAccess.refreshStatement`.
 - **What a Host checks**, all of it, before it answers: the `typ`; a signature by a key of the
   issuer it pinned; `iss` is that issuer and `sub` the person it is bound to; `exp`, `nbf` and
   `iat` within 30 seconds of its clock and `exp − iat` at most 15 minutes; `amr` holds
-  `"passkey"`; `cnf.noiseKey` is the key the handshake proved and `cnf.relayAddress` the address
-  the init came from. A refusal is silence.
+  `"passkey"`; `auth_time` at most 30 days old (`WEB_APP_PASSKEY_MAX_AGE_S`), whatever this
+  server issued; `cnf.noiseKey` is the key the handshake proved and `cnf.relayAddress` the address
+  the init came from. A refusal is silence: the Web App says only that the Host did not answer.
+- **Admission never waits on this server** (for ENG-1703). The Host decides inside the Noise
+  handshake, synchronously, from a JWKS it keeps warm for its pinned issuer: fetched when the
+  route is turned on, refreshed in the background, and fetched again when a statement names a
+  `kid` it does not hold. On a miss it refuses that handshake and the browser retries; it never
+  holds a handshake open for a fetch. So `GET /api/auth/jwks` must stay cacheable and a rotated
+  key must be published before it signs.
 - **Never interchangeable.** A Teammate's statement has no `typ`, no `amr` and no
   `cnf.relayAddress`; a Host refuses it for Web App access, refuses a Web App statement on a
   Share (it names no `login`), and refuses either as an access token.
@@ -393,7 +416,7 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
 |---|---|---|---|
 | `POST /v1/hosts` | Bearer (session) | `{registration, key, sig}` | `{hostId, hostCapability}` |
 | `PUT /v1/hosts/{hostId}` | Capability | `{registration, key, sig}` | 204 |
-| `GET /v1/hosts/{hostId}/browsers` | Capability | `?wait=` seconds | `[{relayAddress, noiseKey, deviceName}]` |
+| `GET /v1/hosts/{hostId}/browsers` | Capability | `?wait=` seconds | `{browsers: [{relayAddress, noiseKey, deviceName}], passkeys: [{passkeyId, name, createdAt}]}` |
 | `DELETE /v1/hosts/{hostId}` | Bearer (session) or Capability | | 204 |
 
 - **The registration** (`SignedWebAppHostRegistration`). `registration` is the JSON text of
@@ -411,10 +434,13 @@ back to the Daemon (`webAppAccess.enable`). The Daemon never holds a session tok
 - **The host capability** works as a Share's does: returned once, kept as a SHA-256, sent as
   `Authorization: Capability <hostCapability>`, good for this Host's rows only until `DELETE`.
   `PUT` re-registers after a rename, a relay change or an Upgrade, signed the same way.
-- **Browsers long-poll.** The person's live browser keys, for the Host to list with the relay
-  (`peers`) so their frames arrive. It lists; it proves nothing: the statement in the handshake
-  does. `ETag`, `If-None-Match` and `wait` behave as on the Devices long-poll above, without the
-  5-minute rollover (it carries no statements). A Host asks only while the route is on.
+- **Browsers long-poll** (`WebAppHostFeed`). The person's live browser keys, for the Host to
+  list with the relay (`peers`) so their frames arrive, and the Account's passkeys, for the Host
+  to announce each one added or removed. It lists; it proves nothing: the statement in the
+  handshake does. `ETag`, `If-None-Match` and `wait` behave as on the Devices long-poll above,
+  without the 5-minute rollover (it carries no statements). A Host asks only while the route is
+  on and never while it is off. This is the control path only: frames never pass through this
+  server.
 - `DELETE` removes the Host from `GET /v1/hosts` and kills its capability. The Host itself is
   what stops admitting browsers, at once, when the route is turned off there.
 

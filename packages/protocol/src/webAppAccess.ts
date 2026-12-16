@@ -1,8 +1,8 @@
 /**
  * Web App access (CONTEXT.md: Web App, Linked Device, Remote Access, Account; ADR 0148, 0149):
  * the route a Desktop App turns on per Host, the statement a browser presents in its Noise
- * init, the Host's registration with the Account Server, the new-browser announcement and the
- * check the Web App makes of each Host. `apps/accounts/README.md` (Web App) is the Account
+ * init, the Host's registration with the Account Server, the announcements of a new browser or
+ * a passkey change and the check the Web App makes of each Host. `apps/accounts/README.md` (Web App) is the Account
  * Server's half of this contract. Capability `web-app-access`.
  */
 import { Option, Schema } from "effect";
@@ -11,8 +11,9 @@ import { type Capability, PROTOCOL_VERSION } from "./capabilities.ts";
 import type { DeviceAccess } from "./deviceGrants.ts";
 import { NotFound, Unsupported } from "./errors.ts";
 import type { RpcAccess } from "./grants.ts";
-import { HostId, LinkedDeviceId, PersonId, Timestamp } from "./ids.ts";
+import { HostId, PersonId, Timestamp } from "./ids.ts";
 import { LinkedDevice } from "./linkedDevices.ts";
+import type { PushMessage } from "./relay/push.ts";
 import { RelayAddress } from "./relay/wire.ts";
 import { STATEMENT_LIFETIME_S } from "./shares.ts";
 import type { UserAccessNeed } from "./userAccess.ts";
@@ -35,6 +36,15 @@ export const WEB_APP_STATEMENT_CLOCK_SKEW_S = 30;
 
 /** The `amr` value a statement must carry: the Account's passkey vouched for this browser. */
 export const WEB_APP_PASSKEY_AMR = "passkey";
+
+/**
+ * How old a statement's `auth_time` may be: past it the Host refuses the statement
+ * (`passkey-stale`) until a new passkey ceremony registers the browser's key again.
+ */
+export const WEB_APP_PASSKEY_MAX_AGE_S = 30 * 24 * 60 * 60;
+
+/** The `PushMessage.kind` of a push for a new Web App browser or a passkey change. */
+export const WEB_APP_PUSH_KIND = "web-app-access" satisfies PushMessage["kind"];
 
 /** A browser's key stops opening a Host after this long unused there (ADR 0148). */
 export const WEB_APP_BROWSER_IDLE_EXPIRY_MS = 14 * 24 * 60 * 60 * 1000;
@@ -93,7 +103,7 @@ export class WebAppStatementClaims extends Schema.Class<WebAppStatementClaims>(
   nbf: Schema.optionalKey(Schema.Int),
   /** At most `WEB_APP_STATEMENT_LIFETIME_S` after `iat`. */
   exp: Schema.Int,
-  /** When the person last proved the passkey for this browser's key. */
+  /** When the person last proved the passkey for this browser's key (`WEB_APP_PASSKEY_MAX_AGE_S`). */
   auth_time: Schema.Int,
   /** Must hold `WEB_APP_PASSKEY_AMR`; a GitHub sign-in alone never yields it. */
   amr: Schema.Array(Schema.String),
@@ -106,6 +116,17 @@ export class WebAppStatementClaims extends Schema.Class<WebAppStatementClaims>(
   /** What the browser called itself, e.g. "Chrome on macOS": shown in the Host's device list. */
   deviceName: DeviceName,
 }) {}
+
+/**
+ * Whether a statement's passkey ceremony is too old, or dated ahead of the Host's clock, for a
+ * Host to admit it at `nowS` (seconds since the epoch).
+ */
+export const webAppPasskeyStale = (
+  claims: Pick<WebAppStatementClaims, "auth_time">,
+  nowS: number
+): boolean =>
+  claims.auth_time > nowS + WEB_APP_STATEMENT_CLOCK_SKEW_S ||
+  nowS - claims.auth_time > WEB_APP_PASSKEY_MAX_AGE_S;
 
 /**
  * What a Web App browser sends as the payload of its Noise init (encrypted to the Host; the
@@ -137,6 +158,11 @@ export const decodeWebAppInit = (payload: Uint8Array): Option.Option<WebAppInit>
 /**
  * Why a Host does not accept a Web App statement. In the handshake a refusal is silence (the
  * browser sees a Host that did not answer); `webAppAccess.refreshStatement` names the reason.
+ *
+ * Admission is synchronous: the Host decides inside the Noise handshake and never fetches
+ * there. It keeps the pinned issuer's JWKS warm (fetched when the route is turned on, then in
+ * the background, and again when a statement names a `kid` it does not hold) and refuses on a
+ * miss as `issuer-unreachable`; the browser retries.
  */
 export class WebAppStatementRejected extends Schema.TaggedError<WebAppStatementRejected>()(
   "WebAppStatementRejected",
@@ -144,10 +170,12 @@ export class WebAppStatementRejected extends Schema.TaggedError<WebAppStatementR
     /**
      * `malformed`: not a JWT of these claims. `type`: another `typ` or `aud`. `signature`: no
      * key of the pinned issuer signed it. `expired`: past `exp`, not valid yet, or longer-lived
-     * than a statement may be. `issuer-unreachable`: its keys could not be fetched. `issuer`:
+     * than a statement may be. `issuer-unreachable`: no cached key of the pinned issuer matches
+     * its `kid` yet. `issuer`:
      * not the pinned issuer. `person`: not the bound person. `device`: bound to another Noise
      * key than the connection proved. `address`: bound to another relay address than the
-     * connection's. `passkey`: `amr` lacks `WEB_APP_PASSKEY_AMR`. `route-off`: Web App access is
+     * connection's. `passkey`: `amr` lacks `WEB_APP_PASSKEY_AMR`. `passkey-stale`: `auth_time` is
+     * older than `WEB_APP_PASSKEY_MAX_AGE_S`. `route-off`: Web App access is
      * off on this Host. `unlinked`: this browser was unlinked here, or expired unused.
      * `browser-limit`: the Host already keeps `WEB_APP_MAX_BROWSERS`.
      */
@@ -162,6 +190,7 @@ export class WebAppStatementRejected extends Schema.TaggedError<WebAppStatementR
       "device",
       "address",
       "passkey",
+      "passkey-stale",
       "route-off",
       "unlinked",
       "browser-limit",
@@ -238,6 +267,23 @@ export class WebAppBrowser extends Schema.Class<WebAppBrowser>("WebAppBrowser")(
   deviceName: DeviceName,
 }) {}
 
+/** A passkey on the bound Account, as the Account Server names it to a bound Host. */
+export class WebAppPasskey extends Schema.Class<WebAppPasskey>("WebAppPasskey")({
+  passkeyId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  /** What the person or their authenticator called it, e.g. "iCloud Keychain". */
+  name: DeviceName,
+  createdAt: Timestamp,
+}) {}
+
+/**
+ * What the Account Server answers a bound Host's long-poll with
+ * (`GET /v1/hosts/{hostId}/browsers`): the person's live browsers and the Account's passkeys.
+ */
+export class WebAppHostFeed extends Schema.Class<WebAppHostFeed>("WebAppHostFeed")({
+  browsers: Schema.Array(WebAppBrowser),
+  passkeys: Schema.Array(WebAppPasskey),
+}) {}
+
 // ── The route on a Host (Desktop App ↔ Daemon) ──────────────────────────────
 
 export class WebAppAccessStatus extends Schema.Class<WebAppAccessStatus>("WebAppAccessStatus")({
@@ -303,7 +349,8 @@ export const PrepareWebAppAccess = Rpc.make("webAppAccess.prepare", {
 
 /**
  * Turns the route on: binds the Host to `account`, fetches the pinned issuer's keys and starts
- * asking it for the person's browsers with `hostCapability`, which never leaves the Host. On
+ * long-polling it for the person's browsers and passkeys (`WebAppHostFeed`) with
+ * `hostCapability`, which never leaves the Host. It never polls while the route is off. On
  * again with another Account unlinks every Web App browser first.
  */
 export const EnableWebAppAccess = Rpc.make("webAppAccess.enable", {
@@ -332,39 +379,53 @@ export const RefreshWebAppStatement = Rpc.make("webAppAccess.refreshStatement", 
   error: Schema.Union([WebAppStatementRejected, WebAppAccessNotImplemented, Unsupported]),
 });
 
-// ── The new-browser announcement ────────────────────────────────────────────
+// ── Announcements: a new browser, a passkey change ──────────────────────────
+
+const AnnouncementId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300));
+
+const announced = {
+  /** Names the announcement to `webAppAccess.acknowledge`; the same on every Client. */
+  id: AnnouncementId,
+  /** The bound Account it happened on. */
+  account: WebAppAccount,
+  /** When the Host admitted the browser or learned of the change. */
+  at: Timestamp,
+};
 
 /**
- * A browser this Host admitted for the first time, until a Desktop App or the Mobile App
+ * Something on the bound Account a Desktop App or the Mobile App must show until one of them
  * acknowledges it: what their notification and the device list's "new" mark are made from.
  */
-export class WebAppBrowserAnnouncement extends Schema.Class<WebAppBrowserAnnouncement>(
-  "WebAppBrowserAnnouncement"
-)({
-  /** The Linked Device recorded for the browser, `kind: "web-app"`. */
-  device: LinkedDevice,
-  /** The Account whose statement admitted it. */
-  account: WebAppAccount,
-  /** When the Host admitted it. */
-  at: Timestamp,
-}) {}
+export const WebAppAnnouncement = Schema.TaggedUnion({
+  /** A browser this Host admitted for the first time; `device` has `kind: "web-app"`. */
+  BrowserAdmitted: { ...announced, device: LinkedDevice },
+  /**
+   * A passkey the Account gained. When the route is turned on, every passkey the Account
+   * already holds is announced once, so one added before binding still shows.
+   */
+  PasskeyAdded: { ...announced, passkey: WebAppPasskey },
+  PasskeyRemoved: { ...announced, passkey: WebAppPasskey },
+});
+
+export type WebAppAnnouncement = typeof WebAppAnnouncement.Type;
 
 /**
  * The announcements not yet acknowledged, oldest first: the current list, then again whenever
- * a browser is admitted for the first time, acknowledged or unlinked. Kept across restarts.
+ * one is added, acknowledged or dropped with its browser. Kept across restarts. Each new one
+ * is also pushed to Linked Devices as a `PushMessage` of kind `WEB_APP_PUSH_KIND`.
  */
-export const WatchWebAppBrowsers = Rpc.make("webAppAccess.watchAnnouncements", {
-  success: Schema.Array(WebAppBrowserAnnouncement),
+export const WatchWebAppAnnouncements = Rpc.make("webAppAccess.watchAnnouncements", {
+  success: Schema.Array(WebAppAnnouncement),
   error: Schema.Union([WebAppAccessNotImplemented, Unsupported]),
   stream: true,
 });
 
 /**
- * Marks a browser's announcement as seen on every Client; twice is fine. A Web App browser's
- * own connection is refused (`web-app-browser`), so a browser can never hide its arrival.
+ * Marks an announcement as seen on every Client; twice is fine. A Web App browser's own
+ * connection is refused (`web-app-browser`), so a browser can never hide an arrival.
  */
-export const AcknowledgeWebAppBrowser = Rpc.make("webAppAccess.acknowledge", {
-  payload: { deviceId: LinkedDeviceId },
+export const AcknowledgeWebAppAnnouncement = Rpc.make("webAppAccess.acknowledge", {
+  payload: { id: AnnouncementId },
   error: Schema.Union([NotFound, ...routeError.members]),
 });
 
@@ -375,8 +436,8 @@ export class WebAppAccessRpcs extends RpcGroup.make(
   EnableWebAppAccess,
   DisableWebAppAccess,
   RefreshWebAppStatement,
-  WatchWebAppBrowsers,
-  AcknowledgeWebAppBrowser
+  WatchWebAppAnnouncements,
+  AcknowledgeWebAppAnnouncement
 ) {}
 
 type WebAppAccessTag = RpcGroup.Rpcs<typeof WebAppAccessRpcs>["_tag"];
