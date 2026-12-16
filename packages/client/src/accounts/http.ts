@@ -209,8 +209,8 @@ export const accountServer = (fetch: Fetch, server: string) => {
     /** Binds a Host for Web App access with its signed registration (Web App, Bound Hosts). */
     bindWebAppHost: (token: string, signed: SignedWebAppHostRegistration) =>
       call(BoundWebAppHost, { method: "POST", path: "/v1/hosts", token, body: signed }),
-    unbindWebAppHost: (token: string, hostId: string) =>
-      noContent({ method: "DELETE", path: `/v1/hosts/${encodeURIComponent(hostId)}`, token }),
+    unbindWebAppHost: (hostId: string, capability: string) =>
+      noContent({ method: "DELETE", path: `/v1/hosts/${encodeURIComponent(hostId)}`, capability }),
     signOut: (token: string) =>
       noContent({ method: "POST", path: "/api/auth/sign-out", token, body: {} }),
   };
