@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { TooltipProvider } from "@polaris/ui";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PolarisAccountView } from "../../../../shared/accountsContract.ts";
@@ -48,19 +48,19 @@ describe("the bind menu", () => {
   test("opens on every signed-in Account, says which needs a passkey, and binds the one picked", () => {
     const chosen: Array<string> = [];
 
-    row({ kind: "off", chosen: null, failure: null }, chosen);
+    const ui = row({ kind: "off", chosen: null, failure: null }, chosen);
 
     act(() => {
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Polaris account" }), {
+      fireEvent.keyDown(ui.getByRole("combobox", { name: "Polaris account" }), {
         key: "ArrowDown",
       });
     });
 
-    expect(screen.getByText("Bind Mac Studio to")).not.toBeNull();
-    expect(screen.getByText("accounts.example.dev · needs a passkey first")).not.toBeNull();
+    expect(ui.getByText("Bind Mac Studio to")).not.toBeNull();
+    expect(ui.getByText("accounts.example.dev · needs a passkey first")).not.toBeNull();
 
     act(() => {
-      fireEvent.keyDown(screen.getByRole("option", { name: /@rvale\b.*Polaris Cloud/ }), {
+      fireEvent.keyDown(ui.getByRole("option", { name: /@rvale\b.*Polaris Cloud/ }), {
         key: "Enter",
       });
     });
@@ -69,7 +69,7 @@ describe("the bind menu", () => {
   });
 
   test("stays shut while on: another Account means turning it off first", () => {
-    row(
+    const ui = row(
       {
         kind: "on",
         view: {
@@ -83,13 +83,41 @@ describe("the bind menu", () => {
           },
           accountId: CLOUD.id,
         },
+        userAccess: true,
       },
       []
     );
 
-    const menu = screen.getByRole("combobox", { name: "Polaris account" });
+    const menu = ui.getByRole("combobox", { name: "Polaris account" });
 
     expect(menu.textContent).toBe("@rvale · Polaris Cloud");
     expect(menu.hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("a Host bound by another desktop app", () => {
+  test("names its Account although that Account isn't signed in here", () => {
+    const ui = row(
+      {
+        kind: "on",
+        view: {
+          state: "on",
+          connected: true,
+          account: {
+            issuer: "https://auth.northwind.dev",
+            personId: "p9",
+            login: "ops",
+            serverLabel: "auth.northwind.dev",
+          },
+          accountId: null,
+        },
+        userAccess: true,
+      },
+      []
+    );
+
+    const menu = ui.getByRole("combobox", { name: "Polaris account" });
+
+    expect(menu.textContent).toBe("@ops · auth.northwind.dev");
   });
 });

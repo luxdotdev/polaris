@@ -2,7 +2,16 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import type { PolarisAccountView } from "../../../../shared/accountsContract.ts";
 import type { WebAppAccessView } from "../../../../shared/webAppAccessContract.ts";
-import { bindable, type Phase, phaseOf, stateLine, switchable, triggerText } from "./model.ts";
+import {
+  ANNOUNCED,
+  bindable,
+  noteOf,
+  type Phase,
+  phaseOf,
+  stateLine,
+  switchable,
+  triggerText,
+} from "./model.ts";
 
 const account = (id: string, login: string, cloud = true): PolarisAccountView => ({
   id,
@@ -97,7 +106,19 @@ describe("the Web App access row", () => {
       const p = phase({ ...base, ...c, view: ON });
 
       expect(stateLine(p)).toBe("On · bound to @rvale");
-      expect(switchable(p, false)).toBe(true);
+    });
+  });
+
+  test("without user access, on stays read-only and says why", () => {
+    forEveryCombination({ userAccess: [true, false] }, ({ userAccess }) => {
+      const p = phase({ ...base, userAccess, view: ON });
+
+      expect(switchable(p, false)).toBe(userAccess);
+      expect(noteOf(p)).toBe(
+        userAccess
+          ? ANNOUNCED
+          : "Only a desktop app with user access on this host can turn off Web App access."
+      );
     });
   });
 

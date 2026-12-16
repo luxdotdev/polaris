@@ -1,7 +1,8 @@
 /**
  * The host page's Remote access card (Paper HS-D; D2, D2b): one flow-line row per route the
  * host's daemon offers, the Polaris Relay, Tailscale and Remote agents, each off until the user
- * turns it on, and the relay address in the footer. Offline, only Remote agents stays, as last seen.
+ * turns it on, and the relay address in the footer. Offline, Web App access and Remote agents stay,
+ * as last seen.
  */
 import { SettingsCard, SettingsWell } from "@polaris/ui";
 import type { ReactNode } from "react";
@@ -9,17 +10,27 @@ import type { MachineView } from "../../../../shared/api.ts";
 import { RelayRouteRow, relayAddress, useRelayRoute } from "../RelayRoute.tsx";
 import { RemoteAccess } from "../RemoteAccess.tsx";
 import { RemoteAgents, seenRemoteAgents } from "../remoteAgents/index.tsx";
-import { WEB_APP_ACCESS_CAPABILITY, WebAppAccess } from "../../settings/webAppAccess/index.tsx";
+import {
+  seenWebAppAccess,
+  WEB_APP_ACCESS_CAPABILITY,
+  WebAppAccess,
+} from "../../settings/webAppAccess/index.tsx";
 
 /** Which routes a connected host's daemon offers; empty otherwise. */
 export const routesOf = (machine: MachineView) => {
   if (machine.status?.state !== "connected")
-    return { relay: false, tailscale: false, remoteAgents: seenRemoteAgents(machine.key) };
+    return {
+      relay: false,
+      tailscale: false,
+      webApp: seenWebAppAccess(machine.key),
+      remoteAgents: seenRemoteAgents(machine.key),
+    };
   const capabilities: ReadonlyArray<string> = machine.status.capabilities;
 
   return {
     relay: capabilities.includes("linked-devices"),
     tailscale: capabilities.includes("remote-access"),
+    webApp: capabilities.includes(WEB_APP_ACCESS_CAPABILITY),
     remoteAgents: capabilities.includes("remote-agents"),
   };
 };
@@ -28,7 +39,7 @@ export const routesOf = (machine: MachineView) => {
 export const hasRoutes = (machine: MachineView) => {
   const routes = routesOf(machine);
 
-  return routes.relay || routes.tailscale || routes.remoteAgents;
+  return routes.relay || routes.tailscale || routes.webApp || routes.remoteAgents;
 };
 
 const online = (machine: MachineView) => machine.status?.state === "connected";
@@ -85,13 +96,16 @@ const WithRelay = ({
 };
 
 export const RemoteAccessCard = ({ machine }: { readonly machine: MachineView }) => {
-  const { relay, tailscale, remoteAgents } = routesOf(machine);
+  const { relay, tailscale, webApp, remoteAgents } = routesOf(machine);
 
   if (relay)
     return <WithRelay machine={machine} tailscale={tailscale} remoteAgents={remoteAgents} />;
 
-  return tailscale || remoteAgents ? (
+  return tailscale || webApp || remoteAgents ? (
     <Card>
+      {webApp ? (
+        <WebAppAccess hostKey={machine.key} hostLabel={machine.label} online={online(machine)} />
+      ) : null}
       {tailscale ? <RemoteAccess hostKey={machine.key} /> : null}
       {remoteAgents ? <RemoteAgents hostKey={machine.key} online={online(machine)} /> : null}
     </Card>

@@ -188,4 +188,12 @@ export const webAppAccessMachine = createMachine({
 
 export type WebAppSnapshot = ReturnType<typeof webAppAccessMachine.resolveState>;
 
+/** The switch acts only on a route this visit confirmed, with no switch in flight. */
+export const switchReady = (snapshot: WebAppSnapshot) =>
+  snapshot.context.confirmed && (snapshot.value === "idle" || snapshot.value === "reading");
+
+/** Idle on an unconfirmed route, as after a switch that settled while the page was away: read it. */
+export const wantsRead = (snapshot: WebAppSnapshot) =>
+  snapshot.value === "idle" && !snapshot.context.confirmed && snapshot.context.readFailure === null;
+
 export const webAppAccessRoutes = createMachineStore(webAppAccessMachine);

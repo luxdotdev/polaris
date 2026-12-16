@@ -48,6 +48,9 @@ export interface WebAppAccessRowProps {
 
 const ADD = "add";
 
+/** The menu's value for a bound Account not signed in here: no item, but the trigger names it. */
+const BOUND = "bound";
+
 const CAPTION = "text-caption text-text-subtle break-words";
 
 const flowOf = (phase: Phase): Flow => {
@@ -85,11 +88,11 @@ const AccountMenu = ({
 
   return (
     <Select
-      value={selectedOf(phase) ?? ""}
+      value={selectedOf(phase) ?? (text === null ? "" : BOUND)}
       disabled={!choosable(phase, busy)}
       onValueChange={(value) => (value === ADD ? onAddAccount() : onChoose(value))}
     >
-      <SelectTrigger aria-label="Polaris account" className="w-[260px]">
+      <SelectTrigger aria-label="Polaris account" className="w-full">
         <SelectValue placeholder="Choose an account">{text}</SelectValue>
       </SelectTrigger>
       <SelectContent align="end">
@@ -121,13 +124,13 @@ const AccountMenu = ({
   );
 };
 
-/** The well under the row: what binding means, and the menu. */
+/** The well under the row at card width: what binding means, then the menu (D1, stacked). */
 const AccountWell = (props: WebAppAccessRowProps) => (
   <div
-    className="bg-bg border-hairline mt-2.5 ml-[130px] flex items-center gap-4 rounded-[10px] border px-3 py-2.5"
+    className="bg-bg border-hairline mt-gap gap-gap px-row-x py-gap flex flex-col rounded-[10px] border"
     data-testid="web-app-account"
   >
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex min-w-0 flex-col">
       <span className="text-body text-text-default">Polaris account</span>
       <span className={CAPTION}>{accountCaption(props.hostLabel)}</span>
     </div>
@@ -144,7 +147,7 @@ const RowNotes = ({ phase, onRetry, onAccountSettings, onAddAccount }: WebAppAcc
   if (note === null && phase.kind !== "signed-out" && phase.kind !== "failed") return null;
 
   return (
-    <div className="flex flex-col items-start gap-1.5 pt-1.5 pl-[130px]">
+    <div className="pt-gap flex flex-col items-start gap-1.5">
       {note === null ? null : (
         <span className={CAPTION} role={phase.kind === "off" ? "alert" : undefined}>
           {note}

@@ -11,6 +11,20 @@ import { day, lastSeenLine, names } from "../model.ts";
 
 export const WEB_APP_CAPABILITY = "web-app-access";
 
+/** Said on a notice for Hosts where this app lacks user access, which Unlink and acknowledging need. */
+export const noAccessLine = (labels: ReadonlyArray<string>) =>
+  `Only a desktop app with user access on ${names(labels)} can unlink it or mark it seen there.`;
+
+/** A refused Unlink, said on the notice it came from until a Client acknowledges it. */
+export const unlinkFailedLine = (
+  failed: ReadonlyArray<{ readonly label: string; readonly message: string }>
+) =>
+  `Couldn't unlink it on ${names(failed.map((f) => `${f.label} (${f.message})`))}: it is still linked there.`;
+
+/** A refused acknowledgement: the notice stays up on every Client until one marks it seen. */
+export const acknowledgeFailedLine = (labels: ReadonlyArray<string>) =>
+  `Couldn't mark it seen on ${names(labels)}. Try again.`;
+
 /** One Host's unacknowledged announcements and the login it is bound to, as the watcher last read them. */
 export interface HostWebApp {
   readonly label: string;
@@ -65,10 +79,6 @@ export const newBrowsersOf = (
   return [...byKey.values()];
 };
 
-/** The Account each browser signed in as, by browser key, from any Host's announcements. */
-export const loginsOf = (hosts: ReadonlyMap<string, HostWebApp>): ReadonlyMap<string, string> =>
-  new Map(newBrowsersOf(hosts).map((b) => [b.noiseKey, b.login]));
-
 /** What a toast's identity is made of: a new Host admitting it shows it again. */
 export const toastKey = (browser: NewBrowser) =>
   `${browser.noiseKey}\u0000${browser.on.map((o) => o.announcementId).join("\u0000")}`;
@@ -86,7 +96,11 @@ export interface PasskeyChange {
   readonly added: boolean;
   readonly name: string;
   readonly login: string;
-  readonly on: ReadonlyArray<{ readonly hostKey: string; readonly announcementId: string }>;
+  readonly on: ReadonlyArray<{
+    readonly hostKey: string;
+    readonly label: string;
+    readonly announcementId: string;
+  }>;
 }
 
 export const passkeyChangesOf = (
@@ -105,7 +119,7 @@ export const passkeyChangesOf = (
         added,
         name: announcement.passkey.name,
         login: announcement.account.login,
-        on: [...(seen?.on ?? []), { hostKey, announcementId: announcement.id }],
+        on: [...(seen?.on ?? []), { hostKey, label: host.label, announcementId: announcement.id }],
       });
     }
 
@@ -165,5 +179,5 @@ export const browserUnlinkConsequence = (reach: UnlinkReach): string => {
   if (reach.unseen.length === 0) return `${cut} ${again}`;
   const verb = reach.unseen.length === 1 ? "isn't" : "aren't";
 
-  return `${cut} ${names(reach.unseen)} ${verb} connected to this app, so it stays open there. ${again}`;
+  return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if this browser is linked there, it stays open there until you unlink it. ${again}`;
 };
