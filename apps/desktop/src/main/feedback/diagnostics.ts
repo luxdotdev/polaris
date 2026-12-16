@@ -93,8 +93,8 @@ const SCRUBS: ReadonlyArray<readonly [RegExp, string]> = [
   [/[\w.+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+/gi, "[email]"],
   [/\b[a-z]:[\\/][^\s"'<>|]*/gi, "[path]"],
   [/\\\\[^\s"'<>|]+/g, "[path]"],
-  // A whole whitespace- or quote-delimited token once it holds a slash; fails closed on "and/or".
-  [/[^\s"'`<>]*[/\\][^\s"'`<>]*/g, "[path]"],
+  // The whole whitespace-delimited token once it holds a slash, quotes and all; fails closed.
+  [/\S*[/\\]\S*/g, "[path]"],
   [/~(?=$|[^\w-])/g, "[path]"],
   [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "[ip]"],
   // Any dotted name ending in letters, not a list of TLDs: `obj.prop` goes too, which is safe.

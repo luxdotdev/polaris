@@ -48,7 +48,7 @@ const syntheticLog = () => {
   log.write({
     process: "main",
     kind: "console-error",
-    message: `ENOENT: no such file '${HOME}/code/acme-secret/src/app.ts' for sam@acme.dev on sams-mbp.local via https://build.acme-corp.com/x, also C:\\Users\\sam\\AppData\\x.log and 10.0.4.12 cfg{/etc/kims-box/x} at[/opt/kim-co/a] /srv/a,kimsecret/b build.kim-corp.corp`,
+    message: `ENOENT: no such file '${HOME}/code/acme-secret/src/app.ts' for sam@acme.dev on sams-mbp.local via https://build.acme-corp.com/x, also C:\\Users\\sam\\AppData\\x.log and 10.0.4.12 cfg{/etc/kims-box/x} at[/opt/kim-co/a] /srv/a,kimsecret/b /srv/q\`kimtick'kimquote build.kim-corp.corp`,
     detail: { source: "app://polaris/assets/index-3f2a.js", line: 4 },
   });
   log.write({
@@ -175,7 +175,7 @@ test("the uploaded bundle holds only Polaris's lines, scrubbed, and recent signa
       process: "main",
       kind: "console-error",
       message:
-        "ENOENT: no such file '[path]' for [email] on [host] via [url] also [path] and [ip] [path] [path] [path] [host]",
+        "ENOENT: no such file [path] for [email] on [host] via [url] also [path] and [ip] [path] [path] [path] [path] [host]",
     },
     {
       at: "2026-12-15T09:00:00.000Z",
@@ -183,7 +183,7 @@ test("the uploaded bundle holds only Polaris's lines, scrubbed, and recent signa
       platform: process.platform,
       process: "main",
       kind: "preload-error",
-      message: "Cannot find module '[path]'",
+      message: "Cannot find module [path]",
     },
     {
       at: "2026-12-15T09:00:00.000Z",
