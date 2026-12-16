@@ -3,6 +3,7 @@ import { arrangementOf } from "../duo/arrangement.ts";
 import type { Posture } from "../duo/posture.ts";
 import { Schema } from "effect";
 import {
+  focusBelowSheets,
   focusOf,
   hrefOf,
   LaunchRoute,
@@ -156,6 +157,36 @@ describe("DuoShell arranges by the router's focused route", () => {
 
     expect(focusOf(settings, ["sheet", "[id]"], { id: "s1" }).tab).toBe("settings");
     expect(focusOf(settings, ["link"], {}).top).toEqual({ screen: "link" });
+  });
+});
+
+describe("the screen under the sheets on the root stack", () => {
+  const sheet = { name: "sheet/[id]", params: { id: "s1", generation: "1" } };
+
+  test("over the Settings tab: the tabs, on Settings", () => {
+    const tabs = {
+      name: "(tabs)",
+      state: {
+        index: 2,
+        routes: [{ name: "(sessions)" }, { name: "review" }, { name: "settings" }],
+      },
+    };
+
+    expect(focusBelowSheets({ index: 2, routes: [tabs, sheet, sheet] })).toEqual({
+      top: { screen: "tabs" },
+      tab: "settings",
+    });
+  });
+
+  test("over a thread: the thread; a sheet already popped off the index is not in front", () => {
+    const thread = {
+      name: "thread/[hostId]/[sessionId]",
+      params: { hostId: "h", sessionId: "s" },
+    };
+
+    const stack = { index: 1, routes: [{ name: "(tabs)" }, thread, sheet] };
+
+    expect(focusBelowSheets(stack)?.top).toEqual({ screen: "thread", hostId: "h", sessionId: "s" });
   });
 });
 

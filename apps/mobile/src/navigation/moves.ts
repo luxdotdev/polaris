@@ -81,14 +81,31 @@ export interface ReplaceScreen {
   readonly target: string;
 }
 
+/** A Back addressed to one screen instance: its stack removes that screen, or does nothing. */
+export interface LeaveScreen {
+  readonly type: "GO_BACK";
+  /** The stack's key; with it the stack pops the action's source, not whatever is on top. */
+  readonly target: string;
+}
+
 /** What a screen's late moves need of its own navigation object (Expo Router's `useNavigation`). */
 export interface ScreenPort {
   readonly isFocused: () => boolean;
   /** The stack this screen is on. */
   readonly getState: () => { readonly key: string } | undefined;
   /** Queues an action with this screen as its source. */
-  readonly dispatch: (action: ReplaceScreen) => void;
+  readonly dispatch: (action: ReplaceScreen | LeaveScreen) => void;
 }
+
+/**
+ * Removes this screen and nothing else (a sheet closing, RV5): a push queued before it stays on
+ * top, and a screen already gone makes it a no-op.
+ */
+export const leaveScreen = (screen: Pick<ScreenPort, "getState" | "dispatch">): void => {
+  const stack = screen.getState();
+
+  if (stack !== undefined) screen.dispatch({ type: "GO_BACK", target: stack.key });
+};
 
 export interface ScreenMoves {
   /** The screen's Back: once it is sent, `replace` does nothing. */

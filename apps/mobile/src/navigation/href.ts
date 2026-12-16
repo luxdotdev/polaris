@@ -3,6 +3,7 @@
  * router's focused segments stand for. Pure, so the shell, DuoShell and their tests share it.
  */
 import { Predicate, Schema } from "effect";
+import { SHEET_ROUTE } from "../sheet/registry.ts";
 import type { Route } from "./route.ts";
 
 /** The tabs in the system tab bar, in order. */
@@ -225,18 +226,59 @@ export interface Focus {
   readonly tab: HomeTab;
 }
 
+/** The root layout's stack, as far as `focusBelowSheets` reads it. */
+export interface RootStack {
+  readonly index?: number;
+  readonly routes: ReadonlyArray<{
+    readonly name: string;
+    readonly params?: object | undefined;
+    readonly state?:
+      | { readonly index?: number; readonly routes: ReadonlyArray<{ readonly name: string }> }
+      | undefined;
+  }>;
+}
+
+const isParams = Schema.is(Schema.Record(Schema.String, Schema.String));
+
+/** What is in front under the sheets on the root stack: the screen they were presented over. */
+export const focusBelowSheets = (stack: RootStack): Focus | undefined => {
+  const shown = stack.routes.slice(0, (stack.index ?? stack.routes.length - 1) + 1);
+  const route = shown.findLast((candidate) => candidate.name !== SHEET_ROUTE);
+
+  if (route === undefined) return undefined;
+  const inner = route.state;
+  const tab = inner?.routes[inner.index ?? 0]?.name;
+  const segments = [...route.name.split("/"), ...(tab === undefined ? [] : [tab])];
+  const params = isParams(route.params) ? route.params : {};
+
+  return { top: routeOfFocus(segments, params), tab: tabOfFocus(segments) };
+};
+
+const underSheet = (segments: ReadonlyArray<string>, stack: RootStack | undefined) =>
+  segments[0] === "sheet" && stack !== undefined ? focusBelowSheets(stack) : undefined;
+
+/** The focus `segments` stand for; under a sheet, the screen it covers on the root `stack`. */
+export const focusAt = (
+  segments: ReadonlyArray<string>,
+  params: RouteParams,
+  stack?: RootStack
+): Focus =>
+  underSheet(segments, stack) ?? { top: routeOfFocus(segments, params), tab: tabOfFocus(segments) };
+
 /**
- * The focus after the router's focus moves to `segments`. A sheet (`sheet/[id]`) presented over
- * the screen in front leaves `previous` as it was, so DuoShell keeps its arrangement under it.
+ * The focus after the router's focus moves to `segments`. A sheet (`sheet/[id]`) keeps the focus
+ * of the screen under it: read off the root `stack`, else `previous`.
  */
 export const focusOf = (
   previous: Focus,
   segments: ReadonlyArray<string>,
-  params: RouteParams
+  params: RouteParams,
+  stack?: RootStack
 ): Focus => {
-  if (segments[0] === "sheet") return previous;
-  const top = routeOfFocus(segments, params);
-  const tab = tabOfFocus(segments);
+  const next =
+    segments[0] === "sheet" ? (underSheet(segments, stack) ?? previous) : focusAt(segments, params);
 
-  return routeKey(top) === routeKey(previous.top) && tab === previous.tab ? previous : { top, tab };
+  return routeKey(next.top) === routeKey(previous.top) && next.tab === previous.tab
+    ? previous
+    : next;
 };
