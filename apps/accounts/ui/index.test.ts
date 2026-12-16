@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { fullAccount } from "./fake.testing.ts";
 import { dayOf, ageOf, fingerprintOf } from "./format.ts";
 import { accountUi } from "./index.ts";
+import { Bind, Recovery } from "./flows.ts";
 import { renderScreen } from "./render.ts";
 import { Page, serverLabelOf } from "./route.ts";
 import { Load, initial } from "./state.ts";
@@ -68,6 +69,8 @@ test("names from the account are escaped, never markup", () => {
     clock: { now: new Date() },
     state: { ...initial, load: Load.Ready({ account }) },
     ceremony: Ceremony.Idle(),
+    recovery: Recovery.Offer(),
+    bind: Bind.Loading(),
   }).text;
 
   expect(text).not.toContain("<img src=x");

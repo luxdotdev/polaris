@@ -6,9 +6,11 @@
 import { createActionStore, createLatest } from "@polaris/view-state";
 import { Match, Option } from "effect";
 import { Outcome, perform, refusalText, signOutOthers } from "./actions.ts";
+import { createBind } from "./bind.ts";
 import { addPasskey, stepUp, type Authenticator, type Finished } from "./ceremony.ts";
 import { decodeAccount, type Account } from "./model.ts";
 import type { Fetch } from "./request.ts";
+import { createRecovery } from "./recover.ts";
 import { Page, stepUpPath } from "./route.ts";
 import { Act, deviceRows, passkeyRows, signInRows } from "./rows.ts";
 import { Event, initial, reduce, type State } from "./state.ts";
@@ -30,6 +32,9 @@ export interface Shell {
   readonly navigate: (path: string) => void;
   /** The state changed: repaint. */
   readonly changed: (focus?: Focus) => void;
+  /** The recovery's waits; real time unless a test hands in its own. */
+  readonly now?: () => Date;
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 
 /** The sidebar's Sign out: this browser's own sign-in. */
@@ -106,6 +111,24 @@ export const createController = (shell: Shell) => {
   let state: State = initial;
   let ceremony: Ceremony = Ceremony.Idle();
   const reads = createLatest<"account">();
+
+  const recovery = createRecovery({
+    fetch: shell.fetch,
+    authenticator: shell.authenticator,
+    deviceName: shell.deviceName,
+    now: shell.now ?? (() => new Date()),
+    sleep: shell.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    changed: () => shell.changed({ act: "ceremony", key: "" }),
+  });
+
+  const bind = createBind(
+    {
+      fetch: shell.fetch,
+      authenticator: shell.authenticator,
+      changed: () => shell.changed({ act: "ceremony", key: "" }),
+    },
+    Page.$is("BindHost")(shell.page) ? shell.page.bindHost : ""
+  );
 
   const actions = createActionStore<Outcome, string>({
     defect: () => "This server didn't answer. Try again.",
@@ -224,6 +247,8 @@ export const createController = (shell: Shell) => {
       StepUp: ({ resume }) => stepUp(shell.fetch, shell.authenticator, resume),
       Settings: () => Promise.resolve(undefined),
       Create: () => Promise.resolve(undefined),
+      Recover: () => Promise.resolve(undefined),
+      BindHost: () => Promise.resolve(undefined),
     });
 
     if (finished !== undefined) finish(finished, Page.$is("AddPasskey")(shell.page));
@@ -235,12 +260,27 @@ export const createController = (shell: Shell) => {
       AddPasskey: () => load(),
       StepUp: () => Promise.resolve(),
       Create: () => Promise.resolve(),
+      Recover: () => load(),
+      BindHost: () => Promise.all([load(), bind.load()]).then(() => undefined),
     });
 
+  /** The recovery and binding pages' buttons, by their `data-act`. */
+  const flow = (act: string) =>
+    Match.value(act).pipe(
+      Match.when("recover-start", () => recovery.begin()),
+      Match.when("recover-add", () => recovery.add()),
+      Match.when("recover-cancel", () => Promise.resolve(recovery.cancel())),
+      Match.when("bind-approve", () => bind.approve()),
+      Match.when("bind-decline", () => Promise.resolve(bind.decline())),
+      Match.when("bind-retry", () => bind.load()),
+      Match.orElse(() => Promise.resolve())
+    );
+
   return {
-    view: () => ({ state, ceremony }),
+    view: () => ({ state, ceremony, recovery: recovery.view(), bind: bind.view() }),
     start,
     run,
+    flow,
     ask: (key: string) => dispatch(Event.Ask({ key }), { act: "cancel", key }),
     cancel: (key: string) => dispatch(Event.Cancel({ key }), { act: "ask", key }),
     runCeremony,

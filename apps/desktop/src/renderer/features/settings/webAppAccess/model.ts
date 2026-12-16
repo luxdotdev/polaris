@@ -22,6 +22,12 @@ export type Phase =
   | { readonly kind: "no-access" }
   | { readonly kind: "checking" }
   | { readonly kind: "turning-on"; readonly account: PolarisAccountView | null }
+  /** Turning on waits for the binding to be approved with a passkey in Account Settings. */
+  | {
+      readonly kind: "approving";
+      readonly account: PolarisAccountView | null;
+      readonly approval: Approval;
+    }
   | { readonly kind: "signed-out"; readonly signingIn: boolean }
   | {
       readonly kind: "off";
@@ -37,6 +43,15 @@ export interface Failure {
   readonly passkey: boolean;
 }
 
+/** The passkey approval binding asks for (apps/accounts/README.md, Binding step-up). */
+export interface Approval {
+  /** Account Settings at `#bindHost=…`, where this exact registration is approved. */
+  readonly url: string;
+  /** ISO 8601: when the Host's signed registration stops being accepted. */
+  readonly expiresAt: string;
+  readonly login: string;
+}
+
 export interface PhaseInput {
   readonly online: boolean;
   /** This Desktop App holds user access on the Host; turning the route on needs it. */
@@ -49,6 +64,8 @@ export interface PhaseInput {
   /** The Account id chosen in the menu, or null. */
   readonly chosenId: string | null;
   readonly turningOn: boolean;
+  /** The approval a turn-on waits for, or null. */
+  readonly approval: Approval | null;
   readonly failure: Failure | null;
 }
 
@@ -74,6 +91,9 @@ export const phaseOf = (input: PhaseInput): Phase => {
 
   if (!input.userAccess) return { kind: "no-access" };
 
+  if (input.approval !== null)
+    return { kind: "approving", account: chosenOf(input), approval: input.approval };
+
   if (input.turningOn) return { kind: "turning-on", account: chosenOf(input) };
 
   if (bindable(input.accounts).length === 0)
@@ -93,6 +113,8 @@ export const stateLine = (phase: Phase): string => {
     case "failed":
       return `Couldn't check · ${phase.message}`;
     case "on":
+      if (phase.view.bindingGone === true) return `Needs attention${boundLine(phase.view)}`;
+
       return `${phase.view.connected ? "On" : "On · connecting…"}${boundLine(phase.view)}`;
     case "no-access":
       return "Off · needs user access";
@@ -100,6 +122,8 @@ export const stateLine = (phase: Phase): string => {
       return "Checking…";
     case "turning-on":
       return "Turning on…";
+    case "approving":
+      return `Waiting for your passkey · @${phase.approval.login}`;
     case "signed-out":
       return phase.signingIn ? "Signing in…" : "Off · sign in to turn on";
     case "off":
@@ -122,6 +146,20 @@ export const accountCaption = (hostLabel: string) =>
 /** Said while on: no browser arrives unannounced. */
 export const ANNOUNCED = "Each new browser shows in Devices and notifies this Mac and your phone.";
 
+/** Said while the Account Server no longer knows the Host's binding (L2F, `binding-gone`). */
+export const bindingGoneNote = (view: WebAppAccessView, userAccess: boolean) => {
+  const server = view.account?.serverLabel ?? "The account server";
+  const lost = `${server} no longer recognises this host's binding, so browsers can't reach it.`;
+
+  return userAccess
+    ? `${lost} Turn Web App access off and on again to bind it again.`
+    : `${lost} A desktop app with user access on this host can turn Web App access off and on again to bind it again.`;
+};
+
+/** Said while turning on waits for the passkey approval in the browser. */
+export const approvalNote = (approval: Approval) =>
+  `Approve binding this host to @${approval.login} with your passkey in Account Settings, open in your browser. Nothing is bound until you do, and the request lapses after five minutes.`;
+
 /** The note under the row, if any. */
 export const noteOf = (phase: Phase): string | null => {
   switch (phase.kind) {
@@ -132,9 +170,13 @@ export const noteOf = (phase: Phase): string | null => {
     case "off":
       return phase.failure?.message ?? null;
     case "on":
+      if (phase.view.bindingGone === true) return bindingGoneNote(phase.view, phase.userAccess);
+
       return phase.userAccess
         ? ANNOUNCED
         : "Only a desktop app with user access on this host can turn off Web App access.";
+    case "approving":
+      return approvalNote(phase.approval);
     default:
       return null;
   }
@@ -160,7 +202,7 @@ export const triggerText = (phase: Phase): string | null => {
   if (phase.kind === "off" && phase.chosen !== null)
     return `@${phase.chosen.login} · ${phase.chosen.serverLabel}`;
 
-  if (phase.kind === "turning-on" && phase.account !== null)
+  if ((phase.kind === "turning-on" || phase.kind === "approving") && phase.account !== null)
     return `@${phase.account.login} · ${phase.account.serverLabel}`;
 
   return null;

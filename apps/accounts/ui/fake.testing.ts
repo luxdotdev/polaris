@@ -4,7 +4,8 @@
  */
 import { Option, Schema } from "effect";
 import type { Account } from "./model.ts";
-import { toBase64url } from "./webauthn.ts";
+import type { Authenticator } from "./ceremony.ts";
+import { type CredentialParts, toBase64url } from "./webauthn.ts";
 
 const keyFrom = (hex: string) =>
   toBase64url(
@@ -152,7 +153,9 @@ export type Scenario =
   | "failing"
   | "signed-out"
   | "loading"
-  | "refusing";
+  | "refusing"
+  | "refusing-passkey"
+  | "unbound";
 
 /** Another browser with a device name long enough to wrap on a phone. */
 export const longNameAccount = (now: Date): Account => ({
@@ -169,6 +172,7 @@ const ACCOUNTS: Partial<Record<Scenario, (now: Date) => Account>> = {
   empty: emptyAccount,
   lone: lonePasskeyAccount,
   locked: lockedAccount,
+  unbound: (now) => ({ ...lockedAccount(now), hosts: [] }),
 };
 
 /** WebAuthn options shaped as the server sends them; only a fake authenticator answers them. */
@@ -182,6 +186,27 @@ export const FAKE_OPTIONS = {
 const Ask = Schema.Struct({
   continue: Schema.optionalKey(Schema.String),
   removePasskey: Schema.optionalKey(Schema.String),
+  bindHost: Schema.optionalKey(Schema.String),
+});
+
+const readChallenge = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ challenge: Schema.String }))
+);
+
+/** The registration hash of the Host the fake has waiting for a binding approval. */
+export const BIND_HASH = "b0".repeat(32);
+
+/** The code every fake recovery shows. */
+export const RECOVERY_CODE = "7F3A9C21E4";
+
+/** What the fake says about the Host waiting at `BIND_HASH`. */
+export const bindDetails = (now: Date) => ({
+  hostId: "host-mini",
+  name: "Mac mini",
+  relayAddress: "M".repeat(22),
+  relayUrl: "wss://relay.polaris.lux.dev/v1",
+  deviceName: "Polaris on Rowan's MacBook Pro",
+  signedInAt: ago(now, 3),
 });
 
 const readAsk = Schema.decodeUnknownOption(Schema.fromJsonString(Ask));
@@ -198,15 +223,88 @@ const noContent = () => new Response(null, { status: 204 });
  */
 export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
   let account = (ACCOUNTS[scenario] ?? fullAccount)(now());
+  /** Recoveries this Account started, by challenge: approved by a Desktop App, or spent. */
+  const recoveries = new Map<string, { approved: boolean; spent: boolean; expiresAt: number }>();
+  let bindAnswered = false;
   const without = (path: string, prefix: string) => decodeURIComponent(path.slice(prefix.length));
   /** What the last assertion approved: one more passkey, or removing this one. */
   let asked: typeof Ask.Type | null = null;
   let approved: typeof Ask.Type | null = null;
 
-  const passkeyStep = (action: string, body: string): Response | undefined => {
+  const live = (challenge: string) => {
+    const found = recoveries.get(challenge);
+
+    return found !== undefined && !found.spent && found.expiresAt > now().getTime()
+      ? found
+      : undefined;
+  };
+
+  /** README, Recovery: start, ask whether approved, then the new passkey replaces every old one. */
+  const recoveryStep = (action: string, body: string): Response | undefined => {
+    if (action === "recovery-start") {
+      if (account.hosts.length === 0) return refusal("RecoveryUnavailable", 403);
+
+      if (recoveries.size >= 3) return refusal("RecoveryLimit", 429);
+
+      const challenge = `recovery-${recoveries.size + 1}`;
+      const expiresAt = now().getTime() + 10 * 60_000;
+      recoveries.set(challenge, { approved: false, spent: false, expiresAt });
+
+      return Response.json({
+        code: RECOVERY_CODE,
+        expiresAt: new Date(expiresAt).toISOString(),
+        options: { ...FAKE_OPTIONS, challenge },
+      });
+    }
+
+    const challenge = Option.getOrNull(readChallenge(body))?.challenge ?? "";
+
+    if (action === "recovery-status") {
+      const found = live(challenge);
+
+      return found === undefined
+        ? refusal("InvalidRecovery", 400)
+        : Response.json({ approved: found.approved });
+    }
+
+    if (action !== "recover") return undefined;
+    const found = [...recoveries.entries()].find(([, r]) => r.approved && !r.spent);
+
+    if (found === undefined || live(found[0]) === undefined)
+      return refusal("InvalidRegistration", 400);
+
+    found[1].spent = true;
+
+    if (scenario === "refusing-passkey") return refusal("InvalidRegistration", 400);
+    const passkeyId = "pk-recovered";
+
+    account = {
+      ...account,
+      passkeys: [
+        { passkeyId, name: "Safari, macOS", createdAt: now().toISOString(), lastUsedAt: null },
+      ],
+      browsers: [],
+    };
+
+    return Response.json({ passkeyId });
+  };
+
+  const bindStep = (action: string, body: string): Response | undefined => {
+    if (action !== "bind-details") return undefined;
+    const bindHost = Option.getOrNull(readAsk(body))?.bindHost;
+
+    return bindHost === BIND_HASH && !bindAnswered
+      ? Response.json(bindDetails(now()))
+      : refusal("InvalidRegistration", 400);
+  };
+
+  const assertStep = (action: string, body: string): Response | undefined => {
     if (action === "assert-options") {
       if (account.passkeys.length === 0) return refusal("PasskeyRequired", 403);
       asked = Option.getOrElse(readAsk(body || "{}"), () => ({}));
+
+      if (asked.bindHost !== undefined && (asked.bindHost !== BIND_HASH || bindAnswered))
+        return refusal("InvalidRegistration", 400);
 
       return Response.json(FAKE_OPTIONS);
     }
@@ -219,10 +317,25 @@ export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
 
       if (was.continue !== undefined)
         return Response.json({ redirect: `https://app.example/back?from=${was.continue}` });
+
+      if (was.bindHost !== undefined) {
+        bindAnswered = true;
+
+        return Response.json({});
+      }
+
       approved = was;
 
       return Response.json({});
     }
+
+    return undefined;
+  };
+
+  const passkeyStep = (action: string, body: string): Response | undefined => {
+    const flow = assertStep(action, body) ?? recoveryStep(action, body) ?? bindStep(action, body);
+
+    if (flow !== undefined) return flow;
 
     const mayAdd =
       account.passkeys.length === 0
@@ -293,7 +406,7 @@ export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
     return noContent();
   };
 
-  return async (request: Request): Promise<Response> => {
+  const handle = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
 
     if (scenario === "signed-out") return refusal("Unauthorized", 401);
@@ -308,4 +421,44 @@ export const fakeApi = (scenario: Scenario, now = () => new Date()) => {
 
     return mutate(request.method, path, await request.text()) ?? refusal("NotFound", 404);
   };
+
+  return Object.assign(handle, {
+    /** A Desktop App approves every recovery waiting so far. */
+    approveRecoveries: () => {
+      for (const recovery of recoveries.values()) recovery.approved = true;
+    },
+    passkeys: () => account.passkeys,
+  });
+};
+
+const credentialOf = (response: CredentialParts["response"]): CredentialParts => ({
+  id: "cred",
+  type: "public-key",
+  rawId: new Uint8Array([1]).buffer,
+  authenticatorAttachment: "platform",
+  getClientExtensionResults: () => ({}),
+  response,
+});
+
+/** An authenticator whose sheet the person completes: any options get a credential. */
+export const willingAuthenticator: Authenticator = {
+  create: async () =>
+    credentialOf({
+      clientDataJSON: new Uint8Array([1]).buffer,
+      attestationObject: new Uint8Array([2]).buffer,
+      getTransports: () => ["internal"],
+    }),
+  get: async () =>
+    credentialOf({
+      clientDataJSON: new Uint8Array([1]).buffer,
+      authenticatorData: new Uint8Array([3]).buffer,
+      signature: new Uint8Array([4]).buffer,
+      userHandle: null,
+    }),
+};
+
+/** An authenticator whose sheet the person dismisses. */
+export const dismissedAuthenticator: Authenticator = {
+  create: () => Promise.reject(new DOMException("no", "NotAllowedError")),
+  get: () => Promise.reject(new DOMException("no", "NotAllowedError")),
 };

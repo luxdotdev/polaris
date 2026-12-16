@@ -30,6 +30,8 @@ import {
   switchable,
   triggerText,
 } from "./model.ts";
+import { recoveryAccount } from "./recovery.ts";
+import { RecoveryApproval, type RecoveryApprovalProps } from "./RecoveryApproval.tsx";
 
 export interface WebAppAccessRowProps {
   readonly hostLabel: string;
@@ -45,6 +47,12 @@ export interface WebAppAccessRowProps {
   /** Opens the chosen Account's Account Settings; null while none is chosen. */
   readonly onAccountSettings: (() => void) | null;
   readonly onRetry: () => void;
+  /** Opens Account Settings again where the binding waits for its passkey approval. */
+  readonly onOpenApproval: () => void;
+  /** Stops waiting for the binding's passkey approval; nothing is bound. */
+  readonly onCancelApproval: () => void;
+  /** The recovery form, shown only on a bound Host this app has user access to. */
+  readonly recovery: Omit<RecoveryApprovalProps, "account"> | null;
 }
 
 const ADD = "add";
@@ -55,9 +63,9 @@ const BOUND = "bound";
 const CAPTION = "text-caption text-text-subtle break-words";
 
 const flowOf = (phase: Phase): Flow => {
-  if (phase.kind === "turning-on") return "connecting";
+  if (phase.kind === "turning-on" || phase.kind === "approving") return "connecting";
 
-  if (phase.kind !== "on") return "off";
+  if (phase.kind !== "on" || phase.view.bindingGone === true) return "off";
 
   return phase.view.connected ? "live" : "connecting";
 };
@@ -70,7 +78,7 @@ const selectedOf = (phase: Phase): string | undefined => {
 
   if (phase.kind === "offline") return phase.was?.accountId ?? undefined;
 
-  return phase.kind === "turning-on" ? phase.account?.id : undefined;
+  return phase.kind === "turning-on" || phase.kind === "approving" ? phase.account?.id : undefined;
 };
 
 const AccountMenu = ({
@@ -141,7 +149,27 @@ const AccountWell = (props: WebAppAccessRowProps) => (
 
 const offlineWas = (phase: Phase) => phase.kind === "offline" && phase.was?.state === "on";
 
-const RowNotes = ({ phase, onRetry, onAccountSettings, onAddAccount }: WebAppAccessRowProps) => {
+const roleOf = (phase: Phase) => {
+  if (phase.kind === "off") return "alert";
+
+  return phase.kind === "approving" || (phase.kind === "on" && phase.view.bindingGone === true)
+    ? "status"
+    : undefined;
+};
+
+const ApprovalActions = ({ onOpenApproval, onCancelApproval }: WebAppAccessRowProps) => (
+  <div className="flex gap-2">
+    <SettingsButton variant="ghost" className="h-6 px-2" onClick={onOpenApproval}>
+      Open Account Settings again
+    </SettingsButton>
+    <SettingsButton variant="ghost" className="h-6 px-2" onClick={onCancelApproval}>
+      Cancel
+    </SettingsButton>
+  </div>
+);
+
+const RowNotes = (props: WebAppAccessRowProps) => {
+  const { phase, onRetry, onAccountSettings, onAddAccount } = props;
   const note = noteOf(phase);
   const passkey = phase.kind === "off" && phase.failure?.passkey === true;
 
@@ -150,10 +178,11 @@ const RowNotes = ({ phase, onRetry, onAccountSettings, onAddAccount }: WebAppAcc
   return (
     <div className="pt-gap flex flex-col items-start gap-1.5">
       {note === null ? null : (
-        <span className={CAPTION} role={phase.kind === "off" ? "alert" : undefined}>
+        <span className={CAPTION} role={roleOf(phase)}>
           {note}
         </span>
       )}
+      {phase.kind === "approving" ? <ApprovalActions {...props} /> : null}
       {passkey && onAccountSettings !== null ? (
         <SettingsButton variant="ghost" className="h-6 px-2" onClick={onAccountSettings}>
           Open Account Settings
@@ -179,7 +208,13 @@ export const WebAppAccessRow = (props: WebAppAccessRowProps) => {
   const description = useId();
 
   const well =
-    phase.kind === "on" || phase.kind === "off" || phase.kind === "turning-on" || offlineWas(phase);
+    phase.kind === "on" ||
+    phase.kind === "off" ||
+    phase.kind === "turning-on" ||
+    phase.kind === "approving" ||
+    offlineWas(phase);
+
+  const recoveryFor = recoveryAccount(phase);
 
   return (
     <div className="flex flex-col px-4 py-3.5" data-testid="web-app-access">
@@ -200,13 +235,21 @@ export const WebAppAccessRow = (props: WebAppAccessRowProps) => {
         <Switch
           aria-label="Web App access"
           aria-describedby={description}
-          checked={phase.kind === "on" || phase.kind === "turning-on" || offlineWas(phase)}
+          checked={
+            phase.kind === "on" ||
+            phase.kind === "turning-on" ||
+            phase.kind === "approving" ||
+            offlineWas(phase)
+          }
           disabled={!switchable(phase, busy)}
           onCheckedChange={onSwitch}
         />
       </div>
       {well ? <AccountWell {...props} /> : null}
       <RowNotes {...props} />
+      {recoveryFor !== null && props.recovery !== null ? (
+        <RecoveryApproval account={recoveryFor} {...props.recovery} />
+      ) : null}
     </div>
   );
 };

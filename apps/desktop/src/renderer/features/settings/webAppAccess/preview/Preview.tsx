@@ -35,6 +35,7 @@ import { setHostWebApp, webAppHosts } from "../../../devices/webApp/store.ts";
 import { bridge, mountWebAppHostPreview } from "./HostPagePreview.tsx";
 import { standInBridge } from "../../../bridge.ts";
 import type { Phase } from "../model.ts";
+import type { RecoveryView } from "../recovery.ts";
 import { WebAppAccessRow } from "../WebAppAccessRow.tsx";
 
 const NOW = Date.parse("2026-12-16T09:45:00.000Z");
@@ -64,12 +65,45 @@ const ON: WebAppAccessView = {
   connected: true,
   account: { issuer: ISSUER, personId: "p1", login: "rvale", serverLabel: "Polaris Cloud" },
   accountId: RVALE.id,
+  bindingGone: false,
 };
 
 const STATES: ReadonlyArray<readonly [string, Phase]> = [
   ["off, no account chosen", { kind: "off", chosen: null, failure: null }],
   ["off, account chosen", { kind: "off", chosen: RVALE, failure: null }],
   ["turning on", { kind: "turning-on", account: RVALE }],
+  [
+    "waiting for passkey approval",
+    {
+      kind: "approving",
+      account: RVALE,
+      approval: {
+        url: `${ISSUER}/account#bindHost=${"0".repeat(64)}`,
+        expiresAt: "2026-12-16T09:50:00.000Z",
+        login: "rvale",
+      },
+    },
+  ],
+  [
+    "approval expired",
+    {
+      kind: "off",
+      chosen: RVALE,
+      failure: {
+        message:
+          "The passkey approval for @rvale wasn't given within five minutes. Turn Web App access on to try again.",
+        passkey: false,
+      },
+    },
+  ],
+  [
+    "needs attention, binding gone",
+    { kind: "on", view: { ...ON, connected: false, bindingGone: true }, userAccess: true },
+  ],
+  [
+    "needs attention, no user access",
+    { kind: "on", view: { ...ON, connected: false, bindingGone: true }, userAccess: false },
+  ],
   ["on", { kind: "on", view: ON, userAccess: true }],
   ["on, connecting", { kind: "on", view: { ...ON, connected: false }, userAccess: true }],
   [
@@ -108,6 +142,33 @@ const STATES: ReadonlyArray<readonly [string, Phase]> = [
 
 const noop = () => undefined;
 
+/** The recovery form beside a working binding, in each of its states. */
+const RECOVERY: ReadonlyArray<readonly [string, RecoveryView, string]> = [
+  ["recovery, closed", { kind: "closed", approved: false }, ""],
+  ["recovery, entering", { kind: "entering", ready: false, refusal: null }, "7F3A"],
+  ["recovery, ready", { kind: "entering", ready: true, refusal: null }, "7F3A9 C21E4"],
+  ["recovery, approving", { kind: "approving" }, "7F3A9 C21E4"],
+  [
+    "recovery, refused",
+    {
+      kind: "entering",
+      ready: true,
+      refusal:
+        "Couldn't approve the recovery: Check the recovery code or start again in account settings.",
+    },
+    "7F3A9 C21E4",
+  ],
+  ["recovery, approved", { kind: "closed", approved: true }, ""],
+];
+
+const recoveryOf = (name: string) => {
+  const found = RECOVERY.find(([state]) => state === name);
+
+  return found === undefined
+    ? { view: { kind: "closed" as const, approved: false }, typed: "" }
+    : { view: found[1], typed: found[2] };
+};
+
 const State = ({ name, phase }: { readonly name: string; readonly phase: Phase }) => (
   <div className="flex flex-col gap-2" data-testid={`web-app-state-${name}`}>
     <span className="text-caption text-text-subtle font-mono uppercase">{name}</span>
@@ -124,6 +185,15 @@ const State = ({ name, phase }: { readonly name: string; readonly phase: Phase }
           onAddAccount={noop}
           onAccountSettings={noop}
           onRetry={noop}
+          onOpenApproval={noop}
+          onCancelApproval={noop}
+          recovery={{
+            ...recoveryOf(name),
+            onOpen: noop,
+            onType: noop,
+            onCancel: noop,
+            onApprove: noop,
+          }}
         />
       </SettingsWell>
     </SettingsCard>
@@ -285,6 +355,9 @@ export const mountWebAppPreview = (root: HTMLElement) => {
         <div className="mx-auto flex w-[860px] flex-col gap-6">
           {STATES.map(([name, phase]) => (
             <State key={name} name={name} phase={phase} />
+          ))}
+          {RECOVERY.slice(1).map(([name]) => (
+            <State key={name} name={name} phase={{ kind: "on", view: ON, userAccess: true }} />
           ))}
           <Devices />
         </div>

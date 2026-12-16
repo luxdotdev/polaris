@@ -1,6 +1,6 @@
 /**
  * The Web App access route on a host page as an XState v6 pure decider (ADR 0145): idle,
- * reading, turning on, or turning off. One request at a time: a switch drops the read in flight,
+ * reading, turning on, waiting for the binding's passkey approval, or turning off. One request at a time: a switch drops the read in flight,
  * and an answer lands only for the request that is current. Kept by Host for the app's run.
  */
 import { createMachineStore } from "@polaris/view-state";
@@ -9,7 +9,7 @@ import type {
   WebAppAccessView,
   WebAppAccountView,
 } from "../../../../shared/webAppAccessContract.ts";
-import type { Failure } from "./model.ts";
+import type { Approval, Failure } from "./model.ts";
 
 export interface WebAppContext {
   /** The request an answer must carry to land; each new one moves it on. */
@@ -25,6 +25,8 @@ export interface WebAppContext {
   readonly chosenId: string | null;
   /** Accounts the Account Server refused for want of a passkey, in this run. */
   readonly needsPasskey: ReadonlyArray<string>;
+  /** The passkey approval a turn-on waits for in Account Settings; null when none does. */
+  readonly approval: Approval | null;
 }
 
 type Attempted = { readonly attempt: number };
@@ -37,6 +39,10 @@ export type WebAppEvent =
   | { readonly type: "choose"; readonly accountId: string }
   | { readonly type: "turnOn" }
   | ({ readonly type: "turnOnFailed"; readonly failure: Failure } & Attempted)
+  /** The Account Server wants this binding approved with a passkey first. */
+  | ({ readonly type: "approve"; readonly approval: Approval } & Attempted)
+  /** The user stopped waiting for the approval: nothing is bound. */
+  | { readonly type: "cancel" }
   | { readonly type: "turnOff"; readonly binding: WebAppAccountView | null }
   /** A switch's answer: the route, or null for a refusal that toasted. */
   | ({ readonly type: "changed"; readonly view: WebAppAccessView | null } & Attempted)
@@ -50,6 +56,7 @@ const fresh: WebAppContext = {
   failure: null,
   chosenId: null,
   needsPasskey: [],
+  approval: null,
 };
 
 const mine = (context: WebAppContext, event: Attempted) => event.attempt === context.attempt;
@@ -84,7 +91,7 @@ const settle = ({
   readonly event: Attempted & { readonly view: WebAppAccessView | null };
 }) =>
   mine(context, event)
-    ? { target: "idle" as const, context: kept(context, event.view) }
+    ? { target: "idle" as const, context: kept({ ...context, approval: null }, event.view) }
     : undefined;
 
 /** Turning on needs a confirmed route that is off and an Account the user chose. */
@@ -131,6 +138,28 @@ const read = ({ context }: { readonly context: WebAppContext }) => ({
   context: { ...begin(context), confirmed: false, readFailure: null },
 });
 
+const failTurnOn = ({
+  context,
+  event,
+}: {
+  readonly context: WebAppContext;
+  readonly event: Attempted & { readonly failure: Failure };
+}) =>
+  mine(context, event)
+    ? {
+        target: "idle" as const,
+        context: {
+          ...context,
+          approval: null,
+          failure: event.failure,
+          needsPasskey:
+            event.failure.passkey && context.chosenId !== null
+              ? [...new Set([...context.needsPasskey, context.chosenId])]
+              : context.needsPasskey,
+        },
+      }
+    : undefined;
+
 export const webAppAccessMachine = createMachine({
   id: "webAppAccess",
   schemas: {
@@ -143,6 +172,8 @@ export const webAppAccessMachine = createMachine({
       choose: types<{ readonly accountId: string }>(),
       turnOn: types<Record<string, never>>(),
       turnOnFailed: types<Attempted & { readonly failure: Failure }>(),
+      approve: types<Attempted & { readonly approval: Approval }>(),
+      cancel: types<Record<string, never>>(),
       turnOff: types<{ readonly binding: WebAppAccountView | null }>(),
       changed: types<Attempted & { readonly view: WebAppAccessView | null }>(),
       leave: types<Record<string, never>>(),
@@ -189,21 +220,24 @@ export const webAppAccessMachine = createMachine({
     turningOn: {
       on: {
         changed: settle,
-        turnOnFailed: ({ context, event }) =>
+        turnOnFailed: failTurnOn,
+        approve: ({ context, event }) =>
           mine(context, event)
-            ? {
-                target: "idle",
-                context: {
-                  ...context,
-                  failure: event.failure,
-                  needsPasskey:
-                    event.failure.passkey && context.chosenId !== null
-                      ? [...new Set([...context.needsPasskey, context.chosenId])]
-                      : context.needsPasskey,
-                },
-              }
+            ? { target: "approving", context: { ...context, approval: event.approval } }
             : undefined,
         leave: unconfirm("turningOn"),
+      },
+    },
+    // The same attempt waits for the approval; a cancel moves it on, so its answer is dropped.
+    approving: {
+      on: {
+        changed: settle,
+        turnOnFailed: failTurnOn,
+        cancel: ({ context }) => ({
+          target: "idle",
+          context: { ...begin(context), approval: null, failure: null },
+        }),
+        leave: unconfirm("approving"),
       },
     },
     turningOff: { on: { changed: settle, leave: unconfirm("turningOff") } },
