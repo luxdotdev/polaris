@@ -3,6 +3,7 @@
  * its card, the chip, the sheet and Send all show it. Pure; nothing here is kept anywhere else.
  */
 import type { HarnessKind, Model, ReasoningEffort } from "@polaris/protocol";
+import { effortFor } from "../../composer/modelSheet.ts";
 import { cardOptions, MODEL_PENDING } from "../cards.ts";
 import { type HarnessOption, modelLabel, shortlist } from "../harness.ts";
 import {
@@ -67,13 +68,13 @@ export interface ModelView {
   readonly models: ReadonlyArray<Model>;
   /** The Model Send carries: the pick, else the last-used one when listed; null is the default. */
   readonly model: Model | null;
-  /** Null: the Model's default. */
+  /** The effort Send carries and the sheet selects: one `model` takes; null with the default Model. */
   readonly effort: ReasoningEffort | null;
   /** Send waits: the last-used Model may yet be listed, and starting on the default would differ. */
   readonly awaiting: boolean;
   /** The card's caption and the chip's words. */
   readonly label: string;
-  /** The row the sheet checks, the one `label` names; null while awaiting or without rows. */
+  /** The row the sheet checks, the one `label` names; null while awaiting or while it reads "Default". */
   readonly checked: Model | null;
 }
 
@@ -92,21 +93,26 @@ export const modelOn = (
   const status = listing?.status ?? "unknown";
   const models = listing?.models ?? [];
 
-  const model =
-    pick.model === undefined ? (models.find((m) => m.id === lastUsed) ?? null) : pick.model;
+  // A row picked from an earlier listing is the Model of that id as the Host lists it now.
+  const picked = pick.model ?? null;
+  const wanted = pick.model === undefined ? lastUsed : (picked?.id ?? null);
+  const model = models.find((m) => m.id === wanted) ?? picked;
 
   const awaiting =
     pick.model === undefined && !ANSWERED.has(status) && lastUsed !== null && model === null;
+
+  // Send carries null for the default, so only a listing this Host just gave may name it.
+  const named = status === "listed" ? models : [];
 
   return {
     status,
     models,
     model,
-    effort: pick.effort,
+    effort: model === null ? null : effortFor(model, pick.effort),
     awaiting,
-    label: awaiting ? MODEL_PENDING : modelLabel(harness, models, model),
+    label: awaiting ? MODEL_PENDING : modelLabel(harness, named, model),
     checked: awaiting
       ? null
-      : (model ?? shortlist(harness, models).top.find((m) => m.isDefault) ?? null),
+      : (model ?? shortlist(harness, named).top.find((m) => m.isDefault) ?? null),
   };
 };

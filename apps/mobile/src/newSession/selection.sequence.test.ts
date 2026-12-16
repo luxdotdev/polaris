@@ -1,14 +1,15 @@
 /**
- * Random event orders against the mounted screen: taps, feed changes, reconnects, late, failed and
- * throwing answers, Host switches, Check again and a replaced Host API. After every event, what Send
- * dispatches is what the card, the chip and the sheet show. A failure names its seed and its events.
+ * Random event orders against the mounted screen: taps on cards, Models, efforts and permission
+ * modes, feed changes, reconnects, late, failed and throwing answers, Host switches, Check again and a
+ * replaced Host API. After every event, Send dispatches what the screen shows; a failure names its seed.
  */
 import { expect, test } from "bun:test";
 import type { HostHarnesses, Model } from "@polaris/protocol";
-import { rememberModels } from "../composer/modelNames.ts";
+import { modelsFor, rememberModels } from "../composer/modelNames.ts";
 import type { NewSessionApi } from "./api.ts";
 import {
   cardsOf,
+  effortPills,
   fakeApi,
   holding,
   host,
@@ -17,16 +18,19 @@ import {
   modelRows,
   open,
   OPUS,
+  permissionChip,
   ran,
   READY,
   report,
-  SONNET,
   startedWith,
   visible,
 } from "./mounted.testing.ts";
-import type { SheetHost } from "./model.ts";
+import { PERMISSION_MODES, type SheetHost } from "./model.ts";
 
-const GPT = model("gpt", "GPT 6.3", true);
+/** Sonnet takes three efforts and runs on high; GPT takes two and names no default; the rest none. */
+const SONNET = model("sonnet", "Sonnet 5.5", false, ["low", "medium", "high"], "high");
+
+const GPT = model("gpt", "GPT 6.3", true, ["low", "medium"]);
 
 const LUNA = model("luna", "GPT Luna");
 
@@ -36,7 +40,13 @@ const MODELS = new Map<string, ReadonlyArray<Model>>([
   ["opencode", []],
 ]);
 
-const ALL = [...MODELS.values()].flat();
+/** Codex's default as another screen was listed it before; this Host no longer lists it. */
+const PREVIOUS = model("previous", "Previous", true, ["high"]);
+
+/** What an ask answers once its connection is gone: nothing the screen may show or keep. */
+const STALE = model("stale", "Stale", true);
+
+const ALL = [...[...MODELS.values()].flat(), PREVIOUS];
 
 const NAMES = ALL.map((m) => m.name);
 
@@ -46,7 +56,7 @@ const PENDING = "Checking models…";
 const labelsFor = (harness: string, id: string | null): ReadonlyArray<string> =>
   id === null
     ? ["Default", ...(MODELS.get(harness) ?? []).filter((m) => m.isDefault).map((m) => m.name)]
-    : ALL.filter((m) => m.id === id).map((m) => m.name);
+    : ALL.flatMap((m) => (m.id === id ? [m.name] : []));
 
 /** mulberry32: the same seed gives the same run. */
 const random = (seed: number) => {
@@ -73,7 +83,17 @@ const world = (seed: number) => {
   const next = random(seed);
   const pick = <T>(from: ReadonlyArray<T>): T | undefined => from[Math.floor(next() * from.length)];
   const ids = [`seq-${seed}-a`, `seq-${seed}-b`] as const;
-  const hosts = new Map<string, SheetHost>(ids.map((id) => [id, host(id)]));
+
+  // The second Host has no plan mode: its chip never offers Plan.
+  const hosts = new Map<string, SheetHost>([
+    [ids[0], host(ids[0])],
+    [ids[1], { ...host(ids[1]), capabilities: [] }],
+  ]);
+
+  /** Counts each Host's connections; an ask answered on a later one answers `STALE`. */
+  const epochs = new Map<string, number>();
+  const epochOf = (hostId: string) => epochs.get(hostId) ?? 0;
+  const renew = (hostId: string) => epochs.set(hostId, epochOf(hostId) + 1);
   const reports = holding();
   const listings = holding();
   let availability: Answer = "now";
@@ -92,10 +112,13 @@ const world = (seed: number) => {
   const fake = fakeApi({
     refuseStart: true,
     availability: (hostId) => answered(availability, reports, () => reportOf(hostId)),
-    models: (_, harness) => {
+    models: (hostId, harness) => {
       if (models === "throw") throw new Error("No connection");
+      const asked = epochOf(hostId);
 
-      return answered(models, listings, () => listed(harness, MODELS.get(harness) ?? []));
+      return answered(models, listings, () =>
+        listed(harness, epochOf(hostId) === asked ? (MODELS.get(harness) ?? []) : [STALE])
+      );
     },
   });
 
@@ -114,11 +137,16 @@ const world = (seed: number) => {
     fake,
     hosts: () => [...hosts.values()],
     api: () => api,
-    /** The Harness and Models the taps on each Host asked for. */
-    asked: { harness: new Map<string, string>(), model: new Map<string, string>() },
+    /** The Harness, Models and permission mode the taps on each Host asked for. */
+    asked: {
+      harness: new Map<string, string>(),
+      model: new Map<string, string>(),
+      permission: new Map<string, string>(),
+    },
     checkAgains: new Map<string, number>(),
     swapApi: () => {
       api = { ...fake.api };
+      ids.forEach(renew);
     },
     release: () => {
       reports.release();
@@ -128,8 +156,10 @@ const world = (seed: number) => {
       availability = pick(["now", "now", "hold", "fail"]) ?? "now";
       models = pick(["now", "now", "hold", "fail", "throw"]) ?? "now";
     },
-    connect: (hostId: string, connected: boolean) =>
-      change(hostId, (was) => ({ ...was, connected, state: connected ? "connected" : "offline" })),
+    connect: (hostId: string, connected: boolean) => {
+      if (!connected) renew(hostId);
+      change(hostId, (was) => ({ ...was, connected, state: connected ? "connected" : "offline" }));
+    },
     ranOn: (hostId: string) => {
       const harness = pick([...MODELS.keys()]) ?? "claude";
       const id = pick([null, ...(MODELS.get(harness) ?? []).map((m) => String(m.id))]) ?? null;
@@ -144,6 +174,11 @@ const world = (seed: number) => {
     },
   };
 };
+
+/** A permission mode by its label on the chip and in its sheet. */
+const MODE_OF = new Map<string | undefined, string>(PERMISSION_MODES.map((p) => [p.label, p.mode]));
+
+const LABEL_OF = new Map<string, string>(PERMISSION_MODES.map((p) => [p.mode, p.label]));
 
 type World = ReturnType<typeof world>;
 
@@ -233,7 +268,38 @@ const EVENTS: ReadonlyArray<(w: World, screen: Mounted) => string | null> = [
 
     return "the Host API is replaced";
   },
+  (w, screen) => {
+    const { session, sheet } = screen.current();
+    const pill = w.pick(effortPills(screen));
+
+    if (session.host === null || sheet === null || pill?.model === undefined) return null;
+    pill.press?.();
+    w.asked.harness.set(session.host.hostId, sheet.harness);
+    w.asked.model.set(`${session.host.hostId}/${sheet.harness}`, pill.model.id);
+
+    return `effort ${pill.effort} on ${pill.model.id}`;
+  },
+  (w, screen) => {
+    const { session } = screen.current();
+
+    if (session.host === null) return null;
+    permissionChip(screen)?.props.onPress?.();
+    const option = w.pick(visible(screen.current().chip).filter((e) => MODE_OF.has(e.props.title)));
+    const mode = MODE_OF.get(option?.props.title);
+
+    if (mode === undefined) return null;
+    option?.props.onPress?.();
+    w.asked.permission.set(session.host.hostId, mode);
+
+    return `permission ${mode}`;
+  },
 ];
+
+/** A retired ask's answer reached the Models kept for other screens. */
+const keptStale = (w: World) =>
+  w.ids.some((hostId) =>
+    [...MODELS.keys()].some((harness) => modelsFor(hostId, harness, []).includes(STALE))
+  );
 
 /** What the card, the chip and the sheet show now, read before Send runs. */
 const shownOn = (screen: Mounted) => {
@@ -252,6 +318,11 @@ const shownOn = (screen: Mounted) => {
     checked: modelRows(screen, NAMES)
       .filter((row) => row.props.on === true)
       .map((row) => row.props.title),
+    efforts: effortPills(screen)
+      .filter((pill) => pill.selected)
+      .map((pill) => pill.effort),
+    permission: permissionChip(screen)?.props.accessibilityLabel,
+    stale: modelRows(screen, [STALE.name]).length > 0,
   };
 };
 
@@ -274,6 +345,39 @@ const showsWrong = (w: World, shown: Shown): ReadonlyArray<string> => {
       : null,
     shown.loaded && wanted !== undefined && shown.harness !== wanted
       ? `${wanted} was tapped but the chip is ${shown.harness}`
+      : null,
+    shown.stale || shown.label === STALE.name || shown.caption === STALE.name
+      ? "a Models answer from a connection since dropped is shown"
+      : null,
+    shown.efforts.length > 1 ? `two efforts selected: ${shown.efforts.join(", ")}` : null,
+    keptStale(w)
+      ? "a Models answer from a connection since dropped is kept for other screens"
+      : null,
+  ].filter((line) => line !== null);
+};
+
+/** What Send dispatched as effort and permission mode disagreeing with the sheet's pill and the chip. */
+const sentAsideWrong = (
+  w: World,
+  shown: Shown,
+  sent: NonNullable<ReturnType<typeof startedWith>>
+) => {
+  const mode = shown.hostId === null ? undefined : w.asked.permission.get(shown.hostId);
+  // With the default Model none is sent: the pill is that Model's own default.
+  const effortShown = sent.model === null ? [] : shown.efforts;
+
+  const effortOff =
+    sent.effort === null ? effortShown.length > 0 : effortShown.join() !== sent.effort;
+
+  return [
+    effortOff
+      ? `sent effort ${sent.effort ?? "none"} on ${sent.model ?? "the default"}, the sheet selected ${shown.efforts.join() || "none"}`
+      : null,
+    shown.permission !== `Permissions: ${LABEL_OF.get(sent.permissionMode)}`
+      ? `sent ${sent.permissionMode}, the chip said ${shown.permission}`
+      : null,
+    mode !== undefined && sent.permissionMode !== mode
+      ? `sent ${sent.permissionMode}, but ${mode} was tapped on this Host`
       : null,
   ].filter((line) => line !== null);
 };
@@ -300,6 +404,7 @@ const sentWrong = (w: World, shown: Shown, sent: ReturnType<typeof startedWith>)
     tapped !== undefined && sent.model !== tapped
       ? `sent ${sent.model ?? "the default"}, but ${tapped} was tapped`
       : null,
+    ...sentAsideWrong(w, shown, sent),
   ].filter((line) => line !== null);
 };
 
@@ -336,8 +441,13 @@ const run = async (seed: number): Promise<string | null> => {
   const w = world(seed);
   const trace: Array<string> = [];
 
-  // Another screen may have listed only part of what this Host's Harness lists.
+  // Another screen may have listed only part of what this Host's Harness lists, or what it listed once.
   if (w.next() < 0.5) rememberModels(w.ids[0], "claude", [OPUS]);
+
+  rememberModels(w.ids[0], "codex", [PREVIOUS, LUNA]);
+
+  // Half the runs open on a Host API that is already slow or failing.
+  if (w.next() < 0.5) w.mood();
   const screen = open({ hosts: w.hosts, api: w.api });
 
   for (let step = 0; step < STEPS; step += 1) {
@@ -359,7 +469,7 @@ const run = async (seed: number): Promise<string | null> => {
 /** Each run's seed. To replay a failure, leave only the seed its message names. */
 const SEEDS = Array.from({ length: 60 }, (_, i) => i + 1);
 
-test("across random event orders, Send dispatches the Harness and Model the card, chip and sheet show", async () => {
+test("across random event orders, Send dispatches the Harness, Model, effort and permission mode the screen shows", async () => {
   const failures: Array<string> = [];
 
   for (const seed of SEEDS) {

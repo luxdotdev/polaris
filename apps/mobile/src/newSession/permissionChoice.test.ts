@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import type { PermissionMode } from "@polaris/protocol";
 import { type PermissionModes, type SheetHost, startCommand } from "./model.ts";
-import { type PermissionPick, permissionChipProps, permissionControl } from "./permissionChoice.ts";
+import { permissionChipProps, permissionControl } from "./permissionChoice.ts";
 import { startChoicesOf } from "./start.ts";
 
 const host = (hostId: string, capabilities: SheetHost["capabilities"]): SheetHost => ({
@@ -39,7 +39,7 @@ const claude: Driver = { name: "Claude Code", permissionModes: ALL };
  * StartSession the first send dispatches. `on` switches the Host as the workspace sheet does.
  */
 const newSession = (harness: Driver = claude, remembered: PermissionModes = {}) => {
-  let picked: PermissionPick | null = null;
+  let picked: PermissionModes = {};
   let on = studio;
 
   const control = () =>
@@ -118,6 +118,21 @@ describe("the permission chip's pick reaches StartSession", () => {
     session.moveTo(pi);
 
     expect(session.send()).toBe("auto");
+  });
+
+  test("each Host keeps the mode picked on it through a pick on another Host", () => {
+    const session = newSession();
+
+    session.tap("supervised");
+    session.moveTo(pi);
+    session.tap("full-access");
+    session.moveTo(studio);
+
+    expect([session.chip().mode, session.send()]).toEqual(["supervised", "supervised"]);
+
+    session.moveTo(pi);
+
+    expect([session.chip().mode, session.send()]).toEqual(["full-access", "full-access"]);
   });
 
   test("a Harness that can't keep the remembered mode starts on auto edits, and says so", () => {

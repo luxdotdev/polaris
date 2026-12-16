@@ -9,7 +9,7 @@ import {
   parsePermissionModes,
   type SheetHost,
 } from "./model.ts";
-import { type PermissionPick, permissionControl } from "./permissionChoice.ts";
+import { permissionControl } from "./permissionChoice.ts";
 
 const KEY = "polaris.newSession.permissionModes";
 
@@ -66,7 +66,8 @@ export const usePermissionChoice = (
   store?: PermissionModeStore
 ): PermissionChoice => {
   const remembered = useRememberedModes(store);
-  const [picked, setPicked] = useState<PermissionPick | null>(null);
+  // Each Host's pick, for the life of the form: coming back to a Host shows the mode picked there.
+  const [picked, setPicked] = useState<PermissionModes>({});
 
   const choice = permissionControl({
     host,

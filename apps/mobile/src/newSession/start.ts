@@ -120,7 +120,7 @@ export const startChoicesOf = (input: {
     workspaceId: WorkspaceId.make(input.target.workspaceId),
     harness,
     model: chosen.model?.id ?? null,
-    effort: chosen.model === null ? null : chosen.effort,
+    effort: chosen.effort,
     prompt: input.prompt,
     newWorktree: input.newWorktree,
     permissionMode: input.permission.mode,

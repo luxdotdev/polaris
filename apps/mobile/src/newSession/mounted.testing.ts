@@ -14,6 +14,7 @@ import {
   HostHarnesses,
   Model,
   ModelId,
+  type ReasoningEffort,
   Timestamp,
   Workspace,
   WorkspaceId,
@@ -117,6 +118,11 @@ export const { Blocker } = await import("./Blocker.tsx");
 interface Props {
   readonly children?: ReactNode;
   readonly testID?: string;
+  readonly accessibilityLabel?: string;
+  readonly accessibilityState?: { readonly selected?: boolean };
+  /** The Model the sheet's effort pills are for. */
+  readonly model?: Model;
+  readonly input?: object;
   readonly title?: string;
   readonly caption?: string;
   readonly open?: boolean;
@@ -143,13 +149,19 @@ export const wordsIn = (node: ReactNode): string =>
     .flatMap((e) => Children.toArray(e.props.children).filter(Predicate.isString))
     .join("");
 
-export const model = (id: string, name: string, isDefault = false) =>
+export const model = (
+  id: string,
+  name: string,
+  isDefault = false,
+  efforts: ReadonlyArray<ReasoningEffort> = [],
+  defaultEffort: ReasoningEffort | null = null
+) =>
   Model.make({
     id: ModelId.make(id),
     name,
     description: null,
-    efforts: [],
-    defaultEffort: null,
+    efforts: [...efforts],
+    defaultEffort,
     isDefault,
   });
 
@@ -332,9 +344,38 @@ export const modelRows = (screen: Mounted, names: ReadonlyArray<string>) =>
       e.props.onPress !== undefined && e.props.title !== undefined && names.includes(e.props.title)
   );
 
+/** The open Model sheet's effort pills, as its Effort section renders them for the Model checked. */
+export const effortPills = (screen: Mounted) => {
+  const section = visible(screen.current().modelSheet).find(
+    (e) => e.props.model !== undefined && e.props.input !== undefined
+  );
+
+  if (section === undefined || !Predicate.isFunction(section.type)) return [];
+  // SAFETY: the sheet's Efforts is a function component, called with the props it was given.
+  const render = section.type as (props: Props) => ReactNode;
+
+  return visible(render(section.props))
+    .filter((e) => e.props.accessibilityState !== undefined && e.props.onPress !== undefined)
+    .map((e) => ({
+      effort: wordsIn(e),
+      model: section.props.model,
+      selected: e.props.accessibilityState?.selected === true,
+      press: e.props.onPress,
+    }));
+};
+
+/** The permission chip's own element, which opens its sheet. */
+export const permissionChip = (screen: Mounted) =>
+  visible(screen.current().chip).find((e) => e.props.testID === "permission-mode");
+
 export const startedWith = (command: Command | undefined) =>
   command !== undefined && Predicate.isTagged(command, "StartSession")
-    ? { harness: command.harness, model: command.model, permissionMode: command.permissionMode }
+    ? {
+        harness: command.harness,
+        model: command.model,
+        effort: command.effort,
+        permissionMode: command.permissionMode,
+      }
     : null;
 
 export const typeAndSend = async (screen: Mounted) => {
