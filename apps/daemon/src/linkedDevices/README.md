@@ -71,8 +71,20 @@ device another Host already linked, from its relay address and Noise key.
 `webApp/index.ts` owns one optional binding per Host. With the Relay route on, a Desktop App
 with User access calls `webAppAccess.prepare`, posts the signed registration to the Account
 Server, and passes `webAppAccess.enable` the Account and Host capability. Only the capability
-goes in HostSecrets. On restart or a relay change, the Host signs a fresh registration for
-`PUT`. Disable closes every browser locally before attempting `DELETE`.
+goes in HostSecrets. On restart or a relay change, the Host re-registers with `PUT`. Each
+retry signs a fresh registration. Replacing the binding, changing relays or disabling access
+cancels the old request and its backoff.
+
+Disable closes every browser locally without waiting for the Account Server. In the same
+SQLite transaction as disabling or switching Accounts, the Host queues the old binding and
+Host ID for removal. `webApp/removals.ts` retries `DELETE` with that binding's own capability
+from HostSecrets, including after a restart. Success, 404 or 401 ends the remote work. Only
+then does the Host discard the capability; failed local cleanup retries separately and cannot
+undo a committed switch. A new capability for the same Account retires only the old secret.
+
+`POST` creates a listing, never replaces one. Before returning a signature, `prepare` finishes
+pending removals or reports that the old listing could not be removed. The Desktop App then
+has nothing new to roll back. Listing retries back off from one second to one minute.
 
 `webApp/issuer.ts` keeps one conditional long-poll for browser addresses and passkeys. The
 addresses only let the relay deliver frames. A browser must prove its Noise key and present a
@@ -88,9 +100,10 @@ for Desktop and Mobile Apps and trigger a sealed push. Explicit unlink permanent
 Noise key on the Host, even across bindings. After 14 days unused, the key can return only
 with a passkey ceremony later than that deadline. Disable alone does not block a key.
 
-With Web App access off there is no issuer traffic or timer. While on there is one JWKS
-refresh timer, one long-poll with backoff, one timer for the next idle expiry and one per
-open statement. Suspending the Relay route leaves only the next idle expiry armed.
+With Web App access off there is no polling. Only a pending removal can wake the Host for
+cleanup; without one there is no issuer traffic or timer. While on there is one JWKS refresh
+timer, one long-poll with backoff, one timer for the next idle expiry and one per open statement.
+Suspending the Relay route stops the feed, JWKS refresh and registration, not expiry or cleanup.
 `webApp/model.slow.test.ts` checks SQLite against the model in `packages/spec/web-app-access.qnt`;
 `webApp.slow.test.ts` exercises real relay handshakes and RPCs with an in-process Account Server.
 

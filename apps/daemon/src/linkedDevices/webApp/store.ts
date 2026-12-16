@@ -18,6 +18,15 @@ export type Binding = typeof Binding.Type;
 
 const binding = Schema.decodeUnknownSync(Schema.fromJsonString(Binding));
 
+const removal = Schema.decodeUnknownSync(
+  Schema.Struct({
+    prior: Schema.fromJsonString(Binding),
+    hostId: Schema.NullOr(Schema.String),
+  })
+);
+
+export type Removal = ReturnType<typeof removal>;
+
 const passkeys = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(WebAppPasskey)));
 
 const device = Schema.decodeUnknownSync(Schema.fromJsonString(LinkedDevice));
@@ -31,6 +40,7 @@ const iso = (now: number) => new Date(now).toISOString();
 // Keep browser keys out of linked_devices: even an older Daemon must never accept one as a permanent link.
 export const webAppStore = (db: Database) => {
   db.exec(`CREATE TABLE IF NOT EXISTS web_app_binding (id INTEGER PRIMARY KEY, json TEXT NOT NULL, passkeys TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS web_app_removals (id TEXT PRIMARY KEY, prior TEXT NOT NULL, hostId TEXT);
     CREATE TABLE IF NOT EXISTS web_app_devices (id TEXT PRIMARY KEY, noise TEXT NOT NULL, json TEXT NOT NULL, active INTEGER NOT NULL, blocked INTEGER NOT NULL, idle_cutoff INTEGER);
     CREATE INDEX IF NOT EXISTS web_app_keys ON web_app_devices(noise);
     CREATE TABLE IF NOT EXISTS web_app_announcements (id TEXT PRIMARY KEY, device TEXT, json TEXT NOT NULL)`);
@@ -105,26 +115,51 @@ export const webAppStore = (db: Database) => {
       .map((d) => remove(d, now, "idle"))
   );
 
-  const bind = db.transaction((next: Binding | null, now: number) => {
-    const prior = current();
+  const removals = () =>
+    db
+      .query("SELECT prior, hostId FROM web_app_removals")
+      .all()
+      .map((value) => removal(value));
 
-    const replace =
-      next === null ||
-      prior?.account.issuer !== next.account.issuer ||
-      prior.account.personId !== next.account.personId;
+  const unlisted = (id: string) => {
+    db.query("UPDATE web_app_removals SET hostId=NULL WHERE id=?").run(id);
+  };
 
-    if (replace) {
-      for (const browser of active())
-        remove(browser, now, Date.parse(browser.expiresAt ?? "") <= now ? "idle" : "disable");
-      db.exec("DELETE FROM web_app_binding; DELETE FROM web_app_announcements");
-    }
+  const forgotten = (id: string) => {
+    db.query("DELETE FROM web_app_removals WHERE id=?").run(id);
+  };
 
-    if (next !== null)
-      db.query(`INSERT INTO web_app_binding VALUES(1,?, '[]')
+  const bind = db.transaction(
+    (next: Binding | null, now: number, hostId: string): Removal | null => {
+      const prior = current();
+
+      const replace =
+        next === null ||
+        prior?.account.issuer !== next.account.issuer ||
+        prior.account.personId !== next.account.personId;
+
+      if (replace) {
+        for (const browser of active())
+          remove(browser, now, Date.parse(browser.expiresAt ?? "") <= now ? "idle" : "disable");
+        db.exec("DELETE FROM web_app_binding; DELETE FROM web_app_announcements");
+      }
+
+      if (next !== null)
+        db.query(`INSERT INTO web_app_binding VALUES(1,?, '[]')
       ON CONFLICT(id) DO UPDATE SET json=excluded.json`).run(JSON.stringify(next));
 
-    return replace;
-  });
+      if (!prior) return null;
+      // A new capability for the same Account retires only the old secret, never its listing.
+      const pending = { prior, hostId: replace ? hostId : null };
+      db.query("INSERT INTO web_app_removals VALUES(?,?,?)").run(
+        prior.id,
+        JSON.stringify(prior),
+        pending.hostId
+      );
+
+      return pending;
+    }
+  );
 
   const updatePasskeys = db.transaction(
     (account: WebAppAccount, next: ReadonlyArray<WebAppPasskey>, now: number) => {
@@ -219,6 +254,9 @@ export const webAppStore = (db: Database) => {
   return {
     current,
     bind,
+    removals,
+    unlisted,
+    forgotten,
     list,
     active,
     blocked,
