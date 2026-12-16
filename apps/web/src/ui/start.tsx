@@ -23,7 +23,7 @@ import {
   SignInCard,
   UnreachableCard,
 } from "./AuthCards.tsx";
-import { type ExpiredReason, type WebAuth, type WebSession } from "./auth.ts";
+import { type OnExpired, type WebAuth, type WebSession } from "./auth.ts";
 import { FirstRun, FirstRunEvent, firstRunAt, type OpenFailure, stepFirstRun } from "./firstRun.ts";
 import type { HostRow } from "./hostRows.ts";
 import { directoryHintsOf, hostRowsOf } from "./liveRows.ts";
@@ -141,8 +141,9 @@ const useOpenSession = (
     release.current = undefined;
     let live = true;
 
-    const onExpired = (reason: ExpiredReason) => {
+    const onExpired: OnExpired = (reason, stop) => {
       close();
+      release.current = stop;
       dispatch(FirstRunEvent.Expired({ reason }));
     };
 

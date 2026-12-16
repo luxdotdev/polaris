@@ -7,12 +7,78 @@ import { RendererStorage } from "./storage.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 // A cached statement must not outlive logout, even in a second tab or after signing back in.
-type Act = "open" | "sign-out" | "request";
+type ColdChange = "lapse" | "revoke" | "switch-account";
+
+type Act = "open" | "sign-out" | "request" | ColdChange;
+
+// A restored tab can retain both stores but has no listener to receive the change.
+const reopen = async (change: ColdChange) => {
+  const localStorage = new RendererStorage();
+  const sessionStorage = new RendererStorage();
+  const devices = deviceStore(new IDBFactory());
+  const requestTabLock = tabLocks();
+  let generation = 0;
+  let watchers = 0;
+
+  const auth = createWebAuth(() => ({
+    storage: { localStorage, sessionStorage },
+    devices,
+    requestTabLock,
+    exclusive: (run) => run(),
+    broadcast: () => {},
+    listen: () => {
+      watchers++;
+
+      return () => {
+        watchers--;
+      };
+    },
+    request: async (path) => {
+      const headers = { "x-polaris-session": String(generation) };
+
+      if (
+        generation &&
+        ((change === "lapse" && path === "session") ||
+          (change === "revoke" && path === "statement"))
+      )
+        return new Response(null, { status: 401 });
+
+      if (path === "session") return new Response(null, { status: 204, headers });
+
+      if (path === "hosts") {
+        const account = generation && change === "switch-account" ? "two" : "one";
+
+        return Response.json({ account, handle: account, hosts: [] }, { headers });
+      }
+
+      return new Response(null, { status: 409, headers });
+    },
+  }));
+
+  const first = await auth.open(() => {});
+
+  if (!("needs" in first) || first.needs !== "browser-limit")
+    throw new Error("Expected browser limit");
+  localStorage.set("feedback", String(generation));
+  sessionStorage.set("navigation", String(generation));
+  first.close();
+  assert(watchers === 0, "no-closed-watcher", "A closed tab still watches sign-out");
+  generation++;
+  const next = await auth.open(() => {});
+
+  if ("close" in next) next.close();
+
+  // Inspect before the new renderer can overwrite the old data.
+  return [localStorage.get("feedback"), sessionStorage.get("navigation")].some(
+    (value) => value !== undefined && Number(value) < generation
+  );
+};
 
 const make = () => {
   const devices = deviceStore(new IDBFactory());
   const listeners = new Set<(generation?: string) => void>();
   let generation = 0;
+  let staleOnReopen = false;
   let issuedAfterLogout = false;
   let wrongKey = false;
   const used = new Map<string, number>();
@@ -88,9 +154,11 @@ const make = () => {
     owners: tabs.filter((tab) => tab.generation === generation).length,
     issuedAfterLogout,
     wrongKey,
-    staleStorage: [localStorage, ...sessionStores].some((store) =>
-      [...store.values()].some((value) => Number(value) < generation)
-    ),
+    staleStorage:
+      staleOnReopen ||
+      [localStorage, ...sessionStores].some((store) =>
+        [...store.values()].some((value) => Number(value) < generation)
+      ),
   });
 
   const openTab = async () => {
@@ -116,6 +184,12 @@ const make = () => {
   };
 
   const act = async (action: Act) => {
+    if (action === "lapse" || action === "revoke" || action === "switch-account") {
+      if (await reopen(action)) staleOnReopen = true;
+
+      return observe();
+    }
+
     if (action === "open") await openTab();
 
     if (action === "sign-out") {
@@ -157,6 +231,9 @@ export default test<Act, undefined, { browser: typeof browser }>({
     choice<Act>("open", 3),
     choice<Act>("sign-out", 2),
     choice<Act>("request", 1),
+    choice<Act>("lapse", 1),
+    choice<Act>("revoke", 1),
+    choice<Act>("switch-account", 1),
   ],
   act(w, a) {
     w.hosts.browser.send(a);

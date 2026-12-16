@@ -84,8 +84,24 @@ describe("the first run's screens", () => {
   });
 
   test("a 17th browser links to Account Settings to revoke one, then checks again", async () => {
-    let full = true;
-    view(authWith(async () => (full ? { needs: "browser-limit", account } : { needs: "sign-in" })));
+    let watching = false;
+    let attempts = 0;
+    view(
+      authWith(async () => {
+        if (watching) throw new Error("Previous watcher still active");
+
+        if (++attempts > 2) return { needs: "sign-in" };
+        watching = true;
+
+        return {
+          needs: "browser-limit",
+          account,
+          close: () => {
+            watching = false;
+          },
+        };
+      })
+    );
 
     await screen.findByRole("heading", { name: "Revoke a browser first" });
     expect(screen.queryByText("Couldn't reach Polaris Cloud")).toBeNull();
@@ -93,7 +109,8 @@ describe("the first run's screens", () => {
       "https://auth.example.test/account"
     );
 
-    full = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await screen.findByRole("heading", { name: "Revoke a browser first" });
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(await screen.findByRole("heading", { name: "Sign in to Polaris" })).not.toBeNull();
   });
