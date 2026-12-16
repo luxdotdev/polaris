@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { BlobId, FileContent, FileError, UserAccessRequired } from "@polaris/protocol";
 import { Effect, Stream, SubscriptionRef } from "effect";
@@ -324,6 +325,88 @@ for (const [change, remaining] of [
       if (change !== "removed") expect(readFileSync(app.destination, "utf8")).toBe("other");
       expect(readdirSync(app.root).sort()).toEqual([...remaining]);
     } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const code of ["EPERM", "ENOTSUP", "ENOSYS"]) {
+  for (const occupied of [false, true]) {
+    test(`link ${code}: ${occupied ? "preserves a later file" : "saves without hard links"}`, async () => {
+      const app = await fixture();
+      const link = spyOn(fsp, "link").mockRejectedValue(Object.assign(new Error(code), { code }));
+
+      try {
+        await app.start({
+          stat: () => Effect.succeed({ kind: "file", size: 3, modifiedAt: "a" }),
+          read: () => {
+            if (occupied) writeFileSync(app.destination, "other", { flag: "wx" });
+
+            return Effect.succeed({
+              size: 3,
+              content: FileContent.cases.Inline.make({ text: "new" }),
+            });
+          },
+        });
+        expect(await app.done).toMatchObject(
+          occupied ? { state: "failed", error: "write-failed" } : { state: "saved" }
+        );
+        expect(readFileSync(app.destination, "utf8")).toBe(occupied ? "other" : "new");
+        expect(readdirSync(app.root)).toEqual(["chosen"]);
+      } finally {
+        link.mockRestore();
+        await app.close();
+      }
+    });
+  }
+}
+
+test("link EEXIST fails even if the competing file is gone before a retry", async () => {
+  const app = await fixture();
+  const link = spyOn(fsp, "link").mockRejectedValue(Object.assign(new Error(), { code: "EEXIST" }));
+
+  try {
+    await app.start({
+      read: () => Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) }),
+    });
+    expect(await app.done).toMatchObject({ state: "failed", error: "write-failed" });
+    expect(readdirSync(app.root)).toEqual([]);
+  } finally {
+    link.mockRestore();
+    await app.close();
+  }
+});
+
+for (const swapped of [false, true]) {
+  test(`failed fallback rename removes only the owned placeholder (swapped: ${swapped})`, async () => {
+    const app = await fixture();
+
+    const link = spyOn(fsp, "link").mockRejectedValue(
+      Object.assign(new Error(), { code: "EPERM" })
+    );
+
+    const rename = spyOn(fsp, "rename").mockImplementation(async () => {
+      if (swapped) {
+        const other = join(app.root, "other");
+        writeFileSync(other, "other");
+        renameSync(other, app.destination);
+      }
+
+      throw new Error("rename failed");
+    });
+
+    try {
+      await app.start({
+        read: () =>
+          Effect.succeed({ size: 0, content: FileContent.cases.Inline.make({ text: "" }) }),
+      });
+      expect(await app.done).toMatchObject({ state: "failed", error: "write-failed" });
+      expect(readdirSync(app.root)).toEqual(swapped ? ["chosen"] : []);
+
+      if (swapped) expect(readFileSync(app.destination, "utf8")).toBe("other");
+    } finally {
+      rename.mockRestore();
+      link.mockRestore();
       await app.close();
     }
   });

@@ -22,7 +22,7 @@ export const defaultName = ({ suggestedName, kind }: SaveCopyInput) => {
 
 type Destination = {
   path: string;
-  original: "absent" | "unavailable" | { dev: bigint; ino: bigint };
+  original: "absent" | "unavailable" | Identity;
 };
 
 export const snapshotDestination = async (path: string): Promise<Destination> => {
@@ -37,20 +37,54 @@ export const snapshotDestination = async (path: string): Promise<Destination> =>
   }
 };
 
-const commit = async (temp: string, { path, original }: Destination) => {
-  if (original === "absent") {
-    await link(temp, path);
-    await unlink(temp);
+type Identity = { dev: bigint; ino: bigint };
 
-    return;
-  }
-
+const stillOwns = async (path: string, original: Identity) => {
   const current = await lstat(path, { bigint: true });
 
-  if (original === "unavailable" || current.dev !== original.dev || current.ino !== original.ino)
-    throw new Error("Destination changed");
+  return current.dev === original.dev && current.ino === original.ino;
+};
 
+const replace = async (temp: string, path: string, original: Identity) => {
+  if (!(await stillOwns(path, original))) throw new Error("Destination changed");
   await rename(temp, path);
+};
+
+const reserveAndReplace = async (temp: string, path: string) => {
+  const placeholder = await open(path, "wx", 0o600);
+
+  try {
+    const original = await placeholder.stat({ bigint: true });
+    await replace(temp, path, original);
+  } catch (error) {
+    // Keep the descriptor open so cleanup cannot mistake a reused inode for our placeholder.
+    const owned = await placeholder.stat({ bigint: true });
+
+    if (await stillOwns(path, owned)) await unlink(path);
+    throw error;
+  } finally {
+    await placeholder.close();
+  }
+};
+
+const commit = async (temp: string, { path, original }: Destination) => {
+  if (original === "unavailable") throw new Error("Destination unavailable");
+
+  if (original !== "absent") return replace(temp, path, original);
+
+  try {
+    await link(temp, path);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "EPERM" || error.code === "ENOTSUP" || error.code === "ENOSYS")
+    )
+      return reserveAndReplace(temp, path);
+    throw error;
+  }
+
+  await unlink(temp);
 };
 
 type Transfer = {
