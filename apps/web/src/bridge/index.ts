@@ -49,14 +49,6 @@ export interface WebRelayBridge extends PolarisApi {
   readonly close: () => Promise<void>;
 }
 
-const sameHostTransport = (a: WebHostDescriptor, b: WebHostDescriptor) =>
-  a.hostId === b.hostId &&
-  a.protocolVersion === b.protocolVersion &&
-  a.label === b.label &&
-  a.relayUrl === b.relayUrl &&
-  a.hostAddress === b.hostAddress &&
-  a.hostNoiseKey === b.hostNoiseKey;
-
 export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge => {
   const version = options.version ?? WEB_CLIENT_VERSION;
   const pool = new RelaySocketPool(options.credentials.createSocket);
@@ -90,13 +82,15 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
     for (const [key, entry] of Array.from(connections.entries())) {
       const target = nextByKey.get(key);
 
-      if (target === undefined || !sameHostTransport(entry.connection.descriptor, target)) {
+      if (target === undefined) {
         entry.unsub();
         entry.unwatch();
         connections.delete(key);
         void entry.connection.close();
-      }
+      } else entry.connection.update(target);
     }
+
+    pool.retain(new Set(next.map((descriptor) => descriptor.relayUrl)));
 
     for (const descriptor of next) {
       if (connections.has(descriptor.key)) continue;
@@ -165,8 +159,9 @@ export const createRelayBridge = (options: RelayBridgeOptions): WebRelayBridge =
       });
 
       connections.clear();
-      await Promise.allSettled(closing);
+      // Stop redials before the Web App releases this tab's lock.
       pool.close();
+      await Promise.allSettled(closing);
     },
   };
 };

@@ -17,11 +17,14 @@ export interface WebSession {
   readonly account: WebAccount;
   readonly credentials: WebRelayCredentials;
   readonly hosts: MutableHostSource;
+  /** Stop directory refresh and relinquish the browser’s Relay connection. */
+  readonly close?: () => void;
 }
 
 /** Why there is no open session yet. */
 export type WebAuthGap =
   | { readonly needs: "sign-in" }
+  | { readonly needs: "other-tab"; readonly close?: () => void }
   /** Signed in without a passkey ceremony: the step-up opens the Hosts. */
   | { readonly needs: "passkey"; readonly account: WebAccount }
   /** The Account has no passkey yet; one is added in Account Settings first. */

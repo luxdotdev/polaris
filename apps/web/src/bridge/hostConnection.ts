@@ -86,7 +86,7 @@ export class NotConnectedError extends Error {
 }
 
 export interface RelayHostConnection {
-  readonly descriptor: WebHostDescriptor;
+  readonly update: (next: WebHostDescriptor) => void;
   readonly view: () => HostView;
   readonly live: () => LiveRelayHost | null;
   readonly subscribeStatus: (listener: () => void) => () => void;
@@ -132,9 +132,16 @@ export class RelaySocketPool {
     return socket;
   }
 
+  retain(urls: ReadonlySet<string>): void {
+    for (const [url, entry] of this.sockets) {
+      if (urls.has(url)) continue;
+      this.sockets.delete(url);
+      entry.stop();
+    }
+  }
+
   close(): void {
-    for (const entry of this.sockets.values()) entry.stop();
-    this.sockets.clear();
+    this.retain(new Set());
   }
 }
 
@@ -209,10 +216,19 @@ export interface RelayHostConnectionOptions {
   readonly version?: string | undefined;
 }
 
+const sameTransport = (a: WebHostDescriptor, b: WebHostDescriptor) =>
+  a.hostId === b.hostId &&
+  a.protocolVersion === b.protocolVersion &&
+  a.relayUrl === b.relayUrl &&
+  a.hostAddress === b.hostAddress &&
+  a.hostNoiseKey === b.hostNoiseKey;
+
 export const openRelayHostConnection = (
   options: RelayHostConnectionOptions
 ): RelayHostConnection => {
-  const { descriptor, credentials, pool } = options;
+  const { credentials, pool } = options;
+  let descriptor = options.descriptor;
+  let generation = 0;
   const policy = { ...DEFAULT_POLICY, ...options.policy };
   let snapshot: ConnectionSnapshot = initialConnection(policy, Date.now());
   let since = Date.now();
@@ -429,6 +445,7 @@ export const openRelayHostConnection = (
 
   const loop = async () => {
     for (let epoch = 1; !closed; epoch += 1) {
+      const started = generation;
       const fiber = Effect.runFork(attempt(epoch));
 
       current = fiber;
@@ -438,11 +455,13 @@ export const openRelayHostConnection = (
 
       if (closed) return;
 
+      if (started !== generation) continue;
+
       const delay = onFailed(
         Exit.isFailure(exit) ? failureOf(exit.cause) : transient("connection-lost", "closed")
       );
 
-      await waiting.sleep(delay);
+      if (!closed && started === generation) await waiting.sleep(delay);
       nextAttemptAt = null;
     }
   };
@@ -450,7 +469,24 @@ export const openRelayHostConnection = (
   void loop();
 
   return {
-    descriptor,
+    update: (next) => {
+      const changed = !sameTransport(descriptor, next);
+      descriptor = next;
+
+      if (changed) {
+        // Keep the feed scope and epoch counter. Only the old attempt ends; resume waits for its successor.
+        generation++;
+        live = null;
+        latencyMs = null;
+        nextAttemptAt = null;
+        since = Date.now();
+        snapshot = initialConnection(policy, since);
+        current?.interruptUnsafe();
+        waiting.wake();
+      }
+
+      currentView = buildView();
+    },
     view: () => currentView,
     live: () => live,
     subscribeStatus: (listener) => {

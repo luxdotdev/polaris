@@ -123,12 +123,15 @@ const useOpenSession = (
   state: FirstRun,
   dispatch: (event: FirstRunEvent) => void
 ) => {
+  const release = useRef<(() => void) | undefined>(undefined);
   const opened = useRef<{ readonly app: OpenedApp; readonly overlay: Root } | null>(null);
 
   const close = useCallback(() => {
     opened.current?.overlay.unmount();
     opened.current?.app.close();
     opened.current = null;
+    release.current?.();
+    release.current = undefined;
   }, []);
 
   const signOut = useCallback(() => {
@@ -140,6 +143,8 @@ const useOpenSession = (
 
   useEffect(() => {
     if (!FirstRun.$is("Opening")(state)) return;
+    release.current?.();
+    release.current = undefined;
     let live = true;
 
     const onExpired = (reason: ExpiredReason) => {
@@ -149,7 +154,11 @@ const useOpenSession = (
 
     props.auth.open(onExpired).then(
       (result) => {
-        if (live) dispatch(FirstRunEvent.Opened({ result }));
+        const stop = "close" in result ? result.close : undefined;
+
+        if (!live) return stop?.();
+        release.current = stop;
+        dispatch(FirstRunEvent.Opened({ result }));
       },
       (error) => {
         const reason: OpenFailure = isUnsupported(error) ? "unsupported" : "unreachable";

@@ -30,7 +30,7 @@ export type FirstRun = Data.TaggedEnum<{
 export const FirstRun = Data.taggedEnum<FirstRun>();
 
 /** "unsupported": this browser can't hold a device key or a passkey (`BrowserUnsupported`). */
-export type OpenFailure = "unsupported" | "unreachable";
+export type OpenFailure = "unsupported" | "unreachable" | "other-tab";
 
 export type SignInAgain = "first" | "ended" | "refused";
 
@@ -56,6 +56,8 @@ export const firstRunAt = (search: string): FirstRun =>
 
 const gapState = (gap: WebAuthGap): FirstRun => {
   switch (gap.needs) {
+    case "other-tab":
+      return FirstRun.Unreachable({ reason: "other-tab" });
     case "sign-in":
       return FirstRun.SignIn({ leaving: null, again: "first" });
     case "passkey":

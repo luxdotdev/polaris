@@ -5,7 +5,9 @@ import { Option } from "effect";
 import { IDBFactory } from "fake-indexeddb";
 import { FakeRelayHost } from "../bridge/fakeHost.testing.ts";
 import { createRelayBridge } from "../bridge/index.ts";
+import { RelaySocketPool } from "../bridge/hostConnection.ts";
 import { BrowserUnsupported, deviceStore } from "./device.ts";
+import { tabLocks } from "./relayTab.testing.ts";
 import { createWebAuth } from "./webAuth.ts";
 
 const setup = async () => {
@@ -38,12 +40,15 @@ const setup = async () => {
 
   const localStorage = new Map<string, string>();
 
+  const requestTabLock = tabLocks();
+
   const tab = () => {
     const sessionStorage = new Map<string, string>();
 
     const auth = createWebAuth(() => ({
       storage: { localStorage, sessionStorage },
       devices,
+      requestTabLock,
       exclusive: (run) => run(),
       request: async (path, body) => {
         if (path === "hosts") return Response.json(listing);
@@ -180,6 +185,81 @@ test("step-up keeps the browser key and failed remote logout still removes it", 
     await auth.signOut().catch((error) => (error instanceof Error ? error : null))
   ).toBeInstanceOf(Error);
   expect((await devices.load("one")).publicKey).not.toEqual(device.publicKey);
+});
+
+test("two tabs sharing IndexedDB never displace each other's Relay socket, and retry takes over after close", async () => {
+  const { auth, tab, host } = await setup();
+  const other = tab();
+  const original = globalThis.WebSocket;
+  const sockets = new Set<Socket>();
+  let replacements = 0;
+  let dials = 0;
+
+  class Socket {
+    onclose?: (event: { code: number; reason: string }) => void;
+    constructor() {
+      dials++;
+
+      for (const active of sockets) {
+        replacements++;
+        active.onclose?.({ code: 4409, reason: "replaced" });
+      }
+
+      sockets.add(this);
+    }
+    close() {
+      sockets.delete(this);
+    }
+  }
+
+  const pools: RelaySocketPool[] = [];
+
+  const dial = async (client: typeof auth) => {
+    const opened = await client.open(() => {});
+
+    if ("needs" in opened) return opened;
+    const pool = new RelaySocketPool();
+    pools.push(pool);
+    const keys = await opened.credentials.deviceKeys();
+    pool.get("wss://relay.test.local/v1", keys.identity).start();
+
+    return {
+      address: keys.address,
+      close: () => {
+        pool.close();
+        opened.close();
+      },
+    };
+  };
+
+  try {
+    Object.defineProperty(globalThis, "WebSocket", {
+      configurable: true,
+      writable: true,
+      value: Socket,
+    });
+    const first = await dial(auth);
+
+    if (!("address" in first)) throw new Error(first.needs);
+    const second = await dial(other.auth);
+    expect(replacements).toBe(0);
+    expect(second).toMatchObject({ needs: "other-tab" });
+
+    if ("close" in second) second.close();
+    expect(dials).toBe(1);
+    first.close();
+    const retry = await dial(other.auth);
+
+    if (!("address" in retry)) throw new Error(retry.needs);
+    expect(retry.address).toBe(first.address);
+    expect(dials).toBe(2);
+    expect(replacements).toBe(0);
+    retry.close();
+  } finally {
+    for (const pool of pools) pool.close();
+    globalThis.WebSocket = original;
+    await host.close();
+  }
 });
 
 test("missing X25519 never falls back to a raw Noise key", async () => {
