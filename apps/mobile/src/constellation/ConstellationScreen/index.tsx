@@ -8,6 +8,7 @@ import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useMemo, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
+import { useDuoThread, useLeadThread } from "../../duo/DuoShell.tsx";
 import { claimChoices, useKept } from "../../duo/kept.ts";
 import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
 import { useNavigation } from "../../navigation/navigation.ts";
@@ -166,6 +167,9 @@ export const ChartedThread = ({
   const read = statsShown(stats);
   const progress = useMemo(() => leadProgress(source, now), [source, now]);
   const chip = chipReading(runTime(source, now), read, reportedPrice);
+  const duo = useDuoThread();
+
+  useLeadThread(connection.hostId, constellationId, view.leadSessionId);
 
   const close = () => setSheet(null);
 
@@ -227,6 +231,7 @@ export const ChartedThread = ({
         hostId={connection.hostId}
         sessionId={SessionId.make(view.leadSessionId)}
         onBack={onBack ?? (() => undefined)}
+        {...duo}
         constellation={transcript}
         subtitle={(line) => (
           <ConstellationLine

@@ -26,7 +26,14 @@ import { useNavigation } from "../navigation/navigation.ts";
 import { themedStyles } from "../theme/index.ts";
 import type { ThreadFocus } from "../thread/Row.tsx";
 import { OutputPane, type OutputTab } from "../constellation/output/OutputPane.tsx";
-import { type Arrangement, arrangementOf, composerMinHeight, stacked } from "./arrangement.ts";
+import {
+  type Arrangement,
+  arrangementOf,
+  composerMinHeight,
+  frontOf,
+  type LeadThread,
+  stacked,
+} from "./arrangement.ts";
 import { ContextPane } from "./ContextPane.tsx";
 import { Monitor } from "./Monitor.tsx";
 import { paneInsets, type Posture, type Rect } from "./posture.ts";
@@ -44,6 +51,34 @@ export interface DuoThread {
 const DuoThreadContext = createContext<DuoThread>({});
 
 export const useDuoThread = (): DuoThread => useContext(DuoThreadContext);
+
+type AnnounceLead = (lead: LeadThread) => () => void;
+
+const LeadsContext = createContext<AnnounceLead>(() => () => undefined);
+
+/** A constellation screen names its Lead's agent session while mounted, so the Duo arranges it. */
+export const useLeadThread = (hostId: string, constellationId: string, sessionId: string): void => {
+  const announce = useContext(LeadsContext);
+
+  useEffect(() => {
+    const leave = announce({ hostId, constellationId, sessionId });
+
+    return leave;
+  }, [announce, hostId, constellationId, sessionId]);
+};
+
+/** The Lead threads the mounted constellation screens named, and how they name one. */
+const useLeads = () => {
+  const [leads, setLeads] = useState<ReadonlyArray<LeadThread>>([]);
+
+  const announce = useCallback<AnnounceLead>((lead) => {
+    setLeads((shown) => [...shown, lead]);
+
+    return () => setLeads((shown) => shown.filter((other) => other !== lead));
+  }, []);
+
+  return { leads, announce };
+};
 
 const useKeyboardHeight = () => {
   const [height, setHeight] = useState(0);
@@ -164,9 +199,11 @@ const Aside = ({ below }: { readonly below: boolean }) => {
 /** The screen on top and the second half, as the posture arranges them. */
 const Arranged = ({
   posture,
+  leads,
   children,
 }: {
   readonly posture: Posture;
+  readonly leads: ReadonlyArray<LeadThread>;
   readonly children: ReactNode;
 }) => {
   const styles = useStyles();
@@ -176,7 +213,7 @@ const Arranged = ({
   const window = useWindowDimensions();
   const focus = useFocus();
   const occlusions = useContext(OcclusionsContext);
-  const { top } = navigation;
+  const top = frontOf(navigation.top, leads);
   const arrangement = arrangementOf(posture, top);
   const session = top.screen === "thread" ? `${top.hostId}/${top.sessionId}` : null;
 
@@ -280,13 +317,20 @@ const Arranged = ({
 export const DuoShell = ({ children }: { readonly children: ReactNode }) => {
   const styles = useStyles();
   const { posture, ready, occlusions, observe } = usePosture();
+  const { leads, announce } = useLeads();
 
   // The first screen waits (up to 1 s) for the window's metrics, so a Duo opens unfolded.
   return (
     <View style={styles.fill}>
       <LayoutMetricsObserver onChange={observe} />
       <OcclusionsContext.Provider value={occlusions}>
-        {ready ? <Arranged posture={posture}>{children}</Arranged> : null}
+        <LeadsContext.Provider value={announce}>
+          {ready ? (
+            <Arranged posture={posture} leads={leads}>
+              {children}
+            </Arranged>
+          ) : null}
+        </LeadsContext.Provider>
       </OcclusionsContext.Provider>
     </View>
   );
