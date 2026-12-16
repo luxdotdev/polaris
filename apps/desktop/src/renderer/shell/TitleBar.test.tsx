@@ -14,6 +14,7 @@ import { saveViews } from "../features/settings/index.ts";
 import { TitleBar } from "./TitleBar.tsx";
 import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
+import { closeFeedback } from "../feedback/index.ts";
 
 afterEach(cleanup);
 
@@ -186,5 +187,49 @@ describe("views (Settings → Views)", () => {
     act(() => void commands.handleKey(press(2)));
 
     expect(tabs().map((tab) => tab.textContent)).toEqual(["Orchestrate", "Edit"]);
+  });
+});
+
+describe("Send feedback", () => {
+  const controls = () =>
+    page()
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim())
+      .filter(
+        (name) => name !== undefined && /Go anywhere|Jump|Send feedback|New session/.test(name)
+      );
+
+  test.each(["orchestrate", "review", "edit"] as const)(
+    "in %s it sits after Go anywhere and before New session, if shown",
+    (mode) => {
+      const { navigation } = mount();
+
+      act(() => navigation.actions.setMode(mode));
+      const names = controls();
+      const at = names.indexOf("Send feedback");
+
+      expect(at).toBeGreaterThan(0);
+      expect(names.slice(at + 1)).toEqual(mode === "review" ? [] : ["New session"]);
+    }
+  );
+
+  test("⇧⌘/ opens the dialog", () => {
+    const { commands } = mount();
+
+    act(() => {
+      commands.handleKey({
+        code: "Slash",
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: true,
+        typing: false,
+      });
+    });
+
+    expect(
+      page().getByRole("button", { name: "Send feedback" }).getAttribute("aria-expanded")
+    ).toBe("true");
+    act(() => closeFeedback());
   });
 });

@@ -26,6 +26,7 @@ export type CommandId =
   | SettingsCommandId
   | "jump.open"
   | "help.shortcuts"
+  | "feedback.open"
   | "session.new"
   | "session.next"
   | "session.previous"
@@ -517,6 +518,14 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
   },
   ...SETTINGS_BINDINGS,
   {
+    id: "feedback.open",
+    title: "Send feedback…",
+    needsInput: true,
+    keys: ["CmdOrCtrl+Shift+/"],
+    menu: "Help",
+    palette: SETTINGS(["feedback", "bug", "report", "idea"]),
+  },
+  {
     id: "help.shortcuts",
     title: "Keyboard shortcuts",
     keys: ["CmdOrCtrl+/", "Shift+/"],
@@ -595,7 +604,7 @@ export const RESERVED: ReadonlyArray<string> = [
   "CmdOrCtrl+`",
   "CmdOrCtrl+R",
   "CmdOrCtrl+Alt+I",
-  "CmdOrCtrl+Shift+/",
+  // ⇧⌘/ (Help search) is Send feedback's, per DESIGN.md Feedback; Help stays a click away.
   "CmdOrCtrl+Shift+3",
   "CmdOrCtrl+Shift+4",
   "CmdOrCtrl+Shift+5",
