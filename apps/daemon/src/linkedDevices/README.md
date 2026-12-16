@@ -92,11 +92,21 @@ signed statement in its init. `webApp/statement.ts` verifies it synchronously ag
 issuer's cached JWKS. A miss refuses the handshake and schedules a bounded refetch. After the
 hybrid handshake succeeds, `webApp/browsers.ts` records the browser and starts a Linked Device
 connection. Only a later statement for that same connection can extend its deadline. The
-connection never gets User access and cannot acknowledge announcements.
+connection never gets User access and cannot acknowledge announcements, call `shares.*` or
+register push or Live Activity targets. A pinned issuer's 401 or 404 on the browser poll ends
+all browser sessions, removes their relay peers and stops the feed, verifier and listing PUT.
+`webAppAccess.status` keeps the configured Account with `connected: false` and
+`needsAttention: "binding-gone"` until explicit disable or re-enablement, even across restarts.
 
 `webApp/store.ts` keeps browsers apart from permanent links in the same SQLite file. First
 admission and each passkey change (including all passkeys at binding) enqueue announcements
-for Desktop and Mobile Apps and trigger a sealed push. Explicit unlink permanently blocks the
+for Desktop and Mobile Apps. Only acknowledgement clears a browser arrival. At 128 pending
+arrivals, new admissions wait for an acknowledgement; existing browsers can still renew.
+Sealed arrival pushes are limited to three per rolling minute per issuer and person on this Host,
+including across restarts. Passkey pushes do not spend that allowance.
+
+The device list keeps at most the 16 most recent removals for 14 days, pruned on removal or
+list without a timer. One compact record per restricted key outlives that history. Explicit unlink permanently blocks the
 Noise key on the Host, even across bindings. After 14 days unused, the key can return only
 with a passkey ceremony later than that deadline. Disable alone does not block a key.
 

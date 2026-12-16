@@ -911,19 +911,18 @@ browser keys and a limit of two linked browsers to exercise the real limit of 16
 
 | Spec | Daemon (`apps/daemon/src/linkedDevices/webApp/`) and contract |
 |---|---|
-| `enable`, `disable`, `bound` | `index.ts` starts and stops the binding, verifier and long-poll. `store.ts` `bind` persists the Account. Changing Accounts is a disable followed by an enable. Disable clears active browsers, sessions, announcements and the passkey snapshot without blocking those browsers. Earlier explicit unlinks and idle deadlines survive on the Host, even across a change of Account. |
+| `enable`, `disable`, `bound` | `index.ts` starts and stops the binding, verifier and long-poll. `store.ts` `bind` persists the Account. Changing Accounts is a disable followed by an enable. Disable clears active browsers, sessions, passkey announcements and the passkey snapshot without blocking those browsers. Browser arrivals survive until acknowledged. Earlier explicit unlinks and idle deadlines survive on the Host, even across a change of Account. |
 | `register`, `issue`, `revoke`, `issued` | The Account Server side (`apps/accounts/README.md`, Web App). Registration records the ceremony time; renewal does not move it. Revocation stops issuance but does not erase signed statements. A replay can open the Host only until `exp`, at most 15 minutes after revocation. |
 | `connect`, `refresh`, `refusal` | `index.ts` `admit` and `refresh` call `statement.ts` `StatementVerifier.verify`. The person and key must match, `exp` must be strictly in the future and `amr` must include `passkey`. `webAppPasskeyStale` rejects `auth_time` more than 30 days old or more than 30 seconds ahead, even on a fresh statement. `browsers.ts` `renew` requires a later expiry on the open connection. |
-| `devices`, `sessions`, `unlink`, `tick` | `browsers.ts` `commit`, `renew`, `unlink` and `sweep`; `store.ts` `admit`, `unlink` and `expire`. The statement deadline closes a connection. Explicit unlink or 14 days since the last admission or renewal drops the active device and its announcement and frees a slot. |
-| `unlinked`, `expiredAt` | `store.ts` `admit` checks `web_app_devices` by Noise key. Explicit unlink sets `blocked` permanently on this Host (`unlinked`). Idle expiry instead records `idle_cutoff`: the last activity time plus 14 days, not the time the sweep ran. A passkey `auth_time` at or before that deadline is refused (`passkey-stale`), even on a new statement. A later ceremony allows readmission as a new browser with a new announcement. |
+| `devices`, `sessions`, `unlink`, `tick` | `browsers.ts` `commit`, `renew`, `unlink` and `sweep`; `store.ts` `admit`, `unlink` and `expire`. The statement deadline closes a connection. Explicit unlink or 14 days since the last admission or renewal drops the active device and frees a slot without acknowledging the arrival. |
+| `unlinked`, `expiredAt` | `store.ts` `admit` checks `web_app_tombstones` by Noise key. Explicit unlink sets `blocked` permanently on this Host (`unlinked`). Idle expiry instead records `idle_cutoff`: the last activity time plus 14 days, not the time the sweep ran. A passkey `auth_time` at or before that deadline is refused (`passkey-stale`), even on a new statement. A later ceremony allows readmission as a new browser with a new announcement. |
 | `feed`, `pending`, `acknowledge` | `index.ts` applies `WebAppHostFeed` while enabled. `store.ts` `updatePasskeys` compares passkey IDs against the previous snapshot, initially empty. Each addition and removal gets a distinct announcement, as does a browser's first admission. `index.ts` `watch` exposes `store.pending`; `acknowledge` refuses a Web App browser. |
 
 `safety` checks the statement at admission or renewal, live connection deadlines, the
 revocation bound and device limit. It checks permanent blocks and idle deadlines against the
 Host's removal history, including while the route is off. It reconstructs required announcements from
-consecutive feed snapshots and active browsers, accounting for acknowledgements by other
-Clients. A feed revision distinguishes repeated changes to one passkey, standing in for real
-announcement IDs. The model leaves out JWT decoding, signature and JWKS handling, relay
+consecutive feed snapshots and the history of first admissions, accounting for acknowledgements by other
+Clients. Arrival sequence numbers and passkey feed revisions stand in for real announcement IDs. The model leaves out JWT decoding, signature and JWKS handling, relay
 routing, storage across restarts, notification delivery and display order.
 
 `bun run spec` runs `web_app_access_test`, simulates `web_app_access` and checks a scenario

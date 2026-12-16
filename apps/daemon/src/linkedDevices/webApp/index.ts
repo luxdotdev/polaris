@@ -7,7 +7,7 @@ import {
   WebAppAccessError,
   WebAppAccessStatus,
   type WebAppAccount,
-  type WebAppAnnouncement,
+  WebAppAnnouncement,
   WebAppStatementRejected,
 } from "@polaris/protocol";
 import type { PushMessage, RelayAddress } from "@polaris/protocol/relay";
@@ -111,7 +111,14 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
   const announce = (notices: ReadonlyArray<WebAppAnnouncement>) => {
     changed();
 
-    for (const notice of notices) options.push(pushOf(host, notice));
+    for (const notice of notices) {
+      if (
+        WebAppAnnouncement.guards.BrowserAdmitted(notice) &&
+        !store.allowArrivalPush(notice.account, Date.now())
+      )
+        continue;
+      options.push(pushOf(host, notice));
+    }
   };
 
   const browsers = new Browsers(store, { ...options, announce });
@@ -129,15 +136,18 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
   yield* Effect.addFinalizer(() => Effect.sync(stop));
 
-  const status = Effect.sync(
-    () =>
-      new WebAppAccessStatus({
-        state: binding === null ? "off" : "on",
-        account: binding?.account ?? null,
-        connected: running !== null && options.connected(),
-        issuerSeenAt,
-      })
-  );
+  const status = Effect.sync(() => {
+    const current = {
+      state: binding === null ? "off" : "on",
+      account: binding?.account ?? null,
+      connected: running !== null && options.connected(),
+      issuerSeenAt,
+    } satisfies WebAppAccessStatus;
+
+    return new WebAppAccessStatus(
+      binding?.gone ? { ...current, needsAttention: "binding-gone" } : current
+    );
+  });
 
   const sign = Effect.fn("WebAppAccess.sign")(function* (
     account: Pick<WebAppAccount, "issuer" | "personId">
@@ -186,15 +196,6 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
     running = active;
     verifier.start();
-    watchIssuer(active.endpoint, active.cancel.signal, (feed) => {
-      issuerSeenAt = new Date().toISOString();
-
-      if (feed === null) return;
-      const notices = store.updatePasskeys(account, feed.passkeys, Date.now());
-
-      if (notices.length > 0) announce(notices);
-      browsers.feed(feed.browsers);
-    });
 
     // Enable receives a capability, not the relay the Desktop App posted. It may have changed since prepare.
     const registration = yield* sign(account).pipe(
@@ -207,12 +208,33 @@ const webAppRoute = Effect.fn("WebAppAccess.build")(function* (options: Options)
 
     const cancelRegistration = () => registration.interruptUnsafe();
     active.cancel.signal.addEventListener("abort", cancelRegistration, { once: true });
+    watchIssuer(
+      active.endpoint,
+      active.cancel.signal,
+      (feed) => {
+        issuerSeenAt = new Date().toISOString();
+
+        if (feed === null) return;
+        const notices = store.updatePasskeys(account, feed.passkeys, Date.now());
+
+        if (notices.length > 0) announce(notices);
+        browsers.feed(feed.browsers);
+      },
+      () => {
+        if (!binding || running !== active) return;
+        stop();
+        binding = store.gone(binding, Date.now());
+        options.peersChanged();
+        options.changed();
+        changed();
+      }
+    );
   });
 
   const restore = Effect.gen(function* () {
     stop();
 
-    if (!binding) return;
+    if (!binding || binding.gone) return;
     browsers.sweep();
 
     if (!options.enabled() || !valid(binding.account.issuer)) return;

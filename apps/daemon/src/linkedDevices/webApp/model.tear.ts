@@ -172,7 +172,6 @@ interface History {
 
 const remove = (state: History, key: number) => {
   delete state.deadlines[key];
-  state.pending = state.pending.filter((item) => item !== `browser-${key}`);
 };
 
 const admit = (state: History, key: number, ceremony: number) => {
@@ -232,7 +231,7 @@ const update = (state: History, { op, key }: Action) => {
     case "rebind":
       if (op === "rebind") state.login = state.login === "first" ? "second" : "first";
       state.deadlines = {};
-      state.pending = [];
+      state.pending = state.pending.filter((notice) => notice.startsWith("browser-"));
       state.previous = null;
       break;
     case "restart":

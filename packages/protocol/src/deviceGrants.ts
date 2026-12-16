@@ -12,6 +12,7 @@ import type { DaemonRpcTag } from "./grants.ts";
 import { PermissionMode } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { AttachmentId, SessionId, WorkspaceId } from "./ids.ts";
+import type { LinkedDeviceKind } from "./linkedDevices.ts";
 import { addedNullable, ModelId, ReasoningEffort, ServiceTier } from "./models.ts";
 
 /** `device`: a Linked Device may call it. `local`: only a Client on this Host. */
@@ -472,9 +473,18 @@ export const decideDeviceAccess = (
   rpc: string,
   tag: string | null,
   command: Command | null = null,
-  stateAction: SetConstellationStateAction | null = null
+  stateAction: SetConstellationStateAction | null = null,
+  kind: LinkedDeviceKind = "app"
 ): NotGranted | null => {
-  if (!allowed(DEVICE_RPCS, rpc)) return new NotGranted({ what: rpc, needed: null });
+  // Only a permanent link may manage Shares or register to receive pushes after disconnecting.
+  if (
+    !allowed(DEVICE_RPCS, rpc) ||
+    (kind === "web-app" &&
+      (rpc.startsWith("shares.") ||
+        rpc === "devices.registerPush" ||
+        rpc === "devices.registerLiveActivity"))
+  )
+    return new NotGranted({ what: rpc, needed: null });
 
   if (rpc === "constellation.set_state")
     return isDeviceStateAction(stateAction) ? null : new NotGranted({ what: rpc, needed: null });

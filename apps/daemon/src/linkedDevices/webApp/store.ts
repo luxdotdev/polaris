@@ -12,7 +12,11 @@ import {
 } from "@polaris/protocol";
 import { Schema, Struct } from "effect";
 
-const Binding = Schema.Struct({ account: WebAppAccount, id: Schema.String.check(Schema.isUUID()) });
+const Binding = Schema.Struct({
+  account: WebAppAccount,
+  id: Schema.String.check(Schema.isUUID()),
+  gone: Schema.optionalKey(Schema.Literal(true)),
+});
 
 export type Binding = typeof Binding.Type;
 
@@ -35,6 +39,10 @@ const announcement = Schema.decodeUnknownSync(Schema.fromJsonString(WebAppAnnoun
 
 const row = Schema.decodeUnknownSync(Schema.Struct({ json: Schema.String }));
 
+const MAX_PENDING_ARRIVALS = 128;
+
+const REMOVED_RETENTION_MS = 14 * 86_400_000;
+
 const iso = (now: number) => new Date(now).toISOString();
 
 // Keep browser keys out of linked_devices: even an older Daemon must never accept one as a permanent link.
@@ -43,7 +51,37 @@ export const webAppStore = (db: Database) => {
     CREATE TABLE IF NOT EXISTS web_app_removals (id TEXT PRIMARY KEY, prior TEXT NOT NULL, hostId TEXT);
     CREATE TABLE IF NOT EXISTS web_app_devices (id TEXT PRIMARY KEY, noise TEXT NOT NULL, json TEXT NOT NULL, active INTEGER NOT NULL, blocked INTEGER NOT NULL, idle_cutoff INTEGER);
     CREATE INDEX IF NOT EXISTS web_app_keys ON web_app_devices(noise);
+    CREATE TABLE IF NOT EXISTS web_app_tombstones (noise TEXT PRIMARY KEY, blocked INTEGER NOT NULL, idle_cutoff INTEGER) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS web_app_arrival_pushes (issuer TEXT NOT NULL, person TEXT NOT NULL, sent INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS web_app_announcements (id TEXT PRIMARY KEY, device TEXT, json TEXT NOT NULL)`);
+
+  // Migrate existing restrictions before any device history is pruned. A key can have several idle expiries.
+  db.exec(`INSERT INTO web_app_tombstones
+    SELECT noise, max(blocked), max(idle_cutoff) FROM web_app_devices
+    WHERE blocked=1 OR idle_cutoff IS NOT NULL GROUP BY noise
+    ON CONFLICT(noise) DO UPDATE SET blocked=max(blocked,excluded.blocked),
+      idle_cutoff=nullif(max(coalesce(idle_cutoff,0),coalesce(excluded.idle_cutoff,0)),0)`);
+
+  const prune = (now: number) => {
+    db.query(`DELETE FROM web_app_devices WHERE active=0 AND (
+      json_extract(json,'$.unlinkedAt') <= ? OR rowid IN (
+        SELECT rowid FROM web_app_devices WHERE active=0
+        ORDER BY json_extract(json,'$.unlinkedAt') DESC, rowid DESC LIMIT -1 OFFSET ?))`).run(
+      iso(now - REMOVED_RETENTION_MS),
+      WEB_APP_MAX_BROWSERS
+    );
+  };
+
+  const allowArrivalPush = db.transaction((account: WebAppAccount, now: number) => {
+    db.query("DELETE FROM web_app_arrival_pushes WHERE sent <= ?").run(now - 60_000);
+
+    return (
+      db
+        .query(`INSERT INTO web_app_arrival_pushes SELECT ?,?,? WHERE
+      (SELECT count(*) FROM web_app_arrival_pushes WHERE issuer=? AND person=?) < 3`)
+        .run(account.issuer, account.personId, now, account.issuer, account.personId).changes === 1
+    );
+  });
 
   const current = () => {
     const result = db.query("SELECT json FROM web_app_binding WHERE id=1").get();
@@ -51,11 +89,14 @@ export const webAppStore = (db: Database) => {
     return result === null ? null : binding(row(result).json);
   };
 
-  const list = () =>
-    db
+  const list = (now = Date.now()) => {
+    prune(now);
+
+    return db
       .query("SELECT json FROM web_app_devices ORDER BY rowid")
       .all()
       .map((r) => device(row(r).json));
+  };
 
   const active = () =>
     db
@@ -64,7 +105,7 @@ export const webAppStore = (db: Database) => {
       .map((r) => device(row(r).json));
 
   const blocked = (noise: string) =>
-    db.query("SELECT 1 FROM web_app_devices WHERE noise=? AND blocked=1 LIMIT 1").get(noise) !==
+    db.query("SELECT 1 FROM web_app_tombstones WHERE noise=? AND blocked=1 LIMIT 1").get(noise) !==
     null;
 
   const pending = () =>
@@ -72,6 +113,12 @@ export const webAppStore = (db: Database) => {
       .query("SELECT json FROM web_app_announcements ORDER BY rowid")
       .all()
       .map((r) => announcement(row(r).json));
+
+  // Fail closed instead of dropping an unacknowledged arrival or letting the stream grow without bound.
+  const arrivalsFull = () =>
+    db
+      .query("SELECT 1 FROM web_app_announcements WHERE device IS NOT NULL LIMIT 1 OFFSET ?")
+      .get(MAX_PENDING_ARRIVALS - 1) !== null;
 
   const acknowledge = (id: string) =>
     db.query("DELETE FROM web_app_announcements WHERE id=?").run(id).changes !== 0;
@@ -95,7 +142,13 @@ export const webAppStore = (db: Database) => {
       reason === "idle" ? Date.parse(browser.expiresAt ?? "") : null,
       browser.id
     );
-    db.query("DELETE FROM web_app_announcements WHERE device=?").run(browser.id);
+
+    if (reason !== "disable")
+      db.query(`INSERT INTO web_app_tombstones SELECT noise, blocked, idle_cutoff FROM web_app_devices WHERE id=?
+        ON CONFLICT(noise) DO UPDATE SET blocked=excluded.blocked, idle_cutoff=excluded.idle_cutoff`).run(
+        browser.id
+      );
+    prune(now);
 
     return removed;
   };
@@ -129,6 +182,19 @@ export const webAppStore = (db: Database) => {
     db.query("DELETE FROM web_app_removals WHERE id=?").run(id);
   };
 
+  const removeActive = (now: number) => {
+    for (const browser of active())
+      remove(browser, now, Date.parse(browser.expiresAt ?? "") <= now ? "idle" : "disable");
+  };
+
+  const gone = db.transaction((prior: Binding, now: number) => {
+    removeActive(now);
+    const next = Binding.make({ ...prior, gone: true });
+    db.query("UPDATE web_app_binding SET json=? WHERE id=1").run(JSON.stringify(next));
+
+    return next;
+  });
+
   const bind = db.transaction(
     (next: Binding | null, now: number, hostId: string): Removal | null => {
       const prior = current();
@@ -139,9 +205,10 @@ export const webAppStore = (db: Database) => {
         prior.account.personId !== next.account.personId;
 
       if (replace) {
-        for (const browser of active())
-          remove(browser, now, Date.parse(browser.expiresAt ?? "") <= now ? "idle" : "disable");
-        db.exec("DELETE FROM web_app_binding; DELETE FROM web_app_announcements");
+        removeActive(now);
+        db.exec(
+          "DELETE FROM web_app_binding; DELETE FROM web_app_announcements WHERE device IS NULL"
+        );
       }
 
       if (next !== null)
@@ -150,7 +217,7 @@ export const webAppStore = (db: Database) => {
 
       if (!prior) return null;
       // A new capability for the same Account retires only the old secret, never its listing.
-      const pending = { prior, hostId: replace ? hostId : null };
+      const pending = { prior, hostId: replace && !prior.gone ? hostId : null };
       db.query("INSERT INTO web_app_removals VALUES(?,?,?)").run(
         prior.id,
         JSON.stringify(prior),
@@ -205,7 +272,7 @@ export const webAppStore = (db: Database) => {
 
       // An idle key may return only after a new passkey ceremony, even across a rebind.
       const stale = db
-        .query("SELECT 1 FROM web_app_devices WHERE noise=? AND idle_cutoff >= ? LIMIT 1")
+        .query("SELECT 1 FROM web_app_tombstones WHERE noise=? AND idle_cutoff >= ? LIMIT 1")
         .get(noiseKey, claims.auth_time * 1000);
 
       if (stale !== null) return new WebAppStatementRejected({ reason: "passkey-stale" });
@@ -213,7 +280,7 @@ export const webAppStore = (db: Database) => {
       if (prior !== undefined && prior.relayAddress !== relayAddress)
         return new WebAppStatementRejected({ reason: "address" });
 
-      if (prior === undefined && browsers.length >= WEB_APP_MAX_BROWSERS)
+      if (prior === undefined && (browsers.length >= WEB_APP_MAX_BROWSERS || arrivalsFull()))
         return new WebAppStatementRejected({ reason: "browser-limit" });
 
       const browser = new LinkedDevice({
@@ -254,6 +321,8 @@ export const webAppStore = (db: Database) => {
   return {
     current,
     bind,
+    gone,
+    allowArrivalPush,
     removals,
     unlisted,
     forgotten,
