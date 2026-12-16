@@ -9,7 +9,9 @@ import { createWebAuth } from "./webAuth.ts";
 // A cached statement must not outlive logout, even in a second tab or after signing back in.
 type ColdChange = "offline-logout" | "lapse" | "revoke" | "switch-account";
 
-type Act = "open" | "sign-out" | "request" | ColdChange;
+type Transient = "offline-focus" | "unavailable-broadcast";
+
+type Act = "open" | "sign-out" | "request" | ColdChange | Transient;
 
 // A restored tab can retain both stores but has no listener to receive the change.
 const reopen = async (change: ColdChange) => {
@@ -95,8 +97,10 @@ const reopen = async (change: ColdChange) => {
 
 const make = () => {
   const devices = deviceStore(new IDBFactory());
-  const listeners = new Set<(generation?: string) => void>();
+  const listeners = new Map<(generation?: string) => void, (failure: Transient) => void>();
   let generation = 0;
+  let logouts = 0;
+  let lostDraft = false;
   let staleOnReopen = false;
   let issuedAfterLogout = false;
   let wrongKey = false;
@@ -113,6 +117,7 @@ const make = () => {
   const auth = createWebAuth(() => {
     const sessionStorage = new RendererStorage();
     sessionStores.add(sessionStorage);
+    let transient: Transient | undefined;
 
     return {
       storage: { localStorage, sessionStorage },
@@ -128,6 +133,15 @@ const make = () => {
         return result;
       },
       request: async (path, body) => {
+        if (path === "session" && transient) {
+          const failure = transient;
+          transient = undefined;
+
+          if (failure === "offline-focus") throw new Error("Offline");
+
+          return new Response(null, { status: 503 });
+        }
+
         const headers = { "x-polaris-session": String(generation) };
 
         if (path === "session") return new Response(null, { status: 204, headers });
@@ -156,15 +170,20 @@ const make = () => {
           { headers }
         );
       },
-      listen: (listener) => {
-        localStorage.set("feedback", String(generation));
+      listen: (listener, refresh) => {
+        if (!listeners.size) localStorage.set("feedback", String(generation));
         sessionStorage.set("navigation", String(generation));
-        listeners.add(listener);
+        listeners.set(listener, (failure) => {
+          transient = failure;
+
+          if (failure === "offline-focus") refresh();
+          else listener(String(generation));
+        });
 
         return () => listeners.delete(listener);
       },
       broadcast: (scope) => {
-        for (const listener of listeners) listener(scope);
+        for (const listener of listeners.keys()) listener(scope);
       },
     };
   });
@@ -172,6 +191,7 @@ const make = () => {
   const observe = () => ({
     owners: tabs.filter((tab) => tab.generation === generation).length,
     issuedAfterLogout,
+    lostDraft,
     wrongKey,
     staleStorage:
       staleOnReopen ||
@@ -202,7 +222,26 @@ const make = () => {
     });
   };
 
+  const checkWaitingTab = async (failure: Transient) => {
+    // The first listener holds the Relay lock. Only the second tab gets this event.
+    const [, check] = listeners.values();
+    const draft = localStorage.get("feedback");
+
+    if (!check || draft === undefined || auth.logout.pending()) return;
+    const before = logouts;
+    check(failure);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    if (before === logouts && localStorage.get("feedback") !== draft) lostDraft = true;
+  };
+
   const act = async (action: Act) => {
+    if (action === "offline-focus" || action === "unavailable-broadcast") {
+      await checkWaitingTab(action);
+
+      return observe();
+    }
+
     if (
       action === "offline-logout" ||
       action === "lapse" ||
@@ -217,6 +256,7 @@ const make = () => {
     if (action === "open") await openTab();
 
     if (action === "sign-out") {
+      logouts++;
       await auth.signOut();
     }
 
@@ -255,6 +295,8 @@ export default test<Act, undefined, { browser: typeof browser }>({
     choice<Act>("open", 3),
     choice<Act>("sign-out", 2),
     choice<Act>("request", 1),
+    choice<Act>("offline-focus", 2),
+    choice<Act>("unavailable-broadcast", 2),
     choice<Act>("offline-logout", 1),
     choice<Act>("lapse", 1),
     choice<Act>("revoke", 1),
@@ -269,6 +311,11 @@ export default test<Act, undefined, { browser: typeof browser }>({
       !w.snapshots.browser.issuedAfterLogout,
       "no-stale-statement",
       "Closed tab returned a statement"
+    );
+    assert(
+      !w.snapshots.browser.lostDraft,
+      "unknown-keeps-storage",
+      "A transient check cleared another tab's draft"
     );
     assert(!w.snapshots.browser.wrongKey, "no-key-reuse", "Sign-out retained the Noise key");
     assert(!w.snapshots.browser.staleStorage, "no-stale-storage", "A tab retained renderer data");
