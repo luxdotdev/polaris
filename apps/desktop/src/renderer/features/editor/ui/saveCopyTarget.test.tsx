@@ -50,6 +50,11 @@ afterEach(() => {
   closeLogTab("pi", WORKSPACE, logTabId(SCOPE));
   resetSaveCopy();
   cleanup();
+  // The Editor EditorPane started here would serve later files; pagehide drops its bindings.
+  globalThis.dispatchEvent(new Event("pagehide"));
+  stopEditor();
+  resetBuffers();
+  configureEditor(null);
 });
 
 test("⇧⌘S and the palette save the shown file, never one hidden under a log", async () => {
