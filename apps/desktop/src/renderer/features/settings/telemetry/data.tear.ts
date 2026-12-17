@@ -183,7 +183,7 @@ const shownIdsOf = () => {
   const row = telemetryRow("mac");
 
   if (row?.kind !== "ready") return null;
-  const hex = row.ids[0]?.installationId;
+  const hex = row.ids?.[0]?.installationId;
 
   return hex === undefined ? null : Number.parseInt(hex, 16);
 };

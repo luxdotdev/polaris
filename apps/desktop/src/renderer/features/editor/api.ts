@@ -44,6 +44,12 @@ export const takeOpens = (open: (request: OpenFileRequest) => void) => {
   for (const request of waiting.splice(0)) open(request);
 };
 
+/** Tests: the Editor stopped, so opens wait for the next one to start. */
+export const releaseOpens = () => {
+  opener = null;
+  waiting.length = 0;
+};
+
 let finder: (query: string) => void = () => undefined;
 
 /** `:e <path>` and the like open the ⌘P finder through this; the finder feature sets it. */

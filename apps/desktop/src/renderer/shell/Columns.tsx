@@ -14,6 +14,8 @@ import { PaneTerminal } from "../features/terminal/index.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "./hooks.ts";
 import { OutputLane } from "./OutputLane.tsx";
+import { hasClientCapability } from "../features/bridge.ts";
+import { InDesktopApp } from "../features/desktop-only/InDesktopApp.tsx";
 
 /** One panel spanning Intent and Output, ending 8px above the window's foot. */
 const Pane = ({ children }: { readonly children: React.ReactNode }) => (
@@ -117,7 +119,14 @@ const NewSchedulePane = ({ hostKey, workspaceId }: PaneAt) => {
 
   return (
     <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>
-      <slots.NewSchedule hostKey={hostKey} workspaceId={workspaceId} onCancel={closeNewSession} />
+      {/* Schedules are Desktop App only (ENG-1705); a stale route says so. */}
+      {hasClientCapability("localHostRpcs") ? (
+        <slots.NewSchedule hostKey={hostKey} workspaceId={workspaceId} onCancel={closeNewSession} />
+      ) : (
+        <div className="grid min-h-0 flex-1 place-items-center">
+          <InDesktopApp surface="Schedules" />
+        </div>
+      )}
     </WorkspacePane>
   );
 };

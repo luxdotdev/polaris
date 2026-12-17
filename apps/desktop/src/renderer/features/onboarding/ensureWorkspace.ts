@@ -7,6 +7,7 @@ import type { WorkspaceId, WorkspaceOrigin } from "@polaris/protocol";
 import type { PolarisApi } from "../../../shared/api.ts";
 import { Commands, newCommandId } from "../../commands.ts";
 import { shownWorkspaces } from "../../routes/topBar.ts";
+import { mayDispatch, WEB_APP_REFUSAL } from "../session/deviceGrants.ts";
 import type { AppState, AppStore } from "../../store/store.ts";
 import { workspaceAt } from "./model.ts";
 
@@ -103,6 +104,7 @@ export const createShowFolder = ({ api, store, timeoutMs = 10_000 }: EnsureInput
         ? register
         : Commands.SetWorkspaceHidden({ workspaceId: existing.id, hidden: false });
 
+    if (!mayDispatch(command)) return failed(WEB_APP_REFUSAL);
     const sent = await api.request("dispatch", { hostKey, commandId: newCommandId(), command });
 
     if (!sent.ok) return failed(sent.error.message);

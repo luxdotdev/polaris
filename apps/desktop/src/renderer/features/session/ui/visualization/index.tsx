@@ -14,6 +14,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { hasClientCapability } from "../../../bridge.ts";
 import { formatElapsed } from "../../model/format.ts";
 import type { VisualizationView } from "../../model/polarisTools/index.ts";
 import { useElapsed } from "../../hooks.ts";
@@ -160,6 +161,36 @@ const Stopped = () => (
   </div>
 );
 
+/** The Web App's CSP leaves a `srcdoc` frame inert (ADR 0149): say where it draws instead. */
+const InDesktopApp = () => (
+  <div className="flex gap-2.5 px-3 py-3" data-testid="visualization-unavailable">
+    <BarsGlyph className="text-text-subtle mt-px" />
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-text-default text-[14px] leading-[18px] font-medium">
+        Visualizations are in the Desktop App
+      </span>
+      <span className="text-text-subtle text-[13px] leading-[18px]">
+        The Web App can't draw them yet. Open this agent session in the Desktop App to see it.
+      </span>
+    </div>
+  </div>
+);
+
+const UnavailableCard = ({ view }: { readonly view: Shown }) => (
+  <div
+    className={CARD}
+    data-testid="visualization"
+    data-phase="unavailable"
+    data-visualization={view.id}
+  >
+    <TitleLine>
+      <BarsGlyph className="text-text-subtle" />
+      <Title text={view.title} />
+    </TitleLine>
+    <InDesktopApp />
+  </div>
+);
+
 const RevisedLine = ({
   title,
   onOpen,
@@ -294,4 +325,12 @@ export const Visualization = ({
 }: {
   readonly view: VisualizationView;
   readonly hue: Hue;
-}) => (view.phase === "drawing" ? <Drawing view={view} hue={hue} /> : <ShownCard view={view} />);
+}) => {
+  if (view.phase === "drawing") return <Drawing view={view} hue={hue} />;
+
+  return hasClientCapability("visualizationFrames") ? (
+    <ShownCard view={view} />
+  ) : (
+    <UnavailableCard view={view} />
+  );
+};

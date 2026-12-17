@@ -40,7 +40,13 @@ import {
 import { editorStore, tabsOf } from "./store.ts";
 import { unreadableToast } from "../model/notices.ts";
 import type { AgentEdit } from "../model/agent.ts";
-import { loadLazyExtensions, type OpenFileRequest, openFile, takeOpens } from "../api.ts";
+import {
+  loadLazyExtensions,
+  type OpenFileRequest,
+  openFile,
+  releaseOpens,
+  takeOpens,
+} from "../api.ts";
 
 export { openFile, type OpenFileRequest };
 
@@ -398,4 +404,12 @@ export const startEditor = (config: EditorConfig) => {
 
   takeOpens(openFileNow);
   loadLazyExtensions();
+};
+
+/** Tests: undoes `startEditor`'s persistence and opens; `configureEditor(null)` forgets the rest. */
+export const stopEditor = () => {
+  unpersist?.();
+  unpersist = null;
+  releaseOpens();
+  editorStore.setState({ tabs: {} });
 };

@@ -8,6 +8,7 @@ import { Button, ChevronDownIcon, CloseIcon, cn, IconButton, Kbd } from "@polari
 import { type PointerEvent, type ReactNode, useEffect, useRef } from "react";
 import { shortcutLabel } from "../../../../shared/chord.ts";
 import { TERMINAL_TOGGLE } from "../../../../shared/keymap.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
 import {
@@ -277,11 +278,26 @@ export const TerminalDock = ({
   children,
   tuckable = false,
 }: TerminalDockProps) => {
+  const enabled = hasClientCapability("terminal");
+
   const { dock, shown, toggle, count, drawerProps } = useTerminalDock(
     hostKey,
     workspaceId,
     tuckable
   );
+
+  if (!enabled) {
+    return (
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        data-host-key={hostKey}
+        data-workspace-id={workspaceId}
+        data-testid="terminal-dock"
+      >
+        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      </div>
+    );
+  }
 
   return (
     <div

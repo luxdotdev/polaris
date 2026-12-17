@@ -57,6 +57,15 @@ export interface LinkOfferView {
   readonly shareTo: ReadonlyArray<string>;
 }
 
+const OnHostFeed = { hostKey: HostKey };
+
+export const LinkedDevicesFeeds = {
+  /** The Linked Devices with their presence, then again on every change (`devices.watch`). */
+  "devices.watch": Schema.Struct(OnHostFeed),
+  /** Web App announcements not yet acknowledged, then on every change (`webAppAccess.watchAnnouncements`). */
+  "webAppAccess.announcements": Schema.Struct(OnHostFeed),
+} as const;
+
 /** This app as a relay device: public keys only. */
 export interface ThisDeviceView {
   readonly relayAddress: string;

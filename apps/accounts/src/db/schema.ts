@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   index,
   integer,
   pgTable,
+  primaryKey,
+  uuid,
   text,
   timestamp,
   uniqueIndex,
@@ -25,6 +28,7 @@ export const user = pgTable(
     githubId: text("github_id").notNull(),
     primaryEmail: text("primary_email").notNull(),
     commitEmail: text("commit_email"),
+    hasBoundHost: boolean("has_bound_host").notNull().default(false),
   },
   (t) => [
     uniqueIndex("user_login_lower_idx").on(sql`lower(${t.login})`),
@@ -42,6 +46,8 @@ export const session = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
+    clientKind: text("client_kind"),
+    deviceName: text("device_name"),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -170,4 +176,150 @@ export const shareDevice = pgTable(
     uniqueIndex("share_device_key_idx").on(t.inviteId, t.noiseKey),
     index("share_device_session_idx").on(t.sessionId),
   ]
+);
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+
+const owner = () =>
+  text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" });
+
+const signInId = () =>
+  text("session_id")
+    .notNull()
+    .references(() => session.id, { onDelete: "cascade" });
+
+export const webHost = pgTable(
+  "web_host",
+  {
+    hostId: text("host_id").notNull(),
+    userId: owner(),
+    name: text("name").notNull(),
+    relayUrl: text("relay_url").notNull(),
+    relayAddress: text("relay_address").notNull(),
+    noiseKey: text("noise_key").notNull(),
+    protocolVersion: integer("protocol_version").notNull(),
+    daemonVersion: text("daemon_version").notNull(),
+    boundAt: at("bound_at")
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    registeredAt: at("registered_at").notNull().defaultNow(),
+    lastSeenAt: at("last_seen_at"),
+    capabilityHash: text("capability_hash").notNull().unique(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.hostId] })]
+);
+
+export const webPasskey = pgTable(
+  "web_passkey",
+  {
+    id: text("id").primaryKey(),
+    userId: owner(),
+    name: text("name").notNull(),
+    recovery: boolean("recovery").notNull().default(false),
+    credentialId: text("credential_id").notNull().unique(),
+    publicKey: text("public_key").notNull(),
+    lastUsedAt: at("last_used_at"),
+    counter: bigint("counter", { mode: "number" }).notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("web_passkey_user_idx").on(t.userId)]
+);
+
+// Keep starts until expiry even after sign-out or consumption: the limit belongs to the Account.
+export const webRecovery = pgTable(
+  "web_recovery",
+  {
+    challenge: text("challenge").primaryKey(),
+    userId: owner(),
+    sessionId: text("session_id").references(() => session.id, { onDelete: "set null" }),
+    codeHash: text("code_hash").notNull(),
+    issuedAt: at("issued_at")
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    expiresAt: at("expires_at").notNull(),
+    approvedBy: text("approved_by"),
+  },
+  (t) => [
+    uniqueIndex("web_recovery_code_idx").on(t.userId, t.codeHash),
+    index("web_recovery_expiry_idx").on(t.expiresAt),
+  ]
+);
+
+export const webBrowser = pgTable(
+  "web_browser",
+  {
+    id: text("id").primaryKey(),
+    userId: owner(),
+    sessionId: signInId(),
+    passkeyId: text("passkey_id"),
+    noiseKey: text("noise_key").notNull(),
+    relayAddress: text("relay_address").notNull(),
+    deviceName: text("device_name").notNull(),
+    authTime: integer("auth_time").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    lastStatementAt: at("last_statement_at").notNull().defaultNow(),
+    revokedAt: at("revoked_at"),
+  },
+  (t) => [
+    uniqueIndex("web_browser_key_idx").on(t.userId, t.noiseKey),
+    index("web_browser_session_idx").on(t.sessionId),
+  ]
+);
+
+export const webChallenge = pgTable(
+  "web_challenge",
+  {
+    id: text("id").primaryKey(),
+    sessionId: signInId(),
+    purpose: text("purpose").notNull(),
+    challenge: text("challenge").notNull(),
+    passkeyId: text("passkey_id"),
+    expiresAt: at("expires_at").notNull(),
+    continuation: text("continuation"),
+    target: text("target"),
+  },
+  (t) => [
+    index("web_challenge_session_idx").on(t.sessionId),
+    index("web_challenge_expiry_idx").on(t.expiresAt),
+  ]
+);
+
+/** Grants are keyed by digest. Rotation changes the digest, not the family. */
+export const webGrant = pgTable(
+  "web_grant",
+  {
+    hash: text("hash").primaryKey(),
+    kind: text("kind").notNull(),
+    sessionId: signInId(),
+    expiresAt: at("expires_at").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    state: text("state").notNull(),
+    challenge: text("challenge").notNull(),
+    scope: text("scope").notNull(),
+    familyId: uuid("family_id").notNull().defaultRandom().unique(),
+    replay: text("replay"),
+    previousHash: text("previous_hash"),
+    nonce: text("nonce"),
+    passkeyId: text("passkey_id").references(() => webPasskey.id, { onDelete: "cascade" }),
+    authTime: integer("auth_time").notNull(),
+  },
+  (t) => [
+    index("web_grant_session_idx").on(t.sessionId),
+    index("web_grant_expiry_idx").on(t.expiresAt),
+  ]
+);
+
+/** Retain spent digests until the family ends; only the latest successor may be retried. */
+export const webSpentRefresh = pgTable(
+  "web_spent_refresh",
+  {
+    hash: text("hash").primaryKey(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => webGrant.familyId, { onDelete: "cascade" }),
+    retryUntil: at("retry_until").notNull(),
+  },
+  (t) => [index("web_spent_refresh_family_idx").on(t.familyId)]
 );

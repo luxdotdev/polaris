@@ -9,6 +9,7 @@ COPY package.json bun.lock ./
 COPY patches patches
 COPY --parents apps/*/package.json packages/*/package.json extensions/*/package.json tooling/package.json ./
 RUN bun install --frozen-lockfile --ignore-scripts --filter @polaris/accounts
+COPY packages/protocol/src packages/protocol/src
 COPY apps/accounts apps/accounts
 RUN bun build apps/accounts/src/main.ts --target bun --outfile /out/server.js
 

@@ -129,6 +129,14 @@ export const AccountRemoteAgent = Schema.Struct({
 
 export type AccountRemoteAgent = typeof AccountRemoteAgent.Type;
 
+/** What `POST /v1/hosts` answers: the Host's id and the capability it long-polls with (ENG-1704). */
+export const BoundWebAppHost = Schema.Struct({
+  hostId: Schema.String,
+  hostCapability: Schema.String,
+});
+
+export type BoundWebAppHost = typeof BoundWebAppHost.Type;
+
 /** Better Auth's device authorization start. */
 export const DeviceCodeBody = Schema.Struct({
   device_code: Schema.String,

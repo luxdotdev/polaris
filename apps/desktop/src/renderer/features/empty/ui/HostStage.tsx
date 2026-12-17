@@ -31,10 +31,22 @@ import { Stage } from "./Stage.tsx";
 import { LocalMacOnboarding } from "../../computer-use/index.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { clientPlatform } from "../../../../shared/platform.ts";
+import { hasClientCapability } from "../../bridge.ts";
+import { mayDispatchKind } from "../../session/deviceGrants.ts";
 
 /** Opens the ⌘O dialog on this Host: the folder is browsed on the Host's own Daemon. */
 const AddWorkspaceRow = ({ host, card }: { readonly host: HostView; readonly card: SetupView }) => {
   const { openFolder } = useShellActions();
+
+  // A Linked Device can't register a folder (ENG-1705): the Desktop App adds it.
+  if (!mayDispatchKind("RegisterWorkspace"))
+    return (
+      <SetupRow
+        icon={<PixelFolderIcon size={20} />}
+        title="Add a workspace"
+        caption={`Add a repository on ${host.label} from the Desktop App`}
+      />
+    );
 
   return (
     <SetupRow
@@ -69,7 +81,9 @@ const ConnectHostRow = ({ hostCount }: { readonly hostCount: number }) => {
       icon={<PixelServerIcon size={20} />}
       title="Connect a host"
       caption={caption}
-      action={<Button onClick={browse}>Browse hosts</Button>}
+      action={
+        hasClientCapability("machines") ? <Button onClick={browse}>Browse hosts</Button> : undefined
+      }
     />
   );
 };
@@ -90,14 +104,22 @@ const ReadyCaption = ({ host }: { readonly host: HostView }) => <>{useReadyLine(
 /** Not locked on a workspace: with none, New session registers the Host's home (onboarding). */
 const StartRow = ({ host, card }: { readonly host: HostView; readonly card: SetupView }) =>
   SetupView.$match(card, {
-    Live: ({ starting }) => (
-      <SetupRow
-        icon={<PixelSparkleIcon size={20} />}
-        title="Start a session"
-        caption={<ReadyCaption host={host} />}
-        action={<StartButton starting={starting} />}
-      />
-    ),
+    Live: ({ starting }) =>
+      !mayDispatchKind("RegisterWorkspace") ? (
+        <SetupRow
+          icon={<PixelSparkleIcon size={20} />}
+          title="Start a session"
+          caption={<ReadyCaption host={host} />}
+          locked="Needs a workspace"
+        />
+      ) : (
+        <SetupRow
+          icon={<PixelSparkleIcon size={20} />}
+          title="Start a session"
+          caption={<ReadyCaption host={host} />}
+          action={<StartButton starting={starting} />}
+        />
+      ),
     Locked: () => (
       <SetupRow
         icon={<PixelSparkleIcon size={20} />}
@@ -130,13 +152,15 @@ const NoHostStage = () => {
           title="Add a host"
           caption={firstHostCaption(windows, sshHosts)}
           action={
-            <Button
-              variant="primary"
-              onClick={() => openSettings("hosts", { adding: true })}
-              data-testid="add-first-host"
-            >
-              Add host
-            </Button>
+            hasClientCapability("machines") ? (
+              <Button
+                variant="primary"
+                onClick={() => openSettings("hosts", { adding: true })}
+                data-testid="add-first-host"
+              >
+                Add host
+              </Button>
+            ) : undefined
           }
         />
         <SetupRow

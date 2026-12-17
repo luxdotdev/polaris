@@ -3,6 +3,7 @@
  * header with the Round stepper, the exit condition's chip and last reading, the stop and
  * earlier-Round lines, and the well and return line its rows draw.
  */
+import { hasClientCapability } from "../../bridge.ts";
 import {
   Button,
   cn,
@@ -377,7 +378,13 @@ export const LoopRowView = ({
 }) => {
   const lead = useActsAsLead();
   const { loop: view, task } = row;
-  const lines = loopLinesOf({ view, lead, actions, confirm: on.endConfirm });
+
+  const lines = loopLinesOf({
+    view,
+    lead,
+    actions: actions && hasClientCapability("localHostRpcs"),
+    confirm: on.endConfirm,
+  });
 
   const act = (action: LoopAction) =>
     action === "end" ? on.onConfirmEnd(stopOf(view)) : on.onLoop(view.taskId, action);

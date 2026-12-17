@@ -51,6 +51,7 @@ export const rowDetail = (item: MissionItem): string => {
       return "";
     case "action":
     case "dead-end":
+    case "desktop-only":
       return "";
   }
 };
@@ -74,6 +75,8 @@ export const rowMeta = (item: MissionItem, now: number): string => {
     case "action":
     case "dead-end":
       return "";
+    case "desktop-only":
+      return "Desktop App only";
   }
 };
 

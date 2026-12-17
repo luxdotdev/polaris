@@ -6,6 +6,7 @@ import { Button, EmptyState, PixelAlertIcon, PlugIcon } from "@polaris/ui";
 import type { AwayState } from "@polaris/view-state";
 import { Match } from "effect";
 import type { IpcError } from "../../../../shared/api.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 const awayHeading = (connection: AwayState, host: string) =>
   Match.value(connection).pipe(
@@ -61,9 +62,11 @@ export const HostAwayPanel = ({
         fact={awayPanelFact(connection, host, workspace)}
       />
       <div className="flex items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={onHostsSettings}>
-          Hosts settings
-        </Button>
+        {hasClientCapability("machines") ? (
+          <Button size="sm" variant="ghost" onClick={onHostsSettings}>
+            Hosts settings
+          </Button>
+        ) : null}
         <Button size="sm" onClick={onReconnect}>
           Reconnect
         </Button>
@@ -94,9 +97,11 @@ export const HostAwayBanner = ({
         {awayHeading(connection, host)}
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={onHostsSettings}>
-          Hosts settings
-        </Button>
+        {hasClientCapability("machines") ? (
+          <Button size="sm" variant="ghost" onClick={onHostsSettings}>
+            Hosts settings
+          </Button>
+        ) : null}
         <Button size="sm" onClick={onReconnect}>
           Reconnect
         </Button>

@@ -64,7 +64,7 @@ import { ResourceRequestInputs } from "./resourcesContract.ts";
 import { RemoteAccessRequestInputs } from "./remoteAccessContract.ts";
 import { SupportRequestInputs } from "./supportContract.ts";
 import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
-import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
+import { LinkedDevicesRequestInputs, LinkedDevicesFeeds } from "./linkedDevicesContract.ts";
 import { MemoryRequestInputs } from "./memoryContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
 import { TelemetryRequestInputs } from "./telemetryContract.ts";
@@ -764,8 +764,7 @@ export const SubscriptionInputs = {
   "plan-limits": onHost({}),
   /** The Host's CPU, load, memory and disk: `History`, then a sample per interval (`host.stats`). */
   "host.stats": onHost({}),
-  /** The Linked Devices with their presence, then again on every change (`devices.watch`). */
-  "devices.watch": onHost({}),
+  ...LinkedDevicesFeeds,
   /** This Desktop App's user access on a Host, its enrolled apps and requests (`userAccess.watch`). */
   "userAccess.watch": onHost({}),
   /** A Risk Summary as it fills in (`review.watchRiskSummary`): the whole summary on each change. */

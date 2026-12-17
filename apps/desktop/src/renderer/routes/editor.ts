@@ -10,6 +10,7 @@ import { createStore } from "zustand/vanilla";
 import type { AppState } from "../store/store.ts";
 import type { ShellActions } from "./navigation.ts";
 import { shownWorkspaces, hiddenWorkspaces } from "./topBar.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 
 export interface EditorLocation {
   readonly hostKey: string;
@@ -197,6 +198,8 @@ export interface OpenInEditorContext {
 
 /** Opens `location` in Edit; false when its Host has no Workspace or the location is invalid. */
 export const openInEditor = (context: OpenInEditorContext, location: EditorLocation): boolean => {
+  if (!hasClientCapability("editor")) return false;
+
   const request = editorRequest(context.app, location, context.selected);
 
   if (request === null) return false;

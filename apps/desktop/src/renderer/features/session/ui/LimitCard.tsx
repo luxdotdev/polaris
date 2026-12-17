@@ -10,7 +10,8 @@ import { usageLimitLine } from "../../../shell/copy.ts";
 export interface UsageLimit {
   readonly resetsAt: string | null;
   readonly resumeAtReset: boolean;
-  readonly onSetResumeAtReset: (on: boolean) => void;
+  /** Null where this Client can't change it (a Linked Device, ENG-1705): no switch. */
+  readonly onSetResumeAtReset: ((on: boolean) => void) | null;
 }
 
 interface LimitCardProps {
@@ -53,18 +54,20 @@ export const LimitCard = ({ harness, number, limit, onContinue }: LimitCardProps
           Continue
         </Button>
         <span className="flex-1" />
-        <label
-          htmlFor={id}
-          className="text-caption text-text-default flex items-center gap-2 data-[waiting]:opacity-(--opacity-dimmed)"
-          data-waiting={waiting ? "" : undefined}
-        >
-          Resume at reset
-          <Switch
-            id={id}
-            checked={limit.resumeAtReset}
-            onCheckedChange={limit.onSetResumeAtReset}
-          />
-        </label>
+        {limit.onSetResumeAtReset === null ? null : (
+          <label
+            htmlFor={id}
+            className="text-caption text-text-default flex items-center gap-2 data-[waiting]:opacity-(--opacity-dimmed)"
+            data-waiting={waiting ? "" : undefined}
+          >
+            Resume at reset
+            <Switch
+              id={id}
+              checked={limit.resumeAtReset}
+              onCheckedChange={limit.onSetResumeAtReset}
+            />
+          </label>
+        )}
       </div>
       {waiting ? (
         <p className="text-caption text-text-subtle">Waiting for a reset time before resuming.</p>

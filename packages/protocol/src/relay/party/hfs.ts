@@ -147,7 +147,7 @@ export class HfsInitiator {
   private decapsulationKey: Uint8Array | null = null;
 
   constructor(
-    private readonly local: NoiseKeyPair,
+    private readonly local: NoiseKeyPair | Pick<NoiseKeyPair, "publicKey">,
     private readonly remoteStatic: Uint8Array,
     prologue: Uint8Array,
     private readonly fixed?: FixedInitiatorRandomness,
@@ -158,22 +158,29 @@ export class HfsInitiator {
   }
 
   /** Throws on a payload too long for one Noise message; the handshake is then wiped and over. */
-  init(payload: Uint8Array = new Uint8Array(0)): Uint8Array {
+  init(payload: Uint8Array = new Uint8Array(0), ss?: Uint8Array): Uint8Array {
     try {
-      return this.write(payload);
+      return this.write(payload, ss);
     } catch (error) {
       this.dispose();
       throw error;
     }
   }
 
-  private write(payload: Uint8Array): Uint8Array {
+  // A non-extractable static key supplies only its DH result. The ephemeral pair stays local.
+  private mixStatic(peer: Uint8Array, shared: Uint8Array | undefined): void {
+    if (shared !== undefined) mix(this.state, shared);
+    else if ("secretKey" in this.local) mixDh(this.state, peer, this.local);
+    else throw new Error("missing static DH result");
+  }
+
+  private write(payload: Uint8Array, ss?: Uint8Array): Uint8Array {
     const { state } = this;
     state.mixHash(this.ephemeral.publicKey);
     mixDh(state, this.remoteStatic, this.ephemeral);
     const encapsulationKey = state.encryptAndHash(this.generate());
     const staticKey = state.encryptAndHash(this.local.publicKey);
-    mixDh(state, this.remoteStatic, this.local);
+    this.mixStatic(this.remoteStatic, ss);
 
     return concat([
       this.ephemeral.publicKey,
@@ -197,26 +204,52 @@ export class HfsInitiator {
     }
   }
 
-  /**
-   * Throws when the reply does not authenticate. Either way the ML-KEM key, the ephemeral
-   * key and the chaining key are wiped: a handshake gets one reply.
-   */
-  finish(reply: Uint8Array): HfsResult {
+  /** Read e, ee and ekem1 before either static key implementation can see the peer's e. */
+  private readKem(reply: Uint8Array): Uint8Array {
     const { state, decapsulationKey } = this;
 
     if (decapsulationKey === null) throw new Error("the handshake is over or was never started");
+    const remoteEphemeral = reply.slice(0, DH_BYTES);
+    state.mixHash(remoteEphemeral);
+    mixDh(state, remoteEphemeral, this.ephemeral);
+    const ciphertext = state.decryptAndHash(reply.subarray(DH_BYTES, CT_END));
+    mix(state, this.kem.decapsulate(ciphertext, decapsulationKey));
+
+    return remoteEphemeral;
+  }
+
+  private complete(reply: Uint8Array, remoteEphemeral: Uint8Array, se?: Uint8Array): HfsResult {
+    this.mixStatic(remoteEphemeral, se);
+    this.state.decryptAndHash(reply.subarray(CT_END));
+
+    return finish(this.state, this.remoteStatic);
+  }
+
+  /** Success or failure wipes the keys: a handshake gets one reply. */
+  finish(reply: Uint8Array): HfsResult {
+    try {
+      return this.complete(reply, this.readKem(reply));
+    } finally {
+      this.dispose();
+    }
+  }
+
+  async finishWithDh(
+    reply: Uint8Array,
+    derive: (peer: Uint8Array) => Promise<Uint8Array>
+  ): Promise<HfsResult> {
+    let se: Uint8Array | undefined;
 
     try {
-      const remoteEphemeral = reply.slice(0, DH_BYTES);
-      state.mixHash(remoteEphemeral);
-      mixDh(state, remoteEphemeral, this.ephemeral);
-      const ciphertext = state.decryptAndHash(reply.subarray(DH_BYTES, CT_END));
-      mix(state, this.kem.decapsulate(ciphertext, decapsulationKey));
-      mixDh(state, remoteEphemeral, this.local);
-      state.decryptAndHash(reply.subarray(CT_END));
+      const remoteEphemeral = this.readKem(reply);
+      se = await derive(remoteEphemeral);
 
-      return finish(state, this.remoteStatic);
+      // The connection may have closed while the platform was deriving se.
+      if (this.decapsulationKey === null) throw new Error("the handshake is over");
+
+      return this.complete(reply, remoteEphemeral, se);
     } finally {
+      se?.fill(0);
       this.dispose();
     }
   }

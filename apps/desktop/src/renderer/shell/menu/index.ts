@@ -15,7 +15,7 @@ import {
 import { createElement } from "react";
 import { acceleratorLabel, currentKeyPlatform } from "../../../shared/chord.ts";
 import { chordOf, type CommandId, EDIT_CHORDS } from "../../../shared/keymap.ts";
-import { polaris } from "../../features/bridge.ts";
+import { hasClientCapability, polaris } from "../../features/bridge.ts";
 import { writeClipboard } from "../../features/clipboard.ts";
 import { LOCAL_HOST } from "../../routes/topBar.ts";
 import { hostKindOf } from "../../store/hostKinds.ts";
@@ -61,7 +61,7 @@ const revealable = (hostKey: string) => {
 
 /** Reveal in Finder (Show in Explorer), for local and WSL Workspaces; an ssh Host's path has none. */
 export const revealInFinderEntry = (hostKey: string, path: string): MenuAction | null =>
-  revealable(hostKey)
+  hasClientCapability("fileDialogs") && revealable(hostKey)
     ? {
         kind: "item",
         label: clientCopy().reveal,

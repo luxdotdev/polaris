@@ -46,7 +46,11 @@ export const listAgents = async (db: Database, userId: string): Promise<Array<Re
 };
 
 /** Removes the person's consent to each of `clientIds` and every token those clients hold for them. */
-export const removeAgents = (db: Database, userId: string, clientIds: ReadonlyArray<string>) =>
+export const removeAgents = (
+  db: Pick<Database, "transaction">,
+  userId: string,
+  clientIds: ReadonlyArray<string>
+) =>
   clientIds.length === 0
     ? Promise.resolve()
     : db.transaction(async (tx) => {
@@ -80,7 +84,11 @@ export const revokeAgent = async (db: Database, userId: string, agentId: string)
 };
 
 /** The clients that hold refresh tokens issued in one of `sessionIds`. */
-const clientsOfSessions = async (db: Database, userId: string, sessionIds: Array<string>) => {
+const clientsOfSessions = async (
+  db: Pick<Database, "selectDistinct">,
+  userId: string,
+  sessionIds: Array<string>
+) => {
   if (sessionIds.length === 0) return [];
 
   const rows = await db
@@ -92,6 +100,13 @@ const clientsOfSessions = async (db: Database, userId: string, sessionIds: Array
 
   return rows.map((row) => row.clientId);
 };
+
+/** Also used in the transaction that ends browser sign-ins during passkey recovery. */
+export const removeSessionAgents = async (
+  db: Pick<Database, "selectDistinct" | "transaction">,
+  userId: string,
+  sessionIds: string[]
+) => removeAgents(db, userId, await clientsOfSessions(db, userId, sessionIds));
 
 /** What a sign-out ends: one session, or all of the person's but one, or all of them. */
 export type EndedSessions =
@@ -128,7 +143,7 @@ export const removeAgentsOfSessions = async (
             .where(and(eq(session.userId, userId), ne(session.id, ended.keep)))
         ).map((row) => row.id);
 
-  return removeAgents(db, userId, await clientsOfSessions(db, userId, sessionIds));
+  return removeSessionAgents(db, userId, sessionIds);
 };
 
 /** Records that a token was just issued to the person's consent for `clientId`. */

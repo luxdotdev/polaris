@@ -14,9 +14,13 @@ import type { ReactNode } from "react";
 import { DataLayer } from "../../data/index.ts";
 import { fixtureDataApi } from "../../data/preview/fixtureApi.ts";
 import { SchemaDiffBody } from "./SchemaDiffBody.tsx";
+import { standInBridge } from "../../bridge.ts";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 import { type SchemaDiffQuery, useSchemaDiff, useSchemaDiffState } from "./useSchemaDiff.ts";
 
 afterEach(cleanup);
+
+afterEach(() => standInBridge(null));
 
 const SESSION = SessionId.make("s-1");
 
@@ -203,6 +207,22 @@ describe("the Schema Diff body", () => {
 
     fireEvent.click(view.getByRole("button", { name: /Open in Data/ }));
     expect(opened).toEqual([{ schema: "billing", name: "invoices" }]);
+  });
+
+  test.each(CLIENTS)("the %s offers Open in Data only where there is a Data view", (client) => {
+    actAs(client);
+
+    const view = render(
+      <SchemaDiffBody
+        source={source({ tables: [table("invoices", { kind: "exact", value: 1 })] })}
+        scope=""
+        onOpenTable={() => undefined}
+      />
+    );
+
+    expect(view.queryByRole("button", { name: /Open in Data/ }) === null).toBe(
+      client === "Web App"
+    );
   });
 
   test("folds past 30 tables until asked", () => {

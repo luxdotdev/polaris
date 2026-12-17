@@ -28,6 +28,7 @@ import {
 import { Fragment, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { harnessGroups, type RowAction } from "../model/harnesses.ts";
 import {
   AUTO_CHAIN,
@@ -186,13 +187,15 @@ const RowActionButton = ({
   readonly onSignIn: () => void;
 }) =>
   action.kind === "sign-in" ? (
-    <SettingsButton aria-pressed={pressed} onClick={onSignIn}>
-      Sign in in terminal
-    </SettingsButton>
+    hasClientCapability("terminal") ? (
+      <SettingsButton aria-pressed={pressed} onClick={onSignIn}>
+        Sign in in terminal
+      </SettingsButton>
+    ) : null
   ) : (
     <SettingsButton
       variant="ghost"
-      onClick={() => void window.polaris.request("shell.openExternal", { url: action.url })}
+      onClick={() => void polaris().request("shell.openExternal", { url: action.url })}
     >
       Open setup guide
     </SettingsButton>

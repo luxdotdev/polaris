@@ -2,6 +2,7 @@
  * A Lead chat's open questions to the user, pinned above its composer (ENG-345, option A): the
  * user answers a worker here as in Needs you, on this app's own connection, so it is theirs.
  */
+import { hasClientCapability } from "../../bridge.ts";
 import { AnswerAction } from "@polaris/protocol";
 import { Button, PixelHandIcon, Textarea } from "@polaris/ui";
 import { Match } from "effect";
@@ -111,11 +112,14 @@ export const Question = (props: QuestionProps) => {
         ) : null}
         <span className="flex-1" />
         {Match.value(answer.value).pipe(
-          Match.when("asked", () => (
-            <Button size="xs" onClick={() => questionAnswers.open(key)}>
-              Answer
-            </Button>
-          )),
+          // Answering is Desktop App only (ENG-1705); the question still shows.
+          Match.when("asked", () =>
+            hasClientCapability("localHostRpcs") ? (
+              <Button size="xs" onClick={() => questionAnswers.open(key)}>
+                Answer
+              </Button>
+            ) : null
+          ),
           Match.when("sent", () => (
             <span className="text-caption text-text-subtle">Answer sent</span>
           )),

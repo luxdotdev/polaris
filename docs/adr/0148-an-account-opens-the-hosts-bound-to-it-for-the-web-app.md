@@ -19,6 +19,20 @@ the Desktop App. Neither allows a seamless browser sign-in.
   issuer). Hosts never trust "any Account".
 - Turning it on registers the Host (name, relay address, Noise static key) with the Account
   Server, which lists it to the Web App.
+- A new binding requires a fresh passkey assertion for that signed registration and the requesting
+  Desktop App sign-in. It works once within five minutes. A GitHub session and a passkey on file
+  are not proof. Otherwise someone with just GitHub access could bind their own recovery Host.
+- GitHub sign-in alone enrolls a first passkey only before the Account has ever bound a Host.
+  After that, losing every passkey requires approval in a Desktop App with User access on a Host
+  bound before recovery began and still bound at completion. No Linked Device can approve. With
+  no bound Host there is no fallback, even if the last Host was removed.
+- Account Settings starts a rate-limited, ten-minute WebAuthn registration and shows a short code.
+  Entering it in the Desktop App asks that Host's Daemon to sign the issuer, person, Host, challenge
+  and expiry with the binding's relay identity. The Account Server checks the capability and the
+  signature and accepts one registration in the initiating browser sign-in. Recovery replaces all
+  lost passkeys, revokes every Web App grant and browser key and ends every browser sign-in,
+  including the one recovering. Native app sign-ins stay. Each bound Host announces the replacement
+  as a passkey added through recovery and the removals to the Desktop App and Mobile App.
 - A browser makes a non-extractable key and asks the Account Server for a statement binding it to
   the person. A statement that opens a Host requires a passkey on the Account, not GitHub sign-in
   alone. The Host admits the browser as a Linked Device when the statement verifies against the
@@ -28,9 +42,12 @@ the Desktop App. Neither allows a seamless browser sign-in.
   ends within 15 minutes. A browser key unused for 14 days expires; signing out deletes it.
 - The Web App acts with a Linked Device's power (approve, send Turns, start Agent Sessions, change
   Host Settings). It never holds User access and cannot add devices or approve Desktop Apps.
+- While Web App access is on, the Host long-polls the Account Server for its person's browser
+  relay addresses and lists them with the relay; it never polls while the route is off. This is
+  the control path only; frames never pass through the Account Server.
 - The Account Server grows into an OIDC provider with a hosted portal (passkeys, devices, bound
-  Hosts, sign-ins); the Web App, Desktop App and Gateway are its clients. It stays off the data
-  path.
+  Hosts, sign-ins); the Web App and Desktop App are its OIDC clients; the Gateway stays a
+  resource server of it. It stays off the data path.
 
 ## Considered Options
 

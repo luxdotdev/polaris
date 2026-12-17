@@ -5,11 +5,14 @@
  * builders and reach its composer through its test id, without editing it.
  */
 import type { SessionId } from "@polaris/protocol";
+import { hasClientCapability, polaris } from "../features/bridge.ts";
+import { viewOffered } from "../features/settings/model/views.ts";
 import { Commands } from "../commands.ts";
 import { harnessBackgroundsCommands } from "../features/harness/index.ts";
 import { tracesUnavailable } from "../features/traces/index.ts";
 import { approve, deny } from "../features/needs-you/respond.ts";
 import { archiveSession } from "../features/session/archive.ts";
+import { mayDispatchKind } from "../features/session/deviceGrants.ts";
 import { runInBackground, send } from "../features/session/dispatch.ts";
 import { foregroundCommands } from "../features/session/model/running.ts";
 import { toggleOutput } from "../features/session/index.ts";
@@ -172,6 +175,7 @@ export const shellCommands = ({
     const turn = app().sessions[sessionKey(s.hostKey, id)]?.turns.at(-1);
 
     return host?.status.capabilities.includes("session.background-command") === true &&
+      mayDispatchKind("BackgroundCommand") &&
       harnessBackgroundsCommands(s.hostKey, harness) &&
       foregroundCommands(turn).length > 0
       ? { hostKey: s.hostKey, sessionId: id }
@@ -183,19 +187,34 @@ export const shellCommands = ({
   return {
     "view.orchestrate": { run: () => actions.setMode("orchestrate") },
     "view.review": { run: () => actions.setMode("review") },
-    "view.edit": { run: () => actions.setMode("edit") },
-    "view.data": { run: () => actions.setMode("data") },
+    "view.edit": {
+      run: () => actions.setMode("edit"),
+      enabled: () => hasClientCapability("editor"),
+    },
+    "view.data": { run: () => actions.setMode("data"), enabled: () => viewOffered("data") },
     "view.traces": {
       run: () => actions.setMode("traces"),
       enabled: () => {
         const { hostKey } = navigation.current();
 
-        return tracesUnavailable(app().hosts.find((h) => h.key === hostKey)) === null;
+        return (
+          viewOffered("traces") &&
+          tracesUnavailable(app().hosts.find((h) => h.key === hostKey)) === null
+        );
       },
     },
-    "view.requests": { run: () => actions.setMode("requests") },
-    "view.vulnerabilities": { run: () => actions.setMode("vulnerabilities") },
-    "view.exposure": { run: () => actions.setMode("exposure") },
+    "view.requests": {
+      run: () => actions.setMode("requests"),
+      enabled: () => viewOffered("requests"),
+    },
+    "view.vulnerabilities": {
+      run: () => actions.setMode("vulnerabilities"),
+      enabled: () => viewOffered("vulnerabilities"),
+    },
+    "view.exposure": {
+      run: () => actions.setMode("exposure"),
+      enabled: () => viewOffered("exposure"),
+    },
     "view.wordWrap": {
       run: () => setAppearance({ wordWrap: !settingsStore.getState().appearance.wordWrap }),
     },
@@ -214,7 +233,10 @@ export const shellCommands = ({
     "jump.open": { run: actions.openJump },
     "palette.open": { run: () => actions.setPaletteOpen(true) },
     "help.shortcuts": { run: () => actions.setHelpOpen(true) },
-    "feedback.open": { run: () => openFeedback() },
+    "feedback.open": {
+      run: () => openFeedback(),
+      enabled: () => hasClientCapability("clientTelemetry"),
+    },
     "session.new": {
       run: actions.startNewSession,
       // With no Workspace, onboarding starts it in the Host's home directory.
@@ -268,6 +290,7 @@ export const shellCommands = ({
         }
       },
       enabled: () => {
+        if (!hasClientCapability("terminal")) return false;
         const s = selected();
         const host = s === null ? undefined : app().hosts.find((h) => h.key === s.hostKey);
 
@@ -281,7 +304,7 @@ export const shellCommands = ({
     "workspace.add": {
       // The ⌘O dialog, on the selected Host; any Host can be picked in it.
       run: () => actions.openFolder(navigation.current().hostKey),
-      enabled: () => app().hosts.length > 0,
+      enabled: () => app().hosts.length > 0 && mayDispatchKind("RegisterWorkspace"),
     },
     "tab.close": { run: () => window.close() },
     "window.close": { run: () => window.close() },
@@ -290,16 +313,17 @@ export const shellCommands = ({
         setSessionPrefs({
           editorInlineDiagnostics: !settingsStore.getState().sessions.editorInlineDiagnostics,
         }),
+      enabled: () => hasClientCapability("editor"),
     },
     "editor.toggleInlineBlame": {
       run: () =>
         setSessionPrefs({
           editorInlineBlame: !settingsStore.getState().sessions.editorInlineBlame,
         }),
+      enabled: () => hasClientCapability("editor"),
     },
     "theme.toggle": {
-      run: () =>
-        void window.polaris.request("settings.setTheme", { theme: dark() ? "light" : "dark" }),
+      run: () => void polaris().request("settings.setTheme", { theme: dark() ? "light" : "dark" }),
     },
   };
 };

@@ -36,6 +36,7 @@ import {
 } from "../cleanup.ts";
 import { formatSize } from "../model.ts";
 import { type CleanupState, useCleanup } from "../useCleanup.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 const CAPABILITY = "attachments.settings";
 
@@ -252,7 +253,11 @@ const HostCard = ({ host }: { readonly host: HostView }) => {
       <LineCard
         host={host}
         line={`Polaris on ${host.label} is too old to manage attachments`}
-        action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
+        action={
+          hasClientCapability("machines") ? (
+            <SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>
+          ) : undefined
+        }
       />
     );
 

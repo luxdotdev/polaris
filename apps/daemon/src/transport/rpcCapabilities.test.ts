@@ -11,6 +11,8 @@ import {
   type SharedMemoryError,
   SharedMemoryRpcs,
   Unsupported,
+  PROTOCOL_VERSION,
+  webAppHostSupport,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { RpcTest } from "effect/rpc";
@@ -59,6 +61,12 @@ test("this Daemon announces the capability of every RPC it serves, so no Client 
   );
 
   expect(refused).toEqual([]);
+});
+
+test("this Daemon announces Web App access even while the route is off", () => {
+  expect(
+    webAppHostSupport({ protocolVersion: PROTOCOL_VERSION, capabilities: announced })._tag
+  ).toBe("Supported");
 });
 
 test("production announces Shared Memory; a server using only the defaults does not supply it", async () => {

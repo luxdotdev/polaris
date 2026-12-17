@@ -12,6 +12,22 @@ export const HostsGlyph: Glyph = ({ color }) => (
   </Svg>
 );
 
+export const DevicesGlyph: Glyph = ({ color }) => (
+  <Svg width={16} height={16} viewBox="0 0 16 16">
+    <Path d="M7 11H2V3h11v2M5 11v2M3 13h4" stroke={color} fill="none" strokeWidth={1.4} />
+    <Rect
+      x={9}
+      y={6.5}
+      width={5.5}
+      height={8}
+      rx={1.2}
+      fill="none"
+      stroke={color}
+      strokeWidth={1.4}
+    />
+  </Svg>
+);
+
 export const NotificationsGlyph: Glyph = ({ color }) => (
   <Svg width={16} height={16} viewBox="0 0 16 16">
     <Path

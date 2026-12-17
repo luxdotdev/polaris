@@ -2,7 +2,7 @@ import "../../test/dom.testing.ts";
 import { ComposerDraft, ContinuityItem, SessionId, TurnId } from "@polaris/protocol";
 import { DRAFT_SAVE_DELAY_MS, type DraftStatus } from "@polaris/client/continuity";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
 import { useSessionContinuity } from "./continuity.ts";
@@ -21,6 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  jest.useRealTimers();
   standInBridge(null);
 });
 
@@ -48,6 +49,14 @@ const mount = (hostKey: string, sessionId: SessionId, lastEnded: TurnId | null) 
 
   return { key, view };
 };
+
+test("a refused Continuity feed stays closed while the session remains open", () => {
+  jest.useFakeTimers();
+  openSession(null);
+  bridge.feeds("continuity")[0]?.listener.end?.({ code: "NotGranted", message: "refused" });
+  jest.runOnlyPendingTimers();
+  expect(bridge.feeds("continuity")).toHaveLength(1);
+});
 
 const snapshot = (...drafts: ReadonlyArray<ComposerDraft>) =>
   ContinuityItem.cases.Snapshot.make({ reads: [], drafts });

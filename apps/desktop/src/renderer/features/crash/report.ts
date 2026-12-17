@@ -8,6 +8,7 @@ import {
   type RendererCrashDetails,
   type RendererCrashKind,
 } from "../../../shared/crash.ts";
+import { rawBridge } from "../bridge.ts";
 import type { PolarisApi } from "../../../shared/api.ts";
 
 export interface Described {
@@ -65,8 +66,7 @@ export const crashReport = (
 
 export type CrashReporter = (report: RendererCrashDetails) => void;
 
-const preload = (): Pick<PolarisApi, "reportCrash"> | null =>
-  "polaris" in window ? window.polaris : null;
+const preload = (): Pick<PolarisApi, "reportCrash"> | null => rawBridge();
 
 /** To main's crash log; previews and tests, with no preload, drop it. */
 export const reportCrash: CrashReporter = (report) => {

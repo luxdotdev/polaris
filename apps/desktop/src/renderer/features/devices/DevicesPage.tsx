@@ -10,7 +10,9 @@ import {
   SettingsWell,
 } from "@polaris/ui";
 import type { HostView } from "../../../shared/api.ts";
+import { useStore } from "zustand";
 import { useApp, useShellActions } from "../../shell/hooks.ts";
+import { userAccess } from "../userAccess/store.ts";
 import { useNow } from "../../shell/useNow.ts";
 import { sectionInfo } from "../settings/model/sections.ts";
 import { DeviceRow } from "./DeviceRow.tsx";
@@ -20,6 +22,8 @@ import { Match } from "effect";
 import {
   type DeviceSummary,
   devicesOf,
+  enrolsOf,
+  hostAccessOf,
   type LinkedBody,
   linkedBodyOf,
   takesDevices,
@@ -40,24 +44,30 @@ const ScreenGlyph = () => (
 /** A device's row, busy while its Unlink or Retry is out (04-2). */
 const Row = ({
   device,
+  hostLabels,
   now,
   reach,
   actions,
   onUnlink,
   onRetry,
+  refresh,
 }: {
   readonly device: DeviceSummary;
+  readonly hostLabels: ReadonlyArray<string>;
   readonly now: number;
   readonly reach: UnlinkReach;
   readonly actions: ReturnType<typeof useDevices>["actions"];
   readonly onUnlink: () => void;
   readonly onRetry: () => void;
+  readonly refresh: string;
 }) => (
   <DeviceRow
     device={device}
+    hostLabels={hostLabels}
     now={now}
     busy={useDeviceBusy(actions, device)}
     reach={reach}
+    refresh={refresh}
     onUnlink={onUnlink}
     onRetry={onRetry}
   />
@@ -86,6 +96,16 @@ export const Devices = ({
   const info = sectionInfo("devices");
   const devices = devicesOf(relays);
   const labelOf = (key: string) => hosts.find((h) => h.key === key)?.label ?? key;
+  const access = useStore(userAccess);
+
+  const accessOf = (key: string) => {
+    const host = hosts.find((h) => h.key === key);
+    const enrols = host?.status.state === "connected" && enrolsOf(host.status.capabilities);
+
+    return hostAccessOf(enrols, access[key]);
+  };
+
+  const epochOf = (key: string) => hosts.find((h) => h.key === key)?.status.epoch ?? 0;
 
   const colourOf = (key: string) =>
     hosts.find((h) => h.key === key)?.colour ?? "var(--color-text-subtle)";
@@ -134,8 +154,12 @@ export const Devices = ({
                 <DeviceListRow
                   key={device.noiseKey}
                   device={device}
+                  hostLabels={device.on.map((o) => labelOf(o.hostKey))}
                   now={now}
-                  reach={unlinkReachOf(relays, device)}
+                  reach={unlinkReachOf(relays, device, accessOf)}
+                  refresh={device.on
+                    .map((o) => `${o.hostKey}:${o.id}:${epochOf(o.hostKey)}`)
+                    .join("|")}
                   actions={actions}
                   unlink={unlink}
                   onRetry={() => share(device)}
@@ -162,7 +186,9 @@ export const Devices = ({
           onDismiss={link.dismiss}
         />
         <p className="pl-gap text-caption text-text-subtle flex min-h-10 items-center">
-          Each one can do anything you can do here.
+          {devices.some((d) => d.kind === "web-app")
+            ? "Each one can do anything you can do here, except link devices. Browsers reach only hosts with Web App access on."
+            : "Each one can do anything you can do here."}
         </p>
       </SettingsCard>
     </SettingsPage>

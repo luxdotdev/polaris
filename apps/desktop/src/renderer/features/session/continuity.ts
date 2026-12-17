@@ -7,7 +7,7 @@
 import { type DraftStatus, type DraftSync, makeDraftSync } from "@polaris/client/continuity";
 import { ContinuityItem, SessionId, type TurnId } from "@polaris/protocol";
 import { useEffect } from "react";
-import { polaris } from "../bridge.ts";
+import { feedRefused, polaris } from "../bridge.ts";
 import { onDraftChange, patchSessionUi, uiKey } from "./state.ts";
 
 interface Held {
@@ -111,10 +111,12 @@ const open = (hostKey: string, held: Held) => {
             Read: () => undefined,
           });
       },
-      end: () =>
+      end: (error) => {
+        if (feedRefused(error)) return;
         setTimeout(() => {
           if (hosts.get(hostKey) === held) open(hostKey, held);
-        }, REOPEN_MS),
+        }, REOPEN_MS);
+      },
     }
   );
 };

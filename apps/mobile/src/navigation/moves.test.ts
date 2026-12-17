@@ -40,6 +40,8 @@ describe("every Route has a route file the router resolves its href to", () => {
     { screen: "review", hostId: "h", sessionId: "s", turnId: null },
     { screen: "link" },
     { screen: "telemetry" },
+    { screen: "devices" },
+    { screen: "devices", hostId: "mac/studio 1" },
   ];
 
   test.each(ROUTES)("$screen is pushed over the tabs and reads back as itself", (route) => {
@@ -92,6 +94,17 @@ describe("back and reset on the root stack", () => {
 
     moves.back();
 
+    expect(router.stack()).toEqual([TABS]);
+  });
+
+  test("Open devices returns to Settings, not the session under the notification", () => {
+    const { router, moves } = app();
+    moves.push(other);
+    const route = { screen: "devices", hostId: "studio" } as const;
+    moves.openRoute(route);
+    expect(router.stack()).toEqual([TABS, route]);
+    expect(router.entered()[0]).toEqual(["settings"]);
+    moves.back();
     expect(router.stack()).toEqual([TABS]);
   });
 

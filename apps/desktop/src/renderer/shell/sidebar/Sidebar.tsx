@@ -47,6 +47,7 @@ import { useNow } from "../useNow.ts";
 import { Elsewhere } from "./Elsewhere.tsx";
 import { ScheduleButton } from "../../features/schedule/index.ts";
 import { SidebarTop, WorkspaceHeader } from "./WorkspaceHeader.tsx";
+import { hasClientCapability } from "../../features/bridge.ts";
 import { SharedWithYou } from "../../features/sharing/index.ts";
 import { rowEntry } from "../../features/session/model/watchRuns.ts";
 import { CompactSessionRow } from "./SessionRow.tsx";
@@ -411,7 +412,7 @@ const WorkspaceSidebar = () => {
         <div className="flex flex-col px-2 pt-2">
           <SectionHeader empty="None yet">Sessions</SectionHeader>
         </div>
-        <SharedWithYou />
+        {hasClientCapability("accounts") ? <SharedWithYou /> : null}
       </SidebarFrame>
     ),
     Sessions: () =>
@@ -430,7 +431,7 @@ const WorkspaceSidebar = () => {
           keycapOnly={keycapOnly}
         >
           <WorkspaceSessions hostKey={place.hostKey} model={model} workspace={place.workspace} />
-          <SharedWithYou />
+          {hasClientCapability("accounts") ? <SharedWithYou /> : null}
           <ElsewhereHere hostKey={place.hostKey} workspaceId={place.workspace.id} />
         </SidebarFrame>
       ),
@@ -486,7 +487,7 @@ const MachineSessions = ({ hostKey, host, model, footer }: MachineProps) => {
         />
       ))}
       <MachineReviews hostKey={hostKey} model={model} now={now} dismissed={dismissed} />
-      <SharedWithYou />
+      {hasClientCapability("accounts") ? <SharedWithYou /> : null}
       <ElsewhereHere hostKey={hostKey} workspaceId={null} />
     </SidebarFrame>
   );

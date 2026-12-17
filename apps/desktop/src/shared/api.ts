@@ -1,8 +1,17 @@
 import type { SaveCopyEvent, SaveCopyId } from "./saveCopyContract.ts";
+import type { ClientCapabilities } from "./clientCapabilities.ts";
 import type { SettingsView } from "./settingsView.ts";
+import type { SpellingApi } from "./spellingApi.ts";
+import type { WslDistrosView } from "./wslView.ts";
 import type { InstallFlowView } from "./installFlowView.ts";
 
+export * from "./clientCapabilities.ts";
+
 export type { SettingsView } from "./settingsView.ts";
+
+export type { SpellingApi } from "./spellingApi.ts";
+
+export type { WslDistroView, WslDistrosView } from "./wslView.ts";
 
 export type { InstallFlowView, InstallStepView } from "./installFlowView.ts";
 
@@ -99,6 +108,7 @@ import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SessionRequestOutputs } from "./sessionContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
+import type { WebAppAnnouncementView } from "./webAppAccessContract.ts";
 import type { MemoryRequestOutputs } from "./memoryContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
 import type { TelemetryRequestOutputs } from "./telemetryContract.ts";
@@ -263,24 +273,6 @@ export interface SshAliasView {
   readonly alias: string;
   readonly hostName: string | null;
   readonly user: string | null;
-}
-
-/** A WSL distro on this Windows machine, for "Add a host" (`src/main/machines/wsl.ts`). */
-export interface WslDistroView {
-  readonly name: string;
-  readonly version: number;
-  readonly state: "running" | "stopped" | "unknown";
-  readonly isDefault: boolean;
-  /** Why it can't be a Host (a WSL 1 distro); null when it can. */
-  readonly unsupported: string | null;
-}
-
-export interface WslDistrosView {
-  /** `unsupported`: not Windows; `not-installed`: no wsl.exe or the stub; `no-distros`: WSL without a distro. */
-  readonly status: "distros" | "no-distros" | "not-installed" | "unsupported" | "failed";
-  readonly distros: ReadonlyArray<WslDistroView>;
-  /** wsl.exe's own line, for `not-installed` and `failed`. */
-  readonly detail: string | null;
 }
 
 /** One machine in Settings: the local Host or a remote one by alias. */
@@ -630,6 +622,7 @@ export interface SubscriptionItems
   "plan-limits": Plain<PlanLimitChange>;
   "host.stats": typeof HostStatsItem.Encoded;
   "devices.watch": ReadonlyArray<LinkedDeviceView>;
+  "webAppAccess.announcements": ReadonlyArray<WebAppAnnouncementView>;
   "userAccess.watch": UserAccessView;
   "review.watchRiskSummary": RiskSummary;
   "inline.propose": InlineStreamItem;
@@ -759,12 +752,9 @@ export interface LanguageApi {
 }
 
 /** The built-in spellchecker, as the renderer's webFrame sees it. */
-export interface SpellingApi {
-  /** Null when `word` is spelled right (or no dictionary is loaded); else its corrections, best first. */
-  readonly suggestions: (word: string) => ReadonlyArray<string> | null;
-}
-
 export interface PolarisApi {
+  /** Capabilities of this Client; absent means the full Desktop App set. */
+  readonly capabilities?: Partial<ClientCapabilities>;
   /** The Client's OS from `process.platform`; read it through `clientPlatform()` (shared/platform.ts). */
   readonly platform?: string;
   readonly languages?: LanguageApi;

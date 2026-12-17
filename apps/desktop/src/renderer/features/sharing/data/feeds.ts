@@ -10,7 +10,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { PresenceView, SharedWithMeView } from "../../../../shared/sharingContract.ts";
 import { useApp } from "../../../shell/hooks.ts";
-import { hasBridge, polaris } from "../../bridge.ts";
+import { hasBridge, hasClientCapability, polaris } from "../../bridge.ts";
 
 /** How a session's names read to whoever is looking (the Comments' `ActorViewer`). */
 export interface SessionNames {
@@ -70,7 +70,7 @@ let watching: (() => void) | null = null;
 
 /** One `sharing.withMe` feed for every name on screen, opened by the first to ask. */
 const watchWithMe = () => {
-  if (watching !== null || !hasBridge()) return;
+  if (watching !== null || !hasBridge() || !hasClientCapability("accounts")) return;
   watching = polaris().subscribe(
     "sharing.withMe",
     {},
@@ -174,7 +174,7 @@ export const refreshSharedSessions = (hostKey: string, epoch?: number): Promise<
   if (epoch !== undefined) connectedAt.set(hostKey, epoch);
   const at = epoch ?? connectedAt.get(hostKey);
 
-  if (at === undefined) return Promise.resolve();
+  if (at === undefined || !hasClientCapability("accounts")) return Promise.resolve();
   const key = `${hostKey}\u0000${at}`;
   const running = loading.get(key);
 

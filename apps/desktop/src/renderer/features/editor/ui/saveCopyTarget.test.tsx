@@ -6,6 +6,8 @@ import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing
 import { mountApp } from "../../save-copy/fixtures.testing.tsx";
 import { resetSaveCopy } from "../../save-copy/store.ts";
 import { openFile } from "../api.ts";
+import { stopEditor } from "../runtime/actions.ts";
+import { configureEditor, resetBuffers } from "../runtime/buffers.ts";
 import { closeLogTab, logTabId, showLogTab } from "../status/logTabs.ts";
 import { Tree } from "../explorer/ui/Tree.tsx";
 import { EditorPane } from "./EditorPane.tsx";
@@ -35,6 +37,10 @@ const SAVE_COPY = {
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  // EditorPane starts the Editor once per window: an earlier file's Editor would serve this one.
+  stopEditor();
+  resetBuffers();
+  configureEditor(null);
   bridge = installFakeBridge();
   // The file stays loading: what's under test is which tab is on top, not its contents.
   bridge.answer("files.stat", () => new Promise(() => undefined));
@@ -44,6 +50,11 @@ afterEach(() => {
   closeLogTab("pi", WORKSPACE, logTabId(SCOPE));
   resetSaveCopy();
   cleanup();
+  // The Editor EditorPane started here would serve later files; pagehide drops its bindings.
+  globalThis.dispatchEvent(new Event("pagehide"));
+  stopEditor();
+  resetBuffers();
+  configureEditor(null);
 });
 
 test("⇧⌘S and the palette save the shown file, never one hidden under a log", async () => {

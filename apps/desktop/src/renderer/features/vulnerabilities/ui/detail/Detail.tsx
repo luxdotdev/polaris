@@ -20,6 +20,7 @@ import { DismissedNote, DismissMenu, ProposalCard, useProposer } from "./Dismiss
 import { Evidence } from "./Evidence.tsx";
 import { FixSection, HistorySection } from "./Fix.tsx";
 import { type RecordChanges, useRecordChanges } from "./useChanges.ts";
+import { hasClientCapability } from "../../../bridge.ts";
 
 const STATUS = { open: "Open", fixed: "Fixed", dismissed: "Dismissed" } as const;
 
@@ -43,7 +44,7 @@ const Locations = ({ v, onOpenLocation }: Pick<DetailProps, "v" | "onOpenLocatio
     <ul className="flex flex-col">
       {v.locations.map((location) => (
         <li key={locationLabel(location)} className="flex h-7 items-center">
-          {Predicate.isTagged(location, "Code") ? (
+          {Predicate.isTagged(location, "Code") && hasClientCapability("editor") ? (
             <button
               type="button"
               onClick={() => onOpenLocation(location.path, location.lines?.start ?? null)}
@@ -110,7 +111,9 @@ const Actions = ({
           onDismiss={changes.dismiss}
         />
       )}
-      {code === undefined || !Predicate.isTagged(code, "Code") ? null : (
+      {code === undefined ||
+      !Predicate.isTagged(code, "Code") ||
+      !hasClientCapability("editor") ? null : (
         <button
           type="button"
           onClick={() => onOpenLocation(code.path, code.lines?.start ?? null)}

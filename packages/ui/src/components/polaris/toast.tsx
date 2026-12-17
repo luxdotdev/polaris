@@ -35,6 +35,8 @@ export interface ToastProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"
   readonly progressLabel?: string | undefined;
   /** A message that ticks (bytes, time left) stays out of the live region; the title still speaks. */
   readonly quietMessage?: boolean | undefined;
+  /** The message wraps in full rather than clamping at two lines: a reason that must be read whole. */
+  readonly wrapMessage?: boolean | undefined;
 }
 
 /** The source as the kicker names it: the Harness's product name, or Polaris for Starlight. */
@@ -136,6 +138,7 @@ export function Toast({
   progress,
   progressLabel = "Progress",
   quietMessage = false,
+  wrapMessage = false,
   className,
   ...props
 }: ToastProps) {
@@ -165,7 +168,7 @@ export function Toast({
         {message === undefined ? null : (
           <p
             aria-live={quietMessage ? "off" : undefined}
-            className="text-body text-text-subtle line-clamp-2"
+            className={cn("text-body text-text-subtle", !wrapMessage && "line-clamp-2")}
           >
             {message}
           </p>
@@ -206,19 +209,22 @@ export interface ShowToastOptions extends Omit<ToastProps, "action" | "secondary
   readonly duration?: number;
   /** Showing again with the same id replaces that toast in place (a transfer's progress). */
   readonly id?: string;
+  /** Its actions leave it up: the caller takes it down once what it asked is settled. */
+  readonly keepOnAction?: boolean;
 }
 
-/** Show a Polaris toast. Running the action also dismisses it. */
+/** Show a Polaris toast. Running the action also dismisses it, unless `keepOnAction`. */
 export function showToast({
   duration = 6000,
   id: replaces,
   action,
   secondaryAction,
+  keepOnAction = false,
   ...props
 }: ShowToastOptions) {
   const dismissing = (id: string | number, a: ToastAction | undefined) =>
-    a === undefined
-      ? undefined
+    a === undefined || keepOnAction
+      ? a
       : {
           ...a,
           onAction: () => {
@@ -239,7 +245,7 @@ export function showToast({
   );
 }
 
-/** Takes down a toast `showToast` returned, when what it asked was answered somewhere else. */
-export const dismissToast = (id: string | number) => {
+/** Takes down a toast `showToast` returned, or every toast showing when `id` is left out. */
+export const dismissToast = (id?: string | number) => {
   sonner.dismiss(id);
 };

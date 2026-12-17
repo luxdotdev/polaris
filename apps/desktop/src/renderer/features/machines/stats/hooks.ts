@@ -5,7 +5,7 @@
  */
 import { reducedMotion } from "@polaris/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { polaris } from "../../bridge.ts";
+import { feedRefused, polaris } from "../../bridge.ts";
 import { foldStats, type HostStats } from "./model.ts";
 
 const subscribeVisibility = (notify: () => void) => {
@@ -75,8 +75,8 @@ export const useHostStats = (
             failures = 0;
             setStats((current) => items.reduce(foldStats, current));
           },
-          end: () => {
-            if (stopped) return;
+          end: (error) => {
+            if (stopped || feedRefused(error)) return;
             timer = setTimeout(open, retry.current(failures));
             failures += 1;
           },

@@ -30,6 +30,7 @@ import { SummaryGlyph } from "./glyphs.tsx";
 import { useApp, useCommands, useNav, useSelection, useShellActions } from "./hooks.ts";
 import { HostMenu, MISSING_WORKSPACE, WorkspaceChipMenu } from "./TopBarMenus.tsx";
 import { commandShortcut } from "../../shared/keymap.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 
 /** ⌃N, only on the first ten chips (Chip takes no undefined shortcut). */
 interface ChipShortcut {
@@ -389,15 +390,17 @@ const MachineBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
             </UpgradeHover>
           );
         })}
-        <button
-          type="button"
-          onClick={() => openSettings("hosts", { adding: true })}
-          data-testid="add-machine"
-          className="hover:bg-fill-hover flex h-[38px] shrink-0 cursor-default items-center gap-1.5 rounded-full px-3"
-        >
-          <PlusIcon size={14} className="text-text-subtle" />
-          <span className="text-label font-regular text-text-subtle">Add machine</span>
-        </button>
+        {hasClientCapability("machines") ? (
+          <button
+            type="button"
+            onClick={() => openSettings("hosts", { adding: true })}
+            data-testid="add-machine"
+            className="hover:bg-fill-hover flex h-[38px] shrink-0 cursor-default items-center gap-1.5 rounded-full px-3"
+          >
+            <PlusIcon size={14} className="text-text-subtle" />
+            <span className="text-label font-regular text-text-subtle">Add machine</span>
+          </button>
+        ) : null}
       </nav>
     </BarRow>
   );

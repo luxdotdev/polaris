@@ -27,6 +27,7 @@ import { acceptEnd, accountLine, type AcceptEnd } from "../model/action.ts";
 import type { AcceptRequest } from "../model/flow.ts";
 import { type Loaded, panelViewOf } from "../model/panel.ts";
 import type { Sent } from "../model/run.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 export interface PanelSession {
   readonly hostKey: string;
@@ -145,7 +146,11 @@ export const useAcceptPanel = (session: PanelSession, throughTurnId: TurnId) => 
       ? null
       : acceptEnd({
           remote: ready.remote,
-          repo: access?.state === "ok" || access === undefined ? repo : null,
+          // Without the GitHub client (the Web App) nothing can open the pull request: push.
+          repo:
+            hasClientCapability("github") && (access?.state === "ok" || access === undefined)
+              ? repo
+              : null,
           choice,
           current: ready.branch,
           defaultBranch: ready.defaultBranch,

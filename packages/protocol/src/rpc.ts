@@ -101,6 +101,7 @@ import { SessionTerminalCommand } from "./sessionTerminal.ts";
 import { Comment } from "./comments.ts";
 import { QueuedTurn } from "./queuedTurns.ts";
 import { RemoteAgentRouteRpcs } from "./remoteAgents.ts";
+import { WebAppAccessRpcs } from "./webAppAccess.ts";
 import { ShareRpcs } from "./shares.ts";
 import { LinkedDeviceRpcs } from "./linkedDevices.ts";
 import { VoiceRpcs } from "./voice.ts";
@@ -789,7 +790,8 @@ export const DaemonRpcDefinitions = RpcGroup.make(
     VulnerabilityRpcs,
     SharedMemoryRpcs,
     TelemetryRpcs,
-    ScheduleRpcs
+    ScheduleRpcs,
+    WebAppAccessRpcs
   );
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is

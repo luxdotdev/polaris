@@ -1,4 +1,8 @@
-/** A Linked Device (Paper SR-08): when it was linked and last seen, Retry, and Unlink in place. */
+/**
+ * A Linked Device (Paper SR-08; "Web App" D2): when it was linked and last seen, Retry, and Unlink
+ * in place. A Web App browser says whom it signed in as, where, when it expires unused, and "New"
+ * until a Client acknowledges its arrival.
+ */
 import { SettingsButton, SettingsConfirmRow } from "@polaris/ui";
 import {
   type DeviceSummary,
@@ -8,6 +12,74 @@ import {
   unlinkConsequence,
   unlinkHeld,
 } from "./model.ts";
+import { useEffect, useState } from "react";
+import { createStatusReads } from "../settings/webAppAccess/status.ts";
+import {
+  browserCaption,
+  browserKind,
+  browserUnlinkConsequence,
+  newBrowsersOf,
+} from "./webApp/model.ts";
+import { useWebAppHosts } from "./webApp/store.ts";
+
+/** Keyed by the browser's links and connections. A new visit starts with no login. */
+const BrowserTitle = ({ device }: { readonly device: DeviceSummary }) => {
+  const [hosts] = useState(() => device.on.map((o) => o.hostKey));
+  const [login, setLogin] = useState<string>();
+
+  useEffect(() => {
+    const visit = createStatusReads();
+
+    for (const host of hosts) {
+      visit.read(host, (result) => {
+        if (result.ok && result.value?.state === "on") {
+          const bound = result.value.account?.login;
+          setLogin((current) => current ?? bound);
+        }
+      });
+    }
+
+    return visit.clear;
+  }, [hosts]);
+
+  return (
+    <span>
+      {device.name}
+      <span className="text-text-subtle"> · {browserKind(login)}</span>
+    </span>
+  );
+};
+
+/** The words of a row: an app's as before, a browser's per D2. */
+const useWords = (
+  device: DeviceSummary,
+  hostLabels: ReadonlyArray<string>,
+  reach: UnlinkReach,
+  now: number,
+  refresh: string
+) => {
+  const webApp = useWebAppHosts();
+
+  if (device.kind === "app")
+    return {
+      title: device.name,
+      caption: deviceCaption(device, now),
+      consequence: unlinkConsequence(reach),
+      fresh: false,
+    };
+
+  return {
+    title: (
+      <BrowserTitle
+        key={JSON.stringify([refresh, device.on.map((o) => [o.hostKey, o.id])])}
+        device={device}
+      />
+    ),
+    caption: browserCaption(device, hostLabels, now),
+    consequence: browserUnlinkConsequence(reach),
+    fresh: newBrowsersOf(webApp).some((b) => b.noiseKey === device.noiseKey),
+  };
+};
 
 /**
  * `busy` is "Unlinking…" or "Sharing…" until the list it changed is back (04-2); Unlink also waits
@@ -16,36 +88,51 @@ import {
  */
 export const DeviceRow = ({
   device,
+  hostLabels,
   now,
   busy,
   reach,
   onUnlink,
   onRetry,
+  refresh = "",
 }: {
   readonly device: DeviceSummary;
+  /** The labels of the Hosts it is linked on, in `device.on`'s order. */
+  readonly hostLabels: ReadonlyArray<string>;
   readonly now: number;
   readonly busy: string | null;
   readonly reach: UnlinkReach;
   readonly onUnlink: () => void;
   readonly onRetry: () => void;
+  /** Changes with its links and their Hosts' connections: the bound Account is read again. */
+  readonly refresh?: string;
 }) => {
   const held = busy ?? unlinkHeld(reach);
+  const words = useWords(device, hostLabels, reach, now, refresh);
 
   return (
-    <div data-testid="device-row">
+    <div data-testid="device-row" data-kind={device.kind}>
       <SettingsConfirmRow
         key={reachKey(reach)}
-        title={device.name}
-        caption={deviceCaption(device, now)}
+        title={words.title}
+        caption={words.caption}
         action="Unlink"
         actionVariant="secondary"
-        consequence={unlinkConsequence(reach)}
+        consequence={words.consequence}
         confirm={`Unlink ${device.name}`}
         onConfirm={() => {
           if (unlinkHeld(reach) === null) onUnlink();
         }}
         {...(held === null ? {} : { disabledReason: held })}
       >
+        {words.fresh ? (
+          <span
+            className="text-text-subtle font-mono text-[10px] uppercase"
+            data-testid="device-new"
+          >
+            New
+          </span>
+        ) : null}
         {device.notShared.length > 0 ? (
           <SettingsButton variant="ghost" disabled={busy !== null} onClick={onRetry}>
             Retry

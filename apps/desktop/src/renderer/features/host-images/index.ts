@@ -5,12 +5,15 @@
 import type { IpcError } from "../../../shared/api.ts";
 import { PREVIEW_IMAGE_MAX_BYTES } from "../../../shared/languages.ts";
 import { admitRaster } from "../../../shared/raster/index.ts";
-import { polaris } from "../bridge.ts";
+import { hasClientCapability, polaris } from "../bridge.ts";
 
 export { HostImagePool, type HostImageLease, type HostImageView } from "./pool.ts";
 
-/** Why a Host image isn't shown: no such file, over the caps, not a raster, or no Host to ask. */
-export type HostImageFailure = "missing" | "not-image" | "offline" | "unreadable";
+/**
+ * Why a Host image isn't shown: no such file, over the caps, not a raster, no Host to ask, or a
+ * Client that may not read Host files (the Web App, ENG-1705).
+ */
+export type HostImageFailure = "missing" | "not-image" | "offline" | "unreadable" | "desktop-only";
 
 export type HostImage =
   | {
@@ -35,6 +38,8 @@ const failureOf = (error: IpcError): HostImageFailure => {
 };
 
 export const readHostImage = async (hostKey: string, path: string): Promise<HostImage> => {
+  if (!hasClientCapability("localHostRpcs")) return { kind: "failed", reason: "desktop-only" };
+
   // Bounded, so a file over the cap never crosses the wire; `size` is the whole file's.
   const read = await polaris().request("files.read", {
     hostKey,

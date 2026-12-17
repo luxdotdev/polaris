@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { clientCopy } from "../../../shared/clientCopy.ts";
 import type { HostView } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
+import { hasClientCapability } from "../bridge.ts";
 import { canSaveKind, isRemoteKind, suggestedNameOf } from "./model.ts";
 import { saveCopy } from "./store.ts";
 
@@ -13,6 +14,7 @@ export const saveCopyLabel = (): string => `Save a copy to ${clientCopy().machin
 
 /** The Host's `files.saveCopy` id when it can save `entry` here; null on this machine. */
 export const saveableHost = (host: HostView | undefined, entry: SaveEntry) => {
+  if (!hasClientCapability("fileDialogs")) return null;
   const info = host?.status.host;
 
   if (host === undefined || info === null || info === undefined) return null;

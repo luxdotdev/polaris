@@ -35,7 +35,8 @@ import { shellCommands, shellContext } from "./shell/commands.ts";
 import { workspaceCommands } from "./shell/visibility.ts";
 import { send } from "./features/session/dispatch.ts";
 import { connect } from "./store/store.ts";
-import { actionTraces, connectSelfTraces, traceRequests } from "./features/selfTraces/index.ts";
+import { polaris, rawBridge } from "./features/bridge.ts";
+import { actionTraces, connectSelfTraces } from "./features/selfTraces/index.ts";
 import { installCrashReporting } from "./features/crash/index.ts";
 import { connectCrashPrompts } from "./feedback/crash/index.tsx";
 import { installClientTelemetry } from "./telemetry/index.ts";
@@ -43,7 +44,7 @@ import { installClientTelemetry } from "./telemetry/index.ts";
 installCrashReporting();
 
 /** Requests join the user action that caused them (features/selfTraces/actions.ts). */
-const api = traceRequests(window.polaris);
+const api = polaris();
 
 const connection = connect(api);
 
@@ -178,6 +179,12 @@ const remoteAgentsPreview = location.hash.startsWith("#remote-agents/");
 // `#accept/states`: the accept popover in every state of its view (features/accept/preview).
 const acceptPreview = location.hash.startsWith("#accept/");
 
+// `#web-app/states`: Web App access, browsers in Devices and the new-browser toast (ENG-1704).
+const webAppPreview = location.hash.startsWith("#web-app/");
+
+// `#desktop-only/states`: the Web App without Desktop App only surfaces (ENG-1705).
+const desktopOnlyPreview = location.hash.startsWith("#desktop-only/");
+
 // `#settings/<scene>`: Settings on worst-case fixtures (features/settings/preview).
 const settingsPreview = location.hash.startsWith("#settings/");
 
@@ -210,9 +217,11 @@ installClientTelemetry({ api, app: connection.store, nav: navigation.store });
 connectUpdates(api);
 
 // Warnings in the window join the open action Span, else become polaris.log Spans (ENG-754).
-connectSelfTraces(window.polaris, actionTraces.active);
+const raw = rawBridge();
 
-window.polaris.onAppEvent((event) => {
+if (raw !== null) connectSelfTraces(raw, actionTraces.active);
+
+api.onAppEvent((event) => {
   if (event.kind === "command") commands.run(event.id);
   else if (event.kind === "needs-you")
     onNeedsYouEvent(
@@ -352,6 +361,14 @@ if (root !== null && preview) {
 } else if (root !== null && acceptPreview) {
   void import("./features/accept/preview/Preview.tsx").then((m) => {
     setPreviewDensity = m.mountAcceptPreview(root);
+  });
+} else if (root !== null && desktopOnlyPreview) {
+  void import("./features/desktop-only/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountDesktopOnlyPreview(root);
+  });
+} else if (root !== null && webAppPreview) {
+  void import("./features/settings/webAppAccess/preview/Preview.tsx").then((m) => {
+    setPreviewDensity = m.mountWebAppPreview(root);
   });
 } else if (root !== null && remoteAgentsPreview) {
   void import("./features/machines/remoteAgents/preview/Preview.tsx").then((m) => {

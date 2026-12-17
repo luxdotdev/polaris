@@ -17,11 +17,12 @@ import {
 import { Clearing, type Harness, Scene } from "@polaris/ui";
 import { Data } from "effect";
 import { type ReactNode, useEffect, useState } from "react";
-import { newSessionId } from "../../../commands.ts";
+import { newSessionId, Placement } from "../../../commands.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
 import { useApp, useNav } from "../../../shell/hooks.ts";
 import { useUploads } from "../../attachments/index.ts";
 import { useSettings, withSavedModels } from "../../settings/index.ts";
+import { mayDispatch, mayPlace } from "../deviceGrants.ts";
 import { send } from "../dispatch.ts";
 import {
   defaultHarness,
@@ -35,7 +36,7 @@ import {
   useGrantedChoice,
   useSignIn,
 } from "../../harness/index.ts";
-import { hasCapability, useHost } from "../hooks.ts";
+import { canFork, hasCapability, useHost } from "../hooks.ts";
 import {
   defaultPlacement,
   forkStartCommands,
@@ -44,6 +45,7 @@ import {
   placementDir,
   resolvePlacement,
   startCommand,
+  toPlacement,
 } from "../model/newSession.ts";
 import { permissionLabel, permissionModesOn, startingMode } from "../model/intent.ts";
 import { patchSessionUi, type SessionUi, uiKey, useSessionUi } from "../state.ts";
@@ -65,6 +67,9 @@ export interface NewSessionPageProps {
   /** Esc leaves the page without starting anything. */
   readonly onCancel?: (() => void) | undefined;
 }
+
+/** Any existing Worktree: whether this Client may start in one at all. */
+const EXISTING_PROBE = Placement.ExistingWorktree({ path: "" });
 
 type Models = Readonly<Partial<Record<Harness, ModelChoice | null>>>;
 
@@ -519,7 +524,10 @@ export const NewSessionPage = ({
   const sent = { ...ui, draft: promptFor(ui.draft, commandList.options) };
 
   if (workspace === undefined) return <Scene className="h-full flex-1" data-testid="new-session" />;
-  const where = placement ?? defaultPlacement(workspace.isGitRepo, prefs.newWorktree);
+  const fallback = defaultPlacement(workspace.isGitRepo, prefs.newWorktree);
+  const picked = placement ?? fallback;
+  // A placement this Client may not start in (a Linked Device's existing Worktree) falls back.
+  const where = mayPlace(toPlacement(picked)) ? picked : fallback;
   // The checked-out branch: a new Worktree with no base picked starts there.
 
   const head =
@@ -542,8 +550,10 @@ export const NewSessionPage = ({
   };
 
   // A gated saved Model waits for the listing that says whether the account can run it.
+  const ready = commandsFor(sessionId, workspaceId, choices, sent);
+
   const canSubmit =
-    !busy && !start.gated.waiting && commandsFor(sessionId, workspaceId, choices, sent) !== null;
+    !busy && !start.gated.waiting && ready !== null && ready.every((c) => mayDispatch(c));
 
   const shown = resolvePlacement(where, ui.draft, sessionId, prefs.branchPrefix);
 
@@ -586,9 +596,13 @@ export const NewSessionPage = ({
           hostLabel={<HostMenu {...whereMenu} />}
           path={<WorkspaceMenu {...whereMenu} path={workspace.path} />}
           placement={where}
-          worktrees={[...hostModel.worktrees.values()].filter(
-            (w) => w.workspaceId === workspaceId && !w.isMain
-          )}
+          worktrees={
+            mayPlace(EXISTING_PROBE)
+              ? [...hostModel.worktrees.values()].filter(
+                  (w) => w.workspaceId === workspaceId && !w.isMain
+                )
+              : []
+          }
           canWorktree={workspace.isGitRepo}
           head={head}
           others={others}
@@ -636,7 +650,7 @@ export const NewSessionPage = ({
         </p>
       )}
       <StartNotes start={start} noun="this session" />
-      <StartCards hostKey={hostKey} start={start} canFork={hasCapability(host, "session.fork")} />
+      <StartCards hostKey={hostKey} start={start} canFork={canFork(host)} />
       {choice?.kind === "fork" ? (
         <ForkSource
           hostKey={hostKey}

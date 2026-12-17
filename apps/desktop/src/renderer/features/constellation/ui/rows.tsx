@@ -2,6 +2,7 @@
  * The rail's rows (DESIGN.md, Rows, not a canvas): fixed lanes of rail (60px), id (the view's
  * `--id-lane`), title, actor and state, plus at most two caption lines that carry state.
  */
+import { hasClientCapability } from "../../bridge.ts";
 import { Button, ChevronRightIcon, cn, DisclosureChevron } from "@polaris/ui";
 import { Fragment, type ReactNode } from "react";
 import {
@@ -285,9 +286,11 @@ const TaskSecondLineView = ({
         row={row}
         buttons={
           <span className="flex shrink-0 gap-1.5 pr-9">
-            <Button size="xs" onClick={() => on.onRetrySetup(row)}>
-              Retry
-            </Button>
+            {hasClientCapability("localHostRpcs") ? (
+              <Button size="xs" onClick={() => on.onRetrySetup(row)}>
+                Retry
+              </Button>
+            ) : null}
             <Button size="xs" variant="ghost" onClick={() => on.onFocus(row)}>
               Open the log
             </Button>
@@ -299,11 +302,14 @@ const TaskSecondLineView = ({
       <SecondLineFrame
         row={row}
         buttons={
-          <span className="flex shrink-0 gap-1.5 pr-9">
-            <Button size="xs" onClick={() => on.onStartWorker(row)}>
-              Start
-            </Button>
-          </span>
+          // Starting a worker is Desktop App only (ENG-1705).
+          hasClientCapability("localHostRpcs") ? (
+            <span className="flex shrink-0 gap-1.5 pr-9">
+              <Button size="xs" onClick={() => on.onStartWorker(row)}>
+                Start
+              </Button>
+            </span>
+          ) : null
         }
       />
     ),
@@ -625,7 +631,7 @@ export const RowView = ({
               <span className="text-body text-text-subtle shrink-0">proposed by {row.by}</span>
             )}
           </span>
-          {lead && actions ? (
+          {lead && actions && hasClientCapability("localHostRpcs") ? (
             <span className="flex shrink-0 items-center gap-1.5">
               <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
                 Accept

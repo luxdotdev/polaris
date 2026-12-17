@@ -8,7 +8,7 @@ import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useApp } from "../../shell/hooks.ts";
-import { polaris } from "../bridge.ts";
+import { hasClientCapability, polaris } from "../bridge.ts";
 import { hostPublisher } from "./hostPublisher.ts";
 import type { HostDeveloperMode } from "./model/developerMode.ts";
 import { useSettings } from "./store.ts";
@@ -75,7 +75,8 @@ export const DeveloperModePublisher = () => {
 
   useEffect(() => {
     if (!loaded) return;
-    const wanted = developmentBuild ? null : enabled;
+    // The Web App only reads each Host's mode; only the Desktop App sets it (ENG-1705).
+    const wanted = developmentBuild || !hasClientCapability("localHostRpcs") ? null : enabled;
 
     for (const host of hosts) {
       if (host.status.state !== "connected") continue;

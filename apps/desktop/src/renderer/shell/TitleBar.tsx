@@ -10,6 +10,7 @@ import {
 import type { Route } from "../../shared/api.ts";
 import { visibleViews } from "../../shared/views.ts";
 import { useSettings, VIEW_COPY } from "../features/settings/index.ts";
+import { offeredViews, viewOffered } from "../features/settings/model/views.ts";
 import { isWindows } from "../../shared/platform.ts";
 import { useRequestedCount } from "../features/pulls/store.ts";
 import { NeedsYouPopover, useNeedsYouCount } from "../features/needs-you/index.ts";
@@ -17,6 +18,7 @@ import { useTracesUnavailable } from "../features/traces/index.ts";
 import { MISSION_CONTROL_COPY } from "../features/mission-control/index.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { useSelection, useShellActions } from "./hooks.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 import { preloadEditor } from "../features/editor/preload.ts";
 import { modeWarmup } from "../app/warmModes.ts";
 import { OfflineIndicator } from "./HostState.tsx";
@@ -24,7 +26,7 @@ import { AppMenuButton, CaptionSpace } from "./windowsChrome.tsx";
 import { FeedbackButton } from "../feedback/index.ts";
 
 const reachForModes = () => {
-  preloadEditor();
+  if (hasClientCapability("editor")) preloadEditor();
   modeWarmup.now();
 };
 
@@ -38,7 +40,8 @@ const reachForModes = () => {
  * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
  */
 export const TitleBar = () => {
-  const windows = isWindows();
+  const nativeMenus = hasClientCapability("nativeMenus");
+  const windows = nativeMenus && isWindows();
   const selection = useSelection();
   const { mode, hostKey } = selection;
   const stage = stageOf(selection);
@@ -94,8 +97,8 @@ export const TitleBar = () => {
     exposure: { value: "exposure", label: VIEW_COPY.exposure.label },
   };
 
-  const shown = visibleViews(views);
-  const visiting = !inSettings && !shown.includes(mode);
+  const shown = offeredViews(visibleViews(views));
+  const visiting = !inSettings && !shown.includes(mode) && viewOffered(mode);
   const modes = shown.map((id) => all[id]);
 
   if (visiting) modes.push({ ...all[mode], dashed: true });
@@ -109,7 +112,7 @@ export const TitleBar = () => {
       ) : (
         <>
           {/* The native traffic lights sit here (window.ts); fixed, never density-scaled. */}
-          <span className="w-[60px] shrink-0" aria-hidden />
+          {nativeMenus ? <span className="w-[60px] shrink-0" aria-hidden /> : null}
           <Wordmark />
         </>
       )}
@@ -134,7 +137,9 @@ export const TitleBar = () => {
         <span className="flex-1 truncate text-left">{MISSION_CONTROL_COPY.field}</span>
         <Kbd>K</Kbd>
       </button>
-      <FeedbackButton view={inSettings ? "settings" : mode} />
+      {hasClientCapability("clientTelemetry") && (
+        <FeedbackButton view={inSettings ? "settings" : mode} />
+      )}
       {/* Review has no New session (Paper R1); ⌘N still starts one. */}
       {!Stage.$is("Review")(stage) && (
         // Starlight fills New session and Send, nothing else (DESIGN.md, Chrome redesign: Controls).

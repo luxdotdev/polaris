@@ -7,6 +7,7 @@ import type { Command, Workspace } from "@polaris/protocol";
 import { PixelFolderIcon, showToast, type ShowToastOptions } from "@polaris/ui";
 import { createElement } from "react";
 import { Commands } from "../commands.ts";
+import { mayDispatchKind } from "../features/session/deviceGrants.ts";
 import type { ContributedCommand, FollowUp, FollowUpChoice } from "../routes/commands.ts";
 import type { Navigation, WorkspaceTarget } from "../routes/navigation.ts";
 import {
@@ -30,6 +31,9 @@ export const showLabel = (topBar: TopBarMode) => `Show in ${workspaceList(topBar
 
 export const hideCommand = (target: WorkspaceTarget, hidden: boolean): Command =>
   Commands.SetWorkspaceHidden({ workspaceId: target.workspaceId, hidden });
+
+/** Hiding and showing are Workspace edits this Client may send: never a Linked Device's (ENG-1705). */
+export const mayChangeVisibility = (): boolean => mayDispatchKind("SetWorkspaceHidden");
 
 /** What to open when `target`, the open Workspace, is hidden: the next chip, else the one before. */
 export const afterHiding = (
@@ -89,14 +93,16 @@ export const createVisibility = ({
     else actions.selectWorkspace(next);
   };
 
-  const show = (target: WorkspaceTarget) =>
+  const show = async (target: WorkspaceTarget) =>
+    mayChangeVisibility() &&
     send(target.hostKey, hideCommand(target, false), "Couldn't show the workspace");
 
+  // Refused before leaving, so a Client that can't hide stays where it is.
   const hide = async (target: WorkspaceTarget) => {
     const state = app();
     const workspace = workspaceOf(state, target);
 
-    if (workspace === undefined || workspace.hidden) return false;
+    if (workspace === undefined || workspace.hidden || !mayChangeVisibility()) return false;
     const wasOpen = isOpen(target);
 
     if (wasOpen) leave(target);
@@ -223,7 +229,7 @@ export const workspaceCommands = (
 
           if (target !== null) void visibility.hide(target);
         },
-        enabled: () => openHidden() === false,
+        enabled: () => mayChangeVisibility() && openHidden() === false,
       },
     },
     {
@@ -237,7 +243,7 @@ export const workspaceCommands = (
 
           if (target !== null) void visibility.show(target);
         },
-        enabled: () => openHidden() === true,
+        enabled: () => mayChangeVisibility() && openHidden() === true,
       },
     },
     {
@@ -246,7 +252,7 @@ export const workspaceCommands = (
       palette: { group: "app", keywords, followUp: true },
       handler: {
         followUp: () => hideFollowUp(app(), topBar(), (t) => void visibility.hide(t)),
-        enabled: () => everyHost(app(), shownOn).length > 0,
+        enabled: () => mayChangeVisibility() && everyHost(app(), shownOn).length > 0,
       },
     },
     {
@@ -259,7 +265,7 @@ export const workspaceCommands = (
       },
       handler: {
         followUp: () => showFollowUp(app(), topBar(), (t) => void visibility.show(t)),
-        enabled: () => allHidden(app()).length > 0,
+        enabled: () => mayChangeVisibility() && allHidden(app()).length > 0,
       },
     },
   ];

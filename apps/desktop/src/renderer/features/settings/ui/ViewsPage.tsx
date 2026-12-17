@@ -36,6 +36,8 @@ import {
 import { sectionInfo } from "../model/sections.ts";
 import {
   customCaption,
+  desktopOnlyViewsNote,
+  offeredViews,
   PRESET_NAMES,
   presetCaption,
   VIEW_COPY,
@@ -147,7 +149,7 @@ const PresetTiles = ({ views }: { readonly views: ViewsSetting }) => {
             <TileBody
               name={PRESET_NAMES[preset]}
               caption={presetCaption(preset)}
-              count={VIEW_PRESETS[preset].length}
+              count={offeredViews(VIEW_PRESETS[preset]).length}
               selected={selected}
               {...(preset === "full-stack" ? { kicker: "Default" } : {})}
             />
@@ -165,7 +167,7 @@ const PresetTiles = ({ views }: { readonly views: ViewsSetting }) => {
         <TileBody
           name="Custom"
           caption={customCaption(views)}
-          count={visibleViews(views).length}
+          count={offeredViews(visibleViews(views)).length}
           selected={custom}
           radio={custom}
         />
@@ -226,7 +228,9 @@ export const ViewsPage = () => {
   const keybindings = useSettings((s) => s.keybindings);
   const shortcuts = viewShortcuts(views, keybindings, currentKeyPlatform());
   const info = sectionInfo("views");
-  const shown = visibleViews(views).length;
+  const available = offeredViews(VIEW_IDS);
+  const elsewhere = desktopOnlyViewsNote();
+  const shown = visibleViews(views).filter((id) => available.includes(id)).length;
 
   return (
     <SettingsPage
@@ -240,8 +244,12 @@ export const ViewsPage = () => {
       </SettingsCard>
       <SettingsCard
         title="Views"
-        aside={`${shown} of ${VIEW_IDS.length} in the title bar`}
-        status="Hidden views stay available to agents"
+        aside={`${shown} of ${available.length} in the title bar`}
+        status={
+          elsewhere === null
+            ? "Hidden views stay available to agents"
+            : `Hidden views stay available to agents. ${elsewhere}`
+        }
         action={
           isCustom(views) ? (
             <SettingsButton onClick={() => save(applyPreset(views.preset))}>
@@ -251,7 +259,7 @@ export const ViewsPage = () => {
         }
       >
         <SettingsWell>
-          {VIEW_IDS.map((id) => (
+          {available.map((id) => (
             <ViewRow key={id} id={id} views={views} shortcut={shortcuts[id]} />
           ))}
         </SettingsWell>

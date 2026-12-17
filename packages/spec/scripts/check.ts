@@ -339,6 +339,35 @@ run("User access safety", [
   `--seed=${seed}`,
 ]);
 
+run("typecheck web-app-access.qnt", ["typecheck", "web-app-access.qnt"]);
+
+const admissionBugs = ["key", "passkey", "stale", "expiry", "initial", "removal", "ack"];
+
+const browserBugs = ["unlink", "idle", "rebind", "ceremony", "disable", "tombstone"];
+
+for (const bug of ["", ...admissionBugs, ...browserBugs]) {
+  const main = bug ? `web_app_access_${bug}_mutant` : "web_app_access";
+  const label = bug ? `Web App access ${bug} mutant` : "Web App access";
+  const scenarios = bug ? main : "web_app_access_test";
+  run(`${label} scenarios`, ["test", "web-app-access.qnt", `--main=${scenarios}`]);
+
+  const output = run(
+    `${label} ${bug ? "violates safety" : "safety"}`,
+    [
+      "run",
+      "web-app-access.qnt",
+      `--main=${main}`,
+      "--invariant=safety",
+      `--max-samples=${samples}`,
+      "--max-steps=30",
+      `--seed=${seed}`,
+    ],
+    Boolean(bug)
+  );
+
+  if (bug && inPart("run") && !output.includes("[violation]")) failed = true;
+}
+
 run("typecheck constellations.qnt", ["typecheck", "constellations.qnt"]);
 
 run("fx Worker permission scenarios", [

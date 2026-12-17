@@ -17,6 +17,7 @@ import {
   Tile,
 } from "@polaris/ui";
 import type { SessionDefault } from "../../../../shared/api.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { ColourSquare } from "../../machines/page/parts.tsx";
 import { choose, shortlist, useHarnessModels } from "../../harness/index.ts";
@@ -48,7 +49,7 @@ export const readiness = (groups: ReadonlyArray<HarnessGroup>): string => {
 
 /** A cell's sign-in, when its harness needs one on that host. */
 const signInOf = (group: HarnessGroup, row: HostRow): SignIn | undefined =>
-  row.action?.kind === "sign-in"
+  hasClientCapability("terminal") && row.action?.kind === "sign-in"
     ? {
         harness: group.kind,
         name: group.name,
@@ -367,7 +368,7 @@ const Defaults = ({
   );
 };
 
-const openGuide = (url: string) => void window.polaris.request("shell.openExternal", { url });
+const openGuide = (url: string) => void polaris().request("shell.openExternal", { url });
 
 /** The setup guide a host's row links to, when it needs installing or updating. */
 const guideOf = (group: HarnessGroup) =>

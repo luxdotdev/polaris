@@ -224,7 +224,8 @@ export const grantGateFor = (options: {
               rpc._tag,
               command?._tag ?? null,
               Option.getOrNull(Option.map(deviceCommand(payload), (p) => p.command)),
-              Option.getOrNull(Option.map(deviceStateAction(payload), (p) => p.action))
+              Option.getOrNull(Option.map(deviceStateAction(payload), (p) => p.action)),
+              device.kind
             );
 
       if (deviceRefusal !== null) return Effect.fail(deviceRefusal);

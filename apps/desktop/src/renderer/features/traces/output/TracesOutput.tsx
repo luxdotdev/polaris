@@ -17,6 +17,7 @@ import { locationLabel } from "../model/span/code.ts";
 import { selectSpan, selectTrace } from "../model/store.ts";
 import { KICKER, Pill } from "../ui/span/parts.tsx";
 import { foldedLine, LISTED, type TraceRow, traceFailure, type TurnTraces } from "./model.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 export interface TracesOutputProps {
   readonly hostKey: string;
@@ -85,7 +86,7 @@ const FailureCard = ({
         >
           Open in Traces
         </Pill>
-        {location === null || checkout === undefined ? null : (
+        {location === null || checkout === undefined || !hasClientCapability("editor") ? null : (
           <Pill
             mono
             hint={undefined}

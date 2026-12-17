@@ -1,7 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { ApprovalDecision, Command, CommandId, RequestId, SessionId } from "@polaris/protocol";
+import {
+  ApprovalDecision,
+  Command,
+  CommandId,
+  LinkedDeviceId,
+  RequestId,
+  SessionId,
+} from "@polaris/protocol";
 import type { Answer } from "./answer.ts";
-import { type AnswerHost, deliverAnswer, sendAnswer, unsentNotice } from "./deliver.ts";
+import {
+  type AnswerHost,
+  deliverAnswer,
+  sendAnswer,
+  unlinkNotice,
+  unsentNotice,
+} from "./deliver.ts";
 
 const answer: Answer = {
   hostId: "h1",
@@ -20,6 +33,7 @@ const fakeHost = (liveAfterMs: number | null) => {
   let live = false;
   const listeners = new Set<() => void>();
   const sent: Array<Answer["dispatch"]> = [];
+  const unlinked: Array<string> = [];
   const retries: Array<number> = [];
 
   const host: AnswerHost = {
@@ -29,6 +43,10 @@ const fakeHost = (liveAfterMs: number | null) => {
       listeners.add(listener);
 
       return () => listeners.delete(listener);
+    },
+    unlink: async (id) => {
+      if (!live) throw new Error("offline");
+      unlinked.push(id);
     },
     dispatch: async (payload) => {
       if (!live) throw new Error("offline");
@@ -46,7 +64,7 @@ const fakeHost = (liveAfterMs: number | null) => {
     },
   };
 
-  return { host, sent, retries, listeners };
+  return { host, sent, unlinked, retries, listeners };
 };
 
 describe("sending an answer after a wake", () => {
@@ -94,5 +112,31 @@ describe("answering from a cold start", () => {
       title: "Your answer wasn't sent",
       body: "Mac Studio didn't answer. Open Polaris to answer again.",
     });
+  });
+});
+
+describe("unlinking the announced browser", () => {
+  const target = { hostId: "h1", deviceId: LinkedDeviceId.make("safari") };
+  test("a cold start waits for the right Host, then unlinks there without dispatching", async () => {
+    const first = fakeHost(1);
+    const second = fakeHost(1);
+    const loaded = Promise.withResolvers<void>();
+    let hosts: ReadonlyArray<AnswerHost> = [];
+    const answer = deliverAnswer(loaded.promise, () => hosts, target, 1000);
+    hosts = [{ ...first.host, hostId: "h2" }, second.host];
+    loaded.resolve();
+    expect(await answer).toBe("sent");
+    expect(second.unlinked).toEqual(["safari"]);
+    expect(first.unlinked).toEqual([]);
+    expect(second.sent).toEqual([]);
+    expect(unlinkNotice("sent", "Mac Studio")).toBeNull();
+  });
+  test("refusal, a removed Host, and a timeout never report success", async () => {
+    const { host, unlinked } = fakeHost(null);
+    expect(await sendAnswer([], target)).toBe("no-host");
+    expect(await sendAnswer([host], target, 10)).toBe("offline");
+    expect(await sendAnswer([{ ...host, isLive: () => true }], target)).toBe("failed");
+    expect(unlinked).toEqual([]);
+    expect(unlinkNotice("failed", "Mac Studio")?.body).toContain("Devices to check Mac Studio");
   });
 });

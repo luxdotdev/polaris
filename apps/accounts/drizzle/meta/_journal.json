@@ -22,6 +22,27 @@
       "when": 1796492823071,
       "tag": "0002_oauth_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797439620543,
+      "tag": "0003_web_app",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797441856489,
+      "tag": "0004_account_authority",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797448960823,
+      "tag": "0005_passkey_recovery",
+      "breakpoints": true
     }
   ]
 }

@@ -6,7 +6,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@polaris/ui";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { MissionControlProps } from "../../../app/slots.tsx";
-import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
+import { useApp, useCommands, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { visibleViews } from "../../../../shared/views.ts";
 import { useAllConstellations } from "../../constellation/hooks.ts";
 import { useSettings } from "../../settings/index.ts";
@@ -109,6 +109,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const actions = useShellActions();
+  const commands = useCommands();
   const hosts = useApp((s) => s.hosts);
   const { items, workers } = useItems();
   const visits = useVisits();
@@ -133,10 +134,10 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   );
 
   const nextResults = useMemo(() => {
-    if (scope !== null) return scopedResults(items, scope, text);
+    if (scope !== null) return scopedResults(items, scope, text, commands);
 
     return text === "" ? [] : rankQuery(items, text, workers);
-  }, [items, scope, text, workers]);
+  }, [items, scope, text, workers, commands]);
 
   const key = `${scope ?? ""}\u0001${text}`;
 
@@ -156,6 +157,8 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   const focused = rows.find((row) => row.id === focus.focusedId) ?? null;
 
   const open = (row: Row, review: boolean) => {
+    // A Desktop App only row runs nothing here: its preview says where it runs.
+    if (row.item.kind === "desktop-only") return;
     onClose();
     noteRecent(row.item.id, Date.now());
 
@@ -165,7 +168,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
       return;
     }
 
-    openItem(row.item, review, { actions, hosts });
+    openItem(row.item, review, { actions, hosts, commands });
   };
 
   const control = useControl({

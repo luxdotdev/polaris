@@ -32,6 +32,10 @@ const config: NextConfig = {
   },
   // Type checking runs in the monorepo's `typecheck` task (tsc -p .).
   typescript: { ignoreBuildErrors: true },
+  // The web app lives on its own origin (ADR 0149); Next carries the query string over.
+  redirects: async () => [
+    { source: "/app/:path*", destination: "https://app.polaris.lux.dev/:path*", permanent: true },
+  ],
   rewrites: async () => ({
     beforeFiles: [
       // These handlers need the Node socket peer, which App Router Requests do not expose.

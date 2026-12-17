@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, TaskDefinition, TaskId } from "@polaris/protocol";
 import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { asPlain } from "../../../store/plain.ts";
@@ -9,8 +9,12 @@ import { largeRecord } from "../preview/large.ts";
 import { setupRun } from "../preview/setup.ts";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { ViewerContext } from "./viewer.ts";
+import { standInBridge } from "../../bridge.ts";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 
 afterEach(cleanup);
+
+afterEach(() => standInBridge(null));
 
 const noop = () => undefined;
 
@@ -44,8 +48,12 @@ const buttonLabels = (container: HTMLElement) =>
     .queryAllByRole("button")
     .map((b) => b.textContent ?? "");
 
-describe("02-3 · Task row second line and actions", () => {
-  test("in a 100+ task Constellation (oneLine), a Task whose setup failed still shows Retry and Open the log", () => {
+// Retrying a setup and starting a worker are Desktop App only (ENG-1705).
+describe.each(CLIENTS)("02-3 · Task row actions in the %s", (client) => {
+  const web = client === "Web App";
+
+  test("in a 100+ task Constellation (oneLine), a Task whose setup failed still shows Retry (Desktop App) and Open the log", () => {
+    actAs(client);
     const record = largeRecord();
 
     // X1 is a waiting task with no Attempt in largeRecord (132 tasks >= LARGE=100).
@@ -63,10 +71,11 @@ describe("02-3 · Task row second line and actions", () => {
     if (row === undefined) throw new Error("X1 exists in largeRecord");
     const { container } = render(<RowView row={row} on={HANDLERS} large step={16} />);
 
-    expect(buttonLabels(container)).toEqual(["Retry", "Open the log"]);
+    expect(buttonLabels(container)).toEqual(web ? ["Open the log"] : ["Retry", "Open the log"]);
   });
 
-  test("in a 100+ task Constellation (oneLine), a stalled worker still shows Start", () => {
+  test("in a 100+ task Constellation (oneLine), a stalled worker still shows Start (Desktop App)", () => {
+    actAs(client);
     const record = largeRecord();
     const stalledSince = new Date(Date.now() - 12 * 60_000).toISOString();
 
@@ -87,9 +96,45 @@ describe("02-3 · Task row second line and actions", () => {
     if (row === undefined) throw new Error("B1 exists in largeRecord");
     const { container } = render(<RowView row={row} on={HANDLERS} large step={16} />);
 
-    expect(buttonLabels(container)).toEqual(["Start"]);
+    expect(buttonLabels(container)).toEqual(web ? [] : ["Start"]);
   });
 
+  test("a worker's proposal offers Accept and Decline only in the Desktop App", () => {
+    actAs(client);
+    const base = c1Record();
+    const by = base.constellation.attempts[0]?.id;
+
+    if (by === undefined) throw new Error("C1 has an Attempt");
+
+    const record = {
+      ...base,
+      proposals: [
+        {
+          proposalId: "p-1",
+          by,
+          task: asPlain(
+            new TaskDefinition({
+              id: TaskId.make("N9"),
+              title: "Cache the feed",
+              kind: "task",
+              brief: "",
+            })
+          ),
+          at: "2026-12-01T12:00:00Z",
+        },
+      ],
+    };
+
+    const row = buildRail(record, plainFacts()).rows.find((r) => r.kind === "proposal");
+
+    if (row === undefined) throw new Error("the proposal has a row");
+    const { container } = render(<RowView row={row} on={HANDLERS} large={false} step={16} />);
+
+    expect(buttonLabels(container)).toEqual(web ? [] : ["Accept", "Decline"]);
+  });
+});
+
+describe("02-3 · Task row second line and actions", () => {
   test("a failed setup newer than a promoted Claim shows only Retry and Open the log, not Accept/Send back too", () => {
     const record = c1Record({ state: "paused" });
 

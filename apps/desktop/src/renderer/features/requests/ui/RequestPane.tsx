@@ -19,6 +19,7 @@ import { BodyEditor } from "./pane/BodyEditor.tsx";
 import { KeyValueRows } from "./pane/KeyValueRows.tsx";
 import { Variables } from "./pane/Variables.tsx";
 import type { OpenRequest } from "./useOpenRequest.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 const LINK =
   "text-caption text-text-subtle hover:text-text-default focus-visible:ring-starlight shrink-0 cursor-default rounded-control px-1 outline-none focus-visible:ring-2 disabled:opacity-(--opacity-dimmed)";
@@ -85,15 +86,17 @@ const Header = ({
         {saved === undefined ? `${draft.file} · not saved` : place}
       </span>
       <span className="flex-1" />
-      <button
-        type="button"
-        className={LINK}
-        disabled={saved === undefined}
-        onClick={openInEdit}
-        data-testid="requests-open-in-edit"
-      >
-        {`Open in Edit ${commandShortcut("view.edit")}`}
-      </button>
+      {hasClientCapability("editor") ? (
+        <button
+          type="button"
+          className={LINK}
+          disabled={saved === undefined}
+          onClick={openInEdit}
+          data-testid="requests-open-in-edit"
+        >
+          {`Open in Edit ${commandShortcut("view.edit")}`}
+        </button>
+      ) : null}
       <button type="button" className={LINK} onClick={copy} data-testid="requests-copy-curl">
         {copied ? "Copied" : "Copy as curl"}
       </button>

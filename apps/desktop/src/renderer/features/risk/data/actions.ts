@@ -17,7 +17,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { Commands } from "../../../commands.ts";
 import type { Plain } from "../../../store/plain.ts";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { send } from "../../session/dispatch.ts";
 
 export interface VerdictInput {
@@ -112,6 +112,8 @@ export const earlierVerdicts = async (
   hostKey: string,
   identity: string
 ): Promise<ReadonlyArray<Plain<Verdict>>> => {
+  if (!hasClientCapability("localHostRpcs")) return [];
+
   const result = await polaris().request("review.verdicts", {
     hostKey,
     repo: null,

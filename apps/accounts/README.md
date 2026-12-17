@@ -2,9 +2,12 @@
 
 An Account Server holds Accounts for sharing and team work: it signs people in with GitHub, vouches
 for their devices with short-lived statements, finds people by login, and carries Invites between an
-owner and a Teammate. It never decides what anyone may do on a Host and is never on the data path
+owner and a Teammate. It is never on the data path, and it decides nothing on a Host
 ([ADR 0112](../../docs/adr/0112-accounts-vouch-for-people-hosts-decide-access.md); terms are
-CONTEXT.md's Sharing section).
+CONTEXT.md's Sharing section) with one exception the user opts each Host into: a Host bound to an
+Account for Web App access admits that person's browsers on this server's word
+([ADR 0148](../../docs/adr/0148-an-account-opens-the-hosts-bound-to-it-for-the-web-app.md); see
+[Web App](#web-app-oidc-passkeys-and-bound-hosts)).
 
 One Bun process serves [Better Auth](https://better-auth.com) under `/api/auth` (GitHub sign-in, the
 JWT plugin's JWKS with key rotation, Bearer sessions, the device authorization flow, and OAuth for
@@ -21,6 +24,7 @@ first.
 |---|---|---|
 | Account Server (issuer) | `https://auth.polaris.lux.dev` | your `BETTER_AUTH_URL` |
 | Polaris Relay | `wss://relay.polaris.lux.dev/v1` | your relay ([apps/relay](../relay/README.md)) |
+| Web App | `https://app.polaris.lux.dev` | the same bundle on your own origin, named in `WEB_APP_ORIGINS` |
 | Polaris Gateway | `https://mcp.polaris.lux.dev` | your gateway ([apps/gateway](../gateway/README.md)), named in `MCP_RESOURCES` |
 | GitHub | github.com, Polaris's OAuth app | your OAuth app on github.com or GitHub Enterprise Server |
 | Postgres | Polaris's | your own |
@@ -253,6 +257,276 @@ What the Desktop App's Remote agents row (Settings › Hosts › a host › Remo
   tokens keep working, so use `DELETE` here.
 - `{iss}/remote-agents` is the same list as a page for a signed-in browser, with Disconnect.
 
+### Web App: OIDC, passkeys and bound Hosts
+
+Set `WEB_APP_ORIGINS` and `WEB_APP_CLIENT_SECRET` to enable this section. The schemas named here
+are in `@polaris/protocol`'s `webAppAccess.ts`. The questions behind it are answered on ENG-1701.
+
+The Account Server grows into an OpenID Connect provider with a hosted portal, Account Settings
+([ADR 0148](../../docs/adr/0148-an-account-opens-the-hosts-bound-to-it-for-the-web-app.md),
+[ADR 0149](../../docs/adr/0149-the-web-app-trusts-its-origin-and-keeps-it-to-itself.md)). It is
+still never on the data path: a browser reaches a Host over the relay, end to end encrypted,
+and the Host verifies everything it is shown against the JWKS above.
+
+Errors added here: `PasskeyRequired` 403, `LastPasskeyRequired` 403, `HostNotFound` 404,
+`BrowserNotFound` 404, `InvalidRegistration` 400, `HostLimit` 409, `BrowserLimit` 409.
+
+#### OIDC provider
+
+- **Discovery.** `GET {iss}/.well-known/openid-configuration` (OpenID Connect Discovery 1.0),
+  beside the RFC 8414 document above and with the same `issuer`, `jwks_uri` and endpoints, plus
+  `userinfo_endpoint`, `end_session_endpoint`, `id_token_signing_alg_values_supported: ["EdDSA"]`,
+  `subject_types_supported: ["public"]`, `scopes_supported` gaining `openid`, `profile` and
+  `web-app`, `acr_values_supported: ["urn:polaris:acr:passkey"]` and
+  `claims_supported` naming `sub`, `name`, `preferred_username`, `picture`, `auth_time`, `amr`
+  and `acr`. Clients read every endpoint from it and never hard-code one.
+- **Flow.** Authorization code with PKCE S256 only; no implicit or hybrid flow, no password
+  grant. `sub` is the person ID everywhere, the same as in a statement.
+- **Clients.** Two first-party clients, registered in the server's configuration (never
+  dynamically), each with exact redirect URIs. First-party clients skip the consent page.
+
+  | Client | `client_id` | Type | Redirect URIs | Scopes |
+  |---|---|---|---|---|
+  | Web App BFF | `polaris-web-app` | confidential (`client_secret_basic`) | `{WEB_APP_ORIGINS}/api/auth/callback` | `openid profile offline_access web-app` |
+  | Desktop App (**planned**) | `polaris-desktop` | public | loopback (`http://127.0.0.1:<port>/…`, `http://localhost:<port>/…`, `http://[::1]:<port>/…`) | `openid profile offline_access` |
+
+  `polaris-desktop` is planned, not part of ENG-1702: for now the Desktop App and the Mobile App
+  keep the `/sign-in` flow and session tokens above, unchanged. The Polaris Gateway signs no one
+  in and is not a client: it stays a resource server of this authorization server, as above.
+  Remote Agents stay Client ID Metadata Document clients; they are never offered `openid` or
+  `web-app`.
+- **ID token.** An EdDSA JWT with `iss`, `aud` = the `client_id`, `sub`, `iat`, `exp`,
+  `auth_time`, `nonce` when one was sent, `amr` and `acr`. `amr` holds `"passkey"` and `acr` is
+  `urn:polaris:acr:passkey` only when this sign-in included a passkey ceremony (below).
+- **The Web App's access token.** Issued only to `polaris-web-app`, only with
+  `resource={iss}` and scope `web-app`: an EdDSA JWT, `typ: "at+jwt"`, valid 15 minutes, with
+  `aud` = `{iss}`, `sub`, `azp: "polaris-web-app"`, `scope`, `sid` (the sign-in it belongs to),
+  `auth_time` and `amr`. **This is the one named exception** to "no token for the Account
+  Server's own API is issued to an OAuth client" above: it exists only with scope `web-app` and
+  `aud` = the issuer, and it opens only the Web App endpoints below (`/v1/web-app/*` and
+  `GET /v1/hosts`). Every other `/v1` route refuses it, the Gateway refuses it (wrong `aud`),
+  and no Host admits it (it has no `cnf`).
+- **Refresh token.** Opaque, 30 days, rotated on every use, as for Remote Agents. The Web App's
+  route handlers keep it in an `httpOnly`, `Secure`, `SameSite=Strict` cookie on the Web App's
+  origin; the page never sees it (ADR 0149). A retry within 30 seconds returns the same
+  successor only while that successor is current. Any other reuse of a spent token revokes
+  that entire refresh family, not other authorizations under the same sign-in.
+- **Signing out.** `end_session_endpoint` with the ID token as `id_token_hint` ends that
+  sign-in: its refresh token dies and every browser key registered under it is revoked (below).
+
+#### Passkey step-up
+
+- Passkeys are WebAuthn credentials whose relying party ID is the Account Server's own host
+  (`auth.polaris.lux.dev`), never a parent domain: neither the marketing site nor the Web App's
+  origin can run the ceremony, so it always happens on a page this server serves. User
+  verification is required.
+- A client asks for it with `acr_values=urn:polaris:acr:passkey` on the authorization request,
+  and `max_age=<seconds>` when it needs a recent one. The server then signs the person in
+  (GitHub, unless already signed in) **and** runs a passkey assertion before it redirects back;
+  the tokens then carry `amr: ["passkey"]` and the ceremony's time as `auth_time`. Without a
+  passkey on the Account the person is sent to Account Settings to add one first.
+- GitHub sign-in alone never yields `amr: ["passkey"]`, and so never a Web App statement.
+- **Adding and removing passkeys** (Account Settings, `{iss}/account`).
+  - GitHub sign-in alone allows a first passkey only if the Account has **never** had a bound
+    Host. Removing the last Host does not reset that history.
+  - Adding another passkey or removing one needs an assertion from an existing passkey.
+    Removing a passkey revokes the browser keys last registered with it and the authorization
+    codes and refresh grants issued with it. Removing the last passkey revokes all browser keys.
+  - Once a Host has been bound, removing the last passkey is refused (403 `LastPasskeyRequired`).
+    Add a replacement first.
+  - **Lost every passkey.** Only a Desktop App with User access on a Host already bound when
+    recovery started can approve a replacement. Without a bound Host there is no recovery.
+    Successful recovery replaces every old passkey, ends every browser sign-in (including the
+    one recovering) and revokes all Web App grants. Native app sign-ins stay. See [Recovery](#recovery).
+  - **Every passkey added or removed is announced on the bound Hosts**, the same way a new
+    browser is: each Host learns the Account's passkeys from its long-poll (below) and shows
+    the change in the Desktop App and the Mobile App until someone acknowledges it
+    (`WebAppAnnouncement`). A Host that is being bound announces every passkey the Account
+    already holds, so one added on a stolen GitHub sign-in before binding still shows.
+
+#### Browsers and Web App statements
+
+With the Web App's access token as `Authorization: Bearer`:
+
+| | Request | Response |
+|---|---|---|
+| `POST /v1/web-app/browsers` | `{noiseKey, relayAddress, deviceName}` | `{browserId, statement: {jwt, expiresAt}}` |
+| `POST /v1/web-app/statements` | `{noiseKey}` | `{jwt, expiresAt}` |
+| `DELETE /v1/web-app/browsers/current` | `{noiseKey}` | 204 |
+| `GET /v1/hosts` | | `[WebAppHostListing]` |
+
+- **Registering a browser key** needs a token whose `amr` holds `"passkey"` and whose
+  `auth_time` is at most 5 minutes old, else 403 `PasskeyRequired` (the Web App then sends the
+  person through the step-up). `noiseKey` is the browser's X25519 Noise static public key,
+  `relayAddress` its relay address, `deviceName` 1 to 100 characters ("Chrome on macOS"). A
+  person holds at most 16 live browser keys (`BrowserLimit`). Registering the same key again
+  under the same sign-in is fine: it takes the new name and the token's `auth_time`, which is
+  how a key whose ceremony grew too old is made good again. After 14 days without a statement,
+  the key leaves the live list. Registering it again needs a ceremony newer than that expiry;
+  a new ceremony never undoes an explicit revocation.
+- **A statement** is issued without a new ceremony, to the sign-in (`sid`) that registered the
+  key, while the key is neither revoked nor expired; else 404 `BrowserNotFound`. Once the key's
+  passkey ceremony is **30 days** old it is 403 `PasskeyRequired` instead: the Web App sends the
+  person through the step-up and registers the same key again. It is an EdDSA
+  JWT, header `typ: "polaris-web-app+jwt"`, valid **15 minutes**
+  (`WebAppStatementClaims`):
+
+  ```json
+  {
+    "iss": "https://auth.polaris.lux.dev",
+    "aud": "https://auth.polaris.lux.dev",
+    "sub": "<personId>",
+    "iat": 1794862973,
+    "exp": 1794863873,
+    "auth_time": 1794862000,
+    "amr": ["passkey"],
+    "cnf": {
+      "noiseKey": "<base64url X25519 static public key, 43 chars>",
+      "relayAddress": "<the browser's relay address, 22 chars>"
+    },
+    "deviceName": "Chrome on macOS"
+  }
+  ```
+
+  `auth_time` is the passkey ceremony that last registered the key. The browser sends the statement
+  as the payload of its Noise init to each Host (`WebAppInit`) and renews it on an open
+  connection with `webAppAccess.refreshStatement`.
+- **What a Host checks**, all of it, before it answers: the `typ`; a signature by a key of the
+  issuer it pinned; `iss` is that issuer and `sub` the person it is bound to; `exp`, `nbf` and
+  `iat` within 30 seconds of its clock and `exp − iat` at most 15 minutes; `amr` holds
+  `"passkey"`; `auth_time` at most 30 days old (`WEB_APP_PASSKEY_MAX_AGE_S`), whatever this
+  server issued; `cnf.noiseKey` is the key the handshake proved and `cnf.relayAddress` the address
+  the init came from. A refusal is silence: the Web App says only that the Host did not answer.
+- **Admission never waits on this server** (for ENG-1703). The Host decides inside the Noise
+  handshake, synchronously, from a JWKS it keeps warm for its pinned issuer: fetched when the
+  route is turned on, refreshed in the background, and fetched again when a statement names a
+  `kid` it does not hold. On a miss it refuses that handshake and the browser retries; it never
+  holds a handshake open for a fetch. So `GET /api/auth/jwks` must stay cacheable and a rotated
+  key must be published before it signs.
+- **Never interchangeable.** A Teammate's statement has no `typ`, no `amr` and no
+  `cnf.relayAddress`; a Host refuses it for Web App access, refuses a Web App statement on a
+  Share (it names no `login`), and refuses either as an access token.
+- `GET /v1/hosts` lists the Hosts bound to the person, by name. `relayUrl`, `relayAddress`
+  and `noiseKey` are what the browser dials and expects the Host to prove; `protocolVersion`
+  and `daemonVersion` are as last registered, a hint for showing a too-old Host as Needs
+  Attention.
+
+#### Bound Hosts
+
+A Host is bound by the Desktop App: it asks the Daemon to sign a registration
+(`webAppAccess.prepare`), sends it here with its own session, waits for a passkey assertion in
+Account Settings, then sends the same registration again. It hands the capability it gets back to
+the Daemon (`webAppAccess.enable`). The Daemon never holds a session token.
+
+| | Auth | Request | Response |
+|---|---|---|---|
+| `POST /v1/hosts` | Bearer (session) | `{registration, key, sig}` | 403 `HostApprovalRequired`, then `{hostId, hostCapability}` |
+| `PUT /v1/hosts/{hostId}` | Capability | `{registration, key, sig}` | 204 |
+| `GET /v1/hosts/{hostId}/browsers` | Capability | `?wait=` seconds | `{browsers: [{relayAddress, noiseKey, deviceName}], passkeys: [{passkeyId, name, createdAt, recovery?: true}]}` |
+| `DELETE /v1/hosts/{hostId}` | Browser session with passkey step-up or Capability | | 204 |
+
+- **The registration** (`SignedWebAppHostRegistration`). `registration` is the JSON text of
+  `{v: 1, hostId, name, relayUrl, relayAddress, noiseKey, issuer, personId, protocolVersion,
+  daemonVersion, issuedAt}`; `key` is the Host's Ed25519 relay key and `sig` its signature over
+  the bytes `"polaris-web-app/1 host\0"` followed by `registration` exactly as sent (both
+  base64url, no padding). The server refuses it as 400 `InvalidRegistration` unless the
+  signature verifies, `key` hashes to `relayAddress`, `issuer` is this server, `personId` is the
+  session's person, `issuedAt` is at most 5 minutes old and `relayUrl` passes the Invite rule
+  above. So a session alone can't list a Host whose key it doesn't hold. It proves nothing about
+  `noiseKey`: a Host that lies about its own key only makes itself unreachable.
+- **Binding step-up.** Without a passkey, 403 `PasskeyRequired`. With one, 403 `HostApprovalRequired`
+  until the person approves this exact registration. The Desktop App opens `{iss}/account#bindHost=<hash>`
+  with the lowercase hex SHA-256 of the UTF-8 `registration` string. In Account Settings, under
+  `/v1/account/passkeys`, `POST /bind-details {bindHost: hash}` returns `{hostId, name, relayAddress,
+  relayUrl, deviceName, signedInAt}` for this Account (requesting app's name, nullable, and sign-in
+  time). Show the Host and requesting app. `POST /assert-options {bindHost: hash}` then
+  `POST /assert {response}` approves one matching retry by the same Desktop App sign-in. Retry
+  the original `POST /v1/hosts` only until five minutes from `issuedAt`. A new registration needs
+  another assertion. The Host's capability can renew a listing, never create one.
+- Binding allows at most 16 Hosts
+  a person (`HostLimit`). Host IDs are unique per person. A second `POST` for a bound ID is
+  refused (`InvalidRegistration`); only `PUT` with the capability and original signing key can
+  update that binding.
+- **The host capability** works as a Share's does: returned once, kept as a SHA-256, sent as
+  `Authorization: Capability <hostCapability>`, good for this Host's rows only until `DELETE`.
+  `PUT` re-registers after a rename, a relay change or an Upgrade, signed the same way.
+- **Browsers long-poll** (`WebAppHostFeed`). The person's live browser keys, for the Host to
+  list with the relay (`peers`) so their frames arrive, and the Account's passkeys, for the Host
+  to announce each one added or removed. It lists; it proves nothing: the statement in the
+  handshake does. `ETag`, `If-None-Match` and `wait` behave as on the Devices long-poll above,
+  without the 5-minute rollover (it carries no statements). A Host asks only while the route is
+  on and never while it is off. This is the control path only: frames never pass through this
+  server.
+- `DELETE` removes the Host from the server list and invalidates its capability. Removing it
+  with a browser session requires a passkey step-up for that Host. The Host may also remove
+  its own listing with its capability. Neither request turns off access on the Host: turn off
+  Web App access in the Desktop App to stop the Host admitting browsers at once.
+
+#### Recovery
+
+1. After GitHub sign-in, Account Settings uses the same-origin browser cookie. Under
+   `/v1/account/passkeys`, `POST /recovery-start` returns `{code, expiresAt, options}`. Show the
+   ten uppercase hex digits and the expiry (ISO). `options` are WebAuthn registration options.
+   The challenge is random, scoped to this person and browser sign-in, and expires in ten minutes.
+   No bound Host: 403 `RecoveryUnavailable`. Three starts per Account per ten minutes, including
+   spent codes and signed-out sessions; then 429 `RecoveryLimit`.
+2. The person enters the code in the Desktop App on a bound Host. Only User access can call
+   `webAppAccess.approveRecovery {code}`. No Linked Device can. The Daemon sends the code in
+   `POST /v1/hosts/{hostId}/recovery {code}` to the pinned issuer with the Host capability. The
+   issuer returns `{challenge, exp}` (registration challenge and expiry in Unix seconds) only if
+   the binding predates the challenge. Renewing the listing doesn't change the binding time.
+3. With the same capability, `POST /v1/hosts/{hostId}/recovery/approve {approval, key, sig}`
+   returns 204 once. `approval` is the JSON text of `{issuer, personId, hostId, challenge, exp}`;
+   `sig` signs `"polaris-web-app/1 recover\0"` then that exact UTF-8 text with the Host's Ed25519
+   relay key. Encoding as for registration. Invalid or spent: 400 `InvalidRecovery`; missing or
+   revoked capability: 401. Neither the code nor the signed approval is an Account credential.
+4. In the initiating browser, `POST /recovery-status {challenge}` returns `{approved}`. Once
+   approved, use `options` for registration and `POST /recover {response, name}` for `{passkeyId}`.
+   A failed ceremony spends the approval. The server checks the original binding again under lock;
+   removing and re-binding the same Host does not restore the approval. Success invalidates every
+   outstanding recovery, replaces all passkeys and ends browser access as above. Sign in again.
+   Every bound Host announces `PasskeyAdded` with `passkey.recovery: true` and the old keys'
+   removals through the same feed, device notifications and acknowledgment as other changes.
+
+#### Revocation
+
+| What happens | New statements | Open and new connections to Hosts |
+|---|---|---|
+| Unlink in a Desktop App's device list | unaffected | Cut **at once** on that Host; the key never opens it again. |
+| Web App access turned off on a Host | unaffected | Cut at once on that Host, every browser. |
+| Revoke a browser in Account Settings, or `DELETE /v1/web-app/browsers/current` (sign-out) | Stop at once | Its last statement lapses: cut on every Host **within 15 minutes**. Hosts also stop listing it at their next long-poll answer, which usually ends it sooner. |
+| Passkey recovery, sign out everywhere, the sign-in's session revoked or expired, the last passkey removed, the Account deleted | Stop at once for every key under it | As above. |
+| A browser key unused for 14 days | Stop: the key is dropped here 14 days after its last statement | Each Host drops it 14 days after its last session there. |
+
+Signing out of the Web App also deletes the key in the browser. The Account Server can't reach
+into a Host: the 15-minute tail is the statement's lifetime, and nothing shortens it but the
+Host's own device list.
+
+Account Settings (`{iss}/account`, a signed-in browser) is these lists as pages: passkeys,
+browsers and other devices with Revoke, bound Hosts with directions to the Desktop App, and
+active sign-ins with Sign out. `GET /v1/web-app/browsers` gives `[{browserId, deviceName, createdAt, lastStatementAt,
+current}]` and `DELETE /v1/web-app/browsers/{browserId}` revokes one, both with a session.
+
+#### Account Settings API
+
+These routes use the signed-in browser's Account Server cookie, not an access token. Mutations
+also require `Origin` equal to the issuer. `GET /account/sign-in` starts GitHub sign-in.
+
+- `GET /v1/account` returns `{personId, login, name, avatarUrl, hasBoundHost, passkeys, hosts, browsers, signIns}`.
+  `hasBoundHost` records whether any Host has ever been bound, not just the current list.
+  Passkeys include `lastUsedAt` (nullable); sign-ins include `id`, `kind`, `deviceName`, `method`,
+  `createdAt`, `updatedAt` and `current`, never a session token. `DELETE /v1/account/sign-ins/{id}`
+  ends one (204 even if already gone); `POST /v1/account/sign-ins/sign-out-others` ends all but this one.
+- Under `/v1/account/passkeys`, `POST /register-options` and `POST /assert-options` return WebAuthn
+  creation and request options. Send the resulting credential as JSON to `POST /register
+  {response, name}` or `POST /assert {response}`. `DELETE /{passkeyId}` removes a credential.
+- The passkey step of authorization redirects to `/account?continue=…`. Pass that value to
+  `POST /assert-options {continue}`; the assertion then answers `{redirect}` to finish sign-in.
+  To remove a passkey or a Host listing, send `{removePasskey: passkeyId}` or `{removeHost: hostId}`
+  instead. A successful assertion allows one matching `DELETE` in the same sign-in for five minutes.
+  With `{}`, the assertion instead approves one more enrollment. Challenges are single-use and
+  expire after five minutes.
+
 ## Running it
 
 ### Configuration
@@ -267,6 +541,8 @@ What the Desktop App's Remote agents row (Settings › Hosts › a host › Remo
 | `PORT` | no | Default 3000. |
 | `TRUSTED_ORIGINS` | no | Comma-separated extra origins allowed to call Better Auth from a browser. |
 | `TELEMETRY_ADMIN_REDIRECT_URI` | no | Set to `https://polaris.lux.dev/telemetry/sign-in/callback` to allow this exact HTTPS callback for the site's telemetry admin sign-in. Unset refuses the HTTPS callback. |
+| `WEB_APP_ORIGINS` | no | Comma-separated Web App origins (HTTPS or HTTP on loopback), e.g. `https://app.polaris.lux.dev`. No path or trailing slash. Unset turns the Web App contract off (404). |
+| `WEB_APP_CLIENT_SECRET` | with `WEB_APP_ORIGINS` | The `polaris-web-app` client's secret, held by the Web App's route handlers. Generate separately from `BETTER_AUTH_SECRET`. |
 | `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`: `https://` (or `http://` on loopback), no query or fragment. Unset turns MCP OAuth, its pages and the Remote Agents API off (404). |
 
 ### A GitHub OAuth app
@@ -318,7 +594,9 @@ BETTER_AUTH_URL=http://localhost:3000 DATABASE_URL=postgres://… BETTER_AUTH_SE
   it. `src/auth/` configures Better Auth; `src/server/pages.ts` holds the browser pages and
   `src/signIn/` the pending sign-ins and code exchange behind them. `src/remoteAgents/` is MCP OAuth:
   the `mcp()` and `cimd()` setup, the CIMD fetch transport, the Remote Agents list and revoke, and
-  their pages.
+  their pages. `src/webApp/` handles OIDC for `polaris-web-app`, Account Settings, browser keys and
+  Host binding. It shares Better Auth's sign-ins and JWKS; SimpleWebAuthn verifies the ceremonies
+  without creating a new sign-in or letting an assertion for one purpose authorize another.
 - Schema changes: edit `src/db/schema.ts`, then `bunx drizzle-kit generate --name <what>` in this
   directory, and commit the new file under `drizzle/`.
 - Tests: `bun run --cwd apps/accounts test`. The slow tier runs the whole server against a fake

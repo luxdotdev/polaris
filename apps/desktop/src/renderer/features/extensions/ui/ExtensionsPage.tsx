@@ -24,6 +24,7 @@ import { type Paired, useExtensions } from "../useExtensions.ts";
 import { PairForm } from "./PairForm.tsx";
 import { PairingRow } from "./PairingRow.tsx";
 import { Reveal } from "./Reveal.tsx";
+import { hasClientCapability } from "../../bridge.ts";
 
 const CAPABILITY = "extensions";
 
@@ -216,7 +217,11 @@ const HostSection = ({ host }: { readonly host: HostView }) => {
         label={host.label}
         colour={colour}
         line={`The daemon on ${host.label} is too old to pair extensions`}
-        action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
+        action={
+          hasClientCapability("machines") ? (
+            <SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>
+          ) : undefined
+        }
       />
     )),
     Match.whenOr("pairings", "held", (value) => (

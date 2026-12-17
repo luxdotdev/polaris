@@ -42,6 +42,7 @@ import {
 import { FindingItem } from "./FindingItem.tsx";
 import { RiskPanel, waitCaption } from "./panelView.ts";
 import { useRiskPanel } from "./useRiskPanel.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 /** A fresh "1m ago" every minute while a summary is open. */
 const useNow = () => {
@@ -236,14 +237,20 @@ const Outdated = ({ host }: { readonly host: string }) => {
 
   return (
     <p className="text-caption text-text-subtle px-panel pt-3" data-testid="risk-outdated">
-      Risk summaries need a newer daemon on {host} ·{" "}
-      <button
-        type="button"
-        onClick={() => openSettings("hosts")}
-        className="text-text-default cursor-default hover:underline"
-      >
-        Upgrade daemon
-      </button>
+      Risk summaries need a newer daemon on {host}
+      {hasClientCapability("machines") ? (
+        <>
+          {" "}
+          ·{" "}
+          <button
+            type="button"
+            onClick={() => openSettings("hosts")}
+            className="text-text-default cursor-default hover:underline"
+          >
+            Upgrade daemon
+          </button>
+        </>
+      ) : null}
     </p>
   );
 };

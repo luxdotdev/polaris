@@ -99,9 +99,9 @@ let vim: Extension = [];
 
 let store: DraftStore | null = null;
 
-export const configureEditor = (next: EditorConfig) => {
+export const configureEditor = (next: EditorConfig | null) => {
   config = next;
-  store = createDraftStore(next.kv, next.spill ?? null);
+  store = next === null ? null : createDraftStore(next.kv, next.spill ?? null);
 };
 
 const drafts = (): DraftStore => {

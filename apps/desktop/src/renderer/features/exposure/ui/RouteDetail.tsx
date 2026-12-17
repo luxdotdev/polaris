@@ -9,6 +9,7 @@ import { PreExistingLabel } from "../../vulnerabilities/ui/PreExistingLabel.tsx"
 import { probeStatus } from "../model/copy.ts";
 import { isRead } from "../model/routes.ts";
 import { ageOf, Kicker, LINK, useNow } from "./bits.tsx";
+import { hasClientCapability } from "../../bridge.ts";
 
 export interface DetailProps {
   readonly route: ExposureRoute;
@@ -165,10 +166,12 @@ export const RouteDetail = (props: DetailProps) => {
           <span className="text-micro text-text-subtle min-w-0 truncate font-mono">
             {route.handler.file}:{route.handler.line}
           </span>
-          <button type="button" className={LINK} onClick={props.onOpenHandler}>
-            Open in Edit
-            <Kbd variant="plain">{commandShortcut("view.edit")}</Kbd>
-          </button>
+          {hasClientCapability("editor") ? (
+            <button type="button" className={LINK} onClick={props.onOpenHandler}>
+              Open in Edit
+              <Kbd variant="plain">{commandShortcut("view.edit")}</Kbd>
+            </button>
+          ) : null}
         </div>
       </header>
       <section className="flex flex-col gap-2.5">

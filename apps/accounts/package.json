@@ -7,7 +7,7 @@
   "scripts": {
     "start": "bun src/main.ts",
     "migrate": "bun src/migrate.ts",
-    "typecheck": "bun check -p .",
+    "typecheck": "bun check -p . && bun check -p ui",
     "test": "bun ../../tooling/test/watchdog.ts"
   },
   "dependencies": {
@@ -15,6 +15,9 @@
     "@better-auth/core": "1.7.25",
     "@better-auth/mcp": "1.7.25",
     "@better-auth/oauth-provider": "1.7.25",
+    "@polaris/protocol": "workspace:*",
+    "@polaris/view-state": "workspace:*",
+    "@simplewebauthn/server": "14.2.1",
     "better-auth": "1.7.25",
     "drizzle-orm": "0.45.4",
     "effect": "4.0.0-rc.118",
@@ -22,7 +25,6 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@polaris/protocol": "workspace:*",
     "drizzle-kit": "0.31.11"
   }
 }

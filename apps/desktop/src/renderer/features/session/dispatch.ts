@@ -20,6 +20,7 @@ import { polaris } from "../bridge.ts";
 import { modelRefusal } from "../harness/sendGate.ts";
 import { actionTraces, selfTraces } from "../selfTraces/index.ts";
 import { userAccess } from "../userAccess/store.ts";
+import { notGrantedText } from "./deviceGrants.ts";
 import { BACKGROUND_FAILED_TITLE } from "./model/backgroundFailures.ts";
 
 export type Sent =
@@ -93,7 +94,7 @@ export const refusalText = (error: IpcError, hostKey?: string): string => {
   if (error.code === "NotShared")
     return "Only the owner can do this. It's outside what was shared with you.";
 
-  if (error.code === "NotGranted") return "Your role in this share doesn't allow this.";
+  if (error.code === "NotGranted") return notGrantedText();
   const text = error.message.replace(/^CommandRejected:\s*/, "").trim();
 
   // Someone else answered first (a Teammate or another of your devices): no request id.
