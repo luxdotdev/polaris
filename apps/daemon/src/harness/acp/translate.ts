@@ -9,6 +9,7 @@ import { Option, Schema } from "effect";
 import { GATEWAY_NAME, GATEWAY_TOOLS } from "../../cli/mcpGateway/file.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
+import { browserCall } from "./browserCall.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 import { type CursorTodoUpdate, cursorTodoList, isCursorTodoCall } from "./cursorTodos.ts";
@@ -186,6 +187,7 @@ export const toolCallItem = (
         ? null
         : McpTool.make({ server: gateway.ServerName, tool: gateway.ToolName }),
     input: gateway?.Arguments ?? fields.rawInput ?? null,
+    ...browserCall(fields, source.harness),
     output: fields.rawOutput ?? (text === "" ? null : text),
     status,
   });

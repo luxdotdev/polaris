@@ -168,6 +168,7 @@ export const PermissionRequest = Schema.Struct({
   id: Schema.String,
   sessionID: Schema.String,
   action: Schema.String,
+  source: Schema.optional(Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String })),
   resources: Schema.Array(Schema.String),
   metadata: Schema.optional(Metadata),
 });

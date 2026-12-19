@@ -161,11 +161,11 @@ test("a session gets the Browser, the Simulator and computer use under Claude's 
     "polaris_simulator",
     "polaris_desktop",
   ]);
-  expect(entries[0]).toEqual({
+  expect(entries[0]?.args.at(-2)).toBe("mcp-gateway");
+  expect(entries[0]?.env).toEqual([]);
+  expect(decodeGatewayFile(readFileSync(entries[0]?.args.at(-1) ?? "", "utf8"))).toEqual({
     name: "polaris_browser",
-    command: BROWSER.command,
-    args: BROWSER.args,
-    env: [{ name: "AGENT_BROWSER_CONFIG", value: BROWSER.env.AGENT_BROWSER_CONFIG }],
+    backends: [{ name: "polaris_browser", ...BROWSER }],
   });
 
   // Each loopback URL carries a token: it is in the entry's private file, not its spawn spec.

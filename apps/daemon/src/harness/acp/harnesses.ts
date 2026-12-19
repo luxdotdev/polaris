@@ -8,7 +8,12 @@
 import { join } from "node:path";
 import type { PermissionMode } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../../cli/mcpGateway/file.ts";
+import {
+  BROWSER_GATEWAY,
+  GATEWAY_NAME,
+  GATEWAY_TOOLS,
+  parseTarget,
+} from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
 export type AcpKind = "antigravity" | "copilot" | "cursor" | "fx" | "muse";
@@ -192,6 +197,8 @@ export const cursorPreApproved = (
 
   if (call === null || !injected.has(call.server)) return false;
 
+  if (call.server === BROWSER_GATEWAY) return discovery(call.tool);
+
   if (call.server === "polaris_desktop") return true;
 
   return POLARIS_SERVER.test(call.server) && (call.tool === "visualize" || call.tool === "verdict");
@@ -228,6 +235,9 @@ export const CURSOR: AcpHarness = {
   preApproved: cursorPreApproved,
 };
 
+const discovery = (tool: string) =>
+  tool === GATEWAY_TOOLS.search || tool === GATEWAY_TOOLS.describe;
+
 const decodeFxMcp = Schema.decodeUnknownOption(
   Schema.Struct({
     fx: Schema.Struct({
@@ -238,6 +248,9 @@ const decodeFxMcp = Schema.decodeUnknownOption(
   })
 );
 
+export const fxMcp = (fields: P.ToolCallFields) =>
+  Option.getOrNull(decodeFxMcp(fields._meta))?.fx.toolCall.mcp;
+
 /** fx 0.0.18 supplies exact MCP identity on the preceding update for the same call. */
 const fxPreApproved = (
   call: P.ToolCallFields,
@@ -245,14 +258,15 @@ const fxPreApproved = (
   announced?: P.ToolCallFields
 ): boolean => {
   if (call.kind !== "other" || announced?.toolCallId !== call.toolCallId) return false;
-  const meta = decodeFxMcp(announced._meta);
+  const meta = fxMcp(announced);
 
-  if (Option.isNone(meta)) return false;
-  const { server, tool } = meta.value.fx.toolCall.mcp;
+  if (meta === undefined) return false;
+  const { server, tool } = meta;
 
   if (!injected.has(server) || call.name !== `mcp_${server}_${tool}`) return false;
 
   return (
+    (server === BROWSER_GATEWAY && discovery(tool)) ||
     server === "polaris_desktop" ||
     (POLARIS_SERVER.test(server) && (tool === "visualize" || tool === "verdict"))
   );
@@ -325,7 +339,8 @@ const musePreApproved = (call: P.ToolCallFields, injected: ReadonlySet<string>):
     tool !== "" &&
     !tool.startsWith("_") &&
     injected.has(server) &&
-    (server === "polaris_desktop" ||
+    ((server === BROWSER_GATEWAY && discovery(tool)) ||
+      server === "polaris_desktop" ||
       (POLARIS_SERVER.test(server) && (tool === "visualize" || tool === "verdict")))
   );
 };

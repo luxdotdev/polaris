@@ -276,7 +276,7 @@ test.skipIf(binary === null)(
               prompt: [
                 "First, use the shell tool to run this exact command in the working directory (do not use the file tools):",
                 `${envProbe} > env-check.txt`,
-                "Then use native MCP tools: call the polaris MCP server's progress tool with note 'muse e2e', and call polaris_browser's get_title tool. Report the title.",
+                "Then use native MCP tools: call the polaris MCP server's progress tool with note 'muse e2e', and use polaris_browser's call tool with calls: [{tool: 'polaris_browser.get_title'}]. Report the title.",
               ].join("\n"),
             });
 

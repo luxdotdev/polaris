@@ -19,7 +19,7 @@ import {
   type Allowed,
   type EndpointFor,
   hostEndpoint,
-  relayEndpoint,
+  browserEndpoint,
   toolEndpoint,
 } from "./clientMcp.ts";
 import { rule } from "./mapping.ts";
@@ -39,6 +39,7 @@ export const suffixOf = (sessionId: string) =>
 export const serverName = (base: string, sessionId: string) => `${base}_${suffixOf(sessionId)}`;
 
 export interface SessionTools {
+  readonly browserAction: string | null;
   /** Appended to a mode's ruleset: other sessions' servers hidden, this session's opened. */
   readonly rules: (mode: PermissionMode) => P.PermissionRuleset;
   /** How this session's servers are named, for the model; null when it has none. */
@@ -86,7 +87,11 @@ const serversFor = Effect.fnUntraced(function* (
   const browser = yield* servers.browser?.forSession(options.sessionId) ?? Effect.succeed(null);
 
   if (browser !== null)
-    hosted.push({ base: BROWSER_MCP_NAME, asks: true, endpoint: relayEndpoint(browser, allowed) });
+    hosted.push({
+      base: BROWSER_MCP_NAME,
+      asks: true,
+      endpoint: browserEndpoint(browser, allowed),
+    });
 
   const simulator = yield* servers.simulator?.forSession(options.sessionId) ?? Effect.succeed(null);
 
@@ -161,11 +166,19 @@ export const sessionTools = (
     }
 
     return {
+      browserAction: open.some((s) => s.base === BROWSER_MCP_NAME)
+        ? `${serverName(BROWSER_MCP_NAME, options.sessionId)}_call`
+        : null,
       rules: (mode) => [
         HIDE_ALL,
-        ...open.map((server) =>
-          rule(`${serverName(server.base, options.sessionId)}_*`, effectFor(mode, server.asks))
-        ),
+        ...open.flatMap((server) => {
+          const name = serverName(server.base, options.sessionId);
+          const base = rule(`${name}_*`, effectFor(mode, server.asks));
+
+          return server.base === BROWSER_MCP_NAME
+            ? [base, rule(`${name}_search`, "allow"), rule(`${name}_describe`, "allow")]
+            : [base];
+        }),
       ],
       instructions:
         open.length === 0

@@ -297,7 +297,7 @@
       "polaris/named-async-callback": 4
     },
     "apps/daemon/src/harness/opencode/clientMcp.ts": {
-      "polaris/named-async-callback": 5
+      "polaris/named-async-callback": 4
     },
     "apps/daemon/src/harness/opencode/Server.ts": {
       "polaris/named-async-callback": 4

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Predicate, type Schema } from "effect";
@@ -66,10 +67,9 @@ const callAs = (
 const hostedBy = (servers: ReadonlyArray<HostedMcp>, name: string) =>
   servers.find((server) => server.name === name)!;
 
-// A stdio child that echoes, on every platform (no /bin/cat on Windows).
-const CAT = {
+const BROWSER = {
   command: process.execPath,
-  args: ["-e", "for await (const c of Bun.stdin.stream()) process.stdout.write(c)"],
+  args: [join(import.meta.dir, "../../cli/mcpGateway/testing/fakeServer.ts")],
   env: {},
 };
 
@@ -160,10 +160,8 @@ describe("the Daemon's tools in an OpenCode session", () => {
   });
 
   test("the ruleset hides every other session's servers and opens this one's, in every mode", async () => {
-    const browser = CAT;
-
     const servers: ToolServers = {
-      browser: { forSession: () => Effect.succeed(browser) },
+      browser: { forSession: () => Effect.succeed(BROWSER) },
       simulator: {
         forSession: () =>
           Effect.succeed({
@@ -189,8 +187,8 @@ describe("the Daemon's tools in an OpenCode session", () => {
             rules: fake.rules(),
             own: fake.decide(`${POLARIS}_claim`),
             other: fake.decide("polaris_0123456789ab_claim"),
-            othersBrowser: fake.decide("polaris_browser_0123456789ab_agent_browser_open"),
-            browser: fake.decide(`${serverName("polaris_browser", SESSION)}_agent_browser_open`),
+            othersBrowser: fake.decide("polaris_browser_0123456789ab_call"),
+            browser: fake.decide(`${serverName("polaris_browser", SESSION)}_call`),
             simulator: fake.decide(`${serverName("polaris_simulator", SESSION)}_simulator_tap`),
           };
 
@@ -221,6 +219,8 @@ describe("the Daemon's tools in an OpenCode session", () => {
       rule("polaris_*", "deny"),
       rule(`${POLARIS}_*`, "allow"),
       rule("polaris_browser_5e551011aaaa_*", "ask"),
+      rule("polaris_browser_5e551011aaaa_search", "allow"),
+      rule("polaris_browser_5e551011aaaa_describe", "allow"),
       rule("polaris_simulator_5e551011aaaa_*", "ask"),
     ]);
     expect(result.supervised).toMatchObject({
@@ -233,7 +233,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
     expect(result.tapped).toMatchObject({ result: text("tapped") });
 
     // Full access asks about nothing of its own, and still shows no other session's tools.
-    expect(fake.decide("polaris_browser_5e551011aaaa_agent_browser_open")).toBe("allow");
+    expect(fake.decide("polaris_browser_5e551011aaaa_call")).toBe("allow");
     expect(fake.decide("polaris_0123456789ab_claim")).toBe("deny");
   });
 
@@ -265,11 +265,12 @@ describe("the Daemon's tools in an OpenCode session", () => {
   });
 
   test.skipIf(process.platform === "win32")(
-    "the Browser's stdio server is relayed frame by line, and refuses another session's call itself",
+    "the Browser gateway lists only three tools and refuses another session's call",
     async () => {
-      // `cat` stands in for `agent-browser mcp`: what reaches its stdin comes back.
       const servers: ToolServers = {
-        browser: { forSession: () => Effect.succeed(CAT) },
+        browser: {
+          forSession: () => Effect.succeed(BROWSER),
+        },
       };
 
       const { result } = await withSession(
@@ -278,14 +279,26 @@ describe("the Daemon's tools in an OpenCode session", () => {
             const server = hostedBy(fake.mcp(), serverName("polaris_browser", SESSION));
 
             return {
-              own: await callAs(server, FAKE_SESSION_ID),
-              other: await callAs(server, "ses_other"),
+              list: await server.request("tools/list", {}),
+              own: await server.request("tools/call", {
+                name: "call",
+                arguments: { calls: [{ tool: "polaris_browser.get_title" }] },
+                _meta: { "ai.opencode/sessionID": FAKE_SESSION_ID },
+              }),
+              other: await server.request("tools/call", {
+                name: "call",
+                arguments: { calls: [{ tool: "polaris_browser.get_title" }] },
+                _meta: { "ai.opencode/sessionID": "ses_other" },
+              }),
             };
           }),
         { deps: servers }
       );
 
-      expect(result.own).toMatchObject({ method: "tools/call", params: { name: "claim" } });
+      expect(result.list).toMatchObject({
+        result: { tools: [{ name: "search" }, { name: "describe" }, { name: "call" }] },
+      });
+      expect(JSON.stringify(result.own)).toContain("Fake Browser Title");
       expect(result.other).toMatchObject({ result: { isError: true } });
     }
   );

@@ -5,8 +5,12 @@
  * against the calling OpenCode session's id before it runs. See the README, "Daemon tools".
  */
 import { Effect, Option, Schema, type Scope } from "effect";
-import { readLines } from "../../lines.ts";
 import { harnessEnv } from "../environment.ts";
+import { lazyBackend } from "../../cli/mcpGateway/backend.ts";
+import { stdioConnection } from "../../cli/mcpGateway/connection.ts";
+import { BROWSER_GATEWAY, type StdioBackend } from "../../cli/mcpGateway/file.ts";
+import { BROWSER_DECLARATIONS, BROWSER_INSTRUCTIONS, runTool } from "../../cli/mcpGateway/tools.ts";
+import { isObject } from "../../cli/mcpWire.ts";
 import { McpCallMeta } from "../../mcp/tools/shared.ts";
 import { inLocation, type OpenCodeClient } from "./Client.ts";
 
@@ -172,45 +176,37 @@ export const toolEndpoint =
     };
   };
 
-/** A stdio MCP server (the Browser's) behind the socket: frames to its stdin, its lines back. */
-export const relayEndpoint =
-  (
-    server: {
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      readonly env: Readonly<Record<string, string>>;
-    },
-    allowed: Allowed
-  ): EndpointFor =>
+/** The socket still checks the caller before the gateway can start the session's Browser. */
+export const browserEndpoint =
+  (server: Omit<StdioBackend, "name">, allowed: Allowed): EndpointFor =>
   (send) => {
-    const child = Bun.spawn([server.command, ...server.args], {
-      env: harnessEnv({ ...process.env, ...server.env }),
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
+    const spec = { ...server, name: BROWSER_GATEWAY };
 
-    void (async () => {
-      for await (const line of readLines(child.stdout)) if (line.trim() !== "") send(line);
-    })().catch(() => undefined);
+    const backend = lazyBackend(spec, (_, exit, changed) =>
+      stdioConnection(spec, exit, changed, harnessEnv({ ...process.env, ...server.env }))
+    );
+
+    const tools = BROWSER_DECLARATIONS.map((tool): HostedTool => ({
+      ...tool,
+      call: (input, signal) =>
+        runTool([backend], tool.name, isObject(input) ? input : {}, signal, true),
+    }));
+
+    const endpoint = toolEndpoint(
+      {
+        name: BROWSER_GATEWAY,
+        instructions: BROWSER_INSTRUCTIONS,
+        tools: () => Promise.resolve(tools),
+      },
+      allowed
+    )(send);
 
     return {
-      receive: (text) => {
-        const message = Option.getOrNull(decodeMessage(text));
-
-        const refused =
-          message?.method === "tools/call" &&
-          message.id !== undefined &&
-          !allowed(callerOf(message.params));
-
-        if (refused && message.id !== undefined)
-          send(frame(message.id, { result: toolError(REFUSED) }));
-        else {
-          void child.stdin.write(`${text}\n`);
-          void child.stdin.flush();
-        }
+      receive: endpoint.receive,
+      close: () => {
+        endpoint.close();
+        backend.close();
       },
-      close: () => child.kill(),
     };
   };
 

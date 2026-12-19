@@ -1,6 +1,6 @@
 /**
  * The MCP servers Polaris adds to an ACP session beside a Constellation's, under the names
- * Claude Code and Codex use: the Browser's (`polaris_browser`, agent-browser's own stdio server),
+ * Claude Code and Codex use: the Browser's (`polaris_browser`, a lazy Browser gateway),
  * the Simulator's and computer use (`polaris_desktop`), both through the stdio bridge, or all
  * behind one gateway entry (`mcpServers.ts`).
  */
@@ -65,7 +65,7 @@ export const acpToolBackends = (servers: ToolServers, options: OpenOptions): Bac
     ];
   });
 
-/** Each backend as its own entry: a URL through the stdio bridge, a command as it is. */
+/** The Browser has its own lazy gateway beside the loopback bridges. */
 export const acpToolServers = (
   bridge: BridgeFiles,
   options: OpenOptions,
@@ -74,12 +74,13 @@ export const acpToolServers = (
   Effect.forEach(backends, (backend): Entries =>
     "url" in backend
       ? bridged(bridge, options, backend.name, backend.url)
-      : Effect.succeed([
-          {
-            name: backend.name,
-            command: backend.command,
-            args: [...backend.args],
-            env: Object.entries(backend.env).map(([name, value]) => ({ name, value })),
-          },
-        ])
+      : bridge.holdGateway(options.sessionId, [backend], BROWSER_MCP_NAME).pipe(
+          Effect.map((entry) => [entry]),
+          Effect.catchCause((cause) =>
+            Effect.as(
+              Effect.logWarning(`session ${options.sessionId}: no Browser tools`, cause),
+              []
+            )
+          )
+        )
   ).pipe(Effect.map((entries) => entries.flat()));
