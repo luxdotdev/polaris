@@ -700,7 +700,7 @@ test("OpenCode asks per Browser tool, not per gateway, and only sends once", asy
     expect(fake.sent(`POST ${BASE}/permission/${id}/reply`)[0]?.body).toEqual({ decision: "once" });
 });
 
-test("an unresolved Browser permission can only be answered once, even before hosting resumes", async () => {
+test("an unresolved Browser permission is rejected even before hosting resumes", async () => {
   const { fake } = await withSession(({ session, emit, waitFor }) =>
     Effect.gen(function* () {
       yield* session.sendTurn(turnInput("t", "browse"));
@@ -710,7 +710,7 @@ test("an unresolved Browser permission can only be answered once, even before ho
     })
   );
 
-  expect(fake.sent(`POST ${BASE}/permission/unresolved/reply`)[0]?.body).toEqual({
-    decision: "once",
+  expect(fake.sent(`POST ${BASE}/permission/unresolved/reply`)[0]?.body).toMatchObject({
+    decision: "reject",
   });
 });

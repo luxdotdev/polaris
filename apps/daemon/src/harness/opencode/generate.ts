@@ -19,6 +19,7 @@ import { findExecutable } from "../../platform/executable.ts";
 /** The component schemas the driver receives or validates; an event's schema is named by its type. */
 const ROOTS = [
   "Session.Info",
+  "Session.Message.Assistant",
   "SessionActive",
   "Permission.Request",
   "Permission.Ruleset",

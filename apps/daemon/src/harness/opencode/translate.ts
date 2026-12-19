@@ -121,7 +121,7 @@ export interface Translator {
   readonly adoptRunningTurn: () => void;
   /** An inbox item Polaris is about to send, so its `enqueued` event isn't read as the TUI's. */
   readonly sending: (inboxId: string) => void;
-  readonly openPermission: (request: P.PermissionRequest) => void;
+  readonly openPermission: (request: P.PermissionRequest, recovered?: P.Metadata) => void;
   readonly openForm: (form: P.FormInfo) => void;
   /** Takes an open request to answer it; its later `replied` event is then not a withdrawal. */
   readonly takeRequest: (requestId: RequestId) => OpenRequest | null;
@@ -141,6 +141,7 @@ const OWN: Scope = { own: true };
 type Ending = "completed" | "failed" | "interrupted";
 
 interface OpenCall {
+  readonly messageId: string;
   name: string;
   input: P.Metadata;
   metadata: P.Metadata;
@@ -320,7 +321,7 @@ export const translatorFor = (
   const onToolCalled = (scope: Scope, p: typeof P.ToolCalled.Type) => {
     const call = calls.get(callKey(p.sessionID, p.id));
 
-    if (call === undefined) return;
+    if (call === undefined || call.messageId !== p.assistantMessageID) return;
     call.input = p.input;
 
     // OpenCode's to-do tool updates the Plan only after it succeeds, without a tool row.
@@ -440,7 +441,7 @@ export const translatorFor = (
     );
   };
 
-  const openPermission = (request: P.PermissionRequest) => {
+  const openPermission = (request: P.PermissionRequest, manual = false, recovered?: P.Metadata) => {
     if (scopeOf(request.sessionID) === null || byOpenId.has(request.id)) return;
     const source = request.source;
 
@@ -449,24 +450,38 @@ export const translatorFor = (
 
     const gateway = request.action === browser.action;
 
-    const identity = gateway && call?.name === request.action ? browserIdentity(call.input) : null;
+    const input =
+      recovered ??
+      (call?.name === request.action && call.messageId === source?.messageID
+        ? call.input
+        : undefined);
 
-    if (browser.approvals.has(identity)) return request;
+    const identity = gateway ? browserIdentity(input) : null;
+    const target = gateway || isBrowserAction(request.action) ? identity : undefined;
+
+    if (!manual && browser.approvals.has(identity)) return request;
     open(
       {
         type: "permission",
         openId: request.id,
         sessionId: request.sessionID,
         // On resume, a request can arrive before the socket opens. Never remember the wrapper.
-        browser: gateway || isBrowserAction(request.action) ? identity : undefined,
+        browser: target,
       },
-      identity === null
-        ? permissionPrompt(request)
-        : {
+      target === null
+        ? {
             kind: "tool",
-            title: identity.name,
-            detail: JSON.stringify(identity.input).slice(0, 2000),
+            title: "Unresolved browser call",
+            detail:
+              "The tool or its input is missing. This call will be rejected. The agent must try again.",
           }
+        : target === undefined
+          ? permissionPrompt(request)
+          : {
+              kind: "tool",
+              title: target.name,
+              detail: JSON.stringify(target.input),
+            }
     );
 
     return undefined;
@@ -587,7 +602,12 @@ export const translatorFor = (
     [
       "session.tool.input.started",
       scoped(decodeToolInputStarted, (_, p) => {
-        calls.set(callKey(p.sessionID, p.id), { name: p.name, input: {}, metadata: {} });
+        calls.set(callKey(p.sessionID, p.id), {
+          messageId: p.assistantMessageID,
+          name: p.name,
+          input: {},
+          metadata: {},
+        });
       }),
     ],
     ["session.tool.called", scoped(decodeToolCalled, onToolCalled)],
@@ -679,7 +699,7 @@ export const translatorFor = (
     sending: (inboxId) => {
       sent.add(inboxId);
     },
-    openPermission,
+    openPermission: (request, recovered) => openPermission(request, true, recovered),
     openForm,
     context,
     takeRequest: (requestId) => {

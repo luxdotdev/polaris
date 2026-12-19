@@ -131,9 +131,17 @@ export const ContentEnded = Schema.Struct({ ...OfContent, text: Schema.String })
 
 const OfTool = { ...OfSession, id: Schema.String };
 
-export const ToolInputStarted = Schema.Struct({ ...OfTool, name: Schema.String });
+export const ToolInputStarted = Schema.Struct({
+  ...OfTool,
+  assistantMessageID: Schema.String,
+  name: Schema.String,
+});
 
-export const ToolCalled = Schema.Struct({ ...OfTool, input: Metadata });
+export const ToolCalled = Schema.Struct({
+  ...OfTool,
+  assistantMessageID: Schema.String,
+  input: Metadata,
+});
 
 export const ToolProgress = Schema.Struct({ ...OfTool, metadata: Metadata });
 
@@ -164,11 +172,26 @@ export const CompactionEnded = Schema.Struct({
   tokens: Schema.optional(Tokens),
 });
 
+export const AssistantMessage = Schema.Struct({
+  type: Schema.Literal("assistant"),
+  id: Schema.String,
+  content: Schema.Array(Schema.Unknown),
+});
+
+export const RunningTool = Schema.Struct({
+  type: Schema.Literal("tool"),
+  id: Schema.String,
+  name: Schema.String,
+  state: Schema.Struct({ status: Schema.Literal("running"), input: Metadata }),
+});
+
 export const PermissionRequest = Schema.Struct({
   id: Schema.String,
   sessionID: Schema.String,
   action: Schema.String,
-  source: Schema.optional(Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String })),
+  source: Schema.optional(
+    Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String, messageID: OptionalString })
+  ),
   resources: Schema.Array(Schema.String),
   metadata: Schema.optional(Metadata),
 });
@@ -341,6 +364,15 @@ conforms<Conforms<Gen.session_tool_failed["data"], typeof ToolFailed>>();
 conforms<Conforms<Gen.session_compaction_started["data"], typeof CompactionStarted>>();
 
 conforms<Conforms<Gen.session_compaction_ended["data"], typeof CompactionEnded>>();
+
+conforms<Conforms<Gen.Session_Message_Assistant, typeof AssistantMessage>>();
+
+conforms<
+  Conforms<
+    Gen.Session_Message_Assistant_Tool & { state: Gen.Session_Message_ToolState_Running },
+    typeof RunningTool
+  >
+>();
 
 conforms<Conforms<Gen.permission_asked["data"], typeof PermissionRequest>>();
 
