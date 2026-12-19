@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
+import { bridgeCommand } from "../acp/bridgeFiles.ts";
 import { agentBrowserServer, type BrowserMcp } from "../browser/index.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { cleanup, scripted, sessionWith } from "./testing/session.ts";
@@ -17,7 +18,7 @@ afterEach(() => {
 });
 
 describe("the Browser's MCP server in Codex", () => {
-  test("thread start and resume get agent-browser as a stdio server", async () => {
+  test("thread start and resume get the Browser proxy as a stdio server", async () => {
     for (const resumeCursor of [undefined, "existing-thread"]) {
       const { server } = await withSession(
         scripted(() => {}),
@@ -32,8 +33,8 @@ describe("the Browser's MCP server in Codex", () => {
       expect(params).toMatchObject({
         config: {
           "mcp_servers.polaris_browser": {
-            command: "/opt/ab",
-            args: ["mcp", "--tools", "core"],
+            command: process.execPath,
+            args: [...bridgeCommand().slice(1), "mcp-browser", "/opt/ab"],
             env: { AGENT_BROWSER_CONFIG: "/cfg/s1.json" },
           },
         },
@@ -61,7 +62,10 @@ describe("the Browser's MCP server in Codex", () => {
     expect(config).toMatchObject({
       config: {
         "mcp_servers.polaris": { url: attachment.url },
-        "mcp_servers.polaris_browser": { command: "/opt/ab" },
+        "mcp_servers.polaris_browser": {
+          command: process.execPath,
+          args: [...bridgeCommand().slice(1), "mcp-browser", "/opt/ab"],
+        },
       },
     });
   });

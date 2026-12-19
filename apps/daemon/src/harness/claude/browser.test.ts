@@ -3,6 +3,7 @@ import { SessionId } from "@polaris/protocol";
 import { Effect, Exit, Layer, Scope } from "effect";
 import { CdpRelay } from "../../browser/cdpRelay.ts";
 import { AgentBrowser } from "../../install/agentBrowser/index.ts";
+import { bridgeCommand } from "../acp/bridgeFiles.ts";
 import { agentBrowserServer, BrowserMcp, browserSessionName } from "../browser/index.ts";
 import type { OpenOptions } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
@@ -53,13 +54,13 @@ const optionsOf = async (
 };
 
 describe("the Browser's MCP server in Claude Code", () => {
-  test("a session gets agent-browser as a stdio server", async () => {
+  test("a session gets the Browser proxy as a stdio server", async () => {
     const o = await optionsOf({});
 
     expect(o.mcpServers?.["polaris_browser"]).toEqual({
       type: "stdio",
-      command: "/opt/ab",
-      args: ["mcp", "--tools", "core"],
+      command: process.execPath,
+      args: [...bridgeCommand().slice(1), "mcp-browser", "/opt/ab"],
       env: {
         AGENT_BROWSER_CONFIG: "/cfg/session-1.json",
         AGENT_BROWSER_SESSION: browserSessionName(SessionId.make("session-1")),
