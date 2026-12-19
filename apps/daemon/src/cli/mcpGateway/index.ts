@@ -24,7 +24,13 @@ import {
 } from "./backend.ts";
 import { connect as realConnect, type Connect } from "./connection.ts";
 import { decodeGatewayFile, GATEWAY_NAME } from "./file.ts";
-import { DECLARATIONS, INSTRUCTIONS, runTool } from "./tools.ts";
+import {
+  BROWSER_DECLARATIONS,
+  BROWSER_INSTRUCTIONS,
+  DECLARATIONS,
+  INSTRUCTIONS,
+  runTool,
+} from "./tools.ts";
 
 export interface GatewayOptions {
   readonly connect?: Connect;
@@ -42,32 +48,39 @@ class RpcError extends Error {
   }
 }
 
-const initialize = (params: JsonObject): JsonObject => ({
+const initialize = (params: JsonObject, name: string): JsonObject => ({
   protocolVersion: stringOf(params.protocolVersion) ?? LATEST_PROTOCOL,
   capabilities: { tools: {} },
-  serverInfo: { name: GATEWAY_NAME, version: "1" },
-  instructions: INSTRUCTIONS,
+  serverInfo: { name, version: "1" },
+  instructions: name === GATEWAY_NAME ? INSTRUCTIONS : BROWSER_INSTRUCTIONS,
 });
 
 const dispatch = async (
   backends: ReadonlyArray<Backend>,
+  server: string,
   method: string,
   params: JsonObject,
   signal: AbortSignal
 ): Promise<Json> => {
   switch (method) {
     case "initialize":
-      return initialize(params);
+      return initialize(params, server);
     case "ping":
       return {};
     case "tools/list":
-      return { tools: DECLARATIONS };
+      return { tools: server === GATEWAY_NAME ? DECLARATIONS : BROWSER_DECLARATIONS };
     case "tools/call": {
       const name = stringOf(params.name);
 
       if (name === null) throw new RpcError(-32602, "tools/call needs a name");
 
-      return runTool(backends, name, isObject(params.arguments) ? params.arguments : {}, signal);
+      return runTool(
+        backends,
+        name,
+        isObject(params.arguments) ? params.arguments : {},
+        signal,
+        server !== GATEWAY_NAME
+      );
     }
 
     default:
@@ -75,7 +88,7 @@ const dispatch = async (
   }
 };
 
-const serve = (backends: ReadonlyArray<Backend>, io: BridgeIO) => {
+const serve = (backends: ReadonlyArray<Backend>, io: BridgeIO, server: string) => {
   const inFlight = new Map<string, AbortController>();
   const key = (id: RpcId) => JSON.stringify(id);
 
@@ -87,7 +100,7 @@ const serve = (backends: ReadonlyArray<Backend>, io: BridgeIO) => {
     inFlight.set(key(id), controller);
 
     try {
-      const result = await dispatch(backends, method, params, controller.signal);
+      const result = await dispatch(backends, server, method, params, controller.signal);
 
       // A cancelled request gets no response (MCP).
       if (!controller.signal.aborted) answer(id, { result });
@@ -173,7 +186,7 @@ export const runMcpGateway = async (
     lazyBackend(backend, options.connect ?? realConnect, options.backend ?? DEFAULT_BACKEND_OPTIONS)
   );
 
-  const { receive, stop } = serve(backends, io);
+  const { receive, stop } = serve(backends, io, spec.name ?? GATEWAY_NAME);
   const running = new Set<Promise<void>>();
 
   for await (const raw of io.lines) {

@@ -8,10 +8,22 @@
  * a message sent while it runs (Polaris's `steer`, or one typed in the TUI) joins it.
  */
 import { RequestId, TurnId, TurnItem, TurnTrigger } from "@polaris/protocol";
+import {
+  browserIdentity,
+  type BrowserIdentity,
+  type BrowserApprovals,
+} from "../../cli/mcpGateway/browserIdentity.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { steerItem } from "../userMessage.ts";
 import { OpenCodeContext } from "./context.ts";
-import { failureStatus, formPrompt, permissionPrompt, type ToolCall, toolItem } from "./mapping.ts";
+import {
+  failureStatus,
+  isBrowserAction,
+  formPrompt,
+  permissionPrompt,
+  type ToolCall,
+  toolItem,
+} from "./mapping.ts";
 import type { InboxWatcher } from "./steers.ts";
 import * as P from "./protocol.ts";
 import { OpenCodeSubagents, type SubagentScope } from "./subagents.ts";
@@ -80,7 +92,12 @@ export interface ActiveTurn {
 
 /** An approval OpenCode waits on, and the session (ours or a child's) that asked. */
 export type OpenRequest =
-  | { readonly type: "permission"; readonly openId: string; readonly sessionId: string }
+  | {
+      readonly type: "permission";
+      readonly browser: BrowserIdentity | null | undefined;
+      readonly openId: string;
+      readonly sessionId: string;
+    }
   | {
       readonly type: "form";
       readonly openId: string;
@@ -89,8 +106,8 @@ export type OpenRequest =
     };
 
 export interface Translator {
-  /** Handles one `/api/event` payload; payloads for other sessions are ignored. */
-  readonly handle: (payload: P.Payload) => void;
+  /** Returns only a permission to answer once for a remembered Browser action. */
+  readonly handle: (payload: P.Payload) => P.PermissionRequest | undefined;
   /** Whether an event's text names this session or a child of it, before it is parsed. */
   readonly concerns: (raw: string) => boolean;
   readonly setSessionId: (sessionId: string) => void;
@@ -129,10 +146,16 @@ interface OpenCall {
   metadata: P.Metadata;
 }
 
+export interface BrowserPolicy {
+  action: string | null;
+  readonly approvals: BrowserApprovals;
+}
+
 export const translatorFor = (
   cwd: string,
   emit: (event: HarnessEvent) => void,
   initialSessionId: string | null,
+  browser: BrowserPolicy,
   inbox?: InboxWatcher
 ): Translator => {
   let sessionId = initialSessionId;
@@ -417,11 +440,37 @@ export const translatorFor = (
     );
   };
 
-  const openPermission = (request: P.PermissionRequest) =>
+  const openPermission = (request: P.PermissionRequest) => {
+    if (scopeOf(request.sessionID) === null || byOpenId.has(request.id)) return;
+    const source = request.source;
+
+    const call =
+      source === undefined ? undefined : calls.get(callKey(request.sessionID, source.id));
+
+    const gateway = request.action === browser.action;
+
+    const identity = gateway && call?.name === request.action ? browserIdentity(call.input) : null;
+
+    if (browser.approvals.has(identity)) return request;
     open(
-      { type: "permission", openId: request.id, sessionId: request.sessionID },
-      permissionPrompt(request)
+      {
+        type: "permission",
+        openId: request.id,
+        sessionId: request.sessionID,
+        // On resume, a request can arrive before the socket opens. Never remember the wrapper.
+        browser: gateway || isBrowserAction(request.action) ? identity : undefined,
+      },
+      identity === null
+        ? permissionPrompt(request)
+        : {
+            kind: "tool",
+            title: identity.name,
+            detail: JSON.stringify(identity.input).slice(0, 2000),
+          }
     );
+
+    return undefined;
+  };
 
   const openForm = (form: P.FormInfo) =>
     open({ type: "form", openId: form.id, sessionId: form.sessionID, form }, formPrompt(form));
@@ -575,14 +624,6 @@ export const translatorFor = (
       }),
     ],
     [
-      "permission.asked",
-      (data) => {
-        const p = decodePermission(data);
-
-        if (p !== null) openPermission(p);
-      },
-    ],
-    [
       "permission.replied",
       (data) => {
         const p = decodePermissionReplied(data);
@@ -606,8 +647,17 @@ export const translatorFor = (
     handle: (payload) => {
       const envelope = decodeEnvelope(payload);
 
-      if (envelope !== null)
-        handlers.get(envelope.type)?.(envelope.data, envelope.created ?? Date.now());
+      if (envelope === null) return undefined;
+
+      if (envelope.type === "permission.asked") {
+        const p = decodePermission(envelope.data);
+
+        return p === null ? undefined : openPermission(p);
+      }
+
+      handlers.get(envelope.type)?.(envelope.data, envelope.created ?? Date.now());
+
+      return undefined;
     },
     concerns: (raw) =>
       sessionId !== null &&

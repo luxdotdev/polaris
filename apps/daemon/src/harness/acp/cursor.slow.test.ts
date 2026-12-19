@@ -22,6 +22,7 @@ import {
   CURSOR_SESSION,
   CURSOR_SHELL_PERMISSION,
   cursorMcpPermission,
+  cursorMcpUpdate,
   cursorTodoSteps,
   cursorTodosRequest,
 } from "./testing/cursor.ts";
@@ -68,6 +69,7 @@ const openCursor = async (scenario: Scenario, permissionMode: PermissionMode) =>
         listCwd: fake.dir,
         bridgeDir: join(fake.dir, "bridge"),
         desktop,
+        browser: { forSession: () => Effect.succeed({ command: "browser", args: [], env: {} }) },
       }),
       scope
     )
@@ -305,4 +307,61 @@ test("Cursor CLI's Models come from its model config option; it has no effort op
     ["claude-sonnet-4-6[thinking=true,context=200k,effort=medium]", "claude-sonnet-4-6"],
   ]);
   expect(models.every((m) => m.efforts.length === 0)).toBe(true);
+});
+
+test("Cursor remembers only the named inner Browser tool and never allows the gateway permanently", async () => {
+  const steps = ["search", "open", "open", "click"].flatMap((tool, index) => {
+    const outer = tool === "search" ? "search" : "call";
+    const toolCallId = `call-${index}`;
+    const update = cursorMcpUpdate("polaris_browser", outer);
+
+    return [
+      {
+        update: {
+          sessionUpdate: "tool_call",
+          ...update,
+          toolCallId,
+          kind: "other",
+          rawInput: { ...update.rawInput, args: { calls: [{ tool: `polaris_browser.${tool}` }] } },
+        },
+      },
+      {
+        permission: {
+          toolCall: { ...cursorMcpPermission("polaris_browser", outer), toolCallId },
+          options: CURSOR_PERMISSION_OPTIONS,
+        },
+      },
+    ];
+  });
+
+  const { fake, session, waitFor, events } = await openCursor(
+    { prompts: [{ steps }] },
+    "auto-edits"
+  );
+
+  await run(
+    session.sendTurn({
+      turnId: TurnId.make("t"),
+      prompt: "browse",
+      attachments: [],
+      model: null,
+      effort: null,
+    })
+  );
+
+  for (const [index, tool] of ["open", "click"].entries()) {
+    const ask = await waitFor("ApprovalRequested", index + 1);
+
+    if (!HarnessEvent.$is("ApprovalRequested")(ask)) throw new Error("missing approval");
+    expect(ask.title).toBe(`polaris_browser.${tool}`);
+    await run(
+      session.respond(ask.requestId, ApprovalDecision.cases.Allow.make({ remember: true }))
+    );
+  }
+
+  await waitFor("TurnEnded");
+  expect(events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(2);
+  expect(fake.received().flatMap((m) => (m.result === undefined ? [] : [m.result]))).toEqual(
+    Array.from({ length: 4 }, () => ({ outcome: { outcome: "selected", optionId: "allow-once" } }))
+  );
 });

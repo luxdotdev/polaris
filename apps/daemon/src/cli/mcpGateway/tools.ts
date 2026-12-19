@@ -19,10 +19,12 @@ const SCHEMA_HITS = 5;
 const SCHEMA_CHARS = 4_000;
 
 /** The declarations agy sees: kept small, since agy drops tools past its budget. */
-export const DECLARATIONS: ReadonlyArray<JsonObject> = [
+const declarations = (browser: boolean) => [
   {
     name: GATEWAY_TOOLS.search,
-    description: `Find Polaris tools: ${SERVERS}. Search first: returns server.tool names with one line each, and their input schemas when ${SCHEMA_HITS} or fewer match; then call. mcp__server__tool names work as server.tool.`,
+    description: browser
+      ? "Find Browser tools by keyword. Returns polaris_browser.tool names and input schemas for up to five matches. Search first, then call."
+      : `Find Polaris tools: ${SERVERS}. Search first: returns server.tool names with one line each, and their input schemas when ${SCHEMA_HITS} or fewer match; then call. mcp__server__tool names work as server.tool.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -53,13 +55,15 @@ export const DECLARATIONS: ReadonlyArray<JsonObject> = [
   },
   {
     name: GATEWAY_TOOLS.call,
-    description:
-      "Run Polaris tools by server.tool name, side by side; results come back in order, each with its own error.",
+    description: browser
+      ? "Run one Browser tool by polaris_browser.tool name. Each call may require approval."
+      : "Run Polaris tools by server.tool name, side by side; results come back in order, each with its own error.",
     inputSchema: {
       type: "object",
       properties: {
         calls: {
           type: "array",
+          ...(browser ? { minItems: 1, maxItems: 1 } : undefined),
           items: {
             type: "object",
             properties: { tool: { type: "string" }, arguments: { type: "object" } },
@@ -72,6 +76,13 @@ export const DECLARATIONS: ReadonlyArray<JsonObject> = [
     annotations: { readOnlyHint: false },
   },
 ];
+
+export const DECLARATIONS = declarations(false);
+
+export const BROWSER_DECLARATIONS = declarations(true);
+
+export const BROWSER_INSTRUCTIONS =
+  "Search for Browser tools, then call one at a time as polaris_browser.tool. Use describe for schemas search omitted.";
 
 export const INSTRUCTIONS =
   "Every Polaris tool is behind this server. Search for a tool, then call it as server.tool (polaris.status, polaris_browser.agent_browser_open); search shows the input schemas of a few matches, and describe gives any other.";
@@ -326,7 +337,8 @@ export const runTool = (
   backends: ReadonlyArray<Backend>,
   name: string,
   args: JsonObject,
-  signal: AbortSignal
+  signal: AbortSignal,
+  browser = false
 ): Promise<JsonObject> => {
   switch (name) {
     case GATEWAY_TOOLS.search:
@@ -334,6 +346,11 @@ export const runTool = (
     case GATEWAY_TOOLS.describe:
       return describe(backends, args);
     case GATEWAY_TOOLS.call:
+      if (browser && arrayOf(args.calls)?.length !== 1)
+        return Promise.resolve(
+          toolError("Call one Browser tool at a time. Use one entry in calls.")
+        );
+
       return call(backends, args, signal);
     default:
       return Promise.resolve(toolError(`No tool ${name}: use search, describe or call`));

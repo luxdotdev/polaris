@@ -16,6 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { basename, resolve, sep } from "node:path";
+import { browserIdentity } from "../../cli/mcpGateway/browserIdentity.ts";
 import * as P from "./protocol.ts";
 
 type Rule = P.PermissionRuleset[number];
@@ -210,6 +211,8 @@ const TOOL_KINDS = new Map<string, ToolKind>([
   ["skill", "skill"],
 ]);
 
+export const isBrowserAction = (name: string) => /^polaris_browser_[a-z0-9]{1,12}_call$/.test(name);
+
 /** A tool call as a `TurnItem`: `shell` a command, `edit` and `write` a file change. */
 export const toolItem = (call: ToolCall, cwd: string): TurnItem => {
   if (call.name === "shell") {
@@ -237,6 +240,7 @@ export const toolItem = (call: ToolCall, cwd: string): TurnItem => {
     name: call.name,
     kind: TOOL_KINDS.get(call.name) ?? "other",
     input: call.input,
+    ...(isBrowserAction(call.name) ? browserIdentity(call.input) : null),
     output: call.output,
     status: call.status,
   });

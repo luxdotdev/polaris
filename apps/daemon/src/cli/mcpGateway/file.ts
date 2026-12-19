@@ -28,7 +28,10 @@ export interface StdioBackend {
 
 export type BackendSpec = HttpBackend | StdioBackend;
 
+export const BROWSER_GATEWAY = "polaris_browser";
+
 export interface GatewayFile {
+  readonly name?: typeof BROWSER_GATEWAY;
   readonly backends: ReadonlyArray<BackendSpec>;
 }
 
@@ -90,7 +93,13 @@ export const decodeGatewayFile = (text: string): GatewayFile | null => {
   if (backends === null || !backends.every((backend) => backend !== null)) return null;
   const names = new Set(backends.map((backend) => backend.name));
 
-  return names.size === backends.length ? { backends } : null;
+  if (names.size !== backends.length || !isObject(value)) return null;
+
+  if (value.name === undefined) return { backends };
+
+  return value.name === BROWSER_GATEWAY && names.size === 1 && names.has(BROWSER_GATEWAY)
+    ? { name: BROWSER_GATEWAY, backends }
+    : null;
 };
 
 export interface Target {

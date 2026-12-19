@@ -4,6 +4,9 @@
  * of the agent's options a decision picks.
  */
 import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
+import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { browserCall, browserPermission } from "./browserCall.ts";
+import type { AcpHarness } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 
 /** Tool kinds each permission mode lets through without asking. */
@@ -127,3 +130,37 @@ export const permissionDeclined = (
       option.optionId === outcome.optionId &&
       (option.kind === "reject_once" || option.kind === "reject_always")
   );
+
+/** Resolve once, from the original request and the same call's announcement, before asking. */
+export const permissionPolicy = (
+  harness: AcpHarness,
+  mode: PermissionMode,
+  params: P.RequestPermissionParams,
+  announced: P.ToolCallFields | undefined,
+  injected: ReadonlySet<string>,
+  approvals: BrowserApprovals
+) => {
+  const { toolCall, options } = params;
+  const { gateway, identity } = browserPermission(harness.kind, toolCall, announced, injected);
+
+  const automatic =
+    approvals.has(identity) ||
+    autoAllowed(mode, toolCall.kind) ||
+    harness.preApproved?.(toolCall, injected, announced) === true;
+
+  return {
+    once: automatic ? allowOnce(options) : null,
+    describe: () => {
+      const display = identity ?? browserCall(toolCall, harness.kind);
+
+      return describe(
+        display === null ? toolCall : { ...toolCall, title: display.name, rawInput: display.input }
+      );
+    },
+    resolve: (decision: ApprovalDecision) =>
+      permissionResponse(
+        options,
+        gateway ? approvals.once(allowOnce(options) === null ? null : identity, decision) : decision
+      ),
+  };
+};

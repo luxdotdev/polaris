@@ -121,6 +121,7 @@ export const lazyBackend = (
 ): Backend => {
   let ready: Promise<Ready> | null = null;
   let live: Ready | null = null;
+  let closed = false;
   let failed: { readonly reason: string; readonly at: number } | null = null;
 
   const fail = (reason: string) => {
@@ -129,6 +130,8 @@ export const lazyBackend = (
   };
 
   const start = async (): Promise<Ready> => {
+    if (closed) throw new CallError("the gateway closed");
+
     const cache: ToolCache = { revision: 0, listing: null, pending: null };
 
     const conn = connect(
@@ -213,6 +216,9 @@ export const lazyBackend = (
     tools,
     call: async (tool, args, signal) =>
       (await get()).conn.request("tools/call", { name: tool, arguments: args }, signal),
-    close: () => live?.conn.close(),
+    close: () => {
+      closed = true;
+      live?.conn.close();
+    },
   };
 };

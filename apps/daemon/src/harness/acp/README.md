@@ -79,7 +79,7 @@ The Daemon builds **stdio** entries under the names Claude Code and Codex use. M
 | Name | Entry | When |
 |---|---|---|
 | `polaris`, `polaris_<n>` | bridge to the attachment's loopback MCP (`mcp/http.ts`) | one per Constellation attachment: a worker, a Lead, a plain session's bootstrap |
-| `polaris_browser` | `agent-browser mcp --tools core`, as for Codex (`../browser/`) | the relay and the binary are there |
+| `polaris_browser` | Browser-only `polaris mcp-gateway` over the session’s stdio backend (`../browser/`) | the relay and the binary are there |
 | `polaris_simulator` | bridge to the session's Simulator URL | the Host can run Simulators |
 | `polaris_desktop` | bridge to the session's computer use URL | the Host has a desktop: every tool when Ready, `request_computer_use` when Off or NeedsSetup |
 
@@ -90,6 +90,8 @@ That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gat
 **The bridge.** The Daemon's servers are loopback HTTP whose URL path is the session's token. `polaris mcp-bridge <file>` (`cli/mcpBridge.ts`) is a stdio MCP server that posts each JSON-RPC line to the URL in `<file>` and writes the answer back; requests run side by side, `notifications/cancelled` is forwarded and then aborts the request in flight, and a Daemon that is gone or a revoked token answers the request with a JSON-RPC error. It refuses a URL that isn't `http://127.0.0.1`.
 
 **No token on argv or in env.** The entry is `{ name, command: <polaris>, args: ["mcp-bridge", <file>], env: [] }`: `ps` and the agent's commands see a path. The file is `~/.polaris/mcp-bridge/<kind>/<session>.<name>.<nonce>.json` (`{"url": …}`), user-only like the Browser's config: mode 0600 in a 0700 directory, `writePrivateFile`'s DACL on Windows. Each open writes its own file and its scope's close removes it, so a Harness replacement can't lose a fresh one; the driver's first write removes what an earlier Daemon left.
+
+**Browser gateway.** Cursor CLI, Copilot, fx and Muse Code get `search`, `describe` and `call` under `polaris_browser`. Only one entry in `calls` is accepted, so a permission request covers one action. Cursor CLI, fx and Muse Code allow discovery on recognized injected servers. Remembering a Browser action stores the exact inner name for this session and answers the Harness once, never always. An unverified identity cannot reuse that decision. Copilot has no verified pre-approvals.
 
 **The gateway (Antigravity CLI).** `agy acp` 1.5.21 treats session-injected servers as eager and drops tool declarations past a ~13 KB budget, smallest kept: of Polaris's ~94 tools only those under ~600 B reached the model (none of `polaris_browser`; not `status`, `plan`, `visualize`). agy caches what it found under `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`. So an `AcpHarness` with `toolGateway` (`ANTIGRAVITY`) gets one entry, `polaris`, running `polaris mcp-gateway <file>` (`cli/mcpGateway/`), whose three tools (1.1 KB declared) reach every server above:
 

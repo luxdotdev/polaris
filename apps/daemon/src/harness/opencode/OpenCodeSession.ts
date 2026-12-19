@@ -21,6 +21,7 @@ import {
 import { ItemClock } from "../itemClock.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 import type { ToolServers } from "../toolServers.ts";
+import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import { clientFor, type OpenCodeClient } from "./Client.ts";
 import { readCommands, slashCommandOf } from "./commands.ts";
 import { limitsReader } from "./limits.ts";
@@ -38,7 +39,7 @@ import { permissionsFor, sessionPermissions } from "./readOnly.ts";
 import { type OpenCodeServer, opencodeError } from "./Server.ts";
 import { OpenCodeSteers, recallFrom } from "./steers.ts";
 import { sessionTools } from "./tools.ts";
-import { translatorFor, type Translator } from "./translate.ts";
+import { type BrowserPolicy, translatorFor, type Translator } from "./translate.ts";
 
 const decodeSession = P.dataDecoder(P.SessionInfo);
 
@@ -191,7 +192,12 @@ export const openSession = (
       offer(event);
     };
 
-    const translator = translatorFor(cwd, emit, options.resumeCursor, steers);
+    const browser: BrowserPolicy = {
+      action: null,
+      approvals: new BrowserApprovals(),
+    };
+
+    const translator = translatorFor(cwd, emit, options.resumeCursor, browser, steers);
     const abort = new AbortController();
     let closing = false;
     let finished = false;
@@ -232,6 +238,15 @@ export const openSession = (
     yield* client.events(abort.signal, translator.concerns).pipe(
       Stream.runForEach((payload) =>
         Effect.sync(() => translator.handle(payload)).pipe(
+          Effect.flatMap((remembered) =>
+            remembered === undefined
+              ? Effect.void
+              : client.send(
+                  "POST",
+                  `/api/session/${encodeURIComponent(remembered.sessionID)}/permission/${encodeURIComponent(remembered.id)}/reply`,
+                  { decision: "once" }
+                )
+          ),
           Effect.andThen(afterEvent),
           Effect.andThen(Deferred.succeed(connected, undefined))
         )
@@ -263,6 +278,7 @@ export const openSession = (
       options
     );
 
+    browser.action = tools.browserAction;
     const rules = () => [...permissions.ruleset, ...tools.rules(mode)];
 
     const opened = yield* createOrResume({
@@ -390,7 +406,15 @@ export const openSession = (
         const id = encodeURIComponent(request.openId);
 
         if (request.type === "permission") {
-          yield* client.send("POST", `${asker}/permission/${id}/reply`, permissionReply(decision));
+          yield* client.send(
+            "POST",
+            `${asker}/permission/${id}/reply`,
+            permissionReply(
+              request.browser === undefined
+                ? decision
+                : browser.approvals.once(request.browser, decision)
+            )
+          );
 
           return;
         }

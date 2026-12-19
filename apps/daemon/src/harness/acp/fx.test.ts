@@ -153,6 +153,9 @@ test("fx ask requests approval and Polaris answers only for its injected pre-app
 });
 
 test.each([
+  ["polaris_browser", "search", true],
+  ["polaris_browser", "describe", true],
+  ["polaris_browser", "call", false],
   ["polaris_1", "verdict", true],
   ["polaris_2", "verdict", false],
   ["polaris_1", "visualize_extra", false],
@@ -161,7 +164,7 @@ test.each([
   ["polaris_desktop_mouse", "click", false],
 ] as const)("fx checks the exact server of %s.%s", (server, tool, allowed) => {
   const call = { toolCallId: "call", name: `mcp_${server}_${tool}`, kind: "other" } as const;
-  const injected = new Set(["polaris_1", "polaris_desktop"]);
+  const injected = new Set(["polaris_1", "polaris_desktop", "polaris_browser"]);
   const known = { ...call, _meta: { fx: { toolCall: { mcp: { server, tool } } } } };
 
   expect(FX.preApproved?.(call, injected, known)).toBe(allowed);

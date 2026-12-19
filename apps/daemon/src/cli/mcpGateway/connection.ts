@@ -123,13 +123,14 @@ interface Pending {
 const refuseRequest = (write: (message: JsonObject) => void, id: RpcId) =>
   write({ id, error: { code: -32601, message: "The Polaris gateway doesn't handle this" } });
 
-const stdioConnection = (
+export const stdioConnection = (
   spec: StdioBackend,
   onExit: (reason: string) => void,
-  onToolsChanged: () => void
+  onToolsChanged: () => void,
+  env: NodeJS.ProcessEnv = { ...process.env, ...spec.env }
 ): Connection => {
   const child = Bun.spawn([spec.command, ...spec.args], {
-    env: childEnv({ ...process.env, ...spec.env }),
+    env: childEnv(env),
     stdin: "pipe",
     stdout: "pipe",
     stderr: "ignore",

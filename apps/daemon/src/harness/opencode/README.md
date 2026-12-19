@@ -130,7 +130,7 @@ Allowing it again needs OS-level confinement (a per-session `opencode serve` und
 
 A session that isn't read-only gets the Daemon's own tools: its Constellation attachments (`polaris`, `polaris_1`, …), the Browser (`polaris_browser`), the Simulator (`polaris_simulator`) and computer use (`polaris_desktop`). `capabilities.constellations` is true.
 
-**How.** OpenCode 2 lets a client host an MCP server over a WebSocket: `GET /api/experimental/client-mcp?name=<server>&location[directory]=<dir>`, one JSON-RPC message per text frame, OpenCode the client. The Daemon opens one socket per server and answers `initialize`, `tools/list` and `tools/call` in-process (`clientMcp.ts`); the Browser's stdio server (`agent-browser mcp`) is a child of the Daemon whose lines are relayed. The socket is authenticated by the server's basic-auth header. **No token reaches OpenCode**: nothing goes on its argv, in its environment, in its config or in a URL.
+**How.** OpenCode 2 lets a client host an MCP server over a WebSocket: `GET /api/experimental/client-mcp?name=<server>&location[directory]=<dir>`, one JSON-RPC message per text frame, OpenCode the client. The Daemon opens one socket per server and answers `initialize`, `tools/list` and `tools/call` in-process (`clientMcp.ts`); the Browser socket serves `search`, `describe` and single-action `call` over a lazy stdio backend. The socket is authenticated by the server's basic-auth header. **No token reaches OpenCode**: nothing goes on its argv, in its environment, in its config or in a URL.
 
 **Isolation** (the spike, on 2.4.3). A hosted server belongs to a *directory*, not a session: another session in the same directory saw and called it; a session in another directory did not. So:
 
@@ -138,7 +138,7 @@ A session that isn't read-only gets the Daemon's own tools: its Constellation at
 2. Every session's ruleset ends with `polaris_* deny`, then allows its own servers (`<name>_*`). An MCP tool's permission action is `<server>_<tool>`, and OpenCode drops a denied tool from the model's catalogue: a session can neither see nor call another's.
 3. Every `tools/call` carries the calling OpenCode session's id in `_meta["ai.opencode/sessionID"]`. The Daemon refuses a call whose caller isn't the session or one of its Subagents, whatever the ruleset says. This also covers a session the user starts in OpenCode's own TUI in that directory, which has no such rules: it can list the tools but not call them.
 
-Constellation attachments and computer use are allowed outright (Polaris's own approvals gate each app, ADR 0107). The Browser and the Simulator ask where the mode asks about tools (plan, supervised, auto-edits) and are allowed in auto and full access.
+Constellation attachments and computer use are allowed outright (Polaris's own approvals gate each app, ADR 0107). Browser discovery is allowed. A Browser `call` is matched to the session’s tool input through `permission.asked.source.id`. Remember applies to that exact inner tool in memory; OpenCode only gets a one-time reply. Browser actions and the Simulator ask where the mode asks about tools (plan, supervised, auto-edits) and are allowed in auto and full access.
 
 Because the names differ from the ones Polaris's instructions use (`mcp__polaris__claim`), the session's instruction entry ends with a line that maps them.
 

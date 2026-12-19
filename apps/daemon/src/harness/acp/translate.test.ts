@@ -50,3 +50,21 @@ describe("toolCallItem", () => {
     });
   });
 });
+
+test.each([
+  ["fx", "mcp_polaris_browser_call"],
+  ["muse", "mcp__polaris_browser__call"],
+  ["copilot", "polaris_browser_call"],
+] as const)("%s shows the inner Browser identity and arguments", (harness, name) => {
+  const rawInput = {
+    calls: [{ tool: "polaris_browser.open", arguments: { url: "https://example.org" } }],
+  };
+
+  const fields = { toolCallId: "c", name, rawInput };
+  expect(toolCallItem({ fields, declined: false }, "/repo", { harness })).toMatchObject({
+    name: "polaris_browser.open",
+    kind: "mcp",
+    mcp: { server: "polaris_browser", tool: "open" },
+    input: { url: "https://example.org" },
+  });
+});
