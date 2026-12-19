@@ -61,9 +61,24 @@ export const feedEnd = <A, E>(state: FeedState<A, E>, error: E | null): FeedStat
   end: Option.some(Option.fromNullishOr(error)),
 });
 
+/**
+ * The Host's away state, or null when it is connected. A Host with no Connection State yet reads
+ * as `unknown`: offline by default, or `"connected"` for a view that waits on its feed instead.
+ */
+export const awayOf = (
+  connection: ConnectionState | undefined,
+  unknown: ConnectionState = "offline"
+): AwayState | null => {
+  const state = connection ?? unknown;
+
+  return state === "connected" ? null : state;
+};
+
 export interface ResolveOptions<A> {
   /** A value that counts as nothing to show (an empty list), resolved to `Empty`. */
   readonly isEmpty?: (value: A) => boolean;
+  /** What a Host with no Connection State yet reads as (`awayOf`); offline by default. */
+  readonly unknownHost?: ConnectionState;
 }
 
 const readyOrEmpty = <A, E>(value: A, options: ResolveOptions<A>): ResourceView<A, E> =>
@@ -71,16 +86,17 @@ const readyOrEmpty = <A, E>(value: A, options: ResolveOptions<A>): ResourceView<
 
 /**
  * The view for a feed and its Host's Connection State. Away wins over everything, so an end that
- * arrives after the Host dropped never reads as a failure; a Host with no state yet is offline.
+ * arrives after the Host dropped never reads as a failure. A Host with no state yet is offline,
+ * unless `unknownHost` says otherwise.
  */
 export const resourceOf = <A, E>(
   feed: FeedState<A, E>,
   connection: ConnectionState | undefined,
   options: ResolveOptions<A> = {}
 ): ResourceView<A, E> => {
-  const state = connection ?? "offline";
+  const away = awayOf(connection, options.unknownHost);
 
-  if (state !== "connected") return ResourceView.Away({ connection: state, last: feed.value });
+  if (away !== null) return ResourceView.Away({ connection: away, last: feed.value });
 
   const error = Option.flatten(feed.end);
 

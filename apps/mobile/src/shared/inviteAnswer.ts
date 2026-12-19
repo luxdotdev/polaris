@@ -2,7 +2,7 @@
  * Answering an Invite on Home (19-9): opening or declining, then answered for good, kept outside
  * the card and keyed by the Invite, so an answered card never offers Open or Decline again.
  */
-import { createMachineStore } from "@polaris/view-state";
+import { createMachineStore, settle } from "@polaris/view-state";
 import { Data } from "effect";
 import { useSyncExternalStore } from "react";
 import { createMachine, type EventFromLogic, types } from "xstate";
@@ -70,7 +70,7 @@ export const answerInvite = async <A extends object>(
 ): Promise<Answer<A> | null> => {
   if (!answers.send(key, { type: verb })) return null;
 
-  const answer = await task().catch((cause: unknown) => ({
+  const answer = await settle<Answer<A>>(task, (cause) => ({
     failure: cause instanceof Error ? cause.message : "The Account Server didn't answer",
   }));
 

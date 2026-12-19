@@ -5,7 +5,6 @@
  */
 import { type LinkConfirms, linkConfirms } from "@polaris/visualization";
 import { createMachineStore } from "@polaris/view-state";
-import { Predicate } from "effect";
 import { createMachine, types } from "xstate";
 
 export type CardEvent =
@@ -114,9 +113,7 @@ const confirmsFor = (id: string) => {
 
 /** Steps the card, handing a closed link question to `linkConfirms`. */
 export const sendCard = (id: string, event: CardEvent) => {
-  // The machine emits only `linkSettled`, each with whether the link was opened.
-  for (const { opened } of cards.step(id, event).emitted)
-    if (Predicate.isBoolean(opened)) confirmsFor(id).settled(opened);
+  for (const { opened } of cards.step(id, event).emitted) confirmsFor(id).settled(opened);
 };
 
 /** The frame asks to open `url`: asked only when the card, as it is now, can ask. */

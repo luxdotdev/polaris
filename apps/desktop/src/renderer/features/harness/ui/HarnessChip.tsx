@@ -29,14 +29,7 @@ import type { AvailabilityCheck } from "../model/check.ts";
 import { daybreakFor, daybreakRowOf } from "../model/daybreak.ts";
 import { modelsViewOf } from "../model/listing.ts";
 import { type HarnessOption, listedOptions } from "../model/options.ts";
-import {
-  isSend,
-  type Staged,
-  stagedOf,
-  type StagingEvent,
-  stagings,
-  shownOf,
-} from "../model/staging.ts";
+import { type Staged, stagedOf, type StagingEvent, stagings, shownOf } from "../model/staging.ts";
 import { chipBadge, offersSecurity, refusal } from "../model/security.ts";
 import { setModelFilter, useModelFilter } from "../securityFilter.ts";
 import { AvailabilitySheet } from "./Availability.tsx";
@@ -199,7 +192,7 @@ export const HarnessChip = (props: HarnessChipProps) => {
   };
 
   const step = (event: StagingEvent) => {
-    for (const emitted of stagings.step(card, event).emitted.filter(isSend)) commit(emitted.staged);
+    for (const emitted of stagings.step(card, event).emitted) commit(emitted.staged);
   };
 
   const latest = useRef(step);

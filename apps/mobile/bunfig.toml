@@ -1,4 +1,9 @@
 # `bun test` from apps/mobile (the package's test script): the root's temp-root preload, and
 # Bun without the builtins the app's Hermes lacks (src/runtime/hermesBuiltins.preload.ts).
+# Every keyed store is cleared after each test (scripts/test-preload.ts).
 [test]
-preload = ["../../tooling/test/tmpdir.ts", "./src/runtime/hermesBuiltins.preload.ts"]
+preload = [
+  "../../tooling/test/tmpdir.ts",
+  "./src/runtime/hermesBuiltins.preload.ts",
+  "./scripts/test-preload.ts",
+]

@@ -3,7 +3,7 @@
  * the language server, nothing to rename, then handed on or cancelled. Only the answer to the
  * current ask counts, and nothing counts once the field is cancelled.
  */
-import { createMachineStore } from "@polaris/view-state";
+import { createMachineStore, settle } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 import type { LanguageQueries } from "../lsp/queries.ts";
@@ -127,7 +127,10 @@ export const submitRename = async (
   const controller = new AbortController();
   lookups.set(key, controller);
 
-  const rows = await queries.lookup(file, "rename", name, controller.signal).catch(() => []);
+  const rows = await settle(
+    () => queries.lookup(file, "rename", name, controller.signal),
+    () => []
+  );
 
   if (controller.signal.aborted || !isOpen(key)) return;
   lookups.delete(key);

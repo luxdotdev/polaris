@@ -4,7 +4,7 @@
  * applied to the record that save returns, never to the one both started from.
  */
 import type * as P from "@polaris/protocol";
-import { createMachineStore, type MachineStore } from "@polaris/view-state";
+import { createMachineStore } from "@polaris/view-state";
 import { Data } from "effect";
 import { createMachine, type EventFromLogic, type SnapshotFrom, types } from "xstate";
 import type { LanguageApi } from "../../../../shared/api.ts";
@@ -103,20 +103,9 @@ export const recordMachine = createMachine({
 
 export type RecordSnapshot = SnapshotFrom<typeof recordMachine>;
 
-interface Write {
-  readonly type: "write";
-  readonly record: SettingsRecord;
-  readonly change: Change;
-}
-
 type RecordEvent = EventFromLogic<typeof recordMachine>;
 
-// SAFETY: the machine emits only `write` (its `schemas.emitted`); xstate types it as any event.
-export const recordStore = createMachineStore(recordMachine) as MachineStore<
-  RecordSnapshot,
-  RecordEvent,
-  Write
->;
+export const recordStore = createMachineStore(recordMachine);
 
 export const recordKey = (hostKey: string, scope: SettingsScope) =>
   `${hostKey}\u0000${JSON.stringify(scope)}`;

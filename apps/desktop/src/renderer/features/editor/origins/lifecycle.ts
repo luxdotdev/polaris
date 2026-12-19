@@ -31,9 +31,6 @@ const CardEffect = Schema.Union([
 
 type CardEffect = typeof CardEffect.Type;
 
-/** `step`'s emitted events come back untyped; each is read through this. */
-const isCardEffect = Schema.is(CardEffect);
-
 type Emit = { readonly emit: (effect: CardEffect) => void };
 
 /** The annotation went (another line, HEAD moved, inline blame off, a diagnostic over it). */
@@ -219,7 +216,7 @@ export const cardEvent = (view: EditorView, event: OriginsCardEvent): boolean =>
   if (at === undefined) return false;
   const { handled, emitted } = cards.step(at.id, event);
 
-  for (const effect of emitted) if (isCardEffect(effect)) perform(view, at, effect);
+  for (const effect of emitted) perform(view, at, effect);
 
   return handled;
 };

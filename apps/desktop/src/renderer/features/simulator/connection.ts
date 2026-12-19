@@ -17,7 +17,6 @@ import {
   rotatedLeft,
 } from "./protocol.ts";
 import {
-  isStreamEmitted,
   phaseOf,
   type StreamEmitted,
   type StreamEvent,
@@ -241,7 +240,7 @@ export const connectSimulator = (input: ConnectionInput): SimulatorConnection =>
   function dispatch(event: StreamEvent) {
     const step = streams.step(key, event);
 
-    for (const emitted of step.emitted) if (isStreamEmitted(emitted)) effect(emitted);
+    for (const emitted of step.emitted) effect(emitted);
 
     if (step.handled) report();
 

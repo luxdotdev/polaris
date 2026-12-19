@@ -2,7 +2,8 @@
  * The Product telemetry setting across the owner's Hosts (19-7) as a pure decider: one write at
  * a time, a read that a write overtook never lands, and a failed save says so once the writes end.
  */
-import { createMachine, type EmittedFrom, type EventFromLogic, types } from "xstate";
+import type { EmittedOf } from "@polaris/view-state";
+import { createMachine, type EventFromLogic, types } from "xstate";
 import { afterWrite, applyAction, type TelemetryAction } from "./actions.ts";
 import type { HostTelemetry, SettingAccess } from "./model.ts";
 
@@ -159,7 +160,7 @@ export type SettingSnapshot = ReturnType<typeof settingMachine.resolveState>;
 export type SettingEvent = EventFromLogic<typeof settingMachine>;
 
 /** What a step asks the runner to do: read every Host, or write the first queued choice. */
-export type SettingEffect = EmittedFrom<typeof settingMachine>;
+export type SettingEffect = EmittedOf<typeof settingMachine>;
 
 export interface SettingView {
   /** The last read with every choice not yet written applied. */
