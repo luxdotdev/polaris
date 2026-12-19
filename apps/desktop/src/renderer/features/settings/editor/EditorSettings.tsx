@@ -10,7 +10,12 @@ import type { ReactNode } from "react";
 import type { HostView, LanguageApi } from "../../../../shared/api.ts";
 import { hostInSentence } from "../../../shell/hostCopy.ts";
 import { Advanced } from "./Advanced.tsx";
-import { useHostLanguages, useLanguageRecords, useRecord } from "./hooks.ts";
+import {
+  type LanguageRecordsFailure,
+  useHostLanguages,
+  useLanguageRecords,
+  useRecord,
+} from "./hooks.ts";
 import { HostPicker, pickable } from "./HostPicker.tsx";
 import { CommitMessagesCard, type CommitSource, useLastCommit } from "./CommitMessages.tsx";
 import { LanguagesCard, readySummary } from "./Languages.tsx";
@@ -59,6 +64,13 @@ const notice = (
     return `Couldn't read the languages on ${hostInSentence(picked)}. Try again in a moment.`;
 
   return loaded ? null : `Checking ${hostInSentence(picked)}…`;
+};
+
+/** The switches' own trouble, in the card's footer: the rows stay, so the next switch can retry. */
+const switchesNotice = (failed: LanguageRecordsFailure) => {
+  if (failed === "read") return "Couldn't read which language tools are on. Try again in a moment.";
+
+  return failed === "save" ? "Couldn't save that change. Try again in a moment." : null;
 };
 
 /** Only a connected Daemon with `git.log` is asked; any other shows the example. */
@@ -156,7 +168,10 @@ export const EditorSettings = ({
         rows={rows}
         enabled={(row) => rowEnabled(row, settingsOf)}
         onToggle={(row, on) => void switches.toggle(row.syntaxIds, on)}
-        footLine={facts.catalog === null ? null : syntaxOnlyLine(syntaxOnly(facts.catalog))}
+        footLine={
+          switchesNotice(switches.failed) ??
+          (facts.catalog === null ? null : syntaxOnlyLine(syntaxOnly(facts.catalog)))
+        }
         notice={languagesNotice}
         summary={
           languagesNotice === null && picked !== undefined ? readySummary(rows, picked.label) : null
