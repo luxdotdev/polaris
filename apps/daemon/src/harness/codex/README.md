@@ -117,6 +117,12 @@ The table follows T3 Code's runtime modes. These values go on `thread/start`/`th
 
 `OpenOptions.readOnly` overrides every permission mode: `never` approvals, `user` reviewer, and `read-only` sandbox (network off), on thread start/resume and each Turn. Codex Subagents inherit the thread's policy. Late server requests from any thread on the session connection are declined without emitting `ApprovalRequested`; changing the permission mode cannot widen the sandbox.
 
+### Browser tool search (ENG-1719)
+
+Codex defers MCP tools when the Model supports `tool_search`; otherwise it exposes them directly. Check `supports_search_tool` in `codex debug models`, not a `thread/start` feature flag.
+
+With codex-cli 0.177.1, the driver's first prompt to a local provider stub named the `mcp__polaris_browser` namespace but included no Browser schemas (agent-browser 0.41.0, `core`). All 11 Models listed on the test Host deferred: GPT-6.3 Astra, 6.2 Astra/Sol, 6.1 Terra/Sol, 6 Astra/Sol/Luna and 5.6 Sol/Terra/Luna.
+
 ### Other commands
 
 - `sendTurn`: `turn/start` with a text input, plus a `localImage` input (staged Host path) per image attachment. Markdown and plain-text attachments up to 8 KB go inline in the prompt (`../inlineText.ts`); other attachments are listed by path at the end of it. Fails if a Turn is already in flight.
