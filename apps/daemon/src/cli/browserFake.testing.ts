@@ -20,16 +20,24 @@ for await (const line of readLines(Bun.stdin.stream())) {
 
     console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
   } else if (method === "tools/list") {
-    const names = changed
+    const last = isObject(params) && params.cursor === "page2";
+
+    const names = last
       ? ["network_requests", "batch"]
-      : ["console", "connect", "tools_profiles", "plugin_run", "future"];
+      : [changed ? "errors" : "console", "connect", "tools_profiles", "plugin_run", "future"];
 
     const tools = names.map((name) => ({
       name: `agent_browser_${name}`,
       inputSchema: { properties: { clear: { type: "boolean" }, session: { type: "string" } } },
     }));
 
-    console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { tools, nextCursor: "page2" } }));
+    console.log(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        result: { tools, nextCursor: last ? undefined : "page2" },
+      })
+    );
   } else if (method === "tools/call") {
     calls.push(params);
     console.log(

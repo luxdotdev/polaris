@@ -121,6 +121,8 @@ const proxy = (server: Connection, write: (body: JsonObject) => void) => {
   return (line: string) => {
     const message = parseJson(line);
 
+    if (message === undefined) return fail(null, -32700, "Parse error. Send valid JSON.");
+
     if (!isObject(message)) return fail(null, -32600, "Send one JSON-RPC request per line.");
     const id = idOf(message.id);
     const params = isObject(message.params) ? message.params : {};
@@ -167,9 +169,15 @@ export const runMcpBrowser = async (
     return 0;
   };
 
+  const stop = () => stopped.resolve(0);
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+
   try {
     return await Promise.race([relay(), stopped.promise]);
   } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
     server.close();
   }
 };

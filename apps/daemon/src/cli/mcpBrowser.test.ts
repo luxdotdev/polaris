@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMcpBrowser } from "./mcpBrowser.ts";
 import { connect, type Connect } from "./mcpGateway/connection.ts";
@@ -49,9 +51,23 @@ test("filters each catalog page, including after a change, and passes the allowe
         ],
       },
     });
+    client.send({ id: 2, method: "tools/list", params: { cursor: "page2" } });
+    await client.wrote(2);
+    expect(client.written[1]).toEqual({
+      jsonrpc: "2.0",
+      id: 2,
+      result: {
+        tools: [
+          {
+            name: "agent_browser_network_requests",
+            inputSchema: { properties: { clear: { type: "boolean" } } },
+          },
+        ],
+      },
+    });
     const params = { name: "agent_browser_console", arguments: { clear: true } };
     client.send({ id: "call", method: "tools/call", params });
-    await client.wrote(3);
+    await client.wrote(4);
     expect(client.written).toContainEqual({
       jsonrpc: "2.0",
       id: "call",
@@ -61,11 +77,11 @@ test("filters each catalog page, including after a change, and passes the allowe
       jsonrpc: "2.0",
       method: "notifications/tools/list_changed",
     });
-    client.send({ id: 2, method: "tools/list", params: { cursor: "page2" } });
-    await client.wrote(4);
-    expect(client.written[3]).toMatchObject({
-      id: 2,
-      result: { tools: [{ name: "agent_browser_network_requests" }] },
+    client.send({ id: 3, method: "tools/list" });
+    await client.wrote(5);
+    expect(client.written[4]).toMatchObject({
+      id: 3,
+      result: { nextCursor: "page2", tools: [{ name: "agent_browser_errors" }] },
     });
   } finally {
     client.send(null);
@@ -122,3 +138,69 @@ test("direct calls and notifications never send unlisted tools or browser overri
     await exit;
   }
 });
+
+test("distinguishes malformed JSON from an invalid JSON-RPC request", async () => {
+  const client = pipes();
+
+  async function* lines() {
+    yield "{";
+    yield "null";
+  }
+
+  await runMcpBrowser([process.execPath], { ...client.io, lines: lines() }, start);
+  expect(client.written).toMatchObject([
+    { id: null, error: { code: -32700 } },
+    { id: null, error: { code: -32600 } },
+  ]);
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  test.skipIf(process.platform === "win32")(
+    `${signal} stops a busy Browser backend even with stdin open`,
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "browser-proxy-"));
+      const binary = join(dir, "backend");
+      const ready = `${binary}.pid`;
+      await Bun.write(binary, '#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 10\n');
+      await chmod(binary, 0o700);
+
+      const child = Bun.spawn(
+        [process.execPath, join(import.meta.dir, "../main.ts"), "mcp-browser", binary],
+        { stdin: "pipe" }
+      );
+
+      let pid = 0;
+
+      try {
+        for (let i = 0; i < 100 && !pid; i++) {
+          await Bun.sleep(10);
+          pid = Number(await readFile(ready, "utf8").catch(() => ""));
+        }
+
+        expect(pid).toBeGreaterThan(1);
+        expect(alive(pid)).toBe(true);
+        child.kill(signal);
+        await Promise.race([child.exited, Bun.sleep(500)]);
+
+        for (let i = 0; i < 50 && alive(pid); i++) await Bun.sleep(10);
+        expect(alive(pid)).toBe(false);
+        expect(child.exitCode).not.toBeNull();
+      } finally {
+        if (pid > 1 && alive(pid)) process.kill(pid, "SIGKILL");
+        child.kill("SIGKILL");
+        await child.exited;
+        await rm(dir, { recursive: true });
+      }
+    }
+  );
+}
