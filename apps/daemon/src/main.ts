@@ -13,6 +13,7 @@
  *   polaris tailscale <on|off|status>  Remote Access over Tailscale (ADR 0076)
  *   polaris voice key <set|clear|status>   the voice provider's key in the Host's secure storage
  *   polaris mcp-bridge <file>      (internal) relay stdio MCP to the Daemon's server named in <file>; an ACP Harness starts it
+ *   polaris mcp-browser <binary>   (internal) expose the session’s Browser tools over stdio
  *   polaris mcp-gateway <file>     (internal) one stdio MCP server whose search/describe/call reach the servers in <file>; Antigravity CLI starts it
  *   polaris rules-scan             (internal) run the Rules' pattern scan; the Daemon starts it
  *   polaris data-sqlite            (internal) run one SQLite Data read; the Daemon starts it
@@ -107,6 +108,12 @@ switch (command) {
   case "mcp-stdio": {
     const { runMcpStdio } = await import("./harness/acp/stdioLaunch.ts");
     process.exit(await runMcpStdio(args[0]));
+    break;
+  }
+
+  case "mcp-browser": {
+    const { runMcpBrowser } = await import("./cli/mcpBrowser.ts");
+    process.exit(await runMcpBrowser(args));
     break;
   }
 

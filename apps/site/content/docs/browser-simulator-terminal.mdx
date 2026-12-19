@@ -32,6 +32,19 @@ In the figure, the agent session runs on a Linux host called devbox. Choose an a
   <Step title="Send your message">Write what to change, then send the message.</Step>
 </Steps>
 
+### Which browser tools an agent can use
+
+The `polaris_browser` server gives the agent these tools for the current agent session. Each name below starts with `agent_browser_`. For example, `console` is `agent_browser_console`.
+
+- **Navigate and manage tabs:** `open`, `back`, `forward`, `reload`, `close`, `tab_new`, `tab_list`, `tab_switch`, `tab_close`.
+- **Inspect the page:** `snapshot`, `get_text`, `get_url`, `get_title`, `eval`, `screenshot`, `pdf`.
+- **Interact:** `click`, `fill`, `type`, `press`, `check`, `uncheck`, `select`, `scroll`.
+- **Wait:** `wait_ms`, `wait_for_selector`, `wait_for_text`, `wait_for_load`.
+- **Inspect and change network traffic:** `network_requests`, `network_request`, `network_route`, `network_unroute`, `network_har_start`, `network_har_stop`, `set_offline`, `set_headers`, `set_credentials`.
+- **Debug and compare:** `console`, `errors`, `highlight`, `a11y`, `diff_snapshot`, `diff_screenshot`, `diff_url`.
+
+The agent must name an output file on the host when it saves a screenshot, PDF or HAR capture.
+
 ## Simulator: run a mobile app on the host
 
 The simulator tab shows a live iOS Simulator or Android Emulator on the host. You and the agents see and control the same device.

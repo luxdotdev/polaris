@@ -132,7 +132,7 @@ const relay = (url: string, io: BridgeIO) => {
   };
 };
 
-const stdio = (): BridgeIO => ({
+export const stdio = (): BridgeIO => ({
   lines: readLines(Bun.stdin.stream()),
   write: (line) => void process.stdout.write(`${line}\n`),
   err: (text) => console.error(text),
