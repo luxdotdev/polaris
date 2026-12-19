@@ -1,7 +1,7 @@
 /**
  * "Allow an app…" beside the always-allowed list (Paper CU1b): this Mac picks an app in the
- * native picker, another Host takes its id (until ENG-883 lists a Host's apps); a refused app
- * shows the warning first. The only way a refused app is ever allowed.
+ * native picker, any other Host (this PC too) takes its id (until ENG-883 lists a Host's apps);
+ * a refused app shows the warning first. The only way a refused app is ever allowed.
  */
 import { cn, Input, SettingsButton } from "@polaris/ui";
 import { Match } from "effect";
@@ -140,7 +140,9 @@ export const useAllowApp = (host: HostFacts, actions: ComputerUseActions) => {
   const idle = () => setStep({ kind: "idle" });
 
   const start = () => {
-    if (!host.local) return setStep({ kind: "typing", draft: "", tried: false });
+    // The native picker reads a Mac bundle; anywhere else the app is typed.
+    if (!host.local || host.platform !== "macos")
+      return setStep({ kind: "typing", draft: "", tried: false });
     void actions.pickApp().then((app) => {
       if (app !== null) setStep({ kind: "confirm", app });
     });

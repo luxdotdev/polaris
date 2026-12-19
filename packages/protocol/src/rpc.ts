@@ -260,6 +260,8 @@ export const SessionStreamItem = Schema.TaggedUnion({
     text: Schema.String,
     /** Set for a Subagent's own item (sent only to Clients with `session.subagents`). */
     subagentId: addedNullable(SubagentId),
+    /** Where `text` goes in a message's live text (`applyLiveDelta`); null: appended. */
+    offset: optionalNullable(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   },
   /**
    * The latest state of an item still in progress (a running command, a plan being
@@ -618,9 +620,8 @@ export const AskFinding = Rpc.make("review.askFinding", {
 });
 
 /**
- * Verdicts recorded on this Host, newest first (capability `review.verdicts`):
- * one repo's, or one summary's; `identity` narrows to one Finding's history
- * ("You dismissed a similar finding here").
+ * Verdicts recorded on this Host, newest first (capability `review.verdicts`): one repo's, or one
+ * summary's; `identity` narrows to one Finding's history ("You dismissed a similar finding here").
  */
 export const ListVerdicts = Rpc.make("review.verdicts", {
   payload: {

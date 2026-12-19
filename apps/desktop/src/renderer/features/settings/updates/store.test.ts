@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { AppEvent, PolarisApi, Result } from "../../../../shared/api.ts";
 import type { AppUpdateView } from "../../../../shared/appUpdates.ts";
 import { standInBridge } from "../../bridge.ts";
-import { checkForUpdates, connectUpdates, setAutomaticUpdates, updatesStore } from "./store.ts";
+import {
+  CHECKING_SHOWN_MS,
+  checkForUpdates,
+  connectUpdates,
+  setAutomaticUpdates,
+  updatesStore,
+} from "./store.ts";
 
 const current: AppUpdateView = {
   phase: "current",
@@ -101,6 +107,36 @@ test("a ready AppEvent also wins a delayed initial snapshot", async () => {
   api.publish(ready);
   api.resolve({ ok: true, value: current });
   await Promise.resolve();
+
+  expect(updatesStore.getState().view).toEqual(ready);
+  api.stop();
+});
+
+test("a check that answers at once still shows the checking row for its second", async () => {
+  const api = fake("none");
+  await Promise.resolve();
+  jest.useFakeTimers();
+
+  try {
+    api.publish({ ...current, phase: "checking" });
+    api.publish({ ...current, lastCheckedAt: 2 });
+    expect(updatesStore.getState().view?.phase).toBe("checking");
+
+    jest.advanceTimersByTime(CHECKING_SHOWN_MS - 1);
+    expect(updatesStore.getState().view?.phase).toBe("checking");
+
+    jest.advanceTimersByTime(1);
+    expect(updatesStore.getState().view).toEqual({ ...current, lastCheckedAt: 2 });
+  } finally {
+    jest.useRealTimers();
+    api.stop();
+  }
+});
+
+test("an Update that turns up with no check on screen shows at once", async () => {
+  const api = fake("none");
+  await Promise.resolve();
+  api.publish(ready);
 
   expect(updatesStore.getState().view).toEqual(ready);
   api.stop();
