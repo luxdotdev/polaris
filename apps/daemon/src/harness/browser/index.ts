@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Cause, Context, type Duration, Effect, Layer, type Scope } from "effect";
 import { CdpRelay } from "../../browser/cdpRelay.ts";
 import { AgentBrowser } from "../../install/agentBrowser/index.ts";
+import { bridgeCommand } from "../acp/bridgeFiles.ts";
 import { paths } from "../../paths.ts";
 import { type ConfigFiles, sessionConfigs } from "./sessionConfig.ts";
 
@@ -39,23 +40,23 @@ export interface BrowserMcpServer {
 export const browserSessionName = (sessionId: SessionId): string =>
   `polaris-${createHash("sha256").update(sessionId).digest("hex").slice(0, 16)}`;
 
-/**
- * The `core` tools profile, pinned rather than left to agent-browser's default: navigation,
- * snapshots, clicks and typing, waits, reads, screenshots, eval and tabs (29 tools in 0.41.0).
- */
 export const agentBrowserServer = (
   binary: string,
   sessionId: SessionId,
   config: string
-): BrowserMcpServer => ({
-  command: binary,
-  args: ["mcp", "--tools", "core"],
-  env: {
-    AGENT_BROWSER_CONFIG: config,
-    AGENT_BROWSER_SESSION: browserSessionName(sessionId),
-    AGENT_BROWSER_IDLE_TIMEOUT_MS: IDLE_TIMEOUT_MS,
-  },
-});
+): BrowserMcpServer => {
+  const [command = process.execPath, ...first] = bridgeCommand();
+
+  return {
+    command,
+    args: [...first, "mcp-browser", binary],
+    env: {
+      AGENT_BROWSER_CONFIG: config,
+      AGENT_BROWSER_SESSION: browserSessionName(sessionId),
+      AGENT_BROWSER_IDLE_TIMEOUT_MS: IDLE_TIMEOUT_MS,
+    },
+  };
+};
 
 /** Hides a relay token that a cause's message may carry. */
 export const redactRelayUrls = (text: string): string =>
