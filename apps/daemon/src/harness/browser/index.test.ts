@@ -105,8 +105,8 @@ describe("BrowserMcp", () => {
     const h = harness(relaying);
     const { server, close } = await h.open();
 
-    expect(server?.command).toBe("/opt/ab");
-    expect(server?.args).toEqual(["mcp", "--tools", "core"]);
+    expect(server?.command).toBe(process.execPath);
+    expect(server?.args.slice(-2)).toEqual(["mcp-browser", "/opt/ab"]);
     expect(server?.env).toMatchObject({
       AGENT_BROWSER_SESSION: browserSessionName(SESSION),
       AGENT_BROWSER_IDLE_TIMEOUT_MS: "600000",
@@ -205,7 +205,7 @@ describe("BrowserMcp", () => {
     await Bun.sleep(0);
     const third = await h.open();
 
-    expect(third.server?.command).toBe("/opt/ab");
+    expect(third.server?.args.at(-1)).toBe("/opt/ab");
     expect(installs).toBe(1);
   });
 

@@ -21,6 +21,7 @@ import {
 import { ItemClock } from "../itemClock.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 import type { ToolServers } from "../toolServers.ts";
+import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import { clientFor, type OpenCodeClient } from "./Client.ts";
 import { readCommands, slashCommandOf } from "./commands.ts";
 import { limitsReader } from "./limits.ts";
@@ -38,7 +39,7 @@ import { permissionsFor, sessionPermissions } from "./readOnly.ts";
 import { type OpenCodeServer, opencodeError } from "./Server.ts";
 import { OpenCodeSteers, recallFrom } from "./steers.ts";
 import { sessionTools } from "./tools.ts";
-import { translatorFor, type Translator } from "./translate.ts";
+import { type BrowserPolicy, translatorFor, type Translator } from "./translate.ts";
 
 const decodeSession = P.dataDecoder(P.SessionInfo);
 
@@ -140,8 +141,70 @@ const createOrResume = ({ client, cwd, options, rules, agent }: Opening) =>
       : { id: created.id, model };
   });
 
+const decodeMessage = P.dataDecoder(P.AssistantMessage);
+
+const decodeRunning = P.decoder(P.RunningTool);
+
+const recoverInput = Effect.fnUntraced(function* (
+  client: OpenCodeClient,
+  sessionPath: string,
+  request: P.PermissionRequest
+) {
+  const source = request.source;
+
+  if (!source?.messageID) return undefined;
+
+  const message = yield* client
+    .get(`${sessionPath}/message/${encodeURIComponent(source.messageID)}`)
+    .pipe(
+      Effect.map(decodeMessage),
+      Effect.orElseSucceed(() => null)
+    );
+
+  if (message?.id !== source.messageID) return undefined;
+
+  const matches = message.content
+    .map(decodeRunning)
+    .filter((tool) => tool?.id === source.id && tool.name === request.action);
+
+  return matches.length === 1 ? matches[0]?.state.input : undefined;
+});
+
+/** A TUI may already have answered. If the request remains open, ask rather than retrying automatically. */
+const replyRemembered = (
+  client: OpenCodeClient,
+  translator: Translator,
+  request: P.PermissionRequest
+) => {
+  const path = `/api/session/${encodeURIComponent(request.sessionID)}/permission`;
+
+  return client
+    .send("POST", `${path}/${encodeURIComponent(request.id)}/reply`, { decision: "once" })
+    .pipe(
+      Effect.catch(() =>
+        client.get(path).pipe(
+          Effect.map(decodePermissions),
+          Effect.orElseSucceed(() => null),
+          Effect.map((pending) => {
+            const current =
+              pending === null
+                ? request
+                : pending.find((p) => p.id === request.id && p.sessionID === request.sessionID);
+
+            if (current !== undefined) translator.openPermission(current);
+          })
+        )
+      )
+    );
+};
+
 /** On resume: a Turn already running (from the terminal) and the approvals it is waiting on. */
-const catchUp = (client: OpenCodeClient, sessionPath: string, translator: Translator) =>
+const catchUp = (
+  client: OpenCodeClient,
+  sessionPath: string,
+  translator: Translator,
+  browser: BrowserPolicy
+) =>
   Effect.gen(function* () {
     const [sessionId] = translator.sessionIds();
     const active = decodeActive(yield* client.get("/api/session/active"));
@@ -149,8 +212,16 @@ const catchUp = (client: OpenCodeClient, sessionPath: string, translator: Transl
     if (sessionId !== undefined && active !== null && sessionId in active)
       translator.adoptRunningTurn();
 
-    for (const request of decodePermissions(yield* client.get(`${sessionPath}/permission`)) ?? [])
-      translator.openPermission(request);
+    for (const request of decodePermissions(yield* client.get(`${sessionPath}/permission`)) ?? []) {
+      if (request.sessionID !== sessionId) continue;
+
+      const input =
+        request.action === browser.action
+          ? yield* recoverInput(client, sessionPath, request)
+          : undefined;
+
+      translator.openPermission(request, input);
+    }
 
     for (const form of decodeForms(yield* client.get(`${sessionPath}/form`)) ?? [])
       translator.openForm(form);
@@ -191,7 +262,12 @@ export const openSession = (
       offer(event);
     };
 
-    const translator = translatorFor(cwd, emit, options.resumeCursor, steers);
+    const browser: BrowserPolicy = {
+      action: null,
+      approvals: new BrowserApprovals(),
+    };
+
+    const translator = translatorFor(cwd, emit, options.resumeCursor, browser, steers);
     const abort = new AbortController();
     let closing = false;
     let finished = false;
@@ -232,6 +308,9 @@ export const openSession = (
     yield* client.events(abort.signal, translator.concerns).pipe(
       Stream.runForEach((payload) =>
         Effect.sync(() => translator.handle(payload)).pipe(
+          Effect.flatMap((remembered) =>
+            remembered === undefined ? Effect.void : replyRemembered(client, translator, remembered)
+          ),
           Effect.andThen(afterEvent),
           Effect.andThen(Deferred.succeed(connected, undefined))
         )
@@ -263,6 +342,7 @@ export const openSession = (
       options
     );
 
+    browser.action = tools.browserAction;
     const rules = () => [...permissions.ruleset, ...tools.rules(mode)];
 
     const opened = yield* createOrResume({
@@ -279,7 +359,7 @@ export const openSession = (
     translator.setSessionId(sessionId);
     emit(HarnessEvent.CursorAssigned({ cursor: sessionId }));
 
-    if (options.resumeCursor !== null) yield* catchUp(client, sessionPath, translator);
+    if (options.resumeCursor !== null) yield* catchUp(client, sessionPath, translator, browser);
 
     // What Polaris tells the model, kept on the session: OpenCode takes no per-prompt system text.
     yield* client
@@ -390,7 +470,25 @@ export const openSession = (
         const id = encodeURIComponent(request.openId);
 
         if (request.type === "permission") {
-          yield* client.send("POST", `${asker}/permission/${id}/reply`, permissionReply(decision));
+          if (request.browser === null) {
+            yield* client.send("POST", `${asker}/permission/${id}/reply`, {
+              decision: "reject",
+              message:
+                "The browser tool or its input could not be recovered. Issue the call again.",
+            } satisfies P.PermissionReplyBody);
+
+            return;
+          }
+
+          yield* client.send(
+            "POST",
+            `${asker}/permission/${id}/reply`,
+            permissionReply(
+              request.browser === undefined
+                ? decision
+                : browser.approvals.once(request.browser, decision)
+            )
+          );
 
           return;
         }

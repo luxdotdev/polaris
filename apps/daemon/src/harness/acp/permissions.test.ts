@@ -3,8 +3,17 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { agyPreApproved, cursorPreApproved as preApproved, mcpTool } from "./harnesses.ts";
-import { allowOnce, permissionResponse } from "./permissions.ts";
+import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import {
+  FX,
+  CURSOR,
+  COPILOT,
+  MUSE,
+  agyPreApproved,
+  cursorPreApproved as preApproved,
+  mcpTool,
+} from "./harnesses.ts";
+import { allowOnce, permissionPolicy, permissionResponse } from "./permissions.ts";
 import * as P from "./protocol.ts";
 import { CURSOR_SHELL_PERMISSION, cursorMcpPermission, cursorMcpUpdate } from "./testing/cursor.ts";
 
@@ -128,4 +137,166 @@ test("agy's gateway pre-approvals need the gateway handed to this session and an
   expect(agyPreApproved({ ...visualize, kind: "execute" }, GATEWAY)).toBe(false);
   expect(agyPreApproved({ ...agySearch!, name: "mcp_polaris_visualize" }, GATEWAY)).toBe(false);
   expect(agyPreApproved({ ...visualize, rawInput: '{"calls":[]}' }, GATEWAY)).toBe(false);
+});
+
+const supervised = (
+  name: string,
+  kind: P.ToolKind,
+  options: readonly P.PermissionOption[] = [ONCE, ALWAYS]
+) =>
+  permissionPolicy(
+    FX,
+    "supervised",
+    { sessionId: "s", options, toolCall: { toolCallId: "id", name, kind } },
+    undefined,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+const browser = "mcp_polaris_browser_call";
+
+test.each(["read", "search"] as const)("supervised asks for a Browser call labelled %s", (kind) => {
+  expect(supervised(browser, kind).once).toBeNull();
+});
+
+test("supervised still allows a plain read and honors native answers outside the gateway", () => {
+  expect(picked(supervised("read_file", "read").once)).toBe("once");
+  const answer = ApprovalDecision.cases.Answer.make({ text: ALWAYS.name });
+  expect(picked(supervised("other_tool", "other").resolve(answer))).toBe("always");
+});
+
+test.each([ALWAYS.name, ALWAYS.optionId])("a Browser answer of %s only allows once", (text) => {
+  const answer = ApprovalDecision.cases.Answer.make({ text });
+  expect(picked(supervised(browser, "other").resolve(answer))).toBe("once");
+  expect(picked(supervised(browser, "other", [ALWAYS]).resolve(answer))).toBe("cancelled");
+});
+
+test("a Browser rejection never picks a permanent option", () => {
+  const rejectAlways: P.PermissionOption = {
+    optionId: "never",
+    name: "Never",
+    kind: "reject_always",
+  };
+
+  const answer = ApprovalDecision.cases.Answer.make({ text: "never" });
+  expect(picked(supervised(browser, "other", [rejectAlways, REJECT]).resolve(answer))).toBe("no");
+  expect(picked(supervised(browser, "other", [rejectAlways]).resolve(answer))).toBe("cancelled");
+});
+
+test.each([FX, MUSE])(
+  "$kind: only a verified single Browser target can reuse its approval",
+  (harness) => {
+    const approvals = new BrowserApprovals();
+
+    const policy = (tools: string[], injected = INJECTED, server = "polaris_browser") => {
+      const toolCall = {
+        toolCallId: "id",
+        kind: "other",
+        name: harness === FX ? "mcp_polaris_browser_call" : "mcp__polaris_browser__call",
+        rawInput: { calls: tools.map((tool) => ({ tool })) },
+      } as const;
+
+      const announcement = {
+        ...toolCall,
+        _meta: { fx: { toolCall: { mcp: { server, tool: "call" } } } },
+      };
+
+      return permissionPolicy(
+        harness,
+        "auto",
+        { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
+        announcement,
+        injected,
+        approvals
+      );
+    };
+
+    const open = "polaris_browser.open";
+    const ask = policy([open]);
+    expect(ask.once).toBeNull();
+    expect(ask.describe().title).toBe(open);
+    expect(picked(ask.resolve(ApprovalDecision.cases.Allow.make({ remember: true })))).toBe("once");
+    expect(picked(policy(["mcp__polaris_browser__open"]).once)).toBe("once");
+    expect(policy([open], new Set()).once).toBeNull();
+    expect(policy([open, "polaris_browser.click"]).once).toBeNull();
+    expect(policy(["polaris_desktop.open"]).once).toBeNull();
+
+    if (harness === FX) expect(policy([open], INJECTED, "another").once).toBeNull();
+  }
+);
+
+test("Copilot never reuses an unverified Browser identity or sends always", () => {
+  const approvals = new BrowserApprovals();
+
+  const toolCall = {
+    toolCallId: "c",
+    kind: "other",
+    name: "polaris_browser_call",
+    rawInput: { calls: [{ tool: "polaris_browser.open" }] },
+  } as const;
+
+  const policy = () =>
+    permissionPolicy(
+      COPILOT,
+      "supervised",
+      { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
+      undefined,
+      INJECTED,
+      approvals
+    );
+
+  expect(picked(policy().resolve(ApprovalDecision.cases.Allow.make({ remember: true })))).toBe(
+    "once"
+  );
+  expect(policy().once).toBeNull();
+});
+
+const rawInput = { calls: [{ tool: "polaris_browser.agent_browser_get_title" }] };
+
+const remember = ApprovalDecision.cases.Allow.make({ remember: true });
+
+test.each([
+  [FX, { rawInput }],
+  [CURSOR, { title: "Run tool", rawInput }],
+  [COPILOT, { rawInput }],
+  [COPILOT, { kind: "execute", rawInput }],
+  [FX, { title: "MCP: Polaris-Browser / CALL" }],
+  [CURSOR, { title: "Invoke MCP tool" }],
+  [COPILOT, { name: "call" }],
+] as const)("%s limits an ambiguous Browser request %j to one use", (harness, fields) => {
+  const policy = permissionPolicy(
+    harness,
+    "auto",
+    { sessionId: "s", options: [ONCE, ALWAYS], toolCall: { toolCallId: "c", ...fields } },
+    undefined,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+  expect(picked(policy.resolve(remember))).toBe("once");
+  expect(policy.once).toBeNull();
+});
+
+test("a distinct native tool keeps its remembered Allow", () => {
+  expect(picked(supervised("write_file", "edit").resolve(remember))).toBe("always");
+});
+
+test("a colliding fx name leaves the approval title and input intact", () => {
+  const toolCall = { toolCallId: "c", name: browser, kind: "other", rawInput } as const;
+
+  const announced = {
+    ...toolCall,
+    _meta: { fx: { toolCall: { mcp: { server: "polaris", tool: "browser_call" } } } },
+  };
+
+  const policy = permissionPolicy(
+    FX,
+    "supervised",
+    { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
+    announced,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+  expect(policy.describe()).toEqual({ title: browser, detail: JSON.stringify(rawInput) });
 });

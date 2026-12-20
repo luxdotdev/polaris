@@ -656,3 +656,61 @@ describe("OpenCode Models and probe", () => {
     expect(await Effect.runPromise(probeOpenCode(null))).toMatchObject({ available: false });
   });
 });
+
+test("OpenCode asks per Browser tool, not per gateway, and only sends once", async () => {
+  const action = "polaris_browser_5e551011aaaa_call";
+
+  const call = (id: string, tool: string) => {
+    const permission = ev.permission(id, action, ["*"]);
+
+    return [
+      ...ev.toolCalled(id, action, { calls: [{ tool: `polaris_browser.${tool}` }] }),
+      {
+        ...permission,
+        data: { ...permission.data, source: { type: "tool", id, messageID: "msg_a" } },
+      },
+    ];
+  };
+
+  const { fake, events } = await withSession(
+    ({ session, emit, waitFor }) =>
+      Effect.gen(function* () {
+        yield* session.sendTurn(turnInput("t", "browse"));
+        emit(ev.started(), ...call("first", "open"));
+        const first = yield* waitFor("ApprovalRequested");
+        expect(first.title).toBe("polaris_browser.open");
+        yield* session.respond(
+          first.requestId,
+          ApprovalDecision.cases.Allow.make({ remember: true })
+        );
+        emit(ev.toolSuccess("first", "ok"), ...call("second", "open"), ...call("third", "click"));
+        const third = yield* waitFor("ApprovalRequested", (e) => e.requestId !== first.requestId);
+        expect(third.title).toBe("polaris_browser.click");
+      }),
+    {
+      deps: {
+        browser: { forSession: () => Effect.succeed({ command: "browser", args: [], env: {} }) },
+      },
+    }
+  );
+
+  expect(items(events)[0]).toMatchObject({ mcp: { server: "polaris_browser", tool: "open" } });
+
+  for (const id of ["first", "second"])
+    expect(fake.sent(`POST ${BASE}/permission/${id}/reply`)[0]?.body).toEqual({ decision: "once" });
+});
+
+test("an unresolved Browser permission is rejected even before hosting resumes", async () => {
+  const { fake } = await withSession(({ session, emit, waitFor }) =>
+    Effect.gen(function* () {
+      yield* session.sendTurn(turnInput("t", "browse"));
+      emit(ev.started(), ev.permission("unresolved", "polaris_browser_5e551011aaaa_call", ["*"]));
+      const ask = yield* waitFor("ApprovalRequested");
+      yield* session.respond(ask.requestId, ApprovalDecision.cases.Allow.make({ remember: true }));
+    })
+  );
+
+  expect(fake.sent(`POST ${BASE}/permission/unresolved/reply`)[0]?.body).toMatchObject({
+    decision: "reject",
+  });
+});

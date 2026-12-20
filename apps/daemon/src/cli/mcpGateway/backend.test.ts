@@ -96,3 +96,16 @@ test.each(["succeeds", "fails"])(
     expect(backend.lists()).toBe(3);
   }
 );
+
+test("closing before a queued first lookup prevents the backend starting", async () => {
+  const backend = lazyBackend(
+    { name: "polaris_browser", command: "browser", args: [], env: {} },
+    () => {
+      throw new Error("started after close");
+    }
+  );
+
+  const lookup = backend.tools(() => true);
+  backend.close();
+  expect(await lookup.catch((error: Error) => error.message)).toContain("closed");
+});

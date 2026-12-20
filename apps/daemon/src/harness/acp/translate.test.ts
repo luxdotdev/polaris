@@ -50,3 +50,53 @@ describe("toolCallItem", () => {
     });
   });
 });
+
+test.each([
+  ["fx", "mcp_polaris_browser_call"],
+  ["muse", "mcp__polaris_browser__call"],
+] as const)("%s shows the inner Browser identity and arguments", (harness, name) => {
+  const rawInput = {
+    calls: [{ tool: "polaris_browser.open", arguments: { url: "https://example.org" } }],
+  };
+
+  const fields = { toolCallId: "c", name, rawInput, kind: "other" } as const;
+
+  const announcement = {
+    ...fields,
+    _meta: { fx: { toolCall: { mcp: { server: "polaris_browser", tool: "call" } } } },
+  };
+
+  expect(
+    toolCallItem({ fields, announcement, declined: false }, "/repo", {
+      harness,
+      injected: new Set(["polaris_browser"]),
+    })
+  ).toMatchObject({
+    name: "polaris_browser.open",
+    title: null,
+    kind: "mcp",
+    mcp: { server: "polaris_browser", tool: "open" },
+    input: { url: "https://example.org" },
+  });
+});
+
+test.each([
+  ["fx", "mcp_polaris_browser_call", true],
+  ["muse", "mcp__polaris_browser__call", false],
+  ["copilot", "polaris_browser_call", true],
+] as const)("%s keeps an unverified call raw in the transcript", (harness, name, injected) => {
+  const rawInput = { calls: [{ tool: "polaris_browser.agent_browser_get_title" }] };
+  const fields = { toolCallId: "c", name, rawInput, kind: "other" } as const;
+
+  const announcement = {
+    ...fields,
+    _meta: { fx: { toolCall: { mcp: { server: "polaris", tool: "browser_call" } } } },
+  };
+
+  expect(
+    toolCallItem({ fields, announcement, declined: false }, "/repo", {
+      harness,
+      injected: new Set(injected ? ["polaris_browser"] : []),
+    })
+  ).toMatchObject({ name, input: rawInput, mcp: null });
+});

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { Effect, type Scope } from "effect";
 import { isEmbeddedPath } from "../../platform/index.ts";
 import { type ConfigFiles, realConfigFiles } from "../browser/sessionConfig.ts";
-import type { BackendSpec } from "../../cli/mcpGateway/file.ts";
+import type { BackendSpec, GatewayFile } from "../../cli/mcpGateway/file.ts";
 import { GATEWAY_NAME } from "../../cli/mcpGateway/file.ts";
 import type * as P from "./protocol.ts";
 
@@ -25,10 +25,7 @@ export const bridgeCommand = (): ReadonlyArray<string> =>
 /** A bridge's URL, or a gateway's backends. */
 type StdioLaunch = Omit<P.McpServerStdio, "name">;
 
-type BridgeFile =
-  | { readonly url: string }
-  | { readonly backends: ReadonlyArray<BackendSpec> }
-  | StdioLaunch;
+type BridgeFile = { readonly url: string } | GatewayFile | StdioLaunch;
 
 export interface BridgeFiles {
   /**
@@ -45,10 +42,11 @@ export interface BridgeFiles {
     sessionId: SessionId,
     server: P.McpServerStdio
   ) => Effect.Effect<P.McpServerStdio, unknown, Scope.Scope>;
-  /** The one `polaris` entry that runs `polaris mcp-gateway` over `backends`, while the scope lasts. */
+  /** The named entry that runs `polaris mcp-gateway` over `backends`, while the scope lasts. */
   readonly holdGateway: (
     sessionId: SessionId,
-    backends: ReadonlyArray<BackendSpec>
+    backends: ReadonlyArray<BackendSpec>,
+    name?: GatewayFile["name"]
   ) => Effect.Effect<P.McpServerStdio, unknown, Scope.Scope>;
 }
 
@@ -92,7 +90,12 @@ export const bridgeFiles = (
   return {
     hold: (sessionId, name, url) => held(sessionId, name, "mcp-bridge", { url }),
     holdStdio: (sessionId, { name, ...launch }) => held(sessionId, name, "mcp-stdio", launch),
-    holdGateway: (sessionId, backends) =>
-      held(sessionId, GATEWAY_NAME, "mcp-gateway", { backends }),
+    holdGateway: (sessionId, backends, name) =>
+      held(
+        sessionId,
+        name ?? GATEWAY_NAME,
+        "mcp-gateway",
+        name === undefined ? { backends } : { name, backends }
+      ),
   };
 };

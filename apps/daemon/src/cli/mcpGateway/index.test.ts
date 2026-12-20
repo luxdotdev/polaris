@@ -142,18 +142,18 @@ const browser = (log: string): BackendSpec => ({
   env: { FAKE_MCP_LOG: log },
 });
 
-const gatewayFile = (backends: ReadonlyArray<BackendSpec>) => {
+const gatewayFile = (backends: ReadonlyArray<BackendSpec>, name?: string) => {
   const file = join(tempDir("polaris-gateway-"), "gateway.json");
-  writeFileSync(file, JSON.stringify({ backends }));
+  writeFileSync(file, JSON.stringify({ backends, name }));
 
   return file;
 };
 
 /** A running gateway over `backends`; `ask` sends a request and waits for its answer. */
-const start = (backends: ReadonlyArray<BackendSpec>, startTimeoutMs = 5_000) => {
+const start = (backends: ReadonlyArray<BackendSpec>, startTimeoutMs = 5_000, name?: string) => {
   const io = pipes();
 
-  const exit = runMcpGateway([gatewayFile(backends)], io.io, {
+  const exit = runMcpGateway([gatewayFile(backends, name)], io.io, {
     backend: { startTimeoutMs, retryAfterMs: 0 },
   });
 
@@ -190,6 +190,18 @@ const textOf = (result: JsonObject | null) =>
   (isObject(result) ? (arrayOf(result.content) ?? []) : [])
     .map((block) => (isObject(block) ? (stringOf(block.text) ?? `[${stringOf(block.type)}]`) : ""))
     .join("\n");
+
+test("the Browser gateway identifies itself and never runs a batch under one approval", async () => {
+  const log = join(tempDir("polaris-gateway-"), "log");
+  const gateway = start([browser(log)], 5000, "polaris_browser");
+  expect(await gateway.ask("initialize")).toMatchObject({
+    result: { serverInfo: { name: "polaris_browser" } },
+  });
+  const one = { tool: "polaris_browser.get_title" };
+  expect(await gateway.tool("call", { calls: [one, one] })).toMatchObject({ isError: true });
+  expect(textOf(await gateway.tool("call", { calls: [one] }))).toContain(FAKE_TITLE);
+  expect(readFileSync(log, "utf8").match(/tools\/call/g)).toHaveLength(1);
+});
 
 test("the gateway declares only search, describe and call, in well under 2 KB", async () => {
   const gateway = start([{ name: "polaris", url: daemon().url }]);

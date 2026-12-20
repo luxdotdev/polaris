@@ -9,6 +9,7 @@ import { Option, Schema } from "effect";
 import { GATEWAY_NAME, GATEWAY_TOOLS } from "../../cli/mcpGateway/file.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
+import { verifiedBrowserCall } from "./browserCall.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 import { type CursorTodoUpdate, cursorTodoList, isCursorTodoCall } from "./cursorTodos.ts";
@@ -25,12 +26,12 @@ interface TextSegment {
 }
 
 interface ToolCallState {
+  readonly announcement?: P.ToolCallFields | undefined;
   fields: P.ToolCallFields;
   declined: boolean;
 }
 
 interface TrackedToolCall extends ToolCallState {
-  readonly announcement: P.ToolCallFields | undefined;
   readonly cursorTodo: boolean;
   /** Its `ItemUpdated` went out, so the Turn's end must complete it. */
   shown: boolean;
@@ -40,6 +41,7 @@ interface TrackedToolCall extends ToolCallState {
 
 interface CommandSource {
   readonly harness?: AcpKind;
+  readonly injected?: ReadonlySet<string>;
   readonly fxOutput?: FxCommandOutput | undefined;
 }
 
@@ -190,6 +192,7 @@ export const toolCallItem = (
         ? null
         : McpTool.make({ server: gateway.ServerName, tool: gateway.ToolName }),
     input: gateway?.Arguments ?? fields.rawInput ?? null,
+    ...verifiedBrowserCall(source.harness, fields, state.announcement, source.injected),
     output: fields.rawOutput ?? (text === "" ? null : text),
     status,
   });

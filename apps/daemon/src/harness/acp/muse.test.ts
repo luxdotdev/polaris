@@ -321,12 +321,18 @@ posixOnly(
 
             const browserArgs = serverArgs(argv, "polaris_browser");
             const launchFile = browserArgs.at(-1) ?? "";
-            expect(browserArgs.at(-2)).toBe("mcp-stdio");
+            expect(browserArgs.at(-2)).toBe("mcp-gateway");
             expect(statSync(launchFile).mode & 0o777).toBe(0o600);
             expect(JSON.parse(readFileSync(launchFile, "utf8"))).toEqual({
-              command: "/browser path",
-              args: ["mcp"],
-              env: [{ name: "AGENT_BROWSER_CONFIG", value: "/private path/config.json" }],
+              name: "polaris_browser",
+              backends: [
+                {
+                  name: "polaris_browser",
+                  command: "/browser path",
+                  args: ["mcp"],
+                  env: { AGENT_BROWSER_CONFIG: "/private path/config.json" },
+                },
+              ],
             });
 
             for (const [name, url] of Object.entries(urls)) {
@@ -391,6 +397,9 @@ test.each([
   ["mcp__polaris_1__verdict", "other", true],
   ["mcp__polaris_2__verdict", "other", false],
   ["mcp__polaris__progress", "other", false],
+  ["mcp__polaris_browser__search", "other", true],
+  ["mcp__polaris_browser__describe", "other", true],
+  ["mcp__polaris_browser__call", "other", false],
   ["mcp__polaris_browser__visualize", "other", false],
   ["mcp__polaris_desktop__snapshot", "execute", false],
   ["mcp__polaris__visualize", undefined, false],

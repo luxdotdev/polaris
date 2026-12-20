@@ -37,6 +37,7 @@ import {
 import type { ToolServers } from "../toolServers.ts";
 import { sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { ownerControls, type AgentConnection, type StopConnection } from "./AgentConnection.ts";
+import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
@@ -51,14 +52,7 @@ import { isModeConfig, sessionMode } from "./sessionMode.ts";
 import type { museLimitReader } from "./museLimits.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
 import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
-import {
-  allowOnce,
-  approvalKind,
-  autoAllowed,
-  describe,
-  permissionDeclined,
-  permissionResponse,
-} from "./permissions.ts";
+import { approvalKind, permissionPolicy, permissionDeclined } from "./permissions.ts";
 import { promptBlocks, promptFailure } from "./prompt.ts";
 import * as P from "./protocol.ts";
 
@@ -232,6 +226,9 @@ export const openSession = (
 
     const translator = newTranslator(options.cwd, {
       harness: harness.kind,
+      get injected() {
+        return injected;
+      },
       fxOutput: (result) => readFxOutput?.(result) ?? null,
       emit,
       onModeChanged: (modeId) => {
@@ -247,6 +244,8 @@ export const openSession = (
       onConfigOptions: observeConfigOptions,
     });
 
+    const browserApprovals = new BrowserApprovals();
+
     const requestPermission = (
       conn: AgentConnection,
       rpcId: P.RpcId,
@@ -257,20 +256,16 @@ export const openSession = (
       const announced = translator.announcedToolCall(params.toolCall.toolCallId);
       translator.toolCall(turnId, params.toolCall);
 
-      const once =
-        autoAllowed(mode, params.toolCall.kind) ||
-        harness.preApproved?.(params.toolCall, injected, announced) === true
-          ? allowOnce(params.options)
-          : null;
+      const policy = permissionPolicy(harness, mode, params, announced, injected, browserApprovals);
 
-      if (once !== null) return conn.respond(rpcId, once);
+      if (policy.once !== null) return conn.respond(rpcId, policy.once);
       const requestId = RequestId.make(crypto.randomUUID());
       pending.set(requestId, {
         rpcId,
         turnId,
         cancelled: permissionCancelled,
         resolve: (decision) => {
-          const response = permissionResponse(params.options, decision);
+          const response = policy.resolve(decision);
 
           if (permissionDeclined(params.options, response)) {
             fxRetry?.deny();
@@ -285,7 +280,7 @@ export const openSession = (
           turnId,
           requestId,
           kind: approvalKind(params.toolCall.kind),
-          ...describe(params.toolCall),
+          ...policy.describe(),
           options: [],
         })
       );
