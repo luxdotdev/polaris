@@ -25,7 +25,7 @@ export const browserIdentity = flow(decode, (result) => {
 
   return {
     name,
-    title: name,
+    title: null,
     kind: "mcp" as const,
     mcp: McpTool.make(target),
     input: entry.arguments ?? {},

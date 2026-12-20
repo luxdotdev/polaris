@@ -97,27 +97,31 @@ export const allowOnce = (
 /** The agent's option a decision picks; `cancelled` when it offered none that fits. */
 export const permissionResponse = (
   options: ReadonlyArray<P.PermissionOption>,
-  decision: ApprovalDecision
-): P.PermissionResponse =>
-  ApprovalDecision.match(decision, {
-    // An Allow that isn't remembered never picks allow_always: with no once-only option it cancels.
+  decision: ApprovalDecision,
+  gateway = false
+): P.PermissionResponse => {
+  const choice = ApprovalDecision.match(decision, {
     Allow: ({ remember }) =>
-      selected(
-        remember ? byKind(options, "allow_always", "allow_once") : byKind(options, "allow_once")
-      ),
-    Deny: () => selected(byKind(options, "reject_once", "reject_always")),
+      remember ? byKind(options, "allow_always", "allow_once") : byKind(options, "allow_once"),
+    Deny: () => byKind(options, "reject_once", "reject_always"),
     // Only Secret Requests take Provided, and no Harness asks one: decline.
-    Provided: () => selected(byKind(options, "reject_once", "reject_always")),
+    Provided: () => byKind(options, "reject_once", "reject_always"),
     Answer: ({ text }) => {
       const wanted = text.trim().toLowerCase();
 
-      return selected(
-        options.find(
-          (option) => option.name.toLowerCase() === wanted || option.optionId === text.trim()
-        )
+      return options.find(
+        (option) => option.name.toLowerCase() === wanted || option.optionId === text.trim()
       );
     },
   });
+
+  // Even an Answer naming a permanent option must not grant or deny the entire gateway.
+  if (gateway && choice?.kind === "allow_always") return selected(byKind(options, "allow_once"));
+
+  if (gateway && choice?.kind === "reject_always") return selected(byKind(options, "reject_once"));
+
+  return selected(choice);
+};
 
 /** The answer the Harness receives, including a rejected option picked by name. */
 export const permissionDeclined = (
@@ -143,10 +147,10 @@ export const permissionPolicy = (
   const { toolCall, options } = params;
   const { gateway, identity } = browserPermission(harness.kind, toolCall, announced, injected);
 
-  const automatic =
-    approvals.has(identity) ||
-    autoAllowed(mode, toolCall.kind) ||
-    harness.preApproved?.(toolCall, injected, announced) === true;
+  const automatic = gateway
+    ? mode === "full-access" || approvals.has(identity)
+    : autoAllowed(mode, toolCall.kind) ||
+      harness.preApproved?.(toolCall, injected, announced) === true;
 
   return {
     once: automatic ? allowOnce(options) : null,
@@ -160,7 +164,10 @@ export const permissionPolicy = (
     resolve: (decision: ApprovalDecision) =>
       permissionResponse(
         options,
-        gateway ? approvals.once(allowOnce(options) === null ? null : identity, decision) : decision
+        gateway
+          ? approvals.once(allowOnce(options) === null ? null : identity, decision)
+          : decision,
+        gateway
       ),
   };
 };

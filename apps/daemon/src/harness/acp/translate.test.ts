@@ -63,6 +63,7 @@ test.each([
   const fields = { toolCallId: "c", name, rawInput };
   expect(toolCallItem({ fields, declined: false }, "/repo", { harness })).toMatchObject({
     name: "polaris_browser.open",
+    title: null,
     kind: "mcp",
     mcp: { server: "polaris_browser", tool: "open" },
     input: { url: "https://example.org" },

@@ -138,6 +138,50 @@ test("agy's gateway pre-approvals need the gateway handed to this session and an
   expect(agyPreApproved({ ...visualize, rawInput: '{"calls":[]}' }, GATEWAY)).toBe(false);
 });
 
+const supervised = (
+  name: string,
+  kind: P.ToolKind,
+  options: readonly P.PermissionOption[] = [ONCE, ALWAYS]
+) =>
+  permissionPolicy(
+    FX,
+    "supervised",
+    { sessionId: "s", options, toolCall: { toolCallId: "id", name, kind } },
+    undefined,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+const browser = "mcp_polaris_browser_call";
+
+test.each(["read", "search"] as const)("supervised asks for a Browser call labelled %s", (kind) => {
+  expect(supervised(browser, kind).once).toBeNull();
+});
+
+test("supervised still allows a plain read and honors native answers outside the gateway", () => {
+  expect(picked(supervised("read_file", "read").once)).toBe("once");
+  const answer = ApprovalDecision.cases.Answer.make({ text: ALWAYS.name });
+  expect(picked(supervised("other_tool", "other").resolve(answer))).toBe("always");
+});
+
+test.each([ALWAYS.name, ALWAYS.optionId])("a Browser answer of %s only allows once", (text) => {
+  const answer = ApprovalDecision.cases.Answer.make({ text });
+  expect(picked(supervised(browser, "other").resolve(answer))).toBe("once");
+  expect(picked(supervised(browser, "other", [ALWAYS]).resolve(answer))).toBe("cancelled");
+});
+
+test("a Browser rejection never picks a permanent option", () => {
+  const rejectAlways: P.PermissionOption = {
+    optionId: "never",
+    name: "Never",
+    kind: "reject_always",
+  };
+
+  const answer = ApprovalDecision.cases.Answer.make({ text: "never" });
+  expect(picked(supervised(browser, "other", [rejectAlways, REJECT]).resolve(answer))).toBe("no");
+  expect(picked(supervised(browser, "other", [rejectAlways]).resolve(answer))).toBe("cancelled");
+});
+
 test.each([FX, MUSE])(
   "$kind: only a verified single Browser target can reuse its approval",
   (harness) => {
