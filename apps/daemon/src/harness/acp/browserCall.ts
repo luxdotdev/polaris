@@ -2,7 +2,7 @@ import { Option, Schema } from "effect";
 import { browserIdentity } from "../../cli/mcpGateway/browserIdentity.ts";
 import { BROWSER_GATEWAY } from "../../cli/mcpGateway/file.ts";
 import { type AcpKind, fxMcp, mcpTool } from "./harnesses.ts";
-import type * as P from "./protocol.ts";
+import * as P from "./protocol.ts";
 
 const cursorInput = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -12,65 +12,108 @@ const cursorInput = Schema.decodeUnknownOption(
   })
 );
 
-const gatewayCall = (fields: P.ToolCallFields, harness: AcpKind | undefined) => {
+const callInput = Schema.Struct({ calls: Schema.Array(Schema.Unknown) });
+
+const hasCalls = Schema.is(Schema.Union([callInput, Schema.Struct({ args: callInput })]));
+
+const mentionsBrowser = (fields: P.ToolCallFields) =>
+  /polaris[^a-z0-9]*browser/i.test(`${fields.name ?? ""} ${fields.title ?? ""}`);
+
+const discovery = (harness: AcpKind, call: P.ToolCallFields) => {
   switch (harness) {
     case "cursor": {
-      const target = mcpTool(fields);
+      const target = mcpTool(call);
 
-      return target?.server === BROWSER_GATEWAY && target.tool === "call";
+      return (
+        target?.server === BROWSER_GATEWAY &&
+        (target.tool === "search" || target.tool === "describe")
+      );
     }
 
     case "fx":
-      return fields.name === `mcp_${BROWSER_GATEWAY}_call`;
+      return /^mcp_polaris_browser_(search|describe)$/.test(call.name ?? "");
     case "muse":
-      return fields.name === `mcp__${BROWSER_GATEWAY}__call`;
-    case "copilot":
-      return /^(?:mcp__polaris_browser__call|(?:mcp_)?polaris_browser[._-]call)$/.test(
-        fields.name ?? fields.title ?? ""
-      );
+      return /^mcp__polaris_browser__(search|describe)$/.test(call.name ?? "");
     default:
       return false;
   }
 };
 
-export const browserCall = (fields: P.ToolCallFields, harness: AcpKind | undefined) => {
-  if (!gatewayCall(fields, harness)) return null;
+/** A possible wrapper needs a one-shot response, even when its identity isn't good enough to display. */
+const possibleGateway = (
+  harness: AcpKind,
+  call: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined
+) => {
+  const known = announced && (harness === "cursor" ? mcpTool(announced) : fxMcp(announced));
+  const cursor = harness === "cursor" && mcpTool(call);
 
-  return browserIdentity(
-    harness === "cursor" ? Option.getOrNull(cursorInput(fields.rawInput))?.args : fields.rawInput
-  );
+  if (known?.server === BROWSER_GATEWAY && known.tool === "call") return true;
+
+  if (cursor && cursor.server === BROWSER_GATEWAY && cursor.tool === "call") return true;
+
+  if (discovery(harness, call)) return false;
+
+  if (hasCalls(call.rawInput) || hasCalls(announced?.rawInput)) return true;
+
+  if (mentionsBrowser(call) || (announced && mentionsBrowser(announced))) return true;
+
+  if (harness === "copilot" && call.kind === "other") return true;
+
+  if (known || cursor || P.shellCommand(call) !== null) return false;
+
+  return !call.name?.trim() || /^(?:mcp|call|call_mcp_tool)$/i.test(call.name);
 };
 
-/** Only a verified outer identity can reuse an approval. Cursor's arguments arrive on the update. */
+/** Only verified identities can replace the raw call or reuse a remembered approval. */
+export const verifiedBrowserCall = (
+  harness: AcpKind | undefined,
+  call: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  injected: ReadonlySet<string> | undefined
+) => {
+  if (!injected?.has(BROWSER_GATEWAY)) return null;
+
+  if (harness === "muse" && call.name === `mcp__${BROWSER_GATEWAY}__call`)
+    return browserIdentity(call.rawInput);
+
+  if (announced?.toolCallId !== call.toolCallId) return null;
+
+  if (harness === "cursor") {
+    const target = mcpTool(call);
+
+    if (target?.server !== BROWSER_GATEWAY || target.tool !== "call") return null;
+    const input = Option.getOrNull(cursorInput(announced.rawInput));
+
+    if (!input) return null;
+
+    return browserIdentity(
+      call.rawInput === undefined ? input.args : Option.getOrNull(cursorInput(call.rawInput))?.args
+    );
+  }
+
+  if (harness !== "fx" || call.name !== `mcp_${BROWSER_GATEWAY}_call`) return null;
+  const target = fxMcp(announced);
+
+  return target?.server === BROWSER_GATEWAY && target.tool === "call"
+    ? browserIdentity(call.rawInput)
+    : null;
+};
+
 export const browserPermission = (
   harness: AcpKind,
   call: P.ToolCallFields,
   announced: P.ToolCallFields | undefined,
   injected: ReadonlySet<string>
 ) => {
-  const gateway = gatewayCall(call, harness);
+  const gateway =
+    (injected.has(BROWSER_GATEWAY) || mentionsBrowser(call)) &&
+    possibleGateway(harness, call, announced);
 
-  const unresolved = {
-    gateway:
-      gateway || (harness === "copilot" && injected.has(BROWSER_GATEWAY) && call.kind === "other"),
-    identity: null,
-  };
+  const identity =
+    gateway && call.kind === "other"
+      ? verifiedBrowserCall(harness, call, announced, injected)
+      : null;
 
-  if (!gateway || call.kind !== "other" || !injected.has(BROWSER_GATEWAY) || harness === "copilot")
-    return unresolved;
-
-  if (harness === "muse") return { gateway, identity: browserCall(call, harness) };
-
-  if (announced?.toolCallId !== call.toolCallId) return unresolved;
-
-  if (harness === "cursor")
-    return {
-      gateway,
-      identity: browserCall(call.rawInput === undefined ? announced : call, harness),
-    };
-  const target = fxMcp(announced);
-
-  if (target?.server !== BROWSER_GATEWAY || target.tool !== "call") return unresolved;
-
-  return { gateway, identity: browserCall(call, harness) };
+  return { gateway, identity };
 };

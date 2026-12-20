@@ -226,6 +226,9 @@ export const openSession = (
 
     const translator = newTranslator(options.cwd, {
       harness: harness.kind,
+      get injected() {
+        return injected;
+      },
       fxOutput: (result) => readFxOutput?.(result) ?? null,
       emit,
       onModeChanged: (modeId) => {

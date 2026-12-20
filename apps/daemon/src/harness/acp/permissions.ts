@@ -5,7 +5,7 @@
  */
 import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
 import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
-import { browserCall, browserPermission } from "./browserCall.ts";
+import { browserPermission } from "./browserCall.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 
@@ -154,13 +154,12 @@ export const permissionPolicy = (
 
   return {
     once: automatic ? allowOnce(options) : null,
-    describe: () => {
-      const display = identity ?? browserCall(toolCall, harness.kind);
-
-      return describe(
-        display === null ? toolCall : { ...toolCall, title: display.name, rawInput: display.input }
-      );
-    },
+    describe: () =>
+      describe(
+        identity === null
+          ? toolCall
+          : { ...toolCall, title: identity.name, rawInput: identity.input }
+      ),
     resolve: (decision: ApprovalDecision) =>
       permissionResponse(
         options,

@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import {
   FX,
+  CURSOR,
   COPILOT,
   MUSE,
   agyPreApproved,
@@ -248,4 +249,54 @@ test("Copilot never reuses an unverified Browser identity or sends always", () =
     "once"
   );
   expect(policy().once).toBeNull();
+});
+
+const rawInput = { calls: [{ tool: "polaris_browser.agent_browser_get_title" }] };
+
+const remember = ApprovalDecision.cases.Allow.make({ remember: true });
+
+test.each([
+  [FX, { rawInput }],
+  [CURSOR, { title: "Run tool", rawInput }],
+  [COPILOT, { rawInput }],
+  [COPILOT, { kind: "execute", rawInput }],
+  [FX, { title: "MCP: Polaris-Browser / CALL" }],
+  [CURSOR, { title: "Invoke MCP tool" }],
+  [COPILOT, { name: "call" }],
+] as const)("%s limits an ambiguous Browser request %j to one use", (harness, fields) => {
+  const policy = permissionPolicy(
+    harness,
+    "auto",
+    { sessionId: "s", options: [ONCE, ALWAYS], toolCall: { toolCallId: "c", ...fields } },
+    undefined,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+  expect(picked(policy.resolve(remember))).toBe("once");
+  expect(policy.once).toBeNull();
+});
+
+test("a distinct native tool keeps its remembered Allow", () => {
+  expect(picked(supervised("write_file", "edit").resolve(remember))).toBe("always");
+});
+
+test("a colliding fx name leaves the approval title and input intact", () => {
+  const toolCall = { toolCallId: "c", name: browser, kind: "other", rawInput } as const;
+
+  const announced = {
+    ...toolCall,
+    _meta: { fx: { toolCall: { mcp: { server: "polaris", tool: "browser_call" } } } },
+  };
+
+  const policy = permissionPolicy(
+    FX,
+    "supervised",
+    { sessionId: "s", options: [ONCE, ALWAYS], toolCall },
+    announced,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+  expect(policy.describe()).toEqual({ title: browser, detail: JSON.stringify(rawInput) });
 });
