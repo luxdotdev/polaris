@@ -40,6 +40,19 @@
       "pick element tool"
     ]
   },
+  "which-browser-tools-an-agent-can-use": {
+    "hash": "238d7079cce67769",
+    "questions": [
+      "what can the agent do in a browser",
+      "can my agent click buttons and fill forms on a website",
+      "how do i make the agent take a screenshot of a page",
+      "list of browser actions available to agents",
+      "can the agent see network requests and console errors",
+      "save a page as pdf with the agent",
+      "agent browser tool names",
+      "can the agent run it offline or set custom headers"
+    ]
+  },
   "simulator-run-a-mobile-app-on-the-host": {
     "hash": "c73d35f80b6774a3",
     "questions": [
