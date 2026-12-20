@@ -6,7 +6,7 @@ import { fixtureTracesApi } from "../preview/fixtureApi.ts";
 import { BIG_TRACE, FIXTURE_SESSION } from "../preview/fixtures.ts";
 import type { TracesApi } from "./api.ts";
 import { providers } from "../ui/mode.testing.tsx";
-import { useSpan, useTraces } from "./hooks.tsx";
+import { type Loaded, useLoadedWith, useSpan, useTraces } from "./hooks.tsx";
 
 afterEach(cleanup);
 
@@ -85,4 +85,63 @@ test("useSpan reads nothing until a span is chosen, then its detail", async () =
     "UPDATE invoices"
   );
   expect(result.current.status === "ready" ? result.current.value.logCount : null).toBe(1);
+});
+
+/** A load whose answers the test gives, per key, after it asks. */
+const heldLoads = () => {
+  const out = new Map<string, (value: string) => void>();
+
+  const load = (key: string) => (_api: null, set: (next: Loaded<string>) => void) => {
+    let live = true;
+
+    out.set(key, (value) => {
+      if (live) set({ status: "ready", value });
+    });
+
+    return () => {
+      live = false;
+    };
+  };
+
+  return { load, answer: (key: string, value: string) => act(() => out.get(key)?.(value)) };
+};
+
+const KEY_PATHS: ReadonlyArray<ReadonlyArray<string | null>> = [
+  ["a", null, "a"],
+  ["a", "b", "a"],
+];
+
+for (const path of KEY_PATHS)
+  test(`a key read again after ${path.slice(1, -1).map(String).join(" ")} reads as loading, not its old answer`, () => {
+    const held = heldLoads();
+
+    const { result, rerender } = renderHook(
+      ({ key }: { key: string | null }) => useLoadedWith(null, key, held.load(key ?? ""), 0),
+      { initialProps: { key: path[0] ?? null } }
+    );
+
+    held.answer("a", "first");
+    expect(result.current).toEqual({ status: "ready", value: "first" });
+
+    for (const key of path.slice(1)) rerender({ key });
+
+    expect(result.current).toEqual({ status: "loading" });
+    held.answer("a", "second");
+    expect(result.current).toEqual({ status: "ready", value: "second" });
+  });
+
+test("a new generation keeps the last answer until the fresh one arrives", () => {
+  const held = heldLoads();
+
+  const { result, rerender } = renderHook(
+    ({ generation }: { generation: number }) =>
+      useLoadedWith(null, "a", held.load("a"), generation),
+    { initialProps: { generation: 0 } }
+  );
+
+  held.answer("a", "first");
+  rerender({ generation: 1 });
+  expect(result.current).toEqual({ status: "ready", value: "first" });
+  held.answer("a", "second");
+  expect(result.current).toEqual({ status: "ready", value: "second" });
 });

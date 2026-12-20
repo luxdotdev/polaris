@@ -39,7 +39,7 @@ test("JSON ingest stores exact times, redacts every surface and attributes by Sp
     expect(detail.spans[0]?.attributes["http.request.header.authorization"]).toBe("[redacted]");
     expect(detail.spans[0]?.resource.token).toBe("[redacted]");
     expect(detail.spans[0]?.scope.attributes.secret).toBe("[redacted]");
-    expect(detail.spans[0]?.events[0]?.attributes["exception.message"]).toBe("[redacted]");
+    expect(detail.spans[0]?.events[0]?.attributes["exception.message"]).toBe("password=[redacted]");
     expect(detail.spans[0]?.links[0]?.attributes.cookie).toBe("[redacted]");
     expect(detail.spans[0]?.attributes.nested).toEqual({ apiKey: "[redacted]" });
     expect(JSON.stringify(detail)).not.toContain("private-");

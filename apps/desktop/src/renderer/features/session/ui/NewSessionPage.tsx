@@ -1,32 +1,33 @@
-import { useHostSessionDefaults } from "../../settings/store.ts";
 /**
  * The new-session page (DESIGN.md, New session; Paper artboard 4): the scene,
  * where it runs, the composer and the Harness choice. Sends `StartSession`,
- * or `ForkSession` then the prompt as its first Turn for "Fork a turn".
+ * or `ForkSession` then the prompt as its first Turn for "Fork a turn". The New
+ * schedule page shares its scene, start choices and Harness cards from here.
  */
+import { useHostSessionDefaults } from "../../settings/store.ts";
 import { fastToggle } from "../../harness/model/fast.ts";
 import {
   DEFAULT_PERMISSION_MODE,
   type Command,
-  isKnownHarness,
   type PermissionMode,
   permissionModeFor,
   type SessionId,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Clearing, type Harness, Scene } from "@polaris/ui";
-import { useState } from "react";
-import { newSessionId } from "../../../commands.ts";
+import { Data } from "effect";
+import { type ReactNode, useEffect, useState } from "react";
+import { newSessionId, Placement } from "../../../commands.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
 import { useApp, useNav } from "../../../shell/hooks.ts";
 import { useUploads } from "../../attachments/index.ts";
 import { useSettings, withSavedModels } from "../../settings/index.ts";
+import { mayDispatch, mayPlace } from "../deviceGrants.ts";
 import { send } from "../dispatch.ts";
 import {
   defaultHarness,
   HarnessChip,
   NoHarnessChip,
-  noneReady,
   HarnessChoiceRow,
   lastUsedOf,
   type ModelChoice,
@@ -35,7 +36,7 @@ import {
   useGrantedChoice,
   useSignIn,
 } from "../../harness/index.ts";
-import { hasCapability, useHost } from "../hooks.ts";
+import { canFork, hasCapability, useHost } from "../hooks.ts";
 import {
   defaultPlacement,
   forkStartCommands,
@@ -44,6 +45,7 @@ import {
   placementDir,
   resolvePlacement,
   startCommand,
+  toPlacement,
 } from "../model/newSession.ts";
 import { permissionLabel, permissionModesOn, startingMode } from "../model/intent.ts";
 import { patchSessionUi, type SessionUi, uiKey, useSessionUi } from "../state.ts";
@@ -51,8 +53,11 @@ import { promptFor, useMentionSearch } from "../../composer/index.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
 import { ForkSource, type ForkSourceValue } from "./ForkSource.tsx";
+import { forkPage, forkPicks } from "./forkSourceView.ts";
+import { markStarting } from "../starting.ts";
 import { PermissionChip, WhereLine } from "./placement.tsx";
 import { HostMenu, WorkspaceMenu } from "./whereMenus.tsx";
+import { harnessOfView, HarnessView, harnessViewOf } from "./newSessionHarness.ts";
 
 export interface NewSessionPageProps {
   readonly hostKey: string;
@@ -63,10 +68,15 @@ export interface NewSessionPageProps {
   readonly onCancel?: (() => void) | undefined;
 }
 
+/** Any existing Worktree: whether this Client may start in one at all. */
+const EXISTING_PROBE = Placement.ExistingWorktree({ path: "" });
+
 type Models = Readonly<Partial<Record<Harness, ModelChoice | null>>>;
 
 interface Choices {
   readonly choice: HarnessChoice | null;
+  /** The Harness the session runs on: the chosen one, or the forked session's. */
+  readonly harness: Harness | null;
   /** The chosen Harness is ready (or the Host couldn't say). */
   readonly startable: boolean;
   readonly models: Models;
@@ -77,16 +87,6 @@ interface Choices {
   readonly fork: ForkSourceValue | null;
 }
 
-/** The Harness the session runs on: the chosen one, or the forked session's. */
-const harnessOf = (choices: Pick<Choices, "choice" | "fork">): Harness | null => {
-  if (choices.choice === null) return null;
-
-  if (choices.choice.kind === "harness") return choices.choice.harness;
-  const kind = choices.fork?.session.harness ?? "";
-
-  return isKnownHarness(kind) ? kind : null;
-};
-
 /** The commands a submit sends, in order; null while the page can't start anything. */
 const commandsFor = (
   sessionId: SessionId,
@@ -94,7 +94,7 @@ const commandsFor = (
   choices: Choices,
   ui: SessionUi
 ): ReadonlyArray<Command> | null => {
-  const harness = harnessOf(choices);
+  const { harness } = choices;
 
   if (harness === null || !choices.startable) return null;
   const attachments = ui.attachments.map((a) => a.id);
@@ -129,19 +129,39 @@ const commandsFor = (
   return start === null ? null : [start];
 };
 
-/** Sends each command in turn, stopping at the first refusal; true if the first landed. */
+type Submitted = Data.TaggedEnum<{
+  /** The start or fork was refused: nothing exists. */
+  Refused: Record<never, never>;
+  Started: Record<never, never>;
+  /** The fork exists but its prompt was refused. */
+  Unsent: Record<never, never>;
+}>;
+
+const Submitted = Data.taggedEnum<Submitted>();
+
+/** Sends each command in turn, stopping at the first refusal. */
 const sendAll = async (hostKey: string, commands: ReadonlyArray<Command>) => {
   let first = true;
 
   for (const command of commands) {
     const ok = await send(hostKey, command, first ? "Couldn't start the session" : "Couldn't send");
 
-    if (!ok) return !first;
+    if (!ok) return first ? Submitted.Refused() : Submitted.Unsent();
     first = false;
   }
 
-  return true;
+  return Submitted.Started();
 };
+
+/** The picker while no Harness is chosen to run. */
+const PickerNote = ({ children }: { readonly children: string }) => (
+  <span
+    className="rounded-control bg-fill-selected text-caption text-text-subtle inline-flex h-[26px] shrink-0 items-center px-2"
+    data-testid="model-picker"
+  >
+    {children}
+  </span>
+);
 
 /** The composer's mono hint: the branch a new Worktree will take, once there's a prompt. */
 const branchLabel = (
@@ -193,37 +213,83 @@ const startingModeOf = ({
   });
 };
 
-export const NewSessionPage = ({
-  hostKey,
-  workspaceId,
-  onStarted,
-  onCancel,
-}: NewSessionPageProps) => {
+/** The page's frame: the night-sky scene (dawn in light), kicker, headline and where line. */
+export const NewPageScene = ({
+  testId,
+  kicker,
+  headline,
+  where,
+  children,
+}: {
+  readonly testId: string;
+  readonly kicker: string;
+  readonly headline: string;
+  readonly where: ReactNode;
+  readonly children: ReactNode;
+}) => (
+  <Scene
+    className="flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-[92px]"
+    data-testid={testId}
+  >
+    <Clearing className="flex flex-col items-center gap-2 px-20 pt-7 pb-8 text-center">
+      <p className="text-caption text-starlight-text font-medium tracking-[0.02em]">{kicker}</p>
+      <h1 className="text-display text-text-strong tracking-[-0.015em]">{headline}</h1>
+      {where}
+    </Clearing>
+    <div className="flex w-full max-w-[640px] flex-col gap-3.5 pt-1 pb-10">{children}</div>
+  </Scene>
+);
+
+/** State that belongs to one Host: another Host starts from `initial` (no pick it can't take). */
+const useHostScoped = <T,>(hostKey: string, initial: T) => {
+  const [state, setState] = useState<{ readonly hostKey: string; readonly value: T }>({
+    hostKey,
+    value: initial,
+  });
+
+  const value = state.hostKey === hostKey ? state.value : initial;
+
+  return [value, (next: T) => setState({ hostKey, value: next })] as const;
+};
+
+const NO_MODELS: Models = {};
+
+interface Stripped {
+  readonly models: Models;
+  /** Some pick had Daybreak on. */
+  readonly dropped: boolean;
+}
+
+/** Every pick with Daybreak turned off. */
+const withoutDaybreak = (models: Models): Stripped => {
+  const off: Record<string, ModelChoice | null | undefined> = {};
+
+  for (const [kind, m] of Object.entries(models))
+    if (m?.daybreak === true) off[kind] = { ...m, daybreak: false };
+
+  return { models: { ...models, ...off }, dropped: Object.keys(off).length > 0 };
+};
+
+export interface StartOptions {
+  /** What this page starts can carry Daybreak; Schedules can't yet (ENG-1654). */
+  readonly daybreak?: boolean;
+}
+
+/** What a new page starts with: the Harness, its Model and effort, and the permission mode. */
+export const useStartChoices = (
+  hostKey: string,
+  fork: ForkSourceValue | null = null,
+  { daybreak = true }: StartOptions = {}
+) => {
   const host = useHost(hostKey);
   const hostModel = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
-  const workspace = hostModel.workspaces.get(workspaceId);
-  const key = uiKey(hostKey, `new:${workspaceId}`);
-  const ui = useSessionUi(key);
-  // Another New session while this page is open focuses the prompt again.
-  const asked = useNav((s) => s.newSessionAsks);
   const [picked, setPicked] = useState<HarnessChoice | null>(null);
-  const [models, setModels] = useState<Models>({});
-  const { options, loading } = useAvailability(hostKey);
+  const [models, setModels] = useHostScoped<Models>(hostKey, NO_MODELS);
+  const { options, check } = useAvailability(hostKey);
   const signIn = useSignIn(hostKey);
   const [permissionPick, setPermissionMode] = useState<PermissionMode | null>(null);
   const defaults = useHostSessionDefaults(hostKey);
-  const prefs = useSettings((s) => s.sessions);
-  const [placement, setPlacement] = useState<PlacementChoice | null>(null);
-  // Chosen up front so the branch the composer shows is the one the session gets.
-  const [sessionId, setSessionId] = useState(newSessionId);
-  const [forkSession, setForkSession] = useState<SessionId | null>(null);
-  const [fork, setFork] = useState<ForkSourceValue | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const { upload, uploads } = useUploads(
-    { hostKey, workspaceId, sessionId: null, copyTo: null },
-    (staged) => patchSessionUi(key, (u) => ({ attachments: [...u.attachments, staged] }))
-  );
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const lastUsed = lastUsedOf([...hostModel.sessions.values()].map(({ session }) => session));
   const fallback = defaultHarness(options, lastUsed);
@@ -231,28 +297,220 @@ export const NewSessionPage = ({
   const choice: HarnessChoice | null =
     picked ?? (fallback === null ? null : { kind: "harness", harness: fallback });
 
-  const option = options.find((o) => choice?.kind === "harness" && o.kind === choice.harness);
+  const view = harnessViewOf({
+    choice,
+    forkHarness: fork?.session.harness ?? null,
+    options,
+    check,
+  });
 
-  const chosen = harnessOf({ choice, fork });
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const saved = withSavedModels(models, defaults);
+  const chosen = harnessOfView(view);
+
+  const forwarded = withSavedModels(models, defaults, {
+    daybreak: hasCapability(host, "session.daybreak"),
+  });
+
+  // A page that can't carry Daybreak shows a migrated Daybreak default off, and says so.
+  const stripped = daybreak ? { models: forwarded, dropped: false } : withoutDaybreak(forwarded);
+
+  const saved = stripped.models;
+
+  const droppedDaybreak =
+    chosen !== null && stripped.dropped && forwarded[chosen]?.daybreak === true;
+
   // A saved Model the account can't run (a gated one, ENG-1084) starts on the default instead.
   const gated = useGrantedChoice(hostKey, chosen, chosen === null ? null : (saved[chosen] ?? null));
 
   const startModels: Models =
     chosen === null || gated.note === null ? saved : { ...saved, [chosen]: gated.choice };
 
+  const capabilities = host?.status.capabilities ?? [];
+  const chosenOption = options.find((o) => o.kind === chosen);
+  const offeredModes = permissionModesOn(capabilities, chosenOption?.permissionModes);
+
+  const starting = startingModeOf({
+    picked: permissionPick,
+    chosen,
+    defaults,
+    capabilities,
+    offered: offeredModes,
+    harnessName: chosenOption?.name,
+  });
+
+  return {
+    host,
+    hostModel,
+    options,
+    signIn,
+    lastUsed,
+    choice,
+    setPicked,
+    view,
+    chosen,
+    models: startModels,
+    setModels: (next: Models) => setModels(next),
+    gated,
+    /** The page can carry Daybreak. */
+    daybreak,
+    /** A saved default had Daybreak on, and this page starts it without. */
+    droppedDaybreak,
+    offeredModes,
+    starting,
+    setPermissionMode,
+    pickerOpen,
+    setPickerOpen,
+    startable: HarnessView.$is("Chosen")(view) && view.startable,
+    /** No Harness chosen (none ready, still checking, no fork source): neutral, never @claude. */
+    hue: chosen,
+  };
+};
+
+export type StartChoices = ReturnType<typeof useStartChoices>;
+
+/** The composer's chip: the chosen Harness with its Model menu, or the neutral one. */
+export const StartPicker = ({
+  hostKey,
+  start,
+}: {
+  readonly hostKey: string;
+  readonly start: StartChoices;
+}) => {
+  const { models, host } = start;
+
+  return HarnessView.$match(start.view, {
+    NoHarness: ({ check }) => <NoHarnessChip check={check} />,
+    ChooseSource: () => <PickerNote>Choose a turn to fork</PickerNote>,
+    Unsupported: ({ kind }) => <PickerNote>{`${kind} isn't supported here`}</PickerNote>,
+    Chosen: ({ harness }) => (
+      <HarnessChip
+        key={harness}
+        hostKey={hostKey}
+        harness={harness}
+        model={models[harness]?.model ?? null}
+        effort={models[harness]?.effort ?? null}
+        serviceTier={models[harness]?.serviceTier ?? null}
+        daybreak={models[harness]?.daybreak}
+        withoutDaybreak={!start.daybreak}
+        fastAvailable={hasCapability(host, "session.service-tier")}
+        disabled={!start.startable}
+        onModel={(next) => start.setModels({ ...models, [harness]: next })}
+        open={start.pickerOpen}
+        onOpenChange={start.setPickerOpen}
+        harnesses={{
+          onPick: (o) => start.setPicked({ kind: "harness", harness: o.kind }),
+          verb: (o) => o.name,
+        }}
+      />
+    ),
+  });
+};
+
+/** The permission mode chip after the Harness chip. */
+export const StartTools = ({ start }: { readonly start: StartChoices }) => (
+  <PermissionChip
+    value={start.starting.mode}
+    onChange={start.setPermissionMode}
+    modes={start.offeredModes}
+  />
+);
+
+/** Why the start differs from what was picked: the permission mode, a gated Model. */
+export const StartNotes = ({
+  start,
+  noun,
+}: {
+  readonly start: StartChoices;
+  /** "this session", "each session". */
+  readonly noun: string;
+}) => (
+  <>
+    {start.starting.note === null ? null : (
+      <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
+        {start.starting.note}, so {noun} starts on {permissionLabel(start.starting.mode)}.
+      </p>
+    )}
+    {start.droppedDaybreak ? (
+      <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="daybreak-note">
+        {`Daybreak can't be scheduled yet, so ${noun} starts without it.`}
+      </p>
+    ) : null}
+    {start.gated.note === null ? null : (
+      <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="model-note">
+        {start.gated.note}
+      </p>
+    )}
+  </>
+);
+
+/** The Harness cards, with setup for one that isn't ready. */
+export const StartCards = ({
+  hostKey,
+  start,
+  canFork,
+}: {
+  readonly hostKey: string;
+  readonly start: StartChoices;
+  readonly canFork: boolean;
+}) => (
+  <>
+    <HarnessChoiceRow
+      hostKey={hostKey}
+      options={start.options}
+      lastUsed={start.lastUsed}
+      picked={start.models}
+      value={start.choice}
+      onChange={start.setPicked}
+      canFork={canFork}
+      onSignIn={start.signIn.begin}
+    />
+    {HarnessView.$is("Chosen")(start.view) && start.view.setup !== null ? (
+      <SetupNote option={start.view.setup} onSignIn={start.signIn.begin} />
+    ) : null}
+    {start.signIn.dialog}
+  </>
+);
+
+export const NewSessionPage = ({
+  hostKey,
+  workspaceId,
+  onStarted,
+  onCancel,
+}: NewSessionPageProps) => {
+  const [fork, setFork] = useState<ForkSourceValue | null>(null);
+  const start = useStartChoices(hostKey, fork);
+  const { host, hostModel, choice, chosen } = start;
+  const workspace = hostModel.workspaces.get(workspaceId);
+  const key = uiKey(hostKey, `new:${workspaceId}`);
+  const ui = useSessionUi(key);
+  // Another New session while this page is open focuses the prompt again.
+  const asked = useNav((s) => s.newSessionAsks);
+  const prefs = useSettings((s) => s.sessions);
+  const [placement, setPlacement] = useState<PlacementChoice | null>(null);
+  // Chosen up front so the branch the composer shows is the one the session gets.
+  const [sessionId, setSessionId] = useState(newSessionId);
+  const [forkSession, setForkSession] = useState<SessionId | null>(null);
+  const [busy, setBusy] = useState(false);
+  const page = forkPage(hostKey, workspaceId);
+
+  // The picked Turn outlives leaving Fork a turn, not the page.
+  useEffect(() => () => forkPicks.forget(page), [page]);
+
+  const { upload, uploads } = useUploads(
+    { hostKey, workspaceId, sessionId: null, copyTo: null },
+    (staged) => patchSessionUi(key, (u) => ({ attachments: [...u.attachments, staged] }))
+  );
+
   const commandList = useComposerCommands({
     hostKey,
     workspaceId,
     harness: chosen,
     cwd: workspace?.path ?? null,
-    openModels: () => setPickerOpen(true),
+    openModels: () => start.setPickerOpen(true),
     toggleFast: fastToggle(
       chosen === "codex" && hasCapability(host, "session.service-tier"),
       undefined,
-      startModels.codex ?? { model: null, effort: null },
-      (next) => setModels({ ...models, codex: next })
+      start.models.codex ?? { model: null, effort: null },
+      (next) => start.setModels({ ...start.models, codex: next })
     ),
   });
 
@@ -266,7 +524,10 @@ export const NewSessionPage = ({
   const sent = { ...ui, draft: promptFor(ui.draft, commandList.options) };
 
   if (workspace === undefined) return <Scene className="h-full flex-1" data-testid="new-session" />;
-  const where = placement ?? defaultPlacement(workspace.isGitRepo, prefs.newWorktree);
+  const fallback = defaultPlacement(workspace.isGitRepo, prefs.newWorktree);
+  const picked = placement ?? fallback;
+  // A placement this Client may not start in (a Linked Device's existing Worktree) falls back.
+  const where = mayPlace(toPlacement(picked)) ? picked : fallback;
   // The checked-out branch: a new Worktree with no base picked starts there.
 
   const head =
@@ -277,39 +538,22 @@ export const NewSessionPage = ({
 
   const others = sessionsIn(hostModel, dir);
 
-  const capabilities = host?.status.capabilities ?? [];
-
-  const chosenOption = options.find((o) => o.kind === chosen);
-  const offeredModes = permissionModesOn(capabilities, chosenOption?.permissionModes);
-
-  const starting = startingModeOf({
-    picked: permissionPick,
-    chosen,
-    defaults,
-    capabilities,
-    offered: offeredModes,
-    harnessName: chosenOption?.name,
-  });
-
-  const permissionMode = starting.mode;
-
   const choices: Choices = {
     choice,
-    startable: option?.startable ?? choice?.kind === "fork",
-    models: startModels,
-    permissionMode,
+    harness: chosen,
+    startable: start.startable,
+    models: start.models,
+    permissionMode: start.starting.mode,
     placement: where,
     branchPrefix: prefs.branchPrefix,
     fork,
   };
 
-  const harness = chosen;
-  // No Harness chosen (none ready, or still checking): a neutral composer, never @claude.
-  const hue: Harness | null = harness ?? option?.kind ?? null;
-
   // A gated saved Model waits for the listing that says whether the account can run it.
+  const ready = commandsFor(sessionId, workspaceId, choices, sent);
+
   const canSubmit =
-    !busy && !gated.waiting && commandsFor(sessionId, workspaceId, choices, sent) !== null;
+    !busy && !start.gated.waiting && ready !== null && ready.every((c) => mayDispatch(c));
 
   const shown = resolvePlacement(where, ui.draft, sessionId, prefs.branchPrefix);
 
@@ -320,10 +564,16 @@ export const NewSessionPage = ({
 
     if (!canSubmit || commands === null) return;
     setBusy(true);
-    void sendAll(hostKey, commands).then((started) => {
+    const { draft, attachments } = ui;
+
+    void sendAll(hostKey, commands).then((outcome) => {
       setBusy(false);
 
-      if (!started) return;
+      if (Submitted.$is("Refused")(outcome)) return;
+
+      // The fork opens with the refused prompt in its own composer, to send again.
+      if (Submitted.$is("Unsent")(outcome))
+        patchSessionUi(uiKey(hostKey, sessionId), () => ({ draft, attachments }));
       patchSessionUi(key, () => ({
         draft: "",
         attachments: [],
@@ -331,138 +581,85 @@ export const NewSessionPage = ({
         docsNotice: null,
       }));
       setSessionId(newSessionId());
+      markStarting(hostKey, sessionId);
       onStarted(sessionId);
     });
   };
 
   return (
-    <Scene
-      className="flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-[92px]"
-      data-testid="new-session"
-    >
-      <Clearing className="flex flex-col items-center gap-2 px-20 pt-7 pb-8 text-center">
-        <p className="text-caption text-starlight-text font-medium tracking-[0.02em]">
-          New session · {workspace.name}
-        </p>
-        <h1 className="text-display text-text-strong tracking-[-0.015em]">
-          What should happen next?
-        </h1>
+    <NewPageScene
+      testId="new-session"
+      kicker={`New session · ${workspace.name}`}
+      headline="What should happen next?"
+      where={
         <WhereLine
           hostLabel={<HostMenu {...whereMenu} />}
           path={<WorkspaceMenu {...whereMenu} path={workspace.path} />}
           placement={where}
-          worktrees={[...hostModel.worktrees.values()].filter(
-            (w) => w.workspaceId === workspaceId && !w.isMain
-          )}
+          worktrees={
+            mayPlace(EXISTING_PROBE)
+              ? [...hostModel.worktrees.values()].filter(
+                  (w) => w.workspaceId === workspaceId && !w.isMain
+                )
+              : []
+          }
           canWorktree={workspace.isGitRepo}
           head={head}
           others={others}
           onChange={setPlacement}
         />
-      </Clearing>
-      <div className="flex w-full max-w-[640px] flex-col gap-3.5 pt-1 pb-10">
-        <DraftComposer
-          className="rounded-card"
-          harness={hue ?? ""}
-          autoFocus
-          focusKey={asked}
-          picker={
-            hue === null ? (
-              <NoHarnessChip loading={loading} />
-            ) : (
-              <HarnessChip
-                key={hue}
-                hostKey={hostKey}
-                harness={hue}
-                model={choices.models[hue]?.model ?? null}
-                effort={choices.models[hue]?.effort ?? null}
-                serviceTier={choices.models[hue]?.serviceTier ?? null}
-                fastAvailable={hasCapability(host, "session.service-tier")}
-                disabled={!choices.startable}
-                onModel={(next) => setModels({ ...models, [hue]: next })}
-                open={pickerOpen}
-                onOpenChange={setPickerOpen}
-                harnesses={{
-                  onPick: (o) => setPicked({ kind: "harness", harness: o.kind }),
-                  verb: (o) => o.name,
-                }}
-              />
-            )
-          }
-          tools={
-            <PermissionChip
-              value={permissionMode}
-              onChange={setPermissionMode}
-              modes={offeredModes}
-            />
-          }
-          value={ui.draft}
-          onChange={(text) =>
-            patchSessionUi(key, (current) => ({
-              draft: text,
-              docsNotice: text === current.draft ? current.docsNotice : null,
-            }))
-          }
-          onSubmit={submit}
-          canSubmit={canSubmit}
-          placeholder="Describe the change"
-          onEscape={onCancel}
-          attachments={ui.attachments}
-          uploads={uploads}
-          onFiles={hasCapability(host, "attachments.stage") ? upload : undefined}
-          onRemoveAttachment={(a) =>
-            patchSessionUi(key, (u) => ({ attachments: u.attachments.filter((x) => x !== a) }))
-          }
-          branch={branchLabel(shown, choice, ui.draft, head)}
-          prominentSend
-          commands={commandList}
-          mentions={mentions}
-        />
-        {ui.docsPrefill === null || !ui.draft.startsWith(ui.docsPrefill.prompt) ? null : (
-          <p className="text-caption text-text-subtle -mt-1.5 px-3">
-            From Polaris docs · {ui.docsPrefill.title}
-          </p>
-        )}
-        {ui.docsNotice === null ? null : (
-          <p className="text-caption text-text-subtle -mt-1.5 px-3" role="status">
-            {ui.docsNotice}
-          </p>
-        )}
-        {starting.note === null ? null : (
-          <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="permission-note">
-            {starting.note}, so this session starts on {permissionLabel(starting.mode)}.
-          </p>
-        )}
-        {gated.note === null ? null : (
-          <p className="text-caption text-text-subtle -mt-1.5 px-3" data-testid="model-note">
-            {gated.note}
-          </p>
-        )}
-        <HarnessChoiceRow
+      }
+    >
+      <DraftComposer
+        className="rounded-card"
+        harness={start.hue ?? ""}
+        autoFocus
+        focusKey={asked}
+        picker={<StartPicker hostKey={hostKey} start={start} />}
+        tools={<StartTools start={start} />}
+        value={ui.draft}
+        onChange={(text) =>
+          patchSessionUi(key, (current) => ({
+            draft: text,
+            docsNotice: text === current.draft ? current.docsNotice : null,
+          }))
+        }
+        onSubmit={submit}
+        canSubmit={canSubmit}
+        placeholder="Describe the change"
+        onEscape={onCancel}
+        attachments={ui.attachments}
+        uploads={uploads}
+        onFiles={hasCapability(host, "attachments.stage") ? upload : undefined}
+        onRemoveAttachment={(a) =>
+          patchSessionUi(key, (u) => ({ attachments: u.attachments.filter((x) => x !== a) }))
+        }
+        branch={branchLabel(shown, choice, ui.draft, head)}
+        prominentSend
+        commands={commandList}
+        mentions={mentions}
+      />
+      {ui.docsPrefill === null || !ui.draft.startsWith(ui.docsPrefill.prompt) ? null : (
+        <p className="text-caption text-text-subtle -mt-1.5 px-3">
+          From Polaris docs · {ui.docsPrefill.title}
+        </p>
+      )}
+      {ui.docsNotice === null ? null : (
+        <p className="text-caption text-text-subtle -mt-1.5 px-3" role="status">
+          {ui.docsNotice}
+        </p>
+      )}
+      <StartNotes start={start} noun="this session" />
+      <StartCards hostKey={hostKey} start={start} canFork={canFork(host)} />
+      {choice?.kind === "fork" ? (
+        <ForkSource
           hostKey={hostKey}
-          options={options}
-          lastUsed={lastUsed}
-          picked={choices.models}
-          value={choice}
-          onChange={setPicked}
-          canFork={hasCapability(host, "session.fork")}
-          loading={loading}
-          onSignIn={signIn.begin}
+          workspaceId={workspaceId}
+          sessionId={forkSession}
+          onSession={setForkSession}
+          onChange={setFork}
         />
-        {option !== undefined && !option.startable && !noneReady(options) ? (
-          <SetupNote option={option} onSignIn={signIn.begin} />
-        ) : null}
-        {signIn.dialog}
-        {choice?.kind === "fork" ? (
-          <ForkSource
-            hostKey={hostKey}
-            workspaceId={workspaceId}
-            sessionId={forkSession}
-            onSession={setForkSession}
-            onChange={setFork}
-          />
-        ) : null}
-      </div>
-    </Scene>
+      ) : null}
+    </NewPageScene>
   );
 };

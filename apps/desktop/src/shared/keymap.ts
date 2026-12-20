@@ -26,6 +26,7 @@ export type CommandId =
   | SettingsCommandId
   | "jump.open"
   | "help.shortcuts"
+  | "feedback.open"
   | "session.new"
   | "session.next"
   | "session.previous"
@@ -54,6 +55,7 @@ export type CommandId =
   | "editor.markdownPreview"
   | "git.writeMessage"
   | "editor.save"
+  | "editor.saveCopy"
   | "editor.nextTab"
   | "editor.previousTab"
   | DiffCommandId
@@ -517,6 +519,14 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
   },
   ...SETTINGS_BINDINGS,
   {
+    id: "feedback.open",
+    title: "Send feedback…",
+    needsInput: true,
+    keys: ["CmdOrCtrl+Alt+/"],
+    menu: "Help",
+    palette: SETTINGS(["feedback", "bug", "report", "idea"]),
+  },
+  {
     id: "help.shortcuts",
     title: "Keyboard shortcuts",
     keys: ["CmdOrCtrl+/", "Shift+/"],
@@ -532,6 +542,14 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
     palette: FILE({ keywords: ["render"] }),
   },
   { id: "editor.save", title: "Save file", keys: ["CmdOrCtrl+S"], palette: FILE() },
+  // Only for a file on a remote Host (ENG-1671); a local file is already on this machine.
+  {
+    id: "editor.saveCopy",
+    title: "Save a copy…",
+    needsInput: true,
+    keys: ["CmdOrCtrl+Shift+S"],
+    palette: FILE({ keywords: ["download", "save as", "copy", "remote"] }),
+  },
   {
     id: "git.writeMessage",
     title: "Write commit message",
@@ -649,6 +667,7 @@ export const PC_KEYS: Partial<Record<CommandId, ReadonlyArray<string>>> = {
   "session.previous": ["CmdOrCtrl+PageUp", "Ctrl+Shift+Tab"],
   "tab.closeOthers": [],
   "git.writeMessage": ["CmdOrCtrl+Shift+G"],
+  "feedback.open": ["CmdOrCtrl+Shift+/"],
 };
 
 /** The keymap with a platform's own keys; the views take ⌘1–⌘n by place in the switch. */

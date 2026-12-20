@@ -106,7 +106,7 @@ const mount = async () => {
     setAppearance: () => undefined,
   };
 
-  render(
+  const tree = (hosts: ReadonlyArray<ProbedHost>) => (
     <AppProvider
       value={{
         connection,
@@ -116,8 +116,8 @@ const mount = async () => {
     >
       <TooltipProvider>
         <ReadinessCard
-          groups={harnessGroups(HOSTS)}
-          hosts={HOSTS}
+          groups={harnessGroups(hosts)}
+          hosts={hosts}
           colours={{}}
           refresh={() => undefined}
         />
@@ -125,7 +125,14 @@ const mount = async () => {
     </AppProvider>
   );
 
+  const { rerender } = render(tree(HOSTS));
+
   await act(async () => undefined);
+
+  return async (hosts: ReadonlyArray<ProbedHost>) => {
+    rerender(tree(hosts));
+    await act(async () => undefined);
+  };
 };
 
 const click = async (name: string) => {
@@ -153,4 +160,42 @@ test("every cell that needs sign-in has its own button, running that harness's c
   expect(
     screen.getAllByLabelText("Sign in to Claude Code on Linux VM").map((e) => e.tagName)
   ).toContain("DIV");
+});
+
+const wells = () =>
+  screen
+    .queryAllByTestId("harness-terminal")
+    .map((t) => t.parentElement?.getAttribute("aria-label"));
+
+test("13-5: a second cell's sign-in keeps the first one's terminal open, each until its Close", async () => {
+  await mount();
+  await click("Sign in to Codex on Raspberry Pi 4");
+  await click("Sign in to Claude Code on Linux VM");
+
+  expect(wells()).toEqual([
+    "Sign in to Codex on Raspberry Pi 4",
+    "Sign in to Claude Code on Linux VM",
+  ]);
+  expect(
+    screen
+      .getByRole("button", { name: "Sign in to Codex on Raspberry Pi 4" })
+      .getAttribute("aria-pressed")
+  ).toBe("true");
+});
+
+test("13-5: a terminal stays, never re-run, when its cell turns ready", async () => {
+  const update = await mount();
+
+  await click("Sign in to Claude Code on Linux VM");
+  await update([
+    HOSTS[0] ?? reported("mac", "This Mac", []),
+    reported("vm", "Linux VM", [
+      availability("claude", "ready", "login"),
+      availability("codex", "ready", "login"),
+    ]),
+    HOSTS[2] ?? reported("pi", "Raspberry Pi 4", []),
+  ]);
+
+  expect(wells()).toEqual(["Sign in to Claude Code on Linux VM"]);
+  expect(fake.sent("terminal.open")).toHaveLength(1);
 });

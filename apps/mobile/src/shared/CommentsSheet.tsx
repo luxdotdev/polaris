@@ -6,7 +6,7 @@
 import type { Comment } from "@polaris/protocol";
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, View } from "react-native";
-import { InstrumentSheet, SheetHeader } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../sheet/index.tsx";
 import { themedStyles } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import {
@@ -33,12 +33,15 @@ const CommentItem = ({
   const resolved = comment.resolvedAt != null;
 
   return (
-    <View style={[styles.comment, resolved ? styles.resolved : null]}>
+    <View style={styles.comment}>
       <Text style={styles.head} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         <Text style={styles.author}>{authorName(comment.author, sharing.viewer)}</Text>
         {marks.length === 0 ? "" : ` · ${marks.join(" · ")}`}
       </Text>
-      <Text style={styles.body} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+      <Text
+        style={[styles.body, resolved && styles.resolved]}
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+      >
         {comment.body}
       </Text>
       {mayResolve(comment, sharing.viewer) ? (
@@ -126,13 +129,13 @@ export const CommentsSheet = ({
     );
 
   return (
-    <InstrumentSheet open onClose={onClose}>
+    <FormSheet open onClose={onClose}>
       <SheetHeader
         title={opened.kind === "message" ? "Comments" : opened.label}
         onClose={onClose}
       />
       {body}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -149,7 +152,7 @@ const useStyles = themedStyles((c) => ({
     padding: 10,
   },
   comment: { gap: 4, paddingVertical: 4 },
-  resolved: { opacity: 0.6 },
+  resolved: { color: c.textSubtle },
   head: { ...mobileType.footnote, color: c.textSubtle },
   author: { fontWeight: "500", color: c.textDefault },
   body: { ...mobileType.callout, color: c.textStrong },

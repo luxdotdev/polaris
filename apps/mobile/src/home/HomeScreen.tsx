@@ -2,6 +2,7 @@
  * Home (Paper MX-C): every Host's agent sessions, needs you as a raised hero card with a pager,
  * then working and recent rows as wells on the ground, over the horizon.
  */
+import { Decoration } from "../theme/Decoration.tsx";
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import {
   type ComponentRef,
@@ -31,8 +32,11 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Celestial, sessionCelestial } from "../celestial/index.tsx";
-import { HORIZON_INSET, HorizonScreen } from "../horizon/index.tsx";
+import { Horizon } from "../horizon/index.tsx";
+import { useTabFoot } from "../horizon/tab.tsx";
 import { constellationMenu, type MenuAction, sessionMenu, useMenuActions } from "../menus/index.ts";
+import { inviteRows, sharedGroups } from "../shared/invites.ts";
+import { useShared } from "../shared/SharedProvider.tsx";
 import { SharedWithYou } from "../shared/SharedWithYou.tsx";
 import { themedStyles, useReducedMotion, useTheme } from "../theme/index.ts";
 import { useHomeHosts } from "./feed/useHomeHosts.ts";
@@ -44,7 +48,15 @@ import {
   pageHeights,
   pageIndex,
 } from "./model/hero.ts";
-import { buildHome, type HomeRow, type SessionRow as Row, unreachableOf } from "./model/home.ts";
+import { emptyViewOf } from "./model/empty.ts";
+import {
+  buildHome,
+  type HomeRow,
+  refusalOf,
+  type SessionRow as Row,
+  unreachableOf,
+} from "./model/home.ts";
+import { matcherOf, searchHome, searchShared, workspaceOfRow } from "./model/search.ts";
 import {
   constellationsOnScreen,
   type HomeSection,
@@ -69,18 +81,16 @@ export interface HomeActions {
   readonly link: () => void;
 }
 
-/** MX-C's hero edge and lift, the same in both themes. */
-const HERO_EDGE = "#ffffff1f";
-
-const HERO_SHADOW = "#000000a0";
+/** The list pads its rows by this much from each side. */
+const ROW_INSET = 10;
 
 /** Beyond this many pages the kicker's "3 of 12" carries the place alone. */
 const MAX_DOTS = 7;
 
 const useStyles = themedStyles((c) => ({
-  screen: { flex: 1 },
   list: { flex: 1 },
-  content: { paddingHorizontal: 10 },
+  // The head spans the screen; the list pads its rows by 10.
+  head: { marginHorizontal: -10 },
   sectionHead: { paddingTop: 16, paddingBottom: 8, paddingHorizontal: 8 },
   gap: { height: 6 },
   navigated: { gap: 6 },
@@ -92,9 +102,9 @@ const useStyles = themedStyles((c) => ({
     gap: 10,
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: HERO_EDGE,
+    borderColor: c.edge,
     backgroundColor: c.raised,
-    shadowColor: HERO_SHADOW,
+    shadowColor: c.floatShadow,
     shadowOpacity: 1,
     shadowRadius: 20,
     shadowOffset: { width: 0, height: 16 },
@@ -102,8 +112,8 @@ const useStyles = themedStyles((c) => ({
   heroHead: { flexDirection: "row", alignItems: "center", gap: 7 },
   heroKicker: { flex: 1 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
-  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
-  dotActive: { width: 14, backgroundColor: c.needsYou, opacity: 1 },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint },
+  dotActive: { width: 14, backgroundColor: c.needsYou },
   nextUp: {
     flexDirection: "row",
     alignItems: "center",
@@ -158,7 +168,11 @@ const PageDots = ({ count, index }: { readonly count: number; readonly index: nu
   return (
     <View style={styles.dots}>
       {Array.from({ length: count }, (_, n) => (
-        <View key={n} style={[styles.dot, n === index ? styles.dotActive : null]} />
+        <Decoration
+          key={n}
+          alpha={n === index ? 1 : 0.6}
+          style={[styles.dot, n === index ? styles.dotActive : null]}
+        />
       ))}
     </View>
   );
@@ -431,12 +445,16 @@ const Gap = () => <View style={useStyles().gap} />;
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 1 } as const;
 
+/** How far above the foot the development data toggle sits, clear of the system tab bar. */
+const DEV_TOGGLE_BOTTOM = 64;
+
 export const HomeScreen = ({
   actions,
-  tabBarHeight,
+  search = "",
 }: {
   readonly actions: HomeActions;
-  readonly tabBarHeight: number;
+  /** What the header's search field holds: the rows are narrowed to it. */
+  readonly search?: string;
 }) => {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -446,8 +464,28 @@ export const HomeScreen = ({
   const onMenu = useMenuActions();
   const inbox = useInbox();
 
-  const home = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
+  const all = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
+  const shared = useShared();
+  const matches = useMemo(() => matcherOf(search), [search]);
+
+  const { home, noMatches } = useMemo(
+    () =>
+      searchHome(all, search, {
+        workspaceOf: workspaceOfRow(shownHosts),
+        // Offline or not, a shared row counts: only whether the query keeps it matters here.
+        sharedMatches: searchShared(
+          inviteRows(shared.accounts, shared.invites),
+          sharedGroups(shared.accepted, shared.accounts, () => null),
+          matches
+        ).count,
+      }),
+    [all, search, shownHosts, shared, matches]
+  );
+
+  const empty = home.empty ?? (noMatches ? "no-matches" : null);
+  const foot = useTabFoot(!raisesHorizon(home.empty));
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
+  const refusal = useMemo(() => refusalOf(shownHosts), [shownHosts]);
 
   const hero: HeroActions = {
     now,
@@ -466,61 +504,68 @@ export const HomeScreen = ({
   );
 
   return (
-    <HorizonScreen foot={!raisesHorizon(home.empty)}>
-      <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <Header
-          home={home}
-          selected={workspace}
-          onSelect={setWorkspace}
-          onHosts={actions.openHosts}
-          onInbox={inbox.open}
-        />
-        <SectionList<HomeRow, HomeSection>
-          style={styles.list}
-          contentContainerStyle={[
-            styles.content,
-            { paddingBottom: Math.max(HORIZON_INSET, tabBarHeight + 16) },
-          ]}
-          sections={home.empty === null ? sections : []}
-          keyExtractor={(row) => row.key}
-          stickySectionHeadersEnabled={false}
-          initialNumToRender={12}
-          windowSize={5}
-          viewabilityConfig={VIEWABILITY}
-          onViewableItemsChanged={onViewable}
-          ListHeaderComponent={
-            home.sections.needsYou.length > 0 ? (
-              <NeedsYouHero rows={home.sections.needsYou} actions={hero} />
-            ) : undefined
-          }
-          ListEmptyComponent={
-            home.empty === null ? undefined : (
-              <EmptyHome
-                empty={home.empty}
-                unreachable={unreachable}
-                workspace={workspace}
-                onLink={actions.link}
+    <>
+      {/* The screen's first native child, or UIKit won't collapse the large title, tuck the search
+            field away or blur the content under the header (ENG-1693). */}
+      <SectionList<HomeRow, HomeSection>
+        style={styles.list}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardDismissMode="on-drag"
+        // The rows keep clear of a side cutout (the Duo's cover display); the ground runs under it.
+        contentContainerStyle={{
+          paddingLeft: ROW_INSET + insets.left,
+          paddingRight: ROW_INSET + insets.right,
+          paddingBottom: foot.contentBottom,
+        }}
+        sections={home.empty === null ? sections : []}
+        keyExtractor={(row) => row.key}
+        stickySectionHeadersEnabled={false}
+        initialNumToRender={12}
+        windowSize={5}
+        viewabilityConfig={VIEWABILITY}
+        onViewableItemsChanged={onViewable}
+        ListHeaderComponent={
+          <>
+            <View style={styles.head}>
+              <Header
+                home={all}
+                selected={workspace}
+                onSelect={setWorkspace}
                 onHosts={actions.openHosts}
-                onAll={() => setWorkspace(null)}
+                onInbox={inbox.open}
               />
-            )
-          }
-          ListFooterComponent={<SharedWithYou onOpen={actions.openSession} />}
-          renderSectionHeader={({ section }) => <SectionHead section={section} />}
-          ItemSeparatorComponent={Gap}
-          renderItem={({ item }) => (
-            <ListRow
-              row={item}
-              now={now}
-              withHost={withHost}
-              onScreen={onScreen.has(item.key)}
-              actions={actions}
-              onMenu={onMenu}
+            </View>
+            {home.sections.needsYou.length > 0 ? (
+              <NeedsYouHero rows={home.sections.needsYou} actions={hero} />
+            ) : null}
+          </>
+        }
+        ListEmptyComponent={
+          empty === null ? undefined : (
+            <EmptyHome
+              view={emptyViewOf({ empty, unreachable, refusal, workspace })}
+              onLink={actions.link}
+              onHosts={actions.openHosts}
+              onAll={() => setWorkspace(null)}
             />
-          )}
-        />
-      </View>
-      <DevDataToggle bottom={tabBarHeight + 8} />
-    </HorizonScreen>
+          )
+        }
+        ListFooterComponent={<SharedWithYou onOpen={actions.openSession} matches={matches} />}
+        renderSectionHeader={({ section }) => <SectionHead section={section} />}
+        ItemSeparatorComponent={Gap}
+        renderItem={({ item }) => (
+          <ListRow
+            row={item}
+            now={now}
+            withHost={withHost}
+            onScreen={onScreen.has(item.key)}
+            actions={actions}
+            onMenu={onMenu}
+          />
+        )}
+      />
+      {foot.scene === "over" ? <Horizon /> : null}
+      <DevDataToggle bottom={insets.bottom + DEV_TOGGLE_BOTTOM} />
+    </>
   );
 };

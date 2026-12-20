@@ -3,10 +3,11 @@
  * and the large-Review bench: `#review/pull`, `#review/session`, `#review/large` (2,500
  * files, collapsed) and `#review/list-only` (12,000 files); the queue's Reviewed group in
  * `#review/queue-reviewed` and `#review/queue-done`; Reviewers and Merge in `#review/merge-…`
- * and `#review/reviewers…` (mergeFixtures.ts); the Data section in `#review/session-data…`
- * (schemaScenes.ts) and the Traces section in `#review/session-traces…` (tracesScenes.ts). A
- * stand-in bridge serves the patches;
- * no Daemon or GitHub is involved. Its own chunk.
+ * and `#review/reviewers…` (mergeFixtures.ts); a failed detail in `#review/ov-unreadable`; a
+ * merged pull request with no Review Checkout in `#review/pull-merged`; the Data section in
+ * `#review/session-data…` (schemaScenes.ts) and the Traces section in `#review/session-traces…`
+ * (tracesScenes.ts). A stand-in bridge serves the patches; no Daemon or GitHub is involved.
+ * Its own chunk.
  */
 import { stackedDetail } from "../../pulls/preview/stack.ts";
 import { type GitDiffSpec, ReviewCheckout, type TraceCompareSelector } from "@polaris/protocol";
@@ -127,6 +128,8 @@ const detailFor = (scene: string) => {
 
   if (scene === "stacked") return stackedDetail(PULL_DETAIL);
 
+  if (scene === "pull-merged") return { ...PULL_DETAIL, state: "merged" as const };
+
   if (isXg(scene)) return xgDetail(PULL_DETAIL);
 
   if (isWorst(scene)) return worstDetail(PULL_DETAIL, scene);
@@ -171,7 +174,10 @@ const request = (scene: string) => (method: string, input: PreviewInput) => {
     return ok({ size: 0, mimeType: "text/plain", content: { kind: "text", text: "" } });
   }
 
-  if (method === "github.pull.detail") return ok(detailFor(scene));
+  if (method === "github.pull.detail")
+    return scene === "ov-unreadable"
+      ? Promise.resolve({ ok: false, error: { code: "GitHubError", message: "Bad credentials" } })
+      : ok(detailFor(scene));
 
   if (method === "github.pull.compare") return ok(QUEUE_COMPARE);
 
@@ -311,6 +317,12 @@ const selectedOf = (scene: string) =>
     ? (findingsOf(scene)[0]?.id ?? null)
     : null;
 
+/** `#review/ov-unreadable` and `#review/pull-merged` name the Host synthetically. */
+const stateHosts = (scene: string, hosts: AppState["hosts"]): AppState["hosts"] =>
+  scene === "ov-unreadable" || scene === "pull-merged"
+    ? hosts.map((h) => (h.key === "studio" ? { ...h, label: "Build Box" } : h))
+    : hosts;
+
 export const mountReviewPreview = (root: HTMLElement, hash: string) => {
   const [scene = "", search = ""] = hash.replace(/^#review\//, "").split("?");
   const bench = scene === "bench";
@@ -321,7 +333,9 @@ export const mountReviewPreview = (root: HTMLElement, hash: string) => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: bench ? [] : tracesHosts(scene, schemaHosts(scene, worstHosts(HOSTS, scene))),
+    hosts: bench
+      ? []
+      : stateHosts(scene, tracesHosts(scene, schemaHosts(scene, worstHosts(HOSTS, scene)))),
     hostModels: bench
       ? benchModels(new URLSearchParams(search))
       : {
@@ -330,9 +344,12 @@ export const mountReviewPreview = (root: HTMLElement, hash: string) => {
           studio: {
             ...studio,
             sessions: new Map(),
-            reviewCheckouts: new Map([
-              onQueue(scene) ? [QUEUE_CHECKOUT.id, QUEUE_CHECKOUT] : [CHECKOUT.id, CHECKOUT],
-            ]),
+            // `#review/pull-merged`: no Review Checkout anywhere, though studio holds the repository.
+            reviewCheckouts: new Map(
+              scene === "pull-merged"
+                ? []
+                : [onQueue(scene) ? [QUEUE_CHECKOUT.id, QUEUE_CHECKOUT] : [CHECKOUT.id, CHECKOUT]]
+            ),
           },
           local: {
             ...local,

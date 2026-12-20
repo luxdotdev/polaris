@@ -44,6 +44,7 @@ import { IdLane, laneStyle } from "./lane.tsx";
 import { ID_TONE, TONE } from "./rows.tsx";
 import { LeadStar } from "./stars.tsx";
 import { useGlance } from "./waves.tsx";
+import { hasClientCapability } from "../../bridge.ts";
 
 const editable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -368,7 +369,7 @@ export const LivePeek = ({
       <PopoverAnchor asChild {...slot}>
         {children}
       </PopoverAnchor>
-      {open ? (
+      {open && hasClientCapability("computerUse") ? (
         <PopoverContent
           side="right"
           align="start"

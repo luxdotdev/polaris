@@ -7,20 +7,18 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { HandedClaimActions, Checks, type SendVerdict } from "./claim.tsx";
 import type { Delivery } from "./outbox.ts";
 import type { Unsent } from "./unsent.ts";
+import { VerdictView, verdictHandlers, verdictViewOf } from "./verdictView.ts";
 import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
 import { GateDeps, GroupGlyph, TaskGlyph } from "./glyphs.tsx";
 import type { GroupRow, SecondLine, TaskRow, Tone } from "./model.ts";
-
-/** DESIGN.md, Rail glyphs: rail lines are white at ~14%. */
-const RAIL = "#ffffff24";
 
 const idColour = (colours: MobileColours, tone: Tone): string => {
   const byTone: Readonly<Record<Tone, string>> = {
     "needs-you": colours.needsYouText,
     done: colours.acceptedText,
     failed: colours.failedText,
-    waiting: colours.textFaint,
-    ended: colours.textFaint,
+    waiting: colours.textSubtle,
+    ended: colours.textSubtle,
     working: colours.textSubtle,
     review: colours.textSubtle,
     blocked: colours.textSubtle,
@@ -36,7 +34,7 @@ const wordColour = (colours: MobileColours, tone: Tone): string => {
 
   if (tone === "failed") return colours.failedText;
 
-  return tone === "waiting" || tone === "ended" ? colours.textFaint : colours.textSubtle;
+  return tone === "waiting" || tone === "ended" ? colours.textSubtle : colours.textSubtle;
 };
 
 /** DESIGN.md, Tree: id and title indent per level (ENG-690); past three levels they stay put. */
@@ -97,6 +95,27 @@ export const GroupHeader = ({
       </Text>
       <GroupCounts group={group} />
     </Pressable>
+  );
+};
+
+/** The Tasks sheet's pinned group (Q36): "Needs you" and its count, in the Desktop App's needs-you text. */
+export const NeedsYouHeader = ({ count }: { readonly count: number }) => {
+  const styles = useStyles();
+  const { colours } = useTheme();
+
+  return (
+    <View
+      style={styles.group}
+      accessibilityRole="header"
+      accessibilityLabel={`Needs you, ${count}`}
+    >
+      <View style={styles.rail} />
+      <GroupGlyph finished={false} needsYou />
+      <Text style={[styles.groupName, { color: colours.needsYouText }]} numberOfLines={1}>
+        Needs you
+      </Text>
+      <Text style={[styles.groupCount, { color: colours.needsYouText }]}>{count}</Text>
+    </View>
   );
 };
 
@@ -187,6 +206,8 @@ export const TaskRowView = ({
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
+  const view = verdictViewOf({ claim: row.handed, delivery, unsent, acceptSends: false });
+  const on = verdictHandlers({ view, unsent, onUnsent, onVerdict, onCancel });
 
   return (
     <View style={[styles.task, !first && styles.divided]}>
@@ -213,17 +234,10 @@ export const TaskRowView = ({
           </Text>
           <Text style={[styles.word, { color: wordColour(colours, row.tone) }]}>{row.word}</Text>
         </Pressable>
-        {row.handed === null && delivery === null ? (
+        {VerdictView.$is("Reviewing")(view) ? (
           <Second second={row.second} worker={row.worker} />
         ) : (
-          <HandedClaimActions
-            claim={row.handed}
-            delivery={delivery}
-            onVerdict={onVerdict}
-            onCancel={onCancel}
-            unsent={unsent}
-            onUnsent={onUnsent}
-          />
+          <HandedClaimActions claim={row.handed} view={view} on={on} />
         )}
       </View>
     </View>
@@ -237,7 +251,7 @@ const useStyles = themedStyles((colours) => ({
     top: 0,
     bottom: 0,
     width: 1.5,
-    backgroundColor: RAIL,
+    backgroundColor: colours.rail,
   },
   railEnd: { bottom: "50%" },
   group: { flexDirection: "row", alignItems: "center", gap: 12, height: 36 },
@@ -251,8 +265,8 @@ const useStyles = themedStyles((colours) => ({
   title: { ...mobileType.heading, flex: 1, color: colours.textStrong },
   word: { ...mobileType.footnote },
   command: { ...mobileType.index, color: colours.textSubtle },
-  faint: { ...mobileType.footnote, color: colours.textFaint },
-  also: { ...mobileType.footnote, color: colours.textFaint },
+  faint: { ...mobileType.footnote, color: colours.textSubtle },
+  also: { ...mobileType.footnote, color: colours.textSubtle },
   alsoId: { ...mobileType.index, fontSize: 12 },
   claimLine: { paddingTop: 2 },
 }));

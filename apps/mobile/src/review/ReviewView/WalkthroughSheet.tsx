@@ -6,7 +6,7 @@ import type { IntentGroup } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Text, View } from "react-native";
 import { MarkdownLine } from "../../markdown/index.ts";
-import { InstrumentSheet, SheetHeader } from "../../sheet/index.tsx";
+import { FormSheet, SheetHeader } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SeverityGlyph, severityText } from "../severity.tsx";
@@ -71,7 +71,7 @@ const Group = ({ group, number }: { readonly group: IntentGroup; readonly number
 };
 
 export const WalkthroughSheet = ({ groups, turnNumber, onClose }: WalkthroughSheetProps) => (
-  <InstrumentSheet open={groups !== null} onClose={onClose}>
+  <FormSheet open={groups !== null} onClose={onClose}>
     <SheetHeader
       title="Walkthrough"
       subtitle={walkthroughCaption(turnNumber, groups ?? [])}
@@ -80,7 +80,7 @@ export const WalkthroughSheet = ({ groups, turnNumber, onClose }: WalkthroughShe
     {(groups ?? []).map((group, i) => (
       <Group key={group.key} group={group} number={i + 1} />
     ))}
-  </InstrumentSheet>
+  </FormSheet>
 );
 
 const useStyles = themedStyles((colours) => ({
@@ -99,7 +99,7 @@ const useStyles = themedStyles((colours) => ({
     fontSize: 13,
     lineHeight: 20,
     width: 14,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   body: { flex: 1, gap: 6, minWidth: 0 },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -118,10 +118,10 @@ const useStyles = themedStyles((colours) => ({
     paddingVertical: 2,
     paddingHorizontal: 7,
     borderRadius: 6,
-    backgroundColor: `${colours.severityCritical}1f`,
+    backgroundColor: colours.severityCriticalFill,
   },
   careText: { ...mobileType.tab, fontSize: 11, lineHeight: 14 },
   label: { ...mobileType.heading, color: colours.textStrong },
   summary: { ...mobileType.subhead, lineHeight: 20, color: colours.textSubtle },
-  path: { ...mobileType.index, lineHeight: 17, color: colours.textFaint },
+  path: { ...mobileType.index, lineHeight: 17, color: colours.textSubtle },
 }));

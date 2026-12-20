@@ -104,6 +104,11 @@ const turn = (
 });
 
 /** Read turns by `turnKey`. */
+/** The same queue with mac-studio offline, so its rows show stale (ENG-1667). */
+export const paperQueueOfflineHosts: ReadonlyArray<HomeHost> = paperQueueHosts.map((h) =>
+  h.hostId === "studio" ? { ...h, connection: "offline" } : h
+);
+
 export const paperQueueTurns: ReadonlyMap<string, QueueTurn> = new Map([
   [
     "studio/artifact:24",

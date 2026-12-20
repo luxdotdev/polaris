@@ -2,7 +2,9 @@ import { Button } from "@polaris/ui";
 import { LANGUAGE_NAMES, LANGUAGES, type LanguageId } from "../model/language.ts";
 import { fileKey } from "../model/drafts.ts";
 import { editorLanguages, editorLanguageQueries } from "../runtime/app.ts";
-import { useLanguage } from "../lsp/state.ts";
+import type { ReactNode } from "react";
+import { useLanguage, type LanguageRow } from "../lsp/state.ts";
+import { PanelView, panelViewOf } from "../lsp/panelView.ts";
 import { viewOf } from "../runtime/buffers.ts";
 
 export const LanguageSelector = ({
@@ -54,7 +56,7 @@ const languageId = (id: string): LanguageId => {
 
 /**
  * The results panel under the code (Problems, Definitions, References, Code actions…), opened
- * by the language commands (`navigation/commands.ts`). Language state lives in the pill.
+ * by the language commands (`navigation/commands.ts`). It renders `panelViewOf` (04-12).
  */
 export const LanguagePanel = ({
   hostKey,
@@ -65,62 +67,104 @@ export const LanguagePanel = ({
 }) => {
   const key = fileKey(hostKey, path);
   const state = useLanguage(key);
+  const view = state === undefined ? PanelView.Closed() : panelViewOf(state.tooling, state.panel);
 
-  return (
-    <>
-      {state?.panel === null || state === undefined ? null : (
-        <section
-          aria-label={state.panel}
-          className="border-hairline bg-surface-raised max-h-64 shrink-0 overflow-auto border-t"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              editorLanguageQueries?.close(key);
-              viewOf(key)?.focus();
-            }
-          }}
-        >
-          <div className="text-caption text-text-default min-h-row px-row-x flex items-center justify-between">
-            <h2>{state.panel}</h2>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                editorLanguageQueries?.close(key);
-                viewOf(key)?.focus();
-              }}
-            >
-              Close
-            </Button>
-          </div>
-          {state.busy ? (
-            <p role="status" className="text-caption text-text-subtle px-row-x py-gap">
-              Loading…
-            </p>
-          ) : state.rows.length === 0 ? (
-            <p className="text-caption text-text-subtle px-row-x py-gap">
-              No results for this document. The provider may not support this feature.
-            </p>
-          ) : (
-            <ul className="text-caption">
-              {state.rows.map((row, index) => (
-                <li key={index} className="border-hairline border-t">
-                  <button
-                    type="button"
-                    onClick={() => void editorLanguageQueries?.navigate(key, row)}
-                    disabled={row.run === undefined && row.range === undefined}
-                    className="text-text-default hover:bg-fill-hover focus-visible:outline-starlight px-row-x py-gap flex w-full flex-col items-start gap-1 text-left focus-visible:outline-2"
-                  >
-                    <span className="max-w-[min(100%,72ch)] break-words whitespace-pre-wrap">
-                      {row.label}
-                    </span>
-                    <span className="text-text-subtle max-w-full truncate">{row.detail}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-    </>
-  );
+  return PanelView.$match(view, {
+    Closed: () => null,
+    Loading: ({ title }) => (
+      <PanelFrame title={title} panelKey={key}>
+        <p role="status" className="text-caption text-text-subtle px-row-x py-gap">
+          Loading…
+        </p>
+      </PanelFrame>
+    ),
+    Unavailable: ({ title, why }) => (
+      <PanelFrame title={title} panelKey={key}>
+        <p role="status" className="text-caption text-text-subtle px-row-x py-gap">
+          {why}
+        </p>
+      </PanelFrame>
+    ),
+    Stale: ({ title }) => (
+      <PanelFrame title={title} panelKey={key}>
+        <p className="text-caption text-text-subtle px-row-x py-gap">
+          The file changed. Run the command again for current results.
+        </p>
+      </PanelFrame>
+    ),
+    Empty: ({ title }) => (
+      <PanelFrame title={title} panelKey={key}>
+        <p className="text-caption text-text-subtle px-row-x py-gap">
+          No results for this document. The provider may not support this feature.
+        </p>
+      </PanelFrame>
+    ),
+    Rows: ({ title, rows }) => (
+      <PanelFrame title={title} panelKey={key}>
+        <PanelRows panelKey={key} rows={rows} />
+      </PanelFrame>
+    ),
+    Notice: ({ title, rows }) => (
+      <PanelFrame title={title} panelKey={key}>
+        <PanelRows panelKey={key} rows={rows} />
+      </PanelFrame>
+    ),
+  });
 };
+
+const closeOf = (key: string) => {
+  editorLanguageQueries?.close(key);
+  viewOf(key)?.focus();
+};
+
+const PanelFrame = ({
+  title,
+  panelKey,
+  children,
+}: {
+  readonly title: string;
+  readonly panelKey: string;
+  readonly children: ReactNode;
+}) => (
+  <section
+    aria-label={title}
+    className="border-hairline bg-surface-raised max-h-64 shrink-0 overflow-auto border-t"
+    onKeyDown={(event) => {
+      if (event.key === "Escape") closeOf(panelKey);
+    }}
+  >
+    <div className="text-caption text-text-default min-h-row px-row-x flex items-center justify-between">
+      <h2>{title}</h2>
+      <Button size="sm" variant="ghost" onClick={() => closeOf(panelKey)}>
+        Close
+      </Button>
+    </div>
+    {children}
+  </section>
+);
+
+const PanelRows = ({
+  panelKey,
+  rows,
+}: {
+  readonly panelKey: string;
+  readonly rows: readonly LanguageRow[];
+}) => (
+  <ul className="text-caption">
+    {rows.map((row, index) => (
+      <li key={index} className="border-hairline border-t">
+        <button
+          type="button"
+          onClick={() => void editorLanguageQueries?.navigate(panelKey, row)}
+          disabled={row.run === undefined && row.range === undefined}
+          className="text-text-default hover:bg-fill-hover focus-visible:outline-starlight px-row-x py-gap flex w-full flex-col items-start gap-1 text-left focus-visible:outline-2"
+        >
+          <span className="max-w-[min(100%,72ch)] break-words whitespace-pre-wrap">
+            {row.label}
+          </span>
+          <span className="text-text-subtle max-w-full truncate">{row.detail}</span>
+        </button>
+      </li>
+    ))}
+  </ul>
+);

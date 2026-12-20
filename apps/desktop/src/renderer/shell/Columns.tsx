@@ -3,7 +3,7 @@
  * spanning both for a new session or an empty Workspace. Features fill them
  * through the slots in app/slots.tsx.
  */
-import type { SessionId } from "@polaris/protocol";
+import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import type { SharedSessionRef } from "../routes/selection.ts";
 import { Panel } from "@polaris/ui";
 import { useRef } from "react";
@@ -11,8 +11,11 @@ import { slots } from "../app/slots.tsx";
 import { HostStage } from "../features/empty/index.ts";
 import { useStage, WaitingStage } from "../features/onboarding/index.ts";
 import { PaneTerminal } from "../features/terminal/index.ts";
+import { Stage, stageOf } from "../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "./hooks.ts";
 import { OutputLane } from "./OutputLane.tsx";
+import { hasClientCapability } from "../features/bridge.ts";
+import { InDesktopApp } from "../features/desktop-only/InDesktopApp.tsx";
 
 /** One panel spanning Intent and Output, ending 8px above the window's foot. */
 const Pane = ({ children }: { readonly children: React.ReactNode }) => (
@@ -61,39 +64,79 @@ const SharedColumns = ({ hostKey, sessionId }: SharedSessionRef) => {
 };
 
 export const Columns = () => {
-  const { hostKey, workspaceId, sessionId, pane, shared } = useSelection();
-  const { selectSession, closeNewSession } = useShellActions();
+  const stage = stageOf(useSelection());
+  const onboarding = useStage();
 
-  const stage = useStage();
-  const lane = useRef<HTMLDivElement>(null);
-
-  if (shared !== null) return <SharedColumns {...shared} />;
-
-  // No Workspace here: the setup (onboarding O2), also while a new session waits for "home".
-  if (hostKey === null || workspaceId === null) {
-    return <Pane>{stage === "waiting" ? <WaitingStage /> : <HostStage hostKey={hostKey} />}</Pane>;
-  }
-
-  if (pane === "new-session") {
-    return (
-      <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>
-        <slots.NewSession
-          hostKey={hostKey}
-          workspaceId={workspaceId}
-          onStarted={(id: SessionId) => selectSession({ hostKey, sessionId: id })}
-          onCancel={closeNewSession}
-        />
-      </WorkspacePane>
-    );
-  }
-
-  if (sessionId === null) {
-    return (
+  return Stage.$match(stage, {
+    Shared: (shared) => <SharedColumns hostKey={shared.hostKey} sessionId={shared.sessionId} />,
+    // No Workspace here: the setup (onboarding O2), also while a new session waits for "home".
+    Setup: ({ hostKey }) => (
+      <Pane>{onboarding === "waiting" ? <WaitingStage /> : <HostStage hostKey={hostKey} />}</Pane>
+    ),
+    NewSession: ({ hostKey, workspaceId }) => (
+      <NewSessionPane hostKey={hostKey} workspaceId={workspaceId} />
+    ),
+    NewSchedule: ({ hostKey, workspaceId }) => (
+      <NewSchedulePane hostKey={hostKey} workspaceId={workspaceId} />
+    ),
+    NoSession: ({ hostKey, workspaceId }) => (
       <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>
         <slots.NoSession hostKey={hostKey} workspaceId={workspaceId} />
       </WorkspacePane>
-    );
-  }
+    ),
+    Session: ({ hostKey, workspaceId, sessionId }) => (
+      <SessionColumns hostKey={hostKey} workspaceId={workspaceId} sessionId={sessionId} />
+    ),
+    // The body renders those itself (app/Shell.tsx); the session pane never mounts under them.
+    Settings: () => null,
+    Review: () => null,
+    View: () => null,
+  });
+};
+
+interface PaneAt {
+  readonly hostKey: string;
+  readonly workspaceId: WorkspaceId;
+}
+
+const NewSessionPane = ({ hostKey, workspaceId }: PaneAt) => {
+  const { selectSession, closeNewSession } = useShellActions();
+
+  return (
+    <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>
+      <slots.NewSession
+        hostKey={hostKey}
+        workspaceId={workspaceId}
+        onStarted={(id: SessionId) => selectSession({ hostKey, sessionId: id })}
+        onCancel={closeNewSession}
+      />
+    </WorkspacePane>
+  );
+};
+
+const NewSchedulePane = ({ hostKey, workspaceId }: PaneAt) => {
+  const { closeNewSession } = useShellActions();
+
+  return (
+    <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>
+      {/* Schedules are Desktop App only (ENG-1705); a stale route says so. */}
+      {hasClientCapability("localHostRpcs") ? (
+        <slots.NewSchedule hostKey={hostKey} workspaceId={workspaceId} onCancel={closeNewSession} />
+      ) : (
+        <div className="grid min-h-0 flex-1 place-items-center">
+          <InDesktopApp surface="Schedules" />
+        </div>
+      )}
+    </WorkspacePane>
+  );
+};
+
+const SessionColumns = ({
+  hostKey,
+  workspaceId,
+  sessionId,
+}: PaneAt & { readonly sessionId: SessionId }) => {
+  const lane = useRef<HTMLDivElement>(null);
 
   return (
     <div ref={lane} className="flex min-w-0 flex-1 gap-2">

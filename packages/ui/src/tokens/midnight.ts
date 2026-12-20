@@ -30,6 +30,7 @@ export const midnight = {
   failed: "#f0645a",
   needsYouText: "#f2c84b",
   failedText: "#f37b72",
+  dangerWash: "#f0645a0f",
   shell: "#fd5db1",
   shellText: "#fd5db1",
   severityCritical: "#e5484d",

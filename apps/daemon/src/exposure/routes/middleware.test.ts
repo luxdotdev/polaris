@@ -292,3 +292,31 @@ test.each([
 ])("%s is the one active middleware", (_, files) => {
   expect(scanFiles(files, "/team")).toBe("required");
 });
+
+test.each([
+  ["basePath", "export default { basePath: '/docs' };"],
+  ["i18n", "module.exports = { i18n: { locales: ['en', 'fr'], defaultLocale: 'en' } };"],
+])("a next.config with %s leaves every route unclear, never public or required", (_, config) => {
+  const found = middlewareOf(napi, ".", [
+    { path: "middleware.ts", text: protecting("/team/:path*") },
+    { path: "next.config.mjs", text: config },
+    { path: "app/page.tsx", text: "export default function Page() {}" },
+  ]);
+
+  expect(
+    ["/team/[id]", "/blog/[slug]"].map((route) =>
+      found === undefined ? "public" : (middlewareGuard(found, route)?.signIn ?? "public")
+    )
+  ).toEqual(["unclear", "unclear"]);
+});
+
+test.each([
+  ["an unknown key", `{ source: "/team/:path*", basePath: false }`],
+  ["locale", `{ source: "/team/:path*", locale: false }`],
+])("a matcher object with %s is at most unclear", (_, entry) => {
+  const middleware = `${CLERK}
+export default clerkMiddleware(async (auth) => { await auth.protect(); });
+export const config = { matcher: [${entry}] };`;
+
+  expect(signIns(middleware, ["/team/[id]"])).toEqual(["unclear"]);
+});

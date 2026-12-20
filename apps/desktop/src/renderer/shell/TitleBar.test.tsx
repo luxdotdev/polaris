@@ -8,12 +8,17 @@ import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
+import { Stage, stageOf } from "../routes/stage.ts";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
 import { applyPreset, DEFAULT_VIEWS } from "../../shared/views.ts";
 import { saveViews } from "../features/settings/index.ts";
+import { standInBridge } from "../features/bridge.ts";
+import { actAs, CLIENTS } from "../test/client.testing.ts";
 import { TitleBar } from "./TitleBar.tsx";
 import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
+import { closeFeedback } from "../feedback/index.ts";
 
 afterEach(cleanup);
 
@@ -172,6 +177,38 @@ describe("views (Settings → Views)", () => {
     expect(navigation.store.getState().mode).toBe("vulnerabilities");
   });
 
+  describe.each(CLIENTS)("in the %s, All-in", (client) => {
+    afterEach(() => standInBridge(null));
+
+    test("shows only the views this Client offers, and their commands open nothing else", () => {
+      const web = client === "Web App";
+
+      actAs(client);
+      const { navigation, commands } = onHost(["traces"]);
+
+      act(() => void saveViews(applyPreset("all-in")));
+      expect(tabs().map((tab) => tab.textContent)).toEqual(
+        web
+          ? ["Orchestrate", "Review"]
+          : [
+              "Orchestrate",
+              "Review",
+              "Edit",
+              "Data",
+              "Traces",
+              "Requests",
+              "Vulnerabilities",
+              "Exposure",
+            ]
+      );
+
+      for (const view of ["data", "traces", "requests", "vulnerabilities", "exposure"] as const) {
+        act(() => void commands.run(`view.${view}`));
+        expect(navigation.store.getState().mode).toBe(web ? "orchestrate" : view);
+      }
+    });
+  });
+
   test("the palette still opens a hidden view, dashed at the end until the user leaves it", () => {
     const { navigation, commands } = mount();
 
@@ -187,4 +224,68 @@ describe("views (Settings → Views)", () => {
 
     expect(tabs().map((tab) => tab.textContent)).toEqual(["Orchestrate", "Edit"]);
   });
+});
+
+describe("Send feedback", () => {
+  const controls = () =>
+    page()
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim())
+      .filter(
+        (name) => name !== undefined && /Go anywhere|Jump|Send feedback|New session/.test(name)
+      );
+
+  test.each(["orchestrate", "review", "edit"] as const)(
+    "in %s it sits after Go anywhere and before New session, if shown",
+    (mode) => {
+      const { navigation } = mount();
+
+      act(() => navigation.actions.setMode(mode));
+      const names = controls();
+      const at = names.indexOf("Send feedback");
+
+      expect(at).toBeGreaterThan(0);
+      expect(names.slice(at + 1)).toEqual(mode === "review" ? [] : ["New session"]);
+    }
+  );
+
+  test("⌥⌘/ opens the dialog", () => {
+    const { commands } = mount();
+
+    act(() => {
+      commands.handleKey({
+        code: "Slash",
+        metaKey: true,
+        ctrlKey: false,
+        altKey: true,
+        shiftKey: false,
+        typing: false,
+      });
+    });
+
+    expect(
+      page().getByRole("button", { name: "Send feedback" }).getAttribute("aria-expanded")
+    ).toBe("true");
+    act(() => closeFeedback());
+  });
+});
+
+test("New session shows exactly when Review isn't the stage, Settings over Review included (LA-M2)", () => {
+  const { navigation } = mount({
+    hosts: [hostView("local")],
+    hostModels: { local: hostModel(workspaces("local", 1)) },
+  });
+
+  forEveryCombination(
+    {
+      mode: ["orchestrate", "review", "edit"],
+      settings: [null, { section: "hosts", adding: false }],
+    } as const,
+    (choice) => {
+      act(() => navigation.store.setState(choice));
+      const review = Stage.$is("Review")(stageOf(navigation.current()));
+
+      expect(page().queryByRole("button", { name: "New session" }) === null).toBe(review);
+    }
+  );
 });

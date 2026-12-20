@@ -3,6 +3,7 @@
  * no traces yet with "Set up tracing", the endpoint and the fixed-exporter card, the receiver
  * unavailable, the app exporting on its own, reading, the Host away, and a failed read.
  */
+import type { DetectedTraceExporter } from "@polaris/protocol";
 import { Button, EmptyState, PixelAlertIcon, PlugIcon } from "@polaris/ui";
 import { Match } from "effect";
 import type { ReactNode } from "react";
@@ -10,16 +11,22 @@ import { endpointLine, FIXED_EXPORTER_CHANGE, type SetupState } from "../../mode
 import { FixedExporterCard } from "./FixedExporterCard.tsx";
 import { Column, Copyable, Lead, Section } from "./parts.tsx";
 import { SetUpWithAgent } from "./SetUpWithAgent.tsx";
-import type { SetupPlaceView } from "./useSetupPlace.ts";
+import { FixedSlot, type SetupPlaceView } from "./useSetupPlace.ts";
 
-const Fixed = ({ place }: { readonly place: SetupPlaceView }) => (
+const Fixed = ({
+  place,
+  exporters,
+}: {
+  readonly place: SetupPlaceView;
+  readonly exporters: ReadonlyArray<DetectedTraceExporter>;
+}) => (
   <FixedExporterCard
     hostKey={place.hostKey}
     workspaceId={place.workspaceId}
     workspaceName={place.workspaceName}
     session={place.session}
     placement={place.placement}
-    exporters={place.fixed}
+    exporters={exporters}
     forwardingTo={place.forwardingTo}
     onSettings={place.openSettings ?? (() => undefined)}
     onDismiss={place.dismiss}
@@ -52,17 +59,19 @@ const Empty = ({
         <Copyable text={endpointLine(endpoint)} label="Copy" />
       </Section>
     )}
-    {place.fixed.length > 0 ? (
-      <Fixed place={place} />
-    ) : (
-      <Section title="An exporter with its URL fixed in code">
-        <p className="text-caption text-text-subtle">
-          The environment can’t redirect it. Change its URL to read Polaris’s endpoint, keeping the
-          current one as the fallback:
-        </p>
-        <Copyable text={FIXED_EXPORTER_CHANGE} label="Copy" />
-      </Section>
-    )}
+    {FixedSlot.$match(place.fixed, {
+      Detecting: () => null,
+      Card: ({ exporters }) => <Fixed place={place} exporters={exporters} />,
+      Generic: () => (
+        <Section title="An exporter with its URL fixed in code">
+          <p className="text-caption text-text-subtle">
+            The environment can’t redirect it. Change its URL to read Polaris’s endpoint, keeping
+            the current one as the fallback:
+          </p>
+          <Copyable text={FIXED_EXPORTER_CHANGE} label="Copy" />
+        </Section>
+      ),
+    })}
   </Column>
 );
 

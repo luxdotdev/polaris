@@ -8,9 +8,26 @@ import { Schema } from "effect";
 import { CommandAnnotation, defineCommands } from "./commandAnnotations.ts";
 import * as CommandBindings from "./commandBindings.ts";
 
-import { FileContent, FileEntry, FileError, EditorFileRpcs } from "./files.ts";
+import {
+  FilesArchive,
+  FileContent,
+  FileEntry,
+  FileError,
+  Grep,
+  SearchPaths,
+  EditorFileRpcs,
+} from "./files.ts";
 
-export { FileContent, FileEntry, FileError, FileKind } from "./files.ts";
+export {
+  ArchiveChunk,
+  FilesArchive,
+  FileContent,
+  FileEntry,
+  FileError,
+  FileKind,
+  Grep,
+  SearchPaths,
+} from "./files.ts";
 
 import { ResourceRpcs } from "./resources.ts";
 import { LanguageRpcs } from "./languages/rpc.ts";
@@ -42,6 +59,7 @@ import { InspectionRpcs } from "./inspection.ts";
 import { DeveloperModeRpcs } from "./developerMode.ts";
 import { SharedMemoryRpcs } from "./sharedMemoryRpcs.ts";
 import { TelemetryRpcs } from "./telemetryRpcs.ts";
+import { Schedule, ScheduleRpcs } from "./schedules.ts";
 import { SelfTraceRpcs } from "./selfTraces.ts";
 import { ContinuityRpcs } from "./continuity.ts";
 import { ClientSettingsRpcs } from "./clientSettings.ts";
@@ -83,6 +101,7 @@ import { SessionTerminalCommand } from "./sessionTerminal.ts";
 import { Comment } from "./comments.ts";
 import { QueuedTurn } from "./queuedTurns.ts";
 import { RemoteAgentRouteRpcs } from "./remoteAgents.ts";
+import { WebAppAccessRpcs } from "./webAppAccess.ts";
 import { ShareRpcs } from "./shares.ts";
 import { LinkedDeviceRpcs } from "./linkedDevices.ts";
 import { VoiceRpcs } from "./voice.ts";
@@ -195,6 +214,8 @@ export const HostStreamItem = Schema.TaggedUnion({
     constellations: Schema.optionalKey(Schema.Array(ConstellationSummary)),
     resources: Schema.optionalKey(Schema.Array(HostResource)),
     resourceLeases: Schema.optionalKey(Schema.Array(ResourceLease)),
+    /** Every Schedule on the Host (ADR 0145), for Clients that announced `schedules`. */
+    schedules: Schema.optionalKey(Schema.Array(Schedule)),
   },
   Event: {
     envelope: EventEnvelope,
@@ -409,31 +430,6 @@ export const ReadFile = Rpc.make("files.read", {
     mimeType: Schema.String,
     content: FileContent,
   }),
-  error: FileError,
-});
-
-export const SearchPaths = Rpc.make("files.searchPaths", {
-  payload: { root: Schema.String, query: Schema.String, limit: Schema.Int },
-  success: Schema.Array(Schema.Struct({ path: Schema.String, score: Schema.Number })),
-  error: FileError,
-});
-
-export const Grep = Rpc.make("files.grep", {
-  payload: {
-    root: Schema.String,
-    pattern: Schema.String,
-    regex: Schema.Boolean,
-    caseSensitive: Schema.Boolean,
-    limit: Schema.Int,
-  },
-  success: Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      line: Schema.Int,
-      column: Schema.Int,
-      text: Schema.String,
-    })
-  ),
   error: FileError,
 });
 
@@ -750,6 +746,7 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   ListDir,
   Stat,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Grep,
   WatchFiles,
@@ -792,7 +789,9 @@ export const DaemonRpcDefinitions = RpcGroup.make(
     ExposureRpcs,
     VulnerabilityRpcs,
     SharedMemoryRpcs,
-    TelemetryRpcs
+    TelemetryRpcs,
+    ScheduleRpcs,
+    WebAppAccessRpcs
   );
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is

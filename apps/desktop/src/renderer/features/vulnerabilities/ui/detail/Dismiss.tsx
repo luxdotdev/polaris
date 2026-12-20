@@ -1,7 +1,7 @@
 /**
- * Dismissing is the user's alone (Paper V2; CONTEXT.md, Open/Fixed/Dismissed): the menu asks why
+ * The user or a constellation's lead dismisses; only the user reopens (ADR 0146). The menu asks why
  * with GitHub's four reasons and wants a note with Mitigated. An agent's proposal is a neutral
- * card the user accepts or answers with another reason; nothing dismisses without a click here.
+ * card the user accepts or answers with another reason; a lead's dismissal carries its stamp.
  */
 import {
   DISMISSAL_REASON_LABELS,
@@ -10,6 +10,7 @@ import {
   type SessionId,
   type Sweep,
   type Vulnerability,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import {
   Button,
@@ -22,8 +23,11 @@ import {
 } from "@polaris/ui";
 import { useState } from "react";
 import { useApp } from "../../../../shell/hooks.ts";
-import { sweepLabel } from "../../model/copy.ts";
-import { Age, Hue } from "../bits.tsx";
+import type { ControlView } from "../../model/changes.ts";
+import { constellationNameIn } from "../../model/books.ts";
+import { dismisserOf, sweepLabel } from "../../model/copy.ts";
+import { useListing } from "../../model/store.ts";
+import { Age, Hue, Runner } from "../bits.tsx";
 
 const REASONS: ReadonlyArray<{ readonly value: DismissalReason; readonly hint: string }> = [
   { value: "false-positive", hint: "The code doesn’t do what the sweep says." },
@@ -35,7 +39,7 @@ const REASONS: ReadonlyArray<{ readonly value: DismissalReason; readonly hint: s
 /** Mitigated needs the note that says what stops it. */
 export const needsNote = (reason: DismissalReason) => reason === "mitigated";
 
-/** "S3", the proposing session's title, or "An agent". */
+/** "S3", the proposing session's title, or "An agent" ("an agent" mid-sentence). */
 export const useProposer = (
   hostKey: string,
   sessionId: SessionId | null,
@@ -47,10 +51,13 @@ export const useProposer = (
 
   const sweep = sessionId === null ? undefined : sweeps.find((s) => s.sessionId === sessionId);
 
-  return { name: sweep === undefined ? (title ?? "An agent") : sweepLabel(sweep.id), sweep };
+  const name = sweep === undefined ? title : sweepLabel(sweep.id);
+
+  // `inSentence` is for the middle of a sentence, where "an agent" stays lowercase.
+  return { name: name ?? "An agent", inSentence: name ?? "an agent", sweep };
 };
 
-export type Dismiss = (reason: DismissalReason, note: string | null) => Promise<string | null>;
+export type Dismiss = (reason: DismissalReason, note: string | null) => Promise<boolean>;
 
 const ReasonOption = ({
   reason,
@@ -99,36 +106,47 @@ export const DismissMenu = ({
   onOpenChange,
   proposal,
   proposer,
+  control,
+  error,
   onDismiss,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly proposal: DismissalProposal | null;
   readonly proposer: string | null;
+  readonly control: ControlView;
+  readonly error: string | null;
   readonly onDismiss: Dismiss;
 }) => {
   const [reason, setReason] = useState<DismissalReason | null>(null);
   const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const missingNote = reason !== null && needsNote(reason) && note.trim() === "";
+  const pending = control === "pending";
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setReason(null);
+      setNote("");
+    }
+
+    onOpenChange(next);
+  };
 
   const submit = async () => {
-    if (reason === null || missingNote) return;
-    setBusy(true);
-    const failed = await onDismiss(reason, note.trim() === "" ? null : note.trim());
+    if (reason === null || missingNote || control !== "ready") return;
+    const ok = await onDismiss(reason, note.trim() === "" ? null : note.trim());
 
-    setBusy(false);
-    setError(failed);
-
-    if (failed === null) onOpenChange(false);
+    if (ok) handleOpenChange(false);
   };
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button data-testid="vulnerability-dismiss">
-          Dismiss
+        <Button
+          data-testid="vulnerability-dismiss"
+          disabled={control === "unavailable" || (pending && !open)}
+        >
+          {pending && !open ? "Dismissing…" : "Dismiss"}
           <ChevronDownIcon size={12} />
         </Button>
       </PopoverTrigger>
@@ -173,16 +191,20 @@ export const DismissMenu = ({
           </p>
         )}
         <div className="flex justify-end gap-2 px-2.5 pt-2.5 pb-1.5">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button
             variant="primary"
             data-testid="vulnerability-dismiss-confirm"
-            disabled={reason === null || missingNote || busy}
+            disabled={reason === null || missingNote || control !== "ready"}
             onClick={() => void submit()}
           >
-            {reason === null ? "Dismiss" : `Dismiss as ${DISMISSAL_REASON_LABELS[reason]}`}
+            {pending
+              ? "Dismissing…"
+              : reason === null
+                ? "Dismiss"
+                : `Dismiss as ${DISMISSAL_REASON_LABELS[reason]}`}
           </Button>
         </div>
       </PopoverContent>
@@ -195,12 +217,14 @@ export const ProposalCard = ({
   hostKey,
   proposal,
   sweeps,
+  control,
   onAccept,
   onAnotherReason,
 }: {
   readonly hostKey: string;
   readonly proposal: DismissalProposal;
   readonly sweeps: ReadonlyArray<Sweep>;
+  readonly control: ControlView;
   readonly onAccept: () => void;
   readonly onAnotherReason: () => void;
 }) => {
@@ -228,11 +252,12 @@ export const ProposalCard = ({
           variant="primary"
           size="sm"
           data-testid="vulnerability-proposal-accept"
+          disabled={control !== "ready"}
           onClick={onAccept}
         >
-          Dismiss as {label}
+          {control === "pending" ? "Dismissing…" : `Dismiss as ${label}`}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onAnotherReason}>
+        <Button variant="ghost" size="sm" disabled={control !== "ready"} onClick={onAnotherReason}>
           Another reason
         </Button>
       </div>
@@ -240,35 +265,102 @@ export const ProposalCard = ({
   );
 };
 
-/** A Dismissed record: why, and Reopen. */
-export const DismissedNote = ({
+/** The Lead's Constellation by name: from the book listing, else the Host's Constellations. */
+const useLeadsConstellation = (
+  hostKey: string,
+  workspaceId: WorkspaceId,
+  constellationId: string
+) => {
+  const listed = constellationNameIn(useListing({ hostKey, workspaceId }), constellationId);
+
+  const known = useApp(
+    (s) =>
+      s.constellations[hostKey]?.listed.get(constellationId)?.name ??
+      s.constellations[hostKey]?.byId.get(constellationId)?.constellation.name ??
+      null
+  );
+
+  return listed ?? known;
+};
+
+/** Who dismissed: "The lead of Harden sign-in", or "A constellation’s lead" when unnamed. */
+export const leadSubject = (constellation: string | null) =>
+  constellation === null ? "A constellation’s lead" : `The lead of ${constellation}`;
+
+/** A Lead's own dismissal (ADR 0146): its runner, its Constellation, whose proposal it acted on. */
+const LeadStamp = ({
+  hostKey,
   v,
+  sweeps,
+}: {
+  readonly hostKey: string;
+  readonly v: Vulnerability;
+  readonly sweeps: ReadonlyArray<Sweep>;
+}) => {
+  const lead = v.dismissal?.lead ?? null;
+
+  const proposer = useProposer(hostKey, lead?.proposedBy ?? null, sweeps).inSentence;
+
+  const constellation = useLeadsConstellation(
+    hostKey,
+    v.workspaceId,
+    lead?.lead.constellationId ?? ""
+  );
+
+  if (lead === null) return null;
+  const subject = leadSubject(constellation);
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="vulnerability-lead-dismissal">
+      <Runner harness={lead.lead.harness} model={lead.lead.model} />
+      <p className="text-caption text-text-subtle">
+        {lead.proposedBy === null
+          ? `${subject} dismissed it on its own.`
+          : `${subject} dismissed it on ${proposer}’s proposal.`}{" "}
+        Reopen it and only you can dismiss it again.
+      </p>
+    </div>
+  );
+};
+
+/** A Dismissed record: why, by whom, and Reopen. */
+export const DismissedNote = ({
+  hostKey,
+  v,
+  sweeps,
+  control,
   onReopen,
 }: {
+  readonly hostKey: string;
   readonly v: Vulnerability;
+  readonly sweeps: ReadonlyArray<Sweep>;
+  readonly control: ControlView;
   readonly onReopen: () => void;
 }) =>
   v.dismissal === null ? null : (
     <section
       aria-label="Dismissed"
+      data-testid="vulnerability-dismissed"
       className="rounded-card border-hairline bg-surface-sunken flex flex-col gap-1.5 border px-3.5 py-3"
     >
       <div className="flex items-center gap-2">
         <p className="text-body text-text-strong min-w-0 flex-1">
-          Dismissed as {DISMISSAL_REASON_LABELS[v.dismissal.reason]} by you
+          Dismissed as {DISMISSAL_REASON_LABELS[v.dismissal.reason]} {dismisserOf(v.dismissal)}
         </p>
         <Age at={v.dismissal.at} />
       </div>
       {v.dismissal.note === null ? null : (
         <p className="text-caption text-text-subtle">{v.dismissal.note}</p>
       )}
+      <LeadStamp hostKey={hostKey} v={v} sweeps={sweeps} />
       <Button
         size="sm"
         className="self-start"
         data-testid="vulnerability-reopen"
+        disabled={control !== "ready"}
         onClick={onReopen}
       >
-        Reopen
+        {control === "pending" ? "Reopening…" : "Reopen"}
       </Button>
     </section>
   );

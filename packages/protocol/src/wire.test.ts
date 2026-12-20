@@ -29,6 +29,10 @@ const makePair = (writeDelayMs = 0) =>
 
 const bytes = (n: number, seed = 0) => Uint8Array.from({ length: n }, (_, i) => (i + seed) % 251);
 
+/** Polls `check` every 10 ms until it holds; the test's own timeout bounds the wait. */
+const until = (check: () => boolean): Effect.Effect<void> =>
+  Effect.suspend(() => (check() ? Effect.void : Effect.andThen(Effect.sleep(10), until(check))));
+
 const run = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
 
@@ -410,6 +414,45 @@ describe("wire", () => {
     expect(result.claimed.incomingBlobs).toBe(1);
     expect(result.swept.incomingBlobs).toBe(0);
     expect(result.swept.bufferedBlobBytes).toBe(0);
+  });
+
+  test("a long-lived stream claim never run is swept while its sender still sends, and fails closed", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { a, b } = yield* makePair();
+        const wa = yield* makeWire(a, () => Effect.void);
+
+        const wb = yield* makeWire(b, () => Effect.void, {
+          blobIdleTimeoutMs: 200,
+          unclaimedBlobTtlMs: 150,
+        });
+
+        // The sender sends once and never ends: the entry stays receiving the whole time.
+        const id = yield* wa.offerBlob(Stream.make(bytes(128)).pipe(Stream.concat(Stream.never)));
+        yield* until(() => wb.stats().bufferedBlobBytes === 128);
+
+        const dropped = wb.takeBlobStream(id, { longLived: true });
+
+        const held = ({ incomingBlobs, bufferedBlobBytes }: ReturnType<typeof wb.stats>) => ({
+          incomingBlobs,
+          bufferedBlobBytes,
+        });
+
+        const claimed = held(wb.stats());
+        const claimedAt = Date.now();
+        yield* until(() => wb.stats().incomingBlobs === 0);
+        const waited = Date.now() - claimedAt;
+        const swept = held(wb.stats());
+        const late = yield* Effect.flip(Stream.runDrain(dropped));
+
+        return { claimed, swept, waited, late: late.reason };
+      })
+    );
+
+    expect(result.claimed).toEqual({ incomingBlobs: 1, bufferedBlobBytes: 128 });
+    expect(result.swept).toEqual({ incomingBlobs: 0, bufferedBlobBytes: 0 });
+    expect(result.waited, "swept-only-after-the-ttl").toBeGreaterThanOrEqual(100);
+    expect(result.late).toBe("closed");
   });
 
   test("the receive window counts bytes pulled but not yet consumed by a stalled consumer", async () => {

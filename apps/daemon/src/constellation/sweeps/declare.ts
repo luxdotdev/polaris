@@ -1,5 +1,6 @@
 /** Paired Sweeps at Plan (ENG-1088): the worker Tasks a review Task stands for, and their rules. */
 import {
+  compareModels,
   type HarnessKind,
   HarnessSelection,
   type ModelId,
@@ -9,7 +10,8 @@ import {
   TaskSweep,
   type SweepPair,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
+import { daybreakFinding, normalizedPick, pairLabel, sameSelection } from "../daybreak.ts";
 import type { GraphDecision } from "../decision.ts";
 
 /** More pairs than this is a mistake, not a comparison: each one holds a worker slot. */
@@ -23,17 +25,19 @@ export const pairedOf = (task: Pick<Task, "sweep"> | undefined): Paired | null =
   Predicate.isTagged(task?.sweep, "Paired") ? task.sweep : null;
 
 export const pairOf = (task: Pick<Task, "sweep"> | undefined): Pair | null =>
-  Predicate.isTagged(task?.sweep, "Pair") ? task.sweep : null;
+  Predicate.isTagged(task?.sweep, "Pair") ? normalizedPick(task.sweep) : null;
 
 /** A pair as a selection: its Harness and Model, and its effort when it names one. */
 export const selectionOf = (pair: {
   readonly harness: HarnessKind;
   readonly model: ModelId;
+  readonly daybreak?: boolean;
   readonly effort?: ReasoningEffort | null | undefined;
-}): HarnessSelection =>
-  pair.effort == null
-    ? new HarnessSelection({ harness: pair.harness, model: pair.model })
-    : new HarnessSelection({ harness: pair.harness, model: pair.model, effort: pair.effort });
+}): HarnessSelection => {
+  const fields = Struct.pick(pair, ["harness", "model", "daybreak"]);
+
+  return new HarnessSelection(pair.effort == null ? fields : { ...fields, effort: pair.effort });
+};
 
 /** The pairs were given different parts of the scope. */
 export const partitioned = (sweep: Paired) =>
@@ -61,7 +65,7 @@ export const pairTasks = (review: Task): ReadonlyArray<Task> => {
     (pair, index) =>
       new Task({
         id: TaskId.make(`${review.id}-${index + 1}`),
-        title: `${review.title} · ${pair.harness} ${pair.model}`,
+        title: `${review.title} · ${pairLabel(pair)}`,
         kind: "task",
         deps: [],
         area: review.area,
@@ -76,6 +80,7 @@ export const pairTasks = (review: Task): ReadonlyArray<Task> => {
           scope: pair.scope ?? sweep.scope,
           harness: pair.harness,
           model: pair.model,
+          ...Struct.pick(pair, ["daybreak"]),
           effort: pair.effort ?? null,
         }),
         revision: 0,
@@ -97,6 +102,31 @@ export const validateSweepAdd = (d: GraphDecision, task: Pick<Task, "id" | "swee
 };
 
 const validatePaired = (d: GraphDecision, task: Task, sweep: Paired) => {
+  const seen: SweepPair[] = [];
+
+  for (const raw of sweep.pairs) {
+    const pair = normalizedPick(raw);
+    const problem = daybreakFinding(pair);
+
+    if (problem !== null) d.reject(problem.code, problem.message, problem.fix);
+
+    const conflict = seen.find(
+      (other) =>
+        other.harness === pair.harness && compareModels(other.model, pair.model) !== "distinct"
+    );
+
+    if (conflict !== undefined) {
+      d.reject(
+        "E-SWEEP-PAIRS",
+        `${task.id} needs distinct Models on ${pair.harness}: ${conflict.model} and ${pair.model} cannot be distinguished.`,
+        "Declare the review with different Harnesses or distinct versioned Models. Daybreak alone doesn't distinguish them."
+      );
+      break;
+    }
+
+    seen.push(pair);
+  }
+
   if (task.kind === "gate")
     d.reject(
       "E-SWEEP-GATE",
@@ -122,13 +152,13 @@ const validatePair = (
     task.kind === "task" &&
     task.parent === pair.of &&
     pairedOf(tasks.get(pair.of)) !== null &&
-    task.suggested?.harness === pair.harness &&
-    task.suggested.model === pair.model;
+    task.suggested !== null &&
+    sameSelection(task.suggested, pair);
 
   if (!fixed)
     d.reject(
       "E-SWEEP-PAIR",
-      `${task.id} is a paired Sweeps worker of ${pair.of}: its parent, Harness and Model are fixed`,
+      `${task.id} is a paired Sweeps worker of ${pair.of}: its parent, Harness, Model and Daybreak choice are fixed`,
       `Leave them as they are, or cancel ${pair.of} and declare the review Task again.`
     );
 };
@@ -165,7 +195,21 @@ const validateIndependent = (
     );
 };
 
+/** Check each selected review once, including direct and automatic worker Dispatch. */
+export const validateSweepDispatch = (d: GraphDecision, ids: readonly TaskId[]) => {
+  const byId = new Map(d.record.graph.tasks.map((task) => [task.id, task]));
+  const reviews = new Set(ids.map((id) => pairOf(byId.get(id))?.of ?? id));
+
+  for (const id of reviews) {
+    const task = byId.get(id);
+    const paired = pairedOf(task);
+
+    if (task !== undefined && paired !== null) validatePaired(d, task, paired);
+  }
+};
+
 export const validateSweeps = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
+  const original = new Map(d.record.graph.tasks.map((task) => [task.id, task.revision]));
   const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks) {
@@ -174,7 +218,7 @@ export const validateSweeps = (d: GraphDecision, tasks: ReadonlyArray<Task>) => 
     const paired = pairedOf(task);
     const pair = pairOf(task);
 
-    if (paired !== null) validatePaired(d, task, paired);
+    if (paired !== null && original.get(task.id) !== task.revision) validatePaired(d, task, paired);
 
     if (pair !== null) validateIndependent(d, byId, task, pair);
 

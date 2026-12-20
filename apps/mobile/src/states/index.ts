@@ -12,8 +12,8 @@ export {
 export {
   BubbleFootnote,
   type BubbleState,
-  ReconnectingLine,
-  type ReconnectingLineProps,
+  AwayLine,
+  type AwayLineProps,
   useBubbleTreatment,
 } from "./thread.tsx";
 

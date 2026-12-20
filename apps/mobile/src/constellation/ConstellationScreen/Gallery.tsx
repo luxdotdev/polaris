@@ -1,6 +1,7 @@
 /**
  * A development screen: the constellation header over the real thread on a fake Host, as MX-W
- * (12 tasks), MX-X (38) or a worst case. `EXPO_PUBLIC_POLARIS_GALLERY=constellation` (`:moonlit`).
+ * (12 tasks), MX-X (38) or a worst case, and Offline, the Host reconnecting (MX-AV).
+ * `EXPO_PUBLIC_POLARIS_GALLERY=constellation` (`:moonlit`).
  */
 import type { DaemonClient } from "@polaris/client/rpc";
 import { ConstellationRejected, type ConstellationStats, Revision } from "@polaris/protocol";
@@ -130,10 +131,15 @@ export const ConstellationGallery = () => {
   const insets = useSafeAreaInsets();
   const [dataset, setDataset] = useState<Dataset>("header");
   const host = useGalleryHost();
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    host?.setLive(!offline);
+  }, [host, offline]);
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(THEME === "moonlit" ? "moonlit" : "midnight");
+    setTheme(THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
   }, []);
 
   const data = useMemo(() => {
@@ -165,6 +171,7 @@ export const ConstellationGallery = () => {
         {DATASETS.map(([id, label]) => (
           <Toggle key={id} label={label} on={dataset === id} onPress={() => setDataset(id)} />
         ))}
+        <Toggle label="Offline" on={offline} onPress={() => setOffline(!offline)} />
         <Toggle
           label={name}
           on={false}

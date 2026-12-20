@@ -1,3 +1,4 @@
+import { CheckoutView } from "../../model/checkoutView.ts";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,12 +60,14 @@ const blocked = (during: "fetch" | "update" | "remove", blocker: ReviewCheckoutB
 const input = (patch: Partial<ChipInput> = {}): ChipInput => ({
   checkout: checkout(),
   host: { label: "Linux VM", state: "connected", since: 0 },
+  canCheckOut: true,
   places: 2,
   firstConnected: "Mac Studio",
-  firstPlace: "Linux VM",
+  noCheckout: CheckoutView.WaitingForHost({ hostKey: "vm" }),
+  labelOf: (key) => (key === "vm" ? "Linux VM" : key),
   removed: null,
   now: 0,
-  command: null,
+  command: { kind: "none" },
   run: null,
   newCommits: null,
   fetchingCommits: null,
@@ -145,7 +148,9 @@ describe("chipView", () => {
       kind: "waiting",
       host: "Linux VM",
     });
-    expect(chipView(input({ checkout: null, places: 0 }))).toEqual({ kind: "none" });
+    expect(
+      chipView(input({ checkout: null, places: 0, noCheckout: CheckoutView.NoWorkspace() }))
+    ).toEqual({ kind: "none" });
   });
 
   test("new commits offer Update; nothing else does", () => {
@@ -298,6 +303,7 @@ describe("hosts", () => {
       workspaceName: (p) => names.get(p.workspaceId) ?? null,
       lastHostKey: "vm",
       currentHostKey: "vm",
+      canCheckOut: true,
     });
 
     expect(rows).toEqual([
@@ -375,14 +381,16 @@ describe("watch", () => {
   });
 });
 
+const FOUND = { kind: "found", command: "bun run dev" } as const;
+
 describe("Run", () => {
   test("ready offers Run when the checkout has something to run; running offers Stop", () => {
-    const ready = chipView(input({ command: "bun run dev" }));
+    const ready = chipView(input({ command: FOUND }));
 
     expect(chipAction(ready)).toEqual({ kind: "run", label: "Run" });
 
     const running = chipView(
-      input({ command: "bun run dev", run: { command: "bun run dev", startedAt: 0 }, now: 125_000 })
+      input({ command: FOUND, run: { command: "bun run dev", startedAt: 0 }, now: 125_000 })
     );
 
     expect(running).toEqual({
@@ -439,18 +447,29 @@ test("new commits read with their count, or as a force-push", () => {
 
 describe("Clone on…", () => {
   test("no Workspace has the repo: the chip offers Clone on…; a clone shows until matched", () => {
-    const none = chipView(input({ checkout: null, places: 0 }));
+    const none = chipView(
+      input({ checkout: null, places: 0, noCheckout: CheckoutView.NoWorkspace() })
+    );
 
     expect(chipAction(none)).toEqual({ kind: "clone", label: "Clone on…" });
 
     const clone = { host: "Linux VM", status: "cloning" as const, message: null };
 
-    expect(chipView(input({ checkout: null, places: 0, clone }))).toEqual({
+    expect(
+      chipView(input({ checkout: null, places: 0, noCheckout: CheckoutView.NoWorkspace(), clone }))
+    ).toEqual({
       kind: "cloning",
       host: "Linux VM",
     });
     expect(
-      chipView(input({ checkout: null, places: 0, clone: { ...clone, status: "added" } })).kind
+      chipView(
+        input({
+          checkout: null,
+          places: 0,
+          noCheckout: CheckoutView.NoWorkspace(),
+          clone: { ...clone, status: "added" },
+        })
+      ).kind
     ).toBe("cloning");
 
     const failed = chipView(

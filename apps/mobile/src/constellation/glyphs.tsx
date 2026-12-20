@@ -81,10 +81,12 @@ export interface GlyphProps {
   readonly tone: Tone;
   readonly harness: HarnessKind | null;
   readonly gate: boolean;
+  /** On a card there's no rail to break: the lane keeps the card's own ground. */
+  readonly onCard?: boolean;
 }
 
 /** A task's glyph in its 16px lane; the lane's ground breaks the rail line. */
-export const TaskGlyph = ({ tone, harness, gate }: GlyphProps) => {
+export const TaskGlyph = ({ tone, harness, gate, onCard = false }: GlyphProps) => {
   const styles = useStyles();
   const { colours } = useTheme();
 
@@ -118,19 +120,30 @@ export const TaskGlyph = ({ tone, harness, gate }: GlyphProps) => {
     return glyphs[tone];
   })();
 
-  return <View style={styles.lane}>{glyph}</View>;
+  return <View style={[styles.lane, onCard && styles.cardLane]}>{glyph}</View>;
 };
 
 /** A group's glyph: filled once every task in it is done, hollow while work remains. */
-export const GroupGlyph = ({ finished }: { readonly finished: boolean }) => {
+export const GroupGlyph = ({
+  finished,
+  needsYou = false,
+}: {
+  readonly finished: boolean;
+  /** The Tasks sheet's pinned Needs you group (Q36). */
+  readonly needsYou?: boolean;
+}) => {
   const styles = useStyles();
   const { colours } = useTheme();
 
-  return (
-    <View style={styles.groupLane}>
-      {finished ? <Dot colour={colours.accepted} /> : <Dot colour={colours.textFaint} hollow />}
-    </View>
+  const dot = needsYou ? (
+    <Dot colour={colours.needsYou} />
+  ) : finished ? (
+    <Dot colour={colours.accepted} />
+  ) : (
+    <Dot colour={colours.textFaint} hollow />
   );
+
+  return <View style={styles.groupLane}>{dot}</View>;
 };
 
 /** A gate's dependencies as small dots, then an arrow into the gate. */
@@ -169,6 +182,7 @@ const useStyles = themedStyles((colours) => ({
     justifyContent: "center",
     backgroundColor: colours.ground,
   },
+  cardLane: { backgroundColor: "transparent" },
   groupLane: {
     width: 16,
     height: 16,

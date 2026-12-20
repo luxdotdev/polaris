@@ -22,7 +22,15 @@ import { readLanguageConfiguration } from "./configuration.ts";
 import { pruneLanguageGroups, admitLanguageGroup, contextIdOf } from "./groups.ts";
 import { EditorLanguageObservations } from "./observations.ts";
 import { EditorLanguageSession } from "./sessions.ts";
-import { languagePatch, languageStore } from "./state.ts";
+import {
+  LanguagePanelState,
+  LanguageTooling,
+  languageNotice,
+  languageStore,
+  panelEdited,
+  setLanguage,
+  setTooling,
+} from "./state.ts";
 import type { CodeActions } from "./payloads.ts";
 import type { LanguageProvider } from "./types.ts";
 import type {
@@ -191,12 +199,10 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
         [key]: {
           language: entry.language,
           manual: entry.manual,
-          status: "unavailable",
-          fact: "Language tooling is unavailable on this host.",
-          providers: [],
-          panel: null,
-          rows: [],
-          busy: false,
+          tooling: LanguageTooling.NoTooling({
+            fact: "Language tooling is unavailable on this host.",
+          }),
+          panel: LanguagePanelState.Closed(),
         },
       },
     }));
@@ -213,15 +219,12 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
                   {
                     propose: (proposal) => {
                       if (completionProposal === null)
-                        languagePatch(key, {
-                          panel: "Completion",
-                          rows: [
-                            {
-                              label: "This completion requires an edit proposal.",
-                              detail: "The edit coordinator is unavailable.",
-                            },
-                          ],
-                        });
+                        languageNotice(key, "Completion", [
+                          {
+                            label: "This completion requires an edit proposal.",
+                            detail: "The edit coordinator is unavailable.",
+                          },
+                        ]);
                       else completionProposal(proposal);
                     },
                   },
@@ -246,7 +249,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
       edited: () => {
         features.invalidate();
         entry.diagnostics.clear();
-        languagePatch(key, { rows: [], busy: false });
+        panelEdited(key);
 
         for (const group of entry.groups) group.edited(uri);
       },
@@ -343,23 +346,12 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
       this.localConfiguration(entry, environment.document, stamp);
       Status.statusLocal(key);
 
-      languagePatch(key, {
-        status: "unavailable",
-        fact: noToolingFact(environment.host),
-        providers: [],
-        rows: [],
-        busy: false,
-      });
+      setTooling(key, LanguageTooling.NoTooling({ fact: noToolingFact(environment.host) }));
 
       return;
     }
 
-    languagePatch(key, {
-      status: "loading",
-      fact: "Checking language tooling on this host…",
-      rows: [],
-      busy: false,
-    });
+    setTooling(key, LanguageTooling.Checking());
     Status.statusChecking(key, environment.document.checkout);
     const { identity, document } = environment;
 
@@ -369,14 +361,10 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
         if (entry.disposed || signal.aborted || stamp !== entry.stamp) return;
         const reason = languageErrorOf(error)?.reason;
         Status.statusFailed(key, { reason: reason ?? "unknown", message: error.message });
-        languagePatch(key, {
-          status: "unavailable",
-          fact:
-            reason === "awaiting-trust"
-              ? "Language tooling needs trust. Open Settings → Languages and select this checkout."
-              : "Language tooling is unavailable. Check Settings → Languages for this host.",
-          providers: [],
-        });
+        setTooling(
+          key,
+          reason === "awaiting-trust" ? LanguageTooling.NeedsTrust() : LanguageTooling.Failed()
+        );
 
         if (reportFailure) throw error;
       });
@@ -404,7 +392,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
         if (entry.disposed || stamp !== entry.stamp) return;
         entry.language = configuration.language;
         void applyBufferLanguage(key, entry.language);
-        languagePatch(key, { language: entry.language, manual: entry.manual });
+        setLanguage(key, entry.language, entry.manual);
       })
       .catch(() => undefined);
   }
@@ -583,27 +571,30 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
             ])
           );
 
-          if (signature !== entry.providerSignature) {
+          const swapped = signature !== entry.providerSignature;
+
+          if (swapped) {
             entry.features.invalidate();
             entry.diagnostics.clear();
             entry.pull.schedule();
-            const key = fileKey(file.hostKey, file.path);
-            // An open panel waits for the replacement provider rather than reading "No results".
-            languagePatch(key, {
-              rows: [],
-              busy: providers.length === 0 && languageStore.getState().files[key]?.panel != null,
-            });
           }
 
           entry.providerSignature = signature;
-          languagePatch(fileKey(file.hostKey, file.path), {
-            language: entry.language,
-            manual: entry.manual,
-            providers: providers.map((provider) => provider.context.providerId),
-            methods: [...new Set(providers.flatMap((provider) => provider.capabilities.methods))],
-            status: providers.length ? "ready" : "unavailable",
-            fact: providers.length ? "" : "Language tooling is unavailable or synchronizing.",
-          });
+          const key = fileKey(file.hostKey, file.path);
+          setLanguage(key, entry.language, entry.manual);
+          // A swap leaves an open query waiting; it asks again once the tooling is ready.
+          setTooling(
+            key,
+            providers.length === 0
+              ? LanguageTooling.Synchronizing()
+              : LanguageTooling.Ready({
+                  providers: providers.map((provider) => provider.context.providerId),
+                  methods: [
+                    ...new Set(providers.flatMap((provider) => provider.capabilities.methods)),
+                  ],
+                }),
+            !swapped
+          );
         },
       })
     );
@@ -692,7 +683,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
       void applyBufferLanguage(key, language);
     }
 
-    languagePatch(key, { language: entry.language, manual: language });
+    setLanguage(key, entry.language, language);
     void this.refreshEntry(entry, true);
   }
 
@@ -777,15 +768,7 @@ export class EditorLanguageCoordinator implements EditorLanguagePort {
   }
 
   private unavailableEdit(key: string, label = "The edit coordinator is unavailable.") {
-    languagePatch(key, {
-      panel: "Edit acceptance",
-      rows: [
-        {
-          label,
-          detail: "No edits were applied.",
-        },
-      ],
-    });
+    languageNotice(key, "Edit acceptance", [{ label, detail: "No edits were applied." }]);
   }
 
   refreshSettings(hostKey: string, workspaceId: string) {

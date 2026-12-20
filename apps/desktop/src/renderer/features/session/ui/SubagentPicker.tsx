@@ -31,7 +31,9 @@ interface Opened {
 export const useSubagentPicker = (
   uiKey: string,
   roster: SubagentRoster,
-  harness: Harness
+  harness: Harness,
+  /** Why the session's Host is away; null when connected. */
+  away: string | null
 ): SubagentPicker => {
   const [kept, setOpened] = useState<Opened | null>(null);
   const [closes, setCloses] = useState(0);
@@ -106,6 +108,7 @@ export const useSubagentPicker = (
           shown={navRows(rows, opened.nav.query)}
           at={previewId}
           harness={harness}
+          away={away}
           onKey={onKey}
           onPick={(id) => {
             previewSubagent(uiKey, null);
@@ -130,6 +133,7 @@ const SubagentList = ({
   shown,
   at,
   harness,
+  away,
   onKey,
   onPick,
   onLeave,
@@ -139,6 +143,7 @@ const SubagentList = ({
   readonly shown: ReadonlyArray<RosterRow>;
   readonly at: string | null;
   readonly harness: Harness;
+  readonly away: string | null;
   readonly onKey: (event: KeyboardEvent) => void;
   readonly onPick: (id: string) => void;
   readonly onLeave: () => void;
@@ -205,7 +210,7 @@ const SubagentList = ({
               <span className="text-caption text-text-faint tabular w-3 shrink-0 font-mono">
                 {n < 9 ? n + 1 : ""}
               </span>
-              <SubagentRowBody row={row} harness={harness} />
+              <SubagentRowBody row={row} harness={harness} away={away} />
             </div>
           ))}
           {shown.length === 0 ? (

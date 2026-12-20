@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { type AppState, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
@@ -33,7 +33,17 @@ describe("the tick", () => {
 
   afterEach(() => {
     for (const release of releases.splice(0)) release();
+    jest.useRealTimers();
     standInBridge(null);
+  });
+
+  test("a refused file watch does not restart either feed", () => {
+    jest.useFakeTimers();
+    releases.push(acquireWatch(app, "refused", "/repo", 1, true));
+    bridge.feeds("files.watch")[0]?.listener.end?.({ code: "NotGranted", message: "refused" });
+    jest.runOnlyPendingTimers();
+    expect(bridge.feeds("files.watch")).toHaveLength(1);
+    expect(bridge.feeds("git.watch")).toHaveLength(1);
   });
 
   test("a burst of git state changes (a git add in a terminal) bumps it once", async () => {

@@ -3,6 +3,7 @@
  * header with the Round stepper, the exit condition's chip and last reading, the stop and
  * earlier-Round lines, and the well and return line its rows draw.
  */
+import { hasClientCapability } from "../../bridge.ts";
 import {
   Button,
   cn,
@@ -10,11 +11,17 @@ import {
   DisclosureChevron,
   type Severity,
   SEVERITY_LABELS,
+  SeverityBadge,
   SeverityGlyph,
 } from "@polaris/ui";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import {
+  type EndConfirm,
+  type LeadDismissedList,
   type LoopAction,
+  LoopLines,
+  loopLinesOf,
+  stopOf,
   type LoopReadingView,
   type LoopView,
   type ParentRow,
@@ -33,7 +40,12 @@ export interface LoopHandlers {
   /** Shows Round `round` of the Loop `taskId` in its stepper. */
   readonly onRound: (taskId: string, round: number) => void;
   readonly onLoop: (taskId: string, action: LoopAction) => void;
+  /** The End confirm open on the rail, kept outside the row so scrolling doesn't drop it. */
+  readonly endConfirm: EndConfirm | null;
+  readonly onConfirmEnd: (confirm: EndConfirm | null) => void;
 }
+
+export type { EndConfirm };
 
 /** The loop glyph: an arc with its arrowhead, in `currentColor`. */
 export const LoopGlyph = ({ className }: { readonly className?: string }) => (
@@ -201,14 +213,14 @@ const ACTION_LABEL: Readonly<Record<LoopAction, string>> = {
 };
 
 const Actions = ({
-  view,
+  actions,
   onAction,
 }: {
-  readonly view: LoopView;
+  readonly actions: ReadonlyArray<LoopAction>;
   readonly onAction: (action: LoopAction) => void;
 }) => (
   <span className="flex shrink-0 items-center gap-1.5">
-    {view.actions.map((action) =>
+    {actions.map((action) =>
       action === "end" ? (
         <Button
           key={action}
@@ -280,6 +292,74 @@ const Line = ({ children }: { readonly children: ReactNode }) => (
   </div>
 );
 
+/** What the Lead dismissed to reach the count (ADR 0146), in the lane under the reading. */
+const LeadDismissed = ({ list }: { readonly list: LeadDismissedList }) => (
+  <div className="flex min-w-0 gap-3">
+    <LaneSpacer />
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5" data-testid="loop-lead-dismissed">
+      <span className="text-caption text-text-subtle">
+        Dismissed by the lead ·{" "}
+        <span className="tabular" data-testid="loop-lead-dismissed-count">
+          {list.entries.length + list.more}
+        </span>
+      </span>
+      {list.entries.map((e) => (
+        <span
+          key={e.id}
+          className="text-caption text-text-default flex min-w-0 items-center gap-1.5"
+        >
+          <SeverityBadge severity={e.severity} />
+          <span className="text-text-subtle shrink-0 font-mono">{e.id}</span>
+          <span className="shrink-0">{e.reason}</span>
+          <span className="text-text-subtle min-w-0 truncate" title={e.note}>
+            {e.note}
+          </span>
+          {e.reopened ? <span className="text-text-subtle shrink-0">· reopened by you</span> : null}
+        </span>
+      ))}
+      {list.more > 0 ? (
+        <span className="text-caption text-text-subtle">
+          and <span className="tabular">{list.more}</span> more · the full list is in
+          Vulnerabilities
+        </span>
+      ) : null}
+    </div>
+    <span className="w-6 shrink-0" />
+  </div>
+);
+
+const Aside = ({ text }: { readonly text: string | null }) =>
+  text === null ? null : (
+    <span className="text-caption text-text-subtle shrink-0 truncate">{text}</span>
+  );
+
+/** The line under the reading: why it stopped, or an earlier Round's span and the way back. */
+const Note = ({
+  note,
+  back,
+  round = 0,
+}: {
+  readonly note: string | null;
+  readonly back: (() => void) | null;
+  readonly round?: number;
+}) =>
+  note === null ? null : (
+    <Line>
+      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{note}</span>
+      {back === null ? null : (
+        <Button
+          size="xs"
+          variant="ghost"
+          className="border-hairline text-text-default border"
+          onClick={back}
+        >
+          Back to round {round}
+        </Button>
+      )}
+      <span className="w-6 shrink-0" />
+    </Line>
+  );
+
 /** A Loop's header row: its title line, then the stepper and chip, the reading, and its note. */
 export const LoopRowView = ({
   row,
@@ -296,12 +376,18 @@ export const LoopRowView = ({
   /** The leaves' tally for the state lane while the Loop runs. */
   readonly tally: ReactNode;
 }) => {
-  const [confirming, setConfirming] = useState(false);
   const lead = useActsAsLead();
   const { loop: view, task } = row;
 
+  const lines = loopLinesOf({
+    view,
+    lead,
+    actions: actions && hasClientCapability("localHostRpcs"),
+    confirm: on.endConfirm,
+  });
+
   const act = (action: LoopAction) =>
-    action === "end" ? setConfirming(true) : on.onLoop(view.taskId, action);
+    action === "end" ? on.onConfirmEnd(stopOf(view)) : on.onLoop(view.taskId, action);
 
   return (
     <div
@@ -348,43 +434,37 @@ export const LoopRowView = ({
         <Line>
           <Reading reading={view.reading} />
           <span className="flex-1" />
-          {lead && actions && view.actions.length > 0 && !confirming ? (
-            <Actions view={view} onAction={act} />
-          ) : view.aside === null ? null : (
-            <span className="text-caption text-text-subtle shrink-0 truncate">{view.aside}</span>
+          {LoopLines.$is("Acting")(lines) ? (
+            <Actions actions={lines.actions} onAction={act} />
+          ) : (
+            <Aside text={lines.aside} />
           )}
           <span className="w-6 shrink-0" />
         </Line>
-        {confirming ? (
-          <Line>
-            <ConfirmEnd
-              title={task.title}
-              onEnd={() => {
-                setConfirming(false);
-                on.onLoop(view.taskId, "end");
-              }}
-              onCancel={() => setConfirming(false)}
+        {view.leadDismissed === null ? null : <LeadDismissed list={view.leadDismissed} />}
+        {LoopLines.$match(lines, {
+          ConfirmingEnd: () => (
+            <Line>
+              <ConfirmEnd
+                title={task.title}
+                onEnd={() => {
+                  on.onConfirmEnd(null);
+                  on.onLoop(view.taskId, "end");
+                }}
+                onCancel={() => on.onConfirmEnd(null)}
+              />
+              <span className="w-6 shrink-0" />
+            </Line>
+          ),
+          Acting: ({ note }) => <Note note={note} back={null} />,
+          Reading: ({ note, back }) => (
+            <Note
+              note={note}
+              back={back ? () => on.onRound(view.taskId, view.round) : null}
+              round={view.round}
             />
-            <span className="w-6 shrink-0" />
-          </Line>
-        ) : view.note === null ? null : (
-          <Line>
-            <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
-              {view.note}
-            </span>
-            {view.earlier ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                className="border-hairline text-text-default border"
-                onClick={() => on.onRound(view.taskId, view.round)}
-              >
-                Back to round {view.round}
-              </Button>
-            ) : null}
-            <span className="w-6 shrink-0" />
-          </Line>
-        )}
+          ),
+        })}
       </div>
     </div>
   );

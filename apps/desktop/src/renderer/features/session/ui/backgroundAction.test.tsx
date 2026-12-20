@@ -12,12 +12,16 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { clearCollapseChoices } from "../model/collapse.ts";
 import { Command } from "./command.tsx";
+import { clearFolds } from "./commandFold.ts";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  clearFolds();
+  clearCollapseChoices();
 });
 
 const sessionId = SessionId.make("s1");

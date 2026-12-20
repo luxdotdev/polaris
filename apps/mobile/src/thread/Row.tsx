@@ -1,12 +1,12 @@
 /**
- * One row of the thread (MX-E): turn text on the open ground, a message, a tool step or a run of
- * them in a well, and a finished Turn's receipt; a finished Turn's long-press menu (MX-J).
+ * One row of the thread (MX-E, ENG-1660): reply text on the open ground, a message, and the Desktop
+ * App's activity rows (icon · verb · what it touched · chevron); a finished Turn's long-press menu.
  */
 import type { Attachment, CelestialBody, HarnessKind } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Match } from "effect";
-import { memo, type ReactNode, useState } from "react";
-import { type LayoutChangeEvent, Pressable, Text, View } from "react-native";
+import { memo, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
 import { Thumbnails } from "../attachments/index.ts";
 import { Celestial } from "../celestial";
 import { Markdown } from "../markdown/index.ts";
@@ -23,7 +23,7 @@ import {
 import type { RowSharing } from "../shared/useSharedThread.ts";
 import { messageAnchor } from "../shared/commands.ts";
 import { type MobileColours, themedStyles } from "../theme/index.ts";
-import { type ThreadRow, type TurnFacts, turnHeading } from "./rows.ts";
+import { stepSubject, type ThreadRow, type TurnFacts, turnHeading } from "./rows.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { SubagentRow } from "./SubagentRow.tsx";
 import { VisualizationCard } from "../visualization/index.ts";
@@ -36,11 +36,10 @@ type Styles = ReturnType<typeof useStyles>;
 /** The Critical diamond: an 8pt square turned 45°. */
 export const Diamond = () => <View style={useStyles().diamond} />;
 
-/** The well a group of steps sits in: its first row opens it, its last closes it. */
-const wellOf = (styles: Styles, row: { readonly first: boolean; readonly last: boolean }) => [
-  styles.well,
-  row.first ? styles.wellFirst : null,
-  row.last ? styles.wellLast : null,
+/** Activity rows sit on the ground as the Desktop App's do; the last of a group spaces the next item. */
+const activityOf = (styles: Styles, row: { readonly last: boolean }) => [
+  styles.activity,
+  row.last ? styles.activityLast : null,
 ];
 
 /** Finished calls folded into one line (DESIGN.md, Tool runs): a faint check, the summary, a chevron. */
@@ -54,7 +53,7 @@ const Run = ({
   const styles = useStyles();
 
   return (
-    <View style={wellOf(styles, row)}>
+    <View style={activityOf(styles, row)}>
       <Pressable
         style={styles.step}
         onPress={() => onToggle(row.key)}
@@ -63,11 +62,7 @@ const Run = ({
         accessibilityLabel={row.summary}
       >
         <Text style={styles.check}>✓</Text>
-        <Text
-          style={styles.runSummary}
-          numberOfLines={2}
-          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-        >
+        <Text style={styles.verb} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
           {row.summary}
         </Text>
         <Text style={[styles.chevron, row.open ? styles.chevronOpen : null]}>›</Text>
@@ -165,8 +160,11 @@ const Step = ({
 }) => {
   const styles = useStyles();
 
+  const subject = stepSubject(row);
+  const active = row.tone === "active";
+
   return (
-    <View style={wellOf(styles, row)}>
+    <View style={activityOf(styles, row)}>
       <Pressable
         disabled={onFocus === undefined}
         onPress={() =>
@@ -181,17 +179,26 @@ const Step = ({
         accessibilityLabel={stepLabel(row)}
         accessibilityRole={onFocus === undefined ? undefined : "button"}
         accessibilityState={onFocus === undefined ? undefined : { selected: focused }}
-        style={[styles.step, focused ? styles.stepFocused : null]}
+        style={[styles.step, active ? styles.stepLive : null, focused ? styles.stepFocused : null]}
       >
         <StepMark row={row} session={session} />
         <Text
-          style={[styles.stepLabel, row.tone === "active" ? styles.stepActive : null]}
+          style={[styles.verb, active ? styles.verbLive : null]}
           numberOfLines={1}
-          ellipsizeMode="middle"
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         >
-          {row.label}
+          {row.verb}
         </Text>
+        {subject === "" ? null : (
+          <Text
+            style={styles.subject}
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+          >
+            {subject}
+          </Text>
+        )}
         {critical ? <Diamond /> : null}
         <StepCommentCount
           turnId={row.turnId}
@@ -207,6 +214,7 @@ const Step = ({
             {row.detail}
           </Text>
         )}
+        {onFocus === undefined ? null : <Text style={styles.chevron}>›</Text>}
       </Pressable>
     </View>
   );
@@ -263,11 +271,11 @@ const Bubble = ({
   const styles = useStyles();
 
   return (
-    <View style={[styles.promptLine, faded ? styles.faded : null]}>
+    <View style={styles.promptLine}>
       <Thumbnails hostId={hostId} attachments={attachments} />
       {text.trim() === "" ? null : (
         <View style={styles.prompt}>
-          <Text style={styles.promptText} selectable>
+          <Text style={[styles.promptText, faded && styles.faded]} selectable>
             {text}
           </Text>
         </View>
@@ -340,11 +348,14 @@ const SendBubble = ({
   const treatment = useBubbleTreatment(state);
 
   return (
-    <View style={[styles.promptLine, waiting === null ? styles.faded : null]}>
+    <View style={styles.promptLine}>
       <Thumbnails hostId={hostId} attachments={row.attachments} />
       {row.text.trim() === "" ? null : (
         <View style={[styles.prompt, treatment.view]}>
-          <Text style={[styles.promptText, treatment.text]} selectable>
+          <Text
+            style={[styles.promptText, waiting === null && styles.faded, treatment.text]}
+            selectable
+          >
             {row.text}
           </Text>
         </View>
@@ -354,12 +365,11 @@ const SendBubble = ({
   );
 };
 
-/** Its Turn's menu around a finished Turn's text; the lifted text leaves its receipt behind. */
+/** Its Turn's menu around a finished Turn's text, headed by what the Turn did (MX-J). */
 const TurnMenu = ({
   turn,
   session,
   onMenuAction,
-  receiptHeight,
   onComment,
   viewer,
   children,
@@ -367,7 +377,6 @@ const TurnMenu = ({
   readonly turn: TurnFacts | null;
   readonly session: RowSession | undefined;
   readonly onMenuAction: ((action: MenuAction) => void) | undefined;
-  readonly receiptHeight: number;
   /** In a shared session, the message's Comment item. */
   readonly onComment?: (() => void) | undefined;
   /** Who is looking: a Teammate's menu leaves out what only the owner may do. */
@@ -391,7 +400,6 @@ const TurnMenu = ({
           ? ""
           : [turnHeading(turn), turn.receipt].filter((line) => line !== "").join("\n")
       }
-      previewInsetBottom={receiptHeight}
       card
       onAction={(action) => (action.kind === "comment" ? onComment?.() : onMenuAction?.(action))}
     >
@@ -399,8 +407,6 @@ const TurnMenu = ({
     </LongPressMenu>
   );
 };
-
-const RECEIPT_GAP = 8;
 
 const Reply = ({
   row,
@@ -414,18 +420,12 @@ const Reply = ({
   readonly sharing: RowSharing | undefined;
 }) => {
   const styles = useStyles();
-  const [receiptHeight, setReceiptHeight] = useState(0);
-
-  // The menu's view also holds the reply's bottom margin, so the cut starts above both.
-  const measure = (event: LayoutChangeEvent) =>
-    setReceiptHeight(event.nativeEvent.layout.height + RECEIPT_GAP + TURN_GAP);
 
   return (
     <TurnMenu
       turn={row.turn}
       session={session}
       onMenuAction={onMenuAction}
-      receiptHeight={row.receipt === null ? 0 : receiptHeight}
       viewer={sharing?.viewer.kind}
       onComment={
         sharing === undefined
@@ -437,7 +437,7 @@ const Reply = ({
               })
       }
     >
-      <View style={[styles.reply, row.receipt === null ? null : styles.turnEnd]}>
+      <View style={styles.reply}>
         <Markdown text={row.text} />
         {sharing === undefined ? null : (
           <MessageCommentsLine
@@ -446,15 +446,6 @@ const Reply = ({
             text={row.text}
             sharing={sharing}
           />
-        )}
-        {row.receipt === null ? null : (
-          <Text
-            style={styles.receipt}
-            onLayout={measure}
-            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-          >
-            {row.receipt}
-          </Text>
         )}
       </View>
     </TurnMenu>
@@ -534,23 +525,6 @@ const RowView = ({
       return <SendBubble row={row} hostId={hostId} hostName={hostName} onSendAgain={onSendAgain} />;
     case "reply":
       return <Reply row={row} session={session} onMenuAction={onMenuAction} sharing={sharing} />;
-    case "receipt":
-      return (
-        <TurnMenu
-          turn={row.turn}
-          session={session}
-          onMenuAction={onMenuAction}
-          receiptHeight={0}
-          viewer={sharing?.viewer.kind}
-        >
-          <Text
-            style={[styles.receipt, styles.reply, styles.turnEnd]}
-            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-          >
-            {row.text}
-          </Text>
-        </TurnMenu>
-      );
     case "error":
       return <Text style={[styles.message, styles.error]}>{row.text}</Text>;
     case "run":
@@ -606,7 +580,7 @@ const makeStyles = (colours: MobileColours) =>
       transform: [{ rotate: "45deg" }],
     },
     promptLine: { alignItems: "flex-end", gap: 4, paddingLeft: 56, marginBottom: TURN_GAP },
-    faded: { opacity: 0.6 },
+    faded: { color: colours.textSubtle },
     note: { ...mobileType.footnote, color: colours.textSubtle, marginHorizontal: 4 },
     noteFailed: { color: colours.failedText },
     prompt: {
@@ -621,34 +595,22 @@ const makeStyles = (colours: MobileColours) =>
     promptText: { ...mobileType.callout, lineHeight: 20, color: colours.textStrong },
     sharedPrompt: { gap: 8 },
     message: { ...mobileType.callout, color: colours.textDefault },
-    reply: { paddingHorizontal: 6, marginBottom: ITEM_GAP, gap: RECEIPT_GAP },
+    reply: { paddingHorizontal: 6, marginBottom: ITEM_GAP, gap: 8 },
     turnEnd: { marginBottom: TURN_GAP },
     opens: { marginBottom: ITEM_GAP },
-    receipt: { ...mobileType.index, color: colours.textFaint },
     quiet: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 6 },
     watch: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", minHeight: 32 },
     error: { color: colours.failedText, paddingHorizontal: 6, marginBottom: ITEM_GAP },
-    well: {
-      backgroundColor: colours.panel,
-      borderColor: colours.hairline,
-      borderLeftWidth: 1,
-      borderRightWidth: 1,
-      paddingHorizontal: 12,
-    },
-    wellFirst: {
-      borderTopWidth: 1,
-      borderTopLeftRadius: 14,
-      borderTopRightRadius: 14,
-      paddingTop: 6,
-    },
-    wellLast: {
-      borderBottomWidth: 1,
-      borderBottomLeftRadius: 14,
-      borderBottomRightRadius: 14,
-      paddingBottom: 6,
-      marginBottom: ITEM_GAP,
-    },
+    activity: { paddingHorizontal: 6 },
+    activityLast: { marginBottom: ITEM_GAP },
     step: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 30 },
+    // The step in flight: a soft well around it, as the Desktop App's live row (MR-1a).
+    stepLive: {
+      backgroundColor: colours.raised,
+      borderRadius: 10,
+      marginHorizontal: -6,
+      paddingHorizontal: 6,
+    },
     stepFocused: {
       backgroundColor: colours.raised,
       borderRadius: 10,
@@ -660,11 +622,11 @@ const makeStyles = (colours: MobileColours) =>
     markSlot: { width: 16, alignItems: "center" },
     check: { ...mobileType.footnote, color: colours.textSubtle, width: 16, textAlign: "center" },
     failed: { color: colours.failedText },
-    stepLabel: { ...mobileType.footnote, color: colours.textSubtle, flex: 1 },
-    stepActive: { ...mobileType.subhead, fontWeight: "500", color: colours.textStrong },
-    stepDetail: { ...mobileType.index, color: colours.textFaint },
+    verb: { ...mobileType.footnote, fontWeight: "500", color: colours.textSubtle, flexShrink: 0 },
+    verbLive: { color: colours.textStrong },
+    subject: { ...mobileType.index, color: colours.textSubtle, flexShrink: 1 },
+    stepDetail: { ...mobileType.index, color: colours.textSubtle },
     stepFailed: { ...mobileType.index, color: colours.failedText },
-    runSummary: { ...mobileType.footnote, color: colours.textSubtle, flex: 1 },
     chevron: { ...mobileType.subhead, color: colours.textFaint },
     chevronOpen: { transform: [{ rotate: "90deg" }] },
   }) as const;

@@ -32,6 +32,7 @@ const NAMED = new Map<string, string>([
   [";", "Semicolon"],
   ["'", "Quote"],
   ["=", "Equal"],
+  ["+", "Equal"],
   ["-", "Minus"],
   ["\\", "Backslash"],
   ["Home", "Home"],
@@ -82,7 +83,7 @@ export const parseChord = (accelerator: string): Chord => {
     ctrl: has("Ctrl", "Control"),
     alt: has("Alt", "Option"),
     shift: has("Shift"),
-    // "Shift+/" is "?" typed without a modifier: key "" when the last part was empty ("+").
+    // "CmdOrCtrl++" splits with an empty last part: its key is "+", on the Equal key.
     code: codeOf(key === "" ? "+" : key),
   };
 };

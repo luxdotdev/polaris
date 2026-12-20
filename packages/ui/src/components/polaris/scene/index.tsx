@@ -11,10 +11,19 @@ export { windowArt } from "./art";
  * stage empty states; never behind working surfaces. It lives
  * a little: stars twinkle, the lamp breathes, smoke drifts, and now and then a meteor or birds.
  */
-export function Scene({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+export interface SceneProps extends HTMLAttributes<HTMLDivElement> {
+  /**
+   * What the art covers: the stage's box beside the sidebar and bars, or the whole window where
+   * there are none (the Welcome).
+   */
+  readonly cover?: "stage" | "window";
+}
+
+export function Scene({ cover = "stage", className, children, ...props }: SceneProps) {
   return (
     <div
       data-slot="scene"
+      data-scene-cover={cover}
       className={cn(
         "pixelated relative isolate overflow-hidden bg-(image:--scene) bg-fixed bg-no-repeat [background-position:var(--scene-art-x)_100%] [background-size:var(--scene-art-w)_auto]",
         className

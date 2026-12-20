@@ -65,7 +65,7 @@ const useStyles = themedStyles((colours) => ({
   },
   row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
   rule: { borderTopWidth: 1, borderTopColor: colours.hairline },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   path: { ...mobileType.index, fontSize: 13, lineHeight: 18, flex: 1, color: colours.textDefault },
   count: { ...mobileType.index, flexShrink: 0 },
 }));

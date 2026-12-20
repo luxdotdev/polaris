@@ -15,6 +15,7 @@ export interface AccountsConfig {
    * empty turns MCP OAuth and the Remote Agents API off.
    */
   readonly mcpResources: ReadonlyArray<string>;
+  readonly webApp?: WebAppConfig | undefined;
   readonly telemetryRedirect?: string | undefined;
   readonly telemetryLoopback?: boolean;
 }
@@ -67,6 +68,30 @@ const mcpResources = Effect.gen(function* () {
   return resources;
 });
 
+export interface WebAppConfig {
+  readonly origins: readonly string[];
+  readonly secret: Redacted.Redacted;
+}
+
+const WebOrigins = Schema.String.check(
+  Schema.makeFilter(
+    (raw) =>
+      listOf(raw).every((origin) => isGatewayResource(origin) && new URL(origin).origin === origin),
+    { expected: "comma-separated Web App origins (HTTPS or loopback)" }
+  )
+);
+
+const webApp = Effect.gen(function* () {
+  const origins = listOf(
+    yield* Config.schema(WebOrigins, "WEB_APP_ORIGINS").pipe(Config.withDefault(""))
+  );
+
+  if (origins.length === 0) return undefined;
+  const secret = yield* Config.schema(Schema.NonEmptyString, "WEB_APP_CLIENT_SECRET");
+
+  return { origins, secret: Redacted.make(secret) };
+});
+
 const TelemetryRedirect = Schema.String.check(
   Schema.makeFilter(
     (raw) => raw === "" || raw === "https://polaris.lux.dev/telemetry/sign-in/callback",
@@ -94,6 +119,7 @@ export const readConfig = Effect.gen(function* () {
     port: yield* Config.Port("PORT").pipe(Config.withDefault(3000)),
     trustedOrigins: listOf(yield* Config.String("TRUSTED_ORIGINS").pipe(Config.withDefault(""))),
     mcpResources: yield* mcpResources,
+    webApp: yield* webApp,
     telemetryRedirect: yield* Config.schema(TelemetryRedirect, "TELEMETRY_ADMIN_REDIRECT_URI").pipe(
       Config.withDefault("")
     ),

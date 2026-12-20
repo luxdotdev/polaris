@@ -3,13 +3,16 @@
  * session or your role for one shared with you. A session never shared shows only Share
  * (DESIGN.md, rule/solo-is-unchanged).
  */
-import type { SessionId } from "@polaris/protocol";
+import type { SessionId, ShareRole } from "@polaris/protocol";
+import { Option } from "effect";
 import { Button, Tooltip, TooltipContent, TooltipTrigger, UsersIcon } from "@polaris/ui";
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { PresenceView } from "../../../../shared/sharingContract.ts";
-import { useIsShared, useOnSharedHost, usePresence, useSharedWithMe } from "../data/feeds.ts";
+import { useIsShared, useOnSharedHost, usePresence, useSharedView } from "../data/feeds.ts";
+import { useApp } from "../../../shell/hooks.ts";
+import { headerShareOf, HeaderShareView } from "./headerView.ts";
 import { personName, roleLabel } from "../model/copy.ts";
 import { PersonAvatar } from "./Avatar.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
@@ -69,33 +72,31 @@ const PresenceRow = ({ people }: { readonly people: ReadonlyArray<PresenceView> 
 const useOthers = (people: ReadonlyArray<PresenceView>) =>
   useMemo(() => people.filter((p) => !p.self), [people]);
 
-/** Your role in a session shared with you; undefined in your own sessions. */
+/** Your role in a session shared with you, from the app's one feed; undefined in your own. */
 export const useSharedRole = (hostKey: string, sessionId: string) =>
-  useSharedWithMe()?.sessions.find((s) => s.hostKey === hostKey && s.sessionId === sessionId)?.role;
+  useSharedView()?.sessions.find((s) => s.hostKey === hostKey && s.sessionId === sessionId)?.role;
 
 /** Your role in a session shared with you, where the owner sees Share. */
-const RoleChip = ({ hostKey, sessionId }: ShareSheetTarget) => {
-  const role = useSharedRole(hostKey, sessionId);
+const RoleChip = ({ role }: { readonly role: ShareRole }) => (
+  <span
+    className="border-hairline text-caption text-text-default flex h-7 shrink-0 items-center rounded-full border px-3"
+    data-testid="share-role"
+  >
+    {roleLabel(role)}
+  </span>
+);
 
-  if (role === undefined) return null;
-
-  return (
-    <span
-      className="border-hairline text-caption text-text-default flex h-7 shrink-0 items-center rounded-full border px-3"
-      data-testid="share-role"
-    >
-      {roleLabel(role)}
-    </span>
-  );
-};
-
-const TeammateShare = ({ hostKey, sessionId }: ShareSheetTarget) => {
+const TeammateShare = ({
+  hostKey,
+  sessionId,
+  role,
+}: ShareSheetTarget & { readonly role: Option.Option<ShareRole> }) => {
   const people = useOthers(usePresence(hostKey, sessionId, true));
 
   return (
     <>
       <PresenceRow people={people} />
-      <RoleChip hostKey={hostKey} sessionId={sessionId} />
+      {Option.match(role, { onNone: () => null, onSome: (r) => <RoleChip role={r} /> })}
     </>
   );
 };
@@ -134,14 +135,30 @@ const OwnerShare = ({
   );
 };
 
+/** Whose session the header shows (`headerShareOf`): yours, a Teammate's, or not known yet. */
+export const useHeaderShare = (hostKey: string, sessionId: string): HeaderShareView => {
+  const own = useApp((s) => s.hosts.some((h) => h.key === hostKey));
+  const shared = useOnSharedHost(hostKey);
+  const role = useSharedRole(hostKey, sessionId);
+
+  return headerShareOf({ own, shared, role });
+};
+
 export const HeaderShare = (props: {
   readonly hostKey: string;
   readonly sessionId: SessionId;
   readonly workspaceId: string;
   readonly title: string;
-}) =>
-  useOnSharedHost(props.hostKey) ? (
-    <TeammateShare hostKey={props.hostKey} sessionId={props.sessionId} />
-  ) : (
-    <OwnerShare {...props} />
-  );
+  /** The header's own reading (`useHeaderShare`), so the menu and Share agree. */
+  readonly view: HeaderShareView;
+}) => {
+  const { view, ...target } = props;
+
+  return HeaderShareView.$match(view, {
+    Owner: () => <OwnerShare {...target} />,
+    Teammate: ({ role: known }) => (
+      <TeammateShare hostKey={props.hostKey} sessionId={props.sessionId} role={known} />
+    ),
+    Unknown: () => null,
+  });
+};

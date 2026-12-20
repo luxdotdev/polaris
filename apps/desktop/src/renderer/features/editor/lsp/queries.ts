@@ -3,7 +3,14 @@ import { Match } from "effect";
 import type { EditorState } from "@codemirror/state";
 import type { EditorLanguageCoordinator } from "./integration.ts";
 import type { LanguageProvider } from "./types.ts";
-import { languagePatch, languageStore, type LanguageRow } from "./state.ts";
+import {
+  closePanel,
+  languageStore,
+  panelRows,
+  queryLoading,
+  waitsOnReady,
+  type LanguageRow,
+} from "./state.ts";
 import { offsetAt, positionAt } from "./position.ts";
 import { fileKey } from "../model/drafts.ts";
 import { openFile } from "../api.ts";
@@ -84,13 +91,7 @@ export class LanguageQueries {
     for (const [key, file] of Object.entries(state.files)) {
       const last = this.last.get(key);
 
-      if (
-        last !== undefined &&
-        file.panel !== null &&
-        file.busy &&
-        file.status === "ready" &&
-        previous.files[key]?.status !== "ready"
-      )
+      if (last !== undefined && waitsOnReady(file) && !waitsOnReady(previous.files[key]))
         void this.run(key, last.command, last.query);
     }
   });
@@ -101,7 +102,7 @@ export class LanguageQueries {
     this.last.delete(key);
     this.pending.get(key)?.abort();
     this.pending.delete(key);
-    languagePatch(key, { panel: null, rows: [], busy: false });
+    closePanel(key);
   }
 
   async run(key: string, command: LanguageCommand, query = "") {
@@ -130,7 +131,7 @@ export class LanguageQueries {
       rename: "Rename",
     }[command];
 
-    languagePatch(key, { panel, rows: [], busy: true });
+    queryLoading(key, panel);
 
     const current = () =>
       !controller.signal.aborted &&
@@ -155,7 +156,7 @@ export class LanguageQueries {
           return true;
         })
         .slice(0, 2000);
-      languagePatch(key, { rows, busy: false });
+      panelRows(key, rows);
 
       if (
         (command === "definition" ||
@@ -168,15 +169,12 @@ export class LanguageQueries {
         await this.navigate(key, rows[0]);
     } catch {
       if (current())
-        languagePatch(key, {
-          rows: [
-            {
-              label: "Language request failed.",
-              detail: "The document or Host may have changed. Try again.",
-            },
-          ],
-          busy: false,
-        });
+        panelRows(key, [
+          {
+            label: "Language request failed.",
+            detail: "The document or Host may have changed. Try again.",
+          },
+        ]);
     }
   }
 
@@ -391,14 +389,12 @@ export class LanguageQueries {
     const path = locationPath(row.uri, provider.context.checkout.path);
 
     if (path === null) {
-      languagePatch(key, {
-        rows: [
-          {
-            label: "This target is outside the current checkout.",
-            detail: "Open it explicitly in its Workspace.",
-          },
-        ],
-      });
+      panelRows(key, [
+        {
+          label: "This target is outside the current checkout.",
+          detail: "Open it explicitly in its Workspace.",
+        },
+      ]);
 
       return;
     }
@@ -426,11 +422,9 @@ export class LanguageQueries {
       const line = view.state.doc.lineAt(offset);
       revealLine(view, line.number, offset - line.from + 1);
     } catch {
-      languagePatch(key, {
-        rows: [
-          { label: "The target position is no longer valid.", detail: "Request navigation again." },
-        ],
-      });
+      panelRows(key, [
+        { label: "The target position is no longer valid.", detail: "Request navigation again." },
+      ]);
     }
   }
 }

@@ -1,32 +1,41 @@
 /**
- * The constellation view on iPhone (Paper MX-W, MX-X; DESIGN.md Mobile chrome redesign · phase
- * 2): the lead's thread under the star chart panel. A star opens its task sheet (MX-Z); past
- * about 30 tasks "View all tasks" opens the list; the stats chip opens the stats sheet.
+ * The constellation view on iPhone (Paper MR-2a to MR-2c; ENG-1660): the Lead's thread, its
+ * constellation folded into the title's subtitle ("Working · Mobile redesign 5/12 ●"). Tapping it
+ * opens the Tasks sheet at medium; a star or a Task opens its Task sheet (MX-Z); the summary, the
+ * stats sheet.
  */
 import { SessionId } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutAnimation, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { useNavigation } from "../../app/navigation.tsx";
+import { useEffect, useMemo, useState } from "react";
+import { Keyboard, Pressable, Text, View } from "react-native";
+import { useDuoThread, useLeadThread } from "../../duo/duoThread.ts";
+import { claimChoices, useKept } from "../../duo/kept.ts";
+import { PaneSafeArea } from "../../duo/PaneSafeArea.tsx";
+import { useNavigation } from "../../navigation/navigation.ts";
 import { shortHostName } from "../../home/model/format.ts";
-import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
-import { useHost, useHostStatus } from "../../runtime/hosts.tsx";
-import { useAfter } from "../../runtime/useAfter.ts";
-import { themedStyles, useReducedMotion } from "../../theme/index.ts";
+import type { HostConnection } from "../../runtime/hostConnection.ts";
+import { useHost } from "../../runtime/hosts.tsx";
+import { themedStyles } from "../../theme/index.ts";
+import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
 import { ThreadScreen } from "../../thread/index.ts";
+import type { HeaderLine } from "../../thread/rows.ts";
 import { elapsed } from "../copy.ts";
+import { ConstellationShown } from "../feed.ts";
 import { type ConstellationSource, constellationView } from "../model.ts";
-import { CompletionCardContent, reportedPrice, useConstellationStats } from "../stats/index.ts";
-import { useConstellation } from "../useConstellation.ts";
+import {
+  CompletionCardContent,
+  reportedPrice,
+  statsShown,
+  useConstellationStats,
+} from "../stats/index.ts";
+import { type DigestLedger, useConstellationShown } from "../useConstellation.ts";
 import { useVerdicts } from "../useVerdicts.ts";
-import { ChartPanel } from "./ChartPanel.tsx";
 import { ClaimNotice } from "./ClaimNotice.tsx";
-import { headerCollapsed } from "./collapse.ts";
 import { taskDetail } from "./detail.ts";
 import { type OpenSheet, renderClaimSheet, renderStatsSheet } from "./sheets.tsx";
 import { starChartOf } from "./stars.ts";
 import { TaskSheet } from "./TaskSheet.tsx";
+import { type LeadProgress, leadLine, leadProgress, tasksSummary } from "./subtitle.ts";
 import { TasksSheet } from "./TasksSheet.tsx";
 import { chipReading, claimNotice, completes, reviewTurnOf } from "./wiring.ts";
 
@@ -54,14 +63,6 @@ const useThrottled = <T,>(value: T, now: number): T => {
   return held;
 };
 
-const awayLine = (status: HostStatus): string | null => {
-  if (status.state === "connected") return null;
-
-  if (status.state === "offline") return "The host is offline";
-
-  return status.state === "needs-attention" ? "The host needs attention" : "Reconnecting…";
-};
-
 /** The stats chip's reading: how long the constellation has run, stopping once it completes. */
 const runTime = (source: ConstellationSource, now: number): string => {
   const c = source.constellation;
@@ -70,59 +71,114 @@ const runTime = (source: ConstellationSource, now: number): string => {
   return elapsed(Date.parse(c.createdAt), until);
 };
 
-/** Folds the header as the thread scrolls back (`collapse.ts`), easing the change unless reduced. */
-const useCollapse = () => {
-  const reduced = useReducedMotion();
-  const [collapsed, setCollapsed] = useState(false);
-  const held = useRef(false);
+/** "Working · Mobile redesign 5/12 ● ›": the Lead's state, then its constellation (MR-2a). */
+const ConstellationLine = ({
+  line,
+  progress,
+  onPress,
+}: {
+  readonly line: HeaderLine;
+  readonly progress: LeadProgress;
+  readonly onPress: () => void;
+}) => {
+  const styles = useStyles();
+  const copy = leadLine(line, progress);
 
-  const onScrollOffset = useCallback(
-    (offset: number) => {
-      const next = headerCollapsed(held.current, offset);
-
-      if (next === held.current) return;
-      held.current = next;
-
-      if (!reduced) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      setCollapsed(next);
-    },
-    [reduced]
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={copy.label}
+      style={({ pressed }) => [styles.line, pressed ? styles.pressed : null]}
+    >
+      {copy.asOf === null ? (
+        <>
+          <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+            <Text style={styles.lineState}>{copy.state}</Text>
+            {" ·"}
+          </Text>
+          <Text style={styles.lineName} numberOfLines={1} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+            {progress.name}
+          </Text>
+          <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+            {progress.progress}
+          </Text>
+        </>
+      ) : (
+        // Stale: "as of" takes the place of the name and counts; the label still says them.
+        <Text style={styles.lineFixed} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+          <Text style={styles.lineState}>{copy.state}</Text>
+          {` · ${copy.asOf}`}
+        </Text>
+      )}
+      {progress.needsYou === 0 ? null : <View style={styles.needsYou} />}
+      <Text style={styles.lineText} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
+        ›
+      </Text>
+    </Pressable>
   );
-
-  return { collapsed, onScrollOffset };
 };
+
+const LEAD = { role: "lead" } as const;
 
 export interface ChartedThreadProps {
   readonly connection: HostConnection;
   readonly constellationId: string;
   readonly source: ConstellationSource;
+  /** The Lead's digests, for the transcript's update cards; a gallery may have none. */
+  readonly ledger?: DigestLedger;
   readonly onBack: (() => void) | undefined;
+  /** The graph is from a connection since lost ("11:42"), the new one's Snapshot not yet in. */
+  readonly staleSince?: string | null;
+  readonly stale?: string | null;
 }
 
-/** The lead's thread under the star chart panel, and the sheets the panel opens. */
+/** The Lead's thread with its constellation in the subtitle, and the sheets that opens. */
 export const ChartedThread = ({
   connection,
   constellationId,
   source,
+  ledger,
   onBack,
+  staleSince = null,
+  stale = null,
 }: ChartedThreadProps) => {
   const styles = useStyles();
-  const verdicts = useVerdicts(connection, constellationId);
+  const verdicts = useVerdicts(connection, constellationId, source);
   const navigation = useNavigation();
   const now = useNow(30_000);
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [lastClaim, setLastClaim] = useState<string | null>(null);
+  const [choices, setChoice] = useKept(claimChoices);
   const view = useMemo(() => constellationView(source, now, opened), [source, now, opened]);
+
+  const transcript = useMemo(
+    () => (ledger === undefined ? undefined : { source, ledger, as: LEAD }),
+    [source, ledger]
+  );
+
   const chart = useMemo(() => starChartOf(source), [source]);
   const notice = useMemo(() => claimNotice(source, chart, now), [source, chart, now]);
   const c = source.constellation;
   const statsRevision = useThrottled(c.revision, now);
   const stats = useConstellationStats(connection, constellationId, statsRevision);
-  const read = stats.kind === "ready" ? stats.stats : null;
-  const { collapsed, onScrollOffset } = useCollapse();
+  const read = statsShown(stats);
+  const progress = useMemo(() => leadProgress(source, now), [source, now]);
+  const chip = chipReading(runTime(source, now), read, reportedPrice);
+  const duo = useDuoThread();
+
+  useLeadThread(connection.hostId, constellationId, view.leadSessionId);
 
   const close = () => setSheet(null);
+
+  // The chart's budget is the window's medium detent: a keyboard left up would take that room.
+  const openTasks = () => {
+    Keyboard.dismiss();
+    setSheet({ kind: "tasks" });
+  };
+
   const openTask = (taskId: string) => setSheet({ kind: "task", taskId });
 
   const openClaim = (taskId: string) => {
@@ -165,6 +221,8 @@ export const ChartedThread = ({
     chart,
     stats,
     lastClaim,
+    choices,
+    setChoice,
   };
 
   return (
@@ -173,18 +231,15 @@ export const ChartedThread = ({
         hostId={connection.hostId}
         sessionId={SessionId.make(view.leadSessionId)}
         onBack={onBack ?? (() => undefined)}
-        onScrollOffset={onScrollOffset}
-        belowHeader={
-          <ChartPanel
-            chart={chart}
-            collapsed={collapsed}
-            stats={chipReading(runTime(source, now), read, reportedPrice)}
-            selectedTaskId={selected}
-            onPressTask={openTask}
-            onOpenStats={() => setSheet({ kind: "stats" })}
-            onViewAll={() => setSheet({ kind: "tasks" })}
+        {...duo}
+        constellation={transcript}
+        subtitle={(line) => (
+          <ConstellationLine
+            line={line.asOf === null && staleSince !== null ? { ...line, asOf: staleSince } : line}
+            progress={progress}
+            onPress={openTasks}
           />
-        }
+        )}
         aboveComposer={
           notice === null ? undefined : <ClaimNotice notice={notice} onOpen={openClaim} />
         }
@@ -196,7 +251,7 @@ export const ChartedThread = ({
                     source={source}
                     stats={read}
                     {...reviewButton(reviewTurnOf(last))}
-                    onViewAllTasks={() => setSheet({ kind: "tasks" })}
+                    onViewAllTasks={openTasks}
                   />
                 </View>
               )
@@ -207,6 +262,11 @@ export const ChartedThread = ({
         open={sheet?.kind === "tasks"}
         onClose={close}
         view={view}
+        chart={chart}
+        summary={tasksSummary(progress, chip)}
+        stale={stale}
+        selectedTaskId={selected}
+        onOpenStats={() => setSheet({ kind: "stats" })}
         verdicts={verdicts}
         hostId={connection.hostId}
         constellationId={constellationId}
@@ -241,34 +301,35 @@ const Live = ({
   readonly constellationId: string;
   readonly onBack: (() => void) | undefined;
 }) => {
-  const status = useHostStatus(connection);
-  const feed = useConstellation(connection, constellationId);
-  // Brief reconnects (the app coming back, a network change) stay quiet.
-  const away = useAfter(status.state !== "connected");
-  const shown: HostStatus = away ? status : { ...status, state: "connected" };
+  const shown = useConstellationShown(connection, constellationId);
 
-  if (feed.kind === "failed") return <Waiting text={feed.message} />;
-
-  if (feed.kind !== "live")
-    return <Waiting text={awayLine(shown) ?? "Loading the constellation…"} />;
-
-  return (
-    <ChartedThread
-      connection={connection}
-      constellationId={constellationId}
-      source={feed.source}
-      onBack={onBack}
-    />
-  );
+  return ConstellationShown.$match(shown, {
+    Loading: () => <Waiting text="Loading the constellation…" />,
+    Waiting: ({ line }) => <Waiting text={line} />,
+    Refused: ({ message }) => <Waiting text={message} />,
+    // Keyed, so one constellation's open sheet and groups never carry over to another.
+    Live: ({ followed, stale }) => (
+      <ChartedThread
+        key={`${connection.hostId}/${constellationId}`}
+        connection={connection}
+        constellationId={constellationId}
+        source={followed.source}
+        ledger={followed.ledger}
+        staleSince={followed.asOf}
+        stale={stale}
+        onBack={onBack}
+      />
+    ),
+  });
 };
 
 const Waiting = ({ text }: { readonly text: string }) => {
   const styles = useStyles();
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
+    <PaneSafeArea style={styles.screen}>
       <Text style={styles.meta}>{text}</Text>
-    </SafeAreaView>
+    </PaneSafeArea>
   );
 };
 
@@ -296,4 +357,11 @@ const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, backgroundColor: colours.ground },
   meta: { ...mobileType.footnote, padding: 20, color: colours.textSubtle },
   latest: { paddingHorizontal: 4, paddingVertical: 8 },
+  line: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1, maxWidth: "100%" },
+  lineText: { ...mobileType.index, color: colours.textSubtle, flexShrink: 1 },
+  lineState: { fontWeight: "500", color: colours.textDefault },
+  lineFixed: { ...mobileType.index, color: colours.textSubtle, flexShrink: 0 },
+  lineName: { ...mobileType.index, color: colours.textDefault, flexShrink: 1 },
+  needsYou: { width: 7, height: 7, borderRadius: 4, backgroundColor: colours.needsYouText },
+  pressed: { transform: [{ scale: 0.97 }] },
 }));

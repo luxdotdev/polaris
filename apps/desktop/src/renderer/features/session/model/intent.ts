@@ -190,9 +190,12 @@ export interface ForkInput {
   readonly model: string | null;
   readonly effort: string | null;
   readonly serviceTier?: "default" | "priority" | null;
+  readonly daybreak?: boolean | undefined;
 }
 
-export const forkCommand = (input: ForkInput) => Commands.ForkSession(input);
+/** An unset Daybreak is left out, so the Fork keeps the parent's (ADR 0147). */
+export const forkCommand = ({ daybreak, ...input }: ForkInput) =>
+  Commands.ForkSession(daybreak === undefined ? input : { ...input, daybreak });
 
 /** Permission modes as the picker lists them, least trust first. */
 export const PERMISSION_MODES: ReadonlyArray<{

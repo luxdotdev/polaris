@@ -6,6 +6,7 @@
  */
 import { Option, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { NotGranted } from "./extensions.ts";
 import { NotFound } from "./errors.ts";
 import { HostId, LinkedDeviceId, Timestamp } from "./ids.ts";
 import { packEnvelope, unpackEnvelope } from "./linkBody.ts";
@@ -15,6 +16,14 @@ import { RelayAddress } from "./relay/wire.ts";
 
 /** A key or secret as base64url without padding. */
 const Key = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
+
+/**
+ * How a Linked Device was linked: `app` through the Desktop App (a link string or
+ * `devices.add`), `web-app` a browser admitted on its Account's statement (ADR 0148).
+ */
+export const LinkedDeviceKind = Schema.Literals(["app", "web-app"]);
+
+export type LinkedDeviceKind = typeof LinkedDeviceKind.Type;
 
 export class LinkedDevice extends Schema.Class<LinkedDevice>("LinkedDevice")({
   id: LinkedDeviceId,
@@ -34,6 +43,13 @@ export class LinkedDevice extends Schema.Class<LinkedDevice>("LinkedDevice")({
    * `devices.list` and `devices.watch`; absent from Daemons without `linked-devices.presence`.
    */
   connectedSince: Schema.optionalKey(Schema.NullOr(Timestamp)),
+  /** Absent means `app`: a Daemon without `web-app-access` links no other kind. */
+  kind: Schema.optionalKey(LinkedDeviceKind),
+  /**
+   * For a `web-app` browser, when its key stops working unless it opens a session first
+   * (`WEB_APP_BROWSER_IDLE_EXPIRY_MS` after its last); null or absent for an `app` device.
+   */
+  expiresAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
 }) {}
 
 export class RelayRouteStatus extends Schema.Class<RelayRouteStatus>("RelayRouteStatus")({
@@ -141,11 +157,12 @@ export const WatchLinkedDevices = Rpc.make("devices.watch", {
 export const UnlinkDevice = Rpc.make("devices.unlink", {
   payload: { id: LinkedDeviceId },
   success: LinkedDevice,
-  error: NotFound,
+  // A Linked Device may unlink only from the Mobile App and only a Web App browser.
+  error: Schema.Union([NotFound, NotGranted]),
 });
 
 /**
- * The calling Linked Device unlinks itself (Unlink on the phone, RX1-3): its key stops
+ * The calling Mobile App or Web App unlinks itself: its key stops
  * working here. NotFound on a connection that isn't a Linked Device's.
  */
 export const UnlinkSelf = Rpc.make("devices.unlinkSelf", {

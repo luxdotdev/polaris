@@ -6,7 +6,6 @@
 import {
   Command,
   type Comment,
-  type CommentAnchor,
   type SessionId,
   type SharePresenceEntry,
   ShareTarget,
@@ -20,6 +19,13 @@ import { useLiveHost } from "../runtime/hosts.tsx";
 import type { SessionFold } from "../thread/fold.ts";
 import { newCommandId } from "../thread/source.ts";
 import { addComment, resolveComment, sendComments } from "./commands.ts";
+import {
+  type CommentTarget,
+  commentKeyOf,
+  postComment,
+  sendBatch,
+  targetAfter,
+} from "./commenting.ts";
 import { type QueueView, queueView } from "./queue.ts";
 import {
   OWNER,
@@ -30,12 +36,7 @@ import {
   type Viewer,
 } from "./model.ts";
 
-/** What a new Comment is on: a message, or a diff thread it replies to. */
-export interface CommentTarget {
-  readonly anchor: CommentAnchor;
-  /** The text the composer quotes. */
-  readonly quote: string;
-}
+export type { CommentTarget } from "./commenting.ts";
 
 /** Which Comments the sheet lists: a message's, or the line threads of a step's files. */
 export type CommentsOpen =
@@ -71,10 +72,16 @@ export interface SharedThread {
   readonly setOpened: (open: CommentsOpen | null) => void;
   /** Comments neither sent nor resolved, when this viewer may send them as a Turn. */
   readonly sendable: ReadonlyArray<Comment>;
-  /** Each resolves with the Host's refusal, or null. */
-  readonly comment: (target: CommentTarget, body: string) => Promise<string | null>;
+  /** The key of `target`'s Comment in the post store (`commenting.ts`). */
+  readonly commentKey: (target: CommentTarget) => string;
+  /** Posts once; the composer closes when the Host takes it, if still on `target`. */
+  readonly comment: (target: CommentTarget, body: string) => Promise<void>;
+  /** Resolves with the Host's refusal, or null. */
   readonly resolve: (comment: Comment, resolve: boolean) => Promise<string | null>;
-  readonly send: () => Promise<string | null>;
+  /** The key of this session's send in the send store. */
+  readonly sendKey: string;
+  /** Sends `sendable` as one Turn, once at a time. */
+  readonly send: () => Promise<void>;
   /** The session's queued Turns (ENG-941), and the queue's commands. */
   readonly queue: QueueView;
   readonly cancelQueued: (turnId: TurnId) => Promise<string | null>;
@@ -170,6 +177,9 @@ export const useSharedThread = (
     [shown, viewer, comments, turnNumber, harness]
   );
 
+  const scope = `${connection?.hostId ?? ""}/${sessionId}`;
+  const sendable = shown && sendsTurns(viewer) ? unsentComments(comments) : NO_COMMENTS;
+
   return {
     viewer,
     shown,
@@ -179,10 +189,23 @@ export const useSharedThread = (
     setTarget,
     opened,
     setOpened,
-    sendable: shown && sendsTurns(viewer) ? unsentComments(comments) : NO_COMMENTS,
-    comment: (on, body) => dispatch(addComment(sessionId, on.anchor, body)),
+    sendable,
+    commentKey: (on) => commentKeyOf(scope, on),
+    comment: (on, body) =>
+      postComment(
+        commentKeyOf(scope, on),
+        () => dispatch(addComment(sessionId, on.anchor, body)),
+        (sent) => setTarget((now) => targetAfter(scope, now, sent))
+      ),
     resolve: (comment, resolve) => dispatch(resolveComment(comment, resolve)),
-    send: () => dispatch(sendComments(sessionId, unsentComments(comments))),
+    sendKey: scope,
+    send: async () => {
+      await sendBatch(
+        scope,
+        sendable.map((each) => each.id),
+        () => dispatch(sendComments(sessionId, sendable))
+      );
+    },
     queue: queueView(fold),
     cancelQueued: (turnId) => dispatch(Command.cases.CancelQueuedTurn.make({ sessionId, turnId })),
     editQueued: (turnId, prompt) =>

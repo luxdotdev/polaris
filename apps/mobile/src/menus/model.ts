@@ -11,6 +11,7 @@ import {
   SetConstellationStateAction,
 } from "@polaris/protocol";
 import type { Session } from "../home/feed/fold.ts";
+import { awayLabel } from "../home/model/away.ts";
 import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import { Match } from "effect";
 import { approvalDetail } from "../home/model/lines.ts";
@@ -137,7 +138,7 @@ const answers = (row: SessionRow): ReadonlyArray<MenuItem> => {
 
   return ANSWERS.map(({ id, title, reply }) => ({
     ...item(id, title, { kind: "reply", hostId: row.hostId, approval, reply }),
-    subtitle: row.stale ? "Host offline" : null,
+    subtitle: row.stale ? awayLabel(row.connection, row.hostName) : null,
     disabled: row.stale,
   }));
 };
@@ -157,7 +158,7 @@ const recovery = (row: SessionRow): readonly [string, string, Command] | null =>
     : null;
 };
 
-/** The Desktop App's Retry and Continue (ENG-494), disabled while the Host is offline. */
+/** The Desktop App's Retry and Continue (ENG-494), disabled while the Host is away. */
 const recovers = (row: SessionRow): ReadonlyArray<MenuItem> => {
   const offer = recovery(row);
 
@@ -172,7 +173,7 @@ const recovers = (row: SessionRow): ReadonlyArray<MenuItem> => {
         command,
         failure: `Couldn't ${title.toLowerCase()}`,
       }),
-      subtitle: row.stale ? "Host offline" : null,
+      subtitle: row.stale ? awayLabel(row.connection, row.hostName) : null,
       disabled: row.stale,
     },
   ];

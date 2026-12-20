@@ -1,0 +1,42 @@
+{
+  "name": "@polaris/web",
+  "version": "0.14.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --outDir server/public && bun server/pin.ts && cd server && next build",
+    "start": "cd server && next start",
+    "preview": "cd server && next start",
+    "typecheck": "bun check -p . && bun check -p server",
+    "test": "bun ../../tooling/test/watchdog.ts --pass-with-no-tests"
+  },
+  "dependencies": {
+    "@polaris/client": "workspace:*",
+    "@polaris/protocol": "workspace:*",
+    "@polaris/ui": "workspace:*",
+    "@polaris/visualization": "workspace:*",
+    "effect": "4.0.0-rc.118",
+    "next": "16.3.8",
+    "openid-client": "6.9.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "sodium-javascript": "0.8.0"
+  },
+  "devDependencies": {
+    "@babel/core": "8.0.6",
+    "@happy-dom/global-registrator": "20.14.5",
+    "@rolldown/plugin-babel": "0.2.4",
+    "@tailwindcss/vite": "4.3.3",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.6.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.1",
+    "babel-plugin-react-compiler": "1.0.0",
+    "fake-indexeddb": "6.2.9",
+    "tailwindcss": "4.3.3",
+    "vite": "8.3.1"
+  }
+}

@@ -12,7 +12,13 @@ import {
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Schema } from "effect";
 import type { McpBinding } from "../binding.ts";
-import { rejection, type toolFactory, type BoundTool, type StartTarget } from "./shared.ts";
+import {
+  type ConstellationCommands,
+  rejection,
+  type toolFactory,
+  type BoundTool,
+  type StartTarget,
+} from "./shared.ts";
 import type { resolvers } from "./resolve.ts";
 import { FriendlyWorker, FriendlyReview, FriendlyAnswer } from "./inputs.ts";
 import { flatReceiptOf } from "./claimInput.ts";
@@ -26,6 +32,7 @@ import {
   restated,
   reviewed,
   stated,
+  withLeadDismissals,
 } from "./outcomes.ts";
 
 const C = ConstellationCommand.cases;
@@ -118,11 +125,12 @@ export const leadTools = (
   resolve: ReturnType<typeof resolvers>,
   status: BoundTool,
   start: StartTarget,
-  logbook: ReadonlyArray<BoundTool>
+  logbook: ReadonlyArray<BoundTool>,
+  leadDismissals?: ConstellationCommands["leadDismissals"]
 ): ReadonlyArray<BoundTool> => [
   define(
     "plan",
-    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. Plan warns when parallel Tasks list the same README or test file. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time. Accepting a Gate or the final Task removes the worker worktrees Polaris created that are merged, clean and idle (branches kept); its result lists removed and kept worktrees.",
+    "Start a Constellation, or add, edit or cancel its Tasks. start { name } begins one in your Workspace. When the Host's Navigator setting is on (or start.settings.navigator is true) you don't lead it: a new Lead session starts with start.brief as its first Turn and owns the graph, so send operations [] and put the Tasks you want in brief; send start.settings { navigator: false } to lead it yourself. Batch add, edit or cancel Tasks with short ids; edit and cancel need the current Task revision. Edit changes only the fields you give; null or [] clears one. For Daybreak on Codex, set daybreak: true with a supported model such as gpt-6-sol in suggested or a Sweep pair. Plan warns when parallel Tasks list the same README or test file. Nest Tasks with parent (F1–F3 under fix round F), to any depth; group names the broad area. Parents are containers: dispatch their children and keep Gates separate. A parent with loop is a Loop (see the loop field). Mark one top-level Task final: true to end the Constellation once it is accepted: it waits on every other Task; set_state Complete ends it at any time. Accepting a Gate or the final Task removes the worker worktrees Polaris created that are merged, clean and idle (branches kept); its result lists removed and kept worktrees.",
     Schema.Struct({
       start: Schema.optionalKey(
         Schema.Struct({
@@ -251,19 +259,22 @@ export const leadTools = (
         }),
       });
 
-      return reviewed(
-        yield* submit(
-          C.Review.make({
-            constellationId: binding.constellationId,
-            attemptId,
-            revision,
-            action,
-          })
-        ),
-        input.task,
-        attemptId,
-        action
+      const result = yield* submit(
+        C.Review.make({
+          constellationId: binding.constellationId,
+          attemptId,
+          revision,
+          action,
+        })
       );
+
+      // Accepting the final Task completes the Constellation: the completion lists them too.
+      const dismissed =
+        result.constellation?.state === "completed" && leadDismissals !== undefined
+          ? yield* leadDismissals(binding.constellationId)
+          : [];
+
+      return withLeadDismissals(reviewed(result, input.task, attemptId, action), dismissed);
     }),
     { mutates: true }
   ),
@@ -432,10 +443,16 @@ export const leadTools = (
         }),
       });
 
-      return stated(
-        yield* submit(C.SetState.make({ constellationId: binding.constellationId, action })),
-        action
+      const result = yield* submit(
+        C.SetState.make({ constellationId: binding.constellationId, action })
       );
+
+      const dismissed =
+        SetConstellationStateAction.guards.Complete(action) && leadDismissals !== undefined
+          ? yield* leadDismissals(binding.constellationId)
+          : [];
+
+      return stated(result, action, dismissed);
     }),
     { mutates: true }
   ),

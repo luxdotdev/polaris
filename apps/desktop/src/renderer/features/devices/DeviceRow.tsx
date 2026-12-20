@@ -1,44 +1,140 @@
-/** A Linked Device (Paper SR-08): when it was linked and last seen, Retry, and Unlink in place. */
+/**
+ * A Linked Device (Paper SR-08; "Web App" D2): when it was linked and last seen, Retry, and Unlink
+ * in place. A Web App browser says whom it signed in as, where, when it expires unused, and "New"
+ * until a Client acknowledges its arrival.
+ */
 import { SettingsButton, SettingsConfirmRow } from "@polaris/ui";
-import { useState } from "react";
-import { type DeviceSummary, deviceCaption } from "./model.ts";
+import {
+  type DeviceSummary,
+  deviceCaption,
+  reachKey,
+  type UnlinkReach,
+  unlinkConsequence,
+  unlinkHeld,
+} from "./model.ts";
+import { useEffect, useState } from "react";
+import { createStatusReads } from "../settings/webAppAccess/status.ts";
+import {
+  browserCaption,
+  browserKind,
+  browserUnlinkConsequence,
+  newBrowsersOf,
+} from "./webApp/model.ts";
+import { useWebAppHosts } from "./webApp/store.ts";
 
-export const DeviceRow = ({
-  device,
-  now,
-  onUnlink,
-  onRetry,
-}: {
-  readonly device: DeviceSummary;
-  readonly now: number;
-  readonly onUnlink: () => Promise<void>;
-  readonly onRetry: () => Promise<void>;
-}) => {
-  const [busy, setBusy] = useState<string | null>(null);
+/** Keyed by the browser's links and connections. A new visit starts with no login. */
+const BrowserTitle = ({ device }: { readonly device: DeviceSummary }) => {
+  const [hosts] = useState(() => device.on.map((o) => o.hostKey));
+  const [login, setLogin] = useState<string>();
 
-  const run = (reason: string, action: () => Promise<void>) => {
-    setBusy(reason);
-    void action().finally(() => setBusy(null));
-  };
+  useEffect(() => {
+    const visit = createStatusReads();
+
+    for (const host of hosts) {
+      visit.read(host, (result) => {
+        if (result.ok && result.value?.state === "on") {
+          const bound = result.value.account?.login;
+          setLogin((current) => current ?? bound);
+        }
+      });
+    }
+
+    return visit.clear;
+  }, [hosts]);
 
   return (
-    <div data-testid="device-row">
+    <span>
+      {device.name}
+      <span className="text-text-subtle"> · {browserKind(login)}</span>
+    </span>
+  );
+};
+
+/** The words of a row: an app's as before, a browser's per D2. */
+const useWords = (
+  device: DeviceSummary,
+  hostLabels: ReadonlyArray<string>,
+  reach: UnlinkReach,
+  now: number,
+  refresh: string
+) => {
+  const webApp = useWebAppHosts();
+
+  if (device.kind === "app")
+    return {
+      title: device.name,
+      caption: deviceCaption(device, now),
+      consequence: unlinkConsequence(reach),
+      fresh: false,
+    };
+
+  return {
+    title: (
+      <BrowserTitle
+        key={JSON.stringify([refresh, device.on.map((o) => [o.hostKey, o.id])])}
+        device={device}
+      />
+    ),
+    caption: browserCaption(device, hostLabels, now),
+    consequence: browserUnlinkConsequence(reach),
+    fresh: newBrowsersOf(webApp).some((b) => b.noiseKey === device.noiseKey),
+  };
+};
+
+/**
+ * `busy` is "Unlinking…" or "Sharing…" until the list it changed is back (04-2); Unlink also waits
+ * while a connected Host is checking, and names each Host it can't reach (V-340). A change in who
+ * it reaches closes an open confirmation, so it is only confirmed as it now reads.
+ */
+export const DeviceRow = ({
+  device,
+  hostLabels,
+  now,
+  busy,
+  reach,
+  onUnlink,
+  onRetry,
+  refresh = "",
+}: {
+  readonly device: DeviceSummary;
+  /** The labels of the Hosts it is linked on, in `device.on`'s order. */
+  readonly hostLabels: ReadonlyArray<string>;
+  readonly now: number;
+  readonly busy: string | null;
+  readonly reach: UnlinkReach;
+  readonly onUnlink: () => void;
+  readonly onRetry: () => void;
+  /** Changes with its links and their Hosts' connections: the bound Account is read again. */
+  readonly refresh?: string;
+}) => {
+  const held = busy ?? unlinkHeld(reach);
+  const words = useWords(device, hostLabels, reach, now, refresh);
+
+  return (
+    <div data-testid="device-row" data-kind={device.kind}>
       <SettingsConfirmRow
-        title={device.name}
-        caption={deviceCaption(device, now)}
+        key={reachKey(reach)}
+        title={words.title}
+        caption={words.caption}
         action="Unlink"
         actionVariant="secondary"
-        consequence="Unlinking cuts it off from every host now. To use it again, link it again."
+        consequence={words.consequence}
         confirm={`Unlink ${device.name}`}
-        onConfirm={() => run("Unlinking…", onUnlink)}
-        {...(busy === null ? {} : { disabledReason: busy })}
+        onConfirm={() => {
+          if (unlinkHeld(reach) === null) onUnlink();
+        }}
+        {...(held === null ? {} : { disabledReason: held })}
       >
-        {device.notShared.length > 0 ? (
-          <SettingsButton
-            variant="ghost"
-            disabled={busy !== null}
-            onClick={() => run("Sharing…", onRetry)}
+        {words.fresh ? (
+          <span
+            className="text-text-subtle font-mono text-[10px] uppercase"
+            data-testid="device-new"
           >
+            New
+          </span>
+        ) : null}
+        {device.notShared.length > 0 ? (
+          <SettingsButton variant="ghost" disabled={busy !== null} onClick={onRetry}>
             Retry
           </SettingsButton>
         ) : null}

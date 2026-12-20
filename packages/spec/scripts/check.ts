@@ -15,6 +15,7 @@
 import { join } from "node:path";
 import {
   CONSTELLATION_WITNESSES,
+  FEED_WITNESSES,
   FINDINGS,
   MUTANTS,
   REMOVAL_WITNESSES,
@@ -128,6 +129,18 @@ run("Session Grant and Starter budget safety", [
   "run",
   "polaris.qnt",
   "--main=session_grants",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=60",
+  `--seed=${seed}`,
+]);
+
+run("Schedule firing scenarios", ["test", "polaris.qnt", "--main=schedules"]);
+
+run("Schedule firing safety", [
+  "run",
+  "polaris.qnt",
+  "--main=schedules",
   "--invariant=safety",
   `--max-samples=${samples}`,
   "--max-steps=60",
@@ -325,6 +338,35 @@ run("User access safety", [
   "--max-steps=30",
   `--seed=${seed}`,
 ]);
+
+run("typecheck web-app-access.qnt", ["typecheck", "web-app-access.qnt"]);
+
+const admissionBugs = ["key", "passkey", "stale", "expiry", "initial", "removal", "ack"];
+
+const browserBugs = ["unlink", "idle", "rebind", "ceremony", "disable", "tombstone"];
+
+for (const bug of ["", ...admissionBugs, ...browserBugs]) {
+  const main = bug ? `web_app_access_${bug}_mutant` : "web_app_access";
+  const label = bug ? `Web App access ${bug} mutant` : "Web App access";
+  const scenarios = bug ? main : "web_app_access_test";
+  run(`${label} scenarios`, ["test", "web-app-access.qnt", `--main=${scenarios}`]);
+
+  const output = run(
+    `${label} ${bug ? "violates safety" : "safety"}`,
+    [
+      "run",
+      "web-app-access.qnt",
+      `--main=${main}`,
+      "--invariant=safety",
+      `--max-samples=${samples}`,
+      "--max-steps=30",
+      `--seed=${seed}`,
+    ],
+    Boolean(bug)
+  );
+
+  if (bug && inPart("run") && !output.includes("[violation]")) failed = true;
+}
 
 run("typecheck constellations.qnt", ["typecheck", "constellations.qnt"]);
 
@@ -550,6 +592,9 @@ const vulnerabilities = run("Vulnerabilities safety", [
   "witnessDisagreement",
   "witnessImportLeftOpen",
   "witnessImportReopened",
+  "witnessLeadDismissed",
+  "witnessLeadAfterHandOver",
+  "witnessLeadDismissalReopened",
 ]);
 
 if (/was witnessed in 0 trace/.test(vulnerabilities)) {
@@ -567,6 +612,14 @@ const VULNERABILITY_MUTANTS = [
   "last_credit",
   "any_find",
   "import_confirms",
+  "lead_scope",
+  "lead_reopen",
+  "former_lead",
+  "lead_own_sweep",
+  "lead_any_credit",
+  "lead_former_sweep",
+  "lead_other_loop",
+  "loop_own_only",
 ];
 
 for (const mutant of VULNERABILITY_MUTANTS) {
@@ -797,6 +850,8 @@ simulateWitnessed("removal", REMOVAL_WITNESSES);
 
 simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 
+simulateWitnessed("current", FEED_WITNESSES, "polaris.qnt", "feedStep");
+
 simulateWitnessed("unseen", UNSEEN_WITNESSES);
 
 for (const { step, witnesses } of CONSTELLATION_WITNESSES)
@@ -818,6 +873,12 @@ for (const finding of FINDINGS) {
   );
 }
 
+run("scenario tests (feed fresh-once mutant, ENG-1479)", [
+  "test",
+  "polaris_test.qnt",
+  "--main=polaris_feed_fresh_once_test",
+]);
+
 run("scenario tests (Unseen recommits mutant)", [
   "test",
   "polaris_test.qnt",
@@ -827,7 +888,7 @@ run("scenario tests (Unseen recommits mutant)", [
 for (const mutant of MUTANTS) {
   run(
     `simulate ${mutant.main}: ${mutant.invariant} is violated (${mutant.what})`,
-    simulate(mutant.main, [mutant.invariant]),
+    simulate(mutant.main, [mutant.invariant], [], "polaris.qnt", mutant.step),
     true
   );
 }

@@ -12,7 +12,7 @@ export const stateLineColour = (state: ConnectionState, colours: MobileColours):
   Match.value(state).pipe(
     Match.when("connected", () => colours.textSubtle),
     Match.whenOr("reconnecting", "needs-attention", () => colours.needsYouText),
-    Match.when("offline", () => colours.textFaint),
+    Match.when("offline", () => colours.textSubtle),
     Match.exhaustive
   );
 

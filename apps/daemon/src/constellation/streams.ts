@@ -68,10 +68,11 @@ const journalOf = (record: ConstellationRecord) => ({
 const mayReceive = (
   binding: ConstellationBinding,
   record: ConstellationRecord | undefined,
-  event: ConstellationEvent
+  event: ConstellationEvent,
+  sessions?: ReadModel["sessions"]
 ) =>
   !Predicate.isTagged(event, "LogbookNoted") ||
-  (record !== undefined && canReadLogbook(binding, record, event.taskId));
+  (record !== undefined && canReadLogbook(binding, record, event.taskId, sessions));
 
 /** The graph as this Client decodes it: a pending notification it has no tag for is left out. */
 const decodable = (graph: Constellation, decodes: (event: ConstellationEvent) => boolean) => {
@@ -157,11 +158,12 @@ const sent = (
   record: ConstellationRecord | undefined,
   held: ReturnType<typeof heldFrom>,
   decodes: (event: ConstellationEvent) => boolean,
-  envelope: EventEnvelope
+  envelope: EventEnvelope,
+  sessions?: ReadModel["sessions"]
 ): ReadonlyArray<ConstellationStreamItem> => {
   const event = graphEvent(envelope.event);
 
-  if (event === null || !decodes(event) || !mayReceive(binding, record, event)) return [];
+  if (event === null || !decodes(event) || !mayReceive(binding, record, event, sessions)) return [];
 
   const seen = held.seen(event);
 
@@ -256,7 +258,8 @@ export const subscribeConstellation = (
             )
           );
 
-        for (const envelope of replay) head.push(...sent(binding, record, held, decodes, envelope));
+        for (const envelope of replay)
+          head.push(...sent(binding, record, held, decodes, envelope, model.sessions));
       }
 
       head.push(ConstellationStreamItem.cases.Synchronized.make({ sequence: cut }));
@@ -279,7 +282,8 @@ export const subscribeConstellation = (
               now.constellations.get(id),
               heldFrom(now, binding, id),
               decodes,
-              item.envelope
+              item.envelope,
+              now.sessions
             );
           })
         ),

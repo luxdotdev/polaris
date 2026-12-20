@@ -62,7 +62,7 @@ const Row = ({
           onChangeText={setEditing}
           onSubmitEditing={save}
           returnKeyType="done"
-          placeholderTextColor={colours.textFaint}
+          placeholderTextColor={colours.textSubtle}
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         />
       )}

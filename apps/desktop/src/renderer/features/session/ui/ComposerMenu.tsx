@@ -12,7 +12,7 @@ import {
 } from "@polaris/ui";
 import { type ReactNode, useRef, useState } from "react";
 import { editShortcut } from "../../../shell/menu/index.ts";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { type Misspelling, misspellingAt, replaceWord } from "./spelling.ts";
 
 type EditAction = "cut" | "copy" | "paste" | "selectAll";
@@ -54,6 +54,9 @@ export const ComposerMenu = ({
   const correction = useRef<string | null>(null);
   const [selected, setSelected] = useState(false);
   const [misspelling, setMisspelling] = useState<Misspelling | null>(null);
+
+  // Without main's edit.run (the Web App), the browser's own menu cuts, copies and pastes.
+  if (!hasClientCapability("nativeMenus")) return <>{children}</>;
 
   // Run once the menu has closed and the field has its focus (and selection) back.
   const edit = (action: EditAction) => () => {

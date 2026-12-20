@@ -5,6 +5,7 @@
 import { ChatIcon, cn, GlobeIcon, hueVar, MobileIcon, type TintHue } from "@polaris/ui";
 import type { SessionId } from "@polaris/protocol";
 import type { ReactNode } from "react";
+import { hasClientCapability } from "../../../bridge.ts";
 import { useBrowserUi } from "../../../browser/index.ts";
 import { useHostSimulators, useSimulatorUi } from "../../../simulator/index.ts";
 import { plural } from "../../model/format.ts";
@@ -15,8 +16,7 @@ import { setOutputOpen } from "../open.ts";
 import { pickSimulator } from "../simulator.ts";
 import { ROW, Section, Slot } from "./parts.tsx";
 import { showAside, useAsideTabVisible } from "../../aside/index.ts";
-import { asideView } from "../../aside/model.ts";
-import { useSession } from "../../hooks.ts";
+import { useAsideView } from "../../aside/useView.ts";
 
 interface ToolProps {
   readonly hostKey: string;
@@ -157,27 +157,36 @@ const SimulatorRow = ({ hostKey, sessionId, harness, away }: ToolProps) => {
 
 /** The session's Aside: whether it's answering, how many questions, and the last. */
 const AsideRow = ({ hostKey, sessionId, harness, away }: ToolProps) => {
-  const { open, answering } = asideView(useSession(hostKey, sessionId).asides ?? []);
-  const entries = open?.entries ?? [];
+  const { view, model } = useAsideView(hostKey, sessionId);
+  const entries = model.open?.entries ?? [];
+  const live = view.activity === "live";
 
   return (
     <ToolRow
       icon={<ChatIcon size={14} />}
       name="Aside"
-      state={answering === null ? plural(entries.length, "question") : "answering"}
+      state={live ? "answering" : plural(entries.length, "question")}
       detail={entries.at(-1)?.question.split("\n")[0] ?? null}
       idle={away || entries.length === 0}
       onOpen={() => showAside(hostKey, sessionId)}
-      dot={answering === null ? null : <AgentDot harness={harness} label="Answering" />}
+      dot={live ? <AgentDot harness={harness} label="Answering" /> : null}
       testId="output-rail-aside"
     />
   );
 };
 
-export const ToolsBlock = (props: ToolProps) => (
-  <Section label="Tools">
-    <BrowserRow {...props} />
-    <SimulatorRow {...props} />
-    {useAsideTabVisible(props.hostKey, props.sessionId) ? <AsideRow {...props} /> : null}
-  </Section>
-);
+export const ToolsBlock = (props: ToolProps) => {
+  const browser = hasClientCapability("browser");
+  const simulator = hasClientCapability("simulator");
+  const aside = useAsideTabVisible(props.hostKey, props.sessionId);
+
+  if (!browser && !simulator && !aside) return null;
+
+  return (
+    <Section label="Tools">
+      {browser ? <BrowserRow {...props} /> : null}
+      {simulator ? <SimulatorRow {...props} /> : null}
+      {aside ? <AsideRow {...props} /> : null}
+    </Section>
+  );
+};

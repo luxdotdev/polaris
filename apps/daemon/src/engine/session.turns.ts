@@ -14,7 +14,9 @@ import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import { lastIsAccepted } from "./session.accept.ts";
 
 export const userTurn = (
-  session: Pick<AgentSession, "id" | "turnCount" | "model" | "effort" | "serviceTier">,
+  session: Pick<AgentSession, "id" | "turnCount" | "model" | "effort" | "serviceTier"> & {
+    readonly daybreak?: boolean;
+  },
   input: {
     id: TurnId;
     prompt: string;
@@ -31,6 +33,7 @@ export const userTurn = (
     model: session.model,
     effort: session.effort,
     serviceTier: session.serviceTier,
+    daybreak: session.daybreak ?? false,
     status: "working",
     checkpointBefore: null,
     checkpointAfter: null,
@@ -74,6 +77,7 @@ export const harnessTurn = (
           model: record.session.model,
           effort: record.session.effort,
           serviceTier: record.session.serviceTier,
+          daybreak: record.session.daybreak,
           status: "working",
           checkpointBefore: null,
           checkpointAfter: null,

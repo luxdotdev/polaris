@@ -68,6 +68,7 @@ import {
 import { shareGateFor } from "../shares/gate.ts";
 import { RemoteAgentRoute } from "../remoteAgents/route.ts";
 import type { Fetch } from "../shares/jwks.ts";
+import type { WebAppAccess } from "../linkedDevices/webApp/index.ts";
 import { Shares, type SharesOptions } from "../shares/service.ts";
 import type { ShareNotifications } from "../shares/notifications.ts";
 import { lazyShares } from "./lazyShares.ts";
@@ -84,6 +85,7 @@ import { ClientCapabilities } from "../engine/rpc.ts";
 import { logDefects } from "./defects.ts";
 import { rpcAdmissionBudget } from "./rpcAdmission.ts";
 import { defaultHandlers } from "./defaults/index.ts";
+import { watchDaemonCrashes } from "../telemetry/recentCrashes.ts";
 import { loadHostInfo } from "./hostInfo.ts";
 import { acquireLock, type DaemonAlreadyRunning, LockError } from "./lock.ts";
 import { ConnectionBlobs, ServerRpcs } from "./rpcs.ts";
@@ -146,6 +148,8 @@ export interface ServeOptions<ROut, E, RIn> {
   readonly remoteAgents?: { readonly fetch?: Fetch; readonly now?: () => number } | undefined;
   /** For tests: link lifetime and a hold on link completion (`RelayRoute`). */
   readonly relayLinks?: LinkTiming | undefined;
+  /** For tests: the Account Server's HTTP boundary for Web App access. */
+  readonly webAppFetch?: Fetch | undefined;
   /** The relay a Host without one stored dials; Polaris Cloud's. Tests give a local relay. */
   readonly relayDefaultUrl?: string | undefined;
   /** For tests: a shorter presence lease (`HostPresence`). */
@@ -225,6 +229,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
       | LanguageConnectionLifetime
       | ConnectionActor
       | RelayRoute
+      | WebAppAccess
       | LinkedDevices
       | HostSecrets
       | DeviceConnections
@@ -262,6 +267,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
     if (adopted === null) yield* prepareSocketPath(socketPath);
     const root = options.root ?? defaults.root;
     const hostInfo = yield* loadHostInfo(root, takeStopRecord(root));
+    const recentCrashes = yield* watchDaemonCrashes(root);
     const capabilities = [...new Set([...TRANSPORT_CAPABILITIES, ...(options.capabilities ?? [])])];
 
     const userAccess = userAccessRegistry({
@@ -293,6 +299,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
         readonly authenticated: () => void;
         rpcLimited: boolean;
         closing: boolean;
+        finalReply?: string | number;
       }
     >();
 
@@ -346,6 +353,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
             root,
             hostInfo,
             links: options.relayLinks,
+            webAppFetch: options.webAppFetch,
             defaultUrl: options.relayDefaultUrl,
           })
         ),
@@ -417,13 +425,19 @@ export const startServer = <ROut = never, E = never, RIn = never>(
           // The JSON serialization always encodes to a string.
           if (!Predicate.isString(text)) return Effect.void;
 
-          if (![...connection.clients].some(connectionRejected))
-            return Effect.ignore(connection.wire.sendJson(text));
+          const { finalReply, wire } = connection;
 
-          // Flush the typed hello error before closing, bounded even if the peer stopped reading.
-          return connection.wire
-            .sendJson(text, { awaitWritten: true })
-            .pipe(Effect.timeout("1 second"), Effect.ignore, Effect.ensuring(connection.close));
+          if (finalReply !== undefined) {
+            if (!Predicate.isTagged(response, "Exit") || response.requestId !== finalReply)
+              return Effect.void;
+          } else if (![...connection.clients].some(connectionRejected))
+            return Effect.ignore(wire.sendJson(text));
+
+          // Bound rejected hellos. A paced self-unlink reply has the browser's statement deadline.
+          const write = wire.sendJson(text, { awaitWritten: true });
+          const flush = finalReply === undefined ? Effect.timeout(write, "1 second") : write;
+
+          return flush.pipe(Effect.ignore, Effect.ensuring(connection.close));
         },
         end: () => Effect.void,
         clientIds: Effect.sync(() => new Set(connections.keys())),
@@ -447,7 +461,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
           : userActor,
     };
 
-    const connectionMiddleware = ConnectionBlobs.of((effect, { client, rpc, payload }) => {
+    const connectionMiddleware = ConnectionBlobs.of((effect, request) => {
+      const { client, rpc, payload, requestId } = request;
       const connection = connections.get(client.id);
 
       if (connection === undefined || connection.closing) {
@@ -508,10 +523,18 @@ export const startServer = <ROut = never, E = never, RIn = never>(
         connection.lifetimes.set(client, lifetime);
       }
 
-      return authorized.pipe(
+      const selfUnlink =
+        connection.device?.kind === "web-app" && Predicate.isTagged(rpc, "devices.unlinkSelf");
+
+      const handled = authorized.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             if (Predicate.isTagged(rpc, "hello")) connection.authenticated();
+
+            if (selfUnlink) {
+              connection.closing = true;
+              connection.finalReply = requestId;
+            }
           })
         ),
         Effect.provideService(BlobChannel, connection.blobs),
@@ -527,6 +550,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
             ),
         })
       );
+
+      return selfUnlink ? Effect.uninterruptible(handled) : handled;
     });
 
     const blobsMiddleware = ConnectionBlobs.of((effect, options) => {
@@ -559,7 +584,7 @@ export const startServer = <ROut = never, E = never, RIn = never>(
     const handlers = yield* Layer.build(
       Layer.mergeAll(
         shareGate,
-        defaultHandlers({ hostInfo, capabilities, userAccess }).pipe(
+        defaultHandlers({ hostInfo, capabilities, userAccess, recentCrashes }).pipe(
           Layer.provide(extensionServices)
         ),
         // SAFETY: `handlers` is omitted only when ROut, E and RIn keep their `never` defaults.
@@ -661,8 +686,8 @@ export const startServer = <ROut = never, E = never, RIn = never>(
               })
             );
 
-          // A Teammate's connection is as bounded as an Extension's.
-          const limited = tokenRequired || teammate !== null;
+          // Linked Devices and Teammates arrive over the Relay without an Extension token.
+          const limited = tokenRequired || device !== null || teammate !== null;
 
           const wireOptions = limited ? { ...options.wire, ...GATEWAY_WIRE_LIMITS } : options.wire;
 

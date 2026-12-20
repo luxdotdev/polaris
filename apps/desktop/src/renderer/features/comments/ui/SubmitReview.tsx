@@ -4,7 +4,7 @@
  * the Viewed count), and the account it goes out as. GitHub's pending review is submitted.
  */
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, Textarea } from "@polaris/ui";
-import { type ComponentType, Fragment, type ReactNode, useState } from "react";
+import { type ComponentType, Fragment, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { PullDetailView, ReviewEvent } from "../../../../shared/github.ts";
 import {
@@ -14,7 +14,7 @@ import {
   surfaceStore,
   useMergeLeads,
 } from "../../review/index.ts";
-import { discardReview, submitReview } from "../data/actions.ts";
+import { sendDiscard, sendSubmit, stepSubmit, useSubmitFlow } from "../data/submit.ts";
 import { Avatar } from "./Avatar.tsx";
 import { setSummary, useComments } from "../data/store.ts";
 import {
@@ -27,6 +27,7 @@ import {
   submitChoices,
   submitProblem,
 } from "../model/threads.ts";
+import { pullPhaseOf, SubmitView, submitViewOf } from "../model/submitFlow.ts";
 import { shortcutLabel } from "../../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../../shared/keymap.ts";
 
@@ -116,39 +117,36 @@ const GoesOut = ({ detail }: { readonly detail: PullDetailView }) => {
   );
 };
 
+/** Why the chosen event can't go: its own block from the detail first, then the summary's. */
+const sendProblem = (
+  choices: ReadonlyArray<SubmitChoice>,
+  event: ReviewEvent,
+  body: string,
+  pending: number
+) => choices.find((c) => c.event === event)?.blocked ?? submitProblem(event, body, pending);
+
 const Dialog = ({
   subjectKey,
   detail,
-  onDone,
+  view,
 }: {
   readonly subjectKey: string;
   readonly detail: PullDetailView;
-  readonly onDone: () => void;
+  readonly view: {
+    readonly busy: "submitting" | "discarding" | null;
+    readonly blocked: string | null;
+  };
 }) => {
   const risk = useOpenRisk(subjectKey);
   const choices = submitChoices(detail, risk);
   const pending = pendingCount(detail);
-  const [event, setEvent] = useState<ReviewEvent>("comment");
+  const { event, error } = useSubmitFlow(subjectKey).context;
   const body = useComments((s) => s.summaries[subjectKey] ?? "");
   const setBody = (text: string) => setSummary(subjectKey, text);
-
-  const [state, setState] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null,
-  });
-
-  const problem = submitProblem(event, body, pending);
   const owner = detail.repo.split("/")[0] ?? detail.repo;
 
-  const submit = async () => {
-    if (problem !== null || state.busy) return;
-    setState({ busy: true, error: null });
-    const done = await submitReview(subjectKey, event, body);
-
-    if (done.ok) {
-      setSummary(subjectKey, "");
-      onDone();
-    } else setState({ busy: false, error: done.message });
+  const submit = () => {
+    if (view.blocked === null) void sendSubmit(subjectKey, body);
   };
 
   return (
@@ -162,11 +160,11 @@ const Dialog = ({
           {pending > 0 && (
             <button
               type="button"
-              disabled={state.busy}
-              onClick={() => void discardReview(subjectKey).then(onDone)}
+              disabled={view.busy !== null}
+              onClick={() => void sendDiscard(subjectKey)}
               className="text-text-subtle hover:text-text-default cursor-default underline-offset-2 hover:underline"
             >
-              Discard them
+              {view.busy === "discarding" ? "Discarding…" : "Discard them"}
             </button>
           )}
         </span>
@@ -180,9 +178,10 @@ const Dialog = ({
           }
           className="bg-well border-hairline min-h-[72px] rounded-[12px] border px-3 py-2.5"
           value={body}
+          readOnly={view.busy !== null}
           onChange={(e) => setBody(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
           }}
         />
       </div>
@@ -192,14 +191,12 @@ const Dialog = ({
             key={c.event}
             choice={c}
             chosen={c.event === event}
-            onChoose={() => setEvent(c.event)}
+            onChoose={() => stepSubmit(subjectKey, { type: "choose", event: c.event })}
           />
         ))}
       </div>
       <GoesOut detail={detail} />
-      {state.error !== null && (
-        <p className="text-caption text-failed-text px-3.5 pb-2">{state.error}</p>
-      )}
+      {error !== null && <p className="text-caption text-failed-text px-3.5 pb-2">{error}</p>}
       <div className="border-hairline bg-surface-sunken gap-gap flex items-center border-t px-3.5 py-2.5">
         <Avatar name={detail.viewerLogin} />
         <span className="text-caption text-text-subtle min-w-0 flex-1">
@@ -208,9 +205,9 @@ const Dialog = ({
         <Button
           variant="primary"
           data-testid="submit-review-send"
-          disabled={problem !== null || state.busy}
-          title={problem ?? undefined}
-          onClick={() => void submit()}
+          disabled={view.blocked !== null}
+          title={view.blocked ?? undefined}
+          onClick={submit}
         >
           {SUBMIT_LABEL[event]}{" "}
           <span className="opacity-60">{shortcutLabel(FIELD_CHORDS.submit)}</span>
@@ -219,6 +216,25 @@ const Dialog = ({
     </div>
   );
 };
+
+/** The popover once the pull request can't take a review: why, and nothing to send. */
+const Gone = ({ reason }: { readonly reason: string }) => (
+  <p className="text-body text-text-subtle px-3.5 py-3" data-testid="submit-review-gone">
+    {reason}
+  </p>
+);
+
+const BUSY = {
+  submitting: "Submitting your review…",
+  discarding: "Discarding your pending review…",
+} as const;
+
+/** A request in flight whose pull request's detail went meanwhile: it stays open until it answers. */
+const Busy = ({ busy }: { readonly busy: keyof typeof BUSY }) => (
+  <p className="text-body text-text-subtle px-3.5 py-3" data-testid="submit-review-busy">
+    {BUSY[busy]}
+  </p>
+);
 
 /** What may stand before the review form (the risk feature's critical pause); renders `children` to go on. */
 export interface SubmitPause {
@@ -236,17 +252,51 @@ export const SubmitReviewAction = ({
 }: ReviewSlotProps & { readonly Pause?: ComponentType<SubmitPause> }) => {
   const key = keyOf(props.subject);
   const detail = useComments((s) => s.pulls[key]?.detail ?? null);
-  const [open, setOpen] = useState(false);
+  const settled = useComments((s) => s.pulls[key]?.settled ?? false);
+  const flow = useSubmitFlow(key);
+  const body = useComments((s) => s.summaries[key] ?? "");
+  const risk = useOpenRisk(key);
   const pending = pendingCount(detail);
   // Merge is the one primary once the viewer is done with the pull request.
   const merging = useMergeLeads(props.subject);
 
+  const view = submitViewOf({
+    phase: flow.value,
+    pull: pullPhaseOf(detail, settled),
+    problem:
+      detail === null
+        ? null
+        : sendProblem(submitChoices(detail, risk), flow.context.event, body, pending),
+  });
+
+  const close = () => stepSubmit(key, { type: "close" });
+
+  const content = SubmitView.$match(view, {
+    Unavailable: () => null,
+    Ready: () => null,
+    Gone: ({ reason }) => <Gone reason={reason} />,
+    Form: (form) => {
+      if (detail !== null)
+        return (
+          <Pause subjectKey={key} onClose={close}>
+            <Dialog subjectKey={key} detail={detail} view={form} />
+          </Pause>
+        );
+
+      return form.busy === null ? null : <Busy busy={form.busy} />;
+    },
+  });
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={content !== null}
+      onOpenChange={(open) => stepSubmit(key, open ? { type: "open" } : { type: "close" })}
+    >
       <PopoverTrigger asChild>
         <Button
           variant={merging ? "secondary" : "primary"}
-          disabled={detail === null || detail.state !== "open"}
+          disabled={SubmitView.$is("Unavailable")(view)}
+          title={SubmitView.$is("Unavailable")(view) ? view.reason : undefined}
           data-testid="submit-review-open"
         >
           Submit review
@@ -258,11 +308,7 @@ export const SubmitReviewAction = ({
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[400px] overflow-clip p-0">
-        {detail !== null && (
-          <Pause subjectKey={key} onClose={() => setOpen(false)}>
-            <Dialog subjectKey={key} detail={detail} onDone={() => setOpen(false)} />
-          </Pause>
-        )}
+        {content}
       </PopoverContent>
     </Popover>
   );

@@ -12,6 +12,7 @@ import type { DaemonRpcTag } from "./grants.ts";
 import { PermissionMode } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { AttachmentId, SessionId, WorkspaceId } from "./ids.ts";
+import type { LinkedDeviceKind } from "./linkedDevices.ts";
 import { addedNullable, ModelId, ReasoningEffort, ServiceTier } from "./models.ts";
 
 /** `device`: a Linked Device may call it. `local`: only a Client on this Host. */
@@ -22,8 +23,17 @@ export type DeviceCommandAccess = DeviceAccess | ((command: Command) => boolean)
 
 const absentOrNull = Schema.optionalKey(Schema.Null);
 
+/** Where a phone may start a session: in place, or a new Worktree from the checked-out branch. */
+const DEVICE_PLACEMENT = Schema.Union([
+  Schema.Struct({ _tag: Schema.tag("InPlace") }),
+  Schema.Struct({ _tag: Schema.tag("NewWorktree"), branch: Schema.String, baseRef: Schema.Null }),
+]);
+
+/** Whether a Linked Device's StartSession may carry this placement (ENG-1705 asks before offering it). */
+export const isDevicePlacement = Schema.is(DEVICE_PLACEMENT);
+
 /**
- * StartSession as the Mobile App sends it, in any PermissionMode, effort and service tier (RX3-1,
+ * StartSession as the Mobile App sends it, in any PermissionMode, effort, service tier and Daybreak (RX3-1,
  * ENG-458, ENG-627): exhaustive over the Command's fields, so a new field fails typecheck until
  * someone decides what a phone may put in it.
  */
@@ -32,14 +42,12 @@ const DEVICE_START_SESSION = {
   sessionId: SessionId,
   workspaceId: WorkspaceId,
   harness: HarnessKind,
-  placement: Schema.Union([
-    Schema.Struct({ _tag: Schema.tag("InPlace") }),
-    Schema.Struct({ _tag: Schema.tag("NewWorktree"), branch: Schema.String, baseRef: Schema.Null }),
-  ]),
+  placement: DEVICE_PLACEMENT,
   permissionMode: PermissionMode,
   model: Schema.NullOr(ModelId),
   effort: addedNullable(ReasoningEffort),
   serviceTier: Schema.optionalKey(Schema.NullOr(ServiceTier)),
+  daybreak: Schema.optionalKey(Schema.Boolean),
   prompt: Schema.String,
   attachments: Schema.Array(AttachmentId),
   origin: absentOrNull,
@@ -102,12 +110,21 @@ export const DEVICE_RPCS = {
   "remoteAgents.enable": "local",
   "remoteAgents.disable": "local",
   "remoteAgents.setGrant": "local",
+  "webAppAccess.status": "local",
+  "webAppAccess.prepare": "local",
+  "webAppAccess.approveRecovery": "local",
+  "webAppAccess.enable": "local",
+  "webAppAccess.disable": "local",
+  "webAppAccess.refreshStatement": "device",
+  "webAppAccess.watchAnnouncements": "device",
+  "webAppAccess.acknowledge": "device",
   "devices.link": "local",
   "devices.awaitLink": "local",
   "devices.cancelLink": "local",
   "devices.add": "local",
   "devices.list": "device",
-  "devices.unlink": "local",
+  // Only a phone may unlink a browser by id. Either kind can unlink its own connection.
+  "devices.unlink": "device",
   "devices.unlinkSelf": "device",
   "devices.registerPush": "device",
   "devices.unregisterPush": "device",
@@ -210,6 +227,7 @@ export const DEVICE_RPCS = {
   "prediction.server": "local",
   "files.listDir": "local",
   "files.stat": "local",
+  "files.archive": "local",
   "files.read": "local",
   "files.readVersioned": "local",
   "files.searchPaths": "local",
@@ -362,6 +380,7 @@ export const DEVICE_RPCS = {
   "vulnerabilities.reopen": "local",
   "vulnerabilities.merge": "local",
   "vulnerabilities.import": "local",
+  "vulnerabilities.books": "local",
   "requests.watch": "local",
   "requests.save": "local",
   "requests.send": "local",
@@ -381,6 +400,14 @@ export const DEVICE_RPCS = {
   "shares.watchPresence": "device",
   "shares.mute": "device",
   "account.refreshStatement": "local",
+  "schedules.create": "local",
+  "schedules.change": "local",
+  "schedules.pause": "local",
+  "schedules.resume": "local",
+  "schedules.cancel": "local",
+  "schedules.runNow": "local",
+  "schedules.list": "local",
+  "schedules.readTime": "local",
 } as const satisfies Record<DaemonRpcTag, DeviceAccess>;
 
 export const DEVICE_COMMANDS = {
@@ -453,9 +480,18 @@ export const decideDeviceAccess = (
   rpc: string,
   tag: string | null,
   command: Command | null = null,
-  stateAction: SetConstellationStateAction | null = null
+  stateAction: SetConstellationStateAction | null = null,
+  kind: LinkedDeviceKind = "app"
 ): NotGranted | null => {
-  if (!allowed(DEVICE_RPCS, rpc)) return new NotGranted({ what: rpc, needed: null });
+  // Only a permanent link may manage Shares or register to receive pushes after disconnecting.
+  if (
+    !allowed(DEVICE_RPCS, rpc) ||
+    (kind === "web-app" &&
+      (rpc.startsWith("shares.") ||
+        rpc === "devices.registerPush" ||
+        rpc === "devices.registerLiveActivity"))
+  )
+    return new NotGranted({ what: rpc, needed: null });
 
   if (rpc === "constellation.set_state")
     return isDeviceStateAction(stateAction) ? null : new NotGranted({ what: rpc, needed: null });

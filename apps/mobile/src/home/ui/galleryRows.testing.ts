@@ -28,6 +28,7 @@ const row = (
   replyPreview: extra.preview ?? null,
   since: NOW - input.minutes * 60_000,
   stale: false,
+  connection: "connected",
 });
 
 export const ROWS: ReadonlyArray<readonly [string, Row]> = [
@@ -86,6 +87,7 @@ export const ROWS: ReadonlyArray<readonly [string, Row]> = [
     {
       ...row({ id: "s", title: "Route hosts through the Polaris Relay", minutes: 4 }),
       stale: true,
+      connection: "reconnecting",
     },
   ],
 ];
@@ -100,6 +102,7 @@ export const CONSTELLATION: ConstellationRow = {
   navigator: null,
   since: NOW,
   stale: false,
+  connection: "connected",
 };
 
 export const HERO = row(

@@ -6,11 +6,14 @@ import {
   PlanOperation,
   ReviewAction,
   SessionId,
+  Task,
+  Constellation,
   TaskDefinition,
   TaskId,
   TaskSweep,
   WorkerPlacement,
 } from "@polaris/protocol";
+import { Struct } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
 import {
   A,
@@ -24,6 +27,9 @@ import {
   task,
 } from "../../engine/constellation.testing.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { pairTasks } from "./declare.ts";
+import { pairSelection } from "./pairing.ts";
+import { selectWorker } from "../../harness/constellation/worker.ts";
 import { projectTask } from "../projections.ts";
 
 const SR = TaskId.make("SR");
@@ -32,12 +38,15 @@ const SR1 = TaskId.make("SR-1");
 
 const SR2 = TaskId.make("SR-2");
 
-const CODEX = { harness: "codex", model: "daybreak-blue" };
+const CODEX = { harness: "codex", model: "gpt-6-sol", daybreak: true };
 
 const CLAUDE = { harness: "claude", model: "claude-mythos-5-2" };
 
 const review = (
-  pairs: ReadonlyArray<{ harness: string; model: string; scope?: string }> = [CODEX, CLAUDE],
+  pairs: ReadonlyArray<{ harness: string; model: string; daybreak?: boolean; scope?: string }> = [
+    CODEX,
+    CLAUDE,
+  ],
   kind: "task" | "gate" = "task"
 ) =>
   new TaskDefinition({
@@ -81,6 +90,129 @@ const dispatchReview = (
   );
 
 describe("a paired Sweeps review Task at Plan", () => {
+  test("Dispatch can turn off Daybreak on an inherited retired Model", () => {
+    const legacy = new HarnessSelection({ model: "daybreak-blue" });
+    const off = new HarnessSelection({ daybreak: false });
+    const lead = { harness: "claude", model: null, effort: null };
+
+    for (const choice of [
+      selectWorker(off, legacy, null, lead),
+      selectWorker(off, null, legacy, lead),
+    ]) {
+      expect(choice).toMatchObject({ harness: "codex", model: "gpt-6-sol" });
+      expect(choice.daybreak).not.toBe(true);
+    }
+  });
+
+  const legacyReview = () => {
+    const record = planned([review()]);
+
+    const sweep = review([
+      { harness: "codex", model: "daybreak-blue" },
+      { harness: "codex", model: "gpt-6-sol" },
+    ]).sweep;
+
+    const parent = new Task(Struct.assign(taskOf(record, SR)!, { sweep }));
+
+    return {
+      ...record,
+      graph: new Constellation(
+        Struct.assign(record.graph, { tasks: [parent, ...pairTasks(parent)] })
+      ),
+    };
+  };
+
+  test("a stored duplicate pair does not block unrelated Plan operations", () => {
+    const record = apply(legacyReview(), add(task(A)));
+    expect(taskOf(record, A)?.id).toBe(A);
+
+    const edit = C.Plan.make({
+      constellationId: CID,
+      operations: [
+        PlanOperation.cases.Edit.make({ taskId: SR, revision: 0, task: { brief: "Again" } }),
+      ],
+    });
+
+    expect(codes(record, edit)).toContain("E-SWEEP-PAIRS");
+  });
+
+  test.each([SR, SR1, null])("Dispatch refuses a stored duplicate pair via %s", (taskId) => {
+    const command = C.Dispatch.make({
+      constellationId: CID,
+      tasks: taskId === null ? [] : [{ taskId, worker: NEW }],
+    });
+
+    const result = decideConstellation(
+      legacyReview(),
+      command,
+      ctx({ attempts: [worker(SR1, "w1"), worker(SR2, "w2")] })
+    );
+
+    expect(result.rejection?.findings.map((f) => f.code)).toEqual(["E-SWEEP-PAIRS"]);
+    expect(result.rejection?.findings[0]?.message).toContain("SR");
+  });
+
+  test("provider prefixes cannot distinguish a retired Model from Sol", () => {
+    const alias = { harness: "codex", model: "openai/daybreak-blue" };
+    expect(
+      codes(planned([]), add(review([alias, { harness: "codex", model: "gpt-6-sol" }])))
+    ).toContain("E-SWEEP-PAIRS");
+    expect(
+      codes(planned([]), add(review([alias, { harness: "codex", model: "gpt-6-luna" }])))
+    ).toEqual([]);
+  });
+
+  test("dispatch reads stored legacy pairs and suggestions even with an effort override", () => {
+    const alias = { harness: "codex", model: "daybreak-blue" };
+
+    const pair = pairSelection({
+      sweep: TaskSweep.cases.Pair.make({ of: SR, scope: "src", ...alias, effort: null }),
+    });
+
+    expect(pair).toEqual(new HarnessSelection(CODEX));
+    const lead = { harness: "claude", model: null, effort: null };
+    expect(
+      selectWorker(
+        new HarnessSelection({ effort: "high" }),
+        new HarnessSelection(alias),
+        null,
+        lead
+      )
+    ).toMatchObject({ ...CODEX, effort: "high" });
+    expect(
+      selectWorker(new HarnessSelection({ model: "gpt-6.3-astra" }), pair, null, lead).daybreak
+    ).not.toBe(true);
+  });
+
+  test("a suggested alias without a Harness runs on Codex rather than inheriting the Lead's Harness", () => {
+    const suggested = new HarnessSelection({ model: "daybreak-blue" });
+
+    const definition = new TaskDefinition({
+      id: A,
+      kind: "task",
+      title: "A",
+      brief: "Work",
+      suggested,
+    });
+
+    const choice = taskOf(planned([definition]), A)!.suggested;
+
+    expect(choice).toMatchObject({ model: "gpt-6-sol", daybreak: true });
+    expect(
+      selectWorker(null, choice, null, { harness: "claude", model: null, effort: null })
+    ).toMatchObject(CODEX);
+  });
+
+  test("normalizes retired picks and rejects two pairs differing only by Daybreak", () => {
+    const alias = { harness: "codex", model: "daybreak-blue" };
+    const record = planned([review([alias, CLAUDE])]);
+    expect(taskOf(record, SR)?.sweep).toMatchObject({ pairs: [CODEX, CLAUDE] });
+    expect(taskOf(record, SR1)?.suggested).toEqual(new HarnessSelection(CODEX));
+    expect(codes(planned([]), add(review([alias, { ...CODEX, daybreak: false }])))).toContain(
+      "E-SWEEP-PAIRS"
+    );
+  });
+
   test("declares one worker Task per pair, on that pair's Harness and Model", () => {
     const record = planned([review()]);
 
@@ -88,7 +220,7 @@ describe("a paired Sweeps review Task at Plan", () => {
     expect(taskOf(record, SR1)).toMatchObject({
       parent: SR,
       kind: "task",
-      title: "Security review · codex daybreak-blue",
+      title: "Security review · codex gpt-6-sol · Daybreak",
       area: ["apps/api"],
       criteria: ["Every route under apps/api is covered"],
       suggested: new HarnessSelection(CODEX),
@@ -132,6 +264,16 @@ describe("a paired Sweeps review Task at Plan", () => {
   });
 
   test.each([
+    {
+      name: "Daybreak Red",
+      definition: review([{ harness: "codex", model: "daybreak-red" }, CLAUDE]),
+      code: "E-DAYBREAK",
+    },
+    {
+      name: "Daybreak outside Codex",
+      definition: review([CODEX, { ...CLAUDE, daybreak: true }]),
+      code: "E-DAYBREAK",
+    },
     { name: "one pair", definition: review([CODEX]), code: "E-SWEEP-PAIRS" },
     {
       name: "more pairs than the cap",

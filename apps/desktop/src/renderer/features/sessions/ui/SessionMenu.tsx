@@ -1,6 +1,6 @@
 /**
- * A session row's right-click menu (C9, Paper X-F 06): Open, Open in Review, Open in terminal,
- * Rename… (F2 on the focused row too), Fork…, Pin or Unpin · MOVE: Archive · Copy session ID.
+ * A session row's right-click menu (C9, Paper X-F 06): Open, Open in Review, Open its schedule,
+ * Open in terminal, Rename… (F2 too), Fork…, Pin or Unpin · MOVE: Archive · Copy session ID.
  * Rename edits in place.
  */
 import {
@@ -12,6 +12,7 @@ import {
   MENU_SEPARATOR_ENTRY,
   type MenuEntryInput,
 } from "@polaris/ui";
+import { Predicate } from "effect";
 import {
   type ComponentProps,
   type KeyboardEvent,
@@ -27,10 +28,11 @@ import { copyEntry } from "../../../shell/menu/index.ts";
 import type { SessionEntry } from "../../../store/hostModel.ts";
 import { send } from "../../session/dispatch.ts";
 import { requestFork } from "../../session/forkRequest.ts";
-import { hasCapability, useHost } from "../../session/hooks.ts";
+import { canFork, hasCapability, useHost } from "../../session/hooks.ts";
 import { renameCommand } from "../../session/model/intent.ts";
 import { archiveSession, unarchiveSession } from "../../session/archive.ts";
 import { openInTerminalEntry } from "../../terminal/index.ts";
+import { startedBySchedule, useOpenSchedule, useSchedules } from "../../schedule/index.ts";
 import { isReviewSession } from "../model/sections.ts";
 
 /** A hover card's trigger around the menu passes its props through to the row. */
@@ -68,6 +70,9 @@ export const SessionMenu = ({ hostKey, entry, onRename, children, ...slot }: Ses
   // Closing the menu refocuses the row, which would blur the rename field at once.
   const renamingNext = useRef(false);
   const open = () => actions.selectSession({ hostKey, sessionId: session.id });
+  const fromSchedule = Predicate.isTagged(session.starter, "Schedule");
+  const schedule = startedBySchedule(useSchedules(fromSchedule ? hostKey : null), session.starter);
+  const openSchedule = useOpenSchedule();
 
   const pin = () =>
     void send(
@@ -92,6 +97,11 @@ export const SessionMenu = ({ hostKey, entry, onRename, children, ...slot }: Ses
         openSessionReview(actions, hostKey, session.id);
       },
     },
+    schedule !== null && {
+      kind: "item",
+      label: "Open its schedule",
+      onSelect: () => openSchedule(hostKey, schedule),
+    },
     openInTerminalEntry({
       hostKey,
       workspaceId: session.workspaceId,
@@ -111,7 +121,7 @@ export const SessionMenu = ({ hostKey, entry, onRename, children, ...slot }: Ses
     },
     session.turnCount > 0 &&
       !archived &&
-      hasCapability(host, "session.fork") && {
+      canFork(host) && {
         kind: "item",
         label: "Fork…",
         needsInput: true,

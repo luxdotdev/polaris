@@ -148,6 +148,8 @@ export interface UrlBarProps {
   readonly environment: string | null;
   readonly environments: ReadonlyArray<string>;
   readonly sending: boolean;
+  /** The Host is away: nothing sends until it is back. */
+  readonly hostAway: boolean;
   readonly onMethod: (method: HttpMethod) => void;
   readonly onUrl: (url: string) => void;
   readonly onEnvironment: (environment: string) => void;
@@ -170,7 +172,7 @@ export const UrlBar = (props: UrlBarProps) => (
     <Button
       variant="primary"
       className="h-tree-row rounded-control gap-2 px-3"
-      disabled={props.sending || props.url.trim() === ""}
+      disabled={props.hostAway || props.sending || props.url.trim() === ""}
       onClick={props.onSend}
       data-testid="requests-send"
     >

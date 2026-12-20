@@ -2,11 +2,12 @@
  * This device's intentional visits (ADR 0140): the visit log behind Frequent and the Recent ids,
  * kept in localStorage, never sent to a Daemon. A visit to an Unseen session sends `MarkSessionSeen`.
  */
-import type { Command, SessionId } from "@polaris/protocol";
+import type { Command } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { useEffect, useSyncExternalStore } from "react";
 import { Commands } from "../../../commands.ts";
-import { recentKey, type Selection } from "../../../routes/selection.ts";
+import { recentKey } from "../../../routes/selection.ts";
+import { type StageInput, stageOf, type ViewedSession, viewedOf } from "../../../routes/stage.ts";
 import { useConnection } from "../../../shell/hooks.ts";
 import type { AppState, AppStore } from "../../../store/store.ts";
 import { dispatch } from "../../session/dispatch.ts";
@@ -103,28 +104,11 @@ const subscribe = (listener: () => void) => {
 
 export const useVisits = (): Visits => useSyncExternalStore(subscribe, current);
 
-export interface ViewedSession {
-  readonly hostKey: string;
-  readonly sessionId: SessionId;
-}
+export type { ViewedSession };
 
-/**
- * The session actually on screen, as routes/navigation.ts's `shown` reads it: none in Settings,
- * Review, Edit, the other views or New session; a session shared with you when one is open.
- */
-export const viewedSession = (
-  selection: Pick<Selection, "hostKey" | "sessionId" | "pane" | "settings" | "mode" | "shared">
-): ViewedSession | null => {
-  const { hostKey, sessionId, pane, settings, mode, shared } = selection;
-
-  if (settings !== null || mode !== "orchestrate") return null;
-
-  if (shared !== null) return shared;
-
-  return pane === "session" && hostKey !== null && sessionId !== null
-    ? { hostKey, sessionId }
-    : null;
-};
+/** The session actually on screen, read from the stage as routes/navigation.ts's `shown` reads it. */
+export const viewedSession = (selection: StageInput): ViewedSession | null =>
+  viewedOf(stageOf(selection));
 
 type SeenState = Pick<AppState, "hosts" | "sharedHosts" | "hostModels">;
 

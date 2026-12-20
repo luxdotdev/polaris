@@ -124,6 +124,21 @@ export const docGroups: readonly DocGroup[] = [
         description: "The shortcuts that save the most time, by view.",
         keywords: ["shortcuts", "keys", "keymap", "command palette"],
       },
+      {
+        slug: "sending-feedback",
+        title: "Sending feedback",
+        description:
+          "Send a message, crash context or opt-in diagnostics to the Polaris team from the Desktop App, and see what is sent.",
+        keywords: [
+          "feedback",
+          "⌥⌘/",
+          "crash prompt",
+          "crash signature",
+          "diagnostics",
+          "send anonymously",
+          "what's sent",
+        ],
+      },
     ],
   },
   {
@@ -155,6 +170,23 @@ export const docGroups: readonly DocGroup[] = [
           "attachments",
           "suggested replies",
           "steer",
+        ],
+      },
+      {
+        slug: "schedules",
+        title: "Schedules",
+        description:
+          "Send a message or start an agent session at a set time, once or repeating, with no app open: make one in the Desktop App or let an agent make one.",
+        keywords: [
+          "schedule",
+          "cron",
+          "timer",
+          "repeat",
+          "recurring",
+          "at a time",
+          "time zone",
+          "grace period",
+          "schedule grant",
         ],
       },
       {

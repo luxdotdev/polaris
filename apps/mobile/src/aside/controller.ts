@@ -4,18 +4,26 @@
  */
 import { ASIDE_SLASH_COMMAND, type AsideEntryId, type SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
+import { initialTransition, transition } from "xstate";
 import { asideCommand } from "./model.ts";
+import { sheetMachine, type SheetEvent, type SheetSnapshot } from "./sheetMachine.ts";
 import { AsideFailure, type AsideSource } from "./source.ts";
+
+/** Why a call failed, and the entry that was answering when it was made (null for none). */
+export interface AsideFailed {
+  readonly reason: AsideFailure;
+  readonly during: AsideEntryId | null;
+}
 
 export interface AsideState {
   /** The sheet's follow-up field; a refused question comes back to it. */
   readonly draft: string;
-  /** An ask is on its way to the Host. */
-  readonly asking: boolean;
-  /** Why the last ask, stop or clear failed; cleared by the next one. */
-  readonly failure: AsideFailure | null;
-  /** Counts `/btw`s from the thread composer: the sheet opens on each. */
-  readonly shown: number;
+  /** The question on its way to the Host; null when none is. */
+  readonly asking: string | null;
+  /** Why the last ask, stop or clear failed; cleared by the next one and by the Host going away. */
+  readonly failure: AsideFailed | null;
+  /** Whether the sheet is open, and Earlier with it. */
+  readonly sheet: SheetSnapshot;
 }
 
 export interface AsideController {
@@ -27,19 +35,27 @@ export interface AsideController {
    * `restore`, or back to the field by default.
    */
   readonly ask: (question?: string, restore?: (question: string) => void) => Promise<boolean>;
-  /** The sheet opens: `/btw` in the thread composer. */
-  readonly show: () => void;
+  /** The sheet opens, closes or toggles Earlier: `/btw`, the header's pill, the sheet itself. */
+  readonly sheet: (event: SheetEvent) => void;
   readonly stop: (entryId: AsideEntryId) => Promise<void>;
-  readonly clear: () => Promise<void>;
+  /** Clears the open Aside; `answering` is the entry answering as Clear was pressed. */
+  readonly clear: (answering?: AsideEntryId | null) => Promise<void>;
+  /** The Host went away: a failure from before says nothing of the Host that comes back. */
+  readonly dismiss: () => void;
 }
 
-const initial: AsideState = { draft: "", asking: false, failure: null, shown: 0 };
+export const idleAsides: AsideState = {
+  draft: "",
+  asking: null,
+  failure: null,
+  sheet: initialTransition(sheetMachine)[0],
+};
 
 /** Where the Host has no Asides, or a Share doesn't allow them. */
 const unavailable = new AsideFailure({ message: "unsupported", refused: null, unsupported: true });
 
 export const openAsides = (source: AsideSource | null, sessionId: SessionId): AsideController => {
-  let state = initial;
+  let state = idleAsides;
   const listeners = new Set<() => void>();
 
   const set = (patch: Partial<AsideState>) => {
@@ -66,21 +82,33 @@ export const openAsides = (source: AsideSource | null, sessionId: SessionId): As
   const ask = async (question = state.draft, restore = toField) => {
     const text = question.trim();
 
-    if (text === "" || state.asking) return false;
-    set({ asking: true, failure: null, draft: question === state.draft ? "" : state.draft });
+    if (text === "" || state.asking !== null) return false;
+    set({ asking: text, failure: null, draft: question === state.draft ? "" : state.draft });
     const failure = await call((asides) => asides.ask(sessionId, text));
-    set({ asking: false, failure });
+    set({ asking: null, failure: failure === null ? null : { reason: failure, during: null } });
 
     if (failure !== null) restore(text);
 
     return failure === null;
   };
 
-  const settle = async (run: (asides: AsideSource) => Effect.Effect<void, AsideFailure>) => {
+  const settle = async (
+    during: AsideEntryId | null,
+    run: (asides: AsideSource) => Effect.Effect<void, AsideFailure>
+  ) => {
     set({ failure: null });
     const failure = await call(run);
 
-    if (failure !== null) set({ failure });
+    if (failure !== null) set({ failure: { reason: failure, during } });
+
+    return failure === null;
+  };
+
+  const sheet = (event: SheetEvent) => {
+    const next = transition(sheetMachine, state.sheet, event)[0];
+
+    if (next.value !== state.sheet.value || next.context !== state.sheet.context)
+      set({ sheet: next });
   };
 
   return {
@@ -92,9 +120,16 @@ export const openAsides = (source: AsideSource | null, sessionId: SessionId): As
     },
     type: (draft) => set({ draft }),
     ask,
-    show: () => set({ shown: state.shown + 1 }),
-    stop: (entryId) => settle((asides) => asides.stop(sessionId, entryId)),
-    clear: () => settle((asides) => asides.clear(sessionId)),
+    sheet,
+    stop: async (entryId) => {
+      await settle(entryId, (asides) => asides.stop(sessionId, entryId));
+    },
+    clear: async (answering = null) => {
+      if (await settle(answering, (asides) => asides.clear(sessionId))) sheet({ type: "cleared" });
+    },
+    dismiss: () => {
+      if (state.failure !== null) set({ failure: null });
+    },
   };
 };
 
@@ -116,9 +151,9 @@ export const askFromComposer = (
   const question = asideCommand(composer.text());
 
   if (question === null) return "not-aside";
-  asides.show();
+  asides.sheet({ type: "open" });
 
-  if (question !== "" && (answering || asides.get().asking)) return "busy";
+  if (question !== "" && (answering || asides.get().asking !== null)) return "busy";
   composer.type("");
 
   if (question !== "")

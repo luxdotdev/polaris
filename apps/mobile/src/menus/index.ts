@@ -6,6 +6,7 @@ export {
   hostMenu,
   type Menu,
   type MenuAction,
+  type MenuItem,
   sessionMenu,
   turnMenu,
 } from "./model.ts";

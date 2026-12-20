@@ -86,5 +86,5 @@ const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, flexDirection: "row", backgroundColor: colours.ground },
   first: { paddingHorizontal: 20 },
   second: { flex: 1, backgroundColor: colours.panel },
-  note: { ...mobileType.callout, color: colours.textFaint },
+  note: { ...mobileType.callout, color: colours.textSubtle },
 }));

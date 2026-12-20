@@ -17,6 +17,7 @@ import { fixtureTracesApi } from "../../preview/fixtureApi.ts";
 import { FIXTURE_DETAILS, FIXTURE_SESSION } from "../../preview/fixtures.ts";
 import { SETTLE_TRACE_ID } from "../../preview/settle.ts";
 import { TraceMain } from "../TraceMain.tsx";
+import { NoTraceView } from "../workbench.ts";
 import { useTraceView } from "../waterfall/useTraceView.ts";
 import { ServiceMap } from "./ServiceMap.tsx";
 
@@ -50,6 +51,7 @@ const mount = () => {
             workspaceId="ledger"
             traceId={SETTLE_TRACE_ID}
             spanId={null}
+            none={NoTraceView.NotOpen()}
           />
         </TracesLayer>
       </TooltipProvider>

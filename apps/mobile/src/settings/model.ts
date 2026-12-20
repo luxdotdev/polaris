@@ -2,10 +2,30 @@
 import type { ConnectionState } from "@polaris/protocol";
 import { Match } from "effect";
 import { shortHostName } from "../home/model/format.ts";
-import type { MotionPreference, ThemeName } from "../theme";
+import type { DarkTheme, MotionPreference, ThemeSource } from "../theme";
 
+/** Appearance's choices, as the Desktop App's: System follows iOS, light by day. */
+export const THEME_SOURCES: ReadonlyArray<{
+  readonly source: ThemeSource;
+  readonly label: string;
+}> = [
+  { source: "system", label: "System" },
+  { source: "light", label: "Light" },
+  { source: "dark", label: "Dark" },
+];
+
+/** The Light card's note: when light shows under the Appearance choice (desktop's LightCard). */
+export const lightStatus = (source: ThemeSource): string =>
+  Match.value(source).pipe(
+    Match.when("system", () => "System · by day"),
+    Match.when("light", () => "Always"),
+    Match.when("dark", () => "Not in use"),
+    Match.exhaustive
+  );
+
+/** The dark theme cards: used when Appearance is Dark, and by System at night. */
 export const THEME_CARDS: ReadonlyArray<{
-  readonly name: ThemeName;
+  readonly name: DarkTheme;
   readonly title: string;
   readonly caption: string;
 }> = [

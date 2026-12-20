@@ -58,8 +58,6 @@ export const MODEL_CATALOGUE = {
     "gpt-5.1-codex-mini",
     "gpt-5-codex",
     "gpt-5",
-    "gpt-daybreak-blue-latest",
-    "gpt-daybreak-red-latest",
   ],
   opencode: [
     "claude-opus-5-5",
@@ -160,7 +158,6 @@ export const MODEL_CATALOGUE = {
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
-    "gpt-daybreak-blue-latest",
     "grok-4.7",
     "grok-4.6",
     "grok-4.5",
@@ -168,11 +165,19 @@ export const MODEL_CATALOGUE = {
   muse: ["muse-ember-1.1", "muse-spark-1.3"],
 } as const satisfies Readonly<Record<KnownHarnessKind, ReadonlyArray<string>>>;
 
-export type CatalogueModelId = (typeof MODEL_CATALOGUE)[KnownHarnessKind][number];
+/**
+ * Model ids no Harness offers any more (ADR 0147: the Daybreak ids, retired 2026-12-18).
+ * They stay known so past Turns still price, label and fold to their own id.
+ */
+export const RETIRED_MODEL_IDS = ["gpt-daybreak-blue-latest", "gpt-daybreak-red-latest"] as const;
 
-/** Deduplicated canonical Model ids across every Harness in `MODEL_CATALOGUE`. */
+export type CatalogueModelId =
+  | (typeof MODEL_CATALOGUE)[KnownHarnessKind][number]
+  | (typeof RETIRED_MODEL_IDS)[number];
+
+/** Deduplicated canonical Model ids across `MODEL_CATALOGUE` and `RETIRED_MODEL_IDS`. */
 export const CATALOGUE_MODELS: ReadonlyArray<CatalogueModelId> = [
-  ...new Set(Object.values(MODEL_CATALOGUE).flat()),
+  ...new Set<CatalogueModelId>([...Object.values(MODEL_CATALOGUE).flat(), ...RETIRED_MODEL_IDS]),
 ];
 
 const CATALOGUE_MODEL_SET: ReadonlySet<string> = new Set(CATALOGUE_MODELS);
@@ -232,7 +237,7 @@ export const canonicalModelId = (id: string): string => {
   return fast ? `${core}-fast` : core;
 };
 
-/** Whether `id` (after canonicalization, ignoring `-fast`) is in `MODEL_CATALOGUE`. */
+/** Whether `id` (after canonicalization, ignoring `-fast`) is a known or retired Model id. */
 export const isCatalogueModel = (id: string): boolean => {
   const canonical = canonicalModelId(id);
   const base = canonical.endsWith("-fast") ? canonical.slice(0, -"-fast".length) : canonical;

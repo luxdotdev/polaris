@@ -64,7 +64,10 @@ const FIXES: ReadonlyArray<Rewrite> = [
     /^Call vulnerability_(?:update|record) once with /,
     () => "Name each duplicate in its own update",
   ],
-  [/^Propose it with vulnerability_(?:update|record) /, () => "Propose dismissing it; you decide"],
+  [
+    /^Propose it with vulnerability_(?:update|record) /,
+    () => "Propose dismissing it; you or the lead decides",
+  ],
   [/^Set up tracing in Traces \(\S+\)\./, () => "Set up tracing in Traces"],
 ];
 

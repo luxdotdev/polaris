@@ -15,7 +15,7 @@ The headless Polaris process running on a Host; it owns that Host's Agent Sessio
 _Avoid_: Backend, agent server
 
 **Client**:
-A user-facing Polaris front end (the Desktop App, and later the Mobile App) that connects to one or more Daemons.
+A user-facing Polaris front end (the Desktop App, the Mobile App or the Web App) that connects to one or more Daemons.
 _Avoid_: Frontend, UI
 
 **Desktop App**:
@@ -25,8 +25,12 @@ _Avoid_: IDE window, workspace window
 **Mobile App**:
 The iPhone Client (a Linked Device): for starting, continuing, and supervising Agent Sessions on any of the user's Hosts away from the desk; it has no Editor.
 
+**Web App**:
+The browser Client, opened at a web address and signed in with the user's Account; it reaches the user's Hosts through the Polaris Relay.
+_Avoid_: Web client, web UI, dashboard
+
 **Linked Device**:
-A Client the user links once through the Desktop App, after which it sees every Host the Desktop App knows; it reaches them through the Polaris Relay.
+A Client the user links once, through the Desktop App or, for the Web App, by signing in to the Account a Host is bound to; it reaches its Hosts through the Polaris Relay.
 _Avoid_: Pairing (that is an Extension's), paired phone
 
 **User access**:
@@ -54,7 +58,7 @@ An Extension's link to one Host, made once by the user and revocable at any time
 _Avoid_: Connection (that is a Client's), login
 
 **Grant**:
-What a Pairing allows its Extension, a Share allows its Teammate, or the user allows an Agent Session's agents to do on that Host: read, comment, approve, send Turns, start Agent Sessions, change settings, or use voice. Anything outside it is refused; an Agent Session asks for more through an Approval.
+What a Pairing allows its Extension, a Share allows its Teammate, or the user allows an Agent Session's agents to do on that Host: read, comment, approve, send Turns, start Agent Sessions, change settings, make Schedules, or use voice. Anything outside it is refused; an Agent Session asks for more through an Approval.
 _Avoid_: Permission (that is a Harness's permission mode), scope
 
 **Host Settings**:
@@ -66,7 +70,7 @@ The settings one Client keeps for itself on its device, such as theme, density, 
 _Avoid_: Preferences, app settings (unqualified)
 
 **Remote Access**:
-A Host the user has made reachable from their other devices, over Tailscale (for Extensions), the Polaris Relay (for Linked Devices) or the Polaris Gateway (for Remote Agents); each route is off until the user turns it on.
+A Host the user has made reachable from their other devices, over Tailscale (for Extensions), the Polaris Relay (for Linked Devices, with Web App access a separate switch that binds the Host to one Account) or the Polaris Gateway (for Remote Agents); each route is off until the user turns it on.
 _Avoid_: Port forwarding, tunnel
 
 **Connection State**:
@@ -144,8 +148,12 @@ The collection of Lessons available to the user's Agent Sessions across Harnesse
 A durable preference, correction, decision, or verified discovery that can guide later work. Its scope is a Workspace or the whole Host.
 
 **Starter**:
-Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget, and Subagents count against none.
+Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, a Schedule, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget, and Subagents count against none.
 _Avoid_: Origin (that is the session that wrote code), parent (that is a Subagent's or a Task's), creator, requester
+
+**Schedule**:
+A saved message a Host's Daemon sends at a set time, once or on a repeating rule. From the app it always starts a new Agent Session in a Workspace; an agent may also schedule a Turn into its own Agent Session. Made by the user or by a permitted agent. A time missed while the Host was asleep or its Daemon down is sent once afterwards if it is still within the Schedule's grace period, and otherwise skipped and reported.
+_Avoid_: Scheduled task (a Task is a Constellation's), cron job, automation, routine, reminder, Loop
 
 **Worktree**:
 A git worktree of a Workspace, tracked by Polaris wherever it lives on disk (whether Polaris, the user, or a Harness created it) and shown under the Agent Session that created it.
@@ -329,15 +337,19 @@ _Avoid_: Delegate, consult, helper session, child session
 ### Sharing
 
 **Account**:
-An optional identity for a person on one Account Server, used only for sharing and team work; it vouches for that person's devices and names their commit email, but never decides what they may do on a Host. A person may hold several (work, personal); working alone on your own Hosts needs none.
+An optional identity for a person on one Account Server, used for sharing, team work and the Web App; it vouches for that person's devices and names their commit email. It decides access only on Hosts the user bound to it for Web App access, and never grants User access. A person may hold several (work, personal); working alone on your own Hosts needs none.
 _Avoid_: Login (that is a Harness's), user (unqualified), profile
+
+**Account Settings**:
+Where a person manages their Account on its Account Server: passkeys, devices, the Hosts bound to it and active sign-ins.
+_Avoid_: Dashboard, console, admin
 
 **Account Server**:
 The service an Account lives on, which vouches for its people's devices; Polaris Cloud is one, and a team can run its own. Invites reach only people on the same Account Server.
 _Avoid_: Backend, directory, auth server
 
 **Polaris Cloud**:
-The Account Server (`auth.polaris.lux.dev`), Polaris Relay (`relay.polaris.lux.dev`) and Polaris Gateway (`mcp.polaris.lux.dev`) that Polaris runs, and every Client's default; a self-hosted one replaces any of them. Never the name of a plan.
+The Account Server (`auth.polaris.lux.dev`), Polaris Relay (`relay.polaris.lux.dev`) and Polaris Gateway (`mcp.polaris.lux.dev`) and Web App (`app.polaris.lux.dev`) that Polaris runs, and every Client's default; a self-hosted one replaces any of them. Never the name of a plan.
 
 **Share**:
 One person's time-limited access to one Agent Session or one Constellation (shared through its Lead, never a single Worker) on someone else's Host, with its Grants; the owner can revoke it at any time.
@@ -362,7 +374,7 @@ _Avoid_: Reviewer (that is the Harness and Model writing Risk Findings), viewer,
 
 **Comment**:
 A note anchored to a diff line or a message in a shared Agent Session; it reaches the agent only when someone sends it as a Turn.
-_Avoid_: Review comment (that is GitHub's), feedback (that is the Turn it is sent in)
+_Avoid_: Review comment (that is GitHub's), feedback (that is a message to the Polaris team)
 
 ### Views
 
@@ -393,8 +405,19 @@ _Avoid_: Finding (that is a Risk Finding), issue, bug, vuln (in anything a user 
 A label for a Vulnerability whose reported code was already present at the checkout’s review base. It does not count toward a Loop’s Open Vulnerabilities exit condition only if the Daemon can verify the attribution for that Loop.
 
 **Open**, **Fixed**, **Dismissed**:
-A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user, with one of False positive, Won't fix, Used in tests or Mitigated, and reopenable. Two records of one flaw merge into one Vulnerability rather than taking a status.
+A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user or by a Constellation's Lead (a Lead's dismissal), with one of False positive, Won't fix, Used in tests or Mitigated; only the user reopens it. Two records of one flaw merge into one Vulnerability rather than taking a status.
 _Avoid_: Accepted (it reads as confirmed), resolved, closed, verified
+
+**Book**:
+The Vulnerabilities and Sweeps of one checkout: the Workspace directory, or one generation of one Worktree (a path removed and made again is a new generation). A Sweep is filed in the book of the checkout it ran in and a Vulnerability's home is the book of the oldest Sweep that found it. The Vulnerabilities view shows every book by default; an agent reads any book of its Workspace, writes a fix or dismissal proposal on another book's record, and as a Constellation's Lead can dismiss across books (`vulnerability_dismiss`).
+_Avoid_: Folder, scope, bucket
+
+**Removed book**:
+The book of a Worktree that no longer exists. It stays listed under the Constellation and branch it last had, marked removed (or replaced when the path now holds another Worktree), and is never folded into the Workspace directory's book. Its records leave Open only by a dismissal or a Loop's later Sweep.
+
+**Lead's dismissal**:
+A dismissal of a Vulnerability by a Constellation's Lead without the user, with a reason and a note, only for an Open record whose first Sweep, and the first Sweep of every record merged into it, the Daemon attributes to that Constellation (never a Sweep run by a session that is or was its Lead); a later re-find or a merge gives no authority. The Lead must call from its own top-level Turn on a Harness the Daemon can verify (Claude Code, Codex, OpenCode), and its Constellation must not be paused. On a current Client it is shown as the Lead's, never as the user's (an older Client shows `by: Client`), and it is listed in the Loop's exit report and the Constellation's completion. The user can reopen it, and no Lead dismisses that record again.
+_Avoid_: Auto-dismissal, approval (only the user approves)
 
 **Proved**:
 A Vulnerability whose evidence shows it happening (a reproduction, a failing test, a transcript).
@@ -412,7 +435,7 @@ Sweeps of one scope by two or more agents, each on its own Harness and Model and
 _Avoid_: Cross-check, second opinion, ensemble
 
 **Vulnerabilities**:
-The view for the selected checkout's Vulnerabilities and Sweeps; hidden unless the user turns it on.
+The view for the selected Workspace's Vulnerabilities and Sweeps, showing every book by default with a picker to narrow to one checkout or Loop; hidden unless the user turns it on.
 _Avoid_: Security tab, findings view
 
 **Exposure**:
@@ -463,7 +486,7 @@ _Avoid_: Nit (as a Severity name), info
 
 **Verdict**:
 The user's thumbs-up or thumbs-down on a Risk Finding; a thumbs-down carries reason badges or free text and a scope (this change, this repo, everywhere), and Verdicts are what the reviewer learns from.
-_Avoid_: Dismissal, feedback, rating
+_Avoid_: Dismissal, feedback (that is a message to the Polaris team), rating
 
 **Risk Memory**:
 A scoped review instruction learned from Verdicts that only takes effect once the user approves it; kept either committed in the repo or privately on the Host.
@@ -508,7 +531,7 @@ The view for writing the Requests in the selected Agent Session's checkout, send
 _Avoid_: API client, Postman, HTTP tab
 
 **Output**:
-The third pane of an Agent Session, beside its conversation, holding what its work produced and the tools the user and its agents share: Changes (or Constellation), Data, Traces, Browser, Simulator and Subagents.
+The third pane of an Agent Session, beside its conversation, holding what its work produced and the tools the user and its agents share: Changes (or Constellation), Data, Traces, Browser, Simulator and Subagents. The Mobile App shows it as the second pane when the window is wide enough (an unfolded iPhone Duo); a Lead's opens on its Constellation tab.
 _Avoid_: Output window, right pane, side panel
 
 **Browser**:
@@ -572,6 +595,16 @@ _Avoid_: Adoption, popularity
 **Preference**:
 The share of active Hosts whose most-used Model on a given day, by output tokens, is that Model.
 _Avoid_: Favourite, default Model (that is a Host Setting)
+
+### Feedback
+
+**Feedback**:
+A message a person sends the Polaris team from inside Polaris, about anything: a bug, a request, praise or a dislike. The person only writes it; the Polaris team labels it. It is sent as their Account when they are signed in, unless they choose to send it anonymously. Unlike Product Telemetry, it is written by the person and can hold whatever they choose to include.
+_Avoid_: Bug report, support ticket, rating, Diagnostics (that is crash reports sent without anyone writing anything)
+
+**Crash Signature**:
+A fingerprint of a crash's stack in Polaris's own code, the same on every Host that hits the same fault; it links Diagnostics and Feedback about one crash without identifying who sent either.
+_Avoid_: Crash ID, stack hash
 
 ### Data
 

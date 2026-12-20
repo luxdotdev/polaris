@@ -7,6 +7,7 @@ import {
   RequestId,
   SessionId,
 } from "@polaris/protocol";
+import type { AwayState } from "../home/model/away.ts";
 import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import {
   commandApproval,
@@ -28,7 +29,8 @@ import {
 const row = (
   input: Parameters<typeof session>[0],
   approval: ApprovalRequest | null = null,
-  stale = false
+  stale = false,
+  away: AwayState = "offline"
 ): SessionRow => ({
   kind: "session",
   key: `mac/${input.id}`,
@@ -40,6 +42,7 @@ const row = (
   replyPreview: null,
   since: 0,
   stale,
+  connection: stale ? away : "connected",
 });
 
 const constellationRow = (
@@ -55,6 +58,7 @@ const constellationRow = (
   navigator: null,
   since: 0,
   stale: false,
+  connection: "connected",
 });
 
 const titles = (menu: Menu) => menu.map((group) => group.map((item) => item.title));
@@ -121,15 +125,17 @@ describe("an agent session's menu", () => {
     ]);
   });
 
-  test("an offline host's answers are shown disabled, saying why", () => {
-    const answers = sessionMenu(row({ id: "s1", state: "needs-you" }, wantsBuild, true))[1] ?? [];
-    const offline = { disabled: true, subtitle: "Host offline" };
+  test.each([
+    ["reconnecting", "Mac Studio reconnecting"],
+    ["needs-attention", "Mac Studio needs attention"],
+    ["offline", "Mac Studio offline"],
+  ] as const)("a %s host's answers are shown disabled, naming its state", (away, words) => {
+    const menu = sessionMenu(row({ id: "s1", state: "needs-you" }, wantsBuild, true, away));
+    const answers = menu[1] ?? [];
 
-    expect(answers.map(({ disabled, subtitle }) => ({ disabled, subtitle }))).toEqual([
-      offline,
-      offline,
-      offline,
-    ]);
+    expect(answers.map(({ disabled, subtitle }) => ({ disabled, subtitle }))).toEqual(
+      Array.from({ length: 3 }, () => ({ disabled: true, subtitle: words }))
+    );
   });
 
   test.each([
@@ -179,9 +185,13 @@ describe("a stopped turn's menu (ENG-494)", () => {
     expect(sent(sessionMenu(row(input, approval)))).toEqual(expected);
   });
 
-  test("an offline host's retry is shown disabled, saying why", () => {
-    expect(sent(sessionMenu(row({ id: "s1", state: "failed" }, null, true)))).toEqual([
-      ["Retry", true, "Host offline", Command.cases.Retry.make({ sessionId })],
+  test.each([
+    ["reconnecting", "Mac Studio reconnecting"],
+    ["needs-attention", "Mac Studio needs attention"],
+    ["offline", "Mac Studio offline"],
+  ] as const)("a %s host's retry is shown disabled, naming its state", (away, words) => {
+    expect(sent(sessionMenu(row({ id: "s1", state: "failed" }, null, true, away)))).toEqual([
+      ["Retry", true, words, Command.cases.Retry.make({ sessionId })],
     ]);
   });
 });

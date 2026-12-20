@@ -6,6 +6,7 @@
  */
 import { Option, Schema } from "effect";
 import { Base64Url } from "effect/encoding";
+import { LinkedDeviceId } from "../ids.ts";
 import { ApnsToken, MAX_WAKE_PAYLOAD_CHARS, PushEnvironment, PushTicket } from "./wire.ts";
 
 /** HPKE suite: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM (CryptoKit's `P256_SHA256_AES_GCM_256`). */
@@ -20,22 +21,33 @@ export const PushKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{87}$
 /** The sealed payload is base64url of `enc` (65 bytes) ‖ ciphertext; its AAD is empty. */
 export const PUSH_ENC_BYTES = 65;
 
-/** How the app offers a notification: Approve / Always here / Deny, an answer, or none. */
-export const PushCategory = Schema.Literals(["approval", "approval-once", "question"]);
+/** How the app offers a notification: Approve / Always here / Deny, an answer, a browser unlink, or none. */
+export const PushCategory = Schema.Literals([
+  "approval",
+  "approval-once",
+  "question",
+  "web-app-access",
+]);
 
 export type PushCategory = typeof PushCategory.Type;
 
 /** The plaintext inside a sealed push: what the notification shows and what its buttons answer. */
 export const PushMessage = Schema.Struct({
   v: Schema.Literal(1),
-  /** `notify`: an agent's `notify`, or Polaris's when a Constellation needs the user. */
-  kind: Schema.Literals(["needs-you", "turn-ended", "notify"]),
+  /**
+   * `notify`: an agent's `notify`, or Polaris's when a Constellation needs the user.
+   * `web-app-access`: a new Web App browser or a passkey change on this Host's bound Account.
+   */
+  kind: Schema.Literals(["needs-you", "turn-ended", "notify", "web-app-access"]),
   hostId: Schema.String,
   hostName: Schema.String,
+  /** Empty for `web-app-access`, which is about the Host and no Agent Session. */
   sessionId: Schema.String,
   /** The pending approval or question a Needs You push answers; null for a finished Turn. */
   requestId: Schema.NullOr(Schema.String),
   category: Schema.NullOr(PushCategory),
+  /** Only for a new Web App browser: its Linked Device id on this Host. */
+  deviceId: Schema.optionalKey(LinkedDeviceId),
   title: Schema.String.check(Schema.isMaxLength(120)),
   subtitle: Schema.String.check(Schema.isMaxLength(160)),
   body: Schema.String.check(Schema.isMaxLength(600)),

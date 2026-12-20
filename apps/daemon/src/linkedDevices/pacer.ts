@@ -38,7 +38,11 @@ export class Pacer {
   /** Milliseconds until one message of `size` bytes fits; 0 when it fits now. */
   private wait(size: number): number {
     this.refill();
-    const messageWait = this.messages >= 1 ? 0 : ((1 - this.messages) / this.messageRate) * 1000;
+    // Below 1.25 msg/s the bucket never holds a whole token; wait for a full bucket instead.
+    const one = Math.min(1, this.messageRate);
+
+    const messageWait =
+      this.messages >= one ? 0 : ((one - this.messages) / this.messageRate) * 1000;
 
     const byteWait =
       this.bytes >= Math.min(size, this.byteRate)

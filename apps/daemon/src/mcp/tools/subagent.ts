@@ -34,6 +34,12 @@ export const SubagentStartEntry = Schema.Struct({
     description:
       "The model name or id (1–200 characters). An id can end in -low, -medium, -high or -xhigh if the model supports that effort and effort is omitted.",
   }),
+  daybreak: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Use Daybreak on a supported Codex model (default off). The model name daybreak selects gpt-6-sol with Daybreak on.",
+    })
+  ),
   effort: Schema.optionalKey(
     Selection.annotate({
       description:

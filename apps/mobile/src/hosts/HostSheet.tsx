@@ -5,7 +5,7 @@
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Alert, Pressable, Switch, Text, View } from "react-native";
 import { hostNotifications, useHostNotifications } from "../push/hostNotifications.ts";
-import { InstrumentSheet, SheetHeader, Well } from "../sheet/index.tsx";
+import { FormSheet, SheetHeader, Well } from "../sheet/index.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { shortHostName } from "../home/model/format.ts";
@@ -89,18 +89,21 @@ export const HostSheet = ({
   details,
   onClose,
   onUnlink,
+  unlinking = false,
 }: {
   /** The Host on show; null closes the sheet (as when it was unlinked). */
   readonly details: HostDetails | null;
   readonly onClose: () => void;
   /** Present only for a Host linked through the Polaris Relay. */
   readonly onUnlink: (() => void) | null;
+  /** An unlink from this Host is on its way: Unlink waits for it. */
+  readonly unlinking?: boolean;
 }) => {
   const styles = useStyles();
   const { colours } = useTheme();
 
   return (
-    <InstrumentSheet open={details !== null} onClose={onClose}>
+    <FormSheet open={details !== null} onClose={onClose}>
       {details === null ? null : (
         <>
           <SheetHeader title={details.name} titleLines={2} onClose={onClose} />
@@ -138,22 +141,26 @@ export const HostSheet = ({
               <Notifications hostId={details.hostId} />
               <Pressable
                 accessibilityRole="button"
+                accessibilityState={{ disabled: unlinking }}
+                disabled={unlinking}
                 onPress={() => confirmUnlink(details.name, onUnlink)}
                 style={({ pressed }) => [styles.unlink, pressed ? styles.pressed : null]}
               >
                 <Text
-                  style={styles.unlinkText}
+                  style={[styles.unlinkText, unlinking ? styles.unlinkingText : null]}
                   numberOfLines={2}
                   maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
                 >
-                  Unlink this iPhone from {shortHostName(details.name)}…
+                  {unlinking
+                    ? `Unlinking from ${shortHostName(details.name)}…`
+                    : `Unlink this iPhone from ${shortHostName(details.name)}…`}
                 </Text>
               </Pressable>
             </>
           )}
         </>
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -167,7 +174,7 @@ const useStyles = themedStyles((colours) => ({
     lineHeight: 13,
     fontWeight: "500",
     letterSpacing: 0.8,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   failureText: {
     fontFamily: mobileFont.mono,
@@ -194,11 +201,16 @@ const useStyles = themedStyles((colours) => ({
     color: colours.textDefault,
     fontVariant: ["tabular-nums"],
   },
-  faint: { color: colours.textFaint },
+  faint: { color: colours.textSubtle },
   switchWell: { flexDirection: "row", alignItems: "center", gap: 12 },
   switchText: { flex: 1, minWidth: 0 },
   switchTitle: { ...mobileType.callout, lineHeight: 20, color: colours.textDefault },
-  switchCaption: { ...mobileType.footnote, fontSize: 12, lineHeight: 16, color: colours.textFaint },
+  switchCaption: {
+    ...mobileType.footnote,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colours.textSubtle,
+  },
   unlink: {
     minHeight: 48,
     paddingVertical: 12,
@@ -217,4 +229,5 @@ const useStyles = themedStyles((colours) => ({
     color: colours.failedText,
     textAlign: "center",
   },
+  unlinkingText: { color: colours.textSubtle },
 }));

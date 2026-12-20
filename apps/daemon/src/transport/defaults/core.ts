@@ -16,6 +16,7 @@ import {
   GitStatus,
   Grep,
   HarnessAvailabilityQuery,
+  HostInfo,
   InlineError,
   InlinePropose,
   LanguageIdentityError,
@@ -29,6 +30,7 @@ import {
   QueryUsage,
   ReadAttachment,
   ReadFile,
+  FilesArchive,
   ReviewCheckoutStatusQuery,
   RunRiskSummary,
   RunWalkthrough,
@@ -48,7 +50,7 @@ import {
   WatchUsage,
   decideProtocol,
 } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
+import { Effect, Stream, Struct } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { ClientCapabilities, DeviceLabel, ClientName } from "../../engine/rpc.ts";
 import { admissionOf, rejectConnection } from "../../extensions/admission.ts";
@@ -81,6 +83,7 @@ const CoreRpcs = RpcGroup.make(
   ListDir,
   Stat,
   ReadFile,
+  FilesArchive,
   SearchPaths,
   Grep,
   WatchFiles,
@@ -170,14 +173,19 @@ export const coreDefaults = (options: DefaultOptions) =>
         admissionOf(client).protocolReady = true;
 
         // Extensions, Linked Devices and Teammates have their own gates; only a token-less Client holds a key.
+        const owner = pairing === null && deviceOf(client) === null && teammate === null;
+
         const userAccess =
-          pairing === null &&
-          deviceOf(client) === null &&
-          teammate === null &&
-          options.userAccess.present(client, { key: userKey, label: deviceLabel });
+          owner && options.userAccess.present(client, { key: userKey, label: deviceLabel });
+
+        const recentCrashes = userAccess ? options.recentCrashes : undefined;
+
+        const info = recentCrashes?.length
+          ? new HostInfo(Struct.assign(options.hostInfo, { recentCrashes }))
+          : options.hostInfo;
 
         const host = {
-          ...helloHost(options.hostInfo, capabilities),
+          ...helloHost(info, capabilities),
           capabilities: options.capabilities,
           userAccess,
         };
@@ -229,6 +237,7 @@ export const coreDefaults = (options: DefaultOptions) =>
 
     "files.listDir": ({ path }) => Effect.fail(fileError(path, "files")),
     "files.stat": ({ path }) => Effect.fail(fileError(path, "files")),
+    "files.archive": ({ path }) => Stream.fail(fileError(path, "folder archives")),
     "files.read": ({ path }) => Effect.fail(fileError(path, "files")),
     "files.searchPaths": ({ root }) => Effect.fail(fileError(root, "file search")),
     "files.grep": ({ root }) => Effect.fail(fileError(root, "file search")),

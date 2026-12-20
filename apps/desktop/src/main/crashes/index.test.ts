@@ -1,9 +1,21 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CrashSignature } from "@polaris/feedback/crashSignature";
 import type { SelfTraceBatch } from "@polaris/protocol";
 import { createDesktopSelfTraces } from "../selfTraces/index.ts";
 import { testDeveloperModeSource } from "../selfTraces/source.testing.ts";
-import { type CrashEntry, crashSpans, crashRecorder, watchWindowCrashes } from "./index.ts";
+import {
+  CRASH_SIGNATURES_FILE,
+  type CrashEntry,
+  crashSpans,
+  crashRecorder,
+  createCrashSignatures,
+  rendererCrashEntry,
+  watchWindowCrashes,
+} from "./index.ts";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -124,4 +136,33 @@ test("a ResizeObserver loop is recorded once per run, while real errors all are"
     "destroy is not a function",
     "destroy is not a function",
   ]);
+});
+
+const sig = (n: number) => CrashSignature.make(n.toString(16).padStart(32, "0"));
+
+test("a renderer crash's entry keeps the Crash Signature it came with", () => {
+  expect(rendererCrashEntry({ kind: "error", externalFrames: 0, signature: sig(7) })).toMatchObject(
+    { signature: sig(7) }
+  );
+  expect(rendererCrashEntry({ kind: "error", externalFrames: 0 })).not.toHaveProperty("signature");
+});
+
+test("recent Crash Signatures are newest first, each once, bounded, and kept across a restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "polaris-crash-sigs-"));
+
+  try {
+    const list = createCrashSignatures(dir, 3);
+
+    for (const n of [1, 2, 3, 2, 4]) list.add(sig(n));
+
+    expect(list.recent()).toEqual([sig(4), sig(2), sig(3)]);
+    expect(createCrashSignatures(dir, 3).recent()).toEqual([sig(4), sig(2), sig(3)]);
+    expect(JSON.parse(readFileSync(join(dir, CRASH_SIGNATURES_FILE), "utf8"))).toEqual([
+      sig(4),
+      sig(2),
+      sig(3),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

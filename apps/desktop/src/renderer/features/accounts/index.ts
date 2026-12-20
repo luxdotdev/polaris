@@ -4,13 +4,15 @@
  */
 import { useEffect, useState } from "react";
 import type { PolarisAccountsView } from "../../../shared/accountsContract.ts";
-import { polaris } from "../bridge.ts";
+import { hasClientCapability, polaris } from "../bridge.ts";
 
 /** The Accounts view, or null until the feed's first item. */
 export const usePolarisAccounts = (): PolarisAccountsView | null => {
   const [view, setView] = useState<PolarisAccountsView | null>(null);
 
   useEffect(() => {
+    if (!hasClientCapability("accounts")) return;
+
     const off = polaris().subscribe(
       "accounts",
       {},

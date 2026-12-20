@@ -3,6 +3,7 @@ import { settingsAccessAt } from "../settings/rpc.ts";
 import { hostSettingsPath } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "./sessions/defaults.ts";
 import { Engine } from "../engine/Engine.ts";
+import { refuseUnobservedLeadDismiss } from "../engine/leadDismissCall.ts";
 import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
 import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
@@ -22,6 +23,7 @@ import {
   attachVisualizations,
   availableConstellationTools,
   navigatorQuestionHooks,
+  withheldToolResult,
 } from "./tools.ts";
 import { errorResult, McpCallMeta } from "./tools/shared.ts";
 import { isForegroundStart } from "./tools/subagent.ts";
@@ -46,6 +48,8 @@ import { type EndpointPort, McpTokens, leadStarted } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
 import type { HeldRefusal } from "../constellation/sweeps/index.ts";
 import { heldFromPairs } from "./sessions/pairs.ts";
+import { Schedules } from "../schedules/service.ts";
+import { ScheduleHostTime, sessionScheduleTools } from "./tools/schedules.ts";
 import { attachInspectionTools, type InspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
 import { recentDaemonLogs } from "./inspection/logs.ts";
@@ -169,11 +173,14 @@ const responseFor = async (
 
       if (tool === undefined)
         return result(
-          refuseTool(
-            caller,
-            params.value.name,
-            tools.map((item) => item.name)
-          )
+          (Predicate.isString(caller)
+            ? null
+            : await withheldToolResult(commands, caller.sessionId, params.value.name)) ??
+            refuseTool(
+              caller,
+              params.value.name,
+              tools.map((item) => item.name)
+            )
         );
 
       const args = params.value.arguments ?? {};
@@ -276,15 +283,35 @@ const exposureToolsFromContext = (store: EventStore["Service"]) =>
       : {};
   });
 
+/** `schedules` and `schedule`, when the Daemon runs `Schedules` (ADR 0145). */
+const scheduleToolsFromContext = (store: EventStore["Service"]) =>
+  Effect.gen(function* () {
+    const schedules = yield* Effect.serviceOption(Schedules);
+    const time = yield* ScheduleHostTime;
+
+    return Option.isSome(schedules)
+      ? { schedules: sessionScheduleTools(store, schedules.value, time) }
+      : {};
+  });
+
 /** The Vulnerability tools, when the Daemon runs `Vulnerabilities` (ADR 0123). */
-const vulnerabilityToolsFromContext = Effect.map(
-  Effect.serviceOption(Vulnerabilities),
-  (vulnerabilities) =>
-    Option.match(vulnerabilities, {
-      onNone: () => ({}),
-      onSome: (service) => ({ vulnerabilities: sessionVulnerabilityTools(service) }),
-    })
-);
+const vulnerabilityToolsFromContext = Effect.gen(function* () {
+  const vulnerabilities = yield* Effect.serviceOption(Vulnerabilities);
+  const engine = yield* Effect.serviceOption(Engine);
+
+  return Option.match(vulnerabilities, {
+    onNone: () => ({}),
+    onSome: (service) => ({
+      vulnerabilities: sessionVulnerabilityTools(
+        service,
+        Option.match(engine, {
+          onNone: () => refuseUnobservedLeadDismiss,
+          onSome: (running) => running.verifyLeadDismissCall,
+        })
+      ),
+    }),
+  });
+});
 
 const attachControl = (
   sessions: SessionTools,
@@ -447,6 +474,7 @@ export const mcpHttp = (
       Object.assign(sessions, yield* originToolsFromContext(store.value));
       Object.assign(sessions, yield* exposureToolsFromContext(store.value));
       Object.assign(sessions, yield* vulnerabilityToolsFromContext);
+      Object.assign(sessions, yield* scheduleToolsFromContext(store.value));
 
       attachSessionTools(
         commands,

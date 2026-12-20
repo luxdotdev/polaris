@@ -41,6 +41,7 @@ import {
 import { pullUrl } from "../model/linked.ts";
 import { AcceptPanel } from "./AcceptPanel.tsx";
 import { useAcceptPanel } from "./useAcceptPanel.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 const Chevron = () => (
   <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true">
@@ -97,7 +98,8 @@ const PanelBody = ({
 };
 
 export const AcceptAction = ({ subject }: ReviewSlotProps) => {
-  if (subject.kind !== "session") return null;
+  // Accept plans, drafts, commits and pushes on the Host, which only the Desktop App may ask for.
+  if (subject.kind !== "session" || !hasClientCapability("localHostRpcs")) return null;
 
   return <SessionAccept subject={subject} />;
 };
@@ -208,9 +210,11 @@ const SessionAccept = ({ subject }: { readonly subject: SessionSubject }) => {
               {pullRef !== null && (
                 <>
                   {pending.length > 1 && <DropdownMenuSeparator />}
-                  <DropdownMenuItem onSelect={() => void sendComments()}>
-                    Send review comments to {harnessHue(session.harness).name}
-                  </DropdownMenuItem>
+                  {hasClientCapability("github") ? (
+                    <DropdownMenuItem onSelect={() => void sendComments()}>
+                      Send review comments to {harnessHue(session.harness).name}
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem
                     onSelect={() => window.open(pullUrl(pullRef), "_blank", "noopener")}
                   >

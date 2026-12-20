@@ -8,6 +8,7 @@ import { useApp } from "../../../shell/hooks.ts";
 import { hostTextOf } from "../../../store/hostKinds.ts";
 import { useHarnessModels } from "../../harness/index.ts";
 import { Commands } from "../../../commands.ts";
+import { mayDispatchKind } from "../deviceGrants.ts";
 import { send, stopSubagent } from "../dispatch.ts";
 import { hasCapability, useHost, useHostAway } from "../hooks.ts";
 import { harnessName } from "../model/polarisTools/words.ts";
@@ -23,9 +24,15 @@ export const useSubagentStop = ({ hostKey, sessionId }: SessionTarget): StopAbil
   const host = useHost(hostKey);
   const harness = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.harness);
   const hostCan = hasCapability(host, "session.stop-subagent");
-  const listing = useHarnessModels(hostKey, harness ?? "", harness !== undefined && hostCan);
+  const allowed = mayDispatchKind("StopSubagent");
 
-  if (harness === undefined) return { can: false, reason: null };
+  const listing = useHarnessModels(
+    hostKey,
+    harness ?? "",
+    harness !== undefined && hostCan && allowed
+  );
+
+  if (harness === undefined || !allowed) return { can: false, reason: null };
 
   if (!hostCan)
     return {
@@ -54,6 +61,7 @@ export const StopSubagent = ({
   explain = false,
   className,
   session,
+  stilled,
 }: {
   readonly target: SessionTarget;
   readonly subagentId: SubagentId;
@@ -63,12 +71,15 @@ export const StopSubagent = ({
   readonly className?: string;
   /** A Polaris Subagent's own session: Stop interrupts its Turn there, on any Harness. */
   readonly session?: SessionId | null;
+  /** Why what shows is stale, from Output's Subagent view (`subagentLive.ts`); null when current. */
+  readonly stilled?: string | null;
 }) => {
   const ability = useSubagentStop(target);
   const { away } = useHostAway(target.hostKey);
+  const why = stilled === undefined ? away : stilled;
 
   // Its Host away: what shows is stale and no Stop can reach it, wherever it's drawn.
-  if (away !== null) return <UnableStop label={label} reason={away} className={className} />;
+  if (why !== null) return <UnableStop label={label} reason={why} className={className} />;
 
   if (session !== undefined && session !== null)
     return (

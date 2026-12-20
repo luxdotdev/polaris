@@ -46,12 +46,19 @@ const MAX_BUFFERED_BYTES = 1024 * 1024;
 /** What a handshake from `source` is, decided by the Linked Devices and the open links. */
 export type Admission =
   | { readonly kind: "device"; readonly deviceId: string }
+  // Record a verified browser only once the rest of the hybrid handshake succeeds.
+  | { readonly kind: "web-app"; readonly commit: () => ((session: DeviceSession) => void) | null }
   | { readonly kind: "link"; readonly complete: () => void }
   /** A peer that is no Linked Device: a Teammate's device (`RelayGuests`). */
   | { readonly kind: "guest"; readonly guestId: string }
   /** The Polaris Gateway's Host link while Remote Agents are on (`GatewayPeer`). */
   | { readonly kind: "gateway" }
   | null;
+
+type RelaySocket = Pick<
+  WebSocket,
+  "send" | "close" | "addEventListener" | "binaryType" | "readyState" | "bufferedAmount"
+>;
 
 export interface RelayLinkOptions {
   readonly url: string;
@@ -73,6 +80,8 @@ export interface RelayLinkOptions {
   /** The relay says a Live Activity's token is gone (`live-gone`). */
   readonly onLiveGone?: (gone: typeof LiveGone.Type) => void;
   readonly log: (message: string) => void;
+  /** Tests can hold the relay's ready frame until after the first feed arrives. */
+  readonly socket?: (url: string) => RelaySocket;
   /** For tests: a fixed backoff instead of the jittered one. */
   readonly backoff?: (attempt: number) => number;
 }
@@ -92,8 +101,9 @@ interface Decision {
 }
 
 export class RelayLink {
-  private ws: WebSocket | null = null;
+  private ws: RelaySocket | null = null;
   private ready = false;
+  private peersPending = false;
   private stopped = false;
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -113,8 +123,10 @@ export class RelayLink {
     return this.ready;
   }
 
-  /** Sends the current peers; on a socket not yet ready, `auth` will carry them. */
+  /** Auth takes a snapshot; coalesce later changes until the relay accepts it. */
   peersChanged(): void {
+    this.peersPending = !this.ready;
+
     if (this.ready) this.sendText(encodeControl({ t: "peers", peers: [...this.options.peers()] }));
   }
 
@@ -168,7 +180,7 @@ export class RelayLink {
 
   private connect(): void {
     if (this.stopped) return;
-    const ws = new WebSocket(this.options.url);
+    const ws = this.options.socket?.(this.options.url) ?? new WebSocket(this.options.url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     ws.addEventListener("message", (event) => {
@@ -232,6 +244,8 @@ export class RelayLink {
         ready: () => {
           this.ready = true;
           this.attempt = 0;
+
+          if (this.peersPending) this.peersChanged();
           this.options.onConnectedChange(true);
         },
         presence: ({ peer, online }) => {
@@ -254,6 +268,7 @@ export class RelayLink {
     }
 
     this.pacer = new Pacer(limits);
+    this.peersPending = false;
 
     this.sendText(
       encodeControl({
@@ -297,6 +312,7 @@ export class RelayLink {
   private onInit(source: RelayAddress, init: Uint8Array): void {
     const decided: Decision = { admission: null };
     let accepted: { session: RelaySession; reply: Uint8Array };
+    let serveBrowser: ((session: DeviceSession) => void) | null | undefined;
 
     try {
       accepted = acceptHandshake(this.options.noise, init, (deviceKey, payload) => {
@@ -304,14 +320,16 @@ export class RelayLink {
 
         return decided.admission !== null;
       });
+
+      if (decided.admission?.kind === "web-app") serveBrowser = decided.admission.commit();
     } catch {
-      // Unknown or unlinked keys get no reply at all.
+      // Unknown keys, failed proofs and browsers we couldn't record get no reply.
       return;
     }
 
     const admitted = decided.admission;
 
-    if (admitted === null) return;
+    if (admitted === null || serveBrowser === null) return;
     const replied = this.sendRecords(source, [accepted.reply]);
 
     if (admitted.kind === "link") {
@@ -344,6 +362,7 @@ export class RelayLink {
     this.sessions.set(source, held);
 
     if (admitted.kind === "device") this.options.serve(session, admitted.deviceId);
+    else if (admitted.kind === "web-app") serveBrowser?.(session);
     else if (admitted.kind === "gateway")
       (this.options.serveGateway ?? ((open: DeviceSession) => open.end()))(session);
     else if (this.options.serveGuest === undefined) session.end();
@@ -376,7 +395,7 @@ const sameTag = (a: Uint8Array, b: Uint8Array) =>
   a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i]);
 
 /** Waits while Bun's socket holds more than MAX_BUFFERED_BYTES unsent. */
-const drained = async (ws: WebSocket): Promise<void> => {
+const drained = async (ws: RelaySocket): Promise<void> => {
   while (ws.readyState === WebSocket.OPEN && ws.bufferedAmount > MAX_BUFFERED_BYTES)
     await Bun.sleep(10);
 };

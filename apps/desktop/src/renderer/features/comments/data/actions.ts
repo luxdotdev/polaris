@@ -11,17 +11,17 @@ import { Commands } from "../../../commands.ts";
 import { polaris } from "../../bridge.ts";
 import { pullReviewed, refreshPullDetail, surfaceOf, updateSurface } from "../../review/index.ts";
 import { linkThread } from "./links.ts";
+import { SEND_IN_FLIGHT, sendInFlight, sendUnsent } from "./sends.ts";
 import { dispatch, refusalText } from "../../session/dispatch.ts";
-import { addDraft, emptyBatch, removeDraft, toFeedback } from "../model/feedback.ts";
+import { addDraft, removeDraft, toFeedback } from "../model/feedback.ts";
 import {
   batchOf,
   commentsStore,
   type ComposerState,
   composerOf,
-  patchComposer,
   type PullComments,
   setBatch,
-  setComposer,
+  stepComposer,
 } from "./store.ts";
 
 export type Done = { readonly ok: true } | { readonly ok: false; readonly message: string };
@@ -29,6 +29,15 @@ export type Done = { readonly ok: true } | { readonly ok: false; readonly messag
 const failed = (error: IpcError): Done => ({ ok: false, message: refusalText(error) });
 
 const ok: Done = { ok: true };
+
+/** A request that threw answers as a refusal, so nothing waits on it forever. */
+export const answerOf = (request: () => Promise<Done>): Promise<Done> =>
+  request().catch((cause: unknown) => ({
+    ok: false,
+    message: cause instanceof Error ? cause.message : String(cause),
+  }));
+
+export { sendUnsent };
 
 const notLoaded: Done = { ok: false, message: "The pull request hasn’t loaded" };
 
@@ -45,10 +54,9 @@ const rememberLink = (subjectKey: string, threadId: string, composer: ComposerSt
     linkThread(threadId, { severity: finding.severity, title: finding.title });
 };
 
-/** Closes the composer and the selection it was opened for. */
+/** Closes the composer and the selection it was opened for; not while it sends. */
 export const closeComposer = (subjectKey: string) => {
-  setComposer(subjectKey, null);
-  updateSurface(subjectKey, { selection: null });
+  if (stepComposer(subjectKey, { type: "close" })) updateSurface(subjectKey, { selection: null });
 };
 
 const addThread = (pull: PullComments, composer: ComposerState) => {
@@ -70,22 +78,25 @@ const addThread = (pull: PullComments, composer: ComposerState) => {
   });
 };
 
-/** Runs `work` with the composer marked busy; a failure stays in the composer, as GitHub said it. */
+/**
+ * Runs `work` with the composer sending: it can't be edited, moved or closed until `work`
+ * answers, so a success closes what was sent and a refusal stays in it, as GitHub said it.
+ */
 const withComposer = async (
   subjectKey: string,
   work: (composer: ComposerState) => Promise<Done>
 ): Promise<Done> => {
   const composer = composerOf(subjectKey);
 
-  if (composer === undefined || composer.busy || composer.text.trim() === "") {
+  if (composer === undefined || !stepComposer(subjectKey, { type: "send" })) {
     return { ok: false, message: "Write a comment first" };
   }
 
-  patchComposer(subjectKey, { busy: true, error: null });
-  const done = await work(composer);
+  const done = await answerOf(() => work(composer));
 
-  if (done.ok) closeComposer(subjectKey);
-  else patchComposer(subjectKey, { busy: false, error: done.message });
+  stepComposer(subjectKey, done.ok ? { type: "succeed" } : { type: "fail", message: done.message });
+
+  if (done.ok) updateSurface(subjectKey, { selection: null });
 
   return done;
 };
@@ -240,40 +251,42 @@ export const setFeedbackMessage = (subjectKey: string, message: string) =>
   setBatch(subjectKey, { ...batchOf(subjectKey), message });
 
 /** Sends the batch as one Turn; it clears only once the Host has it. */
-export const sendFeedback = async (subjectKey: string): Promise<Done> => {
-  const session = commentsStore.getState().sessions[subjectKey];
-  const feedback = toFeedback(batchOf(subjectKey));
+export const sendFeedback = (subjectKey: string): Promise<Done> =>
+  sendUnsent(subjectKey, async (batch) => {
+    const session = commentsStore.getState().sessions[subjectKey];
+    const feedback = toFeedback(batch);
 
-  if (session === undefined || feedback === null) return { ok: false, message: "Nothing to send" };
+    if (session === undefined || feedback === null)
+      return { ok: false, message: "Nothing to send" };
 
-  const sent = await dispatch(
-    session.hostKey,
-    Commands.SendFeedback({
-      // SAFETY: the session id is the open subject's, from the Host.
-      sessionId: session.sessionId as SessionId,
-      feedback,
-      attachments: [],
-    })
-  );
+    const sent = await dispatch(
+      session.hostKey,
+      Commands.SendFeedback({
+        // SAFETY: the session id is the open subject's, from the Host.
+        sessionId: session.sessionId as SessionId,
+        feedback,
+        attachments: [],
+      })
+    );
 
-  if (!sent.ok) return failed(sent.error);
-  setBatch(subjectKey, emptyBatch);
-
-  return ok;
-};
+    return sent.ok ? ok : failed(sent.error);
+  });
 
 /** "Send now": this comment and the rest of the batch, at once (to a worker, its own way). */
 export const sendNow = (
   subjectKey: string,
   send: (subjectKey: string) => Promise<Done> = sendFeedback
-) =>
-  withComposer(subjectKey, async (composer) => {
-    const before = batchOf(subjectKey);
+): Promise<Done> =>
+  sendInFlight(subjectKey)
+    ? Promise.resolve({ ok: false, message: SEND_IN_FLIGHT })
+    : withComposer(subjectKey, async (composer) => {
+        const draft = draftFrom(composer);
 
-    setBatch(subjectKey, addDraft(before, draftFrom(composer)));
-    const done = await send(subjectKey);
+        setBatch(subjectKey, addDraft(batchOf(subjectKey), draft));
+        const done = await send(subjectKey);
 
-    if (!done.ok) setBatch(subjectKey, before);
+        // Refused: the comment is still in its composer, so it leaves the batch.
+        if (!done.ok) removeFeedback(subjectKey, draft.id);
 
-    return done;
-  });
+        return done;
+      });

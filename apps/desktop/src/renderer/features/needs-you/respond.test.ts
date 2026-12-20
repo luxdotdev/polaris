@@ -5,7 +5,7 @@ import { Predicate } from "effect";
 import { Decisions } from "../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
-import { setApprovalScope } from "../data/approval/decide.ts";
+import { clearDecisions, setApprovalScope } from "../data/approval/decide.ts";
 import { fixtureDataApproval } from "../data/preview/fixtures.ts";
 import { onNeedsYouEvent } from "./bridge.ts";
 import { approve, deny } from "./respond.ts";
@@ -16,7 +16,10 @@ beforeEach(() => {
   bridge = installFakeBridge();
 });
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  standInBridge(null);
+  clearDecisions();
+});
 
 const sessionId = SessionId.make("s-backfill");
 

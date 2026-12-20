@@ -6,6 +6,10 @@ import type { RemoteAccessStatus } from "@polaris/protocol";
 import { Schema } from "effect";
 import type { Plain } from "./api.ts";
 import type { RemoteAgentsRequestOutputs } from "./remoteAgentsContract.ts";
+import {
+  WebAppAccessRequestInputs,
+  type WebAppAccessRequestOutputs,
+} from "./webAppAccessContract.ts";
 
 const OnHost = Schema.Struct({ hostKey: Schema.String.check(Schema.isMinLength(1)) });
 
@@ -13,14 +17,19 @@ export const RemoteAccessRequestInputs = {
   "remoteAccess.status": OnHost,
   "remoteAccess.enable": OnHost,
   "remoteAccess.disable": OnHost,
+  ...WebAppAccessRequestInputs,
 } as const;
 
-export type RemoteAccessMethod = keyof typeof RemoteAccessRequestInputs;
+export type RemoteAccessMethod = Exclude<
+  keyof typeof RemoteAccessRequestInputs,
+  keyof typeof WebAppAccessRequestInputs
+>;
 
 /**
  * Every Tailscale request answers with the Host's Remote Access as Tailscale reports it; the
- * Remote agents route, the card's other row, answers its own view.
+ * Remote agents and Web App access routes, the card's other rows, answer their own views.
  */
 export type RemoteAccessRequestOutputs = {
   readonly [M in RemoteAccessMethod]: Plain<RemoteAccessStatus>;
-} & RemoteAgentsRequestOutputs;
+} & RemoteAgentsRequestOutputs &
+  WebAppAccessRequestOutputs;

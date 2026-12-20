@@ -4,6 +4,7 @@ import type { UserAccessRegistry } from "../../userAccess/index.ts";
 
 export type DefaultOptions = {
   readonly hostInfo: HostInfo;
+  readonly recentCrashes?: HostInfo["recentCrashes"];
   readonly capabilities: ReadonlyArray<Capability>;
   /** The Host's enrolled user keys (ADR 0114); `hello` presents each connection's key to it. */
   readonly userAccess: UserAccessRegistry;

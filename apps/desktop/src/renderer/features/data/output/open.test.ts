@@ -59,6 +59,18 @@ describe("Open in Data opens the table the write or schema change touched (F11)"
     expect(modes).toEqual(["data"]);
   });
 
+  test("with no list read, a write opens its SQL with no source, saying why", () => {
+    const unread = "Host offline. Choose a data source to run it once it's back.";
+    const write = fixtureWrite({ sql: "update billing.invoices set currency = 'EUR'" });
+
+    dataOpeners(at, [], actions, unread).write({
+      entry: fixtureWriteEntry(write, "running"),
+      approval: null,
+    });
+
+    expect(activeTab()).toMatchObject({ kind: "sql", sourceId: "", notice: unread });
+  });
+
   test("a schema change opens the first table that still exists, skipping a removed one", () => {
     open.schema(diff([table("legacy", "removed"), table("invoices", "changed")]));
 

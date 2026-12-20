@@ -4,7 +4,8 @@ import type { PolarisApi } from "../../shared/api.ts";
 import { polaris } from "./bridge.ts";
 
 /** The preload's bridge when there is one, so fixture previews still copy for real. */
-const preload = (): PolarisApi | null => ("polaris" in window ? window.polaris : null);
+const preload = (): PolarisApi | null =>
+  typeof window !== "undefined" && "polaris" in window ? (window.polaris ?? null) : null;
 
 export const writeClipboard: CopyWrite = (text) =>
   (preload() ?? polaris()).request("clipboard.write", { text }).then((result) => result.ok);

@@ -14,9 +14,13 @@ import type { ReactNode } from "react";
 import { DataLayer } from "../../data/index.ts";
 import { fixtureDataApi } from "../../data/preview/fixtureApi.ts";
 import { SchemaDiffBody } from "./SchemaDiffBody.tsx";
-import { type SchemaDiffQuery, useSchemaDiff } from "./useSchemaDiff.ts";
+import { standInBridge } from "../../bridge.ts";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
+import { type SchemaDiffQuery, useSchemaDiff, useSchemaDiffState } from "./useSchemaDiff.ts";
 
 afterEach(cleanup);
+
+afterEach(() => standInBridge(null));
 
 const SESSION = SessionId.make("s-1");
 
@@ -205,6 +209,22 @@ describe("the Schema Diff body", () => {
     expect(opened).toEqual([{ schema: "billing", name: "invoices" }]);
   });
 
+  test.each(CLIENTS)("the %s offers Open in Data only where there is a Data view", (client) => {
+    actAs(client);
+
+    const view = render(
+      <SchemaDiffBody
+        source={source({ tables: [table("invoices", { kind: "exact", value: 1 })] })}
+        scope=""
+        onOpenTable={() => undefined}
+      />
+    );
+
+    expect(view.queryByRole("button", { name: /Open in Data/ }) === null).toBe(
+      client === "Web App"
+    );
+  });
+
   test("folds past 30 tables until asked", () => {
     const tables = Array.from({ length: 214 }, (_, n) =>
       table(`t${n}`, { kind: "exact", value: 1 })
@@ -296,5 +316,66 @@ describe("fetching the Schema Diff", () => {
     expect(calls()).toBe(1);
     hook.rerender({ ...props, ended: 2 });
     await waitFor(() => expect(calls()).toBe(2));
+  });
+});
+
+describe("the Schema Diff as the Review reads it", () => {
+  const ANSWER: DataSchemaDiff = { sessionId: SESSION, sources: [] };
+
+  const state = (schemaDiff: DataApi["schemaDiff"]) => {
+    const api = { ...fixtureDataApi({ schemaDiff: () => ANSWER }), schemaDiff };
+
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <DataLayer api={api}>{children}</DataLayer>
+    );
+
+    const initialProps: SchemaDiffQuery = {
+      hostKey: "local",
+      sessionId: SESSION,
+      turn: undefined,
+      supported: true,
+      ended: 1,
+    };
+
+    return renderHook((q: SchemaDiffQuery) => useSchemaDiffState(q), { wrapper, initialProps });
+  };
+
+  test("a new pick reads with the last answer kept, then says so when it fails", async () => {
+    let answer: "ok" | "fail" | "hold" = "ok";
+
+    const hook = state(async (at) => {
+      if (answer === "hold") return new Promise(() => undefined);
+
+      return answer === "ok"
+        ? { ok: true, value: ANSWER }
+        : { ok: false, error: { code: "NotFound", message: `No checkpoint in ${at.sessionId}` } };
+    });
+
+    await waitFor(() => expect(hook.result.current?.kind).toBe("ready"));
+
+    answer = "hold";
+    hook.rerender({
+      hostKey: "local",
+      sessionId: SESSION,
+      turn: TurnId.make("t-2"),
+      supported: true,
+      ended: 1,
+    });
+    expect(hook.result.current).toEqual({ kind: "reading", last: ANSWER });
+
+    answer = "fail";
+    hook.rerender({
+      hostKey: "local",
+      sessionId: SESSION,
+      turn: TurnId.make("t-3"),
+      supported: true,
+      ended: 1,
+    });
+    await waitFor(() => expect(hook.result.current?.kind).toBe("failed"));
+    expect(hook.result.current).toEqual({
+      kind: "failed",
+      message: "No checkpoint in s-1",
+      last: ANSWER,
+    });
   });
 });

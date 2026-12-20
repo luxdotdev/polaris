@@ -15,7 +15,7 @@ import type {
 } from "../../../constellation/model/index.ts";
 import { approveClaim, placeOf } from "../../../constellation/ui/claimActions.ts";
 import { SendBack } from "../../../constellation/ui/claim.tsx";
-import { Question } from "../../../constellation/ui/questions.tsx";
+import { Question, useForgetClosedQuestions } from "../../../constellation/ui/questions.tsx";
 import { CheckMark } from "../../../constellation/ui/strip.tsx";
 import { recordOf } from "../../constellation/rail.ts";
 import { usePreviewPrimary } from "./keys.ts";
@@ -109,6 +109,8 @@ const Loaded = ({
   const record = useMemo(() => recordOf(view), [view]);
   const sessions = useHostSessions(target.hostKey);
   const facts = useFacts(record);
+
+  useForgetClosedQuestions(target.hostKey, record);
 
   const preview = useMemo(
     () => taskPreview(view, sessions, target.taskId, facts),

@@ -16,6 +16,7 @@ import { setPolarisWorkspace, useDeveloperModes } from "../developerModeSync.ts"
 import { useHostDeveloperModes } from "../hostDeveloperModes.ts";
 import { BY_REMOTE, developerModeSwitch, polarisWorkspaceRow } from "../model/developerMode.ts";
 import { setSessionPrefs, useSettings } from "../store.ts";
+import { hasClientCapability } from "../../bridge.ts";
 
 const PolarisWorkspaces = () => {
   const hosts = useApp((s) => s.hosts);
@@ -86,6 +87,9 @@ export const DeveloperModeCard = () => {
   const enabled = useSettings((s) => s.sessions.developerMode);
   const developmentBuild = useSettings((s) => s.developmentBuild);
   const toggle = developerModeSwitch(enabled, developmentBuild);
+
+  // Turning it on a Host and choosing its Polaris workspace are Desktop App only (ENG-1705).
+  if (!hasClientCapability("localHostRpcs")) return null;
 
   return (
     <SettingsCard title="Developer mode" data-testid="about-developer-mode">

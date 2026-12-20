@@ -5,7 +5,7 @@
  */
 import { EmptyState, PixelFolderIcon } from "@polaris/ui";
 import { BinaryViewer } from "../viewers/BinaryViewer.tsx";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useCommands, useConnection, useShellActions } from "../../../shell/hooks.ts";
 import { bannerFor, type BannerAction } from "../model/banner.ts";
 import { fileKey, workspaceKey } from "../model/drafts.ts";
@@ -34,33 +34,28 @@ import { Banner } from "./Banner.tsx";
 import { Breadcrumbs } from "./Breadcrumbs.tsx";
 import { RefactorPreview } from "./RefactorPreview.tsx";
 import { RefactorRecovery } from "./RefactorRecovery.tsx";
-import { CloseDialog } from "./CloseDialog.tsx";
 import { CodeHost } from "./CodeHost.tsx";
 import { Compare } from "./Compare.tsx";
+import { Body, fileBodyOf } from "./fileBody.ts";
+import { useCompare } from "./compare.ts";
 import { FileNotice } from "./FileNotice.tsx";
 import { tabEntries } from "./tabMenu.ts";
 import { Tabs } from "./Tabs.tsx";
 import { EditorMenu } from "../menu/EditorMenu.tsx";
 import { LanguagePanel } from "./LanguagePanel.tsx";
+import { PaneFrame, paneOf, PaneView } from "./paneView.tsx";
 import { RenameField } from "../navigation/RenameField.tsx";
 import { SymbolSearch } from "../navigation/SymbolSearch.tsx";
 import { useLanguageNavigationCommands } from "../navigation/contribute.ts";
 import { usePredictionCommands } from "../prediction/commands.ts";
 import { TrustBanner } from "../trust/TrustBanner.tsx";
 import { EditorTrust } from "../trust/TrustCard.tsx";
-import {
-  activateLogTab,
-  closeLogTab,
-  isLogTab,
-  type LogTab,
-  useLogTabs,
-} from "../status/logTabs.ts";
+import { activateLogTab, closeLogTab, isLogTab, useLogTabs } from "../status/logTabs.ts";
 import { LogTabBody, useLogTabViews } from "../status/LogTab.tsx";
 import { useLanguageCommands } from "../commands/useLanguageCommands.ts";
 import {
   activateDiffTab,
   closeDiffTab,
-  type DiffTab,
   DiffTabBody,
   diffTabViews,
   isDiffTab,
@@ -70,6 +65,7 @@ import {
 } from "../diff/index.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { PANE_CLASS } from "./paneLayout.ts";
+import { useStartSave } from "../../save-copy/index.ts";
 import { bindOriginNavigation } from "../origins/navigate.ts";
 
 export interface EditorPaneProps {
@@ -103,12 +99,19 @@ const useEditorCommands = (
   workspaceId: string,
   active: string | null,
   current: string | null,
-  extraTabs: ReadonlyArray<{ readonly id: string }>
+  extraTabs: ReadonlyArray<{ readonly id: string }>,
+  shown: string | null
 ) => {
   const commands = useCommands();
+  // ⇧⌘S saves the file on screen; a log or diff on top hides the retained file.
+  const saveCopy = useStartSave(hostKey, shown, "file");
 
   useEffect(() => {
     return commands.register({
+      "editor.saveCopy": {
+        run: () => saveCopy?.(),
+        enabled: () => saveCopy !== null,
+      },
       "editor.markdownPreview": {
         run: () => openMarkdownPreview(hostKey, workspaceId),
         enabled: () => active !== null && languageFor(active) === "markdown",
@@ -135,17 +138,7 @@ const useEditorCommands = (
       "editor.nextTab": { run: () => cycleTabs(hostKey, workspaceId, 1) },
       "editor.previousTab": { run: () => cycleTabs(hostKey, workspaceId, -1) },
     });
-  }, [commands, hostKey, workspaceId, active, current, extraTabs]);
-};
-
-type Shown =
-  | { readonly kind: "log"; readonly tab: LogTab }
-  | { readonly kind: "diff"; readonly tab: DiffTab };
-
-const shownOf = (log: LogTab | undefined, diff: DiffTab | undefined): Shown | null => {
-  if (log !== undefined) return { kind: "log", tab: log };
-
-  return diff === undefined ? null : { kind: "diff", tab: diff };
+  }, [commands, hostKey, workspaceId, active, current, extraTabs, saveCopy]);
 };
 
 /** The strip's tabs, files then diffs then logs, and the diff or log shown instead of a file. */
@@ -153,6 +146,7 @@ const useStrip = (
   hostKey: string,
   workspaceId: string,
   fileTabs: ReadonlyArray<TabView>,
+  active: string | null,
   activeId: string | null
 ) => {
   const logs = useLogTabs(hostKey, workspaceId);
@@ -160,26 +154,25 @@ const useStrip = (
   const diffs = useDiffTabs(hostKey, workspaceId);
   const extraTabs = useMemo(() => [...diffs.tabs, ...logs.tabs], [diffs.tabs, logs.tabs]);
 
-  const shown = shownOf(
-    logs.tabs.find((tab) => tab.id === logs.active),
-    diffs.tabs.find((tab) => tab.id === diffs.active)
-  );
+  const view = paneOf({
+    log: logs.tabs.find((tab) => tab.id === logs.active),
+    diff: diffs.tabs.find((tab) => tab.id === diffs.active),
+    file: fileTabs.length === 0 ? null : active,
+  });
 
   return {
     tabs:
       extraTabs.length === 0 ? fileTabs : [...fileTabs, ...diffTabViews(diffs.tabs), ...logViews],
     extraTabs,
-    shown,
-    current: shown?.tab.id ?? activeId,
+    view,
+    current: PaneView.$match(view, {
+      Log: ({ tab }) => tab.id,
+      Diff: ({ tab }) => tab.id,
+      File: () => activeId,
+      NoFile: () => activeId,
+    }),
   };
 };
-
-const ShownBody = ({ shown, root }: { readonly shown: Shown; readonly root: string }) =>
-  shown.kind === "log" ? (
-    <LogTabBody tab={shown.tab} />
-  ) : (
-    <DiffTabBody tab={shown.tab} root={root} />
-  );
 
 /** Files and their Markdown previews have the file tab menu; logs and diffs have none. */
 const isFileTab = (tab: TabView) => tab.view === undefined || tab.view === "markdown";
@@ -196,8 +189,8 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
   });
 
   const { tabs: fileTabs, active, activeId, rendered } = useEditorTabs(hostKey, workspaceId);
-  const tabStrip = useStrip(hostKey, workspaceId, fileTabs, activeId ?? null);
-  const { tabs, extraTabs, shown, current } = tabStrip;
+  const tabStrip = useStrip(hostKey, workspaceId, fileTabs, active, activeId ?? null);
+  const { tabs, extraTabs, view, current } = tabStrip;
   const actions = tabActions(hostKey, workspaceId);
   const buffer = useBuffer(hostKey, active);
 
@@ -212,8 +205,12 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
   useEffect(() => {
     return bindOriginNavigation(selectSession);
   }, [selectSession]);
-  const [comparing, setComparing] = useState(false);
   const theirs = theirsOf(buffer);
+
+  const { comparing, toggle: toggleCompare } = useCompare(
+    active === null ? null : fileKey(hostKey, active),
+    theirs
+  );
 
   const agent = useEditor((s) =>
     active === null ? null : (s.agentEdits[workspaceKey(hostKey, workspaceId)]?.get(active) ?? null)
@@ -228,11 +225,14 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     if (active !== null && buffer === null) loadTab(hostKey, workspaceId, active);
   }, [hostKey, workspaceId, active, buffer]);
 
-  useEffect(() => {
-    if (theirs === null) setComparing(false);
-  }, [theirs]);
-
-  useEditorCommands(hostKey, workspaceId, active, current, extraTabs);
+  useEditorCommands(
+    hostKey,
+    workspaceId,
+    active,
+    current,
+    extraTabs,
+    PaneView.$is("File")(view) ? view.path : null
+  );
   useOpenChanges(hostKey, workspaceId, active);
   useLanguageNavigationCommands();
   usePredictionCommands();
@@ -242,7 +242,7 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     if (active === null) return;
 
     const run: Record<BannerAction, () => void> = {
-      compare: () => setComparing((c) => !c),
+      compare: toggleCompare,
       "keep-mine": () => keepMyEdits(hostKey, active),
       "take-theirs": () => takeDiskVersion(hostKey, active),
       close: () => closeActiveTab(hostKey, workspaceId),
@@ -267,137 +267,129 @@ export const EditorPane = ({ hostKey, workspaceId, root }: EditorPaneProps) => {
     />
   );
 
-  if (shown !== null) {
-    return (
-      <section aria-label="Editor" className={PANE_CLASS} data-testid="editor-pane">
-        {strip}
-        <ShownBody shown={shown} root={root} />
-      </section>
-    );
-  }
-
-  if (fileTabs.length === 0 || active === null) {
-    return (
-      <section aria-label="Editor" className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TrustBanner
-          key={`${hostKey}/${workspaceId}`}
-          hostKey={hostKey}
-          workspaceId={workspaceId}
-        />
-        <div className="grid min-h-0 flex-1 place-items-center">
-          <RefactorPreview hostKey={hostKey} root={root} />
-          <RefactorRecovery hostKey={hostKey} root={root} />
-          <EmptyState
-            icon={<PixelFolderIcon size={24} className="text-text-strong" />}
-            title="No file open"
-            fact={`Pick a file in the explorer, or press ${commandShortcut("editor.findFile")} to find one.`}
-          />
-        </div>
-      </section>
-    );
-  }
-
-  const banner = buffer === null ? null : bannerFor(buffer, hostLabel);
-  const ready = buffer?.status.kind === "ready";
-
-  const mine =
-    comparing && theirs !== null
-      ? (viewOf(fileKey(hostKey, active))?.state.sliceDoc() ?? "")
-      : null;
-
-  return (
+  const shownBody = (body: ReactNode) => (
     <section aria-label="Editor" className={PANE_CLASS} data-testid="editor-pane">
-      <RefactorPreview hostKey={hostKey} root={root} />
       {strip}
-      <PreviewControls
-        visible={rendered ?? false}
-        hostKey={hostKey}
-        workspaceId={workspaceId}
-        path={active}
-        hostLabel={hostLabel}
-        connectionState={connectionState}
-        locked={tabs.find((t) => t.id === activeId)?.locked ?? false}
-      />
-      {agent === null || rendered ? (
-        <Breadcrumbs
-          hostKey={hostKey}
-          path={active}
-          root={root}
-          outside={fileTabs.find((t) => t.path === active)?.outside ?? false}
-        />
-      ) : (
-        <AgentStrip hostKey={hostKey} edit={agent} />
-      )}
-      <RefactorRecovery hostKey={hostKey} root={root} />
-      {banner === null ? (
-        <TrustBanner
-          key={`${hostKey}/${workspaceId}`}
-          hostKey={hostKey}
-          workspaceId={workspaceId}
-        />
-      ) : (
-        <Banner banner={banner} comparing={comparing} onAction={onAction} />
-      )}
-      {mine !== null && theirs !== null && buffer !== null ? (
-        <Compare mine={mine} theirs={theirs} language={buffer.language} />
-      ) : null}
-      <div className={mine === null ? "relative flex min-h-0 flex-1 flex-col" : "hidden"}>
-        <FileSurface
-          buffer={buffer}
-          hostKey={hostKey}
-          path={active}
-          onClose={() => closeActiveTab(hostKey, workspaceId)}
-        >
-          {rendered ? null : (
-            <EditorTrust hostKey={hostKey} workspaceId={workspaceId} path={active} />
-          )}
-          {ready ? null : (
-            <FileNotice
-              buffer={buffer}
-              path={active}
-              onClose={() => closeActiveTab(hostKey, workspaceId)}
-            />
-          )}
-          {rendered ? (
-            <MarkdownBuffer
-              key={JSON.stringify([hostKey, active, epoch, connectionState])}
-              ready={ready}
-              document={document}
-              epoch={epoch}
-              connectionState={connectionState}
-              bufferKey={fileKey(hostKey, active)}
-              hostLabel={hostLabel}
-            />
-          ) : (
-            <EditorMenu hostKey={hostKey} workspaceId={workspaceId} root={root} path={active}>
-              <CodeHost bufferKey={fileKey(hostKey, active)} ready={ready} focus />
-            </EditorMenu>
-          )}
-        </FileSurface>
-      </div>
-      <CloseDialog hostKey={hostKey} workspaceId={workspaceId} />
-      {rendered ? null : <LanguagePanel hostKey={hostKey} path={active} />}
-      <RenameField />
-      <SymbolSearch />
+      {body}
     </section>
   );
-};
 
-const FileSurface = ({
-  buffer,
-  hostKey,
-  path,
-  onClose,
-  children,
-}: {
-  readonly buffer: BufferView | null;
-  readonly hostKey: string;
-  readonly path: string;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) =>
-  buffer?.status.kind === "binary" ? (
-    <BinaryViewer hostKey={hostKey} path={path} status={buffer.status} onClose={onClose} />
-  ) : (
-    children
+  const noFile = () => (
+    <section aria-label="Editor" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <TrustBanner key={`${hostKey}/${workspaceId}`} hostKey={hostKey} workspaceId={workspaceId} />
+      <div className="grid min-h-0 flex-1 place-items-center">
+        <RefactorPreview hostKey={hostKey} root={root} />
+        <RefactorRecovery hostKey={hostKey} root={root} />
+        <EmptyState
+          icon={<PixelFolderIcon size={24} className="text-text-strong" />}
+          title="No file open"
+          fact={`Pick a file in the explorer, or press ${commandShortcut("editor.findFile")} to find one.`}
+        />
+      </div>
+    </section>
   );
+
+  const file = (path: string) => {
+    const banner = buffer === null ? null : bannerFor(buffer, hostLabel);
+    const key = fileKey(hostKey, path);
+    const close = () => closeActiveTab(hostKey, workspaceId);
+
+    const shown = fileBodyOf({
+      status: buffer?.status.kind ?? "none",
+      rendered: rendered ?? false,
+      comparing,
+      agent: agent !== null,
+      banner: banner !== null,
+    });
+
+    const body = Body.$match(shown.body, {
+      Binary: () =>
+        buffer?.status.kind === "binary" ? (
+          <BinaryViewer hostKey={hostKey} path={path} status={buffer.status} onClose={close} />
+        ) : null,
+      Notice: () => <FileNotice buffer={buffer} path={path} onClose={close} />,
+      // Your text as it is when Compare opens; the code area is gone meanwhile, so it can't change.
+      Compare: () =>
+        theirs === null || buffer === null ? null : (
+          <Compare
+            mine={viewOf(key)?.state.sliceDoc() ?? ""}
+            theirs={theirs}
+            language={buffer.language}
+          />
+        ),
+      Markdown: () => (
+        <MarkdownBuffer
+          key={JSON.stringify([hostKey, path, epoch, connectionState])}
+          ready
+          document={document}
+          epoch={epoch}
+          connectionState={connectionState}
+          bufferKey={key}
+          hostLabel={hostLabel}
+        />
+      ),
+      Code: () => (
+        <>
+          <EditorTrust hostKey={hostKey} workspaceId={workspaceId} path={path} />
+          <EditorMenu hostKey={hostKey} workspaceId={workspaceId} root={root} path={path}>
+            <CodeHost bufferKey={key} ready focus />
+          </EditorMenu>
+        </>
+      ),
+    });
+
+    return (
+      <section aria-label="Editor" className={PANE_CLASS} data-testid="editor-pane">
+        <RefactorPreview hostKey={hostKey} root={root} />
+        {strip}
+        <PreviewControls
+          visible={rendered ?? false}
+          hostKey={hostKey}
+          workspaceId={workspaceId}
+          path={path}
+          hostLabel={hostLabel}
+          connectionState={connectionState}
+          locked={tabs.find((t) => t.id === activeId)?.locked ?? false}
+        />
+        {shown.strip === "agent" && agent !== null ? (
+          <AgentStrip hostKey={hostKey} edit={agent} />
+        ) : (
+          <Breadcrumbs
+            hostKey={hostKey}
+            path={path}
+            root={root}
+            outside={fileTabs.find((t) => t.path === path)?.outside ?? false}
+          />
+        )}
+        <RefactorRecovery hostKey={hostKey} root={root} />
+        {shown.decision === "banner" && banner !== null ? (
+          <Banner banner={banner} comparing={comparing} onAction={onAction} />
+        ) : (
+          <TrustBanner
+            key={`${hostKey}/${workspaceId}`}
+            hostKey={hostKey}
+            workspaceId={workspaceId}
+          />
+        )}
+        <div className="relative flex min-h-0 flex-1 flex-col">{body}</div>
+        {rendered ? null : <LanguagePanel hostKey={hostKey} path={path} />}
+        <RenameField />
+        <SymbolSearch />
+      </section>
+    );
+  };
+
+  return (
+    <PaneFrame
+      view={view}
+      hostKey={hostKey}
+      workspaceId={workspaceId}
+      body={{
+        Log: (tab) => shownBody(<LogTabBody tab={tab} />),
+        Diff: (tab) => shownBody(<DiffTabBody tab={tab} root={root} />),
+        File: file,
+        NoFile: noFile,
+      }}
+    />
+  );
+};

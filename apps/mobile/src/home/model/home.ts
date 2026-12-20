@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import type { FollowedHost } from "../feed/follow.ts";
 import type { ConstellationListing, Session, SessionEntry } from "../feed/fold.ts";
+import { AWAY_WORD } from "./away.ts";
 import { counted, harnessName, shortHostName } from "./format.ts";
 
 export interface HomeHost {
@@ -57,6 +58,8 @@ export interface SessionRow {
   readonly since: number;
   /** The Host isn't connected: the row is as last seen and can't be acted on. */
   readonly stale: boolean;
+  /** Its Host's Connection State, which names a stale row's state (away.ts). */
+  readonly connection: ConnectionState;
 }
 
 export interface ConstellationRow {
@@ -70,6 +73,7 @@ export interface ConstellationRow {
   readonly navigator: SessionRow | null;
   readonly since: number;
   readonly stale: boolean;
+  readonly connection: ConnectionState;
 }
 
 export type HomeRow = SessionRow | ConstellationRow;
@@ -85,6 +89,8 @@ export type HomeEmpty =
   | "no-hosts"
   /** A Host is connected and its first snapshot hasn't arrived yet. */
   | "loading"
+  /** A connected Host's Daemon refused its feed, and nothing else is on its way. */
+  | "refused"
   /** Hosts are known but none has been reached this launch. */
   | "unreachable"
   /** Reached, with no agent sessions at all. */
@@ -119,17 +125,11 @@ const ACTIVE_CONSTELLATION: ReadonlySet<ConstellationListing["state"]> = new Set
   "paused",
 ]);
 
-const stateWord: Record<Exclude<ConnectionState, "connected">, string> = {
-  reconnecting: "reconnecting",
-  "needs-attention": "needs attention",
-  offline: "offline",
-};
-
 const attentionLine = (hosts: ReadonlyArray<HomeHost>): string | null => {
   const words = hosts.flatMap((host) =>
     host.connection === "connected"
       ? []
-      : [{ name: shortHostName(host.name), word: stateWord[host.connection] }]
+      : [{ name: shortHostName(host.name), word: AWAY_WORD[host.connection] }]
   );
 
   const [first] = words;
@@ -186,6 +186,7 @@ const sessionRow = ({ host, entry, workspaceName, quietLead }: Placed): SessionR
     replyPreview: entry.replyPreview,
     since: Date.parse(approval?.openedAt ?? entry.session.updatedAt),
     stale: host.connection !== "connected",
+    connection: host.connection,
   };
 };
 
@@ -233,6 +234,7 @@ const constellationRows = (
             navigator === null ? leadSince : Date.parse(navigator.session.updatedAt)
           ),
           stale: host.connection !== "connected",
+          connection: host.connection,
         },
       ];
     })
@@ -261,8 +263,35 @@ const chipsOf = (hosts: ReadonlyArray<HomeHost>, placed: ReadonlyArray<Placed>) 
   return names;
 };
 
-const emptyOf = (
-  hosts: ReadonlyArray<HomeHost>,
+export interface HostReach {
+  readonly connection: ConnectionState;
+  readonly seen: boolean;
+  readonly refused: boolean;
+}
+
+export const reachOf = (host: HomeHost): HostReach => ({
+  connection: host.connection,
+  seen: host.followed.seen,
+  refused: host.followed.error !== null,
+});
+
+/**
+ * The first connected Host's refusal in the Daemon's words, named by its Host only when there are
+ * several, as `unreachableOf` does; null when no Host refused.
+ */
+export const refusalOf = (hosts: ReadonlyArray<HomeHost>): string | null => {
+  const host = hosts.find((h) => h.connection === "connected" && h.followed.error !== null);
+  const error = host?.followed.error ?? null;
+
+  if (host === undefined || error === null) return null;
+
+  return hosts.length === 1 ? error : `${shortHostName(host.name)}: ${error}`;
+};
+
+const waiting = (host: HostReach) => host.connection === "connected" && !host.seen && !host.refused;
+
+export const emptyOf = (
+  hosts: ReadonlyArray<HostReach>,
   listed: number,
   shown: number
 ): HomeEmpty | null => {
@@ -272,10 +301,12 @@ const emptyOf = (
 
   if (listed > 0) return "filtered";
 
-  if (!hosts.some((host) => host.followed.seen))
-    return hosts.some((host) => host.connection === "connected") ? "loading" : "unreachable";
+  // A Host still on its way keeps Home loading; a refusal is said, never left loading (18-2).
+  if (hosts.some(waiting)) return "loading";
 
-  return "no-sessions";
+  if (hosts.some((host) => host.connection === "connected" && host.refused)) return "refused";
+
+  return hosts.some((host) => host.seen) ? "no-sessions" : "unreachable";
 };
 
 export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | null): Home => {
@@ -335,12 +366,16 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
       working,
       recent,
     },
-    empty: emptyOf(hosts, placed.length, needing.length + working.length + recent.length),
+    empty: emptyOf(
+      hosts.map(reachOf),
+      placed.length,
+      needing.length + working.length + recent.length
+    ),
   };
 };
 
 /** "Codex · Mac Studio · polaris": who, where, which workspace. */
-export const whereLine = (row: SessionRow): string =>
-  [harnessName(row.session.harness), row.hostName, row.workspaceName]
+export const whereLine = (row: SessionRow, withHost = true): string =>
+  [harnessName(row.session.harness), withHost ? row.hostName : "", row.workspaceName]
     .filter((part) => part !== "")
     .join(" · ");

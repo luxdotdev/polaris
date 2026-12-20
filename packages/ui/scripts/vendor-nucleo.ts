@@ -30,6 +30,7 @@ const UI: ReadonlyArray<readonly [string, string]> = [
   ["ThumbUpIcon", "ThumbsUpOutline18"],
   ["ThumbDownIcon", "ThumbsDownOutline18"],
   ["BranchIcon", "CodeBranchOutline18"],
+  ["SparkleIcon", "SparkleOutline18"],
 ];
 
 /** More UI outline icons, in their own file so neither passes the line limit: Settings. */
@@ -53,15 +54,18 @@ const UI_MORE: ReadonlyArray<readonly [string, string]> = [
   ["CopyIcon", "CopyOutline18"],
 ];
 
-/** A third UI file, for the same reason: pull and push, Settings → Voice, and Secret Requests. */
+/** A third UI file, for the same reason: pull and push, Settings → Voice, Secret Requests, Schedules and Daybreak. */
 const UI_SYNC: ReadonlyArray<readonly [string, string]> = [
   ["ArrowDownIcon", "ArrowDownOutline18"],
+  ["DownloadIcon", "DownloadOutline18"],
   ["SyncIcon", "RefreshOutline18"],
   ["CloudUploadIcon", "CloudUploadOutline18"],
   ["PlugIcon", "Plug2Outline18"],
   ["MicrophoneIcon", "MicrophoneOutline18"],
   ["MobileIcon", "MobileOutline18"],
   ["ShieldIcon", "ShieldOutline18"],
+  ["AlarmClockIcon", "AlarmClockOutline18"],
+  ["SunriseIcon", "Sunrise2Outline18"],
 ];
 
 /** A fourth UI file: the Browser's and the Simulator's chrome in Output. */

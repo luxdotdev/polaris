@@ -8,6 +8,7 @@ import { chmodSync } from "node:fs";
 import { LinkedDevice, LinkedDeviceId } from "@polaris/protocol";
 import { LiveActivityRegistration, PushRegistration, RelayAddress } from "@polaris/protocol/relay";
 import { Context, Effect, Layer, Option, Schema } from "effect";
+import { webAppStore, type WebAppStore } from "./webApp/store.ts";
 
 export class LinkedDeviceStoreError extends Schema.TaggedError<LinkedDeviceStoreError>()(
   "LinkedDeviceStoreError",
@@ -55,6 +56,7 @@ const decodeRows = Schema.decodeUnknownOption(Schema.Array(Row));
 const toDevice = (row: typeof Row.Type) =>
   new LinkedDevice({
     id: row.id,
+    kind: "app",
     name: row.name,
     relayAddress: row.relay_address,
     noiseKey: row.noise_key,
@@ -75,6 +77,7 @@ export interface NewDevice {
 export class LinkedDevices extends Context.Service<
   LinkedDevices,
   {
+    readonly webApp: WebAppStore;
     /** Links a device; the same key and address linked again returns the device as it is. */
     readonly add: (device: NewDevice) => Effect.Effect<LinkedDevice, LinkedDeviceStoreError>;
     readonly list: Effect.Effect<ReadonlyArray<LinkedDevice>, LinkedDeviceStoreError>;
@@ -187,6 +190,7 @@ export class LinkedDevices extends Context.Service<
           ).map(toDevice);
 
         return LinkedDevices.of({
+          webApp: webAppStore(db),
           add: ({ name, relayAddress, noiseKey }) =>
             run(() => {
               const existing = linked().find(
@@ -197,6 +201,7 @@ export class LinkedDevices extends Context.Service<
 
               const device = new LinkedDevice({
                 id: LinkedDeviceId.make(`dev_${crypto.randomUUID()}`),
+                kind: "app",
                 name,
                 relayAddress,
                 noiseKey,

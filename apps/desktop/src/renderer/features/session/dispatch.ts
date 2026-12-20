@@ -3,7 +3,14 @@
  * Daemon's reason ("interrupt the Turn in flight before archiving"), which is
  * what the user reads; it's shown as a Polaris toast unless the caller shows it.
  */
-import type { Command, CommandId, SessionId, SteerRecall, SubagentId } from "@polaris/protocol";
+import type {
+  Command,
+  CommandId,
+  Sequence,
+  SessionId,
+  SteerRecall,
+  SubagentId,
+} from "@polaris/protocol";
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
 import type { IpcError } from "../../../shared/api.ts";
@@ -13,11 +20,15 @@ import { polaris } from "../bridge.ts";
 import { modelRefusal } from "../harness/sendGate.ts";
 import { actionTraces, selfTraces } from "../selfTraces/index.ts";
 import { userAccess } from "../userAccess/store.ts";
+import { notGrantedText } from "./deviceGrants.ts";
 import { BACKGROUND_FAILED_TITLE } from "./model/backgroundFailures.ts";
 
 export type Sent =
-  /** `recall`: a `RecallSteer`'s answer, absent for other commands or when it's gone. */
-  | { readonly ok: true; readonly recall?: SteerRecall }
+  /**
+   * `recall`: a `RecallSteer`'s answer, absent for other commands or when it's gone. `sequence`:
+   * the last event the command recorded, null when it recorded none.
+   */
+  | { readonly ok: true; readonly recall?: SteerRecall; readonly sequence?: Sequence | null }
   | { readonly ok: false; readonly error: IpcError };
 
 /**
@@ -53,8 +64,10 @@ export const dispatch = async (
   if (!result.ok) return { ok: false, error: result.error };
 
   const recall = result.value?.recall;
+  const sequence = result.value?.sequence;
+  const sent = sequence === undefined ? { ok: true as const } : { ok: true as const, sequence };
 
-  return recall === undefined ? { ok: true } : { ok: true, recall };
+  return recall === undefined ? sent : { ...sent, recall };
 };
 
 /** The user gate's refusal (ADR 0114): whether this desktop app is waiting, and who allows it. */
@@ -81,7 +94,7 @@ export const refusalText = (error: IpcError, hostKey?: string): string => {
   if (error.code === "NotShared")
     return "Only the owner can do this. It's outside what was shared with you.";
 
-  if (error.code === "NotGranted") return "Your role in this share doesn't allow this.";
+  if (error.code === "NotGranted") return notGrantedText();
   const text = error.message.replace(/^CommandRejected:\s*/, "").trim();
 
   // Someone else answered first (a Teammate or another of your devices): no request id.

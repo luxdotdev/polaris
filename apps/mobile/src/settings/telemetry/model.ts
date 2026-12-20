@@ -9,7 +9,10 @@ import type {
   TelemetryTiers,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { AWAY_WORD, type AwayState } from "../../home/model/away.ts";
 import { type HostConsent, type Tier, tierState } from "./actions.ts";
+
+const capitalise = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 
 export const TELEMETRY_TITLE = "Product telemetry";
 
@@ -117,9 +120,33 @@ export const noticeShows = (access: SettingAccess, hostId: string): boolean => {
   return host !== undefined && host.setting.noticeDismissedAt === null && anyTier(host.tiers);
 };
 
-/** Opening the page releases held Reports wherever they are held. */
-export const anyHeld = (access: SettingAccess): boolean =>
-  access.kind === "ready" && access.hosts.some((h) => h.setting.noticeDismissedAt === null);
+/** The Hosts holding Reports that this open page hasn't released yet, a Host that joined later too. */
+export const toRelease = (
+  access: SettingAccess,
+  released: ReadonlySet<string>
+): ReadonlyArray<string> =>
+  access.kind === "ready"
+    ? access.hosts.flatMap((h) =>
+        h.setting.noticeDismissedAt === null && !released.has(h.hostId) ? [h.hostId] : []
+      )
+    : [];
+
+/** An open page's release: true when `access` holds a Host it hasn't released, which it now has. */
+export const pageRelease = () => {
+  const released = new Set<string>();
+
+  return (access: SettingAccess): boolean => {
+    const hosts = toRelease(access, released);
+
+    for (const hostId of hosts) released.add(hostId);
+
+    return hosts.length > 0;
+  };
+};
+
+/** Under the switches once the writes end, when a choice didn't reach every Host. */
+export const SAVE_FAILED =
+  "Couldn't save that on all your hosts. The switches show what they have now.";
 
 export const EVERY_METRIC = {
   label: "Every metric",
@@ -129,7 +156,8 @@ export const EVERY_METRIC = {
 /** One Host's row on the page. */
 export type HostTelemetry =
   | { readonly kind: "loading" }
-  | { readonly kind: "offline" }
+  /** Not Connected: its real Connection State, never "offline" for a Host that's reconnecting. */
+  | { readonly kind: "away"; readonly state: AwayState }
   /** Its Daemon predates Product telemetry, or doesn't implement it yet. */
   | { readonly kind: "unsupported" }
   /** It answered with something else: a dropped link, a storage error. */
@@ -169,7 +197,7 @@ export const hostLine = (host: HostTelemetry, timeZone?: string): string =>
   Match.value(host).pipe(
     Match.discriminatorsExhaustive("kind")({
       loading: () => "Checking…",
-      offline: () => "Offline",
+      away: ({ state }) => capitalise(AWAY_WORD[state]),
       unsupported: () => "Needs a newer Polaris on this host",
       failed: () => "Couldn't read its status",
       status: ({ status }) => {

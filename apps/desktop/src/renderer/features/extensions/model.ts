@@ -26,11 +26,12 @@ const COPY: Readonly<Record<GrantKind, { readonly label: string; readonly help: 
     help: "Start new agent sessions in this host's workspaces",
   },
   voice: { label: "Voice", help: "Talk to agent sessions by voice" },
+  schedule: { label: "Make schedules", help: "Make and change schedules on this host" },
 };
 
 // TODO(ENG-941): `comment` is hidden until the Daemon serves Comments; F3 decides if Pairings get it.
 const PAIRABLE: ReadonlyArray<GrantKind> = GRANT_KINDS.filter(
-  (kind) => kind !== "comment" && kind !== "settings"
+  (kind) => kind !== "comment" && kind !== "settings" && kind !== "schedule"
 );
 
 export const GRANT_CHOICES: ReadonlyArray<GrantChoice> = PAIRABLE.map((kind) => ({

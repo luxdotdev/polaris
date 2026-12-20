@@ -7,7 +7,7 @@ import {
   RemoteWorkerAssignment,
   type ConstellationTransferError,
 } from "@polaris/protocol";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Semaphore } from "effect";
 import { ConstellationOwner } from "../runtime.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -73,6 +73,9 @@ export class RemoteAssignments extends Context.Service<
         EventStore | TransferStorage | ConstellationWorktrees
       >();
 
+      // One at a time: the revision check, the write and the worker callback stay in order (ENG-1451).
+      const serial = yield* Semaphore.make(1);
+
       return RemoteAssignments.of({
         set: Effect.fnUntraced(function* (assignment) {
           const attempt = assignment.graph.attempts.find((a) => a.id === assignment.attemptId);
@@ -125,7 +128,7 @@ export class RemoteAssignments extends Context.Service<
               hostId,
               constellationRef(assignment.graph.id, null)
             ).pipe(Effect.provide(context));
-        }),
+        }, serial.withPermits(1)),
         resumeWorking: Effect.fnUntraced(function* () {
           for (const assignment of yield* storage.assignments) {
             if (
@@ -136,7 +139,7 @@ export class RemoteAssignments extends Context.Service<
             )
               yield* hooks.resume(assignment);
           }
-        }),
+        }, serial.withPermits(1)),
       });
     })
   );

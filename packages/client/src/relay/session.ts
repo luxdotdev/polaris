@@ -12,6 +12,7 @@ import {
   RelayInitiator,
   type RelaySession,
   type StaticKeyPair,
+  type StaticDh,
 } from "@polaris/protocol/relay/party";
 import { Cause, Effect, Queue, Stream } from "effect";
 import type { RelaySocket } from "./socket.ts";
@@ -76,19 +77,28 @@ interface Pending {
 }
 
 /** Sends the init and resolves with the session once the Host's reply for this tag arrives. */
-const handshake = (
+const handshake = async (
   socket: SessionSocket,
   host: RelayPeer,
-  noise: StaticKeyPair,
+  noise: StaticKeyPair | StaticDh,
   payload: Uint8Array | undefined,
   deadline: number
-): Promise<RelaySession> =>
-  new Promise((resolve, reject) => {
-    const initiator = new RelayInitiator(noise, host.noiseKey, payload);
+): Promise<RelaySession> => {
+  const initiator =
+    "derive" in noise
+      ? await RelayInitiator.withDh(noise, host.noiseKey, payload)
+      : new RelayInitiator(noise, host.noiseKey, payload);
+
+  return new Promise((resolve, reject) => {
     const pending: Pending = { resolve, reject };
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let settled = false;
 
+    // A reply, a loss, the timer and a failed send can all race: only the first one counts.
     const settle = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+
       if (timer !== null) clearTimeout(timer);
       unlisten();
       outcome();
@@ -96,19 +106,30 @@ const handshake = (
       initiator.dispose();
     };
 
+    let finishing = false;
+
+    const failed = () =>
+      settle(() =>
+        pending.reject(new Unanswered(failure("the Host's handshake reply failed"), false))
+      );
+
     const unlisten = socket.listen(host.address, {
       record: (record) => {
+        if (finishing || settled) return;
+
         try {
           const { type, tag } = readRecord(record);
 
           // Replies to an earlier attempt, or data of an old session, are not ours.
           if (type !== RecordType.Reply || !sameTag(tag, initiator.tag)) return;
+          finishing = true;
           const session = initiator.finish(record);
-          settle(() => pending.resolve(session));
+
+          if (session instanceof Promise)
+            void session.then((value) => settle(() => pending.resolve(value)), failed);
+          else settle(() => pending.resolve(session));
         } catch {
-          settle(() =>
-            pending.reject(new Unanswered(failure("the Host's handshake reply failed"), false))
-          );
+          failed();
         }
       },
       lost: (reason) => settle(() => pending.reject(new Unanswered(failure(reason), true))),
@@ -130,6 +151,7 @@ const handshake = (
       if (!sent) settle(() => pending.reject(new Unanswered(failure(socket.lastError), true)));
     });
   });
+};
 
 /**
  * Opens a Noise session to `host`; with `payload`, it rides encrypted in the init. A Host
@@ -139,7 +161,7 @@ const handshake = (
 export const openSession = async (
   socket: SessionSocket,
   host: RelayPeer,
-  noise: StaticKeyPair,
+  noise: StaticKeyPair | StaticDh,
   payload?: Uint8Array,
   timeoutMs = OPEN_TIMEOUT_MS
 ): Promise<RelaySession> => {
@@ -231,7 +253,7 @@ const sessionTransport = (
 export const relaySessionTransport = (
   socket: SessionSocket,
   host: RelayPeer,
-  noise: StaticKeyPair,
+  noise: StaticKeyPair | StaticDh,
   payload?: Uint8Array,
   timeoutMs = OPEN_TIMEOUT_MS
 ) =>

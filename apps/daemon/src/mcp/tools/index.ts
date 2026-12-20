@@ -25,8 +25,10 @@ import { requestTools } from "./requests.ts";
 import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import { vulnerabilityTools } from "./vulnerabilities.ts";
+import { LEAD_DISMISS_TOOL, leadDismissTool, withRefusalView } from "./vulnerabilityDismiss.ts";
 import { usageSnapshotTools } from "./usageSnapshot.ts";
 import { subagentTool } from "./subagent.ts";
+import { SCHEDULE_TOOL_NAMES, scheduleTools, scheduleToolsWithheld } from "./schedules.ts";
 import {
   toolFactory,
   rejection,
@@ -135,7 +137,11 @@ const plainLeadTools = (
       {
         ...tool,
         description: `Available after a plan start that makes you Lead. ${tool.description}`,
-        call: () => Promise.resolve(startFirst()),
+        // The Lead's Vulnerability tool refuses with its view, as it does once bound (ADR 0123).
+        call: () =>
+          Promise.resolve(
+            tool.name === LEAD_DISMISS_TOOL ? withRefusalView(startFirst()) : startFirst()
+          ),
       },
     ];
   });
@@ -258,10 +264,12 @@ export const constellationTools = (
         resolve,
         status,
         startTarget(binding, commands, started),
-        leadLogbookTools(binding, commands, define, submit)
+        leadLogbookTools(binding, commands, define, submit),
+        commands.leadDismissals
       ),
       readWorkerTool(binding, commands, resolve, sessions),
       ...usageSnapshotTools(commands),
+      leadDismissTool({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
     ];
   };
 
@@ -317,6 +325,9 @@ export const constellationTools = (
     // Each group loads only where its service runs; the Daemon attaches them before serving.
     ...(sessions.data === undefined ? [] : dataTools(binding.sessionId, sessions)),
     settingsTool(binding.sessionId, sessions),
+    ...(sessions.schedules === undefined
+      ? []
+      : scheduleTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions.schedules)),
     ...(sessions.traces === undefined ? [] : traceTools(binding.sessionId, sessions)),
     ...requestTools(binding.sessionId, sessions, idsFor(commands)),
     ...(sessions.exposure === undefined ? [] : [exposureTool(binding.sessionId, sessions)]),
@@ -334,7 +345,40 @@ export const constellationTools = (
 export const availableConstellationTools = async (
   ...args: Parameters<typeof constellationTools>
 ): Promise<ReadonlyArray<BoundTool>> => [
-  ...constellationTools(...args),
+  ...(await withoutWithheldSchedules(constellationTools(...args), args[1], args[0].sessionId)),
   ...(await inspectionTools(args[1], args[0].sessionId)),
   ...(await availableMemoryTools(args[1], args[0], args[3]?.liveMemoryBinding)),
 ];
+
+const SCHEDULE_NAMES: ReadonlyArray<string> = SCHEDULE_TOOL_NAMES;
+
+/** A pair's worker of running paired Sweeps schedules nothing, so its catalog leaves them out. */
+const withoutWithheldSchedules = async (
+  tools: ReadonlyArray<BoundTool>,
+  commands: ConstellationCommands,
+  sessionId: McpBinding["sessionId"]
+) => {
+  const schedules = sessionsByCommands.get(commands)?.schedules;
+
+  if (schedules === undefined || (await scheduleToolsWithheld(schedules, sessionId)) === null)
+    return tools;
+
+  return tools.filter((tool) => !SCHEDULE_NAMES.includes(tool.name));
+};
+
+/**
+ * The refusal for a call on a tool this session's catalog withholds, such as `schedule` in a paired
+ * Sweep; null when `name` isn't withheld, so the caller answers it as missing.
+ */
+export const withheldToolResult = async (
+  commands: ConstellationCommands,
+  sessionId: McpBinding["sessionId"],
+  name: string
+): Promise<McpToolResult | null> => {
+  const schedules = sessionsByCommands.get(commands)?.schedules;
+
+  if (schedules === undefined || !SCHEDULE_NAMES.includes(name)) return null;
+  const refused = await scheduleToolsWithheld(schedules, sessionId);
+
+  return refused === null ? null : errorResult(refused);
+};

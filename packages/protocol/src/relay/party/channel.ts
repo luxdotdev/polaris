@@ -12,13 +12,20 @@
  */
 import {
   acceptWithRandomness,
+  beginWithDh,
+  type StaticDh,
   FRESH,
   InitiatorWithRandomness,
   type AcceptedHandshake,
 } from "./handshake.ts";
 import type { RelaySession, StaticKeyPair } from "./record.ts";
 
-export { INIT_RECORD_BYTES, REPLY_RECORD_BYTES, type AcceptedHandshake } from "./handshake.ts";
+export {
+  INIT_RECORD_BYTES,
+  REPLY_RECORD_BYTES,
+  type AcceptedHandshake,
+  type StaticDh,
+} from "./handshake.ts";
 
 export {
   generateStaticKeyPair,
@@ -38,6 +45,11 @@ export {
  * Every handshake draws fresh randomness; nothing here can fix it.
  */
 export class RelayInitiator {
+  /** Same channel, but `ss` and `se` are computed asynchronously by a platform key. */
+  static withDh(local: StaticDh, hostStatic: Uint8Array, payload?: Uint8Array) {
+    return beginWithDh(local, hostStatic, payload, FRESH);
+  }
+
   readonly tag: Uint8Array;
   readonly init: Uint8Array;
   private readonly handshake: InitiatorWithRandomness;

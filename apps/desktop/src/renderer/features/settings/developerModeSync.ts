@@ -8,7 +8,8 @@ import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useApp } from "../../shell/hooks.ts";
-import { polaris } from "../bridge.ts";
+import { hasClientCapability, polaris } from "../bridge.ts";
+import { hostPublisher } from "./hostPublisher.ts";
 import type { HostDeveloperMode } from "./model/developerMode.ts";
 import { useSettings } from "./store.ts";
 
@@ -23,9 +24,6 @@ export const useDeveloperModeOn = (): boolean =>
 
 const mark = (hostKey: string, state: HostDeveloperMode) =>
   developerModes.setState((s) => ({ ...s, [hostKey]: state }));
-
-/** What was last asked per Host and connection, so a re-render doesn't ask again. */
-const asked = new Map<string, string>();
 
 /** Reads the Host's Developer Mode, and writes `wanted` when it is given and differs. */
 export const syncHostDeveloperMode = async (
@@ -52,6 +50,14 @@ export const syncHostDeveloperMode = async (
   return set.ok;
 };
 
+const publisher = hostPublisher(syncHostDeveloperMode);
+
+/** Forgets what was asked, so a test starts from no Host. */
+export const resetDeveloperModeSync = () => {
+  publisher.reset();
+  developerModes.setState({}, true);
+};
+
 /** Overrides the Host's Polaris Workspace, or with null goes back to its git remote. */
 export const setPolarisWorkspace = async (hostKey: string, workspaceId: WorkspaceId | null) => {
   const set = await polaris().request("developerMode.setWorkspace", { hostKey, workspaceId });
@@ -69,7 +75,8 @@ export const DeveloperModePublisher = () => {
 
   useEffect(() => {
     if (!loaded) return;
-    const wanted = developmentBuild ? null : enabled;
+    // The Web App only reads each Host's mode; only the Desktop App sets it (ENG-1705).
+    const wanted = developmentBuild || !hasClientCapability("localHostRpcs") ? null : enabled;
 
     for (const host of hosts) {
       if (host.status.state !== "connected") continue;
@@ -79,13 +86,7 @@ export const DeveloperModePublisher = () => {
         continue;
       }
 
-      const key = `${host.key}\u0000${host.status.epoch}`;
-      const value = String(wanted);
-
-      if (asked.get(key) === value) continue;
-      asked.set(key, value);
-      // Tried again on the next change or connection.
-      void syncHostDeveloperMode(host.key, wanted).then((ok) => ok || asked.delete(key));
+      publisher.publish(host.key, host.status.epoch, wanted);
     }
   }, [hosts, enabled, developmentBuild, loaded]);
 

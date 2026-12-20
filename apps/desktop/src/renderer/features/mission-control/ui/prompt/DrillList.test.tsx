@@ -25,6 +25,8 @@ const handlers: RowHandlers = {
   onToggleGroup: noop,
   onRound: noop,
   onLoop: noop,
+  endConfirm: null,
+  onConfirmEnd: noop,
   onFocus: noop,
   onReview: noop,
   onApprove: noop,

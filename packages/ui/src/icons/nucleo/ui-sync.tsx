@@ -39,6 +39,45 @@ export function ArrowDownIcon({ size = 16, strokeWidth = STROKE, ...props }: Nuc
   );
 }
 
+/** Nucleo UI outline `DownloadOutline18`. */
+export function DownloadIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <path
+        d="M12 6.25H12.335C13.3 6.25 14.127 6.939 14.302 7.888L15.315 13.388C15.541 14.617 14.598 15.75 13.348 15.75H4.65199C3.40199 15.75 2.45899 14.617 2.68499 13.388L3.69799 7.888C3.87299 6.939 4.69999 6.25 5.66499 6.25H5.99999"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      ></path>
+      <path
+        d="M12 9.5L9 12.5L6 9.5"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      ></path>
+      <path
+        d="M9 12.5V1.25"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      ></path>
+    </svg>
+  );
+}
+
 /** Nucleo UI outline `RefreshOutline18`. */
 export function SyncIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
   return (
@@ -291,6 +330,183 @@ export function ShieldIcon({ size = 16, strokeWidth = STROKE, ...props }: Nucleo
     >
       <path
         d="M9.305,1.848l5.25,1.68c.414,.133,.695,.518,.695,.952v6.52c0,3.03-4.684,4.748-5.942,5.155-.203,.066-.413,.066-.616,0-1.258-.407-5.942-2.125-5.942-5.155V4.48c0-.435,.281-.82,.695-.952l5.25-1.68c.198-.063,.411-.063,.61,0Z"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></path>
+    </svg>
+  );
+}
+
+/** Nucleo UI outline `AlarmClockOutline18`. */
+export function AlarmClockIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <line
+        x1="14.5"
+        y1="1.5"
+        x2="16.5"
+        y2="3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="3.5"
+        y1="1.5"
+        x2="1.5"
+        y2="3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <circle
+        cx="9"
+        cy="9"
+        r="6.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></circle>
+      <line
+        x1="4.581"
+        y1="13.419"
+        x2="2.75"
+        y2="15.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="13.419"
+        y1="13.419"
+        x2="15.25"
+        y2="15.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <polyline
+        points="9 5.75 9 9 11.75 10.75"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></polyline>
+    </svg>
+  );
+}
+
+/** Nucleo UI outline `Sunrise2Outline18`. */
+export function SunriseIcon({ size = 16, strokeWidth = STROKE, ...props }: NucleoIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 18 18"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <line
+        x1="1.75"
+        y1="12.25"
+        x2="16.25"
+        y2="12.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="3.75"
+        y1="15.25"
+        x2="14.25"
+        y2="15.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="1.75"
+        y1="9.25"
+        x2="3"
+        y2="9.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="3.873"
+        y1="4.124"
+        x2="4.757"
+        y2="5.007"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="14.126"
+        y1="4.124"
+        x2="13.243"
+        y2="5.007"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="16.25"
+        y1="9.25"
+        x2="15"
+        y2="9.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <line
+        x1="9"
+        y1="2"
+        x2="9"
+        y2="3.25"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={strokeWidth}
+      ></line>
+      <path
+        d="m5.5,9.25c0-1.933,1.567-3.5,3.5-3.5s3.5,1.567,3.5,3.5"
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"

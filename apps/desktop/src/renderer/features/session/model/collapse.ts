@@ -32,5 +32,8 @@ export const chooseCollapse = (key: string, open: boolean) => {
   choices.set(key, open);
 };
 
+/** Test teardown: every choice forgotten. */
+export const clearCollapseChoices = () => choices.clear();
+
 /** A tool run's or Subagent's open state when first shown: the user's choice, else folded. */
 export const initialOpen = (key: string): boolean => collapseChoice(key) ?? false;

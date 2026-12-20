@@ -140,26 +140,7 @@ export const subjectKey = (subject: ReviewSubject) =>
     ? `pull:${subject.pull.repo.owner}/${subject.pull.repo.name}#${subject.pull.number}`.toLowerCase()
     : `session:${subject.hostKey}:${subject.sessionId}`;
 
-/** Asks the diff to show a place: the file opens and scrolls there. */
-export interface RevealRequest {
-  readonly path: string;
-  readonly side: "new" | "old";
-  readonly line: number;
-  /** Bumped per request, so asking for the same place twice scrolls again. */
-  readonly nonce: number;
-}
-
-export const revealStore = createStore<{ readonly request: RevealRequest | null }>(() => ({
-  request: null,
-}));
-
-let nonce = 0;
-
-/** Scrolls the open Review's diff to `path:line` (a finding or comment clicked in the risk column). */
-export const revealInDiff = (path: string, line: number, side: "new" | "old" = "new") => {
-  nonce += 1;
-  revealStore.setState({ request: { path, side, line, nonce } });
-};
+export { type RevealRequest, revealInDiff } from "./model/reveal.ts";
 
 /** The files of the open Review, for the risk column (file:line links, counts). */
 export type { ReviewFile };

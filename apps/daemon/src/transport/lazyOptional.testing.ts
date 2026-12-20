@@ -344,7 +344,7 @@ const shareModules = () =>
   Object.keys(require.cache)
     .map((path) => path.replaceAll("\\", "/"))
     .filter((path) =>
-      /\/apps\/daemon\/src\/shares\/(?:live|store|statement|issuer|body|devices|notificationsLive|rpc)\.ts$/.test(
+      /\/apps\/daemon\/src\/shares\/(?:live|store|statement|issuer|jwks|body|devices|notificationsLive|rpc)\.ts$/.test(
         path
       )
     );

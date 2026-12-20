@@ -225,7 +225,7 @@ try {
   await page.getByRole("button", { name: "New session" }).first().click();
   await page.getByTestId("harness-claude").click();
   await page.getByTestId("composer-input").fill(PROMPT);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByTestId("session-panel").waitFor({ timeout: 30_000 });
   step("Claude Code session started");
 

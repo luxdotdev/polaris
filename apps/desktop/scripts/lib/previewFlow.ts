@@ -39,7 +39,7 @@ export const sendImage = async (page: Page, step: (m: string) => void) => {
     .getByRole("button", { name: "Remove screen.png" })
     .waitFor({ timeout: 10_000 });
   await page.getByTestId("composer-input").fill(`bench:${JSON.stringify({ items: 1 })}`);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await readyInItsBox(page);
   await page.getByTestId("session-state").filter({ hasText: /^Idle/ }).waitFor({ timeout: 30_000 });
   step("pasted image sent: its thumbnail shows above the message, in its reserved box");

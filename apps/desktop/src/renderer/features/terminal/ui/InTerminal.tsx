@@ -5,11 +5,11 @@
 import type { SessionId, SessionState } from "@polaris/protocol";
 import { Button, DropdownMenuItem, type MenuAction, PixelTerminalIcon } from "@polaris/ui";
 import { useState } from "react";
-import { activateTab } from "../actions.ts";
+import { hasClientCapability } from "../../bridge.ts";
 import { claimFocusFromMenu } from "../focus.ts";
 import { openInTerminal, takeBack } from "../handoff.ts";
 import { loaded } from "../loaded.ts";
-import { handoffKey, tabOf } from "../model/tabs.ts";
+import { handoffKey, showTab, tabOf } from "../model/tabs.ts";
 import { drawerKey, getDrawer, updateDrawer } from "../store.ts";
 
 export interface HandoffSession {
@@ -27,8 +27,7 @@ const showOrOpen = (s: HandoffSession) => {
   const tab = tabOf(getDrawer(key), handoffKey(s.sessionId));
 
   if (tab !== undefined && tab.status.kind === "live") {
-    updateDrawer(key, (d) => ({ ...d, open: true }));
-    activateTab(s, tab.key);
+    updateDrawer(key, (d) => showTab(d, tab.key));
     // Already mounted, the surface won't autofocus again; focus it once React has shown it.
     requestAnimationFrame(() => {
       if (tab.terminalId !== null) loaded.runtime?.focusTerminal(s.hostKey, tab.terminalId);
@@ -44,7 +43,7 @@ const canHandOff = (state: SessionState) => state !== "archived" && state !== "s
 
 /** For a session row's right-click menu; hidden while the session can't hand off. */
 export const openInTerminalEntry = (session: HandoffSession): MenuAction | null =>
-  canHandOff(session.state)
+  hasClientCapability("terminal") && canHandOff(session.state)
     ? {
         kind: "item",
         label: session.state === "in-terminal" ? "Show terminal" : "Open in terminal",
@@ -57,18 +56,19 @@ export const openInTerminalEntry = (session: HandoffSession): MenuAction | null 
     : null;
 
 /** For the session header's menu. */
-export const OpenInTerminalItem = ({ session }: { readonly session: HandoffSession }) => (
-  <DropdownMenuItem
-    disabled={!canHandOff(session.state)}
-    onSelect={() => {
-      claimFocusFromMenu();
-      void showOrOpen(session);
-    }}
-    data-testid="open-in-terminal"
-  >
-    {session.state === "in-terminal" ? "Show terminal" : "Open in terminal"}
-  </DropdownMenuItem>
-);
+export const OpenInTerminalItem = ({ session }: { readonly session: HandoffSession }) =>
+  hasClientCapability("terminal") ? (
+    <DropdownMenuItem
+      disabled={!canHandOff(session.state)}
+      onSelect={() => {
+        claimFocusFromMenu();
+        void showOrOpen(session);
+      }}
+      data-testid="open-in-terminal"
+    >
+      {session.state === "in-terminal" ? "Show terminal" : "Open in terminal"}
+    </DropdownMenuItem>
+  ) : null;
 
 /** Above the composer while the session is In Terminal. */
 export const InTerminalBar = ({ session }: { readonly session: HandoffSession }) => {
@@ -93,14 +93,16 @@ export const InTerminalBar = ({ session }: { readonly session: HandoffSession })
           Polaris follows along; take it back to send a turn
         </span>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={busy}
-        onClick={() => run(() => showOrOpen(session))}
-      >
-        Show terminal
-      </Button>
+      {hasClientCapability("terminal") ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => run(() => showOrOpen(session))}
+        >
+          Show terminal
+        </Button>
+      ) : null}
       <Button
         size="sm"
         disabled={busy}

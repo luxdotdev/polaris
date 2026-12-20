@@ -347,7 +347,14 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
       );
 
       await waiting.sleep(delay);
-      nextAttemptAt = null;
+
+      if (closed) return;
+
+      // The next attempt starts now: its countdown goes, and every subscriber hears so (19-6).
+      if (nextAttemptAt !== null) {
+        nextAttemptAt = null;
+        changed();
+      }
     }
   };
 
@@ -376,14 +383,18 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
       if (alive !== null) Effect.runFork(alive);
     },
     retryNow: () => {
-      if (live !== null) return;
+      if (closed || live !== null) return;
       snapshot = connectionMachine.transition(snapshot, { type: "retry" })[0];
+      nextAttemptAt = null;
+      changed();
       waiting.wake();
     },
+    // Its listeners go with it: a closed connection is already out of the registry (hosts.tsx).
     close: async () => {
       closed = true;
       waiting.wake();
       live = null;
+      alive = null;
 
       if (current !== null) await Effect.runPromise(Fiber.interrupt(current));
       listeners.clear();

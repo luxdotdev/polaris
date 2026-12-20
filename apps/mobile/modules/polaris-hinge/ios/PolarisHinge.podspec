@@ -1,8 +1,8 @@
 Pod::Spec.new do |s|
   s.name           = 'PolarisHinge'
   s.version        = '1.0.0'
-  s.summary        = 'The iPhone Duo hinge and fold division for the Mobile App'
-  s.description    = 'Reports the hinge status and angle and the division reserved region to React Native'
+  s.summary        = 'The window metrics the Mobile App lays the iPhone Duo out from'
+  s.description    = 'Reports the window size, size class, safe area and reserved regions (the fold) to React Native'
   s.author         = 'Polaris'
   s.homepage       = 'https://github.com/lucasdoell/polaris'
   s.license        = 'Apache-2.0'

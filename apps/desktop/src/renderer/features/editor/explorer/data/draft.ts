@@ -3,13 +3,9 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { IDLE, type Suggestion } from "../model/suggest.ts";
 
-/** A commit in this explorer: its message as typed, and the last run's hook output. */
+/** A commit in this explorer: its message as typed (the run is `commitRun.ts`'s). */
 export interface CommitDraft {
   readonly message: string;
-  readonly run:
-    | { readonly kind: "idle" }
-    | { readonly kind: "running"; readonly startedAt: number; readonly output: string }
-    | { readonly kind: "failed"; readonly output: string; readonly exitCode: number | null };
   /** The subject of the commit just made, until the next edit to the message. */
   readonly committed: string | null;
   /** "Write a message" (data/suggest.ts). */
@@ -18,7 +14,6 @@ export interface CommitDraft {
 
 const blank: CommitDraft = {
   message: "",
-  run: { kind: "idle" },
   committed: null,
   suggestion: IDLE,
 };

@@ -81,7 +81,7 @@ describe("one choice, applied to each Host's own value", () => {
       Effect.gen(function* () {
         const host = yield* fakeTelemetryHost("nightly", { status: nightly });
         const consent = createTelemetryConsent(memoryStorage());
-        const access = yield* wait(() => consent.read([host.host]));
+        const { access } = yield* wait(() => consent.read([host.host]));
         const action = { kind: "tier", tier: "crashReports", on: false } as const;
         yield* wait(() => consent.act([host.host], action));
 
@@ -173,10 +173,30 @@ describe("when no Host can take the choice", () => {
         const failed = yield* wait(() => consent.read([broken]));
         const mixed = yield* wait(() => consent.read([old.host, broken]));
 
-        return [none.kind, tooOld.kind, failed.kind, mixed.kind];
+        return [none, tooOld, failed, mixed].map((read) => read.access.kind);
       })
     );
 
     expect(kinds).toEqual(["no-host", "too-old", "failed", "failed"]);
+  });
+});
+
+describe("whether a choice reached every Host (19-7)", () => {
+  test("a Host that dropped the link misses it; one too old to hold the setting doesn't count", async () => {
+    const answers = await run(
+      Effect.gen(function* () {
+        const a = yield* fakeTelemetryHost("a");
+        const old = yield* fakeTelemetryHost("old", { setting: null });
+        const consent = createTelemetryConsent(memoryStorage());
+        const broken = { hostId: "broken", run: () => Promise.reject(new Error("dropped")) };
+        const action = { kind: "tier", tier: "crashReports", on: false } as const;
+        const reached = yield* wait(() => consent.act([a.host, old.host], action));
+        const missed = yield* wait(() => consent.act([a.host, broken], action));
+
+        return [reached, missed];
+      })
+    );
+
+    expect(answers).toEqual([true, false]);
   });
 });

@@ -7,13 +7,13 @@ import type { TerminalId } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { closeTab, runInTerminal } from "../../terminal/actions.ts";
 import { emptyDrawer, tabOf, type TerminalTab } from "../../terminal/model/tabs.ts";
 import { drawerKey, drawers } from "../../terminal/store.ts";
 import type { Held } from "./actions.ts";
 import { followExit } from "./exit.ts";
-import { LOCKFILES, loginShellArgv, runCommandOf } from "./model/run.ts";
+import { LOCKFILES, loginShellArgv, type RunCommand, runCommandOf } from "./model/run.ts";
 
 export const runTabKey = (held: Pick<Held, "checkout">) => `review-run:${held.checkout.id}`;
 
@@ -56,11 +56,7 @@ const readCommand = async (held: Held) => {
   return runCommandOf(packageJson, new Set(found.filter((f) => f !== null)));
 };
 
-/** What Run would start: still being read, nothing to run, or the command. */
-export type RunCommand =
-  | { readonly kind: "reading" }
-  | { readonly kind: "none" }
-  | { readonly kind: "found"; readonly command: string };
+export type { RunCommand } from "./model/run.ts";
 
 const READING: RunCommand = { kind: "reading" };
 
@@ -68,8 +64,9 @@ const NONE: RunCommand = { kind: "none" };
 
 /** What Run would start in the checkout, read once per head. */
 export const useRunCommand = (held: Held | null): RunCommand => {
+  // Reading the checkout's files is Desktop App only (ENG-1705).
   const key =
-    held === null || held.checkout.head === null
+    held === null || held.checkout.head === null || !hasClientCapability("localHostRpcs")
       ? null
       : `${held.checkout.id}@${held.checkout.head}`;
 

@@ -232,6 +232,35 @@ test("backdated live Reports carry day-only registration and receipt evidence fr
   });
 });
 
+test("live Desktop App Reports carry registration and receipt days, as Daemon Reports do", async () => {
+  let clock = Date.parse("2026-12-06T23:59:50Z");
+  const { register, postReport, writes } = setup({ now: () => clock });
+
+  expect((await register(request(registration))).status).toBe(204);
+  clock = NOW;
+
+  const client = await signEnvelope(
+    {
+      ...report,
+      kind: "hourly",
+      processKind: "client",
+      histograms: {},
+      usage: [],
+      features: [],
+      errors: [],
+      onboarding: [],
+    },
+    identity
+  );
+
+  expect((await postReport(request(client))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-reports", {
+    ...client.report,
+    registrationDay: "2026-12-06",
+    receivedDay: "2026-12-09",
+  });
+});
+
 test("allowlisted seed Reports carry only schema fields and a server-generated Report ID to Axiom", async () => {
   const { register, postReport, writes } = setup({ seed: true });
 

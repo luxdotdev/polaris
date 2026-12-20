@@ -15,11 +15,39 @@ const Position = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000
 
 const identifier = /^[A-Za-z_$][A-Za-z0-9_$]{0,119}$/;
 
-const sanitizeFunctionName = (raw: string): string | null => {
-  const name = raw.replace(/^(?:async |new |get |set )+/, "");
+const ANONYMOUS_FUNCTION_NAMES = new Set([
+  "",
+  "anonymous",
+  "<anonymous>",
+  "(anonymous)",
+  "?",
+  "eval",
+]);
 
-  return identifier.test(name) ? name : null;
+/** Extracts a single JS identifier from a V8/Bun/JSC frame name, or `null` when anonymous/invalid. */
+export const sanitizeCrashFunctionName = (raw: string): string | null => {
+  const cleaned = raw
+    .trim()
+    .replace(/\s+\[as [^\]]+\]$/, "")
+    .replace(/\b0x[0-9a-fA-F]+\b/g, "")
+    .replace(/^(?:async\s+|new\s+|get\s+|set\s+|bound\s+)+/, "")
+    .trim();
+
+  const parts = cleaned.split(".");
+
+  const candidate =
+    parts.length > 1 && parts.slice(0, -1).every((part) => identifier.test(part))
+      ? (parts[parts.length - 1] ?? "")
+      : cleaned;
+
+  if (ANONYMOUS_FUNCTION_NAMES.has(candidate)) return null;
+
+  return identifier.test(candidate) ? candidate : null;
 };
+
+/** Normalizes a frame function name to a single valid `CrashFrame` identifier (`"anonymous"` fallback). */
+export const normalizeCrashFunctionName = (raw: string): string =>
+  sanitizeCrashFunctionName(raw) ?? "anonymous";
 
 export const EXTERNAL_CRASH_FRAME = Object.freeze({
   package: CrashPackage.make("external"),
@@ -48,7 +76,7 @@ export const CrashFrame = Schema.Struct({
 );
 
 export const sanitizeProfileFunction = (name: string): string =>
-  sanitizeFunctionName(name) ?? "(anonymous)";
+  sanitizeCrashFunctionName(name) ?? "(anonymous)";
 
 const frameLines = ({ stack, message, name }: CrashStack): ReadonlyArray<string> => {
   const errorName = name ?? /^[A-Za-z_$][A-Za-z0-9_$]*(?=: |\r?\n|$)/.exec(stack)?.[0];
@@ -88,11 +116,11 @@ const scrubFrame = (body: string, locate: ResolveCrashPosition): typeof CrashFra
     column: clampPosition(coords[3]),
   });
 
-  if (mapped === null) return EXTERNAL_CRASH_FRAME;
+  if (mapped === null || mapped.package === "external") return EXTERNAL_CRASH_FRAME;
 
-  const fn = open < 0 ? "anonymous" : sanitizeFunctionName(body.slice(0, open));
+  const fn = open < 0 ? "anonymous" : normalizeCrashFunctionName(body.slice(0, open));
 
-  return fn === null ? EXTERNAL_CRASH_FRAME : { ...mapped, fn };
+  return { ...mapped, fn };
 };
 
 export const MAX_CRASH_FRAMES = 64;

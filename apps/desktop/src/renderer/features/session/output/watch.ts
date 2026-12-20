@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useApp, useConnection } from "../../../shell/hooks.ts";
 import type { AppState, AppStore } from "../../../store/store.ts";
-import { polaris } from "../../bridge.ts";
+import { feedRefused, polaris } from "../../bridge.ts";
 import { workspacePathMissing } from "../workspacePresence.ts";
 
 /** A burst of writes (a formatter, a checkout) becomes one refetch. */
@@ -117,7 +117,7 @@ const open = (key: string, watch: Watch, hostKey: string, root: string) => {
         if (watch.close !== close) return;
         watch.close = null;
 
-        if (error === null || watch.users === 0) return;
+        if (error === null || feedRefused(error) || watch.users === 0) return;
         watch.retry = setTimeout(() => {
           watch.retry = null;
 

@@ -3,13 +3,18 @@ import {
   PlanLimit,
   planLimitKey,
   QueryUsage,
+  type SessionId,
+  type UsageBucket,
+  UsageReport,
   UsageStreamItem,
   WatchUsage,
 } from "@polaris/protocol";
-import { Context, Effect, Stream } from "effect";
-import { RpcGroup } from "effect/rpc";
+import { Context, Effect, Option, Stream } from "effect";
+import { type Rpc, RpcGroup } from "effect/rpc";
 import { ClientCapabilities } from "../engine/rpc.ts";
 import { holdsUserAccess } from "../userAccess/connection.ts";
+import { EventStore } from "../store/EventStore.ts";
+import { actorOf } from "../transport/actor.ts";
 import { UsageIndex } from "./service.ts";
 
 const redacted = (limit: PlanLimit) => PlanLimit.make({ ...limit, account: null });
@@ -44,6 +49,15 @@ const redactRemoval = (
   ];
 };
 
+/** Buckets of sessions `shown` keeps; a pair of running paired Sweeps sees only its own (V-421). */
+const keptBuckets = (
+  buckets: ReadonlyArray<UsageBucket>,
+  shown: ((sessionId: SessionId) => boolean) | null
+) =>
+  shown === null
+    ? buckets
+    : buckets.filter((bucket) => bucket.sessionId === null || shown(bucket.sessionId));
+
 export class UsageRpcs extends RpcGroup.make(QueryUsage, WatchUsage) {}
 
 /** Requires `UsageIndex`. */
@@ -51,9 +65,38 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
   Effect.gen(function* () {
     const index = yield* UsageIndex;
 
+    const models = Option.getOrNull(
+      Option.map(yield* Effect.serviceOption(EventStore), (store) => store.model)
+    );
+
+    // Paired-Sweep confinement (V-421) loads on the first agent read, never at startup.
+    const shownTo = (client: Rpc.ServerClient) => {
+      const reader = actorOf(client);
+
+      return reader.kind === "user"
+        ? Effect.succeed(null)
+        : Effect.flatMap(
+            Effect.promise(() => import("../constellation/sweeps/feeds.ts")),
+            ({ shownSessions }) => shownSessions(reader, models)
+          );
+    };
+
     return {
       "usage.query": (query, { client }) =>
-        index.query(query, () => holdsUserAccess(client.annotations)),
+        Effect.flatMap(
+          index.query(query, () => holdsUserAccess(client.annotations)),
+          (report) =>
+            Effect.map(shownTo(client), (shown) =>
+              shown === null
+                ? report
+                : new UsageReport({
+                    buckets: keptBuckets(report.buckets, shown),
+                    indexedAt: report.indexedAt,
+                    indexing: report.indexing,
+                    codexbarFound: report.codexbarFound,
+                  })
+            )
+        ),
       "usage.watch": (_query, { client }) => {
         const capabilities = Context.getOrUndefined(client.annotations, ClientCapabilities) ?? [];
         const sources = capabilities.includes("usage.plan-limit-sources");
@@ -84,7 +127,19 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
                 Effect.map(index.planLimits, (known) => redactRemoval(removal, known)),
             });
           }),
-          Stream.flattenIterable
+          Stream.flattenIterable,
+          Stream.mapEffect((item): Effect.Effect<UsageStreamItem> =>
+            UsageStreamItem.guards.UsageChanged(item)
+              ? Effect.map(shownTo(client), (shown) =>
+                  shown === null
+                    ? item
+                    : UsageStreamItem.cases.UsageChanged.make({
+                        ...item,
+                        buckets: keptBuckets(item.buckets, shown),
+                      })
+                )
+              : Effect.succeed(item)
+          )
         );
       },
     };

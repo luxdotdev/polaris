@@ -147,6 +147,19 @@ export const finishPending = async (
   return row === undefined ? undefined : { ...row, code };
 };
 
+// The validated redirect identifies the app; the browser that signed in to GitHub is a separate session.
+const nativeDevice = (redirectUri: string) => {
+  const url = new URL(redirectUri);
+
+  if (url.protocol === "polaris:")
+    return { clientKind: "mobile", deviceName: "Polaris Mobile App" };
+
+  if (url.protocol === "http:" && url.pathname !== TELEMETRY_PATH)
+    return { clientKind: "desktop", deviceName: "Polaris Desktop App" };
+
+  return undefined;
+};
+
 /** `POST /v1/sign-in/token`: trades a code once, with its verifier, for a session token. */
 export const exchangeCode = Effect.fn("exchangeCode")(function* (
   code: string,
@@ -159,7 +172,11 @@ export const exchangeCode = Effect.fn("exchangeCode")(function* (
     db
       .delete(signIn)
       .where(and(eq(signIn.codeHash, hashOf(code)), gt(signIn.codeExpiresAt, sql`now()`)))
-      .returning({ userId: signIn.userId, codeChallenge: signIn.codeChallenge })
+      .returning({
+        userId: signIn.userId,
+        codeChallenge: signIn.codeChallenge,
+        redirectUri: signIn.redirectUri,
+      })
   );
 
   const verified =
@@ -170,7 +187,8 @@ export const exchangeCode = Effect.fn("exchangeCode")(function* (
   if (!verified || row?.userId == null) return yield* new InvalidGrant({ error: "invalid_grant" });
   const userId = row.userId;
   const context = yield* store(async () => auth.$context);
-  const session = yield* store(() => context.internalAdapter.createSession(userId));
+  const device = nativeDevice(row.redirectUri);
+  const session = yield* store(() => context.internalAdapter.createSession(userId, false, device));
 
   return { token: session.token };
 });

@@ -42,6 +42,8 @@ export type CardPhase =
       readonly request: InlineRequest;
       readonly patch: InlinePatch;
       readonly thoughtMs: number;
+      /** The card's buffer version the patch applies to; any edit after it moves past it. */
+      readonly version: number;
     }
   | { readonly kind: "failed"; readonly message: string; readonly request: InlineRequest | null }
   | { readonly kind: "stale"; readonly request: InlineRequest };
@@ -88,7 +90,7 @@ export const landed = (
 
   if (problem !== null) return { kind: "failed", message: problem, request: phase.request };
 
-  return { kind: "proposed", request: phase.request, patch, thoughtMs };
+  return { kind: "proposed", request: phase.request, patch, thoughtMs, version: phase.version };
 };
 
 export interface Footer {

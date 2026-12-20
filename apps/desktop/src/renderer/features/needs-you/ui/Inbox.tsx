@@ -23,9 +23,11 @@ import type { ReactNode } from "react";
 import { age } from "../../../shell/copy.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { useNow } from "../../../shell/useNow.ts";
-import { ReviewsGroup, useRequestedCount } from "../../pulls/index.ts";
+import { ReviewsGroup } from "../../pulls/index.ts";
 import { dismiss, restoreDismissed } from "../dismissed.ts";
-import { useConstellationInbox, useInboxView, withoutConstellations } from "../hooks.ts";
+import { useNeedsYou } from "../hooks.ts";
+import type { ConstellationInbox } from "../model/constellation.ts";
+import { NeedsYouView } from "../model/view.ts";
 import { type CardAction, CardMenu } from "./CardMenu.tsx";
 import { ConstellationGroups } from "./ConstellationGroups.tsx";
 import { quietFact } from "../model/quiet.ts";
@@ -35,6 +37,7 @@ import {
   type AlsoWaiting,
   type AnsweredElsewhere,
   answeredLine,
+  type Inbox,
   type Place,
   type WaitingSession,
 } from "../model/inbox.ts";
@@ -310,56 +313,57 @@ const DismissedLine = ({ hidden }: { readonly hidden: number }) =>
   );
 
 export const NeedsYouInbox = () => {
-  const { inbox: all, hidden } = useInboxView();
-  const constellations = useConstellationInbox();
+  const { view, inbox, constellations, hidden } = useNeedsYou();
   const now = useNow(30_000);
-  const reviews = useRequestedCount();
 
-  // Constellation sessions are shown under their Lead instead.
-  const inbox = withoutConstellations(all, constellations);
-  const items: ReadonlyArray<Dismissible> = [...inbox.waiting, ...inbox.also];
-
-  const nothing =
-    constellations.groups.length === 0 &&
-    items.length === 0 &&
-    inbox.answered.length === 0 &&
-    reviews === 0;
-
-  if (nothing) {
-    return (
+  return NeedsYouView.$match(view, {
+    Nothing: () => (
       <div className="flex flex-col">
         <Empty />
         <div className="flex justify-center px-2">
           <DismissedLine hidden={hidden} />
         </div>
       </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-2 px-2 pt-2 pb-4" data-testid="needs-you-inbox">
-      {inbox.answered.map((item) => (
-        <Answered key={item.key} item={item} />
-      ))}
-      <ConstellationGroups groups={constellations.groups} now={now} />
-      {inbox.waiting.length > 0 && constellations.groups.length > 0 ? (
-        <p className="text-caption text-text-subtle px-1.5 pt-2.5 pb-0.5">Sessions</p>
-      ) : null}
-      {inbox.waiting.map((item) => (
-        <Dismissable key={item.key} item={item}>
-          {(reserve) => <Waiting item={item} now={now} reserve={reserve} />}
-        </Dismissable>
-      ))}
-      {inbox.also.length === 0 ? null : (
-        <p className="text-caption text-text-subtle px-1.5 pt-2.5 pb-0.5">Also waiting on you</p>
-      )}
-      {inbox.also.map((item) => (
-        <Dismissable key={item.key} item={item}>
-          {(reserve) => <Also item={item} reserve={reserve} />}
-        </Dismissable>
-      ))}
-      <DismissedLine hidden={hidden} />
-      <ReviewsGroup />
-    </div>
-  );
+    ),
+    News: () => <Cards inbox={inbox} groups={constellations.groups} now={now} hidden={hidden} />,
+    Waiting: (headings) => (
+      <Cards inbox={inbox} groups={constellations.groups} now={now} hidden={hidden} {...headings} />
+    ),
+  });
 };
+
+interface CardsProps {
+  readonly inbox: Inbox;
+  readonly groups: ConstellationInbox["groups"];
+  readonly now: number;
+  readonly hidden: number;
+  readonly sessionsHeading?: boolean;
+  readonly alsoHeading?: boolean;
+}
+
+const Cards = ({ inbox, groups, now, hidden, sessionsHeading, alsoHeading }: CardsProps) => (
+  <div className="flex flex-col gap-2 px-2 pt-2 pb-4" data-testid="needs-you-inbox">
+    {inbox.answered.map((item) => (
+      <Answered key={item.key} item={item} />
+    ))}
+    <ConstellationGroups groups={groups} now={now} />
+    {sessionsHeading === true ? (
+      <p className="text-caption text-text-subtle px-1.5 pt-2.5 pb-0.5">Sessions</p>
+    ) : null}
+    {inbox.waiting.map((item) => (
+      <Dismissable key={item.key} item={item}>
+        {(reserve) => <Waiting item={item} now={now} reserve={reserve} />}
+      </Dismissable>
+    ))}
+    {alsoHeading === true ? (
+      <p className="text-caption text-text-subtle px-1.5 pt-2.5 pb-0.5">Also waiting on you</p>
+    ) : null}
+    {inbox.also.map((item) => (
+      <Dismissable key={item.key} item={item}>
+        {(reserve) => <Also item={item} reserve={reserve} />}
+      </Dismissable>
+    ))}
+    <DismissedLine hidden={hidden} />
+    <ReviewsGroup />
+  </div>
+);

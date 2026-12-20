@@ -4,6 +4,8 @@ status: accepted (ENG-1292, ENG-1345)
 
 # Vulnerabilities are scoped per Worktree
 
+Amended by ADR 0146: Clients and agent tools list the books and choose a checkout; removed books stay listed.
+
 ## Context
 
 ADR 0123 originally put every Sweep in a Workspace into one book. That made a Loop count unrelated

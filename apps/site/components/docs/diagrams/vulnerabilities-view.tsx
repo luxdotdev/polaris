@@ -281,7 +281,8 @@ function RecordDetail({ v }: { readonly v: Vuln }) {
             {v.proposal.by} proposes dismissing it as {v.proposal.reason}
           </p>
           <p className="text-caption text-text-subtle">
-            Only you dismiss: accept the reason, pick another, or leave it Open.
+            You decide, or the lead of a constellation whose sweep found it: accept the reason, pick
+            another, or leave it Open.
           </p>
         </section>
       )}

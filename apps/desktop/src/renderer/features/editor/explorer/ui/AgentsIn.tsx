@@ -6,6 +6,7 @@ import type { WorkspaceId } from "@polaris/protocol";
 import { Row } from "@polaris/ui";
 import { useMemo, useState } from "react";
 import { activeSessions, needsYou, shownState } from "../../../../routes/topBar.ts";
+import { rowEntry } from "../../../session/model/watchRuns.ts";
 import { sessionOrder } from "../../../../routes/selection.ts";
 import { activityOf, age, sessionLine, sessionStateLabel } from "../../../../shell/copy.ts";
 import { SessionTile } from "../../../../shell/glyphs.tsx";
@@ -19,13 +20,15 @@ const SHOWN = 3;
 
 const AgentRow = ({
   hostKey,
-  entry,
+  entry: live,
   now,
 }: {
   readonly hostKey: string;
   readonly entry: SessionEntry;
   readonly now: number;
 }) => {
+  // As its row elsewhere shows it: a Watch Turn reads Idle, not Working.
+  const entry = rowEntry(live);
   const { selectSession } = useShellActions();
   const density = useApp((s) => s.density);
   const { session } = entry;

@@ -6,11 +6,20 @@ import {
   CommentId,
   PairingId,
   PersonId,
+  ScheduleId,
   SessionId,
   ShareId,
   TurnId,
 } from "@polaris/protocol";
-import { actorName, lineThreads, OWN_SESSION, quoteRange, turnAuthorLabel } from "./session.ts";
+import { forEveryCombination } from "@polaris/view-state/testing";
+import {
+  actorName,
+  lineThreads,
+  OWN_SESSION,
+  quoteRange,
+  replyErrorOf,
+  turnAuthorLabel,
+} from "./session.ts";
 
 const lines = (id: string, path: string, end: number, side: "new" | "old" = "new") =>
   new Comment({
@@ -82,4 +91,29 @@ describe("session Comments", () => {
     // The owner's own screen: they are You, and every Teammate goes by name.
     expect(actors.map((a) => actorName(a, OWN_SESSION))).toEqual(["You", "Hubot", "Maya"]);
   });
+
+  test("a Schedule's Turn is never labelled as whoever is looking, on any screen", () => {
+    const firing = Actor.cases.Schedule.make({
+      scheduleId: ScheduleId.make("sch-1"),
+      scheduledFor: "2026-12-10T20:00:00.000Z",
+    });
+
+    const theirs = { owner: "The Octocat", selfPersonId: "p-hubot" };
+
+    for (const viewer of [OWN_SESSION, theirs]) {
+      expect(turnAuthorLabel(firing, viewer)).toBe("a schedule");
+      expect(actorName(firing, viewer)).toBe("a schedule");
+    }
+  });
+});
+
+test("a refused reply's error shows exactly while its thread is as long as when it was sent, or it threw", () => {
+  forEveryCombination(
+    { seen: [null, 1, 2], comments: [1, 2, 3], refused: [false, true] },
+    ({ seen, comments, refused }) => {
+      const error = replyErrorOf(refused ? { message: "offline", seen } : null, comments);
+
+      expect(error === "offline").toBe(refused && (seen === null || seen === comments));
+    }
+  );
 });

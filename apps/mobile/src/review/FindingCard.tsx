@@ -64,13 +64,9 @@ const Folded = ({ finding, onOpen }: { finding: RiskFinding; onOpen: () => void 
   const styles = useStyles();
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      style={[styles.folded, isDimmed(finding) && styles.dimmed]}
-      onPress={onOpen}
-    >
+    <Pressable accessibilityRole="button" style={styles.folded} onPress={onOpen}>
       <SeverityBadge severity={finding.severity} />
-      <Text style={styles.foldedTitle} numberOfLines={1}>
+      <Text style={[styles.foldedTitle, isDimmed(finding) && styles.dimmed]} numberOfLines={1}>
         {finding.title}
       </Text>
       <Text style={styles.meta}>
@@ -209,5 +205,5 @@ const useStyles = themedStyles((colours) => ({
     paddingHorizontal: 20,
   },
   foldedTitle: { ...mobileType.footnote, color: colours.textDefault, flex: 1 },
-  dimmed: { opacity: 0.55 },
+  dimmed: { color: colours.textSubtle },
 }));

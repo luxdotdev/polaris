@@ -25,10 +25,11 @@ import { syncLines } from "../model/constellationDefaults.ts";
 import type { WorkerCap } from "../model/resources.ts";
 import { harnessName, sameChoice } from "../model/reviewer.ts";
 import { sectionInfo } from "../model/sections.ts";
-import { useHostResources } from "../resources.ts";
+import { useHostResources, WorkersFact, workersFactOf } from "../resources.ts";
 import { setSessionPrefs, useSessionDefault, useSettings } from "../store.ts";
 import { ReviewerChoice } from "./ReviewerChoice.tsx";
 import { useModelHost } from "./ReviewerPage.tsx";
+import { hasClientCapability } from "../../bridge.ts";
 
 type Role = "backend" | "ui";
 
@@ -315,30 +316,36 @@ const HostSlots = ({
   readonly host: HostView;
   readonly onCap: (key: string, cap: WorkerCap | null) => void;
 }) => {
-  const { state } = useHostResources(host.key);
-  const cap = state.kind === "loaded" ? state.snapshot.workerCap : null;
+  const { view } = useHostResources(host.key);
+  const workers = workersFactOf(view);
+  const cap = WorkersFact.$is("Slots")(workers) ? workers.cap : null;
 
   useEffect(() => {
     onCap(host.key, cap);
   }, [host.key, cap, onCap]);
 
-  const fact =
-    state.kind === "loading" ? (
-      "Reading…"
-    ) : cap === null ? (
-      "This daemon doesn't run workers"
-    ) : (
+  // A Host that leaves (disconnects) drops its slots from the totals.
+  useEffect(() => () => onCap(host.key, null), [host.key, onCap]);
+
+  const fact = WorkersFact.$match(workers, {
+    Slots: ({ cap: slots }) => (
       <span className="flex items-center gap-3">
-        <SlotMeter cap={cap} />
-        {cap.waiting === 0 ? null : <span>{cap.waiting} waiting</span>}
+        <SlotMeter cap={slots} />
+        {slots.waiting === 0 ? null : <span>{slots.waiting} waiting</span>}
       </span>
-    );
+    ),
+    Reading: () => "Reading…",
+    Failed: ({ message }) => `Couldn't read workers: ${message}`,
+    NoWorkers: () => "This daemon doesn't run workers",
+    Away: () => null,
+  });
 
   return (
     <SettingsHostRow
       name={host.label}
       colour={host.colour ?? "var(--color-text-faint)"}
       fact={fact}
+      offline={WorkersFact.$is("Away")(workers)}
     >
       <span className={COUNT} data-testid="worker-count">
         {cap === null ? "" : `${cap.working} / ${cap.cap}`}
@@ -372,8 +379,9 @@ const WorkersAtOnce = () => {
     []
   );
 
+  // A Host away reports no cap (`workersFactOf`), so its slots leave the totals.
   const answered = hosts.flatMap((h) => {
-    const cap = h.status.state === "connected" ? caps[h.key] : undefined;
+    const cap = caps[h.key];
 
     return cap == null ? [] : [cap];
   });
@@ -383,22 +391,17 @@ const WorkersAtOnce = () => {
       title="Workers at once"
       aside="Set per host"
       status={answered.length === 0 ? undefined : capTotals(answered)}
-      action={<SettingsButton onClick={() => openSettings("hosts")}>Hosts…</SettingsButton>}
+      action={
+        hasClientCapability("machines") ? (
+          <SettingsButton onClick={() => openSettings("hosts")}>Hosts…</SettingsButton>
+        ) : undefined
+      }
       data-testid="workers-at-once"
     >
       <SettingsWell>
-        {hosts.map((host) =>
-          host.status.state === "connected" ? (
-            <HostSlots key={host.key} host={host} onCap={onCap} />
-          ) : (
-            <SettingsHostRow
-              key={host.key}
-              name={host.label}
-              colour={host.colour ?? "var(--color-text-faint)"}
-              offline
-            />
-          )
-        )}
+        {hosts.map((host) => (
+          <HostSlots key={host.key} host={host} onCap={onCap} />
+        ))}
       </SettingsWell>
     </SettingsCard>
   );

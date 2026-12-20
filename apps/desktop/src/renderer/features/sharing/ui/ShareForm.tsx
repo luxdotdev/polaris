@@ -17,14 +17,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@polaris/ui";
-import { useCallback, useEffect, useState } from "react";
+import {
+  askAgain,
+  askAnswer,
+  askFor,
+  askOf,
+  type AskState,
+  askStart,
+  isAsking,
+} from "@polaris/view-state";
+import { Option } from "effect";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PolarisAccountView } from "../../../../shared/accountsContract.ts";
 import type { ShareView } from "../../../../shared/sharingContract.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { polaris } from "../../bridge.ts";
 import { usePlanLimits } from "../../harness/index.ts";
 import { useSession } from "../../session/hooks.ts";
-import { refreshSharedSessions } from "../data/feeds.ts";
 import {
   bareLogin,
   DEFAULT_EXPIRY_DAYS,
@@ -36,7 +45,18 @@ import {
   shareRefusal,
 } from "../model/copy.ts";
 import { harnessLogin, loginWarning, roleStatement } from "../model/login.ts";
+import { useApp } from "../../../shell/hooks.ts";
+import type { IpcError, Result } from "../../../../shared/api.ts";
 import { Access } from "./Access.tsx";
+import {
+  closeSheet,
+  dismissRefusal,
+  failureOf,
+  sendInvite,
+  sheetKey,
+  useInvite,
+} from "./shareActions.ts";
+import { formOf } from "./sheetView.ts";
 
 export interface ShareFormProps {
   readonly hostKey: string;
@@ -45,6 +65,8 @@ export interface ShareFormProps {
   readonly title: string;
   /** Signed-in Polaris accounts; at least one. */
   readonly accounts: ReadonlyArray<PolarisAccountView>;
+  /** Accounts the Account Server signed out, so the one shown can say it went. */
+  readonly signedOut: ReadonlyArray<PolarisAccountView>;
   /** `hostKey/workspaceId` to the Account each Workspace is shared as. */
   readonly workspaces: Readonly<Record<string, string>>;
   readonly onClose: () => void;
@@ -68,19 +90,20 @@ const AccountSwitch = ({
   onChange,
 }: {
   readonly accounts: ReadonlyArray<PolarisAccountView>;
-  readonly value: PolarisAccountView;
+  /** Undefined once the account shown signed out: the switch asks for another. */
+  readonly value: PolarisAccountView | undefined;
   readonly onChange: (id: string) => void;
 }) => {
   const label = (a: PolarisAccountView) => `@${a.login} · ${a.serverLabel}`;
 
-  if (accounts.length === 1)
+  if (accounts.length === 1 && value !== undefined)
     return <span className="text-caption text-text-default">{label(value)}</span>;
 
   return (
-    <Select value={value.id} onValueChange={onChange}>
+    <Select value={value?.id ?? ""} onValueChange={onChange}>
       <SelectTrigger aria-label="Sharing account" className="h-6 gap-1.5 px-2">
         <span className="text-caption text-text-default">
-          <SelectValue />
+          <SelectValue placeholder="Choose an account" />
         </span>
       </SelectTrigger>
       <SelectContent>
@@ -149,66 +172,105 @@ const useLogin = (hostKey: string, sessionId: SessionId) => {
   return { harness, login: harnessLogin(limits, harness) };
 };
 
+type SharesState = AskState<SharesInput, ReadonlyArray<ShareView>, IpcError>;
+
+interface SharesInput {
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+}
+
+/** Who has access: one read per sheet, again after a change or Try again (14-7). */
 const useShares = (hostKey: string, sessionId: SessionId) => {
-  const [shares, setShares] = useState<ReadonlyArray<ShareView> | null>(null);
+  const input = useMemo<SharesInput>(() => ({ hostKey, sessionId }), [hostKey, sessionId]);
+  const [state, setState] = useState<SharesState>(() => askStart(input));
+  const current = askFor(state, input);
+  const asking = isAsking(current, input);
+  const { ask } = current;
+  const connection = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.state);
 
-  const reload = useCallback(
-    () =>
-      void polaris()
-        .request("sharing.list", { hostKey, sessionId })
-        .then((result) => setShares(result.ok ? result.value : [])),
-    [hostKey, sessionId]
-  );
+  useEffect(() => {
+    if (!asking) return undefined;
+    let live = true;
 
-  useEffect(reload, [reload]);
+    // A reply counts only for its own input and try (`askAnswer`).
+    const land = (result: Result<ReadonlyArray<ShareView>>) =>
+      live && setState((s) => askAnswer(askFor(s, ask.input), ask, result));
 
-  return { shares, reload };
+    void polaris()
+      .request("sharing.list", ask.input)
+      .then(land, (cause) =>
+        land({ ok: false, error: { code: "Unknown", message: String(cause) } })
+      );
+
+    return () => {
+      live = false;
+    };
+  }, [ask, asking]);
+
+  const reload = useCallback(() => setState((s) => askAgain(askFor(s, input))), [input]);
+  const view = askOf(state, input, connection, { isEmpty: (rows) => rows.length === 0 });
+
+  return { view, reload };
 };
+
+/** The account shown signed out: say so, and share as no other until one is chosen. */
+const AccountGone = ({ login }: { readonly login: string | null }) => (
+  <p className="text-caption text-failed-text" role="alert" data-testid="share-account-gone">
+    {login === null ? "This account" : `@${login}`} signed out. Choose another account to share as.
+  </p>
+);
 
 export const ShareForm = (props: ShareFormProps) => {
   const { hostKey, sessionId, accounts, onClose } = props;
   const fallback = defaultAccount(accounts, props.workspaces, hostKey, props.workspaceId);
   const [accountId, setAccountId] = useState(fallback?.id ?? "");
-  const account = accounts.find((a) => a.id === accountId) ?? fallback;
+  // No fallback: an account that signs out leaves the sheet without one until another is chosen.
+  const account = accounts.find((a) => a.id === accountId);
   const [login, setLogin] = useState("");
   const [role, setRole] = useState<ShareRole>("contributor");
   const [days, setDays] = useState<ExpiryDays>(DEFAULT_EXPIRY_DAYS);
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const { shares, reload } = useShares(hostKey, sessionId);
+  const key = sheetKey(hostKey, sessionId);
+  const invite = useInvite(key);
+  const { view: shares, reload } = useShares(hostKey, sessionId);
   const { harness, login: harnessLoginKind } = useLogin(hostKey, sessionId);
   const now = useNow();
 
-  if (account === undefined) return null;
+  // Closing the sheet drops its invite: a late reply then lands nowhere.
+  useEffect(() => () => closeSheet(hostKey, sessionId), [hostKey, sessionId]);
+
+  const form = formOf({
+    account: account === undefined ? "gone" : "shown",
+    handle: isLogin(login),
+    invite: invite.value,
+  });
+
   const who = isLogin(login) ? `@${bareLogin(login)}` : "They";
+  const failure = failureOf(invite);
 
-  const share = () => {
-    setBusy(true);
-    setRefusal(null);
-    void polaris()
-      .request("sharing.share", {
-        hostKey,
-        sessionId,
-        workspaceId: props.workspaceId,
-        title: props.title,
-        accountId: account.id,
-        login: bareLogin(login),
-        role,
-        expiresAt: expiresAtFor(days, Date.now()),
-      })
-      .then((result) => {
-        setBusy(false);
+  const refusal =
+    form.refused && failure !== null && account !== undefined
+      ? shareRefusal(failure, login, account.serverLabel)
+      : null;
 
-        if (!result.ok) {
-          setRefusal(shareRefusal(result.error, login, account.serverLabel));
+  const share = async () => {
+    if (!form.canSend || account === undefined) return;
 
-          return;
-        }
+    const answer = await sendInvite({
+      hostKey,
+      sessionId,
+      workspaceId: props.workspaceId,
+      title: props.title,
+      accountId: account.id,
+      login: bareLogin(login),
+      role,
+      expiresAt: expiresAtFor(days, Date.now()),
+    });
 
-        setLogin("");
-        reload();
-        void refreshSharedSessions(hostKey);
-      });
+    // The field was held while the invite was out, so it still shows the person invited.
+    if (Option.exists(answer, (a) => a.ok)) {
+      setLogin("");
+      reload();
+    }
   };
 
   return (
@@ -219,17 +281,22 @@ export const ShareForm = (props: ShareFormProps) => {
           Sharing as
           <AccountSwitch accounts={accounts} value={account} onChange={setAccountId} />
         </div>
+        {account === undefined ? (
+          <AccountGone login={props.signedOut.find((a) => a.id === accountId)?.login ?? null} />
+        ) : null}
         <Input
           autoFocus
           aria-label="GitHub handle"
           placeholder="GitHub handle, like @octocat"
           value={login}
+          readOnly={form.locked}
           onChange={(event) => {
+            if (form.locked) return;
             setLogin(event.target.value);
-            setRefusal(null);
+            dismissRefusal(key);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && isLogin(login) && !busy) share();
+            if (event.key === "Enter") void share();
           }}
           className="h-8"
         />
@@ -293,14 +360,14 @@ export const ShareForm = (props: ShareFormProps) => {
         </Button>
         <Button
           variant="primary"
-          disabled={busy || !isLogin(login)}
+          disabled={!form.canSend}
           data-testid="share-submit"
-          onClick={share}
+          onClick={() => void share()}
         >
           {isLogin(login) ? `Share with ${who}` : "Share"}
         </Button>
       </div>
-      <Access hostKey={hostKey} shares={shares} onChanged={reload} />
+      <Access hostKey={hostKey} shares={shares} onChanged={reload} onRetry={reload} />
     </div>
   );
 };

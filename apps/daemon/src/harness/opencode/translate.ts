@@ -11,7 +11,7 @@ import { RequestId, TurnId, TurnItem, TurnTrigger } from "@polaris/protocol";
 import {
   browserIdentity,
   type BrowserIdentity,
-  type BrowserApprovals,
+  BrowserApprovals,
 } from "../../cli/mcpGateway/browserIdentity.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { steerItem } from "../userMessage.ts";
@@ -26,6 +26,7 @@ import {
 } from "./mapping.ts";
 import type { InboxWatcher } from "./steers.ts";
 import * as P from "./protocol.ts";
+import { ContentStreams, type Stream } from "./streams.ts";
 import { OpenCodeSubagents, type SubagentScope } from "./subagents.ts";
 import { OpenCodePlans, TODOWRITE } from "./todos.ts";
 
@@ -145,6 +146,8 @@ interface OpenCall {
   name: string;
   input: P.Metadata;
   metadata: P.Metadata;
+  /** Its `ItemUpdated` has gone out, so the Turn's end must complete it. */
+  shown: boolean;
 }
 
 export interface BrowserPolicy {
@@ -156,7 +159,8 @@ export const translatorFor = (
   cwd: string,
   emit: (event: HarnessEvent) => void,
   initialSessionId: string | null,
-  browser: BrowserPolicy,
+  /** Without one, nothing is remembered: every Browser call asks. */
+  browser: BrowserPolicy = { action: null, approvals: new BrowserApprovals() },
   inbox?: InboxWatcher
 ): Translator => {
   let sessionId = initialSessionId;
@@ -166,9 +170,12 @@ export const translatorFor = (
   let next: { readonly prompt: string | null; readonly report: string | null } | null = null;
   const sent = new Set<string>();
   const calls = new Map<string, OpenCall>();
+  /** Items completed in this Agent Session, by session and item id: a replay must not reopen them. */
+  const done = new Set<string>();
   /** Each session's `subagent` calls whose child session hasn't appeared yet, oldest first. */
   const spawning = new Map<string, Array<string>>();
   const reasoningStarted = new Map<string, number>();
+  const streams = new ContentStreams();
   const pending = new Map<RequestId, OpenRequest>();
   const byOpenId = new Map<string, RequestId>();
   const context = new OpenCodeContext();
@@ -228,6 +235,42 @@ export const translatorFor = (
   const completed = (scope: Scope, item: TurnItem) =>
     emit(HarnessEvent.ItemCompleted({ turnId: turnOf(scope), item, ...asking(scope) }));
 
+  const callKey = (id: string, callId: string) => `${id}:${callId}`;
+
+  /** Completed in any Turn of this session: OpenCode may replay any of it. */
+  const isDone = (key: string) => done.has(key);
+
+  /** Completes an item once per session; false when it was already completed. */
+  const completeOnce = (scope: Scope, sessionID: string, item: TurnItem) => {
+    const key = callKey(sessionID, item.id);
+
+    if (isDone(key)) return false;
+    done.add(key);
+    completed(scope, item);
+
+    return true;
+  };
+
+  const toolCall = (callId: string, call: OpenCall, rest: Pick<ToolCall, "status" | "output">) =>
+    toolItem(
+      { id: callId, name: call.name, input: call.input, metadata: call.metadata, ...rest },
+      cwd
+    );
+
+  /** A run's end leaves no tool call or streamed item open: OpenCode sends nothing more for them. */
+  const closeOpen = (scope: Scope, id: string) => {
+    for (const [key, call] of calls) {
+      if (!key.startsWith(`${id}:`)) continue;
+      calls.delete(key);
+      const callId = key.slice(id.length + 1);
+
+      if (call.shown)
+        completeOnce(scope, id, toolCall(callId, call, { status: "failed", output: null }));
+    }
+
+    for (const stream of streams.take(id)) completeOnce(scope, id, streamItem(stream));
+  };
+
   /** Requests a session's run left open are gone with it: OpenCode says nothing of them. */
   const withdrawFor = (id: string) => {
     for (const [requestId, request] of pending) {
@@ -238,14 +281,29 @@ export const translatorFor = (
     }
   };
 
+  /** An item the run ended while it streamed, with the text it got to. */
+  const streamItem = ({ itemId, kind, text }: Stream): TurnItem => {
+    if (kind === "text") return TurnItem.cases.AssistantMessage.make({ id: itemId, text });
+    const startedAt = reasoningStarted.get(itemId) ?? Date.now();
+    reasoningStarted.delete(itemId);
+
+    return TurnItem.cases.Reasoning.make({
+      id: itemId,
+      text,
+      startedAt: new Date(startedAt).toISOString(),
+      endedAt: new Date().toISOString(),
+    });
+  };
+
   const end = (status: Ending, error: string | null) => {
     const active = turn;
 
     if (active === null || !active.begun || sessionId === null) return;
-    turn = null;
     withdrawFor(sessionId);
 
     if (!active.announced) announce(active, null);
+    closeOpen(OWN, sessionId);
+    turn = null;
     const plan = plans.take(active.id);
 
     if (plan !== undefined) emit(HarnessEvent.ItemCompleted({ turnId: active.id, item: plan }));
@@ -268,6 +326,7 @@ export const translatorFor = (
     if (scope.own) end(status, error);
     else {
       withdrawFor(id);
+      closeOpen(scope, id);
       const plan = plans.take(scope.subagentId);
 
       if (plan !== undefined) completed(scope, plan);
@@ -310,14 +369,6 @@ export const translatorFor = (
     else next = { prompt: text, report: null };
   };
 
-  const callKey = (id: string, callId: string) => `${id}:${callId}`;
-
-  const toolCall = (callId: string, call: OpenCall, rest: Pick<ToolCall, "status" | "output">) =>
-    toolItem(
-      { id: callId, name: call.name, input: call.input, metadata: call.metadata, ...rest },
-      cwd
-    );
-
   const onToolCalled = (scope: Scope, p: typeof P.ToolCalled.Type) => {
     const call = calls.get(callKey(p.sessionID, p.id));
 
@@ -327,8 +378,9 @@ export const translatorFor = (
     // OpenCode's to-do tool updates the Plan only after it succeeds, without a tool row.
     if (call.name === TODOWRITE) return;
 
-    if (call.name === "subagent")
+    if (call.name === "subagent" && !call.shown)
       spawning.set(p.sessionID, [...(spawning.get(p.sessionID) ?? []), p.id]);
+    call.shown = true;
     emit(
       HarnessEvent.ItemUpdated({
         turnId: turnOf(scope),
@@ -354,6 +406,9 @@ export const translatorFor = (
     calls.delete(key);
 
     if (call.name === TODOWRITE) {
+      // It shows no item of its own, but a replay of it must not set the Plan again.
+      done.add(key);
+
       if (rest.status !== "completed") return;
       const turnId = turnOf(scope);
       const plan = plans.set(scope.own ? turnId : scope.subagentId, call.input);
@@ -364,7 +419,7 @@ export const translatorFor = (
     }
 
     call.metadata = { ...call.metadata, ...p.metadata };
-    completed(scope, toolCall(p.id, call, rest));
+    completeOnce(scope, p.sessionID, toolCall(p.id, call, rest));
   };
 
   const onChildCreated = (p: typeof P.SessionCreated.Type) => {
@@ -394,10 +449,12 @@ export const translatorFor = (
     const id = contentId(p, "reasoning");
     const started = reasoningStarted.get(id) ?? at;
     reasoningStarted.delete(id);
+    streams.end(p.sessionID, id);
 
     if (p.text.trim() === "") return;
-    completed(
+    completeOnce(
       scope,
+      p.sessionID,
       TurnItem.cases.Reasoning.make({
         id,
         text: p.text,
@@ -405,6 +462,16 @@ export const translatorFor = (
         endedAt: new Date(at).toISOString(),
       })
     );
+  };
+
+  const onDelta = (scope: Scope, p: typeof P.ContentDelta.Type, kind: "text" | "reasoning") => {
+    const itemId = contentId(p, kind);
+
+    if (isDone(callKey(p.sessionID, itemId))) return;
+    const text = streams.delta({ sessionId: p.sessionID, itemId, kind }, p.delta);
+
+    if (text !== null)
+      emit(ItemDelta({ turnId: turnOf(scope), itemId, field: "text", text, ...asking(scope) }));
   };
 
   const resolved = (openId: string) => {
@@ -552,30 +619,21 @@ export const translatorFor = (
     ],
     ["session.step.started", own(decodeStepStarted, (p) => context.stepStarted(p.model))],
     ["session.step.ended", own(decodeStepEnded, (p) => emit(context.stepEnded(p.tokens)))],
-    [
-      "session.text.delta",
-      scoped(decodeContentDelta, (scope, p) =>
-        emit(
-          ItemDelta({
-            turnId: turnOf(scope),
-            itemId: contentId(p, "text"),
-            field: "text",
-            text: p.delta,
-            ...asking(scope),
-          })
-        )
-      ),
-    ],
+    ["session.text.delta", scoped(decodeContentDelta, (scope, p) => onDelta(scope, p, "text"))],
     [
       "session.text.ended",
       scoped(decodeContentEnded, (scope, p) => {
+        streams.end(p.sessionID, contentId(p, "text"));
+
         if (p.text.trim() === "") return;
 
-        if (!scope.own) subagents.replied(p.sessionID, p.text);
-        completed(
-          scope,
-          TurnItem.cases.AssistantMessage.make({ id: contentId(p, "text"), text: p.text })
-        );
+        const item = TurnItem.cases.AssistantMessage.make({
+          id: contentId(p, "text"),
+          text: p.text,
+        });
+
+        if (completeOnce(scope, p.sessionID, item) && !scope.own)
+          subagents.replied(p.sessionID, p.text);
       }),
     ],
     [
@@ -586,28 +644,22 @@ export const translatorFor = (
     ],
     [
       "session.reasoning.delta",
-      scoped(decodeContentDelta, (scope, p) =>
-        emit(
-          ItemDelta({
-            turnId: turnOf(scope),
-            itemId: contentId(p, "reasoning"),
-            field: "text",
-            text: p.delta,
-            ...asking(scope),
-          })
-        )
-      ),
+      scoped(decodeContentDelta, (scope, p) => onDelta(scope, p, "reasoning")),
     ],
     ["session.reasoning.ended", scoped(decodeContentEnded, onReasoningEnded)],
     [
       "session.tool.input.started",
       scoped(decodeToolInputStarted, (_, p) => {
-        calls.set(callKey(p.sessionID, p.id), {
-          messageId: p.assistantMessageID,
-          name: p.name,
-          input: {},
-          metadata: {},
-        });
+        const key = callKey(p.sessionID, p.id);
+
+        if (!isDone(key) && !calls.has(key))
+          calls.set(key, {
+            messageId: p.assistantMessageID,
+            name: p.name,
+            input: {},
+            metadata: {},
+            shown: false,
+          });
       }),
     ],
     ["session.tool.called", scoped(decodeToolCalled, onToolCalled)],

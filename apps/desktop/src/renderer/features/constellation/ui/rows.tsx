@@ -2,6 +2,7 @@
  * The rail's rows (DESIGN.md, Rows, not a canvas): fixed lanes of rail (60px), id (the view's
  * `--id-lane`), title, actor and state, plus at most two caption lines that carry state.
  */
+import { hasClientCapability } from "../../bridge.ts";
 import { Button, ChevronRightIcon, cn, DisclosureChevron } from "@polaris/ui";
 import { Fragment, type ReactNode } from "react";
 import {
@@ -25,6 +26,8 @@ import { InputDot, TaskGlyph } from "./glyphs.tsx";
 import { IdLane, LaneSpacer } from "./lane.tsx";
 import { depthIndent, Rail } from "./rail.tsx";
 import { type LoopHandlers, LoopRowView } from "./loop.tsx";
+import { rowApproveStateOf, useClaimReview } from "./claimReview.ts";
+import { secondLineInputOf, secondLineOf, TaskSecondLine } from "./rowSecondLine.ts";
 import { Checks, StripBar } from "./strip.tsx";
 import { useActsAsLead } from "./viewer.ts";
 
@@ -239,49 +242,113 @@ const Blocks = ({ ids }: { readonly ids: ReadonlyArray<string> }) =>
     </span>
   );
 
-/** The buttons on a row's second line: Retry a failed setup, Start a stalled worker, decide a Claim. */
-const RowActions = ({ row, on }: { readonly row: TaskRow; readonly on: RowHandlers }) => {
-  const lead = useActsAsLead();
+const SecondLineFrame = ({
+  row,
+  buttons,
+}: {
+  readonly row: TaskRow;
+  readonly buttons: ReactNode;
+}) => (
+  <div className="flex min-w-0 items-center gap-3">
+    <LaneSpacer />
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      {row.line === null ? null : (
+        <div className="min-w-0 shrink">
+          <LineView line={row.line} />
+        </div>
+      )}
+      <Blocks ids={row.blocks} />
+    </div>
+    {buttons}
+  </div>
+);
 
-  return (
-    <>
-      {row.setup?.failed === true ? (
-        <span className="flex shrink-0 gap-1.5 pr-9">
-          {lead ? (
-            <Button size="xs" onClick={() => on.onRetrySetup(row)}>
-              Retry
+/** The row's second line and its one button group, decided together by `secondLineOf` (02-3). */
+const TaskSecondLineView = ({
+  row,
+  on,
+  actions,
+}: {
+  readonly row: TaskRow;
+  readonly on: RowHandlers;
+  readonly actions: boolean;
+}) => {
+  const lead = useActsAsLead();
+  const reviewSnapshot = useClaimReview(row.attempt?.id ?? null);
+  const approve = rowApproveStateOf(reviewSnapshot, row.attempt);
+  const view = secondLineOf(secondLineInputOf(row, lead, actions));
+
+  return TaskSecondLine.$match(view, {
+    None: () => null,
+    LineOnly: () => <SecondLineFrame row={row} buttons={null} />,
+    SetupFailed: () => (
+      <SecondLineFrame
+        row={row}
+        buttons={
+          <span className="flex shrink-0 gap-1.5 pr-9">
+            {hasClientCapability("localHostRpcs") ? (
+              <Button size="xs" onClick={() => on.onRetrySetup(row)}>
+                Retry
+              </Button>
+            ) : null}
+            <Button size="xs" variant="ghost" onClick={() => on.onFocus(row)}>
+              Open the log
             </Button>
-          ) : null}
-          <Button size="xs" variant="ghost" onClick={() => on.onFocus(row)}>
-            Open the log
-          </Button>
-        </span>
-      ) : null}
-      {lead && row.look.attention?.kind === "stalled" ? (
-        <span className="flex shrink-0 gap-1.5 pr-9">
-          <Button size="xs" onClick={() => on.onStartWorker(row)}>
-            Start
-          </Button>
-        </span>
-      ) : null}
-      {lead && row.promoted ? (
-        <span className="flex shrink-0 gap-1.5 pr-9">
-          {row.look.attention?.kind === "handed" ? (
-            <Button size="xs" onClick={() => on.onApprove(row)}>
-              Approve
+          </span>
+        }
+      />
+    ),
+    Stalled: () => (
+      <SecondLineFrame
+        row={row}
+        buttons={
+          // Starting a worker is Desktop App only (ENG-1705).
+          hasClientCapability("localHostRpcs") ? (
+            <span className="flex shrink-0 gap-1.5 pr-9">
+              <Button size="xs" onClick={() => on.onStartWorker(row)}>
+                Start
+              </Button>
+            </span>
+          ) : null
+        }
+      />
+    ),
+    HandedClaim: () => (
+      <SecondLineFrame
+        row={row}
+        buttons={
+          <span className="flex shrink-0 gap-1.5 pr-9">
+            <Button size="xs" disabled={approve.disabled} onClick={() => on.onApprove(row)}>
+              {approve.approved ? "Approved" : "Approve"}
             </Button>
-          ) : (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={approve.submitting}
+              onClick={() => on.onReview(row, "send-back")}
+            >
+              Send back…
+            </Button>
+          </span>
+        }
+      />
+    ),
+    PausedClaim: () => (
+      <SecondLineFrame
+        row={row}
+        buttons={
+          <span className="flex shrink-0 gap-1.5 pr-9">
             <Button size="xs" onClick={() => on.onReview(row, "accept")}>
               Accept…
             </Button>
-          )}
-          <Button size="xs" variant="ghost" onClick={() => on.onReview(row, "send-back")}>
-            Send back…
-          </Button>
-        </span>
-      ) : null}
-    </>
-  );
+            <Button size="xs" variant="ghost" onClick={() => on.onReview(row, "send-back")}>
+              Send back…
+            </Button>
+          </span>
+        }
+      />
+    ),
+  });
 };
 
 const TaskView = ({
@@ -322,20 +389,7 @@ const TaskView = ({
           {row.attempt === null ? null : on.menu(row)}
         </span>
       </div>
-      {row.line === null && !row.promoted && row.blocks.length === 0 ? null : (
-        <div className="flex min-w-0 items-center gap-3">
-          <LaneSpacer />
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {row.line === null ? null : (
-              <div className="min-w-0 shrink">
-                <LineView line={row.line} />
-              </div>
-            )}
-            <Blocks ids={row.blocks} />
-          </div>
-          {actions ? <RowActions row={row} on={on} /> : null}
-        </div>
-      )}
+      <TaskSecondLineView row={row} on={on} actions={actions} />
       {row.overlap === null ? null : (
         <div className="flex min-w-0 gap-3">
           <LaneSpacer />
@@ -577,7 +631,7 @@ export const RowView = ({
               <span className="text-body text-text-subtle shrink-0">proposed by {row.by}</span>
             )}
           </span>
-          {lead && actions ? (
+          {lead && actions && hasClientCapability("localHostRpcs") ? (
             <span className="flex shrink-0 items-center gap-1.5">
               <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
                 Accept

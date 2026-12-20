@@ -70,6 +70,7 @@ const turnFields = {
   model: null,
   effort: null,
   serviceTier: null,
+  daybreak: false,
   feedback: null,
   shellCommand: null,
   idleCompaction: null,

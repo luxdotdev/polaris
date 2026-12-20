@@ -8,7 +8,7 @@ import { Predicate, Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 import type { Capability } from "./capabilities.ts";
 import { NotFound } from "./errors.ts";
-import { LinkedDeviceId, PairingId, PersonId, ShareId, Timestamp } from "./ids.ts";
+import { LinkedDeviceId, PairingId, PersonId, ScheduleId, ShareId, Timestamp } from "./ids.ts";
 
 /**
  * One thing a Pairing or a Share allows: the Grant literal names are a contract with
@@ -22,6 +22,8 @@ export const GrantKind = Schema.Literals([
   "start",
   "voice",
   "settings",
+  /** Make and change Schedules (ADR 0145): an Agent Session's Grant, never a Pairing's or a Share's. */
+  "schedule",
 ]);
 
 export type GrantKind = typeof GrantKind.Type;
@@ -32,6 +34,15 @@ export const GRANT_KINDS: ReadonlyArray<GrantKind> = GrantKind.literals;
 export const Grant = Schema.Array(GrantKind);
 
 export type Grant = typeof Grant.Type;
+
+/** Agent Sessions alone hold `schedule`; a Pairing asking for it is refused. */
+export const PAIRING_REFUSED_GRANTS: ReadonlyArray<GrantKind> = ["schedule"];
+
+export const PairingGrant = Grant.check(
+  Schema.makeFilter((grant) => !grant.some((kind) => PAIRING_REFUSED_GRANTS.includes(kind)), {
+    description: "a Grant an Extension may hold (never schedule)",
+  })
+);
 
 export class Pairing extends Schema.Class<Pairing>("Pairing")({
   id: PairingId,
@@ -47,8 +58,9 @@ export class Pairing extends Schema.Class<Pairing>("Pairing")({
 
 /**
  * Who sent a command: a token-less Client (the Desktop App), a paired Extension, a Linked
- * Device over the Polaris Relay, or a Teammate acting through a Share (ADR 0112). Clients
- * without `actor.linked-device`, `actor.teammate` or `actor.remote-agent` read that variant as Client.
+ * Device over the Polaris Relay, a Teammate acting through a Share (ADR 0112), or a Schedule's
+ * firing (ADR 0145). Clients without `actor.linked-device`, `actor.teammate`, `actor.remote-agent`
+ * or `schedules` read that variant as Client.
  */
 export const Actor = Schema.TaggedUnion({
   Client: {},
@@ -58,6 +70,8 @@ export const Actor = Schema.TaggedUnion({
   Teammate: { shareId: ShareId, personId: PersonId, name: Schema.String },
   /** A Remote Agent (ADR 0124): `clientId` is its token's `azp`, `name` for people only. */
   RemoteAgent: { clientId: Schema.String, name: Schema.String },
+  /** A Schedule's firing (ADR 0145): the Turn it sent, and the time its rule named. */
+  Schedule: { scheduleId: ScheduleId, scheduledFor: Timestamp },
 });
 
 export type Actor = typeof Actor.Type;
@@ -77,6 +91,9 @@ export const actorFor = (actor: Actor, capabilities: ReadonlyArray<Capability>):
 
   if (Predicate.isTagged(actor, "RemoteAgent"))
     return capabilities.includes("actor.remote-agent") ? actor : CLIENT_ACTOR;
+
+  if (Predicate.isTagged(actor, "Schedule"))
+    return capabilities.includes("schedules") ? actor : CLIENT_ACTOR;
 
   return actor;
 };
@@ -127,7 +144,7 @@ export class GrantGate extends RpcMiddleware.Service<GrantGate>()("polaris/proto
  * `pairingString` carries it with this Host's identity and Remote Access URL (`pairingString.ts`).
  */
 export const PairExtension = Rpc.make("extensions.pair", {
-  payload: { name: Schema.String, grant: Grant },
+  payload: { name: Schema.String, grant: PairingGrant },
   success: Schema.Struct({ pairing: Pairing, token: Schema.String, pairingString: Schema.String }),
 });
 

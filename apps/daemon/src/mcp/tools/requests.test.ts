@@ -80,7 +80,8 @@ test("send_request over real MCP HTTP returns status, body and traceId, with the
               )(result.structuredContent);
 
               expect(data.status).toBe(200);
-              expect(data.body).toStartWith("auth=Bearer ");
+              // The shared redactor hides an `auth=` value by shape, on top of the declared token's mask.
+              expect(data.body).toStartWith("auth=[redacted] ");
               expect(data.body).toContain(`trace=00-${data.traceId}-`);
               expect(out).toContain(`call trace with this id`);
             } finally {

@@ -17,11 +17,17 @@ test.each(frames)("exception stack retains source locations: %s", (frame) => {
 });
 
 test.each([
-  "auth.ts:123:456",
-  "session.ts: secret",
-  "    at login (/app/src/auth.ts:secret)",
-  "    at login (/app/src/auth.ts:12:9?token=secret)",
-  "Error: password=secret\n    at login (/app/src/auth.ts:12:9)",
-])("stack recognition still redacts credentials: %s", (value) => {
-  expect(attributeValue({ stringValue: value })).toBe("[redacted]");
+  ["src/auth.ts:42:10 - error TS2322", "src/auth.ts:42:10 - error TS2322"],
+  ["session.ts: secret", "session.ts: [redacted]"],
+  ["    at login (/app/src/auth.ts:secret)", "    at login (/app/src/auth.ts:[redacted]"],
+  [
+    "    at login (/app/src/auth.ts:12:9?token=secret)",
+    "    at login (/app/src/auth.ts:[redacted]",
+  ],
+  [
+    "Error: password=secret\n    at login (/app/src/auth.ts:12:9)",
+    "Error: password=[redacted]\n    at login (/app/src/auth.ts:12:9)",
+  ],
+])("stack recognition keeps locations and still redacts credentials: %s", (value, expected) => {
+  expect(attributeValue({ stringValue: value })).toBe(expected);
 });

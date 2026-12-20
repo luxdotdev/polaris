@@ -28,7 +28,8 @@ const Counts = ({ item }: { readonly item: QueueItem }) => {
   const styles = useStyles();
   const { colours } = useTheme();
   const shown = SEVERITIES.filter((severity) => item.tally[severity] > 0);
-  const note = riskNote(item);
+  // A stale row already leads with its Host’s Connection State.
+  const note = item.row.stale ? null : riskNote(item);
 
   if (shown.length === 0)
     return note === null ? null : (
@@ -70,13 +71,10 @@ const Well = ({
       <Pressable
         accessibilityRole="button"
         onPress={() => actions.open(item)}
-        style={({ pressed }) => [
-          styles.well,
-          pressed ? styles.pressed : null,
-          item.row.stale ? styles.stale : null,
-        ]}
+        style={({ pressed }) => [styles.well, pressed ? styles.pressed : null]}
       >
         <Celestial
+          stale={item.row.stale}
           body={sessionCelestial(item.row.session.celestial)}
           harness={item.row.session.harness}
           size={24}
@@ -169,8 +167,7 @@ const useStyles = themedStyles((c) => ({
     borderColor: c.hairline,
     backgroundColor: c.well,
   },
-  pressed: { opacity: 0.7 },
-  stale: { opacity: 0.55 },
+  pressed: { transform: [{ scale: 0.97 }] },
   text: { flex: 1, minWidth: 0, gap: 2 },
   line: { flexDirection: "row", alignItems: "center", gap: 10 },
   title: {
@@ -193,6 +190,6 @@ const useStyles = themedStyles((c) => ({
   count: { flexDirection: "row", alignItems: "center", gap: 4 },
   countGap: { marginLeft: 6 },
   countText: { ...mono, fontVariant: ["tabular-nums"] },
-  note: { ...mono, color: c.textFaint },
+  note: { ...mono, color: c.textSubtle },
   head: { paddingTop: 12, paddingBottom: 4, paddingHorizontal: 8 },
 }));

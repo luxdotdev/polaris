@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { draftFromAdHoc, refString } from "./draft.ts";
 import { type RequestsSessionKey, sessionString } from "./session.ts";
-import { openNewDraft, openRequest, setEnvironment, setLatestSend } from "./store.ts";
+import { openNewDraft, openRequest, setEnvironment, setPickedSend } from "./store.ts";
 
 interface SendLogView {
   readonly filter: string;
@@ -54,11 +54,17 @@ const adHocOf = (send: Send): AdHocRequest => {
   return request;
 };
 
+export const clearSendLogSelection = (at: RequestsSessionKey) => update(at, { selected: null });
+
 export const openSend = (at: RequestsSessionKey, send: Send, taken: ReadonlySet<string>) => {
   if (send.environment !== undefined) setEnvironment(at, send.environment);
 
-  if (send.requestRef === null) openNewDraft(at, draftFromAdHoc(adHocOf(send), taken));
-  else openRequest(at, refString(send.requestRef));
-  setLatestSend(at, send);
+  const key =
+    send.requestRef === null
+      ? openNewDraft(at, draftFromAdHoc(adHocOf(send), taken))
+      : refString(send.requestRef);
+
+  if (send.requestRef !== null) openRequest(at, key);
+  setPickedSend(at, key, send);
   update(at, { selected: send.id });
 };

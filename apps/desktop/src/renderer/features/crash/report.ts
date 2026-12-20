@@ -1,4 +1,5 @@
 /** Renderer-local crash details and the structured signal sent to main. */
+import { crashSignatureFromStack } from "@polaris/feedback/crashSignature";
 import { scrubCrashStack } from "@polaris/telemetry/crash";
 import {
   clip,
@@ -7,6 +8,7 @@ import {
   type RendererCrashDetails,
   type RendererCrashKind,
 } from "../../../shared/crash.ts";
+import { rawBridge } from "../bridge.ts";
 import type { PolarisApi } from "../../../shared/api.ts";
 
 export interface Described {
@@ -64,8 +66,7 @@ export const crashReport = (
 
 export type CrashReporter = (report: RendererCrashDetails) => void;
 
-const preload = (): Pick<PolarisApi, "reportCrash"> | null =>
-  "polaris" in window ? window.polaris : null;
+const preload = (): Pick<PolarisApi, "reportCrash"> | null => rawBridge();
 
 /** To main's crash log; previews and tests, with no preload, drop it. */
 export const reportCrash: CrashReporter = (report) => {
@@ -79,7 +80,16 @@ export const reportCrash: CrashReporter = (report) => {
         ? 0
         : scrubCrashStack({ stack, message }, () => null).length;
 
-    preload()?.reportCrash?.({ kind, externalFrames });
+    const signature =
+      stack === undefined
+        ? null
+        : crashSignatureFromStack(
+            stack.replace(/(\bat |\()app:\/\/polaris\/assets\//g, "$1/out/renderer/assets/")
+          );
+
+    preload()?.reportCrash?.(
+      signature === null ? { kind, externalFrames } : { kind, externalFrames, signature }
+    );
   } catch {
     // Reporting must never be what crashes the window.
   }

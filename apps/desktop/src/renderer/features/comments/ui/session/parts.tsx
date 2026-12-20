@@ -4,24 +4,27 @@
  */
 import { Actor } from "@polaris/protocol";
 import { Button, cn, Textarea } from "@polaris/ui";
-import { Predicate } from "effect";
+import { Option, Predicate } from "effect";
 import { useState } from "react";
 import { age } from "../../../../shell/copy.ts";
 import { useNow } from "../../../../shell/useNow.ts";
 import {
-  addComment,
   discardCommentDraft,
+  dismissReplyRefusal,
   type DraftAnchor,
   editCommentDraft,
   postCommentDraft,
+  sendReply,
   setCommentResolved,
   useCommentDraft,
+  useReply,
 } from "../../data/session.ts";
 import {
   type ActorViewer,
   actorName,
   commentMarks,
   OWN_SESSION,
+  replyErrorOf,
   type SessionComment,
 } from "../../model/session.ts";
 import type { SessionComments } from "./hooks.ts";
@@ -161,6 +164,7 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
         className="max-h-60 min-h-10"
         placeholder="Leave a comment"
         value={draft.text}
+        readOnly={draft.busy}
         onChange={(e) => editCommentDraft(scope.hostKey, scope.sessionId, e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -174,7 +178,7 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
       />
       {draft.error === null ? null : <p className="text-caption text-failed-text">{draft.error}</p>}
       <div className="flex items-center justify-end gap-1.5">
-        <Button size="sm" variant="ghost" onClick={discard}>
+        <Button size="sm" variant="ghost" disabled={draft.busy} onClick={discard}>
           Discard
         </Button>
         <Button
@@ -191,22 +195,34 @@ export const DraftEditor = ({ scope }: { scope: SessionComments }) => {
   );
 };
 
-/** "Reply…": a Comment on the same anchor, posted at once. */
-export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: DraftAnchor }) => {
+/** "Reply…": a Comment on the same anchor, posted at once; fields on one thread share it. */
+export const ReplyField = ({
+  scope,
+  anchor,
+  comments,
+}: {
+  scope: SessionComments;
+  anchor: DraftAnchor;
+  /** The thread's length: a refusal goes once a reply lands on it from anywhere. */
+  comments: number;
+}) => {
   const [text, setText] = useState("");
+  const reply = useReply(scope.hostKey, scope.sessionId, anchor);
+  const busy = reply.value === "pending";
 
-  const [state, setState] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null,
-  });
+  const error =
+    reply.value === "failed" ? replyErrorOf(Option.getOrNull(reply.context.error), comments) : null;
 
   const send = async () => {
-    if (text.trim() === "" || state.busy) return;
-    setState({ busy: true, error: null });
-    const done = await addComment(scope.hostKey, scope.sessionId, anchor, text);
+    if (text.trim() === "" || busy) return;
+    const done = await sendReply(scope.hostKey, scope.sessionId, anchor, text, comments);
 
-    if (done.ok) setText("");
-    setState({ busy: false, error: done.ok ? null : done.message });
+    if (Option.isSome(done) && done.value.ok) setText("");
+  };
+
+  const edit = (next: string) => {
+    if (reply.value === "failed") dismissReplyRefusal(scope.hostKey, scope.sessionId, anchor);
+    setText(next);
   };
 
   return (
@@ -217,8 +233,8 @@ export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: 
         placeholder="Reply…"
         className="min-h-8"
         value={text}
-        disabled={state.busy}
-        onChange={(e) => setText(e.target.value)}
+        disabled={busy}
+        onChange={(e) => edit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -226,7 +242,7 @@ export const ReplyField = ({ scope, anchor }: { scope: SessionComments; anchor: 
           }
         }}
       />
-      {state.error === null ? null : <p className="text-caption text-failed-text">{state.error}</p>}
+      {error === null ? null : <p className="text-caption text-failed-text">{error}</p>}
     </div>
   );
 };

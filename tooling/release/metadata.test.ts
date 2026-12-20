@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { missingPython, python } from "../language-catalog/python.testing";
 
 const SCRIPT = join(import.meta.dir, "metadata.py");
+
+const MISSING = missingPython("metadata.py");
 
 const run = (tag: string, version: string, channel?: string) => {
   const root = mkdtempSync(join(tmpdir(), "release-metadata-"));
@@ -17,14 +20,17 @@ const run = (tag: string, version: string, channel?: string) => {
 
   writeFileSync(output, "");
 
-  const base = { PATH: process.env.PATH ?? "", RELEASE_TAG: tag, GITHUB_OUTPUT: output };
+  // Python on Windows needs SYSTEMROOT to start.
+  const system = process.env.SYSTEMROOT === undefined ? {} : { SYSTEMROOT: process.env.SYSTEMROOT };
+  const base = { ...system, PATH: process.env.PATH ?? "", RELEASE_TAG: tag, GITHUB_OUTPUT: output };
   const env = channel === undefined ? base : { ...base, RELEASE_CHANNEL: channel };
 
-  const result = Bun.spawnSync(["python3", "-I", SCRIPT, "--root", root], { env });
+  if (python === undefined) throw new Error(MISSING);
+  const result = Bun.spawnSync([python, "-I", SCRIPT, "--root", root], { env });
 
   const values = Object.fromEntries(
     readFileSync(output, "utf8")
-      .split("\n")
+      .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => {
         const [key = "", value = ""] = line.split("=");

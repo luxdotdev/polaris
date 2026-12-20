@@ -4,18 +4,17 @@
  * Risk Summaries are the owner's, so the thread goes without them.
  */
 import { Effect, Stream } from "effect";
-import type { LiveSource } from "@polaris/client/resume";
 import {
   daemonThreadSource,
   ThreadFailure,
-  type ThreadClient,
+  type ThreadLiveSource,
   type ThreadSource,
 } from "../thread/source.ts";
 
 const ownersOnly = new ThreadFailure({ message: "Only the owner keeps this" });
 
 export const teammateThreadSource = (
-  live: LiveSource<ThreadClient>,
+  live: ThreadLiveSource,
   capabilities: ReadonlySet<string>
 ): ThreadSource => {
   // Continuity and Risk Summaries are off: the shared source never asks for them.

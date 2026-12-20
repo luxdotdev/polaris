@@ -2,19 +2,23 @@
  * The stats sheet (Paper MX-AB; DESIGN.md Mobile chrome redesign · phase 2, Sheets): the
  * constellation's cost split by role, first-try review and worker time, from `constellation.stats`.
  */
+import type { ConstellationStats } from "@polaris/protocol";
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { RefusableView } from "@polaris/view-state";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { harnessColour } from "../../celestial/tones.ts";
 import { harnessName } from "../../home/model/format.ts";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
-import { InstrumentSheet } from "../../sheet/index.tsx";
+import { FormSheet } from "../../sheet/index.tsx";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import type { ConstellationSource } from "../model.ts";
 import { type ReviewCell, reportedPrice, type StatsSheetView, statsSheetView } from "./model.ts";
 import { Kicker, SheetHead } from "./parts.tsx";
-import { type StatsState, useConstellationStats } from "./useStats.ts";
+import type { StatsView } from "./statsView.ts";
+import { useConstellationStats } from "./useStats.ts";
+import { awayLine } from "../feed.ts";
 
 export interface StatsSheetProps {
   readonly open: boolean;
@@ -200,41 +204,48 @@ const Unavailable = ({
   );
 };
 
+type Shown =
+  | { readonly kind: "view"; readonly view: StatsSheetView }
+  | { readonly kind: "text"; readonly text: string };
+
 /** The sheet over a stats read already in hand; `StatsSheet` reads it from the Host. */
 export const StatsSheetContent = ({
   open,
   onClose,
   source,
+  connection,
   state,
   waitingForYou,
   labelOf,
-}: Omit<StatsSheetProps, "connection"> & { readonly state: StatsState }) => {
+}: StatsSheetProps & { readonly state: StatsView }) => {
   const c = source.constellation;
 
-  const view = useMemo(
-    () =>
-      state.kind === "ready"
-        ? statsSheetView({
-            stats: state.stats,
-            constellation: c,
-            price: reportedPrice,
-            waitingForYou,
-          })
-        : null,
-    [state, c, waitingForYou]
-  );
+  const body = useMemo(() => {
+    const ready = (stats: ConstellationStats): Shown => ({
+      kind: "view",
+      view: statsSheetView({ stats, constellation: c, price: reportedPrice, waitingForYou }),
+    });
+
+    const text = (line: string): Shown => ({ kind: "text", text: line });
+
+    return RefusableView.$match(state, {
+      Loading: () => text("Reading the stats…"),
+      Empty: () => text("Reading the stats…"),
+      Ready: ({ value }) => ready(value),
+      Failed: ({ error }) => text(error),
+      Refused: ({ error }) => text(error),
+      Away: ({ connection: state }) => text(awayLine(state, connection.name)),
+    });
+  }, [state, c, waitingForYou, connection.name]);
 
   return (
-    <InstrumentSheet open={open} onClose={onClose} detents={["medium", "large"]}>
-      {view !== null ? (
-        <Body view={view} onClose={onClose} labelOf={labelOf ?? planId} />
+    <FormSheet open={open} onClose={onClose} detents={["medium", "large"]}>
+      {body.kind === "text" ? (
+        <Unavailable text={body.text} onClose={onClose} />
       ) : (
-        <Unavailable
-          text={state.kind === "failed" ? state.message : "Reading the stats…"}
-          onClose={onClose}
-        />
+        <Body view={body.view} onClose={onClose} labelOf={labelOf ?? planId} />
       )}
-    </InstrumentSheet>
+    </FormSheet>
   );
 };
 
@@ -242,7 +253,7 @@ export const StatsSheet = ({ connection, ...props }: StatsSheetProps) => {
   const c = props.source.constellation;
   const state = useConstellationStats(connection, c.id, c.revision, props.open);
 
-  return <StatsSheetContent {...props} state={state} />;
+  return <StatsSheetContent {...props} connection={connection} state={state} />;
 };
 
 const useStyles = themedStyles((colours) => ({
@@ -293,7 +304,7 @@ const useStyles = themedStyles((colours) => ({
     fontFamily: mobileType.footnote.fontFamily,
     fontSize: 12,
     lineHeight: 16,
-    color: colours.textFaint,
+    color: colours.textSubtle,
   },
   workers: { gap: 10 },
   total: { ...mobileType.index, color: colours.textDefault },

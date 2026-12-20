@@ -19,6 +19,8 @@ import { call } from "../features/machines/hooks.tsx";
 import { hostSentence, isSlowLink } from "./hostCopy.ts";
 import { useApp, useShellActions } from "./hooks.ts";
 import { clockLabel, elapsedLabel, type OfflineRow, offlineView } from "./offline.ts";
+import { cardOpen, cardTakesFocus, createCardDriver } from "./offlineCard.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 
 export { clockLabel, elapsedLabel };
 
@@ -112,7 +114,7 @@ export const HostStateNote = ({ host }: { readonly host: HostView }) => {
   return (
     <div className="flex flex-col items-start gap-2" data-testid="host-state-note">
       <p className="text-caption text-text-subtle">{hostSentence(host, since)}</p>
-      {host.status.state === "needs-attention" ? (
+      {host.status.state === "needs-attention" && hasClientCapability("machines") ? (
         <Button size="sm" onClick={() => openSettings("hosts")}>
           Fix in Settings
         </Button>
@@ -199,23 +201,31 @@ const HostRow = ({ row }: { readonly row: OfflineRow }) => {
         <span className="text-body text-text-default truncate">{row.label}</span>
         <span className="text-caption text-text-subtle tabular truncate">{row.caption}</span>
       </span>
-      <Button
-        variant="ghost"
-        size="xs"
-        className="shrink-0"
-        onClick={() =>
-          attention ? openSettings("hosts") : void call("host.retryNow", { hostKey: row.key })
-        }
-      >
-        {attention ? "Open" : "Retry"}
-      </Button>
+      {attention && !hasClientCapability("machines") ? null : (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="shrink-0"
+          onClick={() =>
+            attention ? openSettings("hosts") : void call("host.retryNow", { hostKey: row.key })
+          }
+        >
+          {attention ? "Open" : "Retry"}
+        </Button>
+      )}
     </div>
   );
 };
 
-const HOVER_OPEN_MS = 300;
+/** The title bar's one card; unmounting the indicator hides it and stops its timer. */
+const card = createCardDriver();
 
-const HOVER_CLOSE_MS = 150;
+const sendCard = card.send;
+
+/** Hides the card and stops its timer: tests share the window's one card. */
+export const resetOfflineCard = card.reset;
+
+const useCard = () => useSyncExternalStore(card.subscribe, card.get);
 
 /**
  * Beside the jump trigger while this Mac is offline or cut off from every remote Host.
@@ -224,35 +234,33 @@ const HOVER_CLOSE_MS = 150;
 export const OfflineIndicator = () => {
   const hosts = useApp((s) => s.hosts);
   const net = useSyncExternalStore(network.subscribe, network.get);
-  const [open, setOpen] = useState(false);
+  const state = useCard();
+  const open = cardOpen(state);
   // Ticks only while the card is open: an offline Host can stay offline for days.
   const now = useTicking(open);
-  const byHover = useRef(false);
-  const card = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cardRef = useRef<HTMLDivElement>(null);
   const view = offlineView({ hosts, online: net.online, offlineSince: net.since, now });
+  const showing = view !== null;
 
-  const later = (next: boolean, ms: number) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setOpen(next), ms);
-  };
-
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    sendCard({ type: showing ? "shown" : "hidden" });
+  }, [showing]);
+  useEffect(() => () => sendCard({ type: "hidden" }), []);
 
   if (view === null) return null;
 
   const hover = {
-    onPointerEnter: () => {
-      if (open) return clearTimeout(timer.current);
-      byHover.current = true;
-      later(true, HOVER_OPEN_MS);
-    },
-    // A card opened by a click or the keyboard stays until Escape or a click outside.
-    onPointerLeave: () => (byHover.current ? later(false, HOVER_CLOSE_MS) : undefined),
+    onPointerEnter: () => sendCard({ type: "enter" }),
+    onPointerLeave: () => sendCard({ type: "leave" }),
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) =>
+        next ? open || sendCard({ type: "press" }) : sendCard({ type: "dismiss" })
+      }
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -261,12 +269,9 @@ export const OfflineIndicator = () => {
           data-reason={view.reason}
           className="app-no-drag rounded-control text-text-subtle hover:bg-fill-hover data-[state=open]:bg-fill-hover flex size-7 shrink-0 cursor-default items-center justify-center"
           onClick={(event) => {
-            clearTimeout(timer.current);
-
-            // Clicking a card hover opened pins it instead of closing it.
-            if (open && byHover.current) event.preventDefault();
-
-            byHover.current = false;
+            // The machine decides: a hover-opened card pins, a pinned one closes.
+            event.preventDefault();
+            sendCard({ type: "press" });
           }}
           {...hover}
         >
@@ -277,14 +282,14 @@ export const OfflineIndicator = () => {
         align="center"
         sideOffset={4}
         className="rounded-control w-[320px] px-0 pt-2.5 pb-1.5"
-        ref={card}
+        ref={cardRef}
         data-testid="offline-card"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
 
           // Opened by a click or the keyboard: start on the first Retry.
-          if (!byHover.current)
-            requestAnimationFrame(() => card.current?.querySelector("button")?.focus());
+          if (cardTakesFocus(card.get()))
+            requestAnimationFrame(() => cardRef.current?.querySelector("button")?.focus());
         }}
         {...hover}
       >

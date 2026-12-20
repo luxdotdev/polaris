@@ -46,6 +46,8 @@
   /* Signal text variants: the hue set as words (rule/signal-text-variants). */
   --color-needs-you-text: light-dark(#856300, #f2c84b);
   --color-failed-text: light-dark(#bf3228, #f37b72);
+  /* A destructive confirm's row in place (Delete schedule…, Remove host…): failed at 4% / 6%. */
+  --color-danger-wash: light-dark(#d23b300a, #f0645a0f);
 
   /* Shell mode: a `!` draft in the composer, Claude Code's bash-mode magenta. */
   --color-shell: light-dark(#c2307f, #fd5db1);

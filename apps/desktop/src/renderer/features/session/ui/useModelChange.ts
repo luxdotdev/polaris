@@ -17,7 +17,7 @@ import {
 } from "../../harness/index.ts";
 import type { SessionId } from "@polaris/protocol";
 import { send } from "../dispatch.ts";
-import { hasCapability, useHost } from "../hooks.ts";
+import { canFork, hasCapability, useHost } from "../hooks.ts";
 import { forkCommand } from "../model/intent.ts";
 
 export interface ModelChangeInput {
@@ -44,7 +44,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
   const change = modelChange({
     switchesModel,
     canSetModel: hasCapability(host, "session.set-model"),
-    canFork: hasCapability(host, "session.fork"),
+    canFork: canFork(host),
     turnInFlight: model.turns.at(-1)?.turn.status === "working",
     hasFinishedTurn: lastDone !== undefined,
   });
@@ -61,6 +61,7 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
       model: choice?.model ?? null,
       effort: choice?.effort ?? null,
       serviceTier: choice?.serviceTier ?? null,
+      daybreak: choice?.daybreak,
     });
 
     void send(hostKey, command, "Couldn't fork").then((ok) => {
@@ -93,12 +94,12 @@ export const useModelChange = ({ hostKey, session, model, onOpenSession }: Model
     fast: (available: boolean) =>
       fastToggle(
         available,
-        blocked ?? access.refusal(session.model) ?? undefined,
+        blocked ?? access.refusal(session.model, session.daybreak === true) ?? undefined,
         session,
         onModel
       ),
     harnesses:
-      lastDone !== undefined && hasCapability(host, "session.fork")
+      lastDone !== undefined && canFork(host)
         ? {
             onPick,
             verb: (o: HarnessOption) =>

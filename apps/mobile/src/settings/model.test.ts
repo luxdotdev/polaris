@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { developerModeLine, hostsLine } from "./model.ts";
+import { developerModeLine, hostsLine, lightStatus } from "./model.ts";
 
 const host = (name: string, state: "connected" | "reconnecting" | "offline" | "needs-attention") =>
   ({ name, state }) as const;
@@ -60,5 +60,15 @@ describe("the Developer Mode row's line", () => {
       ])
     ).toBe("On for dev builds (1 of 2 hosts)");
     expect(developerModeLine([{ stored: false, effective: false }])).toBe("Off");
+  });
+});
+
+describe("the Light card's note", () => {
+  test.each([
+    ["system", "System · by day"],
+    ["light", "Always"],
+    ["dark", "Not in use"],
+  ] as const)("says when light shows under %s", (source, note) => {
+    expect(lightStatus(source)).toBe(note);
   });
 });

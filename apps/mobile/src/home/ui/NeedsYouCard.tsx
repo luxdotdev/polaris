@@ -9,8 +9,9 @@ import { LongPressMenu, type Menu, type MenuAction } from "../../menus/index.ts"
 import { useHost } from "../../runtime/hosts.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { age } from "../model/format.ts";
-import { type SessionRow, whereLine } from "../model/home.ts";
+import type { SessionRow } from "../model/home.ts";
 import { type Reply, respond } from "../model/respond.ts";
+import { cardWhere } from "./rowLook.ts";
 import { ApprovalActions, OpenToAnswer } from "./ApprovalActions.tsx";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
@@ -49,15 +50,16 @@ export const NeedsYouPage = ({ item, now, onOpen, onReply, menu }: NeedsYouPageP
         </Text>
       </View>
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.where} numberOfLines={1}>
-        {whereLine(item)}
+        {cardWhere(item)}
       </Text>
     </Pressable>
   );
 
   return (
-    <View style={[styles.page, item.stale ? styles.stale : null]}>
+    <View style={styles.page}>
       <View style={styles.mark}>
         <Celestial
+          stale={item.stale}
           body={sessionCelestial(item.session.celestial)}
           harness={item.session.harness}
           size={24}
@@ -111,11 +113,10 @@ export const NeedsYouCard = ({ item, hostId, now, onOpen, menu }: NeedsYouCardPr
 
 const useStyles = themedStyles((colours) => ({
   page: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 2 },
-  stale: { opacity: 0.55 },
   mark: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
   text: { flex: 1, minWidth: 0 },
   head: { gap: 2 },
-  pressed: { opacity: 0.7 },
+  pressed: { transform: [{ scale: 0.97 }] },
   top: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   title: {
     flex: 1,

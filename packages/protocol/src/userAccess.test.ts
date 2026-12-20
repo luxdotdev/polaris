@@ -129,6 +129,8 @@ const READ_ONLY = [
   "usage.watch",
   "userAccess.watch",
   "voice.settings",
+  "webAppAccess.status",
+  "webAppAccess.watchAnnouncements",
 ];
 
 test("only the reviewed read-only RPCs are open without user access, and no Command is", () => {
@@ -162,6 +164,7 @@ test.each([
   "data.source.remove",
   // A second review: these read file contents or credentials, or acted for the user.
   "hostAddress.open",
+  "files.archive",
   "files.read",
   "files.readVersioned",
   "files.grep",

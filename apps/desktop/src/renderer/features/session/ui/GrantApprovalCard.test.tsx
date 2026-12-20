@@ -5,7 +5,7 @@ import { GrantApprovalCard } from "./GrantApprovalCard.tsx";
 
 afterEach(cleanup);
 
-const request = (rememberable: boolean) =>
+const request = (rememberable: boolean, kind: "start" | "schedule" = "start") =>
   new ApprovalRequest({
     id: RequestId.make("grant"),
     sessionId: SessionId.make("session"),
@@ -15,7 +15,7 @@ const request = (rememberable: boolean) =>
     detail: "Start a session on this host",
     options: [],
     openedAt: "2026-11-20T00:00:00Z",
-    grant: { kind: "start", action: "dispatch:StartSession", targetSessionId: null, rememberable },
+    grant: { kind, action: "dispatch:StartSession", targetSessionId: null, rememberable },
   });
 
 test("the user chooses once, this session, or this workspace with distinct authority", () => {
@@ -54,4 +54,16 @@ test("a Teammate cannot grant session authority", () => {
   render(<GrantApprovalCard request={request(true)} theirs={true} onRespond={() => {}} />);
   expect(screen.getByText("Allow once").hasAttribute("disabled")).toBe(true);
   expect(screen.queryByText("Always for this workspace")).toBeNull();
+});
+
+test("a schedule Grant says its Schedules keep this authority while you're away", () => {
+  render(
+    <GrantApprovalCard request={request(true, "schedule")} theirs={false} onRespond={() => {}} />
+  );
+  expect(screen.getByTestId("schedule-grant-note").textContent).toContain(
+    "with the authority this session has now"
+  );
+  cleanup();
+  render(<GrantApprovalCard request={request(true)} theirs={false} onRespond={() => {}} />);
+  expect(screen.queryByTestId("schedule-grant-note")).toBeNull();
 });

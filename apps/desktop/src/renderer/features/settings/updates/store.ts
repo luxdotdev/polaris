@@ -1,7 +1,7 @@
 /** Desktop App Update state comes from main; no renderer polling or success toast. */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { PolarisApi, Result } from "../../../../shared/api.ts";
+import { type PolarisApi, resolveClientCapabilities, type Result } from "../../../../shared/api.ts";
 import type { AppUpdateChannel, AppUpdateView } from "../../../../shared/appUpdates.ts";
 import { polaris } from "../../bridge.ts";
 
@@ -32,6 +32,8 @@ const applySnapshot = (result: Result<AppUpdateView>, expected: number) => {
 };
 
 export const connectUpdates = (api: PolarisApi) => {
+  if (!resolveClientCapabilities(api.capabilities).updates) return () => {};
+
   const expected = revision;
 
   const stop = api.onAppEvent((event) => {

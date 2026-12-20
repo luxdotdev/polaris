@@ -136,7 +136,9 @@ describe("a Host's line", () => {
 
   test.each([
     [{ kind: "loading" } as const, "Checking…"],
-    [{ kind: "offline" } as const, "Offline"],
+    [{ kind: "away", state: "reconnecting" } as const, "Reconnecting"],
+    [{ kind: "away", state: "needs-attention" } as const, "Needs attention"],
+    [{ kind: "away", state: "offline" } as const, "Offline"],
     [{ kind: "unsupported" } as const, "Needs a newer Polaris on this host"],
     [{ kind: "failed" } as const, "Couldn't read its status"],
   ])("%o", (host, line) => {
@@ -156,10 +158,10 @@ test("the summary counts the Hosts that answered", () => {
     sendingSummary([
       { kind: "status", status: status({}) },
       { kind: "status", status: status({ state: "off", reason: "do-not-track" }) },
-      { kind: "offline" },
+      { kind: "away", state: "reconnecting" },
     ])
   ).toBe("Sending from 1 of 2");
-  expect(sendingSummary([{ kind: "offline" }])).toBeNull();
+  expect(sendingSummary([{ kind: "away", state: "offline" }])).toBeNull();
 });
 
 test.each<[string, SettingAccess, string]>([

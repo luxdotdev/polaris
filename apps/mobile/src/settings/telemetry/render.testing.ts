@@ -12,24 +12,48 @@ interface Props {
   readonly onPress?: () => void;
 }
 
-const HOSTS = ["View", "Text", "Pressable", "ScrollView", "Switch", "ActivityIndicator"] as const;
+const HOSTS = [
+  "View",
+  "Text",
+  "TextInput",
+  "Pressable",
+  "ScrollView",
+  "Switch",
+  "ActivityIndicator",
+] as const;
 
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
 
 /** Mocks React Native and the theme; call before importing the component under test. */
-export const mockNative = () => {
+export const mockNative = (
+  palette: () => MobileColours = () => colours,
+  setting: (key: string) => string | undefined = () => undefined
+) => {
+  void mock.module("react-native-svg", () => ({
+    default: "Svg",
+    Path: "Path",
+    Circle: "Circle",
+    Defs: "Defs",
+    LinearGradient: "Gradient",
+    Rect: "Rect",
+    Stop: "Stop",
+  }));
   void mock.module("react-native", () => ({
     ...Object.fromEntries(HOSTS.map((name) => [name, name])),
+    Settings: { get: setting },
+    Keyboard: { dismiss: () => undefined },
     Linking: { openURL: async () => undefined },
-    StyleSheet: { create: <T>(styles: T) => styles },
+    Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
+    StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
   }));
   void mock.module("../../theme/index.ts", () => ({
     themedStyles:
       <T>(factory: (c: MobileColours) => T) =>
       () =>
-        factory(colours),
-    useTheme: () => ({ colours }),
+        factory(palette()),
+    useTheme: () => ({ colours: palette() }),
   }));
 };
 

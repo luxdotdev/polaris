@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { type CrashReport, sign } from "@polaris/telemetry";
+import { crashSignatureFromFrames, crashSignatureFromStack } from "@polaris/feedback";
+import {
+  crashSourceLocation,
+  EXTERNAL_CRASH_FRAME,
+  scrubCrashStack,
+  type CrashReport,
+  type ResolveCrashPosition,
+  sign,
+} from "@polaris/telemetry";
 import { crashesRoute } from "./crashes";
 import {
   corrupt,
@@ -75,13 +83,63 @@ function setup({ registered = true, released = true, admit = true } = {}) {
   };
 }
 
-test("an authenticated crash stack goes exclusively to the crash dataset, without the IP or envelope", async () => {
+test("an authenticated crash stack goes exclusively to the crash dataset with its Crash Signature, without the IP or envelope", async () => {
   const { post, writes } = setup();
+  const crashSignature = crashSignatureFromFrames(crash.frames);
 
+  expect(crashSignature).toMatch(/^[0-9a-f]{32}$/);
   expect((await post(request(envelope))).status).toBe(204);
   expect((await post(request(envelope))).status).toBe(204);
   expectOnlyAxiomRow(writes, "telemetry-crashes", {
     ...crash,
+    crashSignature,
+    installationId: identity.installationId,
+  });
+});
+
+test("an external-only crash stack is stored without a Crash Signature", async () => {
+  const { post, writes } = setup();
+  const externalCrash: CrashReport = { ...crash, frames: [EXTERNAL_CRASH_FRAME] };
+
+  expect((await post(request(await signCrash(externalCrash)))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-crashes", {
+    ...externalCrash,
+    installationId: identity.installationId,
+  });
+});
+
+test("a V8 dotted/bound stack scrubbed through scrubCrashStack ingests the same Crash Signature as raw stack hashing", async () => {
+  const locate: ResolveCrashPosition = (location, position) => {
+    const match = /(?:^|\/)((?:apps|packages)\/[a-z0-9-]+\/src\/.+)$/.exec(location);
+    const mapped = match?.[1] ? crashSourceLocation(match[1]) : null;
+
+    return mapped ? { ...mapped, ...position } : null;
+  };
+
+  const message = "session fault";
+
+  const plainStack = [
+    `TypeError: ${message}`,
+    "    at dispatch (/Users/alice/polaris/apps/daemon/src/engine/session.ts:81:4)",
+    "    at runTurn (/Users/alice/polaris/apps/daemon/src/engine/turns.ts:204:9)",
+  ].join("\n");
+
+  const dottedStack = [
+    `TypeError: ${message}`,
+    "    at Object.dispatch (/home/bob/polaris/apps/daemon/src/engine/session.ts:142:3)",
+    "    at bound SessionEngine.runTurn [as run] (/home/bob/polaris/apps/daemon/src/engine/turns.ts:310:27)",
+  ].join("\n");
+
+  const frames = scrubCrashStack({ stack: dottedStack, message }, locate);
+  const scrubbedCrash: CrashReport = { ...crash, frames };
+  const expectedSig = crashSignatureFromStack(plainStack);
+  const { post, writes } = setup();
+
+  expect(expectedSig).not.toBeNull();
+  expect((await post(request(await signCrash(scrubbedCrash)))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-crashes", {
+    ...scrubbedCrash,
+    crashSignature: expectedSig,
     installationId: identity.installationId,
   });
 });

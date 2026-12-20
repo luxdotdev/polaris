@@ -39,7 +39,7 @@ fx 0.0.18 returned these select options on the signed-in Codex provider.
 | ID | Category | Choices | Selected |
 | --- | --- | --- | --- |
 | `provider` | `model` | `gateway`, `codex`, `grok` | `codex` |
-| `model` | `model` | `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-daybreak-blue-latest` | `gpt-6.2-sol` |
+| `model` | `model` | `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-daybreak-blue-latest` (retired 2026-12-18) | `gpt-6.2-sol` |
 | `mode` | `mode` | `auto`, `ask`, `full-access` | startup flag |
 | `effort` | `thought_level` | `auto`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `medium` |
 | `fast` | `model` | `false`, `true` | `false` |
@@ -99,3 +99,7 @@ These are CLI timings for one task on a loaded Host. Constellation dispatch-to-c
 ## Worker decision
 
 **NO-GO for Constellation workers on fx 0.0.18.** Ask forwarded every sampled call and full-access ran them directly. Auto completed the five sampled calls via its internal review path, which can hold a worker call without sending `session/request_permission`. That leaves ENG-1252’s all-calls delivery gate unmet. Plain Harness integration can proceed. [ENG-1253 tracks worker verification](https://linear.app/luxdev/issue/ENG-1253/verify-fx-auto-mode-tool-delivery-before-enabling-constellation).
+
+## 10. Daybreak on fx (2026-12-15, fx 0.0.19)
+
+fx has no way to send Codex's `cyberAccessProgram`: `fx --help` and `fx acp --help` list no Daybreak or cyber-program flag, and the session config options (`provider`, `model`, `mode`, `effort`, `fast`) carry none. Its only Daybreak route was the model id `gpt-daybreak-blue-latest`, retired 2026-12-18 (ADR 0147). `fx models` no longer needs to be offered it, so Polaris offers no Daybreak on fx; Daybreak is a Codex-only session option.

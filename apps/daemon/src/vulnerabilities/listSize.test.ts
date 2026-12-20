@@ -93,7 +93,7 @@ const SWEEPERS: ReadonlyArray<readonly [string, () => readonly [Scenario, Vulner
     "a paired worker",
     () => {
       const s = new Scenario();
-      const worker = agent(ONE, "codex", "daybreak-blue");
+      const worker = agent(ONE, "codex", "gpt-6-sol");
 
       s.graphs = graphsOf(sweeping());
       s.start(worker);
@@ -151,7 +151,7 @@ const fixUpdate = VulnerabilityCommand.Update({
 
 const budgetFixture = (sibling: "none" | "confirming" | "running") => {
   const s = new Scenario();
-  const first = agent(ONE, "codex", "daybreak-blue");
+  const first = agent(ONE, "codex", "gpt-6-sol");
   const caller = agent(TWO, "claude", "claude-mythos-5-2");
 
   s.start(OPUS);

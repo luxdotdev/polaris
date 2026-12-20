@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
 import { LLAMA_BUILD } from "./catalog.ts";
 import { executableOf } from "../../platform/executable.ts";
+import { tarProgram } from "../../platform/processes.ts";
 
 export interface ManagedProcess {
   readonly pid: number;
@@ -115,7 +116,7 @@ export const serverBinary = (dir: string) => join(buildDir(dir), "llama-server")
 
 /** The Host's own tar; the archive was hashed against its pin before this runs. */
 export const extractBuild = async (archive: string, dir: string): Promise<void> => {
-  const child = Bun.spawn([executableOf("tar"), "-xzf", archive, "-C", dir], {
+  const child = Bun.spawn([tarProgram(), "-xzf", archive, "-C", dir], {
     stderr: "pipe",
     stdout: "ignore",
   });

@@ -124,7 +124,7 @@ export const SecretCard = ({ request, headline, live, onProvide, onDecline }: Se
         returnKeyType="done"
         onSubmitEditing={save}
         placeholder={request.placeholder ?? SECRET_PLACEHOLDER}
-        placeholderTextColor={colours.textFaint}
+        placeholderTextColor={colours.textSubtle}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
         style={[
           styles.field,
@@ -136,7 +136,7 @@ export const SecretCard = ({ request, headline, live, onProvide, onDecline }: Se
         <Pill label="Decline" filled={false} live={live} onPress={onDecline} />
       </View>
       <Text
-        style={[styles.footer, { color: colours.textFaint }]}
+        style={[styles.footer, { color: colours.textSubtle }]}
         maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       >
         {SECRET_FOOTER}

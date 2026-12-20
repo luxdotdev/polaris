@@ -7,7 +7,13 @@
 import { Badge, Chip, cn, Kbd, PlusIcon } from "@polaris/ui";
 import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 import type { HostView } from "../../shared/api.ts";
-import { type BarHost, barHosts, revealOffset, shortcutLabel } from "../routes/topBar.ts";
+import {
+  type BarHost,
+  barHosts,
+  HostLabel as HostLabelView,
+  revealOffset,
+  shortcutLabel,
+} from "../routes/topBar.ts";
 import { EDGE_FADE, markFade } from "./edgeFade.ts";
 import {
   acknowledgeUpgrade,
@@ -16,7 +22,7 @@ import {
 } from "../features/machines/updates/UpgradeStatus.tsx";
 import { HostsButton } from "../features/machines/hostsCard/HostsCard.tsx";
 import { slots } from "../app/slots.tsx";
-import { useQuietSessions } from "../features/needs-you/index.ts";
+import { useDismissedSessions } from "../features/needs-you/index.ts";
 import { plural } from "./copy.ts";
 import { HostBarLabel, HostStateCaption } from "./HostState.tsx";
 import { isSlowLink } from "./hostCopy.ts";
@@ -24,6 +30,7 @@ import { SummaryGlyph } from "./glyphs.tsx";
 import { useApp, useCommands, useNav, useSelection, useShellActions } from "./hooks.ts";
 import { HostMenu, MISSING_WORKSPACE, WorkspaceChipMenu } from "./TopBarMenus.tsx";
 import { commandShortcut } from "../../shared/keymap.ts";
+import { hasClientCapability } from "../features/bridge.ts";
 
 /** ⌃N, only on the first ten chips (Chip takes no undefined shortcut). */
 interface ChipShortcut {
@@ -33,7 +40,8 @@ interface ChipShortcut {
 const useBar = () => {
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
-  const quiet = useQuietSessions();
+  // Every session dismissed here, Failed ones too, so a chip reads calm where its row does.
+  const quiet = useDismissedSessions();
   const collapsed = useNav((s) => s.collapsedHosts);
   const { hostKey, workspaceId } = useSelection();
 
@@ -113,9 +121,8 @@ const BarRow = ({
 
 const connected = (host: HostView) => host.status.state === "connected";
 
-/** The Host's chips show last known state, dimmed, while it isn't connected (rule/remote-is-normal). */
-const dimmed = (host: HostView) =>
-  host.status.state === "reconnecting" || host.status.state === "offline";
+/** A Host that isn't connected dims its chips, Needs Attention included (rule/remote-is-normal). */
+const dimmed = (host: HostView) => host.status.state !== "connected";
 
 /** Paper 57Q-1: a dashed chip that adds a Workspace (⌘O on this Mac). */
 const AddWorkspaceChip = ({ hostKey }: { readonly hostKey: string | null }) => {
@@ -172,43 +179,56 @@ const HostLabel = ({ group }: { readonly group: BarHost }) => {
     else selectWorkspace({ hostKey: host.key, workspaceId: first.workspace.id }, at);
   };
 
-  // A Host with Workspaces collapses and expands them; one without opens its stage to add one.
-  const collapsible = first !== undefined;
-
   // Needs Attention is its own bordered chip (a button); the others are a label to select the Host.
-  if (host.status.state === "needs-attention") {
-    return (
-      <HostMenu host={host}>
-        <span className="flex shrink-0" data-host={host.key} data-connection={host.status.state}>
-          <HostBarLabel host={host} onOpen={() => open()} />
-        </span>
-      </HostMenu>
-    );
-  }
+  const attention = () => (
+    <HostMenu host={host}>
+      <span className="flex shrink-0" data-host={host.key} data-connection={host.status.state}>
+        <HostBarLabel host={host} onOpen={() => open()} />
+      </span>
+    </HostMenu>
+  );
 
-  return (
+  const button = (props: React.ComponentProps<"button">, summary: boolean) => (
     <UpgradeHover hostKey={host.key}>
       <HostMenu host={host}>
         <button
           type="button"
-          {...(collapsible
-            ? { "aria-expanded": !group.collapsed, title: collapseTitle(group) }
-            : { "aria-pressed": host.key === selection.hostKey && selection.workspaceId === null })}
-          onClick={(event) => {
-            if (!collapsible) return open(event.timeStamp);
-            acknowledgeUpgrade(host.key);
-            toggleHostCollapsed(host.key);
-          }}
+          {...props}
           className="hover:bg-fill-hover flex h-[30px] shrink-0 cursor-default items-center rounded-full"
           data-host={host.key}
           data-connection={host.status.state}
         >
           <HostBarLabel host={host} onOpen={() => open()} />
-          {group.collapsed && collapsible ? <CollapsedSummary group={group} /> : null}
+          {summary ? <CollapsedSummary group={group} /> : null}
         </button>
       </HostMenu>
     </UpgradeHover>
   );
+
+  return HostLabelView.$match(group.label, {
+    Attention: attention,
+    // A Host with Workspaces collapses and expands them; one without opens its stage to add one.
+    Toggle: ({ expanded }) =>
+      button(
+        {
+          "aria-expanded": expanded,
+          title: collapseTitle(group),
+          onClick: () => {
+            acknowledgeUpgrade(host.key);
+            toggleHostCollapsed(host.key);
+          },
+        },
+        !expanded
+      ),
+    Select: () =>
+      button(
+        {
+          "aria-pressed": host.key === selection.hostKey && selection.workspaceId === null,
+          onClick: (event) => open(event.timeStamp),
+        },
+        false
+      ),
+  });
 };
 
 /** A hidden chip's tooltip: why it's in the bar now, and until when. */
@@ -370,15 +390,17 @@ const MachineBar = ({ bar }: { readonly bar: ReadonlyArray<BarHost> }) => {
             </UpgradeHover>
           );
         })}
-        <button
-          type="button"
-          onClick={() => openSettings("hosts", { adding: true })}
-          data-testid="add-machine"
-          className="hover:bg-fill-hover flex h-[38px] shrink-0 cursor-default items-center gap-1.5 rounded-full px-3"
-        >
-          <PlusIcon size={14} className="text-text-subtle" />
-          <span className="text-label font-regular text-text-subtle">Add machine</span>
-        </button>
+        {hasClientCapability("machines") ? (
+          <button
+            type="button"
+            onClick={() => openSettings("hosts", { adding: true })}
+            data-testid="add-machine"
+            className="hover:bg-fill-hover flex h-[38px] shrink-0 cursor-default items-center gap-1.5 rounded-full px-3"
+          >
+            <PlusIcon size={14} className="text-text-subtle" />
+            <span className="text-label font-regular text-text-subtle">Add machine</span>
+          </button>
+        ) : null}
       </nav>
     </BarRow>
   );

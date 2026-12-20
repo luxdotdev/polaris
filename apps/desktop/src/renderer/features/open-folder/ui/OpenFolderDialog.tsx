@@ -18,10 +18,11 @@ import type { HostView } from "../../../../shared/api.ts";
 import { modKey, shortcutLabel } from "../../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../../shared/keymap.ts";
 import { hostSentence } from "../../../shell/hostCopy.ts";
+import { Overlay } from "../../../routes/stage.ts";
 import { useNav, useShellActions } from "../../../shell/hooks.ts";
 import { browsable, enter, START, up } from "../model.ts";
 import { type Target, useFolderRows } from "../rows.ts";
-import { useDialogHosts, useOpenFolder } from "../useOpenFolder.ts";
+import { openings, useDialogHosts, useOpenFolder } from "../useOpenFolder.ts";
 import { HostStrip } from "./HostStrip.tsx";
 
 const Leading = () => <FolderIcon size={14} className="text-text-subtle" />;
@@ -41,7 +42,7 @@ interface BrowserProps {
 const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
   const [typed, setTyped] = useState(START);
   const homeDir = host.status.host?.homeDir ?? null;
-  const { open, busy, error } = useOpenFolder(host);
+  const { open, busy, error, edit } = useOpenFolder(host);
   const { groups, empty, byId } = useFolderRows(host, typed);
   const first = groups[0]?.rows[0]?.id ?? "";
 
@@ -55,7 +56,11 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
 
     if (target.kind === "create") return void open.create(target.path);
 
-    if (target.kind === "folder" && !direct) return setTyped(enter(target.path, homeDir));
+    if (target.kind === "folder" && !direct) {
+      edit();
+
+      return setTyped(enter(target.path, homeDir));
+    }
 
     void open.path(target.path);
   };
@@ -69,9 +74,16 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
 
   // Ctrl+Tab changes Host, mod+Up goes up, mod+Enter opens the highlighted folder, Tab steps into it.
   const actionFor = (event: KeyboardEvent<HTMLDivElement>): (() => void) | null => {
+    // An open or the OS picker is out: the path and the Host wait for it.
+    if (busy) return null;
+
     if (event.key === "Tab" && event.ctrlKey) return () => cycleHost(event.shiftKey ? -1 : 1);
 
-    if (event.key === "ArrowUp" && modKey(event)) return () => setTyped(up(typed, homeDir));
+    if (event.key === "ArrowUp" && modKey(event))
+      return () => {
+        edit();
+        setTyped(up(typed, homeDir));
+      };
 
     const target = byId.get(highlighted(event.currentTarget) ?? "");
 
@@ -95,10 +107,13 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
 
   return (
     <div onKeyDownCapture={onKeyDownCapture} className="contents">
-      <HostStrip hosts={hosts} value={host.key} onChange={onHost} />
+      <HostStrip hosts={hosts} value={host.key} onChange={onHost} locked={busy} />
       <CommandInput
         value={typed}
-        onValueChange={setTyped}
+        onValueChange={(next) => {
+          edit();
+          setTyped(next);
+        }}
         placeholder="~/code/polaris"
         hint={`Folders on ${host.label}`}
         aria-label={`Folder on ${host.label}`}
@@ -145,22 +160,29 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
 };
 
 /** A Host that can't be browsed says why, in its Connection State's words. */
-const Unavailable = ({ host, hosts, onHost }: BrowserProps) => (
-  <div className="contents">
-    <HostStrip hosts={hosts} value={host.key} onChange={onHost} />
-    <p className="text-body text-text-default px-4 py-6" data-testid="folder-host-unavailable">
-      {hostSentence(host, undefined)}
-    </p>
-    <CommandFooter>
-      {hosts.length > 1 ? <span>{shortcutLabel(FIELD_CHORDS.nextHost)} Host</span> : null}
-      <span className="flex-1" />
-      <span>{shortcutLabel("Esc")}</span>
-    </CommandFooter>
-  </div>
-);
+const Unavailable = ({ host, hosts, onHost }: BrowserProps) => {
+  // An open out on a Host that stopped being browsable lands nowhere, and frees the Host choice.
+  useEffect(() => {
+    openings.dismiss();
+  }, []);
+
+  return (
+    <div className="contents">
+      <HostStrip hosts={hosts} value={host.key} onChange={onHost} locked={false} />
+      <p className="text-body text-text-default px-4 py-6" data-testid="folder-host-unavailable">
+        {hostSentence(host, undefined)}
+      </p>
+      <CommandFooter>
+        {hosts.length > 1 ? <span>{shortcutLabel(FIELD_CHORDS.nextHost)} Host</span> : null}
+        <span className="flex-1" />
+        <span>{shortcutLabel("Esc")}</span>
+      </CommandFooter>
+    </div>
+  );
+};
 
 const Body = ({ onHighlight }: Pick<BrowserProps, "onHighlight">) => {
-  const route = useNav((s) => s.folder);
+  const route = useNav((s) => (Overlay.$is("Folder")(s.overlay) ? s.overlay : null));
   const hosts = useDialogHosts();
   const [picked, setPicked] = useState<string | null>(null);
   const wanted = picked ?? route?.hostKey ?? null;
@@ -180,9 +202,16 @@ const Body = ({ onHighlight }: Pick<BrowserProps, "onHighlight">) => {
 
 /** Rendered only while open, like Mission Control (routes/keyboard.ts: Escape from state). */
 export const OpenFolderDialog = () => {
-  const open = useNav((s) => s.folder !== null);
+  const open = useNav((s) => Overlay.$is("Folder")(s.overlay));
   const { closeFolder } = useShellActions();
   const [highlight, setHighlight] = useState("");
+
+  // However it closes (Escape is handled from state), an open still in flight lands nowhere.
+  useEffect(() => {
+    if (!open) openings.dismiss();
+  }, [open]);
+
+  useEffect(() => () => openings.dismiss(), []);
 
   if (!open) return null;
 

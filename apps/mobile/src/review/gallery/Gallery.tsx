@@ -1,6 +1,6 @@
 /**
  * A development screen (break-ui): the review queue, a turn's Review, the file diff and MX-T over
- * demo, worst-case, empty, one and huge data. `EXPO_PUBLIC_POLARIS_GALLERY=review` (`:moonlit`).
+ * demo, worst-case, empty, one and huge data. `EXPO_PUBLIC_POLARIS_GALLERY=review` (`:moonlit`, `:light`).
  */
 import { Predicate } from "effect";
 import { useEffect, useMemo, useState } from "react";
@@ -10,6 +10,8 @@ import { chooseDevHomeData } from "../../home/feed/useHomeHosts.ts";
 import { useTheme } from "../../theme/index.ts";
 import { CriticalConfirmation, openCriticals } from "../accept/index.ts";
 import { ReviewTab } from "../ReviewTab/index.ts";
+import { ReplyView } from "../reply.ts";
+import { DiffView } from "../ReviewView/body.ts";
 import { ReviewView } from "../ReviewView.tsx";
 import { type GalleryData, reviewDataset } from "./datasets.testing.ts";
 
@@ -130,8 +132,7 @@ const Review = ({ data }: { readonly data: GalleryData }) => {
       turnNumber={set.turnNumber}
       sessionTitle={set.sessionTitle}
       harnessName={set.harnessName}
-      files={set.files}
-      diffProblem={null}
+      diff={DiffView.Files({ files: set.files })}
       summary={set.summary}
       accept={critical > 0 ? { kind: "paused", critical } : { kind: "ready" }}
       colourblind={false}
@@ -141,7 +142,8 @@ const Review = ({ data }: { readonly data: GalleryData }) => {
       askBlocked={null}
       onBack={noop}
       onAccept={noop}
-      onSendBack={noop}
+      reply={ReplyView.Closed({ canOpen: true })}
+      onReply={noop}
       onAskToFix={noop}
       onVerdict={noop}
       onAskReviewer={noop}
@@ -154,8 +156,7 @@ const Shown = ({ part, data }: { readonly part: Part; readonly data: GalleryData
     chooseDevHomeData(data === "demo" ? "paper" : data);
   }, [data]);
 
-  if (part === "queue")
-    return <ReviewTab tabBarHeight={0} onOpen={noop} onLink={noop} onHosts={noop} />;
+  if (part === "queue") return <ReviewTab onOpen={noop} onLink={noop} onHosts={noop} />;
 
   if (part === "review") return <Review data={data} />;
 
@@ -172,7 +173,7 @@ export const ReviewGallery = () => {
 
   // Once: setTheme is new each render, and the tap to switch must stick.
   useEffect(() => {
-    setTheme(THEME === "moonlit" ? "moonlit" : "midnight");
+    setTheme(THEME === "moonlit" || THEME === "light" ? THEME : "midnight");
   }, []);
 
   return (

@@ -1,343 +1,191 @@
 /**
- * A new agent session (Paper MX-AO): a blank thread headed "New session" over the horizon, the
- * recent workspaces, and the composer with its place line; the first send creates the session.
- * With no Harness ready the setup panel takes the sky (MX-AR).
+ * A new agent session (Paper MR-4a–4d; the Desktop App's New session page): over the horizon, the
+ * kicker, "What should happen next?", where it runs, the composer with its Harness · Model and
+ * permission chips, then the Harness cards. Keyboard up, all but the composer collapse (MR-4c).
  */
-import { mobileFont, mobileType } from "@polaris/ui/tokens";
-import { Match } from "effect";
+import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
-import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Chevron, ModelChip, QuietChip } from "../composer/ControlRow.tsx";
-import { ModelSheet } from "../composer/ModelSheet.tsx";
+import { KeyboardAvoidingView, ScrollView, Text, View } from "react-native";
+import { BackButton } from "../diff/chrome.tsx";
+import { PaneSafeArea } from "../duo/PaneSafeArea.tsx";
 import { Horizon } from "../horizon";
-import { type MobileColours, themedStyles, useTheme } from "../theme/index.ts";
-import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
+import { useKeyboard } from "./useKeyboard.ts";
+import { themedStyles } from "../theme/index.ts";
+import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { Composer } from "../thread/Composer.tsx";
-import type { ComposerMode } from "../thread/composer.ts";
-import type { RecentChip, SheetHost } from "./model.ts";
-import { NotReadyPanel } from "./NotReadyPanel.tsx";
+import { StartView } from "./startView.ts";
+import { StartChips } from "./StartChips.tsx";
+import { Blocker } from "./Blocker.tsx";
+import { HarnessChoice } from "./HarnessChoice.tsx";
 import { type NewSession, type NewSessionInput, useNewSession } from "./useNewSession.ts";
-import { useStartSheet } from "./useStartSheet.ts";
+import { CompactTitle, type Where, WhereLine } from "./WhereLine.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
-import { SectionHeader } from "../typography/SectionHeader.tsx";
+import { cardColumns } from "./cards.ts";
 
 export interface NewSessionScreenProps extends NewSessionInput {
   readonly onBack: () => void;
+  /** The field takes focus on open, the keyboard up. */
+  readonly autoFocus?: boolean;
 }
 
-const PROMPT = "What should happen next?";
+const PLACEHOLDER = "Describe the change";
 
-const Header = ({ onBack }: { readonly onBack: () => void }) => {
+const Heading = ({
+  where,
+  onPlace,
+}: {
+  readonly where: Where;
+  readonly onPlace: (() => void) | undefined;
+}) => {
   const styles = useStyles();
 
   return (
-    <View style={styles.header}>
-      <Pressable
-        style={styles.back}
-        onPress={onBack}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Back"
+    <View style={styles.heading}>
+      <Text style={styles.kicker} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        {where.workspace === null ? "New session" : `New session · ${where.workspace.name}`}
+      </Text>
+      <Text
+        style={styles.prompt}
+        accessibilityRole="header"
+        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       >
-        <Text style={styles.backGlyph} allowFontScaling={false}>
-          ‹
-        </Text>
-      </Pressable>
-      <View style={styles.titles}>
-        <Text
-          style={styles.title}
-          accessibilityRole="header"
-          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-        >
-          New session
-        </Text>
-        <Text style={styles.subtitle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          Starts when you send
-        </Text>
-      </View>
+        What should happen next?
+      </Text>
+      <WhereLine where={where} onPress={onPlace} />
     </View>
   );
 };
 
-const dotColour = (host: SheetHost, colours: MobileColours): string =>
-  Match.value(host.state).pipe(
-    Match.when("connected", () => colours.textDefault),
-    Match.whenOr("reconnecting", "needs-attention", () => colours.needsYou),
-    Match.when("offline", () => colours.textFaint),
-    Match.exhaustive
-  );
-
-/** The composer's head: "● mac-studio / polaris ⌄", opening the workspace sheet. */
-const PlaceLine = ({
-  session,
-  onPress,
-}: {
-  readonly session: NewSession;
-  readonly onPress: () => void;
-}) => {
+/** Under the composer: why the start mode or the send isn't what was asked for. */
+const Notes = ({ session }: { readonly session: NewSession }) => {
   const styles = useStyles();
-  const { colours } = useTheme();
-  const { host, workspace } = session;
+  const lines = [session.permission.note].filter((line): line is string => line !== null);
 
-  return (
-    <Pressable
-      style={styles.place}
-      onPress={onPress}
-      hitSlop={6}
-      accessibilityRole="button"
-      accessibilityLabel={
-        host === null || workspace === null
-          ? "Choose a workspace"
-          : `Workspace ${workspace.name} on ${host.hostName}`
-      }
-    >
-      {host === null || workspace === null ? (
-        <Text style={styles.placeHost} maxFontSizeMultiplier={CONTROL_TEXT_SCALE}>
-          {host === null ? "Add a workspace on the Mac first" : "Choose a workspace"}
-        </Text>
-      ) : (
-        <>
-          <View style={[styles.dot, { backgroundColor: dotColour(host, colours) }]} />
-          <Text
-            style={[styles.placeHost, styles.placeHostName]}
-            numberOfLines={1}
-            ellipsizeMode="middle"
-            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-          >
-            {host.hostName}
-          </Text>
-          <Text
-            style={[styles.placeLine, styles.placeWorkspaceName]}
-            numberOfLines={1}
-            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-          >
-            <Text style={styles.placeSlash}>/ </Text>
-            <Text style={styles.placeWorkspace}>{workspace.name}</Text>
-          </Text>
-        </>
-      )}
-      <Chevron colour={colours.textFaint} />
-    </Pressable>
-  );
+  return lines.map((line) => (
+    <Text key={line} style={styles.note} testID="permission-note">
+      {line}
+    </Text>
+  ));
 };
 
-const Recents = ({
-  chips,
-  onPick,
-}: {
-  readonly chips: ReadonlyArray<RecentChip>;
-  readonly onPick: (chip: RecentChip) => void;
-}) => {
-  const styles = useStyles();
-  const { colours } = useTheme();
+const worktreeOf = ({ workspace, worktreeCaption, newWorktree, setNewWorktree }: NewSession) =>
+  workspace === null || worktreeCaption === null
+    ? null
+    : {
+        on: newWorktree,
+        caption: worktreeCaption,
+        enabled: workspace.isGitRepo,
+        onChange: setNewWorktree,
+      };
 
-  return chips.length === 0 ? null : (
-    <View style={styles.recents}>
-      <SectionHeader color={colours.textFaint}>Recent</SectionHeader>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.chips}
-      >
-        {chips.map((chip) => (
-          <Pressable
-            key={`${chip.target.hostId}/${chip.target.workspaceId}`}
-            style={({ pressed }) => [styles.chip, pressed ? styles.pressed : null]}
-            onPress={() => onPick(chip)}
-            accessibilityRole="button"
-            accessibilityLabel={
-              chip.hostName === null ? chip.name : `${chip.name} on ${chip.hostName}`
-            }
-          >
-            <Text
-              style={styles.chipName}
-              numberOfLines={1}
-              maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
-            >
-              {chip.name}
-              {chip.hostName === null ? null : (
-                <Text style={styles.chipHost}> {chip.hostName}</Text>
-              )}
-            </Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </View>
-  );
-};
-
-/** The model chip: the session-to-be's Harness and Model, or why there is none yet. */
-const StartModelControl = ({ session }: { readonly session: NewSession }) => {
-  const sheet = useStartSheet(session.choice, session.permission);
-
-  if (sheet === null)
-    return (
-      <QuietChip
-        label={
-          session.choice.load.kind === "loading" && session.host !== null
-            ? "Checking…"
-            : "No harness"
-        }
-      />
-    );
-
-  return (
-    <>
-      <ModelChip
-        harness={sheet.harness}
-        celestial={null}
-        label={sheet.label}
-        working={false}
-        onPress={() => sheet.setOpen(true)}
-      />
-      <ModelSheet input={sheet} />
-    </>
-  );
-};
-
-/** With every Harness on the Host not ready, the setup panel; null otherwise. */
-const notReadyOf = (session: NewSession) =>
-  session.host !== null && session.choice.load.kind === "loaded" && session.choice.harness === null
-    ? { host: session.host, harnesses: session.choice.load.notReady }
-    : null;
-
-export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) => {
+export const NewSessionScreen = ({ onBack, autoFocus, ...input }: NewSessionScreenProps) => {
   const styles = useStyles();
   const session = useNewSession(input);
   const [placing, setPlacing] = useState(false);
-  const notReady = notReadyOf(session);
+  const [width, setWidth] = useState<number | null>(null);
+  const typing = useKeyboard(true).height > 0;
+  const columns = cardColumns(width);
   const { workspace } = session;
+  const where: Where = { host: session.host, workspace, newWorktree: session.newWorktree };
+  const place = session.busy ? undefined : () => setPlacing(true);
 
-  const mode: ComposerMode =
-    notReady === null ? { kind: "send" } : { kind: "blocked", reason: PROMPT };
+  const editable =
+    !StartView.$is("NotReady")(session.view) && !StartView.$is("CheckFailed")(session.view);
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
-      <KeyboardAvoidingView style={styles.screen} behavior="padding">
-        <Header onBack={onBack} />
-        <View style={styles.sky}>
-          {notReady === null ? (
-            <Horizon />
-          ) : (
-            <ScrollView contentContainerStyle={styles.panel}>
-              <NotReadyPanel
-                hostName={notReady.host.hostName}
-                harnesses={notReady.harnesses}
-                onCheckAgain={session.choice.refresh}
+    <View style={styles.screen}>
+      {typing ? null : <Horizon />}
+      <PaneSafeArea style={styles.fill}>
+        <KeyboardAvoidingView style={styles.fill} behavior="padding">
+          <View style={styles.bar}>
+            <BackButton onPress={onBack} size={44} />
+            {typing ? (
+              <>
+                <CompactTitle where={where} onPress={place} />
+                <View style={styles.barBalance} />
+              </>
+            ) : null}
+          </View>
+          <ScrollView
+            style={styles.fill}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            contentContainerStyle={[styles.scroll, typing ? styles.atFoot : null]}
+          >
+            <View
+              style={styles.column}
+              onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+            >
+              {typing ? null : <Heading where={where} onPlace={place} />}
+              <Composer
+                mode={editable ? { kind: "send" } : { kind: "blocked", reason: PLACEHOLDER }}
+                text={session.draft.text}
+                harness={session.choice.harness ?? "claude"}
+                model={null}
+                workingSince={null}
+                draftStatus={null}
+                error={session.error}
+                control={<StartChips session={session} wide={columns === 2} />}
+                placeholder={PLACEHOLDER}
+                unstarted
+                autoFocus={editable && autoFocus === true}
+                canSend={session.why === null}
+                onChange={session.draft.setText}
+                attach={session.attachments.input}
+                attaching={session.attachments.staging}
+                voice={session.voice}
+                onSend={() => void session.send()}
+                onQueue={() => undefined}
+                onStop={() => undefined}
               />
-            </ScrollView>
-          )}
-        </View>
-        <View style={styles.bottom}>
-          {notReady === null ? (
-            <Recents chips={session.recents} onPick={(chip) => session.pick(chip.target)} />
-          ) : null}
-          {notReady === null && session.permission.note !== null ? (
-            <Text style={styles.permissionNote} testID="permission-note">
-              {session.permission.note}
-            </Text>
-          ) : null}
-          <Composer
-            mode={mode}
-            text={session.draft.text}
-            harness={session.choice.harness ?? "claude"}
-            model={null}
-            workingSince={null}
-            draftStatus={null}
-            error={session.error}
-            head={<PlaceLine session={session} onPress={() => setPlacing(true)} />}
-            control={<StartModelControl session={session} />}
-            placeholder={PROMPT}
-            unstarted
-            autoFocus={notReady === null}
-            canSend={session.why === null && !session.busy}
-            onChange={session.draft.setText}
-            attach={session.attachments.input}
-            attaching={session.attachments.staging}
-            voice={session.voice}
-            onSend={() => void session.send()}
-            onQueue={() => undefined}
-            onStop={() => undefined}
-          />
-        </View>
-      </KeyboardAvoidingView>
+              <Notes session={session} />
+              <Blocker
+                blocker={session.blocker}
+                typing={typing}
+                onCheckAgain={session.choice.refresh}
+                onPlace={() => place?.()}
+              />
+              {typing ? null : <HarnessChoice session={session} columns={columns} />}
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </PaneSafeArea>
       <WorkspaceSheet
         open={placing}
         onClose={() => setPlacing(false)}
         hosts={input.hosts}
         target={session.target}
         onPick={session.pick}
-        worktree={
-          workspace === null || session.worktreeCaption === null
-            ? null
-            : {
-                on: session.newWorktree,
-                caption: session.worktreeCaption,
-                enabled: workspace.isGitRepo,
-                onChange: session.setNewWorktree,
-              }
-        }
+        recents={session.recents}
+        worktree={worktreeOf(session)}
       />
-    </SafeAreaView>
+    </View>
   );
 };
 
 const useStyles = themedStyles((colours) => ({
   screen: { flex: 1, backgroundColor: colours.ground },
-  header: {
+  fill: { flex: 1 },
+  bar: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
     paddingTop: 4,
-    paddingBottom: 12,
-    paddingLeft: 14,
-    paddingRight: 16,
+    paddingBottom: 8,
+    paddingHorizontal: 16,
   },
-  back: { width: 20, height: 36, justifyContent: "center" },
-  backGlyph: { fontSize: 32, lineHeight: 34, color: colours.starlight },
-  titles: { flex: 1, minWidth: 0, gap: 2 },
-  title: { ...mobileType.title, fontWeight: "600", color: colours.textStrong },
-  subtitle: { ...mobileType.index, color: colours.textFaint },
-  sky: { flex: 1, overflow: "hidden" },
-  panel: { padding: 10, paddingTop: 8 },
-  bottom: { gap: 10, paddingHorizontal: 10, paddingTop: 4 },
-  permissionNote: { ...mobileType.footnote, color: colours.textSubtle, marginHorizontal: 6 },
-  recents: { flexDirection: "row", alignItems: "center", gap: 10, marginLeft: 6 },
-  chips: { gap: 8, paddingRight: 10 },
-  chip: {
-    height: 34,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colours.hairline,
-    backgroundColor: colours.panel,
+  // Keeps the compact title centred against the back button.
+  barBalance: { width: 44 },
+  scroll: { flexGrow: 1, paddingHorizontal: 16, paddingBottom: 24 },
+  atFoot: { justifyContent: "flex-end", paddingBottom: 8 },
+  column: { width: "100%", maxWidth: 640, alignSelf: "center", gap: 14 },
+  heading: { gap: 8, paddingTop: 8, paddingBottom: 8 },
+  kicker: { ...mobileType.callout, fontWeight: "500", color: colours.starlightText },
+  prompt: {
+    ...mobileType.largeTitle,
+    fontSize: 28,
+    lineHeight: 34,
+    color: colours.textStrong,
   },
-  pressed: { opacity: 0.7 },
-  chipName: { ...mobileType.subhead, fontWeight: "500", color: colours.textDefault },
-  chipHost: { fontWeight: "400", color: colours.textFaint },
-  place: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: 7,
-    minHeight: 28,
-    paddingHorizontal: 8,
-    paddingTop: 4,
-  },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  placeLine: { flexShrink: 1, fontFamily: mobileFont.mono, fontSize: 12, lineHeight: 16 },
-  placeHost: {
-    fontFamily: mobileFont.mono,
-    fontSize: 12,
-    lineHeight: 16,
-    color: colours.textSubtle,
-  },
-  // The workspace keeps its room; a long host name gives way first, in the middle.
-  placeHostName: { flexShrink: 1, minWidth: 48 },
-  placeWorkspaceName: { flexShrink: 0, maxWidth: "62%" },
-  placeSlash: { color: colours.textFaint },
-  placeWorkspace: { fontWeight: "600", color: colours.textStrong },
+  note: { ...mobileType.footnote, color: colours.textSubtle, marginHorizontal: 12, marginTop: -6 },
 }));

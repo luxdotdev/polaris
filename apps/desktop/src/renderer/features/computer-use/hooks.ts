@@ -12,7 +12,7 @@ import type {
 import { Match } from "effect";
 import { useEffect, useState } from "react";
 import type { PickedApp } from "../../../shared/computerUseContract.ts";
-import { polaris } from "../bridge.ts";
+import { hasClientCapability, polaris } from "../bridge.ts";
 import { call } from "../machines/hooks.tsx";
 import type { Opened } from "./model.ts";
 
@@ -32,7 +32,7 @@ export const useComputerUseFeed = (hostKey: string | null): ComputerUseFeed => {
   useEffect(() => {
     setFeed(EMPTY);
 
-    if (hostKey === null) return;
+    if (hostKey === null || !hasClientCapability("computerUse")) return;
 
     return polaris().subscribe(
       "computerUse.watch",

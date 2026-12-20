@@ -288,6 +288,10 @@ export const ThreadLoadedListResponse = Schema.Struct({
 
 const TurnStatus = Schema.Literals(["completed", "interrupted", "failed", "inProgress"]);
 
+export const isForbidden = Schema.is(
+  Schema.Struct({ httpConnectionFailed: Schema.Struct({ httpStatusCode: Schema.Literal(403) }) })
+);
+
 const TurnError = Schema.Struct({
   message: Schema.String,
   /** A string for the plain kinds (`usageLimitExceeded`), an object for HTTP ones. */

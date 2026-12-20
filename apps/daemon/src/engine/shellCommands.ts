@@ -12,12 +12,13 @@ import {
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { ShellCommandRun } from "../harness/HarnessDriver.ts";
+import { cutRedacted, liveRedaction, shownSoFar } from "../secrets/liveRedaction.ts";
 import { childEnv, repositoryEnv } from "../service/childEnv.ts";
 import type { ServiceError } from "../services.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { terminalEnvironment } from "../terminal/environment.ts";
 import type { EngineRuntime, Progress } from "./runtime.ts";
-import { runShell, SHELL_TIMEOUT_MS, type ShellExit } from "./shellRun.ts";
+import { CAP_NOTE, runShell, SHELL_TIMEOUT_MS, type ShellExit } from "./shellRun.ts";
 
 type Runtime = EngineRuntime["Service"];
 
@@ -51,21 +52,48 @@ const failureOf = (exit: ShellExit): string | null => {
   return exit.ending === "not-started" ? (exit.error ?? "it couldn't start") : null;
 };
 
-/** What the user sees under the command: its output, then why it stopped short. */
-const shownOutput = (exit: ShellExit, failure: string | null) =>
-  failure === null ? exit.output : [exit.output.trimEnd(), `Command ${failure}`].join("\n").trim();
+/**
+ * Output cut at the cap, or by a command stopped short, keeps no part of a live secret the cut
+ * fell inside; the cap's note stays after the cut.
+ */
+const cappedOutput = (output: string, stopped = false) => {
+  const note = CAP_NOTE.exec(output);
 
+  if (note === null) return stopped ? cutRedacted(output) : output;
+
+  return `${cutRedacted(output.slice(0, note.index))}${note[0]}`;
+};
+
+/** What the user sees under the command: its output, then why it stopped short. */
+const shownOutput = (exit: ShellExit, failure: string | null) => {
+  const output = cappedOutput(exit.output, exit.ending !== "exited");
+
+  return failure === null ? output : [output.trimEnd(), `Command ${failure}`].join("\n").trim();
+};
+
+/** The user's item, with live Secret Request values redacted from its text as it is recorded. */
 const commandItem = (
   turnId: TurnId,
-  fields: { command: string; cwd: string; startedAt: string; output: string },
+  {
+    command,
+    cwd,
+    startedAt,
+    output,
+  }: { command: string; cwd: string; startedAt: string; output: string },
   end: { exitCode: number | null; status: "running" | "completed" | "failed" }
-) =>
-  TurnItem.cases.CommandExecution.make({
+) => {
+  const text = liveRedaction()?.text ?? ((value: string) => value);
+
+  return TurnItem.cases.CommandExecution.make({
     id: shellItemId(turnId),
-    ...fields,
+    command: text(command),
+    cwd: text(cwd),
+    startedAt,
+    output: text(output),
     ...end,
     origin: "user",
   });
+};
 
 /** The session's command from now until `endShellJob`; Interrupt and steers reach it from here. */
 export const beginShellJob = (rt: Runtime, sessionId: SessionId, turnId: TurnId): ShellJob => {
@@ -138,7 +166,10 @@ export const runShellJob = (
         onOutput: (output) => {
           if (Date.now() - shownAt < PROGRESS_INTERVAL_MS) return;
           shownAt = Date.now();
-          progress(rt, job, commandItem(job.turnId, { ...fields, output }, running));
+          // A tail that may begin a live secret waits for the next update.
+          const shown = CAP_NOTE.test(output) ? cappedOutput(output) : shownSoFar(output);
+
+          progress(rt, job, commandItem(job.turnId, { ...fields, output: shown }, running));
         },
       })
     );

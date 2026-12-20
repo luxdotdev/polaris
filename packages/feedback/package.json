@@ -1,0 +1,27 @@
+{
+  "name": "@polaris/feedback",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./classification": "./src/classification.ts",
+    "./constants": "./src/constants.ts",
+    "./crashSignature": "./src/crashSignature.ts",
+    "./pow": "./src/pow.ts",
+    "./record": "./src/record.ts",
+    "./schema": "./src/schema.ts",
+    "./sender": "./src/sender.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts --pass-with-no-tests"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@polaris/protocol": "workspace:*",
+    "@polaris/telemetry": "workspace:*",
+    "effect": "4.0.0-rc.118"
+  }
+}

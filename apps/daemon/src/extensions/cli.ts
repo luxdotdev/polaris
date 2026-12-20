@@ -9,6 +9,7 @@ import {
   GRANT_KINDS,
   type GrantKind,
   type Pairing,
+  PAIRING_REFUSED_GRANTS,
   PairingId,
 } from "@polaris/protocol";
 import { Effect, Match, Predicate } from "effect";
@@ -53,6 +54,9 @@ const parsePair = (args: ReadonlyArray<string>): ExtensionCommand | string => {
   const unknown = kinds.find((kind) => !isGrantKind(kind));
 
   if (unknown !== undefined) return `unknown grant "${unknown}"`;
+  const refused = kinds.find((kind) => PAIRING_REFUSED_GRANTS.some((no) => no === kind));
+
+  if (refused !== undefined) return `grant "${refused}" is for agent sessions only`;
 
   return { kind: "pair", name, grant: kinds.filter(isGrantKind) };
 };

@@ -5,6 +5,7 @@
 import type { ApprovalRequest, HarnessKind } from "@polaris/protocol";
 import { CONTEXT_NEARLY_FULL } from "./meta.ts";
 import type { Outgoing } from "./outbox.ts";
+import type { ScheduledTurn } from "./scheduledTurns.ts";
 import type { TodoList } from "./todoList.ts";
 import type { UsageLow } from "./usageLow.ts";
 import { dataWants } from "../../data/approval/model.ts";
@@ -22,6 +23,13 @@ export type Notice =
   /** The to-do list on its own row, only while the Turn waits (an approval, a stop). */
   | { readonly kind: "todo"; readonly list: TodoList }
   | { readonly kind: "queued"; readonly entries: ReadonlyArray<Outgoing> }
+  /** Turns an agent scheduled into this session, soonest first (`scheduledTurns`). */
+  | {
+      readonly kind: "scheduled";
+      readonly entries: ReadonlyArray<ScheduledTurn>;
+      /** "next today at 15:00", read when the strip was drawn. */
+      readonly next: string;
+    }
   | { readonly kind: "context"; readonly share: number }
   | { readonly kind: "usage"; readonly low: UsageLow }
   | { readonly kind: "limited"; readonly resetsAt: string | null }
@@ -48,6 +56,8 @@ export interface NoticeInput {
   /** The agent's todo list while its Turn works (`todoList`). */
   readonly todo: TodoList | null;
   readonly outbox: ReadonlyArray<Outgoing>;
+  /** Turns an agent scheduled into this session, soonest first, and when the first is due. */
+  readonly scheduled?: { readonly entries: ReadonlyArray<ScheduledTurn>; readonly next: string };
   /** The share of the context window in use; null when the window is unknown. */
   readonly contextShare: number | null;
   /** The user closed the nearly-full notice at this share or above it. */
@@ -97,6 +107,9 @@ export const notices = (input: NoticeInput): ReadonlyArray<Notice> => {
       : null,
     input.working || input.todo === null ? null : { kind: "todo" as const, list: input.todo },
     queued.length === 0 ? null : { kind: "queued" as const, entries: queued },
+    input.scheduled === undefined || input.scheduled.entries.length === 0
+      ? null
+      : { kind: "scheduled" as const, ...input.scheduled },
     share === null ? null : { kind: "context" as const, share },
     // The limited row already says the limit is reached, with its reset.
     input.usage == null || input.limited ? null : { kind: "usage" as const, low: input.usage },
@@ -138,7 +151,11 @@ export const approvalNotice = (request: ApprovalRequest) => {
   return {
     /** A Polaris Subagent's name, "A subagent" for a Harness's; null when the Harness asks. */
     asker: approvalAsker(request) ?? (request.subagentId === null ? null : "A subagent"),
-    wants: dataWants(request) ?? WANTS[request.kind],
+    wants:
+      dataWants(request) ??
+      (request.grant?.kind === "schedule"
+        ? "wants to make or change a schedule"
+        : WANTS[request.kind]),
     shown: request.kind === "command" ? request.detail : null,
   };
 };

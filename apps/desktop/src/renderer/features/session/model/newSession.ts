@@ -15,6 +15,7 @@ import type {
 import { Match } from "effect";
 import { Commands, Placement } from "../../../commands.ts";
 import type { ModelChoice } from "../../harness/model/models.ts";
+import { forkCommand } from "./intent.ts";
 
 export type PlacementChoice =
   | { readonly kind: "in-place" }
@@ -100,7 +101,7 @@ export const startCommand = (input: StartInput): Command | null => {
 
   if (input.placement.kind === "new-worktree" && !isBranchName(input.placement.branch)) return null;
 
-  return Commands.StartSession({
+  const start = {
     sessionId: input.sessionId,
     workspaceId: input.workspaceId,
     harness: input.harness,
@@ -111,7 +112,12 @@ export const startCommand = (input: StartInput): Command | null => {
     serviceTier: input.model?.serviceTier ?? null,
     prompt,
     attachments: input.attachments,
-  });
+  };
+
+  // A start without Daybreak encodes as before ADR 0147: no key.
+  return Commands.StartSession(
+    input.model?.daybreak === true ? { ...start, daybreak: true } : start
+  );
 };
 
 /**
@@ -176,7 +182,7 @@ export interface ForkStartInput {
 
 /** "Fork a turn": the Fork, then the prompt (if any) as its first Turn. */
 export const forkStartCommands = (input: ForkStartInput): ReadonlyArray<Command> => {
-  const fork = Commands.ForkSession({
+  const fork = forkCommand({
     sessionId: input.sessionId,
     fromSessionId: input.fromSessionId,
     fromTurnId: input.fromTurnId,
@@ -184,6 +190,7 @@ export const forkStartCommands = (input: ForkStartInput): ReadonlyArray<Command>
     model: input.model?.model ?? null,
     effort: input.model?.effort ?? null,
     serviceTier: input.model?.serviceTier ?? null,
+    daybreak: input.model?.daybreak,
   });
 
   const prompt = input.prompt.trim();

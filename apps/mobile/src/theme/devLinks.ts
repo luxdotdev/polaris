@@ -1,4 +1,4 @@
-/** Development builds only: `polaris://dev/theme/moonlit` and `…/motion/reduced` set Appearance. */
+/** Development builds only: `polaris://dev/theme/light`, `…/theme/moonlit` and `…/motion/reduced` set Appearance. */
 import { useEffect } from "react";
 import { Linking } from "react-native";
 import { type Appearance, devAppearanceLink } from "./appearance.ts";

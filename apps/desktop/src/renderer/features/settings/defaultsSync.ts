@@ -9,6 +9,7 @@ import { createStore } from "zustand/vanilla";
 import type { ConstellationDefaults } from "../../../shared/contract.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
+import { hostPublisher } from "./hostPublisher.ts";
 import { type HostSync, inSync, withUserDefaults } from "./model/constellationDefaults.ts";
 import { useSettings } from "./store.ts";
 
@@ -20,20 +21,36 @@ export const useDefaultsSync = () => useStore(defaultsSync, (s) => s);
 const mark = (hostKey: string, sync: HostSync) =>
   defaultsSync.setState((s) => ({ ...s, [hostKey]: sync }));
 
-/** What was last written per Host and connection, so a re-render doesn't write again. */
-const written = new Map<string, string>();
-
-const syncHost = async (hostKey: string, user: ConstellationDefaults) => {
+const syncHost = async (hostKey: string, user: ConstellationDefaults): Promise<boolean> => {
   mark(hostKey, "saving");
   const current = await polaris().request("constellation.defaults.get", { hostKey });
 
-  if (!current.ok) return mark(hostKey, "failed");
+  if (!current.ok) {
+    mark(hostKey, "failed");
 
-  if (inSync(current.value.settings, user)) return mark(hostKey, "saved");
+    return false;
+  }
+
+  if (inSync(current.value.settings, user)) {
+    mark(hostKey, "saved");
+
+    return true;
+  }
+
   const settings = withUserDefaults(current.value.settings, user);
   const set = await polaris().request("constellation.defaults.set", { hostKey, settings });
 
   mark(hostKey, set.ok ? "saved" : "failed");
+
+  return set.ok;
+};
+
+const publisher = hostPublisher(syncHost);
+
+/** Forgets what was written, so a test starts from no Host. */
+export const resetDefaultsSync = () => {
+  publisher.reset();
+  defaultsSync.setState({}, true);
 };
 
 /** Mounted once in the app; idle unless the user's defaults or the connected Hosts change. */
@@ -45,7 +62,6 @@ export const ConstellationDefaultsPublisher = () => {
 
   useEffect(() => {
     if (!loaded) return;
-    const wanted = JSON.stringify(user);
 
     for (const host of hosts) {
       if (host.status.state !== "connected") continue;
@@ -55,11 +71,7 @@ export const ConstellationDefaultsPublisher = () => {
         continue;
       }
 
-      const key = `${host.key}\u0000${host.status.epoch}`;
-
-      if (written.get(key) === wanted) continue;
-      written.set(key, wanted);
-      void syncHost(host.key, user);
+      publisher.publish(host.key, host.status.epoch, user);
     }
   }, [hosts, user, loaded]);
 

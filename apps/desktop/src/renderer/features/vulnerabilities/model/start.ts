@@ -5,6 +5,7 @@
  */
 import type { AgentSession, HarnessKind, Sweep, WorkspaceId } from "@polaris/protocol";
 import type { ModelChoice } from "../../harness/model/models.ts";
+import { withDaybreak } from "../../harness/model/daybreak.ts";
 import { runnerLabel } from "./copy.ts";
 
 export interface RunnerChoice {
@@ -83,11 +84,14 @@ export const sweepRunner = (input: {
   const fromTemplate =
     template === null
       ? null
-      : {
-          model: template.model,
-          effort: template.effort,
-          serviceTier: template.serviceTier ?? null,
-        };
+      : withDaybreak(
+          {
+            model: template.model,
+            effort: template.effort,
+            serviceTier: template.serviceTier ?? null,
+          },
+          template.daybreak
+        );
 
   return {
     harness,

@@ -8,6 +8,7 @@ import {
   type Turn,
   VULNERABILITY_EVENT_TAGS,
 } from "@polaris/protocol";
+import { eachScheduleEvent } from "../schedules/eventTags.ts";
 
 const hostEvent = () => null;
 
@@ -153,6 +154,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     VulnerabilityReopened: hostEvent,
     VulnerabilityFixed: hostEvent,
     VulnerabilitiesMerged: hostEvent,
+    ...eachScheduleEvent(hostEvent),
   });
 
 /**

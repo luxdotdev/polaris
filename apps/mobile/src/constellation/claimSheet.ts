@@ -6,7 +6,6 @@ import type { CheckReceipt } from "@polaris/protocol";
 import { Match } from "effect";
 import { shortSha } from "./copy.ts";
 import { type Check, type ConstellationSource, type TaskRow, taskRow } from "./model.ts";
-import type { Delivery } from "./outbox.ts";
 
 export interface ClaimCheck extends Check {
   /** A short reported result ("23 pass", "clean"); longer output stays on the Host. */
@@ -18,6 +17,8 @@ export interface ClaimDetail {
   readonly title: string;
   /** 1 for the task's first attempt. */
   readonly attempt: number;
+  /** The attempt the claim is on, so its verdict is found after the claim leaves the user. */
+  readonly attemptId: string;
   readonly summary: string;
   readonly checks: ReadonlyArray<ClaimCheck>;
   readonly head: string;
@@ -67,27 +68,11 @@ export const claimDetail = (
     taskId,
     title: task.title,
     attempt: index + 1,
+    attemptId: attempt.id,
     summary: claim.summary,
     checks: claim.receipts.map(checkOf),
     head: shortSha(claim.head),
     branch: claim.branch,
     row,
   };
-};
-
-/** What the sheet's foot shows: the two verdicts, the reason field, or how the verdict went. */
-export type ClaimStep = "read-only" | "choose" | "reason" | "delivering" | "delivered";
-
-export const claimStep = (
-  detail: Pick<ClaimDetail, "row">,
-  delivery: Delivery | null,
-  askingReason: boolean
-): ClaimStep => {
-  if (delivery?.state === "delivered") return "delivered";
-
-  if (delivery !== null) return "delivering";
-
-  if (detail.row.handed === null) return "read-only";
-
-  return askingReason ? "reason" : "choose";
 };

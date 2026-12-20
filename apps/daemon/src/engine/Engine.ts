@@ -34,7 +34,7 @@ import {
   type TurnPage,
   type Turn,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, type Scope, type Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, type Scope, Stream } from "effect";
 import { CommentOutdating } from "./commentOutdating.ts";
 import type { ServiceError } from "../services.ts";
 import { registerHandoffContributor } from "../service/upgrade.ts";
@@ -58,6 +58,7 @@ import {
 import { SessionGrants } from "./sessionGrants.ts";
 import { AppApprovals } from "./appApprovals.ts";
 import { ComputerUseRequests } from "./computerUseRequests.ts";
+import { leadDismissVerifier, type VerifyLeadDismissCall } from "./leadDismissCall.ts";
 import { SecretRequests } from "./secretRequests.ts";
 import { UserDecisions } from "./userDecisions.ts";
 import { Supervisor } from "./supervisor.ts";
@@ -90,6 +91,8 @@ export class Engine extends Context.Service<
     ) => Effect.Effect<boolean>;
     readonly retireLead: (sessionId: SessionId) => Effect.Effect<void>;
     readonly refreshLimitResumes?: Effect.Effect<void>;
+    /** Each Schedule's Turn as its prompt reaches the Harness, from now on (`scheduleDelivery.ts`). */
+    readonly scheduledDeliveries?: Effect.Effect<Stream.Stream<TurnId>, never, Scope.Scope>;
     readonly recoveredTurns: ReadonlyArray<{
       readonly sessionId: SessionId;
       readonly interruptionId: string;
@@ -99,6 +102,8 @@ export class Engine extends Context.Service<
     readonly detectWorktrees: Worktrees["Service"]["detectExisting"];
     /** An agent's Secret Request on its Turn in flight, until answered or timed out (ADR 0089). */
     readonly requestSecret: SecretRequests["Service"]["request"];
+    /** Verifies `vulnerability_dismiss` came from the Lead's own top-level Turn (ADR 0146, V-358). */
+    readonly verifyLeadDismissCall: VerifyLeadDismissCall;
     /** Saves a Secret Request's value and answers it `Provided`. */
     readonly provideSecret: SecretRequests["Service"]["provide"];
     /** A Navigator's `message_user` decision, in Needs You until the user answers (ADR 0124). */
@@ -281,6 +286,10 @@ const make = Effect.gen(function* () {
 
   return Engine.of({
     refreshLimitResumes: limitResume.refresh,
+    scheduledDeliveries: Effect.map(
+      PubSub.subscribe(runtime.scheduleDeliveries),
+      Stream.fromSubscription
+    ),
     recoveredTurns,
     runCommittedTurn,
     canSteerSession: Effect.fnUntraced(function* (sessionId) {
@@ -340,6 +349,7 @@ const make = Effect.gen(function* () {
     dispatch,
     detectWorktrees: worktrees.detectExisting,
     requestSecret: secrets.request,
+    verifyLeadDismissCall: leadDismissVerifier(runtime),
     provideSecret: secrets.provide,
     askUser: decisions.ask,
     requestAppApproval: apps.request,

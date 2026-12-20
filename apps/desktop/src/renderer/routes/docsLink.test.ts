@@ -1,7 +1,14 @@
 import "../test/dom.testing.ts";
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { AttachmentId, type Command, HostId, HostInfo, WorkspaceId } from "@polaris/protocol";
+import {
+  AttachmentId,
+  type Command,
+  HostId,
+  HostInfo,
+  SessionId,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import type { PolarisApi } from "../../shared/api.ts";
 import { Commands } from "../commands.ts";
@@ -95,23 +102,33 @@ test("a docs link registers home and fills the composer without starting a sessi
   expect(h.messages).toEqual([]);
 });
 
-test.each(["newer-link", "navigation"])("a late home lookup respects %s", async (reason) => {
-  const h = setup();
-  const { promise: home, resolve: complete } = Promise.withResolvers<Ensured>();
+test.each(["newer-link", "navigation", "a shared session"])(
+  "a late home lookup respects %s",
+  async (reason) => {
+    const h = setup();
+    const { promise: home, resolve: complete } = Promise.withResolvers<Ensured>();
 
-  const open = createDocsLinkOpener(h.navigation, () => home, h.message);
-  let current = true;
-  const pending = open("install", h.hostKey, () => current);
+    const open = createDocsLinkOpener(h.navigation, () => home, h.message);
+    let current = true;
+    const pending = open("install", h.hostKey, () => current);
 
-  if (reason === "newer-link") current = false;
-  else h.navigation.actions.openSettings("hosts");
+    if (reason === "newer-link") current = false;
+    else if (reason === "navigation") h.navigation.actions.openSettings("hosts");
+    else {
+      h.app.setState({ sharedHosts: [{ ...hostView("shared:friend"), shared: true }] });
+      h.navigation.actions.selectSession({
+        hostKey: "shared:friend",
+        sessionId: SessionId.make("theirs"),
+      });
+    }
 
-  const before = h.navigation.store.getState();
+    const before = h.navigation.store.getState();
 
-  complete({ ok: true, workspaceId: WorkspaceId.make("home") });
-  await pending;
-  expect(h.navigation.store.getState()).toBe(before);
-});
+    complete({ ok: true, workspaceId: WorkspaceId.make("home") });
+    await pending;
+    expect(h.navigation.store.getState()).toBe(before);
+  }
+);
 
 test("a failed home registration is visible and leaves navigation alone", async () => {
   const h = setup();

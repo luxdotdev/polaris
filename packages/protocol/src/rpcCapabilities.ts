@@ -48,6 +48,8 @@ const computerUse = "computer-use";
 
 const shares = "shares";
 
+const schedules = "schedules";
+
 export const RPC_CAPABILITIES = {
   "session.start": "session.start",
   "settings.list": "settings",
@@ -79,6 +81,7 @@ export const RPC_CAPABILITIES = {
   "usage.watch": "usage",
   "files.listDir": files,
   "files.stat": files,
+  "files.archive": "files.archive",
   "files.read": files,
   "files.searchPaths": "files.search",
   "files.grep": "files.search",
@@ -218,6 +221,14 @@ export const RPC_CAPABILITIES = {
   "remoteAgents.enable": "remote-agents",
   "remoteAgents.disable": "remote-agents",
   "remoteAgents.setGrant": "remote-agents",
+  "webAppAccess.status": "web-app-access",
+  "webAppAccess.prepare": "web-app-access",
+  "webAppAccess.approveRecovery": "web-app-access",
+  "webAppAccess.enable": "web-app-access",
+  "webAppAccess.disable": "web-app-access",
+  "webAppAccess.refreshStatement": "web-app-access",
+  "webAppAccess.watchAnnouncements": "web-app-access",
+  "webAppAccess.acknowledge": "web-app-access",
   "devices.link": devices,
   "devices.awaitLink": devices,
   "devices.cancelLink": devices,
@@ -280,6 +291,7 @@ export const RPC_CAPABILITIES = {
   "vulnerabilities.reopen": "vulnerabilities",
   "vulnerabilities.merge": "vulnerabilities",
   "vulnerabilities.import": "vulnerabilities",
+  "vulnerabilities.books": "vulnerabilities.books",
   "requests.watch": "requests",
   "requests.save": "requests",
   "requests.send": "requests",
@@ -327,6 +339,14 @@ export const RPC_CAPABILITIES = {
   "shares.watchPresence": shares,
   "shares.mute": "shares.contributor",
   "account.refreshStatement": shares,
+  "schedules.create": schedules,
+  "schedules.change": schedules,
+  "schedules.pause": schedules,
+  "schedules.resume": schedules,
+  "schedules.cancel": schedules,
+  "schedules.runNow": schedules,
+  "schedules.list": schedules,
+  "schedules.readTime": schedules,
 } as const satisfies Record<Exclude<DaemonRpcTag, LanguageRpcTag>, RpcRequirement>;
 
 const isLanguageRpc = (tag: DaemonRpcTag): tag is LanguageRpcTag =>

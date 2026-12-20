@@ -28,7 +28,7 @@ const showDenied = (title: string, message: string) =>
 export const gateModel =
   (listing: Listing, title: string, send: (choice: ModelChoice) => void) =>
   (choice: ModelChoice) => {
-    const denied = refusal(listing, choice.model);
+    const denied = refusal(listing, choice.model, choice.daybreak === true);
 
     if (denied === null) send(choice);
     else showDenied(title, denied);
@@ -36,8 +36,8 @@ export const gateModel =
 
 export interface ModelGateView {
   readonly listing: Listing;
-  /** Why the account can't run `model`, or null. */
-  readonly refusal: (model: string | null) => string | null;
+  /** Why the account can't run `model` (with Daybreak when `daybreak`), or null. */
+  readonly refusal: (model: string | null, daybreak?: boolean) => string | null;
 }
 
 export const useModelGate = (hostKey: string, harness: HarnessKind | null): ModelGateView => {
@@ -46,7 +46,7 @@ export const useModelGate = (hostKey: string, harness: HarnessKind | null): Mode
 
   return {
     listing,
-    refusal: (model) => refusal(listing, model),
+    refusal: (model, daybreak = false) => refusal(listing, model, daybreak),
   };
 };
 
@@ -67,6 +67,6 @@ export const useGrantedChoice = (
 
   return {
     ...grantedChoice(harness, choice, listing),
-    waiting: choice !== null && awaitingAccess(listing, choice.model),
+    waiting: choice !== null && awaitingAccess(listing, choice.model, choice.daybreak === true),
   };
 };

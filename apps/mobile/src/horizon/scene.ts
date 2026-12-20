@@ -86,8 +86,9 @@ export interface Hills {
   readonly near: string;
 }
 
-/** Moonlit draws the Desktop App's night scene, Midnight its midnight scene. */
+/** Light draws the Desktop App's dawn scene, Moonlit its night scene, Midnight its midnight scene. */
 export const HILLS: Readonly<Record<ThemeName, Hills>> = {
+  light: { sky: "#FFFAEC", far: "#F1FCE8", near: "#E4FADD" },
   midnight: { sky: "#040508", far: "#0A0B0F", near: "#040406" },
   moonlit: { sky: "#1C2542", far: "#141A2C", near: "#0B0F1E" },
 };

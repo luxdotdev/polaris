@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Exit, Fiber, Predicate } from "effect";
 import type { PullRef } from "../../shared/github.ts";
 import { harness, signIn, until } from "./github.testing.ts";
 import { GitHub, type NewThread } from "./index.ts";
@@ -319,6 +319,117 @@ describe("Viewed", () => {
       ["viewed", "unviewed", "unviewed"],
       ["dismissed", "unviewed", "unviewed"],
     ]);
+  });
+
+  test("a mark acks with the revision every earlier fetch is at or below", async () => {
+    const h = open();
+    let release!: () => void;
+
+    const [early, ack, late] = await asMona(
+      h,
+      GitHub.use((gh) =>
+        Effect.gen(function* () {
+          yield* gh.detail(PR42);
+          h.network.hold = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          const fetching = yield* Effect.forkChild(gh.detail(PR42, true));
+
+          while (h.network.held === 0) yield* Effect.yieldNow;
+          h.network.hold = null;
+
+          const acked = yield* gh.setViewed({
+            pull: PR42,
+            pullId: ID42,
+            path: "src/webhooks/deliver.ts",
+            viewed: true,
+          });
+
+          release();
+          const before = yield* Fiber.join(fetching);
+          const after = yield* gh.detail(PR42, true);
+
+          return [before.revision, acked.revision, after.revision];
+        })
+      )
+    );
+
+    expect(early).toBeLessThanOrEqual(ack);
+    expect(late).toBeGreaterThan(ack);
+  });
+
+  test("marking again after a push dismissed the mark reaches GitHub", async () => {
+    const h = open();
+    const path = "src/webhooks/deliver.ts";
+
+    const views = await asMona(
+      h,
+      GitHub.use((gh) =>
+        Effect.gen(function* () {
+          yield* gh.setViewed({ pull: PR42, pullId: ID42, path, viewed: true });
+          h.fake.push("acme/widgets", 42);
+          const pushed = yield* gh.detail(PR42, true);
+
+          yield* gh.setViewed({ pull: PR42, pullId: ID42, path, viewed: true });
+          const marked = yield* gh.detail(PR42, true);
+
+          return [pushed, marked].map((d) => d.files.find((f) => f.path === path)?.viewed);
+        })
+      )
+    );
+
+    expect(views).toEqual(["dismissed", "viewed"]);
+  });
+
+  test("a click after a push dismissed an earlier mark reaches GitHub while another waits", async () => {
+    const h = open();
+    const path = "src/webhooks/deliver.ts";
+    const marks = () => h.fake.requests.filter((r) => r.name.endsWith("FileAsViewed")).length;
+    const fetch = h.fake.fetch;
+    const probes: Array<PromiseWithResolvers<void>> = [];
+
+    // Each click's routing probe waits until the test lets it through.
+    h.fake.fetch = (url, init) => {
+      if (!Predicate.isString(init?.body) || !init.body.includes("ProbeRepo"))
+        return fetch(url, init);
+
+      const gate = Promise.withResolvers<void>();
+
+      probes.push(gate);
+
+      return gate.promise.then(() => fetch(url, init));
+    };
+
+    const result = await asMona(
+      h,
+      GitHub.use((gh) =>
+        Effect.gen(function* () {
+          const mark = () => gh.setViewed({ pull: PR42, pullId: ID42, path, viewed: true });
+          const one = yield* Effect.forkChild(mark());
+
+          while (probes.length < 1) yield* Effect.yieldNow;
+          const two = yield* Effect.forkChild(mark());
+
+          while (probes.length < 2) yield* Effect.yieldNow;
+          probes[0]?.resolve();
+          yield* Fiber.join(one);
+
+          h.fake.push("acme/widgets", 42);
+          const beforeThird = marks();
+
+          yield* mark();
+          const afterThird = marks();
+
+          probes[1]?.resolve();
+          yield* Fiber.join(two);
+
+          return { beforeThird, afterThird, total: marks() };
+        })
+      )
+    );
+
+    expect(result).toEqual({ beforeThird: 1, afterThird: 2, total: 2 });
+    expect(h.fake.world.viewed.get(`${ID42}:mona:${path}`)).toBe("VIEWED");
   });
 
   test("rapid toggles send only the latest wish", async () => {

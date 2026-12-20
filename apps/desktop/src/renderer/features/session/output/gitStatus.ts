@@ -1,12 +1,14 @@
 /** The rail's git facts for a session's cwd: `git.status`, again on each burst of file changes. */
 import { useEffect, useState } from "react";
 import { useApp, useConnection } from "../../../shell/hooks.ts";
-import { polaris } from "../../bridge.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { workspacePathMissing } from "../workspacePresence.ts";
 
 export type GitFacts =
   | { readonly kind: "loading" }
   | { readonly kind: "none"; readonly message: string }
+  /** This Client may not read git status (the Web App, ENG-1705): no line, not a wrong one. */
+  | { readonly kind: "unavailable" }
   | {
       readonly kind: "ready";
       readonly branch: string | null;
@@ -15,14 +17,17 @@ export type GitFacts =
       readonly behind: number;
     };
 
+const UNAVAILABLE: GitFacts = { kind: "unavailable" };
+
 export const useGitFacts = (hostKey: string, cwd: string | null, tick: number): GitFacts => {
   const [facts, setFacts] = useState<{ key: string; value: GitFacts } | null>(null);
   const key = `${hostKey}\u0000${cwd ?? ""}`;
   const app = useConnection().store;
   const missing = useApp((s) => cwd !== null && workspacePathMissing(s, hostKey, cwd));
+  const allowed = hasClientCapability("localHostRpcs");
 
   useEffect(() => {
-    if (cwd === null || missing || workspacePathMissing(app.getState(), hostKey, cwd))
+    if (!allowed || cwd === null || missing || workspacePathMissing(app.getState(), hostKey, cwd))
       return undefined;
     let live = true;
 
@@ -47,7 +52,9 @@ export const useGitFacts = (hostKey: string, cwd: string | null, tick: number): 
     return () => {
       live = false;
     };
-  }, [app, hostKey, cwd, key, tick, missing]);
+  }, [app, hostKey, cwd, key, tick, missing, allowed]);
+
+  if (!allowed) return UNAVAILABLE;
 
   return facts?.key === key ? facts.value : { kind: "loading" };
 };
@@ -59,7 +66,7 @@ export const useGitFacts = (hostKey: string, cwd: string | null, tick: number): 
 export const branchLine = (git: GitFacts, theirs: boolean): string | null => {
   if (git.kind === "ready") return git.branch ?? "detached HEAD";
 
-  if (theirs) return null;
+  if (theirs || git.kind === "unavailable") return null;
 
   return git.kind === "none" ? "Not a git repository" : "";
 };

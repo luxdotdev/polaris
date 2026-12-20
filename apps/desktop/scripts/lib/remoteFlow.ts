@@ -110,7 +110,7 @@ export const remoteFlow = async ({ step, show, shots }: RemoteFlowInput) => {
     await page.getByTestId("where-host").filter({ hasText: "Fake Studio" }).waitFor();
     await shoot(page, "new-session");
     await page.getByTestId("composer-input").fill(FIRST_TURN);
-    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await page.getByTestId("session-panel").waitFor({ timeout: 15_000 });
     await page.getByTestId("live-item").first().waitFor({ timeout: 20_000 });
     step("a Turn is streaming on the remote Host");

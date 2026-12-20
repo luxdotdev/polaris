@@ -4,6 +4,7 @@
  */
 import { EDIT_SCENES } from "./edits.ts";
 import type { DataScene } from "./scene.ts";
+import { SOURCES_SCENES } from "./sources.ts";
 import { SQL_SCENES } from "./sql.ts";
 import { STRESS_SCENES } from "./stress.ts";
 import { TABLE_SCENES } from "./table.ts";
@@ -13,6 +14,7 @@ const ALL = {
   ...SQL_SCENES,
   ...STRESS_SCENES,
   ...EDIT_SCENES,
+  ...SOURCES_SCENES,
 } satisfies Record<string, DataScene>;
 
 const SCENES: ReadonlyMap<string, DataScene> = new Map(Object.entries(ALL));

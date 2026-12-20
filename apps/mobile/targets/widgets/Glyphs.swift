@@ -1,5 +1,6 @@
 // The widgets' glyphs, from Paper MX-AX: needs you's four-point star (NeedsYouStar in
 // apps/mobile/src/home/ui/glyphs.tsx), a dot in the Harness's hue while working, and done's dot.
+// Each clears 3:1 on panel in every theme: src/widgets/contrast.test.ts measures them.
 import SwiftUI
 
 /// A closed polygon on a square grid of `size` units, drawn at the frame's size.
@@ -39,11 +40,10 @@ struct Glyph: View {
         .frame(width: 12, height: 12)
     case "working", "starting":
       Circle().fill(palette.harness(row.harness).color).frame(width: 8, height: 8)
-        .opacity(row.glyph == "starting" ? 0.5 : 1)
     case "failed":
       Circle().fill(palette.failed.color).frame(width: 6, height: 6)
     default:
-      Circle().fill(palette.textFaint.color).frame(width: 6, height: 6)
+      Circle().fill(palette.textSubtle.color).frame(width: 6, height: 6)
     }
   }
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { HostView } from "../../../../shared/api.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { resetTelemetry } from "./data.ts";
 import {
   DEV_APP,
   DNT,
@@ -18,6 +19,7 @@ import {
   useChoice,
 } from "./fixtures.testing.tsx";
 import { TelemetryPage } from "./TelemetryPage.tsx";
+import { actAs, CLIENTS } from "../../../test/client.testing.ts";
 
 let fake: FakeBridge;
 
@@ -32,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  resetTelemetry();
 });
 
 const STUDIO = host("studio", "Mac Studio");
@@ -150,6 +153,7 @@ test("while hosts are still answering the card says it is checking, not that all
   expect(where).toContain("Sending from 1 of 3 · checking 2");
   expect(where).toContain("Checking Mac Studio, Linux VM…");
   expect(where).not.toContain("Every host sends");
+  expect(card("Last report").textContent).toContain("Checking hosts…");
 });
 
 test("no report on any host shows the empty Last report, without Copy", async () => {
@@ -246,6 +250,53 @@ test("a switch saves every tier as an explicit choice, starting from the channel
   expect(card("What's sent").textContent).toContain("Your choices");
 });
 
+/** The Web App's bridge refuses local-Host RPCs, as `apps/web`'s request router does. */
+const refuseLocalRpcs = () => {
+  for (const method of ["telemetry.installationIds", "telemetry.resetInstallationIds"] as const)
+    fake.refuse(method, { code: "Unsupported", message: `${method} is not available here` });
+};
+
+test.each(CLIENTS)(
+  "the %s keeps each Host's status and last report; only the Desktop App reads and resets IDs",
+  async (client) => {
+    useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+    actAs(client);
+    fakeDaemons(fake, { studio: { ids: ["3f9a"] } });
+
+    if (client === "Web App") refuseLocalRpcs();
+    await mountWith([STUDIO], <TelemetryPage />);
+    const web = client === "Web App";
+
+    expect(fake.sent("telemetry.installationIds").length === 0).toBe(web);
+    expect(nodeFact("studio")).toBe("Mac Studio14:00");
+    expect(card("Where it goes").textContent).toContain(
+      web ? "Sending from 1 of 1 · last report 14:00" : "Sending from 2 of 2 · last report 14:00"
+    );
+    expect(card("Last report").textContent).toContain("Exactly what left Mac Studio");
+    expect(screen.getByTestId("telemetry-report-json").textContent).toContain("orchestrate");
+    const ids = within(card("Installation IDs"));
+    expect(card("Installation IDs").textContent).toContain(
+      web ? "Mac StudioDesktop App only" : "Mac Studio3f9a…3f9a"
+    );
+    expect(ids.queryByRole("button", { name: "Reset IDs" }) === null).toBe(web);
+    expect(fake.sent("telemetry.resetInstallationIds")).toEqual([]);
+  }
+);
+
+test("a host whose last report couldn't be read says so, not that nothing was sent", async () => {
+  useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+  await mount(
+    [STUDIO, host("pi", "Raspberry Pi 4", "offline")],
+    { studio: { refuse: { code: "Timeout", message: "no answer" } } },
+    { status: DEV_APP }
+  );
+
+  const last = card("Last report").textContent;
+  expect(last).toContain("Couldn’t read the last report from Mac Studio, Raspberry Pi 4");
+  expect(last).toContain("No report to show");
+  expect(last).not.toContain("Nothing has left any host yet");
+});
+
 test("Reset IDs confirms in place, cancels with esc, and then replaces each host's IDs", async () => {
   useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
   fake.answerOk("telemetry.resetInstallationIds", {
@@ -274,6 +325,21 @@ test("Reset IDs confirms in place, cancels with esc, and then replaces each host
 
   expect(fake.sent("telemetry.resetInstallationIds")).toEqual([{ hostKey: "studio" }]);
   expect(card("Installation IDs").textContent).toContain("b204…b204");
+});
+
+test("Reset IDs closes its confirm when the last Host it would reset drops", async () => {
+  useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+  const { store } = await mount([STUDIO], { studio: { ids: ["3f9a"] } }, { status: DEV_APP });
+  const ids = () => within(card("Installation IDs"));
+
+  fireEvent.click(ids().getByRole("button", { name: "Reset IDs" }));
+  expect(ids().getByRole("button", { name: "Cancel" })).toBeTruthy();
+  await act(async () => store.setState({ hosts: [host("studio", "Mac Studio", "reconnecting")] }));
+
+  expect(ids().queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(ids().getByRole("button", { name: "Reset IDs" })).toHaveProperty("disabled", true);
+  expect(card("Installation IDs").textContent).not.toContain("New IDs on");
+  expect(fake.sent("telemetry.resetInstallationIds")).toEqual([]);
 });
 
 test("This Mac · app shows the app's own Installation ID, and Reset IDs replaces it with the hosts'", async () => {

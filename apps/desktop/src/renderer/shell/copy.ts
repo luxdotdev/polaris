@@ -106,3 +106,11 @@ export const age = (iso: string, now: number): string => {
 export const homePath = (path: string, home: string | null): string => tildePath(path, home);
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** A Workspace sidebar's footer: "3 sessions · 2 schedules"; worktrees and Schedules only when there are some. */
+export const workspaceFooter = (sessions: number, worktrees: number, schedules: number) =>
+  [
+    plural(sessions, "session"),
+    ...(worktrees === 0 ? [] : [plural(worktrees, "worktree")]),
+    ...(schedules === 0 ? [] : [plural(schedules, "schedule")]),
+  ].join(" · ");

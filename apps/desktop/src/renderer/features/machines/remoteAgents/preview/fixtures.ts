@@ -78,6 +78,7 @@ export const BASE: PhaseInput = {
   view: OFF,
   accounts: accountsOf([ACCOUNT]),
   turningOn: false,
+  readFailure: null,
   failure: null,
 };
 
@@ -92,4 +93,5 @@ export const STATES: ReadonlyArray<readonly [string, Partial<PhaseInput>]> = [
   ["Error", { failure: "Another of your hosts is called studio. Rename this host and try again." }],
   ["Host offline", { online: false, view: ON }],
   ["No user access", { userAccess: false }],
+  ["Couldn't check", { view: null, readFailure: "The host didn't answer" }],
 ];

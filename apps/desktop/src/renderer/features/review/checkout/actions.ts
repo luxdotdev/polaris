@@ -3,6 +3,7 @@
  * in the checkout, and each blocker's fix. Commands go to the Host holding the checkout.
  */
 import type { ReviewCheckout } from "@polaris/protocol";
+import { createMachineStore } from "@polaris/view-state";
 import { Match } from "effect";
 import type { OpenPull } from "../../../../shared/api.ts";
 import type { PullDetailView } from "../../../../shared/github.ts";
@@ -12,17 +13,11 @@ import { send } from "../../session/dispatch.ts";
 import { isTerminalShown, runInTerminal, toggleTerminal } from "../../terminal/index.ts";
 import { openCheckout } from "../data/autoCheckout.ts";
 import type { CheckoutFix } from "./model/chip.ts";
+import { type After, followUpMachine, isFollowUpEffect } from "./model/followUp.ts";
 import type { Place } from "./model/hosts.ts";
-import { pullName, watchKey } from "./model/watch.ts";
+import { pullName, pullOf, watchKey } from "./model/watch.ts";
 import { runningCommand, startRun, stopRun } from "./run.ts";
-import {
-  forgetRemoved,
-  rememberHost,
-  rememberRemoved,
-  repoName,
-  setRemoveAfterDiscard,
-  setRestartAfterUpdate,
-} from "./store.ts";
+import { forgetRemoved, rememberHost, rememberRemoved, repoName } from "./store.ts";
 
 export interface Held {
   readonly hostKey: string;
@@ -39,17 +34,66 @@ const sendUpdate = (held: Held, discardChanges: boolean) =>
     "Couldn’t update the review checkout"
   );
 
+/** What follows each checkout's update (08-7), keyed by `watchKey`, outside any component. */
+const followUps = createMachineStore(followUpMachine);
+
+const perform = (held: Held, emitted: ReadonlyArray<unknown>) => {
+  const pull = pullOf(held.checkout);
+
+  for (const effect of emitted.filter(isFollowUpEffect)) {
+    if (effect.type === "restart") void startRun(held, effect.command);
+    else if (pull !== null) void removeCheckout(held, { ...pull, pullId: null }, "user");
+  }
+};
+
+const seenOf = ({ state, head, blocked, updatedAt }: ReviewCheckout) => ({
+  state,
+  head,
+  during: blocked?.during ?? null,
+  updatedAt,
+});
+
+/** The Host folded the checkout again: an update this window sent may have settled. */
+export const observeCheckout = (held: Held) => {
+  const key = watchKey(held.hostKey, held.checkout);
+
+  perform(held, followUps.step(key, { type: "seen", ...seenOf(held.checkout) }).emitted);
+};
+
+/** Each update's token, so an older update's reply never settles a newer one's follow-up. */
+let updates = 0;
+
+/** Sends the update; what follows it (`after`) waits for the Host's own fold of it. */
+const updateThen = async (held: Held, discardChanges: boolean, after: After | null) => {
+  const key = watchKey(held.hostKey, held.checkout);
+  const token = ++updates;
+
+  if (after !== null) {
+    followUps.send(key, { type: "begin", after, since: seenOf(held.checkout), token });
+  }
+
+  const ok = await sendUpdate(held, discardChanges);
+
+  if (after !== null) perform(held, followUps.step(key, { type: "sent", ok, token }).emitted);
+
+  return ok;
+};
+
 /** A running command is stopped first and started again once the checkout is at the new head. */
 export const updateCheckout = async (held: Held, discardChanges = false) => {
   const running = runningCommand(held);
 
-  if (running !== null) {
-    await stopRun(held);
-    setRestartAfterUpdate(watchKey(held.hostKey, held.checkout), running);
-  }
+  if (running !== null) await stopRun(held);
 
-  return sendUpdate(held, discardChanges);
+  return updateThen(
+    held,
+    discardChanges,
+    running === null ? null : { kind: "restart", command: running }
+  );
 };
+
+/** Test teardown: every pending follow-up is dropped. */
+export const clearCheckoutFlows = () => followUps.clear();
 
 export const startRunIn = (held: Held, command: string) => startRun(held, command);
 
@@ -76,12 +120,10 @@ export const removeCheckout = async (
 
 /** Drops the checkout's edits (an update with `discardChanges`), then removes it once it settles. */
 export const discardAndRemove = async (held: Held) => {
-  const key = watchKey(held.hostKey, held.checkout);
-  setRemoveAfterDiscard(key, true);
+  // Removing stops a run anyway; it isn't started again.
+  if (runningCommand(held) !== null) await stopRun(held);
 
-  const sent = await updateCheckout(held, true);
-
-  if (!sent) setRemoveAfterDiscard(key, false);
+  return updateThen(held, true, { kind: "remove" });
 };
 
 /** Checks the pull request out on `place`, which becomes the repository's last used Host. */

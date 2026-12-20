@@ -12,7 +12,7 @@ import {
 } from "@polaris/ui";
 import type { ComponentProps, ReactElement } from "react";
 import type { HostView } from "../../shared/api.ts";
-import { polaris } from "../features/bridge.ts";
+import { hasClientCapability, polaris } from "../features/bridge.ts";
 import { send } from "../features/session/dispatch.ts";
 import { slots } from "../app/slots.tsx";
 import { isTyping } from "../routes/keyboard.ts";
@@ -26,7 +26,13 @@ import {
   useShellActions,
 } from "./hooks.ts";
 import { copyEntry, menuShortcut, revealInFinderEntry } from "./menu/index.ts";
-import { createVisibility, hideLabel, showLabel, type Visibility } from "./visibility.ts";
+import {
+  createVisibility,
+  hideLabel,
+  mayChangeVisibility,
+  showLabel,
+  type Visibility,
+} from "./visibility.ts";
 
 /** A hover card's trigger around the menu passes its props through to the chip. */
 type Slot = Omit<ComponentProps<typeof ContextMenuTrigger>, "asChild" | "children">;
@@ -106,7 +112,7 @@ export const WorkspaceChipMenu = ({
         commands.run("session.new");
       },
     },
-    {
+    hasClientCapability("editor") && {
       kind: "item",
       label: "Open in Edit",
       ...unavailable,
@@ -116,7 +122,7 @@ export const WorkspaceChipMenu = ({
         commands.run("view.edit");
       },
     },
-    {
+    hasClientCapability("terminal") && {
       kind: "item",
       label: "Open terminal here",
       ...unavailable,
@@ -128,20 +134,22 @@ export const WorkspaceChipMenu = ({
     MENU_SEPARATOR_ENTRY,
     copyEntry("Copy path", workspace.path),
     missing ? null : revealInFinderEntry(hostKey, workspace.path),
-    MENU_SEPARATOR_ENTRY,
-    workspace.hidden
-      ? {
-          kind: "item",
-          label: showLabel(topBar),
-          testId: "workspace-show",
-          onSelect: () => void visibility.show(target),
-        }
-      : {
-          kind: "item",
-          label: hideLabel(topBar),
-          testId: "workspace-hide",
-          onSelect: () => void visibility.hide(target),
-        },
+    mayChangeVisibility() && MENU_SEPARATOR_ENTRY,
+    !mayChangeVisibility()
+      ? null
+      : workspace.hidden
+        ? {
+            kind: "item",
+            label: showLabel(topBar),
+            testId: "workspace-show",
+            onSelect: () => void visibility.show(target),
+          }
+        : {
+            kind: "item",
+            label: hideLabel(topBar),
+            testId: "workspace-hide",
+            onSelect: () => void visibility.hide(target),
+          },
   ];
 
   return (
@@ -174,32 +182,38 @@ export const HostMenu = ({
       needsInput: true,
       onSelect: () => startNewSessionIn(host.key),
     },
-    remote && {
-      kind: "item",
-      label: "Open SSH terminal",
-      onSelect: () => void polaris().request("machines.openSsh", { hostKey: host.key }),
-    },
-    hidden.length > 0 && {
-      kind: "sub",
-      label: `Hidden workspaces (${hidden.length})`,
-      testId: "host-hidden-workspaces",
-      entries: [
-        { kind: "label", text: showLabel(topBar) },
-        ...hidden.map((workspace): MenuEntryInput => ({
-          kind: "item",
-          label: workspace.name,
-          testId: "host-show-workspace",
-          onSelect: () => void visibility.show({ hostKey: host.key, workspaceId: workspace.id }),
-        })),
-      ],
-    },
+    remote &&
+      hasClientCapability("machines") && {
+        kind: "item",
+        label: "Open SSH terminal",
+        onSelect: () => void polaris().request("machines.openSsh", { hostKey: host.key }),
+      },
+    hidden.length > 0 &&
+      mayChangeVisibility() && {
+        kind: "sub",
+        label: `Hidden workspaces (${hidden.length})`,
+        testId: "host-hidden-workspaces",
+        entries: [
+          { kind: "label", text: showLabel(topBar) },
+          ...hidden.map((workspace): MenuEntryInput => ({
+            kind: "item",
+            label: workspace.name,
+            testId: "host-show-workspace",
+            onSelect: () => void visibility.show({ hostKey: host.key, workspaceId: workspace.id }),
+          })),
+        ],
+      },
     MENU_SEPARATOR_ENTRY,
     down && {
       kind: "item",
       label: "Retry now",
       onSelect: () => void polaris().request("host.retryNow", { hostKey: host.key }),
     },
-    { kind: "item", label: "Host details", onSelect: () => openSettings("hosts") },
+    hasClientCapability("machines") && {
+      kind: "item",
+      label: "Host details",
+      onSelect: () => openSettings("hosts"),
+    },
   ];
 
   return (

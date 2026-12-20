@@ -80,6 +80,8 @@ export * from "./diagnostics.ts";
 
 export * from "./linkedDevices.ts";
 
+export * from "./webAppAccess.ts";
+
 export * from "./pairingString.ts";
 
 export * from "./grants.ts";
@@ -113,6 +115,8 @@ export * from "./commitMessage.ts";
 export * from "./gitResults/index.ts";
 
 export * from "./models.ts";
+
+export * from "./daybreak.ts";
 
 export * from "./modelCatalogue.ts";
 
@@ -176,6 +180,10 @@ export * from "./origins.ts";
 
 export * from "./vulnerabilities.ts";
 
+export * from "./vulnerabilityBooks.ts";
+
+export * from "./leadDismissals.ts";
+
 export * from "./sweepAgreement.ts";
 
 export * from "./vulnerabilityToolView.ts";
@@ -197,6 +205,8 @@ export * from "./telemetryRpcs.ts";
 export * from "./commandAnnotations.ts";
 
 export * from "./sessionGrants.ts";
+
+export * from "./schedules.ts";
 
 export * from "./clientSettings.ts";
 

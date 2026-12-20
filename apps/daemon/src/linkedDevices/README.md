@@ -35,7 +35,11 @@ Client power, once its Noise key is linked here (ADR 0083). The relay's contract
   or a new Worktree off the default base. The check names every field, so a new one fails
   typecheck until it is decided; a payload that doesn't decode as a Command is refused.
 - `devices.unlink` marks the device unlinked, sends `peers` without it and ends its session:
-  the Wire's input ends and the connection's finalizers run.
+  the Wire's input ends and the connection's finalizers run. A phone can target only a browser;
+  a browser cannot call it successfully, even on its own id.
+- `devices.unlinkSelf` takes its caller from the connection. For a browser, the Host blocks the
+  key immediately but keeps its relay address until the Wire writes that request's reply and
+  closes the session. A feed arriving during that write cannot withdraw the address.
 
 ## Presence
 
@@ -61,6 +65,57 @@ Push to Linked Devices (`devices.registerPush`, `wake`) is in `../push/README.md
 
 A link is used once and expires after five minutes (`LINK_TTL_MS`). `devices.add` links a
 device another Host already linked, from its relay address and Noise key.
+
+## Web App access (ADR 0148)
+
+`webApp/index.ts` owns one optional binding per Host. With the Relay route on, a Desktop App
+with User access calls `webAppAccess.prepare`, posts the signed registration to the Account
+Server, and passes `webAppAccess.enable` the Account and Host capability. Only the capability
+goes in HostSecrets. On restart or a relay change, the Host re-registers with `PUT`. Each
+retry signs a fresh registration. Replacing the binding, changing relays or disabling access
+cancels the old request and its backoff.
+
+Disable closes every browser locally without waiting for the Account Server. In the same
+SQLite transaction as disabling or switching Accounts, the Host queues the old binding and
+Host ID for removal. `webApp/removals.ts` retries `DELETE` with that binding's own capability
+from HostSecrets, including after a restart. Success, 404 or 401 ends the remote work. Only
+then does the Host discard the capability; failed local cleanup retries separately and cannot
+undo a committed switch. A new capability for the same Account retires only the old secret.
+
+`POST` creates a listing, never replaces one. Before returning a signature, `prepare` finishes
+pending removals or reports that the old listing could not be removed. The Desktop App then
+has nothing new to roll back. Listing retries back off from one second to one minute.
+
+`webApp/issuer.ts` keeps one conditional long-poll for browser addresses and passkeys. The
+addresses only let the relay deliver frames. A browser must prove its Noise key and present a
+signed statement in its init. `webApp/statement.ts` verifies it synchronously against the pinned
+issuer's cached JWKS. A miss refuses the handshake and schedules a bounded refetch. After the
+hybrid handshake succeeds, `webApp/browsers.ts` records the browser and starts a Linked Device
+connection. Only a later statement for that same connection can extend its deadline. The
+connection never gets User access and cannot acknowledge announcements, call `shares.*` or
+register push or Live Activity targets. A pinned issuer's 401 or 404 on the browser poll ends
+all browser sessions, removes their relay peers and stops the feed, verifier and listing PUT.
+`webAppAccess.status` keeps the configured Account with `connected: false` and
+`needsAttention: "binding-gone"` until explicit disable or re-enablement, even across restarts.
+
+`webApp/store.ts` keeps browsers apart from permanent links in the same SQLite file. First
+admission and each passkey change (including all passkeys at binding) enqueue announcements
+for Desktop and Mobile Apps. Only acknowledgement clears a browser arrival. At 128 pending
+arrivals, new admissions wait for an acknowledgement; existing browsers can still renew.
+Sealed arrival pushes are limited to three per rolling minute per issuer and person on this Host,
+including across restarts. Passkey pushes do not spend that allowance.
+
+The device list keeps at most the 16 most recent removals for 14 days, pruned on removal or
+list without a timer. One compact record per restricted key outlives that history. Explicit unlink permanently blocks the
+Noise key on the Host, even across bindings. After 14 days unused, the key can return only
+with a passkey ceremony later than that deadline. Disable alone does not block a key.
+
+With Web App access off there is no polling. Only a pending removal can wake the Host for
+cleanup; without one there is no issuer traffic or timer. While on there is one JWKS refresh
+timer, one long-poll with backoff, one timer for the next idle expiry and one per open statement.
+Suspending the Relay route stops the feed, JWKS refresh and registration, not expiry or cleanup.
+`webApp/model.tear.ts` checks SQLite against the model in `packages/spec/web-app-access.qnt`;
+`webApp.slow.test.ts` exercises real relay handshakes and RPCs with an in-process Account Server.
 
 ## Lifecycle and cost
 

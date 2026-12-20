@@ -27,8 +27,8 @@ import {
 } from "@polaris/ui";
 import { Fragment, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
-import { slots } from "../../../app/slots.tsx";
 import { useApp } from "../../../shell/hooks.ts";
+import { hasClientCapability, polaris } from "../../bridge.ts";
 import { harnessGroups, type RowAction } from "../model/harnesses.ts";
 import {
   AUTO_CHAIN,
@@ -56,6 +56,7 @@ import { sectionInfo } from "../model/sections.ts";
 import type { WorkspaceOption } from "../model/workspaces.ts";
 import { hostColour } from "./AutoArchive.tsx";
 import { useHostProbes } from "./hostProbes.ts";
+import { type SignIn, signInKey, SignInTerminal, useSignIns } from "./signIns.tsx";
 import { ModelChips, ReviewerChoice, useModelName } from "./ReviewerChoice.tsx";
 import { ChecksAgainst, UsageLine, WhenItRuns } from "./ReviewerRuns.tsx";
 import { useReviewers } from "./useReviewers.ts";
@@ -178,17 +179,23 @@ const ChoiceRows = ({
 
 const RowActionButton = ({
   action,
+  pressed,
   onSignIn,
 }: {
   readonly action: RowAction;
+  readonly pressed: boolean;
   readonly onSignIn: () => void;
 }) =>
   action.kind === "sign-in" ? (
-    <SettingsButton onClick={onSignIn}>Sign in in terminal</SettingsButton>
+    hasClientCapability("terminal") ? (
+      <SettingsButton aria-pressed={pressed} onClick={onSignIn}>
+        Sign in in terminal
+      </SettingsButton>
+    ) : null
   ) : (
     <SettingsButton
       variant="ghost"
-      onClick={() => void window.polaris.request("shell.openExternal", { url: action.url })}
+      onClick={() => void polaris().request("shell.openExternal", { url: action.url })}
     >
       Open setup guide
     </SettingsButton>
@@ -203,13 +210,11 @@ const HostLine = ({
   host,
   signingIn,
   onSignIn,
-  onDone,
 }: {
   readonly row: ReviewerHostRow;
   readonly host: HostView | undefined;
   readonly signingIn: boolean;
-  readonly onSignIn: () => void;
-  readonly onDone: () => void;
+  readonly onSignIn: (signIn: SignIn) => void;
 }) => {
   const action = row.row?.ready === true ? null : (row.row?.action ?? null);
 
@@ -226,17 +231,22 @@ const HostLine = ({
             {rowEnd(row)}
           </span>
         ) : (
-          <RowActionButton action={action} onSignIn={onSignIn} />
+          <RowActionButton
+            action={action}
+            pressed={signingIn}
+            onSignIn={() => {
+              if (action.kind === "sign-in" && row.harness !== null)
+                onSignIn({
+                  harness: row.harness,
+                  name: harnessName(row.harness),
+                  hostKey: row.hostKey,
+                  hostLabel: row.hostLabel,
+                  argv: action.argv,
+                });
+            }}
+          />
         )}
       </SettingsHostRow>
-      {signingIn && action?.kind === "sign-in" ? (
-        <slots.HarnessTerminal
-          hostKey={row.hostKey}
-          argv={action.argv}
-          onExit={onDone}
-          onClose={onDone}
-        />
-      ) : null}
     </div>
   );
 };
@@ -397,7 +407,7 @@ const ReviewerCard = ({
   const { hosts, refresh } = useHostProbes();
   const views = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
-  const [signingIn, setSigningIn] = useState<string | null>(null);
+  const [signingIn, change] = useSignIns();
   const [editing, setEditing] = useState(false);
   const modelHost = useModelHost();
   const { choice, differs } = sharedDefault(Object.values(reviewers));
@@ -429,12 +439,10 @@ const ReviewerCard = ({
             key={row.hostKey}
             row={row}
             host={views.find((h) => h.key === row.hostKey)}
-            signingIn={signingIn === row.hostKey}
-            onSignIn={() => setSigningIn(row.hostKey)}
-            onDone={() => {
-              setSigningIn(null);
-              refresh(row.hostKey);
-            }}
+            signingIn={signingIn.some(
+              (s) => s.hostKey === row.hostKey && s.harness === row.harness
+            )}
+            onSignIn={(signIn) => change({ type: "open", signIn })}
           />
         ))}
         {walkthrough.enabled ? (
@@ -446,6 +454,15 @@ const ReviewerCard = ({
           />
         ) : null}
       </SettingsWell>
+      {/* Beside the rows, not in them: a Host leaving the rows for a moment keeps its run. */}
+      {signingIn.map((signIn) => (
+        <SignInTerminal
+          key={signInKey(signIn)}
+          signIn={signIn}
+          refresh={refresh}
+          onClose={() => change({ type: "close", key: signInKey(signIn) })}
+        />
+      ))}
       {editing ? <OverridesWell reviewers={reviewers} save={save} /> : null}
     </SettingsCard>
   );

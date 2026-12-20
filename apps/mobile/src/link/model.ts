@@ -104,7 +104,7 @@ const HEADER_HEIGHT = 52;
 export const scanSheetHeight = (step: LinkStep, titled: boolean): number =>
   HEIGHTS[step.kind] + (titled ? HEADER_HEIGHT : 0);
 
-/** The sheet frame around the body: its top padding, grabber row and gap (`sheet/frame.tsx`). */
+/** The sheet around the body: the room it leaves for the system grabber (`SHEET_TOP`). */
 const FRAME_TOP = 8 + 9 + 10;
 
 /**

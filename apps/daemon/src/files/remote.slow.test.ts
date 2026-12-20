@@ -48,6 +48,21 @@ posixTest(
           const read = yield* readEditorFile(client.connection, path);
           expect(read.text).toBe(text);
 
+          expect(client.capabilities).toContain("files.archive");
+
+          const chunks = yield* client.connection.client["files.archive"]({ path: root }).pipe(
+            Stream.runCollect
+          );
+
+          expect(chunks.length).toBeGreaterThan(1);
+          const zip = Buffer.concat(chunks.map((chunk) => chunk.bytes));
+          expect(chunks.at(-1)).toMatchObject({
+            entriesDone: 1,
+            entriesTotal: 1,
+            bytesDone: zip.length,
+          });
+          expect(zip.includes(Buffer.from(text))).toBe(true);
+
           const watched = yield* client.connection.client["files.watchFile"]({ path }).pipe(
             Stream.take(1),
             Stream.runCollect

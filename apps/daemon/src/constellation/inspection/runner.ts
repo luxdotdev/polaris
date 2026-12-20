@@ -18,6 +18,7 @@ import { Clock, Context, Effect, Layer, Predicate, Scope, Struct } from "effect"
 import { decideSession } from "../../engine/session.ts";
 import { inspectorRefusal } from "../../engine/supervisor.inspector.ts";
 import { driverCapabilities } from "../../harness/registry.ts";
+import { daybreakFinding } from "../daybreak.ts";
 import { selectWorker } from "../../harness/constellation/index.ts";
 import { pickCelestial } from "../../store/celestial.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -152,7 +153,9 @@ const make = Effect.gen(function* () {
     );
 
     // A Harness that can't hold an Inspector to its checkout never gets the session.
-    const refusal = inspectorRefusal(driverCapabilities(candidate.harness), candidate.harness);
+    const refusal =
+      daybreakFinding(candidate) ??
+      inspectorRefusal(driverCapabilities(candidate.harness), candidate.harness);
 
     if (refusal !== null) return refusal.message;
 

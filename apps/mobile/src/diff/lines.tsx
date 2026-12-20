@@ -50,7 +50,10 @@ export const CodeText = memo(function CodeText({
     remove: palette.removedText,
   }[kind];
 
-  const fill = kind === "add" ? palette.addedEmphasis : palette.removedEmphasis;
+  const mark =
+    kind === "add"
+      ? { backgroundColor: palette.addedEmphasis, color: palette.addedEmphasisText }
+      : { backgroundColor: palette.removedEmphasis, color: palette.removedEmphasisText };
 
   return (
     <Text
@@ -61,7 +64,7 @@ export const CodeText = memo(function CodeText({
         ? text
         : segments(text, emphasis).map((part, i) =>
             part.marked ? (
-              <Text key={i} style={{ backgroundColor: fill }}>
+              <Text key={i} style={mark}>
                 {part.text}
               </Text>
             ) : (
@@ -175,7 +178,7 @@ export const mono = {
 const useStyles = themedStyles((colours) => ({
   /** The right padding clears MX-Q's edge tab, which sits over the list's right edge. */
   row: { flexDirection: "row", gap: 6, paddingLeft: 10, paddingRight: 20 },
-  number: { ...mono, color: colours.textFaint },
+  number: { ...mono, color: colours.textSubtle },
   sign: { ...mono, width: DIGIT_WIDTH },
   code: { ...mono, flex: 1, minHeight: 19 },
   split: { flexDirection: "row", gap: 1, backgroundColor: colours.hairline },

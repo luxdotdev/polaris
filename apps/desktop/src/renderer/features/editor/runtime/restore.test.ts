@@ -4,11 +4,16 @@ import { afterEach, expect, test } from "bun:test";
 import { openFile } from "../api.ts";
 import { createFakeFiles } from "../files/fake.ts";
 import { fileKey, memoryKeyValue, readTabs, workspaceKey } from "../model/drafts.ts";
-import { loadTab, startEditor } from "./actions.ts";
-import { resetBuffers, viewOf, whenLoaded } from "./buffers.ts";
+import { loadTab, startEditor, stopEditor } from "./actions.ts";
+import { resetBuffers, configureEditor, viewOf, whenLoaded } from "./buffers.ts";
 import { editorStore } from "./store.ts";
 
-afterEach(resetBuffers);
+// The Editor this test starts would otherwise serve the next test file's EditorPane.
+afterEach(() => {
+  stopEditor();
+  resetBuffers();
+  configureEditor(null);
+});
 
 test("the first queued outside tab persists and loads again after editor startup", async () => {
   const path = "/tmp/report.txt";

@@ -46,6 +46,9 @@ export interface ShellExit {
   readonly error: string | null;
 }
 
+/** The note `cappedText` ends text with when it left characters out. */
+export const CAP_NOTE = /\n… \d+ more characters$/;
+
 /** A stream's text up to `limit` characters, then how much was left out. */
 const cappedText = (limit: number) => {
   let text = "";

@@ -14,11 +14,15 @@ import {
   useDataTabs,
 } from "../model/store.ts";
 import { DATA_AT } from "../preview/scene.ts";
+import { clearCommits } from "./table/edits/commitFlow.ts";
+import { editsStore, stageEdit } from "./table/edits/store.ts";
 import { useCloseTab } from "./useCloseTab.ts";
 
 afterEach(() => {
   cleanup();
   dataTabsStore.setState({ sessions: {}, shown: null });
+  editsStore.setState({ tabs: {}, closing: null });
+  clearCommits();
 });
 
 const Probe = () => {
@@ -68,4 +72,26 @@ test("⌘W closes the open tab, not the window, until no tab is left", () => {
   act(() => void commands.run("tab.close"));
   expect([kinds(), close.mock.calls.length]).toEqual([[], 1]);
   close.mockRestore();
+});
+
+test("⌘W on a tab with staged edits asks first, as the tab strip's close does", () => {
+  act(() => openTable("app", { schema: "public", name: "invoices" }, DATA_AT));
+  const tabId = dataTabsStore.getState().sessions[dataSessionKey(DATA_AT)]?.active ?? "";
+
+  stageEdit(DATA_AT, tabId, { key: [1], column: "status", before: "open", value: "paid" });
+  const commands = mount();
+
+  act(() => void commands.run("tab.close"));
+  expect([kinds(), editsStore.getState().closing]).toEqual([["table"], { at: DATA_AT, tabId }]);
+});
+
+test("⌘W on a tab with nothing staged closes it and drops what it kept", () => {
+  act(() => openTable("app", { schema: "public", name: "invoices" }, DATA_AT));
+  const tabId = dataTabsStore.getState().sessions[dataSessionKey(DATA_AT)]?.active ?? "";
+
+  stageEdit(DATA_AT, tabId, { key: [1], column: "status", before: "open", value: "open" });
+  const commands = mount();
+
+  act(() => void commands.run("tab.close"));
+  expect([kinds(), Object.keys(editsStore.getState().tabs)]).toEqual([[], []]);
 });

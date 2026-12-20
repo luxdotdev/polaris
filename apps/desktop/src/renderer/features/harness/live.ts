@@ -8,12 +8,20 @@ import type { HarnessKind } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { HostView } from "../../../shared/api.ts";
+import type { HostView, IpcError } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
-import { polaris } from "../bridge.ts";
+import { feedRefused, hasClientCapability, polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
-import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
+import {
+  fetchModels,
+  listingKey,
+  listings,
+  modelsStateOf,
+  NOT_ASKED,
+  resetListings,
+} from "./listings.ts";
+import { type AvailabilityCheck, availabilityCheckOf } from "./model/check.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
@@ -30,16 +38,21 @@ interface Held {
   close: () => void;
 }
 
+type FeedEnd = (error: IpcError | null) => void;
+
 const feeds = new Map<string, Held>();
+
+/** Reopens waiting out REOPEN_MS, so a reset can cancel them. */
+const reopening = new Set<ReturnType<typeof setTimeout>>();
 
 /** A held feed that ended (its connection dropped before or after it opened) opens again after this. */
 const REOPEN_MS = 1_000;
 
 /**
  * Keeps a feed open while any view holds it; the last release closes it. `open` gets a
- * callback for the feed's end, and a feed that ends while still held is opened again.
+ * callback for the feed's end. A dropped feed reopens, a refused one stays closed.
  */
-const hold = (key: string, open: (ended: () => void) => () => void) => {
+const hold = (key: string, open: (ended: FeedEnd) => () => void) => {
   const existing = feeds.get(key);
 
   if (existing !== undefined) existing.refs++;
@@ -47,12 +60,16 @@ const hold = (key: string, open: (ended: () => void) => () => void) => {
     const held: Held = { refs: 1, close: () => undefined };
 
     const start = () => {
-      held.close = open(() => {
-        if (feeds.get(key) !== held) return;
+      held.close = open((error) => {
+        if (feeds.get(key) !== held || feedRefused(error)) return;
 
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+          reopening.delete(timer);
+
           if (feeds.get(key) === held) start();
         }, REOPEN_MS);
+
+        reopening.add(timer);
       });
     };
 
@@ -76,7 +93,7 @@ const setReport = (hostKey: string, report: AvailabilityReport) =>
  * The watch, plus a plain ask: a watch whose first attempt was interrupted before its first
  * report can hang on some connections (see FX-settings report), and the ask always answers.
  */
-const openAvailability = (hostKey: string) => (ended: () => void) => {
+const openAvailability = (hostKey: string) => (ended: FeedEnd) => {
   let open = true;
 
   void polaris()
@@ -84,6 +101,11 @@ const openAvailability = (hostKey: string) => (ended: () => void) => {
     .then((result) => {
       if (open && result.ok) setReport(hostKey, result.value);
     });
+
+  if (!hasClientCapability("localHostRpcs"))
+    return () => {
+      open = false;
+    };
 
   const close = polaris().subscribe(
     "harness.availability",
@@ -97,7 +119,7 @@ const openAvailability = (hostKey: string) => (ended: () => void) => {
   };
 };
 
-const openLimits = (hostKey: string) => (ended: () => void) =>
+const openLimits = (hostKey: string) => (ended: FeedEnd) =>
   polaris().subscribe(
     "plan-limits",
     { hostKey },
@@ -129,18 +151,24 @@ const useHostView = (hostKey: string): HostView | undefined =>
 const has = (host: HostView | undefined, capability: string) =>
   host?.status.capabilities.some((c) => c === capability) ?? false;
 
-/** Probes the Host's Harnesses again (after a sign-in, or on request). */
-export const refreshAvailability = async (hostKey: string) => {
+/** Probes the Host's Harnesses again (after a sign-in, or on request); why it failed, or null. */
+export const refreshAvailability = async (hostKey: string): Promise<string | null> => {
   const result = await polaris().request("harness.availability", { hostKey, refresh: true });
 
-  if (result.ok) setReport(hostKey, result.value);
+  if (!result.ok) return result.error.message;
+  setReport(hostKey, result.value);
+
+  return null;
 };
 
 export interface Availability {
   readonly options: ReadonlyArray<HarnessOption>;
   /** Still waiting for the Host's first report. */
   readonly loading: boolean;
-  readonly refresh: () => void;
+  /** Whether the report is in, still out, or can't come (not connected, an older Daemon). */
+  readonly check: AvailabilityCheck;
+  /** Asks again; resolves to why it failed, or null. */
+  readonly refresh: () => Promise<string | null>;
 }
 
 /** A Host's Harnesses, live; without the capability, its drivers (status unknown). */
@@ -157,7 +185,8 @@ export const useAvailability = (hostKey: string): Availability => {
   return {
     options: harnessOptions(canWatch ? (report ?? null) : null, host?.status.capabilities ?? []),
     loading: canWatch && report === undefined,
-    refresh: () => void refreshAvailability(hostKey),
+    check: availabilityCheckOf({ canWatch, reported: report !== undefined }),
+    refresh: () => refreshAvailability(hostKey),
   };
 };
 
@@ -203,7 +232,11 @@ const NO_LIMITS: ReadonlyArray<LimitData> = [];
 /** A Host's Plan Limits, live (capability `usage`); empty where the Daemon has none. */
 export const usePlanLimits = (hostKey: string): ReadonlyArray<LimitData> => {
   const host = useHostView(hostKey);
-  const canWatch = host?.status.state === "connected" && has(host, "usage");
+
+  const canWatch =
+    hasClientCapability("localHostRpcs") &&
+    host?.status.state === "connected" &&
+    has(host, "usage");
 
   useEffect(() => {
     return canWatch ? hold(`limits:${hostKey}`, openLimits(hostKey)) : undefined;
@@ -256,15 +289,30 @@ export const useHarnessModels = (
   enabled: boolean | "cached" = true
 ) => {
   const key = listingKey(hostKey, harness);
-  const value = useStore(listings, (s) => s[key]);
+  const entry = useStore(listings, (s) => s[key]);
 
   useEffect(() => {
     if (enabled === true) void fetchModels(hostKey, harness, false);
   }, [enabled, hostKey, harness]);
 
+  const asked = enabled === true || entry !== undefined;
+
   return {
-    ...(enabled && value !== undefined ? value : NO_MODELS),
+    ...(enabled === false || !asked ? NOT_ASKED : modelsStateOf(entry)),
+    /** The listing as the picker's Models list reads it (`model/listing.ts`). */
+    entry: enabled === false ? undefined : entry,
     load: () => void fetchModels(hostKey, harness, false),
     refresh: () => void fetchModels(hostKey, harness, true),
   };
+};
+
+/** For tests: closes every held feed, cancels pending reopens and forgets every report. */
+export const resetLive = () => {
+  for (const timer of reopening) clearTimeout(timer);
+  reopening.clear();
+
+  for (const held of feeds.values()) held.close();
+  feeds.clear();
+  live.setState({ reports: {}, limits: {}, codexBarOff: {} });
+  resetListings();
 };

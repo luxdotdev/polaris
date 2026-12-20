@@ -20,10 +20,12 @@ import { resolvePath } from "../../../routes/editor.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { copyWithToast } from "../../../shell/menu/index.ts";
 import { sessionKey } from "../../../store/store.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, hasClientCapability } from "../../bridge.ts";
 import { revealInExplorer } from "../../editor/explorer/index.ts";
 import { type EditorPlace, useEditorPlace, useOpenInEditor } from "../../editor-links/index.ts";
 import { completedItemView, type ItemView } from "../model/items.ts";
+import { saveCopyLabel, startSaveFor, useHostView } from "../../save-copy/index.ts";
+import { onHost } from "./markdown/hostImages.ts";
 import {
   copyableOutput,
   groupOf,
@@ -59,19 +61,37 @@ const commandOf = (group: TurnGroup | undefined, id: string) => {
 
 interface FileActions {
   readonly place: EditorPlace | null;
+  /** The session's Host, for Save a copy when it's remote. */
+  readonly host: ReturnType<typeof useHostView>;
   readonly openInEditor: ReturnType<typeof useOpenInEditor>;
   readonly revealInTree: (path: string) => void;
   readonly onOpenDiff: () => void;
 }
+
+/** "Save a copy to this Mac…" beside Open in Editor, for a file on a remote Host (ENG-1671). */
+const saveCopyItem = (host: ReturnType<typeof useHostView>, path: string): MenuEntryInput => {
+  const start = startSaveFor(host, path, "file");
+
+  return (
+    start !== null && {
+      kind: "item",
+      label: saveCopyLabel(),
+      needsInput: true,
+      onSelect: start,
+      testId: "menu-save-copy",
+    }
+  );
+};
 
 const fileEntries = (subject: Subject, files: FileActions): ReadonlyArray<MenuEntryInput> => {
   const { path } = subject;
   const { place } = files;
 
   if (path === null || place === null) return [];
+  const editor = hasClientCapability("editor");
 
   return [
-    {
+    editor && {
       kind: "item",
       label: "Open in Editor",
       onSelect: () =>
@@ -84,13 +104,19 @@ const fileEntries = (subject: Subject, files: FileActions): ReadonlyArray<MenuEn
         }),
     },
     subject.diff && { kind: "item", label: "Open diff", onSelect: files.onOpenDiff },
+    // The Host's own path rules: a Windows drive path or `~/` is already whole.
+    saveCopyItem(files.host, onHost(place.root, path, place.windows === true) ?? path),
     MENU_SEPARATOR_ENTRY,
     {
       kind: "item",
       label: "Copy path",
       onSelect: () => copyWithToast(resolvePath(path, place.root), "path"),
     },
-    { kind: "item", label: "Reveal in file tree", onSelect: () => files.revealInTree(path) },
+    editor && {
+      kind: "item",
+      label: "Reveal in file tree",
+      onSelect: () => files.revealInTree(path),
+    },
     MENU_SEPARATOR_ENTRY,
   ];
 };
@@ -156,6 +182,7 @@ export const TurnMenu = ({
   const write = useCopyWrite();
   const place = useEditorPlace();
   const openInEditor = useOpenInEditor();
+  const host = useHostView(place?.hostKey ?? hostKey);
   const revealInTree = useRevealInTree(place);
   const [selected, setSelected] = useState("");
   const [subject, setSubject] = useState<Subject>(NOTHING);
@@ -174,7 +201,7 @@ export const TurnMenu = ({
 
     return [
       ...linkEntries(at, write),
-      ...fileEntries(at, { place, openInEditor, revealInTree, onOpenDiff }),
+      ...fileEntries(at, { place, host, openInEditor, revealInTree, onOpenDiff }),
       command !== null && copy(write, "Copy command", command.command, "command"),
       command !== null &&
         command.output !== "" &&
