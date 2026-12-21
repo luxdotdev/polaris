@@ -47,13 +47,18 @@ const measure = `(() => {
       range.selectNodeContents(node);
       const b = range.getBoundingClientRect();
       const box = { left: b.left, right: b.right, top: b.top, bottom: b.bottom, text: node.data };
+      let cutBy = null;
       for (let e = node.parentElement; e !== null && e !== row; e = e.parentElement) {
         if (getComputedStyle(e).overflowX === "visible") continue;
         const c = e.getBoundingClientRect();
+        if (c.right < box.right - 1) cutBy = e;
         box.left = Math.max(box.left, c.left);
         box.right = Math.min(box.right, c.right);
       }
       if (box.right - box.left > 0.5 && b.height > 0) seen.push(box);
+      if (b.height > 0 && box.left > b.left + 1) faults.push(name + ": '" + node.data + "' loses its start");
+      if (b.height > 0 && box.right > box.left && cutBy !== null && getComputedStyle(cutBy).textOverflow !== "ellipsis")
+        faults.push(name + ": '" + node.data + "' is cut without an ellipsis");
     }
     for (const [n, a] of seen.entries()) {
       if (a.right > right + 0.5) faults.push(name + ": '" + a.text + "' runs past the panel");

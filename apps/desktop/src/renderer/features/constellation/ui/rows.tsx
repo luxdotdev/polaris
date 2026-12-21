@@ -79,7 +79,7 @@ const LivenessLine = ({ line }: { readonly line: Liveness }) => (
       <span className="text-text-subtle shrink-0">{line.queued} queued</span>
     )}
     {line.quiet === null ? null : <span className="text-text-subtle shrink-0">{line.quiet}</span>}
-    {line.away === null ? null : <span className="text-text-faint">{line.away}</span>}
+    {line.away === null ? null : <span className="text-text-faint truncate">{line.away}</span>}
   </Caption>
 );
 
@@ -168,7 +168,11 @@ const LineView = ({ line }: { readonly line: Line }) => {
           <span className={cn("truncate", line.tone === "needs-you" && "text-needs-you-text")}>
             {line.text}
           </span>
-          {line.detail === null ? null : <span className="text-text-faint">{line.detail}</span>}
+          {line.detail === null ? null : (
+            <span className="text-text-faint min-w-0 shrink-[99999] truncate" title={line.detail}>
+              {line.detail}
+            </span>
+          )}
         </Caption>
       );
   }
@@ -444,10 +448,16 @@ const TallyText = ({ tally }: { readonly tally: Tally }) => {
   return (
     <span
       data-testid="group-tally"
-      className="text-body text-text-subtle flex min-w-[7.5rem] shrink items-center justify-end gap-1.5 overflow-hidden whitespace-nowrap @max-[26rem]:min-w-20"
+      className="text-body text-text-subtle flex min-w-[7.5rem] shrink items-center justify-end gap-2.5 whitespace-nowrap @max-[26rem]:min-w-20"
     >
-      {parts.flatMap((p, n) => (n === 0 ? [p] : [<span key={`s${n}`}>·</span>, p]))}
-      {tally.done > 0 ? <span className="text-accepted-text pl-1">{tally.done} done</span> : null}
+      {parts.length > 0 ? (
+        <span className="min-w-0 truncate">
+          {parts.flatMap((p, n) => (n === 0 ? [p] : [<span key={`s${n}`}> · </span>, p]))}
+        </span>
+      ) : null}
+      {tally.done > 0 ? (
+        <span className="text-accepted-text shrink-0">{tally.done} done</span>
+      ) : null}
     </span>
   );
 };
@@ -536,7 +546,7 @@ const ParentView = ({
           max={LANE_MAX.tab}
           className={row.glyph === "needs-you" ? "text-needs-you-text" : "text-text-subtle"}
         />
-        <span className="text-body text-text-strong min-w-24 flex-1 truncate @max-[26rem]:min-w-10">
+        <span className="text-body text-text-strong min-w-24 flex-1 truncate @max-[32rem]:min-w-16 @max-[26rem]:min-w-10">
           {row.task.title}
         </span>
         <TallyText tally={row.tally} />
