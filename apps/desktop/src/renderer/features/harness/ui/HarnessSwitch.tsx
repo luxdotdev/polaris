@@ -13,7 +13,7 @@ import {
   hueVar,
   SegmentedControl,
 } from "@polaris/ui";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "../../../shell/hooks.ts";
 import {
   fitSegments,
@@ -58,13 +58,15 @@ const roomIn = (header: HTMLElement): number => {
   return header.clientWidth - padding - gap - title;
 };
 
+/** As the card opened: a session's update never swaps a segment under the pointer. */
 const useLastUsed = (hostKey: string) => {
   const sessions = useApp((s) => s.hostModels[hostKey]?.sessions);
 
-  return useMemo(
-    () => lastUsedOf(sessions === undefined ? [] : [...sessions.values()].map((s) => s.session)),
-    [sessions]
+  const [lastUsed] = useState(() =>
+    lastUsedOf([...(sessions?.values() ?? [])].map((s) => s.session))
   );
+
+  return lastUsed;
 };
 
 export const HarnessSwitch = ({ hostKey, current, options, onPick, verb }: HarnessSwitchProps) => {

@@ -56,6 +56,8 @@ export {
   useSignIn,
 } from "./ui/Availability.tsx";
 
+export { useHeldDefault } from "./heldDefault.ts";
+
 export { HarnessChip, type HarnessChipProps, NoHarnessChip } from "./ui/HarnessChip.tsx";
 
 export { type HarnessChoice, HarnessChoiceRow } from "./ui/HarnessCards.tsx";
