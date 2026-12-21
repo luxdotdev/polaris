@@ -14,10 +14,13 @@ import { stockElectronBinary } from "../../../../../scripts/lib/electron.ts";
 
 const WIDTHS = [360, 480, 575, 760, 1000];
 
-const SCENES = ["fan-in", "worst-80", "loops"];
+const SCENES = ["fan-in", "worst-80", "loops", "proposal"];
 
 /** The least of a title that still reads, unless the whole title is shorter. */
 const TITLE_MIN = 40;
+
+/** The least room between a row's text and the button after it. */
+const BUTTON_GAP = 4;
 
 const at = process.argv.indexOf("--out");
 
@@ -46,7 +49,7 @@ const measure = `(() => {
       const range = document.createRange();
       range.selectNodeContents(node);
       const b = range.getBoundingClientRect();
-      const box = { left: b.left, right: b.right, top: b.top, bottom: b.bottom, text: node.data };
+      const box = { left: b.left, right: b.right, top: b.top, bottom: b.bottom, text: node.data, node };
       let cutBy = null;
       for (let e = node.parentElement; e !== null && e !== row; e = e.parentElement) {
         if (getComputedStyle(e).overflowX === "visible") continue;
@@ -68,6 +71,20 @@ const measure = `(() => {
         if (x > 1 && y > 4) faults.push(name + ": '" + a.text + "' covers '" + b.text + "' by " + Math.round(x) + "px");
       }
     }
+    for (const button of row.querySelectorAll("button")) {
+      const b = button.getBoundingClientRect();
+      for (const a of seen) {
+        if (button.contains(a.node) || a.bottom <= b.top || a.top >= b.bottom) continue;
+        if (a.left < b.left && a.right > b.left - ${BUTTON_GAP})
+          faults.push(name + ": '" + a.text + "' runs into the '" + button.textContent + "' button");
+      }
+    }
+    const state = row.querySelector('[data-testid="task-state"]');
+    if (state !== null && state.scrollWidth > state.clientWidth && state.nextElementSibling?.clientWidth > 0)
+      faults.push(name + ": '" + state.textContent + "' is cut while its evidence shows");
+    const line = row.querySelector('[data-testid="handover-line"]');
+    if (line !== null && line.scrollHeight > line.closest(".h-tree-row").clientHeight)
+      faults.push(name + ": its line wraps out of the row");
     const lane = row.querySelector('[data-testid="task-title"]');
     const title = lane === null ? null : [...lane.children].find((c) => c.matches(".truncate:not([data-testid])"));
     if (title != null && title.clientWidth < Math.min(${TITLE_MIN}, title.scrollWidth) - 1)

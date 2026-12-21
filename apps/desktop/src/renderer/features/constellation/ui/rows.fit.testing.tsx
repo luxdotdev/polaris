@@ -3,6 +3,7 @@ import "../../../styles.css";
 import { TooltipProvider } from "@polaris/ui";
 import { createRoot } from "react-dom/client";
 import { buildRail, LANE_MAX, laneWidth, NO_FACTS, plainFacts, railStep } from "../model/index.ts";
+import { c1Record } from "../preview/graph.ts";
 import { loopRunningRecord } from "../preview/loops.ts";
 import { worstRecords } from "../preview/worst.ts";
 import { laneStyle } from "./lane.tsx";
@@ -17,6 +18,7 @@ const RECORDS = {
   "fan-in": worstRecords["worst-fan-in"],
   "worst-80": worstRecords["worst-80"],
   loops: loopRunningRecord,
+  proposal: () => c1Record(),
 };
 
 const noop = () => undefined;
