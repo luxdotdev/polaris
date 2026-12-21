@@ -10,6 +10,8 @@ const load = () => import("./Streamed.tsx");
 
 const Streamed = lazy(load);
 
+const Inline = lazy(() => import("./Inline.tsx"));
+
 let preloaded = false;
 
 /** Fetch the Markdown chunk when the renderer is idle; once. */
@@ -26,5 +28,12 @@ const Plain = ({ text }: { readonly text: string }) => (
 export const Markdown = ({ text, live }: { readonly text: string; readonly live: boolean }) => (
   <Suspense fallback={<Plain text={text} />}>
     <Streamed text={text} live={live} />
+  </Suspense>
+);
+
+/** A label's inline Markdown (code, bold, italics), for text inside a button. */
+export const InlineMarkdown = ({ text }: { readonly text: string }) => (
+  <Suspense fallback={text}>
+    <Inline text={text} />
   </Suspense>
 );

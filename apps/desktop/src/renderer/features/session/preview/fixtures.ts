@@ -261,36 +261,6 @@ export const approval = (): SessionModel => {
   });
 };
 
-/** A question with numbered answers. */
-export const question = (): SessionModel => {
-  const s = session("s-question", { title: "Session rows v2", state: "needs-you" });
-  const t = turn(s.id, 1, "Tighten the session rows for Compact density", "working");
-
-  return model({
-    session: s,
-    turns: [
-      view(t, [
-        I.AssistantMessage.make({
-          id: "m1",
-          text: "Compact drops the second line. Before I change the tile size, one question.",
-        }),
-      ]),
-    ],
-    pendingApprovals: [
-      new ApprovalRequest({
-        id: RequestId.make("r-q"),
-        sessionId: s.id,
-        turnId: t.id,
-        kind: "question",
-        title: "Should Compact keep the Harness tile at 20px?",
-        detail: "DESIGN.md sets 20px; the Paper artboard shows 18px.",
-        options: ["Keep 20px, as DESIGN.md says", "Use 18px, as the artboard shows"],
-        openedAt: ago(120),
-      }),
-    ],
-  });
-};
-
 /** Needs You after a Daemon restart: the Turn was interrupted; Continue is offered. */
 export const interrupted = (): SessionModel => {
   const s = session("s-interrupted", {

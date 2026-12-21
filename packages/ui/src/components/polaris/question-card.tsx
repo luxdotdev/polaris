@@ -6,6 +6,7 @@ import { ChevronLeftIcon } from "../../icons/nucleo/ui-more";
 import { cn } from "../../lib/cn";
 import { harnessHue, type Harness } from "../../lib/hue";
 import { Button } from "../ui/button";
+import { NeedsYouStrip } from "./needs-you-strip";
 
 export interface QuestionAnswer {
   readonly label: ReactNode;
@@ -117,7 +118,7 @@ export interface QuestionCardProps extends Omit<HTMLAttributes<HTMLDivElement>, 
 }
 
 /**
- * A Harness's question in the conversation: a needs-you washed header strip, then numbered
+ * A Harness's question in the conversation: a needs-you dithered header strip, then numbered
  * answer rows with the recommended one filled (DESIGN.md, Needs You inbox). Several questions
  * are asked one at a time ("1 of 2", Back); a pick moves on, and the last sends them all.
  * An answer typed in the composer stands in for a pick on the question on screen.
@@ -211,36 +212,41 @@ export function QuestionCard({
     <div
       data-slot="question-card"
       data-view={view.kind}
+      data-dither-hover=""
       className={cn(
         "flex flex-col overflow-clip rounded-card border border-hairline bg-surface-raised",
         className
       )}
       {...props}
     >
-      <div className="pixelated border-needs-you/14 flex h-10 shrink-0 items-center gap-2.5 border-b bg-(image:--wash-needs-you) bg-cover bg-center px-3.5">
-        <PixelHandIcon size={14} className="text-needs-you" />
-        <span className="text-caption text-text-strong font-medium">
-          {harnessHue(harness).name} needs an answer
-        </span>
-        <span className="flex-1" />
-        {questions.length > 1 ? (
-          <span className="text-caption text-text-subtle tabular">
-            {step + 1} of {questions.length}
-          </span>
-        ) : null}
-        {age === undefined ? null : (
-          <span className="text-caption text-text-subtle tabular">{age}</span>
-        )}
-      </div>
+      <NeedsYouStrip
+        icon={<PixelHandIcon size={14} className="text-needs-you shrink-0" />}
+        trailing={
+          <>
+            {questions.length > 1 ? (
+              <span className="text-caption text-text-subtle tabular shrink-0">
+                {step + 1} of {questions.length}
+              </span>
+            ) : null}
+            {age === undefined ? null : (
+              <span className="text-caption text-text-subtle tabular shrink-0">{age}</span>
+            )}
+          </>
+        }
+      >
+        {harnessHue(harness).name} needs an answer
+      </NeedsYouStrip>
       <div className="flex flex-col gap-3 p-3.5">
         <div className="flex flex-col gap-1">
           {isAbsent(current.header) ? null : (
             <p className="text-caption text-text-subtle">{current.header}</p>
           )}
-          <p className="text-heading-sm text-text-strong">{current.question}</p>
+          <div className="text-heading-sm text-text-strong [overflow-wrap:anywhere]">
+            {current.question}
+          </div>
         </div>
         {isAbsent(current.context) ? null : (
-          <p className="text-body text-text-subtle">{current.context}</p>
+          <div className="text-body text-text-subtle">{current.context}</div>
         )}
         <ol className="flex flex-col gap-1.5">
           {current.answers.map((answer, index) => (

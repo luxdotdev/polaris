@@ -4,7 +4,16 @@
  * sent, then the field clears. Ideas and copy after pingdotgg/t3code@da8cc59 (MIT); no code.
  */
 import type { ApprovalRequest } from "@polaris/protocol";
-import { Button, CheckIcon, cn, INPUT_BASE, Kbd, PixelKeyIcon, ShieldIcon } from "@polaris/ui";
+import {
+  Button,
+  CheckIcon,
+  cn,
+  INPUT_BASE,
+  Kbd,
+  NeedsYouStrip,
+  PixelKeyIcon,
+  ShieldIcon,
+} from "@polaris/ui";
 import { type FormEvent, useEffect, useState } from "react";
 import { sensitive } from "../../../../shared/inspectionView.ts";
 import { useNow } from "../../../shell/useNow.ts";
@@ -17,6 +26,7 @@ import {
   secretPlaceholder,
   secretTimeLeft,
 } from "../model/secret.ts";
+import { Markdown } from "./markdown/index.tsx";
 import {
   declineSecret,
   editSecret,
@@ -88,24 +98,25 @@ export const SecretCard = ({ request, who, onProvide, onDecline }: SecretCardPro
   return (
     <form
       data-testid="secret-request"
+      data-dither-hover=""
       onSubmit={submit}
       className="rounded-card border-hairline bg-surface-raised flex flex-col overflow-clip border"
     >
-      <div className="pixelated border-needs-you/14 flex h-10 shrink-0 items-center gap-2.5 border-b bg-(image:--wash-needs-you) bg-cover bg-center px-3.5">
-        <PixelKeyIcon size={14} className="text-needs-you" />
-        <span className="text-caption text-text-strong font-medium">{askingForSecret(who)}</span>
-        <span className="flex-1" />
-        <Countdown expiresAt={request.expiresAt} />
-      </div>
+      <NeedsYouStrip
+        icon={<PixelKeyIcon size={14} className="text-needs-you shrink-0" />}
+        trailing={<Countdown expiresAt={request.expiresAt} />}
+      >
+        {askingForSecret(who)}
+      </NeedsYouStrip>
       <div className="flex flex-col gap-3 p-3.5">
         <div className="flex flex-col gap-1">
           <p className="text-heading-sm text-text-strong [overflow-wrap:anywhere]">
             {request.title}
           </p>
           {request.detail === null || request.detail === "" ? null : (
-            <p className="text-body text-text-subtle [overflow-wrap:anywhere] whitespace-pre-wrap">
-              {request.detail}
-            </p>
+            <div data-md-as="quiet" className="text-body text-text-subtle">
+              <Markdown text={request.detail} live={false} />
+            </div>
           )}
         </div>
         <div className="flex flex-col gap-1.5">

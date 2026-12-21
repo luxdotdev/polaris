@@ -222,3 +222,19 @@
     width: 0.45em;
   }
 }
+
+/* A card's short question reads as its heading, a long one as prose; a secret's reason stays quiet. */
+[data-md-as="heading"] > .polaris-md {
+  color: var(--color-text-strong);
+  font-size: var(--text-heading-sm);
+  font-weight: inherit;
+  line-height: var(--text-heading-sm--line-height);
+}
+
+[data-md-as="prose"] > .polaris-md {
+  font-weight: 400;
+}
+
+[data-md-as="quiet"] > .polaris-md {
+  color: var(--color-text-subtle);
+}

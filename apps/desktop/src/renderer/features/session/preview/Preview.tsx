@@ -46,7 +46,6 @@ import {
   long,
   markdown,
   planning,
-  question,
   steer,
   order,
   steerOutbox,
@@ -63,6 +62,7 @@ import { items as itemsScene } from "./itemsScene.ts";
 import { tools as toolsScene } from "./toolsScene.ts";
 import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
 import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
+import { question, questionMarkdown } from "./questionScene.ts";
 import { secret, secretPair } from "./secretScene.ts";
 import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
@@ -207,6 +207,7 @@ const SCENES = {
   tools: toolsScene,
   approval,
   question,
+  "question-markdown": questionMarkdown,
   secret,
   "secret-pair": secretPair,
   "data-approval": dataApproval,
@@ -251,6 +252,7 @@ const SCENE_NAMES = [
   "tools",
   "approval",
   "question",
+  "question-markdown",
   "secret",
   "secret-pair",
   "data-approval",
