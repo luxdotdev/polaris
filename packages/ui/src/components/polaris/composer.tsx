@@ -164,21 +164,26 @@ export function WorkingStrip({
     >
       <LiveDither harness={harness} active bloom={status ?? "working"} />
       <Dither hue={harness} size={12} moving className="relative" />
-      <span className="text-body relative flex min-w-0 items-baseline font-medium whitespace-nowrap text-(--harness-text)">
+      <span
+        data-slot="working-label"
+        className="text-body relative min-w-0 truncate font-medium text-(--harness-text)"
+      >
         {children ?? `${harnessHue(harness).name} is working`}
       </span>
       <span className="text-caption text-text-subtle tabular relative shrink-0 font-mono whitespace-nowrap">
         {elapsed}
       </span>
-      {detail === undefined || detail === null ? null : (
-        <span
-          className="text-caption text-text-subtle tabular relative min-w-0 truncate"
-          data-testid="working-detail"
-        >
-          · {detail}
-        </span>
-      )}
-      <span className="flex-1" />
+      {/* Only the room the label leaves: an ellipsis first, then, under 4rem, it wraps out of view. */}
+      <span className="text-caption text-text-subtle tabular relative flex h-[1lh] min-w-0 flex-1 flex-wrap overflow-hidden">
+        {detail === undefined || detail === null ? null : (
+          <>
+            <span className="h-full w-px" />
+            <span className="min-w-0 grow basis-16 truncate" data-testid="working-detail">
+              · {detail}
+            </span>
+          </>
+        )}
+      </span>
       {trailing}
       {onStop === undefined ? null : (
         <Button
