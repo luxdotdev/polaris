@@ -16,7 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Clearing, type Harness, Scene } from "@polaris/ui";
 import { Data } from "effect";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { newSessionId, Placement } from "../../../commands.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
 import { useApp, useNav } from "../../../shell/hooks.ts";
@@ -25,15 +25,14 @@ import { useSettings, withSavedModels } from "../../settings/index.ts";
 import { mayDispatch, mayPlace } from "../deviceGrants.ts";
 import { send } from "../dispatch.ts";
 import {
-  defaultHarness,
   HarnessChip,
   NoHarnessChip,
   HarnessChoiceRow,
-  lastUsedOf,
   type ModelChoice,
   SetupNote,
   useAvailability,
   useGrantedChoice,
+  useHeldDefault,
   useSignIn,
 } from "../../harness/index.ts";
 import { canFork, hasCapability, useHost } from "../hooks.ts";
@@ -48,7 +47,15 @@ import {
   toPlacement,
 } from "../model/newSession.ts";
 import { permissionLabel, permissionModesOn, startingMode } from "../model/intent.ts";
-import { patchSessionUi, type SessionUi, uiKey, useSessionUi } from "../state.ts";
+import {
+  keepStart,
+  type KeptStart,
+  patchSessionUi,
+  readSessionUi,
+  type SessionUi,
+  uiKey,
+  useSessionUi,
+} from "../state.ts";
 import { promptFor, useMentionSearch } from "../../composer/index.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
@@ -273,26 +280,53 @@ const withoutDaybreak = (models: Models): Stripped => {
 export interface StartOptions {
   /** What this page starts can carry Daybreak; Schedules can't yet (ENG-1654). */
   readonly daybreak?: boolean;
+  /** The page's `uiKey`: leaving it keeps the Harness and Models with the draft until it is sent. */
+  readonly keep?: string;
 }
+
+/** Keeps `start` under `key` when the page is left; the returned call drops it, once sent. */
+const useKeep = (key: string | undefined, start: KeptStart | null) => {
+  const latest = useRef(start);
+  const sent = useRef(false);
+
+  // The page's own cleanup runs before this, so moving to another key keeps what the old one showed.
+  useEffect(() => {
+    latest.current = start;
+  });
+
+  useEffect(() => {
+    if (key === undefined) return undefined;
+
+    return () => keepStart(key, sent.current ? null : latest.current);
+  }, [key]);
+
+  return () => {
+    sent.current = true;
+  };
+};
 
 /** What a new page starts with: the Harness, its Model and effort, and the permission mode. */
 export const useStartChoices = (
   hostKey: string,
   fork: ForkSourceValue | null = null,
-  { daybreak = true }: StartOptions = {}
+  { daybreak = true, keep }: StartOptions = {}
 ) => {
   const host = useHost(hostKey);
   const hostModel = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
-  const [picked, setPicked] = useState<HarnessChoice | null>(null);
-  const [models, setModels] = useHostScoped<Models>(hostKey, NO_MODELS);
+  const kept = keep === undefined ? null : readSessionUi(keep).start;
+
+  const [picked, setPicked] = useState<HarnessChoice | null>(
+    kept?.picked === true ? { kind: "harness", harness: kept.harness } : null
+  );
+
+  const [models, setModels] = useHostScoped<Models>(hostKey, kept?.models ?? NO_MODELS);
   const { options, check } = useAvailability(hostKey);
   const signIn = useSignIn(hostKey);
   const [permissionPick, setPermissionMode] = useState<PermissionMode | null>(null);
   const defaults = useHostSessionDefaults(hostKey);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const lastUsed = lastUsedOf([...hostModel.sessions.values()].map(({ session }) => session));
-  const fallback = defaultHarness(options, lastUsed);
+  const { harness: fallback, lastUsed } = useHeldDefault(hostKey, options, kept?.harness);
 
   const choice: HarnessChoice | null =
     picked ?? (fallback === null ? null : { kind: "harness", harness: fallback });
@@ -305,6 +339,13 @@ export const useStartChoices = (
   });
 
   const chosen = harnessOfView(view);
+
+  const sent = useKeep(
+    keep,
+    chosen === null || choice?.kind === "fork"
+      ? null
+      : { harness: chosen, picked: picked !== null || Object.keys(models).length > 0, models }
+  );
 
   const forwarded = withSavedModels(models, defaults, {
     daybreak: hasCapability(host, "session.daybreak"),
@@ -360,6 +401,8 @@ export const useStartChoices = (
     pickerOpen,
     setPickerOpen,
     startable: HarnessView.$is("Chosen")(view) && view.startable,
+    /** What the page held went out: the next one starts from the default. */
+    sent,
     /** No Harness chosen (none ready, still checking, no fork source): neutral, never @claude. */
     hue: chosen,
   };
@@ -477,10 +520,10 @@ export const NewSessionPage = ({
   onCancel,
 }: NewSessionPageProps) => {
   const [fork, setFork] = useState<ForkSourceValue | null>(null);
-  const start = useStartChoices(hostKey, fork);
+  const key = uiKey(hostKey, `new:${workspaceId}`);
+  const start = useStartChoices(hostKey, fork, { keep: key });
   const { host, hostModel, choice, chosen } = start;
   const workspace = hostModel.workspaces.get(workspaceId);
-  const key = uiKey(hostKey, `new:${workspaceId}`);
   const ui = useSessionUi(key);
   // Another New session while this page is open focuses the prompt again.
   const asked = useNav((s) => s.newSessionAsks);
@@ -579,7 +622,9 @@ export const NewSessionPage = ({
         attachments: [],
         docsPrefill: null,
         docsNotice: null,
+        start: null,
       }));
+      start.sent();
       setSessionId(newSessionId());
       markStarting(hostKey, sessionId);
       onStarted(sessionId);

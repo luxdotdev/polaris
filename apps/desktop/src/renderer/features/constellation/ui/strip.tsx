@@ -26,13 +26,17 @@ const fillOf = (tone: StripTone, harness: Segment["harness"]) =>
       : hueVar(harness)
     : FILL[tone];
 
-/** A 10×4px segment on a taller hover target; its tooltip names the Task and its state. */
-const StripSegment = ({ segment }: { readonly segment: Segment }) => (
+/** A 10×4px segment on a taller hover target, or with `fill` an equal share of the row (3px at least). */
+const StripSegment = ({ segment, fill }: { readonly segment: Segment; readonly fill: boolean }) => (
   <Tooltip>
     <TooltipTrigger asChild>
-      <span className="flex py-1.5" data-testid="strip-segment" data-task={segment.key}>
+      <span
+        className={cn("flex min-w-[3px] py-1.5", fill ? "flex-1" : "shrink basis-2.5")}
+        data-testid="strip-segment"
+        data-task={segment.key}
+      >
         <span
-          className="h-1 w-2.5 rounded-[1px]"
+          className="h-1 w-full rounded-[1px]"
           style={{ background: fillOf(segment.tone, segment.harness) }}
         />
       </span>
@@ -45,17 +49,28 @@ const StripSegment = ({ segment }: { readonly segment: Segment }) => (
   </Tooltip>
 );
 
-/** One 10×4px segment per Task, or past 40 Tasks one proportional bar. */
-export const ProgressStrip = ({ segments }: { readonly segments: ReadonlyArray<Segment> }) => {
+/** One segment per Task, or past 40 Tasks one proportional bar; `fill` spans its row (the header). */
+export const ProgressStrip = ({
+  segments,
+  fill = false,
+}: {
+  readonly segments: ReadonlyArray<Segment>;
+  readonly fill?: boolean;
+}) => {
   if (segments.length === 0) return null;
 
-  if (segments.length > STRIP_SEGMENTS_MAX) return <StripBar parts={bar(segments)} width={220} />;
+  if (segments.length > STRIP_SEGMENTS_MAX)
+    return <StripBar parts={bar(segments)} width={fill ? "100%" : 220} />;
 
   // Hidden from assistive tech: the rows below carry every Task, its title and state.
   return (
-    <span className="flex shrink-0 items-center gap-[2px]" data-testid="progress-strip" aria-hidden>
+    <span
+      className={cn("flex min-w-0 shrink items-center gap-[2px] overflow-hidden", fill && "flex-1")}
+      data-testid="progress-strip"
+      aria-hidden
+    >
       {segments.map((s) => (
-        <StripSegment key={s.key} segment={s} />
+        <StripSegment key={s.key} segment={s} fill={fill} />
       ))}
     </span>
   );
@@ -67,7 +82,7 @@ export const StripBar = ({
   width,
 }: {
   readonly parts: ReadonlyArray<BarPart>;
-  readonly width: number;
+  readonly width: number | string;
 }) => (
   <span
     className="bg-text-faint/25 flex h-1 shrink-0 overflow-hidden rounded-full"

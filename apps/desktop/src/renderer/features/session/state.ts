@@ -5,11 +5,12 @@
  */
 import type { DraftStatus } from "@polaris/client/continuity";
 import { approvalKey } from "../../../shared/approvalKey.ts";
-import type { AttachmentId } from "@polaris/protocol";
+import type { AttachmentId, HarnessKind } from "@polaris/protocol";
 import type { QuestionProgress } from "@polaris/ui";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { type Folds, noFolds } from "./model/conversation.ts";
+import type { ModelChoice } from "../harness/index.ts";
 import type { Outgoing } from "./model/outbox.ts";
 import type { Recallable } from "./model/recall.ts";
 import { sendFront } from "./output/front/store.ts";
@@ -35,6 +36,14 @@ export interface PickedElement {
   readonly html: string;
 }
 
+/** What a new-session page was left on. */
+export interface KeptStart {
+  readonly harness: HarnessKind;
+  /** The user picked it, or a Model; else it is the default the page showed. */
+  readonly picked: boolean;
+  readonly models: Readonly<Partial<Record<HarnessKind, ModelChoice | null>>>;
+}
+
 export interface SessionUi {
   readonly folds: Folds;
   /** The Turn whose diff Output shows; null shows the whole Agent Session's. */
@@ -55,6 +64,8 @@ export interface SessionUi {
   readonly question: { readonly approvalKey: string; readonly progress: QuestionProgress } | null;
   /** The Turn whose fan-out suggestion the user closed (ENG-1138); null when none. */
   readonly fanOutDismissed: string | null;
+  /** A new-session page's Harness and Models, kept with its draft until it is sent; else null. */
+  readonly start: KeptStart | null;
 }
 
 const EMPTY: SessionUi = {
@@ -70,6 +81,7 @@ const EMPTY: SessionUi = {
   recall: null,
   question: null,
   fanOutDismissed: null,
+  start: null,
 };
 
 type UiState = Readonly<Record<string, SessionUi>>;
@@ -89,6 +101,13 @@ export const patchSessionUi = (key: string, patch: (ui: SessionUi) => Partial<Se
 
     return { ...s, [key]: { ...current, ...patch(current) } };
   });
+
+/** Keeps what the page was left on while it holds something the user put there. */
+export const keepStart = (key: string, start: KeptStart | null) =>
+  patchSessionUi(key, ({ draft, attachments }) => ({
+    start:
+      start !== null && (start.picked || draft !== "" || attachments.length > 0) ? start : null,
+  }));
 
 /** The user opens or folds one Turn; it stays that way whatever arrives after it. */
 export const setTurnOpen = (key: string, turnId: string, open: boolean) =>

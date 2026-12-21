@@ -115,6 +115,35 @@ const recordOf = (tasks: ReadonlyArray<Task>, attempts: ReturnType<typeof mixed>
     412
   );
 
+/** Review Tasks and Gates that fan in on many long ids: their deps fill the title's lane. */
+const FAN = ["HISTAPI", "COLLABAPI", "HISTUI", "COMMENTUI", "SETTINGSUI", "ARCHAGENT", "EDITUI"];
+
+const fanIn: ReadonlyArray<Task> = [
+  ...FAN.map((id, n) => task({ id, title: title(n), group: "Build" })),
+  task({ id: "RVONE", title: title(1), group: "Review", deps: FAN.slice(0, 2) }),
+  task({ id: "RVCOLLAB", title: title(0), group: "Review", deps: FAN }),
+  task({ id: "RVSHORT", title: "Review", group: "Review", deps: FAN }),
+  task({ id: "GCOLLAB", title: "Gate: collaboration", group: "Review", kind: "gate", deps: FAN }),
+  task({
+    id: "VERIFY",
+    title: "Verify the whole branch in the running app",
+    group: "Finish",
+    deps: ["GCOLLAB", ...FAN],
+    final: true,
+  }),
+];
+
+/** HISTAPI is blocked on the rest, so each of them carries "blocks HISTAPI" too. */
+const fanInAttempts = [
+  attempt({
+    taskId: "HISTAPI",
+    state: "blocked",
+    minutes: 12,
+    blocked: { on: FAN.slice(1), reason: "Waiting for the feed's contract to settle" },
+  }),
+  attempt({ taskId: "COLLABAPI", state: "working", minutes: 9 }),
+];
+
 export const worstRecords = {
   "worst-one": () =>
     recordOf(
@@ -124,6 +153,7 @@ export const worstRecords = {
   "worst-80": () => recordOf(all, mixed()),
   "worst-failed": () => recordOf(all, everyLeaf("failed")),
   "worst-accepted": () => recordOf(all, everyLeaf("accepted"), true),
+  "worst-fan-in": () => recordOf(fanIn, fanInAttempts),
   // The Daemon refuses cycles; a graph that still has one must lay out and stay readable.
   "worst-cycle": () =>
     recordOf(

@@ -219,14 +219,18 @@ export const MAX_HARNESS_CARDS = 3;
 
 /**
  * The listed Harnesses that get a card: the most recently used ready ones first, up to three,
- * always including the chosen one.
+ * always including the chosen one, also when a probe can no longer list it.
  */
 export const cardOptions = (
   options: ReadonlyArray<HarnessOption>,
   lastUsed: LastUsed,
   chosen: HarnessKind | null
 ): ReadonlyArray<HarnessOption> => {
-  const ordered = byUse(listedOptions(options), lastUsed);
+  const ordered = byUse(
+    options.filter((o) => o.listed || o.kind === chosen),
+    lastUsed
+  );
+
   const shown = ordered.slice(0, MAX_HARNESS_CARDS);
   const picked = ordered.find((o) => o.kind === chosen);
 
