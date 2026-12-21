@@ -201,7 +201,7 @@ export const KeyHints = ({
   /** The rail has a Loop: `[` and `]` step its Rounds. */
   readonly loops?: boolean;
 }) => (
-  // One line in a narrow panel: fold and tab give way first, nothing wraps.
+  // One line in a narrow panel: fold, preview and tab give way first, nothing wraps.
   <div className="text-caption text-text-subtle border-hairline flex h-9 shrink-0 items-center gap-5 overflow-hidden border-t px-4 whitespace-nowrap *:shrink-0">
     <span>
       <Kbd variant="plain">↑↓</Kbd> move
@@ -209,10 +209,13 @@ export const KeyHints = ({
     <span>
       <Kbd variant="plain">↵</Kbd> {enter}
     </span>
-    <span className="@max-[24rem]:hidden">
+    <span className="@max-[29rem]:hidden">
+      <Kbd variant="plain">space</Kbd> preview
+    </span>
+    <span className="@max-[35rem]:hidden">
       <Kbd variant="plain">← →</Kbd> fold
     </span>
-    <span className="@max-[33rem]:hidden">
+    <span className="@max-[46rem]:hidden">
       <Kbd variant="plain">tab</Kbd> next that needs you
     </span>
     {last.map(([key, label]) => (
@@ -221,7 +224,7 @@ export const KeyHints = ({
       </span>
     ))}
     {loops ? (
-      <span className="@max-[40rem]:hidden">
+      <span className="@max-[57rem]:hidden">
         <Kbd variant="plain">[ ]</Kbd> earlier or later round
       </span>
     ) : null}

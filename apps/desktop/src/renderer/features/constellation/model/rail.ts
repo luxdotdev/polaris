@@ -598,6 +598,10 @@ export interface Rail {
   readonly wells: ReadonlyMap<string, WellPart>;
 }
 
+/** One Task's second line whatever the graph's size: a large rail's rows drop theirs. */
+export const taskLine = (record: ConstellationRecord, facts: Facts, task: TaskData) =>
+  taskRow(task, false, indexBy(record, facts, false)).line;
+
 /** The fold keys that hide a Task: its root's group and every parent above it. */
 export const foldsAbove = (record: ConstellationRecord, taskId: string): ReadonlyArray<string> => {
   const byId = new Map<string, TaskData>(record.constellation.tasks.map((t) => [t.id, t]));

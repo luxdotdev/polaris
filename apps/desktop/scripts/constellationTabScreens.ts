@@ -55,7 +55,17 @@ const ALL = [
   "loop-capped",
   "loop-earlier",
   "loop-lint",
+  "worker-peek",
+  "worker-peek-review",
+  "worker-peek-brief",
 ];
+
+/** The "lead" scene with Space pressed on a Task: a working one, one in review, one not started. */
+const PEEKED = new Map([
+  ["worker-peek", "task:B2"],
+  ["worker-peek-review", "task:B1"],
+  ["worker-peek-brief", "task:C1"],
+]);
 
 const scenes = flag("--scenes")?.split(",") ?? ALL;
 
@@ -196,7 +206,8 @@ try {
 
   for (const scene of scenes) {
     // The open selector is the "several" scene with its menu clicked open.
-    const fixture = scene === "several-menu" ? "several" : scene;
+    const peeked = PEEKED.get(scene);
+    const fixture = scene === "several-menu" ? "several" : peeked === undefined ? scene : "lead";
 
     await page.evaluate(`location.hash = "#constellation/${fixture}"`);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -205,6 +216,16 @@ try {
     if (scene === "several-menu") {
       await page.getByTestId("constellation-picker").click();
       await page.getByTestId("constellation-picker-menu").waitFor();
+    }
+
+    if (peeked !== undefined) {
+      if (scene === "worker-peek-brief")
+        await page.evaluate(
+          `document.querySelector('[data-testid="constellation-rail"]').scrollTo(0, 9999)`
+        );
+      await page.locator(`[data-row-key="${peeked}"]`).hover();
+      await page.keyboard.press("Space");
+      await page.getByTestId("worker-peek").waitFor();
     }
 
     if (scene === "handed-unmerged") {

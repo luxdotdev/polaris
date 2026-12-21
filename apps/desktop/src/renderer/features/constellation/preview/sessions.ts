@@ -256,6 +256,39 @@ export const leadModelSteered = (): SessionModel => {
 
 export const B1_BRIEF_TURN = "t-b1-brief";
 
+/** B2 mid-Turn: what it said, the calls since, and a test run still printing. */
+export const b2Model = (): SessionModel => {
+  const running = command("b2-test", "bun test apps/daemon/src/mcp", null);
+
+  const working = view(turn(worker("B2"), "t-b2", 0, "Polaris brief for B2", "working", 31), [
+    I.AssistantMessage.make({
+      id: "mb2",
+      text: "The catalog's schemas are in place. `plan` and `dispatch` share one validator now, so I'm moving their tests onto it before I touch `claim`.",
+    }),
+    command("b2-lint", "bun run lint", 0),
+    command("b2-types", "bun run typecheck", 0),
+  ]);
+
+  return {
+    // SAFETY: preview sequences only need to be numbers.
+    sequence: 41 as SessionModel["sequence"],
+    synchronized: true,
+    session: workerSessions.find((s) => s.id === worker("B2")) ?? leadSession,
+    pendingApprovals: [],
+    turns: [
+      {
+        ...working,
+        live: new Map([
+          [
+            running.id,
+            { item: running, text: "", output: "✓ catalog.test.ts (18)\n✓ plan.test.ts (31)\n" },
+          ],
+        ]),
+      },
+    ],
+  };
+};
+
 export const b1Model = (): SessionModel => ({
   // SAFETY: preview sequences only need to be numbers.
   sequence: 40 as SessionModel["sequence"],

@@ -42,14 +42,16 @@
     ]
   },
   "read-the-constellation-tab": {
-    "hash": "173fb526a462602c",
+    "hash": "28460e9103fa8265",
     "questions": [
-      "what do the task icons mean",
-      "talk to a worker directly",
-      "worker asks me a question where",
-      "task graph view status glyphs",
-      "how to message the lead again",
-      "where are the workers they're not in sidebar"
+      "what do the little icons next to each job mean",
+      "why is one of my steps showing a raised hand",
+      "difference between hollow dot and crossed circle",
+      "can i give instructions straight to one of the subagents",
+      "switch back to talking with the main agent",
+      "peek at what an agent is running without leaving my chat",
+      "one of the agents asked me something, where do i answer it",
+      "how to tell which jobs are finished, still going or being checked"
     ]
   },
   "review-a-claim-yourself": {

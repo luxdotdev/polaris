@@ -49,6 +49,14 @@ export { updateDraft } from "./state.ts";
 
 export { LiveView, type LiveViewProps } from "./ui/computerUse/LiveView.tsx";
 
+export { type LatestMessage, latestMessage } from "./model/latestMessage.ts";
+
+export { feedWell, type LiveWellView } from "./model/liveWell.ts";
+
+export { LiveWell } from "./ui/liveWell.tsx";
+
+export { Markdown } from "./ui/markdown/index.tsx";
+
 export { currentDesktopRun } from "./model/computerUse/session.ts";
 
 export { controlledRun, type DesktopRun } from "./model/computerUse/index.ts";

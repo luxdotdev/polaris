@@ -51,6 +51,8 @@ export interface LiveWellContext {
   readonly hue: Hue;
   readonly onOpenDiff: () => void;
   readonly onOpenFile?: ((path: string) => void) | undefined;
+  /** Drawn inside a card's own well: no border or fill of its own. */
+  readonly bare?: boolean;
 }
 
 const SLOT = "flex w-4 shrink-0 justify-center";
@@ -421,7 +423,10 @@ export const LiveWell = ({
 
   return (
     <div
-      className="rounded-row border-hairline bg-well flex min-w-0 flex-col border p-1.5"
+      className={cn(
+        "flex min-w-0 flex-col p-1.5",
+        ctx.bare !== true && "rounded-row border-hairline bg-well border"
+      )}
       data-testid="live-well"
     >
       {showHead ? <Head well={well} open={open} onToggle={toggle} /> : null}
