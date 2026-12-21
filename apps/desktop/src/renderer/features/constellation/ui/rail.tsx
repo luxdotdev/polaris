@@ -113,6 +113,11 @@ export const Rail = ({
   );
 };
 
-/** Nested rows indent their content 1.25rem per level below a group's, so the tree reads. */
+/**
+ * Nested rows indent their content 1.25rem per level below a group's, so the tree reads; a deep
+ * chain stops where the panel still has room for a title (at 480px, three levels).
+ */
 export const depthIndent = (depth: number): CSSProperties | undefined =>
-  depth > 1 ? { paddingLeft: `${(depth - 1) * 1.25}rem` } : undefined;
+  depth > 1
+    ? { paddingLeft: `min(${(depth - 1) * 1.25}rem, max(1.25rem, 30cqi - 5rem))` }
+    : undefined;

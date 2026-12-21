@@ -197,7 +197,10 @@ const Reading = ({ reading }: { readonly reading: LoopReadingView | null }) => {
     );
 
   return (
-    <span className="flex min-w-0 items-center gap-1.5" data-testid="loop-reading">
+    <span
+      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
+      data-testid="loop-reading"
+    >
       <span className="text-caption text-text-subtle">open</span>
       {reading.badges.map((b) => (
         <SeverityCount key={b.severity} severity={b.severity} count={b.count} />
@@ -330,7 +333,9 @@ const LeadDismissed = ({ list }: { readonly list: LeadDismissedList }) => (
 
 const Aside = ({ text }: { readonly text: string | null }) =>
   text === null ? null : (
-    <span className="text-caption text-text-subtle shrink-0 truncate">{text}</span>
+    <span className="text-caption text-text-subtle min-w-0 shrink-[99999] truncate" title={text}>
+      {text}
+    </span>
   );
 
 /** The line under the reading: why it stopped, or an earlier Round's span and the way back. */
@@ -420,7 +425,7 @@ export const LoopRowView = ({
             max={LANE_MAX.tab}
             className={row.glyph === "needs-you" ? "text-needs-you-text" : "text-text-subtle"}
           />
-          <span className="text-body text-text-strong flex min-w-24 flex-1 items-center gap-1.5">
+          <span className="text-body text-text-strong flex min-w-24 flex-1 items-center gap-1.5 @max-[26rem]:min-w-10">
             <LoopGlyph className="text-text-subtle" />
             <span className="truncate">{task.title}</span>
           </span>

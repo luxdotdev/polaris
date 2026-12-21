@@ -174,9 +174,13 @@ export const InputDot = ({
 
   return fill === null ? (
     <span
-      className={cn(RING, "size-[7px]", review ? "border-text-default" : "border-text-faint")}
+      className={cn(
+        RING,
+        "size-[7px] shrink-0",
+        review ? "border-text-default" : "border-text-faint"
+      )}
     />
   ) : (
-    <span className="size-[7px] rounded-full" style={{ background: fill }} />
+    <span className="size-[7px] shrink-0 rounded-full" style={{ background: fill }} />
   );
 };

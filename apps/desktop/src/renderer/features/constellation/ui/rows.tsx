@@ -127,7 +127,7 @@ const BlockedLine = ({ line }: { readonly line: Extract<Line, { kind: "blocked" 
     {line.on.length === 0 ? (
       <span className="shrink-0">waiting on the lead</span>
     ) : (
-      <span className="shrink-0">
+      <span className="min-w-0 truncate" title={line.on.map((target) => target.id).join(", ")}>
         blocked by{" "}
         {line.on.map((target, n) => (
           <Fragment key={target.id}>
@@ -139,7 +139,9 @@ const BlockedLine = ({ line }: { readonly line: Extract<Line, { kind: "blocked" 
         ))}
       </span>
     )}
-    {line.reason === null ? null : <span className="text-text-subtle truncate">{line.reason}</span>}
+    {line.reason === null ? null : (
+      <span className="text-text-subtle min-w-0 shrink-[99999] truncate">{line.reason}</span>
+    )}
   </Caption>
 );
 
@@ -189,17 +191,24 @@ export interface RowHandlers extends LoopHandlers {
   readonly menu: (row: TaskRow) => ReactNode;
 }
 
+/** One line inside its lane: the deps give way first, then the title; it never reaches the state. */
 const TaskTitle = ({ row }: { readonly row: TaskRow }) => (
-  <span className="text-body text-text-default flex min-w-0 flex-1 items-center gap-1.5">
+  <span
+    className="text-body text-text-default flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+    data-testid="task-title"
+  >
     {row.inputs === null ? null : (
-      <span className="flex shrink-0 items-center gap-[3px]" aria-hidden>
-        {row.inputs.map((input) => (
-          <InputDot key={input.taskId} glyph={input.glyph} harness={input.harness} />
-        ))}
-        <span className="text-text-faint pl-0.5">→</span>
+      <span className="flex max-w-1/3 shrink-0 items-center gap-[3px]" aria-hidden>
+        {/* Dots past the width wrap below the one line shown, so none is cut in half. */}
+        <span className="flex h-[7px] min-w-0 flex-wrap items-center gap-[3px] overflow-hidden">
+          {row.inputs.map((input) => (
+            <InputDot key={input.taskId} glyph={input.glyph} harness={input.harness} />
+          ))}
+        </span>
+        <span className="text-text-faint shrink-0 pl-0.5">→</span>
       </span>
     )}
-    <span className="truncate">{row.task.title}</span>
+    <span className="min-w-0 truncate">{row.task.title}</span>
     {row.task.final ? (
       <span
         className="border-hairline text-micro text-text-subtle flex h-4 shrink-0 items-center rounded-[4px] border px-1 whitespace-nowrap"
@@ -221,8 +230,10 @@ const TaskTitle = ({ row }: { readonly row: TaskRow }) => (
 const Also = ({ deps }: { readonly deps: TaskRow["also"] }) =>
   deps.length === 0 ? null : (
     <span
-      className="text-caption text-text-faint shrink-0 whitespace-nowrap"
+      className="text-caption text-text-faint min-w-16 shrink-[99999] truncate @max-[32rem]:hidden"
       aria-label={`also after ${deps.map((d) => d.id).join(", ")}`}
+      title={deps.map((d) => d.id).join(", ")}
+      data-testid="task-also"
     >
       {"← "}
       {deps.map((dep, n) => (
@@ -237,7 +248,10 @@ const Also = ({ deps }: { readonly deps: TaskRow["also"] }) =>
 /** "blocks F2": a row whose Task a blocked Attempt waits on. */
 const Blocks = ({ ids }: { readonly ids: ReadonlyArray<string> }) =>
   ids.length === 0 ? null : (
-    <span className="text-caption text-text-subtle shrink-0 whitespace-nowrap">
+    <span
+      className="text-caption text-text-subtle max-w-1/2 shrink-0 truncate"
+      title={ids.join(", ")}
+    >
       blocks <span className="text-code-inline font-mono">{ids.join(", ")}</span>
     </span>
   );
@@ -522,7 +536,7 @@ const ParentView = ({
           max={LANE_MAX.tab}
           className={row.glyph === "needs-you" ? "text-needs-you-text" : "text-text-subtle"}
         />
-        <span className="text-body text-text-strong min-w-24 flex-1 truncate">
+        <span className="text-body text-text-strong min-w-24 flex-1 truncate @max-[26rem]:min-w-10">
           {row.task.title}
         </span>
         <TallyText tally={row.tally} />
@@ -657,10 +671,12 @@ export const RowView = ({
           <button
             type="button"
             onClick={() => on.onToggleGroup(row.group)}
-            className="text-body text-text-subtle flex flex-1 cursor-default items-center gap-1.5 text-left"
+            className="text-body text-text-subtle flex min-w-0 flex-1 cursor-default items-center gap-1.5 text-left"
           >
-            <ChevronRightIcon size={10} />
-            {row.count} waiting · {row.ids}
+            <ChevronRightIcon size={10} className="shrink-0" />
+            <span className="truncate" title={row.ids}>
+              {row.count} waiting · {row.ids}
+            </span>
           </button>
         </div>
       );

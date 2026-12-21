@@ -1,6 +1,6 @@
 /**
- * The tab's header (DESIGN.md, Header): the mark, the name, "led by this session · running",
- * the progress strip, Stats, and the next thing that needs you as a chip (tab jumps to it).
+ * The tab's header (DESIGN.md, Header): the mark, the name, "led by this session · running" and
+ * Stats; the progress strip on its own full-width row; the next thing that needs you as a chip.
  */
 import {
   cn,
@@ -14,7 +14,7 @@ import {
 import type { RefObject } from "react";
 import type { AttentionItem, ConstellationRecord, Filter, Rail, Segment } from "../model/index.ts";
 import { StatsPopover } from "./stats.tsx";
-import { ConstellationPicker, type PickerProps } from "./picker.tsx";
+import { ConstellationPicker, type PickerProps, pickerShows } from "./picker.tsx";
 import { ConstellationMark } from "./glyphs.tsx";
 import { ProgressStrip } from "./strip.tsx";
 
@@ -34,10 +34,20 @@ export interface HeaderProps {
   readonly progress: boolean;
 }
 
+/** The least room the state, Stats and selector keep before the name truncates: 64px, 50px, 80px. */
+const REST_MIN = {
+  stats: { picker: "min-w-56", none: "min-w-32" },
+  none: { picker: "min-w-40", none: "min-w-16" },
+} as const;
+
 export const Header = (props: HeaderProps) => {
   const { record, segments, top, onJump, ledBy } = props;
   const c = record.constellation;
   const empty = !props.progress;
+
+  const restMin =
+    REST_MIN[empty ? "none" : "stats"][pickerShows(props.picker.led, c.id) ? "picker" : "none"];
+
   const state = `${ledBy} · ${c.state}${c.tasks.length >= 100 ? ` · ${c.tasks.length} tasks` : ""}`;
 
   return (
@@ -45,7 +55,7 @@ export const Header = (props: HeaderProps) => {
       className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2"
       data-testid="constellation-header"
     >
-      {/* One row at any width: the state truncates first (never away), then the name; both show in full on hover. */}
+      {/* The title row: the name keeps its width until the rest is at its least; both show in full on hover. */}
       <span
         className="flex min-w-0 basis-full items-center gap-3"
         data-testid="constellation-title"
@@ -57,30 +67,36 @@ export const Header = (props: HeaderProps) => {
           </TooltipTrigger>
           <TooltipContent>{c.name}</TooltipContent>
         </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              className="text-body text-text-subtle min-w-16 shrink-[20] truncate"
-              data-testid="constellation-state"
-            >
-              {state}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>{state}</TooltipContent>
-        </Tooltip>
-        {empty ? null : <ProgressStrip segments={segments} />}
-        <span className="ml-auto flex shrink-0 items-center gap-3">
-          {empty ? null : (
-            <StatsPopover
-              hostKey={props.hostKey}
-              record={record}
-              open={props.statsOpen}
-              onOpenChange={props.onStatsOpen}
-            />
-          )}
-          <ConstellationPicker {...props.picker} shownId={c.id} />
+        <span className={cn("flex flex-1 basis-0 items-center gap-3", restMin)}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                className="text-body text-text-subtle min-w-16 shrink-[100] truncate"
+                data-testid="constellation-state"
+              >
+                {state}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{state}</TooltipContent>
+          </Tooltip>
+          <span className="ml-auto flex min-w-0 shrink items-center gap-3">
+            {empty ? null : (
+              <StatsPopover
+                hostKey={props.hostKey}
+                record={record}
+                open={props.statsOpen}
+                onOpenChange={props.onStatsOpen}
+              />
+            )}
+            <ConstellationPicker {...props.picker} shownId={c.id} />
+          </span>
         </span>
       </span>
+      {empty || segments.length === 0 ? null : (
+        <span className="flex min-w-0 basis-full items-center" data-testid="constellation-strip">
+          <ProgressStrip segments={segments} fill />
+        </span>
+      )}
       {top === null ? null : (
         <span className="flex basis-full justify-end">
           <button

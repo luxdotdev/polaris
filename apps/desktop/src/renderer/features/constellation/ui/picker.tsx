@@ -29,10 +29,13 @@ const Working = ({ harness }: { readonly harness: HarnessKind | null }) =>
   harness === null ? null : <Dither hue={harness} size={10} moving intensity={0.9} />;
 
 /** Hidden with a single Constellation: the header already names it. */
+export const pickerShows = (led: PickerProps["led"], shownId: string) =>
+  led.length >= 2 && led.some((c) => c.id === shownId);
+
 export const ConstellationPicker = ({ led, shownId, harness, onPick }: PickerProps) => {
   const shown = led.find((c) => c.id === shownId);
 
-  if (led.length < 2 || shown === undefined) return null;
+  if (!pickerShows(led, shownId) || shown === undefined) return null;
 
   return (
     <DropdownMenu>
@@ -40,12 +43,12 @@ export const ConstellationPicker = ({ led, shownId, harness, onPick }: PickerPro
         <Button
           size="xs"
           variant="ghost"
-          className="data-[state=open]:bg-fill-selected text-text-default max-w-56 min-w-0 gap-1.5 font-normal"
+          className="data-[state=open]:bg-fill-selected text-text-default max-w-56 min-w-20 shrink gap-1.5 font-normal"
           aria-label={`Constellation: ${shown.name}`}
           data-testid="constellation-picker"
         >
           {isWorking(shown.state) ? <Working harness={harness} /> : null}
-          <span className="truncate">{shown.name}</span>
+          <span className="min-w-0 truncate">{shown.name}</span>
           <ChevronDownIcon size={12} className="text-text-subtle shrink-0" />
         </Button>
       </DropdownMenuTrigger>
