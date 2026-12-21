@@ -145,7 +145,8 @@ const BlockedLine = ({ line }: { readonly line: Extract<Line, { kind: "blocked" 
   </Caption>
 );
 
-const LineView = ({ line }: { readonly line: Line }) => {
+/** A Task's second line; the worker preview shows it too. */
+export const LineView = ({ line }: { readonly line: Line }) => {
   switch (line.kind) {
     case "blocked":
       return <BlockedLine line={line} />;

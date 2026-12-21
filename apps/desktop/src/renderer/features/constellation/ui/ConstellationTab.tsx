@@ -61,6 +61,7 @@ import { LoopWell } from "./loop.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
 import { useAllowed, useViewer, type Viewer } from "./viewer.ts";
+import { useWorkerPeek, WorkerPeek } from "./workerPeek.tsx";
 
 export interface ConstellationTabProps {
   /** The Lead's Host, where the Constellation lives. */
@@ -69,6 +70,14 @@ export interface ConstellationTabProps {
 }
 
 const ESTIMATE = 30;
+
+/** Keys that leave an open worker preview up; any other opens something in its place. */
+const KEEPS_PEEK: ReadonlySet<KeyAction["kind"]> = new Set([
+  "select",
+  "next-needs-you",
+  "toggle",
+  "round",
+]);
 
 const MESSAGE_LEAD: RowKeys = [["m", "message lead"]];
 
@@ -398,8 +407,17 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
     scrollMargin: above,
   });
 
+  const peek = useWorkerPeek({
+    rail: scrollRef,
+    rows,
+    selected: ui.selected,
+    onSelect: (selected) => patchLeadUi(actions.key, () => ({ selected })),
+  });
+
   const jump = (taskId: string) => {
     const rowKey = `task:${taskId}`;
+
+    peek.follow(rowKey);
 
     for (const fold of foldsAbove(record, taskId)) actions.toggle(fold, true);
     patchLeadUi(actions.key, () => ({ selected: rowKey }));
@@ -415,10 +433,14 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey)
       return;
+
+    if (peek.keyDown(event)) return;
     const action = railKey(event.key, rows, ui.selected, rail.wells);
 
     if (action === null || (action.kind === "next-needs-you" && items.length === 0)) return;
     event.preventDefault();
+
+    if (!KEEPS_PEEK.has(action.kind)) peek.close();
     runKey(action, {
       actions,
       ui,
@@ -430,6 +452,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
     });
 
     if (action.kind === "select") {
+      peek.follow(action.key);
       const at = indexOf(rows, action.key);
 
       if (at >= 0) virtualizer.scrollToIndex(at, { align: "auto" });
@@ -478,6 +501,12 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       />
     ),
   };
+
+  // Only a row on screen can hold the card.
+  const peeked = virtualizer
+    .getVirtualItems()
+    .map((item) => rows[item.index])
+    .find((row) => row !== undefined && row.key === peek.open?.key);
 
   return (
     <section
@@ -533,6 +562,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
             aria-label="Tasks"
             tabIndex={0}
             onKeyDown={onKeyDown}
+            {...peek.railProps}
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-1"
             style={laneStyle(laneWidth(rail.ids, LANE_MAX.tab))}
             data-testid="constellation-rail"
@@ -577,6 +607,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                     key={item.key}
                     ref={virtualizer.measureElement}
                     data-index={item.index}
+                    data-row-key={row.key}
                     className="absolute top-0 left-0 w-full"
                     style={{ transform: `translateY(${item.start - above}px)` }}
                   >
@@ -595,6 +626,21 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
           </div>
         ),
       })}
+      {peeked?.kind === "task" && peek.open !== null ? (
+        <WorkerPeek
+          rail={scrollRef}
+          record={record}
+          row={peeked}
+          side={peek.open.side}
+          facts={facts}
+          enter={allowed.lead ? "focus" : "logbook"}
+          onOpen={() => {
+            peek.close();
+            actions.focus(peeked);
+          }}
+          onClose={peek.close}
+        />
+      ) : null}
       <KeyHints
         loops={(c.loops ?? []).length > 0}
         enter={allowed.lead ? "focus" : "logbook"}

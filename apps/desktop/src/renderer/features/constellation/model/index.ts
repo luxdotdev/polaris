@@ -47,6 +47,7 @@ export {
   LARGE,
   parentFold,
   tallyOf,
+  taskLine,
   type Filter,
   type ParentRow,
   type Rail,

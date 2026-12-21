@@ -60,6 +60,7 @@ import {
 import { formerRecords, gatewayRecord, PARITY } from "./several.ts";
 import {
   b1Model,
+  b2Model,
   LATER_DIGEST_TURN,
   leadModel,
   leadModelSteered,
@@ -359,6 +360,7 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
   const open: ReadonlyArray<SessionModel> = [
     lead,
     b1Model(),
+    b2Model(),
     b8Model(),
     ...(navigating ? [navigatorModel()] : []),
   ];
