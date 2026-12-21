@@ -17,7 +17,7 @@ import { type AppState, type Connection, initialState, sessionKey } from "../../
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS, MODELS, QUESTION } from "../../needs-you/preview/fixtures.ts";
-import { question } from "../preview/fixtures.ts";
+import { question } from "../preview/questionScene.ts";
 import { patchSessionUi, readSessionUi, uiKey } from "../state.ts";
 import { SessionIntent } from "./SessionIntent.tsx";
 

@@ -43,7 +43,8 @@ import { type Row, turnReceipt, turnTime } from "../model/conversation.ts";
 import { totals } from "../model/diff.ts";
 import { plural } from "../model/format.ts";
 import { useTurnDiff } from "../turnDiff.ts";
-import { answerDecision, questionSteps, questionViews } from "../model/question.ts";
+import { answerDecision, questionViews } from "../model/question.ts";
+import { questionSteps } from "./questionSteps.tsx";
 import { questionProgress, setQuestionProgress, uiKey, useSessionUi } from "../state.ts";
 import type { OutboxActions } from "../outbox.ts";
 import type { Entry } from "../model/runs.ts";
@@ -418,7 +419,7 @@ const Agent = ({ row, ctx }: { row: Extract<Row, { kind: "item" }>; ctx: RowCont
   </TurnMenu>
 );
 
-/** DESIGN.md Needs You: the washed header strip and numbered rows; free text goes in the composer. */
+/** DESIGN.md Needs You: the dithered header strip and numbered rows; free text goes in the composer. */
 const Question = ({ request, ctx }: { request: ApprovalRequest; ctx: RowContext }) => {
   const now = useNow(60_000);
   const views = questionViews(request);

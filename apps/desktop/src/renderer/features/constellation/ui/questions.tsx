@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { constellationCommands } from "../client.ts";
 import { type AskedQuestion, leadQuestions } from "../model/questions.ts";
 import type { ConstellationRecord } from "../model/index.ts";
+import { Markdown } from "../../session/ui/markdown/index.tsx";
 import {
   forgetClosedQuestions,
   questionAnswers,
@@ -126,9 +127,7 @@ export const Question = (props: QuestionProps) => {
           Match.orElse(() => null)
         )}
       </div>
-      <p className="text-label text-text-default break-words whitespace-pre-wrap">
-        {asked.question.text}
-      </p>
+      <Markdown text={asked.question.text} live={false} />
       {answer.value === "answering" || answer.value === "sending" ? (
         <AnswerField props={props} answer={answer} />
       ) : null}

@@ -1,5 +1,5 @@
 import type { ApprovalDecision, ApprovalRequest } from "@polaris/protocol";
-import { type QuestionProgress, type QuestionStep, startProgress } from "@polaris/ui";
+import { type QuestionProgress, startProgress } from "@polaris/ui";
 import { Decisions } from "../../../commands.ts";
 
 /**
@@ -90,19 +90,9 @@ export const answerDecision = (
   return Decisions.Answer({ text: answers.map((a) => a.join(", ")).join("\n"), answers });
 };
 
-/** The card's steps for these questions. */
-export const questionSteps = (views: ReadonlyArray<QuestionView>): ReadonlyArray<QuestionStep> =>
-  views.map((v) => ({
-    header: v.header,
-    question: v.question,
-    context: v.context,
-    answers: v.answers.map((a) => ({
-      label: a.label,
-      recommended: a.recommended,
-      description: a.description,
-    })),
-    multiSelect: v.multiSelect,
-  }));
+/** A question short enough to be the card's heading; a longer one reads as prose. */
+export const isHeading = (question: string): boolean =>
+  question.length <= 140 && !question.trim().includes("\n");
 
 /** What the composer's typed answer does: fill the question on screen, then move on or send. */
 export type TypedAnswer =

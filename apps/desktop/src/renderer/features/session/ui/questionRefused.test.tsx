@@ -16,7 +16,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS, MODELS, QUESTION } from "../../needs-you/preview/fixtures.ts";
 import { NeedsYouCard } from "../../needs-you/ui/Hover.tsx";
-import { question } from "../preview/fixtures.ts";
+import { question } from "../preview/questionScene.ts";
 import { SessionIntent } from "./SessionIntent.tsx";
 
 let bridge: FakeBridge;
