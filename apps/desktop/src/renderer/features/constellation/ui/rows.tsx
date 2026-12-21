@@ -399,9 +399,16 @@ const TaskView = ({
           {row.actor}
         </span>
         <span className="flex w-[7.5rem] shrink-0 items-center justify-end gap-1.5 text-right @max-[26rem]:w-20">
-          <span className={cn("text-body truncate", TONE[row.look.wordTone])}>{row.look.word}</span>
+          <span
+            data-testid="task-state"
+            className={cn("text-body truncate", TONE[row.look.wordTone])}
+          >
+            {row.look.word}
+          </span>
           {row.look.evidence === null ? null : (
-            <span className="text-body text-text-subtle">{row.look.evidence}</span>
+            <span className="text-body text-text-subtle shrink-0 @max-[26rem]:hidden">
+              {row.look.evidence}
+            </span>
           )}
         </span>
         <span className="flex h-[var(--text-body--line-height)] w-6 shrink-0 items-center justify-center">
@@ -632,8 +639,10 @@ export const RowView = ({
           <Rail tree={TRUNK} step={step}>
             <span className="bg-text-faint size-[5px] rounded-full" />
           </Rail>
-          <span className="text-body text-text-subtle flex flex-1 items-center">
-            Handed to a new lead at {clock(row.handover.at)}
+          <span className="flex min-w-0 flex-1 items-center pr-2">
+            <span data-testid="handover-line" className="text-body text-text-subtle truncate">
+              Handed to a new lead at {clock(row.handover.at)}
+            </span>
           </span>
           {lead ? (
             <Button size="xs" variant="ghost" onClick={() => on.onHandover(row.handover.revision)}>
@@ -653,11 +662,13 @@ export const RowView = ({
             <LaneSpacer />
             <span className="text-body text-text-default truncate">{row.proposal.task.title}</span>
             {row.by === null ? null : (
-              <span className="text-body text-text-subtle shrink-0">proposed by {row.by}</span>
+              <span className="text-body text-text-subtle min-w-0 shrink-[99999] truncate @max-[32rem]:hidden">
+                proposed by {row.by}
+              </span>
             )}
           </span>
           {lead && actions && hasClientCapability("localHostRpcs") ? (
-            <span className="flex shrink-0 items-center gap-1.5">
+            <span className="flex shrink-0 items-center gap-1.5 pl-3">
               <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
                 Accept
               </Button>
