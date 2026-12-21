@@ -37,7 +37,7 @@ export const question = (): SessionModel => {
 
 /** A long question written in Markdown, as agents write them, with styled answers. */
 export const questionMarkdown = (): SessionModel => {
-  const s = session("s-question", { title: "Checkout service", state: "needs-you" });
+  const s = session("s-question-markdown", { title: "Checkout service", state: "needs-you" });
   const t = turn(s.id, 1, "Move the checkout agent to the new model", "working");
 
   return model({
@@ -47,7 +47,7 @@ export const questionMarkdown = (): SessionModel => {
     ],
     pendingApprovals: [
       new ApprovalRequest({
-        id: RequestId.make("r-q"),
+        id: RequestId.make("r-q-markdown"),
         sessionId: s.id,
         turnId: t.id,
         kind: "question",
