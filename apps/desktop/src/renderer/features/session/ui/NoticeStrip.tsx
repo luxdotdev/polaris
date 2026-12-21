@@ -188,12 +188,12 @@ const ForceStop = ({ props }: { readonly props: NoticeStripProps }) => {
 
 /** The to-do in progress and "· 2 of 3"; the count stays as the item truncates. */
 const TodoLabel = ({ list }: { readonly list: TodoList }) => (
-  <>
+  <span className="flex min-w-0 items-baseline">
     <span className="min-w-0 truncate">{list.label}</span>
     <span className="text-caption text-text-subtle tabular shrink-0 pl-1 font-normal">
       · {list.count}
     </span>
-  </>
+  </span>
 );
 
 const LINE = 40;
