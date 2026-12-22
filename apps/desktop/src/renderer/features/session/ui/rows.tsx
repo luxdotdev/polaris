@@ -61,6 +61,7 @@ import { SentBody } from "./sentBody.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
 import { WatchRunRow } from "./watchRun.tsx";
+import { TurnWorkRow } from "./turnWork.tsx";
 import { Older } from "./older.tsx";
 import type { UsageLimit } from "./LimitCard.tsx";
 import { Ending } from "./turnEnding.tsx";
@@ -108,6 +109,8 @@ export interface RowContext {
   readonly limit: UsageLimit | null;
   /** Asks again for the Turns before the first one shown, after a failure. */
   readonly onLoadOlder: () => void;
+  /** Opens or collapses a stretch of finished work, by its line's key. */
+  readonly onSetWorkOpen: (key: string, open: boolean) => void;
   readonly onRetry: () => void;
   /** "Opus 5 · high", as the Harness names them. */
   readonly modelLabel: (model: string | null, effort: string | null) => string;
@@ -672,6 +675,8 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
       return <TriggerRow row={row} ctx={ctx} />;
     case "watch":
       return <WatchRunRow row={row} onToggle={(open) => ctx.onSetTurnOpen(row.key, open)} />;
+    case "work":
+      return <TurnWorkRow row={row} ctx={ctx} />;
     case "waiting":
       return (
         <WaitingOnHost

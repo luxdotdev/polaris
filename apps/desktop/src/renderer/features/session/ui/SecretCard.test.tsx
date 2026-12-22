@@ -60,6 +60,7 @@ const ctx: RowContext = {
   onContinue: none,
   limit: null,
   onLoadOlder: none,
+  onSetWorkOpen: () => {},
   onRetry: none,
   modelLabel: () => "",
   canSteer: false,

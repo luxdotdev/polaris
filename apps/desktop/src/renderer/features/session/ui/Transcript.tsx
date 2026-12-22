@@ -8,7 +8,7 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useApp, useCommands } from "../../../shell/hooks.ts";
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { showFailure } from "../dispatch.ts";
-import { olderRow, type Row, turnStartRow } from "../model/conversation.ts";
+import { groupRows, olderRow, type Row, turnStartRow } from "../model/conversation.ts";
 import { useOlderTurns } from "../older.ts";
 import {
   type CommentTick,
@@ -18,9 +18,12 @@ import {
 } from "../../comments/index.ts";
 import { revisedIds, visualizationTurns } from "../model/polarisTools/index.ts";
 import { RAIL_MIN_TURNS } from "../model/rail.ts";
-import { groupTurns } from "../model/turnGroups.ts";
+import type { Hit } from "../model/search.ts";
+import { groupOf, groupTurns } from "../model/turnGroups.ts";
+import { lineHiding } from "../model/turnWork.ts";
 import { type TurnRevealFailure, useRequestedTurn } from "../revealTurn.ts";
 import { setTurnOpen } from "../state.ts";
+import { useWorkHold } from "./useWorkHold.ts";
 import { Conversation, type Reveal } from "./Conversation.tsx";
 import { createJumpControl, type JumpControl } from "./follow.ts";
 import type { RowContext } from "./rows.tsx";
@@ -106,6 +109,15 @@ const useCommentTicks = (props: TranscriptProps, rows: ReadonlyArray<Row>) => {
   }, [comments, rows]);
 };
 
+/** The line a match's row collapses behind, when its Turn's work does. */
+const lineOf = (turns: ReadonlyArray<TurnView>, hit: Hit) => {
+  const group = groupOf(groupTurns(turns), hit.turnId);
+
+  return group === undefined
+    ? null
+    : lineHiding(group, groupRows(group, true, false, null), hit.rowKey);
+};
+
 export interface TranscriptProps {
   readonly uiKey: string;
   readonly hostKey: string;
@@ -114,8 +126,8 @@ export interface TranscriptProps {
   readonly canPage: boolean;
   readonly turns: ReadonlyArray<TurnView>;
   readonly rows: ReadonlyArray<Row>;
-  /** The rows' context; the Transcript adds paging (`onLoadOlder`). */
-  readonly ctx: Omit<RowContext, "onLoadOlder">;
+  /** The rows' context; the Transcript adds paging and opening finished work. */
+  readonly ctx: Omit<RowContext, "onLoadOlder" | "onSetWorkOpen">;
 }
 
 export const Transcript = (props: TranscriptProps) => {
@@ -128,7 +140,21 @@ export const Transcript = (props: TranscriptProps) => {
   const rail = turns.length >= RAIL_MIN_TURNS;
   const older = useOlderTurns({ ...props, enabled: props.canPage });
   const rows = older.state === null ? props.rows : [olderRow(older.state), ...props.rows];
-  const ctx: RowContext = { ...props.ctx, onLoadOlder: older.load };
+  const setPinned = useWorkHold(uiKey, turns, host);
+
+  // Opened, the work unfolds below its line, which stays where it was clicked.
+  const setWorkOpen = (key: string, open: boolean) => {
+    if (open) jump.release();
+    else jump.settle();
+    setTurnOpen(uiKey, key, open);
+  };
+
+  const ctx: RowContext = {
+    ...props.ctx,
+    onLoadOlder: older.load,
+    onSetWorkOpen: setWorkOpen,
+  };
+
   const visualizations = useVisualizationScope(props);
 
   // Reaching the top loads the Turns before the first one shown.
@@ -150,6 +176,7 @@ export const Transcript = (props: TranscriptProps) => {
         <Conversation
           key={uiKey}
           jump={jump}
+          onPinned={setPinned}
           scrollKey={uiKey}
           rows={rows}
           ctx={ctx}
@@ -188,6 +215,9 @@ export const Transcript = (props: TranscriptProps) => {
             focusNonce={find.finding}
             onReveal={(hit) => {
               setTurnOpen(uiKey, hit.turnId, true);
+              const line = lineOf(turns, hit);
+
+              if (line !== null) setTurnOpen(uiKey, line, true);
               revealRow(hit.rowKey, "center");
             }}
             onClose={find.close}

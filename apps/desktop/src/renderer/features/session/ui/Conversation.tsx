@@ -9,7 +9,7 @@ import { cn, reducedMotion } from "@polaris/ui";
 import { useVirtualizer, type Virtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { distinctRows, type Row } from "../model/conversation.ts";
-import { arrivedBelow, type JumpControl, tailOf, watchFollow } from "./follow.ts";
+import { arrivedBelow, type JumpControl, nearEnd, tailOf, watchFollow } from "./follow.ts";
 import { JumpToLatest } from "./JumpToLatest.tsx";
 import { preloadMarkdown } from "./markdown/index.tsx";
 import { OverlayScrollbar } from "./overlayScrollbar.tsx";
@@ -47,6 +47,8 @@ export interface ConversationProps {
   readonly firstTurnId?: string | null;
   /** Where the Transcript's jump-to-latest command reaches the list. */
   readonly jump?: JumpControl;
+  /** Whether the list follows its end: called as that changes. */
+  readonly onPinned?: (pinned: boolean) => void;
 }
 
 /** The row at the top of the viewport, and how far its start sits from it. */
@@ -103,6 +105,7 @@ export const Conversation = ({
   gutter = false,
   firstTurnId = null,
   jump,
+  onPinned,
 }: ConversationProps) => {
   // Repeated keys stack stale rows in the virtualizer (ENG-1207); each key reaches it once.
   const rows = useMemo(() => distinctRows(given), [given]);
@@ -111,6 +114,7 @@ export const Conversation = ({
   const restore = saved.get(scrollKey);
   const [pinned, setPinned] = useState(true);
   const [fresh, setFresh] = useState(false);
+  const settling = useRef(false);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -158,7 +162,14 @@ export const Conversation = ({
   }, [pin, virtualizer]);
 
   useEffect(() => {
-    return jump?.bind({ run: pin.jump, available: () => !pin.on() });
+    return jump?.bind({
+      run: pin.jump,
+      available: () => !pin.on(),
+      release: () => pin.set(false),
+      settle: () => {
+        settling.current = true;
+      },
+    });
   }, [jump, pin]);
 
   // An approval asked to show itself (Approve from elsewhere): release the end, its row on top.
@@ -181,6 +192,22 @@ export const Conversation = ({
 
     return () => list.removeEventListener(REVEAL_APPROVAL, reveal);
   }, [pin, virtualizer]);
+
+  useEffect(() => {
+    onPinned?.(pinned);
+  }, [onPinned, pinned]);
+
+  // Collapsing work can bring the end into view with no scroll to say so.
+  useEffect(() => {
+    if (!settling.current) return;
+    settling.current = false;
+
+    const frame = requestAnimationFrame(() => {
+      if (scrollRef.current !== null && nearEnd(scrollRef.current)) pin.set(true);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [rows, pin]);
 
   const tail = useRef(tailOf(rows, firstTurnId));
 

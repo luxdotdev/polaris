@@ -186,6 +186,10 @@ _Avoid_: Credential prompt, password question
 Consecutive finished Tool Calls in a Turn, shown as one summary line that expands to each call.
 _Avoid_: Run (alone, which reads as an Agent Session), group, batch
 
+**Turn Work**:
+Everything in a finished Turn except its prompt, steers, Visualizations and final replies: the interim messages, thinking, Tool Calls and finished Subagents that led to the answer.
+_Avoid_: Steps, activity, intermediate output, fold (a folded Turn is its one-line card)
+
 **Visualization**:
 An interactive page the agent writes during a Turn and the user uses in place in the conversation: a calculator, a flow chart, a comparison. It can't reach the network or message the agent. A later Visualization can replace it.
 _Avoid_: Artifact, widget, render, canvas

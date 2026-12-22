@@ -64,6 +64,7 @@ import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
 import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
 import { question, questionMarkdown } from "./questionScene.ts";
 import { secret, secretPair } from "./secretScene.ts";
+import { startTurnWork, turnWork, turnWorkLive } from "./turnWorkScene.ts";
 import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
   isSharingScene,
@@ -241,6 +242,8 @@ const SCENES = {
   "shared-recall": sharedRecall,
   "todos-antigravity": () => todosAntigravity(),
   "todos-long": todosLong,
+  "turn-work": turnWork,
+  "turn-work-live": turnWorkLive,
   "low-usage": () => lowUsage("low-usage"),
   "low-usage-context": () => lowUsage("low-usage-context"),
   "low-usage-status": () => lowUsage("low-usage-status"),
@@ -285,6 +288,8 @@ const SCENE_NAMES = [
   "shared-recall",
   "todos-antigravity",
   "todos-long",
+  "turn-work",
+  "turn-work-live",
   ...LOW_USAGE_SCENES,
   "new",
   "new-docs",
@@ -307,6 +312,9 @@ const SCENE_NAMES = [
 ] as const;
 
 type Scene = (typeof SCENE_NAMES)[number];
+
+/** These open every Turn; the long one so scrolling crosses thousands of rows. */
+const OPEN_SCENES = /^(attachments|background|polaris|shared|long|turn-work(-live)?)$/;
 
 /** The Session context card's footer: "3.8M tokens · ~$4.12 · 91% read from cache". */
 const SESSION_BUCKET = {
@@ -801,15 +809,7 @@ const mountSessionPreview = (root: HTMLElement, hash: string) => {
       banner: "shown",
     });
 
-  // These open every Turn; the long one so scrolling crosses thousands of rows.
-  if (
-    (scene === "attachments" ||
-      scene === "background" ||
-      scene === "polaris" ||
-      scene === "shared" ||
-      scene === "long") &&
-    shown?.session != null
-  ) {
+  if (OPEN_SCENES.test(scene) && shown?.session != null) {
     const folds = { chosen: new Map(), openFrom: shown.turns[0]?.turn.id ?? null };
 
     patchSessionUi(uiKey(HOST, shown.session.id), () => ({ folds }));
@@ -818,6 +818,7 @@ const mountSessionPreview = (root: HTMLElement, hash: string) => {
   if (shown?.session != null) {
     showSceneOutput(scene, shown.session.id);
     startSharing(scene, shown.session.id, navigation.actions.selectSession);
+    startTurnWork(scene, store, sessionKey(HOST, shown.session.id));
   }
 
   if (isUsage(scene)) navigation.actions.openSettings("usage");
