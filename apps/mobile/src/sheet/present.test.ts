@@ -83,10 +83,12 @@ const app = (timing: Timing) => {
 
   /** Runs the deferred presents, then each frame's late syncs, until nothing is left. */
   const settle = async () => {
-    do {
+    await Promise.resolve();
+
+    while (frames.length > 0) {
       for (const frame of frames.splice(0)) frame();
       await Promise.resolve();
-    } while (frames.length > 0);
+    }
   };
 
   return { router, registry, open, close: registry.close, closed, settle };
