@@ -17,7 +17,16 @@ import {
   type SessionState,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate, Schema, type Scope, Struct } from "effect";
+import {
+  Effect,
+  Layer,
+  Predicate,
+  Schema,
+  type Scope,
+  Stream,
+  Struct,
+  SubscriptionRef,
+} from "effect";
 import {
   apply,
   AT,
@@ -34,7 +43,7 @@ import {
   task,
   WS,
 } from "../engine/constellation.testing.ts";
-import { notifier, NotifyOutcome } from "../mcp/sessions/index.ts";
+import { notifier, NotifyOutcome, type Notifier } from "../mcp/sessions/index.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { attentionLedger, attentionOf, startAttention } from "./attention.ts";
@@ -397,6 +406,37 @@ const layer = (file: string) =>
 
 const user = { kind: "user" as const };
 
+const observeAttention = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  notes: Notifier = notifier(store, () => Date.parse(AT))
+) {
+  const observed = yield* SubscriptionRef.make(-1);
+  yield* startAttention(store, notes, (sequence) => SubscriptionRef.set(observed, sequence));
+
+  return Effect.fnUntraced(function* (sequence: number | null) {
+    if (sequence === null) throw new Error("Expected a committed attention event");
+
+    yield* SubscriptionRef.changes(observed).pipe(
+      Stream.filter((seen) => seen >= sequence),
+      Stream.take(1),
+      Stream.runDrain
+    );
+  });
+});
+
+const readNotices = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+
+  const events = yield* store.readEvents({
+    after: 0,
+    upTo: (yield* store.model).sequence,
+    sessionId: null,
+    eventTypes: ["SessionNotified"],
+  });
+
+  return events.flatMap((e) => (Predicate.isTagged(e.event, "SessionNotified") ? [e.event] : []));
+});
+
 test("a question to the user is one SessionNotified on the Lead; the agents' notify after it collapses", async () => {
   const dir = newTempDir("attention-");
 
@@ -424,8 +464,8 @@ test("a question to the user is one SessionNotified on the Lead; the agents' not
                 DomainEvent.cases.SessionCreated.make({ session: session(WORKER) }),
               ]),
           });
-          const notes = notifier(store);
-          yield* startAttention(store, notes);
+          const notes = notifier(store, () => Date.parse(AT));
+          const observed = yield* observeAttention(store, notes);
           const graphs = yield* Constellations;
           yield* graphs.command(
             user,
@@ -446,29 +486,14 @@ test("a question to the user is one SessionNotified on the Lead; the agents' not
             CommandId.make("dispatch"),
             C.Dispatch.make({ constellationId: CID })
           );
-          yield* graphs.command(
+
+          const asked = yield* graphs.command(
             { kind: "session", sessionId: WORKER },
             CommandId.make("ask"),
             ask("user")
           );
 
-          const notified = Effect.gen(function* () {
-            const model = yield* store.model;
-
-            const events = yield* store.readEvents({
-              after: 0,
-              upTo: model.sequence,
-              sessionId: null,
-              eventTypes: ["SessionNotified"],
-            });
-
-            return events.flatMap((e) =>
-              Predicate.isTagged(e.event, "SessionNotified") ? [e.event] : []
-            );
-          });
-
-          for (let i = 0; i < 100 && (yield* notified).length === 0; i++)
-            yield* Effect.sleep("20 millis");
+          yield* observed(asked.sequence);
 
           const echoes = [
             yield* notes.notify(
@@ -479,7 +504,7 @@ test("a question to the user is one SessionNotified on the Lead; the agents' not
             yield* notes.notify(WORKER, { title: "I asked", body: "" }, CommandId.make("n2")),
           ];
 
-          return [yield* notified, echoes] as const;
+          return [yield* readNotices(), echoes] as const;
         })
       ).pipe(Effect.provide(layer(join(dir, "state.sqlite"))))
     );
@@ -516,7 +541,7 @@ const navigated = Effect.fn(function* (state: SessionState) {
         DomainEvent.cases.SessionCreated.make({ session: session(NAV, state) }),
       ]),
   });
-  yield* startAttention(store, notifier(store));
+  const observed = yield* observeAttention(store);
   const graphs = yield* Constellations;
   yield* graphs.command(
     user,
@@ -549,31 +574,7 @@ const navigated = Effect.fn(function* (state: SessionState) {
       ]),
   });
 
-  return graphs;
-});
-
-/** The bodies of the notices sent so far, waiting for at least `atLeast` of them. */
-const noticeBodies = Effect.fn(function* (atLeast: number) {
-  const store = yield* EventStore;
-
-  const bodies = Effect.gen(function* () {
-    const events = yield* store.readEvents({
-      after: 0,
-      upTo: (yield* store.model).sequence,
-      sessionId: null,
-      eventTypes: ["SessionNotified"],
-    });
-
-    return events.flatMap((e) =>
-      Predicate.isTagged(e.event, "SessionNotified") ? [e.event.notification.body] : []
-    );
-  });
-
-  for (let i = 0; i < 100 && (yield* bodies).length < atLeast; i++)
-    yield* Effect.sleep("20 millis");
-  // The observer takes events in order: a held question's wrong notice would be here already.
-
-  return yield* bodies;
+  return { graphs, observed };
 });
 
 /** One Daemon lifetime over the store at `file`. */
@@ -585,7 +586,9 @@ const lifetime = <A, E>(
 /** A dispatched Constellation whose Navigator session is in `state`; `body` runs with the observer on. */
 const underNavigator = async (
   state: SessionState,
-  body: (graphs: Constellations["Service"]) => Effect.Effect<unknown, unknown>
+  body: (
+    fixture: Effect.Success<ReturnType<typeof navigated>>
+  ) => Effect.Effect<unknown, unknown, EventStore>
 ) => {
   const dir = newTempDir("attention-nav-");
 
@@ -595,7 +598,7 @@ const underNavigator = async (
       Effect.gen(function* () {
         yield* body(yield* navigated(state));
 
-        return yield* noticeBodies(1);
+        return yield* readNotices();
       })
     );
   } finally {
@@ -615,11 +618,27 @@ const askText = (id: string, text: string) =>
   });
 
 test("under a live Navigator, only the question it escalates notifies; one it holds or answers does not", async () => {
-  const bodies = await underNavigator("idle", (graphs) =>
+  const notices = await underNavigator("idle", ({ graphs, observed }) =>
     Effect.gen(function* () {
-      yield* graphs.command(asWorker, CommandId.make("ask1"), askText("base", "Which base?"));
-      yield* graphs.command(asWorker, CommandId.make("ask2"), askText("name", "Which name?"));
-      yield* graphs.command(
+      const held = yield* graphs.command(
+        asWorker,
+        CommandId.make("ask1"),
+        askText("base", "Which base?")
+      );
+
+      yield* observed(held.sequence);
+      expect(yield* readNotices()).toEqual([]);
+
+      const toAnswer = yield* graphs.command(
+        asWorker,
+        CommandId.make("ask2"),
+        askText("name", "Which name?")
+      );
+
+      yield* observed(toAnswer.sequence);
+      expect(yield* readNotices()).toEqual([]);
+
+      const answered = yield* graphs.command(
         asNav,
         CommandId.make("answer2"),
         C.Answer.make({
@@ -631,20 +650,64 @@ test("under a live Navigator, only the question it escalates notifies; one it ho
           }),
         })
       );
-      yield* graphs.command(asWorker, CommandId.make("ask3"), askText("ship", "Ship on Friday?"));
-      yield* graphs.command(asNav, CommandId.make("escalate3"), escalateIt("ship"));
+
+      yield* observed(answered.sequence);
+      expect(yield* readNotices()).toEqual([]);
+
+      const toEscalate = yield* graphs.command(
+        asWorker,
+        CommandId.make("ask3"),
+        askText("ship", "Ship on Friday?")
+      );
+
+      yield* observed(toEscalate.sequence);
+      expect(yield* readNotices()).toEqual([]);
+
+      const escalated = yield* graphs.command(
+        asNav,
+        CommandId.make("escalate3"),
+        escalateIt("ship")
+      );
+
+      yield* observed(escalated.sequence);
     })
   );
 
-  expect(bodies).toEqual(["Ship on Friday?"]);
+  expect(notices).toMatchObject([
+    {
+      sessionId: LEAD,
+      notification: {
+        id: `attention:${CID}:question:a1:ship`,
+        body: "Ship on Friday?",
+        automatic: true,
+      },
+    },
+  ]);
 });
 
 test("while the Navigator is Dormant, a question to the user notifies the user at once", async () => {
-  const bodies = await underNavigator("dormant", (graphs) =>
-    graphs.command(asWorker, CommandId.make("ask1"), askText("base", "Which base?"))
+  const notices = await underNavigator("dormant", ({ graphs, observed }) =>
+    Effect.gen(function* () {
+      const asked = yield* graphs.command(
+        asWorker,
+        CommandId.make("ask1"),
+        askText("base", "Which base?")
+      );
+
+      yield* observed(asked.sequence);
+    })
   );
 
-  expect(bodies).toEqual(["Which base?"]);
+  expect(notices).toMatchObject([
+    {
+      sessionId: LEAD,
+      notification: {
+        id: `attention:${CID}:question:a1:base`,
+        body: "Which base?",
+        automatic: true,
+      },
+    },
+  ]);
 });
 
 test("after the Daemon restarts, a routed question stays with the Navigator until it escalates it", async () => {
@@ -655,8 +718,15 @@ test("after the Daemon restarts, a routed question stays with the Navigator unti
     await lifetime(
       file,
       Effect.gen(function* () {
-        const graphs = yield* navigated("idle");
-        yield* graphs.command(asWorker, CommandId.make("ask1"), askText("base", "Which base?"));
+        const { graphs, observed } = yield* navigated("idle");
+
+        const asked = yield* graphs.command(
+          asWorker,
+          CommandId.make("ask1"),
+          askText("base", "Which base?")
+        );
+
+        yield* observed(asked.sequence);
       })
     );
 
@@ -677,24 +747,41 @@ test("after the Daemon restarts, a routed question stays with the Navigator unti
               }),
             ]),
         });
-        yield* startAttention(store, notifier(store));
+        const observed = yield* observeAttention(store);
 
         const open = (yield* store.model).constellations
           .get(CID)!
           .graph.openQuestions.map((q) => [q.question.id, q.routedTo]);
 
         // A graph event while the Navigator is away: the held question still raises nothing.
-        yield* graphs.command(asWorker, CommandId.make("ask2"), ask("lead", "ship"));
-        const quiet = yield* noticeBodies(0);
-        yield* graphs.command(asNav, CommandId.make("escalate1"), escalateIt("base"));
+        const asked = yield* graphs.command(asWorker, CommandId.make("ask2"), ask("lead", "ship"));
+        yield* observed(asked.sequence);
+        const quiet = yield* readNotices();
 
-        return [open, quiet, yield* noticeBodies(1)] as const;
+        const escalated = yield* graphs.command(
+          asNav,
+          CommandId.make("escalate1"),
+          escalateIt("base")
+        );
+
+        yield* observed(escalated.sequence);
+
+        return [open, quiet, yield* readNotices()] as const;
       })
     );
 
     expect(routed).toEqual([["base", "navigator"]]);
     expect(beforeEscalation).toEqual([]);
-    expect(afterEscalation).toEqual(["Which base?"]);
+    expect(afterEscalation).toMatchObject([
+      {
+        sessionId: LEAD,
+        notification: {
+          id: `attention:${CID}:question:a1:base`,
+          body: "Which base?",
+          automatic: true,
+        },
+      },
+    ]);
   } finally {
     removeTempDir(dir);
   }

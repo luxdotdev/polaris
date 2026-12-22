@@ -6,10 +6,11 @@ import {
   DomainEvent,
   PlanOperation,
   PreparedWorktree,
+  TurnId,
   WorkerPlacement,
   WorktreeSetup,
 } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import {
   A,
   AT,
@@ -31,6 +32,7 @@ import { WORKER, finish, send, session, world } from "../delivery/testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { prepareSession } from "./prepare.ts";
 import { startPendingAttempt } from "./workers.ts";
+import { awaitSessionWait, observeSessionWaits } from "./sessionWait.testing.ts";
 
 test("a Task dispatched to the Lead's own mid-Turn session sets up at its Turn boundary, not now", async () => {
   const prepared = await Effect.runPromise(
@@ -155,12 +157,24 @@ test("self-dispatch is accepted, says it starts when this Turn ends, and starts 
       const attempt = graph.attempts.find((a) => a.taskId === A)!;
       expect(attempt.sessionId).toBe(LEAD);
 
-      yield* startPendingAttempt(graph, attempt).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
+      const receipt = CommandId.make(`${attempt.id}:start`);
+      const waiting = yield* observeSessionWaits(store, LEAD, "startup");
+
+      const startup = yield* startPendingAttempt(graph, attempt).pipe(
+        Effect.provideService(EventStore, waiting.store),
+        Effect.forkChild
+      );
+
+      yield* awaitSessionWait(waiting.after(), startup);
       expect(w.turns).toHaveLength(0);
+      expect(w.retired).toHaveLength(0);
+      expect(yield* store.hasCommandReceipt(receipt)).toBe(false);
       yield* finish(LEAD);
-      yield* startPendingAttempt(graph, attempt);
-      expect(w.turns.map((t) => t.sessionId)).toEqual([LEAD]);
+      expect(yield* Fiber.join(startup)).toBe(true);
+      expect(yield* store.hasCommandReceipt(receipt)).toBe(true);
+      expect(w.turns.map(({ id, sessionId }) => ({ id, sessionId }))).toEqual([
+        { id: TurnId.make(`${attempt.id}:start`), sessionId: LEAD },
+      ]);
     })
   );
 });

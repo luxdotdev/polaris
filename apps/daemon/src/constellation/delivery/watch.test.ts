@@ -12,7 +12,7 @@ import {
   WorkerPlacement,
   watchTriggered,
 } from "@polaris/protocol";
-import { Clock, Effect, Predicate } from "effect";
+import { Clock, Effect, Exit, Fiber, Predicate } from "effect";
 import { TestClock } from "effect/testing";
 import { A, AT, C, CID, task } from "../../engine/constellation.testing.ts";
 import { recoverSession } from "../../engine/recovery.constellation.ts";
@@ -21,19 +21,32 @@ import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { finish, send, signal, wait, world, WORKER } from "./testing.ts";
-import { NAVIGATOR_DIGEST_CEILING_MS } from "./watch.ts";
+import {
+  awaitDelivery,
+  finish,
+  finishObserved,
+  send,
+  signal,
+  wait,
+  world,
+  WORKER,
+} from "./testing.ts";
+import { NAVIGATOR_DIGEST_CEILING_MS, watchWindow } from "./watch.ts";
 import {
   clock,
   commandId,
   LEAD,
   leadEnds,
+  leadEndsObserved,
   leadSays,
   leadTurn,
   NAV,
   navigated,
+  observeWatch,
   record,
   user,
+  watchCeilingWorld,
+  watchReceipts,
 } from "./watch.testing.ts";
 
 const watchTurns = (w: ReturnType<typeof world>) =>
@@ -46,31 +59,36 @@ const caughtUp = Effect.fnUntraced(function* (w: ReturnType<typeof world>) {
   yield* navigated;
   const delivery = yield* ConstellationDelivery;
   yield* delivery.start();
-  yield* leadEnds("Planned.");
-  yield* delivery.flush();
+  yield* awaitDelivery();
+  yield* leadEndsObserved("Planned.");
   yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS);
   yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
-  yield* finish(NAV, "completed", yield* clock);
-  yield* delivery.flush();
+  yield* observeWatch(watchTurns(w)[0]!.id);
+  yield* finishObserved(NAV, "completed", yield* clock);
 
   return delivery;
 });
 
 test("routine Lead Turns stay queued until the ceiling measured from the first Turn", async () => {
-  const w = world();
+  const w = watchCeilingWorld();
   await w.run(
     Effect.gen(function* () {
       yield* navigated;
       const delivery = yield* ConstellationDelivery;
       yield* delivery.start();
+      yield* awaitDelivery();
       const attached = (yield* record).watch!.revision;
       expect(yield* delivery.pendingTimers).toBe(0);
-      const first = yield* leadEnds("I planned three Tasks.");
-      yield* delivery.flush();
+      const deadline = (yield* Clock.currentTimeMillis) + NAVIGATOR_DIGEST_CEILING_MS;
+      const first = yield* leadEndsObserved("I planned three Tasks.");
+      const { at, timer } = yield* w.scheduled;
+      expect(at).toBe(deadline);
       expect(yield* delivery.pendingTimers).toBe(1);
       yield* TestClock.adjust(60_000);
       expect(watchTurns(w)).toHaveLength(0);
-      const second = yield* leadTurn("The database decision is still open.");
+      yield* send(LEAD, "Continue");
+      const second = yield* leadEndsObserved("The database decision is still open.");
+      expect(watchWindow(yield* record)).toBe(deadline);
 
       const status = yield* (yield* Constellations).status(
         { kind: "session", sessionId: NAV },
@@ -79,11 +97,11 @@ test("routine Lead Turns stay queued until the ceiling measured from the first T
       );
 
       expect(status.summary).toContain("Navigator digest: 2 Lead Turns waiting.");
-      yield* delivery.flush();
-      yield* TestClock.adjust(29 * 60_000 - 1);
+      yield* TestClock.setTime(deadline - 1);
       expect(watchTurns(w)).toHaveLength(0);
       yield* TestClock.adjust(1);
-      yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
+      expect(Exit.isSuccess(yield* Fiber.await(timer))).toBe(true);
+      expect(watchTurns(w)).toHaveLength(1);
       const turn = watchTurns(w)[0]!;
 
       expect(turn.trigger).toEqual(
@@ -113,8 +131,10 @@ test("routine Lead Turns stay queued until the ceiling measured from the first T
         leadTurnIds: [first, second],
         steered: false,
       });
+      yield* observeWatch(turn.id);
+      expect(watchWindow(yield* record)).toBeNull();
+      yield* TestClock.adjust(60_000);
       yield* delivery.flush();
-      yield* TestClock.adjust(60000);
       expect(watchTurns(w)).toHaveLength(1);
       expect(yield* delivery.pendingTimers).toBe(0);
     })
@@ -122,7 +142,7 @@ test("routine Lead Turns stay queued until the ceiling measured from the first T
 });
 
 test("a working Navigator hears the Lead's Turn inside its own, recorded as steered", async () => {
-  const w = world();
+  const w = watchCeilingWorld();
   await w.run(
     Effect.gen(function* () {
       yield* navigated;
@@ -131,22 +151,25 @@ test("a working Navigator hears the Lead's Turn inside its own, recorded as stee
       yield* send(NAV, "What is the Lead doing?");
       yield* signal(NAV, { type: "harness.opened" });
       const working = (yield* (yield* EventStore).model).sessions.get(NAV)!.turns.at(-1)!;
-      const ended = yield* leadEnds("Dispatched A.");
-      yield* delivery.flush();
-      yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS);
-      yield* wait(() => Effect.succeed(w.steers.length === 1));
+      const deadline = (yield* Clock.currentTimeMillis) + NAVIGATOR_DIGEST_CEILING_MS;
+      const ended = yield* leadEndsObserved("Dispatched A.");
+      const { at, timer } = yield* w.scheduled;
+      expect(at).toBe(deadline);
+      yield* TestClock.setTime(deadline);
+      expect(Exit.isSuccess(yield* Fiber.await(timer))).toBe(true);
+      expect(w.steers).toHaveLength(1);
       expect(w.steers[0]).toContain("This update arrived during your Turn.");
       expect(w.steers[0]).toContain("The Lead's last message:\n> Dispatched A.");
       expect(watchTurns(w)).toHaveLength(0);
       expect((yield* record).watch!.watched).toEqual(new Set([ended]));
 
-      const watched = (yield* (yield* EventStore).readConstellationEvents({
-        constellationId: CID,
-        after: 0,
-        upTo: Number.MAX_SAFE_INTEGER,
-      })).findLast((e) => Predicate.isTagged(e.event, "NavigatorWatched"))?.event;
-
-      expect(watched).toMatchObject({ turnId: working.id, steered: true });
+      const receipts = (yield* watchReceipts).map(({ event }) => event);
+      expect(receipts).toMatchObject([
+        { turnId: working.id, steered: true, phase: "prepared", leadTurnIds: [ended] },
+        { turnId: working.id, steered: true, leadTurnIds: [ended] },
+      ]);
+      expect(receipts[1]?.preparedRevision).toBe(receipts[0]!.revision);
+      expect(receipts[1]?.phase).toBeUndefined();
     })
   );
 });
@@ -161,35 +184,53 @@ const away = {
 
 for (const [state, leave] of Object.entries(away))
   test(`a Navigator that is ${state} is not woken; it catches up with one Watch Turn when it returns`, async () => {
-    const w = world(":memory:", { canSteer: false });
+    const w = watchCeilingWorld(":memory:", false);
     await w.run(
       Effect.gen(function* () {
         yield* navigated;
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
+        yield* awaitDelivery();
         yield* leave;
-        const first = yield* leadEnds("Planned.");
-        yield* delivery.flush();
-        yield* TestClock.adjust(30000);
-        const second = yield* leadTurn("Dispatched.");
-        yield* delivery.flush();
-        yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS);
+        const store = yield* EventStore;
+        expect((yield* store.model).sessions.get(NAV)?.session.state).toBe(
+          state === "Dormant" ? "dormant" : "needs-you"
+        );
+        const deadline = (yield* Clock.currentTimeMillis) + NAVIGATOR_DIGEST_CEILING_MS;
+        const first = yield* leadEndsObserved("Planned.");
+        const { at, timer } = yield* w.scheduled;
+        expect(at).toBe(deadline);
+        yield* TestClock.adjust(30_000);
+        yield* send(LEAD, "Continue");
+        const second = yield* leadEndsObserved("Dispatched.");
+        yield* TestClock.setTime(deadline);
+        expect(Exit.isSuccess(yield* Fiber.await(timer))).toBe(true);
         expect(w.turns.filter((t) => t.sessionId === NAV)).toHaveLength(0);
+        expect([...(yield* record).watch!.pending.keys()]).toEqual([first, second]);
 
         // The user comes back: their Turn runs first, then the one coalesced wake.
-        yield* send(NAV, "Back");
-        yield* delivery.flush();
+        const back = yield* send(NAV, "Back");
+
+        const started = Predicate.isTagged(back, "Committed")
+          ? back.envelopes.find(({ event }) => DomainEvent.guards.SessionStateChanged(event))
+          : undefined;
+
+        if (started === undefined) throw new Error("No Session State change for the return Turn");
+        yield* awaitDelivery(started.sequence);
         expect(watchTurns(w)).toHaveLength(0);
-        yield* finish(NAV, "completed", yield* clock);
-        yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
-        expect(watchTurns(w)[0]!.trigger).toMatchObject({ leadTurnIds: [first, second] });
+        yield* finishObserved(NAV, "completed", yield* clock);
+        expect(watchTurns(w)).toHaveLength(1);
+        const watch = watchTurns(w)[0]!;
+        expect(watch.trigger).toMatchObject({ leadTurnIds: [first, second] });
 
         // A later return with nothing pending wakes no one.
-        yield* finish(NAV, "completed", yield* clock);
+        yield* observeWatch(watch.id);
+        yield* finishObserved(NAV, "completed", yield* clock);
         yield* send(NAV, "Thanks");
-        yield* finish(NAV, "completed", yield* clock);
+        yield* finishObserved(NAV, "completed", yield* clock);
+        expect(watchWindow(yield* record)).toBeNull();
+        yield* TestClock.adjust(60_000);
         yield* delivery.flush();
-        yield* TestClock.adjust(60000);
         expect(watchTurns(w)).toHaveLength(1);
         expect(yield* delivery.pendingTimers).toBe(0);
       })
@@ -226,32 +267,40 @@ test("a restart re-derives the window from the log and delivers the Lead Turn th
   const file = join(dir, "state.sqlite");
 
   try {
-    let ended = "";
-    let restartAt = 0;
-    await world(file).run(
+    const before = watchCeilingWorld(file);
+
+    const { deadline, ended, restartAt } = await before.run(
       Effect.gen(function* () {
         yield* navigated;
         yield* (yield* ConstellationDelivery).start();
-        ended = yield* leadEnds("Planned before the restart.");
-        yield* (yield* ConstellationDelivery).flush();
+        yield* awaitDelivery();
+        const deadline = (yield* Clock.currentTimeMillis) + NAVIGATOR_DIGEST_CEILING_MS;
+        const ended = yield* leadEndsObserved("Planned before the restart.");
+        expect((yield* before.scheduled).at).toBe(deadline);
         yield* TestClock.adjust(25 * 60_000);
-        restartAt = yield* Clock.currentTimeMillis;
+        expect(watchTurns(before)).toHaveLength(0);
         expect((yield* record).watch!.watched.size).toBe(0);
+
+        return { deadline, ended, restartAt: yield* Clock.currentTimeMillis };
       })
     );
 
-    const restarted = world(file);
+    const restarted = watchCeilingWorld(file);
     await restarted.run(
       Effect.gen(function* () {
         yield* TestClock.setTime(restartAt);
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
+        yield* awaitDelivery();
+        const { at, timer } = yield* restarted.scheduled;
+        expect(at).toBe(deadline);
         const status = yield* (yield* Constellations).status(user, CID, false);
         expect(status.summary).toContain("Navigator digest: 1 Lead Turn waiting.");
-        yield* TestClock.adjust(5 * 60_000 - 1);
+        yield* TestClock.setTime(deadline - 1);
         expect(watchTurns(restarted)).toHaveLength(0);
         yield* TestClock.adjust(1);
-        yield* wait(() => Effect.succeed(watchTurns(restarted).length === 1));
+        expect(Exit.isSuccess(yield* Fiber.await(timer))).toBe(true);
+        expect(watchTurns(restarted)).toHaveLength(1);
         expect(watchTurns(restarted)[0]!.trigger).toMatchObject({ leadTurnIds: [ended] });
         expect(watchTurns(restarted)[0]!.prompt).toContain("Planned before the restart.");
       })
@@ -373,11 +422,16 @@ test("a final wake with no routine Turns survives restarting before delivery", a
         yield* TestClock.setTime(restartAt);
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
-        yield* wait(() => Effect.succeed(watchTurns(restarted).length === 1));
-        expect(watchTurns(restarted).map((t) => t.trigger)).toMatchObject([{ leadTurnIds: [] }]);
-        expect(watchTurns(restarted)[0]!.prompt).toContain("the Constellation ended");
-        yield* finish(NAV, "completed", yield* clock);
-        yield* delivery.flush();
+        yield* awaitDelivery();
+        expect(watchTurns(restarted).map((t) => t.trigger)).toMatchObject([
+          { final: true, leadTurnIds: [] },
+        ]);
+        const watch = watchTurns(restarted)[0]!;
+        expect(watch.prompt).toContain("the Constellation ended");
+        yield* observeWatch(watch.id);
+        yield* finishObserved(NAV, "completed", yield* clock);
+        expect((yield* record).watch).toBeNull();
+        expect((yield* watchReceipts).map(({ event }) => event.turnId)).toEqual([watch.id]);
         expect(watchTurns(restarted)).toHaveLength(1);
       })
     );
@@ -488,10 +542,11 @@ test("a typed blocking Lead question wakes once and suppresses the prose backsto
       expect(watchTurns(w)[0]!.prompt).toContain(
         "Lead (task: @lead) asks (questionId q1, blocking)"
       );
-      yield* finish(NAV, "completed", yield* clock);
-      yield* leadEnds("A) SQLite\nB) Postgres");
-      yield* delivery.flush();
+      yield* observeWatch(watchTurns(w)[0]!.id);
+      yield* finishObserved(NAV, "completed", yield* clock);
+      yield* leadEndsObserved("A) SQLite\nB) Postgres");
       yield* TestClock.adjust(60_000);
+      yield* delivery.flush();
       expect(watchTurns(w)).toHaveLength(1);
       expect(leadTurns(w)).toHaveLength(1);
     })
@@ -569,12 +624,15 @@ test("a direct Lead message wakes the Navigator with its pending digest, not the
       yield* navigated;
       const delivery = yield* ConstellationDelivery;
       yield* delivery.start();
-      const first = yield* leadEnds("Planned.");
-      const second = yield* leadTurn("Workers dispatched.");
-      yield* delivery.flush();
+      const first = yield* leadEndsObserved("Planned.");
+      yield* send(LEAD, "Continue");
+      const second = yield* leadEndsObserved("Workers dispatched.");
       yield* TestClock.adjust(60_000);
+      yield* delivery.flush();
       expect(watchTurns(w)).toHaveLength(0);
       const leadBefore = leadTurns(w).length;
+      const store = yield* EventStore;
+      const cut = (yield* store.model).sequence;
       yield* (yield* Constellations).command(
         { kind: "session", sessionId: LEAD },
         commandId(),
@@ -588,8 +646,19 @@ test("a direct Lead message wakes the Navigator with its pending digest, not the
       yield* TestClock.adjust(2000);
       yield* wait(() => Effect.succeed(watchTurns(w).length === 1));
       expect(watchTurns(w)[0]!.trigger).toMatchObject({ leadTurnIds: [first, second] });
-      expect(watchTurns(w)[0]!.prompt).toContain("Please check the input format.");
+      const watch = watchTurns(w)[0]!;
+      expect(watch.prompt).toContain("Please check the input format.");
+      yield* observeWatch(watch.id);
       expect(leadTurns(w)).toHaveLength(leadBefore);
+
+      const starts = yield* store.readEvents({
+        after: cut,
+        upTo: (yield* store.model).sequence,
+        sessionId: LEAD,
+        eventTypes: ["TurnStarted"],
+      });
+
+      expect(starts).toEqual([]);
     })
   );
 });
@@ -654,8 +723,9 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
         })
       );
       yield* delivery.flush();
-      yield* TestClock.adjust(60000);
-      // Graph changes alone arm nothing.
+      expect(watchWindow(yield* record)).toBeNull();
+      yield* TestClock.adjust(60_000);
+      yield* delivery.flush();
       expect(watchTurns(w)).toHaveLength(1);
       const leadBefore = leadTurns(w).length;
       yield* graphs.command(
@@ -675,6 +745,7 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
       // Blocking: no debounce.
       yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
       const turn = watchTurns(w)[1]!;
+      yield* observeWatch(turn.id);
       expect(turn.prompt).toContain('A declared · "A".');
       expect(memoryPrivacy.exposed(NAV)).toBe(author === "lead");
       expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
@@ -682,9 +753,10 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
       expect(turn.prompt).toContain(
         "Questions waiting on the user:\nA asks (questionId base, blocking): Which base branch?"
       );
-      yield* finish(NAV, "completed", yield* clock);
+      yield* finishObserved(NAV, "completed", yield* clock);
+      expect(watchWindow(yield* record)).toBeNull();
+      yield* TestClock.adjust(60_000);
       yield* delivery.flush();
-      yield* TestClock.adjust(60000);
       expect(watchTurns(w)).toHaveLength(2);
       expect(leadTurns(w)).toHaveLength(leadBefore);
 
@@ -701,7 +773,9 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
       yield* delivery.flush();
       yield* TestClock.adjust(2000);
       yield* wait(() => Effect.succeed(watchTurns(w).length === 3));
-      expect(watchTurns(w)[2]!.prompt).toContain("escalated: only the user answers");
+      const escalated = watchTurns(w)[2]!;
+      yield* observeWatch(escalated.id);
+      expect(escalated.prompt).toContain("escalated: only the user answers");
       expect(leadTurns(w)).toHaveLength(leadBefore);
     })
   );

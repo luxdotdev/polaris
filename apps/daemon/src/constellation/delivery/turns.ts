@@ -53,7 +53,8 @@ export const takesDelivery = (record: SessionRecord | undefined, turn: Turn) =>
   decideSession(record, { type: "turn.send", turn }).rejection === null;
 
 export const waitForBoundary = Effect.fn("Constellation.waitForBoundary")(function* (
-  sessionId: SessionId
+  sessionId: SessionId,
+  onHeld?: (turnId: TurnId) => Effect.Effect<void>
 ) {
   const store = yield* EventStore;
 
@@ -65,7 +66,13 @@ export const waitForBoundary = Effect.fn("Constellation.waitForBoundary")(functi
         const idle = (record: SessionRecord | undefined) =>
           record === undefined || !record.turns.some((t) => t.status === "working");
 
-        if (idle((yield* store.model).sessions.get(sessionId))) return true;
+        const working = (yield* store.model).sessions
+          .get(sessionId)
+          ?.turns.find((turn) => turn.status === "working");
+
+        if (working === undefined) return true;
+
+        if (onHeld !== undefined) yield* onHeld(working.id);
         yield* feed.pipe(
           Stream.takeUntilEffect(() =>
             Effect.map(store.model, (m) => idle(m.sessions.get(sessionId)))

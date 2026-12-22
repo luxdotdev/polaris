@@ -9,7 +9,7 @@ import {
   SessionId,
   type ConstellationStreamItem as StreamItem,
 } from "@polaris/protocol";
-import { Effect, Fiber, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, Predicate, Stream } from "effect";
 import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import { B, C, CID, LEAD, WS, ctx, draft, task } from "../engine/constellation.testing.ts";
 import { decideConstellation } from "../engine/constellation.ts";
@@ -65,6 +65,19 @@ const eventsOf = (items: ReadonlyArray<StreamItem>) =>
     ConstellationStreamItem.guards.Event(item) ? [item.envelope.event.constellationId] : []
   );
 
+const firstLiveEvent =
+  (ready: Deferred.Deferred<Sequence>) => (stream: ReturnType<typeof subscribeConstellation>) =>
+    stream.pipe(
+      Stream.tap((item) =>
+        ConstellationStreamItem.guards.Synchronized(item)
+          ? Deferred.succeed(ready, item.sequence).pipe(Effect.asVoid)
+          : Effect.void
+      ),
+      Stream.filter(ConstellationStreamItem.guards.Event),
+      Stream.take(1),
+      Stream.runCollect
+    );
+
 test("a Constellation's stream replays and follows only its own events", async () => {
   await Effect.runPromise(
     Effect.scoped(
@@ -88,18 +101,21 @@ test("a Constellation's stream replays and follows only its own events", async (
         expect(eventsOf(replayed).length).toBeGreaterThan(0);
         expect(new Set(eventsOf(replayed))).toEqual(new Set([CID]));
 
+        const ready = yield* Deferred.make<Sequence>();
+
         const live = yield* subscribeConstellation(store, { kind: "user" }, CID, cut).pipe(
-          Stream.filter((item) => ConstellationStreamItem.guards.Event(item)),
-          Stream.take(1),
-          Stream.runCollect,
+          firstLiveEvent(ready),
           Effect.forkScoped
         );
 
-        yield* Effect.yieldNow;
+        const synchronized = yield* Deferred.await(ready);
+        expect(synchronized).toBe(cut);
         yield* plan(ConstellationId.make("c3"), SessionId.make("third-lead"));
         yield* plan(CID, LEAD);
 
-        expect(eventsOf(yield* Fiber.join(live))).toEqual([CID]);
+        const items = yield* Fiber.join(live);
+        expect(eventsOf(items)).toEqual([CID]);
+        expect(items[0]?.envelope.sequence).toBeGreaterThan(synchronized);
       })
     ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );
@@ -176,18 +192,21 @@ test("a pair's worker's stream carries its own progress and none of its sibling 
         expect(yield* head({ kind: "user" }, null)).toEqual([NOTE, "Mine"]);
         expect(yield* head({ kind: "user" }, Sequence.make(0))).toEqual([NOTE, "Mine"]);
 
+        const ready = yield* Deferred.make<Sequence>();
+
         const live = yield* subscribeConstellation(store, pair, CID, cut).pipe(
-          Stream.filter((item) => ConstellationStreamItem.guards.Event(item)),
-          Stream.take(1),
-          Stream.runCollect,
+          firstLiveEvent(ready),
           Effect.forkScoped
         );
 
-        yield* Effect.yieldNow;
+        const synchronized = yield* Deferred.await(ready);
+        expect(synchronized).toBe(cut);
         yield* progress(ONE, "w1", `${NOTE}, again`);
         yield* progress(TWO, "w2", "Mine, again");
 
-        expect(notesOf(yield* Fiber.join(live))).toEqual(["Mine, again"]);
+        const items = yield* Fiber.join(live);
+        expect(notesOf(items)).toEqual(["Mine, again"]);
+        expect(items[0]?.envelope.sequence).toBeGreaterThan(synchronized);
       })
     ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );

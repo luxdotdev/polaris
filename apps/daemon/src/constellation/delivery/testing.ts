@@ -40,6 +40,8 @@ import {
   ConstellationSessionEffects,
   ConstellationRemoteDelivery,
   DeliveryObserved,
+  DeliveryInputObserved,
+  type DeliveryInputObservation,
   type DeliveryPacket,
 } from "./index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -271,6 +273,7 @@ export const world = (
     /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
     readonly refuseSteer?: (sessionId: SessionId) => boolean;
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
+    readonly onInputJob?: (observation: DeliveryInputObservation) => Effect.Effect<void>;
     readonly cutBeforeRun?: (turn: Turn, prompt: string) => boolean;
     readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
     readonly attempt?: ReturnType<typeof draft>;
@@ -374,6 +377,7 @@ export const world = (
     Layer.provideMerge(configured),
     Layer.provide(Layer.succeed(DaemonListening)(options.listening ?? Effect.void)),
     Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
+    Layer.provide(Layer.succeed(DeliveryInputObserved)(options.onInputJob)),
     Layer.provide(
       options.branches === undefined
         ? Layer.empty

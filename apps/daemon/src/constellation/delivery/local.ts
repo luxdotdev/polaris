@@ -297,7 +297,12 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   }
 });
 
-export const deliverLocalInput = (id: ConstellationId, input: PendingInput, waitForTurn = true) =>
+export const deliverLocalInput = (
+  id: ConstellationId,
+  input: PendingInput,
+  waitForTurn = true,
+  onHeld?: (turnId: TurnId) => Effect.Effect<void>
+) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     const effects = yield* ConstellationSessionEffects;
@@ -324,7 +329,7 @@ export const deliverLocalInput = (id: ConstellationId, input: PendingInput, wait
       if (steered === "busy") mode = "send";
     }
 
-    yield* sendAtBoundary(id, input, mode, waitForTurn);
+    yield* sendAtBoundary(id, input, mode, waitForTurn, onHeld);
   });
 
 /** A refused steer waits outside admission and the Session input gate (ENG-1156). */
@@ -332,13 +337,14 @@ const sendAtBoundary = Effect.fnUntraced(function* (
   id: ConstellationId,
   input: PendingInput,
   mode: DeliveryMode,
-  waitForTurn: boolean
+  waitForTurn: boolean,
+  onHeld?: (turnId: TurnId) => Effect.Effect<void>
 ) {
   const store = yield* EventStore;
   let next = mode;
 
   while (true) {
-    if (next === "send" && waitForTurn) yield* waitForBoundary(input.sessionId);
+    if (next === "send" && waitForTurn) yield* waitForBoundary(input.sessionId, onHeld);
 
     const result = yield* withWorkerAdmission(
       store,

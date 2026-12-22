@@ -1,30 +1,25 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import { Effect } from "effect";
-import { mcpHttp } from "../../mcp/http.ts";
-import { fakeCommands } from "../../mcp/testing.ts";
-import { McpTokens } from "../../mcp/tokens.ts";
 import { probeEndpoint } from "./provider.ts";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
-test("the MCP probe answers true for a live listener and false for a dead one", async () => {
-  const root = newTempDir("polaris-probe-");
+const origin = "http://mcp.invalid";
 
-  try {
-    const live = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { origin } = yield* mcpHttp(fakeCommands().commands);
+test("the MCP probe answers true for an HTTP refusal and false for a connection refusal", async () => {
+  const live = await Effect.runPromise(
+    probeEndpoint(origin, (url, request) => {
+      expect(url).toBe(`${origin}/mcp/${"0".repeat(64)}`);
+      expect(request.method).toBe("POST");
+      expect(new Headers(request.headers).get("content-type")).toBe("application/json");
+      expect(request.body).toBe("{}");
 
-          return yield* probeEndpoint(origin);
-        })
-      ).pipe(Effect.provide(McpTokens.layer(join(root, "tokens.sqlite"))))
-    );
+      return Promise.resolve(new Response(null, { status: 401 }));
+    })
+  );
 
-    expect(live).toBe(true);
-    // Port 9 is the discard service; nothing listens there on a developer machine.
-    expect(await Effect.runPromise(probeEndpoint("http://127.0.0.1:9"))).toBe(false);
-  } finally {
-    removeTempDir(root);
-  }
+  expect(live).toBe(true);
+  expect(
+    await Effect.runPromise(
+      probeEndpoint(origin, () => Promise.reject(new TypeError("connection refused")))
+    )
+  ).toBe(false);
 });

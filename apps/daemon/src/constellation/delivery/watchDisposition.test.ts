@@ -15,7 +15,16 @@ import { EventStore } from "../../store/EventStore.ts";
 import { commandId, LEAD, NAV, navigator, seed, start } from "../navigator/navigator.testing.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { finish, send, session, wait, world, WORKER } from "./testing.ts";
+import {
+  awaitDelivery,
+  finish,
+  finishObserved,
+  send,
+  session,
+  wait,
+  world,
+  WORKER,
+} from "./testing.ts";
 import { NAVIGATOR_DIGEST_CEILING_MS, watchWindow } from "./watch.ts";
 import {
   advance,
@@ -176,6 +185,20 @@ test("startup checking a conversational reply keeps the original end time", asyn
   }
 });
 
+const proseChecks = Effect.gen(function* () {
+  const store = yield* EventStore;
+
+  const entries = yield* store.readConstellationEvents({
+    constellationId: CID,
+    after: 0,
+    upTo: (yield* store.model).sequence,
+  });
+
+  return entries.flatMap(({ event }) =>
+    DomainEvent.guards.LeadProseChecked(event) ? event.ends : []
+  );
+});
+
 test("negative prose checks stay retired after a real Watch and after reopening SQLite", async () => {
   const dir = newTempDir("watch-negative-");
   const db = join(dir, "state.sqlite");
@@ -187,12 +210,17 @@ test("negative prose checks stay retired after a real Watch and after reopening 
         yield* kickoff;
         yield* (yield* ConstellationDelivery).start();
 
+        const negatives: TurnId[] = [];
+
         for (let i = 0; i < 3; i++) {
           if (i > 0) yield* send(LEAD, "Continue.");
-          yield* leadSays("---");
-          yield* finish(LEAD, "completed", yield* now);
+          negatives.push(yield* leadSays("---"));
+          yield* finishObserved(LEAD, "completed", yield* now);
         }
 
+        expect(yield* proseChecks).toMatchObject(
+          negatives.map((turnId) => ({ turnId, readableWithoutPreview: false }))
+        );
         yield* message(
           lead,
           MessageTarget.cases.Navigator.make({}),
@@ -213,7 +241,7 @@ test("negative prose checks stay retired after a real Watch and after reopening 
         const store = yield* EventStore;
         const read = yield* store.model;
         yield* (yield* ConstellationDelivery).start();
-        yield* advance(0);
+        yield* awaitDelivery();
 
         return [read, yield* store.model].map(
           (model) => model.constellations.get(CID)?.watch?.proseCandidates.size
@@ -233,21 +261,22 @@ test("startup retires multiple batches of negative checks without dropping a lat
   const question = "Which option do you want?";
 
   try {
-    const at = await world(db).run(
+    const { at, negatives, questionTurn } = await world(db).run(
       Effect.gen(function* () {
         yield* kickoff;
+        const negatives: TurnId[] = [];
 
         for (let i = 0; i < 32; i++) {
           if (i > 0) yield* send(LEAD, "Continue.");
-          yield* leadSays("---");
+          negatives.push(yield* leadSays("---"));
           yield* finish(LEAD, "completed", yield* now);
         }
 
         yield* send(LEAD, "Continue.");
-        yield* leadSays(question);
+        const questionTurn = yield* leadSays(question);
         yield* finish(LEAD, "completed", yield* now);
 
-        return yield* Clock.currentTimeMillis;
+        return { at: yield* Clock.currentTimeMillis, negatives, questionTurn };
       })
     );
 
@@ -255,13 +284,14 @@ test("startup retires multiple batches of negative checks without dropping a lat
     await w.run(
       Effect.gen(function* () {
         yield* TestClock.setTime(at);
-        yield* (yield* ConstellationDelivery).start();
         const store = yield* EventStore;
-        yield* wait(() =>
-          Effect.map(
-            store.model,
-            (model) => model.constellations.get(CID)?.watch?.proseCandidates.size === 0
-          )
+        const before = (yield* store.model).constellations.get(CID)?.watch;
+        expect([...(before?.proseCandidates.keys() ?? [])]).toEqual([...negatives, questionTurn]);
+        yield* (yield* ConstellationDelivery).start();
+        yield* awaitDelivery();
+        expect((yield* store.model).constellations.get(CID)?.watch?.proseCandidates.size).toBe(0);
+        expect(yield* proseChecks).toMatchObject(
+          negatives.map((turnId) => ({ turnId, readableWithoutPreview: false }))
         );
         yield* advance(2000);
         expect(watches(w)).toHaveLength(1);
