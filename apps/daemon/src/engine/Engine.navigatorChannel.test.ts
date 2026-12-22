@@ -153,17 +153,19 @@ test("released final Watch folds its reply, but the next ordinary Turn is visibl
       const ordinaryHarness = driver.latest(NAV)!;
       const ordinary = ordinaryHarness.turns.at(-1)!;
 
+      const ordinaryReply = "Hello from the ordinary Turn.";
+
       const visibleItem = TurnItem.cases.AssistantMessage.make({
         id: "ordinary-reply",
-        text: "Hello from the ordinary Turn.",
+        text: `${ordinaryReply}\n`,
       });
 
       const visible = yield* reply(ordinaryHarness, ordinary.turnId, visibleItem, seen);
       expect(visible.deltas).toMatchObject([{ itemId: visibleItem.id, text: visibleItem.text }]);
       expect(visible.progress).toMatchObject([{ item: visibleItem }]);
       expect(visible.saved).toEqual([visibleItem]);
-      expect(visible.preview).toBe(visibleItem.text);
-      expect(visible.lastPreview).toBe(visibleItem.text);
+      expect(visible.preview).toBe(ordinaryReply);
+      expect(visible.lastPreview).toBe(ordinaryReply);
 
       expect(watch).toMatchObject({
         deltas: [],
