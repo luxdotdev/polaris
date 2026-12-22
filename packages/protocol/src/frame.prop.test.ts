@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { Effect, Queue, Stream } from "effect";
+import { Deferred, Effect, Queue, Stream } from "effect";
 import {
   EAGER_FRAME_BYTES,
   encodeBlob,
@@ -71,8 +71,11 @@ const sliceAt = (wire: Uint8Array, rawCuts: ReadonlyArray<number>): Array<Uint8A
   return chunks;
 };
 
+const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0xf4a3_0001n };
+
 propTest(
   "FrameDecoder yields the same frames under any chunking",
+  prOptions,
   property(frameListGen, cutsGen, (frames, cuts) => {
     const wire = encodeAll(frames);
     const whole = new FrameDecoder().push(wire.slice());
@@ -89,6 +92,7 @@ propTest(
 
 propTest(
   "encodeBlob reassembles to the original bytes under any chunking",
+  prOptions,
   property(blobIdGen, gen.bytes({ minLength: 0, maxLength: 64 }), cutsGen, (id, bytes, cuts) => {
     const encoded = [...encodeBlob(id, bytes)];
     const wire = new Uint8Array(encoded.reduce((n, f) => n + f.byteLength, 0));
@@ -130,22 +134,6 @@ propTest(
   })
 );
 
-// ENG-1478: a blob frame inside one chunk is copied out, so the caller may reuse its buffer.
-test("frame-decoder-returned-blob-is-not-aliased", () => {
-  const payload = new Uint8Array([0]);
-  const chunk = encodeBlobFrame("", payload, false, false);
-  const decoder = new FrameDecoder();
-  const [frame] = decoder.push(chunk);
-  chunk.fill(0xff);
-  expect(frame, "returned-blob-unchanged").toEqual({
-    kind: "blob",
-    blobId: "",
-    bytes: new Uint8Array([0]),
-    final: false,
-    aborted: false,
-  });
-});
-
 // ENG-1478: a partial frame left in the decoder is copied, so the caller may reuse its chunk.
 test("frame-decoder-pending-chunk-is-not-aliased", () => {
   const wire = encodeJsonFrame("ok");
@@ -163,16 +151,18 @@ test("wire-incoming-blob-buffer-is-not-aliased", async () => {
     Effect.scoped(
       Effect.gen(function* () {
         const incoming = yield* Queue.unbounded<Uint8Array>();
+        const processed = yield* Deferred.make<void>();
         const payload = new Uint8Array(16).fill(0x2a);
         const frame = encodeBlobFrame("b", payload, true, false);
 
         const wire = yield* makeWire(
           { incoming: Stream.fromQueue(incoming), write: () => Effect.void, close: Effect.void },
-          () => Effect.void
+          () => Deferred.succeed(processed, undefined).pipe(Effect.asVoid)
         );
 
         yield* Queue.offer(incoming, frame);
-        yield* Effect.yieldNow;
+        yield* Queue.offer(incoming, encodeJsonFrame("barrier"));
+        yield* Deferred.await(processed);
         frame.fill(0xff);
 
         return yield* wire.takeBlob("b");

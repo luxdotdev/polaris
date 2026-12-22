@@ -5,25 +5,27 @@
  * (that case lives in wire.test.ts).
  */
 import { describe, expect, test } from "bun:test";
-import { type Cause, Effect, Exit, Queue, Stream } from "effect";
+import { type Cause, Deferred, Effect, Exit, Queue, Stream } from "effect";
 import { makeByteStreamEndpoint } from "./byteStreamFlow.ts";
 import { BlobError, type ByteTransport, makeWire, TransportError } from "./wire.ts";
 
 type Pipe = Queue.Queue<Uint8Array, TransportError | Cause.Done>;
 
 /** Two in-memory transports wired back to back. */
-const makePair = () =>
+const makePair = (onBRead?: (bytes: number) => void) =>
   Effect.gen(function* () {
     const aToB: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
     const bToA: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
 
-    const side = (inbox: Pipe, outbox: Pipe): ByteTransport => ({
-      incoming: Stream.fromQueue(inbox),
+    const side = (inbox: Pipe, outbox: Pipe, onRead?: (bytes: number) => void): ByteTransport => ({
+      incoming: onRead
+        ? Stream.fromQueue(inbox).pipe(Stream.tap((c) => Effect.sync(() => onRead(c.byteLength))))
+        : Stream.fromQueue(inbox),
       write: (chunk) => Effect.sync(() => Queue.offerUnsafe(outbox, chunk)),
       close: Effect.sync(() => Queue.endUnsafe(outbox)),
     });
 
-    return { a: side(bToA, aToB), b: side(aToB, bToA) };
+    return { a: side(bToA, aToB), b: side(aToB, bToA, onBRead) };
   });
 
 const bytes = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + 7) % 251);
@@ -39,7 +41,19 @@ describe("byte-stream credit loop", () => {
 
     const result = await run(
       Effect.gen(function* () {
-        const { a, b } = yield* makePair();
+        let framesDelivered = 0;
+        let waitingForFrames = 0;
+        let frameGate: Deferred.Deferred<void> | null = null;
+
+        const { a, b } = yield* makePair(() => {
+          framesDelivered++;
+
+          if (frameGate !== null && framesDelivered >= waitingForFrames) {
+            Deferred.doneUnsafe(frameGate, Exit.void);
+            frameGate = null;
+          }
+        });
+
         const wireS = yield* makeWire(a, () => Effect.void);
         const wireR = yield* makeWire(b, () => Effect.void);
 
@@ -80,7 +94,7 @@ describe("byte-stream credit loop", () => {
             }),
         });
 
-        // Small writes, so a slow consumer accumulates several frames into one delivered batch.
+        // Small writes, so holding the consumer deterministically piles several frames into one batch.
         const slices = [];
 
         for (let offset = 0; offset < payload.byteLength; offset += chunk)
@@ -93,15 +107,24 @@ describe("byte-stream credit loop", () => {
           )
         );
 
-        // A slow consumer: it sleeps per chunk, so frames pile into multi-chunk delivered batches
-        // whose credit lands only on the following pull.
+        // On the first delivered part, wait until all 4 window frames have entered wireR so the
+        // remaining frames accumulate into a multi-chunk batch whose credit lands on the next pull.
         const parts: Array<Uint8Array> = [];
+        let batched = false;
 
         const exit = yield* receiver.transport.incoming.pipe(
           Stream.runForEach((part) =>
-            Effect.sync(() => void parts.push(part)).pipe(Effect.andThen(Effect.sleep("1 milli")))
+            Effect.gen(function* () {
+              parts.push(part);
+
+              if (!batched && framesDelivered < 4) {
+                batched = true;
+                waitingForFrames = 4;
+                frameGate = yield* Deferred.make<void>();
+                yield* Deferred.await(frameGate);
+              }
+            })
           ),
-          Effect.timeout("10 seconds"),
           Effect.exit
         );
 
@@ -128,5 +151,5 @@ describe("byte-stream credit loop", () => {
     expect(result.streamFailed).toBe(false);
     expect(result.length).toBe(payload.byteLength);
     expect(result.inOrder).toBe(true);
-  }, 15_000);
+  });
 });

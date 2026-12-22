@@ -1,22 +1,80 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { type Cause, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
-import { type ByteTransport, makeWire, TransportError } from "./wire.ts";
+import { type ByteTransport, makeWire, TransportError, type WireClock } from "./wire.ts";
 
 type Pipe = Queue.Queue<Uint8Array, TransportError | Cause.Done>;
 
+/** Deterministic clock for `makeWire`'s expiry and idle sweeps. */
+const manualWireClock = () => {
+  let time = 0;
+  let nextId = 1;
+  const timers = new Map<number, { readonly at: number; readonly fn: () => void }>();
+
+  const clock: WireClock = {
+    now: () => time,
+    schedule: (fn, ms) => {
+      const id = nextId++;
+      timers.set(id, { at: time + ms, fn });
+
+      return () => {
+        timers.delete(id);
+      };
+    },
+  };
+
+  const advance = (ms: number): void => {
+    const target = time + ms;
+
+    while (true) {
+      let earliestId: number | undefined;
+      let earliestAt = Infinity;
+
+      for (const [id, entry] of timers) {
+        if (entry.at <= target && entry.at < earliestAt) {
+          earliestAt = entry.at;
+          earliestId = id;
+        }
+      }
+
+      if (earliestId === undefined) break;
+      const entry = timers.get(earliestId)!;
+      timers.delete(earliestId);
+      time = entry.at;
+      entry.fn();
+    }
+
+    time = target;
+  };
+
+  return { clock, advance, now: () => time };
+};
+
 /** Two in-memory transports wired back to back. `aLog` records what side A wrote. */
-const makePair = (writeDelayMs = 0) =>
+const makePair = (onAWrite?: (bytes: Uint8Array, index: number) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const aToB: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
     const bToA: Pipe = yield* Queue.unbounded<Uint8Array, TransportError | Cause.Done>();
 
-    const side = (inbox: Pipe, outbox: Pipe, log: Array<Uint8Array>): ByteTransport => ({
+    const side = (
+      inbox: Pipe,
+      outbox: Pipe,
+      log: Array<Uint8Array>,
+      hook?: (bytes: Uint8Array, index: number) => Effect.Effect<void>
+    ): ByteTransport => ({
       incoming: Stream.fromQueue(inbox),
       write: (bytes) =>
-        Effect.sync(() => {
-          log.push(bytes);
-          Queue.offerUnsafe(outbox, bytes);
-        }).pipe(Effect.delay(writeDelayMs)),
+        Effect.suspend(() => {
+          const index = log.length;
+          const runHook = hook ? hook(bytes, index) : Effect.void;
+
+          return Effect.andThen(
+            runHook,
+            Effect.sync(() => {
+              log.push(bytes);
+              Queue.offerUnsafe(outbox, bytes);
+            })
+          );
+        }),
       close: Effect.sync(() => {
         Queue.endUnsafe(outbox);
       }),
@@ -24,14 +82,10 @@ const makePair = (writeDelayMs = 0) =>
 
     const aLog: Array<Uint8Array> = [];
 
-    return { a: side(bToA, aToB, aLog), b: side(aToB, bToA, []), aLog };
+    return { a: side(bToA, aToB, aLog, onAWrite), b: side(aToB, bToA, []), aLog };
   });
 
 const bytes = (n: number, seed = 0) => Uint8Array.from({ length: n }, (_, i) => (i + seed) % 251);
-
-/** Polls `check` every 10 ms until it holds; the test's own timeout bounds the wait. */
-const until = (check: () => boolean): Effect.Effect<void> =>
-  Effect.suspend(() => (check() ? Effect.void : Effect.andThen(Effect.sleep(10), until(check))));
 
 const run = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
@@ -111,9 +165,7 @@ describe("wire", () => {
           () => Effect.void
         );
 
-        const sent = yield* wire
-          .sendJson("final", { awaitWritten: true })
-          .pipe(Effect.exit, Effect.timeout("1 second"));
+        const sent = yield* wire.sendJson("final", { awaitWritten: true }).pipe(Effect.exit);
 
         expect(Exit.isFailure(sent)).toBe(true);
       })
@@ -153,18 +205,38 @@ describe("wire", () => {
   test("JSON frames are not stuck behind a large blob", async () => {
     const kinds = await run(
       Effect.gen(function* () {
-        const { a, b, aLog } = yield* makePair(2);
-        const wa = yield* makeWire(a, () => Effect.void);
+        const firstEntered = yield* Deferred.make<void>();
+        const releaseFirst = yield* Deferred.make<void>();
+        const allWritten = yield* Deferred.make<void>();
+
+        const { a, b, aLog } = yield* makePair((_bytes, index) =>
+          index === 0
+            ? Effect.andThen(
+                Deferred.succeed(firstEntered, undefined),
+                Deferred.await(releaseFirst)
+              )
+            : Effect.void
+        );
+
+        const transportA: ByteTransport = {
+          ...a,
+          write: (chunk) =>
+            a
+              .write(chunk)
+              .pipe(
+                Effect.tap(() =>
+                  aLog.length === 17 ? Deferred.succeed(allWritten, undefined) : Effect.void
+                )
+              ),
+        };
+
+        const wa = yield* makeWire(transportA, () => Effect.void);
         yield* makeWire(b, () => Effect.void);
         yield* wa.offerBlob(bytes(4 * 1024 * 1024));
-        yield* Effect.yieldNow;
+        yield* Deferred.await(firstEntered);
         yield* wa.sendJson("{}");
-
-        // Wait for every frame (16 blob chunks + 1 JSON) rather than a fixed
-        // delay: slow CI runners take longer to flush 4 MiB.
-        for (let waited = 0; aLog.length < 17 && waited < 5_000; waited += 10) {
-          yield* Effect.sleep(10);
-        }
+        yield* Deferred.succeed(releaseFirst, undefined);
+        yield* Deferred.await(allWritten);
 
         return aLog.map((f) => f[4]);
       })
@@ -172,8 +244,7 @@ describe("wire", () => {
 
     const jsonAt = kinds.indexOf(0);
     expect(kinds.length).toBe(17);
-    expect(jsonAt).toBeGreaterThanOrEqual(0);
-    expect(jsonAt).toBeLessThan(3);
+    expect(jsonAt).toBe(1);
   });
 
   test("rejects blobs over the limit and aborted streams", async () => {
@@ -201,11 +272,22 @@ describe("wire", () => {
   test("a take times out without progress, and fails when the connection closes", async () => {
     const result = await run(
       Effect.gen(function* () {
+        const clock = manualWireClock();
         const { a, b } = yield* makePair();
         const wa = yield* makeWire(a, () => Effect.void);
-        const wb = yield* makeWire(b, () => Effect.void, { blobIdleTimeoutMs: 100 });
-        const timeout = yield* Effect.flip(wb.takeBlob("never"));
+
+        const wb = yield* makeWire(b, () => Effect.void, {
+          blobIdleTimeoutMs: 100,
+          clock: clock.clock,
+        });
+
+        const waitingTimeout = yield* Effect.forkChild(Effect.flip(wb.takeBlob("never")));
+        yield* Effect.yieldNow;
+        clock.advance(150);
+        const timeout = yield* Fiber.join(waitingTimeout);
+
         const pending = yield* Effect.forkChild(Effect.flip(wa.takeBlob("later")));
+        yield* Effect.yieldNow;
         yield* b.close;
         const closed = yield* Fiber.join(pending);
 
@@ -219,15 +301,25 @@ describe("wire", () => {
   test("takeBlobStream hands over chunks as they arrive, never the whole blob", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const { a, b } = yield* makePair();
+        const chunkArrived = yield* Deferred.make<void>();
+        const releaseRest = yield* Deferred.make<void>();
+
+        const { a, b } = yield* makePair((_bytes, index) =>
+          index === 1
+            ? Effect.andThen(Deferred.succeed(chunkArrived, undefined), Deferred.await(releaseRest))
+            : Effect.void
+        );
+
         const wa = yield* makeWire(a, () => Effect.void);
         const wb = yield* makeWire(b, () => Effect.void);
         const big = bytes(3 * 1024 * 1024 + 5);
         const id = yield* wa.offerBlob(big);
-        // Let some chunks arrive before the stream is taken.
-        yield* Effect.sleep(5);
+        // Pause after the first chunk so the stream sees buffered data plus arriving chunks.
+        yield* Deferred.await(chunkArrived);
 
-        const chunks = yield* wb.takeBlobStream(id).pipe(Stream.runCollect);
+        const reading = yield* wb.takeBlobStream(id).pipe(Stream.runCollect, Effect.forkChild);
+        yield* Deferred.succeed(releaseRest, undefined);
+        const chunks = yield* Fiber.join(reading);
 
         const got = new Uint8Array(big.byteLength);
         let at = 0;
@@ -250,30 +342,53 @@ describe("wire", () => {
   test("takeBlobStream: a quiet blob can opt out of the idle timeout; stopping early drops the rest", async () => {
     const result = await run(
       Effect.gen(function* () {
+        const clock = manualWireClock();
+        const barriers = yield* Queue.unbounded<void>();
+        const sendSecond = yield* Deferred.make<void>();
         const { a, b } = yield* makePair();
         const wa = yield* makeWire(a, () => Effect.void);
-        const wb = yield* makeWire(b, () => Effect.void, { blobIdleTimeoutMs: 100 });
+
+        const wb = yield* makeWire(b, () => Queue.offer(barriers, undefined).pipe(Effect.asVoid), {
+          blobIdleTimeoutMs: 100,
+          clock: clock.clock,
+        });
+
+        const barrier = Effect.andThen(wa.sendJson("barrier"), Queue.take(barriers));
 
         // A source that sends one chunk, stays quiet past the idle timeout, then ends.
         const quiet = yield* wa.offerBlob(
           Stream.concat(
             Stream.succeed(bytes(10)),
-            Stream.fromEffect(Effect.as(Effect.sleep(300), bytes(5)))
+            Stream.fromEffect(Effect.as(Deferred.await(sendSecond), bytes(5)))
           )
         );
 
-        const received = yield* wb.takeBlobStream(quiet, { idleTimeout: false }).pipe(
+        const receivedFiber = yield* wb.takeBlobStream(quiet, { idleTimeout: false }).pipe(
           Stream.runFold(
             () => 0,
             (n, chunk) => n + chunk.byteLength
-          )
+          ),
+          Effect.forkChild
         );
 
-        const timedOut = yield* Effect.flip(Stream.runDrain(wb.takeBlobStream("never")));
+        yield* barrier;
+        clock.advance(300);
+        yield* Deferred.succeed(sendSecond, undefined);
+        const received = yield* Fiber.join(receivedFiber);
+
+        const timedOutFiber = yield* Effect.forkChild(
+          Effect.flip(Stream.runDrain(wb.takeBlobStream("never")))
+        );
+
+        yield* Effect.yieldNow;
+        clock.advance(150);
+        const timedOut = yield* Fiber.join(timedOutFiber);
+
         // Stop after the first chunk of a large blob: the rest is dropped as it arrives.
         const large = yield* wa.offerBlob(bytes(4 * 1024 * 1024));
         yield* wb.takeBlobStream(large).pipe(Stream.take(1), Stream.runDrain);
-        yield* Effect.sleep(50);
+        // Wait for all remaining blob chunks to flush through `wa` and `wb`.
+        yield* barrier;
 
         return { received, timedOut: timedOut.reason, stats: wb.stats() };
       })
@@ -287,28 +402,39 @@ describe("wire", () => {
   test("a long-lived blob stream carries more than maxBlobBytes in total and never idles out", async () => {
     const result = await run(
       Effect.gen(function* () {
+        const clock = manualWireClock();
+        const barriers = yield* Queue.unbounded<void>();
+        const resumeAfterPause = yield* Deferred.make<void>();
         const { a, b } = yield* makePair();
         const wa = yield* makeWire(a, () => Effect.void);
 
-        const wb = yield* makeWire(b, () => Effect.void, {
+        const wb = yield* makeWire(b, () => Queue.offer(barriers, undefined).pipe(Effect.asVoid), {
           maxBlobBytes: 1024,
           blobIdleTimeoutMs: 100,
+          clock: clock.clock,
         });
 
         // 4 KiB in total through a 1 KiB limit, with a pause past the idle timeout in the middle.
         const source = Stream.concat(
           Stream.fromIterable(Array.from({ length: 2 }, () => bytes(1024))),
-          Stream.fromEffect(Effect.as(Effect.sleep(300), bytes(2048)))
+          Stream.fromEffect(Effect.as(Deferred.await(resumeAfterPause), bytes(2048)))
         );
 
         const tunnel = yield* wa.offerBlob(source);
 
-        const carried = yield* wb.takeBlobStream(tunnel, { longLived: true }).pipe(
+        const carriedFiber = yield* wb.takeBlobStream(tunnel, { longLived: true }).pipe(
           Stream.runFold(
             () => 0,
             (n, chunk) => n + chunk.byteLength
-          )
+          ),
+          Effect.forkChild
         );
+
+        yield* wa.sendJson("barrier");
+        yield* Queue.take(barriers);
+        clock.advance(300);
+        yield* Deferred.succeed(resumeAfterPause, undefined);
+        const carried = yield* Fiber.join(carriedFiber);
 
         // The same source as an ordinary stream take still fails the limit.
         const ordinary = yield* wa.offerBlob(Stream.fromIterable([bytes(1024), bytes(1024)]));
@@ -342,14 +468,30 @@ describe("wire", () => {
   test("a windowed take rejects a sender over the window at ingestion, complete or still receiving", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const { a, b } = yield* makePair();
+        const barriers = yield* Queue.unbounded<void>();
+        const frames = yield* Queue.unbounded<number>();
+
+        const { a, b } = yield* makePair((chunk) =>
+          Queue.offer(frames, chunk[4]!).pipe(Effect.asVoid)
+        );
+
         const wa = yield* makeWire(a, () => Effect.void);
-        const wb = yield* makeWire(b, () => Effect.void);
+        const wb = yield* makeWire(b, () => Queue.offer(barriers, undefined).pipe(Effect.asVoid));
+
+        const syncBlobFrames = (count: number) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < count; i++) {
+              while ((yield* Queue.take(frames)) === 0) {}
+            }
+
+            yield* wa.sendJson("barrier");
+            yield* Queue.take(barriers);
+          });
 
         // A whole blob of 200 bytes that fully arrives and completes before the consumer claims,
         // against a 100-byte window: the completed blob must still be rejected.
         const completed = yield* wa.offerBlob(bytes(200));
-        yield* Effect.sleep("80 millis");
+        yield* syncBlobFrames(1);
 
         const afterComplete = yield* wb
           .takeBlobStream(completed, { longLived: true, maxUnread: 100 })
@@ -367,7 +509,7 @@ describe("wire", () => {
 
         // A compliant sender inside the window still transfers whole.
         const under = yield* wa.offerBlob(bytes(80, 7));
-        yield* Effect.sleep("40 millis");
+        yield* syncBlobFrames(2);
 
         const total = yield* wb.takeBlobStream(under, { longLived: true, maxUnread: 100 }).pipe(
           Stream.runFold(
@@ -389,29 +531,42 @@ describe("wire", () => {
   test("an eager stream claim whose Stream is never run is swept, not pinned forever", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const { a, b } = yield* makePair();
+        const clock = manualWireClock();
+        const barriers = yield* Queue.unbounded<void>();
+        const frames = yield* Queue.unbounded<number>();
+
+        const { a, b } = yield* makePair((chunk) =>
+          Queue.offer(frames, chunk[4]!).pipe(Effect.asVoid)
+        );
+
         const wa = yield* makeWire(a, () => Effect.void);
 
-        const wb = yield* makeWire(b, () => Effect.void, {
+        const wb = yield* makeWire(b, () => Queue.offer(barriers, undefined).pipe(Effect.asVoid), {
           blobIdleTimeoutMs: 200,
           unclaimedBlobTtlMs: 150,
+          clock: clock.clock,
         });
 
         const id = yield* wa.offerBlob(bytes(128));
-        yield* Effect.sleep("80 millis");
+        yield* Queue.take(frames);
+        yield* wa.sendJson("barrier");
+        yield* Queue.take(barriers);
 
         // Claim the blob but drop the Stream without ever running it: the eager claim must not
         // keep it buffered past the unclaimed TTL, or a sender can pin entries against the cap.
         const _dropped = wb.takeBlobStream(id);
         const claimed = wb.stats();
-        yield* Effect.sleep("300 millis");
+        clock.advance(150);
+        const beforeTtl = wb.stats();
+        clock.advance(50);
         const swept = wb.stats();
 
-        return { claimed, swept };
+        return { claimed, beforeTtl, swept };
       })
     );
 
     expect(result.claimed.incomingBlobs).toBe(1);
+    expect(result.beforeTtl.incomingBlobs).toBe(1);
     expect(result.swept.incomingBlobs).toBe(0);
     expect(result.swept.bufferedBlobBytes).toBe(0);
   });
@@ -419,17 +574,27 @@ describe("wire", () => {
   test("a long-lived stream claim never run is swept while its sender still sends, and fails closed", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const { a, b } = yield* makePair();
+        const clock = manualWireClock();
+        const barriers = yield* Queue.unbounded<void>();
+        const frames = yield* Queue.unbounded<number>();
+
+        const { a, b } = yield* makePair((chunk) =>
+          Queue.offer(frames, chunk[4]!).pipe(Effect.asVoid)
+        );
+
         const wa = yield* makeWire(a, () => Effect.void);
 
-        const wb = yield* makeWire(b, () => Effect.void, {
+        const wb = yield* makeWire(b, () => Queue.offer(barriers, undefined).pipe(Effect.asVoid), {
           blobIdleTimeoutMs: 200,
           unclaimedBlobTtlMs: 150,
+          clock: clock.clock,
         });
 
         // The sender sends once and never ends: the entry stays receiving the whole time.
         const id = yield* wa.offerBlob(Stream.make(bytes(128)).pipe(Stream.concat(Stream.never)));
-        yield* until(() => wb.stats().bufferedBlobBytes === 128);
+        yield* Queue.take(frames);
+        yield* wa.sendJson("barrier");
+        yield* Queue.take(barriers);
 
         const dropped = wb.takeBlobStream(id, { longLived: true });
 
@@ -439,33 +604,40 @@ describe("wire", () => {
         });
 
         const claimed = held(wb.stats());
-        const claimedAt = Date.now();
-        yield* until(() => wb.stats().incomingBlobs === 0);
-        const waited = Date.now() - claimedAt;
+        clock.advance(150);
+        const atTtl = held(wb.stats());
+        clock.advance(50);
         const swept = held(wb.stats());
         const late = yield* Effect.flip(Stream.runDrain(dropped));
 
-        return { claimed, swept, waited, late: late.reason };
+        return { claimed, atTtl, swept, late: late.reason };
       })
     );
 
     expect(result.claimed).toEqual({ incomingBlobs: 1, bufferedBlobBytes: 128 });
+    expect(result.atTtl).toEqual({ incomingBlobs: 1, bufferedBlobBytes: 128 });
     expect(result.swept).toEqual({ incomingBlobs: 0, bufferedBlobBytes: 0 });
-    expect(result.waited, "swept-only-after-the-ttl").toBeGreaterThanOrEqual(100);
     expect(result.late).toBe("closed");
   });
 
   test("the receive window counts bytes pulled but not yet consumed by a stalled consumer", async () => {
     const outcome = await run(
       Effect.gen(function* () {
-        const { a, b } = yield* makePair();
+        const barriers = yield* Queue.unbounded<void>();
+        const blobFrames = yield* Queue.unbounded<void>();
+
+        const { a, b } = yield* makePair((chunk) =>
+          chunk[4] === 1 ? Queue.offer(blobFrames, undefined).pipe(Effect.asVoid) : Effect.void
+        );
+
         const wa = yield* makeWire(a, () => Effect.void);
-        const wb = yield* makeWire(b, () => Effect.void);
+        const wb = yield* makeWire(b, () => Queue.offer(barriers, undefined).pipe(Effect.asVoid));
 
         const feed = yield* Queue.unbounded<Uint8Array, Cause.Done>();
         const id = yield* wa.offerBlob(Stream.fromQueue(feed));
 
         const firstConsumed = yield* Deferred.make<void>();
+        const secondHeld = yield* Deferred.make<void>();
         const unstall = yield* Deferred.make<void>();
         let first = true;
 
@@ -481,6 +653,7 @@ describe("wire", () => {
                 }
 
                 // Hold the large second batch without pulling again: it stays uncredited.
+                yield* Deferred.succeed(secondHeld, undefined);
                 yield* Deferred.await(unstall);
               })
             ),
@@ -491,16 +664,21 @@ describe("wire", () => {
 
         // A small chunk the consumer consumes and credits, then a 90-byte batch it holds unread.
         yield* Queue.offer(feed, bytes(10, 1));
+        yield* Queue.take(blobFrames);
         yield* Deferred.await(firstConsumed);
         yield* Queue.offer(feed, bytes(90, 2));
-        yield* Effect.sleep("50 millis");
+        yield* Queue.take(blobFrames);
+        yield* Deferred.await(secondHeld);
 
         // 100 more against a 100-byte window while 90 sit uncredited: only 10 fit, the rest must be
         // rejected at arrival. The buggy accounting forgot the delivered 90 and accepted all of it.
         for (let i = 0; i < 10; i++) yield* Queue.offer(feed, bytes(10, 3));
-        yield* Effect.sleep("50 millis");
         yield* Effect.sync(() => Queue.endUnsafe(feed));
-        yield* Effect.sleep("50 millis");
+
+        // Wait for all 10 data frames + the final empty frame to leave `wa`, then sync `wb`.
+        for (let i = 0; i < 11; i++) yield* Queue.take(blobFrames);
+        yield* wa.sendJson("barrier");
+        yield* Queue.take(barriers);
 
         yield* Deferred.succeed(unstall, undefined);
 

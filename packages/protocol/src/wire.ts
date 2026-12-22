@@ -61,6 +61,20 @@ export interface ByteTransport {
   readonly close: Effect.Effect<void>;
 }
 
+export interface WireClock {
+  readonly now: () => number;
+  readonly schedule: (fn: () => void, ms: number) => () => void;
+}
+
+const defaultWireClock: WireClock = {
+  now: () => Date.now(),
+  schedule: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+
+    return () => clearTimeout(timer);
+  },
+};
+
 export interface WireOptions {
   /** Prefix for BlobIds this side allocates, so both directions never collide. */
   readonly blobIdPrefix?: string;
@@ -71,6 +85,7 @@ export interface WireOptions {
   readonly blobIdleTimeoutMs?: number;
   readonly unclaimedBlobTtlMs?: number;
   readonly maxQueuedJsonBytes?: number;
+  readonly clock?: WireClock;
 }
 
 export const WIRE_DEFAULTS = {
@@ -218,6 +233,7 @@ export const makeWire = Effect.fnUntraced(function* (
   const idleTimeout = options.blobIdleTimeoutMs ?? WIRE_DEFAULTS.blobIdleTimeoutMs;
   const unclaimedTtl = options.unclaimedBlobTtlMs ?? WIRE_DEFAULTS.unclaimedBlobTtlMs;
   const maxQueuedJson = options.maxQueuedJsonBytes ?? WIRE_DEFAULTS.maxQueuedJsonBytes;
+  const clock = options.clock ?? defaultWireClock;
 
   const closed = yield* Deferred.make<void, TransportError>();
   let isClosed = false;
@@ -404,7 +420,7 @@ export const makeWire = Effect.fnUntraced(function* (
         idleTimeout: true,
         longLived: false,
         maxUnread: null,
-        touched: Date.now(),
+        touched: clock.now(),
         failure: null,
         wake: null,
         deferred: Deferred.makeUnsafe<Uint8Array, BlobError>(),
@@ -428,7 +444,7 @@ export const makeWire = Effect.fnUntraced(function* (
     if (blob.status === "failed") return;
     release(blob);
     blob.status = "failed";
-    blob.touched = Date.now();
+    blob.touched = clock.now();
     blob.failure = new BlobError({ blobId, reason, message });
     Deferred.doneUnsafe(blob.deferred, Exit.fail(blob.failure));
     blob.wake?.();
@@ -462,7 +478,7 @@ export const makeWire = Effect.fnUntraced(function* (
       return;
     }
 
-    blob.touched = Date.now();
+    blob.touched = clock.now();
 
     if (frame.aborted)
       return failBlob(frame.blobId, blob, "aborted", "the sender aborted the blob");
@@ -518,7 +534,7 @@ export const makeWire = Effect.fnUntraced(function* (
       if (isClosed && blob.status === "receiving")
         failBlob(blobId, blob, "closed", "connection closed before the blob arrived");
       blob.claimed = "whole";
-      blob.touched = Date.now();
+      blob.touched = clock.now();
 
       if (blob.status === "complete") resolveWhole(blob);
 
@@ -566,7 +582,7 @@ export const makeWire = Effect.fnUntraced(function* (
     blob.longLived = takeOptions.longLived ?? false;
     blob.idleTimeout = !blob.longLived && (takeOptions.idleTimeout ?? true);
     blob.maxUnread = takeOptions.maxUnread ?? null;
-    blob.touched = Date.now();
+    blob.touched = clock.now();
 
     // Anything already received past the window is rejected, complete or still receiving.
     if (blob.maxUnread !== null && blob.received - blob.credited > blob.maxUnread)
@@ -639,19 +655,19 @@ export const makeWire = Effect.fnUntraced(function* (
   // Expiry is swept by a timer that only runs while incoming blobs exist, so an
   // idle connection never wakes the process.
   const sweepEveryMs = Math.max(50, Math.min(1000, idleTimeout / 4));
-  let sweepTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelSweep: (() => void) | undefined;
 
   const armSweep = () => {
-    if (sweepTimer !== undefined || isClosed || inBlobs.size === 0) return;
-    sweepTimer = setTimeout(() => {
-      sweepTimer = undefined;
+    if (cancelSweep !== undefined || isClosed || inBlobs.size === 0) return;
+    cancelSweep = clock.schedule(() => {
+      cancelSweep = undefined;
       sweep();
       armSweep();
     }, sweepEveryMs);
   };
 
   const sweep = () => {
-    const now = Date.now();
+    const now = clock.now();
 
     for (const [blobId, blob] of inBlobs) {
       const unrun = blob.claimed === "stream" && !blob.started;
@@ -705,8 +721,8 @@ export const makeWire = Effect.fnUntraced(function* (
     Effect.suspend(() => {
       if (isClosed) return Effect.void;
       isClosed = true;
-      clearTimeout(sweepTimer);
-      sweepTimer = undefined;
+      cancelSweep?.();
+      cancelSweep = undefined;
 
       for (const [blobId, blob] of inBlobs) failBlob(blobId, blob, "closed", "connection closed");
 
