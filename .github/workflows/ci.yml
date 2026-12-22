@@ -142,16 +142,25 @@ jobs:
         with:
           node-version: 24
       - uses: ./.github/actions/bun-install
+        id: install
       # oxfmt format check, then oxlint through the ratchet (tooling/lint/baseline.json):
       # fails on new or increased violations. See packages/lint-config/README.md.
+      # Every check below runs and reports even when an earlier one failed; any failure fails the job.
       - run: bun run lint
       - run: bun run typecheck
-      - name: Typecheck and test scripts
-        run: bun check -p scripts && bun test ./scripts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - name: Typecheck scripts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun check -p scripts
+      - name: Test scripts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun test ./scripts
       # The release signer's checks on crafted hand-offs (standard library only).
       - name: Release signer tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python3 -I -m unittest discover -s tooling/release -p 'test_*.py'
       - run: bun run licenses:check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
 
   platform-checks:
     name: Platform checks (${{ matrix.os }})
