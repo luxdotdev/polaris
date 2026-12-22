@@ -183,6 +183,12 @@ const WhileSessionsRunCard = () => {
           onCheckedChange={(on) => setSessionPrefs({ openOutputOnEdit: on })}
         />
         <SettingsToggleRow
+          title="Collapse finished work"
+          caption="A finished turn shows its reply; the steps before it open from “Worked for 2m 14s”"
+          checked={prefs.collapseFinishedWork}
+          onCheckedChange={(on) => setSessionPrefs({ collapseFinishedWork: on })}
+        />
+        <SettingsToggleRow
           title="Advanced view"
           caption="Each reply's latency, tokens and tokens per second, by its time"
           checked={prefs.advancedView}

@@ -85,6 +85,7 @@ export const Settings = Schema.Struct({
       editorInlineDiagnostics: Schema.optionalKey(ClientSessionFields.editorInlineDiagnostics),
       editorInlineBlame: Schema.optionalKey(ClientSessionFields.editorInlineBlame),
       advancedView: Schema.optionalKey(ClientSessionFields.advancedView),
+      collapseFinishedWork: Schema.optionalKey(ClientSessionFields.collapseFinishedWork),
     }))
   ),
   /** Before Settings → Sessions: read as `sessions.newWorktree`, never written. */

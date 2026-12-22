@@ -57,6 +57,7 @@ import { SessionHeader } from "./SessionHeader.tsx";
 import { IntentView, intentViewOf, placeholderText, slotNotice } from "./intentView.ts";
 import { isStarting, markStarting, settleStarting } from "../starting.ts";
 import { Transcript } from "./Transcript.tsx";
+import { useHeldWork } from "./useWorkHold.ts";
 import { useSessionChrome } from "../chrome.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { SendComments } from "../../comments/index.ts";
@@ -243,6 +244,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   useForkRequest(key, forkAbility, () => void startFork());
   const lead = useLeadConstellation(hostKey, sessionId) !== null;
   const developerMode = useDeveloperModeOn();
+  const heldWork = useHeldWork(ui);
   const placeholder = placeholderText(view);
 
   if (session === null || placeholder !== null)
@@ -261,6 +263,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     folds: ui.folds,
     outbox: ui.outbox,
     developerMode,
+    heldWork,
     waiting: waitingFor(session, roster, hasCapability(host, "session.subagents")),
   });
 
@@ -269,7 +272,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
       ? listed
       : [...listed, { kind: "trailer" as const, key: "trailer" }];
 
-  const ctx: Omit<RowContext, "onLoadOlder"> = {
+  const ctx: Omit<RowContext, "onLoadOlder" | "onSetWorkOpen"> = {
     harness,
     celestial: sessionCelestial(session.celestial, lead),
     state: session.state,

@@ -52,7 +52,7 @@ import {
   WorkspaceId,
   Worktree,
 } from "@polaris/protocol";
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { externalUrl } from "./externalUrl.ts";
 
 import {
@@ -259,6 +259,8 @@ export const SessionPrefs = Schema.Struct({
   editorInlineBlame: Schema.Boolean,
   /** Settings → Sessions: each reply's latency, tokens and tokens per second (off, ENG-678). */
   advancedView: Schema.Boolean,
+  /** Settings → Sessions: a finished Turn's work collapses behind one line (off, ENG-1741). */
+  collapseFinishedWork: Schema.Boolean,
   /** Settings → Editor: the Harness and Model that write commit messages (a small, fast one). */
   commitMessages: RoleDefault,
   /** About Polaris: Developer Mode (ENG-709, off by default); written to every Host. */
@@ -267,35 +269,8 @@ export const SessionPrefs = Schema.Struct({
 
 export type SessionPrefs = typeof SessionPrefs.Type;
 
-export const SessionPrefsPatch = Schema.Struct({
-  newWorktree: Schema.optionalKey(Schema.Boolean),
-  branchPrefix: Schema.optionalKey(BranchPrefix),
-  openOutputOnEdit: Schema.optionalKey(Schema.Boolean),
-  notifyNeedsYou: Schema.optionalKey(Schema.Boolean),
-  notifyTurnEnded: Schema.optionalKey(Schema.Boolean),
-  notifyLongTurnsOnly: Schema.optionalKey(Schema.Boolean),
-  longTurnMinutes: Schema.optionalKey(LongTurnMinutes),
-  notifyReviewRequests: Schema.optionalKey(Schema.Boolean),
-  notifyConstellations: Schema.optionalKey(Schema.Boolean),
-  quietPhoneWhilePresent: Schema.optionalKey(Schema.Boolean),
-  deleteMergedBranch: Schema.optionalKey(Schema.Boolean),
-  spinnerVerbs: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
-  acceptBranch: Schema.optionalKey(AcceptBranchMode),
-  /** Replaces every override. */
-  workspaceAcceptBranch: Schema.optionalKey(Schema.Record(Schema.String, AcceptBranchMode)),
-  constellationDefaults: Schema.optionalKey(ConstellationDefaults),
-  idleCompaction: Schema.optionalKey(IdleCompactionPref),
-  suggestedReplies: Schema.optionalKey(SuggestedRepliesPref),
-  scheduleTimeReader: Schema.optionalKey(Schema.NullOr(RoleDefault)),
-  visuals: Schema.optionalKey(VisualsLevel),
-  editorVim: Schema.optionalKey(Schema.Boolean),
-  editorAutosave: Schema.optionalKey(Schema.Boolean),
-  editorInlineDiagnostics: Schema.optionalKey(Schema.Boolean),
-  editorInlineBlame: Schema.optionalKey(Schema.Boolean),
-  advancedView: Schema.optionalKey(Schema.Boolean),
-  commitMessages: Schema.optionalKey(RoleDefault),
-  developerMode: Schema.optionalKey(Schema.Boolean),
-});
+/** Any subset of the settings; a record or list given replaces the whole one. */
+export const SessionPrefsPatch = SessionPrefs.mapFields(Struct.map(Schema.optionalKey));
 
 export type SessionPrefsPatch = typeof SessionPrefsPatch.Type;
 

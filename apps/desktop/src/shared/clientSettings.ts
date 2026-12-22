@@ -157,6 +157,10 @@ export const ClientSessionFields = {
     description: "Show reply latency, tokens and tokens per second.",
     default: DEFAULT_SESSION_PREFS.advancedView,
   }),
+  collapseFinishedWork: setting(SessionPrefs.fields.collapseFinishedWork, {
+    description: "Collapse a finished Turn's work behind one line, leaving its final reply.",
+    default: DEFAULT_SESSION_PREFS.collapseFinishedWork,
+  }),
 };
 
 const keysOf = <T extends object>(value: T) => {

@@ -44,6 +44,7 @@ import {
 } from "./turnGroups.ts";
 import { noTitles, type SubagentTitles, subagentTitles } from "./subagentTitles.ts";
 import { partRows } from "./turnRows.ts";
+import { collapseWork, type TurnWork } from "./turnWork.ts";
 import { isWatchGroup, messagesToUser, type WatchRun, watchRun, watchRunKey } from "./watchRuns.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -170,6 +171,8 @@ export type Row =
     }
   /** A run of a Navigator's Watch Turns, folded into one disclosure (`watchRuns.ts`). */
   | ({ readonly kind: "watch"; readonly key: string; readonly open: boolean } & WatchRun)
+  /** A finished stretch of work and the line it collapses behind (`turnWork.ts`). */
+  | ({ readonly kind: "work"; readonly key: string } & TurnWork)
   /** Turns before the first one loaded: being fetched as the list reaches the top, or failed. */
   | { readonly kind: "older"; readonly key: string; readonly state: OlderState }
   /** Whatever the session's chrome closes the list with (a Claim card). */
@@ -337,6 +340,8 @@ export interface ConversationInput {
   readonly waiting?: Waiting | null;
   /** Developer Mode: Watch Turns show in full instead of folded into a run. */
   readonly developerMode?: boolean;
+  /** "Collapse finished work": the Turns held open since the user was reading them; null when off. */
+  readonly heldWork?: ReadonlySet<string> | null;
 }
 
 const approvalRow = (
@@ -451,6 +456,7 @@ export const conversationRows = ({
   setup = null,
   waiting = null,
   developerMode = false,
+  heldWork = null,
 }: ConversationInput): ReadonlyArray<Row> => {
   const rows: Array<Row> = setup === null ? [] : [{ kind: "setup", key: setup.id, setup }];
   const placed = new Set<string>();
@@ -467,7 +473,7 @@ export const conversationRows = ({
   );
 
   /** The group's rows with its cards placed: after the call that asked, or closing the Turn. */
-  const placeCards = (group: TurnGroup, own: ReadonlyArray<Row>) => {
+  const placeCards = (group: TurnGroup, own: ReadonlyArray<Row>, collapse: boolean) => {
     const ids = new Set<string>(group.views.map((v) => v.turn.id));
     const asking = approvals.filter((request) => ids.has(request.turnId));
 
@@ -483,7 +489,13 @@ export const conversationRows = ({
 
     for (const request of asking) placed.add(approvalKey(request));
 
-    rows.push(...inPlace(own, asked, anchors));
+    const all = inPlace(own, asked, anchors);
+
+    rows.push(
+      ...(collapse && heldWork !== null
+        ? collapseWork(group, all, { chosen: folds.chosen, held: heldWork })
+        : all)
+    );
   };
 
   // A run of Watch Turns opens with its row; folded, it shows only what was said to the user.
@@ -507,7 +519,8 @@ export const conversationRows = ({
         group,
         full
           ? groupRows(group, open[n] ?? true, latest, lastTurnId, titles, watch || developerMode)
-          : saidRows(group, latest)
+          : saidRows(group, latest),
+        !watch
       );
     }
   }
