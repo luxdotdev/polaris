@@ -3,7 +3,7 @@
  * `app://polaris/frame/<token>` under its own CSP, since a `srcdoc` frame would inherit the
  * app's CSP and its inline scripts would be blocked. The iframe's sandbox gives it an opaque origin.
  */
-/** Under `APP_ORIGIN` (`protocol.ts`, which imports Electron and this file). */
+/** Under `APP_ORIGIN` (`origin.ts`, which imports this file). */
 export const FRAME_PREFIX = "app://polaris/frame/";
 
 /** The app's CSP lets it frame these documents and nothing else. */

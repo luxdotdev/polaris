@@ -85,14 +85,8 @@ import { buildMenu, popupAppMenu } from "./menu.ts";
 import { setClientPlatform, toClientPlatform } from "../shared/platform.ts";
 import { createNeedsYouCenter, type NeedsYouCenter } from "./notifications/index.ts";
 import { createReviewNotifier, type ReviewNotifier } from "./notifications/reviews.ts";
-import {
-  APP_ORIGIN,
-  applyDevCsp,
-  isTrustedUrl,
-  registerAppScheme,
-  serveFrames,
-  serveRenderer,
-} from "./protocol.ts";
+import { APP_ORIGIN, isTrustedUrl } from "./origin.ts";
+import { applyDevCsp, registerAppScheme, serveFrames, serveRenderer } from "./protocol.ts";
 import { internetFetch } from "./net.ts";
 import { DesktopAccounts } from "./accounts/index.ts";
 import { distrustInSession } from "./tls/distrust.ts";
