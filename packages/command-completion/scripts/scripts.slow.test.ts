@@ -88,5 +88,5 @@ describe("command-completion build and vendor scripts", () => {
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });

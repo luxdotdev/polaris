@@ -13,9 +13,11 @@ test("samples a busy child's CPU and memory, and an idle one's near zero", async
   const idleSampler = startSampler({ roots: () => [idle.pid], intervalMs: 100 });
 
   try {
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- Nightly real-machine CPU/RSS sampling warmup window.
     await Bun.sleep(300);
     const from = busySampler.now();
     const idleFrom = idleSampler.now();
+    // oxlint-disable-next-line polaris/no-fixed-sleep -- Nightly real-machine CPU/RSS sampling measurement window.
     await Bun.sleep(1000);
     const b = busySampler.report(from);
     const i = idleSampler.report(idleFrom);
@@ -33,5 +35,6 @@ test("samples a busy child's CPU and memory, and an idle one's near zero", async
     idleSampler.stop();
     busy.kill();
     idle.kill();
+    await Promise.all([busy.exited, idle.exited]);
   }
 });

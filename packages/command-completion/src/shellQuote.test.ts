@@ -22,15 +22,22 @@ describe("formatShellInsertValue", () => {
 
     const escaped = formatShellInsertValue("bang!1", '"');
 
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" };
+
     if (zshPath !== null) {
-      const zsh = Bun.spawnSync([zshPath, "-o", "banghist", "-c", `printf %s "${escaped}"`]);
+      const zsh = Bun.spawnSync([zshPath, "-f", "-o", "banghist", "-c", `printf %s "${escaped}"`], {
+        env,
+      });
 
       expect(zsh.exitCode).toBe(0);
       expect(zsh.stdout.toString()).toBe("bang!1");
     }
 
     if (bashPath !== null) {
-      const bash = Bun.spawnSync([bashPath, "-H", "-c", `printf %s "${escaped}"`]);
+      const bash = Bun.spawnSync(
+        [bashPath, "--norc", "--noprofile", "-H", "-c", `printf %s "${escaped}"`],
+        { env }
+      );
 
       expect(bash.exitCode).toBe(0);
       expect(bash.stdout.toString()).toBe("bang!1");
