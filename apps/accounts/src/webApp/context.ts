@@ -3,6 +3,7 @@ import { Option, Schema } from "effect";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig, WebAppConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
+import type { PollTiming } from "../server/pollClock.ts";
 import { session, user } from "../db/schema.ts";
 import { ACCESS_TYPE, CLIENT_ID, verify } from "./tokens.ts";
 
@@ -12,6 +13,7 @@ export interface WebContext {
   readonly config: AccountsConfig & { webApp: WebAppConfig };
   readonly events: EventTarget;
   readonly changed: (userId: string) => void;
+  readonly pollTiming: PollTiming;
 }
 
 export const error = (tag: string, status: number) => Response.json({ _tag: tag }, { status });

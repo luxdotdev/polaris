@@ -107,8 +107,13 @@ export const startFakeGateway = () => {
   let handle: (request: Request) => Promise<Response> = async () =>
     new Response(null, { status: 503 });
 
-  const http = Bun.serve({ port: 0, fetch: (request) => handle(request) });
-  const resource = `http://localhost:${http.port}/mcp`;
+  const http = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => handle(request),
+  });
+
+  const resource = `http://127.0.0.1:${http.port}/mcp`;
 
   /** Trusts `issuer` for tokens bound to this gateway that hold `scope`. */
   const trust = (issuer: string, scope: string) => {

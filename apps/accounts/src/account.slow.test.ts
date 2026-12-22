@@ -1,8 +1,9 @@
 import { expect } from "bun:test";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { sql } from "drizzle-orm";
+import { desc, isNotNull, sql } from "drizzle-orm";
 import { Schema } from "effect";
 import { Me, Person } from "./api/definition.ts";
+import { signIn } from "./db/schema.ts";
 import {
   type Accounts,
   CookieJar,
@@ -296,7 +297,18 @@ describe("the device's sign-in handoff (RFC 8252)", () => {
   });
 
   test("a code lapses after 60 seconds", async () => {
+    const asked = Date.now();
     const { code, verifier } = await accounts.authorize(alex);
+    const answered = Date.now();
+
+    const [stored] = await accounts.db
+      .select({ lapses: signIn.codeExpiresAt })
+      .from(signIn)
+      .where(isNotNull(signIn.codeExpiresAt))
+      .orderBy(desc(signIn.codeExpiresAt))
+      .limit(1);
+
+    expect(stored?.lapses?.getTime()).toBeWithin(asked + 60_000, answered + 60_001);
     await accounts.db.execute(
       sql`update sign_in set code_expires_at = now() - interval '1 second'`
     );

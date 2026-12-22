@@ -313,7 +313,7 @@ test("a waiting Host sees its own browsers and passkeys, not statement renewals 
   expect(tagOf(unchanged)).toBe(etag);
 
   const waiting = feed(etag, 30);
-  await Bun.sleep(50);
+  await accounts.polls.parked();
   expect((await register(owner.token, browser)).status).toBe(200);
   const after = await waiting;
   expect(tagOf(after)).not.toBe(etag);
@@ -363,7 +363,7 @@ test("signing out everywhere wakes a waiting Host and stops new statements witho
   expect(registration.status).toBe(200);
   const before = await poll(hostId, hostCapability);
   const waiting = poll(hostId, hostCapability, tagOf(before), 30);
-  await Bun.sleep(50);
+  await accounts.polls.parked();
 
   const ended = await accounts.call("POST", "/api/auth/revoke-sessions", {
     headers: { cookie: owner.cookie, origin: accounts.origin },
@@ -381,7 +381,7 @@ test("signing out everywhere wakes a waiting Host and stops new statements witho
   });
 
   await problem(renewed, 401, "Unauthorized");
-}, 4000);
+});
 
 test("a passkey change alone wakes the feed, and unbinding cuts off an outstanding poll", async () => {
   const owner = await passkeyBrowser(accounts, 801);
@@ -394,7 +394,7 @@ test("a passkey change alone wakes the feed, and unbinding cuts off an outstandi
 
   const before = await poll(hostId, hostCapability);
   const waiting = poll(hostId, hostCapability, tagOf(before), 30);
-  await Bun.sleep(50);
+  await accounts.polls.parked();
   await owner.approve(first.key);
   const second = await owner.add();
   const after = await waiting;
@@ -402,7 +402,7 @@ test("a passkey change alone wakes the feed, and unbinding cuts off an outstandi
   const feed = await readJson(after, WebAppHostFeed);
   expect(feed.passkeys.map((k) => k.passkeyId)).toEqual([first.passkeyId, second.passkeyId]);
   const pending = poll(hostId, hostCapability, tagOf(after), 30);
-  await Bun.sleep(50);
+  await accounts.polls.parked();
 
   const removed = await accounts.call("DELETE", `${path}/${hostId}`, {
     capability: hostCapability,

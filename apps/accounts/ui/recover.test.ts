@@ -21,6 +21,8 @@ const recovering = (
   let now = new Date("2026-12-16T09:40:00.000Z");
   const api = fakeApi(scenario, () => now);
   const sleeping: Array<() => void> = [];
+  let slept = Promise.withResolvers<void>();
+  let flow = Promise.resolve();
   const asked: Array<string> = [];
 
   const fetch: Fetch = (input, init) => {
@@ -37,16 +39,25 @@ const recovering = (
     navigate: () => undefined,
     changed: () => undefined,
     now: () => now,
-    sleep: () => new Promise<void>((wake) => sleeping.push(wake)),
+    sleep: () =>
+      new Promise<void>((wake) => {
+        sleeping.push(wake);
+        slept.resolve();
+      }),
   });
 
-  const settle = () => Bun.sleep(5);
+  /** Runs until the recovery waits out a poll interval, or its flow has ended. */
+  const untilIdle = async (go: () => void) => {
+    slept = Promise.withResolvers();
+    go();
+    await Promise.race([slept.promise, flow]);
+  };
 
   /** One poll interval passes. */
-  const tick = async () => {
-    for (const wake of sleeping.splice(0)) wake();
-    await settle();
-  };
+  const tick = () =>
+    untilIdle(() => {
+      for (const wake of sleeping.splice(0)) wake();
+    });
 
   const screen = () =>
     renderScreen({
@@ -58,8 +69,9 @@ const recovering = (
 
   const started = async () => {
     await controller.start();
-    void controller.flow("recover-start");
-    await settle();
+    await untilIdle(() => {
+      flow = controller.flow("recover-start");
+    });
   };
 
   return {
@@ -69,7 +81,6 @@ const recovering = (
     screen,
     started,
     tick,
-    settle,
     recovery: () => controller.view().recovery,
     advance: (ms: number) => {
       now = new Date(now.getTime() + ms);
@@ -94,7 +105,7 @@ describe("passkey recovery", () => {
   });
 
   test("the code waits for a Desktop App, and once approved the new passkey replaces every old one", async () => {
-    const { api, controller, screen, started, tick, settle, recovery } = recovering("full");
+    const { api, controller, screen, started, tick, recovery } = recovering("full");
     await started();
 
     expect(Recovery.$is("Waiting")(recovery())).toBe(true);
@@ -108,8 +119,7 @@ describe("passkey recovery", () => {
     await tick();
     expect(Recovery.$is("Approved")(recovery())).toBe(true);
 
-    void controller.flow("recover-add");
-    await settle();
+    await controller.flow("recover-add");
 
     expect(recovery()).toEqual(Recovery.Recovered());
     expect(api.passkeys().map((p) => p.passkeyId)).toEqual(["pk-recovered"]);
@@ -124,8 +134,7 @@ describe("passkey recovery", () => {
     flow.api.approveRecoveries();
     await flow.tick();
 
-    void flow.controller.flow("recover-add");
-    await flow.settle();
+    await flow.controller.flow("recover-add");
 
     const after = flow.recovery();
     expect(Recovery.$is("Approved")(after) && after.reason).toBe(
@@ -133,8 +142,7 @@ describe("passkey recovery", () => {
     );
 
     Object.assign(authenticator, willingAuthenticator);
-    void flow.controller.flow("recover-add");
-    await flow.settle();
+    await flow.controller.flow("recover-add");
 
     expect(flow.recovery()).toEqual(Recovery.Recovered());
   });
@@ -144,8 +152,7 @@ describe("passkey recovery", () => {
     await flow.started();
     flow.api.approveRecoveries();
     await flow.tick();
-    void flow.controller.flow("recover-add");
-    await flow.settle();
+    await flow.controller.flow("recover-add");
 
     expect(Recovery.$is("Used")(flow.recovery())).toBe(true);
     expect(flow.screen()).toContain("that used up the approval");
@@ -188,7 +195,7 @@ describe("passkey recovery", () => {
   test("cancelling the wait goes back to the offer, and a late approval doesn't move it", async () => {
     const flow = recovering();
     await flow.started();
-    void flow.controller.flow("recover-cancel");
+    await flow.controller.flow("recover-cancel");
     flow.api.approveRecoveries();
     await flow.tick();
 
@@ -205,7 +212,7 @@ describe("passkey recovery", () => {
 
     for (const _ of [1, 2, 3]) {
       await busy.started();
-      void busy.controller.flow("recover-cancel");
+      await busy.controller.flow("recover-cancel");
     }
 
     await busy.started();

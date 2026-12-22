@@ -2,6 +2,7 @@ import { Option, Schema } from "effect";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
+import type { PollTiming } from "../server/pollClock.ts";
 import { account, endSignIns } from "./account.ts";
 import { authorize, scopes } from "./authorize.ts";
 import { browsers } from "./browsers.ts";
@@ -122,7 +123,8 @@ export const webAppRoutes = (
   config: AccountsConfig,
   auth: Auth,
   db: Database,
-  events: EventTarget
+  events: EventTarget,
+  pollTiming: PollTiming
 ) => {
   const { webApp } = config;
 
@@ -132,6 +134,7 @@ export const webAppRoutes = (
         auth,
         db,
         events,
+        pollTiming,
         changed: (id: string) => {
           events.dispatchEvent(new Event(id));
         },

@@ -89,7 +89,9 @@ const Started = Schema.Struct({
 });
 
 const start = async (owner: Owner) => {
+  const asked = Math.floor(Date.now() / 1000);
   const reply = await owner.post("recovery-start");
+  const answered = Math.floor(Date.now() / 1000);
   expect(reply.status).toBe(200);
 
   const {
@@ -100,7 +102,9 @@ const start = async (owner: Owner) => {
 
   const exp = Date.parse(expiresAt) / 1000;
   expect(code).toMatch(/^[0-9A-F]{10}$/);
-  expect(exp * 1000 - Date.now()).toBeWithin(590_000, 600_000);
+  // Ten minutes from the second the server started it, whichever that was.
+  expect(exp).toBeGreaterThanOrEqual(asked + 600);
+  expect(exp).toBeLessThanOrEqual(answered + 600);
   const key = fakeAuthenticator(accounts.origin);
 
   const complete = (who = owner, verified = true) =>
@@ -153,8 +157,8 @@ const bound = async (
 
   const remove = () => accounts.call("DELETE", base, { capability });
 
-  const poll = (tag = "") =>
-    accounts.call("GET", `${base}/browsers?wait=2`, {
+  const poll = (tag = "", wait = 0) =>
+    accounts.call("GET", `${base}/browsers?wait=${wait}`, {
       capability,
       headers: { "if-none-match": tag },
     });
@@ -327,7 +331,8 @@ test("one recovery replaces lost keys, revokes browser grants and sessions, pres
   const before = await host.poll();
   const tag = before.headers.get("etag") ?? "";
   expect((await readJson(before, WebAppHostFeed)).passkeys).toHaveLength(2);
-  const waiting = [host.poll(tag), second.poll(tag)];
+  const waiting = [host.poll(tag, 30), second.poll(tag, 30)];
+  await accounts.polls.parked(2);
   const r = await start(owner);
   const pending = await start(otherSession);
   expect((await host.approve(host.sign(r))).status).toBe(204);
