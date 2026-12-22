@@ -11,6 +11,7 @@ import {
   SessionId,
   SetConstellationStateAction,
   TurnItem,
+  TurnId,
   TaskDefinition,
   PlanOperation,
   AttemptCause,
@@ -18,11 +19,12 @@ import {
   WorkerPlacement,
   Starter,
 } from "@polaris/protocol";
-import { Effect, Predicate, Struct } from "effect";
+import { Deferred, Effect, Fiber, Predicate, Struct } from "effect";
 import { TestClock } from "effect/testing";
 import {
   A,
   B,
+  AT,
   C,
   CID,
   HOST,
@@ -38,6 +40,7 @@ import { CommitResult, EventStore } from "../../store/EventStore.ts";
 import { patchSession } from "../../store/patch.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationOwner } from "../runtime.ts";
+import { committedEvent, turnRuns } from "../events.testing.ts";
 import { performHandover } from "./index.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
 import {
@@ -49,7 +52,6 @@ import {
   send,
   session,
   signal,
-  wait,
 } from "../delivery/testing.ts";
 
 const handover = (summary = "Focus on the Gate", interrupt = false) =>
@@ -61,7 +63,7 @@ const handover = (summary = "Focus on the Gate", interrupt = false) =>
 const cid = () => CommandId.make(crypto.randomUUID());
 
 test("handover from Claude infers Codex for a retired Daybreak Model", async () => {
-  const w = world(":memory:");
+  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
   await w.run(
     Effect.gen(function* () {
       yield* setup(undefined, "codex", [task()], WORKER, "claude");
@@ -77,8 +79,16 @@ test("handover from Claude infers Codex for a retired Daybreak Model", async () 
           }),
         })
       );
-      const model = yield* (yield* EventStore).model;
-      expect(model.constellations.get(CID)?.handoverRequest?.from).toBe(LEAD);
+      const store = yield* EventStore;
+      const request = (yield* store.model).constellations.get(CID)!.handoverRequest!;
+      expect(request.from).toBe(LEAD);
+      yield* performHandover(CID, request.requestId).pipe(
+        Effect.provideService(ConstellationOwner, HOST)
+      );
+      const model = yield* store.model;
+      const incoming = model.constellations.get(CID)!.graph.leadSessionId;
+      expect(incoming).not.toBe(LEAD);
+      expect(model.sessions.get(incoming)?.session.harness).toBe("codex");
     })
   );
 });
@@ -115,7 +125,10 @@ test("a handover to fx is refused before queuing a Lead change", async () => {
   );
 });
 
-const completeSummary = Effect.fnUntraced(function* (turn: import("@polaris/protocol").Turn) {
+const completeSummary = Effect.fnUntraced(function* (
+  turn: import("@polaris/protocol").Turn,
+  text: string = "The implementation is ready; review the Gate."
+) {
   if (!turn.prompt.startsWith("Write a compact handover")) return;
   const store = yield* EventStore;
   yield* store.commit({
@@ -128,7 +141,7 @@ const completeSummary = Effect.fnUntraced(function* (turn: import("@polaris/prot
           subagentId: null,
           item: TurnItem.cases.AssistantMessage.make({
             id: "summary",
-            text: "The implementation is ready; review the Gate.",
+            text,
           }),
         }),
       ]),
@@ -372,7 +385,12 @@ test("Handover preserves a fenced Worker's accepted head", async () => {
 });
 
 test("the incoming Lead header retains the worker's stopped-after-nudge line", async () => {
-  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  const runs = turnRuns();
+
+  const w = world(":memory:", {
+    onRun: (turn) => runs.onRun(turn).pipe(Effect.andThen(completeSummary(turn)), Effect.orDie),
+  });
+
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -381,10 +399,17 @@ test("the incoming Lead header retains the worker's stopped-after-nudge line", a
       const delivery = yield* ConstellationDelivery;
       yield* delivery.start();
       yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      const turn = yield* runs.next;
+      expect(turn.sessionId).toBe(WORKER);
       const model = yield* store.model;
       const nudged = model.constellations.get(CID)!.graph.attempts[0]!.nudgedAt!;
-      const turn = model.sessions.get(WORKER)!.turns.find((t) => t.status === "working")!;
+
+      const stopped = yield* committedEvent(
+        (event) =>
+          DomainEvent.guards.NotificationQueued(event) &&
+          Predicate.isTagged(event.notification.item, "Stopped") &&
+          event.notification.item.attemptId === draft().id
+      );
 
       yield* TestClock.setTime(Date.parse(nudged) + 1);
       yield* signal(WORKER, {
@@ -395,22 +420,24 @@ test("the incoming Lead header retains the worker's stopped-after-nudge line", a
         checkpoint: null,
         error: null,
       });
-      yield* wait(() =>
-        Effect.map(store.model, (m) =>
-          m.constellations
-            .get(CID)!
-            .graph.pendingNotifications.some((n) => Predicate.isTagged(n.item, "Stopped"))
-        )
-      );
+      yield* stopped;
       yield* (yield* Constellations).command({ kind: "user" }, cid(), handover());
-      yield* wait(() => Effect.succeed(w.turns.length === 3));
-      expect(w.turns[2]!.prompt).toContain("Stopped without claiming · nudged once");
+      const summary = yield* runs.next;
+      const header = yield* runs.next;
+      expect(summary.sessionId).toBe(LEAD);
+      expect(header.sessionId).not.toBe(LEAD);
+      expect(header.prompt).toContain("Stopped without claiming · nudged once");
     })
   );
 });
 
 test("Lead self-call queues without blocking; boundary runs one summary, then atomically archives and switches", async () => {
-  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  const runs = turnRuns();
+
+  const w = world(":memory:", {
+    onRun: (turn) => runs.onRun(turn).pipe(Effect.andThen(completeSummary(turn)), Effect.orDie),
+  });
+
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -425,7 +452,10 @@ test("Lead self-call queues without blocking; boundary runs one summary, then at
       expect(before.handoverRequest).not.toBeNull();
       expect(w.turns).toHaveLength(0);
       yield* finish(LEAD);
-      yield* wait(() => Effect.succeed(w.turns.length === 2));
+      const summary = yield* runs.next;
+      const header = yield* runs.next;
+      expect(summary.id).toBe(TurnId.make(`${before.handoverRequest!.requestId}:summary`));
+      expect(header.id).toBe(TurnId.make(`${before.handoverRequest!.requestId}:header`));
       const model = yield* store.model;
       const record = model.constellations.get(CID)!;
       expect(record.graph.leadSessionId).not.toBe(LEAD);
@@ -437,12 +467,31 @@ test("Lead self-call queues without blocking; boundary runs one summary, then at
       expect(model.sessions.get(record.graph.leadSessionId)!.session.model).toBe("gpt-6.1-sol");
       expect(record.graph.attempts[0]!.sessionId).toBe(WORKER);
       expect(record.handovers[0]!.summary).toContain("review the Gate");
-      expect(w.turns[1]!.prompt).toContain("Settings:");
-      expect(w.turns[1]!.prompt).toContain("Existing workers continue");
+      expect(header.prompt).toContain("Settings:");
+      expect(header.prompt).toContain("Existing workers continue");
       expect(w.retired).toEqual([LEAD]);
     })
   );
 });
+
+const observeSwitch = (store: EventStore["Service"]) => {
+  let events: ReadonlyArray<DomainEvent> = [];
+
+  const commit: EventStore["Service"]["commit"] = (options) =>
+    store.commit(options).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (
+            CommitResult.$is("Committed")(result) &&
+            result.envelopes.some(({ event }) => ConstellationEvent.guards.LeadChanged(event))
+          )
+            events = result.envelopes.map(({ event }) => event);
+        })
+      )
+    );
+
+  return { store: { ...store, commit }, events: () => events };
+};
 
 test("handover fences the retiring Lead's live Polaris Subagent in the Lead switch commit", async () => {
   const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
@@ -465,24 +514,9 @@ test("handover fences the retiring Lead's live Polaris Subagent in the Lead swit
       yield* send(childId, "Work across the handover");
       yield* finish(LEAD);
 
-      let switchEvents: ReadonlyArray<DomainEvent> = [];
-
-      const commit: EventStore["Service"]["commit"] = (options) =>
-        store.commit(options).pipe(
-          Effect.map((result) => {
-            if (CommitResult.$is("Committed")(result)) {
-              const events = result.envelopes.map(({ event }) => event);
-
-              if (events.some(ConstellationEvent.guards.LeadChanged)) switchEvents = events;
-            }
-
-            return result;
-          })
-        );
-
-      const incoming = yield* runHeader().pipe(
-        Effect.provideService(EventStore, { ...store, commit })
-      );
+      const switched = observeSwitch(store);
+      const incoming = yield* runHeader().pipe(Effect.provideService(EventStore, switched.store));
+      const switchEvents = switched.events();
 
       const archived = switchEvents
         .filter(DomainEvent.guards.SessionStateChanged)
@@ -505,12 +539,20 @@ test("handover fences the retiring Lead's live Polaris Subagent in the Lead swit
 });
 
 test("Hand over now interrupts the old Turn; a failed summary still supplies all in-transit messages", async () => {
+  const runs = turnRuns();
+
   const w = world(":memory:", {
     canSteer: false,
     onRun: (turn) =>
-      turn.prompt.startsWith("Write a compact handover")
-        ? finish(turn.sessionId, "failed").pipe(Effect.orDie)
-        : Effect.void,
+      runs
+        .onRun(turn)
+        .pipe(
+          Effect.andThen(
+            turn.prompt.startsWith("Write a compact handover")
+              ? finish(turn.sessionId, "failed").pipe(Effect.orDie)
+              : Effect.void
+          )
+        ),
   });
 
   await w.run(
@@ -531,34 +573,81 @@ test("Hand over now interrupts the old Turn; a failed summary still supplies all
           text: "Keep this pending",
         })
       );
+      const oldTurn = (yield* store.model).sessions.get(LEAD)!.turns.at(-1)!;
+
+      const interrupted = yield* committedEvent(
+        (event) =>
+          DomainEvent.guards.TurnEnded(event) &&
+          event.turn.id === oldTurn.id &&
+          event.turn.status === "interrupted"
+      );
+
       yield* (yield* ConstellationDelivery).start();
       yield* graphs.command({ kind: "user" }, cid(), handover("", true));
-      yield* wait(() => Effect.succeed(w.turns.length === 2));
-      expect(w.turns[1]!.prompt).toContain("Keep this pending");
-      expect(w.turns[1]!.prompt).toContain("could not provide a summary");
+      yield* interrupted;
+      expect((yield* runs.next).sessionId).toBe(LEAD);
+      const header = yield* runs.next;
+      expect(header.sessionId).not.toBe(LEAD);
+      expect(header.prompt).toContain("Keep this pending");
+      expect(header.prompt).toContain("could not provide a summary");
       expect((yield* store.model).constellations.get(CID)!.messages.size).toBe(1);
     })
   );
 });
 
 test("a superseded request cannot change the Lead; only the latest summary is used", async () => {
-  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  const runs = turnRuns();
+  const release = Deferred.makeUnsafe<void>();
+
+  const w = world(":memory:", {
+    onRun: (turn) =>
+      runs
+        .onRun(turn)
+        .pipe(
+          Effect.andThen(turn.prompt.includes("Old focus") ? Deferred.await(release) : Effect.void),
+          Effect.andThen(
+            completeSummary(
+              turn,
+              turn.prompt.includes("Old focus")
+                ? "Old generated summary."
+                : "Latest generated summary."
+            )
+          ),
+          Effect.orDie
+        ),
+  });
+
   await w.run(
     Effect.gen(function* () {
       yield* setup();
       const store = yield* EventStore;
       const graphs = yield* Constellations;
-      yield* send(LEAD);
-      yield* (yield* ConstellationDelivery).start();
+
+      const run = (requestId: string) =>
+        performHandover(CID, requestId).pipe(Effect.provideService(ConstellationOwner, HOST));
+
       yield* graphs.command({ kind: "user" }, cid(), handover("Old focus"));
       const old = (yield* store.model).constellations.get(CID)!.handoverRequest!.requestId;
+      const running = yield* run(old).pipe(Effect.forkChild);
+      expect((yield* runs.next).id).toBe(TurnId.make(`${old}:summary`));
+
       yield* graphs.command({ kind: "user" }, cid(), handover("Latest focus"));
       const latest = (yield* store.model).constellations.get(CID)!.handoverRequest!.requestId;
-      expect(latest).not.toBe(old);
-      yield* finish(LEAD);
-      yield* wait(() => Effect.succeed(w.turns.length === 2));
-      expect(w.turns[0]!.prompt).toContain("Latest focus");
-      expect((yield* store.model).constellations.get(CID)!.handovers).toHaveLength(1);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      const before = (yield* store.model).constellations.get(CID)!;
+      expect(before.graph.leadSessionId).toBe(LEAD);
+      expect(before.handoverRequest?.requestId).toBe(latest);
+
+      yield* run(latest);
+      expect((yield* runs.next).prompt).toContain("Latest focus");
+      const header = yield* runs.next;
+      expect(header.id).toBe(TurnId.make(`${latest}:header`));
+      expect(header.prompt).toContain("Latest generated summary.");
+      expect(header.prompt).not.toContain("Old generated summary.");
+      const after = (yield* store.model).constellations.get(CID)!;
+      expect(after.graph.leadSessionId).toBe(header.sessionId);
+      expect(after.handovers).toHaveLength(1);
     })
   );
 });
@@ -589,7 +678,7 @@ test("handover stops the active Gate atomically, preserves workers, and its next
                 constellationId: CID,
                 tasks: [{ taskId: G, worker: WorkerPlacement.cases.Existing.make({ sessionId }) }],
               }),
-              ctx({ attempts: [draft(G, id, sessionId)], now: new Date().toISOString() })
+              ctx({ attempts: [draft(G, id, sessionId)], now: AT })
             );
 
             return decision.rejection === null
@@ -600,10 +689,12 @@ test("handover stops the active Gate atomically, preserves workers, and its next
 
       yield* dispatch(LEAD, "gate-1");
       yield* send(LEAD);
-      yield* (yield* ConstellationDelivery).start();
       yield* graphs.command({ kind: "session", sessionId: LEAD }, cid(), handover());
-      yield* wait(() =>
-        Effect.map(store.model, (m) => m.constellations.get(CID)!.graph.leadSessionId !== LEAD)
+      const request = (yield* store.model).constellations.get(CID)!.handoverRequest!;
+      const switched = observeSwitch(store);
+      yield* performHandover(CID, request.requestId).pipe(
+        Effect.provideService(EventStore, switched.store),
+        Effect.provideService(ConstellationOwner, HOST)
       );
       const graph = (yield* store.model).constellations.get(CID)!;
       expect(graph.graph.attempts.find((a) => a.id === "gate-1")!.state).toBe("lost");
@@ -611,16 +702,16 @@ test("handover stops the active Gate atomically, preserves workers, and its next
       expect(graph.graph.attempts[0]!.state).toBe("working");
       expect(w.turns.at(-1)!.prompt).toContain("Gate G was in progress at handover: re-run it");
 
-      const events = yield* store.readConstellationEvents({
-        after: 0,
-        upTo: (yield* store.model).sequence,
-        constellationId: CID,
-      });
+      const batch = switched.events();
 
-      const stop = events.find((e) => Predicate.isTagged(e.event, "AttemptSettled"))!;
-      const changed = events.find((e) => Predicate.isTagged(e.event, "LeadChanged"))!;
-      expect(stop.occurredAt).toBe(changed.occurredAt);
-      expect(stop.sequence).toBeLessThan(changed.sequence);
+      const stop = batch.findIndex(
+        (event) =>
+          ConstellationEvent.guards.AttemptSettled(event) &&
+          event.attemptId === AttemptId.make("gate-1")
+      );
+
+      expect(stop).toBeGreaterThanOrEqual(0);
+      expect(stop).toBeLessThan(batch.findIndex(ConstellationEvent.guards.LeadChanged));
       yield* dispatch(graph.graph.leadSessionId, "gate-2");
       const next = (yield* store.model).constellations.get(CID)!.graph.attempts.at(-1)!;
       expect(next.cause).toEqual(
@@ -646,7 +737,12 @@ const attachNavigator = Effect.fnUntraced(function* () {
 });
 
 test("a Navigator-requested handover keeps the Navigator attached, and the new Lead is its", async () => {
-  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  const runs = turnRuns();
+
+  const w = world(":memory:", {
+    onRun: (turn) => runs.onRun(turn).pipe(Effect.andThen(completeSummary(turn)), Effect.orDie),
+  });
+
   await w.run(
     Effect.gen(function* () {
       yield* setup();
@@ -662,11 +758,12 @@ test("a Navigator-requested handover keeps the Navigator attached, and the new L
 
       expect(asWorker.findings.map((f) => f.code)).toContain("E-AUTHORITY");
       yield* graphs.command({ kind: "session", sessionId: STANDALONE }, cid(), handover());
-      expect((yield* store.model).constellations.get(CID)!.handoverRequest!.from).toBe(LEAD);
+      const request = (yield* store.model).constellations.get(CID)!.handoverRequest!;
+      expect(request.from).toBe(LEAD);
       yield* finish(LEAD);
-      yield* wait(() =>
-        Effect.map(store.model, (m) => m.constellations.get(CID)!.graph.leadSessionId !== LEAD)
-      );
+      expect((yield* runs.next).id).toBe(TurnId.make(`${request.requestId}:summary`));
+      const header = yield* runs.next;
+      expect(header.id).toBe(TurnId.make(`${request.requestId}:header`));
       const model = yield* store.model;
       const graph = model.constellations.get(CID)!.graph;
       expect(graph.navigatorSessionId).toBe(STANDALONE);

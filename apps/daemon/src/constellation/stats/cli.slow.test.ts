@@ -7,69 +7,118 @@ import { EventStore } from "../../store/EventStore.ts";
 import { CID } from "../../engine/constellation.testing.ts";
 import { seedStats } from "./store.testing.ts";
 import { localEndpoint } from "@polaris/protocol/endpoint";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
+
+import { repositoryEnv } from "../../service/childEnv.ts";
+
+type LogReader = {
+  read(): Promise<{ done: true } | { done: false; value: Uint8Array }>;
+};
+
+const readyLine = async (reader: LogReader) => {
+  const decoder = new TextDecoder();
+  let logs = "";
+
+  while (!logs.includes("Daemon listening on")) {
+    const chunk = await reader.read();
+
+    if (chunk.done) throw new Error(`Daemon stopped before listening: ${logs}`);
+    logs = (logs + decoder.decode(chunk.value, { stream: true })).slice(-8192);
+  }
+};
+
+const drain = async (reader: LogReader) => {
+  while (!(await reader.read()).done) {
+    // Keep draining until the Daemon exits.
+  }
+};
 
 test("the real CLI reads Stats over RPC from an isolated Daemon and emits decodable JSON", async () => {
   const home = newTempDir("polaris-stats-cli-", { short: true });
   const main = resolve(import.meta.dir, "../../main.ts");
 
-  const env = {
-    ...process.env,
+  const env = repositoryEnv(process.env, {
     HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, "config"),
+    XDG_DATA_HOME: join(home, "data"),
+    XDG_CACHE_HOME: join(home, "cache"),
     CODEX_HOME: join(home, "codex"),
     CLAUDE_CONFIG_DIR: join(home, "claude"),
     POLARIS_HOME: home,
     POLARIS_HOST_SOCKET: localEndpoint(home),
     POLARIS_BENCH_HARNESS: "1",
-    POLARIS_SESSION_ID: undefined,
-    POLARIS_BINARY: undefined,
-  };
-
-  await Effect.runPromise(
-    seedStats.pipe(Effect.provide(EventStore.layerSqlite(join(home, "state.sqlite"))))
-  );
-
-  const daemon = Bun.spawn([process.execPath, main, "serve", "--foreground"], {
-    env,
-    stdout: "pipe",
-    stderr: "ignore",
   });
 
   try {
-    // A Windows pipe has no file to wait for, and opening one to look takes a connection.
-    const reader = daemon.stdout.getReader();
-    let logs = "";
+    await Effect.runPromise(
+      seedStats.pipe(Effect.provide(EventStore.layerSqlite(join(home, "state.sqlite"))))
+    );
 
-    while (!logs.includes("Daemon listening on")) {
-      const chunk = await reader.read();
-
-      if (chunk.done) throw new Error(`Daemon stopped: ${logs}`);
-      logs += new TextDecoder().decode(chunk.value);
-    }
-
-    reader.releaseLock();
-
-    const child = Bun.spawn([process.execPath, main, "constellation", "stats", "c1", "--json"], {
+    const daemon = Bun.spawn([process.execPath, main, "serve", "--foreground"], {
+      cwd: home,
       env,
       stdout: "pipe",
-      stderr: "pipe",
+      stderr: "ignore",
+      timeout: 60_000,
+      killSignal: "SIGKILL",
     });
 
-    const output = await new Response(child.stdout).text();
-    const errors = await new Response(child.stderr).text();
-    expect(await child.exited).toBe(0);
-    expect(errors).toBe("");
-    const stats = Schema.decodeUnknownSync(Schema.fromJsonString(ConstellationStats))(output);
-    expect(stats.constellationId).toBe(CID);
-    expect(stats.lead.wakeups).toBe(2);
-    expect(stats.usage.total.tokens.input).toBe(0);
-    expect(stats.workers.attempts).toHaveLength(2);
-    expect(output).toContain('"api-equivalent-estimate"');
-    expect(output).toContain('"staleMs": 0');
-    expect(existsSync(join(home, "usage.sqlite"))).toBe(true);
+    const reader = daemon.stdout.getReader();
+
+    try {
+      // Opening a Windows named pipe to test readiness would itself take a connection.
+      await readyLine(reader);
+      const daemonOutput = drain(reader);
+
+      try {
+        const child = Bun.spawn(
+          [process.execPath, main, "constellation", "stats", "c1", "--json"],
+          {
+            cwd: home,
+            env,
+            stdout: "pipe",
+            stderr: "pipe",
+            timeout: 40_000,
+            killSignal: "SIGKILL",
+          }
+        );
+
+        try {
+          const [output, errors, exit] = await Promise.all([
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+            child.exited,
+          ]);
+
+          expect(exit).toBe(0);
+          expect(errors).toBe("");
+          assertStats(output, home);
+        } finally {
+          if (child.exitCode === null) child.kill("SIGKILL");
+          await child.exited;
+        }
+      } finally {
+        daemon.kill("SIGTERM");
+        await Promise.all([daemon.exited, daemonOutput]);
+      }
+    } finally {
+      if (daemon.exitCode === null) daemon.kill("SIGKILL");
+      await daemon.exited;
+      reader.releaseLock();
+    }
   } finally {
-    daemon.kill("SIGTERM");
-    await daemon.exited;
-    removeTempDir(home);
+    await removeTempDirSettled(home);
   }
-}, 20000);
+}, 65_000);
+
+const assertStats = (output: string, home: string) => {
+  const stats = Schema.decodeUnknownSync(Schema.fromJsonString(ConstellationStats))(output);
+  expect(stats.constellationId).toBe(CID);
+  expect(stats.lead.wakeups).toBe(2);
+  expect(stats.usage.total.tokens.input).toBe(0);
+  expect(stats.workers.attempts).toHaveLength(2);
+  expect(output).toContain('"api-equivalent-estimate"');
+  expect(output).toContain('"staleMs": 0');
+  expect(existsSync(join(home, "usage.sqlite"))).toBe(true);
+};

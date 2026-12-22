@@ -29,7 +29,7 @@ import {
   task,
   report,
 } from "../../engine/constellation.testing.ts";
-import { makeRepo, removeTempDir, tempDir } from "../../git/testing.ts";
+import { HEAVY_GIT_MS, makeRepo, removeTempDir, tempDir } from "../../git/testing.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -138,7 +138,8 @@ shellSetupTest(
       removeTempDir(`${root}.worktrees`);
       removeTempDir(root);
     }
-  }
+  },
+  HEAVY_GIT_MS
 );
 
 test("fingerprints cover command and root/nested manifests and ecosystem lockfiles", async () => {

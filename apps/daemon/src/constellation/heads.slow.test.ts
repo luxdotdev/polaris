@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AttemptId, ConstellationRejected } from "@polaris/protocol";
 import { type Duration, Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { gitText } from "../git/git.ts";
 import { C, CID, report } from "../engine/constellation.testing.ts";
 import { posixTest } from "../platform/testing.ts";
@@ -16,7 +17,7 @@ let commits: Array<string> = [];
 /** 600 commits in one fast-import: enough that some 4-digit prefixes name two commits. */
 beforeAll(async () => {
   repo = mkdtempSync(join(tmpdir(), "polaris-heads-"));
-  await gitText(repo, ["init", "-q", "-b", "main"]);
+  await gitText(repo, ["init", "-q", "-b", "main", "--object-format=sha1"]);
 
   const stream = Array.from(
     { length: 600 },
@@ -76,14 +77,19 @@ test("a full SHA, a branch name or an unknown prefix is left for the decider", a
 
 test("an ambiguous claimed head is refused naming the candidate commits", async () => {
   const { prefix, pair } = sharedPrefix();
-  const refused = await Effect.runPromise(claimAt(repo, prefix).pipe(Effect.flip));
+
+  const refused = await Effect.runPromise(
+    claimAt(repo, prefix).pipe(Effect.flip, Effect.provide(TestClock.layer()))
+  );
 
   expect(refused).toBeInstanceOf(ConstellationRejected);
   expect(refused.findings[0]?.code).toBe("E-HEAD-AMBIGUOUS");
 
   for (const candidate of pair) expect(refused.findings[0]?.message).toContain(candidate);
 
-  const expanded = await Effect.runPromise(claimAt(repo, pair[0]!.slice(0, 12)));
+  const expanded = await Effect.runPromise(
+    claimAt(repo, pair[0]!.slice(0, 12)).pipe(Effect.provide(TestClock.layer()))
+  );
 
   expect(expanded.claim.head).toBe(pair[0]!);
 });

@@ -1,15 +1,20 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join, sep } from "node:path";
-import { Attempt, Constellation, ConstellationSettings } from "@polaris/protocol";
-import { Effect, Fiber, Struct } from "effect";
+import { Effect, Fiber } from "effect";
 import { gitText } from "../git/git.ts";
 import { plant, plantedNames, recorded } from "../git/planted.testing.ts";
-import { commitAll, makeRepo, tempDir, write } from "../git/testing.ts";
-import { AT, CID, HOST, LEAD, WS, draft, report } from "../engine/constellation.testing.ts";
+import { commitAll, HEAVY_GIT_MS, makeRepo, tempDir, write } from "../git/testing.ts";
+import { repositoryEnv } from "../service/childEnv.ts";
+import { decodeMergeResult, mergeFixture, mergeResult } from "./merge.testing.ts";
 import { mergeClaim } from "./merge.ts";
-
-const GIT_WORK_MS = 15_000;
 
 /** A path as git config takes it unquoted: backslashes would be read as escapes. */
 const slash = (path: string) => path.replaceAll("\\", "/");
@@ -22,35 +27,11 @@ const setup = async (path = "work.txt", content = "worker\n") => {
   const head = await commitAll(root, "worker");
   await gitText(root, ["checkout", "-q", "main"]);
 
-  const attempt = Attempt.make(
-    Struct.assign(draft(), { state: "review" as const, claim: report("polaris/A", head) })
-  );
-
-  const graph = Constellation.make({
-    id: CID,
-    hostId: HOST,
-    leadSessionId: LEAD,
-    workspaceId: WS,
-    name: "test",
-    state: "running",
-    revision: 1,
-    settings: ConstellationSettings.make({}),
-    tasks: [],
-    attempts: [attempt],
-    pendingNotifications: [],
-    createdAt: AT,
-    updatedAt: AT,
-  });
-
-  return { root, head, attempt, graph };
+  return { root, head, ...mergeFixture(head) };
 };
 
 const merge = (s: Awaited<ReturnType<typeof setup>>, head = s.head) =>
-  Effect.runPromise(
-    mergeClaim(s.graph, s.attempt, s.root, head).pipe(
-      Effect.match({ onFailure: (e) => ({ error: e }), onSuccess: (ok) => ({ ok }) })
-    )
-  );
+  mergeResult(s.root, s.attempt, s.graph, head);
 
 const leadHead = (root: string) => gitText(root, ["rev-parse", "HEAD"]);
 
@@ -67,6 +48,12 @@ test(
       chmodSync(join(s.root, `.git/hooks/${hook}`), 0o755);
     }
 
+    await gitText(s.root, ["-c", "core.hooksPath=.git/hooks", "hook", "run", "pre-merge-commit"], {
+      config: "host",
+    });
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+
     const result = await merge(s);
     const after = await leadHead(s.root);
 
@@ -77,7 +64,7 @@ test(
     expect(readFileSync(join(s.root, "work.txt"), "utf8")).toBe("worker\n");
     expect(existsSync(marker)).toBe(false);
   },
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
@@ -94,7 +81,7 @@ test(
       `Merge polaris/A (A)\n\n${ana}\n`
     );
   },
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
@@ -117,7 +104,7 @@ test(
     expect(await merge(s)).toMatchObject({ error: { code: "E-LEAD-DETACHED" } });
     expect(await leadHead(s.root)).toBe(before);
   },
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 test(
@@ -136,38 +123,30 @@ test(
     expect(await gitText(s.root, ["status", "--porcelain"])).toBe("");
     expect(existsSync(join(s.root, ".git/MERGE_HEAD"))).toBe(false);
   },
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );
 
 describe("Accept's merge with commit.gpgSign", () => {
-  const saved = {
-    global: process.env.GIT_CONFIG_GLOBAL,
-    system: process.env.GIT_CONFIG_NOSYSTEM,
-    path: process.env.PATH,
+  const signing = () => {
+    const markers = tempDir("polaris-sign-");
+    const gitconfig = join(markers, "gitconfig");
+    writeFileSync(gitconfig, "");
+
+    return {
+      markers,
+      gitconfig,
+      signer: (name: string, signs: boolean) => signer(markers, name, signs),
+      ran: (name: string) => {
+        const marker = join(markers, name);
+
+        return existsSync(marker) ? readFileSync(marker, "utf8") : null;
+      },
+      hostConfig: (lines: string) => appendFileSync(gitconfig, `${lines}\n`),
+    };
   };
 
-  let markers = "";
-
-  beforeEach(() => {
-    markers = tempDir("polaris-sign-");
-    writeFileSync(join(markers, "gitconfig"), "");
-    process.env.GIT_CONFIG_GLOBAL = join(markers, "gitconfig");
-    process.env.GIT_CONFIG_NOSYSTEM = "1";
-  });
-
-  afterEach(() => {
-    for (const [key, value] of [
-      ["GIT_CONFIG_GLOBAL", saved.global],
-      ["GIT_CONFIG_NOSYSTEM", saved.system],
-      ["PATH", saved.path],
-    ] as const) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
   /** A signing program that records its arguments in `name`, then signs or fails. */
-  const signer = (name: string, signs: boolean) => {
+  const signer = (markers: string, name: string, signs: boolean) => {
     const path = join(markers, `${name}.sh`);
 
     const signature = signs
@@ -184,10 +163,43 @@ describe("Accept's merge with commit.gpgSign", () => {
     return slash(path);
   };
 
-  const ran = (name: string) =>
-    existsSync(join(markers, name)) ? readFileSync(join(markers, name), "utf8") : null;
+  const signedMerge = async (
+    s: Awaited<ReturnType<typeof setup>>,
+    gitconfig: string,
+    bin?: string
+  ) => {
+    const env = repositoryEnv(process.env, {
+      GIT_CONFIG_GLOBAL: gitconfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+    });
 
-  const hostConfig = (lines: string) => appendFileSync(join(markers, "gitconfig"), `${lines}\n`);
+    if (bin !== undefined) {
+      const path = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+      env[path] = [bin, env[path]].filter(Boolean).join(delimiter);
+    }
+
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "merge.testing.ts"), s.root, s.head],
+      {
+        cwd: s.root,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: HEAVY_GIT_MS,
+        killSignal: "SIGKILL",
+      }
+    );
+
+    const [output, errors, exit] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+
+    if (exit !== 0) throw new Error(`Merge fixture exited ${exit}: ${errors}`);
+
+    return decodeMergeResult(output);
+  };
 
   /** The Lead moved on, so the merge makes a commit; then signing is asked for. */
   const diverged = async (repositorySigns: boolean) => {
@@ -214,12 +226,13 @@ describe("Accept's merge with commit.gpgSign", () => {
   ])(
     "signs the merge commit with the program (named %s) and key from the user's own git config",
     async (_, written) => {
+      const { gitconfig, hostConfig, ran, signer } = signing();
       hostConfig(
         `[gpg]\n\tprogram = ${written(signer("host", true))}\n[user]\n\tsigningkey = HOSTKEY`
       );
       const { s, before } = await diverged(true);
 
-      const result = await merge(s);
+      const result = await signedMerge(s, gitconfig);
 
       expect(result).toEqual({
         ok: { merged: true, leadHead: await leadHead(s.root), findings: [] },
@@ -230,12 +243,13 @@ describe("Accept's merge with commit.gpgSign", () => {
       );
       expect(ran("host")).toContain("-bsau HOSTKEY");
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
 
   test.skipIf(Bun.which("ssh-keygen") === null)(
     "signs with the user's ssh key when their global config asks for signing",
     async () => {
+      const { gitconfig, hostConfig, markers } = signing();
       const key = join(markers, "key");
       const made = Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key]);
       expect(made.exitCode).toBe(0);
@@ -244,12 +258,12 @@ describe("Accept's merge with commit.gpgSign", () => {
       );
       const { s } = await diverged(false);
 
-      expect(await merge(s)).toMatchObject({ ok: { merged: true } });
+      expect(await signedMerge(s, gitconfig)).toMatchObject({ ok: { merged: true } });
       expect(await gitText(s.root, ["cat-file", "-p", "HEAD"])).toContain(
         "gpgsig -----BEGIN SSH SIGNATURE-----"
       );
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
 
   test.each([
@@ -259,6 +273,7 @@ describe("Accept's merge with commit.gpgSign", () => {
   ])(
     "never runs a signing program from %s, and refuses with the fix",
     async (_, local, hostProgram) => {
+      const { gitconfig, hostConfig, ran, signer } = signing();
       hostConfig(`[gpg]\n\tprogram = ${hostProgram ?? signer("host", true)}`);
       const { s, before } = await diverged(true);
       const evil = signer("repository", true);
@@ -268,7 +283,7 @@ describe("Accept's merge with commit.gpgSign", () => {
       write(s.root, ".git/signing.inc", `[gpg]\n\tprogram = ${evil}\n`);
       appendFileSync(join(s.root, ".git/config"), `${local.replace("PROGRAM", evil)}\n`);
 
-      const result = await merge(s);
+      const result = await signedMerge(s, gitconfig);
 
       expect(result).toMatchObject({ error: { code: "E-MERGE-SIGN" } });
       expect("error" in result && result.error.fix).toBe(
@@ -278,76 +293,78 @@ describe("Accept's merge with commit.gpgSign", () => {
       expect(ran("host")).toBeNull();
       await untouched(s.root, before);
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
 
   test(
     "a signing program that fails refuses with the fix and leaves the Lead's tree as it was",
     async () => {
+      const { gitconfig, hostConfig, ran, signer } = signing();
       hostConfig(`[gpg]\n\tprogram = ${signer("host", false)}`);
       const { s, before } = await diverged(true);
 
-      const result = await merge(s);
+      const result = await signedMerge(s, gitconfig);
 
       expect(result).toMatchObject({ error: { code: "E-MERGE-SIGN" } });
       expect("error" in result && result.error.fix).toContain("and sign it yourself, then accept");
       expect(ran("host")).not.toBeNull();
       await untouched(s.root, before);
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
 
   /** A signer that takes `seconds`, forked; resolves once it has started. */
   const slowMerge = async (seconds: number) => {
+    const { gitconfig, hostConfig, markers, ran, signer } = signing();
     const path = join(markers, "slow.sh");
     const fast = readFileSync(signer("slow", true).replaceAll("/", sep), "utf8");
     writeFileSync(path, fast.replace("cat >/dev/null\n", `cat >/dev/null\nsleep ${seconds}\n`));
     chmodSync(path, 0o755);
     hostConfig(`[gpg]\n\tprogram = ${slash(path)}`);
     const { s, before } = await diverged(true);
+
+    return { s, before, gitconfig, ran };
+  };
+
+  const interruptMerge = async (seconds: number) => {
+    const { s, before, gitconfig, ran } = await slowMerge(seconds);
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gitconfig;
     const fiber = Effect.runFork(mergeClaim(s.graph, s.attempt, s.root, s.head));
 
-    for (let waited = 0; ran("slow") === null && waited < GIT_WORK_MS; waited += 20)
-      await Bun.sleep(20);
-    expect(ran("slow")).not.toBeNull();
+    try {
+      for (let waited = 0; ran("slow") === null && waited < HEAVY_GIT_MS; waited += 20)
+        await Bun.sleep(20);
+      expect(ran("slow")).not.toBeNull();
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(fiber));
 
-    return { s, before, interrupt: () => Effect.runPromise(Fiber.interrupt(fiber)) };
+      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = saved;
+    }
+
+    return { s, before };
   };
 
   test(
     "an interrupted merge that finishes in time goes in whole before the interrupt ends",
     async () => {
-      const { s, before, interrupt } = await slowMerge(1);
-
-      await interrupt();
-
+      const { s, before } = await interruptMerge(1);
       expect(await gitText(s.root, ["rev-parse", "HEAD^1", "HEAD^2"])).toBe(`${before}\n${s.head}`);
       expect(await gitText(s.root, ["status", "--porcelain"])).toBe("");
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
 
   test(
     "an interrupted merge killed past its deadline leaves the Lead's tree as it was",
     async () => {
-      const { s, before, interrupt } = await slowMerge(60);
-
-      await interrupt();
-
+      const { s, before } = await interruptMerge(60);
       await untouched(s.root, before);
       expect(existsSync(join(s.root, "work.txt"))).toBe(false);
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
-
-  /** A bare-named program the user installed, in a directory put first on PATH. */
-  const onPath = (program: string) => {
-    const dir = join(markers, "bin");
-    const path = plant(dir, process.platform === "win32" ? `${program}.exe` : program);
-    process.env.PATH = `${dir}${delimiter}${saved.path ?? ""}`;
-
-    return path;
-  };
 
   /** Every name Windows or git could find `programs` by, planted in the Lead's checkout root. */
   const plantAll = (root: string, programs: ReadonlyArray<string>) => {
@@ -367,19 +384,26 @@ describe("Accept's merge with commit.gpgSign", () => {
   ])(
     "finds %s on PATH, never a program planted in the Lead's checkout",
     async (_, config, programs) => {
-      const host = onPath("polaris-test-gpg");
+      const { gitconfig, hostConfig, markers } = signing();
+      const bin = join(markers, "bin");
+
+      const host = plant(
+        bin,
+        process.platform === "win32" ? "polaris-test-gpg.exe" : "polaris-test-gpg"
+      );
+
       hostConfig(config);
       const { s, before } = await diverged(true);
       const planted = plantAll(s.root, programs);
 
-      const result = await merge(s);
+      const result = await signedMerge(s, gitconfig, bin);
 
       expect(result).toMatchObject({ error: { code: "E-MERGE-SIGN" } });
       expect(recorded(host)).not.toBeNull();
       expect(planted.filter((p) => recorded(p) !== null)).toEqual([]);
       await untouched(s.root, before);
     },
-    GIT_WORK_MS * 2
+    HEAVY_GIT_MS * 2
   );
 
   test.each([
@@ -388,6 +412,7 @@ describe("Accept's merge with commit.gpgSign", () => {
   ])(
     "refuses an ssh signing key named by %s and never runs the signer",
     async (_, key) => {
+      const { gitconfig, hostConfig, ran, signer } = signing();
       hostConfig(
         `[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = ${signer("host", true)}\n[user]\n\tsigningkey = ${key}`
       );
@@ -395,7 +420,7 @@ describe("Accept's merge with commit.gpgSign", () => {
       write(s.root, "planted_key", "not a key\n");
       appendFileSync(join(s.root, ".git/info/exclude"), "planted_key\n");
 
-      const result = await merge(s);
+      const result = await signedMerge(s, gitconfig);
 
       expect(result).toMatchObject({ error: { code: "E-MERGE-SIGN" } });
       expect("error" in result && result.error.message).toContain(
@@ -404,7 +429,7 @@ describe("Accept's merge with commit.gpgSign", () => {
       expect(ran("host")).toBeNull();
       await untouched(s.root, before);
     },
-    GIT_WORK_MS
+    HEAVY_GIT_MS
   );
 });
 
@@ -417,5 +442,5 @@ test(
     expect(await merge(s, before)).toMatchObject({ error: { code: "E-MERGED-HEAD" } });
     expect(await leadHead(s.root)).toBe(before);
   },
-  GIT_WORK_MS
+  HEAVY_GIT_MS
 );

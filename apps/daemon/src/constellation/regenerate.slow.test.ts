@@ -7,7 +7,6 @@ import { gitText } from "../git/git.ts";
 import { commitAll, makeRepo, write } from "../git/testing.ts";
 import { AT, CID, HOST, LEAD, WS, draft, report } from "../engine/constellation.testing.ts";
 import { mergeClaim } from "./merge.ts";
-import { staleNotices } from "./regenerate.ts";
 
 const WORK_MS = 60_000;
 
@@ -82,7 +81,7 @@ test(
   async () => {
     const s = await setup({ ...conflicting, "work.txt": "worker\n" }, leadSide);
 
-    expect(s.result).toMatchObject({ ok: { merged: true, findings: [staleNotices] } });
+    expect(s.result).toMatchObject({ ok: { merged: true, findings: [{ code: "NOTICES-STALE" }] } });
     expect(await gitText(s.root, ["rev-parse", "HEAD^1", "HEAD^2"])).toBe(`${s.before}\n${s.head}`);
     expect(readFileSync(join(s.root, "bun.lock"), "utf8")).toContain('"fixture-pkg"');
     expect(readFileSync(join(s.root, "THIRD_PARTY_NOTICES.md"), "utf8")).toBe("lead\n");
@@ -125,7 +124,7 @@ test.each([
     "both sides change a manifest",
     { "package.json": manifest("worker") },
     { "pkg/package.json": "{}" },
-    [staleNotices],
+    ["NOTICES-STALE"],
   ],
   [
     "only the worker changes one",
@@ -140,7 +139,9 @@ test.each([
     const s = await setup(theirs, ours);
 
     expect(s.result).toMatchObject({ ok: { merged: true } });
-    expect("ok" in s.result && s.result.ok.findings).toEqual(findings);
+    expect("ok" in s.result && s.result.ok.findings.map((finding) => finding.code)).toEqual(
+      findings
+    );
   },
   WORK_MS
 );

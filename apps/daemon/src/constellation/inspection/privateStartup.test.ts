@@ -21,9 +21,10 @@ import {
 } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
+import { turnRuns } from "../events.testing.ts";
 import { prepareInspectorBrief } from "./brief.ts";
 import { InspectionRunner } from "./runner.ts";
-import { setup, STANDALONE, wait, WORKER, world } from "../delivery/testing.ts";
+import { setup, STANDALONE, WORKER, world } from "../delivery/testing.ts";
 
 const worker = { kind: "session", sessionId: WORKER } as const;
 
@@ -125,7 +126,8 @@ const recordClaim = Effect.fnUntraced(function* (value: Claim, withHistory: bool
 test.each([WORKER, LEAD, STANDALONE])(
   "Inspector startup projects each source before persisting and running the Turn: %s",
   async (source) => {
-    const w = world(":memory:", { inspections: true });
+    const runs = turnRuns();
+    const w = world(":memory:", { inspections: true, onRun: runs.onRun });
     await w.run(
       Effect.gen(function* () {
         yield* recordClaim(claim, true);
@@ -137,12 +139,10 @@ test.each([WORKER, LEAD, STANDALONE])(
           .inspection!.sessionId;
 
         yield* (yield* InspectionRunner).refresh(CID);
-        yield* wait(() => Effect.succeed(w.turns.some((turn) => turn.sessionId === inspector)));
-
-        const index = w.turns.findIndex((turn) => turn.sessionId === inspector);
-        const turn = w.turns[index]!;
+        const turn = yield* runs.next;
+        expect(turn.sessionId).toBe(inspector);
         const prompt = turn.prompt;
-        expect(w.prompts[index]).toBe(prompt);
+        expect(w.prompts[0]).toBe(prompt);
         expect((yield* store.model).sessions.get(turn.sessionId)?.turns[0]?.prompt).toBe(prompt);
         expect(store.memoryPrivacy.exposed(turn.sessionId)).toBe(false);
         expect(prompt).toContain("Owner note");

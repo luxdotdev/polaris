@@ -16,7 +16,7 @@ import {
   WorkerPlacement,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Predicate, Result, Stream, Struct } from "effect";
+import { Deferred, Effect, Fiber, Layer, Predicate, Result, Stream, Struct } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import {
   A,
@@ -84,8 +84,6 @@ const layer = Constellations.layer.pipe(
   )
 );
 
-let commands = 0;
-
 /** A's worker has reported progress once; B has no Attempt. */
 const working = Effect.gen(function* () {
   const store = yield* EventStore;
@@ -110,6 +108,8 @@ const working = Effect.gen(function* () {
         DomainEvent.cases.SessionCreated.make({ session: session(workerId) }),
       ]),
   });
+
+  let commands = 0;
 
   const send = (binding: ConstellationBinding, command: ConstellationCommand) =>
     graphs.command(binding, CommandId.make(`c${commands++}`), command);
@@ -148,6 +148,13 @@ const working = Effect.gen(function* () {
 
   return { graphs, store, send };
 });
+
+const readyOn =
+  <A>(ready: Deferred.Deferred<void>, when: (item: A) => boolean) =>
+  <Item extends A, E, R>(stream: Stream.Stream<Item, E, R>) =>
+    Stream.tap(stream, (item) => (when(item) ? Deferred.succeed(ready, undefined) : Effect.void));
+
+const synchronized = Predicate.isTagged("Synchronized");
 
 const note = (text: string, taskId = A) => C.Note.make({ constellationId: CID, taskId, text });
 
@@ -217,13 +224,16 @@ describe("reading a Logbook from the store", () => {
             ).toBe(true);
 
           const scope = { constellationId: CID, taskId: A };
-          const before = yield* store.subscriberCount;
+          const ready = yield* Deferred.make<void>();
 
-          const feed = yield* graphs.logbook
-            .subscribe(worker, scope)
-            .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+          const feed = yield* graphs.logbook.subscribe(worker, scope).pipe(
+            readyOn(ready, () => true),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkChild
+          );
 
-          while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+          yield* Deferred.await(ready);
 
           const description = {
             title: "Routine title",
@@ -365,14 +375,19 @@ describe("a Logbook's feed", () => {
   test("sends the read's page, then a page per change to the Task, and skips other Tasks' entries", () =>
     run(
       Effect.gen(function* () {
-        const { graphs, store, send } = yield* working;
-        const before = yield* store.subscriberCount;
+        const { graphs, send } = yield* working;
+        const ready = yield* Deferred.make<void>();
 
         const fiber = yield* graphs.logbook
           .subscribe(user, { constellationId: CID, taskId: A })
-          .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+          .pipe(
+            readyOn(ready, () => true),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkChild
+          );
 
-        while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
 
         yield* send(user, note("B waits on the contract.", B));
         yield* send(worker, note("Claiming next."));
@@ -413,9 +428,9 @@ describe("a Logbook's feed", () => {
   test("from a cursor ahead of the log it skips what is committed up to that cursor", () =>
     run(
       Effect.gen(function* () {
-        const { graphs, store, send } = yield* working;
+        const { graphs, send } = yield* working;
         const read = yield* graphs.logbook.read(user, { constellationId: CID, taskId: A });
-        const before = yield* store.subscriberCount;
+        const ready = yield* Deferred.make<void>();
 
         const fiber = yield* graphs.logbook
           .subscribe(user, {
@@ -423,9 +438,14 @@ describe("a Logbook's feed", () => {
             taskId: A,
             since: Sequence.make(read.cursor + 1),
           })
-          .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+          .pipe(
+            readyOn(ready, () => true),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkChild
+          );
 
-        while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
 
         yield* send(worker, note("At the cursor."));
         yield* send(worker, note("After the cursor."));
@@ -439,14 +459,19 @@ describe("a Logbook's feed", () => {
   test("a boundary change with no entry still sends a page", () =>
     run(
       Effect.gen(function* () {
-        const { graphs, store, send } = yield* working;
-        const before = yield* store.subscriberCount;
+        const { graphs, send } = yield* working;
+        const ready = yield* Deferred.make<void>();
 
         const fiber = yield* graphs.logbook
           .subscribe(user, { constellationId: CID, taskId: A })
-          .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+          .pipe(
+            readyOn(ready, () => true),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkChild
+          );
 
-        while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
 
         yield* send(
           worker,
@@ -467,12 +492,13 @@ describe("a Logbook's feed", () => {
   test("ends refused once its reader's Attempt is no longer the Task's current one", () =>
     run(
       Effect.gen(function* () {
-        const { graphs, store, send } = yield* working;
-        const before = yield* store.subscriberCount;
+        const { graphs, send } = yield* working;
+        const ready = yield* Deferred.make<void>();
 
         const fiber = yield* graphs.logbook
           .subscribe(worker, { constellationId: CID, taskId: A })
           .pipe(
+            readyOn(ready, () => true),
             Stream.runCollect,
             Effect.as(null),
             Effect.catchTag("ConstellationRejected", (e) =>
@@ -481,7 +507,7 @@ describe("a Logbook's feed", () => {
             Effect.forkChild
           );
 
-        while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
 
         yield* send(
           user,
@@ -507,19 +533,20 @@ describe("the Constellation stream", () => {
 
         const tags = (capabilities: ReadonlyArray<"constellation" | "constellation.logbook">) =>
           Effect.gen(function* () {
-            const before = yield* store.subscriberCount;
+            const ready = yield* Deferred.make<void>();
             const model = yield* store.model;
 
             const fiber = yield* graphs
               .subscribe(user, CID, Sequence.make(model.sequence), capabilities)
               .pipe(
+                readyOn(ready, synchronized),
                 Stream.filter((item) => Predicate.isTagged(item, "Event")),
                 Stream.take(1),
                 Stream.runCollect,
                 Effect.forkChild
               );
 
-            while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+            yield* Deferred.await(ready);
 
             yield* send(user, note("For the record."));
             yield* send(
@@ -548,14 +575,20 @@ describe("the Constellation stream", () => {
     run(
       Effect.gen(function* () {
         const { graphs, store, send } = yield* working;
-        const before = yield* store.subscriberCount;
+        const ready = yield* Deferred.make<void>();
         const cut = Sequence.make((yield* store.model).sequence);
 
         const fiber = yield* graphs
           .subscribe(worker, CID, cut, LOGBOOK)
-          .pipe(Stream.filterMap(noteText), Stream.take(1), Stream.runCollect, Effect.forkChild);
+          .pipe(
+            readyOn(ready, synchronized),
+            Stream.filterMap(noteText),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.forkChild
+          );
 
-        while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
 
         yield* send(user, note("B waits on the contract.", B));
         yield* send(user, note("A is on the contract."));
@@ -576,10 +609,11 @@ describe("the Constellation stream", () => {
     run(
       Effect.gen(function* () {
         const { graphs, store, send } = yield* working;
-        const before = yield* store.subscriberCount;
+        const ready = yield* Deferred.make<void>();
         const cut = Sequence.make((yield* store.model).sequence);
 
         const fiber = yield* graphs.subscribe(worker, CID, cut, LOGBOOK).pipe(
+          readyOn(ready, synchronized),
           Stream.filterMap((item) =>
             Predicate.isTagged(item, "Event")
               ? Result.succeed(item.envelope.event._tag)
@@ -590,7 +624,7 @@ describe("the Constellation stream", () => {
           Effect.forkChild
         );
 
-        while ((yield* store.subscriberCount) === before) yield* Effect.sleep(1);
+        yield* Deferred.await(ready);
 
         yield* send(
           user,
