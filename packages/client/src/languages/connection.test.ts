@@ -43,11 +43,9 @@ test("actual one connection routes validated language RPC/feed/blob and invalida
   let activeRequest = 0;
   let blobCalls = 0;
   let hostId: P.HostId | null = null;
-  let entered = () => {};
-
-  const requestEntered = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
+  const requestEntered = Promise.withResolvers<void>();
+  const feedClosed = Promise.withResolvers<void>();
+  const requestClosed = Promise.withResolvers<void>();
 
   const handlers = Layer.mergeAll(
     ServerRpcs.toLayerHandler("languages.host.state", () =>
@@ -97,6 +95,7 @@ test("actual one connection routes validated language RPC/feed/blob and invalida
         Stream.ensuring(
           Effect.sync(() => {
             activeFeed--;
+            feedClosed.resolve();
           })
         )
       )
@@ -105,13 +104,14 @@ test("actual one connection routes validated language RPC/feed/blob and invalida
       Effect.andThen(
         Effect.sync(() => {
           activeRequest++;
-          entered();
+          requestEntered.resolve();
         }),
         Effect.never
       ).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             activeRequest--;
+            requestClosed.resolve();
           })
         )
       )
@@ -289,14 +289,18 @@ test("actual one connection routes validated language RPC/feed/blob and invalida
             () => true
           );
 
-        yield* Effect.promise(() => requestEntered);
+        yield* Effect.promise(() => requestEntered.promise);
         yield* close;
         const cancelled = yield* Effect.promise(() => pending);
+        yield* Effect.promise(() => Promise.all([feedClosed.promise, requestClosed.promise]));
         yield* conn.changes.pipe(
           Stream.filter((state) => state.state === "connected" && state.epoch > session.epoch),
           Stream.runHead
         );
         const next = yield* conn.awaitSession;
+
+        // Let the closed connection's finalizer finish removing its entry from the server map.
+        while (server.connections() > 1) yield* Effect.yieldNow;
 
         return {
           response,

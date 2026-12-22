@@ -8,7 +8,7 @@ import {
 } from "@polaris/protocol/relay";
 import { generateRelayIdentity } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
-import { RelaySocket } from "./socket.ts";
+import { PROBE_TIMEOUT_MS, RelaySocket, type RelaySocketSchedule } from "./socket.ts";
 
 const LIMITS = {
   maxMessageBytes: 1 << 20,
@@ -22,6 +22,17 @@ const LIMITS = {
 /** A relay that checks no proof: it greets each socket as `address` and, while `answering`, answers forwards. */
 const fakeRelay = (address: RelayAddress) => {
   const state = { dials: 0, probes: 0, answering: true };
+  const waiters: Array<() => void> = [];
+
+  const notify = () => {
+    for (const wake of waiters.splice(0)) wake();
+  };
+
+  const waitUntil = async (holds: () => boolean) => {
+    while (!holds()) {
+      await new Promise<void>((resolve) => waiters.push(resolve));
+    }
+  };
 
   const server = Bun.serve({
     port: 0,
@@ -30,6 +41,7 @@ const fakeRelay = (address: RelayAddress) => {
     websocket: {
       open: (ws) => {
         state.dials++;
+        notify();
         const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
         ws.send(encodeControl({ t: "challenge", v: 1, nonce, limits: LIMITS }));
       },
@@ -43,18 +55,70 @@ const fakeRelay = (address: RelayAddress) => {
         // Only probes travel here, each to the device's own address.
         if (Option.isNone(decodeDataFrame(new Uint8Array(message)))) return;
         state.probes++;
+        notify();
 
         if (state.answering) ws.send(encodeControl({ t: "unreachable", peer: address }));
       },
     },
   });
 
-  return { state, url: `ws://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+  return {
+    state,
+    waitDials: (count: number) => waitUntil(() => state.dials >= count),
+    waitProbes: (count: number) => waitUntil(() => state.probes >= count),
+    url: `ws://127.0.0.1:${server.port}`,
+    stop: () => server.stop(true),
+  };
 };
 
-const until = async (holds: () => boolean) => {
-  for (const deadline = Date.now() + 1_000; !holds(); await Bun.sleep(5))
-    if (Date.now() > deadline) throw new Error("timed out");
+interface ScheduledTimer {
+  readonly fire: () => void;
+  readonly ms: number;
+  cancelled: boolean;
+}
+
+const manualSchedule = () => {
+  const pending: Array<ScheduledTimer> = [];
+  const waiters: Array<() => void> = [];
+
+  const notify = () => {
+    for (const wake of waiters.splice(0)) wake();
+  };
+
+  const schedule: RelaySocketSchedule = (fn, ms) => {
+    const entry: ScheduledTimer = {
+      ms,
+      cancelled: false,
+      fire: () => {
+        if (!entry.cancelled) fn();
+      },
+    };
+
+    pending.push(entry);
+    notify();
+
+    return {
+      cancel: () => {
+        entry.cancelled = true;
+      },
+    };
+  };
+
+  const nextTimer = async (): Promise<ScheduledTimer> => {
+    while (pending.length === 0) {
+      await new Promise<void>((resolve) => waiters.push(resolve));
+    }
+
+    return pending.shift()!;
+  };
+
+  return { schedule, nextTimer };
+};
+
+const waitUntilChanged = async (socket: RelaySocket, holds: () => boolean) => {
+  while (!holds()) {
+    await socket.changed();
+  }
 };
 
 const cleanups: Array<() => void> = [];
@@ -65,36 +129,42 @@ afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 const setup = async () => {
   const identity = generateRelayIdentity();
   const relay = fakeRelay(await relayAddress(identity.publicKey));
+  const timers = manualSchedule();
 
   const socket = new RelaySocket({
     url: relay.url,
     identity,
     reconnect: true,
     backoff: () => 10,
-    probeTimeoutMs: 100,
+    schedule: timers.schedule,
   });
 
   cleanups.push(() => socket.stop(), relay.stop);
   socket.start();
-  await until(() => socket.isReady);
+  await waitUntilChanged(socket, () => socket.isReady);
 
   const lost: Array<string> = [];
   const host = await relayAddress(generateRelayIdentity().publicKey);
   socket.listen(host, { record: () => undefined, lost: (reason) => lost.push(reason) });
 
-  return { relay, socket, lost };
+  return { relay, socket, lost, timers };
 };
 
 describe("a relay socket a session found quiet", () => {
   test("is kept, with the sessions on it, when the relay answers its probe", async () => {
-    const { relay, socket, lost } = await setup();
+    const { relay, socket, lost, timers } = await setup();
+    const before = socket.heardMark;
 
-    // A second probe goes out only once the first one's wait ended.
-    await until(() => {
-      socket.suspect("the relay stopped answering");
+    socket.suspect("the relay stopped answering");
+    const firstTimer = await timers.nextTimer();
+    expect(firstTimer.ms).toBe(PROBE_TIMEOUT_MS);
+    await relay.waitProbes(1);
+    await waitUntilChanged(socket, () => socket.heardSince(before));
 
-      return relay.state.probes >= 2;
-    });
+    // Once the first probe's wait ends after an answer, the socket stays up and accepts another probe.
+    firstTimer.fire();
+    socket.suspect("the relay stopped answering");
+    await relay.waitProbes(2);
 
     expect(lost).toEqual([]);
     expect(relay.state.dials).toBe(1);
@@ -102,11 +172,14 @@ describe("a relay socket a session found quiet", () => {
   });
 
   test("is redialled, ending the sessions on it, when the relay answers nothing", async () => {
-    const { relay, socket, lost } = await setup();
+    const { relay, socket, lost, timers } = await setup();
     relay.state.answering = false;
 
     socket.suspect("the relay stopped answering");
-    await until(() => relay.state.dials === 2);
+    const timer = await timers.nextTimer();
+    await relay.waitProbes(1);
+    timer.fire();
+    await relay.waitDials(2);
 
     expect(lost).toEqual(["the relay stopped answering"]);
   });
@@ -114,7 +187,7 @@ describe("a relay socket a session found quiet", () => {
 
 describe("a relay socket's listeners", () => {
   test("keep a newer listener for the same peer when an old unlisten runs twice", async () => {
-    const { relay, socket } = await setup();
+    const { relay, socket, timers } = await setup();
     const peer = await relayAddress(generateRelayIdentity().publicKey);
     const lost: Array<string> = [];
 
@@ -125,7 +198,10 @@ describe("a relay socket's listeners", () => {
 
     relay.state.answering = false;
     socket.suspect("the relay stopped answering");
-    await until(() => relay.state.dials === 2);
+    const timer = await timers.nextTimer();
+    await relay.waitProbes(1);
+    timer.fire();
+    await relay.waitDials(2);
 
     expect(lost).toEqual(["the relay stopped answering"]);
   });
