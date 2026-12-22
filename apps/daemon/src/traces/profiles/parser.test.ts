@@ -560,7 +560,8 @@ test("real Bun CPU profile merges the resumed body but not the timer on the same
 
     expect(parsed.hotFunctions.find((f) => f.name === "(root)")).toBeUndefined();
     const bindFrames = parsed.hotFunctions.filter((f) => f.file === "sample.ts" && f.line === 12);
-    expect(bindFrames.map((f) => f.name)).toEqual(["bind", "(anonymous in bind)"]);
+    // The two frames sort by sampled time, which varies between runs.
+    expect(bindFrames.map((f) => f.name).toSorted()).toEqual(["(anonymous in bind)", "bind"]);
 
     const resumed = parsed.nodes.find(
       (n) => n.parent === null && parsed.hotFunctions[n.functionIndex]?.name === "bind"
