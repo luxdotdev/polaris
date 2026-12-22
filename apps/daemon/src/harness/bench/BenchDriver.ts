@@ -28,6 +28,7 @@ import {
 } from "@polaris/protocol";
 import {
   type Cause,
+  Context,
   Deferred,
   Duration,
   Effect,
@@ -302,7 +303,14 @@ const shellCommand = async (
   });
 };
 
+/** Optional observer at the scripted Harness send boundary. */
+export class BenchTurnSent extends Context.Reference<((turnId: TurnId) => void) | undefined>(
+  "polaris/daemon/harness/bench/BenchTurnSent",
+  { defaultValue: () => undefined }
+) {}
+
 const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenOptions) {
+  const sent = yield* BenchTurnSent;
   const memory = startupMemory(options);
   const scope = yield* Effect.scope;
   const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
@@ -510,6 +518,7 @@ const openBenchSession = Effect.fn("BenchDriver.open")(function* (options: OpenO
     events: Stream.fromQueue(events),
     sendTurn: (input) =>
       Effect.gen(function* () {
+        sent?.(input.turnId);
         const fiber = yield* Effect.forkIn(runTurn(input), scope);
         current = { turnId: input.turnId, fiber };
       }),

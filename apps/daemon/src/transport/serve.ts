@@ -610,8 +610,8 @@ export const serveProgram = Effect.scoped(
   )
 );
 
-export const runServe = () => {
+export const runServe = (program = serveProgram) => {
   installDebugHooks();
   armShutdownGrace();
-  BunRuntime.runMain(serveProgram);
+  BunRuntime.runMain(program);
 };
