@@ -394,12 +394,18 @@ export const startEditor = (config: EditorConfig) => {
   if (kv !== null) {
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    unpersist = editorStore.subscribe((state, prev) => {
+    const stop = editorStore.subscribe((state, prev) => {
       if (state.tabs === prev.tabs) return;
 
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => writeTabs(kv, editorStore.getState().tabs), 300);
     });
+
+    unpersist = () => {
+      stop();
+
+      if (timer !== null) clearTimeout(timer);
+    };
   }
 
   takeOpens(openFileNow);

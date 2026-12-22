@@ -59,6 +59,9 @@ const HOST_ONLY = "# Notes\n\n![Diagram](diagram.png)";
 
 const WITH_EXTERNAL = `${HOST_ONLY}\n\n![Badge](https://img.shields.io/badge/ci-passing-green)`;
 
+// The preview renders it lazily; its first import is slow on a cold machine.
+await import("./Rendered.tsx");
+
 afterEach(cleanup);
 
 describe("the external images control", () => {

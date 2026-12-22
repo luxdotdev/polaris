@@ -1,10 +1,11 @@
 // The app's slots first, as the app loads them: fetch.ts reaches them through the session feature.
 import "../../../../app/slots.tsx";
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { GitSyncItem } from "@polaris/protocol";
 import type { IpcError, PolarisApi, SubscriptionListener } from "../../../../../shared/api.ts";
 import { standInBridge } from "../../../bridge.ts";
 import type { Place } from "./actions.ts";
+import { forgetToplevels } from "./fetch.ts";
 import { explorerOf, resetExplorers } from "./store.ts";
 import { cancelSync, setSyncRun, startSync, syncRunOf } from "./sync.ts";
 
@@ -29,6 +30,13 @@ const FRESH_STATUS = {
   behind: 0,
   entries: [],
   tracking: { upstream: "origin/main", gone: false, remote: null },
+};
+
+const FRESH: Place = {
+  key: "h\u0000fresh",
+  hostKey: "h",
+  workspaceId: "fresh",
+  root: "/fresh",
 };
 
 const feeds: Array<Feed> = [];
@@ -70,6 +78,14 @@ const feed = () => {
   return last;
 };
 
+afterEach(() => {
+  setSyncRun(place.key, { kind: "idle" });
+  setSyncRun(FRESH.key, { kind: "idle" });
+  resetExplorers();
+  forgetToplevels();
+  standInBridge(null);
+});
+
 describe("startSync", () => {
   test("follows the steps, and a failure keeps git's reason and output", () => {
     startSync(place, "sync");
@@ -110,19 +126,12 @@ describe("startSync", () => {
   });
 
   test("Done goes back to idle and the explorer takes the status read after it", async () => {
-    const fresh: Place = {
-      key: "h\u0000fresh",
-      hostKey: "h",
-      workspaceId: "fresh",
-      root: "/fresh",
-    };
-
-    startSync(fresh, "fetch");
+    startSync(FRESH, "fetch");
     feed().listener.items([GitSyncItem.cases.Done.make({})]);
-    await Bun.sleep(10);
+    await Bun.sleep(0);
 
-    expect(syncRunOf(fresh.key)).toEqual({ kind: "idle" });
-    expect(explorerOf(fresh.key).git).toMatchObject({
+    expect(syncRunOf(FRESH.key)).toEqual({ kind: "idle" });
+    expect(explorerOf(FRESH.key).git).toMatchObject({
       branch: "main",
       tracking: FRESH_STATUS.tracking,
     });

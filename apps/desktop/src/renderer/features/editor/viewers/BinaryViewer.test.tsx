@@ -12,6 +12,14 @@ await mock.module("./pdf/document.ts", () => ({
   TextLayer: class {},
 }));
 
+// Each viewer's first import is slow on a cold machine; findBy waits on the lazy render alone.
+await Promise.all([
+  import("./hex/index.tsx"),
+  import("./image/index.tsx"),
+  import("./media/index.tsx"),
+  import("./pdf/index.tsx"),
+]);
+
 afterEach(() => {
   cleanup();
   standInBridge(null);

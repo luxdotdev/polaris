@@ -8,7 +8,7 @@ import {
   waitFor,
   waitForElementToBeRemoved,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { createStore } from "zustand/vanilla";
 import type { IpcError, LanguageApi } from "../../../../shared/api.ts";
@@ -127,20 +127,10 @@ const mount = (api: LanguageApi, workspace = "polaris") => {
 
 const banner = (view: ReturnType<typeof render>) => view.queryByTestId("trust-banner");
 
-beforeEach(() =>
-  trustStore.setState({
-    asks: {},
-    files: {},
-    settled: {},
-    statuses: {},
-    targets: {},
-    trusts: {},
-    workspaces: {},
-    dismissed: {},
-  })
-);
-
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  trustStore.setState(trustStore.getInitialState(), true);
+});
 
 test("an undecided Workspace shows the banner with no file open, naming what Trust unlocks", async () => {
   const { api } = fakeApi({});

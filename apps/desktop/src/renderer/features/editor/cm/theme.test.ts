@@ -60,7 +60,7 @@ const DOC = [
 
 const looksOf = (extensions: Extension, doc = DOC) => {
   const state = EditorState.create({ doc, extensions });
-  const tree = ensureSyntaxTree(state, doc.length, 5000);
+  const tree = ensureSyntaxTree(state, doc.length, Number.POSITIVE_INFINITY);
   const looks: Array<{ text: string; look: Look }> = [];
 
   if (tree !== null)
@@ -77,7 +77,7 @@ const markdownLooks = async () => {
   looksOf(extension);
   // The first parse asks for the fence's grammar; the next one has it.
   await loadLanguage("typescript");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   return looksOf(extension);
 };

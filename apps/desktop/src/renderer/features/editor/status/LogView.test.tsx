@@ -63,7 +63,13 @@ beforeAll(() => {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  logStore.setState({ logs: {} });
+  logTabStore.setState({ workspaces: {} });
+  statusStore.setState(statusStore.getInitialState(), true);
+  editorStore.setState({ tabs: {} });
+});
 
 describe("the log store", () => {
   test("a stopped server's stderr folds in once per tail", () => {
