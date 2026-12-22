@@ -162,12 +162,14 @@ describe("passkey recovery", () => {
   test("past its ten minutes the code reads as expired and nothing more is asked", async () => {
     const flow = recovering();
     await flow.started();
-    flow.advance(10 * 60_000);
     await flow.tick();
     const asks = statusAsks(flow.asked);
+    flow.advance(10 * 60_000);
+    await flow.tick();
     await flow.tick();
 
     expect(flow.recovery()).toEqual(Recovery.Expired());
+    expect(asks).toBe(1);
     expect(statusAsks(flow.asked)).toBe(asks);
     expect(flow.screen()).toContain("This code expired");
   });
