@@ -7,7 +7,12 @@ import { join } from "node:path";
 import type { FeedURLOptions } from "electron";
 import { Schema } from "effect";
 import type { AppUpdateView } from "../../shared/appUpdates.ts";
-import { createAppUpdates, type UpdateInput } from "./index.ts";
+import {
+  CHECK_INTERVAL_MS,
+  createAppUpdates,
+  HANDOVER_TIMEOUT_MS,
+  type UpdateInput,
+} from "./index.ts";
 
 /** A loopback GET as Squirrel makes it; rejects when nothing listens. */
 export const get = (url: string, method = "GET") =>
@@ -43,10 +48,12 @@ export class FakeSquirrel extends EventEmitter {
   received: Uint8Array | null = null;
   asked: Array<string> = [];
   rejects = false;
-  /** Squirrel has read the package but reports it only once this resolves. */
-  hold: Promise<void> | null = null;
+  /** Squirrel reads each package but reports it only on `finish`. */
+  holds = false;
+  private readonly held: Array<() => void> = [];
   /** The address Squirrel says it finished, when not the one it read. */
   claims: string | null = null;
+  /** The newest operation has reported, or is held back with its package read. */
   done: Promise<void> = Promise.resolve();
   constructor(readonly platform: string = "darwin") {
     super();
@@ -60,11 +67,27 @@ export class FakeSquirrel extends EventEmitter {
   checkForUpdates() {
     this.checks++;
     this.done = this.read().catch(() => {
-      this.emit("error", new Error("private Squirrel detail"));
+      // An app that closed no longer listens, and an unheard `error` would throw.
+      if (this.listenerCount("error") > 0) this.emit("error", new Error("private Squirrel detail"));
     });
+  }
+  /** An operation held back reports the Update it read. */
+  finish(which: "oldest" | "newest" = "oldest") {
+    const report = which === "oldest" ? this.held.shift() : this.held.pop();
+
+    if (report === undefined) throw new Error("Squirrel holds no operation back");
+    report();
   }
   quitAndInstall() {
     this.installs++;
+  }
+  private report(notes: string, name: string, url: string) {
+    const emit = () => {
+      this.emit("update-downloaded", {}, notes, name, new Date(0), this.claims ?? url);
+    };
+
+    if (this.holds) this.held.push(emit);
+    else emit();
   }
   private async get(url: string) {
     this.asked.push(url);
@@ -83,8 +106,7 @@ export class FakeSquirrel extends EventEmitter {
       const manifest = text(await this.get(`${url}/RELEASES?id=Polaris&localVersion=1.2.2`));
       const [, file = ""] = manifest.split(" ");
       this.received = await this.get(`${url}/${file}`);
-      await this.hold;
-      this.emit("update-downloaded", {}, "", "ignored", new Date(), this.claims ?? url);
+      this.report("", "ignored", url);
 
       return;
     }
@@ -94,15 +116,7 @@ export class FakeSquirrel extends EventEmitter {
     );
 
     this.received = await this.get(release.url);
-    await this.hold;
-    this.emit(
-      "update-downloaded",
-      {},
-      release.notes,
-      release.name,
-      new Date(),
-      this.claims ?? release.url
-    );
+    this.report(release.notes, release.name, release.url);
   }
 }
 
@@ -113,8 +127,8 @@ export interface Asset {
   readonly chunk?: number;
   /** The connection drops once this many bytes of a response went out; cleared after one drop. */
   dropAfter?: number | null;
-  /** A pause before each chunk, for tests that act mid-download. */
-  readonly delayMs?: number;
+  /** The body stops after its first chunk until this resolves, for tests that act mid-download. */
+  readonly rest?: Promise<unknown>;
   /** The server ignores Range and sends the whole file. */
   ignoreRange?: boolean;
   /** Names this version of the file; a resume asking for another one gets the whole file. */
@@ -140,8 +154,7 @@ export const serveAsset = (asset: Asset, init: RequestInit): Response => {
 
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (asset.delayMs !== undefined)
-        await new Promise((resolve) => setTimeout(resolve, asset.delayMs));
+      if (at > start) await asset.rest;
 
       if (drop !== null && at - start >= drop) controller.error(new Error("connection reset"));
       else if (at >= asset.bytes.length) controller.close();
@@ -164,10 +177,35 @@ export const serveAsset = (asset: Asset, init: RequestInit): Response => {
   });
 };
 
-export const until = async (done: () => boolean) => {
-  for (let i = 0; i < 2000 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 1));
+/** Runs everything already due, so a step that wrongly doesn't wait has happened by now. */
+export const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-  if (!done()) throw new Error("the update never settled");
+/** The updater's clock: a timer runs only when a test fires it. */
+export const fakeTimers = () => {
+  const timers = new Set<{ readonly run: () => void; readonly delay: number }>();
+
+  return {
+    schedule: (run: () => void, delay: number) => {
+      const timer = { run, delay };
+
+      timers.add(timer);
+
+      return () => {
+        timers.delete(timer);
+      };
+    },
+    /** How many timers of this length are set. */
+    count: (delay: number) => Array.from(timers).filter((timer) => timer.delay === delay).length,
+    /** That much time passes: the one timer of this length runs. */
+    fire: (delay: number) => {
+      const due = Array.from(timers).filter((timer) => timer.delay === delay);
+
+      if (due.length !== 1 || due[0] === undefined)
+        throw new Error(`${due.length} timers of ${delay} ms are set, not one`);
+      timers.delete(due[0]);
+      due[0].run();
+    },
+  };
 };
 
 export const fixture = (
@@ -176,13 +214,19 @@ export const fixture = (
   } = {},
   native = new FakeSquirrel(patch.platform)
 ) => {
-  const pending = new Set<() => void>();
+  const timers = fakeTimers();
+  const staged: Array<string> = [];
+  const waiting = new Set<() => void>();
   const saves: Array<Parameters<UpdateInput["save"]>[0]> = [];
-  const delays: Array<number> = [];
   const views: Array<AppUpdateView> = [];
   const requests: Array<{ url: string; headers: Headers }> = [];
   const home = mkdtempSync(join(tmpdir(), "polaris-updates-"));
   const { internet, ...input } = patch;
+
+  /** Something the updater did is visible: whoever waits for it looks again. */
+  const changed = () => {
+    for (const look of waiting) look();
+  };
 
   const updates = createAppUpdates({
     native,
@@ -200,60 +244,69 @@ export const fixture = (
     progressIntervalMs: 0,
     fetch: (url, init) => {
       requests.push({ url, headers: new Headers(init.headers) });
+      const answer = internet?.(url, init) ?? Promise.resolve(new Response(null, { status: 204 }));
 
-      return (internet ?? (() => Promise.resolve(new Response(null, { status: 204 }))))(url, init);
+      changed();
+
+      return answer;
     },
     save: (value) => {
       saves.push(value);
     },
     publish: (view) => {
       views.push(view);
+      changed();
+    },
+    onStaged: (version) => {
+      staged.push(version);
+      changed();
     },
     now: () => 1234,
-    schedule: (run, delay) => {
-      delays.push(delay);
-      pending.add(run);
-
-      return () => {
-        pending.delete(run);
-      };
-    },
+    schedule: timers.schedule,
     ...input,
   });
 
-  const tick = () => {
-    const ready = Array.from(pending);
+  /** Resolves on the view, request or staged Update that makes `done` true. */
+  const until = (done: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const look = () => {
+        if (!done()) return;
+        waiting.delete(look);
+        resolve();
+      };
 
-    for (const run of ready) {
-      pending.delete(run);
-      run();
-    }
+      waiting.add(look);
+      look();
+    });
+
+  /** Nothing is asked or downloading any more, and Squirrel reported what it got or holds it back. */
+  const settled = async () => {
+    await updates.idle();
+    await native.done;
   };
-
-  const busy = () => ["checking", "downloading"].includes(updates.get().phase);
 
   return {
     native,
     updates,
-    pending,
     saves,
-    delays,
     views,
     requests,
-    tick,
+    /** The Updates verified and served, in order; each then waits for Squirrel's slot. */
+    staged,
+    timers,
+    until,
+    settled,
+    /** How many six-hour checks are armed, and that time passing. */
+    armed: () => timers.count(CHECK_INTERVAL_MS),
+    tick: () => timers.fire(CHECK_INTERVAL_MS),
+    /** Squirrel's time limit passes; on macOS, a second one frees the slot. */
+    lapse: () => timers.fire(HANDOVER_TIMEOUT_MS),
     pendingDir: join(home, "pending-update"),
-    /** Starts a check and waits for its answer, then until nothing is checking or downloading. */
+    /** Checks now, and waits until that check has settled. */
     checked: async () => {
-      const asked = requests.length;
-      const published = views.length;
-
       updates.check();
-
-      // A check behind a ready Update publishes nothing until the feed answers.
-      if (requests.length > asked) await until(() => views.length > published);
-      await until(() => !busy());
+      await settled();
     },
-    settled: () => until(() => !busy()),
     cleanup: () => {
       updates.dispose();
       rmSync(home, { recursive: true, force: true });

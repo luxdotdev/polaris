@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHECK_INTERVAL_MS, UPDATE_BASE_URL, versionFromAsset } from "./index.ts";
+import { STALL_MS } from "./download.ts";
+import { PROGRESS_INTERVAL_MS, UPDATE_BASE_URL, versionFromAsset } from "./index.ts";
 import { cannotInstallHere, installId } from "./identity.ts";
 import { isHttps } from "./release.ts";
 import {
@@ -19,7 +20,7 @@ import {
   fixture,
   get,
   serveAsset,
-  until,
+  turn,
   type Asset,
 } from "./updates.testing.ts";
 
@@ -50,7 +51,6 @@ describe("Polaris downloads the Update itself", () => {
     const f = fixture({ internet: offering(asset) });
 
     await f.checked();
-    await f.native.done;
     const downloads = f.views.flatMap((view) => (view.download === null ? [] : [view.download]));
     const received = downloads.map((download) => download.receivedBytes);
 
@@ -153,10 +153,9 @@ describe("Polaris downloads the Update itself", () => {
       download: null,
     });
     expect(f.native.checks).toBe(0);
-    expect(f.pending.size).toBe(1);
+    expect(f.armed()).toBe(1);
 
     await f.checked();
-    await f.native.done;
     expect(f.requests.filter((r) => r.url === ZIP).map((r) => r.headers.get("Range"))).toEqual([
       null,
       "bytes=6000-",
@@ -172,7 +171,6 @@ describe("Polaris downloads the Update itself", () => {
 
     await f.checked();
     await f.checked();
-    await f.native.done;
     expect(f.updates.get().phase).toBe("ready");
     expect(f.native.received).toEqual(asset.bytes);
     f.cleanup();
@@ -184,7 +182,6 @@ describe("Polaris downloads the Update itself", () => {
     const f = fixture({ internet: offering({ url: ZIP, bytes: bytesOf(3000) }) }, native);
 
     await f.checked();
-    await native.done;
     expect(f.updates.get()).toMatchObject({
       phase: "failed",
       failure: { stage: "verify", version: "0.5.0" },
@@ -219,20 +216,63 @@ describe("Polaris downloads the Update itself", () => {
   });
 
   test("disposal stops a download in flight and never asks Squirrel", async () => {
-    const asset: Asset = { url: ZIP, bytes: bytesOf(50_000), chunk: 100, delayMs: 2 };
-    const f = fixture({ internet: offering(asset) });
+    let resume = () => {};
+
+    const rest = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+
+    const f = fixture({ internet: offering({ url: ZIP, bytes: bytesOf(50_000), rest }) });
 
     f.updates.check();
-    await until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
+    await f.until(() => (f.updates.get().download?.receivedBytes ?? 0) > 0);
     f.updates.dispose();
-    const asked = f.views.length;
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const published = f.views.length;
+
+    // The rest of the file arrives: a download that ignored the disposal would finish now.
+    resume();
+    await f.updates.idle();
     expect(f.native.checks).toBe(0);
-    expect(f.views).toHaveLength(asked);
-    expect(readdirSync(f.pendingDir)).toEqual([
+    expect(f.views).toHaveLength(published);
+    expect(readdirSync(f.pendingDir).toSorted()).toEqual([
       "Polaris-0.5.0-arm64-mac.zip.part",
       "Polaris-0.5.0-arm64-mac.zip.part.validator",
     ]);
+    f.cleanup();
+  });
+
+  test("a server silent for the stall limit is a failed download that says how far it got", async () => {
+    const asset: Asset = { url: ZIP, bytes: bytesOf(10_000), rest: new Promise(() => {}) };
+    const f = fixture({ internet: offering(asset) });
+
+    f.updates.check();
+    await f.until(() => f.updates.get().download?.receivedBytes === 1000);
+    f.timers.fire(STALL_MS);
+    await f.settled();
+    expect(f.updates.get()).toMatchObject({
+      phase: "failed",
+      failure: { stage: "download", version: "0.5.0", percent: 10 },
+    });
+    expect(f.native.checks).toBe(0);
+    f.cleanup();
+  });
+
+  test("progress is published at most twice a second, then once more when the file is whole", async () => {
+    let clock = 0;
+    const asset: Asset = { url: ZIP, bytes: bytesOf(10_000) };
+
+    // Each chunk takes a fifth of a second.
+    const f = fixture({
+      progressIntervalMs: PROGRESS_INTERVAL_MS,
+      now: () => (clock += 200),
+      internet: offering(asset),
+    });
+
+    await f.checked();
+    const received = f.views.flatMap((view) => view.download?.receivedBytes ?? []);
+
+    // The first zero announces the Update; the second is the download's own start.
+    expect(received).toEqual([0, 0, 3000, 6000, 9000, 10_000]);
     f.cleanup();
   });
 });
@@ -240,83 +280,73 @@ describe("Polaris downloads the Update itself", () => {
 describe("Squirrel runs one operation at a time", () => {
   const ZIP6 = ZIP.replaceAll("0.5.0", "0.6.0");
 
-  /** Squirrel holding its report back, and the way to let it go. */
-  const held = () => {
+  /** 0.5.0 is with Squirrel, which read it and then said nothing for the whole time limit. */
+  const quiet = async (internet = offering({ url: ZIP, bytes: bytesOf(3000) })) => {
     const native = new FakeSquirrel();
-    let release = () => {};
 
-    native.hold = new Promise((resolve) => {
-      release = resolve;
+    native.holds = true;
+    const f = fixture({ internet }, native);
+
+    await f.checked();
+    expect(f.updates.get().phase).toBe("downloading");
+    f.lapse();
+    expect(f.updates.get()).toMatchObject({
+      phase: "failed",
+      failure: { stage: "verify", version: "0.5.0" },
+      readyVersion: null,
     });
 
-    return { native, release };
+    return { f, native };
+  };
+
+  /** Checks again: the next Update is verified and served, and waits for Squirrel's slot. */
+  const checkBehind = async (f: ReturnType<typeof fixture>) => {
+    f.updates.check();
+    await f.until(() => f.staged.length === 2);
+    await turn();
+    expect(f.native.checks).toBe(1);
   };
 
   test("a completion arriving after the timeout never passes for the newer Update's", async () => {
-    const { native, release: letGo } = held();
     const five: Asset = { url: ZIP, bytes: bytesOf(3000) };
     const six: Asset = { url: ZIP6, bytes: bytesOf(4000).reverse() };
     let offered = five;
 
-    const f = fixture(
-      {
-        handoverTimeoutMs: 150,
-        internet: (url, init) => {
-          if (url === FEED) return Promise.resolve(Response.json({ ...release, url: offered.url }));
+    const { f, native } = await quiet((url, init) => {
+      if (url === FEED) return Promise.resolve(Response.json({ ...release, url: offered.url }));
 
-          return Promise.resolve(serveAsset(url === ZIP ? five : six, init));
-        },
-      },
-      native
-    );
-
-    // Squirrel reads 0.5.0 and goes quiet past the limit.
-    await f.checked();
-    expect(f.updates.get()).toMatchObject({
-      phase: "failed",
-      failure: { stage: "verify", version: "0.5.0" },
+      return Promise.resolve(serveAsset(url === ZIP ? five : six, init));
     });
 
     // 0.6.0 is downloaded and verified while Squirrel still holds 0.5.0.
     offered = six;
-    f.updates.check();
-    await until(() => f.updates.get().download?.receivedBytes === 4000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(native.checks).toBe(1);
+    await checkBehind(f);
 
-    const late: Array<unknown> = [];
-
-    native.once("update-downloaded", () => {
-      late.push({ ...f.updates.get(), files: readdirSync(f.pendingDir) });
-    });
-    letGo();
-    await until(() => native.checks === 2);
-    expect(late).toMatchObject([
-      { phase: "downloading", readyVersion: null, files: ["Polaris-0.6.0-arm64-mac.zip"] },
-    ]);
+    native.finish();
+    expect(f.updates.get()).toMatchObject({ phase: "downloading", readyVersion: null });
+    expect(readdirSync(f.pendingDir)).toEqual(["Polaris-0.6.0-arm64-mac.zip"]);
 
     // Only now does Squirrel get 0.6.0's feed, still open, and its own completion makes it ready.
     await f.settled();
+    expect(native.checks).toBe(2);
+    expect(f.updates.get()).toMatchObject({ phase: "downloading", readyVersion: null });
+    native.finish();
     expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.6.0" });
     expect(native.received).toEqual(six.bytes);
     f.cleanup();
   });
 
   test("a Squirrel that never ends an operation holds the next Update back one timeout, no longer", async () => {
-    const { native } = held();
-    const asset: Asset = { url: ZIP, bytes: bytesOf(3000) };
-    const f = fixture({ handoverTimeoutMs: 40, internet: offering(asset) }, native);
-
-    await f.checked();
-    expect(f.updates.get()).toMatchObject({ phase: "failed", readyVersion: null });
+    const { f, native } = await quiet();
 
     // The first operation is never heard from again; the retry is handed over all the same.
-    native.hold = null;
-    await f.checked();
-    await until(() => f.updates.get().phase === "ready");
+    native.holds = false;
+    await checkBehind(f);
+    f.lapse();
+    await f.settled();
     expect(native.checks).toBe(2);
-    expect(f.updates.get()).toMatchObject({ readyVersion: "0.5.0", failure: null });
-    expect(native.received).toEqual(asset.bytes);
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.5.0", failure: null });
+    expect(native.received).toEqual(bytesOf(3000));
     f.cleanup();
   });
 
@@ -324,47 +354,32 @@ describe("Squirrel runs one operation at a time", () => {
     ["error", new Error("the quiet operation gave up")],
     ["update-not-available", undefined],
   ])("a late %s from the operation that went quiet leaves the retry untouched", async (...late) => {
-    const first = held();
-    const asset: Asset = { url: ZIP, bytes: bytesOf(3000) };
-    const f = fixture({ handoverTimeoutMs: 40, internet: offering(asset) }, first.native);
+    const { f, native } = await quiet();
 
-    await f.checked();
-    expect(f.updates.get().phase).toBe("failed");
-
-    // The retry is handed over once the quiet operation's hold lapses; Squirrel is reading it.
-    const second = held();
-
-    first.native.hold = second.native.hold;
-    f.updates.check();
-    await until(() => first.native.checks === 2 && first.native.asked.length === 4);
+    // The retry is handed over once the quiet operation's hold lapses; Squirrel has read it.
+    await checkBehind(f);
+    f.lapse();
+    await f.settled();
+    expect(native.checks).toBe(2);
 
     // The first operation's error names nothing: it must not be taken for the retry's.
-    first.native.emit(...late);
+    native.emit(...late);
     expect(f.updates.get()).toMatchObject({ phase: "downloading", failure: null });
-    expect((await get(first.native.feed?.url ?? "")).status).toBe(200);
+    expect((await get(native.feed?.url ?? "")).status).toBe(200);
 
-    second.release();
-    await until(() => f.updates.get().phase === "ready");
-    expect(f.updates.get()).toMatchObject({ readyVersion: "0.5.0", failure: null });
+    native.finish("newest");
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.5.0", failure: null });
     f.cleanup();
   });
 
   test("an abandoned Update that Squirrel finishes after all, with nothing newer begun, is ready", async () => {
-    const { native, release: letGo } = held();
+    const { f, native } = await quiet();
 
-    const f = fixture(
-      { handoverTimeoutMs: 30, internet: offering({ url: ZIP, bytes: bytesOf(3000) }) },
-      native
-    );
-
-    await f.checked();
-    expect(f.updates.get().phase).toBe("failed");
     f.updates.install();
     expect(native.installs).toBe(0);
 
-    letGo();
-    await until(() => f.updates.get().phase === "ready");
-    expect(f.updates.get()).toMatchObject({ readyVersion: "0.5.0", failure: null });
+    native.finish();
+    expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.5.0", failure: null });
     f.cleanup();
   });
 
@@ -378,7 +393,6 @@ describe("Squirrel runs one operation at a time", () => {
     const f = fixture({ internet: offering({ url: ZIP, bytes: bytesOf(3000) }) }, native);
 
     await f.checked();
-    await native.done;
     expect(f.updates.get()).toMatchObject({
       phase: "failed",
       failure: { stage: "verify", version: "0.5.0" },
@@ -399,7 +413,6 @@ describe("Squirrel runs one operation at a time", () => {
     };
 
     await f.checked();
-    await native.done;
     expect(f.updates.get()).toMatchObject({ phase: "failed", readyVersion: null });
     f.cleanup();
   });
@@ -410,8 +423,7 @@ describe("Desktop App Updates", () => {
     const f = fixture();
     f.updates.start();
     expect(f.updates.get().phase).toBe("checking");
-    expect(f.pending.size).toBe(1);
-    expect(f.delays).toEqual([CHECK_INTERVAL_MS]);
+    expect(f.armed()).toBe(1);
     await f.settled();
     expect(f.requests.map((r) => r.url)).toEqual([FEED]);
     expect(f.updates.get().phase).toBe("current");
@@ -419,9 +431,9 @@ describe("Desktop App Updates", () => {
     f.tick();
     await f.settled();
     expect(f.requests).toHaveLength(2);
-    expect(f.pending.size).toBe(1);
+    expect(f.armed()).toBe(1);
     f.cleanup();
-    expect(f.pending.size).toBe(0);
+    expect(f.armed()).toBe(0);
     expect(f.native.listenerCount("update-downloaded")).toBe(0);
   });
 
@@ -429,7 +441,7 @@ describe("Desktop App Updates", () => {
     const f = fixture({ automatic: false });
     f.updates.start();
     expect(f.requests).toHaveLength(0);
-    expect(f.pending.size).toBe(0);
+    expect(f.armed()).toBe(0);
     await f.checked();
     expect(Object.fromEntries(f.requests[0]?.headers ?? [])).toEqual({
       "x-polaris-macos-version": "26.1",
@@ -438,7 +450,7 @@ describe("Desktop App Updates", () => {
     await f.checked();
     expect(f.requests[1]?.headers.get("X-Polaris-Install-ID")).toBe(f.updates.get().installId);
     f.updates.setAutomatic(false);
-    expect(f.pending.size).toBe(0);
+    expect(f.armed()).toBe(0);
     expect(f.saves).toContainEqual({ automaticAppUpdates: false });
     await f.checked();
     expect(f.requests[2]?.headers.has("X-Polaris-Install-ID")).toBe(false);
@@ -452,19 +464,18 @@ describe("Desktop App Updates", () => {
     f.updates.install();
     expect(f.native.installs).toBe(0);
     await f.settled();
-    await f.native.done;
     expect(f.updates.get().phase).toBe("ready");
     expect(f.requests.filter((r) => r.url === FEED)).toHaveLength(1);
 
     // The six-hour timer stays armed while ready, and its check finds nothing newer.
-    expect(f.pending.size).toBe(1);
+    expect(f.armed()).toBe(1);
     f.tick();
-    await until(() => f.requests.filter((r) => r.url === FEED).length === 2);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await f.settled();
+    expect(f.requests.filter((r) => r.url === FEED)).toHaveLength(2);
     expect(f.requests.filter((r) => r.url === ZIP)).toHaveLength(1);
     expect(f.native.checks).toBe(1);
     expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "0.5.0" });
-    expect(f.pending.size).toBe(1);
+    expect(f.armed()).toBe(1);
     f.updates.install();
     expect(f.native.installs).toBe(1);
     f.cleanup();
@@ -477,7 +488,7 @@ describe("Desktop App Updates", () => {
       f.updates.check();
       f.updates.setAutomatic(true);
       expect(f.requests).toHaveLength(0);
-      expect(f.pending.size).toBe(0);
+      expect(f.armed()).toBe(0);
       f.cleanup();
     }
   });
