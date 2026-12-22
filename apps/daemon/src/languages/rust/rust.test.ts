@@ -117,7 +117,9 @@ describe("Prerequisite detection", () => {
 
 describe("the project before Trust", () => {
   test("crates come from Cargo.toml: the library, binaries and path dependencies", () =>
-    withDirectory(async (root) => {
+    withDirectory(async (parent) => {
+      const root = join(parent, "checkout");
+
       await put(
         root,
         "Cargo.toml",
@@ -128,7 +130,7 @@ describe("the project before Trust", () => {
       await put(root, "src/bin/tool.rs");
       await put(root, "util/Cargo.toml", '[package]\nname = "util"\nedition = "2024"\n');
       await put(root, "util/src/lib.rs");
-      await put(root, "../outside/Cargo.toml", '[package]\nname = "outside"\n');
+      await put(parent, "outside/Cargo.toml", '[package]\nname = "outside"\n');
 
       const crates = await rustCrates(root, root);
 
