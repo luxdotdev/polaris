@@ -87,6 +87,8 @@ const sessionIn = (repo: string, options: { readonly budgetMs?: number } = {}) =
   const tracker = new CommandSnapshots({
     // Patches need the snapshot before the command inside the budget, whatever else runs.
     budgetMs: options.budgetMs ?? 60_000,
+    offMs: 60_000,
+    hardMs: 60_000,
     snapshot: async (cwd, signal) => {
       snapshots++;
       await held?.promise;
@@ -326,7 +328,7 @@ test.skipIf(!unix)(
     // Written between commands: no command's.
     writeFileSync(join(repo, "between.txt"), "user\n");
 
-    const items = await session.run("sleep 0.3; echo own > own.txt", {
+    const items = await session.run("echo own > own.txt", {
       during: () => sh(repo, "echo formatter > formatted.txt"),
     });
 

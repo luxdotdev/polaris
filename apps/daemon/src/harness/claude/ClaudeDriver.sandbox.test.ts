@@ -3,10 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent, type OpenOptions } from "../HarnessDriver.ts";
 import { type ClaudeDriverOptions, makeClaudeDriver } from "./ClaudeDriver.ts";
-import { FakeClaude, result } from "./fakeClaude.ts";
+import { collectEvents, FakeClaude, result } from "./fakeClaude.ts";
 import { unstamped } from "../itemClock.testing.ts";
 import type { ClaudeSandbox } from "./sandbox.ts";
 import { posixTest } from "../../platform/testing.ts";
@@ -46,16 +46,17 @@ const open = async (overrides: Partial<OpenOptions>, driverOptions: ClaudeDriver
       .pipe(Scope.provide(scope))
   );
 
-  const events: HarnessEvent[] = [];
-  Effect.runFork(
-    Stream.runForEach(session.events, (e) => Effect.sync(() => void events.push(unstamped(e))))
-  );
+  const collector = collectEvents(session.events, { map: unstamped });
 
   return {
     fake,
     session,
-    events,
-    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+    events: collector.events,
+    waitFor: collector.waitFor,
+    close: async () => {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
+    },
   };
 };
 
@@ -97,9 +98,7 @@ describe("Claude driver without the sandbox", () => {
     );
     const sent = await t.fake.nextInput(0);
     t.fake.emit(result([sent.uuid!], { subtype: "error_during_execution", errors: [RAW] }));
-
-    for (let i = 0; i < 400 && !t.events.some(HarnessEvent.$is("TurnEnded")); i++)
-      await Bun.sleep(2);
+    await t.waitFor(() => t.events.some(HarnessEvent.$is("TurnEnded")), "TurnEnded");
 
     expect(t.events.find(HarnessEvent.$is("TurnEnded"))).toEqual(
       HarnessEvent.TurnEnded({

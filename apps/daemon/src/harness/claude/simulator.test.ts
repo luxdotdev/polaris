@@ -12,31 +12,31 @@ import { FakeClaude } from "./fakeClaude.ts";
 
 const TOKEN_URL = "http://127.0.0.1:9/simulator-mcp/secret-token";
 
-const asked: string[] = [];
+const makeSimulator = () => {
+  const asked: string[] = [];
+  const calls: Array<{ name: string; input: unknown }> = [];
 
-const calls: Array<{ name: string; input: unknown }> = [];
+  const service: SimulatorMcp["Service"] = {
+    forSession: (sessionId) =>
+      Effect.sync(() => {
+        asked.push(sessionId);
 
-const simulator: SimulatorMcp["Service"] = {
-  forSession: (sessionId) =>
-    Effect.sync(() => {
-      asked.push(sessionId);
+        return {
+          url: TOKEN_URL,
+          tools: simulatorTools,
+          call: async (name, input) => {
+            calls.push({ name, input });
 
-      return {
-        url: TOKEN_URL,
-        tools: simulatorTools,
-        call: async (name, input) => {
-          calls.push({ name, input });
+            return text(`called ${name}`);
+          },
+        };
+      }),
+  };
 
-          return text(`called ${name}`);
-        },
-      };
-    }),
+  return { asked, calls, service };
 };
 
-const optionsOf = async (
-  overrides: Partial<OpenOptions>,
-  service: SimulatorMcp["Service"] = simulator
-) => {
+const optionsOf = async (overrides: Partial<OpenOptions>, service: SimulatorMcp["Service"]) => {
   const fake = new FakeClaude();
 
   const driver = makeClaudeDriver({
@@ -48,27 +48,31 @@ const optionsOf = async (
 
   const scope = Effect.runSync(Scope.make());
 
-  await Effect.runPromise(
-    driver
-      .open({
-        sessionId: SessionId.make("session-1"),
-        cwd: "/work/repo",
-        permissionMode: "supervised",
-        model: null,
-        effort: null,
-        resumeCursor: null,
-        ...overrides,
-      })
-      .pipe(Scope.provide(scope))
-  );
-  await Effect.runPromise(Scope.close(scope, Exit.void));
+  try {
+    await Effect.runPromise(
+      driver
+        .open({
+          sessionId: SessionId.make("session-1"),
+          cwd: "/work/repo",
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          resumeCursor: null,
+          ...overrides,
+        })
+        .pipe(Scope.provide(scope))
+    );
+  } finally {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  }
 
   return fake.options!;
 };
 
 describe("the Simulator's MCP server in Claude Code", () => {
   test("a session gets the tools in-process, with no token URL in its options", async () => {
-    const o = await optionsOf({});
+    const sim = makeSimulator();
+    const o = await optionsOf({}, sim.service);
     const server = o.mcpServers?.["polaris_simulator"];
 
     if (server === undefined || server.type !== "sdk") throw new Error("no SDK server");
@@ -90,7 +94,7 @@ describe("the Simulator's MCP server in Claude Code", () => {
       expect(tools.map((tool) => tool.name)).toContain("simulator_open");
       await client.callTool({ name: "simulator_tap", arguments: { target: "@e3" } });
 
-      expect(calls).toEqual([{ name: "simulator_tap", input: { target: "@e3" } }]);
+      expect(sim.calls).toEqual([{ name: "simulator_tap", input: { target: "@e3" } }]);
     } finally {
       await client.close();
       await server.instance.close();
@@ -98,11 +102,11 @@ describe("the Simulator's MCP server in Claude Code", () => {
   });
 
   test("a read-only session gets no Simulator and asks for none", async () => {
-    asked.length = 0;
-    const o = await optionsOf({ readOnly: true });
+    const sim = makeSimulator();
+    const o = await optionsOf({ readOnly: true }, sim.service);
 
     expect(o.mcpServers).toEqual({});
-    expect(asked).toEqual([]);
+    expect(sim.asked).toEqual([]);
   });
 
   test("a Host without the server opens the session without it", async () => {

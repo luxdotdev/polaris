@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { SessionId, SubagentId, TurnId, TurnItem, TurnTrigger } from "@polaris/protocol";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import {
   assistant,
+  collectEvents,
   FakeClaude,
   inSubagent,
   result,
@@ -40,22 +41,17 @@ const openWithTurn = async () => {
       .pipe(Scope.provide(scope))
   );
 
-  const events: HarnessEvent[] = [];
-  Effect.runFork(Stream.runForEach(session.events, (e) => Effect.sync(() => events.push(e))));
+  const collector = collectEvents(session.events);
+  const { events } = collector;
   await Effect.runPromise(
     session.sendTurn({ turnId: T1, prompt: "go", attachments: [], model: null, effort: null })
   );
   const uuid = (await fake.nextInput(0)).uuid!;
 
-  // Until the events stop arriving for 20 ms: a loaded CI runner delivers them late.
+  /** Waits until the driver read every emitted SDK frame and the consumer fiber drained the queue. */
   const settle = async () => {
     await fake.waitProcessed();
-
-    for (let quiet = 0, seen = -1, waited = 0; quiet < 4 && waited < 1000; waited += 5) {
-      quiet = events.length === seen ? quiet + 1 : 0;
-      seen = events.length;
-      await Bun.sleep(5);
-    }
+    await collector.drain();
   };
 
   /** What the driver emitted, as `tag subagent? detail`, without the Turn's start. */
@@ -80,8 +76,12 @@ const openWithTurn = async () => {
     events,
     trace,
     settle,
+    waitFor: collector.waitFor,
     uuid,
-    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+    close: async () => {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+      await collector.join();
+    },
   };
 };
 
@@ -236,10 +236,11 @@ test("real background CLI output records a second Turn without sending input", a
       );
     }
 
-    const deadline = Date.now() + 2000;
-
-    while (t.events.filter(HarnessEvent.$is("TurnEnded")).length < 2 && Date.now() < deadline)
-      await t.settle();
+    await t.fake.waitProcessed();
+    await t.waitFor(
+      () => t.events.filter(HarnessEvent.$is("TurnEnded")).length >= 2,
+      "both TurnEnded events"
+    );
     const starts = t.events.filter(HarnessEvent.$is("TurnStarted"));
     const ends = t.events.filter(HarnessEvent.$is("TurnEnded"));
     expect(starts).toHaveLength(2);
@@ -383,10 +384,11 @@ test("a parent request starts the continuation even when the API fails before as
       ...result(null, { subtype: "error_during_execution", errors: ["API unavailable"] }),
       origin: { kind: "task-notification" },
     });
-    const deadline = Date.now() + 2000;
-
-    while (t.events.filter(HarnessEvent.$is("TurnEnded")).length < 2 && Date.now() < deadline)
-      await t.settle();
+    await t.fake.waitProcessed();
+    await t.waitFor(
+      () => t.events.filter(HarnessEvent.$is("TurnEnded")).length >= 2,
+      "both TurnEnded events"
+    );
 
     expect(t.events.filter(HarnessEvent.$is("TurnStarted"))).toHaveLength(2);
     expect(t.events.filter(HarnessEvent.$is("TurnEnded")).at(-1)).toMatchObject({
@@ -598,7 +600,10 @@ test("a Subagent's permission request names the Subagent; the Turn's own names n
 
     void t.fake.askPermission("Bash", { command: "ls" }, { toolUseID: "toolu_sub" });
     void t.fake.askPermission("Bash", { command: "pwd" }, { toolUseID: "toolu_lead" });
-    await t.settle();
+    await t.waitFor(
+      () => t.events.filter(HarnessEvent.$is("ApprovalRequested")).length === 2,
+      "both approval requests"
+    );
 
     const asked = t.events.filter(HarnessEvent.$is("ApprovalRequested"));
     expect(asked.map((e) => e.subagentId)).toEqual([SUB, undefined]);

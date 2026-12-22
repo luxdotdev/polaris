@@ -19,18 +19,17 @@ const streamEvent = (eventJson: string, parentToolUseId: string | null = null): 
     `{"type":"stream_event","parent_tool_use_id":${JSON.stringify(parentToolUseId)},"event":${eventJson}}`
   );
 
-let frames = 0;
-
 /** One SDK assistant message, with its own uuid; sending the same frame again is a redelivery. */
 const assistantFrame = (
   messageId: string,
   content: ReadonlyArray<object>,
-  parentToolUseId: string | null = null
+  parentToolUseId: string | null = null,
+  uuid = `${messageId}:${content.length}`
 ): SDKMessage =>
   recorded(
     JSON.stringify({
       type: "assistant",
-      uuid: `uuid-${++frames}`,
+      uuid,
       parent_tool_use_id: parentToolUseId,
       message: {
         id: messageId,
@@ -234,7 +233,12 @@ const emitThinkingStep = (
 
   events.push(
     ...translator.onMessage(
-      assistantFrame(messageId, [{ type: "thinking", thinking: text, signature: `sig_${stepIdx}` }])
+      assistantFrame(
+        messageId,
+        [{ type: "thinking", thinking: text, signature: `sig_${stepIdx}` }],
+        null,
+        `think-${stepIdx}`
+      )
     )
   );
 };
@@ -251,9 +255,19 @@ const emitToolStep = async (
   const beforeCount = deferredReads.length;
   events.push(
     ...translator.onMessage(
-      assistantFrame(messageId, [
-        { type: "tool_use", id: toolId, name: step.name, input: toolInputFor(step.name, stepIdx) },
-      ])
+      assistantFrame(
+        messageId,
+        [
+          {
+            type: "tool_use",
+            id: toolId,
+            name: step.name,
+            input: toolInputFor(step.name, stepIdx),
+          },
+        ],
+        null,
+        `tool-${stepIdx}`
+      )
     )
   );
   const addedRead = deferredReads.length > beforeCount ? deferredReads[beforeCount] : undefined;
@@ -277,7 +291,12 @@ const emitToolStep = async (
     );
     events.push(
       ...translator.onMessage(
-        assistantFrame(`sub_${stepIdx}`, [{ type: "text", text: "sub reply" }], toolId)
+        assistantFrame(
+          `sub_${stepIdx}`,
+          [{ type: "text", text: "sub reply" }],
+          toolId,
+          `sub-text-${stepIdx}`
+        )
       )
     );
   }
@@ -330,7 +349,7 @@ const emitStep = async (
       );
     }
 
-    const frame = assistantFrame(messageId, [{ type: "text", text }]);
+    const frame = assistantFrame(messageId, [{ type: "text", text }], null, `text-${stepIdx}`);
     events.push(...translator.onMessage(frame));
 
     if (step.redeliver) events.push(...translator.onMessage(frame));
