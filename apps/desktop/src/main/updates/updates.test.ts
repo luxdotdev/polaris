@@ -68,6 +68,8 @@ describe("Polaris downloads the Update itself", () => {
     expect(f.native.asked.every((url) => url.startsWith("http://127.0.0.1:"))).toBe(true);
     expect(f.native.asked[1]?.endsWith("/Polaris-0.5.0-arm64-mac.zip")).toBe(true);
     expect(f.native.received).toEqual(asset.bytes);
+    // The stall timer went with the download.
+    expect(f.timers.count(STALL_MS)).toBe(0);
     expect(f.updates.get()).toMatchObject({
       phase: "ready",
       readyVersion: "0.5.0",
