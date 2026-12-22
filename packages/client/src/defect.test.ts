@@ -14,9 +14,11 @@ import {
 import {
   type Cause,
   Data,
+  Deferred,
   Effect,
   Exit,
   Fiber,
+  Layer,
   Logger,
   Option,
   Predicate,
@@ -25,6 +27,7 @@ import {
   type Scope,
   Stream,
 } from "effect";
+import { TestClock } from "effect/testing";
 import { RpcSerialization } from "effect/rpc";
 import { RpcClientError } from "effect/rpc/RpcClientError";
 import {
@@ -93,6 +96,7 @@ type Pipe = Queue.Queue<Uint8Array, TransportError | Cause.Done>;
 interface FakeConnection {
   readonly peer: Wire;
   readonly received: Array<typeof Sent.Type>;
+  readonly messages: Queue.Queue<typeof Sent.Type>;
   readonly pings: () => number;
 }
 
@@ -116,6 +120,7 @@ const fakeDaemon = (
     });
 
     const received: Array<typeof Sent.Type> = [];
+    const messages = yield* Queue.unbounded<typeof Sent.Type>();
 
     const answer = (peer: Wire, message: typeof Sent.Type) => {
       if (Predicate.isTagged(message, "Ping")) return peer.sendJson(encodeJson(Pong()));
@@ -138,6 +143,7 @@ const fakeDaemon = (
       Effect.suspend(() => {
         const message = decodeSent(text);
         received.push(message);
+        Queue.offerUnsafe(messages, message);
 
         return Effect.ignore(answer(peer, message));
       })
@@ -150,21 +156,30 @@ const fakeDaemon = (
 
     const pings = () => received.filter(Predicate.isTagged("Ping")).length;
 
-    return { transport, connection: { peer, received, pings } satisfies FakeConnection };
+    return { transport, connection: { peer, received, messages, pings } satisfies FakeConnection };
   });
 
-const waitFor = (condition: () => boolean) =>
+const takeMessage = (
+  connection: FakeConnection,
+  predicate: (message: typeof Sent.Type) => boolean
+): Effect.Effect<typeof Sent.Type> =>
   Effect.gen(function* () {
-    for (let waited = 0; !condition() && waited < 2000; waited += 5) yield* Effect.sleep(5);
+    for (;;) {
+      const message = yield* Queue.take(connection.messages);
+
+      if (predicate(message)) return message;
+    }
   });
 
 const withLogs = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => {
   const logs: Array<string> = [];
   const logger = Logger.make((entry) => logs.push(Logger.formatSimple.log(entry)));
 
-  return Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Logger.layer([logger])))).then(
-    (result) => ({ result, logs })
-  );
+  return Effect.runPromise(
+    Effect.scoped(effect).pipe(
+      Effect.provide(Layer.merge(Logger.layer([logger]), TestClock.layer()))
+    )
+  ).then((result) => ({ result, logs }));
 };
 
 const verbs = { cwd: null };
@@ -182,21 +197,18 @@ test("an older Daemon's connection-level defect fails the connection, its reques
         Effect.forkScoped
       );
 
-      yield* waitFor(() => daemon.pings() > 0);
+      yield* takeMessage(daemon, (message) => message.tag === "harness.spinnerVerbs");
+      yield* TestClock.adjust("20 millis");
+      yield* takeMessage(daemon, Predicate.isTagged("Ping"));
       yield* daemon.peer.sendJson(connectionDefect);
 
-      const lost = yield* rpc.lost.pipe(Effect.flip, Effect.timeout(1000));
+      const lost = yield* Effect.flip(rpc.lost);
       const failed = yield* Fiber.join(inFlight);
 
-      const after = yield* rpc.client["harness.spinnerVerbs"](verbs).pipe(
-        Effect.exit,
-        Effect.timeout(1000)
-      );
+      const after = yield* Effect.exit(rpc.client["harness.spinnerVerbs"](verbs));
 
-      // Let a ping already on the wire land before counting.
-      yield* Effect.sleep(30);
       const pingsAtLoss = daemon.pings();
-      yield* Effect.sleep(120);
+      yield* TestClock.adjust("200 millis");
 
       return { lost, failed, after, pingsAtLoss, pingsLater: daemon.pings() };
     })
@@ -230,14 +242,16 @@ test("a HostConnection to an older Daemon reconnects after its defect, and a req
             return transport;
           })
         ),
-        rpc: { pingIntervalMs: 20 },
       });
 
       const failures: Array<string> = [];
+      const connectedObserved = yield* Deferred.make<void>();
 
       yield* host.changes.pipe(
         Stream.runForEach((s) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            if (s.state === "connected") yield* Deferred.succeed(connectedObserved, undefined);
+
             if (s.state === "reconnecting" && s.failure !== null)
               failures.push(`${s.failure.reason}: ${s.failure.detail}`);
           })
@@ -246,26 +260,24 @@ test("a HostConnection to an older Daemon reconnects after its defect, and a req
       );
 
       const first = yield* host.awaitSession;
+      yield* Deferred.await(connectedObserved);
 
       const inFlight = yield* first.client["harness.spinnerVerbs"](verbs).pipe(
         Effect.exit,
         Effect.forkScoped
       );
 
-      yield* waitFor(() => daemons[0]!.received.some((m) => m.tag === "harness.spinnerVerbs"));
+      yield* takeMessage(daemons[0]!, (m) => m.tag === "harness.spinnerVerbs");
       yield* daemons[0]!.peer.sendJson(connectionDefect);
       const failed = yield* Fiber.join(inFlight);
 
       const session = yield* (host.sessionChanges ?? Stream.empty).pipe(
         Stream.filter((s): s is LiveSession => s !== null && s.epoch > first.epoch),
         Stream.runHead,
-        Effect.map(Option.getOrThrow),
-        Effect.timeout(2000)
+        Effect.map(Option.getOrThrow)
       );
 
-      const answered = yield* session.client["harness.spinnerVerbs"](verbs).pipe(
-        Effect.timeout(1000)
-      );
+      const answered = yield* session.client["harness.spinnerVerbs"](verbs);
 
       return { failed, failures, answered, connections: daemons.length };
     })
@@ -300,7 +312,6 @@ test("a HostConnection never sends an older Daemon an RPC its hello didn't annou
             return transport;
           })
         ),
-        rpc: { pingIntervalMs: 20 },
       });
 
       const session = yield* host.awaitSession;
@@ -311,9 +322,7 @@ test("a HostConnection never sends an older Daemon an RPC its hello didn't annou
         sessionId: SessionId.make("s"),
       }).pipe(Stream.runDrain, Effect.flip);
 
-      const answered = yield* session.client["harness.spinnerVerbs"](verbs).pipe(
-        Effect.timeout(1000)
-      );
+      const answered = yield* session.client["harness.spinnerVerbs"](verbs);
 
       return {
         refused: [call, stream].map((error) =>

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Cause, Data, Deferred, Effect, Exit, Fiber, Option, Queue, Stream } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import {
   classifyExit,
   type NeedsAttentionReason,
@@ -222,11 +223,7 @@ describe("resumable feed", () => {
             gapless: false,
           });
 
-          const subscriber = feed.stream.pipe(
-            Stream.runCollect,
-            Effect.exit,
-            Effect.timeoutOption("1 second")
-          );
+          const subscriber = feed.stream.pipe(Stream.runCollect, Effect.exit);
 
           const both = yield* Effect.forkChild(
             Effect.all([subscriber, subscriber], { concurrency: "unbounded" })
@@ -241,9 +238,7 @@ describe("resumable feed", () => {
       )
     );
 
-    for (const outcome of [result.first, result.second]) {
-      expect(Option.isSome(outcome)).toBe(true);
-      const exit = Option.getOrThrow(outcome);
+    for (const exit of [result.first, result.second]) {
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(result.undecodable);
     }
 
@@ -317,17 +312,16 @@ describe("resumable feed", () => {
           });
 
           yield* Effect.forkScoped(Stream.runDrain(feed.stream));
-          yield* Effect.sleep(300);
+
+          for (const stepMs of [0, 25, 50, 100, 125]) yield* TestClock.adjust(stepMs);
 
           return opens;
         })
-      )
+      ).pipe(Effect.provide(TestClock.layer()))
     );
 
     // Without the backoff: thousands. With it: 0, 25, 50, 100, 200 ms…
-    expect(opens.length).toBeGreaterThan(2);
-    expect(opens.length).toBeLessThan(10);
-    expect(opens.slice(1).every((after) => after === 5)).toBe(true);
+    expect(opens).toEqual([null, 5, 5, 5, 5]);
   });
 
   test("the reopen backoff doubles from the first stalled reopen, up to a cap", () => {
@@ -356,7 +350,7 @@ describe("resumable feed", () => {
             feed.stream.pipe(Stream.take(3), Stream.runCollect)
           );
 
-          yield* Effect.sleep(20);
+          while (feed.subscribers() < 1) yield* Effect.yieldNow;
           yield* Queue.offer(live, Event({ sequence: 3 }));
 
           return yield* Fiber.join(second);

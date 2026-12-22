@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type SpawnOptions as NodeSpawnOptions, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import type {
+  ChildProcess as NodeChildProcess,
+  SpawnOptions as NodeSpawnOptions,
+  spawn,
+} from "node:child_process";
 import { Effect, Stream } from "effect";
 import { connectorFor, HostTarget } from "./HostConnection.ts";
 import { nodeChildProcess } from "./process/index.ts";
@@ -102,20 +108,43 @@ describe("spawnTransport", () => {
   test("hides the child's console window on Windows", async () => {
     const seen: Array<NodeSpawnOptions> = [];
 
-    // SAFETY: records the options and delegates; the overload set is wider than this call.
+    // SAFETY: records the options and returns a minimal in-memory ChildProcess without spawning.
     const recording = ((
-      command: string,
-      args: ReadonlyArray<string>,
+      _command: string,
+      _args: ReadonlyArray<string>,
       options: NodeSpawnOptions
     ) => {
       seen.push(options);
+      const child = new EventEmitter();
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
 
-      return spawn(command, args, options);
+      const close = () => {
+        stdout.end();
+        stderr.end();
+        child.emit("exit", 0, null);
+      };
+
+      stdin.on("finish", close);
+
+      // SAFETY: only stdio, events, pid and kill are accessed by nodeChildProcess.
+      return Object.assign(child, {
+        stdin,
+        stdout,
+        stderr,
+        pid: 12345,
+        kill: () => {
+          close();
+
+          return true;
+        },
+      }) as NodeChildProcess;
     }) as typeof spawn;
 
     await Effect.runPromise(
       Effect.scoped(
-        spawnTransport(["true"], { processes: nodeChildProcess(recording), killAfterMs: 10 })
+        spawnTransport(["polaris", "bridge"], { processes: nodeChildProcess(recording) })
       )
     );
     expect(seen.map((options) => options.windowsHide)).toEqual([true]);

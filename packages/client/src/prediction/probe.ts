@@ -33,7 +33,14 @@ const nodeExecFile: ExecFile = (file, args, options, callback) =>
 export interface CommandOptions {
   readonly run?: ExecFile;
   readonly deadlineMs?: number;
+  readonly schedule?: (fn: () => void, ms: number) => () => void;
 }
+
+const defaultSchedule = (fn: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(fn, ms);
+
+  return () => clearTimeout(timer);
+};
 
 /**
  * A command's trimmed stdout, or "" when it fails. Bun can lose a child's exit (ENG-357),
@@ -42,21 +49,21 @@ export interface CommandOptions {
 export const command = (
   file: string,
   args: string[],
-  { run = nodeExecFile, deadlineMs = 2000 }: CommandOptions = {}
+  { run = nodeExecFile, deadlineMs = 2000, schedule = defaultSchedule }: CommandOptions = {}
 ): Promise<string> =>
   new Promise((resolve) => {
-    // execFile never calls back synchronously, so `deadline` is set by the time it does.
+    // execFile never calls back synchronously, so `cancel` is set by the time it does.
     const child = run(
       file,
       args,
       { timeout: 1000, maxBuffer: 1048576, windowsHide: true },
       (error, stdout) => {
-        clearTimeout(deadline);
+        cancel();
         resolve(error ? "" : stdout.trim());
       }
     );
 
-    const deadline = setTimeout(() => {
+    const cancel = schedule(() => {
       child.kill("SIGKILL");
       resolve("");
     }, deadlineMs);
