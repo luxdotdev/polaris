@@ -78,6 +78,9 @@ jobs:
         with:
           node-version: 24
       - uses: ./.github/actions/bun-install
+      # apps/site imports @polaris/docs/bundle.json; the Windows Client run has no turbo to build it.
+      - name: Build the docs bundle
+        run: bun run --cwd packages/docs build
       # The Daemon's, the Mobile App's and the relay's own suites start the relay's binary.
       - uses: ./.github/actions/relay-binary
       - name: Fetch the Quint evaluator
@@ -126,6 +129,7 @@ jobs:
         run: |
           entries=$(jq '.entries | length' tooling/test/quarantine.json)
           echo "Quarantined tests on ${{ runner.os }}: $OUTCOME ($entries entries in quarantine.json)" | tee -a "$GITHUB_STEP_SUMMARY"
+          bun tooling/test/quarantine.ts --expired | tee -a "$GITHUB_STEP_SUMMARY"
 
   pbt:
     name: Property and model-based tests (500 runs, random seed)
@@ -137,6 +141,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: ./.github/actions/bun-install
+        id: install
       - name: Fetch the Quint evaluator
         run: bun packages/spec/scripts/fetch-evaluator.ts
         env:
@@ -154,6 +159,7 @@ jobs:
           POLARIS_PBT_SEED=$seed bun ../../tooling/test/watchdog.ts --parallel=2 src/verification .model. .property.
       # Tear model tests across every workspace at 500 runs on a random seed (ADR 0143).
       - name: Tear model tests (500 runs, random seed)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: bash
         env:
           POLARIS_TEAR_RUNS: "500"
