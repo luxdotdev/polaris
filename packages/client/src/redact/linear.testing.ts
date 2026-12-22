@@ -14,7 +14,7 @@ const repeated =
 
 const NIGHTLY_SIZE = 512 * 1024;
 
-const GUARD_SIZE = 1024 * 1024;
+const GUARD_SIZE = 2 * 1024 * 1024;
 
 const linearCase = (
   label: string,
