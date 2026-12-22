@@ -1,10 +1,10 @@
 /** LiveNotifier's timing through the real fold and sealing; fakes for the Host stream and the relay. */
 import { expect, test } from "bun:test";
 import { DomainEvent, type HostStreamItem, TurnId, TurnItem } from "@polaris/protocol";
-import { Effect, Layer, PubSub, Stream } from "effect";
+import { Deferred, Effect, Layer, PubSub, Stream } from "effect";
 import { type LiveSlice, RelayRoute } from "../linkedDevices/route.ts";
 import type { LiveTarget } from "../linkedDevices/store.ts";
-import { LIVE_DEBOUNCE_MS, LiveHostEvents, LiveNotifier } from "./liveNotifier.ts";
+import { LIVE_DEBOUNCE_MS, LiveHostEvents, makeLiveNotifier } from "./liveNotifier.ts";
 import {
   approvalRequested,
   event,
@@ -46,11 +46,23 @@ const step = (line: string) =>
     })
   );
 
+interface Scheduled {
+  readonly fn: () => void;
+  readonly ms: number;
+  cancelled: boolean;
+}
+
+const noop = () =>
+  event(DomainEvent.cases.SessionPinned.make({ sessionId: SESSION_ID, pinnedAt: null }));
+
 const withNotifier = (
   targets: ReadonlyArray<LiveTarget>,
   body: (input: {
     readonly feed: (item: HostStreamItem) => void;
+    readonly drain: () => Effect.Effect<void>;
     readonly sent: ReadonlyArray<LiveSlice>;
+    readonly timers: ReadonlyArray<Scheduled>;
+    readonly firePending: () => void;
     readonly reconnect: () => void;
     readonly subscriptions: () => number;
   }) => Effect.Effect<void>
@@ -60,8 +72,24 @@ const withNotifier = (
       Effect.gen(function* () {
         const events = yield* PubSub.unbounded<HostStreamItem>();
         const sent: Array<LiveSlice> = [];
+        const timers: Array<Scheduled> = [];
         const listeners = new Set<() => void>();
         let subscriptions = 0;
+        let seen = 0;
+
+        const waiters: Array<{ readonly target: number; readonly done: Deferred.Deferred<void> }> =
+          [];
+
+        const notifySeen = () => {
+          seen += 1;
+
+          for (let i = waiters.length - 1; i >= 0; i--) {
+            if (seen >= waiters[i]!.target) {
+              Deferred.doneUnsafe(waiters[i]!.done, Effect.void);
+              waiters.splice(i, 1);
+            }
+          }
+        };
 
         const route = RelayRoute.of({
           status: unused,
@@ -93,16 +121,29 @@ const withNotifier = (
         });
 
         yield* Layer.build(
-          LiveNotifier.pipe(
+          makeLiveNotifier({
+            schedule: (fn, ms) => {
+              const entry: Scheduled = { fn, ms, cancelled: false };
+              timers.push(entry);
+
+              return () => {
+                entry.cancelled = true;
+              };
+            },
+          }).pipe(
             Layer.provide(
               Layer.mergeAll(
                 Layer.succeed(LiveHostEvents)({
                   subscribe: () => {
                     subscriptions++;
 
-                    return Stream.concat(
-                      Stream.make(snapshot(), synchronized()),
-                      Stream.fromPubSub(events)
+                    return Stream.unwrap(
+                      Effect.map(PubSub.subscribe(events), (sub) =>
+                        Stream.concat(
+                          Stream.make(snapshot(), synchronized()),
+                          Stream.fromSubscription(sub)
+                        ).pipe(Stream.tap(() => Effect.sync(notifySeen)))
+                      )
                     );
                   },
                 }),
@@ -115,9 +156,34 @@ const withNotifier = (
           () => (targets.length === 0 || sent.length > 0 ? true : undefined),
           "the first slice"
         );
+
+        const feed = (item: HostStreamItem) => Effect.runSync(PubSub.publish(events, item));
+
+        // Stream.runForEach pulls the next item only after onItem for the prior item returns.
+        const drain = () =>
+          Effect.gen(function* () {
+            const done = yield* Deferred.make<void>();
+            waiters.push({ target: seen + 2, done });
+            feed(noop());
+            feed(noop());
+            yield* Deferred.await(done);
+          });
+
+        const firePending = () => {
+          for (const entry of timers) {
+            if (!entry.cancelled) {
+              entry.cancelled = true;
+              entry.fn();
+            }
+          }
+        };
+
         yield* body({
-          feed: (item) => Effect.runSync(PubSub.publish(events, item)),
+          feed,
+          drain,
           sent,
+          timers,
+          firePending,
           reconnect: () => listeners.forEach((listener) => listener()),
           subscriptions: () => subscriptions,
         });
@@ -134,24 +200,27 @@ const reached = (sent: ReadonlyArray<LiveSlice>, count: number) =>
 test(
   "a burst of steps goes as one slice after the debounce; a new Needs You goes at once",
   () =>
-    withNotifier([target], ({ feed, sent }) =>
+    withNotifier([target], ({ feed, drain, sent, timers, firePending }) =>
       Effect.gen(function* () {
         // The first slice follows Synchronized.
         expect(flags(sent)).toEqual([{ active: true, alert: false }]);
 
-        const burst = Date.now();
         feed(step("Read a.ts"));
         feed(step("Read b.ts"));
         feed(step("Read c.ts"));
-        yield* reached(sent, 2);
-        // Timers may fire a tick early; load only makes this later.
-        expect(Date.now() - burst).toBeGreaterThanOrEqual(LIVE_DEBOUNCE_MS - 20);
+        yield* drain();
+        expect(sent).toHaveLength(1);
+        expect(timers.map((t) => [t.ms, t.cancelled])).toEqual([[LIVE_DEBOUNCE_MS, false]]);
 
-        // A step's debounce is already running, so a delayed alert would come after its slice.
+        firePending();
+        yield* reached(sent, 2);
+
+        // A step's debounce is already running, so a Needs You cancels it and sends immediately.
         feed(step("Read d.ts"));
         feed(approvalRequested("r1"));
         yield* reached(sent, 3);
-        yield* Effect.sleep(`${LIVE_DEBOUNCE_MS + 100} millis`);
+        yield* drain();
+        expect(timers.every((t) => t.cancelled)).toBe(true);
         expect(flags(sent)).toEqual([
           { active: true, alert: false },
           { active: true, alert: false },
@@ -165,12 +234,11 @@ test(
 test(
   "an item that changes nothing shown sends nothing; a relay reconnect sends the slice again",
   () =>
-    withNotifier([target], ({ feed, sent, reconnect }) =>
+    withNotifier([target], ({ feed, drain, sent, timers, reconnect }) =>
       Effect.gen(function* () {
-        feed(
-          event(DomainEvent.cases.SessionPinned.make({ sessionId: SESSION_ID, pinnedAt: null }))
-        );
-        yield* Effect.sleep(`${LIVE_DEBOUNCE_MS + 100} millis`);
+        feed(noop());
+        yield* drain();
+        expect(timers).toEqual([]);
         expect(sent).toHaveLength(1);
 
         reconnect();
@@ -206,11 +274,15 @@ test(
   SLOW_TEST_MS
 );
 
-test("with no activity registered, the Host stream isn't followed and nothing is sent", () =>
-  withNotifier([], ({ feed, sent, subscriptions }) =>
-    Effect.gen(function* () {
-      feed(step("Read a.ts"));
-      yield* Effect.sleep(`${LIVE_DEBOUNCE_MS + 100} millis`);
-      expect([subscriptions(), sent.length]).toEqual([0, 0]);
-    })
-  ));
+test(
+  "with no activity registered, the Host stream isn't followed and nothing is sent",
+  () =>
+    withNotifier([], ({ feed, sent, timers, subscriptions }) =>
+      Effect.gen(function* () {
+        feed(step("Read a.ts"));
+        yield* Effect.yieldNow;
+        expect([subscriptions(), sent.length, timers.length]).toEqual([0, 0, 0]);
+      })
+    ),
+  SLOW_TEST_MS
+);

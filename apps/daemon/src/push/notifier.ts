@@ -113,169 +113,201 @@ const endedTurn = (item: HostStreamItem): TurnId | null =>
     ? item.envelope.event.turn.id
     : null;
 
-export const PushNotifier = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const events = yield* PushHostEvents;
-    const route = yield* RelayRoute;
-    const presence = yield* HostPresence;
-    const shared = Option.getOrNull(yield* Effect.serviceOption(ShareNotifications));
-    const context = yield* Effect.context<never>();
-    const runFork = Effect.runForkWith(context);
-    let plan: PlanState = emptyPlan;
-    let following: Fiber.Fiber<void> | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let held: Held = [];
-    /** Whether this Daemon's first Snapshot was re-planned yet (`restoredNeeds`). */
-    let restored = false;
+export interface PushNotifierOptions {
+  /** Called whenever the count of in-flight push wake fibers changes (for test barriers). */
+  readonly onPending?: (pending: number) => void;
+}
 
-    const contextNow = () => ({ ...route.host, now: Date.now() });
+export const makePushNotifier = (options: PushNotifierOptions = {}) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const events = yield* PushHostEvents;
+      const route = yield* RelayRoute;
+      const presence = yield* HostPresence;
+      const shared = Option.getOrNull(yield* Effect.serviceOption(ShareNotifications));
+      const context = yield* Effect.context<never>();
+      const runFork = Effect.runForkWith(context);
+      let pending = 0;
 
-    const touchOf = (push: Push) =>
-      shared === null ? null : shared.touchOf(SessionId.make(push.need.sessionId));
+      const forkWake = (effect: Effect.Effect<void, unknown>) => {
+        if (options.onPending === undefined) {
+          runFork(effect);
 
-    const wakeOwner = (push: Push) =>
-      Effect.gen(function* () {
-        const { message, automatic } = push;
-        const touch = touchOf(push);
+          return;
+        }
 
-        if (shared !== null && touch !== null && shared.muted(OWNER, yield* touch)) return;
+        pending += 1;
+        options.onPending(pending);
 
-        for (const target of route.pushTargets())
-          // The device's switch for this Host (ENG-561), then for automatic ones (ENG-462).
-          if (
-            target.registration.notifications !== false &&
-            (!automatic || target.registration.automatic !== false)
-          )
-            runFork(
-              route
-                .wake(target, message)
-                .pipe(
-                  Effect.flatMap((outcome) => Effect.logInfo(`push: ${message.kind} ${outcome}`))
-                )
-            );
-      });
-
-    const wake = (pushes: ReadonlyArray<Push>) => {
-      for (const push of pushes) if (pushStillNotifies(plan, push)) runFork(wakeOwner(push));
-    };
-
-    // A Contributor's devices hear of a Needs You at once: the owner's presence isn't theirs.
-    const fanOut = (pushes: ReadonlyArray<Push>) => {
-      for (const push of pushes) {
-        const touch = touchOf(push);
-
-        if (
-          shared === null ||
-          touch === null ||
-          push.message.kind !== "needs-you" ||
-          push.ownerOnly
-        )
-          continue;
         runFork(
-          Effect.flatMap(touch, (touched) =>
-            Effect.forEach(
-              shared.teammatesFor(touched),
-              (target) =>
-                Effect.flatMap(shared.wake(target, push.message), (outcome) =>
-                  Effect.logInfo(`push: teammate ${push.message.kind} ${outcome}`)
-                ),
-              { discard: true, concurrency: "unbounded" }
+          effect.pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                pending -= 1;
+                options.onPending?.(pending);
+              })
             )
           )
         );
-      }
-    };
+      };
 
-    // While the user is at a Desktop App the push waits for them to leave (ENG-495).
-    const send = (pushes: ReadonlyArray<Push>) => {
-      fanOut(pushes);
+      let plan: PlanState = emptyPlan;
+      let following: Fiber.Fiber<void> | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let held: Held = [];
+      /** Whether this Daemon's first Snapshot was re-planned yet (`restoredNeeds`). */
+      let restored = false;
 
-      if (presence.present()) held = hold(held, pushes);
-      else wake(pushes);
-    };
+      const contextNow = () => ({ ...route.host, now: Date.now() });
 
-    const release = (present: boolean) => {
-      if (present) return;
-      const due = held;
-      held = [];
-      wake(due);
-    };
+      const touchOf = (push: Push) =>
+        shared === null ? null : shared.touchOf(SessionId.make(push.need.sessionId));
 
-    const schedule = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      const next = nextSettle(plan);
+      const wakeOwner = (push: Push) =>
+        Effect.gen(function* () {
+          const { message, automatic } = push;
+          const touch = touchOf(push);
 
-      if (next === null) return;
-      timer = setTimeout(settle, Math.max(0, next - Date.now()));
-    };
+          if (shared !== null && touch !== null && shared.muted(OWNER, yield* touch)) return;
 
-    const settle = () => {
-      timer = null;
-      const planned = planSettled(plan, contextNow());
-      plan = planned.state;
-      send(planned.send);
-      schedule();
-    };
+          for (const target of route.pushTargets())
+            // The device's switch for this Host (ENG-561), then for automatic ones (ENG-462).
+            if (
+              target.registration.notifications !== false &&
+              (!automatic || target.registration.automatic !== false)
+            )
+              forkWake(
+                route
+                  .wake(target, message)
+                  .pipe(
+                    Effect.flatMap((outcome) => Effect.logInfo(`push: ${message.kind} ${outcome}`))
+                  )
+              );
+        });
 
-    const onItem = (item: HostStreamItem) =>
-      Effect.gen(function* () {
-        const ended = endedTurn(item);
+      const wake = (pushes: ReadonlyArray<Push>) => {
+        for (const push of pushes) if (pushStillNotifies(plan, push)) forkWake(wakeOwner(push));
+      };
 
-        // The digest is committed with its TurnStarted, so the model has it by the Turn's end.
-        if (ended !== null && (yield* events.isDigestTurn(ended)))
-          plan = markDigestTurn(plan, ended);
-        held = settleItem(held, item);
+      // A Contributor's devices hear of a Needs You at once: the owner's presence isn't theirs.
+      const fanOut = (pushes: ReadonlyArray<Push>) => {
+        for (const push of pushes) {
+          const touch = touchOf(push);
 
-        // Held, whatever the presence now: the user hears of them when they next leave.
-        if (!restored && Predicate.isTagged(item, "Snapshot")) {
-          restored = true;
-          held = hold(held, restoredNeeds(item, contextNow()));
+          if (
+            shared === null ||
+            touch === null ||
+            push.message.kind !== "needs-you" ||
+            push.ownerOnly
+          )
+            continue;
+          forkWake(
+            Effect.flatMap(touch, (touched) =>
+              Effect.forEach(
+                shared.teammatesFor(touched),
+                (target) =>
+                  Effect.flatMap(shared.wake(target, push.message), (outcome) =>
+                    Effect.logInfo(`push: teammate ${push.message.kind} ${outcome}`)
+                  ),
+                { discard: true, concurrency: "unbounded" }
+              )
+            )
+          );
         }
+      };
 
-        const planned = planItem(plan, item, contextNow());
+      // While the user is at a Desktop App the push waits for them to leave (ENG-495).
+      const send = (pushes: ReadonlyArray<Push>) => {
+        fanOut(pushes);
+
+        if (presence.present()) held = hold(held, pushes);
+        else wake(pushes);
+      };
+
+      const release = (present: boolean) => {
+        if (present) return;
+        const due = held;
+        held = [];
+        wake(due);
+      };
+
+      const schedule = () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        const next = nextSettle(plan);
+
+        if (next === null) return;
+        timer = setTimeout(settle, Math.max(0, next - Date.now()));
+      };
+
+      const settle = () => {
+        timer = null;
+        const planned = planSettled(plan, contextNow());
         plan = planned.state;
         send(planned.send);
         schedule();
-        const settled = failedAttempt(item);
+      };
 
-        if (settled === null || !plan.synchronized) return;
-        const failure = yield* events.attemptFailure(settled.constellationId, settled.attemptId);
+      const onItem = (item: HostStreamItem) =>
+        Effect.gen(function* () {
+          const ended = endedTurn(item);
 
-        if (failure !== null && !plan.quietLeads.has(failure.leadSessionId))
-          send([attemptFailed(failure, contextNow())]);
-      });
+          // The digest is committed with its TurnStarted, so the model has it by the Turn's end.
+          if (ended !== null && (yield* events.isDigestTurn(ended)))
+            plan = markDigestTurn(plan, ended);
+          held = settleItem(held, item);
 
-    const stop = () => {
-      if (following !== null) runFork(Fiber.interrupt(following));
-      following = null;
-      plan = emptyPlan;
-      held = [];
-      schedule();
-    };
+          // Held, whatever the presence now: the user hears of them when they next leave.
+          if (!restored && Predicate.isTagged(item, "Snapshot")) {
+            restored = true;
+            held = hold(held, restoredNeeds(item, contextNow()));
+          }
 
-    const reconcile = () => {
-      const wanted = route.pushTargets().length > 0 || (shared?.registered() ?? 0) > 0;
+          const planned = planItem(plan, item, contextNow());
+          plan = planned.state;
+          send(planned.send);
+          schedule();
+          const settled = failedAttempt(item);
 
-      if (wanted && following === null)
-        following = runFork(Stream.runForEach(events.subscribe(), onItem));
-      else if (!wanted && following !== null) stop();
-    };
+          if (settled === null || !plan.synchronized) return;
+          const failure = yield* events.attemptFailure(settled.constellationId, settled.attemptId);
 
-    const unwatch = route.watchPush(reconcile);
-    const unwatchShared = shared?.watch(reconcile) ?? (() => {});
-    const unwatchPresence = presence.watch(release);
-    reconcile();
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        unwatch();
-        unwatchShared();
-        unwatchPresence();
-        stop();
-      })
-    );
-  })
-);
+          if (failure !== null && !plan.quietLeads.has(failure.leadSessionId))
+            send([attemptFailed(failure, contextNow())]);
+        });
+
+      const stop = () => {
+        if (following !== null) runFork(Fiber.interrupt(following));
+        following = null;
+        plan = emptyPlan;
+        held = [];
+        schedule();
+      };
+
+      const reconcile = () => {
+        const wanted = route.pushTargets().length > 0 || (shared?.registered() ?? 0) > 0;
+
+        if (wanted && following === null)
+          following = runFork(Stream.runForEach(events.subscribe(), onItem));
+        else if (!wanted && following !== null) stop();
+      };
+
+      const unwatch = route.watchPush(reconcile);
+      const unwatchShared = shared?.watch(reconcile) ?? (() => {});
+      const unwatchPresence = presence.watch(release);
+      reconcile();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unwatch();
+          unwatchShared();
+          unwatchPresence();
+          stop();
+        })
+      );
+    })
+  );
+
+export const PushNotifier = makePushNotifier();
 
 /** The notifier on the Engine's Host stream, as the Daemon runs it. */
 export const PushNotifierLive = PushNotifier.pipe(Layer.provide(PushHostEvents.engine));

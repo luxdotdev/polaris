@@ -3,7 +3,7 @@
  * LiveNotifier, SQLite store, sealing and relay process; fakes only for the Host stream and
  * the push service. The test opens each slice with the device's push key, as the widget does.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { HostId, HostInfo, type HostStreamItem, type LinkedDevice } from "@polaris/protocol";
 import {
@@ -32,28 +32,35 @@ const received: Array<LivePushRequest> = [];
 /** What the fake push service answers next; `sent` by default. */
 let answer = "sent";
 
-const pushService = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  fetch: async (request) => {
-    received.push(decodeRequest(await request.text()));
-
-    return Response.json({ outcome: answer }, { status: answer === "sent" ? 200 : 410 });
-  },
-});
+let pushService: ReturnType<typeof Bun.serve> | undefined;
 
 let relay: Awaited<ReturnType<typeof startRelay>>;
 
 beforeAll(async () => {
+  pushService = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      received.push(decodeRequest(await request.text()));
+
+      return Response.json({ outcome: answer }, { status: answer === "sent" ? 200 : 410 });
+    },
+  });
+
   relay = await startRelay(undefined, {
     POLARIS_RELAY_PUSH_URL: `http://127.0.0.1:${pushService.port}/api/push`,
     POLARIS_RELAY_PUSH_SECRET: "live-e2e-secret-0123456789abcdef",
   });
 });
 
+afterEach(() => {
+  answer = "sent";
+  received.length = 0;
+});
+
 afterAll(async () => {
   await relay.stop();
-  void pushService.stop(true);
+  await pushService?.stop(true);
 });
 
 const hostInfo = new HostInfo({
@@ -110,7 +117,14 @@ const setup = Effect.gen(function* () {
         Layer.mergeAll(
           Layer.succeed(LiveHostEvents)({
             subscribe: () =>
-              Stream.concat(Stream.make(snapshot(), synchronized()), Stream.fromPubSub(events)),
+              Stream.unwrap(
+                Effect.map(PubSub.subscribe(events), (sub) =>
+                  Stream.concat(
+                    Stream.make(snapshot(), synchronized()),
+                    Stream.fromSubscription(sub)
+                  )
+                )
+              ),
           }),
           Layer.succeed(RelayRoute)(route)
         )

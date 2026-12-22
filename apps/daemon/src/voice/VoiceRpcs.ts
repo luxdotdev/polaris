@@ -19,8 +19,17 @@ const busy = (limit: number) =>
     message: `This Host runs at most ${limit} ${limit === 1 ? "transcription" : "transcriptions"} at once; end one first.`,
   });
 
+export interface VoiceRpcHooks {
+  readonly deadline?: () => Effect.Effect<never, VoiceError>;
+  readonly onSlotRelease?: () => void;
+}
+
 /** Requires `HostSecrets` and a `VoiceProvider`. */
-export const makeVoiceRpcs = (limit = MAX_TRANSCRIPTIONS, limits: VoiceLimits = VOICE_LIMITS) =>
+export const makeVoiceRpcs = (
+  limit = MAX_TRANSCRIPTIONS,
+  limits: VoiceLimits = VOICE_LIMITS,
+  hooks: VoiceRpcHooks = {}
+) =>
   VoiceRpcs.toLayer(
     Effect.gen(function* () {
       const provider = yield* VoiceProvider;
@@ -38,6 +47,7 @@ export const makeVoiceRpcs = (limit = MAX_TRANSCRIPTIONS, limits: VoiceLimits = 
         () =>
           Effect.sync(() => {
             active -= 1;
+            hooks.onSlotRelease?.();
           })
       );
 
@@ -55,7 +65,7 @@ export const makeVoiceRpcs = (limit = MAX_TRANSCRIPTIONS, limits: VoiceLimits = 
               const pcm = blobs.takeStream(audio).pipe(Stream.mapError(audioFailed));
 
               return snapshots(provider.transcribe(key, boundedAudio(pcm, limits))).pipe(
-                Stream.interruptWhen(transcriptionDeadline(limits))
+                Stream.interruptWhen(hooks.deadline?.() ?? transcriptionDeadline(limits))
               );
             })
           ),
