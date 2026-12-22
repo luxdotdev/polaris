@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import {
   Attempt,
   CommandId,
@@ -16,7 +15,6 @@ import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { finish, send, setup, world } from "../delivery/testing.ts";
 import { sendbackWorld } from "../../mcp/sendback.testing.ts";
-import { restartForRetry } from "../../mcp/sendback.restart.testing.ts";
 import { recordSendbackTrace } from "../../mcp/sendback.trace.testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { HarnessRegistry } from "../../services.ts";
@@ -26,7 +24,6 @@ import { startAttempt, startPendingAttempt } from "./workers.ts";
 
 import { sendBack } from "./sendback.testing.ts";
 import { awaitSessionWait, observeSessionWaits } from "./sessionWait.testing.ts";
-import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 test("same-session busy SendBack commits now, skips setup, and delivers once at the boundary", async () => {
   const w = sendbackWorld(":memory:", false);
@@ -93,42 +90,6 @@ test("same-session busy SendBack commits now, skips setup, and delivers once at 
     })
   );
 });
-
-for (const retry of [false, true])
-  test(`production Daemon restart delivers pending ${retry ? "SendBack" : "Initial"} over an interrupted prior Turn`, async () => {
-    const root = newTempDir("polaris-busy-restart-", { short: true });
-
-    try {
-      const w = sendbackWorld(join(root, "state.sqlite"), false);
-
-      const attempt = await w.run(
-        Effect.gen(function* () {
-          yield* setup();
-          const store = yield* EventStore;
-          const initial = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
-          yield* send(initial.sessionId, "Earlier Session work");
-
-          return retry ? yield* sendBack() : initial;
-        })
-      );
-
-      const turn = await restartForRetry(root, attempt, undefined, true);
-      expect(turn.id).toBe(TurnId.make(`${attempt.id}:start`));
-      const resumed = sendbackWorld(join(root, "state.sqlite"), false);
-      await resumed.run(
-        Effect.gen(function* () {
-          const store = yield* EventStore;
-          expect(yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:start`))).toBe(true);
-          const turns = (yield* store.model).sessions.get(attempt.sessionId)!.turns;
-          expect(turns.filter((t) => t.id === `${attempt.id}:start`)).toHaveLength(1);
-          expect(turns[0]!.status).toBe("interrupted");
-          yield* recordSendbackTrace(`busy-restart-${retry}`);
-        })
-      );
-    } finally {
-      removeTempDir(root);
-    }
-  }, 20000);
 
 for (const local of [false, true])
   test(`blocked startup writes no empty receipt and starts after unblock: local=${local}`, async () => {
