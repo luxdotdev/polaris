@@ -9,7 +9,7 @@ void mock.module("../../sheet/index.tsx", () => sheetStubs);
 
 // Outlives this file in a single-process run, so it names every export; the real one needs Metro.
 void mock.module("./dev.ts", () => ({
-  devTelemetry: { launched: null, get: () => null, set: () => {}, subscribe: () => () => {} },
+  devTelemetry: { act: async () => {} },
   useDevTelemetry: () => null,
   devLastReport: () => null,
 }));
