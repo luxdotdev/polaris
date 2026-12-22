@@ -1,11 +1,12 @@
 /**
- * The `--parallel` default for local `bun test` runs. CI and explicit flags keep their own;
- * `POLARIS_TEST_PARALLEL=N` overrides it, and `1` runs serially.
+ * Every watchdog run isolates files. CI defaults to one worker because Turbo already runs packages
+ * concurrently; locally, POLARIS_TEST_PARALLEL=N can override the worker count.
  */
 import { availableParallelism } from "node:os";
 
-/** Flags that already choose how bun schedules files. */
-const SCHEDULING = /^--(?:parallel|isolate|no-isolate)(?:=|$)/;
+const SCHEDULING = /^--(?:parallel|isolate)(?:=|$)/;
+
+const NO_ISOLATE = /^--no-isolate(?:=|$)/;
 
 export interface Machine {
   readonly cores: number;
@@ -45,15 +46,16 @@ const workersFor = (
   return defaultWorkers(machine());
 };
 
-/** The flags to add to `bun test args`: none when the run is serial or already chose. */
+/** Add a worker count unless the caller already selected an isolating mode. */
 export const parallelFlags = (
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string | undefined>>,
   machine: () => Machine = thisMachine
 ): ReadonlyArray<string> => {
+  if (args.some((arg) => NO_ISOLATE.test(arg)))
+    throw new Error("--no-isolate is unsupported: tests must isolate every file");
+
   if (args.some((arg) => SCHEDULING.test(arg))) return [];
 
-  const workers = workersFor(env, machine);
-
-  return workers > 1 ? [`--parallel=${workers}`] : [];
+  return [`--parallel=${workersFor(env, machine)}`];
 };

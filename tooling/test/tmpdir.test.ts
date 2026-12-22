@@ -46,23 +46,27 @@ test("creates temporary contents", () => {
   }
 });
 
-test("the preload points POLARIS_HOME inside the run's root and drops the session's Daemon socket and id", () => {
+test("the preload hides the caller's home, Git config and Agent Session and pins child locale and time zone", () => {
   const dir = mkdtempSync(join(tmpdir(), "preload-home-"));
   const rootReceipt = join(dir, "root.txt");
   const receipt = join(dir, "env.json");
   const fixture = join(dir, "home.test.ts");
   const callerHome = join(dir, "real-home");
+  const callerConfig = join(dir, "caller.gitconfig");
 
   try {
+    writeFileSync(callerConfig, "[user]\n\tname = Caller\n");
     writeFileSync(
       fixture,
       `import { test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 test("reads the environment", () => {
-  const { POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID } = process.env;
+  const { HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL } = process.env;
+  const git = Bun.spawnSync(["git", "config", "--global", "--get", "user.name"], { env: process.env });
+  const timezone = new Date("2026-01-01").getTimezoneOffset();
   writeFileSync(${JSON.stringify(rootReceipt)}, tmpdir());
-  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID }));
+  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, timezone, gitExit: git.exitCode }));
 });
 `
     );
@@ -73,6 +77,13 @@ test("reads the environment", () => {
         cwd: dir,
         env: {
           ...process.env,
+          HOME: callerHome,
+          TZ: "America/New_York",
+          LC_ALL: "POSIX",
+          GIT_CONFIG_GLOBAL: callerConfig,
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "user.name",
+          GIT_CONFIG_VALUE_0: "Injected",
           POLARIS_HOME: callerHome,
           POLARIS_HOST_SOCKET: join(callerHome, "daemon.sock"),
           POLARIS_SESSION_ID: "a-real-session",
@@ -86,7 +97,13 @@ test("reads the environment", () => {
     const root = readFileSync(rootReceipt, "utf8");
 
     expect(readFileSync(receipt, "utf8")).toBe(
-      JSON.stringify({ POLARIS_HOME: join(root, "polaris-home") })
+      JSON.stringify({
+        HOME: join(root, "home"),
+        POLARIS_HOME: join(root, "polaris-home"),
+        LC_ALL: "C",
+        timezone: 0,
+        gitExit: 1,
+      })
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
