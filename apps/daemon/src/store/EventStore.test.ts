@@ -1,5 +1,5 @@
 import { tempDir } from "../platform/tempDir.testing.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import {
@@ -88,9 +88,11 @@ const turn = new Turn({
   endedAt: null,
 });
 
+const seedId = CommandId.make("seed");
+
 const seed = (store: EventStore["Service"]) =>
   store.commit({
-    commandId: CommandId.make("seed"),
+    commandId: seedId,
     decide: () =>
       Effect.succeed([
         DomainEvent.cases.WorkspaceRegistered.make({ workspace }),
@@ -137,10 +139,38 @@ describe("EventStore", () => {
         expect(again).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(5) }));
       })
     );
+
+    const readDisk = () => {
+      using db = new Database(file, { readonly: true });
+
+      return {
+        events: db.query("SELECT * FROM events ORDER BY sequence").all(),
+        receipts: db.query("SELECT * FROM command_receipts ORDER BY command_id").all(),
+        workspaces: db.query("SELECT * FROM workspaces ORDER BY id").all(),
+        sessions: db.query("SELECT * FROM sessions ORDER BY id").all(),
+        turns: db.query("SELECT * FROM turns ORDER BY id").all(),
+        items: db.query("SELECT * FROM turn_items ORDER BY sequence").all(),
+      };
+    };
+
+    const beforeRetry = readDisk();
+    expect(beforeRetry.events).toHaveLength(5);
+
     await run(
       file,
       Effect.gen(function* () {
         const store = yield* EventStore;
+
+        const decide = mock(() =>
+          Effect.succeed([
+            DomainEvent.cases.SessionRenamed.make({ sessionId: sId, title: "Unexpected retry" }),
+          ])
+        );
+
+        const retry = yield* store.commit({ commandId: seedId, decide });
+        expect(decide).not.toHaveBeenCalled();
+        expect(retry).toEqual(CommitResult.Duplicate({ sequence: Sequence.make(5) }));
+
         const model = yield* store.model;
         expect(model.sequence).toBe(5);
         expect(model.workspaces.get(wsId)).toEqual(workspace);
@@ -158,6 +188,7 @@ describe("EventStore", () => {
         ]);
       })
     );
+    expect(readDisk()).toEqual(beforeRetry);
   });
 
   test("a Turn item leaves its session's row unwritten; a change to the session rewrites it", async () => {
@@ -167,10 +198,12 @@ describe("EventStore", () => {
       Effect.flatMap(EventStore, (store) => seed(store))
     );
 
-    // Every write of a `sessions` row from here on, whichever connection makes it.
+    // Observe inserts and updates to `sessions` from any connection.
     const db = new Database(file);
     db.run("CREATE TABLE session_writes (id TEXT NOT NULL)");
-    db.run(`CREATE TRIGGER session_written AFTER INSERT ON sessions
+    db.run(`CREATE TRIGGER session_inserted AFTER INSERT ON sessions
+      BEGIN INSERT INTO session_writes VALUES (new.id); END`);
+    db.run(`CREATE TRIGGER session_updated AFTER UPDATE ON sessions
       BEGIN INSERT INTO session_writes VALUES (new.id); END`);
     const written = () => db.query<{ id: string }, []>("SELECT id FROM session_writes").all();
 

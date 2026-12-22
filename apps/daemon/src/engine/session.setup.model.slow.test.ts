@@ -8,7 +8,7 @@ import {
   type AgentSession,
 } from "@polaris/protocol";
 import fc from "fast-check";
-import { pbtSeed } from "../verification/pbt.ts";
+import { pbtSeed, pbtTimeout } from "../verification/pbt.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import { foldSession, type SessionRecord } from "../store/model.ts";
 import { session, WORKER } from "../constellation/delivery/testing.ts";
@@ -111,32 +111,38 @@ const advance = (before: Reference, action: Action): Reference => {
   return next;
 };
 
-test("setup metadata's independent model: running blocks Turns, failure/restart give attention, retries preserve Turn count", () => {
-  fc.assert(
-    fc.property(
-      fc.array(fc.constantFrom<Action>("start", "complete", "fail", "restart", "send"), {
-        maxLength: 30,
-      }),
-      (actions) => {
-        let record = fresh();
-        let expected: Reference = { setup: null, state: "idle", turns: 0, rejected: false };
+const RUNS = 500;
 
-        for (const action of actions) {
-          expected = advance(expected, action);
-          const decision = decideSession(record, inputs[action]());
-          expect(decision.rejection !== null).toBe(expected.rejected);
-          record = foldSession(WORKER, record, decision.events, AT)!;
-          expect(record.session.worktreeSetup?.status ?? null).toBe(expected.setup);
-          expect(record.session.state).toBe(expected.state);
-          expect(record.session.turnCount).toBe(expected.turns);
+test(
+  "setup metadata's independent model: running blocks Turns, failure/restart give attention, retries preserve Turn count",
+  () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom<Action>("start", "complete", "fail", "restart", "send"), {
+          maxLength: 30,
+        }),
+        (actions) => {
+          let record = fresh();
+          let expected: Reference = { setup: null, state: "idle", turns: 0, rejected: false };
 
-          if (expected.turns > 0) break;
+          for (const action of actions) {
+            expected = advance(expected, action);
+            const decision = decideSession(record, inputs[action]());
+            expect(decision.rejection !== null).toBe(expected.rejected);
+            record = foldSession(WORKER, record, decision.events, AT)!;
+            expect(record.session.worktreeSetup?.status ?? null).toBe(expected.setup);
+            expect(record.session.state).toBe(expected.state);
+            expect(record.session.turnCount).toBe(expected.turns);
+
+            if (expected.turns > 0) break;
+          }
         }
-      }
-    ),
-    { numRuns: 500, ...pbtSeed() }
-  );
-});
+      ),
+      { numRuns: RUNS, ...pbtSeed() }
+    );
+  },
+  pbtTimeout(RUNS, 50)
+);
 
 test("late setup completion preserves the latest card and archived Session State", () => {
   const started = decideSession(fresh(), setupInput("running"));

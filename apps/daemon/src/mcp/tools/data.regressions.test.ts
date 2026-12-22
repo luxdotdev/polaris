@@ -282,9 +282,9 @@ for (const operation of ["query", "execute"] as const)
     const data = {
       sources: () => Effect.succeed({ checkout: "/tmp", sources: [] }),
       credentials: () => Effect.succeed([]),
-      describe: () => run(),
+      describe: () => Effect.fail(required),
       query: () => run(),
-      execute: () => run(),
+      execute: () => Effect.fail(required),
       awaitApproval: () => Effect.succeed({ status: "approved" as const }),
     };
 

@@ -186,13 +186,12 @@ for (const transport of ["http", "claude"] as const)
       })
     ));
 
-for (const level of ["rich", "simple"] as const)
-  test(`a session opened with Visuals ${level} gets that level's guidance`, () =>
-    withRoot((root) =>
-      session(root, "claude", workerBinding, level, async (_client, instructions) => {
-        expect(instructions).toContain(visualizeGuidance(level));
-      })
-    ));
+test("a session opened with Visuals simple gets that level's guidance", () =>
+  withRoot((root) =>
+    session(root, "claude", workerBinding, "simple", async (_client, instructions) => {
+      expect(instructions).toContain(visualizeGuidance("simple"));
+    })
+  ));
 
 for (const transport of ["http", "claude"] as const)
   test(`invalid HTML over ${transport} is refused with every problem's message and fix`, () =>

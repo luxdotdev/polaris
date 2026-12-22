@@ -203,26 +203,6 @@ const rowsOf = (file: string) => {
 const storeFile = () => join(tempDir("polaris-removal-"), "state.sqlite");
 
 describe("removing a Workspace", () => {
-  test("purges its sessions and constellations from the read model, and keeps the others", async () => {
-    const file = storeFile();
-
-    const [before, after] = await run(
-      file,
-      Effect.gen(function* () {
-        yield* seed;
-        const store = yield* EventStore;
-        const seeded = visible(yield* store.model);
-        yield* remove;
-
-        return [seeded, visible(yield* store.model)] as const;
-      })
-    );
-
-    expect(before.sessions).toEqual(["s-gone-1", "s-gone-2", "s-kept"]);
-    expect(before.constellations).toEqual(["c-gone", "c-kept"]);
-    expect(after).toEqual(PURGED);
-  });
-
   test("deletes its sessions' rows from every projection table, and keeps every event", async () => {
     const file = storeFile();
     await run(file, seed);
@@ -257,19 +237,22 @@ describe("removing a Workspace", () => {
   test("replaying the whole log reaches the same purged model", async () => {
     const file = storeFile();
 
-    const [live, replayed] = await run(
+    const [before, live, replayed] = await run(
       file,
       Effect.gen(function* () {
         yield* seed;
-        yield* remove;
         const store = yield* EventStore;
+        const seeded = visible(yield* store.model);
+        yield* remove;
         const model = yield* store.model;
         const log = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: null });
 
-        return [visible(model), visible(log.reduce(project, emptyModel))] as const;
+        return [seeded, visible(model), visible(log.reduce(project, emptyModel))] as const;
       })
     );
 
+    expect(before.sessions).toEqual(["s-gone-1", "s-gone-2", "s-kept"]);
+    expect(before.constellations).toEqual(["c-gone", "c-kept"]);
     expect(replayed).toEqual(PURGED);
     expect(replayed).toEqual(live);
   });
