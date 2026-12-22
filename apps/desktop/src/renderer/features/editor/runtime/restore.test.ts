@@ -1,6 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { openFile } from "../api.ts";
 import { createFakeFiles } from "../files/fake.ts";
 import { fileKey, memoryKeyValue, readTabs, workspaceKey } from "../model/drafts.ts";
@@ -10,6 +9,7 @@ import { editorStore } from "./store.ts";
 
 // The Editor this test starts would otherwise serve the next test file's EditorPane.
 afterEach(() => {
+  jest.useRealTimers();
   stopEditor();
   resetBuffers();
   configureEditor(null);
@@ -29,10 +29,13 @@ test("the first queued outside tab persists and loads again after editor startup
     hostHome: () => null,
   };
 
+  jest.useFakeTimers();
   openFile({ hostKey: "local", workspaceId: "repo", path });
   startEditor(config);
   await whenLoaded(fileKey("local", path));
-  await waitFor(() => expect(readTabs(kv)[workspaceKey("local", "repo")]?.active).toBe(path));
+  // Tabs are written once they have been still for 300 ms.
+  jest.advanceTimersByTime(300);
+  expect(readTabs(kv)[workspaceKey("local", "repo")]?.active).toBe(path);
 
   resetBuffers();
   editorStore.setState({ tabs: {} });

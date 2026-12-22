@@ -29,6 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.querySelector("textarea")?.remove();
   cleanup();
   clearCompletionCards();
   standInBridge(null);
@@ -111,7 +112,6 @@ describe("the Tab completion item and its card (05-5)", () => {
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
     expect(document.activeElement).toBe(editor);
-    editor.remove();
   });
 
   test("an item that went away while its card was open comes back closed", async () => {
