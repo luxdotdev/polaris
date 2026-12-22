@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import fc from "fast-check";
 import { postTraces, spanFixture, traceFixture, withTraceFixture } from "./testing.ts";
+import { pbtSeed } from "../verification/pbt.ts";
 
 const patterns = [
   (secret: string) => `ALTER USER app WITH PASSWORD '${secret}'`,
@@ -92,7 +93,7 @@ test(
             ).toBe(false);
           }
         ),
-        { numRuns: 60 }
+        { numRuns: 60, ...pbtSeed() }
       );
     }),
   30_000

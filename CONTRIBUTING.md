@@ -155,6 +155,10 @@ These report and block no merge:
 
 The watchdog behind each package's `test` script takes `--tier=fast|slow|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
 
+#### Seeds
+
+A property test runs the same cases on every run of a commit. fast-check calls spread `pbtSeed()` (`apps/daemon/src/verification/pbt.ts`) or fix their own seed; Tear property tests get `PBT_SEED` from the test preload (`tooling/test/pbtSeed.ts`); `tear test` defaults to seed 1. `POLARIS_PBT_SEED=<n>` overrides the first two, `POLARIS_TEAR_SEED=<n>` the model tests; the nightly's 500-run job passes random ones.
+
 #### Tear model and property tests
 
 - **Required for stateful code**: new or changed concurrent or stateful code (locks, caches, controllers, retries, queues, anything with async interleavings) ships with a `*.tear.ts` model, or a `*.prop.test.ts` for a pure transform. If it doesn't, the PR says why. Review checks that the model's invariants fail on a planted bug (see "Plant a bug" below), that no trial-wide sticky flag hides a failure after its first occurrence, and that each mask is keyed to its race (`knownBug` slug and issue), not to a whole trial.

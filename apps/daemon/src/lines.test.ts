@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
 import { type FindNewline, lineSplitter, readLines } from "./lines.ts";
+import { pbtSeed } from "./verification/pbt.ts";
 
 const encoder = new TextEncoder();
 
@@ -70,7 +71,8 @@ describe("lineSplitter", () => {
     fc.assert(
       fc.property(text, fc.array(fc.nat(240)), (value, cuts) => {
         expect(split(chunked(encoder.encode(value), cuts))).toEqual(expected(value));
-      })
+      }),
+      pbtSeed()
     );
   });
 

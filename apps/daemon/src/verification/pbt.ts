@@ -5,8 +5,7 @@
 
 /**
  * Runs per property. CI uses the default; for a longer local run set e.g.
- * `POLARIS_PBT_RUNS=500 bun test src/verification`. `POLARIS_PBT_SEED` replays
- * a failing seed that fast-check printed.
+ * `POLARIS_PBT_RUNS=500 bun test src/verification`.
  */
 export const pbtRuns = (fallback: number): number => {
   const raw = process.env.POLARIS_PBT_RUNS;
@@ -15,11 +14,11 @@ export const pbtRuns = (fallback: number): number => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-export const pbtSeed = (): { seed: number } | Record<string, never> => {
-  const raw = process.env.POLARIS_PBT_SEED;
-  const n = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+/** A fixed seed, so a commit always runs the same cases; `POLARIS_PBT_SEED` overrides it. */
+export const pbtSeed = () => {
+  const n = Number.parseInt(process.env.POLARIS_PBT_SEED ?? "", 10);
 
-  return Number.isFinite(n) ? { seed: n } : {};
+  return { seed: Number.isFinite(n) ? n : 1740 };
 };
 
 /** A test timeout that grows with the number of runs. */

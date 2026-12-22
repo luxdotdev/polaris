@@ -184,7 +184,7 @@ Each finding's instance (`finding1` … `finding4`) is the code before its fix; 
 - `turnQueue.model.slow.test.ts`: the real decider (`decide` for `SendTurn`, `CancelQueuedTurn` and `EditQueuedTurn`, `decideSession` for the Harness's Turn ends and exits) folded by the real `foldSession`, under random sends from the owner and two Teammates, cancels, edits, completed, interrupted and failed Turn ends (some after a Teammate lost access), resumes of a paused queue and Harness exits, against a reference that transcribes `turn-queue.qnt`'s `apply` (see "Queued Turns" below).
 - `findings.slow.test.ts`: the bugs below, as regression tests (a new finding that cannot be fixed at once goes there as `test.todo`).
 
-`POLARIS_PBT_RUNS` sets the number of runs (CI: 25 for the store, 12 for the Engine), `POLARIS_PBT_SEED` replays a seed fast-check printed, and `POLARIS_PBT_STATS=1` prints what the runs reached.
+`POLARIS_PBT_RUNS` sets the number of runs (CI: 25 for the store, 12 for the Engine), `POLARIS_PBT_SEED` replaces the fixed default seed, to replay a nightly failure, and `POLARIS_PBT_STATS=1` prints what the runs reached.
 
 ## Trace validation
 

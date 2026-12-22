@@ -8,6 +8,7 @@ import { afterAll, beforeAll } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import "./pbtSeed.ts";
 
 const root = mkdtempSync(join(tmpdir(), "polaris-test-run-"));
 

@@ -8,6 +8,7 @@ import {
   type AgentSession,
 } from "@polaris/protocol";
 import fc from "fast-check";
+import { pbtSeed } from "../verification/pbt.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import { foldSession, type SessionRecord } from "../store/model.ts";
 import { session, WORKER } from "../constellation/delivery/testing.ts";
@@ -133,7 +134,7 @@ test("setup metadata's independent model: running blocks Turns, failure/restart 
         }
       }
     ),
-    { numRuns: 500 }
+    { numRuns: 500, ...pbtSeed() }
   );
 });
 
