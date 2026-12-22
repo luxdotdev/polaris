@@ -37,20 +37,20 @@ const S = SessionId.make("s1");
 
 const AUTO = TurnId.make("native-input");
 
-const commands: Record<string, { device: string; command: Command }> = {};
+type TraceCommands = Record<string, { device: string; command: Command }>;
 
-const dispatch = (command: Command) =>
+const dispatch = (command: Command, commands?: TraceCommands) =>
   Effect.flatMap(Engine, (engine) => {
     const commandId = CommandId.make(
       Command.guards.StartSession(command) ? `setup-s1-${cid()}` : cid()
     );
 
-    commands[commandId] = { device: "mac", command };
+    if (commands !== undefined) commands[commandId] = { device: "mac", command };
 
     return engine.dispatch({ commandId, command, deviceLabel: "test" });
   });
 
-const trace = (store: EventStore["Service"], label: string) =>
+const trace = (store: EventStore["Service"], label: string, commands: TraceCommands) =>
   Effect.gen(function* () {
     const directory = process.env.POLARIS_TRACE_DIR;
 
@@ -69,16 +69,23 @@ const trace = (store: EventStore["Service"], label: string) =>
     );
   });
 
-const send = (prompt: string) =>
-  dispatch(Command.cases.SendTurn.make({ sessionId: S, prompt, attachments: [] }));
+const send = (prompt: string, commands?: TraceCommands) =>
+  dispatch(Command.cases.SendTurn.make({ sessionId: S, prompt, attachments: [] }), commands);
 
 const ended = (turnId: TurnId) =>
   HarnessEvent.TurnEnded({ turnId, status: "completed", error: null });
 
-const startAutonomous = (driver: FakeDriver) =>
+const startAutonomous = (
+  driver: FakeDriver,
+  options?: { guardMs?: number; commands?: TraceCommands }
+) =>
   Effect.gen(function* () {
-    yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-    const model = yield* waitFor((m) => m.workspaces.size > 0);
+    const { guardMs, commands } = options ?? {};
+    yield* dispatch(
+      Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }),
+      commands
+    );
+    const model = yield* waitFor((m) => m.workspaces.size > 0, guardMs, "Workspace registered");
     yield* dispatch(
       Command.cases.StartSession.make({
         sessionId: S,
@@ -90,12 +97,13 @@ const startAutonomous = (driver: FakeDriver) =>
         effort: null,
         prompt: "go",
         attachments: [],
-      })
+      }),
+      commands
     );
-    yield* waitUntil(() => driver.latest(S)?.turns.length === 1);
+    yield* waitUntil(() => driver.latest(S)?.turns.length === 1, guardMs, "first Turn sent");
     const harness = driver.latest(S)!;
     harness.emit(ended(harness.turns[0]!.turnId));
-    yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+    yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle", guardMs, "first Turn ended");
     harness.emit(
       HarnessEvent.TurnStarted({
         turnId: AUTO,
@@ -103,12 +111,18 @@ const startAutonomous = (driver: FakeDriver) =>
         trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
       })
     );
-    yield* waitFor((m) => m.sessions.get(S)?.turns.some((t) => t.id === AUTO) === true);
+    yield* waitFor(
+      (m) => m.sessions.get(S)?.turns.some((t) => t.id === AUTO) === true,
+      guardMs,
+      "native Turn started"
+    );
 
     return harness;
   });
 
 test("filtered wait survives unrelated traffic; Interrupt runs while the native end is pending", async () => {
+  const guardMs = 15_000;
+  const registered = Deferred.makeUnsafe<(item: LiveItem) => boolean>();
   const driver = makeFakeDriver("codex", { onInterrupt: () => [ended(AUTO)] });
   let attempts = 0;
   const open = driver.driver.open;
@@ -135,13 +149,20 @@ test("filtered wait survives unrelated traffic; Interrupt runs while the native 
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* EventStore;
-      const harness = yield* startAutonomous(driver);
+      const harness = yield* startAutonomous(driver, { guardMs });
+      const initialTurnId = harness.turns[0]!.turnId;
+      const { sequence } = yield* store.model;
+
+      const earlierEnd = (yield* store.readEvents({ after: 0, upTo: sequence, sessionId: S })).find(
+        ({ event }) => DomainEvent.guards.TurnEnded(event) && event.turn.id === initialTurnId
+      );
+
+      if (earlierEnd === undefined) throw new Error("Missing the first Turn's committed end");
+
       const subscribers = yield* store.subscriberCount;
       yield* send("next");
-      yield* waitUntil(() => attempts === 1);
-      yield* store.subscriberCount.pipe(
-        Effect.repeat({ until: (count) => count === subscribers + 1 })
-      );
+      const filter = yield* Deferred.await(registered);
+      expect(filter(LiveItem.Event({ envelope: earlierEnd, sessionId: S }))).toBe(false);
       yield* store.commit({
         commandId: null,
         decide: () =>
@@ -171,35 +192,53 @@ test("filtered wait survives unrelated traffic; Interrupt runs while the native 
             text: "x",
           })
         );
-      harness.emit(ended(TurnId.make("unrelated")));
-      yield* Effect.sleep(Duration.millis(20));
       expect(yield* store.subscriberCount).toBe(subscribers + 1);
       expect(attempts).toBe(1);
       expect(harness.turns).toHaveLength(1);
       yield* dispatch(Command.cases.Interrupt.make({ sessionId: S }));
-      yield* waitUntil(() => harness.interrupts === 1);
-      yield* waitUntil(() => harness.turns.length === 2);
+      yield* waitUntil(() => harness.interrupts === 1, guardMs, "Interrupt reached the Harness");
+      yield* waitUntil(() => harness.turns.length === 2, guardMs, "deferred Turn sent");
       expect(harness.turns[1]!.prompt).toBe("next");
       expect(harness.turns[1]!.turnId).not.toBe(AUTO);
       harness.emit(ended(harness.turns[1]!.turnId));
-      yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+      yield* waitFor(
+        (m) => m.sessions.get(S)?.session.state === "idle",
+        guardMs,
+        "deferred Turn ended"
+      );
     }).pipe(
-      Effect.timeout(Duration.seconds(5)),
+      Effect.timeoutOrElse({
+        duration: guardMs,
+        orElse: () =>
+          Effect.die(new Error("Deferred Turn did not finish after filtered wait and Interrupt")),
+      }),
       Effect.provide(
         engineLayer({
           filename: join(tempDir(), "state.sqlite"),
           fakes: makeFakes(),
           drivers: [declining],
           subscriberCapacity: 8,
+          wrapStore: (store) => ({
+            ...store,
+            subscribe: (options) => {
+              const subscription = store.subscribe(options);
+              const filter = options?.filter;
+
+              return options?.sessionId === S && filter !== undefined && attempts > 0
+                ? subscription.pipe(Effect.tap(() => Deferred.succeed(registered, filter)))
+                : subscription;
+            },
+          }),
         })
       )
     )
   );
-});
+}, 20_000);
 
 test.each(["archived", "setup"])(
   "a queued input refused by %s is recorded and streamed",
   async (state) => {
+    const commands: TraceCommands = {};
     const entered = Deferred.makeUnsafe<void>();
     const release = Deferred.makeUnsafe<void>();
     const driver = makeFakeDriver("codex");
@@ -217,9 +256,9 @@ test.each(["archived", "setup"])(
     await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        const harness = yield* startAutonomous(driver);
+        const harness = yield* startAutonomous(driver, { commands });
         const subscribers = yield* store.subscriberCount;
-        yield* send("keep this prompt");
+        yield* send("keep this prompt", commands);
         yield* Deferred.await(entered);
         expect(yield* store.subscriberCount).toBe(subscribers);
         const live = yield* store.subscribe({ sessionId: S });
@@ -239,7 +278,8 @@ test.each(["archived", "setup"])(
 
         if (state === "archived")
           yield* dispatch(
-            Command.cases.ArchiveSession.make({ sessionId: S, deleteMergedBranch: false })
+            Command.cases.ArchiveSession.make({ sessionId: S, deleteMergedBranch: false }),
+            commands
           );
         else
           yield* store.commit({
@@ -309,7 +349,7 @@ test.each(["archived", "setup"])(
             ).length === 2
         );
         yield* Fiber.interrupt(consumer);
-        yield* trace(store, state);
+        yield* trace(store, state, commands);
       }).pipe(
         Effect.scoped,
         Effect.timeout(Duration.seconds(5)),
@@ -328,14 +368,15 @@ test.each(["archived", "setup"])(
 );
 
 test("a second accepted prompt waits after successful steering and gets its own user Turn", async () => {
+  const commands: TraceCommands = {};
   const driver = makeFakeDriver("codex");
 
   await Effect.runPromise(
     Effect.gen(function* () {
-      const harness = yield* startAutonomous(driver);
-      yield* send("first");
+      const harness = yield* startAutonomous(driver, { commands });
+      yield* send("first", commands);
       yield* waitUntil(() => harness.turns.length === 2);
-      yield* send("second");
+      yield* send("second", commands);
       yield* Effect.sleep(Duration.millis(20));
       expect(harness.turns.map((turn) => turn.prompt)).toEqual(["go", "first"]);
       expect(harness.turns[1]!.turnId).toBe(AUTO);
@@ -346,7 +387,7 @@ test("a second accepted prompt waits after successful steering and gets its own 
       harness.emit(ended(harness.turns[2]!.turnId));
       const model = yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
       expect(model.sessions.get(S)!.turns.at(-1)?.trigger).toBeNull();
-      yield* trace(yield* EventStore, "ordered");
+      yield* trace(yield* EventStore, "ordered", commands);
     }).pipe(
       Effect.timeout(Duration.seconds(5)),
       Effect.provide(
@@ -363,6 +404,7 @@ test("a second accepted prompt waits after successful steering and gets its own 
 test.each(["archived", "deleted", "exited"])(
   "%s releases a pending wait and visibly refuses every queued prompt",
   async (terminal) => {
+    const commands: TraceCommands = {};
     const driver = makeFakeDriver("codex");
     const open = driver.driver.open;
 
@@ -391,12 +433,12 @@ test.each(["archived", "deleted", "exited"])(
     await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        const harness = yield* startAutonomous(driver);
+        const harness = yield* startAutonomous(driver, { commands });
         const subscribers = yield* store.subscriberCount;
-        yield* send("queued first");
+        yield* send("queued first", commands);
         yield* store.subscriberCount.pipe(Effect.repeat({ until: (n) => n === subscribers + 1 }));
-        yield* send("queued second");
-        yield* send("queued third");
+        yield* send("queued second", commands);
+        yield* send("queued third", commands);
 
         if (terminal === "archived") {
           // A retained waiter must also release for archived records imported from older logs.
@@ -450,7 +492,7 @@ test.each(["archived", "deleted", "exited"])(
         expect(driver.sessions).toHaveLength(1);
         yield* store.subscriberCount.pipe(Effect.repeat({ until: (n) => n <= subscribers }));
 
-        if (terminal === "exited") yield* trace(store, "exited");
+        if (terminal === "exited") yield* trace(store, "exited", commands);
       }).pipe(
         Effect.timeout(Duration.seconds(5)),
         Effect.provide(

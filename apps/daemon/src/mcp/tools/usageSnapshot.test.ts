@@ -123,7 +123,7 @@ const callWithSnapshot = (snapshot: QuotaSnapshot) =>
     )
   );
 
-test("reads per-account cached windows and X4F named-plan evidence without inventing Ultra windows", async () => {
+test("reads cached windows by account and hides the older Max five-hour window when Claude Ultra evidence is newer", async () => {
   const weekly = limit({});
   const fiveHour = limit({ kind: "five-hour", windowMinutes: 300, usedPercent: 72 });
 
@@ -132,7 +132,7 @@ test("reads per-account cached windows and X4F named-plan evidence without inven
       PlanEvidence.make({
         provider: "claude",
         account: ultraAccount,
-        plan: "ultra",
+        plan: "Ultra",
         observedAt: latest,
       }),
     ],
@@ -258,31 +258,6 @@ test.each(["Ultra", "ultra", "Claude Max 20x"])(
     expect(reading.noFiveHour).toMatchObject({ provider: "claude", observedAt: latest });
   }
 );
-
-test("cached Claude Ultra evidence suppresses older Max readings without waiting for CodexBar", async () => {
-  const result = await callWithSnapshot({
-    limits: [limit({ kind: "five-hour", windowMinutes: 300 }), limit({})],
-    plans: [
-      PlanEvidence.make({
-        provider: "claude",
-        account: ultraAccount,
-        plan: "Ultra",
-        observedAt: latest,
-      }),
-    ],
-  });
-
-  expect(result.structuredContent).toMatchObject({
-    accounts: [
-      {
-        provider: "claude",
-        account: ultraAccount,
-        plan: "ultra",
-        windows: [{ kind: "weekly" }],
-      },
-    ],
-  });
-});
 
 test("a reopened legacy CodexBar cache hides only Ultra's unscoped primary with no duration", async () => {
   let sourceRuns = 0;

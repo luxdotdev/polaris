@@ -69,20 +69,6 @@ describe("context usage", () => {
           windowTokens: 200_000,
         });
 
-        const store = yield* EventStore;
-        const upTo = (yield* store.model).sequence;
-
-        const read = (sessionId: SessionId | null) =>
-          store
-            .readEvents({ after: 0, upTo, sessionId })
-            .pipe(
-              Effect.map((all) =>
-                all.map((e) => e.event).filter(DomainEvent.guards.SessionContextUsed)
-              )
-            );
-
-        expect((yield* read(s)).length).toBe(2);
-
         harness.emit(
           HarnessEvent.ContextUsed({
             usedTokens: 20_000,
@@ -101,8 +87,28 @@ describe("context usage", () => {
           afterTokens: 20_000,
         });
         expect(compacted.sessions.get(s)!.session.contextUsage?.usedTokens).toBe(20_000);
-        // The Host stream leaves it out: only an open session shows it.
-        expect(yield* read(null)).toEqual([]);
+
+        const store = yield* EventStore;
+
+        const read = (sessionId: SessionId | null) =>
+          store
+            .readEvents({ after: 0, upTo: compacted.sequence, sessionId })
+            .pipe(Effect.map((envelopes) => envelopes.map(({ event }) => event)));
+
+        const sessionEvents = yield* read(s);
+        expect(
+          sessionEvents
+            .filter(DomainEvent.guards.SessionContextUsed)
+            .map(({ usage }) => usage.usedTokens)
+        ).toEqual([40_000, 90_000, 20_000]);
+        expect(sessionEvents.filter(DomainEvent.guards.SessionCompacted)).toHaveLength(1);
+
+        const hostEvents = yield* read(null);
+        expect(
+          hostEvents.filter(DomainEvent.guards.TurnStarted).map(({ turn }) => turn.id)
+        ).toEqual([working]);
+        expect(hostEvents.filter(DomainEvent.guards.SessionContextUsed)).toEqual([]);
+        expect(hostEvents.filter(DomainEvent.guards.SessionCompacted)).toEqual([]);
       })
     );
   });

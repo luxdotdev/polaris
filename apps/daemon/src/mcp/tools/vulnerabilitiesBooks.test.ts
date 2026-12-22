@@ -108,7 +108,7 @@ test("checkout reads the Workspace directory, a live and a removed Worktree, and
       const answers = {
         own: yield* login("vulnerabilities", {}),
         workspace: yield* login("vulnerabilities", { checkout: "workspace" }),
-        removed: yield* login("vulnerabilities", { checkout: "S-3" }),
+        removed: yield* login("vulnerabilities", { checkout: "S-3", status: "all" }),
         all: yield* login("vulnerabilities", { checkout: "all" }),
         unknown: yield* login("vulnerabilities", { checkout: "S-99" }),
         byId: yield* login("vulnerabilities", { id: "V-3" }),
@@ -129,6 +129,10 @@ test("checkout reads the Workspace directory, a live and a removed Worktree, and
         removed: ["Old audit flaw"],
         all: ["Root flaw", "Login flaw", "Old audit flaw"],
       });
+      expect(answers.removed.text).toStartWith("1 Vulnerabilities in the checkout read");
+      expect(answers.removed.text).not.toContain("Checkouts holding records");
+      expect(answers.removed.view).toMatchObject({ checkout: "S-3" });
+      expect(answers.removed.view).not.toHaveProperty("books");
       expect(answers.all.text).toContain("Checkouts holding records (3)");
       expect(answers.all.text).toContain("Worktree old/audit (S-3, removed)");
       expect(answers.all.text).toContain(" · in S-3");

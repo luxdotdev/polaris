@@ -1,6 +1,6 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import {
   DEFAULT_DEVELOPER_MODE,
   type DataSource,
@@ -77,7 +77,8 @@ export const withStoredTools = async (
     /** What running paired Sweeps keep from this session: the refusal, or null. */
     setHeld: (refusal: HeldRefusal | null) => void;
     sourceCalls: () => number;
-  }) => Promise<void>
+  }) => Promise<void>,
+  captureClock?: Clock.Clock
 ) => {
   const root = newTempDir("t2-traces-", { short: true });
 
@@ -105,7 +106,7 @@ export const withStoredTools = async (
               userExported: false,
             });
 
-          const sessions = sessionTraceTools(
+          const traceSessions = sessionTraceTools(
             store,
             { setup },
             { session: () => Effect.succeed(context) },
@@ -121,6 +122,19 @@ export const withStoredTools = async (
             CAPTURE_TEST_GRACE_MS,
             () => Effect.sync(() => held)
           );
+
+          const sessions =
+            captureClock === undefined
+              ? traceSessions
+              : ({
+                  ...traceSessions,
+                  capture: (context, options) =>
+                    Effect.provideService(
+                      traceSessions.capture(context, options),
+                      Clock.Clock,
+                      captureClock
+                    ),
+                } satisfies typeof traceSessions);
 
           const catalogs = bindings.map((binding) => {
             const commands = fakeCommands().commands;

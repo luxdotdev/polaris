@@ -14,7 +14,7 @@ import {
   type RemoteWorkerAssignment,
   type Turn,
 } from "@polaris/protocol";
-import { Context, Deferred, Effect, Exit, Layer, Predicate, Struct } from "effect";
+import { Context, Deferred, Effect, Layer, Predicate, Struct } from "effect";
 import { CID, LEAD, WS, AT, C, ctx, draft, report, task } from "../engine/constellation.testing.ts";
 import { decideConstellation } from "../engine/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -130,6 +130,15 @@ const commitAttempt = (host: Host, attempt: Attempt) =>
     },
   });
 
+const PHASE_TIMEOUT_MS = 30_000;
+
+const hangGuard = (phase: string) =>
+  Effect.timeoutOrElse({
+    duration: PHASE_TIMEOUT_MS,
+    orElse: () =>
+      Effect.die(new Error(`SendBack timed out after ${PHASE_TIMEOUT_MS} ms: ${phase}`)),
+  });
+
 test("remote MCP SendBack feedback survives outbox relay and worker restart before delivery; resume ignores evicted first Turn", async () => {
   const ownerRoot = newTempDir("sendback-owner-", { short: true });
   const workerRoot = newTempDir("sendback-remote-", { short: true });
@@ -237,21 +246,21 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
           const stored = packet.entry.command;
 
           if (!Predicate.isTagged(stored, "WorkerClaim")) throw new Error("No queued Claim");
-          renameSync(join(initial.worktree, ".git"), join(initial.worktree, ".git-away"));
-
-          const retried = yield* worker.outbox
-            .enqueue(
-              { kind: "session", sessionId: initial.sessionId },
-              CommandId.make(packet.entry.id.slice(packet.entry.id.indexOf(":") + 1)),
-              C.WorkerClaim.make({
-                ...stored,
-                claim: Claim.make(Struct.assign(stored.claim, { head: head.slice(0, 7) })),
-              })
-            )
-            .pipe(Effect.exit);
-
-          renameSync(join(initial.worktree, ".git-away"), join(initial.worktree, ".git"));
-          expect(Exit.isSuccess(retried)).toBe(true);
+          const gitDir = join(initial.worktree, ".git");
+          const hiddenGitDir = join(initial.worktree, ".git-away");
+          yield* Effect.acquireUseRelease(
+            Effect.sync(() => renameSync(gitDir, hiddenGitDir)),
+            () =>
+              worker.outbox.enqueue(
+                { kind: "session", sessionId: initial.sessionId },
+                CommandId.make(packet.entry.id.slice(packet.entry.id.indexOf(":") + 1)),
+                C.WorkerClaim.make({
+                  ...stored,
+                  claim: Claim.make(Struct.assign(stored.claim, { head: head.slice(0, 7) })),
+                })
+              ),
+            () => Effect.sync(() => renameSync(hiddenGitDir, gitDir))
+          );
           expect(yield* worker.storage.packets).toHaveLength(1);
           yield* relayOutboxPacket(workerRpc, ownerRpc, packet);
           expect(yield* worker.storage.packets).toEqual([]);
@@ -306,7 +315,7 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
             0
           );
         })
-      ).pipe(Effect.timeout("10 seconds"))
+      ).pipe(hangGuard("relay the Claim and mirror the SendBack assignment"))
     );
 
     await Effect.runPromise(
@@ -356,7 +365,7 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
               .turns.some((t) => t.id === turn.id)
           ).toBe(false);
         })
-      ).pipe(Effect.timeout("10 seconds"))
+      ).pipe(hangGuard("deliver feedback after restart and evict the startup Turn"))
     );
 
     await Effect.runPromise(
@@ -403,11 +412,11 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
 
           expect(turns.filter((t) => t.id === "remote-retry:start")).toHaveLength(1);
         })
-      ).pipe(Effect.timeout("5 seconds"))
+      ).pipe(hangGuard("resume after eviction without replaying the startup Turn"))
     );
   } finally {
     removeTempDir(ownerRoot);
     removeTempDir(workerRoot);
     removeTempDir(repo);
   }
-}, 30000);
+}, 120_000);

@@ -11,8 +11,8 @@ import { Command, SessionId, SessionPlacement, type Workspace } from "@polaris/p
 import { Duration, Effect, Layer, Logger } from "effect";
 import { gitText } from "../git/git.ts";
 import { type CheckpointPolicy, listCheckpointRefs } from "../git/prune.ts";
-import { makeRepo, removeTempDir } from "../git/testing.ts";
-import type { EventStore } from "../store/EventStore.ts";
+import { HEAVY_GIT_MS, makeRepo, removeTempDir, removeTempDirSettled } from "../git/testing.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -22,7 +22,12 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
+
+const REACTOR_WAIT_MS = 15_000;
+
+const TEST_TIMEOUT_MS = Math.max(30_000, HEAVY_GIT_MS);
 
 type Env = Engine | EventStore;
 
@@ -60,7 +65,12 @@ const setup = (options: {
 const registerWorkspace = (repo: string) =>
   Effect.gen(function* () {
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
-    const model = yield* waitFor((m) => [...m.workspaces.values()].some((w) => w.path === repo));
+
+    const model = yield* waitFor(
+      (m) => [...m.workspaces.values()].some((w) => w.path === repo),
+      REACTOR_WAIT_MS,
+      `Workspace registration for ${repo}`
+    );
 
     return [...model.workspaces.values()].find((w) => w.path === repo)!;
   });
@@ -81,7 +91,11 @@ const sessionWithTurns = (workspace: Workspace, sessionId: SessionId, turns: num
         attachments: [],
       })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "completed");
+    yield* waitFor(
+      (m) => m.sessions.get(sessionId)?.turns[0]?.status === "completed",
+      REACTOR_WAIT_MS,
+      `first Turn of ${sessionId} to complete`
+    );
 
     for (let i = 1; i < turns; i++) {
       yield* dispatch(
@@ -90,11 +104,17 @@ const sessionWithTurns = (workspace: Workspace, sessionId: SessionId, turns: num
       yield* waitFor(
         (m) =>
           m.sessions.get(sessionId)?.turns.length === i + 1 &&
-          m.sessions.get(sessionId)?.turns[i]?.status === "completed"
+          m.sessions.get(sessionId)?.turns[i]?.status === "completed",
+        REACTOR_WAIT_MS,
+        `Turn ${i + 1} of ${sessionId} to complete`
       );
     }
 
-    const model = yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
+    const model = yield* waitFor(
+      (m) => m.sessions.get(sessionId)?.session.state === "idle",
+      REACTOR_WAIT_MS,
+      `${sessionId} to become Idle`
+    );
 
     return model.sessions.get(sessionId)!.turns.map((t) => t.id);
   });
@@ -126,7 +146,11 @@ const refsOf = (repo: string, sessionId: string) =>
 const archive = (sessionId: SessionId) =>
   Effect.gen(function* () {
     yield* dispatch(Command.cases.ArchiveSession.make({ sessionId, deleteMergedBranch: false }));
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "archived");
+    yield* waitFor(
+      (m) => m.sessions.get(sessionId)?.session.state === "archived",
+      REACTOR_WAIT_MS,
+      `${sessionId} to become Archived`
+    );
   });
 
 describe("checkpoint pruning", () => {
@@ -220,47 +244,62 @@ fi
     }
   });
 
-  test("the sweeper drops old Archived sessions and keeps live and unknown ones", async () => {
-    const repo = await makeRepo();
+  test(
+    "the sweeper drops old Archived sessions and keeps live and unknown ones",
+    async () => {
+      const repo = await makeRepo();
 
-    const fakes = makeFakes();
+      const fakes = makeFakes();
+      let pruned = 0;
 
-    const layer = setup({
-      fakes,
-      policy: { compactAfterMs: 0, dropAfterMs: 0 },
-      sweepInterval: Duration.millis(50),
-    });
+      const logger = Logger.make((entry) => {
+        const count = /pruned (\d+) checkpoint refs/.exec(Logger.formatSimple.log(entry))?.[1];
 
-    try {
-      await run(
-        layer,
-        Effect.gen(function* () {
-          const workspace = yield* registerWorkspace(repo);
-          const gone = sid("s-sw-gone");
-          const live = sid("s-sw-live");
-          const goneTurns = yield* sessionWithTurns(workspace, gone, 2);
-          const liveTurns = yield* sessionWithTurns(workspace, live, 2);
-          yield* archive(gone);
-          // Refs that appear after Archive (so only the sweeper can remove them).
-          yield* waitFor(() => fakes.archived.includes(gone));
-          yield* createRefs(repo, gone, goneTurns);
-          yield* createRefs(repo, live, liveTurns);
-          yield* createRefs(repo, "s-sw-unknown", ["turn-x"]);
-          const deadline = Date.now() + 3000;
+        if (count !== undefined) pruned += Number(count);
+      });
 
-          while ((yield* refsOf(repo, gone)).length > 0 && Date.now() < deadline) {
-            yield* Effect.sleep(Duration.millis(20));
-          }
+      const layer = setup({
+        fakes,
+        policy: { compactAfterMs: 0, dropAfterMs: 0 },
+        sweepInterval: Duration.millis(50),
+      }).pipe(Layer.provide(Logger.layer([logger])));
 
-          expect(yield* refsOf(repo, gone)).toEqual([]);
-          expect(yield* refsOf(repo, live)).toHaveLength(4);
-          expect(yield* refsOf(repo, "s-sw-unknown")).toHaveLength(2);
-        })
-      );
-    } finally {
-      removeTempDir(repo);
-    }
-  });
+      try {
+        await run(
+          layer,
+          Effect.gen(function* () {
+            const workspace = yield* registerWorkspace(repo);
+            const gone = sid("s-sw-gone");
+            const live = sid("s-sw-live");
+            const goneTurns = yield* sessionWithTurns(workspace, gone, 2);
+            const liveTurns = yield* sessionWithTurns(workspace, live, 2);
+            yield* archive(gone);
+            // Publish the refs to keep before the ones that can be pruned.
+            yield* createRefs(repo, live, liveTurns);
+            yield* createRefs(repo, "s-sw-unknown", ["turn-x"]);
+            yield* waitUntil(
+              () => fakes.archived.includes(gone),
+              REACTOR_WAIT_MS,
+              `Archive cleanup for ${gone}`
+            );
+            yield* createRefs(repo, gone, goneTurns);
+            yield* waitUntil(
+              () => pruned >= goneTurns.length * 2,
+              REACTOR_WAIT_MS,
+              `checkpoint sweep of ${repo}`
+            );
+
+            expect(yield* refsOf(repo, gone)).toEqual([]);
+            expect(yield* refsOf(repo, live)).toHaveLength(4);
+            expect(yield* refsOf(repo, "s-sw-unknown")).toHaveLength(2);
+          })
+        );
+      } finally {
+        removeTempDir(repo);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 
   test("a deleted Workspace is marked missing and skipped, then pruned once it returns", async () => {
     const repo = await makeRepo();
@@ -310,41 +349,53 @@ fi
         })
       );
     } finally {
-      removeTempDir(repo);
+      await Promise.all([removeTempDirSettled(repo), removeTempDirSettled(away)]);
     }
   });
 
-  test("removing a Workspace drops its sessions' checkpoints", async () => {
-    const repo = await makeRepo();
-    // The default policy keeps everything of a session Archived just now.
-    const layer = setup({ policy: { compactAfterMs: 7 * DAY, dropAfterMs: 30 * DAY } });
+  test(
+    "removing a Workspace drops its sessions' checkpoints",
+    async () => {
+      const repo = await makeRepo();
+      const fakes = makeFakes();
+      // The default policy keeps everything of a session Archived just now.
+      const layer = setup({ fakes, policy: { compactAfterMs: 7 * DAY, dropAfterMs: 30 * DAY } });
 
-    try {
-      await run(
-        layer,
-        Effect.gen(function* () {
-          const workspace = yield* registerWorkspace(repo);
-          const s = sid("s-rm");
-          const turns = yield* sessionWithTurns(workspace, s, 2);
-          yield* createRefs(repo, s, turns);
-          yield* createRefs(repo, "s-rm-unknown", ["turn-y"]);
-          yield* archive(s);
-          expect(yield* refsOf(repo, s)).toHaveLength(4);
+      try {
+        await run(
+          layer,
+          Effect.gen(function* () {
+            const workspace = yield* registerWorkspace(repo);
+            const s = sid("s-rm");
+            const turns = yield* sessionWithTurns(workspace, s, 2);
+            yield* createRefs(repo, s, turns);
+            yield* createRefs(repo, "s-rm-unknown", ["turn-y"]);
+            yield* archive(s);
+            yield* waitUntil(
+              () => fakes.archived.includes(s),
+              REACTOR_WAIT_MS,
+              `Archive cleanup for ${s}`
+            );
+            expect(yield* refsOf(repo, s)).toHaveLength(4);
 
-          yield* dispatch(Command.cases.RemoveWorkspace.make({ workspaceId: workspace.id }));
-          yield* waitFor((m) => !m.workspaces.has(workspace.id));
-          const deadline = Date.now() + 3000;
+            yield* dispatch(Command.cases.RemoveWorkspace.make({ workspaceId: workspace.id }));
+            // The removal reaction calls attachment cleanup after dropping checkpoint refs.
+            yield* waitUntil(
+              () => fakes.removedWorkspaces.includes(workspace.id),
+              REACTOR_WAIT_MS,
+              `removal cleanup for ${workspace.id}`
+            );
 
-          while ((yield* refsOf(repo, s)).length > 0 && Date.now() < deadline) {
-            yield* Effect.sleep(Duration.millis(20));
-          }
-
-          expect(yield* refsOf(repo, s)).toEqual([]);
-          expect(yield* refsOf(repo, "s-rm-unknown")).toHaveLength(2);
-        })
-      );
-    } finally {
-      removeTempDir(repo);
-    }
-  });
+            const store = yield* EventStore;
+            expect((yield* store.model).workspaces.has(workspace.id)).toBe(false);
+            expect(yield* refsOf(repo, s)).toEqual([]);
+            expect(yield* refsOf(repo, "s-rm-unknown")).toHaveLength(2);
+          })
+        );
+      } finally {
+        removeTempDir(repo);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 });

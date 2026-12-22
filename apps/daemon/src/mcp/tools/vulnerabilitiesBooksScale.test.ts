@@ -4,7 +4,7 @@
  */
 import { expect, test } from "bun:test";
 import { DomainEvent, SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import {
   FINDER,
@@ -37,12 +37,10 @@ const manyBooks = Effect.gen(function* () {
   }
 });
 
-/**
- * The service with `seenIn` counting how often a call reaches for the placements, to bound the work one call does.
- */
+/** Count placement entries visited, including traversals of a cached placement array. */
 const everyBook = Effect.gen(function* () {
   const service = yield* Vulnerabilities;
-  const reads = { placements: 0, total: 0 };
+  const reads = { visits: 0, total: 0, calls: 0 };
 
   const wrapped: typeof service = {
     ...service,
@@ -50,18 +48,21 @@ const everyBook = Effect.gen(function* () {
       Effect.gen(function* () {
         const seen = yield* service.seenIn(sessionId, workspaceId, checkout);
 
-        reads.total = seen.placements.length;
+        reads.calls++;
+        reads.total += seen.placements.length;
 
-        return {
-          book: seen.book,
-          books: seen.books,
-          sweepHomes: seen.sweepHomes,
-          get placements() {
-            reads.placements += 1;
+        const placements = [...seen.placements];
 
-            return seen.placements;
-          },
-        };
+        for (const [index, placement] of placements.entries())
+          Object.defineProperty(placements, index, {
+            get: () => {
+              reads.visits++;
+
+              return placement;
+            },
+          });
+
+        return { ...seen, placements };
       }).pipe(Effect.orDie),
   };
 
@@ -103,24 +104,11 @@ test("one read across every book reads each placement a bounded number of times"
       yield* manyBooks;
       const { as, reads } = yield* everyBook;
 
-      yield* as(FINDER)("vulnerabilities", { checkout: "all", limit: 100 });
+      const answer = yield* as(FINDER)("vulnerabilities", { checkout: "all", limit: 100 });
 
-      expect(reads.total).toBe(BOOKS);
-      expect(reads.placements).toBeLessThanOrEqual(4);
-    })
-  ));
-
-test("a single checkout's read lists its own records only, in the singular, with no book list", () =>
-  run(
-    Effect.gen(function* () {
-      yield* manyBooks;
-      const { as } = yield* everyBook;
-      const answer = yield* as(FINDER)("vulnerabilities", { checkout: "S-2", status: "all" });
-
-      expect(answer.text).toStartWith("1 Vulnerabilities in the checkout read");
-      expect(answer.text).not.toContain("Checkouts holding records");
-      expect(answer.view).toMatchObject({ checkout: "S-2" });
-      expect(answer.view).not.toHaveProperty("books");
+      expect(answer.error).toBe(false);
+      expect(answer.view).toMatchObject({ checkout: "all", booksTotal: BOOKS, total: BOOKS });
+      expect(reads).toEqual({ calls: 1, total: BOOKS, visits: BOOKS });
     })
   ));
 
@@ -140,7 +128,15 @@ test("a book's label past the view's bounds is clipped, not refused", () =>
       });
 
       expect(answer.error).toBe(false);
-      expect(answer.view).toMatchObject({ books: [{ handle: "S-1" }] });
+
+      const { books } = Schema.decodeUnknownSync(
+        Schema.Struct({
+          books: Schema.Tuple([Schema.Struct({ handle: Schema.String, label: Schema.String })]),
+        })
+      )(answer.view);
+
+      expect(books[0].handle).toBe("S-1");
+      expect(books[0].label).toMatch(/^Worktree b\/x{1,2004}…$/u);
     })
   ));
 

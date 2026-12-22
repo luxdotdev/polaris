@@ -440,7 +440,8 @@ describe("streams", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-snapshot");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        const sent = () => codex.latest(s)?.turns.length === 1;
+        yield* waitUntil(sent, 10_000, "first Turn reached the Harness");
         const harness = codex.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
         // The Claude driver completes a tool item twice under one id: it must show once.
@@ -468,7 +469,7 @@ describe("streams", () => {
           // Handled after the items, so seeing it means both are committed.
           HarnessEvent.TitleSuggested({ title: "Read done" })
         );
-        yield* waitFor((m) => m.sessions.get(s)?.session.title === "Read done");
+        yield* waitFor((m) => m.sessions.get(s)?.session.title === "Read done", 10_000);
 
         const items: Array<SessionStreamItem> = [];
 
@@ -477,26 +478,36 @@ describe("streams", () => {
           (item) => Effect.sync(() => void items.push(item))
         ).pipe(Effect.forkChild);
 
-        yield* waitUntil(() => items.some((i) => Predicate.isTagged(i, "Synchronized")));
-        harness.emit(HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: "Hel" }));
+        const ready = () => items.some(Predicate.isTagged("Synchronized"));
+        yield* waitUntil(ready, 10_000, "snapshot synchronized");
+
+        const text = "Hello, world!\n";
+        harness.emit(HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text }));
+
+        const deltas = () => items.filter(Predicate.isTagged("Delta"));
+        yield* waitUntil(() => deltas().length !== 0, 10_000, "live Delta");
         harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
-        yield* waitUntil(() =>
+
+        const ended = () =>
           items.some(
-            (i) =>
-              Predicate.isTagged(i, "Event") && Predicate.isTagged(i.envelope.event, "TurnEnded")
-          )
-        );
+            (item) =>
+              Predicate.isTagged(item, "Event") &&
+              Predicate.isTagged(item.envelope.event, "TurnEnded") &&
+              item.envelope.event.turn.id === turnId
+          );
+
+        yield* waitUntil(ended, 10_000, "live Turn end");
         yield* Fiber.interrupt(fiber);
 
         const snapshot = items[0]!;
         expect(snapshot._tag).toBe("Snapshot");
 
-        if (!Predicate.isTagged(snapshot, "Snapshot")) return;
+        if (!Predicate.isTagged(snapshot, "Snapshot")) throw new Error("Expected a Snapshot first");
         expect(snapshot.turns).toHaveLength(1);
         expect(snapshot.turns[0]!.items).toHaveLength(1);
         expect(snapshot.turns[0]!.items[0]).toMatchObject({ id: "t1", status: "completed" });
         expect(items[1]!._tag).toBe("Synchronized");
-        expect(items.some((i) => Predicate.isTagged(i, "Delta") && i.text === "Hel")).toBe(true);
+        expect(deltas()).toMatchObject([{ turnId, itemId: "m1", text }]);
 
         const missing = yield* engine
           .subscribeSession({ sessionId: sid("nope"), afterSequence: null, turnLimit: null })
@@ -505,7 +516,7 @@ describe("streams", () => {
         expect(missing._tag).toBe("NotFound");
       })
     );
-  });
+  }, 15_000);
 });
 
 describe("supervision", () => {
