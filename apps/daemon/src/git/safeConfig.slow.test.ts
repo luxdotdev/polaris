@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, posix, win32 } from "node:path";
 import { Effect } from "effect";
 import { makeFakeBlobChannel } from "../files/testing.ts";
@@ -33,10 +41,10 @@ const dir = (made: string) => {
 /** Git for Windows runs these through sh, which reads a backslash as an escape. */
 const shellPath = (path: string) => path.replaceAll("\\", "/");
 
-/** A script that leaves `<name>.ran` in `markers` and passes its stdin through. */
-const script = (markers: string, name: string) => {
+/** A script that leaves `<name>.ran` in `markers` and normally passes its stdin through. */
+const script = (markers: string, name: string, body = "cat") => {
   const path = join(markers, name);
-  write(markers, name, `#!/bin/sh\ntouch "${shellPath(markers)}/${name}.ran"\ncat\n`);
+  write(markers, name, `#!/bin/sh\ntouch "${shellPath(markers)}/${name}.ran"\n${body}\n`);
   chmodSync(path, 0o755);
 
   return shellPath(path);
@@ -271,8 +279,11 @@ const withSubmodule = async () => {
   }
 
   await gitText(sub, ["config", "filter.inner.clean", script(markers, "clean")]);
-  await gitText(sub, ["config", "core.fsmonitor", script(markers, "fsmonitor")]);
+  // An unavailable monitor makes Git fall back to checking the worktree itself.
+  await gitText(sub, ["config", "core.fsmonitor", script(markers, "fsmonitor", "exit 1")]);
+  // Dirty stat with unchanged size: force a content check regardless of filesystem clock precision.
   write(sub, "s.txt", "t\n");
+  utimesSync(join(sub, "s.txt"), 946684800, 946684800);
 
   return { root, markers };
 };
@@ -295,12 +306,9 @@ describe("automatic git never goes into a submodule", () => {
       ".gitmodules\na.txt\nsub"
     );
 
-    // The control: git as the Host has it runs the submodule's commands. Git for Windows
-    // trusts the submodule's index stat there and skips the filter, but still runs the fsmonitor.
+    // The unprotected control runs both commands: the fsmonitor and the dirty file's filter.
     await runGitRaw(root, ["status", "--porcelain"], { config: "host" });
-    expect(ran(markers)).toEqual(
-      process.platform === "win32" ? ["fsmonitor"] : ["clean", "fsmonitor"]
-    );
+    expect(ran(markers)).toEqual(["clean", "fsmonitor"]);
   }, 30_000);
 
   test("a submodule moved to another commit still shows as changed", async () => {

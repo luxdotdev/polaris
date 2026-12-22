@@ -73,6 +73,32 @@ const watch = async (
 const PASSES = `import { test } from "bun:test";\ntest("adds", () => {});\n`;
 
 describe("the test watchdog", () => {
+  test("the CI default isolates two files even when they run on the same worker", async () => {
+    const dir = suite({
+      "a.test.ts": `import { test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("leak global and environment", () => {
+  Reflect.set(globalThis, "polarisFixtureLeak", true);
+  process.env.POLARIS_FIXTURE_LEAK = "yes";
+  writeFileSync("leaked", String(process.pid));
+});`,
+      "b.test.ts": `import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+test("starts clean after the leak", () => {
+  expect(readFileSync("leaked", "utf8")).toBe(String(process.pid));
+  expect(Reflect.has(globalThis, "polarisFixtureLeak")).toBe(false);
+  expect(process.env.POLARIS_FIXTURE_LEAK).toBeUndefined();
+});`,
+    });
+
+    const { code, output } = await watch(dir, 30, true, ["./a.test.ts", "./b.test.ts"], "", {
+      CI: "true",
+    });
+
+    expect(output).toContain("(pass) starts clean after the leak");
+    expect(code).toBe(0);
+  });
+
   test.each([
     ["locally", false],
     ["under GitHub Actions", true],
@@ -117,6 +143,37 @@ describe("the test watchdog", () => {
     20_000
   );
 
+  test.skipIf(process.platform === "win32")(
+    "the runner returns without killing a detached child that still holds its output pipes",
+    async () => {
+      const dir = suite({
+        "detaches.test.ts": `import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+test("detaches a child", () => {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 12_000)"], {
+    detached: true,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  child.unref();
+  writeFileSync("child.pid", String(child.pid));
+});`,
+      });
+
+      const { code, output } = await watch(dir, 2);
+      const pid = Number(readFileSync(join(dir, "child.pid"), "utf8"));
+
+      try {
+        expect(code).toBe(0);
+        expect(output).toContain("(pass) detaches a child");
+        expect(alive(pid)).toBe(true);
+      } finally {
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+      }
+    },
+    20_000
+  );
+
   test.each([
     ["passing", PASSES, 0],
     [
@@ -134,6 +191,15 @@ describe("the test watchdog", () => {
     },
     20_000
   );
+
+  test("uses the common timeout by default and permits an explicit timeout", async () => {
+    const dir = suite({
+      "a.test.ts": `import { test } from "bun:test";\ntest("finishes", () => Bun.sleep(5200));\n`,
+    });
+
+    expect((await watch(dir, 30)).code).toBe(0);
+    expect((await watch(dir, 30, false, ["--timeout=20"])).code).toBe(1);
+  }, 30_000);
 
   /** Each file waits for the other's flag, so the run passes only when both run at once. */
   const rendezvous = (mine: string, theirs: string) =>
@@ -235,19 +301,31 @@ describe("the test watchdog", () => {
     expect(readFileSync(summary, "utf8")).toMatch(/\| `[^`]*over\.test\.ts` \| 2\.\d s \|/);
   }, 20_000);
 
-  test("a package without the preload in its bunfig still gets a temp POLARIS_HOME, not the caller's", async () => {
+  test("a package without a bunfig gets isolated homes, including Bun subprocesses with implicit env", async () => {
     const dir = suite({
-      "home.test.ts": `import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("home", () => writeFileSync("home.txt", process.env.POLARIS_HOME ?? ""));\n`,
+      "home.test.ts": `import { test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("home", () => {
+  writeFileSync("home.txt", process.env.POLARIS_HOME ?? "");
+  const child = Bun.spawnSync([process.execPath, "-e", "console.log(process.env.HOME)"]);
+  if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+  writeFileSync("child-home.txt", child.stdout.toString().trim());
+});`,
     });
 
     const callerHome = join(dir, "real-home");
 
-    const { code } = await watch(dir, 30, false, [], "1", { POLARIS_HOME: callerHome });
+    const { code } = await watch(dir, 30, false, [], "1", {
+      HOME: callerHome,
+      POLARIS_HOME: callerHome,
+    });
+
     const home = readFileSync(join(dir, "home.txt"), "utf8");
+    const childHome = readFileSync(join(dir, "child-home.txt"), "utf8");
 
     expect(code).toBe(0);
-    expect(home).not.toBe(callerHome);
     expect(home).toMatch(/polaris-test-run-[^/\\]+[/\\]polaris-home$/);
+    expect(childHome).toMatch(/polaris-test-env-[^/\\]+$/);
   }, 20_000);
 
   const tearSuite = (files: Record<string, string>) => {

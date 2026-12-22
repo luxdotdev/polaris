@@ -11,7 +11,7 @@
  *
  * Every run preloads `tmpdir.ts`: a temp root and POLARIS_HOME, never the caller's `~/.polaris`.
  *
- * Local runs are parallel by default (`parallel.ts`); `POLARIS_TEST_PARALLEL=N` overrides, 1 is serial.
+ * Every file is isolated (`parallel.ts`); `POLARIS_TEST_PARALLEL=1` keeps isolation in serial runs.
  *
  * `--tier=fast|slow|all` (default all) picks the test files by tier (`tier.ts`). Runs that include
  * the fast tier end by listing the fast files over their 2 s budget (`budget.ts`). Runs that
@@ -19,10 +19,13 @@
  *
  * Tests in `quarantine.json` are skipped, and named; `--quarantined` runs only them (`quarantine.ts`).
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { reportBudget, timingsFor } from "./budget.ts";
+import { pinTestEnvironment } from "./environment.ts";
 import { PROGRESS_MARKER } from "./marker.ts";
 import { parallelFlags } from "./parallel.ts";
 import { killProcessTree } from "./process.ts";
@@ -43,7 +46,7 @@ interface Progress {
   readonly current: string | null;
   /** Each file's last result. */
   readonly lastTest: ReadonlyMap<string, string>;
-  /** Files started and not ended, from the markers; serial runs have none. */
+  /** Files started and not ended, from the markers. */
   readonly running: ReadonlySet<string>;
   /** The files that ended last, the latest last. */
   readonly ended: ReadonlyArray<string>;
@@ -105,13 +108,15 @@ const describeFile = (progress: Progress, file: string) => {
   return last ? `${file}\n  last result: ${last}` : file;
 };
 
-const stallReport = (progress: Progress, seconds: number, isolated: boolean): string => {
+const stallReport = (progress: Progress, seconds: number): string => {
   const head = `bun test stalled: no output for ${seconds}s, in`;
-  const files = isolated ? [...progress.running] : [progress.current].filter((f) => f !== null);
+  const files = [...progress.running];
   const [only] = files;
 
-  if (!only && isolated && progress.ended.length > 0)
+  if (!only && progress.ended.length > 0)
     return `${head} no running test file, after: ${progress.ended.join(", ")}`;
+
+  if (!only && progress.current) return `${head} ${describeFile(progress, progress.current)}`;
 
   if (!only) {
     const where = progress.started
@@ -137,7 +142,9 @@ const hidden = (line: string) =>
   line.startsWith(PROGRESS_MARKER) ||
   (quiet && (line.startsWith("(pass) ") || FILE_HEADER.test(line)));
 
-const ISOLATING = /^--(?:parallel|isolate)(?:=|$)/;
+const TIMEOUT = /^--timeout(?:=|$)/;
+
+const DEFAULT_TIMEOUT = "--timeout=15000";
 
 const NO_TESTS_OK = "--pass-with-no-tests";
 
@@ -169,15 +176,39 @@ const tearJobs = (
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
 };
 
+// Flush the reporter on normal exit, but a live grandchild may still hold either pipe.
+const CHILD_OUTPUT_DRAIN_MS = 500;
+
+const waitForTestExit = (child: ChildProcess, onExit: () => void) =>
+  new Promise<number>((resolve, reject) => {
+    let drain: ReturnType<typeof setTimeout> | undefined;
+
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      onExit();
+      drain = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        resolve(code ?? 1);
+      }, CHILD_OUTPUT_DRAIN_MS);
+    });
+    child.once("close", (code) => {
+      clearTimeout(drain);
+      resolve(code ?? 1);
+    });
+  });
+
 const runBunTest = async (
   args: ReadonlyArray<string>,
   quarantineMode: "skip" | "only" | undefined,
   stallSeconds: number
-): Promise<{ readonly code: number; readonly stalled: boolean }> => {
-  const isolated = args.some((arg) => ISOLATING.test(arg));
+): Promise<{ readonly code: number; readonly stopped: boolean }> => {
   const env = { ...process.env };
 
   for (const name of AGENT_ENV) delete env[name];
+
+  // Bun propagates --no-orphans via this variable; tests must own their child lifetimes.
+  delete env.BUN_FEATURE_FLAG_NO_ORPHANS;
 
   if (quarantineMode) env.POLARIS_TEST_QUARANTINE = quarantineMode;
 
@@ -185,25 +216,32 @@ const runBunTest = async (
   const preload = [
     "--preload",
     join(import.meta.dir, "tmpdir.ts"),
-    ...(isolated ? ["--preload", join(import.meta.dir, "progress.ts")] : []),
+    "--preload",
+    join(import.meta.dir, "progress.ts"),
     ...(quarantineMode ? ["--preload", join(import.meta.dir, "quarantinePreload.ts")] : []),
   ];
 
-  const child = spawn("bun", ["test", ...preload, ...args], {
+  const timeout = args.some((arg) => TIMEOUT.test(arg)) ? [] : [DEFAULT_TIMEOUT];
+  const home = mkdtempSync(join(tmpdir(), "polaris-test-env-"));
+
+  // Bun.spawn without an explicit env inherits the startup environment, not the preload’s changes.
+  pinTestEnvironment(env, home, join(home, ".polaris"));
+
+  const child = spawn(process.execPath, ["test", ...preload, ...timeout, ...args], {
     env,
     detached: process.platform !== "win32",
     stdio: ["inherit", "pipe", "pipe"],
   });
 
-  const onSigInt = () => {
-    killProcessTree(child, "SIGINT");
-    process.exit(130);
+  let interrupted: number | undefined;
+
+  const interrupt = (code: number) => {
+    interrupted ??= code;
+    killProcessTree(child, "SIGKILL");
   };
 
-  const onSigTerm = () => {
-    killProcessTree(child, "SIGTERM");
-    process.exit(143);
-  };
+  const onSigInt = () => interrupt(130);
+  const onSigTerm = () => interrupt(143);
 
   process.on("SIGINT", onSigInt);
   process.on("SIGTERM", onSigTerm);
@@ -214,9 +252,12 @@ const runBunTest = async (
 
   const arm = () => {
     clearTimeout(timer);
+
+    if (child.exitCode !== null || child.signalCode !== null) return;
+
     timer = setTimeout(() => {
       stalled = true;
-      console.error(`\n${stallReport(progress, stallSeconds, isolated)}`);
+      console.error(`\n${stallReport(progress, stallSeconds)}`);
       killProcessTree(child, "SIGKILL");
     }, stallSeconds * 1000);
   };
@@ -234,13 +275,15 @@ const runBunTest = async (
   arm();
 
   try {
-    const code = await new Promise<number>((resolve) =>
-      child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0)))
-    );
+    const code = await waitForTestExit(child, () => clearTimeout(timer));
 
-    return { code: stalled ? 1 : code, stalled };
+    return {
+      code: interrupted ?? (stalled ? 1 : code),
+      stopped: stalled || interrupted !== undefined,
+    };
   } finally {
     clearTimeout(timer);
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
   }
@@ -284,7 +327,8 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
   }
 
   const tiered = tieredArgs(quarantine.args, tearFiles.length > 0);
-  const args = [...parallelFlags(tiered.args, process.env), ...tiered.args];
+  const scheduling = parallelFlags(tiered.args, process.env);
+  const args = [...scheduling, ...tiered.args];
   const stallSeconds = Number(process.env.POLARIS_TEST_STALL_S ?? 300);
 
   let bunCode = 0;
@@ -293,9 +337,9 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
     const bunResult = await runBunTest(args, quarantine.mode, stallSeconds);
     const timings = tiered.timings?.read() ?? null;
 
-    if (!bunResult.stalled) reportBudget(timings, process.cwd(), process.env);
+    if (bunResult.stopped) return bunResult.code;
 
-    if (bunResult.stalled) return 1;
+    reportBudget(timings, process.cwd(), process.env);
     bunCode = bunResult.code;
   } else {
     tiered.timings?.read();
@@ -307,7 +351,8 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
     cwd: process.cwd(),
     files: tearFiles,
     env: process.env,
-    jobs: tearJobs(args, process.env),
+    // Adding Bun's serial isolation must not change Tear's independent default worker count.
+    jobs: tearJobs(scheduling[0] === "--parallel=1" ? tiered.args : args, process.env),
     stallSeconds,
   });
 
