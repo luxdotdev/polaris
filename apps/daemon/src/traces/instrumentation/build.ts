@@ -54,10 +54,10 @@ export const buildInstrumentationAssets = async (): Promise<InstrumentationAsset
   return assets;
 };
 
-export const instrumentationPlugin = async (): Promise<
-  BunPlugin & { assertEmbedded: () => void }
-> => {
-  const assets = await buildInstrumentationAssets();
+export const instrumentationPlugin = async (
+  prepared?: InstrumentationAssets
+): Promise<BunPlugin & { assertEmbedded: () => void }> => {
+  const assets = prepared ?? (await buildInstrumentationAssets());
 
   let embedded = false;
 

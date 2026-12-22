@@ -11,6 +11,9 @@ import { DataSources, DataQueries, DataRpcsLive } from "./index.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 
 const sessionId = SessionId.make("stream-session");
+// Twenty legal chunks whose combined size exceeds the 16 MiB transport frame limit.
+
+const cellText = "x".repeat(1700);
 
 const unavailable = () => Effect.fail(new Unsupported({ capability: "data" }));
 
@@ -49,10 +52,7 @@ test("F4/F6: 10k rows cross the real stream; cancellation closes the executor sc
 
               const chunks = Array.from({ length: 20 }, (_, chunk) =>
                 QueryDataStreamItem.cases.Rows.make({
-                  rows: Array.from({ length: 500 }, (_, row) => [
-                    chunk * 500 + row,
-                    "x".repeat(2000),
-                  ]),
+                  rows: Array.from({ length: 500 }, (_, row) => [chunk * 500 + row, cellText]),
                 })
               );
 
@@ -132,9 +132,8 @@ test("F4/F6: 10k rows cross the real stream; cancellation closes the executor sc
           QueryDataStreamItem.guards.Rows(chunk) ? chunk.rows : []
         );
 
-        expect(rows).toHaveLength(10000);
-        expect(rows[9999]?.[0]).toBe(9999);
-        expect(rows[9999]?.[1]).toBe("x".repeat(2000));
+        expect(rows.map((row) => row[0])).toEqual(Array.from({ length: 10000 }, (_, id) => id));
+        expect(rows[9999]?.[1]).toBe(cellText);
         expect(chunks.at(-1)).toEqual(
           QueryDataStreamItem.cases.End.make({
             returned: 10000,
@@ -147,7 +146,7 @@ test("F4/F6: 10k rows cross the real stream; cancellation closes the executor sc
           Stream.take(1),
           Stream.runDrain
         );
-        yield* Deferred.await(cancelled).pipe(Effect.timeout("2 seconds"));
+        yield* Deferred.await(cancelled);
       })
     )
   ));

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import {
   postTraces,
@@ -103,7 +105,6 @@ test("pressure keeps error Spans, removes ordinary Spans first and marks partial
 test("age retention keeps explicitly linked traces, and never mixes checkouts or prefixes", () =>
   withTraceFixture(
     async (f) => {
-      await Effect.runPromise(f.store.list(f.root));
       expect((await postTraces(f.endpoint!)).status).toBe(200);
       await Effect.runPromise(f.store.link(f.root, TRACE_ID));
       const other = "1234567890abcdef0000000000000001";
@@ -116,12 +117,14 @@ test("age retention keeps explicitly linked traces, and never mixes checkouts or
       expect(
         (await Effect.runPromise(Effect.flip(f.store.get("another-checkout", TRACE_ID)))).code
       ).toBe("E-TRACE-NOT-FOUND");
-      await until(async () => (await Effect.runPromise(f.store.list(f.root))).traces.length === 1);
+      // Both spans are stored before aging them; the read must prune only the unlinked one.
+      using db = new Database(join(f.root, "traces.sqlite"));
+      expect(db.query("UPDATE spans SET age=0 WHERE checkout=?").run(f.root).changes).toBe(2);
       const result = await Effect.runPromise(f.store.list(f.root));
       expect(result.traces.map((trace) => trace.id)).toEqual([TRACE_ID]);
       expect(result.traces[0]?.linked).toBe(true);
     },
-    { maxAgeMs: 1000 }
+    { maxAgeMs: 86400_000 }
   ));
 
 test("worker starts on demand, flushes before quiet exit, and reopens persisted records", () =>
