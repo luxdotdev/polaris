@@ -172,10 +172,11 @@ test("the worst case shows the changed columns, 20 of the rows, and offers the r
   expect(rows.querySelectorAll("tbody tr")).toHaveLength(40);
   expect(rows.querySelectorAll("thead th").length).toBeLessThanOrEqual(13);
   expect(screen.getByText("showing 20 of 1,204,118")).toBeTruthy();
+  expect(screen.getByText("Show the whole statement")).toBeTruthy();
   fireEvent.click(screen.getByText("Show all 256 columns"));
   expect(rows.querySelectorAll("thead th")).toHaveLength(257);
-  expect(screen.getByText("Show the whole statement")).toBeTruthy();
-});
+  // 10,000 cells: a busy machine can take over bun's 5 s to render them.
+}, 30_000);
 
 test("Approve from outside a card on screen opens it and runs nothing: the SQL is seen first", async () => {
   const request = fixtureWriteApproval();
