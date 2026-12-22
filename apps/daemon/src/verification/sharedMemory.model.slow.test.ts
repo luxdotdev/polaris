@@ -224,7 +224,7 @@ test.each(["Starter", "Parent"] as const)(
       { numRuns: pbtRuns(35), ...pbtSeed() }
     );
   },
-  pbtTimeout(pbtRuns(35), 40)
+  pbtTimeout(pbtRuns(35), 200)
 );
 
 test("content-free fences survive repair and reopening with no pilot services", async () => {

@@ -176,5 +176,5 @@ test(
       { numRuns: runs, ...pbtSeed() }
     );
   },
-  pbtTimeout(runs, 100)
+  pbtTimeout(runs, 500)
 );

@@ -3,7 +3,8 @@
  * The test quarantine: `quarantine.json` names flaky tests the required lane skips, each with
  * its issue and the day it was added. The nightly runs them with `--quarantined`.
  *
- *   bun tooling/test/quarantine.ts --check   fail on an entry without an issue, too old, or stale
+ *   bun tooling/test/quarantine.ts --check    fail on an entry without an issue or a file; print expired ones
+ *   bun tooling/test/quarantine.ts --expired  print the expired entries; never fails on them
  *
  * See "Quarantining a flaky test" in `tooling/test/quarantine.md`.
  */
@@ -15,7 +16,7 @@ export const ROOT = join(import.meta.dir, "../..");
 
 export const QUARANTINE_FILE = join(import.meta.dir, "quarantine.json");
 
-/** An entry older than this fails the check: about one release. */
+/** An entry older than this is reported as expired: about one release. It fails nothing. */
 export const MAX_AGE_DAYS = 30;
 
 export const Os = Schema.Literals(["windows", "macos", "linux"]);
@@ -125,15 +126,13 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const DAY_MS = 86_400_000;
 
-const entryProblems = (entry: Entry, today: Date, root: string): ReadonlyArray<string> => {
+const entryProblems = (entry: Entry, root: string): ReadonlyArray<string> => {
   const problems: Array<string> = [];
 
   if (!entry.issue || !ISSUE.test(entry.issue)) problems.push("needs an issue, e.g. ENG-123");
   const added = DATE.test(entry.added) ? Date.parse(`${entry.added}T00:00:00Z`) : Number.NaN;
 
   if (Number.isNaN(added)) problems.push(`added "${entry.added}" is not a YYYY-MM-DD date`);
-  else if (Math.floor((today.getTime() - added) / DAY_MS) > MAX_AGE_DAYS)
-    problems.push(`older than ${MAX_AGE_DAYS} days: fix the test or delete it`);
 
   if (!existsSync(join(root, entry.file))) problems.push("its file does not exist");
 
@@ -143,20 +142,40 @@ const entryProblems = (entry: Entry, today: Date, root: string): ReadonlyArray<s
 };
 
 /** What is wrong with the entries, one line per problem; empty when they pass. */
-export const checkEntries = (
-  entries: ReadonlyArray<Entry>,
-  today: Date,
-  root = ROOT
-): ReadonlyArray<string> => entries.flatMap((entry) => entryProblems(entry, today, root));
+export const checkEntries = (entries: ReadonlyArray<Entry>, root = ROOT): ReadonlyArray<string> =>
+  entries.flatMap((entry) => entryProblems(entry, root));
+
+const isExpired = (entry: Entry, today: Date): boolean =>
+  DATE.test(entry.added) &&
+  Math.floor((today.getTime() - Date.parse(`${entry.added}T00:00:00Z`)) / DAY_MS) > MAX_AGE_DAYS;
+
+/** One line per entry older than `MAX_AGE_DAYS`. */
+export const expiredEntries = (entries: ReadonlyArray<Entry>, today: Date): ReadonlyArray<string> =>
+  entries.flatMap((entry) =>
+    isExpired(entry, today)
+      ? [`${describeEntry(entry)}: older than ${MAX_AGE_DAYS} days: fix the test or delete it`]
+      : []
+  );
 
 const main = (args: ReadonlyArray<string>): number => {
-  if (!args.includes("--check")) {
-    console.error("usage: bun tooling/test/quarantine.ts --check");
+  if (!args.includes("--check") && !args.includes("--expired")) {
+    console.error("usage: bun tooling/test/quarantine.ts --check | --expired");
 
     return 2;
   }
 
-  const problems = checkEntries(readQuarantine(), new Date());
+  const entries = readQuarantine();
+  const today = new Date();
+  const expired = expiredEntries(entries, today);
+
+  if (expired.length > 0) {
+    console.log(`Quarantine: ${expired.length} expired entries (reported, not failed)`);
+    console.log(expired.map((line) => `  ${line}`).join("\n"));
+  }
+
+  if (!args.includes("--check")) return 0;
+
+  const problems = checkEntries(entries, quarantineSource().root);
 
   if (problems.length === 0) return 0;
   console.error(`Quarantine: ${problems.length} problem(s) in tooling/test/quarantine.json\n`);

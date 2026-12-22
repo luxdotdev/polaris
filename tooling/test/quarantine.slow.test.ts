@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkEntries, currentOs, type Entry, type Os } from "./quarantine.ts";
+import { checkEntries, currentOs, type Entry, expiredEntries, type Os } from "./quarantine.ts";
 
 const WATCHDOG = join(import.meta.dir, "watchdog.ts");
 
@@ -178,22 +178,55 @@ describe("--quarantined", () => {
 
 describe("the check", () => {
   const root = repo([]);
-  const today = new Date("2026-11-02T12:00:00Z");
 
   test.each([
     ["no issue", entry({ issue: undefined }), "needs an issue"],
     ["an issue that isn't an ENG id", entry({ issue: "flaky" }), "needs an issue"],
-    ["31 days old", entry({ added: "2026-10-02" }), "older than 30 days"],
     ["no such file", entry({ file: "pkg/gone.test.ts" }), "its file does not exist"],
     ["a malformed date", entry({ added: "Oct 2" }), "is not a YYYY-MM-DD date"],
   ])("fails an entry with %s", (_, bad, problem) => {
-    const problems = checkEntries([bad], today, root);
+    const problems = checkEntries([bad], root);
 
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain(problem);
   });
 
-  test("passes an entry 30 days old with an issue and a file", () => {
-    expect(checkEntries([entry({ added: "2026-10-03" })], today, root)).toEqual([]);
+  test("an entry expires after 30 days, not on the 30th", () => {
+    const today = new Date("2026-11-02T12:00:00Z");
+    const old = entry({ added: "2026-10-02", issue: "ENG-31" });
+    const expired = expiredEntries([old, entry({ added: "2026-10-03" })], today);
+
+    expect(expired).toHaveLength(1);
+    expect(expired[0]).toContain("ENG-31");
+  });
+});
+
+const cli = (root: string, flag: string) => {
+  const { stdout, stderr, exitCode } = Bun.spawnSync(
+    ["bun", join(import.meta.dir, "quarantine.ts"), flag],
+    {
+      env: { ...process.env, POLARIS_TEST_QUARANTINE_FILE: join(root, "quarantine.json") },
+    }
+  );
+
+  return { output: stdout.toString() + stderr.toString(), code: exitCode };
+};
+
+describe("the command", () => {
+  const expired = entry({ added: "2000-01-01" });
+
+  test.each(["--check", "--expired"])("%s prints an expired entry and passes", (flag) => {
+    const { output, code } = cli(repo([expired]), flag);
+
+    expect(output).toContain("outer > inner > flaky");
+    expect(output).toContain("older than 30 days");
+    expect(code).toBe(0);
+  });
+
+  test("--check still fails on an entry without an issue", () => {
+    const { output, code } = cli(repo([entry({ issue: undefined })]), "--check");
+
+    expect(output).toContain("needs an issue");
+    expect(code).toBe(1);
   });
 });

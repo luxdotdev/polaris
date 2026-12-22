@@ -21,7 +21,7 @@
    - `test` is the full name as bun prints it in a `(fail)` line: the `describe` names and the test's, joined by ` > `. For `test.each`, use the name template, such as `row %p`; it quarantines every row.
    - `os` is `"all"` or a list of `windows`, `macos` and `linux`.
    - `added` is today's date.
-3. Run `bun run lint`. It fails on an entry without an `ENG-` issue, an entry older than 30 days (about one release), or a file that no longer exists. When an entry expires, fix the test or delete it; don't bump the date.
+3. Run `bun run lint`. It fails on an entry without an `ENG-` issue or with a file that no longer exists. An entry older than 30 days (about one release) has expired: lint prints it and passes, and the nightly's Quarantined job lists it in its summary. Fix the test or delete it; don't bump the date.
 
 Remove the entry in the change that fixes the test.
 

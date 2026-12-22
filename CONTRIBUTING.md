@@ -197,7 +197,7 @@ Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held fo
 
 A test that flakes goes into quarantine the first time, and CI never retries it. `tooling/test/quarantine.json` lists each one by file, test, OS, issue and date; every run prints what it skips, and the nightly still runs them.
 
-`bun run lint` fails on an entry without an `ENG-` issue, on one older than 30 days, and on one whose file is gone. When an entry expires, fix the test or delete it. Remove the entry in the change that fixes the test. [`tooling/test/quarantine.md`](tooling/test/quarantine.md) has the steps and the entry format.
+`bun run lint` fails on an entry without an `ENG-` issue and on one whose file is gone. An entry older than 30 days has expired: it fails no check, but lint prints it and the nightly's Quarantined job lists it in its summary. Fix the test or delete it. Remove the entry in the change that fixes the test. [`tooling/test/quarantine.md`](tooling/test/quarantine.md) has the steps and the entry format.
 
 ### Hooks and budgets
 
