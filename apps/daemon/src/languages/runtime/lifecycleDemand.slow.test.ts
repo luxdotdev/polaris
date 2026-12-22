@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import type { BrokerOptions } from "./types.ts";
 import { writeFile, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -12,7 +13,7 @@ import { openFileWatchCount } from "../../files/watch.ts";
 import { fixture } from "./fixtures.testing.ts";
 
 async function until(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 400; i++) {
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
     if (await check()) return;
     await Bun.sleep(5);
   }
@@ -33,7 +34,11 @@ async function closeDocument(
 }
 
 test("idle waits for every Client, ignores held interests, and reopens retained context", async () => {
-  const f = await fixture("ordinary", 30);
+  const idle: string[] = [];
+
+  const f = await fixture("ordinary", 30, ({ event, contextId }) => {
+    if (event.type === "empty") idle.push(contextId);
+  });
 
   try {
     const one = await f.acquire("one");
@@ -42,9 +47,10 @@ test("idle waits for every Client, ignores held interests, and reopens retained 
     await f.open("two", two.context);
     await Promise.all([f.ready("one", one.context), f.ready("two", two.context)]);
     await closeDocument(f, "one", one.context);
-    await Bun.sleep(60);
+    expect(idle).toEqual([]);
     expect(f.broker.stats().processes).toBe(2);
     await closeDocument(f, "two", two.context);
+    expect(idle.sort()).toEqual([one.context.contextId, two.context.contextId].sort());
     await until(() => f.broker.stats().processSlots === 0);
     const reopened = await f.acquire("one");
     expect(reopened.runtime).toEqual(LanguageRuntime.cases.Stopped.make({ reason: "no-demand" }));
@@ -95,7 +101,9 @@ test("reopening cancels the idle timer without replacing the process", async () 
 });
 
 test("three actual process kills stop retrying with stderr and manual restart retains drafts", async () => {
-  const f = await fixture("stderr");
+  const f = await fixture("stderr", 10, undefined, undefined, undefined, false, {
+    crashNow: () => 0,
+  });
 
   try {
     const original = await f.acquire();
@@ -104,6 +112,7 @@ test("three actual process kills stop retrying with stderr and manual restart re
     for (let i = 0; i < 3; i++) {
       await until(async () => Predicate.isTagged((await f.acquire()).runtime, "Ready"));
       const port = f.processes[i]!;
+      await waitForServerLog(f, (await f.acquire()).context, "fixture stderr");
       process.kill(port.pid, "SIGKILL");
       await port.exited;
       await until(
@@ -155,10 +164,26 @@ test("three actual process kills stop retrying with stderr and manual restart re
   }
 });
 
+function configurationEvents() {
+  const ready = Promise.withResolvers<void>();
+  const batches: (readonly string[])[] = [];
+
+  const observe: NonNullable<BrokerOptions["observeConfiguration"]> = (event, paths) => {
+    if (event === "ready") ready.resolve();
+    else batches.push(paths);
+  };
+
+  return { ready: ready.promise, batches, observe };
+}
+
 test("config bursts and atomic TypeScript replacement restart all Clients and resend unsaved text", async () => {
+  const config = configurationEvents();
+
   const f = await fixture("ordinary", 30, undefined, undefined, undefined, false, {
     changeDebounceMs: 30,
     providerId: "typescript-language-server",
+    directories: ["nested"],
+    observeConfiguration: config.observe,
   });
 
   try {
@@ -167,9 +192,7 @@ test("config bursts and atomic TypeScript replacement restart all Clients and re
     await f.open("one", one.context, "one draft");
     await f.open("two", two.context, "two draft");
     await Promise.all([f.ready("one", one.context), f.ready("two", two.context)]);
-    await Bun.sleep(50);
-    await mkdir(join(f.root, "nested"));
-    await Bun.sleep(30);
+    await config.ready;
 
     // Without yielding: a debounce firing between two awaited writes reads a middle state (ENG-343).
     for (let i = 0; i < 5; i++)
@@ -204,8 +227,15 @@ test("config bursts and atomic TypeScript replacement restart all Clients and re
     await mkdir(join(f.root, "replacement/typescript"), { recursive: true });
     await writeFile(join(f.root, "replacement/typescript/package.json"), '{"version":"6.0.3"}');
     await rename(join(f.root, "replacement"), join(f.root, "node_modules"));
-    await until(() => f.processes.length === 6);
-    await Bun.sleep(100);
+    await until(() => f.processes.length >= 6);
+    const afterReplacement = await f.acquire("one");
+    const afterReplacementTwo = await f.acquire("two");
+    await Promise.all([
+      f.ready("one", afterReplacement.context),
+      f.ready("two", afterReplacementTwo.context),
+    ]);
+    expect(afterReplacement.context.generation).toBeGreaterThan(changed.context.generation);
+    expect(afterReplacementTwo.context.generation).toBeGreaterThan(changedTwo.context.generation);
     expect(f.processes).toHaveLength(6);
   } finally {
     await f.dispose();
@@ -213,28 +243,36 @@ test("config bursts and atomic TypeScript replacement restart all Clients and re
 });
 
 test("a config event with unchanged content does not restart the server", async () => {
+  const configEvents = configurationEvents();
+
   const f = await fixture("ordinary", 30, undefined, undefined, undefined, false, {
     changeDebounceMs: 20,
     providerId: "typescript-language-server",
+    observeConfiguration: configEvents.observe,
   });
 
   try {
     const original = await f.acquire();
     await f.open("one", original.context);
     await f.ready("one", original.context);
-    await Bun.sleep(50);
+    await configEvents.ready;
     const config = join(f.root, "tsconfig.json");
     await writeFile(config, '{"compilerOptions":{"strict":true}}');
     await until(() => f.processes.length === 2);
     const restarted = await f.acquire();
     await f.ready("one", restarted.context);
     // The same bytes again, as macOS may report one write twice.
+    const afterFirst = configEvents.batches.length;
     await writeFile(config, '{"compilerOptions":{"strict":true}}');
-    await Bun.sleep(200);
+    await until(() =>
+      configEvents.batches.slice(afterFirst).some((batch) => batch.includes(config))
+    );
     expect((await f.acquire()).context).toEqual(restarted.context);
     await writeFile(config, '{"compilerOptions":{"strict":false}}');
-    await until(() => f.processes.length === 3);
-    await Bun.sleep(100);
+    await until(() => f.processes.length >= 3);
+    const changed = await f.acquire();
+    await f.ready("one", changed.context);
+    expect(changed.context.generation).toBe(restarted.context.generation + 1);
     expect(f.processes).toHaveLength(3);
   } finally {
     await f.dispose();
@@ -242,8 +280,11 @@ test("a config event with unchanged content does not restart the server", async 
 });
 
 test("crashes outside the window do not accumulate and manual restart resets the new budget", async () => {
+  let now = Date.now();
+
   const f = await fixture("ordinary", 30, undefined, undefined, undefined, false, {
     crashWindowMs: 40,
+    crashNow: () => now,
   });
 
   try {
@@ -252,7 +293,7 @@ test("crashes outside the window do not accumulate and manual restart resets the
 
     for (let i = 0; i < 4; i++) {
       await until(async () => Predicate.isTagged((await f.acquire()).runtime, "Ready"));
-      await Bun.sleep(50);
+      now += 41;
       process.kill(f.processes[i]!.pid, "SIGKILL");
       await until(() => f.processes.length > i + 1);
     }
@@ -289,10 +330,12 @@ test("the last Client disconnect arms idle for a surviving empty Client context"
 
 test("a stopped retained context observes config changes before reopening and releases its watches", async () => {
   const before = openFileWatchCount();
+  const config = configurationEvents();
 
   const f = await fixture("ordinary", 30, undefined, undefined, undefined, false, {
     providerId: "typescript-language-server",
     changeDebounceMs: 30,
+    observeConfiguration: config.observe,
   });
 
   try {
@@ -302,6 +345,7 @@ test("a stopped retained context observes config changes before reopening and re
     await closeDocument(f, "one", original.context);
     await until(() => f.broker.stats().processSlots === 0);
     const idle = await f.acquire();
+    await config.ready;
     await writeFile(join(f.root, "tsconfig.json"), '{"compilerOptions":{"strict":true}}');
     await until(async () => (await f.acquire()).context.generation > idle.context.generation);
     const current = await f.acquire();
@@ -327,14 +371,17 @@ test("a stopped retained context observes config changes before reopening and re
 
 test("closing during launch admission stops without consuming the crash budget", async () => {
   const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
 
   const f = await fixture("ordinary", 1000, undefined, undefined, undefined, false, {
     reserveGate: gate.promise,
+    onReserve: entered.resolve,
   });
 
   try {
     const original = await f.acquire();
     await f.open("one", original.context);
+    await entered.promise;
     await closeDocument(f, "one", original.context);
     gate.resolve();
     await until(async () => Predicate.isTagged((await f.acquire()).runtime, "Stopped"));
@@ -380,14 +427,30 @@ test("closing during launch admission stops without consuming the crash budget",
   }
 });
 
+async function waitForServerLog(
+  f: Awaited<ReturnType<typeof fixture>>,
+  context: Parameters<typeof f.broker.snapshot>[1],
+  text: string
+) {
+  for await (const event of f.broker.watchLog("one", context)) {
+    const lines = Predicate.isTagged(event, "Snapshot") ? event.lines : [event.line];
+
+    if (lines.some((line) => line.text === text)) return;
+  }
+
+  throw new Error(`Missing server log: ${text}`);
+}
+
 test("a retrying process failure retains its typed reason and last stderr line", async () => {
-  const f = await fixture("stderr");
+  const f = await fixture("stderr", 10, undefined, undefined, undefined, false, {
+    crashNow: () => 0,
+  });
 
   try {
     const { context } = await f.acquire();
     await f.open("one", context);
     await f.ready("one", context);
-    await Bun.sleep(10);
+    await waitForServerLog(f, context, "fixture stderr");
 
     const events = f.broker
       .watch("one", context, new AbortController().signal)
@@ -421,7 +484,9 @@ test("a retrying process failure retains its typed reason and last stderr line",
 });
 
 test("crash-budget exhaustion retains the last server log when stderr is empty", async () => {
-  const f = await fixture("log-only");
+  const f = await fixture("log-only", 10, undefined, undefined, undefined, false, {
+    crashNow: () => 0,
+  });
 
   try {
     const original = await f.acquire();
@@ -430,25 +495,7 @@ test("crash-budget exhaustion retains the last server log when stderr is empty",
     for (let i = 0; i < 3; i++) {
       await until(async () => Predicate.isTagged((await f.acquire()).runtime, "Ready"));
       const current = await f.acquire();
-      const signal = new AbortController();
-      const timeout = setTimeout(() => signal.abort(), 5000);
-      let observed = false;
-
-      try {
-        for await (const event of f.broker.watchLog("one", current.context, signal.signal)) {
-          const lines = Predicate.isTagged(event, "Snapshot") ? event.lines : [event.line];
-
-          if (lines.some((line) => line.text === "private fixture show")) {
-            observed = true;
-            break;
-          }
-        }
-      } finally {
-        clearTimeout(timeout);
-        signal.abort();
-      }
-
-      expect(observed).toBe(true);
+      await waitForServerLog(f, current.context, "private fixture show");
       process.kill(f.processes[i]!.pid, "SIGKILL");
       await f.processes[i]!.exited;
       await until(async () =>

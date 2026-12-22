@@ -1,12 +1,13 @@
 /** SQLite reads, catalog and refused writes through the real DataQueries on temp files. */
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DataError, DataValueTags, SchemaTree, TableDetail } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { DataQueries } from "../index.ts";
 import { sqliteRead } from "./client.ts";
-import { openReadOnly } from "./jobs.ts";
+import { openReadOnly, runCatalog } from "./jobs.ts";
 import {
   rowCount,
   seedDatabase,
@@ -76,16 +77,18 @@ test("the database enforces read-only: every job's handle refuses writes", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const file = join(yield* tempDir("sq-ro-"), "app.db");
-        seedDatabase(file);
-        const db = openReadOnly(file);
+        {
+          using fixture = new Database(file);
 
-        try {
-          expect(() => db.run("DELETE FROM items")).toThrow("attempt to write a readonly database");
-        } finally {
-          db.close();
+          fixture.exec("CREATE TABLE items(id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1)");
         }
 
-        expect(rowCount(file)).toBe(300);
+        using db = openReadOnly(file);
+
+        expect(() => db.run("DELETE FROM items")).toThrow(
+          expect.objectContaining({ code: "SQLITE_READONLY" })
+        );
+        expect(db.query("SELECT CAST(id AS TEXT) AS id FROM items").all()).toEqual([{ id: "1" }]);
       })
     )
   ));
@@ -174,7 +177,7 @@ test("describe reads the schema tree and a table's keys, foreign keys and indexe
       const notes = yield* queries.describe({
         ...agent,
         tool: "describe",
-        table: "main.notes",
+        table: '"main"."notes"',
         sample: 2,
       });
 
@@ -198,36 +201,31 @@ test("describe reads the schema tree and a table's keys, foreign keys and indexe
       ]);
 
       const missing = yield* Effect.flip(
-        queries.describe({ ...agent, tool: "describe", table: "nope" })
+        queries.describe({ ...agent, tool: "describe", table: '"other"."notes"' })
       );
 
       expect(missing).toMatchObject({ code: "E-DATA-SQL" });
     })
   ));
 
+const describeName = (table: string) => {
+  using db = new Database(":memory:");
+
+  db.exec("CREATE TABLE notes(id INTEGER PRIMARY KEY)");
+
+  return runCatalog(db, { kind: "catalog", file: ":memory:", table, detail: false }).relations.map(
+    (relation) => relation.name
+  );
+};
+
 test.each(['"main"."notes"', '"notes"', 'main."notes"', "MAIN.notes"])(
   "describe finds a table named as the Desktop App and agents quote it: %s",
-  (table) =>
-    withApp((queries) =>
-      Effect.gen(function* () {
-        const detail = yield* queries.describe({ ...agent, tool: "describe", table });
-
-        if (!(detail instanceof TableDetail)) throw new Error("expected a table");
-        expect(detail.name).toBe("notes");
-      })
-    )
+  (table) => expect(describeName(table)).toEqual(["notes"])
 );
 
 test.each(['"other"."notes"', '"main"."notes"x', '"main".', '"notes'])(
   "describe refuses a name that isn't one of this file's tables: %s",
-  (table) =>
-    withApp((queries) =>
-      Effect.gen(function* () {
-        const missing = yield* Effect.flip(queries.describe({ ...agent, tool: "describe", table }));
-
-        expect(missing).toMatchObject({ code: "E-DATA-SQL" });
-      })
-    )
+  (table) => expect(describeName(table)).toEqual([])
 );
 
 test("a runaway query is stopped at its deadline", () =>
