@@ -6,7 +6,6 @@
   "apps/desktop/src/renderer/features/editor/refactors/evidence.testing.tsx": "91a832add0210d966b2766ea09faacf210f455ea27edf3f6196b40e19a14fc83",
   "apps/desktop/src/renderer/features/editor/refactors/resources.evidence.ts": "14894c49dd5c197c03a7e033d09040150e6a87ba7b5f5d0acfb0bffdfbcb5161",
   "apps/desktop/src/renderer/features/editor/refactors/resources.testing.ts": "4dc0aa7511a66d1b6c094ec90698cabc5e1c8ad6fcdd5f6d3e1ce9efbea12fc6",
-  "apps/desktop/src/renderer/features/editor/refactors/discard.testing.ts": "92c38850b3a0cfd95bde79b57494ce42abaf9427c1cf8f101a12f3d4eddcb9a1",
   "apps/desktop/src/renderer/features/editor/refactors/testing.ts": "f3ee4d421f3bf738fc9d9b336f38a44fdd18874b268b868d3b759263dadf5878",
   "apps/desktop/src/renderer/features/editor/refactors/group.ts": "a1883d1fa7e7df1e5e508f8a3fbfb36a61dff632c8da8f396c853bc5bb8538f1",
   "apps/desktop/src/renderer/features/editor/refactors/storage.ts": "5bc728dd794c516e279b551e33f8b1a33419f8aa732d7179501a10d6e8983ccf",

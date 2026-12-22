@@ -25,7 +25,7 @@ A remaining live group prevents root removal and makes the command fail. `owned.
 and `cleanup.json` record actual exit, timeout, process-group absence and root removal; a successful
 inner result alone is insufficient. No ps/global/user/peer cleanup.
 
-`sources.json` binds14 fixture/assertion/storage recipe files from applied J1 sources. Preflight
+`sources.json` binds 13 fixture/assertion/storage recipe files from applied J1 sources. Preflight
 hash mismatch stops before Electron rather than silently consuming changed peer fixtures. J1 must
 review any mismatch against its deliberate final freeze and publish a replacement binding if
 needed. `source-binding.json` records fixture hashes and installed joint lock/package/Vite config

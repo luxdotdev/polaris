@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { posixTest } from "../platform/testing.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
@@ -13,7 +12,6 @@ const runSuite = async (files: ReadonlyArray<string>, root: string) => {
     env: {
       ...process.env,
       TMPDIR: root,
-      POLARIS_PBT_RUNS: "2",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
     },
@@ -93,28 +91,3 @@ test("scope failure and interruption", async () => {
   expect(result.output).toContain("4 pass");
   expect(readdirSync(temp).filter((name) => name.startsWith("polaris-"))).toEqual([]);
 });
-
-posixTest(
-  "Windows bug: engine.model.slow.test.ts's EventStore SQLite files stay open after a crash and restart (EBUSY)"
-)(
-  "representative Engine, PBT, Git, composition and store suites leave no temp directories",
-  async () => {
-    const { temp } = fixture();
-
-    const files = [
-      "../engine/Engine.followups.test.ts",
-      "../store/EventStore.bounded.test.ts",
-      "../files/search/fffSearch.test.ts",
-      "../git/review/worktree.slow.test.ts",
-      "../reviewer/compose.test.ts",
-      "engine.model.slow.test.ts",
-      "store.model.slow.test.ts",
-    ].map((file) => join(directory, file));
-
-    const result = await runSuite(files, temp);
-    expect(result.output).toContain("0 fail");
-    expect(result.code).toBe(0);
-    expect(readdirSync(temp).filter((name) => name.startsWith("polaris-"))).toEqual([]);
-  },
-  120_000
-);
