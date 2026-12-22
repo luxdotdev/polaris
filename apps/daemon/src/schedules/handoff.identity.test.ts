@@ -121,14 +121,19 @@ test("two run-now requests in one millisecond settle their own Turns, including 
       yield* runNow(id, first);
       const both = yield* runNow(id, second);
       const [a, b] = both.pending;
-      expect(both.pending.map((p) => p.scheduledFor)).toEqual([START, START]);
-      expect(a!.firingId).not.toBe(b!.firingId);
-      expect(a!.turnId).not.toBe(b!.turnId);
-      yield* nextTurn(f.driver, AGENT, a!.turnId);
-      yield* settledFiring(id, a!.firingId);
-      expect((yield* model).schedules?.schedules.get(id)?.pending).toEqual([b!]);
 
-      return { id, a: a!, b: b! };
+      if (a?.firingId === undefined || b?.firingId === undefined) {
+        throw new Error("both admitted firings must have ids");
+      }
+
+      expect(both.pending.map((p) => p.scheduledFor)).toEqual([START, START]);
+      expect(a.firingId).not.toBe(b.firingId);
+      expect(a.turnId).not.toBe(b.turnId);
+      yield* nextTurn(f.driver, AGENT, a.turnId);
+      yield* settledFiring(id, a.firingId);
+      expect((yield* model).schedules?.schedules.get(id)?.pending).toEqual([b]);
+
+      return { id, a, b: { ...b, firingId: b.firingId } };
     })
   );
 

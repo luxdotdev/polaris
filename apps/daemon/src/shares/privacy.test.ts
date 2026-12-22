@@ -293,11 +293,11 @@ test("Share create rechecks the fence after waiting for the issuer", async () =>
         url.pathname !== `/v1/shares/${INVITE}/devices` ||
         url.searchParams.get("wait") !== "0"
       )
-        return server.fetch(request);
+        return server.fetch(input, init);
 
       requested.resolve();
 
-      return response.promise.then(() => server.fetch(request));
+      return response.promise.then(() => server.fetch(input, init));
     };
 
     await Effect.runPromise(
