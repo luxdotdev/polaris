@@ -251,6 +251,9 @@ describe("selection", () => {
     expect(s.active).toEqual({ row: 0, col: 0 });
     s = moveActive(s, "end", size, { range: true });
     expect(selectedRows(s)).toEqual([0, 1, 2]);
+
+    for (const key of ["down", "right", "right"] as const) s = moveActive(s, key, size);
+    expect(s.active).toEqual({ row: 2, col: 1 });
   });
 
   test("select all takes every row, and nothing on an empty grid", () => {

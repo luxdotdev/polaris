@@ -127,7 +127,7 @@ test("a remote confirm whose source stops being remote closes, and doesn't open 
 
   // Re-listed as local: no confirm is due, so the card goes.
   await relist(withSource("ledger", { locality: "local" }));
-  await waitFor(() => expect(screen.queryByTestId("data-confirm-commit")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("data-confirm-commit") === null).toBe(true));
 
   await relist(FIXTURE_SOURCES);
   await waitFor(() => expect(footer()).toContain("2 changes staged"));
@@ -277,7 +277,7 @@ test("03-4: a remote confirm closes when an undo leaves one row to send, and not
   await screen.findByTestId("data-confirm-commit");
 
   act(() => undoEdit(at, tabOn("ledger").id));
-  await waitFor(() => expect(screen.queryByTestId("data-confirm-commit")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("data-confirm-commit") === null).toBe(true));
   expect(sent).toHaveLength(0);
   expect(footer()).toContain("1 change staged");
 });

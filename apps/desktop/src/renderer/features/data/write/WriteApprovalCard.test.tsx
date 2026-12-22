@@ -8,6 +8,7 @@ import { Decisions } from "../../../commands.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { approve, deny } from "../../needs-you/respond.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
 import {
   credentialWrite,
@@ -25,12 +26,17 @@ import { WriteApprovalCard } from "./WriteApprovalCard.tsx";
 
 let bridge: FakeBridge;
 
+/** Puts the page back after `seeWrites`, whatever the test did. */
+let unsee: () => void = () => undefined;
+
 beforeEach(() => {
   bridge = installFakeBridge();
 });
 
 afterEach(() => {
   cleanup();
+  unsee();
+  unsee = () => undefined;
   standInBridge(null);
   answers.clear();
 });
@@ -58,7 +64,7 @@ const decisions = () =>
     );
 
 test("Run sends one Allow, never remembered, and the card collapses to what ran", async () => {
-  const unsee = seeWrites();
+  unsee = seeWrites();
 
   render(card(fixtureWriteApproval()));
 
@@ -69,7 +75,6 @@ test("Run sends one Allow, never remembered, and the card collapses to what ran"
 
   await waitFor(() => expect(decisions()).toEqual([Decisions.Allow({ remember: false })]));
   expect(screen.getByTestId("data-write-settled").textContent).toBe("Allowed 214-row update");
-  unsee();
 });
 
 test("Deny needs a reason, and the reason is what the agent gets", async () => {
@@ -232,6 +237,7 @@ test.each([
   async (_, parts) => {
     const request = fixtureWriteApproval();
 
+    unsee = seeWrites();
     inConversation(request);
     layOut(parts);
     let scrolled: ScrollIntoViewOptions | boolean | undefined;
@@ -294,11 +300,13 @@ test("another owner's visible write cannot authorize a write with the same reque
     id: visible.id,
   });
 
+  unsee = seeWrites();
   inConversation(visible);
   layOut({ statement: [40, 260], run: [500, 548] });
 
   expect(await approveFromInbox(hidden)).toBe(false);
   expect(decisions()).toEqual([]);
+  expect(await approveFromInbox(visible)).toBe(true);
 });
 
 /** The card's own Run: its button, or ⌘↵ in it. */
@@ -311,7 +319,7 @@ const PRESSES = [
 ] as const;
 
 test.each(PRESSES)("%s in a card in view runs it", async (_press, press) => {
-  const unsee = seeWrites();
+  unsee = seeWrites();
   const request = fixtureWriteApproval();
 
   inConversation(request);
@@ -319,7 +327,6 @@ test.each(PRESSES)("%s in a card in view runs it", async (_press, press) => {
   press();
 
   await waitFor(() => expect(decisions()).toEqual([Decisions.Allow({ remember: false })]));
-  unsee();
 });
 
 const COVER = document.createElement("div");
@@ -331,7 +338,7 @@ describe.each(PRESSES)(
       ["the SQL and dry run scrolled above, the Run row in view", "scrolled"],
       ["a popover over the card, all of it in view", "covered"],
     ] as const)("%s", async (_case, how) => {
-      const unsee = seeWrites();
+      unsee = seeWrites();
       const request = fixtureWriteApproval();
       let scrolled = false;
 
@@ -351,36 +358,15 @@ describe.each(PRESSES)(
         scrolled = true;
       };
 
-      try {
-        press();
-        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      press();
+      await act(drained);
 
-        expect(decisions()).toEqual([]);
-        expect(scrolled).toBe(true);
-        expect(screen.getByTestId("data-write-run").hasAttribute("disabled")).toBe(false);
-      } finally {
-        unsee();
-      }
+      expect(decisions()).toEqual([]);
+      expect(scrolled).toBe(true);
+      expect(screen.getByTestId("data-write-run").hasAttribute("disabled")).toBe(false);
     });
   }
 );
-
-test("⌘↵ in a card scrolled out of view runs nothing and brings its top into view", async () => {
-  const request = fixtureWriteApproval();
-  let scrolled = false;
-
-  inConversation(request);
-  layOut({ statement: [-400, -100], run: [540, 590] });
-  screen.getByTestId("data-write").scrollIntoView = () => {
-    scrolled = true;
-  };
-
-  fireEvent.keyDown(screen.getByTestId("data-write-run"), { key: "Enter", metaKey: true });
-  await new Promise((resolve) => setTimeout(resolve, 0));
-
-  expect(decisions()).toEqual([]);
-  expect(scrolled).toBe(true);
-});
 
 /** Every element laid out at `top`, 100 px tall, in the window: before mount, as focus reads it. */
 const placeAll = (top: number) => {

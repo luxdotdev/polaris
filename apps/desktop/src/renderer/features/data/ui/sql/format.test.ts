@@ -58,6 +58,10 @@ describe("formatMachine graph walk (03-9)", () => {
         event.type === "done" && !event.result.ok && event.current === state.context.from
       ).toBe(true);
     }
+
+    for (const { event, state, nextState } of walk.edges)
+      if (state.value === "failed" && event.type === "edit")
+        expect(nextState.value).toBe(event.text === state.context.from ? "failed" : "idle");
   });
 
   test("a second Format while one runs is ignored", () => {

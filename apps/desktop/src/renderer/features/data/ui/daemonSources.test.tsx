@@ -4,6 +4,7 @@ import { act, waitFor } from "@testing-library/react";
 import { Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { hostDeveloperModesStore } from "../../settings/hostDeveloperModes.ts";
+import { setDaemonSwitch } from "../model/daemon.ts";
 import { accessText, foundText } from "../model/source.ts";
 import { fixtureDataApi } from "../preview/fixtureApi.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
@@ -42,7 +43,10 @@ const mode = (polarisWorkspaceId: string | null) => ({
   polarisWorkspaceSource: polarisWorkspaceId === null ? null : ("remote" as const),
 });
 
-afterEach(() => hostDeveloperModesStore.setState({}, true));
+afterEach(() => {
+  hostDeveloperModesStore.setState({}, true);
+  setDaemonSwitch(DATA_AT.hostKey, false);
+});
 
 describe("Daemon Sources", () => {
   test("with no Polaris Workspace they wait for the Polaris switch, off by default", async () => {

@@ -176,6 +176,8 @@ describe("the tab is absent when the Turn touched no data", () => {
 
   test("one read, one write or one schema change is enough", () => {
     expect(hasData(turnData(input()))).toBe(true);
+    // turn-5 holds only the pending write.
+    expect(hasData(turnData(input({ turnIds: new Set(["turn-5"]) })))).toBe(true);
     expect(hasData(turnData(input({ entries: [], schema: [schemaSource(1)] })))).toBe(true);
   });
 });

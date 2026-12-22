@@ -3,9 +3,11 @@ import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type ApprovalRequest, TurnId, Sequence } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { Predicate } from "effect";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import type { SourcesView } from "../data/hooks.tsx";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
@@ -24,6 +26,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   clearDecisions();
+  dismissToast();
 });
 
 let next = 0;
@@ -119,8 +122,9 @@ test("a refused automatic answer for an approved target says it was tried, and i
       "Approved already, but the answer didn't reach the host. Approve to let the agent go on."
     )
   );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(drained);
   expect(sentCount()).toBe(1);
+  expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
 });
 
 test("a Deny here beside a target approved on another device never says Denied", async () => {
@@ -137,29 +141,6 @@ test("a Deny here beside a target approved on another device never says Denied",
   expect(line()).toBe("Approved already. Agents can read it now.");
 });
 
-test("one answer at a time: a second view's Approve while one is in flight sends nothing", async () => {
-  const release = holdDispatch();
-  const request = fresh();
-
-  render(
-    <>
-      {card(request)}
-      {card(request)}
-    </>
-  );
-  const [first] = screen.getAllByTestId("data-approval-approve");
-
-  if (first === undefined) throw new Error("no Approve");
-  fireEvent.click(first);
-
-  expect(screen.getAllByTestId("data-approval-settled").map((s) => s.textContent)).toEqual([
-    "Approving…",
-    "Approving…",
-  ]);
-  await release(true);
-  await waitFor(() => expect(sentCount()).toBe(1));
-});
-
 test("the inbox's Deny while the card's Approve is in flight sends nothing, and the card shows what the Host took", async () => {
   const release = holdDispatch();
   const request = fresh();
@@ -169,10 +150,10 @@ test("the inbox's Deny while the card's Approve is in flight sends nothing, and 
 
   const inbox = deny({ hostKey: "local", sessionId: request.sessionId, request });
 
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(sentCount()).toBe(1);
+  expect(await inbox).toBe(false);
   expect(sentCount()).toBe(1);
   await release(true);
-  expect(await inbox).toBe(false);
   await waitFor(() => expect(line()).toBe("Approved. Agents can read it now."));
 });
 

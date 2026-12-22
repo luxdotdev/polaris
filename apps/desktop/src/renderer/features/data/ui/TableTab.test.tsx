@@ -539,7 +539,22 @@ test("rows read again on the same filter close the inspector, which held a row o
   fireEvent.keyDown(screen.getByTestId("data-grid"), { key: " " });
   expect(screen.queryByTestId("data-cell-inspector")).not.toBeNull();
 
-  swapApi(fixtureDataApi());
+  // The new read answers at once, so the grid never empties: only the read itself closes the panel.
+  const columns = fixtureColumns("invoices") ?? [];
+  let answers = 0;
+
+  swapApi({
+    ...fixtureDataApi(),
+    queryStream: (_at, _input, on) => {
+      answers += 1;
+      on.header({ queryId: `again-${answers}`, columns });
+      on.rows(FIXTURE_INVOICES);
+      on.end({ returned: FIXTURE_INVOICES.length, truncated: false, elapsedMs: 1 });
+
+      return () => undefined;
+    },
+  });
+  await waitFor(() => expect(answers).toBeGreaterThan(0));
   await waitFor(() => expect(footer()).toContain(`${FIXTURE_INVOICES.length} rows`));
 
   expect(screen.queryByTestId("data-cell-inspector")).toBeNull();

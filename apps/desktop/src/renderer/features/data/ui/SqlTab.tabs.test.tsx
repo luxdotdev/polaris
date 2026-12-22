@@ -19,6 +19,8 @@ import type { DataApi } from "../data/api.ts";
 import { DataLayer } from "../data/hooks.tsx";
 import type { DataTab } from "../model/tabs.ts";
 import { fixtureDataApi } from "../preview/fixtureApi.ts";
+import { drained } from "../../session/drain.testing.ts";
+import { dataSessionKey } from "../model/store.ts";
 import { queueRun, readSqlTab } from "../sql/state.ts";
 import { SqlTabBody } from "./SqlTab.tsx";
 
@@ -78,7 +80,7 @@ const mount = (first: SqlTab, api: DataApi = fixtureDataApi()) => {
     show: async (tab: SqlTab) => {
       await act(async () => {
         view.rerender(body(tab));
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await drained();
       });
     },
   };
@@ -95,6 +97,27 @@ const editor = () => {
 
 const typeInEditor = (text: string) =>
   editor().dispatch({ changes: { from: 0, to: editor().state.doc.length, insert: text } });
+
+const formatOf = (tab: SqlTab) => formats.get(`${dataSessionKey(at)}\u0000${tab.id}`).value;
+
+/** Starts Format on `tab`: its run is in flight until `answered`. */
+const startFormat = (tab: SqlTab) => {
+  fireEvent.click(screen.getByTestId("data-sql-format"));
+  expect(formatOf(tab)).toBe("formatting");
+};
+
+/** Resolves once the formatter has answered `tab`'s run, whenever its chunk loads. */
+const answered = (tab: SqlTab) =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        const stop = formats.subscribe(() => {
+          if (formatOf(tab) === "formatting") return;
+          stop();
+          resolve();
+        });
+      })
+  );
 
 const listed = () =>
   waitFor(() => expect(screen.getByTestId("data-sql-source").textContent).toContain("app"));
@@ -117,11 +140,8 @@ test("Format's problem stays with the tab it was for", async () => {
   const { show } = mount(a);
 
   await listed();
-  // The formatter answers on its own time: let its answer land inside act.
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("data-sql-format"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
+  startFormat(a);
+  await answered(a);
   expect(screen.getByTestId("data-sql-run-bar").textContent).toContain("Couldn't format");
   // The problem holds the schema's place, so the schema's Reload goes with it.
   expect(screen.queryByTestId("data-sql-reload-schema")).toBeNull();
@@ -131,13 +151,12 @@ test("Format's problem stays with the tab it was for", async () => {
 });
 
 test("typing after a failed Format clears its problem", async () => {
-  mount(sqlTab("select )"));
+  const tab = sqlTab("select )");
 
+  mount(tab);
   await listed();
-  await act(async () => {
-    fireEvent.click(screen.getByTestId("data-sql-format"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
+  startFormat(tab);
+  await answered(tab);
   expect(screen.getByTestId("data-sql-run-bar").textContent).toContain("Couldn't format");
   act(() => typeInEditor("select 1"));
 
@@ -150,9 +169,12 @@ test("a tab switched to while Format runs never shows the first tab's problem", 
   const { show } = mount(a);
 
   await listed();
-  fireEvent.click(screen.getByTestId("data-sql-format"));
+  startFormat(a);
   await show(b);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  if (formatOf(a) === "formatting") await answered(a);
+
+  expect(formatOf(a)).toBe("failed");
 
   expect(screen.getByTestId("data-sql-run-bar").textContent).not.toContain("Couldn't format");
 });
@@ -162,21 +184,32 @@ test("typing while Format runs keeps what was typed", async () => {
 
   mount(a);
   await listed();
-  fireEvent.click(screen.getByTestId("data-sql-format"));
+  startFormat(a);
   act(() => typeInEditor("select 1, 2"));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  await answered(a);
 
   expect(readSqlTab(at, a).text).toBe("select 1, 2");
 });
 
 test("a source that isn't listed: the picker names it, and no schema is read for it", async () => {
   const gone = sqlTab("select 1", "warehouse-old");
+  const fixture = fixtureDataApi();
+  const described: Array<unknown> = [];
 
-  mount(gone);
+  mount(gone, {
+    ...fixture,
+    describe: (key, input) => {
+      described.push(input);
+
+      return fixture.describe(key, input);
+    },
+  });
   await waitFor(() =>
     expect(screen.getByTestId("data-sql-source").textContent).toContain("warehouse-old")
   );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  await act(() => drained());
+
+  expect(described).toEqual([]);
 
   expect(screen.queryByTestId("data-sql-schema")).toBeNull();
   expect(screen.queryByTestId("data-sql-reload-schema")).toBeNull();
@@ -210,14 +243,16 @@ test("⌘↵ on a source that isn't listed sends nothing, as Run's button says",
   const gone = sqlTab("select 1", "warehouse-old");
 
   mount(gone, api);
+  // The list is read, so the source is gone rather than still looked for.
   await waitFor(() =>
-    expect(screen.getByTestId("data-sql-run").hasAttribute("disabled")).toBe(true)
+    expect(screen.getByTestId("data-sql-source").textContent).toContain("warehouse-old")
   );
+  expect(screen.getByTestId("data-sql-run").hasAttribute("disabled")).toBe(true);
   const content = document.querySelector(".cm-content");
 
   if (content === null) throw new Error("no editor");
   fireEvent.keyDown(content, { key: "Enter", metaKey: mac, ctrlKey: !mac });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(() => drained());
 
   expect(sent).toEqual([]);
 });
@@ -231,7 +266,7 @@ test("a queued re-run on a source that isn't listed is dropped, not sent", async
   await waitFor(() =>
     expect(screen.getByTestId("data-sql-source").textContent).toContain("warehouse-old")
   );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(() => drained());
 
   expect(sent).toEqual([]);
 });
