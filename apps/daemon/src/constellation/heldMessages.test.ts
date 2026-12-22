@@ -189,7 +189,7 @@ test("a held message is routed in the decision that starts the next Attempt, the
   expect(rest).toEqual([]);
   expect(input?.sessionId).toBe(NEXT);
   expect(input?.text).toContain("Use the v2 feed");
-  expect(pendingInputs(replayed())).toEqual([input]);
+  expect(pendingInputs(replayed())).toEqual(pendingInputs(w.current()));
 
   const resolved = ack(w.current(), NEXT);
   expect(tags(resolved.events)).toEqual(["WorkerInputDelivered", "OperatorMessageResolved"]);
