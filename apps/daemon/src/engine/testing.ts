@@ -325,6 +325,7 @@ export interface Fakes {
   readonly worktrees: Map<string, Array<WorktreeInfo>>;
   readonly worktreeCalls: Array<{ op: "create" | "remove"; path: string; detail: unknown }>;
   readonly archived: Array<SessionId>;
+  readonly onArchived?: (sessionId: SessionId) => Effect.Effect<void>;
   /** Workspaces whose staged attachments the engine asked to delete. */
   readonly removedWorkspaces: Array<WorkspaceId>;
   readonly attachments: Map<AttachmentId, Attachment>;
@@ -401,7 +402,10 @@ export const fakeServices = (
           return attachment;
         }),
       get: (ids) => Effect.sync(() => ids.flatMap((id) => fakes.attachments.get(id) ?? [])),
-      onSessionArchived: (sessionId) => Effect.sync(() => void fakes.archived.push(sessionId)),
+      onSessionArchived: (sessionId) =>
+        Effect.sync(() => void fakes.archived.push(sessionId)).pipe(
+          Effect.andThen(() => fakes.onArchived?.(sessionId) ?? Effect.void)
+        ),
       onWorkspaceRemoved: (workspaceId) =>
         Effect.sync(() => void fakes.removedWorkspaces.push(workspaceId)),
     }),

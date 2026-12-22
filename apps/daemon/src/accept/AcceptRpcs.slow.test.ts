@@ -11,12 +11,13 @@ import {
   AcceptRefused,
   Command,
   CommandRejected,
+  DomainEvent,
   SessionId,
   SessionPlacement,
   TurnItem,
   type TurnId,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate } from "effect";
+import { Deferred, Effect, Layer, Option, Predicate, Result, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { Engine } from "../engine/Engine.ts";
 import {
@@ -26,7 +27,6 @@ import {
   makeFakeDriver,
   makeFakes,
   tempDir as engineDir,
-  waitFor,
 } from "../engine/testing.ts";
 import { CheckpointsLive } from "../git/Checkpoints.ts";
 import { gitText } from "../git/git.ts";
@@ -36,6 +36,7 @@ import { HarnessRegistry } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { AcceptRpcs, AcceptRpcsLive } from "./AcceptRpcs.ts";
+import { waitForModel } from "./events.testing.ts";
 
 const cleanup: Array<string> = [];
 
@@ -75,12 +76,16 @@ const harness = (repo: string): FakeDriver =>
     },
   });
 
-const setup = (repo: string) => {
+const setup = (repo: string, archived?: Deferred.Deferred<SessionId>) => {
   const claude = harness(repo);
 
   const engine = engineLayer({
     filename: join(engineDir(), "state.sqlite"),
-    fakes: makeFakes(),
+    fakes: {
+      ...makeFakes(),
+      onArchived: (id) =>
+        archived ? Deferred.succeed(archived, id).pipe(Effect.asVoid) : Effect.void,
+    },
     drivers: [claude],
     checkpoints: CheckpointsLive,
   });
@@ -109,7 +114,7 @@ const runTurns = (repo: string, prompts: ReadonlyArray<string>, id = sessionId) 
       yield* dispatch(Command.cases.RegisterWorkspace.make({ path: repo, name: null }));
     }
 
-    const model = yield* waitFor(registered);
+    const model = yield* waitForModel(registered);
     const workspace = [...model.workspaces.values()].find((w) => w.path === repo)!;
 
     for (const [i, prompt] of prompts.entries()) {
@@ -128,14 +133,14 @@ const runTurns = (repo: string, prompts: ReadonlyArray<string>, id = sessionId) 
             })
           : Command.cases.SendTurn.make({ sessionId: id, prompt, attachments: [] })
       );
-      yield* waitFor((m) => {
+      yield* waitForModel((m) => {
         const turn = m.sessions.get(id)?.turns[i];
 
         return turn?.status === "completed" && turn.checkpointAfter !== null;
-      }, 5000);
+      });
     }
 
-    const done = yield* waitFor((m) => m.sessions.get(id)?.session.state === "idle");
+    const done = yield* waitForModel((m) => m.sessions.get(id)?.session.state === "idle");
 
     return done.sessions.get(id)!.turns.map((t) => t.id);
   });
@@ -143,7 +148,33 @@ const runTurns = (repo: string, prompts: ReadonlyArray<string>, id = sessionId) 
 const accept = (throughTurnId: TurnId, revertLaterTurns: boolean) =>
   Effect.gen(function* () {
     yield* dispatch(Command.cases.AcceptTurns.make({ sessionId, throughTurnId, revertLaterTurns }));
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.acceptedThroughIndex !== null);
+    const model = yield* Effect.flatMap(EventStore, (store) => store.model);
+    const record = model.sessions.get(sessionId)!;
+    expect(
+      record.turns.find((turn) => turn.index === record.session.acceptedThroughIndex)?.id
+    ).toBe(throughTurnId);
+  });
+
+const acceptAndRevert = (throughTurnId: TurnId, revertedTurnId: TurnId) =>
+  Effect.gen(function* () {
+    const store = yield* EventStore;
+    const commits = yield* store.subscribe({ sessionId });
+    yield* accept(throughTurnId, true);
+
+    const result = yield* commits.pipe(
+      Stream.filterMap((item) => {
+        if (!Predicate.isTagged(item, "Event")) return Result.failVoid;
+        const event = item.envelope.event;
+
+        return DomainEvent.guards.TurnsReverted(event) ? Result.succeed(event) : Result.failVoid;
+      }),
+      Stream.runHead
+    );
+
+    expect(Option.getOrThrow(result)).toMatchObject({
+      toTurnId: throughTurnId,
+      revertedTurnIds: [revertedTurnId],
+    });
   });
 
 const withRepo = async () => {
@@ -253,12 +284,7 @@ describe("accepting an Agent Session's work", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const turns = yield* runTurns(repo, ["keep", "drop"]);
-          yield* accept(turns[0]!, true);
-          yield* Effect.promise(async () => {
-            for (let i = 0; i < 100 && (await Bun.file(join(repo, "drop.txt")).exists()); i++) {
-              await Bun.sleep(20);
-            }
-          });
+          yield* acceptAndRevert(turns[0]!, turns[1]!);
 
           expect(yield* Effect.promise(() => Bun.file(join(repo, "drop.txt")).exists())).toBe(
             false
@@ -310,12 +336,7 @@ describe("accepting an Agent Session's work", () => {
         Effect.gen(function* () {
           const turns = yield* runTurns(repo, ["keep", "drop"]);
           yield* runTurns(repo, ["theirs"], other);
-          yield* accept(turns[0]!, true);
-          yield* Effect.promise(async () => {
-            for (let i = 0; i < 100 && (await Bun.file(join(repo, "drop.txt")).exists()); i++) {
-              await Bun.sleep(20);
-            }
-          });
+          yield* acceptAndRevert(turns[0]!, turns[1]!);
 
           expect(yield* Effect.promise(() => Bun.file(join(repo, "drop.txt")).exists())).toBe(
             false
@@ -329,6 +350,7 @@ describe("accepting an Agent Session's work", () => {
   test("archiving the session drops its committed-Turn marks", async () => {
     const { repo } = await withRepo();
     const marks = () => gitText(repo, ["for-each-ref", "refs/polaris/committed/"]);
+    const archived = Deferred.makeUnsafe<SessionId>();
 
     await Effect.runPromise(
       Effect.scoped(
@@ -351,12 +373,11 @@ describe("accepting an Agent Session's work", () => {
           yield* dispatch(
             Command.cases.ArchiveSession.make({ sessionId, deleteMergedBranch: false })
           );
-          yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "archived");
-          yield* Effect.promise(async () => {
-            for (let i = 0; i < 100 && (await marks()) !== ""; i++) await Bun.sleep(20);
-          });
+          expect(yield* Deferred.await(archived)).toBe(sessionId);
+          const model = yield* Effect.flatMap(EventStore, (store) => store.model);
+          expect(model.sessions.get(sessionId)?.session.state).toBe("archived");
           expect(yield* Effect.promise(marks)).toBe("");
-        }).pipe(Effect.provide(setup(repo)))
+        }).pipe(Effect.provide(setup(repo, archived)))
       )
     );
   }, 30_000);

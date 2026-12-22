@@ -123,7 +123,9 @@ describe("commitTurns", () => {
     "a failing hook leaves no branch behind and HEAD where it was",
     async () => {
       const root = await repo();
-      write(root, ".git/hooks/pre-commit", "#!/bin/sh\necho no >&2\nexit 1\n");
+      const head = await gitText(root, ["rev-parse", "HEAD"]);
+      await gitText(root, ["config", "core.hooksPath", ".git/hooks"]);
+      write(root, ".git/hooks/pre-commit", "#!/bin/sh\necho fixture-hook-rejected >&2\nexit 1\n");
       chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
       const t0 = await turn(root, 0, () => write(root, "a.txt", "two\n"));
 
@@ -135,7 +137,9 @@ describe("commitTurns", () => {
       }).catch((error: Error) => error);
 
       expect(failure).toBeInstanceOf(CommitRefused);
+      expect(String(failure)).toContain("fixture-hook-rejected");
       expect(await currentBranch(root)).toBe("main");
+      expect(await gitText(root, ["rev-parse", "HEAD"])).toBe(head);
       expect(await gitText(root, ["branch", "--list", "polaris/x"])).toBe("");
       expect(await committedTurnIds(root, SESSION)).toEqual(new Set());
     },
