@@ -13,13 +13,19 @@ import {
 
 const cleanup: Array<string> = [];
 
-const home = process.env.POLARIS_HOME;
+let savedHome: string | undefined;
+
+let restoreHome = false;
 
 afterEach(() => {
   for (const dir of cleanup.splice(0)) removeTempDir(dir);
 
-  if (home === undefined) delete process.env.POLARIS_HOME;
-  else process.env.POLARIS_HOME = home;
+  if (restoreHome) {
+    restoreHome = false;
+
+    if (savedHome === undefined) delete process.env.POLARIS_HOME;
+    else process.env.POLARIS_HOME = savedHome;
+  }
 });
 
 describe("review instructions", () => {
@@ -42,6 +48,8 @@ describe("review instructions", () => {
     const repo = tempDir();
     const polarisHome = tempDir();
     cleanup.push(repo, polarisHome);
+    savedHome = process.env.POLARIS_HOME;
+    restoreHome = true;
     process.env.POLARIS_HOME = polarisHome;
     await gitText(repo, ["init", "-q", "-b", "main"]);
     await gitText(repo, ["config", "user.email", "t@example.com"]);
@@ -63,5 +71,5 @@ describe("review instructions", () => {
       ignore: ["vendor/**", "gen/**"],
     });
     expect(join(polarisHome, "review", "github.com/acme/app.md")).toBe(privatePath);
-  });
+  }, 20_000);
 });

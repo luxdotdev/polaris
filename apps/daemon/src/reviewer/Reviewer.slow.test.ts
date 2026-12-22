@@ -17,7 +17,7 @@ import {
   type Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Layer, Option, Predicate, Stream } from "effect";
+import { Effect, Layer, Option, Predicate, Queue, Stream } from "effect";
 import { Engine } from "../engine/Engine.ts";
 import { waitFor } from "../engine/testing.ts";
 import { gitText } from "../git/git.ts";
@@ -412,14 +412,19 @@ describe("when it runs", () => {
 describe("the session's change, exactly", () => {
   test("commits landing between Turns stay out of the Rules and the Reviewer's diff", async () => {
     const s = await scenario();
-    const seen: Array<string> = [];
+    const seen = Effect.runSync(Queue.unbounded<string>());
 
     const rules = Layer.succeed(Rules)({
       run: (request) =>
         Effect.promise(async () => {
-          seen.push(
-            await gitText(request.cwd, ["diff", "--name-only", request.base, request.head])
-          );
+          const names = await gitText(request.cwd, [
+            "diff",
+            "--name-only",
+            request.base,
+            request.head,
+          ]);
+
+          Queue.offerUnsafe(seen, names);
 
           return { findings: [], notes: [], ok: true };
         }),
@@ -493,8 +498,13 @@ describe("the session's change, exactly", () => {
           driver.latest(done.reviewer?.sessionId ?? SessionId.make("none"))?.turns[0]?.prompt ?? "";
 
         // Each Turn's own Rules run, and the whole session's: never someone else's file.
-        for (let i = 0; i < 100 && seen.length < 3; i++) yield* Effect.sleep("20 millis");
-        expect(seen.toSorted()).toEqual(["a.txt", "a.txt\nb.txt", "b.txt"]);
+        const recorded = [
+          yield* Queue.take(seen).pipe(Effect.timeout(GIT_WORK_MS)),
+          yield* Queue.take(seen).pipe(Effect.timeout(GIT_WORK_MS)),
+          yield* Queue.take(seen).pipe(Effect.timeout(GIT_WORK_MS)),
+        ];
+
+        expect(recorded.toSorted()).toEqual(["a.txt", "a.txt\nb.txt", "b.txt"]);
         expect(prompt).toContain("+++ b/a.txt");
         expect(prompt).toContain("+++ b/b.txt");
         expect(prompt).not.toContain("other.ts");
@@ -578,16 +588,51 @@ describe("rules after every Turn", () => {
         expect(rulesOnly.layers.rules.status).toBe("completed");
         expect(rulesOnly.layers.agent).toMatchObject({ status: "skipped", note: RULES_AFTER_TURN });
 
-        // A Turn that changes nothing gets none.
+        // A Turn that changes nothing gets none: followAutomatic processes TurnEnded in order,
+        // so the very next RiskSummaryStarted after a quiet Turn + a changing Turn must be Turn 3's.
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle", GIT_WORK_MS);
 
-        const quiet = yield* nextSummary(
-          dispatch(
-            Command.cases.SendTurn.make({ sessionId, prompt: "just look around", attachments: [] })
-          )
+        const afterQuiet = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const live = yield* store.subscribe({
+              filter: (item) =>
+                Predicate.isTagged(item, "Event") &&
+                DomainEvent.guards.RiskSummaryStarted(item.envelope.event),
+            });
+
+            yield* dispatch(
+              Command.cases.SendTurn.make({
+                sessionId,
+                prompt: "just look around",
+                attachments: [],
+              })
+            );
+            yield* waitFor((m) => {
+              const record = m.sessions.get(sessionId);
+
+              return record?.turns.length === 2 && record.session.state === "idle";
+            }, GIT_WORK_MS);
+            yield* dispatch(
+              Command.cases.SendTurn.make({ sessionId, prompt: "write b.txt", attachments: [] })
+            );
+
+            const item = yield* Stream.runHead(live).pipe(Effect.timeoutOption(GIT_WORK_MS));
+            const value = Option.flatten(item);
+
+            return Option.isSome(value) &&
+              Predicate.isTagged(value.value, "Event") &&
+              DomainEvent.guards.RiskSummaryStarted(value.value.envelope.event)
+              ? value.value.envelope.event.summary
+              : null;
+          })
         );
 
-        expect(quiet).toBeNull();
+        const turns = (yield* store.model).sessions.get(sessionId)!.turns;
+        expect(afterQuiet?.subject).toMatchObject({
+          sessionId,
+          firstTurnId: turns[2]!.id,
+          lastTurnId: turns[2]!.id,
+        });
 
         // Opening that Turn in Review runs the Reviewer instead of answering the Rules-only summary.
         const opened = yield* reviewer.run({
