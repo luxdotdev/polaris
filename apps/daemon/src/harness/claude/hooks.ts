@@ -17,7 +17,7 @@ import { timingSafeEqual } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RequestId, type SessionId, TurnId, TurnItem } from "@polaris/protocol";
-import { type Cause, Context, Effect, Layer, Option, Queue, Stream } from "effect";
+import { type Cause, Effect, Option, Queue, Stream } from "effect";
 import { paths } from "../../paths.ts";
 import { HarnessError, HarnessEvent } from "../HarnessDriver.ts";
 import { approvalKind, describeToolCall } from "./permissions.ts";
@@ -329,94 +329,79 @@ export const makeHookHandler =
  *   TUI's session ends.
  * - `release` forgets the session and deletes its settings file, on hand-back.
  */
-export class ClaudeHookReceiver extends Context.Service<
-  ClaudeHookReceiver,
-  {
-    readonly port: number;
-    readonly prepare: (options: {
+export const makeHookReceiver = (options?: { readonly settingsDir?: string | undefined }) =>
+  Effect.gen(function* () {
+    const settingsDir = options?.settingsDir ?? join(paths().root, "hooks");
+    const registrations = new Map<string, Registration>();
+    const handler = makeHookHandler(registrations);
+
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })),
+      (server) =>
+        Effect.promise(async () => {
+          await server.stop(true);
+
+          for (const r of registrations.values()) {
+            Queue.endUnsafe(r.queue);
+            await rm(r.settingsPath, { force: true });
+          }
+
+          registrations.clear();
+        })
+    );
+
+    const port = server.port!;
+
+    const prepare = Effect.fn("ClaudeHookReceiver.prepare")(function* (o: {
       readonly sessionId: SessionId;
       readonly cursor: string | null;
-    }) => Effect.Effect<{ readonly settingsPath: string }, HarnessError>;
-    readonly events: (sessionId: SessionId) => Stream.Stream<HarnessEvent>;
-    readonly release: (sessionId: SessionId) => Effect.Effect<void>;
-  }
->()("polaris/daemon/harness/claude/ClaudeHookReceiver") {
-  static readonly make = (options?: { readonly settingsDir?: string }) =>
-    Effect.gen(function* () {
-      const settingsDir = options?.settingsDir ?? join(paths().root, "hooks");
-      const registrations = new Map<string, Registration>();
-      const handler = makeHookHandler(registrations);
+    }) {
+      const existing = registrations.get(o.sessionId);
 
-      const server = yield* Effect.acquireRelease(
-        Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })),
-        (server) =>
-          Effect.promise(async () => {
-            await server.stop(true);
-
-            for (const r of registrations.values()) {
-              Queue.endUnsafe(r.queue);
-              await rm(r.settingsPath, { force: true });
-            }
-
-            registrations.clear();
-          })
-      );
-
-      const port = server.port!;
-
-      const prepare = Effect.fn("ClaudeHookReceiver.prepare")(function* (o: {
-        readonly sessionId: SessionId;
-        readonly cursor: string | null;
-      }) {
-        const existing = registrations.get(o.sessionId);
-
-        if (existing) return { settingsPath: existing.settingsPath };
-        const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
-        const settingsPath = join(settingsDir, `${encodeURIComponent(o.sessionId)}.json`);
-        const url = `http://127.0.0.1:${port}/hooks/${encodeURIComponent(o.sessionId)}`;
-        yield* Effect.tryPromise({
-          try: async () => {
-            await mkdir(settingsDir, { recursive: true, mode: 0o700 });
-            await writeFile(settingsPath, JSON.stringify(hookSettings({ url, token }), null, 2), {
-              mode: 0o600,
-            });
-          },
-          catch: (cause) =>
-            new HarnessError({
-              harness: "claude",
-              message: "Could not write the terminal hook settings",
-              cause,
-            }),
-        });
-        const queue = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
-        registrations.set(o.sessionId, {
-          token,
-          translator: new HookTranslator({ cursor: o.cursor }),
-          queue,
-          settingsPath,
-        });
-
-        return { settingsPath };
+      if (existing) return { settingsPath: existing.settingsPath };
+      const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+      const settingsPath = join(settingsDir, `${encodeURIComponent(o.sessionId)}.json`);
+      const url = `http://127.0.0.1:${port}/hooks/${encodeURIComponent(o.sessionId)}`;
+      yield* Effect.tryPromise({
+        try: async () => {
+          await mkdir(settingsDir, { recursive: true, mode: 0o700 });
+          await writeFile(settingsPath, JSON.stringify(hookSettings({ url, token }), null, 2), {
+            mode: 0o600,
+          });
+        },
+        catch: (cause) =>
+          new HarnessError({
+            harness: "claude",
+            message: "Could not write the terminal hook settings",
+            cause,
+          }),
+      });
+      const queue = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
+      registrations.set(o.sessionId, {
+        token,
+        translator: new HookTranslator({ cursor: o.cursor }),
+        queue,
+        settingsPath,
       });
 
-      const events = (sessionId: SessionId): Stream.Stream<HarnessEvent> => {
-        const r = registrations.get(sessionId);
-
-        return r ? Stream.fromQueue(r.queue) : Stream.empty;
-      };
-
-      const release = (sessionId: SessionId) =>
-        Effect.promise(async () => {
-          const r = registrations.get(sessionId);
-
-          if (!r) return;
-          registrations.delete(sessionId);
-          Queue.endUnsafe(r.queue);
-          await rm(r.settingsPath, { force: true });
-        });
-
-      return ClaudeHookReceiver.of({ port, prepare, events, release });
+      return { settingsPath };
     });
 
-  static readonly layer = Layer.effect(ClaudeHookReceiver, ClaudeHookReceiver.make());
-}
+    const events = (sessionId: SessionId): Stream.Stream<HarnessEvent> => {
+      const r = registrations.get(sessionId);
+
+      return r ? Stream.fromQueue(r.queue) : Stream.empty;
+    };
+
+    const release = (sessionId: SessionId) =>
+      Effect.promise(async () => {
+        const r = registrations.get(sessionId);
+
+        if (!r) return;
+        registrations.delete(sessionId);
+        Queue.endUnsafe(r.queue);
+        await rm(r.settingsPath, { force: true });
+      });
+
+    return { port, prepare, events, release };
+  });

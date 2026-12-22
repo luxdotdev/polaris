@@ -38,7 +38,7 @@ import {
   Result,
   Semaphore,
 } from "effect";
-import { daybreakRefusal } from "../harness/codex/models.ts";
+import { daybreakRefusal } from "../harness/codex/daybreakRefusal.ts";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";

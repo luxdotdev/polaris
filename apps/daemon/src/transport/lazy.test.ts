@@ -79,6 +79,26 @@ test("Daemon startup imports only the interfaces of Vulnerabilities, Exposure an
   ).toEqual(["exposure/service.ts", "vulnerabilities/service.ts"]);
 });
 
+test("serve imports neither optional handlers nor Codex's model-listing client", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `await import(${JSON.stringify(join(import.meta.dir, "serve.ts"))});
+       const loaded = Object.keys(require.cache).map(path => path.replaceAll("\\\\", "/"));
+       const implementations = [
+         "harness/codex/models.ts", "harness/claude/hooks.ts", "schedules/timeReader/service.ts",
+         "terminal/completion/index.ts", "files/archive/index.ts"
+       ];
+       console.log(JSON.stringify(implementations.filter(name => loaded.some(path => path.endsWith("/daemon/src/" + name)))));`,
+    ],
+    { stdout: "pipe", stderr: "inherit" }
+  );
+
+  expect(await new Response(child.stdout).json()).toEqual([]);
+  expect(await child.exited).toBe(0);
+});
+
 test("Shared Memory refuses exposure if the user opts out during a privacy read", async () => {
   const settingsPath = join(tempDir("polaris-lazy-memory-"), "host-settings.json");
   const settings = hostSettings(settingsPath);

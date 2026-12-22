@@ -55,6 +55,8 @@ export const daemonHandlers = Layer.mergeAll(
 
 and add their capabilities with `startServer({ capabilities: [...] })` (the transport announces `blobs`).
 
+**Startup imports (ENG-1739).** Check the graph with `bun tooling/imports/check.ts --report`. Keep a feature's recovery and watchers eager, but import its optional implementation at the first operation that needs it. For example, `SchedulesLive` starts its timer during startup, while only `schedules.readTime` loads the time reader. `cacheDaemonBuild` shares the first build across concurrent calls and keeps its outcome even if the first caller cancels.
+
 **BlobChannel is per connection.** Every RPC in `ServerRpcs` carries the `ConnectionBlobs` middleware, which provides the calling connection's `BlobChannel` around each request; handlers read it with `yield* BlobChannel` inside the handler (not while the layer is built). A handler layer that lists `BlobChannel` as a requirement is satisfied at build time by a placeholder that dies if used outside a request, so `startServer` removes `BlobChannel` from the requirements. `transport.slow.test.ts` runs `GitRpcsLive`'s `git.diff` through it.
 
 **Device label.** `hello` calls `client.annotate(DeviceLabel, deviceLabel)` on the connection, so `dispatch` (engine) records which device resolved an approval. For an Extension the label is its Pairing's name.

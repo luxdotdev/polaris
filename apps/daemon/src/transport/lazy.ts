@@ -24,10 +24,9 @@ import { paths } from "../paths.ts";
 import { needsConstellationStartup } from "../constellation/composition/startup.ts";
 import type { constellationHandlers } from "../constellation/composition/index.ts";
 import { ConstellationHarness } from "../constellation/composition/attachments.ts";
+import { cacheDaemonBuild } from "./lazyBuild.ts";
 
-/** Protect publication of the cached Exit as well as construction (ADR 0031). */
-export const cacheDaemonBuild = <A, E, R>(build: Effect.Effect<A, E, R>) =>
-  Effect.cached(build).pipe(Effect.map((load) => load.pipe(Effect.uninterruptible)));
+export { cacheDaemonBuild } from "./lazyBuild.ts";
 
 type ConstellationBase = Layer.Services<ReturnType<typeof constellationHandlers>>;
 
