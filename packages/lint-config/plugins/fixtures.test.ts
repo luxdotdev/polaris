@@ -77,6 +77,37 @@ describe("security plugin: each guard reports what was planted, and nothing allo
   );
 });
 
+test(
+  "Polaris determinism rules report planted cases and leave valid neighbours and production code alone",
+  () => {
+    const actual = lintFixtures("polaris")
+      .filter((diagnostic) => diagnostic.filename.includes("fixtures/determinism"))
+      .map((d) => `${d.code}:${d.filename}:${d.labels?.[0]?.span.line ?? 0}`)
+      .sort();
+
+    const planted = [
+      ["no-stopwatch-assertion", [8, 9]],
+      ["no-test-math-random", [13]],
+      ["seed-fast-check", [17, 18, 20]],
+      ["no-external-test-fetch", [25]],
+      ["no-fixed-test-port", [33]],
+      ["no-unpaired-test-env-mutation", [36, 37]],
+      ["no-unpaired-test-global-mutation", [38, 39]],
+      ["no-tautological-assertion", [55, 56]],
+      ["no-empty-test", [60]],
+    ] as const;
+
+    expect(actual).toEqual(
+      planted
+        .flatMap(([rule, hits]) =>
+          hits.map((line) => `polaris(${rule}):fixtures/determinism.testing.ts:${line}`)
+        )
+        .sort()
+    );
+  },
+  SPAWN_TIMEOUT_MS
+);
+
 describe("custom oxlint plugins", () => {
   test(
     "polaris/no-long-comment reports each over-long group once",
