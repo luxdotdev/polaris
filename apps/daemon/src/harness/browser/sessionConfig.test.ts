@@ -31,16 +31,17 @@ const open = async (configs: ReturnType<typeof sessionConfigs>, url: string) => 
 describe("session configs", () => {
   test("an open during the last release keeps its fresh config", async () => {
     const dir = tempDir();
-    let unblock = () => {};
-
-    let blocked = false;
+    const enteredRemove = Promise.withResolvers<void>();
+    const unblock = Promise.withResolvers<void>();
+    let paused = false;
 
     const files: ConfigFiles = {
       ...realConfigFiles,
       remove: async (path) => {
-        if (!blocked) {
-          blocked = true;
-          await new Promise<void>((resolve) => (unblock = resolve));
+        if (!paused) {
+          paused = true;
+          enteredRemove.resolve();
+          await unblock.promise;
         }
 
         await realConfigFiles.remove(path);
@@ -51,11 +52,11 @@ describe("session configs", () => {
     const old = await open(configs, "ws://old");
     const closing = old.close();
 
-    while (!blocked) await Bun.sleep(1);
+    await enteredRemove.promise;
     const replacement = open(configs, "ws://new");
+    await Effect.runPromise(Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow)));
 
-    await Bun.sleep(5);
-    unblock();
+    unblock.resolve();
     await closing;
     const fresh = await replacement;
 

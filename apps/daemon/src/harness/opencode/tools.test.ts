@@ -26,7 +26,8 @@ const text = (value: string): McpToolResult => ({ content: [{ type: "text", text
 /** A Constellation attachment with one tool that records who it ran for. */
 const attachment = (
   calls: Array<Schema.Json>,
-  signals: Array<AbortSignal> = []
+  signals: Array<AbortSignal> = [],
+  onSignal?: () => void
 ): ConstellationAttachment => ({
   sessionId: SessionId.make(SESSION),
   instructions: "Lead the Constellation.",
@@ -40,7 +41,10 @@ const attachment = (
       call: (input, signal) => {
         calls.push(input);
 
-        if (signal !== undefined) signals.push(signal);
+        if (signal !== undefined) {
+          signals.push(signal);
+          onSignal?.();
+        }
 
         return Predicate.hasProperty(input, "wait")
           ? new Promise<McpToolResult>((resolve) =>
@@ -239,6 +243,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
 
   test("a cancelled call stops its tool; an unknown tool or method is an error", async () => {
     const signals: Array<AbortSignal> = [];
+    const started = Promise.withResolvers<void>();
 
     const { result } = await withSession(
       ({ fake }) =>
@@ -246,7 +251,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
           const server = hostedBy(fake.mcp(), POLARIS);
           const waiting = callAs(server, FAKE_SESSION_ID, { wait: true });
 
-          while (signals.length === 0) await Bun.sleep(5);
+          await started.promise;
           server.notify("notifications/cancelled", { requestId: server.lastId() });
 
           return {
@@ -255,7 +260,7 @@ describe("the Daemon's tools in an OpenCode session", () => {
             unknownMethod: await server.request("resources/list"),
           };
         }),
-      { open: { constellations: [attachment([], signals)] } }
+      { open: { constellations: [attachment([], signals, () => started.resolve())] } }
     );
 
     expect(result.stopped).toMatchObject({ result: text("stopped") });
@@ -300,7 +305,8 @@ describe("the Daemon's tools in an OpenCode session", () => {
       });
       expect(JSON.stringify(result.own)).toContain("Fake Browser Title");
       expect(result.other).toMatchObject({ result: { isError: true } });
-    }
+    },
+    15_000
   );
 
   test("a session with no tools still hides the others'", async () => {

@@ -41,15 +41,22 @@ describe("benchTurnEnd", () => {
       limit: { resetsAt: null },
     });
 
-    const timed = benchTurnEnd(turnId, {
-      ...DEFAULT_SCRIPT,
-      usageLimit: true,
-      usageLimitResetsInMs: 60_000,
-    });
+    const baseMs = 1_700_000_000_000;
 
-    expect(
-      HarnessEvent.$is("TurnEnded")(timed) && Date.parse(timed.limit?.resetsAt ?? "")
-    ).toBeGreaterThan(Date.now());
+    const timed = benchTurnEnd(
+      turnId,
+      {
+        ...DEFAULT_SCRIPT,
+        usageLimit: true,
+        usageLimitResetsInMs: 60_000,
+      },
+      () => baseMs
+    );
+
+    expect(timed).toMatchObject({
+      status: "failed",
+      limit: { resetsAt: new Date(baseMs + 60_000).toISOString() },
+    });
   });
 });
 

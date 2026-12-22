@@ -35,6 +35,8 @@ export interface SessionDeps {
   /** A private directory for screenshots on their way to the agent. */
   readonly scratch: string;
   readonly softWaitMs?: number | undefined;
+  /** Signals when a call should yield as "still running"; injectable for tests. */
+  readonly softWait?: (() => Promise<void>) | undefined;
 }
 
 export const text = (body: string): ToolResult => ({ content: [{ type: "text", text: body }] });
@@ -114,12 +116,25 @@ interface Pending {
   readonly done: Promise<ToolResult>;
 }
 
-const settledWithin = async <A>(promise: Promise<A>, ms: number): Promise<A | "pending"> => {
+const settledWithin = async <A>(
+  promise: Promise<A>,
+  ms: number,
+  softWait?: () => Promise<void>
+): Promise<A | "pending"> => {
+  if (softWait !== undefined) {
+    const asPending = (): "pending" => "pending";
+
+    return Promise.race([promise, softWait().then(asPending)]);
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const late = new Promise<"pending">((resolve) => {
-    timer = setTimeout(() => resolve("pending"), ms);
-  });
+  const waitTimeout = (resolve: (value: "pending") => void) => {
+    const onTimeout = () => resolve("pending");
+    timer = setTimeout(onTimeout, ms);
+  };
+
+  const late = new Promise<"pending">(waitTimeout);
 
   try {
     return await Promise.race([promise, late]);
@@ -268,7 +283,7 @@ export const simulatorSession = (deps: SessionDeps) => {
 
     if (pending === null) return none;
     const earlier = pending;
-    const settled = await settledWithin(earlier.done, softWaitMs);
+    const settled = await settledWithin(earlier.done, softWaitMs, deps.softWait);
 
     if (settled === "pending") return { answer: stillRunning(earlier, step.tool) };
     pending = null;
@@ -288,7 +303,7 @@ export const simulatorSession = (deps: SessionDeps) => {
 
     if (blocked !== null) return failure(blocked);
     const done = execute(step, target);
-    const settled = await settledWithin(done, softWaitMs);
+    const settled = await settledWithin(done, softWaitMs, deps.softWait);
 
     if (settled !== "pending") return settled;
     pending = { tool: step.tool, label: step.label, note: step.note ?? "", done };

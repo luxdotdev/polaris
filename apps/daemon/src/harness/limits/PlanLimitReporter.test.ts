@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PlanLimit } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Deferred, Effect, Layer } from "effect";
 import { PlanLimitSink } from "../../services.ts";
 import { mergeLimits, PlanLimitReporter } from "./PlanLimitReporter.ts";
 
@@ -57,15 +57,20 @@ describe("mergeLimits", () => {
 describe("PlanLimitReporter", () => {
   test("hands what the drivers report to the Usage index's sink, in order and without repeats", async () => {
     const sent: Array<PlanLimit> = [];
+    const three = Deferred.makeUnsafe<void>();
+
+    const record = (items: ReadonlyArray<PlanLimit>) =>
+      Effect.sync(() => {
+        sent.push(...items);
+
+        if (sent.length >= 3) Deferred.doneUnsafe(three, Effect.void);
+      });
 
     const sink = Layer.succeed(
       PlanLimitSink,
       PlanLimitSink.of({
-        report: (l) => Effect.sync(() => sent.push(l)),
-        reportSnapshot: (windows) =>
-          Effect.sync(() => {
-            sent.push(...windows);
-          }),
+        report: (l) => record([l]),
+        reportSnapshot: (windows) => record(windows),
         noFiveHour: () => Effect.void,
       })
     );
@@ -78,8 +83,7 @@ describe("PlanLimitReporter", () => {
           reporter.report([limit({ observedAt: at(1) })]);
           reporter.report([limit({ usedPercent: 11, observedAt: at(2) })]);
 
-          // Until the third arrives: a repeat sent on would arrive before it, a fixed sleep can end first.
-          while (sent.length < 3) yield* Effect.sleep("1 millis");
+          yield* Deferred.await(three).pipe(Effect.timeout("15 seconds"));
         }).pipe(Effect.provide(PlanLimitReporter.layer.pipe(Layer.provide(sink))))
       )
     );

@@ -32,8 +32,13 @@ export const defaultAnswer: Answer = (args) =>
 
 export const runtimes: Array<ManagedRuntime.ManagedRuntime<SimulatorMcp, never>> = [];
 
-/** Disposes every runtime `setup` made; call it from `afterEach`. */
+const scopes: Array<Scope.Closeable> = [];
+
+/** Disposes every session scope and runtime `setup` made; call it from `afterEach`. */
 export const disposeAll = async () => {
+  for (const scope of scopes.splice(0).reverse())
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+
   for (const runtime of runtimes.splice(0)) await runtime.dispose();
 };
 
@@ -45,6 +50,7 @@ export const setup = (
     readonly androidSdk?: string | null;
     readonly answer?: Answer;
     readonly softWaitMs?: number;
+    readonly softWait?: () => Promise<void>;
     /** The device the session's Simulator tab shows; null when none. */
     readonly shown?: () => string | null;
   } = {}
@@ -86,6 +92,7 @@ export const setup = (
       return run;
     },
     softWaitMs: options.softWaitMs,
+    softWait: options.softWait,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -117,6 +124,7 @@ export const setup = (
 
   const open = async (sessionId = S1) => {
     const scope = Effect.runSync(Scope.make());
+    scopes.push(scope);
 
     const server = await runtime.runPromise(
       Effect.gen(function* () {

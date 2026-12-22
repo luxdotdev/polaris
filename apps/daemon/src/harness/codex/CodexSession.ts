@@ -86,7 +86,7 @@ export interface SessionConfig extends ToolServers {
   readonly clientVersion: string;
   /** Where the account's Plan Limits go; null, they aren't read. */
   readonly planLimits: CodexPlanLimits | null;
-  readonly now?: () => number;
+  readonly now?: (() => number) | undefined;
 }
 
 type LocalTurn = { readonly turnId: TurnId; readonly prompt: string };

@@ -21,7 +21,7 @@ interface ModeOptions {
   readonly rememberLegacyMode: (id: string) => void;
   readonly observeLegacyMode: (listener: (modeId: string) => void) => () => void;
   /** How long a capped legacy mode waits for confirmation after `session/set_mode`; injectable for tests. */
-  readonly legacyModeTimeout?: Duration.Input;
+  readonly legacyModeTimeout?: Duration.Input | undefined;
 }
 
 interface ModeAgent {
@@ -92,7 +92,10 @@ export const sessionMode = (options: ModeOptions) => {
             Effect.andThen(
               options.legacyModeTimeout === undefined
                 ? confirmed.await
-                : confirmed.await.pipe(Effect.timeout(options.legacyModeTimeout))
+                : confirmed.await.pipe(
+                    Effect.timeout(options.legacyModeTimeout),
+                    Effect.mapError((cause) => unconfirmed(mode, cause))
+                  )
             )
           ),
         (unsubscribe) => Effect.sync(unsubscribe)

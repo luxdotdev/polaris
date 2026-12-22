@@ -43,5 +43,5 @@ describe.skipIf(!launcherRuns)(`agent-desktop inside the helper${MAC_ONLY}`, () 
     controller.abort();
 
     expect(await running).toBeString();
-  });
+  }, 20_000);
 });

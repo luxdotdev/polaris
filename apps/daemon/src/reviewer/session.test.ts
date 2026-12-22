@@ -39,8 +39,16 @@ test("an unfinished Reviewer times out, interrupts its Turn, and retains its no-
   const interrupted = Deferred.makeUnsafe<void>();
 
   const driver = makeFakeDriver("codex", {
-    onTurn: () => void Deferred.doneUnsafe(turnStarted, Effect.void),
-    onInterrupt: () => void Deferred.doneUnsafe(interrupted, Effect.void),
+    onTurn: () => {
+      Deferred.doneUnsafe(turnStarted, Effect.void);
+
+      return [];
+    },
+    onInterrupt: () => {
+      Deferred.doneUnsafe(interrupted, Effect.void);
+
+      return [];
+    },
   });
 
   const filename = join(dir, "state.sqlite");

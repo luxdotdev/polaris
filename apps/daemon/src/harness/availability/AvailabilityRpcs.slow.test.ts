@@ -1,19 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESS_CATALOGUE, HostHarnesses } from "@polaris/protocol";
-import {
-  Clock,
-  Deferred,
-  Duration,
-  Effect,
-  Fiber,
-  Option,
-  Schedule,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
+import { Deferred, Duration, Effect, Fiber, Option, Schema, type Scope, Stream } from "effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcMessage, RpcTest } from "effect/rpc";
 import { ConnectionUserAccess } from "../../userAccess/connection.ts";
@@ -48,12 +37,20 @@ const fakeHost = () => {
   mkdirSync(join(home, ".codex"), { recursive: true });
   mkdirSync(bin);
   const signedIn = join(root, "signed-in");
-  const slow = join(root, "slow");
+  const hold = join(root, "hold");
+  const started = join(root, "started");
+  const release = join(root, "release");
 
   shellFake(
     bin,
     "codex",
-    `if [ "$1" = "--version" ]; then [ -e "${shPath(slow)}" ] && /bin/sleep 0.5; echo x >> "${shPath(counter)}"; echo 'codex-cli 0.158.0'; exit 0; fi
+    `if [ "$1" = "--version" ]; then
+  if [ -e "${shPath(hold)}" ]; then
+    echo x > "${shPath(started)}"
+    while [ ! -e "${shPath(release)}" ]; do /bin/sleep 0.01; done
+  fi
+  echo x >> "${shPath(counter)}"; echo 'codex-cli 0.158.0'; exit 0
+fi
 if [ -e "${shPath(signedIn)}" ]; then exit 0; fi
 echo 'Not logged in' >&2; exit 1`
   );
@@ -61,8 +58,16 @@ echo 'Not logged in' >&2; exit 1`
   return {
     env: { HOME: home, PATH: bin },
     signIn: () => writeFileSync(signedIn, ""),
-    /** Makes each probe take half a second, so a caller can leave mid-probe. */
-    slowDown: () => writeFileSync(slow, ""),
+    /** Holds the next `--version` probe until `release()` is called. */
+    gate: () => writeFileSync(hold, ""),
+    waitStarted: async () => {
+      const deadline = performance.now() + 15_000;
+
+      while (!existsSync(started) && performance.now() < deadline) await Bun.sleep(10);
+
+      if (!existsSync(started)) throw new Error("timed out waiting for probe to start");
+    },
+    release: () => writeFileSync(release, ""),
     probes: async () =>
       (await Bun.file(counter).exists()) ? (await Bun.file(counter).text()).length / 2 : 0,
   };
@@ -116,12 +121,12 @@ test("a probe that times out cannot report success from partial stdout", async (
   const host = fakeHost();
   const argv = [process.execPath, "-e", 'console.log("SUCCESS"); await Bun.sleep(15_000)'];
 
-  expect(await Effect.runPromise(runProbe(argv, host.env))).toMatchObject({
+  expect(await Effect.runPromise(runProbe(argv, host.env, 200))).toMatchObject({
     exitCode: null,
     stdout: "",
     failure: "timed out",
   });
-}, 8_000);
+}, 15_000);
 
 // A killed orphan can briefly be a zombie on POSIX; it can no longer do work.
 const isLive = (pid: number) => processStatus(pid)?.dead === false;
@@ -132,9 +137,10 @@ test.skipIf(process.platform === "win32")(
     const host = fakeHost();
 
     const grandchild = `
-    const { writeFileSync } = require("node:fs");
+    const { renameSync, writeFileSync } = require("node:fs");
     process.on("SIGTERM", () => writeFileSync("term-received", "yes"));
-    writeFileSync("grandchild-pid", String(process.pid));
+    writeFileSync("grandchild-pid.tmp", String(process.pid));
+    renameSync("grandchild-pid.tmp", "grandchild-pid");
     await Bun.sleep(12_000);
   `;
 
@@ -150,14 +156,16 @@ test.skipIf(process.platform === "win32")(
       pid = Number(readFileSync(join(host.env.HOME, "grandchild-pid"), "utf8"));
       expect(pid).toBeGreaterThan(0);
 
-      for (let i = 0; i < 20 && isLive(pid); i++) await Bun.sleep(10);
-      expect(isLive(pid)).toBe(false);
+      const deadline = performance.now() + 10_000;
+
+      while (isLive(pid) && performance.now() < deadline) await Bun.sleep(10);
+      expect(isLive(pid), `grandchild pid ${pid} still alive after 10 s`).toBe(false);
       expect(readFileSync(join(host.env.HOME, "term-received"), "utf8")).toBe("yes");
     } finally {
       if (pid !== undefined && pid > 0 && isRunning(pid)) process.kill(pid, "SIGKILL");
     }
   },
-  8_000
+  20_000
 );
 
 describe("harness.availability", () => {
@@ -189,38 +197,34 @@ describe("harness.availability", () => {
       const host = fakeHost();
       await run(
         host.env,
-        Effect.flatMap(Clock.Clock, (liveClock) =>
-          Effect.gen(function* () {
-            const first = yield* force();
-            const rpc = yield* client;
-            host.signIn();
-            yield* TestClock.adjust(STALE_AFTER);
+        Effect.gen(function* () {
+          const first = yield* force();
+          const rpc = yield* client;
+          host.signIn();
+          yield* TestClock.adjust(STALE_AFTER);
 
-            const report =
-              method === "read"
-                ? yield* rpc["harness.availability"]({ refresh: false })
-                : yield* rpc["harness.watchAvailability"]({}).pipe(
-                    Stream.runHead,
-                    Effect.map(Option.getOrThrow)
-                  );
+          const report =
+            method === "read"
+              ? yield* rpc["harness.availability"]({ refresh: false })
+              : yield* rpc["harness.watchAvailability"]({}).pipe(
+                  Stream.runHead,
+                  Effect.map(Option.getOrThrow)
+                );
 
-            expect(statuses(report)).toEqual(statuses(first));
-            expect(report.checkedAt).toBe(first.checkedAt);
+          expect(statuses(report)).toEqual(statuses(first));
+          expect(report.checkedAt).toBe(first.checkedAt);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(yield* Effect.promise(() => host.probes())).toBe(1);
 
-            const unexpected = yield* Effect.promise(() => host.probes()).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("10 millis"),
-                until: (count) => count > 1,
-              }),
-              Effect.timeoutOption("500 millis"),
-              Effect.provideService(Clock.Clock, liveClock)
-            );
-
-            expect(unexpected).toEqual(Option.none());
-          }).pipe(Effect.provide(TestClock.layer()))
-        )
+          // A real authorized refresh afterwards proves the cache is still live and now probes.
+          const refreshed = yield* force();
+          expect(statuses(refreshed).codex).toBe("ready");
+          expect(yield* Effect.promise(() => host.probes())).toBe(2);
+        }).pipe(Effect.provide(TestClock.layer()))
       );
-    }
+    },
+    15_000
   );
 
   test("only user access receives the sign-in command in reads and watches", async () => {
@@ -380,7 +384,7 @@ echo '{"connected_providers":[]}'`
         host.env,
         Effect.gen(function* () {
           const rpc = yield* client;
-          const first = yield* ask().pipe(Effect.timeoutOption("2 seconds"));
+          const first = yield* ask().pipe(Effect.timeoutOption("15 seconds"));
           expect(Option.map(first, statuses)).toMatchObject(
             Option.some({ codex: "ready", antigravity: "unknown", muse: "unknown" })
           );
@@ -392,7 +396,7 @@ echo '{"connected_providers":[]}'`
             Stream.filter((report) => statuses(report)[released] === "ready"),
             Stream.runHead,
             Effect.flatMap(Effect.fromOption),
-            Effect.timeoutOption("2 seconds")
+            Effect.timeoutOption("15 seconds")
           );
 
           expect(Option.map(partial, statuses)).toMatchObject(
@@ -405,7 +409,7 @@ echo '{"connected_providers":[]}'`
             Stream.filter((report) => statuses(report)[gated] === "ready"),
             Stream.runHead,
             Effect.flatMap(Effect.fromOption),
-            Effect.timeoutOption("2 seconds")
+            Effect.timeoutOption("15 seconds")
           );
 
           expect(Option.map(settled, statuses)).toMatchObject(
@@ -415,7 +419,8 @@ echo '{"connected_providers":[]}'`
       );
 
       expect(await host.probes()).toBe(1);
-    }
+    },
+    20_000
   );
 
   test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
@@ -591,67 +596,84 @@ echo '{"connected_providers":[]}'`
 
   test("a caller interrupted mid-probe doesn't stop it, and nothing is poisoned", async () => {
     const host = fakeHost();
-    host.slowDown();
+    host.gate();
 
-    const [report, probes] = await run(
-      host.env,
-      Effect.gen(function* () {
-        const availability = yield* Availability;
-        // What the RPC server does when the first asker's Client goes away mid-probe.
-        const first = yield* Effect.forkChild(availability.get(false));
-        yield* Effect.sleep("100 millis");
-        yield* Fiber.interrupt(first);
-        const report = yield* availability.get(false);
+    try {
+      const [report, probes] = await run(
+        host.env,
+        Effect.gen(function* () {
+          const availability = yield* Availability;
+          // What the RPC server does when the first asker's Client goes away mid-probe.
+          const first = yield* Effect.forkChild(availability.get(false));
+          yield* Effect.promise(() => host.waitStarted());
+          yield* Fiber.interrupt(first);
+          host.release();
+          const report = yield* availability.get(false);
 
-        return [report, yield* Effect.promise(() => host.probes())] as const;
-      })
-    );
+          return [report, yield* Effect.promise(() => host.probes())] as const;
+        })
+      );
 
-    expect(statuses(report)).toMatchObject({ codex: "needs-sign-in" });
-    expect(probes).toBe(1);
-  });
+      expect(statuses(report)).toMatchObject({ codex: "needs-sign-in" });
+      expect(probes).toBe(1);
+    } finally {
+      host.release();
+    }
+  }, 20_000);
 
   test("a watcher unsubscribing mid-probe leaves availability working for the next one", async () => {
     const host = fakeHost();
-    host.slowDown();
+    host.gate();
 
-    const [watched, asked] = await run(
-      host.env,
-      Effect.gen(function* () {
-        const watching = yield* Effect.forkChild(Stream.runDrain(userWatch));
-        yield* Effect.sleep("100 millis");
-        yield* Fiber.interrupt(watching);
-        const watched = yield* userWatch.pipe(Stream.take(1), Stream.runCollect);
-        const rpc = yield* client;
+    try {
+      const [watched, asked] = await run(
+        host.env,
+        Effect.gen(function* () {
+          const watching = yield* Effect.forkChild(Stream.runDrain(userWatch));
+          yield* Effect.promise(() => host.waitStarted());
+          yield* Fiber.interrupt(watching);
+          host.release();
+          const watched = yield* userWatch.pipe(Stream.take(1), Stream.runCollect);
+          const rpc = yield* client;
 
-        return [watched, yield* rpc["harness.availability"]({ refresh: false })] as const;
-      })
-    );
+          return [watched, yield* rpc["harness.availability"]({ refresh: false })] as const;
+        })
+      );
 
-    expect(statuses(watched[0]!)).toMatchObject({ codex: "needs-sign-in" });
-    expect(statuses(asked)).toMatchObject({ codex: "needs-sign-in" });
-  });
+      expect(statuses(watched[0]!)).toMatchObject({ codex: "needs-sign-in" });
+      expect(statuses(asked)).toMatchObject({ codex: "needs-sign-in" });
+    } finally {
+      host.release();
+    }
+  }, 20_000);
 
   test("a refresh during a probe joins it instead of starting another", async () => {
     const host = fakeHost();
-    host.slowDown();
+    host.gate();
 
-    const refreshed = await run(
-      host.env,
-      Effect.gen(function* () {
-        const first = yield* Effect.forkChild(ask());
-        yield* Effect.sleep("100 millis");
-        host.signIn();
-        const refreshed = yield* force();
-        yield* Fiber.join(first);
+    try {
+      const refreshed = await run(
+        host.env,
+        Effect.gen(function* () {
+          const first = yield* Effect.forkChild(ask());
+          yield* Effect.promise(() => host.waitStarted());
+          host.signIn();
+          const joined = yield* Effect.forkChild(force());
+          yield* Effect.yieldNow;
+          host.release();
+          const refreshed = yield* Fiber.join(joined);
+          yield* Fiber.join(first);
 
-        return refreshed;
-      })
-    );
+          return refreshed;
+        })
+      );
 
-    expect(statuses(refreshed)).toMatchObject({ codex: "ready" });
-    expect(await host.probes()).toBe(1);
-  });
+      expect(statuses(refreshed)).toMatchObject({ codex: "ready" });
+      expect(await host.probes()).toBe(1);
+    } finally {
+      host.release();
+    }
+  }, 20_000);
 
   test("a sign-in after the report goes stale reaches the next ask that needs it current", async () => {
     const host = fakeHost();

@@ -85,7 +85,7 @@ export interface SessionConfig {
   readonly toolServers?: ToolServers;
   readonly limits?: ReturnType<typeof museLimitReader> | undefined;
   /** How long a capped legacy mode waits for confirmation after `session/set_mode`; injectable for tests. */
-  readonly legacyModeTimeout?: Duration.Input;
+  readonly legacyModeTimeout?: Duration.Input | undefined;
 }
 
 /** A permission request or a question the agent waits on. */

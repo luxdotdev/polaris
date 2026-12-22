@@ -156,7 +156,11 @@ export const parseScript = (prompt: string): BenchTurnScript => {
 const nowMs = () => performance.timeOrigin + performance.now();
 
 /** A Turn's end: completed, or failed at a usage limit as a real driver reports one. */
-export const benchTurnEnd = (turnId: TurnId, script: BenchTurnScript) =>
+export const benchTurnEnd = (
+  turnId: TurnId,
+  script: BenchTurnScript,
+  now: () => number = Date.now
+) =>
   script.usageLimit
     ? HarnessEvent.TurnEnded({
         turnId,
@@ -165,7 +169,7 @@ export const benchTurnEnd = (turnId: TurnId, script: BenchTurnScript) =>
         limit: {
           resetsAt:
             script.usageLimitResetsInMs > 0
-              ? new Date(Date.now() + script.usageLimitResetsInMs).toISOString()
+              ? new Date(now() + script.usageLimitResetsInMs).toISOString()
               : null,
         },
       })

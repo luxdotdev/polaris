@@ -41,7 +41,7 @@ export interface AcpDriverOptions extends ToolServers {
   /** Where sessions' bridge files go; defaults to `~/.polaris/mcp-bridge/<kind>`. */
   readonly bridgeDir?: string;
   /** How long a capped legacy mode waits for confirmation after `session/set_mode`; injectable for tests. */
-  readonly legacyModeTimeout?: Duration.Input;
+  readonly legacyModeTimeout?: Duration.Input | undefined;
 }
 
 interface Agent {

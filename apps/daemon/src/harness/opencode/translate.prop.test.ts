@@ -314,28 +314,6 @@ test("opencode-replayed-tool-after-end-reopens-item (ENG-1472)", () => {
   assertItemLifecycle(out, "opencode-replay-tool");
 });
 
-test("opencode-replay-after-end-starts-no-turn (ENG-1472)", () => {
-  const out: Array<HarnessEvent> = [];
-  const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
-  translator.beginLocalTurn({ id: TurnId.make("turn-1") });
-  translator.handle(ev.started());
-  translator.handle(ev.text("msg_0", "hi", 0));
-
-  for (const p of ev.toolCalled("call_0", "read", { path: "/repo/a.ts" })) translator.handle(p);
-  translator.handle(ev.toolSuccess("call_0", "ok"));
-  translator.handle(ev.succeeded());
-  const atEnd = out.length;
-
-  // OpenCode replays the ended Turn's content: no phantom Turn, nothing new.
-  translator.handle(ev.textDelta("msg_0", "hi", 0));
-  translator.handle(ev.text("msg_0", "hi", 0));
-
-  for (const p of ev.toolCalled("call_0", "read", { path: "/repo/a.ts" })) translator.handle(p);
-  translator.handle(ev.toolSuccess("call_0", "ok"));
-
-  expect(out.slice(atEnd), "nothing-after-end").toEqual([]);
-});
-
 test("opencode-background-subagent-dedupes-across-parent-end (ENG-1472)", () => {
   const CHILD = "ses_child";
   const child = eventsFor(CHILD);

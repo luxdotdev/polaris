@@ -133,7 +133,7 @@ export interface ClaudeDriverOptions extends ToolServers, RecallOptions {
   /** Whether the Host's Suggested Replies preference is on (default off). */
   readonly suggestedReplies?: () => boolean;
   /** Clock for thinking timestamps; injectable for tests. */
-  readonly now?: () => string;
+  readonly now?: (() => string) | undefined;
 }
 
 const HARNESS = "claude";
