@@ -20,7 +20,7 @@ The v1 seam is the `Predictor` interface and the protocol formats. Next-edit mod
 ## Verification
 
 - `bun test packages/predict apps/daemon/src/prediction apps/desktop/src/main/prediction`
-- `POLARIS_PREDICTION_LIVE=1 bun test packages/predict/src/live.test.ts`
+- `POLARIS_PREDICTION_LIVE=1 bun test packages/predict/src/live.nightly.test.ts`
 
 The live harness uses an already-running Mellum2 server, default `http://127.0.0.1:8080`, model `mellum2-12b-a2.5b`. Override `POLARIS_PREDICTION_URL` / `POLARIS_PREDICTION_MODEL` as needed. The harness never starts or stops the server (the product's own managed server is the Daemon's, ADR 0049). Recorded model output in `postprocess.test.ts` comes from TABSPIKE's `llama-mellum-full.jsonl`, c02 A. The live-recorded `src/fixtures/mellum-sum.sse` also replays through the complete predictor, split at every byte. Other streaming fixtures are synthetic boundary/error cases.
 
@@ -64,14 +64,6 @@ The guards suppress reintroduced history lines, edits outside the window, unrela
 
 The four Zeta and two Sweep wrong outputs remain wrong. Both formats' `rf03` include an extra allowed ground-truth hunk. Zeta `rf01` is exact by the spike's whitespace-insensitive metric but differs from the commit's multiline ternary formatting; the replay explicitly checks this discrepancy instead of claiming byte-exact agreement. All other exact-labelled results match an allowed ground-truth file byte for byte, and their exact minimal hunks are asserted.
 
-```sh
-POLARIS_PREDICTION_LIVE=1 \
-POLARIS_EDIT_URL=http://127.0.0.1:8091 \
-POLARIS_EDIT_MODEL=your-model \
-POLARIS_EDIT_FORMAT=zeta-2.1 \
-bun test packages/predict/src/edit/live.test.ts
-```
-
-Use `sweep-next-edit` for Sweep; set `POLARIS_EDIT_KIND=ollama` for an Ollama endpoint. The harness skips unless opted in, runs all 100 hardening cases, and prints the quality table and request-to-Final p50. Exact and abstain are scored mechanically; acceptable/wrong/dangerous require a matching hand-reviewed output, and novel outputs print their hunks as `unreviewed`. The harness never starts or stops a model server and refuses port 8080. A live run requires a separately available server; replay evidence is not live model verification.
+Live model evaluation against the 100 hardening cases runs outside the test suite via `docs/research/next-edit-spike/scripts/hardening-run.ts`; replay of all 200 recorded outputs stays in `src/edit/hardening.test.ts`. A live run requires a separately available server; replay evidence is not live model verification.
 
 `bun packages/predict/src/edit/bench.ts` measures FIM prompt construction and the complete edit predictor over the recorded responses with an in-memory HTTP boundary, three rounds. It prints p50/p95, not model latency. The Daemon's existing `prediction-context` benchmark separately measures context RPC overhead against the machine baseline.
