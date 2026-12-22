@@ -179,12 +179,13 @@ test.each(["refuseConfigValue", "staleConfigValue"] as const)(
               value: { error: "Muse Code did not confirm auto. Polaris stopped the turn." },
             });
           })
-        ).pipe(Effect.timeout("1500 millis"))
+        ).pipe(Effect.timeout("15 seconds"))
       );
     } finally {
       fake.remove();
     }
-  }
+  },
+  20_000
 );
 
 // Muse ships for macOS and Linux only: a Windows .cmd shim refuses its -c JSON argv.

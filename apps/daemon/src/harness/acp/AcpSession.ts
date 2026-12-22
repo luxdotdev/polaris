@@ -15,6 +15,7 @@ import {
 import {
   Cause,
   Deferred,
+  type Duration,
   Effect,
   Exit,
   Match,
@@ -83,6 +84,8 @@ export interface SessionConfig {
   /** The Daemon's own MCP servers a session that isn't read-only gets. */
   readonly toolServers?: ToolServers;
   readonly limits?: ReturnType<typeof museLimitReader> | undefined;
+  /** How long a capped legacy mode waits for confirmation after `session/set_mode`; injectable for tests. */
+  readonly legacyModeTimeout?: Duration.Input;
 }
 
 /** A permission request or a question the agent waits on. */
@@ -647,6 +650,7 @@ export const openSession = (
 
         return () => void legacyModeReports.delete(listener);
       },
+      legacyModeTimeout: config.legacyModeTimeout,
     });
 
     const applyPermissionMode = Effect.suspend(() => nativeMode.apply(permissionMode, agent));

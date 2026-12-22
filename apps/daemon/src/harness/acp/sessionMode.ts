@@ -1,5 +1,5 @@
 import type { PermissionMode } from "@polaris/protocol";
-import { Effect, Latch } from "effect";
+import { type Duration, Effect, Latch } from "effect";
 import type { HarnessError } from "../HarnessDriver.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
@@ -20,6 +20,8 @@ interface ModeOptions {
   }) => Effect.Effect<void, HarnessError>;
   readonly rememberLegacyMode: (id: string) => void;
   readonly observeLegacyMode: (listener: (modeId: string) => void) => () => void;
+  /** How long a capped legacy mode waits for confirmation after `session/set_mode`; injectable for tests. */
+  readonly legacyModeTimeout?: Duration.Input;
 }
 
 interface ModeAgent {
@@ -85,7 +87,14 @@ export const sessionMode = (options: ModeOptions) => {
             else confirmed.closeUnsafe();
           })
         ),
-        () => request.pipe(Effect.andThen(confirmed.await)),
+        () =>
+          request.pipe(
+            Effect.andThen(
+              options.legacyModeTimeout === undefined
+                ? confirmed.await
+                : confirmed.await.pipe(Effect.timeout(options.legacyModeTimeout))
+            )
+          ),
         (unsubscribe) => Effect.sync(unsubscribe)
       );
     }

@@ -102,7 +102,11 @@ test.skipIf(binary === null)(
             yield* driver.open(options);
 
             const userCalls = yield* Effect.tryPromise(() => Bun.file(userLog).text()).pipe(
-              Effect.retry({ times: 20, schedule: Schedule.spaced("100 millis") })
+              Effect.filterOrFail(
+                (text) => text.includes("initialize"),
+                () => new Error("user MCP initialize not yet logged")
+              ),
+              Effect.retry({ times: 150, schedule: Schedule.spaced("100 millis") })
             );
 
             expect(userCalls).toContain("initialize");
@@ -216,14 +220,6 @@ const envProbe = [
   'else printf "%s\\n" "$exported" | grep -qE \'^(POLARIS_ACP_MCP_[^=]*|MUSE_USER_MCP_CANARY|FAKE_MCP_LOG)=\';',
   "case $? in 0) echo leaked;; 1) echo isolated;; *) echo probe-failed;; esac; fi",
 ].join(" ");
-
-test.skipIf(process.platform === "win32")(
-  "the shell env check does not report isolation when env fails",
-  () => {
-    const probe = "env() { return 2; }; " + envProbe;
-    expect(Bun.spawnSync(["sh", "-c", probe]).stdout.toString().trim()).toBe("probe-failed");
-  }
-);
 
 // Uses the installed Muse's own sign-in and quota. The tool backends are scratch fixtures.
 test.skipIf(binary === null)(

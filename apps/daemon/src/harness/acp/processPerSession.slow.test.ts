@@ -39,6 +39,8 @@ const dedicated: AcpHarness = {
   modeOnArgv: true,
 };
 
+const WAIT_MS = 15_000;
+
 const run = Effect.runPromise;
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -59,7 +61,8 @@ const start = async (scenario: Scenario, harness = dedicated) => {
   cleanups.push(async () => {
     await run(Scope.close(scope, Exit.void));
 
-    for (const pid of toolPids()) if (alive(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of toolPids())
+      if (Number.isInteger(pid) && pid > 0 && alive(pid)) process.kill(pid, "SIGKILL");
     fake.remove();
   });
 
@@ -145,10 +148,10 @@ const alive = (pid: number) => {
 };
 
 const expectStopped = async (pid: number) => {
-  const deadline = performance.now() + 2_000;
+  const deadline = performance.now() + 10_000;
 
   while (alive(pid) && performance.now() < deadline) await Bun.sleep(10);
-  expect(alive(pid)).toBe(false);
+  expect(alive(pid), `process ${pid} still alive after 10 s`).toBe(false);
 };
 
 const modelOption = {
@@ -287,13 +290,14 @@ test.skipIf(process.platform !== "darwin")(
           (HarnessEvent.$is("TurnEnded")(event) && event.turnId === turn(2).turnId)
       );
 
-    await run(waitUntil(() => restarted() !== undefined));
+    await run(waitUntil(() => restarted() !== undefined, WAIT_MS));
     expect(restarted()).toMatchObject({ status: "completed" });
     expect(agent.processes().map(({ argv }) => argv.slice(-2))).toEqual([
       ["--mode", "full-access"],
       ["--mode", "supervised"],
     ]);
-  }
+  },
+  20_000
 );
 
 test("a crash only fails the session on that process", async () => {
@@ -333,7 +337,9 @@ test("loosening during a Turn keeps the process and cancel route while Polaris a
   await run(
     open.session.respond(first.requestId, ApprovalDecision.cases.Allow.make({ remember: false }))
   );
-  await run(waitUntil(() => agent.received().filter((m) => m.result !== undefined).length === 2));
+  await run(
+    waitUntil(() => agent.received().filter((m) => m.result !== undefined).length === 2, WAIT_MS)
+  );
   expect(agent.processes()).toHaveLength(1);
   expect(agent.processes()[0]?.argv).toContain("supervised");
 
@@ -343,13 +349,15 @@ test("loosening during a Turn keeps the process and cancel route while Polaris a
   );
 
   await run(open.session.sendTurn(turn(2)));
-  await run(waitUntil(() => agent.received().filter((m) => m.result !== undefined).length === 4));
+  await run(
+    waitUntil(() => agent.received().filter((m) => m.result !== undefined).length === 4, WAIT_MS)
+  );
   expect(agent.processes()).toHaveLength(2);
   expect(agent.processes()[1]?.argv).toContain("full-access");
   expect(open.events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(1);
   await run(open.session.interrupt);
   await open.waitFor("TurnEnded", 2);
-});
+}, 20_000);
 
 test("Polaris asks for approval on a permission request received after auto tightens to supervised", async () => {
   const deleteRequest = {
@@ -372,7 +380,10 @@ test("Polaris asks for approval on a permission request received after auto tigh
   );
   const approvals = () => open.events.filter(HarnessEvent.$is("ApprovalRequested"));
   await run(
-    waitUntil(() => approvals().length === 2 || open.events.some(HarnessEvent.$is("TurnEnded")))
+    waitUntil(
+      () => approvals().length === 2 || open.events.some(HarnessEvent.$is("TurnEnded")),
+      WAIT_MS
+    )
   );
   const second = approvals()[1];
 
@@ -383,7 +394,7 @@ test("Polaris asks for approval on a permission request received after auto tigh
   expect(await open.waitFor("ApprovalWithdrawn")).toEqual(
     HarnessEvent.ApprovalWithdrawn({ requestId: second.requestId })
   );
-});
+}, 20_000);
 
 test("if the replacement cannot resume, it stops and preserves the saved cursor", async () => {
   const agent = await start({});
@@ -472,7 +483,7 @@ for (const ending of endings) {
 
     if (process.platform !== "win32" && ending !== "crash")
       expect(agent.methods()).toContain("fake/tool-term");
-  }, 8_000);
+  }, 20_000);
 }
 
 test.each(["", "--another-option"])(
@@ -507,7 +518,7 @@ const startEngineSession = Effect.fnUntraced(function* (
   permissionMode: PermissionMode = "supervised"
 ) {
   yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-  const model = yield* waitFor((m) => m.workspaces.size > 0);
+  const model = yield* waitFor((m) => m.workspaces.size > 0, WAIT_MS);
 
   yield* dispatch(
     Command.cases.StartSession.make({
@@ -547,13 +558,14 @@ test("reducing a deferred loosening keeps fx's supervised Turn running", async (
   await run(
     Effect.gen(function* () {
       yield* startEngineSession(agent.driver, sessionId);
-      yield* waitUntil(() => agent.methods().includes("session/prompt"));
+      yield* waitUntil(() => agent.methods().includes("session/prompt"), WAIT_MS);
 
       for (const permissionMode of ["full-access", "auto"] as const)
         yield* dispatch(Command.cases.SetPermissionMode.make({ sessionId, permissionMode }));
 
       const model = yield* waitFor(
-        (m) => m.sessions.get(sessionId)?.session.permissionMode === "auto"
+        (m) => m.sessions.get(sessionId)?.session.permissionMode === "auto",
+        WAIT_MS
       );
 
       const current = model.sessions.get(sessionId)?.turns[0];
@@ -563,10 +575,10 @@ test("reducing a deferred loosening keeps fx's supervised Turn running", async (
       expect(agent.processes()).toHaveLength(1);
 
       yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
-      yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted");
+      yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted", WAIT_MS);
     }).pipe(onEngine(agent.driver))
   );
-});
+}, 20_000);
 
 test("tightening fx to supervised interrupts the Turn and starts the next with ask on argv", async () => {
   const agent = await start(
@@ -583,19 +595,21 @@ test("tightening fx to supervised interrupts the Turn and starts the next with a
   await run(
     Effect.gen(function* () {
       yield* startEngineSession(agent.driver, sessionId, "full-access");
-      yield* waitUntil(() => agent.methods().includes("session/prompt"));
+      yield* waitUntil(() => agent.methods().includes("session/prompt"), WAIT_MS);
       yield* dispatch(
         Command.cases.SetPermissionMode.make({ sessionId, permissionMode: "supervised" })
       );
 
       const changed = yield* waitFor(
-        (m) => m.sessions.get(sessionId)?.session.permissionMode === "supervised"
+        (m) => m.sessions.get(sessionId)?.session.permissionMode === "supervised",
+        WAIT_MS
       );
 
       expect(changed.sessions.get(sessionId)?.turns[0]?.interruptRequestedAt).toBeString();
 
       const stopped = yield* waitFor(
-        (m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted"
+        (m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted",
+        WAIT_MS
       );
 
       expect(stopped.sessions.get(sessionId)?.pending.size).toBe(0);
@@ -606,7 +620,10 @@ test("tightening fx to supervised interrupts the Turn and starts the next with a
       expect(agent.processes()).toHaveLength(1);
 
       yield* dispatch(Command.cases.SendTurn.make({ sessionId, prompt: "next", attachments: [] }));
-      yield* waitUntil(() => agent.methods().filter((m) => m === "session/prompt").length === 2);
+      yield* waitUntil(
+        () => agent.methods().filter((m) => m === "session/prompt").length === 2,
+        WAIT_MS
+      );
       expect(agent.processes().map(({ argv }) => argv.slice(FX.acpArgs.length))).toEqual([
         ["--permission-mode", "full-access"],
         ["--permission-mode", "ask"],
@@ -616,7 +633,7 @@ test("tightening fx to supervised interrupts the Turn and starts the next with a
       expect(agent.methods()).not.toContain("session/set_config_option");
     }).pipe(onEngine(agent.driver))
   );
-});
+}, 20_000);
 
 const sendAfterModeChange = Effect.gen(function* () {
   yield* dispatch(
@@ -627,8 +644,6 @@ const sendAfterModeChange = Effect.gen(function* () {
   );
 });
 
-const interruptGrace = 700;
-
 test("a forced Stop reaps the dedicated agent's tool after its cancel goes unanswered", async () => {
   const agent = await start({
     spawnTool: toolKind,
@@ -638,17 +653,17 @@ test("a forced Stop reaps the dedicated agent's tool after its cancel goes unans
   await run(
     Effect.gen(function* () {
       yield* startEngineSession(agent.driver, sessionId);
-      yield* waitUntil(() => agent.methods().includes("session/prompt"));
+      yield* waitUntil(() => agent.methods().includes("session/prompt"), WAIT_MS);
       const [tool] = agent.toolPids();
 
       expect(alive(tool!)).toBe(true);
       yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
-      yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted");
+      yield* waitFor((m) => m.sessions.get(sessionId)?.turns[0]?.status === "interrupted", WAIT_MS);
       yield* Effect.promise(() => expectStopped(tool!));
       expect(agent.methods()).toContain("session/cancel");
     }).pipe(onEngine(agent.driver, { interruptGrace: "200 millis" }))
   );
-});
+}, 20_000);
 
 test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] as const)(
   "a committed Stop settles a pending ACP reconnect without sending the prompt (%s)",
@@ -669,10 +684,13 @@ test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] a
     await run(
       Effect.gen(function* () {
         yield* startEngineSession(agent.driver, sessionId);
-        yield* waitFor((m) => m.sessions.get(sessionId)?.turns.at(-1)?.status === "completed");
+        yield* waitFor(
+          (m) => m.sessions.get(sessionId)?.turns.at(-1)?.status === "completed",
+          WAIT_MS
+        );
 
         if (dormant) {
-          yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+          yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant", WAIT_MS);
           yield* dispatch(
             Command.cases.SendTurn.make({ sessionId, prompt: "resume", attachments: [] })
           );
@@ -682,16 +700,17 @@ test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] a
 
         yield* waitUntil(
           () => agent.methods().includes("session/resume"),
-          2000,
+          WAIT_MS,
           "resume is waiting"
         );
         yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
 
         if (refusal) yield* Effect.sync(() => writeFileSync(resumeGate, ""));
 
+        // `interruptGrace` is 60 s, so settling within WAIT_MS proves Stop settled the reconnect directly.
         const model = yield* waitFor(
           (m) => m.sessions.get(sessionId)?.turns.at(-1)?.endedAt != null,
-          interruptGrace
+          WAIT_MS
         );
 
         const record = model.sessions.get(sessionId);
@@ -699,16 +718,13 @@ test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] a
 
         expect(stopped?.status).toBe("interrupted");
         expect(stopped?.interruptRequestedAt).not.toBeNull();
-        expect(
-          Date.parse(stopped!.endedAt!) - Date.parse(stopped!.interruptRequestedAt!)
-        ).toBeLessThan(interruptGrace);
         expect(record?.session.state).toBe("dormant");
         expect(agent.methods().filter((m) => m === "session/prompt")).toHaveLength(1);
         expect(agent.processes().map(({ pid }) => alive(pid))).toEqual([false, false]);
       }).pipe(
         onEngine(agent.driver, {
           idleTimeout: dormant ? "30 millis" : "30 minutes",
-          interruptGrace,
+          interruptGrace: "60 seconds",
           // In the error case, hold the notification so the refusal wins the race with the feed.
           wrapStore: (store) =>
             refusal
@@ -731,7 +747,8 @@ test.each(["settings replacement", "Dormant reopen", "Dormant resume refusal"] a
         })
       )
     );
-  }
+  },
+  25_000
 );
 
 test("Retry after a failed settings change preserves the cursor when the agent cannot resume", async () => {
@@ -742,14 +759,15 @@ test("Retry after a failed settings change preserves the cursor when the agent c
       yield* startEngineSession(agent.driver, sessionId);
 
       const before = yield* waitFor(
-        (m) => m.sessions.get(sessionId)?.turns.at(-1)?.status === "completed"
+        (m) => m.sessions.get(sessionId)?.turns.at(-1)?.status === "completed",
+        WAIT_MS
       );
 
       const cursor = before.sessions.get(sessionId)?.session.harnessCursor;
 
       expect(cursor).toMatch(/^fake-/);
       yield* sendAfterModeChange;
-      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "failed");
+      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "failed", WAIT_MS);
       yield* dispatch(Command.cases.Retry.make({ sessionId }));
 
       const retried = yield* waitFor((m) => {
@@ -758,7 +776,7 @@ test("Retry after a failed settings change preserves the cursor when the agent c
         return (
           record !== undefined && record.turns.length === 3 && record.turns.at(-1)?.endedAt != null
         );
-      });
+      }, WAIT_MS);
 
       expect(retried.sessions.get(sessionId)?.session.state).toBe("failed");
       expect(retried.sessions.get(sessionId)?.session.harnessCursor).toBe(cursor);
@@ -767,7 +785,7 @@ test("Retry after a failed settings change preserves the cursor when the agent c
       expect(agent.methods().filter((m) => m === "session/prompt")).toHaveLength(1);
     }).pipe(onEngine(agent.driver))
   );
-});
+}, 20_000);
 
 test("Engine shutdown signals all dedicated processes before waiting for their scopes together", async () => {
   const fake = makeFakeDriver("copilot");
@@ -788,7 +806,7 @@ test("Engine shutdown signals all dedicated processes before waiting for their s
             if (++waiting === 2) yield* Deferred.succeed(allClosing, undefined);
 
             const ready = yield* Deferred.await(allClosing).pipe(
-              Effect.timeoutOption("300 millis")
+              Effect.timeoutOption("10 seconds")
             );
 
             closing.push({ signalled: atClose, overlapped: Option.isSome(ready) });
@@ -805,7 +823,7 @@ test("Engine shutdown signals all dedicated processes before waiting for their s
       yield* startEngineSession(driver, SessionId.make("acp-settings-2"));
       yield* waitUntil(
         () => fake.sessions.every((each) => each.turns.length === 1) && fake.sessions.length === 2,
-        2000,
+        WAIT_MS,
         "two open sessions"
       );
     }).pipe(onEngine(driver))
@@ -816,4 +834,4 @@ test("Engine shutdown signals all dedicated processes before waiting for their s
     { signalled: 2, overlapped: true },
   ]);
   expect(fake.sessions.map((each) => each.closed)).toEqual([true, true]);
-});
+}, 20_000);

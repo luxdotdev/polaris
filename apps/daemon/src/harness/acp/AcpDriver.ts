@@ -6,7 +6,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESS_CATALOGUE, harnessEntry, type PermissionMode } from "@polaris/protocol";
-import { Deferred, Effect, RcRef, type Scope, Semaphore } from "effect";
+import { Deferred, type Duration, Effect, RcRef, type Scope, Semaphore } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { probeHarness } from "../availability/probe.ts";
 import { HarnessError, type HarnessDriver, type HarnessProbe } from "../HarnessDriver.ts";
@@ -40,6 +40,8 @@ export interface AcpDriverOptions extends ToolServers {
   readonly listCwd?: string;
   /** Where sessions' bridge files go; defaults to `~/.polaris/mcp-bridge/<kind>`. */
   readonly bridgeDir?: string;
+  /** How long a capped legacy mode waits for confirmation after `session/set_mode`; injectable for tests. */
+  readonly legacyModeTimeout?: Duration.Input;
 }
 
 interface Agent {
@@ -234,7 +236,16 @@ export const makeAcpDriver = (
           yield* refusedMode(openOptions.permissionMode);
 
           return yield* openSession(
-            { harness, acquireAgent, stopConnection, commands, bridge, toolServers, limits },
+            {
+              harness,
+              acquireAgent,
+              stopConnection,
+              commands,
+              bridge,
+              toolServers,
+              limits,
+              legacyModeTimeout: options.legacyModeTimeout,
+            },
             openOptions
           );
         }),

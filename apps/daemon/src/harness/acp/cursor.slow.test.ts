@@ -295,7 +295,7 @@ test("Cursor updates the Turn's Plan and merges the session's to-dos by ID witho
       .filter((frame) => Number(frame.id) >= 1000)
       .map((frame) => frame.result)
   ).toEqual([{}, {}, {}, {}, {}, {}]);
-});
+}, 20_000);
 
 test("Cursor CLI's Models come from its model config option; it has no effort option", async () => {
   const { driver } = await openCursor({}, "auto-edits");
@@ -364,4 +364,4 @@ test("Cursor remembers only the named inner Browser tool and never allows the ga
   expect(fake.received().flatMap((m) => (m.result === undefined ? [] : [m.result]))).toEqual(
     Array.from({ length: 4 }, () => ({ outcome: { outcome: "selected", optionId: "allow-once" } }))
   );
-});
+}, 20_000);

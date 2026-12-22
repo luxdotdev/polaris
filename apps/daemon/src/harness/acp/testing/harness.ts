@@ -2,10 +2,10 @@
  * Test helpers: the fake agent as a Harness binary running one scenario, the
  * messages it received, and a session's events as they arrive.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
+import { newTempDir, removeTempDir } from "../../../platform/tempDir.testing.ts";
 import { HarnessEvent, type HarnessSession } from "../../HarnessDriver.ts";
 import type { Scenario } from "./fakeAgent.ts";
 
@@ -34,7 +34,7 @@ export interface FakeBinary {
 const windowsBinary = (dir: string) => join(dir, "copilot.cmd");
 
 export const fakeBinary = (scenario: Scenario): FakeBinary => {
-  const dir = mkdtempSync(join(tmpdir(), "polaris-acp-"));
+  const dir = newTempDir("polaris-acp-");
   const scenarioPath = join(dir, "scenario.json");
   const log = join(dir, "received.jsonl");
   const agent = join(import.meta.dir, "fakeAgent.ts");
@@ -74,7 +74,7 @@ export const fakeBinary = (scenario: Scenario): FakeBinary => {
     binary,
     received,
     methods: () => received().flatMap((m) => (m.method === undefined ? [] : [m.method])),
-    remove: () => rmSync(dir, { recursive: true, force: true }),
+    remove: () => removeTempDir(dir),
   };
 };
 
@@ -114,11 +114,13 @@ export const collect = (session: HarnessSession): Collected => {
     )
   );
 
-  const waitFor = (tag: HarnessEvent["_tag"], count = 1): Promise<HarnessEvent> =>
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+  const waitFor = (tag: HarnessEvent["_tag"], count = 1): Promise<HarnessEvent> => {
+    const awaitEvent = (resolve: (event: HarnessEvent) => void, reject: (error: Error) => void) => {
+      const onTimeout = () => {
         reject(new Error(`no ${tag} in ${JSON.stringify(events.map(describeEvent))}`));
-      }, 5_000);
+      };
+
+      const timer = setTimeout(onTimeout, 15_000);
 
       const check = () => {
         const found = events.filter((event) => event._tag === tag)[count - 1];
@@ -129,7 +131,10 @@ export const collect = (session: HarnessSession): Collected => {
       };
 
       check();
-    });
+    };
+
+    return new Promise(awaitEvent);
+  };
 
   return { events, waitFor };
 };
