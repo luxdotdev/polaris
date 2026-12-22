@@ -41,11 +41,11 @@ describe("groups", () => {
     const groups = paletteGroups({
       query: "",
       commands: COMMANDS,
-      recent: ["language.restart", "gone.command", "theme.toggle"],
+      recent: ["theme.toggle", "gone.command", "language.restart"],
     });
 
     expect(listing(groups)).toEqual([
-      ["recent", ["language.restart", "theme.toggle"]],
+      ["recent", ["theme.toggle", "language.restart"]],
       ["file", ["typescript.selectVersion", "editor.format"]],
       ["workspace", ["language.restartAll", "trust.revoke"]],
       ["app", ["settings.open"]],
@@ -88,6 +88,15 @@ describe("groups", () => {
     const theme = paletteGroups({ query: "theme", commands: COMMANDS, recent: [] });
 
     expect(listing(theme)).toEqual([["app", ["theme.toggle"]]]);
+
+    // "Settings…" fits "se" best, so the app's group passes the file's and the Workspace's.
+    const best = paletteGroups({ query: "se", commands: COMMANDS, recent: [] });
+
+    expect(listing(best)).toEqual([
+      ["app", ["settings.open"]],
+      ["file", ["typescript.selectVersion", "language.restart"]],
+      ["workspace", ["language.restartAll"]],
+    ]);
 
     const scattered = paletteGroups({ query: "frmt", commands: COMMANDS, recent: [] });
 

@@ -61,6 +61,14 @@ describe("pace", () => {
     const f = forecast(limit(50.5, 2.5 * HOUR), NOW);
 
     expect(f === null ? null : [paceWords(f), shortForecast(f)]).toEqual(["On pace", "on pace"]);
+
+    const words = [47, 48, 52, 53].map((used) => {
+      const at = forecast(limit(used, 2.5 * HOUR), NOW);
+
+      return at === null ? null : paceWords(at);
+    });
+
+    expect(words).toEqual(["3% in reserve", "On pace", "On pace", "3% in deficit"]);
   });
 
   test("flat usage lasts until reset", () => {
@@ -88,7 +96,10 @@ describe("pace", () => {
   });
 
   test("a window with no length falls back by kind", () => {
+    const weekly = limit(10, 84 * HOUR, { kind: "weekly", windowMinutes: null });
+
     expect(forecast(limit(10, HOUR, { windowMinutes: null }), NOW)?.expectedUsed).toBeCloseTo(80);
+    expect(forecast(weekly, NOW)?.expectedUsed).toBeCloseTo(50);
     expect(forecast(limit(10, HOUR, { kind: "monthly", windowMinutes: null }), NOW)).toBeNull();
   });
 });

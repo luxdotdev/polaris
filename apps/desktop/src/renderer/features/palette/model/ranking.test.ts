@@ -19,9 +19,9 @@ describe("palette ranking", () => {
   });
 
   test("short words and keywords must appear as written; scattered letters only in titles, 3+ letters", () => {
-    expect(wordScore("pa", "people only")).toBeNull();
+    expect(wordScore("py", "people only")).toBeNull();
     expect(wordScore("pln", "polaris planning")).not.toBeNull();
-    expect(itemScore("po", item("Dotfiles cleanup", ["MacBook Pro"]))).toBeNull();
+    expect(itemScore("mbp", item("Dotfiles cleanup", ["MacBook Pro"]))).toBeNull();
     expect(itemScore("pro", item("Dotfiles cleanup", ["MacBook Pro"]))).not.toBeNull();
   });
 
@@ -83,6 +83,7 @@ describe("palette match spans", () => {
   test("each word's first occurrence, case-insensitive, overlaps merged; scattered letters aren't marked", () => {
     expect(matchSpans("pol", "Inventory Polaris TLS clients")).toEqual([[10, 13]]);
     expect(matchSpans("ris pola", "Polaris planning")).toEqual([[0, 7]]);
+    expect(matchSpans("pol", "Polaris policy")).toEqual([[0, 3]]);
     expect(matchSpans("pln", "Polaris planning")).toEqual([]);
   });
 });

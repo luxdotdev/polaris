@@ -34,8 +34,8 @@ describe("Plan Limits", () => {
 
   test("windows sort whole-plan first, five-hour before weekly; other Harnesses left out", () => {
     const all = [
-      limit({ kind: "weekly" }),
       limit({ kind: "weekly", scope: "opus" }),
+      limit({ kind: "weekly" }),
       limit(),
       limit({ harness: "codex" }),
     ];
