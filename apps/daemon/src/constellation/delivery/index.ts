@@ -81,8 +81,14 @@ interface Job {
   readonly fiber: Fiber.Fiber<void>;
 }
 
+/** Observe completed recovery and event handling, not the separately forked input jobs. */
+export class DeliveryObserved extends Context.Reference<
+  ((sequence: number) => Effect.Effect<void>) | undefined
+>("polaris/daemon/constellation/DeliveryObserved", { defaultValue: () => undefined }) {}
+
 const make = Effect.gen(function* () {
   const store = yield* EventStore;
+  const observed = yield* DeliveryObserved;
   const owner = yield* ConstellationOwner;
   const remote = yield* ConstellationRemoteDelivery;
   const liveness = yield* ConstellationLiveness;
@@ -631,12 +637,16 @@ const make = Effect.gen(function* () {
         if (sequence === 0) yield* resumeDelivery();
         sequence = cut;
         yield* flush();
+
+        if (observed !== undefined) yield* observed(cut);
         yield* feed.pipe(
           Stream.runForEach(
             Effect.fnUntraced(function* (i) {
               if (!Predicate.isTagged(i, "Event") || i.envelope.sequence <= sequence) return;
               yield* committed(i.envelope.event);
               sequence = i.envelope.sequence;
+
+              if (observed !== undefined) yield* observed(sequence);
             })
           )
         );

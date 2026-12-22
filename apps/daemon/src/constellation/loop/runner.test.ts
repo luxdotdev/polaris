@@ -10,17 +10,23 @@ import {
   LoopAction,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate } from "effect";
+import { Effect, Layer, Predicate, Stream } from "effect";
 import { C, CID, HOST, LEAD, ctx, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { commitJournal } from "../delivery/journal.ts";
 import { session, wait } from "../delivery/testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
-import { LoopChecks } from "./check.ts";
+import { LoopChecks, type LoopCheckService } from "./check.ts";
 import { acceptOf, claimOf, dispatchOf, F, firstRound, L, mapFix } from "./loop.testing.ts";
 import { loopOf, roundBasis } from "./model.ts";
-import { liveLoopProcessHost, type LoopProcessHost, startedOf } from "./process.ts";
+import {
+  liveLoopProcessHost,
+  type LoopCommandResult,
+  type LoopProcessHost,
+  startLoopCommand,
+  startedOf,
+} from "./process.ts";
 import { LoopRunner, loopRunnerLayer } from "./runner.ts";
 import { endOf, KILLED, lf, runUntil, shell } from "./shell.testing.ts";
 
@@ -37,7 +43,8 @@ let preparing: Effect.Effect<void> = Effect.void;
 const world = (
   owner = HOST,
   processes: LoopProcessHost = liveLoopProcessHost,
-  timeoutMs = 10_000
+  timeoutMs = 10_000,
+  start: LoopCheckService["start"] = startLoopCommand
 ) =>
   loopRunnerLayer.pipe(
     Layer.provide(
@@ -47,6 +54,7 @@ const world = (
         count: () => Effect.succeed(null),
         timeoutMs,
         processes,
+        start,
       })
     ),
     Layer.provide(Layer.succeed(ConstellationOwner)(owner)),
@@ -84,12 +92,32 @@ const settled = Effect.fnUntraced(function* (test: (loop: Loop) => boolean) {
 });
 
 test("a complete Round's command runs once and its reading starts the next Round", async () => {
-  const log = join(dir, "runs");
+  const command = "lint source";
+  const released = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<LoopCommandResult>();
+  const commands: string[] = [];
 
-  const command = shell(
-    `echo run >> ${log}; echo "31 errors"; exit 1`,
-    `echo run>>${log}&echo 31 errors&exit 1`
-  );
+  const start: NonNullable<LoopCheckService["start"]> = (input) => {
+    commands.push(input.command);
+
+    return {
+      pid: 1,
+      pgid: 1,
+      started: "fixture",
+      boot: "fixture",
+      release: async () => released.resolve(),
+      result: result.promise,
+      stop: async () => result.resolve({ exitCode: null, reason: "stopped", output: "" }),
+    };
+  };
+
+  const processes: LoopProcessHost = {
+    boot: () => "fixture",
+    state: () => ({ kind: "gone" }),
+    scan: async () => {},
+    kill: () => {},
+    killGroup: async () => {},
+  };
 
   await Effect.runPromise(
     Effect.scoped(
@@ -97,13 +125,25 @@ test("a complete Round's command runs once and its reading starts the next Round
         yield* seed(command, "auto");
         const runner = yield* LoopRunner;
 
-        // Every graph event refreshes: a second one while the command runs starts nothing.
+        const store = yield* EventStore;
+        const events = yield* store.subscribe({ includeConstellation: true });
         yield* runner.refresh(CID);
-        yield* runner.refresh(CID);
-        yield* settled((l) => l.round === 2);
+        yield* Effect.promise(() => released.promise);
 
+        // A refresh while the command is running must not start it again.
+        yield* runner.refresh(CID);
+        result.resolve({ exitCode: 1, output: "31 errors", reason: null });
+        yield* events.pipe(
+          Stream.filter(
+            (item) =>
+              Predicate.isTagged(item, "Event") &&
+              Predicate.isTagged(item.envelope.event, "LoopChecked")
+          ),
+          Stream.take(1),
+          Stream.runDrain
+        );
         const after = yield* loop;
-
+        expect(after.round).toBe(2);
         expect(after.rounds[0]).toMatchObject({
           reading: {
             command,
@@ -115,9 +155,8 @@ test("a complete Round's command runs once and its reading starts the next Round
         });
         // Round 2 has no accepted Attempt yet, so nothing is due and nothing runs again.
         yield* runner.refresh(CID);
-        yield* Effect.promise(() => Bun.sleep(50));
-        expect(lf(readFileSync(log, "utf8"))).toBe("run\n");
-      }).pipe(Effect.provide(world()))
+        expect(commands).toEqual([command]);
+      }).pipe(Effect.provide(world(HOST, processes, 10_000, start)))
     )
   );
 });

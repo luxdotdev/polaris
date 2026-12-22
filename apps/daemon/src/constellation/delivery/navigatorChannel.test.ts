@@ -8,10 +8,10 @@ import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { finish, send, wait, world } from "./testing.ts";
+import { awaitDelivery, finish, finishObserved, send, world } from "./testing.ts";
 import { clock, commandId, LEAD, NAV, navigated } from "./watch.testing.ts";
 
-const say = Effect.fnUntraced(function* (texts: ReadonlyArray<string>) {
+const say = Effect.fnUntraced(function* (texts: ReadonlyArray<string>, observed = false) {
   const store = yield* EventStore;
   const turn = (yield* store.model).sessions.get(NAV)?.turns.at(-1);
 
@@ -34,7 +34,8 @@ const say = Effect.fnUntraced(function* (texts: ReadonlyArray<string>) {
         )
       ),
   });
-  yield* finish(NAV, "completed", yield* clock);
+  const end = observed ? finishObserved : finish;
+  yield* end(NAV, "completed", yield* clock);
 });
 
 const choices = ["A) Cedar", "B) Birch"];
@@ -55,12 +56,7 @@ test.each(cases)(
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
         yield* send(NAV, "Check on the work.");
-        yield* say(texts);
-        yield* wait(() =>
-          Effect.succeed(
-            w.turns.some((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger))
-          )
-        );
+        yield* say(texts, true);
 
         const watch = w.turns.find(
           (turn) => turn.sessionId === NAV && watchTriggered(turn.trigger)
@@ -72,7 +68,7 @@ test.each(cases)(
         const store = yield* EventStore;
         expect((yield* store.model).constellations.get(CID)?.graph.openQuestions).toEqual([]);
 
-        yield* say(texts);
+        yield* say(texts, true);
         yield* TestClock.adjust(2_000);
         yield* delivery.flush();
         expect(
@@ -91,7 +87,10 @@ test("numbered status and fenced examples do not ask the Navigator to re-ask", a
       const delivery = yield* ConstellationDelivery;
       yield* delivery.start();
       yield* send(NAV, "Check on the work.");
-      yield* say(["Status\n1. Added a test\n2. Checks passed", "```text\nA) Cedar\nB) Birch\n```"]);
+      yield* say(
+        ["Status\n1. Added a test\n2. Checks passed", "```text\nA) Cedar\nB) Birch\n```"],
+        true
+      );
       yield* TestClock.adjust(2_000);
       yield* delivery.flush();
       expect(w.turns.some((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger))).toBe(
@@ -110,11 +109,7 @@ test("startup recovers a re-ask when the Navigator ended before delivery could i
       yield* say(choices);
       const delivery = yield* ConstellationDelivery;
       yield* delivery.start();
-      yield* wait(() =>
-        Effect.succeed(
-          w.turns.some((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger))
-        )
-      );
+      yield* awaitDelivery();
       expect(
         w.turns.find((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger))?.prompt
       ).toContain("Re-ask the user with `message_user`");
@@ -145,6 +140,7 @@ test("startup recovers an older re-ask once after reopening SQLite", async () =>
       const delivery = yield* ConstellationDelivery;
       yield* TestClock.setTime(at);
       yield* delivery.start();
+      yield* awaitDelivery();
       yield* TestClock.adjust(2_000);
       yield* delivery.flush();
     });
@@ -195,14 +191,15 @@ test("a Watch is corrective only on the page that actually delivers the re-ask",
       const pages = () =>
         w.turns.filter((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger));
 
-      yield* wait(() => Effect.succeed(pages().length === 1));
+      yield* awaitDelivery();
+      expect(pages()).toHaveLength(1);
       const [first] = pages();
 
       expect(first?.prompt).toContain("Follow-up 0:");
       expect(first?.prompt).not.toContain(reask);
       expect(first?.trigger).not.toHaveProperty("reask", true);
-      yield* finish(NAV, "completed", yield* clock);
-      yield* wait(() => Effect.succeed(pages().length === 2));
+      yield* finishObserved(NAV, "completed", yield* clock);
+      expect(pages()).toHaveLength(2);
       const second = pages()[1];
 
       expect(second?.prompt).toContain("Follow-up 59:");
