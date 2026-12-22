@@ -19,23 +19,14 @@ afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
 });
 
-const until = async (predicate: () => boolean, label: string) => {
-  for (let i = 0; i < 400; i++) {
-    if (predicate()) return;
-
-    await Bun.sleep(2);
-  }
-
-  throw new Error(`timed out waiting for ${label}`);
-};
-
 /** Opens a Codex session on a fake app-server; `connection` is the session's, once it asked. */
 const run = async (
   readReply: (conn: FakeConnection) => void,
   body: (h: {
     readonly reported: Array<PlanLimit>;
     readonly connection: () => FakeConnection;
-    readonly readRequested: () => boolean;
+    readonly waitForRead: () => Promise<void>;
+    readonly waitForReported: (count: number) => Promise<void>;
     readonly session: HarnessSession;
   }) => Promise<void>
 ) => {
@@ -44,6 +35,7 @@ const run = async (
   cleanup.push(() => removeTempDir(dir));
   const path = join(dir, "s.sock");
   let connection: FakeConnection | null = null;
+  const readAsked = Promise.withResolvers<void>();
 
   const server = startFakeAppServer(path, (request, conn) => {
     if (request.method === "initialize") return conn.reply({ userAgent: "fake" });
@@ -61,19 +53,54 @@ const run = async (
 
     if (request.method === "account/rateLimits/read") {
       connection = conn;
+      readAsked.resolve();
       readReply(conn);
     }
   });
 
   cleanup.push(server.stop);
   const reported: Array<PlanLimit> = [];
+  const reportWaiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
+
+  const waitForReported = (count: number) =>
+    reported.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve, reject) => {
+          const entry = {
+            count,
+            resolve: () => {
+              clearTimeout(timer);
+              resolve();
+            },
+          };
+
+          const timer = setTimeout(() => {
+            const index = reportWaiters.indexOf(entry);
+
+            if (index >= 0) reportWaiters.splice(index, 1);
+            reject(new Error(`timed out waiting for ${count} plan limit reports`));
+          }, 15_000);
+
+          reportWaiters.push(entry);
+        });
 
   const program = Effect.gen(function* () {
     const driver = yield* makeCodexDriver({
       socketPath: path,
       spawnAppServer: false,
       codexPath: "/opt/codex/bin/codex",
-      planLimits: { report: (limits) => reported.push(...limits) },
+      planLimits: {
+        report: (limits) => {
+          reported.push(...limits);
+
+          for (let i = reportWaiters.length - 1; i >= 0; i--) {
+            if (reported.length >= reportWaiters[i]!.count) {
+              reportWaiters[i]!.resolve();
+              reportWaiters.splice(i, 1);
+            }
+          }
+        },
+      },
     });
 
     const session = yield* driver.open({
@@ -93,7 +120,8 @@ const run = async (
 
           return connection;
         },
-        readRequested: () => connection !== null,
+        waitForRead: () => readAsked.promise,
+        waitForReported,
         session,
       })
     );
@@ -110,14 +138,14 @@ describe("Codex Plan Limits", () => {
 
     const server = await run(
       (conn) => conn.reply(realRead),
-      async ({ reported, connection }) => {
-        await until(() => reported.length === 1, "the read");
+      async ({ reported, connection, waitForReported }) => {
+        await waitForReported(1);
 
         // Sparse: no plan and no windows; the weekly window it leaves out keeps its last value.
         connection().notify("account/rateLimits/updated", {
           rateLimits: { limitId: "codex", primary: null, secondary: null, planType: null },
         });
-        await until(() => reported.length === 2, "the update");
+        await waitForReported(2);
         seen.push(...reported);
       }
     );
@@ -149,8 +177,8 @@ describe("Codex Plan Limits", () => {
 
     const server = await run(
       (conn) => conn.replyError(-32600, "not signed in"),
-      async ({ reported, readRequested, session }) => {
-        await until(readRequested, "the read");
+      async ({ reported, waitForRead, session }) => {
+        await waitForRead();
 
         const turnEnded = Effect.runPromise(
           session.events.pipe(

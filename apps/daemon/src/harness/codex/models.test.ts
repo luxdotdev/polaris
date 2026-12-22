@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Model, SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema, Stream } from "effect";
+import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { listCodexModels } from "./models.ts";
 import { type ClientRequest, type Handler, startFakeAppServer } from "./testing/FakeAppServer.ts";
@@ -97,12 +98,15 @@ describe("Codex Models", () => {
   test("with no app-server running, a private one on stdio answers and exits", async () => {
     const dir = tempDir();
     const pidFile = join(dir, "pid");
+    const pidTmp = join(dir, "pid.tmp");
 
     // A stand-in `codex app-server` speaking JSON lines on stdio.
     const codexPath = bunFake(
       dir,
       "codex",
-      `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      `const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(pidTmp)}, String(process.pid));
+fs.renameSync(${JSON.stringify(pidTmp)}, ${JSON.stringify(pidFile)});
 const pages = ${JSON.stringify(PAGES)};
 let buffer = "";
 for await (const chunk of Bun.stdin.stream()) {
@@ -126,10 +130,37 @@ for await (const chunk of Bun.stdin.stream()) {
     );
 
     expect(models.map((m) => m.id)).toEqual(["gpt-a", "gpt-b"]);
-    const pid = Number(await Bun.file(pidFile).text());
-    await Bun.sleep(50);
-    expect(() => process.kill(pid, 0)).toThrow();
-  });
+    const pid = Number((await Bun.file(pidFile).text()).trim());
+
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    cleanup.push(() => {
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    });
+
+    const isAlive = () => {
+      try {
+        process.kill(pid, 0);
+
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const deadline = Date.now() + 10_000;
+
+    while (isAlive()) {
+      if (Date.now() > deadline)
+        throw new Error(`private codex app-server pid ${pid} did not exit`);
+      await Bun.sleep(20);
+    }
+
+    expect(isAlive()).toBe(false);
+  }, 15_000);
 
   test("each Turn sends its Model, effort and explicit fast-mode routing on turn/start", async () => {
     const socketPath = join(tempDir(), "s.sock");
@@ -195,8 +226,16 @@ for await (const chunk of Bun.stdin.stream()) {
           expect(server.requests("thread/start")[0]?.params).toMatchObject({
             serviceTier: "priority",
           });
+
+          const firstEnded = yield* session.events.pipe(
+            Stream.filter(HarnessEvent.$is("TurnEnded")),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped
+          );
+
           yield* send(1, "gpt-a", null, "priority");
-          yield* Effect.sleep("30 millis");
+          yield* Fiber.join(firstEnded);
           yield* send(2, "gpt-b", "xhigh", "default");
 
           return server.requests("turn/start");

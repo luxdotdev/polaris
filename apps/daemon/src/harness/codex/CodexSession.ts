@@ -86,6 +86,7 @@ export interface SessionConfig extends ToolServers {
   readonly clientVersion: string;
   /** Where the account's Plan Limits go; null, they aren't read. */
   readonly planLimits: CodexPlanLimits | null;
+  readonly now?: () => number;
 }
 
 type LocalTurn = { readonly turnId: TurnId; readonly prompt: string };
@@ -135,7 +136,7 @@ export const openSession = (
     const options = { ...original, ...(yield* codexPick(original.model, original.daybreak)) };
     const events = yield* Queue.unbounded<HarnessEvent, Cause.Done>();
     const clock = new ItemClock();
-    const replies = new CodexReplyTimer<CodexReply>();
+    const replies = new CodexReplyTimer<CodexReply>(config.now);
 
     const emit = (event: HarnessEvent) => {
       Queue.offerUnsafe(events, clock.stamp(event));

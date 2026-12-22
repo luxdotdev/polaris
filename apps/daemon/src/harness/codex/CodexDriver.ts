@@ -36,6 +36,8 @@ export interface CodexDriverOptions extends ToolServers {
   readonly clientVersion?: string;
   /** Receives the account's Plan Limits as Codex reports them. */
   readonly planLimits?: PlanLimitReporter["Service"];
+  /** Clock for reply duration timing (defaults to `Date.now`). */
+  readonly now?: () => number;
 }
 
 /** `codex --version` only: never starts a session, a server, MCP servers or a login. */
@@ -144,6 +146,7 @@ export const makeCodexDriver = (
                   browser: options.browser,
                   simulator: options.simulator,
                   desktop: options.desktop,
+                  now: options.now,
                 },
                 openOptions
               );

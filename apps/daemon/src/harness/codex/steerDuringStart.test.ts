@@ -2,18 +2,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command, SessionId, SessionPlacement } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { Engine } from "../../engine/Engine.ts";
-import {
-  cid,
-  engineLayer,
-  fakeRepo,
-  makeFakes,
-  tempDir,
-  waitFor,
-  waitUntil,
-} from "../../engine/testing.ts";
-import { newTempDir } from "../../platform/tempDir.testing.ts";
+import { cid, engineLayer, fakeRepo, makeFakes, tempDir, waitFor } from "../../engine/testing.ts";
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { startFakeAppServer } from "./testing/FakeAppServer.ts";
 import { cleanup, scripted, turn } from "./testing/session.ts";
@@ -30,15 +22,24 @@ const dispatch = (command: Command) =>
 test("a steer sent while turn/start is unanswered reaches Codex after the reply, for that Turn", async () => {
   const sessionId = SessionId.make("s-steer-start");
   const socketDir = newTempDir("pcx-", { short: true });
+  cleanup.push(() => removeTempDir(socketDir));
   const socketPath = join(socketDir, "s.sock");
-  let answerTurnStart = () => {};
+  const turnStartArrived = Deferred.makeUnsafe<() => void>();
+  const steerArrived = Deferred.makeUnsafe<void>();
 
   const server = startFakeAppServer(
     socketPath,
     scripted((request, conn) => {
-      if (request.method === "turn/start") answerTurnStart = () => conn.reply({ turn: turn("t1") });
+      if (request.method === "turn/start")
+        Deferred.doneUnsafe(
+          turnStartArrived,
+          Effect.succeed(() => conn.reply({ turn: turn("t1") }))
+        );
 
-      if (request.method === "turn/steer") conn.reply({ turnId: "t1" });
+      if (request.method === "turn/steer") {
+        conn.reply({ turnId: "t1" });
+        Deferred.doneUnsafe(steerArrived, Effect.void);
+      }
     })
   );
 
@@ -46,7 +47,7 @@ test("a steer sent while turn/start is unanswered reaches Codex after the reply,
 
   const program = Effect.gen(function* () {
     yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-    const model = yield* waitFor((m) => m.workspaces.size > 0);
+    const model = yield* waitFor((m) => m.workspaces.size > 0, 15_000);
     const workspace = [...model.workspaces.values()][0]!;
 
     yield* dispatch(
@@ -62,11 +63,11 @@ test("a steer sent while turn/start is unanswered reaches Codex after the reply,
         attachments: [],
       })
     );
-    yield* waitUntil(() => server.requests("turn/start").length === 1, 5000);
+    const answerTurnStart = yield* Deferred.await(turnStartArrived);
 
     yield* dispatch(Command.cases.Steer.make({ sessionId, text: "also", attachments: [] }));
     answerTurnStart();
-    yield* waitUntil(() => server.requests("turn/steer").length === 1, 5000);
+    yield* Deferred.await(steerArrived);
   });
 
   await Effect.runPromise(

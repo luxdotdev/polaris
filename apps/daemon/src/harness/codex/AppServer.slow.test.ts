@@ -23,6 +23,8 @@ const pids: Array<number> = [];
 
 afterEach(() => {
   for (const pid of pids.splice(0)) {
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+
     try {
       process.kill(pid, "SIGKILL");
     } catch {}
@@ -85,7 +87,8 @@ test.skipIf(process.platform === "win32")(
         })
       )
     );
-  }
+  },
+  30_000
 );
 
 const parentOf = (pid: number) =>
@@ -124,7 +127,8 @@ describe("the shared app-server outlives the Daemon", () => {
           })
         )
       );
-    }
+    },
+    30_000
   );
 
   detachedServer(
@@ -228,9 +232,17 @@ describe("the shared app-server outlives the Daemon", () => {
       const { socketPath, stateFile, options } = setup();
       await connectOnce(options);
       const old = recordedPid(stateFile);
+      expect(Number.isInteger(old) && old > 0).toBe(true);
       process.kill(old, "SIGKILL");
 
-      while (isOurAppServer(old, socketPath)) await Bun.sleep(20);
+      const deadline = Date.now() + 10_000;
+
+      while (isOurAppServer(old, socketPath)) {
+        if (Date.now() > deadline)
+          throw new Error(`Codex app-server pid ${old} did not exit after SIGKILL`);
+        await Bun.sleep(20);
+      }
+
       await connectOnce(options);
       expect(recordedPid(stateFile)).not.toBe(old);
     },
@@ -269,7 +281,7 @@ describe("the shared app-server outlives the Daemon", () => {
     );
     expect((await Effect.runPromise(stopAppServer({ stateFile }))).stopped).toBeNull();
     expect(unrelated.exitCode).toBeNull();
-  });
+  }, 20_000);
 
   test("under systemd it runs in its own transient scope", () => {
     const argv = launchArgv({

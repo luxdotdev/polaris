@@ -4,7 +4,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { TurnId } from "@polaris/protocol";
-import { Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { cleanup, scripted, sessionWith, THREAD, turn } from "./testing/session.ts";
 
@@ -84,13 +84,16 @@ test("a planning session plans in Codex's plan mode and asks before it edits; le
 });
 
 test("a Permission Mode change while a Turn is being prepared waits for the next Turn (ENG-1470)", async () => {
-  let releaseSettings = () => {};
+  const settingsArrived = Deferred.makeUnsafe<() => void>();
 
   let n = 0;
 
   const holding = scripted((request, conn) => {
     if (request.method === "thread/settings/update") {
-      releaseSettings = () => conn.reply({});
+      Deferred.doneUnsafe(
+        settingsArrived,
+        Effect.succeed(() => conn.reply({}))
+      );
 
       return;
     }
@@ -104,7 +107,7 @@ test("a Permission Mode change while a Turn is being prepared waits for the next
 
   const { server } = await withSession(
     holding,
-    ({ session, server, waitFor }) =>
+    ({ session, waitFor }) =>
       Effect.gen(function* () {
         const started = yield* session
           .sendTurn({
@@ -116,9 +119,7 @@ test("a Permission Mode change while a Turn is being prepared waits for the next
           })
           .pipe(Effect.forkChild);
 
-        yield* Effect.promise(async () => {
-          while (server.requests("thread/settings/update").length === 0) await Bun.sleep(5);
-        });
+        const releaseSettings = yield* Deferred.await(settingsArrived);
         yield* session.setPermissionMode("auto-edits");
         releaseSettings();
         yield* Fiber.join(started);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { SessionId, SubagentId, TurnId } from "@polaris/protocol";
-import { Effect, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, Predicate, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeCodexDriver } from "./CodexDriver.ts";
 import { agentName, CodexSubagents } from "./subagents.ts";
@@ -28,6 +28,8 @@ describe("Codex Subagents", () => {
     cleanup.push(server.stop);
     const events: Array<HarnessEvent> = [];
 
+    let collector: Fiber.Fiber<void, unknown> | null = null;
+
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -46,8 +48,16 @@ describe("Codex Subagents", () => {
             resumeCursor: null,
           });
 
-          yield* session.events.pipe(
-            Stream.runForEach((e) => Effect.sync(() => events.push(e))),
+          const turnEnded = yield* Deferred.make<void>();
+
+          collector = yield* session.events.pipe(
+            Stream.runForEach((e) =>
+              Effect.sync(() => {
+                events.push(e);
+
+                if (HarnessEvent.$is("TurnEnded")(e)) Deferred.doneUnsafe(turnEnded, Effect.void);
+              })
+            ),
             Effect.forkDetach
           );
           yield* session.sendTurn({
@@ -58,10 +68,12 @@ describe("Codex Subagents", () => {
             effort: "low",
           });
 
-          while (!events.some(HarnessEvent.$is("TurnEnded"))) yield* Effect.sleep("10 millis");
+          yield* Deferred.await(turnEnded);
         })
       )
     );
+
+    if (collector !== null) await Effect.runPromise(Fiber.await(collector));
 
     const sub = SubagentId.make(CHILD);
 
