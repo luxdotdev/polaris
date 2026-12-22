@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import * as P from "@polaris/protocol";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { mountApp } from "../../save-copy/fixtures.testing.tsx";
+import { standInBridge } from "../../bridge.ts";
 import { resetSaveCopy } from "../../save-copy/store.ts";
 import { openFile } from "../api.ts";
 import { stopEditor } from "../runtime/actions.ts";
@@ -36,6 +37,11 @@ const SAVE_COPY = {
 
 let bridge: FakeBridge;
 
+const GONE = { ok: false, error: { code: "NotConnected", message: "The test is over" } } as const;
+
+/** The stats the open file still waits on; each is refused once its Editor is gone. */
+const unanswered: Array<(answer: typeof GONE) => void> = [];
+
 beforeEach(() => {
   // EditorPane starts the Editor once per window: an earlier file's Editor would serve this one.
   stopEditor();
@@ -43,7 +49,7 @@ beforeEach(() => {
   configureEditor(null);
   bridge = installFakeBridge();
   // The file stays loading: what's under test is which tab is on top, not its contents.
-  bridge.answer("files.stat", () => new Promise(() => undefined));
+  bridge.answer("files.stat", () => new Promise((resolve) => void unanswered.push(resolve)));
 });
 
 afterEach(() => {
@@ -55,6 +61,9 @@ afterEach(() => {
   stopEditor();
   resetBuffers();
   configureEditor(null);
+
+  for (const answer of unanswered.splice(0)) answer(GONE);
+  standInBridge(null);
 });
 
 test("⇧⌘S and the palette save the shown file, never one hidden under a log", async () => {

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { Schema } from "effect";
 import * as P from "@polaris/protocol";
 import rawCatalog from "../../../../../../daemon/src/languages/catalog/catalog.json";
@@ -7,6 +7,8 @@ import { refreshHostTools, statusToolIds, watchHostTools } from "./feed.ts";
 import { statusStore } from "./store.ts";
 
 const catalog = Schema.decodeUnknownSync(P.LanguageCatalog)(rawCatalog);
+
+afterEach(() => statusStore.setState(statusStore.getInitialState(), true));
 
 for (const language of ["shellscript", "python"])
   test(`Check again refreshes only ${language} tools and folds the authoritative Host reply`, async () => {

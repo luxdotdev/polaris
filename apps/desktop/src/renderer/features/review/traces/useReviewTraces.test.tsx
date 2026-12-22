@@ -9,7 +9,7 @@ import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
-import { type TracesApi, TracesLayer, tracesSelection } from "../../traces/index.ts";
+import { type TracesApi, TracesLayer, selectTrace, tracesSelection } from "../../traces/index.ts";
 import { fixtureTracesApi } from "../../traces/preview/fixtureApi.ts";
 import { FIXTURE_DETAILS, FIXTURE_SESSION } from "../../traces/preview/fixtures.ts";
 import type { ReviewTurn, TurnPick } from "../data/source.ts";
@@ -19,7 +19,12 @@ import { listFigure, runsLine } from "./model.ts";
 import { TracesCompareBody } from "./TracesCompareBody.tsx";
 import { useReviewTraces } from "./useReviewTraces.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  selectTrace({ hostKey: "local", sessionId: FIXTURE_SESSION }, null);
+  tracesPaneStore.setState(tracesPaneStore.getInitialState(), true);
+  schemaPaneStore.setState(schemaPaneStore.getInitialState(), true);
+});
 
 const host = (capabilities: ReadonlyArray<Capability>): HostView => ({
   key: "local",

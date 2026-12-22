@@ -36,7 +36,10 @@ const show = (divider: DividerRow) => {
   return render(<FileHeader id="a" />).getByTestId("turn-divider");
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  headerStore.setState({ rows: {}, actions: null });
+});
 
 describe("a section divider", () => {
   test("a Turn shows its Harness tile and quotes its prompt", () => {

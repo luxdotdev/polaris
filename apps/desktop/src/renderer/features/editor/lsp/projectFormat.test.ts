@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import * as P from "@polaris/protocol";
 import { createAppFormatting } from "../formatting/bridge.ts";
 import { SaveCoordinator } from "../formatting/index.ts";
 import { coordinatorFixture } from "./coordinator.testing.ts";
 import type { EditorProviderFixture } from "./fixture.testing.ts";
 import { trustStore } from "../trust/store.ts";
+
+afterEach(() => trustStore.setState(trustStore.getInitialState(), true));
 
 const oxfmt = P.LanguageProjectFormatter.make({
   tool: "oxfmt",
@@ -51,7 +53,12 @@ const opened = async (configure: (service: EditorProviderFixture) => void) => {
     { ...formatting, failure: (_file, message) => notices.push(message), timeoutMs: 1000 }
   );
 
-  return { f, file, saver, disk: () => disk, notices, dispose: () => file.lifetime.dispose() };
+  const dispose = () => {
+    file.lifetime.dispose();
+    f.coordinator.dispose();
+  };
+
+  return { f, file, saver, disk: () => disk, notices, dispose };
 };
 
 test("trusted: saving runs the project's formatter on the buffer and writes its text", async () => {

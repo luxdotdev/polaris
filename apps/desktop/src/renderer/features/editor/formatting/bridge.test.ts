@@ -266,15 +266,17 @@ test("selected unbound provider fails explicitly; binding replacement cannot ser
 
   remove();
 
-  const replaced = await formatting
-    .format(snapshot, formatter, signal)
-    .catch((cause: unknown) => (cause instanceof Error ? cause.message : ""));
+  try {
+    const replaced = await formatting
+      .format(snapshot, formatter, signal)
+      .catch((cause: unknown) => (cause instanceof Error ? cause.message : ""));
 
-  expect(replaced).toContain("unavailable");
-  await formatting.settings(file, signal);
-  expect(await formatting.format(snapshot, formatter, signal)).toBe("two");
-
-  removeNext();
+    expect(replaced).toContain("unavailable");
+    await formatting.settings(file, signal);
+    expect(await formatting.format(snapshot, formatter, signal)).toBe("two");
+  } finally {
+    removeNext();
+  }
 });
 
 test("formatting options follow the file's own indentation", () => {

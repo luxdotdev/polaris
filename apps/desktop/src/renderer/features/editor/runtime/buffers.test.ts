@@ -119,13 +119,11 @@ const model = (path: string) => {
   return found;
 };
 
+/** The fake files answer in promises alone, so one macrotask later every answer has landed. */
 const until = async (done: () => boolean, label: string) => {
-  const deadline = Date.now() + 2000;
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 2));
-  }
+  if (!done()) throw new Error(`${label} never came`);
 };
 
 beforeEach(() => {
@@ -139,7 +137,8 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   resetBuffers();
-  editorStore.setState({ active: null });
+  configureEditor(null);
+  editorStore.setState({ active: null, cursor: null });
 });
 
 describe("opening", () => {
@@ -329,13 +328,14 @@ describe("saving", () => {
     expect(files.text(HOST, A)).toBe("base");
   });
 
-  test("a Daemon without files.write turns the file read-only and keeps the edits", async () => {
+  test("a Daemon without files.write turns the file read-only, locks its editor and keeps the edits", async () => {
     configure({ [A]: "base" }, { readOnlyHosts: [HOST] });
     await open(A);
     type(A, "!");
 
     expect(await saveBuffer(keyOf(A))).toBe(false);
     expect(statusOf(A)?.readOnly).toBe(true);
+    expect(view(A).state.readOnly).toBe(true);
     expect(model(A).dirty).toBe(true);
     expect(text(A)).toBe("base!");
   });
@@ -347,15 +347,6 @@ describe("saving", () => {
 
     expect(await saveBuffer(keyOf(A))).toBe(false);
     expect(model(A)).toMatchObject({ dirty: true, saving: null, error: "Disk full" });
-  });
-
-  test("a Daemon without files.write also locks the editor, so the text agrees with the banner", async () => {
-    configure({ [A]: "base" }, { readOnlyHosts: [HOST] });
-    await open(A);
-    type(A, "!");
-    await saveBuffer(keyOf(A));
-
-    expect(view(A).state.readOnly).toBe(true);
   });
 
   test("a save refused because the file was deleted says so and marks it deleted", async () => {

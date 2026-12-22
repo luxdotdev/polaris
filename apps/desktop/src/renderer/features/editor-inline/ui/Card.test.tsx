@@ -113,7 +113,7 @@ const mount = async (options: MountOptions = {}) => {
   );
 
   await act(async () => {
-    await Bun.sleep(5);
+    await Bun.sleep(0);
   });
 
   return { screen, opened, bridge };

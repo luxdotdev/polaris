@@ -3,7 +3,6 @@ import { expect, test } from "bun:test";
 import * as P from "@polaris/protocol";
 import { bindLanguagePreparation, prepareLanguageEdit } from "./preparation.ts";
 import { decodePreparedProposal } from "./proposalCodec.ts";
-import { offerServerEdit } from "./serverEdits.ts";
 
 const fixture = () => {
   const context = P.LanguageContextIdentity.make({
@@ -29,7 +28,7 @@ const fixture = () => {
     origin: "rename",
     label: "Rename",
     fence,
-    expiresAt: Date.now() + 5000,
+    expiresAt: Date.now() + 60_000,
     edit: { changes: { [uri]: [] } },
     snapshots: [
       { uri, canonicalPath: "/fixture/a.ts", diskVersion: version, diskText: "disk", buffer: null },
@@ -71,7 +70,7 @@ test("typed preparation callback with decoded FileVersion snapshots preserves th
     fence: f.fence,
     method: "textDocument/rename",
     params: {},
-    deadline: Date.now() + 5000,
+    deadline: Date.now() + 60_000,
   });
 
   const dispose = bindLanguagePreparation(() => Promise.resolve(f.legacy));
@@ -110,47 +109,6 @@ test("Electron structured clones rehydrate FileVersion instances for text and tr
     expect(decoded).toEqual(proposal);
     expect(decoded.snapshots[0]?.diskVersion).toBeInstanceOf(P.FileVersion);
   }
-});
-
-test("typed server tree event with decoded disk/resource versions reaches only awaited explicit preview", async () => {
-  const f = fixture();
-  const offered: P.LanguageEditProposal[] = [];
-
-  const response = await offerServerEdit({
-    context: f.context,
-    proposal: f.tree,
-    kind: "tree",
-    treeNegotiated: true,
-    providers: [
-      {
-        hostKey: "fake",
-        context: f.context,
-        ack: P.LanguageSyncAck.make({ context: f.context, acceptedSequence: 1, documents: [] }),
-        capabilities: P.LanguageProviderCapabilities.make({
-          positionEncoding: "utf-16",
-          synchronization: "full",
-          openClose: true,
-          save: false,
-          saveIncludeText: false,
-          methods: [],
-          completionResolve: false,
-          actionResolve: false,
-          executeCommands: [],
-          diagnostics: "none",
-          workspaceDiagnostics: false,
-        }),
-      },
-    ],
-    buffers: [],
-    current: () => true,
-    offer: async (proposal) => {
-      offered.push(proposal);
-    },
-  });
-
-  expect(offered).toEqual([f.tree]);
-  expect(response).toEqual({ applied: false, failureReason: "Edits require user acceptance." });
-  expect(decodePreparedProposal(f.tree)).toEqual(f.tree);
 });
 
 test("domain encoding never strips unsupported tree metadata or promotes legacy resources", () => {

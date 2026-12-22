@@ -8,6 +8,7 @@ import type { PullSubject } from "../../../routes/review.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { pullDetail } from "../../../test/github.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { reviewedStore } from "../../review/data/reviewedStore.ts";
 import { commentsStore, setPullComments } from "../data/store.ts";
 import { clearSubmitFlows } from "../data/submit.ts";
 import { SubmitReviewAction } from "./SubmitReview.tsx";
@@ -72,6 +73,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   clearSubmitFlows();
+  reviewedStore.setState({ reviews: {} });
   commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
 });
 

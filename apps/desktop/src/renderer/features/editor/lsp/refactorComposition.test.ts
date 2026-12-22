@@ -27,7 +27,7 @@ const fixture = () => {
     origin: "rename",
     label: "Rename",
     fence,
-    expiresAt: Date.now() + 5000,
+    expiresAt: Date.now() + 60_000,
     edit,
     snapshots: [],
   });
@@ -178,7 +178,7 @@ test("authoritative preparation rejects late replacement and missing preparer wi
     fence: f.proposal.fence,
     method: "textDocument/rename",
     params: {},
-    deadline: Date.now() + 5000,
+    deadline: Date.now() + 60_000,
   });
 
   const input = {

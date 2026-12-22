@@ -1,5 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { KEYMAP } from "../../../../shared/keymap.ts";
@@ -7,6 +8,8 @@ import type { LanguageQueries } from "../lsp/queries.ts";
 import type { LanguageRow } from "../lsp/state.ts";
 import { LANGUAGE_NAVIGATION, shortcutOf } from "./commands.ts";
 import { navigationContributions } from "./contribute.ts";
+import { editorPlaces } from "./places.ts";
+import { editorStore } from "../runtime/store.ts";
 import { RenameField } from "./RenameField.tsx";
 import { runNavigation } from "./run.ts";
 import { clearRenames } from "./rename.ts";
@@ -83,11 +86,18 @@ describe("language commands", () => {
       ["Ctrl-Shift-Space", "Ctrl+Shift+Space"],
       ["F12", "F12"],
       ["Shift-F12", "Shift+F12"],
+      ["F8", "F8"],
+      ["Shift-F8", "Shift+F8"],
+      ["Ctrl-Shift--", "Ctrl+Shift+-"],
     ]);
 
-    for (const command of LANGUAGE_NAVIGATION)
-      if (command.key !== undefined)
-        expect(app.has(accelerators.get(command.key) ?? "?")).toBe(false);
+    for (const { key } of LANGUAGE_NAVIGATION) {
+      if (key === undefined) continue;
+      const accelerator = accelerators.get(key);
+
+      if (accelerator === undefined) throw new Error(`add ${key} to this test's accelerators`);
+      expect(app.has(accelerator)).toBe(false);
+    }
   });
 
   test("palette contributions: file group, shortcuts as detail, follow-ups marked", () => {
@@ -395,8 +405,19 @@ describe("the workspace symbol search while it asks (05-3)", () => {
 describe("vim keys", () => {
   test("Back and Forward are unavailable with nowhere to go, so vim's own jumps run", () => {
     const byId = new Map(navigationContributions().map((c) => [c.id, c]));
+    const enabled = (action: string) => byId.get(`editor.language.${action}`)?.handler.enabled?.();
+    const file = { hostKey: "local", workspaceId: "w", path: "/a.ts" };
+    const view = new EditorView();
+    editorStore.setState({ active: { ...file, view } });
 
-    expect(byId.get("editor.language.back")?.handler.enabled?.()).toBe(false);
-    expect(byId.get("editor.language.forward")?.handler.enabled?.()).toBe(false);
+    try {
+      expect(["definition", "back", "forward"].map(enabled)).toEqual([true, false, false]);
+
+      editorPlaces.leave({ ...file, path: "/b.ts", line: 1, column: 1 });
+      expect(["back", "forward"].map(enabled)).toEqual([true, false]);
+    } finally {
+      editorStore.setState({ active: null });
+      view.destroy();
+    }
   });
 });

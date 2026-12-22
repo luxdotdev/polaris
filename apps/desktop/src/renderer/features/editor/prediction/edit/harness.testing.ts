@@ -13,6 +13,7 @@ import {
   type EditPredictionInput,
   type EditPredictionPort,
   type EditPredictionSettings,
+  editPrediction,
   setEditPrediction,
 } from "./index.ts";
 
@@ -24,6 +25,7 @@ let restoreSelectionChange: (() => void) | null = null;
 const deferSelectionChange = () => {
   if (restoreSelectionChange !== null) return;
 
+  const saved = Object.getOwnPropertyDescriptor(document, "dispatchEvent");
   const dispatch = document.dispatchEvent.bind(document);
   // happy-dom's propagation calls dispatchEvent again: a queued event passes straight through.
   const queued = new WeakSet<Event>();
@@ -38,7 +40,8 @@ const deferSelectionChange = () => {
   };
 
   restoreSelectionChange = () => {
-    Reflect.deleteProperty(document, "dispatchEvent");
+    if (saved === undefined) Reflect.deleteProperty(document, "dispatchEvent");
+    else Object.defineProperty(document, "dispatchEvent", saved);
     restoreSelectionChange = null;
   };
 };
@@ -183,6 +186,19 @@ export const show = (
       ...extra,
     }),
   });
+
+/**
+ * Makes the prediction on screen `ms` old, so the 100 ms Tab guard never depends on how fast
+ * the test ran; a negative age holds the guard however slow it is.
+ */
+export const age = (view: EditorView, ms = 1000) => {
+  const shown = view.state.field(editPrediction);
+
+  if (shown === null) throw new Error("no prediction on screen");
+  view.dispatch({
+    effects: setEditPrediction.of({ ...shown, shownAt: performance.now() - ms }),
+  });
+};
 
 /** Types at the cursor, optionally at a given clock time (for the history's bursts). */
 export const type = (view: EditorView, text: string, time?: number) => {

@@ -8,6 +8,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { bindRefactors, RefactorController } from "../refactors/controller.ts";
+import { isBusy } from "../refactors/phase.ts";
 import { RefactorCoordinator } from "../refactors/coordinator.ts";
 import type { DraftGroup } from "../refactors/group.ts";
 import { memoryGroups } from "../refactors/storage.ts";
@@ -102,6 +103,18 @@ const acceptButton = () =>
     .getAllByRole("button")
     .find((b) => b.textContent?.startsWith("Rename") || b.textContent?.startsWith("Apply"));
 
+/** Resolves once `controller` is doing nothing: at once if it already isn't. */
+const idle = ({ state }: RefactorController) =>
+  new Promise<void>((resolve) => {
+    if (!isBusy(state.getState().phase)) return resolve();
+
+    const stop = state.subscribe(({ phase }) => {
+      if (isBusy(phase)) return;
+      stop();
+      resolve();
+    });
+  });
+
 describe("the refactor preview and the recovery strip (06-1)", () => {
   test("while a preview is prepared, the strip says so", async () => {
     const { f, coordinator, controller } = mount();
@@ -139,6 +152,7 @@ describe("the refactor preview and the recovery strip (06-1)", () => {
     expect(accept?.hasAttribute("disabled")).toBe(false);
     await act(async () => {
       if (accept !== undefined) fireEvent.click(accept);
+      await idle(controller);
     });
     expect(controller.state.getState().group?.state).toBe("applied");
     expect(page().queryByTestId("rename-preview")).toBeNull();

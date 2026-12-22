@@ -13,7 +13,12 @@ beforeAll(() => {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 });
 
-afterEach(cleanup);
+let unbind = () => {};
+
+afterEach(() => {
+  cleanup();
+  unbind();
+});
 
 const touched = ["/checkout/src/backoff.ts", "/checkout/src/delay.ts", "/checkout/src/retry.ts"];
 
@@ -41,14 +46,14 @@ const mounted = (state: Partial<ReturnType<RefactorController["state"]["getState
   );
 
   controller.state.setState(state);
-  const unbind = bindRefactors(controller, "/checkout");
+  unbind = bindRefactors(controller, "/checkout");
   const view = render(<RefactorRecovery hostKey="local" root="/checkout" />);
 
-  return { controller, view, unbind };
+  return { controller, view };
 };
 
 test("a partial multi-file outcome is one sentence with Check again and Undo", () => {
-  const { unbind } = mounted({ group: group("partial") });
+  mounted({ group: group("partial") });
   const strip = within(document.body).getByTestId("refactor-recovery");
 
   expect(strip.textContent).toContain(
@@ -59,7 +64,6 @@ test("a partial multi-file outcome is one sentence with Check again and Undo", (
       .getAllByRole("button")
       .map((b) => b.textContent)
   ).toEqual(["Check again", "Undo"]);
-  unbind();
 });
 
 test.each([
@@ -67,14 +71,13 @@ test.each([
   ["applied", touched],
   ["unknown", ["/checkout/src/main.ts"]],
 ] as const)("%s across %p shows nothing", (state, paths) => {
-  const { unbind } = mounted({ group: group(state, [...paths]) });
+  mounted({ group: group(state, [...paths]) });
 
   expect(within(document.body).queryByTestId("refactor-recovery")).toBeNull();
-  unbind();
 });
 
 test("a failure outside the preview says so once and dismisses", () => {
-  const { controller, unbind } = mounted({ error: "Error: The file isn't open." });
+  const { controller } = mounted({ error: "Error: The file isn't open." });
   const strip = within(document.body).getByTestId("refactor-recovery");
 
   expect(strip.textContent).toContain("Couldn't finish the refactor. The file isn't open.");
@@ -83,5 +86,4 @@ test("a failure outside the preview says so once and dismisses", () => {
   });
   expect(controller.state.getState().error).toBeNull();
   expect(within(document.body).queryByTestId("refactor-recovery")).toBeNull();
-  unbind();
 });

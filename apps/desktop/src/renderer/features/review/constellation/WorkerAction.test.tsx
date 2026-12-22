@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { Claim, SessionId } from "@polaris/protocol";
-import { dismissToast, Toaster } from "@polaris/ui";
+import { Toaster } from "@polaris/ui";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
@@ -110,9 +110,6 @@ beforeEach(() => {
 afterEach(() => {
   tearDown();
   claimReviews.clear();
-
-  // Sonner keeps toasts across files and numbers them from 1: none of ours may greet the next file.
-  for (let id = 1; id <= 500; id++) dismissToast(id);
 });
 
 /** The Attempt as the Lead's Host reports it now; `amend` stands in for a later fold. */
@@ -200,6 +197,15 @@ test("an amended Claim approved since doesn't read as approved beside the old he
   expect(approveButton().hasAttribute("disabled")).toBe(true);
 });
 
+const clickToastApprove = async () => {
+  const toast = (await screen.findByText("Couldn't accept B1")).closest("li");
+
+  if (toast === null) throw new Error("the refusal isn't in a toast");
+  act(() => {
+    fireEvent.click(within(toast).getByRole("button", { name: "Approve" }));
+  });
+};
+
 test("the refusal toast's Approve does nothing once the Claim was amended", async () => {
   const rerender = await show(B1);
 
@@ -216,11 +222,7 @@ test("the refusal toast's Approve does nothing once the Claim was amended", asyn
 
   rerender(asPlain(AMENDED));
 
-  const toast = (await screen.findByText("Couldn't accept B1")).closest("li");
-
-  act(() => {
-    if (toast !== null) fireEvent.click(within(toast).getByRole("button", { name: "Approve" }));
-  });
+  await clickToastApprove();
   await answer(LANDED);
 
   expect(reviews().map((r) => r.action._tag)).toEqual(["Accept"]);
@@ -247,11 +249,7 @@ test("the refusal toast's Approve sends nothing once the worker's Review has clo
     live.setState({ shown: false });
   });
 
-  const toast = (await screen.findByText("Couldn't accept B1")).closest("li");
-
-  act(() => {
-    if (toast !== null) fireEvent.click(within(toast).getByRole("button", { name: "Approve" }));
-  });
+  await clickToastApprove();
   await answer(LANDED);
 
   expect(reviews().map((r) => r.action._tag)).toEqual(["Accept"]);

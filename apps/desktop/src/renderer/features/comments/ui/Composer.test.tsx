@@ -117,7 +117,7 @@ afterEach(async () => {
   cleanup();
   standInBridge(null);
   clearComposers();
-  surfaceStore.setState({});
+  surfaceStore.setState({}, true);
   commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
 });
 

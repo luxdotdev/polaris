@@ -75,12 +75,17 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  view?.destroy();
-  view = null;
-  setInlineBlame(true);
-  bindOriginsApp(null);
-  editorStore.setState({ buffers: {} });
-  jest.useRealTimers();
+  try {
+    view?.destroy();
+    view = null;
+    setInlineBlame(true);
+    bindOriginsApp(null);
+    editorStore.setState({ buffers: {} });
+  } finally {
+    // Left on, fake timers stop every later file in the run.
+    jest.useRealTimers();
+  }
+
   document.body.replaceChildren();
 });
 

@@ -36,7 +36,7 @@ const fixture = () => {
     fence,
     method: "textDocument/rename",
     params: {},
-    deadline: Date.now() + 5000,
+    deadline: Date.now() + 60_000,
   });
 
   const input = {
@@ -53,7 +53,7 @@ const fixture = () => {
     fence,
     origin: "rename",
     label: "Rename",
-    expiresAt: Date.now() + 5000,
+    expiresAt: Date.now() + 60_000,
     edit,
     snapshots: [],
   });

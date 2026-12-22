@@ -51,8 +51,12 @@ const splitsCodePoint = (text: string, idx: number): boolean => {
   return prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff;
 };
 
+/** One seed for every run, so a failure here is the change's own; tear explores others by hand. */
+const SEED = 1740;
+
 propTest(
   "positionAt and offsetAt round-trip at every valid offset and throw only on split code points",
+  { seed: SEED },
   property(docLines, encodingGen, (lines, encoding, cx) => {
     const doc = Text.of(lines);
     let splits = 0;
@@ -83,6 +87,7 @@ propTest(
 
 propTest(
   "offsetAt accepts every code-point boundary and throws on every split character index",
+  { seed: SEED },
   property(docLines, encodingGen, (lines, encoding) => {
     const doc = Text.of(lines);
 
@@ -127,6 +132,7 @@ propTest(
 
 propTest(
   "positionAt and offsetAt reject out-of-range offsets and lines",
+  { seed: SEED },
   property(
     docLines,
     encodingGen,

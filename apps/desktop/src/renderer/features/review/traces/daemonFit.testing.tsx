@@ -169,21 +169,37 @@ const asResult = <A,>(effect: Effect.Effect<A, { code: string; message: string; 
   );
 
 /** `traces.compare` and a one-shot `traces.watch` answered by the real Daemon store. */
-export const daemonApi = (store: DaemonStore): TracesApi => {
+export const daemonApi = (
+  store: DaemonStore
+): TracesApi & {
+  /** Resolves once the store has answered everything asked so far. */ readonly answered: () => Promise<void>;
+} => {
   const sessions = { session: () => Effect.succeed(daemon.compareContext) };
+  const asked: Promise<unknown>[] = [];
+
+  const track = <A,>(answer: Promise<A>) => {
+    asked.push(answer);
+
+    return answer;
+  };
 
   return {
     compare: (_at, a: TraceCompareSelector, b: TraceCompareSelector) =>
-      asResult(daemon.compareForSession(store, sessions, daemon.TEST_SESSION, a, b)),
+      track(asResult(daemon.compareForSession(store, sessions, daemon.TEST_SESSION, a, b))),
     watch: (_at, filter, on) => {
-      void Effect.runPromise(store.list(daemon.compareContext.checkout, filter)).then((page) =>
-        on.next({ ...fixtureSnapshot("traces"), ...page })
+      void track(
+        Effect.runPromise(store.list(daemon.compareContext.checkout, filter)).then((page) =>
+          on.next({ ...fixtureSnapshot("traces"), ...page })
+        )
       );
 
       return () => undefined;
     },
     get: () => Promise.reject(new Error("unused")),
     span: () => Promise.reject(new Error("unused")),
+    answered: async () => {
+      while (asked.length > 0) await asked.shift();
+    },
   };
 };
 

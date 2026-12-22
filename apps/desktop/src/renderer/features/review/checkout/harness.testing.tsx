@@ -12,6 +12,7 @@ import {
   ReviewCheckoutId,
   WorkspaceId,
 } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
@@ -67,7 +68,9 @@ export const tearDown = () => {
   cleanup();
   standInBridge(null);
   pullsStore.setState(pullsStore.getInitialState());
-  checkoutMemory.setState({ lastHost: {}, removed: {} });
+  checkoutMemory.setState({ lastHost: {}, removed: {}, pullIds: {} });
+  // Sonner replays toasts still active to the next file's Toaster.
+  dismissToast();
   drawers.setState({}, true);
   clearCheckoutFlows();
   clearClones();

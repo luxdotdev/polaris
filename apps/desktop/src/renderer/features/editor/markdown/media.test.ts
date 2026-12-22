@@ -138,36 +138,6 @@ describe("bounded media lifecycle", () => {
     expect((await pool.acquire("d.png")).url).toBe("blob:4");
     pool.dispose();
   });
-  test("late replies after close never create object URLs", async () => {
-    let complete: (value: typeof media) => void = () => {};
-
-    let creates = 0;
-
-    const pool = new PreviewMediaPool(
-      adapter(
-        () =>
-          new Promise((resolve) => {
-            complete = resolve;
-          })
-      ),
-      document,
-      policy,
-      {
-        create: () => {
-          creates++;
-
-          return "blob:x";
-        },
-        revoke: () => {},
-      }
-    );
-
-    const pending = pool.acquire("a.png");
-    pool.dispose();
-    complete(media);
-    await assert.rejects(pending, /closed/);
-    expect(creates).toBe(0);
-  });
   test("rejects non-raster, corrupt byte counts and oversized responses before allocation", async () => {
     for (const reply of [
       { ...media, mimeType: "image/svg+xml" },

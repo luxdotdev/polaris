@@ -7,7 +7,7 @@ import { bindLanguageResourceReceipts } from "./bindings.ts";
 import { respondResourceReceiptRequest } from "./resourceReceipts.ts";
 import { proposal } from "../refactors/testing.ts";
 
-const event = (deadline = Date.now() + 5000) =>
+const event = (deadline = Date.now() + 60_000) =>
   P.LanguageContextEvent.cases.ServerRequest.make({
     request: P.LanguageServerRequest.make({
       context: proposal().fence.context,

@@ -5,15 +5,18 @@ import { standInBridge } from "../../../bridge.ts";
 import type { ViewerProps } from "../index.ts";
 import ImageViewer from "./index.tsx";
 
-const create = URL.createObjectURL.bind(URL);
-
-const revoke = URL.revokeObjectURL.bind(URL);
+// happy-dom's URL inherits these, so there may be no own descriptor to put back.
+const saved = (["createObjectURL", "revokeObjectURL"] as const).map(
+  (name) => [name, Object.getOwnPropertyDescriptor(URL, name)] as const
+);
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
-  URL.createObjectURL = create;
-  URL.revokeObjectURL = revoke;
+
+  for (const [name, descriptor] of saved)
+    if (descriptor === undefined) Reflect.deleteProperty(URL, name);
+    else Object.defineProperty(URL, name, descriptor);
 });
 
 const file: ViewerProps["file"] = {

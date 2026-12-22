@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { autocompletion, snippet, startCompletion } from "@codemirror/autocomplete";
 import { EditorState, type Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -18,6 +18,7 @@ import {
   type,
 } from "./harness.testing.ts";
 import {
+  acceptEditPrediction,
   editPrediction,
   onPredictionLog,
   type PredictionLogRecord,
@@ -26,19 +27,27 @@ import {
   visibleEditPrediction,
 } from "./index.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  jest.useRealTimers();
+  cleanup();
+});
 
 const REPLACE = [{ from: 13, to: 19, text: "ramTier" }];
 
 test("Tab within 100 ms of a prediction appearing types a Tab instead", () => {
   const view = editor("const tier = tierOf(x);", undefined, 13);
-  show(view, REPLACE, { shownAt: performance.now() });
+  const shownAt = performance.now() + 60_000;
+  show(view, REPLACE, { shownAt });
+  expect(acceptEditPrediction(view, shownAt + 99)).toBe(false);
   tab(view);
   expect(view.state.doc.toString()).toBe("  const tier = tierOf(x);");
   const again = editor("const tier = tierOf(x);", undefined, 13);
   show(again, REPLACE);
   tab(again);
   expect(again.state.doc.toString()).toBe("const tier = ramTier(x);");
+  const edge = editor("const tier = tierOf(x);", undefined, 13);
+  show(edge, REPLACE, { shownAt });
+  expect(acceptEditPrediction(edge, shownAt + 100)).toBe(true);
 });
 
 test("Tab in leading whitespace indents unless the first hunk is on the cursor line", () => {
@@ -210,6 +219,9 @@ test("a prediction that recreates text deleted this burst, or removes text typed
 });
 
 test("Conservative settings drop jumps and large deletions before they are shown", async () => {
+  const outcomes: PredictionLogRecord[] = [];
+  const stop = onPredictionLog((record) => outcomes.push(record));
+  const last = () => outcomes.findLast((record) => "guard" in record);
   const port = editPort({ jumpsOffered: false, largeDeletionsOffered: false });
   const doc = Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join("\n");
   const view = editor(doc, port, 6);
@@ -220,6 +232,16 @@ test("Conservative settings drop jumps and large deletions before they are shown
   );
   await flush();
   expect(view.state.field(editPrediction)).toBeNull();
+  expect(last()).toMatchObject({ guard: "aggressiveness", kind: "jump" });
+
+  const cut = editor(doc, port, 6);
+  type(cut, " ");
+  await settle();
+  port.calls[1]?.resolve(final([{ from: 0, to: cut.state.doc.line(9).from, text: "" }]));
+  await flush();
+  expect(cut.state.field(editPrediction)).toBeNull();
+  expect(last()).toMatchObject({ guard: "aggressiveness", kind: "delete" });
+  stop();
 });
 
 const pendingSource = () => {
@@ -244,12 +266,17 @@ const popupSource = autocompletion({
   ],
 });
 
+const popup = (view: EditorView) => view.dom.querySelector(".cm-tooltip-autocomplete");
+
+/** Lets a promise already settled reach everything waiting on it, without a timer. */
+const answered = async () => {
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+};
+
 const openPopup = async (view: EditorView) => {
   startCompletion(view);
 
-  for (let i = 0; i < 40 && view.dom.querySelector(".cm-tooltip-autocomplete") === null; i++)
-    await flush(10);
-  expect(view.dom.querySelector(".cm-tooltip-autocomplete")).not.toBeNull();
+  while (popup(view) === null) await flush(10);
 };
 
 test("a completion source still pending at the pause doesn't hold the request back", async () => {
@@ -265,15 +292,23 @@ test("a completion source still pending at the pause doesn't hold the request ba
 });
 
 test("an open completion list wins: no request until it closes, then the pause runs again", async () => {
-  const port = editPort({ pauseMs: 60 });
+  jest.useFakeTimers();
+  const port = editPort({ pauseMs: 1000 });
   const view = editor("ab", port, 2, popupSource);
   type(view, "c");
-  await openPopup(view);
-  await flush(90);
+  startCompletion(view);
+  // CodeMirror's own delay before it asks, then the source's answer.
+  jest.advanceTimersByTime(100);
+  await answered();
+  jest.advanceTimersByTime(100);
+  expect(popup(view)).not.toBeNull();
+  jest.advanceTimersByTime(3000);
+  await answered();
   expect(port.calls).toHaveLength(0);
   press(view, "Escape");
-  expect(view.dom.querySelector(".cm-tooltip-autocomplete")).toBeNull();
-  await flush(90);
+  expect(popup(view)).toBeNull();
+  jest.advanceTimersByTime(1000);
+  await answered();
   expect(port.calls).toHaveLength(1);
 });
 
