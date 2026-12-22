@@ -91,7 +91,7 @@ describe("Markdown with math", () => {
   test("raw HTML is skipped, so no SVG but Words' own reaches the page", () => {
     const html = math('<svg onload="alert(1)"><image href="https://e.com/a.png"/></svg>\n\n$$x$$');
 
-    expect(html).toMatch(/<svg[^>]*role="img"/);
+    expect(html.match(/<svg[^>]*>/g)).toEqual([expect.stringContaining('role="img"')]);
     expect(html).not.toMatch(/onload|<image|href=/i);
   });
 });
