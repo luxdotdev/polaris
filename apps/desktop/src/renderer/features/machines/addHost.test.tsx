@@ -1,5 +1,5 @@
 import "../../test/dom.testing.ts";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import type { MachineView, RequestOutput, Result } from "../../../shared/api.ts";
@@ -124,11 +124,20 @@ test("while adding, the lists, fields and Add host can't change what is being se
   mount();
   await feed([THIS_MAC]);
   await pickStudio();
+  const form = within(screen.getByTestId("add-machine"));
+
+  // The name, the aliases and the colours, and Forward ssh-agent.
+  const controls = () => [
+    form.getByRole("textbox"),
+    ...form.getAllByRole("radio"),
+    form.getByRole("switch", { name: "Forward ssh-agent" }),
+  ];
+
+  expect(controls().filter((c) => c.hasAttribute("disabled"))).toHaveLength(0);
   fireEvent.click(addButton());
 
   expect(addButton()).toHaveProperty("disabled", true);
-  expect(screen.getByRole("radio", { name: /pi/ })).toHaveProperty("disabled", true);
-  expect(screen.getByRole("textbox")).toHaveProperty("disabled", true);
+  expect(controls().filter((c) => !c.hasAttribute("disabled"))).toHaveLength(0);
   fireEvent.click(screen.getByRole("radio", { name: /pi/ }));
   expect(screen.getByRole("radio", { name: /studio/ }).getAttribute("aria-checked")).toBe("true");
 });

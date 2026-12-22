@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { type Capability, FileEntry, type WorkspaceId } from "@polaris/protocol";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -25,6 +25,8 @@ afterEach(() => {
 
   for (const release of outstanding.splice(0))
     release({ ok: false, error: { code: "Cancelled", message: "test over" } });
+  // Sonner replays toasts still active to the next Toaster.
+  dismissToast();
   standInBridge(null);
   localStorage.removeItem("polaris.openFolder.recent.v1");
 });
@@ -58,8 +60,16 @@ interface Holds {
   readonly init: Held[];
 }
 
+const APP_FOLDER = new FileEntry({
+  name: "app",
+  path: "/code/app",
+  kind: "directory",
+  size: 0,
+  modifiedAt: "",
+});
+
 /** The dialog on Alpha, with `app` registered there but hidden: opening it dispatches a show. */
-const mount = async () => {
+const mount = async (folders: ReadonlyArray<FileEntry> = []) => {
   const bridge = installFakeBridge();
   const held: Holds = { dispatch: [], pick: [], init: [] };
 
@@ -70,14 +80,11 @@ const mount = async () => {
       outstanding.push(resolve);
     });
 
-  bridge.answerOk("files.listDir", []);
+  bridge.answerOk("files.listDir", folders);
   bridge.answer("dispatch", hold("dispatch"));
   bridge.answer("dialog.pickFolder", hold("pick"));
   bridge.answer("git.init", hold("init"));
-  bridge.answerOk(
-    "files.create",
-    new FileEntry({ name: "app", path: "/code/app", kind: "directory", size: 0, modifiedAt: "" })
-  );
+  bridge.answerOk("files.create", APP_FOLDER);
 
   const store = createStore<AppState>(() => ({
     ...initialState,
@@ -193,13 +200,24 @@ describe("The ⌘O dialog's opens (07-8)", () => {
   });
 
   test("while an open is out, ⌘↑ and Tab leave the path alone", async () => {
-    const dialog = await mount();
+    const dialog = await mount([APP_FOLDER]);
 
-    await dialog.type("/code/app/");
-    await dialog.settle(() => fireEvent.click(dialog.screen.getByTestId("folder-open")));
-    await dialog.settle(() => fireEvent.keyDown(dialog.field(), { key: "ArrowUp", metaKey: true }));
-    await dialog.settle(() => fireEvent.keyDown(dialog.field(), { key: "Tab" }));
-    expect(dialog.field().value).toBe("/code/app/");
+    const press = (key: string, metaKey = false) =>
+      dialog.settle(() => fireEvent.keyDown(dialog.field(), { key, metaKey }));
+
+    // With nothing out, Tab steps into the folder highlighted and ⌘↑ leaves it.
+    await dialog.type("/code/ap");
+    await press("Tab");
+    expect(dialog.field().value).toBe("~/app/");
+    await press("ArrowUp", true);
+    expect(dialog.field().value).toBe("~/");
+
+    await dialog.type("/code/ap");
+    await press("Enter", true);
+    expect(dialog.held.dispatch).toHaveLength(1);
+    await press("ArrowUp", true);
+    await press("Tab");
+    expect(dialog.field().value).toBe("/code/ap");
   });
 
   test("a Host that stops being browsable mid-open frees the Host choice, and the open lands nowhere", async () => {

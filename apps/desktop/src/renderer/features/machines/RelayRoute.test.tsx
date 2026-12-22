@@ -1,4 +1,5 @@
 import "../../test/dom.testing.ts";
+import { dismissToast } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { standInBridge } from "../bridge.ts";
@@ -16,6 +17,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Sonner replays toasts still active to the next file's Toaster.
+  dismissToast();
   resetRelayRoutes();
   standInBridge(null);
 });
@@ -187,7 +190,7 @@ test("connecting stops asking after a while and says it isn't connected, with Ch
   const view = within(document.body);
   const flow = () => container.querySelector("[data-flow]")?.getAttribute("data-flow");
 
-  await view.findByText("Not connected", {}, { timeout: 2000 });
+  await view.findByText("Not connected");
   // A route that stopped asking no longer animates as if it were connecting.
   expect(flow()).toBe("off");
   const asked = fake.sent("relayRoute.status").length;
