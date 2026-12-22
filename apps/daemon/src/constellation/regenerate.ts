@@ -3,6 +3,7 @@
  * keeps the Lead's notices, which it never regenerates: it runs no repository code (ENG-276).
  */
 import { ConstellationFinding } from "@polaris/protocol";
+import { Context } from "effect";
 import { gitText, HOOKS_OFF, runGitRaw } from "../git/git.ts";
 import { executableOf, findExecutable } from "../platform/executable.ts";
 import { addedOffRegistry } from "./specifiers.ts";
@@ -85,7 +86,7 @@ export const bothChangeDependencies = async (root: string, ours: string, theirs:
   );
 };
 
-const install = async (cwd: string, bun: string) => {
+const installLockfile = async (cwd: string, bun: string) => {
   const proc = Bun.spawn([executableOf(bun), "install", "--lockfile-only", "--ignore-scripts"], {
     cwd,
     stdin: "ignore",
@@ -100,6 +101,19 @@ const install = async (cwd: string, bun: string) => {
   return code === 0 ? null : `bun install --lockfile-only failed (${code}): ${stderr.trim()}`;
 };
 
+type Installer = (root: string) => Promise<string | null>;
+
+const findLockfileInstaller = (): Installer | null => {
+  const bun = findExecutable("bun");
+
+  return bun === null ? null : (root) => installLockfile(root, bun);
+};
+
+export class ResolveLockfileInstaller extends Context.Reference<typeof findLockfileInstaller>(
+  "polaris/constellation/ResolveLockfileInstaller",
+  { defaultValue: () => findLockfileInstaller }
+) {}
+
 /**
  * In a merge stopped on `conflicts`, takes the Lead's side of each, rewrites the lockfile with
  * `bun install --lockfile-only --ignore-scripts` (no node_modules, no code), and stages them.
@@ -107,11 +121,12 @@ const install = async (cwd: string, bun: string) => {
  */
 export const regenerate = async (
   root: string,
-  conflicts: ReadonlyArray<string>
+  conflicts: ReadonlyArray<string>,
+  resolveInstaller: typeof findLockfileInstaller
 ): Promise<string | null> => {
-  const bun = findExecutable("bun");
+  const install = resolveInstaller();
 
-  if (conflicts.includes(LOCKFILE) && bun === null) return "bun is not on the Daemon's PATH";
+  if (conflicts.includes(LOCKFILE) && install === null) return "bun is not on the Daemon's PATH";
 
   await gitText(root, [...HOOKS_OFF, "checkout", "--ours", "--", ...conflicts]);
 
@@ -120,8 +135,8 @@ export const regenerate = async (
 
   if (unsafe !== null) return unsafe;
 
-  if (conflicts.includes(LOCKFILE) && bun !== null) {
-    const failed = await install(root, bun);
+  if (conflicts.includes(LOCKFILE) && install !== null) {
+    const failed = await install(root);
 
     if (failed !== null) return failed;
   }

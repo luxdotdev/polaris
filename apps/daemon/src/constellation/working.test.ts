@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Cause, Effect, Exit, Layer, Semaphore, Predicate } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Semaphore, Predicate } from "effect";
 import {
   AgentSession,
   CommandId,
@@ -9,6 +9,7 @@ import {
   DomainEvent,
   PlanOperation,
   SessionId,
+  WorkerPlacement,
 } from "@polaris/protocol";
 import {
   A,
@@ -27,30 +28,26 @@ import { decideConstellation } from "../engine/constellation.ts";
 import { workingAttemptsLayer } from "./working.ts";
 import { EventStore, StoreConfig } from "../store/EventStore.ts";
 import { decideConstellationJournal } from "./journal.ts";
-
-const waitFor = Effect.fnUntraced(function* (condition: () => boolean) {
-  for (let i = 0; i < 1000; i++) {
-    if (condition()) return;
-    yield* Effect.sleep(1);
-  }
-
-  throw new Error("worker scope did not settle");
-});
+import { ConstellationRuntime } from "./runtime.ts";
+import { TestClock } from "effect/testing";
 
 test("committed hooks replay archives at startup and recover a dropped bounded observer", async () => {
-  let observed = 0;
+  const observed: string[] = [];
+  const firstLive = SessionId.make("first-live");
+  const buffered = SessionId.make("buffered");
+  const missed = SessionId.make("missed");
 
-  const archived = DomainEvent.cases.SessionStateChanged.make({
-    sessionId: LEAD,
-    state: "archived",
-    reason: null,
-  });
+  const archived = (sessionId: SessionId) =>
+    DomainEvent.cases.SessionStateChanged.make({ sessionId, state: "archived", reason: null });
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        yield* store.commit({ commandId: null, decide: () => Effect.succeed([archived]) });
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const replayed = yield* Deferred.make<void>();
+        yield* store.commit({ commandId: null, decide: () => Effect.succeed([archived(LEAD)]) });
 
         const hooks = workingAttemptsLayer({
           runtime: {
@@ -68,22 +65,34 @@ test("committed hooks replay archives at startup and recover a dropped bounded o
           startWorker: () => Effect.void,
           resumeWorker: () => Effect.void,
           failed: () => Effect.void,
-          eventCommitted: () =>
-            Effect.andThen(
-              Effect.sleep(2),
-              Effect.sync(() => {
-                observed++;
-              })
-            ),
+          eventCommitted: Effect.fnUntraced(function* (event) {
+            if (!Predicate.isTagged(event, "SessionStateChanged")) return;
+            observed.push(event.sessionId);
+
+            if (event.sessionId === firstLive) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+
+            if (event.sessionId === missed) yield* Deferred.succeed(replayed, undefined);
+          }),
         }).pipe(Layer.provide(Layer.succeed(EventStore)(store)));
 
         yield* Layer.build(hooks);
-        expect(observed).toBe(1);
+        expect(observed).toEqual([LEAD]);
         yield* store.commit({
           commandId: null,
-          decide: () => Effect.succeed(Array.from({ length: 20 }, () => archived)),
+          decide: () => Effect.succeed([archived(firstLive)]),
         });
-        yield* waitFor(() => observed === 21);
+        yield* Deferred.await(entered);
+        yield* store.commit({
+          commandId: null,
+          decide: () => Effect.succeed([archived(buffered), archived(missed)]),
+        });
+        expect(yield* store.subscriberCount).toBe(0);
+        yield* Deferred.succeed(release, undefined);
+        yield* Deferred.await(replayed);
+        expect(observed).toEqual([LEAD, firstLive, buffered, missed]);
       })
     ).pipe(
       Effect.provide(EventStore.layerSqlite(":memory:")),
@@ -99,6 +108,7 @@ test("a startup replay that cannot read the log fails the build instead of hangi
     Effect.scoped(
       Effect.gen(function* () {
         const store = yield* EventStore;
+        const reading = yield* Deferred.make<void>();
 
         const hooks = workingAttemptsLayer({
           runtime: {
@@ -119,25 +129,71 @@ test("a startup replay that cannot read the log fails the build instead of hangi
         }).pipe(
           Layer.provide(
             // A newer Daemon's event in the log: this Daemon's schema can't decode it.
-            Layer.succeed(EventStore)({ ...store, readEvents: () => Effect.die(unreadable) })
+            Layer.succeed(EventStore)({
+              ...store,
+              readEvents: () =>
+                Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.die(unreadable))),
+            })
           )
         );
 
-        return yield* Layer.build(hooks).pipe(Effect.timeout("2 seconds"), Effect.exit);
+        const build = yield* Layer.build(hooks).pipe(Effect.timeout("2 seconds"), Effect.forkChild);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("2 seconds");
+
+        return yield* Fiber.await(build);
       })
-    ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+    ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")), Effect.provide(TestClock.layer()))
   );
 
   expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(unreadable);
 });
 
+const oneSlot = Effect.gen(function* () {
+  const semaphore = yield* Semaphore.make(1);
+  const waiting = yield* Deferred.make<SessionId>();
+  const canceled = yield* Deferred.make<SessionId>();
+  const firstReleased = yield* Deferred.make<void>();
+  const secondReleased = yield* Deferred.make<void>();
+  let owner: SessionId | null = null;
+  let grants = 0;
+
+  const acquire = (id: SessionId) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          if (!(yield* semaphore.takeIfAvailable(1))) {
+            yield* restore(
+              Deferred.succeed(waiting, id).pipe(Effect.andThen(semaphore.take(1)))
+            ).pipe(Effect.onInterrupt(() => Deferred.succeed(canceled, id)));
+          }
+
+          owner = id;
+
+          return ++grants;
+        }),
+        (grant) =>
+          Effect.sync(() => {
+            owner = null;
+          }).pipe(
+            Effect.andThen(semaphore.release(1)),
+            Effect.andThen(
+              Deferred.succeed(grant === 1 ? firstReleased : secondReleased, undefined)
+            )
+          )
+      )
+    ).pipe(Effect.asVoid);
+
+  return { acquire, waiting, canceled, firstReleased, secondReleased, owner: () => owner };
+});
+
 const slotLifetime = async (stopWaiter: boolean) => {
   const started: Array<string> = [];
-  let held = 0;
-  let waiting = 0;
 
   const program = Effect.gen(function* () {
-    const semaphore = yield* Semaphore.make(1);
+    const slot = yield* oneSlot;
+    const firstStarted = yield* Deferred.make<void>();
+    const secondStarted = yield* Deferred.make<void>();
     const store = yield* EventStore;
 
     const hooks = workingAttemptsLayer({
@@ -152,40 +208,21 @@ const slotLifetime = async (stopWaiter: boolean) => {
         afterCommit: () => Effect.void,
         resumeWorking: () => Effect.void,
       },
-      acquireWorker: () =>
-        Effect.uninterruptibleMask((restore) =>
-          Effect.acquireRelease(
-            restore(
-              Effect.gen(function* () {
-                waiting++;
-                yield* semaphore.take(1).pipe(
-                  Effect.ensuring(
-                    Effect.sync(() => {
-                      waiting--;
-                    })
-                  )
-                );
-                held++;
-              })
-            ),
-            () =>
-              Effect.gen(function* () {
-                held--;
-                yield* semaphore.release(1);
-              })
-          )
-        ),
+      acquireWorker: slot.acquire,
       startWorker: (attempt) =>
-        Effect.sync(() => {
-          started.push(attempt.taskId);
-        }),
+        Effect.sync(() => started.push(attempt.taskId)).pipe(
+          Effect.andThen(
+            Deferred.succeed(attempt.taskId === A ? firstStarted : secondStarted, undefined)
+          ),
+          Effect.asVoid
+        ),
       resumeWorker: () => Effect.void,
       failed: () => Effect.void,
     });
 
     const runtimeLayer = hooks.pipe(Layer.provide(Layer.succeed(EventStore)(store)));
     const built = yield* Layer.build(runtimeLayer);
-    const runtime = yield* importRuntime.pipe(Effect.provide(built));
+    const runtime = yield* ConstellationRuntime.pipe(Effect.provide(built));
 
     const commit = Effect.fnUntraced(function* (
       id: string,
@@ -222,10 +259,28 @@ const slotLifetime = async (stopWaiter: boolean) => {
     );
     const a = draft(A, "a", SessionId.make("worker-a"));
     const b = draft(B, "b", SessionId.make("worker-b"));
-    yield* commit("dispatch", C.Dispatch.make({ constellationId: CID }), ctx({ attempts: [a, b] }));
-    yield* waitFor(() => started.length === 1 && waiting === 1);
+
+    const dispatch = (attempt: typeof a) =>
+      commit(
+        `dispatch-${attempt.taskId}`,
+        C.Dispatch.make({
+          constellationId: CID,
+          tasks: [
+            {
+              taskId: attempt.taskId,
+              worker: WorkerPlacement.cases.Existing.make({ sessionId: attempt.sessionId }),
+            },
+          ],
+        }),
+        ctx({ attempts: [attempt] })
+      );
+
+    yield* dispatch(a);
+    yield* Deferred.await(firstStarted);
+    yield* dispatch(b);
+    expect(yield* Deferred.await(slot.waiting)).toBe(b.sessionId);
     expect(started).toEqual([A]);
-    expect(held).toBe(1);
+    expect(slot.owner()).toBe(a.sessionId);
 
     if (stopWaiter) {
       yield* store.commit({
@@ -242,7 +297,7 @@ const slotLifetime = async (stopWaiter: boolean) => {
             : Effect.fail(decision.rejection);
         },
       });
-      yield* waitFor(() => waiting === 0);
+      expect(yield* Deferred.await(slot.canceled)).toBe(b.sessionId);
     }
 
     yield* commit(
@@ -255,15 +310,16 @@ const slotLifetime = async (stopWaiter: boolean) => {
     );
 
     if (stopWaiter) {
-      yield* waitFor(() => held === 0);
+      yield* Deferred.await(slot.firstReleased);
+      expect(slot.owner()).toBeNull();
       expect(started).toEqual([A]);
 
       return;
     }
 
-    yield* waitFor(() => started.length === 2);
+    yield* Deferred.await(secondStarted);
     expect(started).toEqual([A, B]);
-    expect(held).toBe(1);
+    expect(slot.owner()).toBe(b.sessionId);
     yield* store.commit({
       commandId: null,
       decide: (model) => {
@@ -280,7 +336,8 @@ const slotLifetime = async (stopWaiter: boolean) => {
           : Effect.fail(decision.rejection);
       },
     });
-    yield* waitFor(() => held === 0);
+    yield* Deferred.await(slot.secondReleased);
+    expect(slot.owner()).toBeNull();
   });
 
   await Effect.runPromise(
@@ -293,14 +350,10 @@ test("Claim releases its working slot so the FIFO waiter can start", () => slotL
 test("stopping a queued Attempt cancels its slot wait and prevents startup", () =>
   slotLifetime(true));
 
-import { ConstellationRuntime } from "./runtime.ts";
-
-const importRuntime = ConstellationRuntime;
-
 test("resumeWorking reacquires an existing assignment once without starting a first Turn", async () => {
   let held = 0;
   let admissions = 0;
-  let resumed = 0;
+  const resumed = Deferred.makeUnsafe<void>();
   let started = 0;
   await Effect.runPromise(
     Effect.scoped(
@@ -362,10 +415,7 @@ test("resumeWorking reacquires an existing assignment once without starting a fi
               Effect.sync(() => {
                 started++;
               }),
-            resumeWorker: () =>
-              Effect.sync(() => {
-                resumed++;
-              }),
+            resumeWorker: () => Deferred.succeed(resumed, undefined).pipe(Effect.asVoid),
             failed: () => Effect.void,
           }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
         );
@@ -376,7 +426,7 @@ test("resumeWorking reacquires an existing assignment once without starting a fi
         yield* runtime.resumeWorking();
         // Each resume registers its admission before returning, so a second resume would show here.
         expect(admissions).toBe(1);
-        yield* waitFor(() => resumed === 1);
+        yield* Deferred.await(resumed);
         expect(held).toBe(1);
         expect(started).toBe(0);
       })
@@ -389,11 +439,12 @@ const CID2 = ConstellationId.make("c2");
 
 test("Complete releases a still-working worker's slot so another Constellation's waiter starts", async () => {
   const started: Array<string> = [];
-  let held = 0;
 
   const program = Effect.gen(function* () {
     // One Host slot: the first Constellation's worker holds it, the second's waits.
-    const slot = yield* Semaphore.make(1);
+    const slot = yield* oneSlot;
+    const firstStarted = yield* Deferred.make<void>();
+    const secondStarted = yield* Deferred.make<void>();
     const store = yield* EventStore;
 
     const built = yield* Layer.build(
@@ -409,24 +460,17 @@ test("Complete releases a still-working worker's slot so another Constellation's
           afterCommit: () => Effect.void,
           resumeWorking: () => Effect.void,
         },
-        acquireWorker: () =>
-          Effect.acquireRelease(
-            slot.take(1).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  held++;
-                })
+        acquireWorker: slot.acquire,
+        startWorker: (attempt) =>
+          Effect.sync(() => started.push(attempt.sessionId)).pipe(
+            Effect.andThen(
+              Deferred.succeed(
+                attempt.sessionId === "worker-one" ? firstStarted : secondStarted,
+                undefined
               )
             ),
-            () =>
-              Effect.sync(() => {
-                held--;
-              }).pipe(Effect.andThen(slot.release(1)))
+            Effect.asVoid
           ),
-        startWorker: (attempt) =>
-          Effect.sync(() => {
-            started.push(attempt.sessionId);
-          }),
         resumeWorker: () => Effect.void,
         failed: () => Effect.void,
       }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
@@ -476,9 +520,11 @@ test("Complete releases a still-working worker's slot so another Constellation's
         C.Dispatch.make({ constellationId: id }),
         ctx({ attempts: [draft(A, `${id}-a`, SessionId.make(worker))] })
       );
+
+      if (id === CID) yield* Deferred.await(firstStarted);
     }
 
-    yield* waitFor(() => started.length === 1);
+    expect(yield* Deferred.await(slot.waiting)).toBe(SessionId.make("worker-two"));
     expect(started).toEqual(["worker-one"]);
 
     // The first worker's Attempt is still working when its Constellation ends.
@@ -489,9 +535,9 @@ test("Complete releases a still-working worker's slot so another Constellation's
         action: SetConstellationStateAction.cases.Complete.make({}),
       })
     );
-    yield* waitFor(() => started.length === 2);
+    yield* Deferred.await(secondStarted);
     expect(started).toEqual(["worker-one", "worker-two"]);
-    expect(held).toBe(1);
+    expect(slot.owner()).toBe(SessionId.make("worker-two"));
   });
 
   await Effect.runPromise(
@@ -567,10 +613,11 @@ test.each(["archived worker session", "completed Constellation"] as const)(
                 afterCommit: () => Effect.void,
                 resumeWorking: () => Effect.void,
               },
-              acquireWorker: () =>
-                Effect.sync(() => {
-                  admissions++;
-                }),
+              acquireWorker: () => {
+                admissions++;
+
+                return Effect.void;
+              },
               startWorker: () => Effect.void,
               resumeWorker: () => Effect.void,
               failed: () => Effect.void,
@@ -582,11 +629,10 @@ test.each(["archived worker session", "completed Constellation"] as const)(
             "working"
           );
           yield* runtime.resumeWorking();
-          yield* Effect.sleep(20);
+          expect(admissions).toBe(0);
         })
       ).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
     );
-    expect(admissions).toBe(0);
   }
 );
 

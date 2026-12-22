@@ -177,18 +177,21 @@ export const liveLoopProcessHost: LoopProcessHost = {
   killGroup: (root) => killTree(root, "SIGKILL"),
 };
 
-/** SIGKILL to each tracked process that is still the one seen: a reused pid is left alone. */
-const killTracked = (tracked: ReadonlyMap<number, string | null>, root: number) => {
-  for (const [pid, started] of tracked) {
-    if (pid !== root && started !== null && startedOf(pid) === started) killOne(pid);
-  }
-};
-
 /** Ends everything `root` started: its group, and what was seen leaving it (setsid, setpgid). */
-const endTree = async (root: number, tracked: Map<number, string | null>) => {
-  await track(tracked);
-  await killTree(root, "SIGKILL");
-  killTracked(tracked, root);
+const endTree = async (
+  root: number,
+  tracked: Map<number, string | null>,
+  host: LoopProcessHost
+) => {
+  await host.scan(tracked);
+  await host.killGroup(root);
+
+  for (const [pid, started] of tracked) {
+    if (pid === root || started === null) continue;
+    const now = host.state(pid);
+
+    if (now.kind === "alive" && now.started === started) host.kill(pid);
+  }
 };
 
 /** A pipe's tail; `stop` ends the read at once, whoever still holds the pipe open. */
@@ -221,6 +224,30 @@ const minutes = (ms: number) => {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+const schedule = (fire: () => void, ms: number) => {
+  const timer = setTimeout(fire, ms);
+
+  return () => clearTimeout(timer);
+};
+
+type LoopChild = Pick<
+  Bun.Subprocess<"pipe", "pipe", "pipe">,
+  "pid" | "exited" | "stdout" | "stderr"
+> & {
+  readonly stdin: Pick<Bun.FileSink, "write" | "end">;
+};
+
+interface LoopCommandBoundaries {
+  readonly spawn?: (
+    argv: string[],
+    options: Bun.SpawnOptions.OptionsObject<"pipe", "pipe", "pipe">
+  ) => LoopChild;
+  readonly host?: LoopProcessHost;
+  readonly drain?: (ms: number) => Promise<void>;
+  readonly deadline?: typeof schedule;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
+}
+
 /** Runs its arguments as a command once a line arrives on stdin; on end of input it runs nothing. */
 const GATE = 'IFS= read -r _ || exit 125; exec "$@" </dev/null';
 
@@ -229,22 +256,32 @@ const GATE = 'IFS= read -r _ || exit 125; exec "$@" </dev/null';
  * then the result is in by `timeoutMs` whatever its descendants do: reading stops at the
  * deadline and the whole tree is killed. Windows has no hold: the command starts at once.
  */
-export const startLoopCommand = (input: {
-  readonly command: string;
-  readonly cwd: string;
-  readonly timeoutMs: number;
-}): LoopCommandRun | { readonly failed: string } => {
+export const startLoopCommand = (
+  input: {
+    readonly command: string;
+    readonly cwd: string;
+    readonly timeoutMs: number;
+  },
+  boundaries: LoopCommandBoundaries = {}
+): LoopCommandRun | { readonly failed: string } => {
+  const {
+    host = liveLoopProcessHost,
+    spawn = Bun.spawn,
+    drain = wait,
+    deadline = schedule,
+  } = boundaries;
+
   const held = process.platform !== "win32";
-  let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  let child: LoopChild;
 
   try {
     const shell = shellCommand(input.command);
     const argv = held ? ["/bin/sh", "-c", GATE, "polaris-loop", ...shell.argv] : shell.argv;
     const [program = "", ...args] = argv;
 
-    child = Bun.spawn([executableOf(program), ...args], {
+    child = spawn([executableOf(program), ...args], {
       cwd: input.cwd,
-      env: setupEnv(),
+      env: setupEnv(boundaries.environment),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -259,12 +296,13 @@ export const startLoopCommand = (input: {
   if (!held) void child.stdin.end();
   const gate = child.stdin;
   const root = child.pid;
-  const started = startedOf(root);
-  const boot = liveLoopProcessHost.boot();
+  const state = host.state(root);
+  const started = state.kind === "alive" ? state.started : null;
+  const boot = host.boot();
   const tracked = new Map<number, string | null>([[root, started]]);
   const pipes = [tail(child.stdout), tail(child.stderr)];
   let ended: "exited" | "deadline" | "stopped" | undefined;
-  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let cancelDeadline: (() => void) | undefined;
   let finish: () => void = () => {};
 
   const over = new Promise<void>((resolve) => {
@@ -277,19 +315,19 @@ export const startLoopCommand = (input: {
     finish();
   };
 
-  const sampler = setInterval(() => void track(tracked), SAMPLE_MS);
+  const sampler = setInterval(() => void host.scan(tracked), SAMPLE_MS);
 
   void child.exited.then(() => end("exited"));
 
   const result = (async (): Promise<LoopCommandResult> => {
     await over;
     clearInterval(sampler);
-    clearTimeout(deadline);
+    cancelDeadline?.();
 
     // An exited command's output is in the pipe already; anything later is a descendant's.
     if (ended === "exited")
-      await Promise.race([Promise.all(pipes.map((pipe) => pipe.done)), wait(DRAIN_MS)]);
-    await endTree(root, tracked);
+      await Promise.race([Promise.all(pipes.map((pipe) => pipe.done)), drain(DRAIN_MS)]);
+    await endTree(root, tracked, host);
     await Promise.all(pipes.map((pipe) => pipe.stop()));
 
     const output = pipes
@@ -323,10 +361,10 @@ export const startLoopCommand = (input: {
     started,
     boot,
     release: async () => {
-      if (deadline !== undefined) return;
+      if (cancelDeadline !== undefined) return;
 
       if (ended !== undefined) throw new Error("its process ended before it was let run");
-      deadline = setTimeout(() => end("deadline"), input.timeoutMs);
+      cancelDeadline = deadline(() => end("deadline"), input.timeoutMs);
 
       if (!held) return;
       await gate.write("\n");

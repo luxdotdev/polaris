@@ -10,7 +10,8 @@ import {
   ResourceError,
   Task,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Struct } from "effect";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
+import { Context, Deferred, Effect, Layer, Struct } from "effect";
 import { AT, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HostResources } from "../../resources/index.ts";
@@ -22,7 +23,7 @@ import {
   ConstellationSessionEffects,
   DeliveryInput,
 } from "../delivery/index.ts";
-import { session, wait } from "../delivery/testing.ts";
+import { session } from "../delivery/testing.ts";
 import { DomainEvent } from "@polaris/protocol";
 import { RemoteWorkers } from "./assignments.ts";
 import { TransferStorage } from "./storage.ts";
@@ -34,7 +35,8 @@ for (const mode of ["acquire", "start", "resume"] as const)
     test(`remote ${mode} failure closes user and unblock admission without waiting for registration; the fence ends after ${ending}, allowing ordinary Session input`, async () => {
       const root = newTempDir("remote-startup-failure-", { short: true });
       let held = 0;
-      let failures = 0;
+      const failed = Deferred.makeUnsafe<void>();
+      const scheduler = new EffectStepScheduler();
 
       let executions = 0;
       const attempt = draft();
@@ -82,7 +84,7 @@ for (const mode of ["acquire", "start", "resume"] as const)
       });
 
       try {
-        await Effect.runPromise(
+        await scheduler.runNow(
           Effect.gen(function* () {
             const context = yield* Layer.build(
               Layer.mergeAll(
@@ -110,17 +112,15 @@ for (const mode of ["acquire", "start", "resume"] as const)
                 prepare: () => Effect.die("unused"),
                 start: () => Effect.fail("start failed"),
                 resume: () => Effect.fail("resume failed"),
-                failed: () =>
-                  Effect.sync(() => {
-                    failures++;
-                  }),
+                failed: () => Deferred.succeed(failed, undefined),
               }).pipe(Layer.provide(Layer.succeedContext(context)))
             );
 
             const workers = Context.get(workerContext, RemoteWorkers);
 
             yield* mode === "resume" ? workers.resume(assignment) : workers.assigned(assignment);
-            yield* wait(() => Effect.succeed(failures === 1 && held === 0));
+            yield* Deferred.await(failed);
+            expect(held).toBe(0);
 
             const effects = ConstellationSessionEffects.of({
               canSteer: () => Effect.succeed(true),
@@ -146,7 +146,7 @@ for (const mode of ["acquire", "start", "resume"] as const)
                 Effect.sync(() => {
                   executions++;
                 })
-              ).pipe(Effect.timeout(200));
+              );
 
               expect(user).toBeUndefined();
               const id = `failed-remote-${mode}-${i}`;
@@ -165,9 +165,7 @@ for (const mode of ["acquire", "start", "resume"] as const)
               ).pipe(
                 Effect.provideService(EventStore, store),
                 Effect.provideService(ConstellationSessionEffects, effects),
-                Effect.flip,
-
-                Effect.timeout(200)
+                Effect.flip
               );
 
               expect(error).toBeInstanceOf(CommandRejected);
@@ -211,13 +209,14 @@ for (const mode of ["acquire", "start", "resume"] as const)
 
                 return "ordinary";
               })
-            ).pipe(Effect.timeout(200));
+            );
 
             expect(ordinary).toBe("ordinary");
             expect(executions).toBe(1);
           }).pipe(Effect.scoped)
         );
       } finally {
+        scheduler.teardown();
         removeTempDir(root);
       }
     });

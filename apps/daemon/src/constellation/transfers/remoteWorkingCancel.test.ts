@@ -6,7 +6,8 @@ import {
   RemoteWorkerAssignment,
   Task,
 } from "@polaris/protocol";
-import { Context, Duration, Effect, Fiber, Layer, Option, Queue, Scheduler } from "effect";
+import { EffectStepScheduler, SchedulerStalled } from "@polaris/protocol/tear-effect";
+import { Context, Effect, Fiber, Layer, Queue } from "effect";
 import { HOST, CID, LEAD, WS, AT, draft, task } from "../../engine/constellation.testing.ts";
 import { removeTempDir } from "../../git/testing.ts";
 import { newTempDir } from "../../platform/tempDir.testing.ts";
@@ -52,8 +53,10 @@ const assignment = RemoteWorkerAssignment.make({
 test("a start cancelled at any point leaves a retry that starts the worker", async () => {
   const root = newTempDir("rwcancel-", { short: true });
 
+  const scheduler = new EffectStepScheduler({ maxOpsBeforeYield: 3, maxQuanta: 300_000 });
+
   try {
-    await Effect.runPromise(
+    await scheduler.runNow(
       Effect.scoped(
         Effect.gen(function* () {
           const runs = yield* Queue.unbounded<void>();
@@ -92,23 +95,21 @@ test("a start cancelled at any point leaves a retry that starts the worker", asy
           yield* Context.get(context, TransferStorage).assign(assignment);
           let completed = false;
 
-          // Every op yields, so the sweep lands the interrupt at each step of the start in turn.
-          for (let yields = 0; !completed && yields < 400; yields++) {
-            const fiber = yield* workers
-              .assigned(assignment)
-              .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 3), Effect.forkChild);
+          // Advance the contender itself before cutting it at each scheduler quantum.
+          for (let quanta = 0; !completed && quanta < 400; quanta++) {
+            const fiber = scheduler.fork(workers.assigned(assignment));
 
-            for (let i = 0; i < yields; i++) yield* Effect.yieldNow;
+            try {
+              scheduler.pump(quanta);
+            } catch (error) {
+              if (!(error instanceof SchedulerStalled)) throw error;
+            }
+
             completed = fiber.pollUnsafe() !== undefined;
             yield* Fiber.interrupt(fiber);
             yield* workers.assigned(assignment);
 
-            const ran = yield* Queue.take(runs).pipe(
-              Effect.timeoutOption(Duration.seconds(1)),
-              Effect.map(Option.isSome)
-            );
-
-            expect({ yields, ran }).toEqual({ yields, ran: true });
+            yield* Queue.take(runs);
             expect(hasWorkerAdmission(store, draft().sessionId)).toBe(true);
             yield* workers.claimed(assignment.attemptId);
             yield* Queue.clear(runs);
@@ -119,6 +120,7 @@ test("a start cancelled at any point leaves a retry that starts the worker", asy
       )
     );
   } finally {
+    scheduler.teardown();
     removeTempDir(root);
   }
 });

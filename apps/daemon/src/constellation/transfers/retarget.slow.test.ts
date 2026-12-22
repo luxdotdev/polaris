@@ -286,7 +286,7 @@ test(
     await gitText(clone, ["fetch", "-q", "origin", "polaris/A"]);
     const before = await rev(clone, "HEAD");
     renameSync(other, `${s.root}-moved`);
-    symlinkSync(clone, other);
+    symlinkSync(clone, other, process.platform === "win32" ? "junction" : "dir");
 
     const swapped = await accept(s, next.record);
 

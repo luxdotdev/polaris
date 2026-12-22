@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { TurnId } from "@polaris/protocol";
-import { Effect, Exit, Layer } from "effect";
+import { Deferred, Effect, Layer } from "effect";
 import { CID, draft } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
-import { setup, wait, world } from "../delivery/testing.ts";
+import { setup, world } from "../delivery/testing.ts";
 import { startWorker } from "../startWorker.ts";
 import { workingAttemptsLayer } from "../working.ts";
 import { startPendingAttempt } from "./workers.ts";
@@ -12,6 +12,8 @@ import { startPendingAttempt } from "./workers.ts";
 // ENG-264: a worker holding its slot whose startup never sent the brief is started from its row.
 test("starting a stalled worker sends its brief once, and refuses once it has started", async () => {
   let held = 0;
+  const acquired = Deferred.makeUnsafe<void>();
+  const brief = Deferred.makeUnsafe<void>();
 
   const runtime = Layer.unwrap(
     Effect.gen(function* () {
@@ -37,7 +39,7 @@ test("starting a stalled worker sends its brief once, and refuses once it has st
           Effect.acquireRelease(
             Effect.sync(() => {
               held++;
-            }),
+            }).pipe(Effect.andThen(Deferred.succeed(acquired, undefined))),
             () =>
               Effect.sync(() => {
                 held--;
@@ -55,11 +57,16 @@ test("starting a stalled worker sends its brief once, and refuses once it has st
     })
   );
 
-  const w = world(":memory:", { runtime });
+  const w = world(":memory:", {
+    runtime,
+    onRun: () => Deferred.succeed(brief, undefined).pipe(Effect.asVoid),
+  });
+
   await w.run(
     Effect.gen(function* () {
       yield* setup();
-      yield* wait(() => Effect.succeed(held === 1));
+      yield* Deferred.await(acquired);
+      expect(held).toBe(1);
       const store = yield* EventStore;
       const attempt = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
       expect(w.turns).toHaveLength(0);
@@ -68,19 +75,19 @@ test("starting a stalled worker sends its brief once, and refuses once it has st
       expect((yield* startWorker(user, CID, attempt.id)).summary).toBe(
         `Starting ${attempt.taskId}`
       );
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      yield* Deferred.await(brief);
       expect(w.turns[0]!.id).toBe(TurnId.make(`${attempt.id}:start`));
       expect(held).toBe(1);
 
-      const again = yield* Effect.exit(startWorker(user, CID, attempt.id));
-      expect(Exit.isFailure(again)).toBe(true);
+      const again = yield* Effect.flip(startWorker(user, CID, attempt.id));
+      expect(again.findings.map(({ code }) => code)).toEqual(["E-NOT-STALLED"]);
       expect(w.turns).toHaveLength(1);
 
-      const lead = yield* Effect.exit(
+      const lead = yield* Effect.flip(
         startWorker({ kind: "session", sessionId: attempt.sessionId }, CID, attempt.id)
       );
 
-      expect(Exit.isFailure(lead)).toBe(true);
+      expect(lead.findings.map(({ code }) => code)).toEqual(["E-AUTHORITY"]);
     })
   );
 });

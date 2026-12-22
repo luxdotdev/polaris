@@ -1,13 +1,16 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { constants, mkdtempSync, openSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { beforeAll, expect, test } from "bun:test";
+import { closeSync, constants, openSync } from "node:fs";
 import { join } from "node:path";
 import { AttemptId, ConstellationRejected } from "@polaris/protocol";
-import { type Duration, Effect } from "effect";
+import { Deferred, type Duration, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { gitText } from "../git/git.ts";
 import { C, CID, report } from "../engine/constellation.testing.ts";
+import { HEAVY_GIT_MS, suiteTempDir, tempDir } from "../git/testing.ts";
 import { posixTest } from "../platform/testing.ts";
-import { resolveClaimHead, resolveHead } from "./heads.ts";
+import { HeadLookup, resolveClaimHead, resolveHead } from "./heads.ts";
+
+const temp = suiteTempDir("polaris-heads-");
 
 let repo = "";
 
@@ -15,8 +18,8 @@ let commits: Array<string> = [];
 
 /** 600 commits in one fast-import: enough that some 4-digit prefixes name two commits. */
 beforeAll(async () => {
-  repo = mkdtempSync(join(tmpdir(), "polaris-heads-"));
-  await gitText(repo, ["init", "-q", "-b", "main"]);
+  repo = temp();
+  await gitText(repo, ["init", "-q", "-b", "main", "--object-format=sha1"]);
 
   const stream = Array.from(
     { length: 600 },
@@ -26,13 +29,11 @@ beforeAll(async () => {
 
   await gitText(repo, ["fast-import", "--quiet"], { stdin: stream });
   commits = (await gitText(repo, ["rev-list", "main"])).split("\n");
-});
+}, HEAVY_GIT_MS);
 
-afterAll(() => rmSync(repo, { recursive: true, force: true }));
+const resolve = (value: string) => Effect.runPromise(resolveHead(repo, value, HEAVY_GIT_MS));
 
-const resolve = (value: string) => Effect.runPromise(resolveHead(repo, value));
-
-const claimAt = (worktree: string, head: string, deadline?: Duration.Input) =>
+const claimAt = (worktree: string, head: string, deadline: Duration.Input = HEAVY_GIT_MS) =>
   resolveClaimHead(
     worktree,
     C.WorkerClaim.make({
@@ -53,66 +54,164 @@ const sharedPrefix = () => {
   return { prefix: pair[0]!.slice(0, 4), pair };
 };
 
-test("an unambiguous short SHA expands to its commit", async () => {
-  const head = commits[0]!;
+test(
+  "an unambiguous short SHA expands to its commit",
+  async () => {
+    const head = commits[0]!;
 
-  expect(await resolve(head.slice(0, 10))).toEqual({ head });
-  expect(await resolve(head.slice(0, 10).toUpperCase())).toEqual({ head });
-});
+    expect(await resolve(head.slice(0, 10))).toEqual({ head });
+    expect(await resolve(head.slice(0, 10).toUpperCase())).toEqual({ head });
+  },
+  HEAVY_GIT_MS
+);
 
-test("a prefix several commits share is ambiguous and names them", async () => {
-  const { prefix, pair } = sharedPrefix();
-  const resolved = await resolve(prefix);
+test(
+  "a prefix several commits share is ambiguous and names them",
+  async () => {
+    const { prefix, pair } = sharedPrefix();
+    const resolved = await resolve(prefix);
 
-  expect("ambiguous" in resolved ? [...resolved.ambiguous].sort() : resolved).toEqual(
-    [...pair].sort()
-  );
-});
+    expect("ambiguous" in resolved ? [...resolved.ambiguous].sort() : resolved).toEqual(
+      [...pair].sort()
+    );
+  },
+  HEAVY_GIT_MS
+);
 
 test("a full SHA, a branch name or an unknown prefix is left for the decider", async () => {
-  for (const value of [commits[0]!, "main", "0000000"])
-    expect(await resolve(value)).toEqual({ head: value });
+  const lookups: Array<string> = [];
+  const values = ["1".repeat(40), "2".repeat(64), "main", "abcd123"];
+
+  const results = await Effect.runPromise(
+    Effect.forEach(values, (value) => resolveHead(repo, value, HEAVY_GIT_MS)).pipe(
+      Effect.provideService(HeadLookup, (_cwd, prefix) => {
+        lookups.push(prefix);
+
+        return Promise.resolve([]);
+      })
+    )
+  );
+
+  expect(results).toEqual(values.map((head) => ({ head })));
+  expect(lookups).toEqual(["abcd123"]);
 });
 
-test("an ambiguous claimed head is refused naming the candidate commits", async () => {
-  const { prefix, pair } = sharedPrefix();
-  const refused = await Effect.runPromise(claimAt(repo, prefix).pipe(Effect.flip));
+test(
+  "an ambiguous claimed head is refused naming the candidate commits",
+  async () => {
+    const { prefix, pair } = sharedPrefix();
+    const refused = await Effect.runPromise(claimAt(repo, prefix).pipe(Effect.flip));
 
-  expect(refused).toBeInstanceOf(ConstellationRejected);
-  expect(refused.findings[0]?.code).toBe("E-HEAD-AMBIGUOUS");
+    expect(refused).toBeInstanceOf(ConstellationRejected);
+    expect(refused.findings[0]?.code).toBe("E-HEAD-AMBIGUOUS");
 
-  for (const candidate of pair) expect(refused.findings[0]?.message).toContain(candidate);
+    for (const candidate of pair) expect(refused.findings[0]?.message).toContain(candidate);
 
-  const expanded = await Effect.runPromise(claimAt(repo, pair[0]!.slice(0, 12)));
+    const expanded = await Effect.runPromise(claimAt(repo, pair[0]!.slice(0, 12)));
 
-  expect(expanded.claim.head).toBe(pair[0]!);
-});
+    expect(expanded.claim.head).toBe(pair[0]!);
+  },
+  HEAVY_GIT_MS
+);
+
+test(
+  "a stalled head lookup is refused by its deadline and aborted",
+  async () => {
+    const refused = await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+
+        const lookup = yield* claimAt(repo, "abcd123", "300 millis").pipe(
+          Effect.provideService(
+            HeadLookup,
+            (_cwd, _prefix, signal) =>
+              new Promise((resolve) => {
+                signal.addEventListener(
+                  "abort",
+                  () => {
+                    Deferred.doneUnsafe(stopped, Effect.void);
+                    resolve([]);
+                  },
+                  { once: true }
+                );
+                Deferred.doneUnsafe(started, Effect.void);
+              })
+          ),
+          Effect.flip,
+          Effect.forkChild
+        );
+
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("300 millis");
+        const refused = yield* Fiber.join(lookup);
+        expect(yield* Deferred.isDone(stopped)).toBe(true);
+
+        return refused;
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+
+    expect(refused.findings[0]?.code).toBe("E-HEAD-TIMEOUT");
+    expect(refused.findings[0]?.fix).toContain("git rev-parse HEAD");
+  },
+  HEAVY_GIT_MS
+);
+
+const holdAlternatesOpen = (fifo: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.spawn(
+        [
+          "/bin/sh",
+          "-c",
+          'exec 3>"$1"; printf ready; exec 1>&-; IFS= read -r done',
+          "fixture",
+          fifo,
+        ],
+        {
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "inherit",
+        }
+      )
+    ),
+    (writer) =>
+      Effect.promise(async () => {
+        writer.kill("SIGKILL");
+        await writer.exited;
+      })
+  );
 
 posixTest("a FIFO to stall git on")(
-  "a lookup that stalls is refused by its deadline and its git is killed",
+  "a head lookup deadline ends the Git process that reached the stall",
   async () => {
-    const stalled = mkdtempSync(join(tmpdir(), "polaris-heads-stall-"));
+    const stalled = tempDir("polaris-heads-stall-");
+    await gitText(stalled, ["init", "-q"]);
+    const fifo = join(stalled, ".git", "objects", "info", "alternates");
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
 
-    try {
-      await gitText(stalled, ["init", "-q"]);
-      // git blocks opening a FIFO for its object alternates until a writer comes: a real stall.
-      const fifo = join(stalled, ".git", "objects", "info", "alternates");
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const lookup = yield* claimAt(stalled, "abcd123", "300 millis").pipe(
+            Effect.flip,
+            Effect.forkChild
+          );
 
-      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+          const writer = yield* holdAlternatesOpen(fifo);
+          const ready = yield* Effect.promise(() => new Response(writer.stdout).text());
+          expect(ready).toBe("ready");
 
-      const started = performance.now();
-
-      const refused = await Effect.runPromise(
-        claimAt(stalled, "abcd123", "300 millis").pipe(Effect.flip)
-      );
-
-      expect(refused.findings[0]?.code).toBe("E-HEAD-TIMEOUT");
-      expect(refused.findings[0]?.fix).toContain("git rev-parse HEAD");
-      expect(performance.now() - started).toBeLessThan(3_000);
-      // With no git left reading the FIFO, a non-blocking writer cannot open it.
-      expect(() => openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)).toThrow(/ENXIO/);
-    } finally {
-      rmSync(stalled, { recursive: true, force: true });
-    }
-  }
+          yield* TestClock.adjust("300 millis");
+          const refused = yield* Fiber.join(lookup);
+          expect(refused.findings[0]?.code).toBe("E-HEAD-TIMEOUT");
+          // The writer still holds the FIFO open; with Git gone it has no reader.
+          expect(() =>
+            closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK))
+          ).toThrow(/ENXIO/);
+        })
+      ).pipe(Effect.provide(TestClock.layer()))
+    );
+  },
+  HEAVY_GIT_MS
 );

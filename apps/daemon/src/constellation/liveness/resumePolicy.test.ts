@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { Command, CommandId, ConstellationId, SessionId } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Scope } from "effect";
+import { Clock, Deferred, Effect, Exit, Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { LEAD } from "../../engine/constellation.testing.ts";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
 import { Engine } from "../../engine/Engine.ts";
-import { waitUntil } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { paired } from "./quota.testing.ts";
 import {
@@ -16,6 +16,7 @@ import {
   plan,
   RESET_MS,
   run,
+  runScheduled,
   seed,
 } from "./resume.testing.ts";
 
@@ -36,10 +37,11 @@ test("an expired reset report preserves the hold with an unknown reset", () =>
       const held = yield* f.holdLimit(LEAD, turnId);
       expect(held.sessions.get(LEAD)?.session.limitResetsAt).toBeNull();
       yield* reconcile;
+      expect(f.sleepScheduled(30_000)).toBe(false);
       yield* f.clock.adjust(RESET_MS);
       expect(continues(f)).toHaveLength(0);
       yield* ownerCommand(Command.cases.Continue.make({ sessionId: LEAD }));
-      yield* waitUntil(() => continues(f).length === 1);
+      yield* f.awaitSend(LEAD, 2);
       expect(continues(f)[0]?.turnId).toBe(turnId);
     })
   ));
@@ -49,32 +51,34 @@ test("a shared reset limits concurrent Harness handoffs and drains the remaining
   let started = 0;
   const seats = ["first", "second", "third", "fourth"];
 
-  return run(
-    (f) =>
-      Effect.gen(function* () {
-        for (const name of seats) {
-          const sessionId = SessionId.make(name);
-          yield* seed(sessionId);
-          yield* plan(paired, sessionId, ConstellationId.make(name));
-          const turnId = yield* openTurn(f, sessionId);
-          yield* f.holdLimit(sessionId, turnId);
-        }
-
-        yield* reconcile;
-        yield* f.clock.adjust(RESET_MS);
-        yield* waitUntil(() => started >= 2);
-        yield* Effect.sleep(25);
-        expect(started).toBe(2);
-        yield* Deferred.succeed(release, undefined);
-        yield* waitUntil(() => continues(f).length === seats.length);
-      }),
-    undefined,
+  return runScheduled(
     ({ prompt }) =>
       prompt !== CONTINUE_PROMPT
         ? Effect.void
         : Effect.sync(() => {
             started++;
-          }).pipe(Effect.andThen(Deferred.await(release)))
+          }).pipe(Effect.andThen(Deferred.await(release))),
+    async (f, step, advance) => {
+      await step(
+        Effect.gen(function* () {
+          for (const name of seats) {
+            const sessionId = SessionId.make(name);
+            yield* seed(sessionId);
+            yield* plan(paired, sessionId, ConstellationId.make(name));
+            const turnId = yield* openTurn(f, sessionId);
+            yield* f.holdLimit(sessionId, turnId);
+          }
+
+          yield* reconcile;
+        })
+      );
+      await advance(0);
+      await advance(RESET_MS);
+      expect(started).toBe(2);
+      await step(Deferred.succeed(release, undefined));
+      await advance(0);
+      expect(continues(f)).toHaveLength(seats.length);
+    }
   );
 });
 
@@ -93,12 +97,14 @@ const handoff = () => {
 
   const expectCanceledAtDeadline = (f: Fixture) =>
     Effect.gen(function* () {
+      yield* f.awaitSleep(RESET_MS);
       yield* f.clock.adjust(RESET_MS);
       yield* Deferred.await(entered);
+      yield* f.awaitSleep(120_000);
       yield* f.clock.adjust("119999 millis");
       expect(yield* Deferred.isDone(canceled)).toBe(false);
       yield* f.clock.adjust("1 millis");
-      yield* waitUntil(() => Deferred.isDoneUnsafe(canceled), 2000, "handoff canceled");
+      yield* Deferred.await(canceled);
       yield* Deferred.succeed(reply, undefined);
       expect(continues(f)).toHaveLength(0);
     });
@@ -141,9 +147,11 @@ test("a reset timer armed by a caller's refresh keeps the handoff deadline on th
         }).pipe(Effect.provide(yield* Scope.provide(f.build, first)));
 
         yield* Scope.close(first, Exit.void);
+        const callerClock = yield* TestClock.make();
         yield* Effect.gen(function* () {
-          yield* reconcile;
+          yield* reconcile.pipe(Effect.provideService(Clock.Clock, callerClock));
           yield* expectCanceledAtDeadline(f);
+          expect(yield* callerClock.currentTimeMillis).toBe(0);
         }).pipe(Effect.provide(yield* f.build));
       })
     )
@@ -169,10 +177,11 @@ test("nearby resets back off and the Turn's automatic budget survives a Daemon r
           for (const [index, delay] of [30_000, 60_000, 120_000].entries()) {
             yield* f.holdLimit(LEAD, id, yield* closeReset(f));
             yield* reconcile;
+            yield* f.awaitSleep(delay);
             yield* f.clock.adjust(delay - 1);
             expect(continues(f)).toHaveLength(index);
             yield* f.clock.adjust(1);
-            yield* waitUntil(() => continues(f).length === index + 1);
+            yield* f.awaitSend(LEAD, index + 2);
           }
 
           yield* f.holdLimit(LEAD, id, yield* closeReset(f));
@@ -183,12 +192,13 @@ test("nearby resets back off and the Turn's automatic budget survives a Daemon r
         yield* Scope.close(first, Exit.void);
         yield* Effect.gen(function* () {
           yield* reconcile;
+          expect(f.sleepScheduled(240_000)).toBe(false);
           yield* f.clock.adjust(300_000);
           const store = yield* EventStore;
           expect((yield* store.model).sessions.get(LEAD)?.session.state).toBe("limited");
           expect(continues(f)).toHaveLength(3);
           yield* ownerCommand(Command.cases.Continue.make({ sessionId: LEAD }));
-          yield* waitUntil(() => continues(f).length === 4);
+          yield* f.awaitSend(LEAD, 5);
           expect(continues(f).map((turn) => turn.turnId)).toEqual([turnId, turnId, turnId, turnId]);
         }).pipe(Effect.provide(yield* f.build));
       })
