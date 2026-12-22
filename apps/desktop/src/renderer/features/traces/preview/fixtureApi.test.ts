@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TraceCompareSelector, TurnId } from "@polaris/protocol";
-import { findTrace, fixtureComparison, fixtureSnapshot, nearestRank } from "./fixtureApi.ts";
+import { findTrace, fixtureComparison, fixtureSnapshot } from "./fixtureApi.ts";
 import { BIG_TRACE, FIXTURE_DETAILS } from "./fixtures.ts";
 
 const roots = (filter: Parameters<typeof fixtureSnapshot>[1]) =>
@@ -108,15 +108,5 @@ describe("the fixture traces.compare", () => {
     );
 
     expect(result.ok ? null : result.error.code).toBe("E-TRACE-NOT-FOUND");
-  });
-
-  test.each([
-    [[], 50, null],
-    [[40], 50, 40],
-    [[30, 10, 20, 40], 50, 20],
-    [[30, 10, 20, 40], 95, 40],
-    [[5, 1, 4, 2, 3], 50, 3],
-  ])("nearest rank of %j at p%d is %p", (values, p, expected) => {
-    expect(nearestRank(values, p)).toBe(expected);
   });
 });

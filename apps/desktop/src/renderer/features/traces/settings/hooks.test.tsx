@@ -4,12 +4,14 @@ import {
   type WorkspaceTracesSettings,
   type WorkspaceTracesSettingsUpdate,
 } from "@polaris/protocol";
-import { act, renderHook } from "@testing-library/react";
-import { expect, test } from "bun:test";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import type { Result } from "../../../../shared/api.ts";
 import { FRESH_SETTINGS } from "./fixtures.ts";
 import { TracesSettingsLayer, useWorkspaceTracesSettings } from "./hooks.tsx";
+
+afterEach(cleanup);
 
 const AT = { hostKey: "mac", workspaceId: WorkspaceId.make("sightline") };
 

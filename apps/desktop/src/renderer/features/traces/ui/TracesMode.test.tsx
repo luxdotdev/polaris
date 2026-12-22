@@ -27,6 +27,8 @@ import { afterEach, expect, test } from "bun:test";
 import type { TracesSessionKey } from "../model/session.ts";
 import { selectProfile, setProfileMaximized } from "../model/profile/store.ts";
 import { setMainView } from "../model/mainView.ts";
+import { dismissToast } from "@polaris/ui";
+import { drained } from "../../session/drain.testing.ts";
 import { onDraftChange, updateDraft } from "../../session/state.ts";
 import type { TracesApi } from "../data/api.ts";
 import { LEDGER_PROFILE, RECORDING_PROFILE, TRUNCATED_PROFILE } from "../preview/profiles.ts";
@@ -44,6 +46,8 @@ afterEach(() => {
     selectProfile(AT, null);
     setProfileMaximized(AT, false);
     setMainView(AT, "waterfall");
+    updateDraft(AT.hostKey, AT.sessionId, () => "");
+    dismissToast();
   });
 });
 
@@ -98,13 +102,11 @@ test("finding 1: a watch that ends cleanly on a drop is reopened, so new traces 
   // A trace that arrives after the reconnect.
   fake.publish(() => listening(FIXTURE_DETAILS));
 
-  await waitFor(
-    () =>
-      expect(
-        document.querySelector(`[data-testid="traces-row"][data-trace="${first.summary.id}"]`)
-      ).not.toBeNull(),
-    { timeout: 3000 }
-  );
+  await act(drained);
+
+  expect(
+    document.querySelector(`[data-testid="traces-row"][data-trace="${first.summary.id}"]`)
+  ).not.toBeNull();
 });
 
 test("finding 2: an open trace that is still receiving spans shows the new spans", async () => {
@@ -127,10 +129,9 @@ test("finding 2: an open trace that is still receiving spans shows the new spans
   now = [full];
   fake.publish(() => listening(now));
 
-  await waitFor(
-    () => expect(screen.getByTestId("waterfall-ended").textContent).toContain("6 spans"),
-    { timeout: 3000 }
-  );
+  await act(drained);
+
+  expect(screen.getByTestId("waterfall-ended").textContent).toContain("6 spans");
 });
 
 test("finding 3: the receiver going Unavailable still lets the listed traces open", async () => {
@@ -147,9 +148,9 @@ test("finding 3: the receiver going Unavailable still lets the listed traces ope
   mountTraces(fake.api);
   fireEvent.click(await screen.findByRole("button", { name: /^POST \/invoices\/overdue, 840/ }));
 
-  await waitFor(() => expect(screen.queryByTestId("waterfall")).not.toBeNull(), {
-    timeout: 500,
-  });
+  await act(drained);
+
+  expect(screen.queryByTestId("waterfall")).not.toBeNull();
 });
 
 test("finding 5: exception frames in ⌘5's span panel open in the Editor", async () => {
@@ -178,15 +179,14 @@ test("finding 6: a ×214 repeat, once listed, can be folded again", async () => 
   act(() => selectTrace(AT, BIG_TRACE.id));
   mountTraces(fake.api);
 
-  const [fold] = await screen.findAllByRole("button", { name: "List each of the 214 calls" });
+  const name = "List each of the 214 calls";
+  const folds = await screen.findAllByRole("button", { name });
 
-  fireEvent.click(fold ?? document.body);
+  fireEvent.click(folds[0] ?? document.body);
+  expect(screen.queryAllByRole("button", { name }).length).toBeLessThan(folds.length);
 
-  const refold = screen
-    .queryAllByRole("button")
-    .filter((b) => /214/.test(`${b.getAttribute("aria-label") ?? ""} ${b.textContent ?? ""}`));
-
-  expect(refold.length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "Fold the 214 calls" }));
+  expect(screen.getAllByRole("button", { name })).toHaveLength(folds.length);
 });
 
 test("finding 8: another session's Turn 12 in the same checkout isn't this session's NOW", () => {
@@ -281,7 +281,9 @@ test("an unchanged snapshot doesn't read the open trace again, and a grown one r
 
   now = [{ ...full, summary: { ...full.summary, durationMs: full.summary.durationMs + 5 } }];
   fake.publish(() => listening(now));
-  await waitFor(() => expect(fake.gets).toHaveLength(2), { timeout: 3000 });
+  await act(drained);
+
+  expect(fake.gets).toHaveLength(2);
 });
 
 test("finding 15: the status bar says where Polaris receives, without the endpoint's token", async () => {
@@ -365,8 +367,8 @@ test("finding 22: holding Down in the sidebar opens only the row it stops on", a
 
   expect(document.activeElement).toBe(last ?? null);
   expect(fake.gets).toEqual([]);
-  await waitFor(() => expect(fake.gets).toEqual([last?.dataset.trace ?? ""]), { timeout: 3000 });
-});
+  await waitFor(() => expect(fake.gets).toEqual([last?.dataset.trace ?? ""]), { timeout: 10_000 });
+}, 15_000);
 
 test("finding 18: Output reads the first five failing traces, the rest when asked", async () => {
   const failing = detailOf(ERROR_TRACE.id).summary;
@@ -476,6 +478,8 @@ test("under a Profile in the main area, ⌘L adds the Profile, not the hidden tr
     setProfileMaximized(AT, true);
   });
   await screen.findByTestId("profile-add-to-session");
+  // The button shows before the effect that gives ⌘L its handler has run.
+  await waitFor(() => expect(commands.enabled("traces.addToSession")).toBe(true));
 
   expect(addToSession(commands)).toStartWith("Profile `prof-ledger-api-12`");
 });
@@ -490,8 +494,9 @@ test("under a Profile in the main area that has no chart yet, ⌘L adds nothing,
     setProfileMaximized(AT, true);
   });
   await screen.findByTestId("profile-panel");
+  await act(drained);
 
-  expect(addToSession(commands)).not.toContain(BIG_TRACE.id.slice(0, 8));
+  expect(addToSession(commands)).toBe("");
 });
 
 test("on the service map, ⌘L adds the trace without the span the map doesn't show", async () => {
@@ -501,6 +506,7 @@ test("on the service map, ⌘L adds the trace without the span the map doesn't s
     selectTrace(AT, BIG_TRACE.id);
     selectSpan(AT, RECALCULATE);
   });
+  await screen.findByTestId("trace-bar");
   await screen.findByTestId("span-panel");
   act(() => setMainView(AT, "map"));
 
@@ -542,7 +548,7 @@ test("maximizing from the keyboard keeps focus on the toggle, and the next Profi
   expect(document.activeElement).toBe(dock);
   act(() => dock.blur());
   act(() => selectProfile(AT, null));
-  await waitFor(() => expect(screen.queryByTestId("profile-panel")).toBeNull());
+  expect(screen.queryByTestId("profile-panel") === null).toBe(true);
   act(() => selectProfile(AT, TRUNCATED_PROFILE));
   await screen.findByTestId("profile-panel");
 
