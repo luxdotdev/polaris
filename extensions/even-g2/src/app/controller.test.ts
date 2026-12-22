@@ -133,10 +133,19 @@ test.each(["double-click", "exited", "reconnect"] as const)(
 test("a tap cannot send a finished transcript until Send is actually on the glasses", async () => {
   const glasses = fakeGlasses();
   const sent: Array<string> = [];
+  /** While set, the display takes a page only once this resolves. */
+  let held: Promise<void> = Promise.resolve();
 
   const app = startApp({
-    glasses,
-    renderDelayMs: 50,
+    glasses: {
+      ...glasses,
+      rebuild: async (page) => {
+        await held;
+
+        return glasses.rebuild(page);
+      },
+    },
+    renderDelayMs: 0,
     connect: async () => ({
       ...client(views, async () => {}),
       transcribe: async function* () {
@@ -152,6 +161,10 @@ test("a tap cannot send a finished transcript until Send is actually on the glas
   await app.settled();
   glasses.send({ kind: "click", index: 0 });
   await app.settled();
+
+  const drawing = Promise.withResolvers<void>();
+
+  held = drawing.promise;
   glasses.send({ kind: "long-press" });
   await tick();
   expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
@@ -159,6 +172,7 @@ test("a tap cannot send a finished transcript until Send is actually on the glas
   glasses.send({ kind: "click", index: 0 });
   await tick();
   expect(sent).toEqual([]);
+  drawing.resolve();
   await app.settled();
   expect(glasses.rows()).toEqual(["Send", "Retry", "Cancel"]);
   glasses.send({ kind: "click", index: 0 });
@@ -424,26 +438,45 @@ const deferredSends = (said: ReadonlyArray<string> = ["run the tests"]) => {
     }),
   });
 
+  /** The Send at `index`; a tap the glasses dropped sent nothing. */
+  const sent = (index: number) => {
+    const send = replies[index];
+
+    if (send === undefined) throw new Error(`Send ${index} never reached the Host`);
+
+    return send;
+  };
+
+  /** Lets the reply reach the state, then waits for the glasses, which drop a tap before that. */
+  const answered = async () => {
+    await tick();
+    await app.settled();
+  };
+
   /** The Host commits the Send and answers it. */
   const ok = async (index: number) => {
-    replies[index]?.apply();
-    replies[index]?.reply.resolve();
-    await tick();
+    const { apply, reply } = sent(index);
+
+    apply();
+    reply.resolve();
+    await answered();
   };
 
   /** The Host commits the Send and its reply is lost. */
   const lose = async (index: number) => {
-    replies[index]?.apply();
-    replies[index]?.reply.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
-    await tick();
+    const { apply, reply } = sent(index);
+
+    apply();
+    reply.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
+    await answered();
   };
 
   /** The Host refuses the Send without applying it. */
   const refuse = async (index: number) => {
-    replies[index]?.reply.reject(
+    sent(index).reply.reject(
       new CommandRejected({ commandId: CommandId.make("any"), reason: "The session is busy" })
     );
-    await tick();
+    await answered();
   };
 
   const record = async () => {

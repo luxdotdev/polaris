@@ -58,7 +58,7 @@ The override installs that tarball under `@polaris/sdk`; without it, the project
 from npm at the version in `packages/sdk/package.json`.
 
 `src/lib/` is the model (sections, approvals, pairings, Connection State, copy) and has no
-Raycast imports, so it runs under `bun test`; `src/lib/daemon.test.ts` drives it through the
+Raycast imports, so it runs under `bun test`; `src/lib/daemon.slow.test.ts` drives it through the
 SDK against `polaris serve` from source. Publishing to the Raycast Store waits for the SDK
 on npm (ENG-420).
 
