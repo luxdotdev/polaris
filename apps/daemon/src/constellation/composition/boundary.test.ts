@@ -20,6 +20,8 @@ import { ConstellationOwner } from "../runtime.ts";
 import { sendbackWorld } from "../../mcp/sendback.testing.ts";
 import { recordSendbackTrace } from "../../mcp/sendback.trace.testing.ts";
 import { sendBack } from "./sendback.testing.ts";
+import { SessionBoundaryWaits, sessionBoundaryWaitsLayer } from "./sessionBoundaryWaits.testing.ts";
+import { awaitSessionWait } from "./sessionWait.testing.ts";
 import { startAttempt } from "./workers.ts";
 
 for (const userMode of ["steer", "turn"] as const)
@@ -35,7 +37,11 @@ for (const userMode of ["steer", "turn"] as const)
         )
       );
 
-      const delivery = engineDeliveryLayer.pipe(Layer.provideMerge(engine));
+      const delivery = engineDeliveryLayer.pipe(
+        Layer.provideMerge(engine),
+        Layer.provideMerge(sessionBoundaryWaitsLayer(draft().sessionId))
+      );
+
       const w = sendbackWorld(":memory:", false);
 
       await w.run(
@@ -44,6 +50,7 @@ for (const userMode of ["steer", "turn"] as const)
           const store = yield* EventStore;
           const engine = yield* Engine;
           const effects = yield* ConstellationSessionEffects;
+          const waits = yield* SessionBoundaryWaits;
           const sid = draft().sessionId;
           yield* send(sid, "Earlier work");
           const oldTurn = (yield* store.model).sessions.get(sid)!.turns.at(-1)!;
@@ -84,6 +91,7 @@ for (const userMode of ["steer", "turn"] as const)
           const inputs = () =>
             Effect.gen(function* () {
               const lead = yield* deliverLocalInput(CID, input).pipe(Effect.forkChild);
+              yield* awaitSessionWait(waits.input, lead);
 
               const user = yield* engine
                 .dispatch({
@@ -105,6 +113,7 @@ for (const userMode of ["steer", "turn"] as const)
 
           const earlierQueued = inputFirst ? yield* inputs() : null;
           const startup = yield* start();
+          yield* awaitSessionWait(waits.startup, startup);
           const duplicate = yield* start();
 
           const queued = earlierQueued ?? (yield* inputs());
@@ -112,11 +121,13 @@ for (const userMode of ["steer", "turn"] as const)
           if (userMode === "steer") {
             yield* Fiber.join(queued.user);
             yield* wait(() => Effect.succeed(oldHarness.steers.includes("User follow-up")));
+          } else {
+            yield* awaitSessionWait(waits.contended, queued.user);
+            expect(yield* store.hasCommandReceipt(CommandId.make("queued-user"))).toBe(false);
           }
 
           yield* finish(sid);
-          yield* atRetire.await;
-          yield* Effect.yieldNow;
+          yield* awaitSessionWait(atRetire.await, startup);
           expect(oldHarness.closed).toBe(false);
           expect(oldHarness.steers).toEqual(userMode === "steer" ? ["User follow-up"] : []);
           expect(driver.sessions).toHaveLength(1);

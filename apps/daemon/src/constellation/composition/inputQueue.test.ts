@@ -2,12 +2,13 @@ import { makeFakes, makeFakeDriver } from "../../engine/testing.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { Attempt, Command, CommandId, WorktreeSetup } from "@polaris/protocol";
+import { Attempt, Command, CommandId, TurnId, WorktreeSetup } from "@polaris/protocol";
 import { Deferred, Effect, Exit, Fiber, Layer, Struct } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import { CID, draft } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { InputWaits, inputQueueWorld, inputWaitsLayer } from "./inputQueue.testing.ts";
+import { SessionBoundaryWaits, sessionBoundaryWaitsLayer } from "./sessionBoundaryWaits.testing.ts";
 import { awaitSessionWait } from "./sessionWait.testing.ts";
 import { finish, send, setup, wait } from "../delivery/testing.ts";
 import { sendbackWorld } from "../../mcp/sendback.testing.ts";
@@ -40,18 +41,24 @@ test("queued new prompts keep arrival order and later prompts join behind the ac
           })
           .pipe(Effect.forkChild);
 
+      const waits = yield* SessionBoundaryWaits;
       const first = yield* submit("First prompt");
-      yield* Effect.yieldNow;
+      yield* awaitSessionWait(waits.input, first);
       const second = yield* submit("Second prompt");
+      yield* awaitSessionWait(waits.contended, second);
       const startup = yield* startAttempt(graph, attempt).pipe(Effect.forkChild);
+      yield* awaitSessionWait(waits.startup, startup);
       yield* finish(sid);
       yield* Fiber.join(startup);
-      expect(driver.latest(sid)!.turns).toHaveLength(1);
+      expect(driver.latest(sid)!.turns.map((t) => t.turnId)).toEqual([
+        TurnId.make(`${attempt.id}:start`),
+      ]);
       yield* finish(sid);
       yield* Fiber.join(first);
       yield* wait(() => Effect.succeed(driver.latest(sid)!.turns.length === 2));
       const third = yield* submit("Third prompt");
-      yield* Effect.yieldNow;
+      yield* awaitSessionWait(waits.contended, third);
+      expect(yield* store.hasCommandReceipt(CommandId.make("Third prompt"))).toBe(false);
       expect(driver.latest(sid)!.turns).toHaveLength(2);
       yield* finish(sid);
       yield* Fiber.join(second);
@@ -66,7 +73,9 @@ test("queued new prompts keep arrival order and later prompts join behind the ac
           .map((t) => t.prompt)
       ).toEqual(["First prompt", "Second prompt", "Third prompt"]);
       yield* recordSendbackTrace("fifo-prompts");
-    }).pipe(Effect.provide(layer))
+    }).pipe(
+      Effect.provide(layer.pipe(Layer.provideMerge(sessionBoundaryWaitsLayer(draft().sessionId))))
+    )
   );
 }, 15000);
 

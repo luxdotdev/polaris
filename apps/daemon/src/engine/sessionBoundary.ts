@@ -1,5 +1,14 @@
 import { CommandId, type Constellation, type SessionId } from "@polaris/protocol";
-import { Deferred, Effect, Predicate, Semaphore, Stream, SubscriptionRef } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Predicate,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 
 type Store = EventStore["Service"];
@@ -54,10 +63,24 @@ export const registerStartupGraphs = (
   value.remoteHasGraphs = hasGraphs;
 };
 
+export class SessionInputContended extends Context.Reference<
+  ((sessionId: SessionId) => Effect.Effect<void>) | undefined
+>("polaris/daemon/engine/SessionInputContended", { defaultValue: () => undefined }) {}
+
+const observeQueued = <A, E, R>(operation: Effect.Effect<A, E, R>, observe: Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    // The fresh fiber runs into the held semaphore before the observer publishes.
+    const waiting = yield* operation.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* observe;
+
+    return yield* Fiber.join(waiting);
+  });
+
 const serially = <A, E, R>(
   locks: Map<SessionId, Lock>,
   sessionId: SessionId,
-  effect: Effect.Effect<A, E, R>
+  effect: Effect.Effect<A, E, R>,
+  observe?: (sessionId: SessionId) => Effect.Effect<void>
 ) =>
   Effect.suspend(() => {
     let lock = locks.get(sessionId);
@@ -68,9 +91,12 @@ const serially = <A, E, R>(
     }
 
     const current = lock;
-    current.users++;
+    const contended = current.users++ > 0;
+    const guarded = current.semaphore.withPermit(effect);
 
-    return current.semaphore.withPermit(effect).pipe(
+    return (
+      observe === undefined || !contended ? guarded : observeQueued(guarded, observe(sessionId))
+    ).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           current.users--;
@@ -159,10 +185,11 @@ export const withSessionInput = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   ready?: Effect.Effect<boolean>
 ) =>
-  Effect.suspend(() => {
+  Effect.gen(function* () {
+    const observe = yield* SessionInputContended;
     const joinedQueue = boundaries(store).inputs.get(sessionId)?.queued === true;
 
-    return serially(
+    return yield* serially(
       boundaries(store).inputs,
       sessionId,
       Effect.gen(function* () {
@@ -266,6 +293,7 @@ export const withSessionInput = <A, E, R>(
 
           if (result !== null) return result.value;
         }
-      })
+      }),
+      observe
     );
   });
