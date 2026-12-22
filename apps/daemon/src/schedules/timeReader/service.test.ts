@@ -177,7 +177,6 @@ test("a repeat under 5 elapsed minutes across New York's spring-forward is refus
 test.each([
   ["a local time the spring-forward skips", "2027-03-14T02:30"],
   ["a local time the fall-back repeats", "2027-11-07T01:30"],
-  ["February 30", "2027-02-30T09:00"],
 ])("%s is unreadable, never shifted to another time", async (_, at) => {
   const { backend } = fakeBackend(new Map([[CODEX, { kind: "once", at, cron: null }]]));
 

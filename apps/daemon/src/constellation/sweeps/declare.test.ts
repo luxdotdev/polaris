@@ -275,11 +275,6 @@ describe("a paired Sweeps review Task at Plan", () => {
       code: "E-DAYBREAK",
     },
     { name: "one pair", definition: review([CODEX]), code: "E-SWEEP-PAIRS" },
-    {
-      name: "more pairs than the cap",
-      definition: review(Array.from({ length: 9 }, () => CODEX)),
-      code: "E-SWEEP-PAIRS",
-    },
     { name: "a Gate", definition: review([CODEX, CLAUDE], "gate"), code: "E-SWEEP-GATE" },
     {
       name: "a worker Task declared by hand",
@@ -296,6 +291,21 @@ describe("a paired Sweeps review Task at Plan", () => {
     },
   ])("refuses $name", ({ definition, code }) => {
     expect(codes(planned([]), add(definition))).toContain(code);
+  });
+
+  test("accepts eight distinct pairs but refuses a ninth", () => {
+    const pairs = Array.from({ length: 9 }, (_, i) => ({
+      harness: "codex",
+      model: `fixture-${i + 1}.0`,
+    }));
+
+    const record = apply(planned([]), add(review(pairs.slice(0, 8))));
+
+    expect(record.graph.tasks.filter((entry) => entry.parent === SR)).toHaveLength(8);
+    const rejected = decideConstellation(planned([]), add(review(pairs)), ctx());
+    expect(rejected.rejection?.findings.map((f) => [f.code, f.message])).toEqual([
+      ["E-SWEEP-PAIRS", "SR names 9 Harness and Model pairs"],
+    ]);
   });
 
   test("refuses when a worker Task's id is taken, and declares nothing", () => {

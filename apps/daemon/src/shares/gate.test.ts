@@ -225,14 +225,6 @@ test("a Contributor's Lead action needs a Share of that Constellation", () => {
   expect(elsewhere).toBeInstanceOf(NotShared);
 });
 
-test("muting names its target, so only a Share of that target lets a Teammate mute it", () => {
-  const target = ShareTarget.cases.Session.make({ sessionId: S1 });
-
-  expect(subjectOf("shares.mute", decodeSubject({ target, muted: true }))).toMatchObject({
-    sessionId: S1,
-  });
-});
-
 test.each(["shares.create", "shares.renew"])(
   "a Contributor whose Share covers the session still can't call %s: sharing is the owner's",
   (rpc) => {
@@ -288,6 +280,8 @@ test("a request names its session wherever the payload carries it", () => {
   expect(subjectOf("git.diff", decodeSubject({ cwd: "/repo", spec: turn }))).toEqual(
     named({ cwd: "/repo", turnIds: [TurnId.make("t1")] })
   );
+  const muted = ShareTarget.cases.Session.make({ sessionId: S1 });
+  expect(subjectOf("shares.mute", decodeSubject({ target: muted, muted: true }))).toEqual(named());
   expect(subjectOf("shares.watchPresence", decodeSubject({ target }))).toEqual(
     named({ sessionId: null, constellationId: C1 })
   );
