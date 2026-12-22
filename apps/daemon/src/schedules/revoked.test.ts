@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { ScheduleRule } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
-import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
+import { DomainEvent, ScheduleRule, Workspace } from "@polaris/protocol";
+import { Effect, Fiber, Predicate } from "effect";
+import { EventStore } from "../store/EventStore.ts";
+import { gateFiringCommits } from "./admission.testing.ts";
+import { fixture, setTime, START } from "./handoff.testing.ts";
 import {
   create,
   daemon,
@@ -11,43 +13,56 @@ import {
   runNow,
   scheduleInput,
   startedBy,
-  stateFile,
-  testClock,
 } from "./live.testing.ts";
 import { command } from "./testing.ts";
 
 const once = ScheduleRule.cases.Once.make({ at: "2026-12-10T16:00:00.000Z" });
 
-// V-318: authority was checked on a snapshot and the firing dispatched after, so a revoke between them didn't stop it.
+// V-318: a revoke between preflight and the firing's commit did not stop it.
 test("a Grant revoked after the firing's first check but before its commit stops it: refused, nothing started", async () => {
-  let checks = 0;
+  const f = fixture();
+  const request = command();
+  const gate = gateFiringCommits(request);
 
-  const f = {
-    filename: stateFile(),
-    driver: makeFakeDriver("claude"),
-    fakes: makeFakes(),
-    clock: testClock(),
-    // The first check passes; by the commit's check the user has revoked the Grant.
-    policy: permissivePolicy(() =>
-      ++checks === 1
-        ? null
-        : {
-            reason: "revoked",
-            detail: "The schedule Grant this Schedule was made under was revoked.",
-          }
-    ),
-  };
+  const policy = permissivePolicy((schedule, model) =>
+    model.workspaces.get(schedule.workspaceId)?.sessionGrant.includes("schedule")
+      ? null
+      : { reason: "revoked", detail: "The Workspace no longer holds the schedule Grant." }
+  );
 
-  await Effect.runPromise(f.clock.setTime(Date.parse("2026-12-10T15:00:00Z")));
+  await Effect.runPromise(setTime(f, START));
 
   await run(
-    daemon(f),
+    daemon({ ...f, policy, wrapStore: gate.wrapStore }),
     Effect.gen(function* () {
-      const made = yield* create(scheduleInput(yield* registerWorkspace, { rule: once }));
-      const after = yield* runNow(made.id, command());
-      const outcome = after.lastFiring?.outcome;
+      const store = yield* EventStore;
+      const workspaceId = yield* registerWorkspace;
+      const { sessionGrant, ...workspace } = (yield* store.model).workspaces.get(workspaceId)!;
 
-      expect(checks).toBeGreaterThanOrEqual(2);
+      const grant = (held: boolean) =>
+        store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.WorkspaceUpdated.make({
+                workspace: new Workspace({
+                  ...workspace,
+                  sessionGrant: held
+                    ? [...sessionGrant, "schedule"]
+                    : sessionGrant.filter((kind) => kind !== "schedule"),
+                }),
+              }),
+            ]),
+        });
+
+      yield* grant(true);
+      const made = yield* create(scheduleInput(workspaceId, { rule: once }));
+      const firing = yield* Effect.forkChild(runNow(made.id, request));
+      yield* gate.arrived;
+      yield* grant(false);
+      yield* gate.release;
+      const outcome = (yield* Fiber.join(firing)).lastFiring?.outcome;
+
       expect(Predicate.isTagged(outcome, "Failed") && outcome.reason).toBe("revoked");
       expect(yield* startedBy(made.id)).toHaveLength(0);
     })

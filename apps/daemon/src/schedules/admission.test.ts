@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Predicate } from "effect";
+import { Effect, Fiber, Predicate } from "effect";
+import { gateFiringCommits } from "./admission.testing.ts";
+import { requestReceipt } from "./firing.ts";
 import { runningStartedBySchedule } from "./authority.ts";
 import { fixture, history, setTime, START } from "./handoff.testing.ts";
 import {
@@ -26,18 +28,21 @@ describe("checks inside the firing's commit", () => {
         : null
     );
 
+    const first = command();
+    const second = command();
+    const gate = gateFiringCommits(first, second);
     await run(
-      daemon({ ...f, policy }),
+      daemon({ ...f, policy, wrapStore: gate.wrapStore }),
       Effect.gen(function* () {
         const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 9 * * *") });
         yield* create(input);
 
-        yield* Effect.all(
-          [runNow(input.scheduleId, command()), runNow(input.scheduleId, command())],
-          {
-            concurrency: "unbounded",
-          }
-        );
+        const a = yield* Effect.forkChild(runNow(input.scheduleId, first));
+        const b = yield* Effect.forkChild(runNow(input.scheduleId, second));
+        yield* gate.arrived;
+        yield* gate.release;
+        yield* Fiber.join(a);
+        yield* Fiber.join(b);
 
         expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
         const outcomes = yield* history;
@@ -45,7 +50,9 @@ describe("checks inside the firing's commit", () => {
         expect(outcomes.find((e) => Predicate.isTagged(e, "ScheduleFailed"))).toMatchObject({
           reason: "limit",
         });
-        expect(new Set(outcomes.map((e) => e.firingId)).size).toBe(2);
+        expect(new Set(outcomes.map((e) => e.firingId))).toEqual(
+          new Set([requestReceipt(first), requestReceipt(second)])
+        );
       })
     );
   });

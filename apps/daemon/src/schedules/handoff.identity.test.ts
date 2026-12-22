@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { Command, DomainEvent } from "@polaris/protocol";
 import { Effect, Latch } from "effect";
-import { waitFor, waitUntil } from "../engine/testing.ts";
 import { deliveryReceipt } from "../engine/scheduleDelivery.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { requestReceipt } from "./firing.ts";
@@ -32,6 +31,7 @@ import {
   run,
   runNow,
   scheduleInput,
+  settledFiring,
   startedBy,
 } from "./live.testing.ts";
 import { command } from "./testing.ts";
@@ -57,7 +57,7 @@ test("cancelling names the admitted firing; a later delivery cannot restore it o
       const { id } = yield* create(input);
       yield* setTime(f, DUE);
       const pending = (yield* handedOffAt(id, DUE)).pending[0]!;
-      yield* waitUntil(() => sent(f, input.message) === 1);
+      yield* f.driver.submitted(pending.sessionId, pending.turnId);
       yield* cancel(id, command());
       yield* release.open;
       yield* endTurn(f.driver, pending.sessionId);
@@ -69,7 +69,8 @@ test("cancelling names the admitted firing; a later delivery cannot restore it o
           attachments: [],
         })
       );
-      yield* waitUntil(() => sent(f, "Follow up") === 1);
+      const followUp = (yield* model).sessions.get(pending.sessionId)!.turns.at(-1)!;
+      expect((yield* f.driver.submitted(pending.sessionId, followUp.id)).prompt).toBe("Follow up");
       const store = yield* EventStore;
       expect(
         yield* store.hasCommandReceipt(deliveryReceipt("delivered", pending.turnId), "success")
@@ -104,8 +105,8 @@ test("cancelling names the admitted firing; a later delivery cannot restore it o
   );
 });
 
-const handoff = (events: readonly DomainEvent[]) =>
-  events.some(DomainEvent.guards.ScheduleHandedOff);
+const hasHandoff = (events: readonly DomainEvent[], firingId: string) =>
+  events.some((e) => DomainEvent.guards.ScheduleHandedOff(e) && e.handoff.firingId === firingId);
 
 test("two run-now requests in one millisecond settle their own Turns, including one after a restart", async () => {
   const f = fixture();
@@ -123,12 +124,8 @@ test("two run-now requests in one millisecond settle their own Turns, including 
       expect(both.pending.map((p) => p.scheduledFor)).toEqual([START, START]);
       expect(a!.firingId).not.toBe(b!.firingId);
       expect(a!.turnId).not.toBe(b!.turnId);
-      yield* nextTurn(f.driver, AGENT);
-      yield* waitFor(
-        (m) =>
-          m.schedules?.schedules.get(id)?.lastFiring !== null &&
-          m.schedules?.schedules.get(id)?.pending.length === 1
-      );
+      yield* nextTurn(f.driver, AGENT, a!.turnId);
+      yield* settledFiring(id, a!.firingId);
       expect((yield* model).schedules?.schedules.get(id)?.pending).toEqual([b!]);
 
       return { id, a: a!, b: b! };
@@ -138,7 +135,8 @@ test("two run-now requests in one millisecond settle their own Turns, including 
   await run(
     daemon(f),
     Effect.gen(function* () {
-      yield* waitFor((m) => m.schedules?.schedules.get(id)?.pending.length === 0);
+      yield* settledFiring(id, b.firingId);
+      expect((yield* model).schedules?.schedules.get(id)?.pending).toEqual([]);
       expect((yield* history).map((e) => [e.firingId, e._tag])).toEqual([
         [a.firingId, "ScheduleFired"],
         [b.firingId, "ScheduleFailed"],
@@ -150,8 +148,9 @@ test("two run-now requests in one millisecond settle their own Turns, including 
 
 test("replaying the request after its admission commit cannot manufacture Fired or enqueue another Turn", async () => {
   const f = fixture();
-  const crash = crashAfter(f, handoff);
   const request = command();
+  const receipt = requestReceipt(request);
+  const crash = crashAfter(f, (events) => hasHandoff(events, receipt));
 
   const id = await run(
     daemon({ ...f, wrapStore: crash.wrapStore }),
@@ -159,6 +158,7 @@ test("replaying the request after its admission commit cannot manufacture Fired 
       yield* setTime(f, START);
       const { scheduleId: id } = yield* ownSchedule();
       yield* runNow(id, request);
+      yield* crash.copied;
 
       return id;
     })
@@ -168,7 +168,8 @@ test("replaying the request after its admission commit cannot manufacture Fired 
   await run(
     daemon(back),
     Effect.gen(function* () {
-      const failed = yield* firedAt(id, START);
+      yield* settledFiring(id, receipt);
+      const failed = (yield* model).schedules!.schedules.get(id)!;
       expect(yield* (yield* EventStore).hasCommandReceipt(requestReceipt(request), "success")).toBe(
         true
       );
@@ -183,7 +184,9 @@ test("replaying the request after its admission commit cannot manufacture Fired 
 
 test("an expired manual admission clears on boot and does not move or block the automatic occurrence", async () => {
   const f = fixture();
-  const crash = crashAfter(f, handoff);
+  const request = command();
+  const receipt = requestReceipt(request);
+  const crash = crashAfter(f, (events) => hasHandoff(events, receipt));
 
   const input = await run(
     daemon({ ...withOpen(f, () => Effect.never), wrapStore: crash.wrapStore }),
@@ -197,8 +200,8 @@ test("an expired manual admission clears on boot and does not move or block the 
         });
 
         yield* create(input);
-        yield* Effect.forkScoped(runNow(input.scheduleId, command()));
-        yield* waitFor((m) => m.schedules?.schedules.get(input.scheduleId)?.pending.length === 1);
+        yield* Effect.forkScoped(runNow(input.scheduleId, request));
+        yield* crash.copied;
 
         return input;
       })
@@ -210,7 +213,8 @@ test("an expired manual admission clears on boot and does not move or block the 
   await run(
     daemon(back),
     Effect.gen(function* () {
-      const manual = yield* firedAt(input.scheduleId, START);
+      yield* settledFiring(input.scheduleId, receipt);
+      const manual = (yield* model).schedules!.schedules.get(input.scheduleId)!;
       expect(manual).toMatchObject({
         lastFiring: { manual: true, outcome: { reason: "interrupted" } },
         pending: [],

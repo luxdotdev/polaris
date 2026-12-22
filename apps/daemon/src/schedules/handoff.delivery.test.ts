@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
-import { Command, DomainEvent, ScheduleTarget, type TurnId } from "@polaris/protocol";
-import { Effect, Latch } from "effect";
+import {
+  Command,
+  DomainEvent,
+  ScheduleTarget,
+  type SessionId,
+  type TurnId,
+} from "@polaris/protocol";
+import { Deferred, Effect, Latch } from "effect";
 import { deliveryReceipt } from "../engine/scheduleDelivery.ts";
-import { waitFor, waitUntil } from "../engine/testing.ts";
+import { waitForModel } from "./events.testing.ts";
 import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import {
@@ -73,6 +79,7 @@ for (const first of ["settlement", "send result"] as const) {
   test(`a real notSubmitted send never writes delivered or settles Fired (${first} first)`, async () => {
     const f = fixture();
     const release = Latch.makeUnsafe(false);
+    const archived = Deferred.makeUnsafe<SessionId>();
 
     const wrapStore = (store: EventStore["Service"]): EventStore["Service"] => ({
       ...store,
@@ -95,10 +102,17 @@ for (const first of ["settlement", "send result"] as const) {
     });
 
     await run(
-      daemon({ ...rejected(f), wrapStore }),
+      daemon({
+        ...rejected(f),
+        fakes: {
+          ...f.fakes,
+          onArchived: (id) => Deferred.succeed(archived, id).pipe(Effect.asVoid),
+        },
+        wrapStore,
+      }),
       Effect.gen(function* () {
         const id = yield* due(f);
-        yield* waitFor((m) =>
+        yield* waitForModel((m) =>
           [...m.sessions.values()].some((s) => s.turns[0]?.status === "failed")
         );
         const { session, turns } = (yield* startedBy(id))[0]!;
@@ -113,11 +127,7 @@ for (const first of ["settlement", "send result"] as const) {
         yield* dispatch(
           Command.cases.ArchiveSession.make({ sessionId: session.id, deleteMergedBranch: false })
         );
-        yield* waitUntil(
-          () => f.fakes.archived.includes(session.id),
-          2000,
-          "the send reactor to finish"
-        );
+        expect(yield* Deferred.await(archived)).toBe(session.id);
         yield* release.open;
         const settled = yield* firedAt(id, DUE);
         expect(yield* receipt("opening", turnId)).toBe(true);
@@ -140,7 +150,7 @@ test("a restart after a committed terminal failure, before settlement, counts a 
     daemon({ ...rejected(f), wrapStore: crash.wrapStore }),
     Effect.gen(function* () {
       const id = yield* due(f);
-      yield* firedAt(id, DUE);
+      yield* crash.copied;
 
       return id;
     })
@@ -203,7 +213,7 @@ for (const reported of ["started", "completed"] as const) {
       daemon({ ...driver, wrapStore: crash.wrapStore }),
       Effect.gen(function* () {
         const id = yield* due(f);
-        yield* firedAt(id, DUE);
+        yield* crash.copied;
 
         return id;
       })
@@ -241,7 +251,7 @@ for (const stage of ["opening", "delivered"] as const) {
       daemon({ ...f, wrapStore: crash.wrapStore }),
       Effect.gen(function* () {
         const id = yield* due(f);
-        yield* firedAt(id, DUE);
+        yield* crash.copied;
 
         return id;
       })

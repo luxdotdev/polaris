@@ -8,7 +8,8 @@ import {
   ScheduleTooOften,
   type Timestamp,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate, type Schema, Stream } from "effect";
+import { Clock, Effect, Latch, Layer, Option, Predicate, type Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { Availability } from "../../harness/availability/Availability.ts";
 import { HarnessError } from "../../harness/HarnessDriver.ts";
 import { report } from "../../suggestedReply/testing.ts";
@@ -235,23 +236,32 @@ test("deterministic forms ask no model, even with none ready", async () => {
 // V-319: every call that needed the model started a model job, with no bound on how many ran.
 test("a third read while two models are still reading is refused as busy, without asking a model", async () => {
   const asked: Array<string> = [];
+  const occupied = Latch.makeUnsafe(false);
 
-  const backend: TimeBackend = (harness) => {
-    asked.push(harness);
+  const backend: TimeBackend = (harness) =>
+    Effect.suspend(() => {
+      asked.push(harness);
 
-    return Effect.never;
-  };
+      if (asked.length === 1) return Effect.never;
+
+      if (asked.length === 2) return occupied.open.pipe(Effect.andThen(Effect.never));
+
+      return Effect.succeed(Option.none());
+    });
 
   const refused = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
+        const clock = yield* TestClock.make();
         const r = yield* ScheduleTimeReader;
-        const reading = r.read({ words: "when the moon is full", zone, now });
+
+        const reading = r
+          .read({ words: "when the moon is full", zone, now })
+          .pipe(Effect.provideService(Clock.Clock, clock));
+
         yield* Effect.forkScoped(reading);
         yield* Effect.forkScoped(reading);
-        yield* Effect.sleep("5 millis").pipe(
-          Effect.repeat({ until: () => asked.length === 2, times: 400 })
-        );
+        yield* occupied.await;
 
         return yield* Effect.flip(reading);
       })

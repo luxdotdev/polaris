@@ -12,11 +12,12 @@ import {
   Unsupported,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate, type Scope, Stream } from "effect";
+import { Clock, Effect, Layer, Predicate, type Scope, Stream } from "effect";
 import { RpcMiddleware, RpcTest } from "effect/rpc";
 import { Availability } from "../harness/availability/Availability.ts";
 import { type Actor, ConnectionActor, userActor } from "../transport/actor.ts";
 import { scheduleDefaults, scheduleHandlersLive, ScheduleRpcHandlers } from "./rpc.ts";
+import { testClock } from "./live.testing.ts";
 import { command, schedulesTest, scheduleTimeReaderTest } from "./testing.ts";
 import { ScheduleTimeReader, type ScheduleWords } from "./timeReader.ts";
 
@@ -57,6 +58,22 @@ const noHarness = Layer.succeed(Availability)(
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>, layer: Layer.Layer<R>) =>
   Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(layer)));
+
+const fixedNow = "2026-12-10T15:00:00.000Z";
+
+const runAtFixedTime = <A, E, R>(
+  effect: Effect.Effect<A, E, R | Scope.Scope>,
+  layer: Layer.Layer<R>
+) => {
+  const clock = testClock();
+
+  return run(
+    clock
+      .setTime(Date.parse(fixedNow))
+      .pipe(Effect.andThen(effect), Effect.provideService(Clock.Clock, clock)),
+    layer
+  );
+};
 
 const inMemory = () =>
   ScheduleRpcHandlers.pipe(Layer.provide(Layer.merge(schedulesTest(), scheduleTimeReaderTest({}))));
@@ -171,9 +188,7 @@ test("reading words hands the reader the words, the zone and the Daemon's clock"
     })
   );
 
-  const before = Date.now();
-
-  return run(
+  return runAtFixedTime(
     Effect.gen(function* () {
       const call = yield* client;
 
@@ -183,10 +198,7 @@ test("reading words hands the reader the words, the zone and the Daemon's clock"
       });
 
       expect(reading).toEqual(ScheduleTimeReading.cases.Unreadable.make({}));
-      expect(asked).toHaveLength(1);
-      expect(asked[0]).toMatchObject({ words: "soonish", zone: "Europe/Berlin" });
-      expect(Date.parse(asked[0]!.now)).toBeGreaterThanOrEqual(before);
-      expect(Date.parse(asked[0]!.now)).toBeLessThanOrEqual(Date.now());
+      expect(asked).toEqual([{ words: "soonish", zone: "Europe/Berlin", now: fixedNow }]);
     }),
     Layer.merge(
       ScheduleRpcHandlers.pipe(Layer.provide(Layer.merge(schedulesTest(), reader))),
@@ -197,8 +209,7 @@ test("reading words hands the reader the words, the zone and the Daemon's clock"
 
 test("the Daemon's handlers read common words in code, with no Harness asked", () => {
   // Asking which Harness is ready fails the test: words like these never reach a model.
-
-  return run(
+  return runAtFixedTime(
     Effect.gen(function* () {
       const call = yield* client;
 
@@ -208,7 +219,11 @@ test("the Daemon's handlers read common words in code, with no Harness asked", (
       });
 
       expect(Predicate.isTagged(reading, "Read")).toBe(true);
-      expect(reading).toMatchObject({ rule: sundays, zone: "America/New_York" });
+      expect(reading).toMatchObject({
+        rule: sundays,
+        zone: "America/New_York",
+        nextFiringAt: "2026-12-13T17:00:00.000Z",
+      });
     }),
     Layer.merge(
       scheduleHandlersLive.pipe(Layer.provide(Layer.merge(schedulesTest(), noHarness))),

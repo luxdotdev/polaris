@@ -13,6 +13,7 @@ import {
   ScheduleTarget,
   SessionId,
   SessionPlacement,
+  type SessionGrantKind,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Fiber } from "effect";
@@ -24,12 +25,12 @@ import {
   type FakeDriver,
   type Fakes,
   tempDir,
-  waitFor,
 } from "../engine/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { patchSession, type SessionPatch } from "../store/patch.ts";
 import type { Actor } from "../transport/actor.ts";
+import { waitForModel } from "./events.testing.ts";
 import { scheduleAuthorityOf, type ScheduleOwner } from "./authority.ts";
 
 export const root = SessionId.make("root");
@@ -134,14 +135,21 @@ export const setup = (agentLimit = 10) =>
         }),
       });
 
-    const respond = (sessionId: SessionId, allow: boolean, scope?: "session" | "workspace") =>
+    const respond = (
+      sessionId: SessionId,
+      allow: boolean,
+      scope?: "session" | "workspace",
+      grant: SessionGrantKind = "schedule"
+    ) =>
       Effect.gen(function* () {
-        const model = yield* waitFor((m) =>
-          [...(m.sessions.get(sessionId)?.pending.values() ?? [])].some((r) => r.kind === "grant")
+        const model = yield* waitForModel((m) =>
+          [...(m.sessions.get(sessionId)?.pending.values() ?? [])].some(
+            (r) => r.kind === "grant" && r.grant?.kind === grant
+          )
         );
 
         const request = [...model.sessions.get(sessionId)!.pending.values()].find(
-          (r) => r.kind === "grant"
+          (r) => r.kind === "grant" && r.grant?.kind === grant
         )!;
 
         yield* engine.dispatch({
@@ -171,7 +179,7 @@ export const setup = (agentLimit = 10) =>
     });
 
     yield* start(root);
-    yield* waitFor((m) => m.sessions.get(root)?.session.state === "working");
+    yield* waitForModel((m) => m.sessions.get(root)?.session.state === "working");
 
     return { engine, store, workspace, start, respond, book, policy };
   });
@@ -194,6 +202,6 @@ export const runWith = (
 export const allowStarts = (setupValue: Effect.Success<ReturnType<typeof setup>>) =>
   Effect.gen(function* () {
     const starting = yield* Effect.forkChild(setupValue.start(child, root));
-    yield* setupValue.respond(root, true, "session");
+    yield* setupValue.respond(root, true, "session", "start");
     yield* Fiber.join(starting);
   });

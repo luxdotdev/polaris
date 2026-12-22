@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { ScheduleAuthority, ScheduleTarget, Starter, WorkspaceId } from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
+import { waitForModel } from "./events.testing.ts";
 import { sessionActionGrant } from "../engine/sessionGrantPolicy.ts";
-import { makeFakeDriver, makeFakes, waitFor } from "../engine/testing.ts";
+import { makeFakeDriver, makeFakes } from "../engine/testing.ts";
 import {
   root,
   other,
@@ -251,7 +252,7 @@ test("an agent sees and changes only its Starter chain's Schedules, unless it ho
     Effect.gen(function* () {
       const s = yield* setup();
       yield* s.start(other);
-      yield* waitFor((m) => m.sessions.get(other)?.session.state === "working");
+      yield* waitForModel((m) => m.sessions.get(other)?.session.state === "working");
       const model = yield* s.store.model;
       const target = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
 
