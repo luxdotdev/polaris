@@ -119,13 +119,24 @@ describe("who the rule applies to", () => {
       ...record,
       graph: new Constellation({
         ...graphData(record.graph),
-        tasks: record.graph.tasks.map(
-          (t) => new Task({ ...taskData(t), revision: t.revision, canceled: true })
+        tasks: record.graph.tasks.map((t) =>
+          t.id === SR ? new Task({ ...taskData(t), revision: t.revision, canceled: true }) : t
         ),
       }),
     };
 
-    expect(hidden(canceled, ONE).sessions).toEqual([]);
+    expect(hidden(record, ONE)).toEqual({
+      one: false,
+      two: true,
+      agreement: true,
+      sessions: [TWO, LEAD, STRANGER],
+    });
+    expect(hidden(canceled, ONE)).toEqual({
+      one: false,
+      two: false,
+      agreement: false,
+      sessions: [],
+    });
   });
 });
 

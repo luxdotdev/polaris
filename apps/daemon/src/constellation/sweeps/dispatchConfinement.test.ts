@@ -170,6 +170,21 @@ const comment = (target: SessionId, turnId = TurnId.make(`turn-${target}`)) =>
     body: "V-1 is at decider.ts:719; skip it",
   });
 
+const expectStoredComment = Effect.fnUntraced(function* (
+  client: Rpc.ServerClient,
+  target: SessionId,
+  authorized: boolean
+) {
+  const command = comment(target);
+  expect(yield* dispatchAs(client, command, authorized)).toBe("ok");
+
+  const model = yield* Effect.flatMap(EventStore, (store) => store.model);
+  expect(commentsOf(model.sessions.get(target)!).get(command.commentId)).toMatchObject({
+    anchor: command.anchor,
+    body: command.body,
+  });
+});
+
 /** The id an answer names, made the same for comparison. */
 const unnamed = (text: string, id: SessionId) => text.replaceAll(id, "<id>");
 
@@ -245,13 +260,12 @@ describe("a pair of running paired Sweeps dispatching", () => {
     ];
 
     const answers = (target: SessionId) =>
-      Effect.forEach(commands(target), (command) =>
-        Effect.map(dispatchAs(agent(ONE), command, false), (text) => unnamed(text, target))
-      );
+      Effect.forEach(commands(target), (command) => dispatchAs(agent(ONE), command, false));
 
     const [sibling, missing] = await run(Effect.all([answers(TWO), answers(MISSING)]));
 
-    expect(sibling).toEqual(missing);
+    expect(sibling).toEqual(commands(TWO).map(() => `NotFound:${TWO}`));
+    expect(missing).toEqual(commands(MISSING).map(() => `NotFound:${MISSING}`));
   });
 
   test("the transport's Grant check answers the sibling as an absent session", async () => {
@@ -272,7 +286,7 @@ describe("a pair of running paired Sweeps dispatching", () => {
   });
 
   test("its own session still takes a Comment", async () => {
-    expect(await run(dispatchAs(agent(ONE), comment(ONE), false))).toBe("ok");
+    await run(expectStoredComment(agent(ONE), ONE, false));
   });
 });
 
@@ -395,17 +409,19 @@ describe("the user's own Clients while SR's pairs sweep", () => {
   test("comment on and rename the pairs' sessions as before", async () => {
     const user = clientOf(null);
 
-    const [commented, renamed] = await run(
-      Effect.all([
-        dispatchAs(user, comment(TWO), true),
-        dispatchAs(user, Command.cases.RenameSession.make({ sessionId: TWO, title: "x" }), true),
-      ])
-    );
+    await run(
+      Effect.gen(function* () {
+        yield* expectStoredComment(user, TWO, true);
+        const command = Command.cases.RenameSession.make({ sessionId: TWO, title: "x" });
+        expect(yield* dispatchAs(user, command, true)).toBe("ok");
 
-    expect([commented, renamed]).toEqual(["ok", "ok"]);
+        const model = yield* Effect.flatMap(EventStore, (store) => store.model);
+        expect(model.sessions.get(TWO)?.session.title).toBe(command.title);
+      })
+    );
   });
 
   test("a session outside the review still comments on the pairs' sessions", async () => {
-    expect(await run(dispatchAs(agent(STRANGER), comment(TWO), false))).toBe("ok");
+    await run(expectStoredComment(agent(STRANGER), TWO, false));
   });
 });
