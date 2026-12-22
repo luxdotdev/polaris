@@ -2,12 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import type {
-  ChildProcess as NodeChildProcess,
-  SpawnOptions as NodeSpawnOptions,
-  spawn,
+import {
+  ChildProcess,
+  type SpawnOptions as NodeSpawnOptions,
+  type spawn,
 } from "node:child_process";
 import { Effect, Stream } from "effect";
 import { connectorFor, HostTarget } from "./HostConnection.ts";
@@ -108,14 +107,14 @@ describe("spawnTransport", () => {
   test("hides the child's console window on Windows", async () => {
     const seen: Array<NodeSpawnOptions> = [];
 
-    // SAFETY: records the options and returns a minimal in-memory ChildProcess without spawning.
+    // SAFETY: records the options and returns an in-memory ChildProcess without spawning.
     const recording = ((
       _command: string,
       _args: ReadonlyArray<string>,
       options: NodeSpawnOptions
-    ) => {
+    ): ChildProcess => {
       seen.push(options);
-      const child = new EventEmitter();
+      const child = new ChildProcess();
       const stdin = new PassThrough();
       const stdout = new PassThrough();
       const stderr = new PassThrough();
@@ -128,18 +127,19 @@ describe("spawnTransport", () => {
 
       stdin.on("finish", close);
 
-      // SAFETY: only stdio, events, pid and kill are accessed by nodeChildProcess.
-      return Object.assign(child, {
-        stdin,
-        stdout,
-        stderr,
-        pid: 12345,
-        kill: () => {
-          close();
+      return Object.defineProperties(child, {
+        stdin: { value: stdin },
+        stdout: { value: stdout },
+        stderr: { value: stderr },
+        pid: { value: 12345 },
+        kill: {
+          value: () => {
+            close();
 
-          return true;
+            return true;
+          },
         },
-      }) as NodeChildProcess;
+      });
     }) as typeof spawn;
 
     await Effect.runPromise(
