@@ -69,9 +69,18 @@ for (const [password, written, variants] of [
   });
 
 test("RM F3: hostile scheme candidates are clipped before bounded scanning", () => {
-  const start = performance.now();
-  expect(safeDataText("a.".repeat(200_000)).length).toBeLessThanOrEqual(32_000);
-  expect(performance.now() - start).toBeLessThan(250);
+  const prefix = "a.".repeat(16_000);
+  let scanned = 0;
+
+  const text = safeDataText(prefix.repeat(12) + " tail", [], (value) => {
+    scanned += value.length;
+    expect(value).toBe(prefix);
+
+    return value;
+  });
+
+  expect(scanned).toBe(prefix.length);
+  expect(text).toBe(prefix);
 });
 
 for (const input of [
@@ -329,16 +338,16 @@ test("RM F2/F3: a secret crossing the bounded input window cannot leak its prefi
   expect(view.text).not.toContain("ssss");
 });
 
-test.each([`${homedir()}/code/ledger`, join(homedir(), "code", "ledger")])(
-  "RM F11: source checkout copy abbreviates the user home: %s",
-  async (checkout) => {
-    const response = await toolsWithData({
-      sources: () => Effect.succeed({ checkout, sources: [source] }),
-    })("data_sources").call({});
+test.each([
+  ["forward slashes", `${homedir()}/code/ledger`],
+  ["native separators", join(homedir(), "code", "ledger")],
+])("RM F11: source checkout copy abbreviates the user home: %s", async (_label, checkout) => {
+  const response = await toolsWithData({
+    sources: () => Effect.succeed({ checkout, sources: [source] }),
+  })("data_sources").call({});
 
-    expect(response.content[0]!.text).toContain("1 data source in ~/code/ledger");
-  }
-);
+  expect(response.content[0]!.text).toContain("1 data source in ~/code/ledger");
+});
 
 test("an approved retry forwards only the internal approval id", async () => {
   let attempts = 0;
