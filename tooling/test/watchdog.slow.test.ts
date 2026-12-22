@@ -143,6 +143,37 @@ test("starts clean after the leak", () => {
     20_000
   );
 
+  test.skipIf(process.platform === "win32")(
+    "the runner returns without killing a detached child that still holds its output pipes",
+    async () => {
+      const dir = suite({
+        "detaches.test.ts": `import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+test("detaches a child", () => {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 12_000)"], {
+    detached: true,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  child.unref();
+  writeFileSync("child.pid", String(child.pid));
+});`,
+      });
+
+      const { code, output } = await watch(dir, 2);
+      const pid = Number(readFileSync(join(dir, "child.pid"), "utf8"));
+
+      try {
+        expect(code).toBe(0);
+        expect(output).toContain("(pass) detaches a child");
+        expect(alive(pid)).toBe(true);
+      } finally {
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+      }
+    },
+    20_000
+  );
+
   test.each([
     ["passing", PASSES, 0],
     [

@@ -62,11 +62,13 @@ test("the preload hides the caller's home, Git config and Agent Session and pins
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 test("reads the environment", () => {
-  const { HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL } = process.env;
+  const { HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, GIT_CONFIG_SYSTEM, QUINT_HOME } = process.env;
   const git = Bun.spawnSync(["git", "config", "--global", "--get", "user.name"], { env: process.env });
+  writeFileSync(HOME + "/.gitconfig", "[user]\\n\\tname = Fixture\\n");
+  const fixture = Bun.spawnSync(["git", "config", "--global", "--get", "user.name"], { env: process.env });
   const timezone = new Date("2026-01-01").getTimezoneOffset();
   writeFileSync(${JSON.stringify(rootReceipt)}, tmpdir());
-  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, timezone, gitExit: git.exitCode }));
+  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ HOME, POLARIS_HOME, POLARIS_HOST_SOCKET, POLARIS_SESSION_ID, LC_ALL, GIT_CONFIG_SYSTEM, QUINT_HOME, timezone, gitExit: git.exitCode, fixtureName: fixture.stdout.toString().trim() }));
 });
 `
     );
@@ -78,9 +80,11 @@ test("reads the environment", () => {
         env: {
           ...process.env,
           HOME: callerHome,
+          QUINT_HOME: undefined,
           TZ: "America/New_York",
           LC_ALL: "POSIX",
           GIT_CONFIG_GLOBAL: callerConfig,
+          GIT_CONFIG_SYSTEM: callerConfig,
           GIT_CONFIG_COUNT: "1",
           GIT_CONFIG_KEY_0: "user.name",
           GIT_CONFIG_VALUE_0: "Injected",
@@ -101,8 +105,10 @@ test("reads the environment", () => {
         HOME: join(root, "home"),
         POLARIS_HOME: join(root, "polaris-home"),
         LC_ALL: "C",
+        QUINT_HOME: join(callerHome, ".quint"),
         timezone: 0,
         gitExit: 1,
+        fixtureName: "Fixture",
       })
     );
   } finally {

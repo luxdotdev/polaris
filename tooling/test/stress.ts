@@ -62,18 +62,21 @@ const startTest = ({ path, cwd }: { readonly path: string; readonly cwd: string 
     GITHUB_ACTIONS: "",
   };
 
-  for (const key of ["CLAUDECODE", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "CURSOR_AGENT"])
+  for (const key of [
+    "CLAUDECODE",
+    "AI_AGENT",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CURSOR_AGENT",
+    "BUN_FEATURE_FLAG_NO_ORPHANS",
+  ])
     delete env[key];
 
-  return Bun.spawn(
-    [process.execPath, "--no-orphans", WATCHDOG, "--parallel=1", `./${relative(cwd, path)}`],
-    {
-      cwd,
-      env,
-      stdout: "inherit",
-      stderr: "pipe",
-    }
-  );
+  return Bun.spawn([process.execPath, WATCHDOG, "--parallel=1", `./${relative(cwd, path)}`], {
+    cwd,
+    env,
+    stdout: "inherit",
+    stderr: "pipe",
+  });
 };
 
 interface Result {

@@ -19,7 +19,7 @@
  *
  * Tests in `quarantine.json` are skipped, and named; `--quarantined` runs only them (`quarantine.ts`).
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -176,6 +176,28 @@ const tearJobs = (
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
 };
 
+// Flush the reporter on normal exit, but a live grandchild may still hold either pipe.
+const CHILD_OUTPUT_DRAIN_MS = 500;
+
+const waitForTestExit = (child: ChildProcess, onExit: () => void) =>
+  new Promise<number>((resolve, reject) => {
+    let drain: ReturnType<typeof setTimeout> | undefined;
+
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      onExit();
+      drain = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        resolve(code ?? 1);
+      }, CHILD_OUTPUT_DRAIN_MS);
+    });
+    child.once("close", (code) => {
+      clearTimeout(drain);
+      resolve(code ?? 1);
+    });
+  });
+
 const runBunTest = async (
   args: ReadonlyArray<string>,
   quarantineMode: "skip" | "only" | undefined,
@@ -184,6 +206,9 @@ const runBunTest = async (
   const env = { ...process.env };
 
   for (const name of AGENT_ENV) delete env[name];
+
+  // Bun propagates --no-orphans via this variable; tests must own their child lifetimes.
+  delete env.BUN_FEATURE_FLAG_NO_ORPHANS;
 
   if (quarantineMode) env.POLARIS_TEST_QUARANTINE = quarantineMode;
 
@@ -202,7 +227,7 @@ const runBunTest = async (
   // Bun.spawn without an explicit env inherits the startup environment, not the preload’s changes.
   pinTestEnvironment(env, home, join(home, ".polaris"));
 
-  const child = spawn(process.execPath, ["test", "--no-orphans", ...preload, ...timeout, ...args], {
+  const child = spawn(process.execPath, ["test", ...preload, ...timeout, ...args], {
     env,
     detached: process.platform !== "win32",
     stdio: ["inherit", "pipe", "pipe"],
@@ -227,6 +252,9 @@ const runBunTest = async (
 
   const arm = () => {
     clearTimeout(timer);
+
+    if (child.exitCode !== null || child.signalCode !== null) return;
+
     timer = setTimeout(() => {
       stalled = true;
       console.error(`\n${stallReport(progress, stallSeconds)}`);
@@ -247,10 +275,7 @@ const runBunTest = async (
   arm();
 
   try {
-    const code = await new Promise<number>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", (exitCode) => resolve(exitCode ?? 1));
-    });
+    const code = await waitForTestExit(child, () => clearTimeout(timer));
 
     return {
       code: interrupted ?? (stalled ? 1 : code),
