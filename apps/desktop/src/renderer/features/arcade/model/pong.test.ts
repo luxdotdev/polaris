@@ -93,5 +93,12 @@ test("your paddle stays on the field", () => {
     middle
   );
 
+  const bottom = stepPong(
+    rally({ x: 70, y: 50 }, { x: 1, y: 0 }, { you: FIELD.height - PADDLE.height }),
+    { up: false, down: true },
+    middle
+  );
+
   expect(top.you).toBe(0);
+  expect(bottom.you).toBe(FIELD.height - PADDLE.height);
 });

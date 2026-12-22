@@ -107,9 +107,11 @@ describe("bombs", () => {
   });
 
   test("a fighter just hit can't be hit again", () => {
-    const start = { ...newInvaders(), respawn: 30 };
+    const start = newInvaders();
+    const hit = step({ ...start, bombs: [onFighter(start)] });
+    const again = step({ ...hit, bombs: [onFighter(hit)] });
 
-    expect(step({ ...start, bombs: [onFighter(start)] }).lives).toBe(3);
+    expect([hit.lives, again.lives]).toEqual([2, 2]);
   });
 
   test("the last life lost ends the game", () => {
@@ -119,8 +121,8 @@ describe("bombs", () => {
   });
 });
 
-test("a paused or finished game doesn't move", () => {
-  const paused = { ...newInvaders(), status: "paused" as const };
+test.each(["paused", "over"] as const)("a game that is %s doesn't move", (status) => {
+  const stopped = { ...newInvaders(), status };
 
-  expect(stepInvaders(paused, { ...IDLE, right: true }, never)).toBe(paused);
+  expect(stepInvaders(stopped, { ...IDLE, right: true }, never)).toBe(stopped);
 });
