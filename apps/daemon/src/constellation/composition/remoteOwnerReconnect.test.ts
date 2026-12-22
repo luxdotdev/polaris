@@ -1,39 +1,84 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Deferred, Effect, Context, Layer, Stream, Predicate, Option } from "effect";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
+import { Deferred, Effect, Context, Exit, Layer, Stream, Predicate, Option, Scope } from "effect";
 import { HostRegistry } from "../../../../../packages/client/src/HostRegistry.ts";
 import {
   HostConnector,
   HostTarget,
-  type LiveSession,
+  makeHostConnection,
 } from "../../../../../packages/client/src/HostConnection.ts";
 import { ConstellationRelay } from "../../../../../packages/client/src/constellation/relay.ts";
 import { CID, draft } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { applyWorkerDelivery, ConstellationSessionEffects } from "../delivery/index.ts";
-import { finish, signal, wait, WORKER } from "../delivery/testing.ts";
+import { finish, signal, WORKER } from "../delivery/testing.ts";
 import { fakeHost, testIdentity } from "../transfers/fakeHost.testing.ts";
 import { transferError } from "../worktrees.ts";
+import { pendingInputs } from "../delivery/messages.ts";
+import { watchInputDelivered } from "./remoteDelivery.testing.ts";
 import { validateRemoteDelivery } from "./remoteDelivery.ts";
 import {
   blockedPair,
   acceptFeed,
   startOwnerDelivery,
+  localRetryRelay,
   type TestHost,
 } from "./remoteOwnerReconnect.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
-const startClient = Effect.fnUntraced(function* (roots: { owner: string; worker: string }) {
-  const services = yield* Layer.build(HostRegistry.layer.pipe(Layer.provide(HostConnector.layer)));
-  const registry = Context.get(services, HostRegistry);
+const startClient = Effect.fnUntraced(function* (
+  roots: { owner: string; worker: string },
+  onWatch: (epoch: number) => void,
+  onAck: (epoch: number) => void
+) {
+  let ownerEpoch = 0;
 
-  const relay = Context.get(
-    yield* Layer.build(
-      ConstellationRelay.layer.pipe(Layer.provide(Layer.succeedContext(services)))
-    ),
-    ConstellationRelay
-  );
+  const connector = Layer.succeed(HostConnector)({
+    connect: (options) =>
+      Effect.gen(function* () {
+        const connection = yield* makeHostConnection(options);
+
+        if (options.key !== "owner") return connection;
+        const epoch = ++ownerEpoch;
+
+        const awaitSession = yield* Effect.cached(
+          connection.awaitSession.pipe(
+            Effect.map((session) => {
+              const watch = session.client["constellation.delivery.watch"];
+              const ack = session.client["constellation.delivery.ack"];
+
+              const client = { ...session.client };
+              Object.defineProperties(client, {
+                "constellation.delivery.watch": {
+                  value: (...args: Parameters<typeof watch>) => {
+                    onWatch(epoch);
+
+                    return watch(...args);
+                  },
+                },
+                "constellation.delivery.ack": {
+                  value: (...args: Parameters<typeof ack>) => {
+                    onAck(epoch);
+
+                    return ack(...args);
+                  },
+                },
+              });
+
+              return { ...session, client };
+            })
+          )
+        );
+
+        return { ...connection, awaitSession };
+      }),
+  });
+
+  const services = yield* Layer.build(HostRegistry.layer.pipe(Layer.provide(connector)));
+  const registry = Context.get(services, HostRegistry);
+  yield* Layer.build(ConstellationRelay.layer.pipe(Layer.provide(Layer.succeedContext(services))));
 
   for (const [key, root] of Object.entries(roots)) {
     const connection = yield* registry.add({
@@ -46,19 +91,39 @@ const startClient = Effect.fnUntraced(function* (roots: { owner: string; worker:
     yield* connection.awaitSession;
   }
 
-  return { registry, relay };
+  return registry;
 });
 
-const watchAcks = (session: LiveSession, onAck: () => void) => {
-  const ack = session.client["constellation.delivery.ack"];
+const checkRetryBudget = async (owner: TestHost, worker: TestHost, count: () => number) => {
+  const scheduler = new EffectStepScheduler();
 
-  Object.defineProperty(session.client, "constellation.delivery.ack", {
-    value: (input: Parameters<typeof ack>[0]) => {
-      onAck();
+  const scope = Scope.makeUnsafe();
 
-      return ack(input);
-    },
-  });
+  try {
+    const relay = await scheduler.runNow(localRetryRelay(owner, worker).pipe(Scope.provide(scope)));
+
+    const state = () =>
+      scheduler.runNow(
+        Effect.map(
+          owner.store.model,
+          (model) => model.constellations.get(CID)!.graph.attempts[0]!.state
+        )
+      );
+
+    await scheduler.settleOrThrow();
+    expect(count()).toBe(2);
+    expect(await state()).toBe("blocked");
+    await scheduler.runNow(relay.retry);
+    await scheduler.settleOrThrow();
+    expect(count()).toBe(4);
+    expect(await state()).toBe("blocked");
+  } finally {
+    try {
+      await scheduler.runNow(Scope.close(scope, Exit.void));
+    } finally {
+      scheduler.teardown();
+    }
+  }
 };
 
 const recordTrace = Effect.fnUntraced(function* (owner: TestHost, worker: TestHost) {
@@ -121,8 +186,8 @@ for (const [failure, name] of [
               const arrived = yield* Deferred.make<void>();
               let applications = 0;
               let turns = 0;
-              let staleAcks = 0;
-              let currentAcks = 0;
+              const reconnected = yield* Deferred.make<void>();
+              const ackEpochs: number[] = [];
 
               const effects = ConstellationSessionEffects.of({
                 canSteer: () => Effect.succeed(true),
@@ -176,32 +241,35 @@ for (const [failure, name] of [
               yield* blockedPair(owner, worker);
               const delivery = yield* startOwnerDelivery(owner);
               yield* acceptFeed(owner);
-              const { registry, relay } = yield* startClient(roots);
+              const inputDelivered = yield* watchInputDelivered(owner.store, CID, WORKER);
+              yield* owner.deliveries.watch.pipe(
+                Stream.filter((packets) => packets.some((packet) => packet.sessionId === WORKER)),
+                Stream.take(1),
+                Stream.runDrain
+              );
 
               if (failure === "persistent") {
-                yield* wait(() => Effect.succeed(applications === 2));
-                yield* Effect.promise(() => Bun.sleep(30));
-                expect(applications).toBe(2);
-                yield* relay.retry;
-                yield* wait(() => Effect.succeed(applications === 4));
-                yield* Effect.promise(() => Bun.sleep(30));
-                expect(applications).toBe(4);
-                expect(
-                  (yield* owner.store.model).constellations.get(CID)!.graph.attempts[0]!.state
-                ).toBe("blocked");
+                yield* Effect.promise(() => checkRetryBudget(owner, worker, () => applications));
 
                 return;
               }
 
-              yield* Deferred.await(arrived).pipe(Effect.timeout(3000));
-              expect(
-                (yield* owner.store.model).constellations.get(CID)!.graph.attempts[0]!.state
-              ).toBe("blocked");
+              const registry = yield* startClient(
+                roots,
+                (epoch) => {
+                  if (epoch === 2) Deferred.doneUnsafe(reconnected, Effect.void);
+                },
+                (epoch) => ackEpochs.push(epoch)
+              );
+
+              yield* Deferred.await(arrived);
+              const record = (yield* owner.store.model).constellations.get(CID)!;
+              expect(record.graph.attempts[0]!.state).toBe("blocked");
+              const input = pendingInputs(record).find((pending) => pending.sessionId === WORKER)!;
 
               if (failure === "owner-reconnect") {
                 const old = Option.getOrThrow(yield* registry.get("owner"));
                 const prior = yield* old.awaitSession;
-                watchAcks(prior, () => staleAcks++);
                 yield* registry.remove("owner");
 
                 const next = yield* registry.add({
@@ -211,25 +279,15 @@ for (const [failure, name] of [
                   identity: testIdentity,
                 });
 
-                const current = yield* next.awaitSession;
-                expect(current).not.toBe(prior);
-                watchAcks(current, () => currentAcks++);
-                yield* Effect.yieldNow;
+                expect(yield* next.awaitSession).not.toBe(prior);
+                yield* Deferred.await(reconnected);
               }
 
               yield* finish(WORKER).pipe(Effect.provideService(EventStore, worker.store));
-              yield* wait(() =>
-                Effect.map(
-                  owner.store.model,
-                  (m) => m.constellations.get(CID)!.graph.attempts[0]!.state === "working"
-                )
-              );
+              yield* inputDelivered(input.id);
               expect(turns).toBe(1);
 
-              if (failure === "owner-reconnect") {
-                expect(staleAcks).toBe(0);
-                expect(currentAcks).toBe(1);
-              }
+              expect(ackEpochs).toEqual([failure === "owner-reconnect" ? 2 : 1]);
 
               const events = yield* owner.store.readConstellationEvents({
                 constellationId: CID,

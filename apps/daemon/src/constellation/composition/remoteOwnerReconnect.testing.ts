@@ -1,13 +1,24 @@
 import {
   Attempt,
   CommandId,
+  ConstellationAssignmentSet,
+  ConstellationDeliveryApply,
+  ConstellationDeliveryWatch,
+  ConstellationOutboxWatch,
+  ConstellationPlacementsWatch,
+  ObserveConstellationConnection,
+  SubscribeConstellation,
   DomainEvent,
   PlanOperation,
   ReviewAction,
   RemoteDeliveryPacket,
   WorkerPlacement,
+  HostStreamItem,
+  Sequence,
+  constellationSummaryOf,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Stream, Struct } from "effect";
+import { Context, Effect, Layer, Stream, Struct, SubscriptionRef } from "effect";
+import { RpcGroup, RpcTest } from "effect/rpc";
 import {
   A,
   B,
@@ -31,6 +42,13 @@ import {
 } from "../delivery/index.ts";
 import { startConstellationDelivery } from "../delivery/startup.ts";
 import { send, session, STANDALONE, WORKER, fakeWorkerAdmission } from "../delivery/testing.ts";
+import type {
+  ConnectionStatus,
+  HostConnection,
+  LiveSession,
+} from "../../../../../packages/client/src/HostConnection.ts";
+import { HostRegistry } from "../../../../../packages/client/src/HostRegistry.ts";
+import { ConstellationRelay } from "../../../../../packages/client/src/constellation/relay.ts";
 import type { fakeHost } from "../transfers/fakeHost.testing.ts";
 
 export type TestHost = Effect.Success<ReturnType<typeof fakeHost>>;
@@ -41,7 +59,7 @@ export const command = Effect.fnUntraced(function* (
   patch: Partial<ConstellationContext> = {}
 ) {
   yield* host.store.commit({
-    commandId: CommandId.make(crypto.randomUUID()),
+    commandId: CommandId.make(`fixture:${command._tag}:${(yield* host.store.model).sequence}`),
     decide: (model) => {
       const result = decideConstellation(
         model.constellations.get(CID),
@@ -161,4 +179,97 @@ export const startOwnerDelivery = Effect.fnUntraced(function* (owner: TestHost) 
   }).pipe(Effect.provideService(ConstellationDelivery, delivery));
 
   return delivery;
+});
+
+const RetryRpcs = RpcGroup.make(
+  ConstellationDeliveryWatch,
+  ConstellationDeliveryApply,
+  ConstellationOutboxWatch,
+  ConstellationPlacementsWatch,
+  SubscribeConstellation,
+  ObserveConstellationConnection,
+  ConstellationAssignmentSet
+);
+
+// One in-process relay pass reaches quiescence without waiting for a socket or a clock.
+const localConnection = Effect.fnUntraced(function* (key: string, host: TestHost) {
+  const model = yield* host.store.model;
+  const capabilities = ["constellation"] as const;
+
+  const status = yield* SubscriptionRef.make<ConnectionStatus>({
+    state: "connected",
+    failure: null,
+    attempt: 0,
+    since: 0,
+    nextAttemptAt: null,
+    host: host.host,
+    capabilities,
+    epoch: 1,
+    latencyMs: null,
+    lastSeenAt: null,
+  });
+
+  const handlers = RetryRpcs.toLayer({
+    "constellation.delivery.watch": () => host.deliveries.watch,
+    "constellation.delivery.apply": ({ packet }) => host.deliveries.apply(packet),
+    "constellation.outbox.watch": () => host.outbox.watch,
+    "constellation.placements.watch": () => host.placements.watch,
+    "constellation.subscribe": ({ constellationId, afterSequence }) =>
+      host.graphs.subscribe({ kind: "user" }, constellationId, afterSequence),
+    "constellation.connection": () => Effect.void,
+    "constellation.assignment.set": ({ assignment }) => host.assignments.set(assignment),
+  });
+
+  const client = yield* RpcTest.makeClient(RetryRpcs).pipe(Effect.provide(handlers));
+
+  const session = {
+    host: host.host,
+    capabilities,
+    epoch: 1,
+    // SAFETY: This refusal-only fixture supplies every RPC used on this path; unexpected calls fail.
+    client: client as LiveSession["client"],
+    blobs: {
+      offer: () => Effect.die("unexpected blob offer"),
+      take: () => Effect.die("unexpected blob take"),
+      takeStream: () => Stream.die("unexpected blob stream"),
+    },
+  } satisfies LiveSession;
+
+  return {
+    key,
+    name: key,
+    status,
+    changes: SubscriptionRef.changes(status),
+    session: Effect.succeed(session),
+    awaitSession: Effect.succeed(session),
+    subscribeHost: Stream.make(
+      HostStreamItem.cases.Snapshot.make({
+        sequence: Sequence.make(model.sequence),
+        workspaces: [],
+        worktrees: [],
+        sessions: [],
+        constellations: [...model.constellations.values()].map((r) =>
+          constellationSummaryOf(r.graph)
+        ),
+      })
+    ),
+    subscribeSession: () => Stream.die("unexpected Session subscription"),
+    withBlob: () => Effect.die("unexpected withBlob"),
+    retryNow: Effect.die("unexpected connection retry"),
+  } satisfies HostConnection;
+});
+
+export const localRetryRelay = Effect.fnUntraced(function* (owner: TestHost, worker: TestHost) {
+  const hosts = yield* SubscriptionRef.make<ReadonlyMap<string, HostConnection>>(
+    new Map([
+      ["owner", yield* localConnection("owner", owner)],
+      ["worker", yield* localConnection("worker", worker)],
+    ])
+  );
+
+  const context = yield* Layer.build(
+    ConstellationRelay.layer.pipe(Layer.provide(Layer.mock(HostRegistry)({ hosts })))
+  );
+
+  return Context.get(context, ConstellationRelay);
 });

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { AttemptId, CommandId, type ConstellationCommand, ReviewAction } from "@polaris/protocol";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { Deferred, Effect, Fiber, Layer, Predicate } from "effect";
 import { C, CID, LEAD, draft, report } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -8,8 +9,6 @@ import { ConstellationRuntime, type ConstellationRuntimeService } from "../runti
 import { Constellations } from "../service.ts";
 
 const ATTEMPT = AttemptId.make("a1");
-
-const commandId = () => CommandId.make(crypto.randomUUID());
 
 const graph = Effect.gen(function* () {
   return (yield* (yield* EventStore).model).constellations.get(CID)!.graph;
@@ -60,20 +59,24 @@ test("a retarget waits for an Accept that is still merging, so the merge and its
       const lead = { kind: "session" as const, sessionId: LEAD };
 
       const retarget = (branch: string) =>
-        graphs.command(lead, commandId(), C.Retarget.make({ constellationId: CID, branch }));
+        graphs.command(
+          lead,
+          CommandId.make(`retarget-${branch}`),
+          C.Retarget.make({ constellationId: CID, branch })
+        );
 
       yield* setup();
       yield* retarget("before");
       yield* graphs.command(
         { kind: "session", sessionId: WORKER },
-        commandId(),
+        CommandId.make("claim"),
         C.WorkerClaim.make({ constellationId: CID, attemptId: ATTEMPT, claim: report() })
       );
 
       const accept = yield* Effect.forkChild(
         graphs.command(
           lead,
-          commandId(),
+          CommandId.make("accept"),
           C.Review.make({
             constellationId: CID,
             attemptId: ATTEMPT,
@@ -84,16 +87,18 @@ test("a retarget waits for an Accept that is still merging, so the merge and its
       );
 
       yield* Deferred.await(entered);
-      const moved = yield* Effect.forkChild(retarget("after"));
+      const scheduler = new EffectStepScheduler();
+      const moved = scheduler.fork(retarget("after"));
+      yield* Effect.gen(function* () {
+        scheduler.pump();
+        expect(moved.pollUnsafe()).toBeUndefined();
+        expect((yield* graph).leadBranch).toBe("before");
+        expect(prepared.at(-1)).toBe("Review");
 
-      // Long enough for an unfenced retarget to prepare and commit.
-      yield* Effect.promise(() => Bun.sleep(50));
-      expect((yield* graph).leadBranch).toBe("before");
-      expect(prepared.at(-1)).toBe("Review");
-
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(accept);
-      yield* Fiber.join(moved);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(accept);
+        yield* Effect.promise(() => scheduler.runNow(Fiber.join(moved)));
+      }).pipe(Effect.ensuring(Effect.sync(() => scheduler.teardown())));
 
       return yield* graph;
     })

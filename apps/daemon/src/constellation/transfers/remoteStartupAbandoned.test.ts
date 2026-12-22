@@ -7,14 +7,15 @@ import {
   RemoteWorkerAssignment,
   Task,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Struct } from "effect";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
+import { Context, Deferred, Effect, Layer, Queue, Struct } from "effect";
 import { AT, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { HostResources } from "../../resources/index.ts";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import { ConstellationOwner } from "../runtime.ts";
-import { session, wait } from "../delivery/testing.ts";
+import { session } from "../delivery/testing.ts";
 import { DomainEvent } from "@polaris/protocol";
 import { StartupAbandoned } from "../composition/startupAbandoned.ts";
 import { RemoteWorkers } from "./assignments.ts";
@@ -27,7 +28,9 @@ for (const mode of ["start", "resume"] as const)
     const root = newTempDir("remote-startup-failure-", { short: true });
     let held = 0;
     let failures = 0;
-    let abandoned = false;
+    const abandoned = Deferred.makeUnsafe<void>();
+    const slots = Effect.runSync(Queue.unbounded<"acquired" | "released">());
+    const scheduler = new EffectStepScheduler();
 
     let executions = 0;
     const attempt = draft();
@@ -64,16 +67,16 @@ for (const mode of ["start", "resume"] as const)
         Effect.acquireRelease(
           Effect.sync(() => {
             held++;
-          }),
+          }).pipe(Effect.andThen(Queue.offer(slots, "acquired"))),
           () =>
             Effect.sync(() => {
               held--;
-            })
+            }).pipe(Effect.andThen(Queue.offer(slots, "released")))
         ),
     });
 
     try {
-      await Effect.runPromise(
+      await scheduler.runNow(
         Effect.gen(function* () {
           const context = yield* Layer.build(
             Layer.mergeAll(
@@ -103,11 +106,7 @@ for (const mode of ["start", "resume"] as const)
               decide: () => Effect.succeed([]),
             })
             .pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  abandoned = true;
-                })
-              ),
+              Effect.tap(() => Deferred.succeed(abandoned, undefined)),
               Effect.andThen(Effect.fail(new StartupAbandoned({ attemptId: attempt.id })))
             );
 
@@ -126,7 +125,13 @@ for (const mode of ["start", "resume"] as const)
           const workers = Context.get(workerContext, RemoteWorkers);
 
           yield* mode === "resume" ? workers.resume(assignment) : workers.assigned(assignment);
-          yield* wait(() => Effect.succeed(abandoned && held === 0));
+          yield* Deferred.await(abandoned);
+          expect(
+            yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:startup-failed`))
+          ).toBe(true);
+          expect(yield* Queue.take(slots)).toBe("acquired");
+          expect(yield* Queue.take(slots)).toBe("released");
+          expect(held).toBe(0);
 
           for (let i = 0; i < 2; i++) {
             const user = yield* withWorkerAdmission(
@@ -138,10 +143,12 @@ for (const mode of ["start", "resume"] as const)
 
                 return "executed";
               })
-            ).pipe(Effect.timeout(200));
+            );
 
             expect(user).toBe("executed");
-            yield* wait(() => Effect.succeed(held === 0));
+            expect(yield* Queue.take(slots)).toBe("acquired");
+            expect(yield* Queue.take(slots)).toBe("released");
+            expect(held).toBe(0);
           }
 
           expect(failures).toBe(0);
@@ -150,6 +157,7 @@ for (const mode of ["start", "resume"] as const)
         }).pipe(Effect.scoped)
       );
     } finally {
+      scheduler.teardown();
       removeTempDir(root);
     }
   });

@@ -21,6 +21,7 @@ import {
   RemoteDeliveryPacket,
   RemoteDeliveryInput,
 } from "@polaris/protocol";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import {
   Context,
   Deferred,
@@ -58,7 +59,7 @@ import { RemoteAssignments, RemoteWorkers } from "./assignments.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { applyWorkerDelivery, ConstellationSessionEffects } from "../delivery/index.ts";
 import { validateRemoteDelivery } from "../composition/remoteDelivery.ts";
-import { finish, wait, session } from "../delivery/testing.ts";
+import { finish, session } from "../delivery/testing.ts";
 import { remoteWorkingAttemptsLayer } from "./remoteWorking.ts";
 
 const graph = () =>
@@ -559,6 +560,9 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
     let runs = 0;
     let acquisitions = 0;
     const gate = Semaphore.makeUnsafe(1);
+    const scheduler = new EffectStepScheduler();
+    const acquiring = Deferred.makeUnsafe<void>();
+    const resumed = Deferred.makeUnsafe<void>();
 
     const resources = HostResources.of({
       get: Effect.die("unused"),
@@ -571,6 +575,7 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
         Effect.sync(() => {
           acquisitions++;
         }).pipe(
+          Effect.andThen(Deferred.succeed(acquiring, undefined)),
           Effect.andThen(
             Effect.acquireRelease(
               gate.take(1).pipe(
@@ -608,7 +613,7 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
         ).pipe(Effect.provide(durable()))
       );
       const base = durable().pipe(Layer.provideMerge(Layer.succeed(HostResources)(resources)));
-      await Effect.runPromise(
+      await scheduler.runNow(
         Effect.scoped(
           Effect.gen(function* () {
             const workers = yield* RemoteWorkers;
@@ -634,11 +639,14 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
             );
 
             const pending = yield* apply.pipe(Effect.exit, Effect.forkChild);
-            yield* Effect.promise(() => Bun.sleep(20));
+            scheduler.pump();
+            expect(pending.pollUnsafe()).toBeUndefined();
             expect(runs).toBe(0);
             expect(acquisitions).toBe(0);
             yield* workers.resume((yield* storage.assignments)[0]!);
-            yield* wait(() => Effect.succeed(resumes === 1 && acquisitions === 1));
+            yield* Deferred.await(resumed);
+            yield* Deferred.await(acquiring);
+            expect(acquisitions).toBe(1);
             expect(held).toBe(0);
             expect(runs).toBe(0);
 
@@ -685,7 +693,7 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
                 Effect.sync(() => {
                   expect(held).toBe(0);
                   resumes++;
-                }),
+                }).pipe(Effect.andThen(Deferred.succeed(resumed, undefined))),
               failed: () => Effect.die("Unexpected failure"),
             }).pipe(Layer.provideMerge(base))
           ),
@@ -705,7 +713,9 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
         )
       );
       expect(held).toBe(0);
+      expect(resumes).toBe(1);
     } finally {
+      scheduler.teardown();
       removeTempDir(root);
     }
   });
