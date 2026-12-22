@@ -17,41 +17,40 @@ import {
   watchWindowCrashes,
 } from "./index.ts";
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+test("a crash is a failed Self-Trace Span only while Developer Mode is on", async () => {
+  const sent: Array<SelfTraceBatch> = [];
+  const mode = testDeveloperModeSource({ hostKey: "studio", enabled: false });
 
-test.each([true, false])(
-  "a crash is a failed Self-Trace Span only while Developer Mode is on (%p)",
-  async (enabled) => {
-    const sent: Array<SelfTraceBatch> = [];
+  const traces = createDesktopSelfTraces({
+    version: "1.0.0",
+    source: mode.source,
+    // Only `flush` sends.
+    flushDelayMs: 3_600_000,
+    console: { warn: () => {}, error: () => {} },
+  });
 
-    const traces = createDesktopSelfTraces({
-      version: "1.0.0",
-      source: testDeveloperModeSource({ hostKey: "studio", enabled }).source,
-      flushDelayMs: 0,
-    });
-
+  try {
     traces.bind(async (_hostKey, batch) => {
       sent.push(batch);
 
       return "sent";
     });
-    crashSpans(traces.tracer)({
-      process: "renderer",
-      kind: "boundary",
-      pane: "review",
-      message: "destroy is not a function",
-    });
-    await settle();
+    const span = crashSpans(traces.tracer);
+
+    span({ process: "renderer", kind: "boundary", pane: "edit", message: "while off" });
+    mode.set({ hostKey: "studio", enabled: true });
+    span({ process: "renderer", kind: "boundary", pane: "review", message: "while on" });
     await traces.flush();
 
     const spans = sent.flatMap((batch) => batch.spans);
 
-    expect(spans.map((s) => [s.name, s.status, s.attributes["crash.pane"]])).toEqual(
-      enabled ? [["desktop.crash.boundary", "error", "review"]] : []
-    );
+    expect(spans.map((s) => [s.name, s.status, s.attributes["crash.pane"]])).toEqual([
+      ["desktop.crash.boundary", "error", "review"],
+    ]);
+  } finally {
     traces.dispose();
   }
-);
+});
 
 const watched = (now: () => number = () => 0) => {
   const contents = new EventEmitter();

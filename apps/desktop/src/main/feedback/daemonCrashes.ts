@@ -12,14 +12,14 @@ type View = Pick<HostView, "key" | "label" | "shared"> & {
 };
 
 /** A reconnect to the same Daemon replays its snapshot, not a new crash. */
-export const daemonCrashSource = (offer: Offer) => {
+export const daemonCrashSource = (offer: Offer, clock: () => number = Date.now) => {
   const seen = new Map<string, Set<string>>();
 
   return ({ key, label, shared, status }: View) => {
     if (shared || status.state !== "connected" || !status.host?.recentCrashes) return;
     const previous = seen.get(key);
     const current = new Set<string>();
-    const now = Date.now();
+    const now = clock();
     let newest: { at: number; signature: CrashNotice["signature"] } | undefined;
 
     for (const { signature, at } of status.host.recentCrashes) {
