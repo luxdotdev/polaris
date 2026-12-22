@@ -177,7 +177,7 @@ test("Open as agent session after editing past a proposal sends the card as it i
 
   await act(async () => {
     fireEvent.click(screen.getByTestId("inline-open-session"));
-    await Bun.sleep(5);
+    await Bun.sleep(0);
   });
 
   const staged = bridge.sent("attachments.stage").map((s) => new TextDecoder().decode(s.bytes));
@@ -201,7 +201,7 @@ test("Open as agent session on a proposal the buffer still matches carries that 
 
   await act(async () => {
     fireEvent.click(screen.getByTestId("inline-open-session"));
-    await Bun.sleep(5);
+    await Bun.sleep(0);
   });
 
   const started = startedSessions(bridge);

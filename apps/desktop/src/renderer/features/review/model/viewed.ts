@@ -16,9 +16,6 @@ export const emptyBook: ViewedBook = { subjects: {}, order: [] };
 /** How many subjects the book remembers. */
 export const KEPT_SUBJECTS = 60;
 
-export const isViewed = (book: ViewedBook, subject: string, file: string, fingerprint: string) =>
-  book.subjects[subject]?.[file] === fingerprint;
-
 /** Marks or clears a file; `fingerprint` null clears it. */
 export const setViewed = (
   book: ViewedBook,

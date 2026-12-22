@@ -1,5 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { SessionId } from "@polaris/protocol";
+import { dismissToast } from "@polaris/ui";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { PolarisApi } from "../../../../shared/api.ts";
@@ -97,11 +98,11 @@ describe("a row's right-click menu", () => {
     expect(sessionRow?.hasAttribute("data-state")).toBe(false);
   });
 
-  test("Open in GitHub opens the pull request's page; Copy link copies it", () => {
+  test("Open in GitHub opens the pull request's page; Copy link copies it", async () => {
     const request = mock(() => Promise.resolve({ ok: true as const, value: null }));
 
     standInBridge({
-      // SAFETY: the menu only sends `shell.openExternal`, which answers null.
+      // SAFETY: the menu only sends `shell.openExternal` and `clipboard.write`, which answer null.
       request: request as PolarisApi["request"],
       subscribe: () => () => undefined,
       onAppEvent: () => () => undefined,
@@ -113,6 +114,11 @@ describe("a row's right-click menu", () => {
     expect(items.map((e) => e.label)).toEqual(["Open in GitHub", "Copy link"]);
     items[0]?.onSelect();
     expect(request).toHaveBeenCalledWith("shell.openExternal", { url });
+    items[1]?.onSelect();
+    expect(request).toHaveBeenCalledWith("clipboard.write", { text: url });
+    // Its "Copied link" toast comes next, and would replay in the next test file's Toaster.
+    await Bun.sleep(0);
+    dismissToast();
   });
 
   test("its URL falls back to the pull request's host, Enterprise included", () => {

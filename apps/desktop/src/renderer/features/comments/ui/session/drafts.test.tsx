@@ -341,6 +341,7 @@ test("editing a refused reply takes its error away", async () => {
   fireEvent.keyDown(screen.getByLabelText("Reply"), { key: "Enter" });
   await answerNext(false);
   await settle();
+  expect(screen.getByText(/The Host is offline/)).not.toBeNull();
   fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Agreed, mostly" } });
 
   expect(screen.queryByText(/The Host is offline/)).toBeNull();

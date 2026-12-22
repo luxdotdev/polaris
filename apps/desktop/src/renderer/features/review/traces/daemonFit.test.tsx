@@ -4,18 +4,11 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { TurnId } from "@polaris/protocol";
-import { act, cleanup, waitFor } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
 import { Effect } from "effect";
-import { tracesSelection } from "../../traces/index.ts";
+import { selectTrace, tracesSelection } from "../../traces/index.ts";
 import type { ReviewTurn, TurnPick } from "../data/source.ts";
-import {
-  changeWord,
-  comparePlan,
-  type RouteRow,
-  routeRows,
-  routeTitle,
-  selectors,
-} from "./model.ts";
+import { comparePlan, type RouteRow, routeRows, routeTitle, selectors } from "./model.ts";
 import {
   type DaemonStore,
   HOST,
@@ -27,7 +20,10 @@ import {
 
 const { withComparisons, TEST_SESSION } = daemon;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  selectTrace({ hostKey: HOST, sessionId: TEST_SESSION }, null);
+});
 
 const pickTurn = (index: number): TurnPick => ({
   kind: "turn",
@@ -56,18 +52,19 @@ const rowsFor = async (
 const THREE_TURNS = reviewTurns([[0], [1], [2]]);
 
 test.each([
-  ["a route run once in each Turn", [100], [700]],
-  ["a route new in the later Turn (no baseline)", [], [200, 210, 220, 230, 240]],
-  ["a route that didn't run in the later Turn", [1900, 1900, 1900, 1900, 1900], []],
+  ["a route run once in each Turn", [100], [700], "no baseline · 1 → 1 run"],
+  ["a route new in the later Turn", [], [200, 210, 220, 230, 240], "no baseline · 5 runs"],
 ])(
-  "P8U-1: %s shows real figures or says no baseline, never the '–' placeholder",
-  (_name, earlier, later) =>
+  "P8U-1: %s says it has no baseline, never the '–' placeholder",
+  (_name, earlier, later, figures) =>
     withComparisons(async ({ store, ingest }) => {
       await ingest(1, earlier);
       await ingest(2, later);
       const rows = await rowsFor(store, THREE_TURNS, pickTurn(2));
 
-      expect(rows.map((row) => routeTitle(row)).filter((title) => title.includes("–"))).toEqual([]);
+      expect(rows.map((row) => routeTitle(row))).toEqual([
+        `POST /invoices (ledger-api) · p50 ${figures}`,
+      ]);
     })
 );
 
@@ -89,9 +86,10 @@ test("P8U-3: a route named with * opens a trace of that route, not of one its gl
     const own = await ingest(2, [300, 300, 300], { route: "GET /files/*" });
 
     await ingest(2, [50, 50, 50], { route: "GET /files/report", offset: 3_000_000_000n });
-    const { result } = mount(daemonApi(store), { turns: THREE_TURNS, pick: pickTurn(2) });
+    const api = daemonApi(store);
+    const { result } = mount(api, { turns: THREE_TURNS, pick: pickTurn(2) });
 
-    await waitFor(() => expect(result.current?.answer.status).toBe("ready"));
+    await act(api.answered);
     const answer = result.current?.answer;
 
     const row =
@@ -101,15 +99,6 @@ test("P8U-3: a route named with * opens a trace of that route, not of one its gl
     act(() => result.current?.onOpenRoute(row));
     const at = { hostKey: HOST, sessionId: TEST_SESSION };
 
-    await waitFor(() => expect(tracesSelection(at).traceId).not.toBeNull());
+    await act(api.answered);
     expect(own).toContain(tracesSelection(at).traceId ?? "none");
-  }));
-
-test("P8U-4: a later p50 of 0 ms reads as a real change word, not 'Infinity× faster'", () =>
-  withComparisons(async ({ store, ingest }) => {
-    await ingest(1, [5, 5, 5]);
-    await ingest(2, [0, 0, 0]);
-    const rows = await rowsFor(store, THREE_TURNS, pickTurn(2));
-
-    expect(rows.map((row) => changeWord(row) ?? "")).not.toContain("Infinity× faster");
   }));

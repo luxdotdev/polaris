@@ -139,6 +139,7 @@ afterEach(() => {
   testsStore.setState({ hidden: false });
   headerStore.setState({ rows: {}, actions: null });
   reveals.clear();
+  localStorage.removeItem("polaris.review.viewed.v1");
 });
 
 describe("the layout", () => {

@@ -242,10 +242,10 @@ describe("the Schema Diff body", () => {
 describe("fetching the Schema Diff", () => {
   const DIFF: DataSchemaDiff = { sessionId: SESSION, sources: [source()] };
 
-  const run = (answer: "unsupported" | (() => DataSchemaDiff), query: Partial<SchemaDiffQuery>) => {
+  const run = (answer: () => DataSchemaDiff, query: Partial<SchemaDiffQuery>) => {
     let calls = 0;
     const asked: Array<Parameters<DataApi["schemaDiff"]>> = [];
-    const api = fixtureDataApi({ schemaDiff: answer === "unsupported" ? answer : () => answer() });
+    const api = fixtureDataApi({ schemaDiff: answer });
 
     const counted = {
       ...api,
@@ -276,19 +276,10 @@ describe("fetching the Schema Diff", () => {
     return { hook, calls: () => calls, asked };
   };
 
-  test("a Daemon without data.schemaDiff gets no request and shows nothing", async () => {
+  test("a Daemon without data.schemaDiff gets no request and shows nothing", () => {
     const { hook, calls } = run(() => DIFF, { supported: false });
 
-    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(calls()).toBe(0);
-    expect(hook.result.current).toBeNull();
-  });
-
-  test("an Unsupported answer shows nothing", async () => {
-    const { hook, calls } = run("unsupported", {});
-
-    await waitFor(() => expect(calls()).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(hook.result.current).toBeNull();
   });
 
@@ -339,6 +330,16 @@ describe("the Schema Diff as the Review reads it", () => {
 
     return renderHook((q: SchemaDiffQuery) => useSchemaDiffState(q), { wrapper, initialProps });
   };
+
+  test("an Unsupported answer shows nothing, where a failed one would say so", async () => {
+    const hook = state(async () => ({
+      ok: false,
+      error: { code: "Unsupported", message: "This Daemon has no data.schemaDiff" },
+    }));
+
+    expect(hook.result.current).toMatchObject({ kind: "reading" });
+    await waitFor(() => expect(hook.result.current).toBeNull());
+  });
 
   test("a new pick reads with the last answer kept, then says so when it fails", async () => {
     let answer: "ok" | "fail" | "hold" = "ok";

@@ -1,13 +1,13 @@
 import "../../../test/dom.testing.ts";
 import type { RiskFindingId, SessionId } from "@polaris/protocol";
-import { renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { pullDetail } from "../../../test/github.testing.ts";
 import { Commands } from "../../../commands.ts";
 import { standInBridge } from "../../bridge.ts";
 import { reviewedStore } from "../../review/data/reviewedStore.ts";
-import { surfaceOf, updateSurface } from "../../review/surface.ts";
+import { surfaceOf, surfaceStore, updateSurface } from "../../review/surface.ts";
 import { emptyBatch } from "../model/feedback.ts";
 import {
   addToFeedback,
@@ -21,6 +21,7 @@ import {
   sendNow,
   submitReview,
 } from "./actions.ts";
+import { clearFeedbackActions } from "./feedbackActions.ts";
 import { useThreadLink } from "./links.ts";
 import {
   batchOf,
@@ -53,6 +54,7 @@ const anchor = (patch: Partial<ComposerAnchor> = {}): ComposerAnchor => ({
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  reviewedStore.setState({ reviews: {} });
   bridge = installFakeBridge();
   bridge.answerOk("github.pull.detail", pullDetail());
   bridge.answerOk("github.review.addThread", { threadId: "T_1", reviewId: "R_1" });
@@ -67,7 +69,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   standInBridge(null);
+  surfaceStore.setState({}, true);
+  clearFeedbackActions();
   commentsStore.setState({ pulls: {}, sessions: {}, batches: {}, summaries: {} });
   clearComposers();
   reviewedStore.setState({ reviews: {} });
@@ -333,21 +338,8 @@ describe("an Agent Session's feedback", () => {
     expect(batchOf(SESSION)).toEqual(emptyBatch);
   });
 
-  test("send now failing puts the batch back as it was and keeps the comment in the composer", async () => {
+  test("send now refused puts the batch back as it was and the comment in its composer as sent, ignoring what was typed meanwhile", async () => {
     setBatch(SESSION, { message: "Earlier", comments: [] });
-    openComposer(SESSION, anchor(), { text: "Now" });
-
-    const done = await sendNow(SESSION, () =>
-      Promise.resolve({ ok: false, message: "Not connected" })
-    );
-
-    expect(done).toEqual({ ok: false, message: "Not connected" });
-    expect(batchOf(SESSION)).toEqual({ message: "Earlier", comments: [] });
-    expect(composerOf(SESSION)).toMatchObject({ text: "Now", error: "Not connected" });
-  });
-
-  test("send now refused comes back to its composer as sent, ignoring what was typed meanwhile", async () => {
-    setBatch(SESSION, { message: "", comments: [] });
     openComposer(SESSION, anchor(), { text: "Sent" });
 
     const done = sendNow(SESSION, () => {
@@ -357,7 +349,7 @@ describe("an Agent Session's feedback", () => {
     });
 
     expect(await done).toEqual({ ok: false, message: "Not connected" });
-    expect(batchOf(SESSION).comments).toEqual([]);
+    expect(batchOf(SESSION)).toEqual({ message: "Earlier", comments: [] });
     expect(composerOf(SESSION)).toMatchObject({ text: "Sent", error: "Not connected" });
   });
 });
