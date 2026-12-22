@@ -127,6 +127,8 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
 
   const registered = new Map<string, string>();
   const jwts = new Set<string>();
+  /** Runs as the gateway is asked to forget a Host. */
+  const on = { unregister: () => {} };
   let next = 0;
 
   const signedIn = async (init?: RequestInit) =>
@@ -157,6 +159,7 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
     const hostId = decodeURIComponent(path.replace("/v1/hosts/", ""));
 
     if (init?.method === "DELETE") {
+      on.unregister();
       registered.delete(hostId);
 
       return new Response(null, { status: 204 });
@@ -191,7 +194,7 @@ const cloud = (server: FakeAccountServer, gateway: { issuer?: string | undefined
   };
 
   /** Every URL a request went to, to show a token never leaves for a host-chosen one. */
-  return { fetch, agents, registered, sent };
+  return { fetch, agents, registered, sent, on };
 };
 
 const setup = async (options: { gatewayIssuer?: string; refusesEnable?: boolean } = {}) => {
@@ -285,11 +288,15 @@ describe("cutting remote agents off", () => {
     const { host, services, account, run, gateway, choice } = await setup();
     await run(enable(host.route, gateway, { accountId: account.id, ...choice }));
 
+    const configAtUnregister: Array<RemoteAgentRouteConfig | null> = [];
+    services.on.unregister = () => void configAtUnregister.push(host.config());
+
     const result = await run(disable(host.route, gateway));
 
     expect(result.ok && result.value.state).toBe("off");
     expect(result.ok && result.value.agents).toEqual([]);
     expect(services.registered.size).toBe(0);
+    expect(configAtUnregister).toEqual([null]);
   });
 
   test("off never sends a token to a gateway URL the host stored itself", async () => {

@@ -59,7 +59,10 @@ export class PredictionOutcomes {
   private tail: Promise<void>;
   private closed = false;
 
-  constructor(private readonly path: string) {
+  constructor(
+    private readonly path: string,
+    private readonly maxBytes = OUTCOME_LOG_MAX_BYTES
+  ) {
     this.tail = this.load();
     void this.tail.catch(() => console.warn("polaris: prediction history unavailable"));
   }
@@ -94,7 +97,7 @@ export class PredictionOutcomes {
   private trim() {
     let trimmed = false;
 
-    while (this.bytes >= OUTCOME_LOG_MAX_BYTES) {
+    while (this.bytes >= this.maxBytes) {
       const count = Math.ceil(this.lines.length / 2);
       const removed = this.lines.splice(0, count);
       this.records.splice(0, count);

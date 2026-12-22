@@ -9,7 +9,7 @@ import {
   outcomeModelId,
   type PredictionLogRecord,
 } from "../../shared/predictionOutcomes.ts";
-import { PredictionOutcomes, predictionMetrics } from "./outcomes.ts";
+import { OUTCOME_LOG_MAX_BYTES, PredictionOutcomes, predictionMetrics } from "./outcomes.ts";
 
 const outcome = (patch: Partial<PredictionOutcome> = {}): PredictionOutcome => ({
   time: 1000,
@@ -87,22 +87,24 @@ test("Metrics use only the last 200 shown for acceptance and exclude never-shown
   });
 });
 
-test("A full 5 MB log drops exactly its oldest half and appends survive restart", async () => {
+test("A full log (5 MB) drops exactly its oldest half and appends survive restart", async () => {
   const dir = await mkdtemp(join(tmpdir(), "polaris-outcomes-cap-"));
   const path = join(dir, "outcomes.jsonl");
 
   try {
     const line = `${JSON.stringify(outcome())}\n`;
-    const count = Math.floor(4_999_999 / Buffer.byteLength(line));
+    const cap = 20_000;
+    const count = Math.floor((cap - 1) / Buffer.byteLength(line));
     await writeFile(path, line.repeat(count));
-    const store = new PredictionOutcomes(path);
+    expect(OUTCOME_LOG_MAX_BYTES).toBe(5_000_000);
+    const store = new PredictionOutcomes(path, cap);
     store.record(outcome({ kind: "delete", time: 10000 }));
     await store.close();
     const rows = (await readFile(path, "utf8")).trim().split("\n");
     expect(rows.length).toBe(Math.floor((count + 1) / 2));
     expect(JSON.parse(rows.at(-1)!)).toMatchObject({ kind: "delete" });
-    expect((await stat(path)).size).toBeLessThan(5_000_000);
-    const reopened = new PredictionOutcomes(path);
+    expect((await stat(path)).size).toBeLessThan(cap);
+    const reopened = new PredictionOutcomes(path, cap);
     expect(await reopened.metrics()).toMatchObject({
       shown: rows.length,
       countsByKind: { delete: 1, replace: rows.length - 1 },
