@@ -29,7 +29,7 @@ test.skipIf(process.platform === "win32")(
       console.log(JSON.stringify({supported: local.supported, empty: Option.isNone(Effect.runSync(local.current)), error: result}));
     `;
 
-      const child = Bun.spawn(["bun", "--eval", code], {
+      const child = Bun.spawn([process.execPath, "--eval", code], {
         env: {
           ...process.env,
           HOME: home,

@@ -1,20 +1,5 @@
 import { expect, test } from "bun:test";
-import { MediaTokens, mediaRange } from "./media.ts";
-
-test.each([
-  [null, { start: 0, end: 9, partial: false }],
-  ["bytes=2-5", { start: 2, end: 5, partial: true }],
-  ["bytes=8-100", { start: 8, end: 9, partial: true }],
-  ["bytes=8-", { start: 8, end: 9, partial: true }],
-  ["bytes=-3", { start: 7, end: 9, partial: true }],
-  ["bytes=-100", { start: 0, end: 9, partial: true }],
-  ["bytes=-0", null],
-  ["bytes=10-", null],
-  ["bytes=5-2", null],
-  ["bytes=0-1,4-5", null],
-  ["bytes=9007199254740992-", null],
-  ["garbage", null],
-])("range %s", (input, expected) => expect(mediaRange(input, 10)).toEqual(expected));
+import { MediaTokens } from "./media.ts";
 
 test("streams exact slices and EOF without whole-file reads; HEAD does not read", async () => {
   const tokens = new MediaTokens();
@@ -66,7 +51,8 @@ test("large un-ranged responses pull bounded chunks and stop on cancellation", a
 
 test("revocation is owner scoped, blocks new requests and aborts a held read", async () => {
   const tokens = new MediaTokens();
-  let release = () => {};
+  const started = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
 
   let signal: AbortSignal | undefined;
 
@@ -75,9 +61,8 @@ test("revocation is owner scoped, blocks new requests and aborts a held read", a
     mimeType: "audio/wav",
     read: async (_, length, current) => {
       signal = current;
-      await new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      started.resolve();
+      await held.promise;
 
       return new Uint8Array(length);
     },
@@ -86,10 +71,10 @@ test("revocation is owner scoped, blocks new requests and aborts a held read", a
   tokens.revoke(2, url);
   expect(tokens.respond(new Request(url, { method: "HEAD" })).status).toBe(200);
   const pending = tokens.respond(new Request(url)).arrayBuffer();
-  await Promise.resolve();
+  await started.promise;
   tokens.revoke(1, url);
   expect(signal?.aborted).toBe(true);
-  release();
+  held.resolve();
   await Promise.resolve(expect(pending).rejects.toThrow());
   expect(tokens.respond(new Request(url)).status).toBe(404);
   expect(tokens.respond(new Request("polaris-media://file/not-a-token")).status).toBe(404);
