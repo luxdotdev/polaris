@@ -1,15 +1,25 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { test, expect } from "bun:test";
-import { configureEditor, discardBuffer } from "../runtime/buffers.ts";
-import { memoryKeyValue, readDraft, writeDraft } from "../model/drafts.ts";
+import "../../../test/dom.testing.ts";
+import { afterEach, expect, test } from "bun:test";
+import {
+  bufferOf,
+  configureEditor,
+  discardBuffer,
+  ensureBuffer,
+  resetBuffers,
+  whenLoaded,
+} from "../runtime/buffers.ts";
+import { editorStore } from "../runtime/store.ts";
+import { fileKey, memoryKeyValue, readDraft, writeDraft } from "../model/drafts.ts";
 import { RefactorCoordinator } from "./coordinator.ts";
 import { memoryGroups } from "./storage.ts";
 import { readRefactorState } from "./drafts.ts";
 import { fixture } from "./testing.ts";
 import type { GroupStore } from "./group.ts";
+
+afterEach(() => {
+  resetBuffers();
+  configureEditor(null);
+});
 
 const deferred = () => {
   let finish = () => {};
@@ -135,45 +145,93 @@ test("actual unchanged closed discard drops projection only after storage wait",
   expect(await f.groups.get(f.group.id)).toBeNull();
 });
 
-test("actual open discard surfaces write refusal and retains live newer text", () => {
-  const home = mkdtempSync(join(tmpdir(), "m31-r1-discard-test-"));
+test("actual open discard surfaces write refusal and retains live newer text", async () => {
+  const f = fixture();
+  const underlying = memoryGroups();
+  const coordinator = new RefactorCoordinator(underlying, f.port, "utf-16");
 
-  const allowed = new Set([
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "TERM",
-  ]);
+  const group = await coordinator.accept(
+    await coordinator.preview(f.proposal),
+    "group",
+    "operation",
+    "host"
+  );
 
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.has(key)));
+  const entered = deferred();
+  const gate = deferred();
+  const kv = memoryKeyValue();
+  let lists = 0;
+  let refuse = false;
 
-  try {
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        "--preload",
-        fileURLToPath(new URL("../../../../../../../packages/ui/test/setup.ts", import.meta.url)),
-        fileURLToPath(new URL("./discard.testing.ts", import.meta.url)),
-      ],
-      {
-        env: {
-          ...env,
-          POLARIS_HOME: home,
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_CONFIG_NOSYSTEM: "1",
-        },
-      }
-    );
+  configureEditor({
+    groups: {
+      ...underlying,
+      list: async () => {
+        lists++;
 
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr.toString()).toBe("");
-    expect(result.stdout.toString()).toContain("safe error surfaced");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+        // The load and the captured projection read come before the intervention's own wait.
+        if (lists === 3) {
+          entered.finish();
+          await gate.promise;
+        }
+
+        return underlying.list();
+      },
+    },
+    kv: {
+      ...kv,
+      get length() {
+        return kv.length;
+      },
+      setItem: (key, value) => {
+        if (refuse) throw new Error("Injected write refusal");
+        kv.setItem(key, value);
+      },
+    },
+    files: {
+      read: () =>
+        Promise.resolve({ kind: "text", text: "base", version: group.originals[0]!.diskVersion! }),
+      write: () => Promise.reject(new Error("No implicit save")),
+      watch: () => () => {},
+    },
+    prefs: () => ({ vim: false, autosave: false }),
+    canWrite: () => true,
+    hostLabel: () => "Fake Host",
+    hostHome: () => null,
+  });
+
+  ensureBuffer({
+    file: { hostKey: "host", workspaceId: "workspace", path: "/checkout/a" },
+    root: "/checkout",
+    line: null,
+    column: null,
+    onEdit: () => {},
+    onDirectory: () => {},
+  });
+  const key = fileKey("host", "/checkout/a");
+  await whenLoaded(key);
+  const buffer = bufferOf(key);
+
+  if (buffer?.view == null) throw new Error("The file has no editor");
+  const pending = discardBuffer("host", "/checkout/a");
+  await entered.promise;
+  buffer.view.dispatch({
+    changes: { from: 0, to: buffer.view.state.doc.length, insert: "newer live work" },
+  });
+  refuse = true;
+  gate.finish();
+
+  const refused = await pending.then(
+    () => "",
+    (cause: unknown) => String(cause)
+  );
+
+  refuse = false;
+
+  expect(refused).toContain("Cannot preserve the draft");
+  expect(bufferOf(key)).toBe(buffer);
+  expect(buffer.view.state.sliceDoc()).toBe("newer live work");
+  expect(editorStore.getState().buffers[key]?.unkept).toBe(true);
+  // The refactor's undo is gone, so its group expired; the live text stays in the view.
+  expect(await underlying.get(group.id)).toBeNull();
 });
