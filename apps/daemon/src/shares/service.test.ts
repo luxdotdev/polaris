@@ -429,26 +429,38 @@ const unvouched: ReadonlyArray<readonly [string, FakeDevice]> = [
   ["that the issuer lists for another person", { ...device(), personId: "p2" }],
 ];
 
-test.each(unvouched)("a device %s is neither listed nor admitted", async (_, listed) => {
-  const server = await issuer(frozenClock().now);
-  const honest = device();
+test.each(unvouched)(
+  "a device %s is neither listed nor admitted",
+  async (_, listed) => {
+    const server = await issuer(frozenClock().now);
+    const honest = device();
 
-  await onHost(
-    tempDir("pl-shares-"),
-    server,
-    Effect.gen(function* () {
-      const shares = yield* Shares;
-      yield* shares.create(invite(server), OWNER);
-      // The honest device after it proves the whole list was read.
-      server.list(INVITE, [listed, honest]);
-      yield* peersReach(1, "the list to be read");
+    const honestPeer = {
+      issuer: server.issuer,
+      personId: PERSON,
+      noiseKey: honest.noiseKey,
+      relayAddress: Schema.decodeSync(RelayAddress)(honest.relayAddress),
+    };
 
-      expect(yield* admits(honest)).toBe(true);
-      expect(yield* admits(listed)).toBe(false);
-      expect(shares.guests.peers()).toHaveLength(1);
-    })
-  );
-});
+    await onHost(
+      tempDir("pl-shares-"),
+      server,
+      Effect.gen(function* () {
+        const shares = yield* Shares;
+        const share = yield* shares.create(invite(server), OWNER);
+
+        // The honest device in the same listing proves the whole response was applied.
+        server.list(INVITE, [listed, honest]);
+        yield* waitForListing(share.id, honestPeer);
+
+        expect(yield* admits(honest)).toBe(true);
+        expect(yield* admits(listed)).toBe(false);
+        expect(shares.guests.peers()).toEqual([honestPeer.relayAddress]);
+      })
+    );
+  },
+  15_000
+);
 
 test("revoking ends the person's session and stops admitting the device at once, and ends the poll and the capability", async () => {
   const server = await issuer();
