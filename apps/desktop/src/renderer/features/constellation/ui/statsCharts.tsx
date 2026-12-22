@@ -12,6 +12,8 @@ import type {
   TimeSegment,
   WorkerTime,
 } from "../model/statsPanel.ts";
+import { LANE_MAX, laneWidth } from "../model/lane.ts";
+import { IdLane, laneStyle } from "./lane.tsx";
 import { CellBar, CellColumns, type Density, TickRuler, TRACK } from "./statsPixels.tsx";
 
 /** The wells' inner width at the popover's 400px. */
@@ -226,9 +228,18 @@ const Costliest = ({ panel }: { readonly panel: StatsPanel }) => {
 
   if (panel.tasks.length === 0) return null;
 
+  const lane = laneWidth(
+    panel.tasks.map((t) => t.taskId),
+    LANE_MAX.stats
+  );
+
   return (
     <Part title="Costliest tasks" aside={panel.measure === "cost" ? "by cost" : "by tokens"}>
-      <div className="flex flex-col gap-1.5" onPointerLeave={() => setHover(null)}>
+      <div
+        className="flex flex-col gap-1.5"
+        style={laneStyle(lane)}
+        onPointerLeave={() => setHover(null)}
+      >
         {panel.tasks.map((t) => (
           <div
             key={t.taskId}
@@ -236,7 +247,11 @@ const Costliest = ({ panel }: { readonly panel: StatsPanel }) => {
             onPointerEnter={() => setHover(t.taskId)}
             data-testid="stats-task"
           >
-            <Mono className="w-7 shrink-0">{t.taskId}</Mono>
+            <IdLane
+              id={t.taskId}
+              max={LANE_MAX.stats}
+              className="text-text-subtle text-[11px] leading-4"
+            />
             <span
               className={cn(
                 "min-w-0 flex-1 truncate transition-colors duration-[120ms]",
