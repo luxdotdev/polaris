@@ -7,7 +7,7 @@ import {
   SessionId,
   namedPlanEvidence,
 } from "@polaris/protocol";
-import { Effect, Layer, Result, Stream, Struct } from "effect";
+import { Deferred, Effect, Layer, Result, Stream, Struct } from "effect";
 import { claudeUsageSnapshot, emptyClaudeLimitContext } from "../../harness/limits/claude.ts";
 import { PlanLimitReporter } from "../../harness/limits/PlanLimitReporter.ts";
 import { PlanLimitSink } from "../../services.ts";
@@ -16,7 +16,7 @@ import { readQuota, UsageIndex } from "../../usage/service.ts";
 import { UsageSessions } from "../../usage/sessions.ts";
 import { codexBarSnapshots } from "../../usage/sources/decode.ts";
 import { fixtureHost } from "../../usage/testing.ts";
-import { session, wait } from "../delivery/testing.ts";
+import { session } from "../delivery/testing.ts";
 import { maxFiveHour, NOW, preflight, reachedUltraWeekly, ultraWeekly } from "./quota.testing.ts";
 import { allowsSeat, decideSeatQuota } from "./seatQuota.ts";
 
@@ -199,6 +199,29 @@ test("a repeated Ultra measurement still advances the independent named plan pas
   const host = fixtureHost();
 
   try {
+    const maxPersisted = Deferred.makeUnsafe<void>();
+    const markerPersisted = Deferred.makeUnsafe<void>();
+
+    const observed = Layer.effect(
+      PlanLimitSink,
+      Effect.map(PlanLimitSink, (sink) => ({
+        ...sink,
+        reportSnapshot: (limits, noFiveHour, evidence) =>
+          sink
+            .reportSnapshot(limits, noFiveHour, evidence)
+            .pipe(
+              Effect.andThen(
+                limits.some(({ scope }) => scope === "Opus")
+                  ? Deferred.succeed(maxPersisted, undefined)
+                  : limits.some(({ provider }) => provider === "codex")
+                    ? Deferred.succeed(markerPersisted, undefined)
+                    : Effect.void
+              ),
+              Effect.asVoid
+            ),
+      }))
+    );
+
     await Effect.runPromise(
       Effect.gen(function* () {
         const reporter = yield* PlanLimitReporter;
@@ -209,9 +232,7 @@ test("a repeated Ultra measurement still advances the independent named plan pas
         report(decoded("ultra", at("00"), false));
         report(decoded("max", at("10"), true));
         const snapshot = yield* Effect.map(UsageIndex, readQuota);
-        yield* wait(() =>
-          Effect.map(snapshot, ({ limits }) => limits.some(({ scope }) => scope === "Opus"))
-        );
+        yield* Deferred.await(maxPersisted);
         const max = yield* snapshot;
         expect(
           Result.isFailure(
@@ -223,10 +244,12 @@ test("a repeated Ultra measurement still advances the independent named plan pas
         reporter.report([
           PlanLimit.make({ ...ultraWeekly, provider: "codex", harness: "codex", plan: null }),
         ]);
-        yield* wait(() =>
-          Effect.map(snapshot, ({ limits }) => limits.some(({ provider }) => provider === "codex"))
-        );
-      }).pipe(Effect.provide(PlanLimitReporter.layer.pipe(Layer.provideMerge(usageAt(host)))))
+        yield* Deferred.await(markerPersisted);
+      }).pipe(
+        Effect.provide(
+          PlanLimitReporter.layer.pipe(Layer.provide(observed), Layer.provideMerge(usageAt(host)))
+        )
+      )
     );
     const after = await Effect.runPromise(read.pipe(Effect.provide(usageAt(host))));
     expect(
