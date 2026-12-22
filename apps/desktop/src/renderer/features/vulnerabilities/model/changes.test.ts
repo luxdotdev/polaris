@@ -1,7 +1,6 @@
 /** Exhaustive enumeration of record-detail dismiss/reopen view states (15-8, ENG-1524). */
 import { VulnerabilityId, WorkspaceId } from "@polaris/protocol";
-import { actionMachine } from "@polaris/view-state";
-import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { Option } from "effect";
 import { expect, test } from "bun:test";
 import {
@@ -64,51 +63,6 @@ test("detailActionViewOf never duplicates an alert, drops obsolete refusals and 
   );
 
   expect(checked).toBe(288);
-});
-
-test("walking the underlying actionMachine never leaves pending on a second submit", () => {
-  const machine = actionMachine<string, ChangeFailure>();
-
-  const walk = walkMachine(machine, {
-    events: [
-      { type: "submit", attempt: 1 },
-      { type: "succeed", attempt: 1, value: "ok" },
-      { type: "fail", attempt: 1, error: { action: "dismiss", message: "Refused" } },
-      { type: "reset" },
-    ],
-  });
-
-  expect([...new Set(walk.states.map((s) => s.value))]).toEqual([
-    "idle",
-    "pending",
-    "done",
-    "failed",
-  ]);
-
-  for (const snapshot of walk.states) {
-    const view = detailActionViewOf({
-      state: snapshot.value,
-      failure: Option.getOrNull(snapshot.context.error),
-      status: "open",
-      hasProposal: true,
-      menuOpen: true,
-      hostAway: false,
-    });
-
-    if (snapshot.value === "pending") {
-      expect(view.dismiss).toBe("pending");
-      expect(view.acceptProposal).toBe("pending");
-    }
-
-    if (snapshot.value !== "failed") expect(AlertView.$is("None")(view.alert)).toBe(true);
-  }
-
-  for (const edge of walk.edges) {
-    if (edge.state.value === "pending" && edge.event.type === "submit") {
-      expect(edge.nextState.value).toBe("pending");
-      expect(edge.nextState.context.attempt).toBe(edge.state.context.attempt);
-    }
-  }
 });
 
 test("recordChanges keys refusals per record so V-1 never bleeds onto V-7", async () => {

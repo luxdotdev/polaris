@@ -253,8 +253,15 @@ test("'Sweep what’s unchecked' opens a fresh start for those parts, not the la
   fireEvent.click(await screen.findByTestId("vulnerabilities-sweep-unchecked"));
   await screen.findByTestId("start-sweep");
 
-  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "What to sweep" }).value).not.toBe(
-    ""
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "What to sweep" }).value).toBe(
+    [
+      "workers/thumbnails/",
+      "api/admin/import.ts",
+      "api/billing/webhook.ts",
+      "api/billing/portal.ts",
+      "auth/oauth/callback.ts",
+      "auth/magic-link.ts",
+    ].join(", ")
   );
   expect(status()).toBeNull();
   expect(primary().textContent).toBe("Start a sweep");
