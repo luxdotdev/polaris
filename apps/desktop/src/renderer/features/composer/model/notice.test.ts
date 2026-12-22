@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import type { InstallFlowView } from "../../../../shared/api.ts";
 import { daemonNotice } from "./notice.ts";
 
@@ -11,7 +11,15 @@ const flow = (patch: Partial<InstallFlowView>): InstallFlowView => ({
   ...patch,
 });
 
-const openHosts = () => undefined;
+let opened = 0;
+
+const openHosts = () => {
+  opened += 1;
+};
+
+beforeEach(() => {
+  opened = 0;
+});
 
 describe("the / menu on a Host whose daemon can't list commands", () => {
   test("says so in words, with one action that opens Settings → Hosts", () => {
@@ -19,6 +27,8 @@ describe("the / menu on a Host whose daemon can't list commands", () => {
 
     expect(notice.message).toBe("Skills need a newer daemon on This Mac");
     expect(notice.action?.label).toBe("Upgrade daemon");
+    notice.action?.run();
+    expect(opened).toBe(1);
   });
 
   test("follows the upgrade: running, failed, done", () => {
@@ -26,19 +36,22 @@ describe("the / menu on a Host whose daemon can't list commands", () => {
       message: "Upgrading the daemon on pi…",
       action: null,
     });
-    expect(
-      daemonNotice(
-        "pi",
-        flow({
-          step: "blocked",
-          problem: { kind: "ssh", message: "Permission denied", command: null },
-        }),
-        openHosts
-      )
-    ).toMatchObject({
+
+    const failed = daemonNotice(
+      "pi",
+      flow({
+        step: "blocked",
+        problem: { kind: "ssh", message: "Permission denied", command: null },
+      }),
+      openHosts
+    );
+
+    expect(failed).toMatchObject({
       message: "Couldn't upgrade the daemon on pi: Permission denied",
       action: { label: "See why" },
     });
+    failed.action?.run();
+    expect(opened).toBe(1);
     expect(
       daemonNotice(
         "pi",

@@ -1,7 +1,7 @@
 import "../../../test/dom.testing.ts";
 import { ConstellationQuestion, OpenQuestion } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
@@ -97,11 +97,10 @@ test("Escape closes the inbox and returns focus to the badge", async () => {
 
   expect(page().getByTestId("needs-you-inbox").contains(document.activeElement)).toBe(true);
   press("Escape");
-  // The focus scope hands focus back on the next task.
-  await act(() => Bun.sleep(1));
+  // The focus scope hands focus back in a task of its own.
+  await waitFor(() => expect(document.activeElement === trigger).toBe(true), { timeout: 10_000 });
 
   expect(page().queryByTestId("needs-you-inbox")).toBeNull();
-  expect(document.activeElement).toBe(trigger);
 });
 
 test("07-5: the badge counts exactly the rows the popover it opens lists", () => {
