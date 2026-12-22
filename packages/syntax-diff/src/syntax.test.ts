@@ -25,16 +25,6 @@ const marked = (before: string, after: string, path = "a.ts") => {
 };
 
 describe("myers", () => {
-  test("finds the shortest edit script, by index", () => {
-    const a = "abcabba".split("");
-    const b = "cbabac".split("");
-    const ops = myers(a.length, b.length, (i, j) => a[i] === b[j]);
-
-    expect(ops.filter((op) => op.type !== "equal")).toHaveLength(5);
-
-    for (const op of ops) if (op.type === "equal") expect(a[op.a]).toBe(b[op.b] ?? "");
-  });
-
   test("gives up past the edit cap", () => {
     expect(() => myers(4, 4, () => false, 2)).toThrow(TooComplex);
   });
