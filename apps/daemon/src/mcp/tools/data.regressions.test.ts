@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { expect, test } from "bun:test";
 import { DataError, DataSource, DataValueTags, QueryResult, RequestId } from "@polaris/protocol";
 import { Effect, Redacted } from "effect";
+import { TestClock } from "effect/testing";
 import { DataApprovalRequired } from "../../data/approvalRequired.ts";
 import { knownFromConnection } from "../../data/knownCredentials.ts";
 import { callClaudeTool } from "../../harness/claude/constellation.ts";
@@ -269,39 +270,49 @@ test("RM F7: abort interrupts the approval wait and never reruns the Query", asy
 
 for (const operation of ["query", "execute"] as const)
   test(`RM F8: a late ${operation} approval returns success without executing again`, async () => {
-    let calls = 0;
+    const attempts: (RequestId | undefined)[] = [];
 
-    const run = Effect.suspend(() => {
-      calls++;
+    const run = (approvalId?: RequestId) =>
+      Effect.suspend(() => {
+        attempts.push(approvalId);
 
-      return Effect.fail(required);
-    });
+        return approvalId === required.approvalId ? Effect.succeed(result) : Effect.fail(required);
+      });
 
     const data = {
       sources: () => Effect.succeed({ checkout: "/tmp", sources: [] }),
       credentials: () => Effect.succeed([]),
-      describe: () => Effect.succeed(result),
-      query: () => Effect.succeed(result),
-      execute: () => Effect.fail(required),
+      describe: () => run(),
+      query: () => run(),
+      execute: () => run(),
       awaitApproval: () => Effect.succeed({ status: "approved" as const }),
     };
 
-    const response = await Effect.runPromise(
-      withDataApproval(
-        run,
-        { ...data, describe: () => Effect.fail(required) },
-        () => ({ content: [] }),
-        sourceSession(),
-        Date.now() - 26000,
-        [],
-        operation
-      )
+    const call = withDataApproval(
+      run,
+      data,
+      (query) => ({ content: [], structuredContent: { queryId: query.queryId } }),
+      sourceSession(),
+      0,
+      [],
+      operation
     );
 
-    expect(response.isError).not.toBe(true);
-    expect(response.structuredContent?.approved).toBe(true);
-    expect(response.content[0]!.text).toContain(`call ${operation} again`);
-    expect(calls).toBe(1);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(25_000);
+        const onTime = yield* call;
+        expect(onTime.structuredContent).toEqual({ queryId: result.queryId });
+        expect(attempts).toEqual([undefined, required.approvalId]);
+
+        yield* TestClock.adjust(1);
+        const late = yield* call;
+        expect(late.isError).not.toBe(true);
+        expect(late.structuredContent).toEqual({ approved: true });
+        expect(late.content[0]!.text).toContain(`call ${operation} again`);
+        expect(attempts).toEqual([undefined, required.approvalId, undefined]);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
   });
 
 import { plainBinding } from "./data.testing.ts";
@@ -316,8 +327,9 @@ test("unprobed sources omit reachable without reporting down", async () => {
   })("data_sources").call({});
 
   expect(response.structuredContent?.sources).toEqual([
-    expect.not.objectContaining({ reachable: false }),
+    expect.objectContaining({ name: "app", foundIn: sourceFields.foundIn }),
   ]);
+  expect(response.structuredContent?.sources).not.toHaveProperty("0.reachable");
   expect(JSON.stringify(response)).not.toContain("down");
 });
 
