@@ -40,6 +40,16 @@ const unreachable: ReadonlyArray<[string, (network: Network) => void]> = [
 const refreshes = (h: ReturnType<typeof harness>) =>
   h.fake.requests.filter((r) => r.name === "/login/oauth/access_token").length;
 
+/** Marks the only account signed out, as a refresh that never reached GitHub did before ENG-372. */
+const signOutOnDisk = (dir: string) => {
+  const path = join(dir, "accounts.json");
+  const signedIn = readFileSync(path, "utf8");
+  const signedOut = signedIn.replace(/"signedOut":\s*false/, '"signedOut": true');
+
+  if (signedOut === signedIn) throw new Error("no signed-in account in accounts.json");
+  writeFileSync(path, signedOut);
+};
+
 describe("a refresh that can't reach GitHub", () => {
   test.each(unreachable)(
     "%s leaves the account signed in, and the next call once GitHub answers refreshes",
@@ -79,14 +89,9 @@ describe("a signed-out account whose refresh token still works", () => {
 
     await first.run(signIn(first, "mona"));
 
-    // An account signed out by a refresh that never reached GitHub, as before ENG-372.
-    const path = join(first.dir, "accounts.json");
+    signOutOnDisk(first.dir);
 
-    writeFileSync(
-      path,
-      readFileSync(path, "utf8").replace('"signedOut": false', '"signedOut": true')
-    );
-
+    const before = refreshes(first);
     const second = open({ dir: first.dir, sharedFake: first.fake });
 
     const view = await second.run(
@@ -94,6 +99,7 @@ describe("a signed-out account whose refresh token still works", () => {
     );
 
     expect(view.accounts.map((a) => a.login)).toEqual(["mona"]);
+    expect(refreshes(first) - before).toBe(1);
   });
 
   test("one GitHub refuses is signed out with its tokens dropped, and not tried again", async () => {
@@ -110,7 +116,10 @@ describe("a signed-out account whose refresh token still works", () => {
 
         const before = refreshes(h);
 
+        yield* h.quiet;
         yield* h.advance(DAY_MS);
+        // The day's polls have run once the loop waits for its next one.
+        yield* h.quiet;
 
         return refreshes(h) - before;
       })
@@ -125,12 +134,7 @@ describe("a signed-out account whose refresh token still works", () => {
 
     await first.run(signIn(first, "mona"));
 
-    const path = join(first.dir, "accounts.json");
-
-    writeFileSync(
-      path,
-      readFileSync(path, "utf8").replace('"signedOut": false', '"signedOut": true')
-    );
+    signOutOnDisk(first.dir);
 
     const second = open({ dir: first.dir, sharedFake: first.fake });
     const before = refreshes(first);
@@ -142,18 +146,21 @@ describe("a signed-out account whose refresh token still works", () => {
       Effect.gen(function* () {
         const gh = yield* GitHub;
 
-        while (second.network.held === 0) yield* Effect.promise(() => Bun.sleep(1));
+        yield* second.requestsHeld(1);
+        const removal = yield* Effect.forkChild(gh.removeAccount(1001), { startImmediately: true });
 
-        const removal = yield* Effect.forkChild(gh.removeAccount(1001));
-
-        yield* Effect.promise(() => Bun.sleep(20));
+        // A removal that didn't wait for the refresh ends here; one that does waits for `release`.
+        yield* Effect.raceFirst(
+          Fiber.await(removal),
+          Effect.promise(() => Bun.sleep(50))
+        );
         second.network.hold = null;
         release();
         yield* Fiber.join(removal);
 
-        // Lets an unlocked refresh finish its write before the scope closes.
-        while (refreshes(first) === before) yield* Effect.promise(() => Bun.sleep(1));
-        yield* Effect.promise(() => Bun.sleep(50));
+        // The poll that held the refresh is over, and with it any write of the new tokens.
+        yield* second.quiet;
+        expect(refreshes(first) - before).toBe(1);
       })
     );
 

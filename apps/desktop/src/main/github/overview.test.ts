@@ -2,13 +2,37 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Effect, Exit } from "effect";
 import type { PullRef } from "../../shared/github.ts";
 import { GitHub } from "./index.ts";
-import { harness, signIn, until } from "./github.testing.ts";
+import { harness, signIn, signInQuietly, until } from "./github.testing.ts";
+
+const GHE_PULL_ID = "PR_ghe_platform12";
+
+const GHE_AT = "2026-09-30T12:00:00Z";
 
 const all: Array<ReturnType<typeof harness>> = [];
 
 const open = () => {
   const h = harness();
   h.fake.seedOverview();
+  h.ghe.world.issueComments.set(GHE_PULL_ID, [
+    {
+      id: "IC_ghe",
+      author: "jdoe",
+      body: "Ready for a look.",
+      createdAt: GHE_AT,
+      updatedAt: GHE_AT,
+    },
+  ]);
+  h.ghe.world.checkRuns.set(GHE_PULL_ID, [
+    {
+      name: "unit",
+      workflow: "CI",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: GHE_AT,
+      completedAt: GHE_AT,
+      url: "https://ghe.acme.test/check/1",
+    },
+  ]);
   all.push(h);
 
   return h;
@@ -28,7 +52,7 @@ describe("Overview data and actions", () => {
 
     await h.run(
       Effect.gen(function* () {
-        yield* signIn(h, "mona");
+        yield* signInQuietly(h, "mona");
         const gh = yield* GitHub;
         const detail = yield* gh.detail(pull);
         expect(detail.botSummary).toMatchObject({
@@ -90,13 +114,13 @@ describe("Overview data and actions", () => {
 
     await h.run(
       Effect.gen(function* () {
-        yield* signIn(h, "mona");
+        yield* signInQuietly(h, "mona");
         const gh = yield* GitHub;
         const detail = yield* gh.detail(pull);
         expect(detail.commitList).toHaveLength(205);
         expect(new Set(detail.commitList?.map((c) => c.oid)).size).toBe(205);
         expect(detail.timeline?.filter((item) => item.kind === "comment")).toHaveLength(105);
-        expect(h.fake.requests.filter((r) => r.name === "PullOverview").length % 3).toBe(0);
+        expect(h.fake.requests.filter((r) => r.name === "PullOverview").length).toBe(3);
       })
     );
   });
@@ -217,7 +241,8 @@ describe("Overview data and actions", () => {
 
         expect(detail.host).toBe("ghe.acme.test");
         expect(detail.commitList).toHaveLength(1);
-        expect(detail.timeline).toBeArray();
+        expect(detail.timeline?.map((item) => item.id)).toContain("IC_ghe");
+        expect(detail.checkRuns?.map((run) => run.name)).toEqual(["unit"]);
         expect(h.ghe.requests.some((r) => r.name === "PullOverview")).toBe(true);
       })
     );

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Effect, Exit, Fiber, Predicate } from "effect";
 import type { PullRef } from "../../shared/github.ts";
-import { harness, signIn, until } from "./github.testing.ts";
+import { harness, signIn, signInQuietly, until } from "./github.testing.ts";
 import { GitHub, type NewThread } from "./index.ts";
 import { threadInput, threadProblem } from "./reviews.ts";
 
@@ -278,7 +278,12 @@ describe("the pending review", () => {
             gh.resolveThread({ pull: PR42, threadId: "PRRT_kwDOacme01", resolved: false })
           );
 
-          yield* Effect.yieldNow;
+          const waited = yield* Effect.raceFirst(
+            h.asleep((ms) => ms !== 60_000),
+            Effect.as(Fiber.join(second), 0)
+          );
+
+          expect(waited).toBe(1000);
           expect(h.fake.world.threads[0]?.isResolved).toBe(true);
           yield* h.advance(1000);
           yield* Fiber.join(second);
@@ -458,15 +463,16 @@ describe("Review Checkouts", () => {
   test("one nodes query reports open, merged and closed", async () => {
     const h = open();
 
-    await asMona(
-      h,
+    await h.run(
       GitHub.use((gh) =>
         Effect.gen(function* () {
+          yield* signInQuietly(h, "mona");
           yield* gh.watchCheckouts([
             { key: "local:pr-42", pull: PR42, pullId: ID42 },
             { key: "local:pr-44", pull: { ...PR42, number: 44 }, pullId: "PR_kwDOacme44" },
           ]);
           yield* until(gh.checkouts, (s) => s.length === 2 && s.every((c) => c.state === "open"));
+          yield* h.quiet;
           h.fake.merge("acme/widgets", 42);
           h.fake.close("acme/widgets", 44);
           yield* h.advance(60_000);
