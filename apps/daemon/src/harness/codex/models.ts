@@ -8,18 +8,12 @@
  */
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import {
-  DAYBREAK_UNAVAILABLE_ON_MODEL,
-  daybreakAccessOf,
-  isLegacyDaybreakId,
-  Model,
-  ModelAccess,
-} from "@polaris/protocol";
+import { daybreakAccessOf, isLegacyDaybreakId, Model, ModelAccess } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import type { HarnessError, ModelListing } from "../HarnessDriver.ts";
 import { codexHome } from "../limits/rollout.ts";
-import { accessDenied } from "../modelAccess.ts";
 import * as P from "./protocol.ts";
+import { daybreakRefusal } from "./daybreakRefusal.ts";
 import { connectAppServer } from "./AppServer.ts";
 import {
   codexError,
@@ -83,21 +77,6 @@ const availability = ({ availableAccessPrograms: programs }: CodexModel): Model[
     default:
       return null;
   }
-};
-
-export const daybreakRefusal = (models: ReadonlyArray<Model>, model: string | null) => {
-  const row = models.find((m) => m.id === model);
-
-  if (row?.daybreak === "available") return null;
-
-  if (
-    model !== null &&
-    (row?.daybreak === "enrollmentRequired" ||
-      (row?.daybreak == null && daybreakAccessOf(models) === "notGranted"))
-  )
-    return accessDenied("codex", model, "daybreak");
-
-  return codexError(DAYBREAK_UNAVAILABLE_ON_MODEL);
 };
 
 export const requireDaybreak = (conn: RpcConnection, model: string | null) =>

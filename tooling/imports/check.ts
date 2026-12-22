@@ -37,7 +37,7 @@ async function explain(root: string, failures: Measurement[]) {
   await withBase(root, sha, async (directory) => {
     for (const { name, budget, graph } of failures) {
       try {
-        const base = await readGraph(directory, budget);
+        const base = await readGraph(directory, budget, { strictDeferred: false });
         const groups = addedSubtrees(graph, base);
         console.log(
           `${name}: ${groups.reduce((n, group) => n + group.paths.length, 0)} new modules since ${sha.slice(0, 12)}`

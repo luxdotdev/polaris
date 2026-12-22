@@ -9,11 +9,18 @@ const write = (path: string, text: string) => Bun.write(join(root, path), text);
 
 const budgetFile = () => Bun.file(join(root, "tooling/imports/budget.json"));
 
-const writeBudget = (polaris: number, dependencies: number) =>
+const writeBudget = (
+  polaris: number,
+  dependencies: number,
+  deferred?: { from: string; to: string; why: string }[]
+) =>
   write(
     "tooling/imports/budget.json",
-    JSON.stringify({ serve: { entry: "entry.ts", polaris, dependencies } })
+    JSON.stringify({ serve: { entry: "entry.ts", polaris, dependencies, deferred } })
   );
+
+const deferOld = () =>
+  writeBudget(2, 0, [{ from: "entry.ts", to: "old.ts", why: "Only on fatal error" }]);
 
 function git(...args: string[]) {
   const result = Bun.spawnSync(["git", ...args], { cwd: root });
@@ -87,6 +94,28 @@ test("dynamic imports and their descendants do not spend the budget", async () =
     stdout: "serve: polaris 2 / 2, dependencies 0 / 0\n",
     stderr: "",
   });
+});
+
+test("a reviewed require is excluded without hiding paths reached by other edges", async () => {
+  await deferOld();
+  await write("entry.ts", 'import "./shared.ts"; export const fatal = () => require("./old.ts");');
+  await write("old.ts", 'import "./shared.ts";');
+  await write("shared.ts", "console.log('shared');");
+  const result = run("--report");
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout).toContain("polaris 2 / 2");
+  expect(result.stdout).not.toContain(" -> old.ts");
+});
+
+test.each([
+  'void import("./old.ts");',
+  'import "./old.ts"; export const fatal = () => require("./old.ts");',
+])("a stale deferral fails for %s", async (entry) => {
+  await deferOld();
+  await write("entry.ts", entry);
+  const result = run();
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("Deferred require edge no longer exists: entry.ts -> old.ts");
 });
 
 test("--update lowers one limit without raising another even when it is exceeded", async () => {

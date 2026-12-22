@@ -8,7 +8,8 @@ import { Effect, Exit, Option, Schema, Scope, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init } from "./fakeClaude.ts";
-import { ClaudeHookReceiver, FOLLOWED_HOOK_EVENTS, HookTranslator, hookSettings } from "./hooks.ts";
+import { ClaudeHookReceiver } from "./hookReceiver.ts";
+import { FOLLOWED_HOOK_EVENTS, HookTranslator, hookSettings, makeHookReceiver } from "./hooks.ts";
 import { decodeHookBody, HookBody } from "./payloads.ts";
 
 const base = { session_id: "cs-1", transcript_path: "/t.jsonl", cwd: "/work/repo" };
@@ -238,13 +239,16 @@ describe("HookTranslator", () => {
 
 describe("ClaudeHookReceiver", () => {
   const withReceiver = async (
-    body: (receiver: ClaudeHookReceiver["Service"], settingsDir: string) => Promise<void>
+    body: (
+      receiver: Effect.Success<ReturnType<typeof makeHookReceiver>>,
+      settingsDir: string
+    ) => Promise<void>
   ) => {
     const settingsDir = join(tempDir("polaris-hooks-"), "hooks");
     const scope = Effect.runSync(Scope.make());
 
     const receiver = await Effect.runPromise(
-      ClaudeHookReceiver.make({ settingsDir }).pipe(Scope.provide(scope))
+      makeHookReceiver({ settingsDir }).pipe(Scope.provide(scope))
     );
 
     try {
@@ -314,6 +318,42 @@ describe("ClaudeHookReceiver", () => {
       await Effect.runPromise(receiver.release(sessionId));
       expect(existsSync(settingsPath)).toBe(false);
     });
+  });
+
+  test("concurrent first handoffs share a receiver, and its scope removes both files", async () => {
+    const settingsDir = join(tempDir("polaris-hook-layer-"), "hooks");
+
+    const files = await Effect.runPromise(
+      Effect.gen(function* () {
+        const receiver = yield* ClaudeHookReceiver;
+        const sessions = [SessionId.make("one"), SessionId.make("two")];
+
+        const prepared = yield* Effect.forEach(
+          sessions,
+          (sessionId) => receiver.prepare({ sessionId, cursor: null }),
+          { concurrency: "unbounded" }
+        );
+
+        const files = prepared.map(({ settingsPath }) => settingsPath);
+
+        const settings = yield* Effect.promise(() =>
+          Promise.all(files.map((file) => readFile(file, "utf8")))
+        );
+
+        const urls = settings.map((text) => {
+          const parsed = Schema.decodeUnknownSync(SettingsFile)(text);
+
+          return new URL(parsed.hooks.Stop[0].hooks[0].url);
+        });
+
+        expect(urls.map((url) => url.pathname)).toEqual(["/hooks/one", "/hooks/two"]);
+        expect(new Set(urls.map((url) => url.origin)).size).toBe(1);
+
+        return files;
+      }).pipe(Effect.provide(ClaudeHookReceiver.layerAt(settingsDir)))
+    );
+
+    expect(files.filter(existsSync)).toEqual([]);
   });
 
   test("the driver's terminal command carries the settings file", async () => {

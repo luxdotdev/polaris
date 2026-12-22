@@ -1,7 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
-export type Entry = { entry: string; bootstrap?: string };
+type DeferredEdge = { from: string; to: string; why: string };
+
+export type Entry = { entry: string; bootstrap?: string; deferred?: readonly DeferredEdge[] };
 
 type Module = { bytes: number; imports: string[] };
 
@@ -27,7 +29,30 @@ function walk(modules: Map<string, Module>, root: string, cut?: readonly [string
   return parents;
 }
 
-export async function readGraph(directory: string, { entry, bootstrap }: Entry): Promise<Graph> {
+function skipDeferred(
+  modules: Map<string, Module>,
+  required: Map<string, Set<string>>,
+  deferred: readonly DeferredEdge[],
+  strict: boolean
+) {
+  for (const { from, to, why } of deferred) {
+    if (!why.trim()) throw new Error(`Deferred edge needs a reason: ${from} -> ${to}`);
+    const module = modules.get(from);
+
+    if (!module || !required.get(from)?.has(to) || !module.imports.includes(to)) {
+      if (strict) throw new Error(`Deferred require edge no longer exists: ${from} -> ${to}`);
+      continue;
+    }
+
+    module.imports = module.imports.filter((path) => path !== to);
+  }
+}
+
+export async function readGraph(
+  directory: string,
+  { entry, bootstrap, deferred = [] }: Entry,
+  { strictDeferred = true } = {}
+): Promise<Graph> {
   const { metafile } = await Bun.build({
     root: directory,
     entrypoints: [join(directory, entry)],
@@ -45,20 +70,33 @@ export async function readGraph(directory: string, { entry, bootstrap }: Entry):
   const root = await realpath(directory);
   const normalize = (path: string) => relative(root, resolve(path)).split(sep).join("/");
   const modules = new Map<string, Module>();
+  const required = new Map<string, Set<string>>();
+  const review = new Set(deferred.map(({ from }) => from));
 
   for (const [path, input] of Object.entries(metafile.inputs)) {
-    const imports = input.imports
-      .filter(
-        (edge) =>
-          !edge.external &&
-          edge.kind !== "dynamic-import" &&
-          Object.hasOwn(metafile.inputs, edge.path)
-      )
-      .map((edge) => normalize(edge.path))
-      .sort();
+    const from = normalize(path);
 
-    modules.set(normalize(path), { bytes: input.bytes, imports });
+    const imports = input.imports.filter(
+      (edge) =>
+        !edge.external &&
+        edge.kind !== "dynamic-import" &&
+        Object.hasOwn(metafile.inputs, edge.path)
+    );
+
+    if (review.has(from)) {
+      const targets = new Set(imports.filter((e) => e.kind === "require-call").map((e) => e.path));
+
+      for (const edge of imports) if (edge.kind !== "require-call") targets.delete(edge.path);
+      required.set(from, new Set([...targets].map(normalize)));
+    }
+
+    modules.set(from, {
+      bytes: input.bytes,
+      imports: imports.map((e) => normalize(e.path)).sort(),
+    });
   }
+
+  skipDeferred(modules, required, deferred, strictDeferred);
 
   if (!modules.has(entry)) throw new Error(`Bun did not report an input for ${entry}`);
 

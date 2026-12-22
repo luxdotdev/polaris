@@ -20,7 +20,6 @@ import { noteFileRead } from "../memory/fileReads.ts";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { noteWorkspaceWatchFailure } from "../workspaces/presence.ts";
-import { archiveFolder } from "./archive/index.ts";
 import { EditorFilesRpcsLive } from "./EditorFilesRpcs.ts";
 import { FileSearch } from "./FileSearch.ts";
 import {
@@ -109,6 +108,11 @@ export const handleReadFile = Effect.fn("files.read")(function* ({
 export const handleArchive = ({ path }: typeof FilesArchive.payloadSchema.Type) =>
   Stream.fromPull(
     Effect.gen(function* () {
+      const { archiveFolder } = yield* Effect.tryPromise({
+        try: () => import("./archive/index.ts"),
+        catch: fileError(path),
+      });
+
       const stop = new AbortController();
 
       const archive = yield* Effect.acquireRelease(

@@ -57,7 +57,7 @@ import { backgroundControls } from "./backgroundTasks.ts";
 import { breakdownOf } from "./context.ts";
 import { emptyClaudeLimitContext } from "../limits/claude.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
-import { ClaudeHookReceiver } from "./hooks.ts";
+import { ClaudeHookReceiver } from "./hookReceiver.ts";
 import { contextWindowOf } from "./payloads.ts";
 import { titleHooks } from "./title.ts";
 import { applyClaudeTraceHooks } from "./traces.ts";
