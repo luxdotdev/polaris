@@ -10,6 +10,7 @@ module polaris_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -807,6 +808,18 @@ module polaris_test {
       .then(publishBatch)
       .expect(answers.get("k4") == [Rejected] and safety)
 
+  run anItemNeedsAnExistingTurnTest =
+    turnRunning.then(harnessReportsFor("s1", HItem, 2)).fail()
+
+  run aDetachedHarnessCannotReportAnItemTest =
+    turnRunning
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HStopExpired))
+      .then(commitBatch).then(publishBatch)
+      .then(reactorRuns("s1"))
+      .then(harnessReportsFor("s1", HItem, 1)).fail()
+
   run unattendedStopDuringFirstOpenTest =
     init
       .then(clientSends("mac", "k1", SendTurn("s1")))
@@ -1106,6 +1119,7 @@ module polaris_finding1_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1158,6 +1172,7 @@ module polaris_feed_fresh_once_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = false,
     WORKSPACE_REMOVAL = false,
@@ -1205,6 +1220,7 @@ module polaris_finding5_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1247,6 +1263,7 @@ module polaris_finding2_test {
     ARCHIVE_IGNORES_TURN = true,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1302,6 +1319,7 @@ module polaris_finding3_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = true,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1354,6 +1372,7 @@ module polaris_finding4_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = true,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = true,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
@@ -1395,6 +1414,7 @@ module polaris_unseen_recommits_test {
     ARCHIVE_IGNORES_TURN = false,
     RECORDS_LATE_REQUESTS = false,
     CONTINUES_ACCEPTED = false,
+    LATE_ITEM_REOPENS_TURN = false,
     REVIEW_COMMANDS = false,
     USAGE_LIMITS = true,
     WORKSPACE_REMOVAL = false,
