@@ -10,7 +10,16 @@ import {
   ShareId,
   TurnId,
 } from "@polaris/protocol";
-import { envelope, session, sessionId, seq, turn, turnId, turnWith } from "./fixtures.testing.ts";
+import {
+  at,
+  envelope,
+  session,
+  sessionId,
+  seq,
+  turn,
+  turnId,
+  turnWith,
+} from "./fixtures.testing.ts";
 import { applySessionItem, applySessionItems, emptySessionModel } from "./sessionModel.ts";
 
 const ana = Actor.cases.Teammate.make({
@@ -84,7 +93,8 @@ describe("a session's Comments in the renderer", () => {
     const folded = model.comments?.[0];
 
     expect(folded?.body).toBe("Louder");
-    expect(folded?.editedAt).not.toBeNull();
+    expect(folded?.editedAt).toBe(at);
+    expect(folded?.resolvedAt).toBe(at);
     expect(folded?.resolvedBy).toEqual(ana);
     expect(folded?.outdatedInTurnId).toBe(later);
 

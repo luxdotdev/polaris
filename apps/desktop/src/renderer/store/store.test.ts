@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DomainEvent, HostStreamItem, SessionStreamItem, SessionSummary } from "@polaris/protocol";
 import type { CachedHost, HostView } from "../../shared/api.ts";
+import { virtualClock } from "../shell/cardClock.testing.ts";
 import { envelope, seq, session, sessionId, turnWith, workspace } from "./fixtures.testing.ts";
 import { emptyHostModel, type HostModel } from "./hostModel.ts";
 import { cacheWrites, initialState, reduceUpdates, sessionKey } from "./store.ts";
@@ -152,17 +153,22 @@ describe("cache writes", () => {
     sequence: seq(sequence),
   });
 
-  const writer = (delayMs: number) => {
+  const DELAY = 40;
+
+  const writer = () => {
+    const time = virtualClock();
+    const arrive = Promise.withResolvers<void>();
     const models = new Map<string, HostModel>();
     const puts: Array<string> = [];
 
     const writes = cacheWrites({
       model: (hostKey) => models.get(hostKey) ?? emptyHostModel,
       put: async (host: CachedHost) => {
-        await Bun.sleep(1);
+        await arrive.promise;
         puts.push(`${host.hostKey}@${host.sequence}`);
       },
-      delayMs,
+      delayMs: DELAY,
+      setTimer: time.clock.set,
     });
 
     const change = (hostKey: string, sequence: number) => {
@@ -170,27 +176,45 @@ describe("cache writes", () => {
       writes.changed(hostKey);
     };
 
-    return { writes, puts, change };
+    return { writes, puts, change, arrive: arrive.resolve, advance: time.advance };
   };
 
   test("a busy Host is put once per delay, with its latest model", async () => {
-    const { puts, change } = writer(40);
-    const start = performance.now();
+    const { writes, puts, change, arrive, advance } = writer();
+
+    arrive();
+
+    /** What main has been sent by `at`. */
+    const putsBy = async (at: number) => {
+      advance(at);
+      await Bun.sleep(0);
+
+      return [...puts];
+    };
 
     for (let sequence = 1; sequence <= 10; sequence++) change("local", sequence);
 
-    while (puts.length === 0) await Bun.sleep(5);
+    expect(await putsBy(DELAY - 1)).toEqual([]);
+    expect(await putsBy(DELAY)).toEqual(["local@10"]);
+    expect(await putsBy(DELAY * 3)).toEqual(["local@10"]);
 
-    expect(performance.now() - start).toBeGreaterThanOrEqual(35);
-    expect(puts).toEqual(["local@10"]);
+    change("local", 11);
+    expect(await putsBy(DELAY * 4)).toEqual(["local@10", "local@11"]);
+    await writes.flush();
   });
 
   test("a flush puts the waiting Hosts at once and resolves after main has them", async () => {
-    const { writes, puts, change } = writer(60_000);
+    const { writes, puts, change, arrive } = writer();
 
     change("local", 2);
     change("studio", 5);
-    await writes.flush();
+    let flushed = false;
+    const flush = writes.flush().then(() => (flushed = true));
+
+    await Bun.sleep(0);
+    expect(flushed).toBe(false);
+    arrive();
+    await flush;
     expect(puts.toSorted()).toEqual(["local@2", "studio@5"]);
 
     await writes.flush();
