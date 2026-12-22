@@ -1,6 +1,8 @@
 /** What a Polaris tool row opens to: the call's well, a refusal's fix, the raw call. */
 import { JsonText } from "../json.tsx";
 import { CheckIcon, cn, CopyButton, harnessHue, PixelFailedIcon, SeverityBadge } from "@polaris/ui";
+import { LANE_MAX, laneWidth } from "../../../constellation/model/lane.ts";
+import { IdLane, laneStyle } from "../../../constellation/ui/lane.tsx";
 import { PreExistingLabel } from "../../../vulnerabilities/ui/PreExistingLabel.tsx";
 import { useOpenSession, useSessionTitle, useWorkspaceNames } from "./target.ts";
 import type {
@@ -121,29 +123,38 @@ const Fields = ({ well }: { readonly well: Extract<Well, { kind: "fields" }> }) 
   </>
 );
 
-const Tasks = ({ well }: { readonly well: Extract<Well, { kind: "tasks" }> }) => (
-  <>
-    {well.heading === null ? null : (
-      <span className="text-caption text-text-subtle">{well.heading}</span>
-    )}
-    {well.rows.map((row) => (
-      <div key={row.id} className="text-caption flex min-w-0 items-center gap-2">
-        <span className="text-code-inline text-text-default w-10 shrink-0 font-mono">{row.id}</span>
-        <span
-          className={cn(
-            "min-w-0 truncate",
-            row.struck === true ? "text-text-faint line-through" : "text-text-default"
-          )}
-        >
-          {row.title}
-        </span>
-        <Segments segments={row.note} className="text-text-subtle min-w-0" />
-        <span className="flex-1" />
-        <Segments segments={row.change} className="text-text-subtle shrink-0" />
-      </div>
-    ))}
-  </>
-);
+const Tasks = ({ well }: { readonly well: Extract<Well, { kind: "tasks" }> }) => {
+  const lane = laneStyle(
+    laneWidth(
+      well.rows.map((row) => row.id),
+      LANE_MAX.tab
+    )
+  );
+
+  return (
+    <>
+      {well.heading === null ? null : (
+        <span className="text-caption text-text-subtle">{well.heading}</span>
+      )}
+      {well.rows.map((row) => (
+        <div key={row.id} className="text-caption flex min-w-0 items-center gap-2" style={lane}>
+          <IdLane id={row.id} max={LANE_MAX.tab} className="text-text-default" />
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              row.struck === true ? "text-text-faint line-through" : "text-text-default"
+            )}
+          >
+            {row.title}
+          </span>
+          <Segments segments={row.note} className="text-text-subtle min-w-0" />
+          <span className="flex-1" />
+          <Segments segments={row.change} className="text-text-subtle shrink-0" />
+        </div>
+      ))}
+    </>
+  );
+};
 
 /** The notification as the user got it: title, the session and Host, the body. */
 const Banner = ({

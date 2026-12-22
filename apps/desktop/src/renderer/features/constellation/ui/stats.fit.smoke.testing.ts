@@ -1,6 +1,7 @@
 /**
  * The Stats popover fits a 1280×720 window (ENG-507, rule/popover-fits-window): its header and
- * status line stay on screen and its body scrolls to the last row.
+ * status line stay on screen and its body scrolls to the last row. Its costliest Tasks' ids stay
+ * clear of their titles (ENG-1735).
  *
  *   node src/renderer/features/constellation/ui/stats.fit.smoke.testing.ts [--out <dir>] [--tasks <n>]
  */
@@ -39,6 +40,33 @@ interface Box {
   readonly top: number;
   readonly bottom: number;
 }
+
+/** Ids as real plans write them, short to past the lane. */
+const IDS = ["FILTER", "EDITUI", "AGENTAPP", "B1", "worktree-setup-retry"];
+
+interface TaskLine {
+  readonly id: string;
+  /** Where the id's ink ends: its box when it clips, else its text. */
+  readonly idEnd: number;
+  readonly whole: boolean;
+  readonly title: number;
+  readonly titleWidth: number;
+}
+
+const taskLines = `[...document.querySelectorAll('[data-testid="stats-task"]')].map((row) => {
+  const [id, title] = row.children;
+  const ink = document.createRange();
+  ink.selectNodeContents(id);
+  const clips = getComputedStyle(id).overflowX !== "visible";
+  const t = title.getBoundingClientRect();
+  return {
+    id: id.textContent,
+    idEnd: clips ? id.getBoundingClientRect().right : ink.getBoundingClientRect().right,
+    whole: id.scrollWidth <= id.clientWidth,
+    title: t.left,
+    titleWidth: t.width,
+  };
+})`;
 
 const box = (selector: string) =>
   `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })()`;
@@ -108,9 +136,37 @@ try {
         });
     }
 
+    for (const theme of ["dark", "light"]) {
+      await page.goto(`${base}?theme=${theme}&ids=${IDS.join(",")}`);
+      await page.getByTestId("stats-task").first().waitFor();
+      await page.waitForTimeout(400);
+
+      const lines = await page.evaluate<ReadonlyArray<TaskLine>>(taskLines);
+
+      if (out !== null) {
+        await mkdir(out, { recursive: true });
+        await page.getByTestId("stats-spend").screenshot({ path: join(out, `ids-${theme}.png`) });
+      }
+
+      assert.deepEqual(
+        lines.map((l) => l.id),
+        IDS
+      );
+
+      for (const line of lines) {
+        assert.ok(
+          line.idEnd + 4 <= line.title,
+          `${theme}: ${line.id} ends at ${line.idEnd}, over its title at ${line.title}`
+        );
+        assert.equal(line.title, lines[0]?.title, `${theme}: ${line.id}'s title is out of line`);
+        assert.ok(line.titleWidth >= 90, `${theme}: ${line.id}'s title has ${line.titleWidth}px`);
+        assert.ok(line.whole || line.id.length > 10, `${theme}: ${line.id} is cut short`);
+      }
+    }
+
     assert.deepEqual(errors, []);
     console.log(
-      `Stats at ${WIDTH}×${HEIGHT}: the card ends ${EDGE}px clear of the window, the status line stays, the body scrolls to its last row.`
+      `Stats at ${WIDTH}×${HEIGHT}: the card ends ${EDGE}px clear of the window, the status line stays, the body scrolls to its last row, ids clear their titles.`
     );
   } finally {
     await app.close();

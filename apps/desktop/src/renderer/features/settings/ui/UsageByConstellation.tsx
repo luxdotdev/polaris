@@ -6,6 +6,8 @@
 import { SettingsButton, SettingsCard, SettingsWell } from "@polaris/ui";
 import { useMemo, useState } from "react";
 import { useApp } from "../../../shell/hooks.ts";
+import { LANE_MAX, laneWidth } from "../../constellation/model/lane.ts";
+import { IdLane, laneStyle } from "../../constellation/ui/lane.tsx";
 import { type ConstellationView, useAllConstellations } from "../../sessions/source.ts";
 import { useConstellationStats } from "../constellationStats.ts";
 import { byConstellation, type ConstellationSpend, duration } from "../model/byConstellation.ts";
@@ -99,21 +101,31 @@ const CostBar = ({
   </span>
 );
 
-const Tasks = ({ spend }: { readonly spend: ConstellationSpend }) =>
-  spend.tasks.map((t) => (
-    <div
-      key={t.taskId}
-      className="px-panel flex h-8 items-center gap-3 pl-[calc(var(--spacing-panel)+12px)]"
-    >
-      <span className="text-text-subtle w-7 shrink-0 font-mono text-[11px]">{t.taskId}</span>
-      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
-        {t.title}
-        {t.attempts > 1 ? ` · ${t.attempts} attempts` : ""}
-      </span>
-      <span className={`${MONO} w-16`}>{compactTokens(t.tokens)}</span>
-      <span className={`${MONO} w-[72px]`}>{costLabel(t.cost)}</span>
-    </div>
-  ));
+const Tasks = ({ spend }: { readonly spend: ConstellationSpend }) => (
+  <div
+    style={laneStyle(
+      laneWidth(
+        spend.tasks.map((t) => t.taskId),
+        LANE_MAX.tab
+      )
+    )}
+  >
+    {spend.tasks.map((t) => (
+      <div
+        key={t.taskId}
+        className="px-panel flex h-8 items-center gap-3 pl-[calc(var(--spacing-panel)+12px)]"
+      >
+        <IdLane id={t.taskId} max={LANE_MAX.tab} className="text-text-subtle text-[11px]" />
+        <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
+          {t.title}
+          {t.attempts > 1 ? ` · ${t.attempts} attempts` : ""}
+        </span>
+        <span className={`${MONO} w-16`}>{compactTokens(t.tokens)}</span>
+        <span className={`${MONO} w-[72px]`}>{costLabel(t.cost)}</span>
+      </div>
+    ))}
+  </div>
+);
 
 const Row = ({
   spend,

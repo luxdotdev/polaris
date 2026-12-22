@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { Constellation, ConstellationId } from "@polaris/protocol";
+import { Constellation, ConstellationId, TaskId } from "@polaris/protocol";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
@@ -9,6 +9,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import type { ConstellationRecord, ConstellationView } from "../../constellation/model/types.ts";
+import { asPlain } from "../../../store/plain.ts";
 import { emptyConstellations } from "../../constellation/model/types.ts";
 import { C1, C2 } from "../../sessions/preview/fixtures.ts";
 import { USAGE } from "../../sessions/preview/settingsFixtures.ts";
@@ -39,14 +40,14 @@ const recordOf = (view: ConstellationView): ConstellationRecord => ({
 
 const buckets: ReadonlyArray<Bucket> = USAGE.report.buckets;
 
-const mount = async () => {
+const mount = async (shown = views) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: [hostView("local")],
     constellations: {
       local: {
         ...emptyConstellations,
-        byId: new Map(views.map((v) => [v.constellation.id, recordOf(v)])),
+        byId: new Map(shown.map((v) => [v.constellation.id, recordOf(v)])),
       },
     },
   }));
@@ -101,4 +102,27 @@ test("each bar splits the lead from its workers, on one scale for every row", as
   expect(first?.style.width).toBe("240px");
   // Eleven worker sessions; the lead's own Attempt on the gate G1 isn't a worker.
   expect(screen.getAllByTestId("constellation-workers")[0]?.textContent).toBe("11");
+});
+
+test("a long Task id gets a lane it fits, the same for every Task (ENG-1735)", async () => {
+  const c = asPlain(C1.constellation);
+  const idOf = (id: string) => TaskId.make(id === "A1" ? "AGENTAPP" : id);
+
+  const renamed = {
+    ...C1,
+    constellation: {
+      ...c,
+      tasks: c.tasks.map((t) => ({ ...asPlain(t), id: idOf(t.id) })),
+      attempts: c.attempts.map((a) => ({ ...asPlain(a), taskId: idOf(a.taskId) })),
+    },
+  };
+
+  await mount([renamed]);
+  fireEvent.click(screen.getByTestId("usage-constellation"));
+
+  const lanes = ["AGENTAPP", "B1"].map((id) =>
+    screen.getByTitle(id).closest<HTMLElement>("[style]")?.style.getPropertyValue("--id-lane")
+  );
+
+  expect(lanes).toEqual(["8ch", "8ch"]);
 });
