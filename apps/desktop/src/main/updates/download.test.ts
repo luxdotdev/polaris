@@ -66,16 +66,25 @@ test("a server silent past the stall limit is a failed download, not a hang", ()
         })
       );
 
-    const result = await downloadUpdate(
+    let firstBytes = () => {};
+
+    const quiet = new Promise<void>((resolve) => {
+      firstBytes = resolve;
+    });
+
+    const download = downloadUpdate(
       input(dir, asset(), {
         fetch: silent,
         schedule: timers.schedule,
         onProgress: (received) => {
-          // The first bytes are in, and nothing follows them.
-          if (received === 100) timers.fire(STALL_MS);
+          if (received === 100) firstBytes();
         },
       })
     );
+
+    await quiet;
+    timers.fire(STALL_MS);
+    const result = await download;
 
     expect(result).toEqual({ ok: false, receivedBytes: 100, totalBytes: 8000 });
     expect(timers.count(STALL_MS)).toBe(0);
