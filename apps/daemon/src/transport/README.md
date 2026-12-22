@@ -21,7 +21,7 @@ The Daemon's socket listener, the RPC server on it, and `polaris bridge`. The se
 | `localDaemon.ts` | How the Daemon's own CLIs reach it: the socket, or on Windows the pipe once its owner is checked. |
 | `serve.ts` | `polaris serve`: `startServer` with `upgrades: true` until SIGINT / SIGTERM. |
 | `byteStreams.ts` | The byte-stream RPCs (ENG-613): `hostAddress.open` bridges a loopback socket to a stream's blobs and credits; `browser.*` and `byteStream.credit` route to `BrowserHosting` (`../browser/`). See Byte streams below. |
-| `byteStreamsHarness.ts` | The byte-stream suites' harness: a throwaway home, a Daemon with these handlers, Clients over the socket, `polaris bridge` or a raw socket, loopback servers. The Browser smoke (`../browser/smoke.e2e.test.ts`) uses it too. |
+| `byteStreamsHarness.ts` | The byte-stream suites' harness: a throwaway home, a Daemon with these handlers, Clients over the socket, `polaris bridge` or a raw socket, loopback servers. The Browser smoke (`../browser/smoke.e2e.slow.test.ts`) uses it too. |
 
 The framing and blob channel live in `packages/protocol/src/wire.ts` (shared with the Client): each RPC message is one JSON frame serialized with `RpcSerialization.json`; blobs are kind-1 frames. The writer drains queued JSON before each blob chunk and round-robins between blobs, so a large read never holds up a stream by more than one 256 KiB chunk. Limits (per connection): 512 MiB per blob, 1 GiB buffered, 60 s without progress fails a `take`, unclaimed blobs expire after 5 minutes; stream-sourced outgoing blobs buffer at most 4 chunks.
 
