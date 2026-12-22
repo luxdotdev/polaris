@@ -18,6 +18,7 @@ import { removeTempDir, tempDir } from "../../git/testing.ts";
 import { session } from "../delivery/testing.ts";
 import { CID, HOST, task, planned } from "../../engine/constellation.testing.ts";
 import { prepareSession } from "../composition/prepare.ts";
+import { setupEnv } from "./env.ts";
 import { SetupExecutor, setupCommand, WorktreeSetupService } from "./index.ts";
 import { executeSetup } from "./process.ts";
 import { posixTest } from "../../platform/testing.ts";
@@ -78,6 +79,15 @@ test("detects all supported lockfiles in priority order; custom/disabled/no lock
   } finally {
     removeTempDir(root);
   }
+});
+
+test("worktree setup forwards download cache paths, not registry credentials", () => {
+  const cache = { BUN_INSTALL_CACHE_DIR: "/cache/bun", electron_config_cache: "/cache/electron" };
+
+  // Windows children also get the variable that keeps them off the worktree's own `bun`.
+  const windows = process.platform === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {};
+
+  expect(setupEnv({ ...cache, NPM_TOKEN: "not-for-setup" })).toEqual({ ...cache, ...windows });
 });
 
 test("a bun repo's worktree:setup script runs after the install, never for other managers", async () => {

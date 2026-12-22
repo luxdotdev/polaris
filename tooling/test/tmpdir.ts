@@ -1,14 +1,13 @@
 /**
- * Test preload: each `bun test` run gets its own temp root, swept on exit,
- * so helpers that `mkdtempSync(tmpdir())` without cleanup can't fill /tmp.
- * POLARIS_HOME always points inside it, whatever the caller exported (an Agent Session exports
- * the real `~/.polaris`), and the session's Daemon socket and id are dropped (ENG-826).
+ * Test preload: each isolated file gets a disposable temp root, home environment and Git config.
+ * POLARIS_HOME never points to the caller's `~/.polaris` (ENG-826).
  */
 import { afterAll, beforeAll } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import "./pbtSeed.ts";
+import { pinTestEnvironment } from "./environment.ts";
 
 const root = mkdtempSync(join(tmpdir(), "polaris-test-run-"));
 
@@ -20,13 +19,15 @@ if (process.platform === "win32") {
   process.env.TMP = root;
 }
 
-process.env.POLARIS_HOME = join(root, "polaris-home");
+const home = join(root, "home");
 
-for (const name of ["POLARIS_HOST_SOCKET", "POLARIS_SESSION_ID"]) delete process.env[name];
+pinTestEnvironment(process.env, home, join(root, "polaris-home"));
+
+mkdirSync(home);
 
 // `--rerun-each` runs the hooks again but not this module: each rerun recreates the root.
 beforeAll(() => {
-  mkdirSync(root, { recursive: true });
+  mkdirSync(home, { recursive: true });
 });
 
 // A preload's afterAll runs once, after every test file. Windows may still hold a file
