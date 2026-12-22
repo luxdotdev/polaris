@@ -7,11 +7,10 @@ import * as celestialCells from "@polaris/ui/celestial";
 import * as appearance from "../theme/appearance.ts";
 import { type MobileColours, themes } from "../theme/appearance.ts";
 import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
+import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import { session } from "./daemon.testing.ts";
 
 const leaf = (): null => null;
-
-const ModelSheet = (): null => null;
 
 // The same fake as the other hook tests, so a shared run links one `react`.
 void mock.module("react", () => fakeReact);
@@ -49,7 +48,7 @@ void mock.module("../composer/controls.tsx", () => ({
   MicButton: leaf,
 }));
 
-void mock.module("../composer/ModelSheet.tsx", () => ({ ModelSheet, SheetOption: leaf }));
+void mock.module("../sheet", () => sheetStubs);
 
 void mock.module("../composer/usePastedImages.ts", () => ({ usePastedImages: () => "field" }));
 
@@ -86,6 +85,9 @@ void mock.module("../composer/useModelSheet.ts", () => ({
 }));
 
 const { Composer } = await import("./Composer.tsx");
+
+// The real one, never rendered: a mock of it would outlive this file and empty later sheets.
+const { ModelSheet } = await import("../composer/ModelSheet.tsx");
 
 const LEAVES = new Set<unknown>([leaf, ModelSheet]);
 

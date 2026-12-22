@@ -6,6 +6,7 @@ import { applySessionItem } from "./fold.ts";
 import { STOPPED_COMPOSER, ThreadLine } from "./threadView.ts";
 import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
 import { expand, mockNative, texts } from "../settings/telemetry/render.testing.ts";
+import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 
 mockNative();
 
@@ -22,13 +23,7 @@ void mock.module("../composer/ControlRow.tsx", () => ({
 
 void mock.module("../motion/index.ts", () => ({ haptics: {} }));
 
-void mock.module("../sheet/index.tsx", () => ({
-  FormSheet: "Sheet",
-  SheetHeader: "Header",
-  StatusFooter: "Footer",
-  SheetKicker: "Kicker",
-  Well: "Well",
-}));
+void mock.module("../sheet/index.tsx", () => sheetStubs);
 
 void mock.module("../aside/Exchange.tsx", () => ({ Exchange: "Exchange", Pending: "Pending" }));
 

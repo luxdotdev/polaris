@@ -22,6 +22,7 @@ import {
 import { Predicate } from "effect";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { MobileColours } from "../theme/appearance.ts";
+import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { NewSessionApi } from "./api.ts";
 import { fakeReact, mount } from "./hookHarness.testing.ts";
 import type { SessionUse, SheetHost } from "./model.ts";
@@ -81,15 +82,7 @@ void mock.module("../composer/ControlRow.tsx", () => ({
   SubagentMoons: Stub,
 }));
 
-// The first mock of a module wins in one process: WorkspaceSheet.test.ts lists the same exports.
-void mock.module("../sheet", () => ({
-  // Its own stub: a test tells a sheet from a View to see whether it is open.
-  FormSheet: (): null => null,
-  StatusFooter: "StatusFooter",
-  SheetHeader: Stub,
-  SheetKicker: Stub,
-  Well: Stub,
-}));
+void mock.module("../sheet", () => sheetStubs);
 
 // The real cells, so later files in the same run still find every export; only the drawing is stubbed.
 void mock.module("../celestial", () => ({
@@ -120,8 +113,6 @@ const { ModelSheet } = await import("../composer/ModelSheet.tsx");
 
 const { permissionChipProps } = await import("./permissionChoice.ts");
 
-const { FormSheet } = await import("../sheet");
-
 export const { Blocker } = await import("./Blocker.tsx");
 
 /** The props the tests read off rendered elements. */
@@ -150,7 +141,7 @@ interface Props {
 export const visible = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
   if (!isValidElement<Props>(node)) return [];
 
-  if (node.type === FormSheet && node.props.open !== true) return [];
+  if (node.type === sheetStubs.FormSheet && node.props.open !== true) return [];
 
   return [node, ...Children.toArray(node.props.children).flatMap(visible)];
 };

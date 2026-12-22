@@ -1,15 +1,11 @@
 import { expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { expand, mockNative, texts } from "./render.testing.ts";
+import { sheetStubs } from "../../sheet/sheetStubs.testing.ts";
 
 mockNative();
 
-void mock.module("../../sheet/index.tsx", () => ({
-  FormSheet: "FormSheet",
-  StatusFooter: "StatusFooter",
-  SheetHeader: "SheetHeader",
-  Well: "Well",
-}));
+void mock.module("../../sheet/index.tsx", () => sheetStubs);
 
 void mock.module("./dev.ts", () => ({ useDevTelemetry: () => null, devLastReport: () => null }));
 
