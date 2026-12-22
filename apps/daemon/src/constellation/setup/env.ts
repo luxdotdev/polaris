@@ -23,6 +23,8 @@ const ALLOWED = new Set([
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
   "BUN_INSTALL",
+  "BUN_INSTALL_CACHE_DIR",
+  "electron_config_cache",
   "PNPM_HOME",
   "VOLTA_HOME",
   "NVM_DIR",

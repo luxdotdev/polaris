@@ -1,6 +1,16 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+// Match the installed Electron downloader's per-platform cache, without moving other XDG caches.
+const electronCache = (env: NodeJS.ProcessEnv, home: string) => {
+  if (process.platform === "darwin") return join(home, "Library", "Caches", "electron");
+
+  if (process.platform === "win32")
+    return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "electron", "Cache");
+
+  return join(env.XDG_CACHE_HOME || join(home, ".cache"), "electron");
+};
+
 export const pinTestEnvironment = (env: NodeJS.ProcessEnv, home: string, polarisHome: string) => {
   // Preserve toolchain lookup when replacing HOME; PATH still locates platform tools.
   const callerHome = env.HOME || env.USERPROFILE || homedir();
@@ -8,6 +18,12 @@ export const pinTestEnvironment = (env: NodeJS.ProcessEnv, home: string, polaris
   env.CARGO_HOME ??= join(callerHome, ".cargo");
   env.RUSTUP_HOME ??= join(callerHome, ".rustup");
   env.QUINT_HOME ??= join(callerHome, ".quint");
+  env.BUN_INSTALL_CACHE_DIR ??= join(
+    env.BUN_INSTALL || join(callerHome, ".bun"),
+    "install",
+    "cache"
+  );
+  env.electron_config_cache ??= electronCache(env, callerHome);
   env.HOME = home;
 
   if (process.platform === "win32") env.USERPROFILE = home;
