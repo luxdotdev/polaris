@@ -37,6 +37,8 @@ const client = async (pairing: string, computerUse: boolean) => {
   return polaris;
 };
 
+const savedPolarisHome = process.env.POLARIS_HOME;
+
 beforeAll(async () => {
   daemon = await launchDaemon();
   process.env.POLARIS_HOME = daemon.home;
@@ -49,20 +51,42 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all(opened.map((polaris) => polaris.close()));
-  await daemon.stop();
+  await daemon?.stop();
+
+  if (savedPolarisHome === undefined) delete process.env.POLARIS_HOME;
+  else process.env.POLARIS_HOME = savedPolarisHome;
 });
 
-const until = async <A>(feed: AsyncIterable<A>, done: (item: A) => boolean, ms = 20_000) => {
-  const timeout = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error("timed out waiting for the feed")), ms)
-  );
+const until = async <A>(feed: AsyncIterable<A>, done: (item: A) => boolean, ms = 50_000) => {
+  const iterator = feed[Symbol.asyncIterator]();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void iterator.return?.();
+      reject(new Error("timed out waiting for the feed"));
+    }, ms);
+  });
 
   const first = (async () => {
-    for await (const item of feed) if (done(item)) return item;
-    throw new Error("the feed ended");
+    try {
+      while (true) {
+        const next = await iterator.next();
+
+        if (next.done) throw new Error("the feed ended");
+
+        if (done(next.value)) return next.value;
+      }
+    } finally {
+      await iterator.return?.();
+    }
   })();
 
-  return Promise.race([first, timeout]);
+  try {
+    return await Promise.race([first, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 };
 
 const rejected = (promise: Promise<unknown>) =>

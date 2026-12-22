@@ -43,10 +43,13 @@ const nonceHasher = (publicKeys: Uint8Array, difficultyBits: number) => {
   };
 };
 
+const defaultYieldBatch = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
 export const solveProofOfWork = async (
   publicKeys: Uint8Array,
   difficultyBits = INSTALLATION_POW_DIFFICULTY_BITS,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  yieldBatch: () => Promise<void> = defaultYieldBatch
 ): Promise<InstallationProofOfWork> => {
   if (!isRegistrationDifficulty(difficultyBits)) throw new Error("Invalid proof-of-work target");
   signal?.throwIfAborted();
@@ -63,7 +66,7 @@ export const solveProofOfWork = async (
 
     // Let the caller's event loop run, including cancellation when consent is withdrawn.
     if ((nonce + 1) % batch === 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await yieldBatch();
       signal?.throwIfAborted();
     }
   }

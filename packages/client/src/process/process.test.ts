@@ -5,7 +5,12 @@
  * sh or wsl.exe, and it runs on the Windows CI leg too.
  */
 import { describe, expect, test } from "bun:test";
-import { type SpawnOptions, spawn } from "node:child_process";
+import {
+  type ChildProcess as NodeChildProcess,
+  type SpawnOptions,
+  spawn,
+} from "node:child_process";
+import { EventEmitter } from "node:events";
 import { Effect } from "effect";
 import { runCommand } from "../install/Ssh.ts";
 import { spawnTransport } from "../transport.ts";
@@ -28,33 +33,40 @@ const scripted = (script: (request: SpawnRequest) => ScriptedProcess): ChildProc
 const recorded = () => {
   const seen: Array<SpawnOptions> = [];
 
-  // SAFETY: records the options and delegates; the overload set is wider than this call.
-  const recording = ((file: string, args: ReadonlyArray<string>, options: SpawnOptions) => {
+  // SAFETY: records the options without spawning an OS process; matches the spawn signature nodeChildProcess invokes.
+  const recording = ((_file: string, _args: ReadonlyArray<string>, options: SpawnOptions) => {
     seen.push(options);
 
-    return spawn(file, args, options);
+    // SAFETY: minimal EventEmitter stub implementing the ChildProcess fields inspected by nodeChildProcess.
+    return Object.assign(new EventEmitter(), {
+      stdin: null,
+      stdout: null,
+      stderr: null,
+      pid: 1,
+      exitCode: 0,
+      signalCode: null,
+      killed: false,
+      kill: () => true,
+    }) as NodeChildProcess;
   }) as typeof spawn;
 
   return { seen, processes: nodeChildProcess(recording) };
 };
 
-const exited = (child: ReturnType<ChildProcessApi["spawn"]>) =>
-  new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
-
 describe("ChildProcess.node", () => {
-  test("hides every child's console window unless the caller wants it seen", async () => {
+  test("hides every child's console window unless the caller wants it seen", () => {
     const { seen, processes } = recorded();
     const script = ["-e", "process.exit(0)"];
 
-    await exited(processes.spawn({ file: process.execPath, args: script }));
-    await exited(processes.spawn({ file: process.execPath, args: script, visible: true }));
+    processes.spawn({ file: process.execPath, args: script });
+    processes.spawn({ file: process.execPath, args: script, visible: true });
     expect(seen.map((options) => options.windowsHide)).toEqual([true, false]);
   });
 
-  test("passes cwd, detached, verbatim arguments and the timeout through", async () => {
+  test("passes cwd, detached, verbatim arguments and the timeout through", () => {
     const { seen, processes } = recorded();
 
-    const child = processes.spawn({
+    processes.spawn({
       file: process.execPath,
       args: ["-e", "process.exit(3)"],
       cwd: process.cwd(),
@@ -64,7 +76,6 @@ describe("ChildProcess.node", () => {
       timeoutMs: 5000,
     });
 
-    expect(await exited(child)).toBe(3);
     expect(seen[0]).toMatchObject({
       cwd: process.cwd(),
       detached: true,

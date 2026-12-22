@@ -1,5 +1,60 @@
 import { expect } from "bun:test";
 
+export interface RedactLinearCase {
+  readonly label: string;
+  readonly make: (size: number) => string;
+  readonly nightlySize: number;
+  readonly guardSize: number;
+}
+
+const repeated =
+  (unit: string) =>
+  (size: number): string =>
+    unit.repeat(Math.ceil(size / unit.length));
+
+const NIGHTLY_SIZE = 512 * 1024;
+
+const GUARD_SIZE = 2 * 1024 * 1024;
+
+const linearCase = (
+  label: string,
+  make: (size: number) => string,
+  nightlySize = NIGHTLY_SIZE,
+  guardSize = GUARD_SIZE
+): RedactLinearCase => ({ label, make, nightlySize, guardSize });
+
+// V-241 / ENG-1443: inputs that previously rescanned the rest of the text per match.
+export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
+  linearCase("attached -u words without a colon", repeated(",-ua")),
+  linearCase("escaped quotes after a sensitive key", (n) => `password=\\"${repeated('\\\\"')(n)}`),
+  linearCase("marker-prefixed values", repeated("password=[redacted].")),
+  linearCase("marker-prefixed values on separate lines", repeated("password=[redacted].\n")),
+  linearCase("unclosed objects under sensitive keys", repeated('"secret":{\n')),
+  linearCase("unclosed arrays under sensitive keys", repeated("password: [")),
+  linearCase("name/value pairs without a value", repeated('{"name":"password",')),
+  linearCase("sensitive call forms", repeated('setPassword("')),
+  linearCase("percent-encoded pairs", repeated("token%3D")),
+  linearCase("tuple heads", repeated('["password",')),
+  linearCase("-p after -u", (n) => `mysql -u root ${repeated("-p ")(n)}`),
+  linearCase("URLs glued by escaped newlines", repeated("https://h/\\n")),
+  linearCase("URL path segments", (n) => `https://h/${repeated("eyJ.a/")(n)}`),
+  linearCase("capitalised key words", repeated("Secret Access ")),
+  // Each input below restarted a scan to the end of the line per match before ENG-1443.
+  linearCase("a long non-key", (n) => `token${"a".repeat(n)}: `),
+  linearCase("an unterminated quoted value", (n) => `password='${"a".repeat(n)}`),
+  linearCase("a run of question marks in a URL", (n) => `https://x/?${"?".repeat(n)}`),
+  linearCase("repeated partial JWTs", (n) => "eyJ-".repeat(n / 4)),
+  linearCase("quoted Authorization headers", repeated('"Authorization: x ')),
+  linearCase("unclosed sensitive XML tags", repeated("<password>")),
+  linearCase("escaped JSON keys", repeated('\\"password\\":\\"a\\" ')),
+  linearCase("empty YAML values", repeated("password:\n")),
+  linearCase("unterminated PEM blocks", repeated("-----BEGIN PRIVATE KEY-----\n")),
+  linearCase("scheme-relative userinfo", repeated("//a:")),
+  linearCase("URL matrix parameters", (n) => `https://x/${repeated(";a")(n)}`),
+  // Past ~128 KiB of these, tokenPattern drops out of the regex JIT: linear, but 10x slower per char.
+  linearCase("a run of unicode escapes", repeated("\\u0070"), 128 * 1024, 128 * 1024),
+];
+
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */
 const FLOOR_MS = 200;
 
@@ -26,7 +81,7 @@ const medianMs = (make: (size: number) => string, size: number, run: (text: stri
 export const expectLinear = (
   make: (size: number) => string,
   run: (text: string) => void,
-  size = 512 * 1024
+  size = NIGHTLY_SIZE
 ) => {
   run(make(size / 4));
 

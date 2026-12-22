@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ByteTransport } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { Deferred, Duration, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { connectPairing, type OpenTransport } from "./connection.ts";
 import type { ParsedPairing } from "./pairing.ts";
 import { createPolarisWith } from "./promise.ts";
@@ -50,13 +51,20 @@ test("cancelling hello releases the transport acquired by that connection", asyn
 });
 
 test("the connection timeout also bounds opening the transport", async () => {
-  const result = await Effect.runPromiseExit(
-    connectPairing(pairing, {
-      clientName: "test",
-      clientVersion: "0",
-      openTransport: () => Effect.never,
-      helloTimeout: 10,
-    }).pipe(Effect.timeout(1000))
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* connectPairing(pairing, {
+        clientName: "test",
+        clientVersion: "0",
+        openTransport: () => Effect.never,
+        helloTimeout: 10,
+      }).pipe(Effect.forkChild);
+
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(10));
+
+      return yield* Fiber.await(fiber);
+    }).pipe(Effect.provide(TestClock.layer()))
   );
 
   expect(Option.getOrThrow(Exit.findErrorOption(result))).toBeInstanceOf(HostUnreachable);
@@ -81,7 +89,7 @@ test("closing the client cancels a pending hello and releases its transport", as
   const connecting = client.connect(pairing.hostId).catch(() => undefined);
 
   await Effect.runPromise(Deferred.await(sent));
-  await Effect.runPromise(Effect.promise(() => client.close()).pipe(Effect.timeout(1000)));
+  await client.close();
   await connecting;
   expect(released).toBe(1);
 });

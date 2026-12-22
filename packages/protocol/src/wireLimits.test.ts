@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
 import { encodeBlobFrame, encodeJsonFrame } from "./frame.ts";
-import { BlobError, makeWire } from "./wire.ts";
+import { BlobError, makeWire, type WireClock } from "./wire.ts";
 
 test.each(["complete", "receiving", "aborted"] as const)(
   "a flood of zero-byte %s blobs closes at the metadata limit",
@@ -84,6 +84,20 @@ test("expiry frees unclaimed metadata capacity", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
+        let now = 0;
+        let runSweep: (() => void) | undefined;
+
+        const clock: WireClock = {
+          now: () => now,
+          schedule: (fn) => {
+            runSweep = fn;
+
+            return () => {
+              runSweep = undefined;
+            };
+          },
+        };
+
         const incoming = yield* Queue.unbounded<Uint8Array>();
         const received = yield* Queue.unbounded<void>();
 
@@ -98,13 +112,15 @@ test("expiry frees unclaimed metadata capacity", async () => {
             maxIncomingBlobs: 1,
             unclaimedBlobTtlMs: 1,
             blobIdleTimeoutMs: 100,
+            clock,
           }
         );
 
         yield* Queue.offer(incoming, encodeBlobFrame("expired", new Uint8Array([1]), true));
         yield* Queue.offer(incoming, encodeJsonFrame("barrier"));
         yield* Queue.take(received);
-        yield* Effect.sleep(100);
+        now = 50;
+        runSweep?.();
         yield* Queue.offer(incoming, encodeBlobFrame("fresh", new Uint8Array([2]), true));
         yield* Queue.offer(incoming, encodeJsonFrame("barrier"));
         yield* Queue.take(received);
@@ -183,7 +199,7 @@ test("an over-limit blob ended before anyone takes it still fails the take as to
         yield* Queue.offer(incoming, encodeJsonFrame("barrier"));
         yield* Queue.take(received);
 
-        return yield* wire.takeBlob("big").pipe(Effect.timeout("1 second"), Effect.flip);
+        return yield* wire.takeBlob("big").pipe(Effect.flip);
       })
     )
   );

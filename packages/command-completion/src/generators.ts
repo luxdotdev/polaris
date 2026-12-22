@@ -131,7 +131,8 @@ class ConcurrencyLimiter {
 export const createGuardedRunGenerator = (
   runGenerator: RunGenerator,
   signal?: AbortSignal,
-  concurrency: number = MAX_CONCURRENT_GENERATORS
+  concurrency: number = MAX_CONCURRENT_GENERATORS,
+  wait: (ms: number, signal?: AbortSignal) => Promise<boolean> = waitWithSignal
 ): RunGenerator => {
   const limiter = new ConcurrencyLimiter(Math.max(1, concurrency));
 
@@ -158,7 +159,7 @@ export const createGuardedRunGenerator = (
         limiter.release();
       }
 
-      const waited = await waitWithSignal(RETRY_BASE_DELAY_MS * 2 ** attempt, signal);
+      const waited = await wait(RETRY_BASE_DELAY_MS * 2 ** attempt, signal);
 
       if (!waited) throw new Error("Completion aborted");
     }

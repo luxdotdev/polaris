@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Duration, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { checksPipeOwner } from "../transport.ts";
 import {
   connectOwnedPipe,
@@ -96,25 +97,62 @@ describe("connectOwnedPipe against a scripted Windows", () => {
 
   test("no pipe with nothing installed asks for the install", async () => {
     const home = mkdtempSync(join(tmpdir(), "polaris-pipe-"));
-    mkdirSync(join(home, ".polaris"));
 
-    const error = await refusal(fakeWindows([{ refused: PIPE_ERROR.FILE_NOT_FOUND }], USER), home);
+    try {
+      mkdirSync(join(home, ".polaris"));
 
-    expect(error.reason).toBe("polaris-not-installed");
+      const error = await refusal(
+        fakeWindows([{ refused: PIPE_ERROR.FILE_NOT_FOUND }], USER),
+        home
+      );
+
+      expect(error.reason).toBe("polaris-not-installed");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("a busy pipe is retried until an instance frees up", async () => {
     const busy = { refused: PIPE_ERROR.PIPE_BUSY };
     const windows = fakeWindows([busy, busy, { handle: fakeHandle }], USER);
+
     // The scripted adopt refuses, so the run ends right after the handle passed the check.
-    const error = await refusal(windows);
+    const error = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.flip(connectOwnedPipe(PIPE, undefined, windows.api))
+        );
+
+        for (let i = 0; i < 2; i++) {
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust(Duration.millis(50));
+        }
+
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
 
     expect(windows.seen).toMatchObject({ opens: 3, adopted: 1, closed: 1 });
     expect(error.detail).toContain("libuv refused");
   });
 
   test("a pipe that stays busy fails as transient, to be retried later", async () => {
-    const error = await refusal(fakeWindows([{ refused: PIPE_ERROR.PIPE_BUSY }], USER));
+    const windows = fakeWindows([{ refused: PIPE_ERROR.PIPE_BUSY }], USER);
+
+    const error = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.flip(connectOwnedPipe(PIPE, undefined, windows.api))
+        );
+
+        for (let i = 0; i < 25; i++) {
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust(Duration.millis(50));
+        }
+
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
 
     expect(error).toMatchObject({ kind: "transient", reason: "connection-failed" });
   });

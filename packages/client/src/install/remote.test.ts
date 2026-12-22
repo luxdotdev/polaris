@@ -20,7 +20,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect, Layer, Predicate } from "effect";
+import { Deferred, Effect, Fiber, Layer, Predicate } from "effect";
+import { TestClock } from "effect/testing";
 import { type DaemonBuild, loadBuilds, platformFromUname } from "./builds.ts";
 import { Delivery, InstallPlan } from "./plan.ts";
 import { packArchive } from "./archive.ts";
@@ -529,27 +530,41 @@ describe("release builds that aren't bundled", () => {
     const { builds, archive } = writeRelease("2.0.0");
     const { fetcher } = fetchFrom(archive);
 
-    const hanging = Layer.effect(
-      Ssh,
-      Effect.gen(function* () {
-        const ssh = yield* Ssh;
-
-        return Ssh.of({
-          exec: (alias, command, options) =>
-            command.includes(".tar.gz") ? Effect.never : ssh.exec(alias, command, options),
-        });
-      })
-    ).pipe(Layer.provide(localSsh()));
-
     const result = await Effect.runPromise(
-      applyPlan(
-        "h",
-        InstallPlan.Install({ build: builds[0]!, delivery: Delivery.HostFetch({ tool: "curl" }) }),
-        {
-          hostFetchTimeoutMs: 50,
-          download: downloadBuild({ cacheDir: join(dist, "cache"), fetch: fetcher }),
-        }
-      ).pipe(Effect.provide(hanging))
+      Effect.gen(function* () {
+        const downloadStarted = yield* Deferred.make<void>();
+
+        const hanging = Layer.effect(
+          Ssh,
+          Effect.gen(function* () {
+            const ssh = yield* Ssh;
+
+            return Ssh.of({
+              exec: (alias, command, options) =>
+                command.includes(".tar.gz")
+                  ? Deferred.succeed(downloadStarted, undefined).pipe(Effect.andThen(Effect.never))
+                  : ssh.exec(alias, command, options),
+            });
+          })
+        ).pipe(Layer.provide(localSsh()));
+
+        const running = yield* applyPlan(
+          "h",
+          InstallPlan.Install({
+            build: builds[0]!,
+            delivery: Delivery.HostFetch({ tool: "curl" }),
+          }),
+          {
+            hostFetchTimeoutMs: 50,
+            download: downloadBuild({ cacheDir: join(dist, "cache"), fetch: fetcher }),
+          }
+        ).pipe(Effect.provide(hanging), Effect.forkChild);
+
+        yield* Deferred.await(downloadStarted);
+        yield* TestClock.adjust("50 millis");
+
+        return yield* Fiber.join(running);
+      }).pipe(Effect.provide(TestClock.layer()))
     );
 
     expect(Predicate.isTagged(result, "Installed")).toBe(true);
@@ -629,7 +644,11 @@ describe("probe libc", () => {
       writeFileSync(join(root, file), "");
     }
 
-    return parseProbe(Bun.spawnSync(["sh", "-c", probeScript(root)]).stdout.toString());
+    return parseProbe(
+      Bun.spawnSync(["sh", "-c", probeScript(root)], {
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: host },
+      }).stdout.toString()
+    );
   };
 
   test.each([

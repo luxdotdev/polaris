@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { decodePublicKeys } from "../identity/installation.ts";
+import { solveProofOfWork } from "../identity/proofOfWork.ts";
 import { InstallationId, InstallationIdentityPublic } from "../identity/wire.ts";
 import { postRegistration } from "./http.ts";
 import { reportQueue } from "./queue.ts";
@@ -11,6 +13,21 @@ const identity = InstallationIdentityPublic.make({
   publicKeys: { ed25519: "A".repeat(43), mlDsa44: "A".repeat(1750) },
   pow: { nonce: 0, difficultyBits: 17 },
 });
+
+const FIXED_NOW = Date.parse("2026-12-09T12:00:00Z");
+
+const waitForAbort = (signal: AbortSignal, onEnter: () => void): Promise<never> =>
+  new Promise((_, reject) => {
+    onEnter();
+
+    if (signal.aborted) {
+      reject(signal.reason);
+
+      return;
+    }
+
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
 
 test.each(["17", "26.5", "27", "unavailable"])(
   "does not solve a missing increase or out-of-range registration target (%s)",
@@ -26,7 +43,7 @@ test.each(["17", "26.5", "27", "unavailable"])(
       "https://telemetry.test/api",
       identity,
       new AbortController().signal,
-      Date.now,
+      () => FIXED_NOW,
       {
         savedProof: undefined,
         solve: async () => {
@@ -49,10 +66,38 @@ const url = "https://telemetry.test/api";
 
 test("a raised solve yields, stops at its time budget, and defers across restarts", async () => {
   const path = join(tempDir(), "reports.json");
-  let time = Date.now();
+  let time = FIXED_NOW;
   const now = () => time;
+  let mono = 0;
+  let fireBudget: (() => void) | undefined;
+  let scheduledMs: number | undefined;
+  const entered = Promise.withResolvers<void>();
   const { signal } = new AbortController();
-  const work = queuedRegistration(reportQueue(path), identity, now, signal, 1);
+
+  const work = queuedRegistration(reportQueue(path), identity, now, signal, 500, {
+    monotonicNow: () => mono,
+    schedule: (fn, ms) => {
+      scheduledMs = ms;
+      fireBudget = fn;
+
+      return () => {
+        fireBudget = undefined;
+      };
+    },
+    solve: (_keys, bits, combined) => {
+      const keys = decodePublicKeys(identity.publicKeys);
+      const bytes = new Uint8Array(keys.ed25519.length + keys.mlDsa44.length);
+      bytes.set(keys.ed25519);
+      bytes.set(keys.mlDsa44, keys.ed25519.length);
+
+      return solveProofOfWork(bytes, bits, combined, async () => {
+        entered.resolve();
+        mono += 500;
+        fireBudget?.();
+      });
+    },
+  });
+
   let posts = 0;
 
   const result = await postRegistration(
@@ -68,6 +113,8 @@ test("a raised solve yields, stops at its time budget, and defers across restart
     work
   );
 
+  await entered.promise;
+  expect(scheduledMs).toBe(500);
   expect(result.outcome).toBe("retry");
   expect(posts).toBe(1);
   time += dayMs - 1;
@@ -81,10 +128,17 @@ test("a raised solve yields, stops at its time budget, and defers across restart
 test("cancelling a raised solve leaves neither a retry nor a timeout in the reopened queue", async () => {
   const path = join(tempDir(), "reports.json");
   const controller = new AbortController();
-  const now = Date.now;
-  const work = queuedRegistration(reportQueue(path), identity, now, controller.signal);
+  const now = () => FIXED_NOW;
+  const entered = Promise.withResolvers<void>();
+
+  const work = queuedRegistration(reportQueue(path), identity, now, controller.signal, undefined, {
+    schedule: () => () => {},
+    solve: (_keys, _bits, combined) => waitForAbort(combined, () => entered.resolve()),
+  });
+
   const interrupted = work.solve(26);
-  setTimeout(() => controller.abort(), 0);
+  await entered.promise;
+  controller.abort();
   expect(await interrupted).toBeUndefined();
   expect(reportQueue(path).read(now()).registration).toBeUndefined();
 });
@@ -101,7 +155,7 @@ test("diagnostics registration does not start raised work on a challenge", async
     url,
     identity,
     new AbortController().signal,
-    Date.now
+    () => FIXED_NOW
   );
 
   expect(result.outcome).toBe("retry");

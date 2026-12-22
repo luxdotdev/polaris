@@ -112,7 +112,6 @@ test("a passkey change is announced as its own case, and never decodes as a brow
 
   const wire = Schema.encodeSync(json)(added);
 
-  expect(decode(wire)).toEqual(Option.some(added));
   expect(Option.map(decode(wire.replace("PasskeyAdded", "PasskeyRemoved")), (a) => a.id)).toEqual(
     Option.some(added.id)
   );

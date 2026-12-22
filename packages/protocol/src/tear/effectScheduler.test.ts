@@ -188,7 +188,7 @@ describe("EffectStepScheduler.settle", () => {
   });
 
   test("one settle shares its quanta budget across the pumps of a long I/O wait", async () => {
-    const sched = new EffectStepScheduler({ maxQuanta: 100, ioDeadlineMs: 5_000 });
+    const sched = new EffectStepScheduler({ maxQuanta: 100 });
     let pending: (() => void) | undefined;
 
     const busyOnEachWake = (): Effect.Effect<void> =>
@@ -201,13 +201,22 @@ describe("EffectStepScheduler.settle", () => {
 
     sched.fork(busyOnEachWake());
 
-    const timer = setInterval(() => {
-      pending?.();
-      pending = undefined;
-    }, 1);
+    let wakes = 0;
 
-    const out = await sched.settle(() => false);
-    clearInterval(timer);
+    // Each wake yields 20 times: 10 wakes need 200 quanta, so a shared 100-quanta budget stops early.
+    const out = await sched.settle(() => {
+      if (wakes >= 10) return true;
+
+      if (pending !== undefined) {
+        const resume = pending;
+        pending = undefined;
+        wakes++;
+        resume();
+      }
+
+      return false;
+    });
+
     sched.teardown();
 
     expect(out).toMatchObject({ settled: false, reason: "quanta" });

@@ -92,10 +92,26 @@ test("model servers are folded into one entry per outermost server, Ollama's run
 
 test("a command whose exit is never reported is killed and reads as empty", async () => {
   const killed: string[] = [];
+  let fireDeadline: (() => void) | undefined;
+  let scheduledMs: number | undefined;
 
   // The callback never runs, as when Bun loses the child's exit (ENG-357).
   const lost: ExecFile = () => ({ kill: (signal) => killed.push(signal) > 0 });
 
-  expect(await command("/bin/ps", [], { run: lost, deadlineMs: 20 })).toBe("");
+  const pending = command("/bin/ps", [], {
+    run: lost,
+    schedule: (fn, ms) => {
+      scheduledMs = ms;
+      fireDeadline = fn;
+
+      return () => {
+        fireDeadline = undefined;
+      };
+    },
+  });
+
+  expect(scheduledMs).toBe(2000);
+  fireDeadline?.();
+  expect(await pending).toBe("");
   expect(killed).toEqual(["SIGKILL"]);
 });
