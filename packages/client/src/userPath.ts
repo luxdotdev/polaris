@@ -73,13 +73,21 @@ export interface UserPathInput {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs?: number;
   readonly processes?: ChildProcessApi;
+  readonly schedule?: (fn: () => void, ms: number) => () => void;
 }
+
+const defaultSchedule = (fn: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(fn, ms);
+
+  return () => clearTimeout(timer);
+};
 
 /** The login shell's PATH without blocking; null when there is no shell or it misbehaves. */
 export const loginShellPathAsync = ({
   env,
   timeoutMs = 3000,
   processes = childProcesses,
+  schedule = defaultSchedule,
 }: UserPathInput): Promise<string | null> => {
   const argv = loginShellArgv(env);
 
@@ -96,14 +104,14 @@ export const loginShellPathAsync = ({
     let stdout = "";
 
     // The shell's own children may hold stdout open past its death, so `close` can't time it.
-    const timer = setTimeout(() => {
+    const cancel = schedule(() => {
       child.kill("SIGKILL");
       child.stdout?.destroy();
       resolve(null);
     }, timeoutMs);
 
     const settle = (path: string | null) => {
-      clearTimeout(timer);
+      cancel();
       resolve(path);
     };
 

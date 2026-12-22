@@ -35,10 +35,18 @@ interface FakeTimer {
   readonly fn: () => void;
 }
 
+const restoreProperty = (
+  target: typeof Date | typeof globalThis,
+  key: PropertyKey,
+  descriptor: PropertyDescriptor | undefined
+) => {
+  if (descriptor !== undefined) Reflect.defineProperty(target, key, descriptor);
+};
+
 const withFakeClock = async <A>(run: (advance: (ms: number) => void) => Promise<A>): Promise<A> => {
-  const realNow = Date.now;
-  const realSetTimeout = globalThis.setTimeout;
-  const realClearTimeout = globalThis.clearTimeout;
+  const realNow = Reflect.getOwnPropertyDescriptor(Date, "now");
+  const realSetTimeout = Reflect.getOwnPropertyDescriptor(globalThis, "setTimeout");
+  const realClearTimeout = Reflect.getOwnPropertyDescriptor(globalThis, "clearTimeout");
   let now = 1_700_000_000_000;
   let nextId = 1;
   const timers: Array<FakeTimer> = [];
@@ -113,19 +121,13 @@ const withFakeClock = async <A>(run: (advance: (ms: number) => void) => Promise<
     // SAFETY: work resolved without failure, so result was assigned.
     return result as A;
   } finally {
-    Date.now = realNow;
-    Object.defineProperty(globalThis, "setTimeout", {
-      value: realSetTimeout,
-      configurable: true,
-      writable: true,
-    });
-    Object.defineProperty(globalThis, "clearTimeout", {
-      value: realClearTimeout,
-      configurable: true,
-      writable: true,
-    });
+    restoreProperty(Date, "now", realNow);
+    restoreProperty(globalThis, "setTimeout", realSetTimeout);
+    restoreProperty(globalThis, "clearTimeout", realClearTimeout);
   }
 };
+
+const prOptions = process.env.PBT_PROFILE === "nightly" ? {} : { seed: 0x0ace_0001n };
 
 const limitsGen = gen.record({
   messagesPerSecond: gen.int({ min: 1, max: 20 }),
@@ -140,6 +142,7 @@ const stepGen = gen.record({
 
 propTest(
   "paced traffic never triggers the relay 4429 token buckets and preserves FIFO order",
+  prOptions,
   property(
     limitsGen,
     gen.array(stepGen, { minLength: 1, maxLength: 8 }),
@@ -201,6 +204,7 @@ propTest(
 
 propTest(
   "concurrent pacer.enqueue calls stay under relay 4429 limits and serialize in call order",
+  prOptions,
   property(
     limitsGen,
     gen.array(gen.array(gen.int({ min: 0, max: 200 }), { minLength: 1, maxLength: 4 }), {
