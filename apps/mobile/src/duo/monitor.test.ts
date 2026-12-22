@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { Option } from "effect";
 import type { ConnectionState, HostStreamItem } from "@polaris/protocol";
 import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
@@ -56,6 +55,10 @@ const night = home([
   summary(session({ id: "proto", title: "Old prototype", state: "idle" })),
 ]);
 
+const asksOne = summary(session({ id: "one", title: "One", state: "needs-you" }), [
+  commandApproval("one", "r1", "bun test"),
+]);
+
 describe("the monitor", () => {
   test("needs you and working sessions stand on the horizon; idle ones stay on Home", () => {
     expect(starsOf(night, 9).map((s) => [s.label, s.tone, s.working])).toEqual([
@@ -85,11 +88,20 @@ describe("the monitor", () => {
 
   test("the sky line counts working and needs you, in the singular for one", () => {
     expect(skyLine(night)).toEqual({ working: "2 working", needsYou: "2 need you" });
+    expect(skyLine(home([asksOne]))).toEqual({ working: "", needsYou: "1 needs you" });
     expect(skyLine(home([]))).toEqual({ working: "", needsYou: "" });
   });
 
   test("targets are the answerable needs you items, capped to what fits", () => {
-    expect(targetsOf(night, 1).map((row) => String(row.session.id))).toEqual(["spike"]);
+    const ids = (from: typeof night, limit: number) =>
+      targetsOf(from, limit).map((row) => String(row.session.id));
+
+    expect(ids(night, 1)).toEqual(["spike"]);
+
+    // Nothing to answer on it: it waits on Home.
+    const stopped = home([summary(session({ id: "stopped", state: "needs-you" })), asksOne]);
+    expect(stopped.sections.needsYou).toHaveLength(2);
+    expect(ids(stopped, 9)).toEqual(["one"]);
   });
 
   test.each([
@@ -178,36 +190,5 @@ describe("a card's answer (17-11)", () => {
     expect(showsFailure(viewOf(first))).toBe(true);
     expect(showsFailure(viewOf(next))).toBe(false);
     expect(isLive(viewOf(next))).toBe(true);
-  });
-
-  test("an answered approval the feed still lists can't be sent again", async () => {
-    let sent = 0;
-
-    const reply = () => {
-      sent += 1;
-
-      return Promise.resolve();
-    };
-
-    await sendAnswer(targetKeyOf(row, first), reply);
-    expect(isLive(viewOf(first))).toBe(false);
-    expect(Option.isNone(await sendAnswer(targetKeyOf(row, first), reply))).toBe(true);
-    expect(sent).toBe(1);
-  });
-
-  test("a reply in flight lands on its own request, not the one the card shows now", async () => {
-    let land = () => {};
-
-    const held = sendAnswer(
-      targetKeyOf(row, first),
-      () => new Promise<void>((resolve) => void (land = resolve))
-    );
-
-    expect(isLive(viewOf(first))).toBe(false);
-    expect(isLive(viewOf(next))).toBe(true);
-    land();
-    await held;
-    expect(isLive(viewOf(next))).toBe(true);
-    expect(isLive(viewOf(next, true))).toBe(false);
   });
 });

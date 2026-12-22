@@ -159,6 +159,19 @@ test("an unanswered status times out and backs off even with more events", async
   }
 });
 
+test("a status read that answers after its subscription closed changes nothing", async () => {
+  const { close, reads, feeds, handed } = remote();
+
+  await advance();
+  expect(reads).toHaveLength(1);
+  const published = feeds.length;
+  close();
+  reads[0]?.(approved);
+  await flush();
+  expect(feeds).toHaveLength(published);
+  expect(handed()).not.toBeNull();
+});
+
 test("failed reads retry without events, back off, and stop on close", async () => {
   const { close, reads, failures } = remote();
 
@@ -341,7 +354,7 @@ for (const handover of [false, true]) {
       const next = Promise.withResolvers<void>();
       const pending = [old, next];
 
-      const { close, send, reads, feeds } = remote((id) => {
+      const { close, send, reads, feeds, handed } = remote((id) => {
         const wait = pending.shift();
 
         return Stream.fromEffect(
@@ -375,6 +388,8 @@ for (const handover of [false, true]) {
         old.resolve();
         await flush();
         expect(feeds.at(-1)?.lead?.model ?? null).toBe(handover ? null : "first");
+        // The late Lead lands beside the approval, never over it.
+        expect(handed()).toBeNull();
         next.resolve();
         await flush();
         expect(feeds.at(-1)?.lead?.model).toBe("next");

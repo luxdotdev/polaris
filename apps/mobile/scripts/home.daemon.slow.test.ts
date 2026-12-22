@@ -4,7 +4,7 @@
  */
 import { launchDaemon, type TestDaemon } from "@polaris/sdk/testing";
 import {
-  type ApprovalDecision,
+  ApprovalDecision,
   Command,
   Sequence,
   SessionId,
@@ -101,7 +101,7 @@ const start = async (script: BenchScript) => {
         permissionMode: "supervised",
         model: null,
         effort: null,
-        prompt: `bench:${JSON.stringify({ items: 2, approvalEvery: 1, ...script })}`,
+        prompt: `bench:${JSON.stringify({ items: 1, approvalEvery: 1, ...script })}`,
         attachments: [],
       }),
     })
@@ -116,49 +116,12 @@ const asked = (sessionId: SessionId) =>
     "the approval under needs you"
   );
 
-const cleared = (sessionId: SessionId) =>
+/** By the request: the session itself may need the user again at once. */
+const cleared = (row: SessionRow) =>
   until(
-    () => (needsYou().some((row) => row.session.id === sessionId) ? undefined : true),
-    "needs you to clear"
+    () => (needsYou().some((r) => r.approval?.id === row.approval?.id) ? undefined : true),
+    "the answered request to leave needs you"
   );
-
-const answer = (row: SessionRow, reply: Reply) => {
-  const approval = row.approval;
-
-  if (approval === null) throw new Error("the row has no approval");
-
-  return connection.run((client) => respond(client, approval, reply));
-};
-
-test.each([
-  ["Approve", { kind: "approve" }],
-  ["Always here", { kind: "always" }],
-  ["Deny", { kind: "deny" }],
-] as const)(
-  "%s on a command resolves it on the Host",
-  async (_, reply) => {
-    const sessionId = await start({ approvalCommand: "cargo build --release" });
-    const row = await asked(sessionId);
-
-    expect(row.approval?.detail).toBe("cargo build --release");
-    await answer(row, reply);
-    await cleared(sessionId);
-  },
-  60_000
-);
-
-test("a question is answered with one of its choices", async () => {
-  const sessionId = await start({
-    approvalQuestion: { question: "Monthly or annually?", choices: ["Annual", "Monthly"] },
-  });
-
-  const row = await asked(sessionId);
-
-  expect(row.approval?.kind).toBe("question");
-  expect(row.approval?.options).toEqual(["Annual", "Monthly"]);
-  await answer(row, { kind: "answer", text: "Annual" });
-  await cleared(sessionId);
-}, 60_000);
 
 /** The decision the Host recorded for the session's approval. */
 const resolution = (sessionId: SessionId): Promise<ApprovalDecision> =>
@@ -176,6 +139,48 @@ const resolution = (sessionId: SessionId): Promise<ApprovalDecision> =>
     )
   );
 
+const answer = (row: SessionRow, reply: Reply) => {
+  const approval = row.approval;
+
+  if (approval === null) throw new Error("the row has no approval");
+
+  return connection.run((client) => respond(client, approval, reply));
+};
+
+test.each([
+  ["Approve", { kind: "approve" }, ApprovalDecision.cases.Allow.make({ remember: false })],
+  ["Always here", { kind: "always" }, ApprovalDecision.cases.Allow.make({ remember: true })],
+  ["Deny", { kind: "deny" }, ApprovalDecision.cases.Deny.make({ reason: null })],
+] as const)(
+  "%s on a command resolves it on the Host",
+  async (_, reply, decision) => {
+    const sessionId = await start({ approvalCommand: "cargo build --release" });
+    const row = await asked(sessionId);
+
+    expect(row.approval?.detail).toBe("cargo build --release");
+    await answer(row, reply);
+    await cleared(row);
+    expect(await resolution(sessionId)).toEqual(decision);
+  },
+  60_000
+);
+
+test("a question is answered with one of its choices", async () => {
+  const sessionId = await start({
+    approvalQuestion: { question: "Monthly or annually?", choices: ["Annual", "Monthly"] },
+  });
+
+  const row = await asked(sessionId);
+
+  expect(row.approval?.kind).toBe("question");
+  expect(row.approval?.options).toEqual(["Annual", "Monthly"]);
+  await answer(row, { kind: "answer", text: "Annual" });
+  await cleared(row);
+  expect(await resolution(sessionId)).toMatchObject(
+    ApprovalDecision.cases.Answer.make({ text: "Annual" })
+  );
+}, 60_000);
+
 test.each([
   ["app", { kind: "always" }, "Allow", true],
   ["app", { kind: "approve" }, "Allow", false],
@@ -189,7 +194,7 @@ test.each([
 
     expect(row.approval?.kind).toBe(kind);
     await answer(row, reply);
-    await cleared(sessionId);
+    await cleared(row);
     const decision = await resolution(sessionId);
 
     expect([decision._tag, "remember" in decision ? decision.remember : null]).toEqual([

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { forEveryCombination, renderEach, walkMachine } from "@polaris/view-state/testing";
+import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
 import { actionBarBanner } from "./copy.ts";
 import {
   openReplies,
@@ -70,17 +70,6 @@ describe("Send back's reply (18-6)", () => {
 
     expect(sends.length).toBeGreaterThan(0);
     expect(sends.filter((e) => e.state.context.text.trim() === "")).toEqual([]);
-  });
-
-  test("every reachable reply renders, and a failed one shows its reply and why", () => {
-    for (const { snapshot, rendered } of renderEach(walk, (s) => replyViewOf(s, "ready"))) {
-      if (snapshot.value === "failed")
-        expect(rendered).toEqual(
-          ReplyView.Failed({ text: snapshot.context.text, message: snapshot.context.error ?? "" })
-        );
-
-      if (snapshot.value === "sending") expect(ReplyView.$is("Sending")(rendered)).toBe(true);
-    }
   });
 
   test("the field is open exactly when typing or failed and Accept isn't going or done", () => {

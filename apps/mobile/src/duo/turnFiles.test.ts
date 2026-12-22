@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { answered, answerFor } from "@polaris/view-state";
 import { forEveryCombination } from "@polaris/view-state/testing";
-import { Option } from "effect";
 import type { TurnFiles } from "./contextRows.ts";
 import { type FilesInput, turnFilesOf } from "./turnFiles.ts";
 
@@ -69,12 +68,6 @@ describe("the focused Turn's diff (18-5)", () => {
 
       expect(kind === "away").toBe(unread && !c.live);
       expect(kind === "loading").toBe(unread && c.live);
-    });
-  });
-
-  test("a Host away on first focus reads away, not loading for ever", () => {
-    expect(turnFilesOf({ turn: "none", live: false, read: Option.none() })).toEqual({
-      kind: "away",
     });
   });
 

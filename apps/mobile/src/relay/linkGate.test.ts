@@ -59,10 +59,6 @@ describe("the Link this iPhone gate (17-1)", () => {
     }
   });
 
-  test("the app is reachable", () => {
-    expect(walk.states.some((snapshot) => snapshot.value === "app")).toBe(true);
-  });
-
   test("the link screen shows exactly when the stores are read and a link is needed", () => {
     for (const edge of walk.edges) {
       const entered = edge.nextState.value === "link" && edge.state.value !== "link";

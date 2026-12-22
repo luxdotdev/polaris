@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { runNoiseChecks } from "./noiseCheck.ts";
+import { runVectorChecks } from "./noiseCheck.ts";
 
 const failures = (results: ReadonlyArray<{ ok: boolean; name: string; detail: string }>) =>
   results.flatMap((result) => (result.ok ? [] : [`${result.name}: ${result.detail}`]));
@@ -59,9 +59,9 @@ const runThroughShim = async () => {
 
 describe("the relay's cryptography", () => {
   test("matches the Noise IK and hybrid handshake vectors and sodium-native's answers", async () => {
-    const results = await runNoiseChecks();
+    const results = await runVectorChecks();
 
-    expect(results.length).toBe(5);
+    expect(results.length).toBe(4);
     expect(failures(results)).toEqual([]);
   });
 
@@ -69,7 +69,7 @@ describe("the relay's cryptography", () => {
     const { results, nativeCalls } = await runThroughShim();
 
     expect(failures(results)).toEqual([]);
-    expect(results.length).toBe(5);
+    expect(results.length).toBe(4);
     // The checks ran on the shim's native side, not on a sodium-universal left in the bundle.
     expect(nativeCalls).toBeGreaterThan(50);
   }, 60_000);

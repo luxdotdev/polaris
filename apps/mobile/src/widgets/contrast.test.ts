@@ -43,13 +43,14 @@ const HARNESS = [
   "textSubtle",
 ];
 
-interface WidgetPair {
+type WidgetPair = {
   readonly file: string;
   readonly where: string;
-  readonly kind: PairKind;
   readonly fgs: ReadonlyArray<string>;
-  readonly reason?: string;
-}
+} & (
+  | { readonly kind: Exclude<PairKind, "exempt"> }
+  | { readonly kind: "exempt"; readonly reason: string }
+);
 
 /** Everything W2 draws sits on its container background, `panel` (Widgets.swift). */
 const WIDGET_PAIRS: ReadonlyArray<WidgetPair> = [
@@ -94,22 +95,27 @@ describe("W2's colour pairs", () => {
       const source = read(file);
       const registered = new Set(WIDGET_PAIRS.filter((p) => p.file === file).flatMap((p) => p.fgs));
 
-      expect([...drawn(source)].filter((key) => !registered.has(key))).toEqual([]);
+      expect([...drawn(source)].sort()).toEqual([...registered].sort());
       expect(source.match(/\.opacity\(/g) ?? []).toEqual([]);
     }
   );
 
-  test("an exempt pair says why", () => {
-    expect(WIDGET_PAIRS.filter((p) => p.kind === "exempt" && !p.reason)).toEqual([]);
-  });
-
   test.each([...THEMES])("every pair clears its minimum in %s", (name) => {
     const colours = palette(name);
-    const panel = colours["panel"] ?? "missing";
+
+    const colour = (key: string) => {
+      const hex = colours[key];
+
+      if (hex === undefined) throw new Error(`no ${key} in Theme.swift's ${name} palette`);
+
+      return hex;
+    };
+
+    const panel = colour("panel");
 
     const failures = WIDGET_PAIRS.flatMap((pair) =>
       pair.fgs.flatMap((fg) => {
-        const ratio = contrast(composite(colours[fg] ?? "#000000", panel), panel);
+        const ratio = contrast(composite(colour(fg), panel), panel);
 
         return ratio < MINIMUM[pair.kind]
           ? [`${pair.file} ${pair.where}: ${fg} ${ratio.toFixed(2)}`]

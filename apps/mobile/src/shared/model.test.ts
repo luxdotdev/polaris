@@ -198,14 +198,21 @@ describe("the fold", () => {
     const added = comment("c1", onMessage("t-0", "m1"));
     const ids = { sessionId: added.sessionId, commentId: added.id };
 
-    const state = fold(
+    const resolved = fold(
       snapshot([{ turn: turn(0) }]),
       event(2, DomainEvent.cases.CommentAdded.make({ comment: added })),
-      event(3, DomainEvent.cases.CommentResolved.make({ ...ids, actor: owner })),
+      event(3, DomainEvent.cases.CommentResolved.make({ ...ids, actor: owner }))
+    );
+
+    expect(resolved?.comments).toMatchObject([{ id: added.id, resolvedBy: owner }]);
+    expect(resolved?.comments[0]?.resolvedAt).toBeString();
+
+    const reopened = applySessionItem(
+      resolved,
       event(4, DomainEvent.cases.CommentReopened.make({ ...ids, actor: owner }))
     );
 
-    expect(state?.comments[0]?.resolvedAt ?? null).toBeNull();
+    expect(reopened?.comments).toMatchObject([{ id: added.id, resolvedAt: null }]);
   });
 });
 

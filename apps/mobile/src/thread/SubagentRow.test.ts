@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import * as celestialCells from "@polaris/ui/celestial";
-import * as React from "react";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { fakeReact, mount } from "../newSession/hookHarness.testing.ts";
 import { type MobileColours, themes } from "../theme/appearance.ts";
 import type { SubagentLine } from "./subagents.ts";
 import { subagentRowStyles } from "./subagentRowStyles.ts";
@@ -18,14 +18,7 @@ const Markdown = (): null => null;
 
 const MarkdownLine = (): null => null;
 
-/** Whether the report starts open, as `useState` hands it to the row. */
-let opened = false;
-
-void mock.module("react", () => ({
-  ...React,
-  // The row's one state is whether its report is open.
-  useState: () => [opened, () => undefined],
-}));
+void mock.module("react", () => fakeReact);
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
@@ -66,6 +59,7 @@ const { SubagentRow } = await import("./SubagentRow.tsx");
 interface Props {
   readonly children?: ReactNode;
   readonly working?: boolean;
+  readonly onPress?: () => void;
   readonly accessibilityRole?: string;
   readonly accessibilityState?: { readonly expanded?: boolean };
 }
@@ -102,10 +96,19 @@ const line = (fields: Partial<SubagentLine> = {}): SubagentLine => ({
   ...fields,
 });
 
+/** The row as mounted; `open` presses its own button first. */
 const render = (subagent: SubagentLine, away = false, open = false) => {
-  opened = open;
+  const row = mount(() =>
+    elements(SubagentRow({ line: subagent, hostId: "h1", parentHarness: "codex", away }))
+  );
 
-  return elements(SubagentRow({ line: subagent, hostId: "h1", parentHarness: "codex", away }));
+  if (open)
+    row
+      .current()
+      .find((element) => element.type === Pressable)
+      ?.props.onPress?.();
+
+  return row.current();
 };
 
 describe("a Subagent's row", () => {

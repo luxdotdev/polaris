@@ -14,7 +14,7 @@ import {
 import { Effect, Queue, Stream } from "effect";
 import { snapshot } from "../thread/daemon.testing.ts";
 import { lastFollowed, type Followed } from "./feed.ts";
-import { follow, watchStore } from "./follow.ts";
+import { follow, type Schedule, watchStore } from "./follow.ts";
 import type { ConstellationSource } from "./model.ts";
 import { constellation, projection, task } from "./stats/fixtures.testing.ts";
 
@@ -36,6 +36,10 @@ export interface FakeHost {
   /** Sends a Snapshot on the newest stream; `follow` re-reads the status after it. */
   readonly snapshot: (source: ConstellationSource) => void;
   readonly reject: (message: string) => void;
+  /** `follow`'s timers: each waits for `fire`. */
+  readonly later: Schedule;
+  /** Runs every timer now waiting: a burst's re-read, or a retry. */
+  readonly fire: () => void;
 }
 
 /** A constellation named for what it is, so a test can tell which one a view shows. */
@@ -53,7 +57,9 @@ const pending = <A>(id: string): Pending<A> => ({
 });
 
 export const answer = <A>(read: Pending<A> | undefined, value: A) => {
-  if (read === undefined || read.answered) return;
+  if (read === undefined) throw new Error("that read was never asked");
+
+  if (read.answered) throw new Error("that read was already answered");
   read.answered = true;
   read.answer.resolve(value);
 };
@@ -61,6 +67,7 @@ export const answer = <A>(read: Pending<A> | undefined, value: A) => {
 export const fakeHost = (): FakeHost => {
   let push: ((item: ConstellationStreamItem | typeof REJECT) => void) | null = null;
   let message = "";
+  const waiting = new Set<() => void>();
   const statusReads: FakeHost["statusReads"] = [];
   const leadReads: FakeHost["leadReads"] = [];
 
@@ -144,14 +151,24 @@ export const fakeHost = (): FakeHost => {
       message = m;
       push?.(REJECT);
     },
+    later: (run) => {
+      waiting.add(run);
+
+      return () => void waiting.delete(run);
+    },
+    fire: () => {
+      const due = [...waiting];
+
+      waiting.clear();
+
+      for (const run of due) run();
+    },
   };
 };
 
-/** Lets the stream, the 150 ms re-read timer and the promises behind them run. */
-export const settle = async (ms = 0) => {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-
-  for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets the stream and the promises behind it run; nothing here waits on the clock. */
+export const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 /** Observe each publication from one subscription through the same store as the app. */

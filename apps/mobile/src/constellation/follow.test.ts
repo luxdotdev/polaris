@@ -4,75 +4,82 @@ import { Option } from "effect";
 import type { FeedInput, Followed } from "./feed.ts";
 import { follow, watchStore } from "./follow.ts";
 import { initialFeed } from "./feed/index.ts";
-import { answer, fakeHost, leadSnapshot, settle, sourceNamed } from "./follow.testing.ts";
+import {
+  answer,
+  type FakeHost,
+  fakeHost,
+  leadSnapshot,
+  settle,
+  sourceNamed,
+} from "./follow.testing.ts";
 
 const A: FeedInput = { hostId: "mac", constellationId: "c1", epoch: 1 };
 
 const shownName = (store: ReturnType<typeof watchStore>) =>
   Option.getOrNull(store.get().feed.value)?.source.constellation.name ?? null;
 
-test("a status read that answers after its subscription closed changes nothing", async () => {
-  const host = fakeHost();
-  const store = watchStore("c1");
-  const close = follow(host.client, store.open(A), store.step);
-  await settle();
+const open = (host: FakeHost, store: ReturnType<typeof watchStore>, input = A) =>
+  follow(host.client, store.open(input), store.step, host.later);
 
-  host.snapshot(sourceNamed("first"));
-  await settle(200);
-  close();
-  answer(host.statusReads[0], sourceNamed("after close"));
+/** A Snapshot, then the status read its burst asks for. */
+const snapshotRead = async (host: FakeHost, name: string) => {
+  host.snapshot(sourceNamed(name));
   await settle();
-
-  expect(shownName(store)).toBe("first");
-});
+  host.fire();
+  await settle();
+};
 
 test("an older subscription's late read never lands over the newer one's", async () => {
   const host = fakeHost();
   const store = watchStore("c1");
-  const closeOld = follow(host.client, store.open(A), store.step);
+  const closeOld = open(host, store);
   await settle();
-
-  host.snapshot(sourceNamed("old"));
-  await settle(200);
+  await snapshotRead(host, "old");
   // Without cleanup between them, as when a reconnect's effect runs before the old one is gone.
-  follow(host.client, store.open({ ...A, epoch: 2 }), store.step);
+  const closeNew = open(host, store, { ...A, epoch: 2 });
   await settle();
-  host.snapshot(sourceNamed("new"));
-  await settle();
+  await snapshotRead(host, "new");
+  expect(host.statusReads).toHaveLength(2);
+
   answer(host.statusReads[0], sourceNamed("old, late"));
   await settle();
-
   expect(shownName(store)).toBe("new");
+  // The newer one's own read still lands, so a late one had the same way in.
+  answer(host.statusReads[1], sourceNamed("new, read"));
+  await settle();
+  expect(shownName(store)).toBe("new, read");
   closeOld();
+  closeNew();
 });
 
 test("a slow lead read never overwrites a newer one", async () => {
   const host = fakeHost();
   const store = watchStore("c1");
+  const lead = () => Option.getOrNull(store.get().feed.value)?.lead?.model;
+  const close = open(host, store);
+  await settle();
 
-  follow(host.client, store.open(A), store.step);
-  await settle();
-  host.snapshot(sourceNamed("c"));
-  await settle(200);
-  answer(host.statusReads[0], sourceNamed("c"));
-  await settle();
-  host.snapshot(sourceNamed("c"));
-  await settle(200);
-  answer(host.statusReads[1], sourceNamed("c"));
-  await settle();
+  for (const read of [0, 1]) {
+    await snapshotRead(host, "c");
+    answer(host.statusReads[read], sourceNamed("c"));
+    await settle();
+  }
+
+  expect(host.leadReads).toHaveLength(2);
   answer(host.leadReads[1], leadSnapshot("newer"));
   await settle();
+  expect(lead()).toBe("newer");
   answer(host.leadReads[0], leadSnapshot("older"));
   await settle();
-
-  expect(Option.getOrNull(store.get().feed.value)?.lead?.model).toBe("newer");
+  expect(lead()).toBe("newer");
+  close();
 });
 
 test("a refusal ends the watch with the Host's words, and a reconnect asks again", async () => {
   const host = fakeHost();
   const store = watchStore("c1");
 
-  follow(host.client, store.open(A), store.step);
+  open(host, store);
   await settle();
   host.reject("This constellation was archived");
   await settle();

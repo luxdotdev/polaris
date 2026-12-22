@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import type { ClientBlobs, DaemonClient } from "@polaris/client/rpc";
 import { HostId, HostInfo, type HostStreamItem } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
@@ -6,6 +6,9 @@ import { session, snapshot, summary, synchronized } from "../fixtures.testing.ts
 import { type FollowedHost, followHost } from "./follow.ts";
 import type { HostStatus, LiveHost } from "../../runtime/hostConnection.ts";
 import type { HostLink } from "./link.ts";
+import { eventually, WAITING_TEST_MS } from "../../waiting.testing.ts";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 const hostInfo = new HostInfo({
   hostId: HostId.make("h1"),
@@ -63,7 +66,7 @@ const fakeLink = () => {
     for (const listener of listeners) listener();
   };
 
-  return { link, connect };
+  return { link, connect, waiting: () => listeners.size > 0 };
 };
 
 // The host feed reads no blobs.
@@ -73,26 +76,22 @@ const blobs: ClientBlobs = {
   takeStream: () => Stream.die("no blobs"),
 };
 
-const until = async (check: () => boolean) => {
-  for (let tries = 0; tries < 200 && !check(); tries++) await Bun.sleep(5);
-};
-
 test("a Host that is offline when Home opens is followed once it connects", async () => {
-  const { link, connect } = fakeLink();
+  const { link, connect, waiting } = fakeLink();
   let latest: FollowedHost | null = null;
 
   const stop = followHost(link, (followed) => {
     latest = followed;
   });
 
-  await Bun.sleep(20);
+  await eventually("the feed waits on the offline Host", waiting);
   expect(latest).toBeNull();
 
   connect(1, [
     snapshot({ sessions: [summary(session({ id: "s1", state: "working" }))] }),
     synchronized(),
   ]);
-  await until(() => latest?.state.synchronized === true);
+  await eventually("the feed is synchronized", () => latest?.state.synchronized === true);
   stop();
 
   expect(latest).not.toBeNull();
@@ -111,7 +110,7 @@ test("a Daemon that refuses the feed is said in its own words, not the Cause aro
   });
 
   connect(1, [], new Error("this device isn't granted Home on this host"));
-  await until(() => latest?.error != null);
+  await eventually("the refusal", () => latest?.error != null);
   stop();
 
   expect(latest).toMatchObject({

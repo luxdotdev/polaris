@@ -70,27 +70,31 @@ test.each([
 test("only a single single-choice question is answered with chips", () => {
   const single = question("s", "r", "Monthly or annually?", ["Annual", "Monthly"]);
 
-  const multi = new ApprovalQuestion({
-    header: "",
-    question: "Which?",
-    options: [new QuestionOption({ label: "A", description: null })],
-    multiSelect: false,
-  });
+  const which = (multiSelect: boolean) =>
+    new ApprovalQuestion({
+      header: "",
+      question: "Which?",
+      options: [new QuestionOption({ label: "A", description: null })],
+      multiSelect,
+    });
 
-  const twoQuestions = new ApprovalRequest({
-    id: single.id,
-    sessionId: single.sessionId,
-    turnId: single.turnId,
-    kind: "question",
-    title: "Two questions",
-    detail: null,
-    options: [],
-    questions: [multi, multi],
-    openedAt: single.openedAt,
-  });
+  const asking = (...questions: ReadonlyArray<ApprovalQuestion>) =>
+    new ApprovalRequest({
+      id: single.id,
+      sessionId: single.sessionId,
+      turnId: single.turnId,
+      kind: "question",
+      title: "Asked",
+      detail: null,
+      options: [],
+      questions,
+      openedAt: single.openedAt,
+    });
 
   expect(quickQuestion(single)?.choices).toEqual(["Annual", "Monthly"]);
-  expect(quickQuestion(twoQuestions)).toBeNull();
+  expect(quickQuestion(asking(which(false)))?.choices).toEqual(["A"]);
+  expect(quickQuestion(asking(which(true)))?.choices).toEqual([]);
+  expect(quickQuestion(asking(which(false), which(false)))).toBeNull();
 });
 
 const sent = async (reply: Reply) => {

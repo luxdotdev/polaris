@@ -293,6 +293,9 @@ describe("paths entered from outside their stack get its anchor underneath", () 
     else expect(stack).toEqual([TABS]);
 
     if (route === "hosts") expect(settings).toEqual(["index", "hosts"]);
+
+    if (route === "review" || route === "settings")
+      expect(router.entered()).toEqual([[route], ["index"]]);
   });
 });
 

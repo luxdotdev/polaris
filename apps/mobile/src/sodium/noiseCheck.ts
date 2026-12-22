@@ -244,10 +244,16 @@ const result = async (name: string, run: () => Promise<string | null> | string |
   }
 };
 
-export const runNoiseChecks = async (): Promise<ReadonlyArray<CheckResult>> => [
+/** The known answers: the same on every machine. */
+export const runVectorChecks = async (): Promise<ReadonlyArray<CheckResult>> => [
   await result("Noise IK 25519 ChaChaPoly BLAKE2b vector", noiseVector),
   await result("hybrid handshake vector (IKhfs, X25519 and ML-KEM-768)", handshakeKnownAnswer),
   await result("relay channel round trip and tamper", relayChannel),
   await result("relay identity, address and link proof known answers", knownAnswers),
+];
+
+/** The known answers, then the handshake's time on this phone. */
+export const runNoiseChecks = async (): Promise<ReadonlyArray<CheckResult>> => [
+  ...(await runVectorChecks()),
   timed("ML-KEM-768 keygen and decapsulation time", kemTiming),
 ];

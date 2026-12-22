@@ -83,7 +83,11 @@ describe("a Host's slice", () => {
 
   test("names the newest step's session and Harness, and its line in the tool's words", () => {
     const [slice] = slicesOf([
-      host("a", [snapshot({ sessions: [summary(working("s1", 5))] }), command("s1", "bun test")]),
+      host("a", [
+        snapshot({ sessions: [summary(working("s0", 9)), summary(working("s1", 5))] }),
+        command("s0", "git status", 2),
+        command("s1", "bun test", 3),
+      ]),
     ]);
 
     expect(slice?.step).toMatchObject({

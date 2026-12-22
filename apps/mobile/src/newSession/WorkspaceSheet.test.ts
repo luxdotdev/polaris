@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { MobileColours } from "../theme/appearance.ts";
+import { sheetStubs } from "../sheet/sheetStubs.testing.ts";
 import type { SheetHost } from "./model.ts";
 
 interface HeaderProps {
@@ -33,14 +34,7 @@ void mock.module("react-native", () => ({
 
 void mock.module("../hosts/StateDot.tsx", () => ({ StateDot: Stub, stateLineColour: () => "" }));
 
-void mock.module("../sheet", () => ({
-  // Its own stub: a test tells a sheet from a View to see whether it is open.
-  FormSheet: (): null => null,
-  StatusFooter: "StatusFooter",
-  SheetHeader: Stub,
-  SheetKicker: Stub,
-  Well: Stub,
-}));
+void mock.module("../sheet", () => sheetStubs);
 
 void mock.module("../theme/index.ts", () => ({
   themedStyles:
