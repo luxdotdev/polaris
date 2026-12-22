@@ -3,7 +3,7 @@
  * link string only crosses IPC once, to the QR code; nothing here logs it.
  */
 import type { LiveSession } from "@polaris/client";
-import { Effect, Option, SubscriptionRef } from "effect";
+import { Clock, Effect, Option, SubscriptionRef } from "effect";
 import type { RequestInput } from "../../shared/contract.ts";
 import type { IpcError } from "../../shared/api.ts";
 import { HostDirectory, toIpcError } from "../hosts.ts";
@@ -51,7 +51,9 @@ const LINK_TTL_MS = 5 * 60_000;
 
 const linkKey = (hostKey: string, linkId: string) => `${hostKey}\u0000${linkId}`;
 
-const startLink = (opened: (hostKey: string, linkId: string, expiresAt: string) => void) =>
+const startLink = (
+  opened: (hostKey: string, linkId: string, expiresAt: string) => Effect.Effect<void>
+) =>
   Effect.gen(function* () {
     const hosts = yield* relayHosts;
     const through = hosts.find((h) => reachable(h.host) && h.host.route.connected);
@@ -60,7 +62,7 @@ const startLink = (opened: (hostKey: string, linkId: string, expiresAt: string) 
 
     const offer = yield* through.session.client["devices.link"]().pipe(Effect.mapError(toIpcError));
 
-    opened(through.host.key, offer.linkId, offer.expiresAt);
+    yield* opened(through.host.key, offer.linkId, offer.expiresAt);
     const all = hosts.map((h) => h.host);
 
     const linkString = yield* Option.match(linkEnvelope(offer.linkString, through.host, all), {
@@ -121,45 +123,47 @@ const linkCancels = (retryMs: number) => {
       Effect.tap(() => Effect.sync(() => open.delete(linkKey(hostKey, linkId))))
     );
 
-  const live = (key: string) => (open.get(key) ?? 0) > Date.now();
+  const live = (key: string) =>
+    Effect.map(Clock.currentTimeMillis, (now) => (open.get(key) ?? 0) > now);
 
   const keepCancelling = (hostKey: string, linkId: string, key: string) =>
     Effect.gen(function* () {
-      while (live(key)) {
+      while (yield* live(key)) {
         yield* Effect.sleep(retryMs);
 
-        if (!live(key)) break;
+        if (!(yield* live(key))) break;
         yield* Effect.ignore(once(hostKey, linkId));
       }
 
       open.delete(key);
     }).pipe(Effect.ensuring(Effect.sync(() => retrying.delete(key))));
 
-  const cancel = ({ hostKey, linkId }: RequestInput<"devices.cancelLink">) => {
-    const key = linkKey(hostKey, linkId);
+  const cancel = ({ hostKey, linkId }: RequestInput<"devices.cancelLink">) =>
+    Effect.gen(function* () {
+      const key = linkKey(hostKey, linkId);
+      const until = open.get(key) ?? (yield* Clock.currentTimeMillis) + LINK_TTL_MS;
 
-    if (!open.has(key)) open.set(key, Date.now() + LINK_TTL_MS);
-    asked.set(key, open.get(key) ?? Date.now() + LINK_TTL_MS);
+      open.set(key, until);
+      asked.set(key, until);
 
-    return once(hostKey, linkId).pipe(
-      Effect.tapError(() =>
-        retrying.has(key) || !live(key)
-          ? Effect.void
-          : Effect.sync(() => retrying.add(key)).pipe(
-              Effect.andThen(Effect.forkDetach(keepCancelling(hostKey, linkId, key)))
-            )
-      )
-    );
-  };
+      return yield* once(hostKey, linkId).pipe(
+        Effect.tapError(() =>
+          Effect.gen(function* () {
+            if (retrying.has(key) || !(yield* live(key))) return;
+            retrying.add(key);
+            yield* Effect.forkDetach(keepCancelling(hostKey, linkId, key));
+          })
+        )
+      );
+    });
 
-  const opened = (hostKey: string, linkId: string, expiresAt: string) => {
-    const now = Date.now();
+  const opened = (hostKey: string, linkId: string, expiresAt: string) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      for (const [key, until] of open) if (until <= now) open.delete(key);
 
-    for (const [key, until] of open) if (until <= now) open.delete(key);
-
-    for (const [key, until] of asked) if (until <= now) asked.delete(key);
-    open.set(linkKey(hostKey, linkId), Date.parse(expiresAt));
-  };
+      for (const [key, until] of asked) if (until <= now) asked.delete(key);
+      open.set(linkKey(hostKey, linkId), Date.parse(expiresAt));
+    });
 
   const linked = (hostKey: string, linkId: string) => {
     open.delete(linkKey(hostKey, linkId));

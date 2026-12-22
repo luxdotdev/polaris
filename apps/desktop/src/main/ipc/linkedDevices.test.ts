@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { relayAddress } from "@polaris/protocol/relay";
 import { Effect, Exit, Layer, Option, SubscriptionRef } from "effect";
+import { TestClock } from "effect/testing";
 import type { HostView } from "../../shared/api.ts";
 import { HostDirectory, UnknownHost } from "../hosts.ts";
 import { linkedDevicesHandlers, linkedDevicesHandlersWith } from "./linkedDevices.ts";
@@ -219,21 +220,40 @@ describe("cancelling a link (V-339)", () => {
     return { calls, layer: directory([host], await phone(), []) };
   };
 
-  test("a refused cancel says so, and the main process keeps cancelling until the host takes it", async () => {
-    const { calls, layer } = await flaky(2);
-    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });
+  const RETRY_MS = 60_000;
+  const LINK = { hostKey: "studio", linkId: "link-1" };
 
-    const exit = await run(
-      handlers["devices.cancelLink"]({ hostKey: "studio", linkId: "link-1" }),
-      layer
+  /** Runs `body` on a clock five minutes before the link expires. */
+  const onTestClock = <A, E>(
+    body: Effect.Effect<A, E, HostDirectory>,
+    layer: Layer.Layer<HostDirectory>
+  ) =>
+    Effect.runPromise(
+      Effect.andThen(TestClock.setTime(Date.parse("2026-10-27T12:00:00.000Z")), body).pipe(
+        Effect.provide(Layer.merge(layer, TestClock.layer()))
+      )
     );
 
-    expect(Exit.isFailure(exit)).toBe(true);
+  /** Lets `count` retry intervals pass, one at a time. */
+  const intervals = (count: number) =>
+    Effect.repeat(TestClock.adjust(RETRY_MS), { times: count - 1 });
 
-    for (let waited = 0; calls.count < 3 && waited < 2_000; waited += 5)
-      await new Promise((settle) => setTimeout(settle, 5));
-    await new Promise((settle) => setTimeout(settle, 30));
-    expect(calls.count).toBe(3);
+  test("a refused cancel says so, and the main process keeps cancelling until the host takes it", async () => {
+    const { calls, layer } = await flaky(2);
+    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: RETRY_MS });
+
+    await onTestClock(
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(handlers["devices.cancelLink"](LINK));
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        yield* intervals(2);
+        expect(calls.count).toBe(3);
+        yield* intervals(2);
+        expect(calls.count).toBe(3);
+      }),
+      layer
+    );
   });
 
   test("a link redeemed just before its cancel isn't shared to the other hosts (V-350)", async () => {
@@ -262,12 +282,18 @@ describe("cancelling a link (V-339)", () => {
 
   test("a link past its expiry isn't cancelled again", async () => {
     const { calls, layer } = await flaky(Number.POSITIVE_INFINITY);
-    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: 5 });
-    const offer = await Effect.runPromise(Effect.provide(handlers["devices.startLink"](), layer));
+    const handlers = linkedDevicesHandlersWith({ cancelRetryMs: RETRY_MS });
 
-    await run(handlers["devices.cancelLink"]({ hostKey: "studio", linkId: offer.linkId }), layer);
-    await new Promise((settle) => setTimeout(settle, 40));
-
-    expect(calls.count).toBe(1);
+    await onTestClock(
+      Effect.gen(function* () {
+        yield* handlers["devices.startLink"]();
+        yield* Effect.exit(handlers["devices.cancelLink"](LINK));
+        yield* intervals(4);
+        expect(calls.count).toBe(5);
+        yield* intervals(5);
+        expect(calls.count).toBe(5);
+      }),
+      layer
+    );
   });
 });
