@@ -4,7 +4,8 @@ import { createStore } from "zustand/vanilla";
 import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
 import { handleOverlayEscape } from "./keyboard.ts";
-import { createNavigation as makeNavigation, loadNav } from "./navigation.ts";
+import { loadNav } from "./navigation.ts";
+import { createNavigation, disposeNavigations, settle } from "./navigation.testing.ts";
 import { NO_OVERLAY, Overlay } from "./stage.ts";
 
 const memoryStorage = () => {
@@ -40,20 +41,7 @@ const withData = (counts: Readonly<Record<string, number>>) => {
 // No animation frames under bun test; the switch timer only needs the function to exist.
 globalThis.requestAnimationFrame ??= () => 0;
 
-// Each navigation listens to the module-level Review route: let go after every test.
-const made: Array<ReturnType<typeof makeNavigation>> = [];
-
-const createNavigation = (input: Parameters<typeof makeNavigation>[0]) => {
-  const nav = makeNavigation(input);
-
-  made.push(nav);
-
-  return nav;
-};
-
-afterEach(() => {
-  for (const nav of made.splice(0)) nav.dispose();
-});
+afterEach(disposeNavigations);
 
 describe("navigation", () => {
   test("opening a shared session keeps your Workspace; choosing a Workspace closes it", () => {
@@ -194,8 +182,7 @@ describe("navigation", () => {
     expect(nav.current().workspaceId).toBeNull();
     nav.actions.startNewSession();
     expect(nav.current().pane).toBe("new-session");
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
 
     expect(asked).toEqual(["local"]);
     expect(nav.current()).toMatchObject({ workspaceId: "local0", pane: "new-session" });
@@ -209,8 +196,7 @@ describe("navigation", () => {
     });
 
     nav.actions.startNewSession();
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
 
     expect(nav.current()).toMatchObject({ workspaceId: null, pane: "session" });
   });
@@ -280,7 +266,7 @@ describe("new session on another Host", () => {
     nav.actions.startNewSessionIn("studio");
     // Meanwhile the stage is the remote Host's, busy.
     expect(nav.current()).toMatchObject({ hostKey: "studio", workspaceId: null });
-    await new Promise((r) => setTimeout(r, 0));
+    await settle();
 
     expect(asked).toEqual(["studio"]);
     expect(nav.current()).toMatchObject({
@@ -303,8 +289,7 @@ describe("new session on another Host", () => {
     nav.actions.startNewSessionIn("studio");
     nav.actions.startNewSessionIn("local", WorkspaceId.make("local0"));
     resolve(WorkspaceId.make("studio0"));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(nav.current()).toMatchObject({ hostKey: "local", workspaceId: "local0" });
   });
 });
@@ -355,10 +340,6 @@ describe("the stage's races and overlays (15-11)", () => {
     const ensureWorkspace = () => new Promise<WorkspaceId | null>((r) => asks.push(r));
 
     return { asks, ensureWorkspace };
-  };
-
-  const settle = async () => {
-    for (let i = 0; i < 4; i++) await Promise.resolve();
   };
 
   test("a home that arrives after ⌘N moved to a Workspace on the same Host never replaces it", async () => {

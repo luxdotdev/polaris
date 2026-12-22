@@ -429,6 +429,8 @@ describe("session model", () => {
       ),
     ]);
 
+    expect(model.pendingApprovals).toEqual([]);
     expect(model.settledSecrets ?? []).toEqual([]);
+    expect(model.settledWrites ?? []).toEqual([]);
   });
 });

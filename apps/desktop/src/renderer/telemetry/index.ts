@@ -129,6 +129,8 @@ export const installClientTelemetry = ({ api, app, nav }: ClientTelemetryInput) 
   void check();
 
   return () => {
+    // A status still on its way must not start listening after this.
+    checking++;
     unlisten();
     stop?.();
     stop = null;

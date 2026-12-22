@@ -17,9 +17,12 @@ import { patchSessionUi, useSessionUi, uiKey } from "../features/session/state.t
 import { initialState, type AppState } from "../store/store.ts";
 import { createDocsLinkOpener } from "./docsLink.ts";
 import { hostModel, hostView } from "./fixtures.testing.ts";
-import { createNavigation } from "./navigation.ts";
+import { createNavigation, disposeNavigations } from "./navigation.testing.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  disposeNavigations();
+});
 
 let count = 0;
 

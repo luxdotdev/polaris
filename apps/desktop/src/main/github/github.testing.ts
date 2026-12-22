@@ -5,7 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect, Layer, Stream, SubscriptionRef } from "effect";
+import { Clock, Duration, Effect, Layer, Stream, SubscriptionRef } from "effect";
 import { TestClock } from "effect/testing";
 import {
   createGitHubEnterpriseFake,
@@ -17,6 +17,7 @@ import { type BudgetPolicy, DEFAULT_POLICY } from "./budget.ts";
 import { type Sealer, SecureStorage } from "../secure/index.ts";
 import { testSealer } from "../secure/secure.testing.ts";
 import { GitHub } from "./index.ts";
+import { DEFAULT_INTERVALS } from "./poller.ts";
 import { legacyTokens } from "./store.ts";
 
 /** The fake GitHub Enterprise Server: `https://ghe.acme.test/api/v3`, `/api/graphql`. */
@@ -42,8 +43,79 @@ export interface Network {
   held: number;
 }
 
+/** Checks its waiters again on every `changed()`, so a test waits on state and never on time. */
+const signal = () => {
+  const waiting = new Set<() => void>();
+
+  const next = Effect.callback<void>((resume) => {
+    const wake = () => resume(Effect.void);
+
+    waiting.add(wake);
+
+    return Effect.sync(() => waiting.delete(wake));
+  });
+
+  return {
+    changed: () => {
+      const woken = [...waiting];
+
+      waiting.clear();
+
+      for (const wake of woken) wake();
+    },
+    /** Waits until `ready` holds, and still does once the fibers already woken have run. */
+    until: (ready: () => boolean) =>
+      Effect.gen(function* () {
+        for (;;) {
+          while (!ready()) yield* next;
+          yield* Effect.yieldNow;
+
+          if (ready()) return;
+        }
+      }),
+  };
+};
+
+/** A TestClock that also tells which sleeps are pending, so a test knows a loop has gone quiet. */
+const observedClock = (changed: () => void) => {
+  const pending = new Set<{ readonly ms: number; readonly until: number }>();
+  let current = () => 0;
+
+  const layer = Layer.effect(
+    Clock.Clock,
+    Effect.map(TestClock.make({ warningDelay: "1 hour" }), (clock) => {
+      current = () => clock.currentTimeMillisUnsafe();
+
+      return {
+        ...clock,
+        sleep: (duration: Duration.Duration) =>
+          Effect.suspend(() => {
+            const ms = Duration.toMillis(duration);
+            const entry = { ms, until: current() + ms };
+
+            pending.add(entry);
+            changed();
+
+            return Effect.ensuring(
+              clock.sleep(duration),
+              Effect.sync(() => pending.delete(entry))
+            );
+          }),
+      };
+    })
+  );
+
+  return {
+    layer,
+    /** How long each sleep still to come was asked for, in ms. */
+    sleeping: () => [...pending].flatMap((s) => (s.until > current() ? [s.ms] : [])),
+  };
+};
+
 export const harness = (options: HarnessOptions = {}) => {
   let now = 0;
+  const activity = signal();
+  const clock = observedClock(activity.changed);
   const fake = options.sharedFake ?? createGitHubFake({ now: () => now, ...options.fake });
   const ghe = createGitHubEnterpriseFake({ now: () => now });
   const dir = options.dir ?? join(mkdtempSync(join(tmpdir(), "polaris-github-")), "github");
@@ -76,6 +148,7 @@ export const harness = (options: HarnessOptions = {}) => {
         const hold = network.hold;
 
         network.held += 1;
+        activity.changed();
 
         return hold.then(() => {
           network.held -= 1;
@@ -90,7 +163,7 @@ export const harness = (options: HarnessOptions = {}) => {
     now: () => now,
     policy: options.policy ?? DEFAULT_POLICY,
     mutationGapMs: options.mutationGapMs ?? 0,
-  }).pipe(Layer.provide(storage), Layer.provideMerge(TestClock.layer({ warningDelay: "1 hour" })));
+  }).pipe(Layer.provide(storage), Layer.provideMerge(clock.layer));
 
   /** Moves the TestClock and the fake's clock together. */
   const advance = (ms: number) =>
@@ -99,6 +172,13 @@ export const harness = (options: HarnessOptions = {}) => {
         now += ms;
       }),
       TestClock.adjust(ms)
+    );
+
+  /** Waits until a fiber sleeps for a time `accepts` takes, and answers how long. */
+  const asleep = (accepts: (ms: number) => boolean) =>
+    Effect.map(
+      activity.until(() => clock.sleeping().some(accepts)),
+      () => clock.sleeping().find(accepts) ?? 0
     );
 
   const run = <A, E>(effect: Effect.Effect<A, E, GitHub>) =>
@@ -112,6 +192,12 @@ export const harness = (options: HarnessOptions = {}) => {
     /** Where `SecureStorage` keeps an account's sealed tokens. */
     tokenPath: (id: number) => join(userData, "secure", "github", "tokens", `${id}.bin`),
     advance,
+    sleeping: clock.sleeping,
+    asleep,
+    /** The poll loop finished its cycle and waits for the next: nothing it does is in flight. */
+    quiet: asleep((ms) => ms === DEFAULT_INTERVALS.focusedMs),
+    /** Waits until `count` requests are held back by `network.hold`. */
+    requestsHeld: (count: number) => activity.until(() => network.held >= count),
     run,
     cleanup: () => rmSync(userData, { recursive: true, force: true }),
   };
@@ -124,6 +210,16 @@ export const until = <A>(ref: SubscriptionRef.SubscriptionRef<A>, holds: (value:
     Stream.runHead,
     Effect.flatMap(Effect.fromOption)
   );
+
+/** Signs `login` in, then waits out the poll that sets off, so requests counted from here are the test's. */
+export const signInQuietly = (h: ReturnType<typeof harness>, login: string) =>
+  Effect.gen(function* () {
+    const gh = yield* GitHub;
+
+    yield* signIn(h, login);
+    yield* until(gh.pulls, (v) => v.updatedAt !== null);
+    yield* h.quiet;
+  });
 
 /** Signs `login` in through the device flow on the fake (the GHE fake for `host`). */
 export const signIn = (h: ReturnType<typeof harness>, login: string, host?: string) =>

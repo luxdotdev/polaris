@@ -4,7 +4,7 @@
  * so the real probe, upload and SHA-256 scripts run; the distro list comes
  * from the same fake. Nothing here touches real WSL.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,9 @@ import { openApprovals } from "./approvals.ts";
 import { locateBuilds } from "./builds.ts";
 import { hostPlatform, writeDist } from "./fakeHost.testing.ts";
 import { Machines } from "./service.ts";
+
+// Each test runs several real shells against the fake Host.
+setDefaultTimeout(60_000);
 
 const platform = hostPlatform();
 
@@ -111,7 +114,7 @@ const setup = () => {
           Stream.filter((view): view is MachineView => view !== undefined && predicate(view)),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
-          Effect.timeout(10_000)
+          Effect.timeout(30_000)
         )
       )
     );

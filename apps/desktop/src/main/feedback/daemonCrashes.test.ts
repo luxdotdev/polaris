@@ -64,18 +64,21 @@ test("one newest valid crash per snapshot, tracked by Client key rather than cla
 
 test("future times cannot outrank a current crash and malformed signatures are ignored", () => {
   const notices: CrashNotice[] = [];
-  const observe = daemonCrashSource((n) => notices.push(n));
-  const now = Date.now();
+  const now = Date.parse("2026-12-22T12:00:00Z");
+
+  const observe = daemonCrashSource(
+    (n) => notices.push(n),
+    () => now
+  );
 
   const snapshot = view([
     { at: now + 1e9, signature: "a".repeat(32) },
-    { at: now + 1e6, signature: "b".repeat(32) },
+    { at: now, signature: "b".repeat(32) },
     { at: now + 1e8, signature: "c".repeat(32) },
   ]);
 
   Object.assign(snapshot.status.host.recentCrashes?.[2] ?? {}, { signature: "invalid" });
   observe(snapshot);
   observe(snapshot);
-  expect(notices).toHaveLength(1);
-  expect(notices[0]?.signature).toBe(CrashSignature.make("b".repeat(32)));
+  expect(notices.map((n) => n.signature)).toEqual([CrashSignature.make("b".repeat(32))]);
 });

@@ -285,7 +285,7 @@ test("the Host override delegates to TPLACE and consumes the negotiated Host str
 });
 
 test("closing the subscription aborts the combined signal and LocalPredictor consumption", async () => {
-  let active: AbortSignal | null = null;
+  const started = Promise.withResolvers<AbortSignal | undefined>();
 
   const layer = Layer.succeed(
     LocalPredictor,
@@ -293,7 +293,7 @@ test("closing the subscription aborts the combined signal and LocalPredictor con
       p50: () => null,
       predict: () => Stream.never,
       complete: (_request, options) => {
-        active = options?.signal ?? null;
+        started.resolve(options?.signal);
 
         return Stream.never;
       },
@@ -307,13 +307,11 @@ test("closing the subscription aborts the combined signal and LocalPredictor con
     signal: controller.signal,
   });
 
-  for (let i = 0; i < 50 && active === null; i++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  expect(active).not.toBeNull();
+  const active = await started.promise;
+  expect(active?.aborted).toBe(false);
   controller.abort();
   await pending;
-  // SAFETY: the LocalPredictor callback stored the signal before the assertion above.
-  expect((active as AbortSignal | null)?.aborted).toBe(true);
+  expect(active?.aborted).toBe(true);
 });
 
 const editInput = {
@@ -358,13 +356,22 @@ test("renderer edit feed decodes input and returns Client Final with history, Ho
     target: { model: "sweep-next-edit", format: "sweep-next-edit", side: "client" },
   });
   const { windowSubscriptions } = await import("../ipc/subscriptions.ts");
-  const delivered = Promise.withResolvers<ReadonlyArray<BatchEntry>>();
+  const delivered: Array<BatchEntry> = [];
+  const ended = Promise.withResolvers<void>();
 
   const subscriptions = windowSubscriptions({
     prediction: bridge,
     // SAFETY: this prediction subscription supplies its own runtimes and only reads HostDirectory.
     runtime: runtime as ClientRuntime,
-    target: { isDestroyed: () => false, send: (_channel, entries) => delivered.resolve(entries) },
+    target: {
+      isDestroyed: () => false,
+      send: (_channel, entries) => {
+        delivered.push(...entries);
+
+        // Final and the feed's end can land in two flush windows.
+        if (entries.some((entry) => entry.end !== undefined)) ended.resolve();
+      },
+    },
   });
 
   cleanup.push(async () => subscriptions.dispose());
@@ -373,10 +380,13 @@ test("renderer edit feed decodes input and returns Client Final with history, Ho
     kind: "prediction.edit",
     input: JSON.parse(JSON.stringify(editInput)),
   });
-  const batch = await delivered.promise;
-  const items = Schema.decodeUnknownSync(Schema.Array(EditPredictionFeedItem))(batch[0]?.items);
+  await ended.promise;
 
-  expect(batch[0]?.end).toBeNull();
+  const items = Schema.decodeUnknownSync(Schema.Array(EditPredictionFeedItem))(
+    delivered.flatMap((entry) => entry.items)
+  );
+
+  expect(delivered.at(-1)?.end).toBeNull();
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({
     edits: [{ from: 7, to: 7, text: "local edit" }],
@@ -488,7 +498,7 @@ test("unsubscribe aborts the Client edit signal and does not fall back", async (
 });
 
 test.each([0, 2])(
-  "edit bridge rejects %s Final items instead of exposing an invalid prediction",
+  "edit bridge rejects %p Final items instead of exposing an invalid prediction",
   async (count) => {
     const layer = Layer.succeed(
       LocalPredictor,

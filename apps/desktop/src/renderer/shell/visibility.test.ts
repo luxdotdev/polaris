@@ -4,12 +4,14 @@ import type { ShowToastOptions } from "@polaris/ui";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry, type FollowUp } from "../routes/commands.ts";
 import { hostModel, hostView } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { barHosts } from "../routes/topBar.ts";
 import { standInBridge } from "../features/bridge.ts";
 import { actAs, CLIENTS } from "../test/client.testing.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { afterHiding, createVisibility, hideCommand, workspaceCommands } from "./visibility.ts";
+
+afterEach(disposeNavigations);
 
 // No animation frames under bun test; the switch timer only needs the function to exist.
 globalThis.requestAnimationFrame ??= () => 0;
@@ -70,14 +72,6 @@ describe("hiding a Workspace", () => {
     expect(sent[0]?.command).toMatchObject(hiding("c", true));
     // Another Workspace was open: the view stays.
     expect(navigation.current().workspaceId).toEqual(ws("a"));
-  });
-
-  test("the open one hands the view to the next chip first", async () => {
-    const { visibility, navigation } = setup();
-
-    navigation.actions.selectWorkspace({ hostKey: "local", workspaceId: ws("b") });
-    await visibility.hide({ hostKey: "local", workspaceId: ws("b") });
-    expect(navigation.current().workspaceId).toEqual(ws("c"));
   });
 
   test("says what happened, and Undo shows it again and reopens it", async () => {

@@ -1,4 +1,4 @@
-import { afterAll, expect, spyOn, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,9 @@ import type { ClientTelemetryBatch } from "../../shared/telemetryContract.ts";
 import { clientTelemetryBuild } from "./consent.ts";
 import { createDesktopSenderIdentity } from "./identity.ts";
 import { createClientTelemetry } from "./index.ts";
+
+// Minting an Installation ID solves a random 17-bit proof of work, which can take seconds.
+setDefaultTimeout(60_000);
 
 const dirs: Array<string> = [];
 

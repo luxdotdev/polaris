@@ -9,7 +9,8 @@ import {
   type WebAppAccount,
 } from "@polaris/protocol";
 import { createHash } from "node:crypto";
-import { Deferred, Effect, ManagedRuntime, Redacted, Schema } from "effect";
+import { Deferred, Effect, Fiber, ManagedRuntime, Redacted, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import type { IpcError } from "../../shared/api.ts";
 import { toIpcError } from "../hosts.ts";
 import {
@@ -96,6 +97,7 @@ const accountServer = (
   /** Registrations approved in Account Settings, by the hex SHA-256 the URL carries. */
   const approved = new Set<string>();
   let asked = 0;
+  let ask = Promise.withResolvers<void>();
 
   const signedIn = async (init?: RequestInit) =>
     (await server.fetch(`${server.origin}/v1/me`, { headers: init?.headers })).ok;
@@ -129,6 +131,8 @@ const accountServer = (
     const { registration } = Schema.decodeUnknownSync(Posted)(body);
     const hash = createHash("sha256").update(registration).digest("hex");
     asked += 1;
+    ask.resolve();
+    ask = Promise.withResolvers<void>();
 
     if (options.approval === true && !approved.has(hash))
       return refusal("HostApprovalRequired", 403);
@@ -140,7 +144,18 @@ const accountServer = (
     return Response.json({ hostId: "host-1", hostCapability });
   };
 
-  return { server, fetch, hosts, posted, approved, asked: () => asked };
+  return {
+    server,
+    fetch,
+    hosts,
+    posted,
+    approved,
+    asked: () => asked,
+    /** Waits until the server was asked to bind `count` times. */
+    askedTimes: async (count: number) => {
+      while (asked < count) await ask.promise;
+    },
+  };
 };
 
 /** The Account Server's tagged refusal body, as it sends it on the wire. */
@@ -294,7 +309,8 @@ describe("binding with a passkey approval (apps/accounts/README.md, Binding step
     const { cloud, host, pending, run } = await approvalOf();
     const finishing = run(finishEnable(host.route, pending, 5));
 
-    await Bun.sleep(20);
+    // The first ask was `enable`'s; the second is this wait's, still unapproved.
+    await cloud.askedTimes(2);
     cloud.approved.add(hashOf(pending));
     const result = await finishing;
 
@@ -306,18 +322,25 @@ describe("binding with a passkey approval (apps/accounts/README.md, Binding step
 
   test("cancelling stops the wait and binds nothing", async () => {
     const { cloud, host, pending, run } = await approvalOf();
-    const finishing = run(finishEnable(host.route, pending, 5));
 
-    await Bun.sleep(20);
-    await Effect.runPromise(Deferred.succeed(pending.cancelled, undefined));
-    const result = await finishing;
-    const asked = cloud.asked();
+    const result = await run(
+      Effect.gen(function* () {
+        const finishing = yield* Effect.forkDetach(finishEnable(host.route, pending));
 
-    cloud.approved.add(hashOf(pending));
-    await Bun.sleep(20);
+        yield* Effect.promise(() => cloud.askedTimes(2));
+        yield* Deferred.succeed(pending.cancelled, undefined);
+        const cancelled = yield* Effect.exit(Fiber.join(finishing));
+
+        // Every retry a wait still running would have made in the approval's five minutes.
+        cloud.approved.add(hashOf(pending));
+        yield* TestClock.adjust("4 minutes");
+
+        return yield* cancelled;
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
 
     expect(result.ok ? null : result.error.code).toBe("ApprovalCancelled");
-    expect(cloud.asked()).toBe(asked);
+    expect(cloud.asked()).toBe(2);
     expect(host.bound()).toBeNull();
   });
 

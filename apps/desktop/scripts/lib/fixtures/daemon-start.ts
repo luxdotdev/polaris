@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { connect } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { startDaemon } from "../daemon.ts";
 
 const home = process.argv[2];
@@ -14,8 +15,9 @@ const daemon = await startDaemon({
 });
 
 try {
-  // Reconnect after the upgrade drain's grace period, when a stale descriptor used to exit.
-  await sleep(600);
+  // A Daemon that takes a hand-off records the upgrade as done before its socket opens.
+  if (existsSync(join(home, "upgrade-status.json")))
+    throw new Error("the Daemon took the upgrade hand-off");
   const socket = connect(daemon.socketPath);
 
   try {

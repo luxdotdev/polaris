@@ -1,9 +1,6 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { FRAME_PREFIX, frameDocuments, frameResponse, subframeMayLoad } from "./frames.ts";
-
-void mock.module("electron", () => ({ net: {}, protocol: {} }));
-
-const { isTrustedUrl } = await import("./protocol.ts");
+import { isTrustedUrl } from "./origin.ts";
 
 describe("frame documents", () => {
   test("a document is served once, under the frame CSP", async () => {

@@ -30,6 +30,7 @@ import {
   turnWith,
   workspace,
 } from "./fixtures.testing.ts";
+import { hostModel } from "../routes/fixtures.testing.ts";
 import { cachedModel, toCached } from "./store.ts";
 
 const E = DomainEvent.cases;
@@ -258,15 +259,20 @@ describe("host model", () => {
   });
 
   test("a Snapshot resets the model; Synchronized marks it live", () => {
-    const model = applyHostItems(
-      emptyHostModel,
-      cloned([snapshot, H.Synchronized.make({ sequence: seq(3) })])
-    );
+    const before = {
+      ...hostModel([{ id: "gone", sessions: [{ id: "gone", state: "idle" }] }]),
+      synchronized: true,
+    };
+
+    const reset = applyHostItems(before, cloned([snapshot]));
+
+    expect(reset.synchronized).toBe(false);
+    const model = applyHostItems(reset, cloned([H.Synchronized.make({ sequence: seq(3) })]));
 
     expect(model.sequence).toBe(seq(3));
     expect(model.synchronized).toBe(true);
     expect(visibleWorkspaces(model).map((w) => w.name)).toEqual(["proof"]);
-    expect(sessionsOf(model, workspace.id).map((e) => e.session.title)).toEqual(["Proof session"]);
+    expect([...model.sessions.values()].map((e) => e.session.title)).toEqual(["Proof session"]);
   });
 
   test("events fold as the Daemon folds them", () => {

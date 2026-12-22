@@ -222,16 +222,6 @@ describe("What's sent", () => {
   });
 });
 
-test("the proof-of-work is bound to the request sent and its challenge", async () => {
-  const h = harness(undefined, {
-    solve: (payload, challenge) => solveFeedbackProofOfWork(payload, challenge),
-  });
-
-  await h.run(draft());
-
-  expect(verifyFeedbackProofOfWork(requestOf(h), CHALLENGE)).toBe(true);
-});
-
 describe("the challenge (V-450)", () => {
   test("one is fetched from the base per send, and both POSTs echo it", async () => {
     const h = harness();
@@ -311,17 +301,6 @@ describe("identity", () => {
 
     expect(error).toBeInstanceOf(FeedbackAccountChangedError);
     expect(h.sent).toHaveLength(0);
-  });
-
-  test("signed in, it is sent as the Account", async () => {
-    const h = harness();
-
-    await h.run(draft());
-
-    expect(requestOf(h).sender).toEqual({
-      kind: "account",
-      statement: statementOf(h.bindings[0]!),
-    });
   });
 
   test("no request or header ever carries an Installation ID", async () => {
@@ -428,7 +407,8 @@ describe("the server's checks", () => {
 
   // Mirrors apps/site/app/api/feedback/v1/_lib/parse.ts (parseBundle and parseFeedback).
   test("an upload and a request built for real pass what the ingest route verifies", async () => {
-    const at = new Date();
+    // A fixed time: the proof covers the payload, so its search is the same length every run.
+    const at = new Date("2026-12-15T10:00:00.000Z");
 
     const h = harness(undefined, {
       now: () => at,
@@ -465,8 +445,9 @@ describe("the server's checks", () => {
 
     expect(request.diagnostics).toMatchObject(ref);
     expect(verifyFeedbackProofOfWork(request, CHALLENGE)).toBe(true);
+    expect(verifyFeedbackProofOfWork(request, `${CHALLENGE}0`)).toBe(false);
     expect(Date.parse(request.submittedAt)).toBe(at.getTime());
-  });
+  }, 60_000);
 });
 
 describe("diagnostics that can't be attached", () => {

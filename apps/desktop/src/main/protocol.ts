@@ -8,8 +8,6 @@ import { pathToFileURL } from "node:url";
 import { net, protocol, type Session } from "electron";
 import { FRAME_SRC, type FrameDocuments, frameResponse, isFrameUrl } from "./frames.ts";
 
-export const APP_ORIGIN = "app://polaris";
-
 const PROD_CSP = [
   "default-src 'none'",
   // Words (Markdown) is WebAssembly; this allows compiling it, never JavaScript eval.
@@ -97,8 +95,3 @@ export const applyDevCsp = (session: Session, devUrl: string) => {
     });
   });
 };
-
-/** A Visualization frame is never trusted, though it is served from the app's origin. */
-export const isTrustedUrl = (url: string, devUrl: string | null) =>
-  (url.startsWith(`${APP_ORIGIN}/`) && !isFrameUrl(url)) ||
-  (devUrl !== null && new URL(url).origin === new URL(devUrl).origin);

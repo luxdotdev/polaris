@@ -78,6 +78,7 @@ propTest(
     gen.oneOf(
       gen.constantFrom(
         "",
+        "garbage",
         "bytes=",
         "bytes=-",
         "bytes=0-1,2-3",

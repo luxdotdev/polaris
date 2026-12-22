@@ -23,14 +23,22 @@ const decodeInfo = Schema.decodeUnknownOption(Schema.fromJsonString(BundleInfo))
 const folderName = (bundlePath: string) =>
   (bundlePath.split("/").findLast((part) => part.length > 0) ?? bundlePath).replace(/\.app$/, "");
 
-/** The app in a bundle, or null when its Info.plist is missing or has no bundle id. */
-export const readBundle = async (bundlePath: string): Promise<PickedApp | null> => {
-  const plist = join(bundlePath, "Contents", "Info.plist");
+/** The `plutil` arguments that print a plist as JSON. */
+export const plutilArgs = (plist: string) => ["-convert", "json", "-o", "-", plist];
 
-  const json = await run("plutil", ["-convert", "json", "-o", "-", plist]).then(
+/** A plist as JSON, or null when `plutil` can't read it. */
+const plutilJson = (plist: string): Promise<string | null> =>
+  run("plutil", plutilArgs(plist)).then(
     ({ stdout }) => stdout,
     () => null
   );
+
+/** The app in a bundle, or null when its Info.plist is missing or has no bundle id. */
+export const readBundle = async (
+  bundlePath: string,
+  plistJson: (plist: string) => Promise<string | null> = plutilJson
+): Promise<PickedApp | null> => {
+  const json = await plistJson(join(bundlePath, "Contents", "Info.plist"));
 
   if (json === null) return null;
 

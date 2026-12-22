@@ -36,6 +36,8 @@ const setup = (localHome: string | null, platform: NodeJS.Platform = "darwin") =
   const retried: Array<string> = [];
   const listened: Array<string> = [];
   const entries = new Map<string, HostEntry>();
+  /** Resolves at the first connection added. */
+  const added = Promise.withResolvers<void>();
 
   let settings: Settings = {
     hosts: [
@@ -84,7 +86,11 @@ const setup = (localHome: string | null, platform: NodeJS.Platform = "darwin") =
         connection: (key) =>
           // SAFETY: the service only calls `retryNow` on the connection here.
           Effect.succeed({ retryNow: Effect.sync(() => void retried.push(key)) } as never),
-        add: (entry) => Effect.sync(() => void entries.set(entry.key, entry)),
+        add: (entry) =>
+          Effect.sync(() => {
+            entries.set(entry.key, entry);
+            added.resolve();
+          }),
         remove: (key) => Effect.sync(() => void entries.delete(key)),
       })
     )
@@ -121,6 +127,7 @@ const setup = (localHome: string | null, platform: NodeJS.Platform = "darwin") =
     listened,
     spawned,
     entries,
+    added: added.promise,
     settings: () => settings,
   };
 };
@@ -203,8 +210,8 @@ describe("Machines acts on each Host through its HostAccess channel", () => {
 
     await t.call((m) => m.check("new-pc"));
 
-    // The check runs in the background; wait for its probe to land.
-    for (let i = 0; i < 100 && t.entries.get("new-pc") === undefined; i++) await Bun.sleep(10);
+    // The check runs in the background, and ends by reconnecting with the shell its probe found.
+    await t.added;
 
     expect(t.ran.map((r) => r.command)).toContain(WINDOWS_PROBE_COMMAND);
     expect(t.settings().hosts?.find((h) => h.alias === "new-pc")?.windowsShell).toBe("powershell");

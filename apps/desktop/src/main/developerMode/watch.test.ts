@@ -21,64 +21,45 @@ const host = (values: ReadonlyArray<DeveloperMode>, capable = true): WatchSessio
   },
 });
 
-type Told = Array<[string, boolean | null]>;
+type Told = [hostKey: string, stored: boolean | null];
 
-/** Polls until everything told matches; the deadline only decides how long a broken watch fails. */
-const toldBecomes = (told: Told, expected: Told) =>
-  Effect.promise(async () => {
-    const start = performance.now();
+/** Everything subscribers are told, in order. */
+const listen = Effect.fnUntraced(function* (modes: ReturnType<typeof makeHostDeveloperModes>) {
+  const told = yield* Queue.unbounded<Told>();
 
-    while (!Bun.deepEquals(told, expected) && performance.now() - start < 4000) await Bun.sleep(1);
+  modes.subscribe((hostKey, m) => Queue.offerUnsafe(told, [hostKey, m === null ? null : m.stored]));
 
-    expect(told).toEqual(expected);
-  });
+  return told;
+});
 
 test("each Host's value follows its watch, and is forgotten when it disconnects or is removed", () =>
   Effect.runPromise(
     Effect.gen(function* () {
       const modes = makeHostDeveloperModes();
-      const told: Told = [];
-      modes.subscribe((hostKey, m) => told.push([hostKey, m === null ? null : m.stored]));
+      const told = yield* listen(modes);
 
       const sessions = yield* Queue.unbounded<WatchSession | null>();
       const fiber = yield* Effect.forkChild(modes.watch("studio", Stream.fromQueue(sessions)));
 
       yield* Queue.offer(sessions, host([mode(false), mode(true)]));
-      yield* toldBecomes(told, [
-        ["studio", false],
-        ["studio", true],
-      ]);
+      expect(yield* Queue.take(told)).toEqual(["studio", false]);
+      expect(yield* Queue.take(told)).toEqual(["studio", true]);
       expect(modes.current("studio")?.stored).toBe(true);
       expect(modes.all()).toEqual(new Map([["studio", mode(true)]]));
 
       yield* Queue.offer(sessions, null);
-      yield* toldBecomes(told, [
-        ["studio", false],
-        ["studio", true],
-        ["studio", null],
-      ]);
+      expect(yield* Queue.take(told)).toEqual(["studio", null]);
       expect(modes.current("studio")).toBeNull();
 
       yield* Queue.offer(sessions, host([mode(false)]));
-      yield* toldBecomes(told, [
-        ["studio", false],
-        ["studio", true],
-        ["studio", null],
-        ["studio", false],
-      ]);
+      expect(yield* Queue.take(told)).toEqual(["studio", false]);
       expect(modes.current("studio")?.stored).toBe(false);
 
       // Interrupting waits for the watch to end, so nothing can still be told after this.
       yield* Fiber.interrupt(fiber);
 
       expect(modes.current("studio")).toBeNull();
-      expect(told).toEqual([
-        ["studio", false],
-        ["studio", true],
-        ["studio", null],
-        ["studio", false],
-        ["studio", null],
-      ]);
+      expect(yield* Queue.takeAll(told)).toEqual([["studio", null]]);
     })
   ));
 
@@ -86,14 +67,13 @@ test("a connection to an older Daemon has no watch, so nothing is known about it
   Effect.runPromise(
     Effect.gen(function* () {
       const modes = makeHostDeveloperModes();
-      const told: Told = [];
-      modes.subscribe((hostKey, m) => told.push([hostKey, m === null ? null : m.stored]));
+      const told = yield* listen(modes);
 
       // An open watch never ends, so finishing proves none was left running.
       yield* modes.watch("studio", Stream.make(host([mode(true)], false)));
 
       expect(modes.current("studio")).toBeNull();
-      expect(told).toEqual([]);
+      expect(yield* Queue.size(told)).toBe(0);
     })
   ));
 
@@ -104,8 +84,7 @@ test.each([
   Effect.runPromise(
     Effect.gen(function* () {
       const modes = makeHostDeveloperModes();
-      const told: Told = [];
-      modes.subscribe((hostKey, m) => told.push([hostKey, m === null ? null : m.stored]));
+      const told = yield* listen(modes);
 
       // The sessions stay open with the same connection: only the watch ends.
       const sessions = yield* Queue.unbounded<WatchSession | null>();
@@ -117,10 +96,8 @@ test.each([
           "developerMode.watch": () => Stream.concat(Stream.make(mode(true)), after),
         },
       });
-      yield* toldBecomes(told, [
-        ["studio", true],
-        ["studio", null],
-      ]);
+      expect(yield* Queue.take(told)).toEqual(["studio", true]);
+      expect(yield* Queue.take(told)).toEqual(["studio", null]);
       expect(modes.current("studio")).toBeNull();
 
       yield* Fiber.interrupt(fiber);

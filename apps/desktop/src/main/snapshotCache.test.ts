@@ -92,36 +92,60 @@ describe("snapshot cache", () => {
 
   test("a quit whose renderer never answers still writes what main has", async () => {
     const dir = userData();
-    const cache = openSnapshotCache(dir);
+    const deadlines: Array<() => void> = [];
+
+    const cache = openSnapshotCache(dir, {
+      setTimer: (run) => {
+        deadlines.push(run);
+
+        return () => {};
+      },
+    });
 
     cache.put(host("local", 3));
-    await cache.flushForQuit(() => undefined, 50);
+    const quit = cache.flushForQuit(() => undefined, 50);
+
+    // Only the renderer's deadline passes; the write's never does.
+    deadlines[0]?.();
+    await quit;
 
     expect(relaunch(dir)).toEqual(["local@3"]);
   });
 
   test("overlapping puts never write at once, and the last one wins", async () => {
     const dir = userData();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     let open = 0;
     let most = 0;
 
-    const slow: CacheFiles = {
+    await mkdir(join(dir, "cache"));
+
+    // No real I/O before a writer opens its file, so a second one would be in by the next macrotask.
+    const held: CacheFiles = {
       ...realFiles,
+      mkdir: () => Promise.resolve(),
       writeFile: async (path, text) => {
         most = Math.max(most, ++open);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        entered.resolve();
+        await release.promise;
         await writeFile(path, text);
         open--;
       },
     };
 
-    const cache = openSnapshotCache(dir, { files: slow });
+    const cache = openSnapshotCache(dir, { files: held });
 
-    for (let sequence = 1; sequence <= 5; sequence++) {
+    cache.put(host("local", 1));
+    await entered.promise;
+
+    // Each put comes while the first write is still open; a second writer would open its own.
+    for (let sequence = 2; sequence <= 5; sequence++) {
       cache.put(host("local", sequence));
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await Bun.sleep(1);
     }
 
+    release.resolve();
     await cache.flush();
 
     expect(most).toBe(1);

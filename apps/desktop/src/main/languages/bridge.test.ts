@@ -355,9 +355,10 @@ test("Host Blob media validates raster signature, length and traversal", async (
   expect(reads).toBe(2);
 });
 
-test("connection replacement rejects an old result and errors never echo transport secrets", async () => {
+test("connection replacement rejects an old result", async () => {
   const { preferences } = prefs();
-  let complete: ((value: typeof P.LanguageCatalog.Type) => void) | undefined;
+  const asked = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<typeof P.LanguageCatalog.Type>();
   const controller = new AbortController();
 
   const access = new LanguageAccess({
@@ -365,10 +366,11 @@ test("connection replacement rejects an old result and errors never echo transpo
     clientId: "client",
     capabilities: ["languages"],
     signal: controller.signal,
-    invoke: () =>
-      new Promise((resolve) => {
-        complete = resolve;
-      }),
+    invoke: () => {
+      asked.resolve();
+
+      return answer.promise;
+    },
     watch: async function* () {},
     takeBlob: async () => png,
   });
@@ -377,9 +379,9 @@ test("connection replacement rejects an old result and errors never echo transpo
   const bridge = createLanguageBridge({ preferences, lookup: () => current });
 
   const result = bridge.request("languages.catalog", { hostKey: "host" });
-  await Bun.sleep(0);
+  await asked.promise;
   current = host();
-  complete?.({ revision: 1, releaseDate: "fixture", tools: [], integrations: [] });
+  answer.resolve({ revision: 1, releaseDate: "fixture", tools: [], integrations: [] });
   expect(await result).toEqual({
     ok: false,
     error: {
@@ -473,11 +475,18 @@ test("bridge disposal cancels pending external DNS without emitting bytes", asyn
   const { preferences } = prefs();
   preferences.setPolicy(policy);
   const current = host();
+  const resolving = Promise.withResolvers<void>();
 
   const bridge = createLanguageBridge({
     preferences,
     lookup: () => current,
-    network: network({ resolve: () => new Promise(() => {}) }),
+    network: network({
+      resolve: () => {
+        resolving.resolve();
+
+        return new Promise(() => {});
+      },
+    }),
   });
 
   const pending = bridge.request("languages.preview.external", {
@@ -487,8 +496,9 @@ test("bridge disposal cancels pending external DNS without emitting bytes", asyn
     maxBytes: 100,
   });
 
+  await resolving.promise;
   bridge.dispose();
-  expect((await pending).ok).toBe(false);
+  expect(refusal(await pending)).toBe("cancelled");
 });
 
 test("main bounds concurrent media requests even when renderer requests cannot be aborted", async () => {
@@ -551,7 +561,7 @@ test("concrete main HTTP adapter pins address while retaining hostname and omitt
     const response = await imageNetwork.fetch(
       new URL(`http://unresolvable.invalid:${address.port}/a.png`),
       "127.0.0.1",
-      AbortSignal.timeout(5000)
+      new AbortController().signal
     );
 
     const bytes: Uint8Array[] = [];

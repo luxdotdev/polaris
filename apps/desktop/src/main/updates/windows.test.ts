@@ -2,16 +2,14 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { cannotInstallHere } from "./identity.ts";
-import { UPDATE_BASE_URL, versionFromAsset, versionFromNuget } from "./index.ts";
-import { revealAppPath, updatePlatform, windowsAppId } from "./platform.ts";
 import {
-  bytesOf,
-  FakeSquirrel,
-  fixture,
-  serveAsset,
-  until,
-  type Asset,
-} from "./updates.testing.ts";
+  HANDOVER_TIMEOUT_MS,
+  UPDATE_BASE_URL,
+  versionFromAsset,
+  versionFromNuget,
+} from "./index.ts";
+import { revealAppPath, updatePlatform, windowsAppId } from "./platform.ts";
+import { bytesOf, FakeSquirrel, fixture, serveAsset, type Asset } from "./updates.testing.ts";
 import { verifyWindowsUpdate } from "./verify.ts";
 import { handleSquirrelStartup, repairSquirrelFirstRun, squirrelCommand } from "./squirrel.ts";
 
@@ -128,7 +126,6 @@ test.each(["x64", "arm64"])(
 
     f.updates.start();
     await f.settled();
-    await f.native.done;
     expect(f.requests.map((r) => r.url)).toEqual([RELEASES(arch), asset.url]);
     expect(f.requests[0]?.headers.get("X-Polaris-Windows-Version")).toBe("10.0.26100");
     expect(f.requests[0]?.headers.get("X-Polaris-Install-ID")).toBe(f.updates.get().installId);
@@ -171,11 +168,11 @@ test("first launch avoids Squirrel's file lock, opt-out manual check omits ident
   const f = windows({ firstRun: true });
   f.updates.start();
   expect(f.requests).toHaveLength(0);
-  expect(f.pending.size).toBe(1);
+  expect(f.armed()).toBe(1);
   f.updates.setAutomatic(false);
   await f.checked();
   expect(f.requests[0]?.headers.has("X-Polaris-Install-ID")).toBe(false);
-  expect(f.pending.size).toBe(0);
+  expect(f.armed()).toBe(0);
   f.cleanup();
 });
 
@@ -212,7 +209,7 @@ ${"b".repeat(40)} ${nupkg("x64")} 10`),
   f.updates.check();
   f.updates.dispose();
   respond(new Response(`${"a".repeat(40)} ${nupkg("arm64")} 10`));
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await f.updates.idle();
   expect(f.requests).toHaveLength(1);
   expect(f.native.checks).toBe(0);
   f.cleanup();
@@ -243,46 +240,42 @@ test("prerelease assets and NuGet names map back to the release's semver", () =>
   expect(versionFromNuget("0.1.0-alpha01")).toBeNull();
 });
 
-/** Squirrel.Windows holding its report back past the timeout, on a 1.2.3 it has fully read. */
+/** Squirrel.Windows went quiet for the whole time limit, on a 1.2.3 it has fully read. */
 const quietWindows = async () => {
   const native = new FakeSquirrel("win32");
-  let release = () => {};
 
-  native.hold = new Promise((resolve) => {
-    release = resolve;
-  });
+  native.holds = true;
   // Squirrel.Windows names nothing it finishes.
   native.claims = "";
   const asset: Asset = { url: nupkg("arm64"), bytes: bytesOf(6000) };
-  const f = windows({ handoverTimeoutMs: 40, internet: offering("arm64", asset) }, native);
+  const f = windows({ internet: offering("arm64", asset) }, native);
 
   await f.checked();
-
-  return { f, native, release };
-};
-
-test("Windows: a Squirrel that went quiet gets no second operation; About asks for a restart", async () => {
-  const { f, native, release } = await quietWindows();
-
+  expect(f.updates.get().phase).toBe("downloading");
+  f.lapse();
   expect(f.updates.get()).toMatchObject({
     phase: "failed",
     failure: { stage: "install", version: "1.2.3" },
     readyVersion: null,
   });
 
-  // Long past the timeout a retry still starts nothing: its completion could not be told apart.
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  return { f, native };
+};
+
+test("Windows: a Squirrel that went quiet gets no second operation; About asks for a restart", async () => {
+  const { f, native } = await quietWindows();
   const asked = f.requests.length;
 
-  f.updates.check();
+  // No time frees the slot, as it does on macOS: a second completion could not be told apart.
+  expect(f.timers.count(HANDOVER_TIMEOUT_MS)).toBe(0);
+  await f.checked();
   expect(f.updates.get().phase).toBe("failed");
   expect(f.requests).toHaveLength(asked);
   expect(native.checks).toBe(1);
 
   // Its unnamed completion can only be that one operation's: 1.2.3 is ready after all.
-  release();
-  await until(() => f.updates.get().phase === "ready");
-  expect(f.updates.get()).toMatchObject({ readyVersion: "1.2.3", failure: null });
+  native.finish();
+  expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "1.2.3", failure: null });
   f.cleanup();
 });
 
@@ -295,10 +288,9 @@ test("Windows: once the quiet operation fails for good, the next check hands ove
     failure: { stage: "verify", version: "1.2.3" },
   });
 
-  native.hold = null;
+  native.holds = false;
   await f.checked();
-  await until(() => f.updates.get().phase === "ready");
   expect(native.checks).toBe(2);
-  expect(f.updates.get().readyVersion).toBe("1.2.3");
+  expect(f.updates.get()).toMatchObject({ phase: "ready", readyVersion: "1.2.3" });
   f.cleanup();
 });

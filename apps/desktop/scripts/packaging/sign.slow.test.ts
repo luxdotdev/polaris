@@ -340,7 +340,7 @@ describe.skipIf(process.platform !== "darwin")("the release signer", () => {
 
     expect(ok).toBe(false);
     expect(error).toContain("missing darwin-arm64 computer use helper");
-  });
+  }, 60_000);
 
   test("signs the app from the inside out, keeping the Daemon's own entitlements", () => {
     const { bundle, result } = release;
@@ -418,7 +418,7 @@ describe.skipIf(process.platform !== "darwin")("the release signer", () => {
 
     expect(ok).toBe(false);
     expect(error).toContain("darwin-arm64/betterleaks: bytes differ from the Daemon manifest");
-  });
+  }, 60_000);
 
   test("refuses a hand-off whose Daemon is a symlink out of it, signing nothing", () => {
     const source = releaseDist();
@@ -433,7 +433,7 @@ describe.skipIf(process.platform !== "darwin")("the release signer", () => {
     expect(ok).toBe(false);
     expect(error).toContain("points outside the app's Frameworks");
     expect(readFileSync(outside).equals(readFileSync(MACHO))).toBe(true);
-  });
+  }, 60_000);
 
   test("signs a copy of the installer image", () => {
     const root = scratch();

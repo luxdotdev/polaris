@@ -33,15 +33,6 @@ const RELAY = relayBinary();
 
 const TEST_DAEMON_MAIN = new URL("../../../daemon/src/main.testing.ts", import.meta.url).pathname;
 
-const freePort = (): number => {
-  const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
-  const port = probe.port ?? 0;
-
-  void probe.stop(true);
-
-  return port;
-};
-
 let relay: Bun.Subprocess<"ignore", "pipe", "inherit">;
 
 let relayUrl: string;
@@ -53,12 +44,11 @@ let admin: DaemonClient;
 const adminScope = Effect.runSync(Scope.make());
 
 const startRelay = async () => {
-  const port = freePort();
-
   relay = Bun.spawn([RELAY], {
     env: {
       ...process.env,
-      PORT: String(port),
+      // The relay picks a free port and logs it.
+      PORT: "0",
       POLARIS_RELAY_HOSTNAME: "127.0.0.1",
       POLARIS_RELAY_CONNECT_BURST_PER_IP: "200",
     },
@@ -69,14 +59,14 @@ const startRelay = async () => {
 
   const reader = relay.stdout.getReader();
   let text = "";
-  const deadline = Date.now() + 10_000;
+  let port: string | undefined;
 
-  while (!text.includes('"relay.start"')) {
-    if (Date.now() > deadline) throw new Error("the relay did not start");
+  while (port === undefined) {
     const { value, done } = await reader.read();
 
     if (done) throw new Error("the relay exited");
     text += new TextDecoder().decode(value);
+    port = /"relay\.start".*"port":(\d+)\D/.exec(text)?.[1];
   }
 
   // Keep draining its log so the pipe never fills.

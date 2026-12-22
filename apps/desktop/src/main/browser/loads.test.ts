@@ -27,6 +27,7 @@ const setup = () => {
   return { loads, setups, log };
 };
 
+/** Every settled setup has been acted on: `tabLoads` waits on promises alone. */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a tab's loads", () => {
@@ -35,12 +36,11 @@ describe("a tab's loads", () => {
 
     loads.load(TAB, "http://localhost:3000/");
     await tick();
-    const before = [...log];
-
+    log.push("set up");
     setups[0]!.resolve();
     await tick();
 
-    expect([before, log]).toEqual([[], ["open http://localhost:3000/"]]);
+    expect(log).toEqual(["set up", "open http://localhost:3000/"]);
   });
 
   test("a failed setup loads nothing, and a reload sets up again and loads", async () => {
@@ -76,13 +76,11 @@ describe("a tab's loads", () => {
 
     loads.step(TAB, "http://localhost:3000/", () => log.push("back"));
     await tick();
-    const before = [...log];
-
+    log.push("setup failed");
     setups[0]!.reject(new Error("setProxy failed"));
     await tick();
 
-    expect(before).toEqual([]);
-    expect(log).toEqual(["failed http://localhost:3000/"]);
+    expect(log).toEqual(["setup failed", "failed http://localhost:3000/"]);
     expect(loads.failedUrl(TAB)).toBe("http://localhost:3000/");
   });
 

@@ -8,9 +8,10 @@ import { createStore } from "zustand/vanilla";
 import { Commands } from "../commands.ts";
 import { standInBridge } from "../features/bridge.ts";
 import { useHarnessModels } from "../features/harness/index.ts";
+import { fetchModels } from "../features/harness/listings.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { turnWith } from "../store/fixtures.testing.ts";
 import { emptySessionModel, type LiveItem } from "../store/sessionModel.ts";
 import { type AppState, type Connection, initialState, sessionKey } from "../store/store.ts";
@@ -20,6 +21,7 @@ import { shellCommands } from "./commands.ts";
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  disposeNavigations();
 });
 
 const command = (status: "running" | "completed"): LiveItem => ({
@@ -105,9 +107,10 @@ const mount = async ({ capabilities, backgroundsCommands, live }: Case) => {
   commands.register(shellCommands({ connection, navigation, dark: () => false }));
   act(() => navigation.actions.selectSession({ hostKey, sessionId: session.id }));
   render(<LoadModels hostKey={hostKey} />);
-  await act(async () => {
-    await Bun.sleep(5);
-  });
+  // The listing the row asked for: without its answer ⌃B is off whatever the case.
+  const listing = await act(() => fetchModels(hostKey, "claude", false));
+
+  expect(listing).toMatchObject({ error: null, backgroundsCommands });
 
   return { bridge, commands, hostKey, sessionId: session.id };
 };

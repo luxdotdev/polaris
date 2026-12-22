@@ -5,11 +5,12 @@ import { TooltipProvider } from "@polaris/ui";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { standInBridge } from "../../features/bridge.ts";
 import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { FIXTURE_SESSIONS } from "../../features/data/preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../../features/data/preview/scene.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
-import { createNavigation } from "../../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../../routes/navigation.testing.ts";
 import { type AppState, initialState } from "../../store/store.ts";
 import { AppProvider } from "../hooks.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
@@ -27,6 +28,8 @@ afterEach(() => {
   cleanup();
   // A test that dismisses must not leave later ones calm.
   restoreDismissed();
+  standInBridge(null);
+  disposeNavigations();
 });
 
 /** Backfill currency's compact row; returns the row, a button. */

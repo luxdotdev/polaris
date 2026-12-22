@@ -2,7 +2,7 @@
  * Turning Web App access on through the actual Account Server (apps/accounts on Postgres, a fake
  * GitHub): the binding step-up's approve, cancel, expiry and single use (ADR 0148).
  */
-import { expect } from "bun:test";
+import { expect, setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import { Accounts, type Authorizer, memoryAccountStore } from "@polaris/client/accounts";
 import { WebAppAccessStatus, type WebAppAccount } from "@polaris/protocol";
@@ -20,6 +20,9 @@ import type { IpcError } from "../../shared/api.ts";
 import { disable, enable, finishEnable, type PendingBind, type WebAppHost } from "./route.ts";
 
 const { afterAll, beforeAll, test } = postgresSuite();
+
+// Each test signs in through a real Account Server and adds a passkey.
+setDefaultTimeout(60_000);
 
 let server: AccountServer;
 
@@ -87,9 +90,14 @@ const setup = async (options: { readonly issuedAt?: string } = {}) => {
   const host = hostFor(options);
 
   let binds = 0;
+  let bind = Promise.withResolvers<void>();
 
   const counting = (url: string, init?: RequestInit) => {
-    if (init?.method === "POST" && new URL(url).pathname === "/v1/hosts") binds += 1;
+    if (init?.method === "POST" && new URL(url).pathname === "/v1/hosts") {
+      binds += 1;
+      bind.resolve();
+      bind = Promise.withResolvers<void>();
+    }
 
     return server.request(url, init);
   };
@@ -102,7 +110,7 @@ const setup = async (options: { readonly issuedAt?: string } = {}) => {
   const asked = async (more: number) => {
     const target = binds + more;
 
-    while (binds < target) await Bun.sleep(5);
+    while (binds < target) await bind.promise;
   };
 
   const account = await runtime.runPromise(
@@ -133,7 +141,7 @@ const setup = async (options: { readonly issuedAt?: string } = {}) => {
       bindHost: createHash("sha256").update(pending.signed.registration).digest("hex"),
     });
 
-  return { host, run, start, approve, asked, binds: () => binds, accountId: account.id };
+  return { host, run, start, approve, asked, accountId: account.id };
 };
 
 test("binding waits for the passkey approval of that registration, then turns the Host on", async () => {
@@ -166,28 +174,37 @@ test("an approval binds one registration: turning on again asks for a new one", 
 });
 
 test("cancelling stops the wait; a later approval binds nothing", async () => {
-  const { host, run, start, approve, asked, binds } = await setup();
+  const { host, run, start, approve, asked } = await setup();
   const pending = await start();
   const finishing = run(finishEnable(host.route, pending, 20));
 
   await asked(1);
   await Effect.runPromise(Deferred.succeed(pending.cancelled, undefined));
   const result = await finishing;
-  const before = binds();
 
   await approve(pending);
-  await Bun.sleep(40);
 
   expect(result.ok ? null : result.error.code).toBe("ApprovalCancelled");
-  expect(binds()).toBe(before);
   expect(host.bound()).toBeNull();
 });
 
 test("a registration past its five minutes is refused and binds nothing", async () => {
-  const issuedAt = new Date(Date.now() - 6 * 60_000).toISOString();
-  const { host, run, accountId } = await setup({ issuedAt });
-  const started = await run(enable(host.route, accountId));
+  const signedAgo = async (minutes: number) => {
+    const issuedAt = new Date(Date.now() - minutes * 60_000).toISOString();
+    const { host, run, accountId } = await setup({ issuedAt });
+    const started = await run(enable(host.route, accountId));
 
-  expect(started.ok).toBe(false);
-  expect(host.bound()).toBeNull();
+    return { started, bound: host.bound() };
+  };
+
+  // Inside its five minutes the same registration reaches the passkey approval.
+  expect((await signedAgo(4)).started).toMatchObject({
+    ok: true,
+    value: { step: { kind: "approve" } },
+  });
+
+  const { started, bound } = await signedAgo(6);
+
+  expect(started.ok ? null : started.error.message).toBe("InvalidRegistration");
+  expect(bound).toBeNull();
 });

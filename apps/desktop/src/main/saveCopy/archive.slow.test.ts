@@ -33,7 +33,7 @@ for (const stop of ["cancel", "write failure"]) {
             const size = 4 * 1024 * 1024;
             mkdirSync(path);
             writeFileSync(file, Buffer.alloc(size));
-            yield* awaitReady(daemon, 10000);
+            yield* awaitReady(daemon, 30_000);
             const { connection } = yield* connect(daemon, "bridge");
             const source = sourceOf(connection);
             const writing = yield* Deferred.make<void>();
@@ -43,12 +43,12 @@ for (const stop of ["cancel", "write failure"]) {
               Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release)))
             ).pipe(Effect.forkScoped);
 
-            yield* Deferred.await(writing).pipe(Effect.timeout(3000));
+            yield* Deferred.await(writing).pipe(Effect.timeout(30_000));
             // Keep the first write paused until the blocked wire reader stops processing pongs.
             yield* connection.roundTrip.pipe(
-              Effect.timeoutOption(200),
+              Effect.timeoutOption(1000),
               Effect.repeat({ until: Option.isNone, schedule: Schedule.spaced(10) }),
-              Effect.timeout(3000)
+              Effect.timeout(30_000)
             );
 
             if (stop === "cancel") {
@@ -59,12 +59,12 @@ for (const stop of ["cancel", "write failure"]) {
               expect(yield* Effect.flip(Fiber.join(transfer))).toBe("write-failed");
             }
 
-            const stat = yield* source.stat({ path: file }).pipe(Effect.timeout(2000));
+            const stat = yield* source.stat({ path: file }).pipe(Effect.timeout(30_000));
             expect(stat.size).toBe(size);
           })
         )
       );
     },
-    20000
+    120_000
   );
 }

@@ -409,17 +409,9 @@ const runReSignIn = async (app: LiveApp): Promise<Reply> => {
 
       app.fake.approveDevice(started.userCode, LOGIN);
 
-      for (let attempt = 0; attempt < 4; attempt++) {
-        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 1)));
-        const view = yield* SubscriptionRef.get(gh.accounts);
-
-        if (view.signIn === null || view.signIn.state === "failed") return;
-
-        if (app.sealGate !== null) break;
-        app.syncClock(5000);
-        yield* app.live.advance(5000);
-      }
-
+      yield* app.live.asleep((ms) => ms === 5000);
+      app.syncClock(5000);
+      yield* app.live.advance(5000);
       yield* until(gh.accounts, (v) => v.signIn === null || v.signIn.state === "failed");
     })
   );
@@ -430,11 +422,15 @@ const runReSignIn = async (app: LiveApp): Promise<Reply> => {
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
 
+/** The poll loop waits for its next poll, or is stopped at a token read the model holds. */
+const loopAtRest = (app: LiveApp) =>
+  app.openWaiter !== null || app.live.sleeping().includes(60_000);
+
 /** Waits until the polls a sign-in and a removal poked have finished, and their saves with them. */
 const settled = async (app: LiveApp) => {
   for (let quiet = 0; quiet < 3;) {
     await tick();
-    quiet = app.inFlightRequests === 0 ? quiet + 1 : 0;
+    quiet = app.inFlightRequests === 0 && loopAtRest(app) ? quiet + 1 : 0;
   }
 };
 

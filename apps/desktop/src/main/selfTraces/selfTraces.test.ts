@@ -2,14 +2,50 @@
  * Desktop Self-Traces against a test Developer Mode source and a recording sender at the
  * boundary; the real Tracer, exporter and IPC trace handling in between.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import type { SelfTraceClock } from "@polaris/client";
 import type { SelfSpan, SelfTraceBatch } from "@polaris/protocol";
 import { Effect } from "effect";
 import { RpcClient } from "effect/rpc";
 import { createDesktopSelfTraces, MAIN_SERVICE, RENDERER_SERVICE } from "./index.ts";
 import { testDeveloperModeSource } from "./source.testing.ts";
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+/** A clock whose timers fire only in `settle`, which runs every flush until none is armed. */
+const manualClock = () => {
+  const flushes = new Set<() => void>();
+
+  const clock: SelfTraceClock = {
+    now: () => 0,
+    setTimeout: (run, ms) => {
+      // A flush is due at once; the other timer is a send's 30 s answer deadline.
+      if (ms === 0) flushes.add(run);
+
+      return () => void flushes.delete(run);
+    },
+  };
+
+  const settle = async () => {
+    for (;;) {
+      // A macrotask: whatever the last flush sent has been answered.
+      await new Promise((resolve) => setImmediate(resolve));
+      const [flush] = flushes;
+
+      if (flush === undefined) return;
+      flushes.delete(flush);
+      flush();
+    }
+  };
+
+  return { clock, settle };
+};
+
+const silent = { warn: () => undefined, error: () => undefined };
+
+const made: Array<{ readonly dispose: () => void }> = [];
+
+afterEach(() => {
+  for (const traces of made.splice(0)) traces.dispose();
+});
 
 const recordingHost = () => {
   const sent: Array<{ hostKey: string; batch: SelfTraceBatch }> = [];
@@ -26,12 +62,17 @@ const recordingHost = () => {
 
 const setup = (enabled = false) => {
   const mode = testDeveloperModeSource({ hostKey: "studio", enabled });
+  const { clock, settle } = manualClock();
 
   const traces = createDesktopSelfTraces({
     version: "1.0.0",
     source: mode.source,
     flushDelayMs: 0,
+    clock,
+    console: { ...silent },
   });
+
+  made.push(traces);
 
   const host = recordingHost();
 
@@ -40,7 +81,7 @@ const setup = (enabled = false) => {
   const span = (name: string) =>
     Effect.runPromise(Effect.void.pipe(Effect.withSpan(name), Effect.withTracer(traces.tracer)));
 
-  return { mode, traces, host, span };
+  return { mode, traces, host, span, settle };
 };
 
 const rendererSpan: SelfSpan = {
@@ -66,7 +107,7 @@ const rendererSpan: SelfSpan = {
 
 describe("Desktop Self-Traces", () => {
   test("main's Spans reach the Polaris Workspace's Host only while its Developer Mode is on", async () => {
-    const { mode, host, span } = setup();
+    const { mode, host, span, settle } = setup();
 
     await span("before");
     await settle();
@@ -90,7 +131,7 @@ describe("Desktop Self-Traces", () => {
   });
 
   test("batches follow the Polaris Workspace when it moves to another Host", async () => {
-    const { mode, host, span } = setup(true);
+    const { mode, host, span, settle } = setup(true);
 
     mode.set({ hostKey: "local", enabled: true });
     await span("moved");
@@ -112,7 +153,7 @@ describe("Desktop Self-Traces", () => {
   });
 
   test("the renderer's Spans are sent under its own service, only while on", async () => {
-    const { mode, traces, host } = setup();
+    const { mode, traces, host, settle } = setup();
 
     traces.ingestRenderer([rendererSpan]);
     mode.set({ hostKey: "local", enabled: true });
@@ -133,12 +174,17 @@ describe("Desktop Self-Traces", () => {
       error: () => undefined,
     };
 
+    const { clock, settle } = manualClock();
+
     const traces = createDesktopSelfTraces({
       version: "1.0.0",
       source: mode.source,
       flushDelayMs: 0,
+      clock,
       console: target,
     });
+
+    made.push(traces);
 
     const host = recordingHost();
 
@@ -170,7 +216,6 @@ describe("Desktop Self-Traces", () => {
       ["hosts.connect", ["inside"]],
     ]);
     expect(printed).toHaveLength(3);
-    traces.dispose();
   });
 
   test("an IPC request joins the renderer's Trace while on, and starts none while off", async () => {

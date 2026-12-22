@@ -2,7 +2,7 @@ import "../test/dom.testing.ts";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { cleanup, render } from "@testing-library/react";
-import type { SessionState } from "@polaris/protocol";
+import { SessionState } from "@polaris/protocol";
 import { leadStar } from "@polaris/ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SessionTile, SummaryGlyph } from "./glyphs.tsx";
@@ -39,16 +39,7 @@ describe("a session row's Celestial", () => {
   });
 
   test("moves only while Working, and dims only when Dormant or Archived", () => {
-    const states: ReadonlyArray<SessionState> = [
-      "starting",
-      "working",
-      "needs-you",
-      "idle",
-      "dormant",
-      "failed",
-      "archived",
-    ];
-
+    const states = SessionState.literals;
     const moving = states.filter((s) => tile(s).includes("polaris-celestial-live"));
     const dimmed = states.filter((s) => tile(s).includes("data-dormant"));
 
