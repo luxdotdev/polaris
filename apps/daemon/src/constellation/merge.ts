@@ -21,7 +21,13 @@ import { constellationRef, mergedInto } from "../git/constellationBundles.ts";
 import { withTrailers } from "../coAuthors/index.ts";
 import { commitSigning, signingOptions } from "../git/signing.ts";
 import { gitStatus } from "../git/status.ts";
-import { bothChangeDependencies, regenerable, regenerate, staleNotices } from "./regenerate.ts";
+import {
+  bothChangeDependencies,
+  ResolveLockfileInstaller,
+  regenerable,
+  regenerate,
+  staleNotices,
+} from "./regenerate.ts";
 
 const refused = (code: string, message: string, fix: string) =>
   new ConstellationTransferError({ code, message, retryable: false, fix });
@@ -141,12 +147,16 @@ interface Merged {
  * A merge stopped only on generated shared files, regenerated and committed (ENG-276).
  * Null once committed; else why not, or "" when it wasn't tried.
  */
-const regenerated = async (leadPath: string, commit: ReadonlyArray<string>) => {
+const regenerated = async (
+  leadPath: string,
+  commit: ReadonlyArray<string>,
+  resolveInstaller: typeof ResolveLockfileInstaller.Service
+) => {
   if ((await resolveCommit(leadPath, "MERGE_HEAD")) === null) return "";
   const conflicts = await conflicted(leadPath);
 
   if (!regenerable(conflicts)) return "";
-  const why = await regenerate(leadPath, conflicts);
+  const why = await regenerate(leadPath, conflicts, resolveInstaller);
 
   if (why !== null) return why;
   const committed = await runGitRaw(leadPath, commit);
@@ -162,7 +172,8 @@ const mergeOrRestore = async (
   leadPath: string,
   before: string,
   args: ReadonlyArray<string>,
-  commit: ReadonlyArray<string>
+  commit: ReadonlyArray<string>,
+  resolveInstaller: typeof ResolveLockfileInstaller.Service
 ): Promise<Merged> => {
   const result = await runGitRaw(leadPath, args);
   const killed = interruptSignal()?.aborted === true;
@@ -174,7 +185,7 @@ const mergeOrRestore = async (
     if (killed && (await resolveCommit(leadPath, "HEAD")) !== before)
       return { result: { ...result, code: 0 }, conflicts: null };
 
-    const unresolved = killed ? "" : await regenerated(leadPath, commit);
+    const unresolved = killed ? "" : await regenerated(leadPath, commit, resolveInstaller);
 
     if (unresolved === null)
       return { result: { ...result, code: 0 }, conflicts: null, regenerated: true };
@@ -236,6 +247,7 @@ export const mergeClaim = Effect.fnUntraced(function* (
   const sign = signing === null ? [] : ["--gpg-sign"];
 
   const before = yield* git(() => gitText(leadPath, ["rev-parse", "HEAD"]));
+  const resolveInstaller = yield* ResolveLockfileInstaller;
 
   const {
     result,
@@ -258,7 +270,8 @@ export const mergeClaim = Effect.fnUntraced(function* (
           message,
           head,
         ],
-        [...HOOKS_OFF, ...signingOptions(signing), "commit", ...sign, "--no-edit", "-q"]
+        [...HOOKS_OFF, ...signingOptions(signing), "commit", ...sign, "--no-edit", "-q"],
+        resolveInstaller
       ),
     catch: failed,
   });

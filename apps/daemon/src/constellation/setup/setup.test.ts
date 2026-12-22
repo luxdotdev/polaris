@@ -1,23 +1,25 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   CommandId,
   DomainEvent,
   SessionId,
   WorktreeSetup,
+  WorktreeSetupRun,
   WorkerPlacement,
   PreparedWorktree,
 } from "@polaris/protocol";
-import { Effect, Layer, Fiber } from "effect";
+import { Deferred, Effect, Layer, Fiber, Struct } from "effect";
 import { HarnessRegistry } from "../../services.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { makeRepo, removeTempDir, tempDir } from "../../git/testing.ts";
+import { removeTempDir, tempDir } from "../../git/testing.ts";
 import { session } from "../delivery/testing.ts";
 import { CID, HOST, task, planned } from "../../engine/constellation.testing.ts";
 import { prepareSession } from "../composition/prepare.ts";
-import { setupCommand, WorktreeSetupService } from "./index.ts";
+import { SetupExecutor, setupCommand, WorktreeSetupService } from "./index.ts";
+import { executeSetup } from "./process.ts";
 import { posixTest } from "../../platform/testing.ts";
 
 const shellSetupTest = posixTest(
@@ -26,8 +28,9 @@ const shellSetupTest = posixTest(
 
 const SID = SessionId.make("setup-worker");
 
-const fixture = (root: string) =>
+const fixture = (root: string, execute: typeof SetupExecutor.Service = executeSetup) =>
   WorktreeSetupService.layer.pipe(
+    Layer.provide(Layer.succeed(SetupExecutor)(execute)),
     Layer.provideMerge(
       Layer.mergeAll(
         EventStore.layerSqlite(join(root, "state.sqlite")),
@@ -100,186 +103,189 @@ test("a bun repo's worktree:setup script runs after the install, never for other
   }
 });
 
-shellSetupTest(
-  "preparation completes setup before Attempt time; failure records attention without an Attempt or Turn",
-  async () => {
-    const root = await makeRepo();
+const finished = (run: WorktreeSetupRun, exitCode: number, output: string) =>
+  new WorktreeSetupRun(
+    Struct.assign(run, {
+      status: exitCode === 0 ? ("completed" as const) : ("failed" as const),
+      exitCode,
+      output,
+      endedAt: run.startedAt,
+    })
+  );
 
-    try {
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const graph = planned([task()]).graph;
+const preparation = (root: string) => ({
+  key: "dispatch:A",
+  graph: planned([task()]).graph,
+  task: task(),
+  previous: null,
+  placement: WorkerPlacement.cases.New.make({ hostId: HOST }),
+  worktree: PreparedWorktree.make({
+    worktree: root,
+    repoPath: root,
+    branch: "main",
+    base: "HEAD",
+    managed: true,
+    managedBranch: true,
+  }),
+});
 
-            const input = {
-              key: "dispatch:A",
-              graph,
-              task: task(),
-              previous: null,
-              placement: WorkerPlacement.cases.New.make({ hostId: HOST }),
-              worktree: PreparedWorktree.make({
-                worktree: root,
-                repoPath: root,
-                branch: "main",
-                base: "HEAD",
-                managed: true,
-                managedBranch: true,
-              }),
-              worktreeSetup: WorktreeSetup.cases.Command.make({
-                command: "printf ready; mkdir node_modules",
-              }),
-            };
+const command = (value: string) => WorktreeSetup.cases.Command.make({ command: value });
 
-            const attempt = yield* prepareSession(input, HOST);
-            const store = yield* EventStore;
-            const worker = (yield* store.model).sessions.get(attempt.sessionId)!;
-            expect(worker.session.worktreeSetup?.output).toBe("ready");
-            expect(worker.session.worktreeSetup?.status).toBe("completed");
-            expect(Date.parse(attempt.startedAt)).toBeGreaterThanOrEqual(
-              Date.parse(worker.session.worktreeSetup!.endedAt!)
-            );
-            expect(worker.turns).toHaveLength(0);
-            expect((yield* store.model).hostResources?.leases.size).toBe(0);
+test("preparation awaits setup; failure records attention without an Attempt or Turn", async () => {
+  const root = tempDir();
 
-            const failed = yield* prepareSession(
-              {
-                ...input,
-                key: "fail:A",
-                worktreeSetup: WorktreeSetup.cases.Command.make({
-                  command: "printf broken >&2; exit 7",
-                }),
-              },
-              HOST
-            ).pipe(Effect.flip);
+  const program = Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
 
-            expect(failed.findings[0]?.code).toBe("E-SETUP");
+    const execute: typeof SetupExecutor.Service = (run) =>
+      run.command === "prepare fixture"
+        ? Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(finished(run, 0, "ready"))
+          )
+        : Effect.succeed(finished(run, 7, "broken"));
 
-            const failedWorker = (yield* store.model).sessions.get(
-              SessionId.make("fail:A:worker")
-            )!;
+    const input = preparation(root);
 
-            expect(failedWorker.session.state).toBe("failed");
-            expect(failedWorker.session.worktreeSetup?.output).toBe("broken");
-            expect(failedWorker.session.worktreeSetup?.exitCode).toBe(7);
-            expect(failedWorker.turns).toHaveLength(0);
-            expect((yield* store.model).constellations.size).toBe(0);
-          })
-        ).pipe(Effect.provide(fixture(root)))
+    yield* Effect.gen(function* () {
+      const pending = yield* prepareSession(
+        { ...input, worktreeSetup: command("prepare fixture") },
+        HOST
+      ).pipe(Effect.forkChild);
+
+      const store = yield* EventStore;
+
+      const first = yield* Effect.raceFirst(
+        Deferred.await(started).pipe(Effect.as("setup started")),
+        Fiber.join(pending).pipe(Effect.as("Attempt returned before setup"))
       );
-    } finally {
-      removeTempDir(root);
-    }
-  }
-);
 
-shellSetupTest(
-  "successful command retries are durable; failed setup can be repaired with the same dispatch ID",
-  async () => {
-    const root = tempDir();
+      expect(first).toBe("setup started");
+      expect(pending.pollUnsafe()).toBeUndefined();
+      expect(
+        (yield* store.model).sessions.get(SessionId.make("dispatch:A:worker"))?.session
+          .worktreeSetup?.status
+      ).toBe("running");
+      yield* Deferred.succeed(release, undefined);
 
-    const command = "echo run >> setup-count; test -f ready";
+      const attempt = yield* Fiber.join(pending);
+      const worker = (yield* store.model).sessions.get(attempt.sessionId)!;
+      expect(worker.session.worktreeSetup).toMatchObject({ output: "ready", status: "completed" });
+      expect(worker.turns).toHaveLength(0);
+      expect((yield* store.model).hostResources?.leases.size).toBe(0);
 
-    const program = Effect.scoped(
-      Effect.gen(function* () {
-        const store = yield* EventStore;
-        const setup = yield* WorktreeSetupService;
+      const failed = yield* prepareSession(
+        { ...input, key: "fail:A", worktreeSetup: command("fail fixture") },
+        HOST
+      ).pipe(Effect.flip);
 
-        const invoke = () =>
-          setup.run(
-            SID,
-            "retry:A",
-            root,
-            WorktreeSetup.cases.Command.make({ command }),
-            CID,
-            task().id
-          );
+      expect(failed.findings[0]?.code).toBe("E-SETUP");
+      const failedWorker = (yield* store.model).sessions.get(SessionId.make("fail:A:worker"))!;
+      expect(failedWorker.session.state).toBe("failed");
+      expect(failedWorker.session.worktreeSetup).toMatchObject({ output: "broken", exitCode: 7 });
+      expect(failedWorker.turns).toHaveLength(0);
+      expect((yield* store.model).constellations.size).toBe(0);
+    }).pipe(Effect.provide(fixture(root, execute)));
+  });
 
-        yield* seed;
-        expect((yield* invoke())?.status).toBe("failed");
-        yield* Effect.promise(() => writeFile(join(root, "ready"), ""));
-        expect((yield* invoke())?.status).toBe("completed");
-        yield* invoke();
-        expect((yield* store.model).sessions.get(SID)!.session.turnCount).toBe(0);
-      })
+  await Effect.runPromise(program);
+}, 15_000);
+
+test("successful command retries are durable; failed setup can be repaired with the same dispatch ID", async () => {
+  const root = tempDir();
+  let executions = 0;
+
+  const execute: typeof SetupExecutor.Service = (run) =>
+    Effect.sync(() => {
+      executions++;
+
+      if (executions === 1) return finished(run, 7, "broken");
+
+      if (executions === 2) return finished(run, 0, "repaired");
+
+      throw new Error("A completed setup ran again");
+    });
+
+  const invoke = Effect.gen(function* () {
+    return yield* (yield* WorktreeSetupService).run(
+      SID,
+      "retry:A",
+      root,
+      command("repair fixture"),
+      CID,
+      task().id
     );
+  });
 
-    try {
-      await Effect.runPromise(program.pipe(Effect.provide(fixture(root))));
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* (yield* WorktreeSetupService).run(
-              SID,
-              "retry:A",
-              root,
-              WorktreeSetup.cases.Command.make({ command }),
-              CID,
-              task().id
-            );
-            expect(
-              (yield* (yield* EventStore).model).sessions.get(SID)!.session.worktreeSetup?.status
-            ).toBe("completed");
-          })
-        ).pipe(Effect.provide(fixture(root)))
+  const repaired = await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      yield* seed;
+      expect(yield* invoke).toMatchObject({ status: "failed", output: "broken" });
+      const fixed = yield* invoke;
+      expect(fixed).toMatchObject({ status: "completed", output: "repaired" });
+      expect((yield* invoke)?.id).toBe(fixed?.id);
+      expect((yield* store.model).sessions.get(SID)!.session.turnCount).toBe(0);
+
+      return fixed;
+    }).pipe(Effect.provide(fixture(root, execute)))
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      expect((yield* invoke)?.id).toBe(repaired?.id);
+      const store = yield* EventStore;
+      expect((yield* store.model).sessions.get(SID)?.session.worktreeSetup?.status).toBe(
+        "completed"
       );
-      expect(await readFile(join(root, "setup-count"), "utf8")).toBe("run\nrun\n");
-    } finally {
-      removeTempDir(root);
-    }
-  }
-);
+    }).pipe(Effect.provide(fixture(root, execute)))
+  );
+}, 15_000);
 
 shellSetupTest(
   "canceling setup terminates its subprocess and records failed attention",
   async () => {
     const root = tempDir();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const spawned = yield* Deferred.make<Bun.Subprocess<"ignore", "pipe", "pipe">>();
 
-    try {
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* seed;
-            const setup = yield* WorktreeSetupService;
-            const store = yield* EventStore;
+        const execute: typeof SetupExecutor.Service = (run) =>
+          executeSetup(run, {
+            onSpawn: (child) => Deferred.doneUnsafe(spawned, Effect.succeed(child)),
+          });
 
-            const process = yield* setup
-              .run(
-                SID,
-                "cancel:A",
-                root,
-                WorktreeSetup.cases.Command.make({ command: "echo $$ > pid; exec sleep 60" }),
-                CID,
-                task().id
-              )
-              .pipe(Effect.forkChild);
+        yield* Effect.gen(function* () {
+          yield* seed;
+          const setup = yield* WorktreeSetupService;
+          const store = yield* EventStore;
 
-            yield* Effect.promise(async () => {
-              while (true) {
-                try {
-                  await readFile(join(root, "pid"));
+          const pending = yield* setup
+            .run(SID, "cancel:A", root, command("exec /bin/sleep 600"), CID, task().id)
+            .pipe(Effect.forkChild);
 
-                  return;
-                } catch {
-                  await Bun.sleep(5);
-                }
-              }
-            });
-            yield* Fiber.interrupt(process);
+          const child = yield* Deferred.await(spawned);
 
-            const card = (yield* store.model).sessions.get(SID)!.session.worktreeSetup;
-            expect(card?.status).toBe("failed");
-            expect((yield* store.model).sessions.get(SID)!.session.state).toBe("failed");
+          try {
+            expect(child.exitCode).toBeNull();
+            expect(child.signalCode).toBeNull();
+            yield* Fiber.interrupt(pending);
+            expect(child.signalCode).toBe("SIGKILL");
+            yield* Effect.promise(() => child.exited);
 
-            const pid = Number(yield* Effect.promise(() => readFile(join(root, "pid"), "utf8")));
-            expect(() => globalThis.process.kill(pid, 0)).toThrow();
-          })
-        ).pipe(Effect.provide(fixture(root)))
-      );
-    } finally {
-      removeTempDir(root);
-    }
+            const session = (yield* store.model).sessions.get(SID)!.session;
+            expect(session.worktreeSetup?.status).toBe("failed");
+            expect(session.state).toBe("failed");
+          } finally {
+            child.kill("SIGKILL");
+            yield* Effect.promise(() => child.exited);
+          }
+        }).pipe(Effect.provide(fixture(root, execute)));
+      })
+    );
   },
-  10_000
+  15_000
 );
 
 shellSetupTest(
@@ -330,52 +336,38 @@ shellSetupTest(
 
 // Trust gates language tooling only (ADR 0124): no Trust record exists for this Workspace.
 test.each([
-  ["a lockfile-detected install", null],
-  ["a custom command", WorktreeSetup.cases.Command.make({ command: "echo ran > ran" })],
+  ["a lockfile-detected install", null, "bun install"],
+  ["a custom command", command("prepare fixture"), "prepare fixture"],
 ] as const)(
   "dispatch to an untrusted workspace runs %s",
-  async (_name, setting) => {
-    const repo = await makeRepo();
+  async (_name, setting, expected) => {
+    const repo = tempDir();
     const state = tempDir("polaris-state-");
-    await writeFile(join(repo, "package.json"), '{"scripts":{"preinstall":"echo ran > ran"}}');
     await writeFile(join(repo, "bun.lock"), "");
 
-    try {
-      await Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const attempt = yield* prepareSession(
-              {
-                key: "untrusted:A",
-                graph: planned([task()]).graph,
-                task: task(),
-                previous: null,
-                placement: WorkerPlacement.cases.New.make({ hostId: HOST }),
-                worktree: PreparedWorktree.make({
-                  worktree: repo,
-                  repoPath: repo,
-                  branch: "main",
-                  base: "HEAD",
-                  managed: true,
-                  managedBranch: true,
-                }),
-                worktreeSetup: setting,
-              },
-              HOST
-            );
+    const execute: typeof SetupExecutor.Service = (run) =>
+      Effect.sync(() => {
+        expect(run.command).toBe(expected);
+        expect(run.cwd).toBe(repo);
 
-            const worker = (yield* (yield* EventStore).model).sessions.get(attempt.sessionId);
-            expect(worker?.session.worktreeSetup?.status).toBe("completed");
-            expect(yield* Effect.promise(() => readFile(join(repo, "ran"), "utf8"))).toContain(
-              "ran"
-            );
-          })
-        ).pipe(Effect.provide(fixture(state)))
-      );
-    } finally {
-      removeTempDir(repo);
-      removeTempDir(state);
-    }
+        return finished(run, 0, "installed fixture");
+      });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const attempt = yield* prepareSession(
+          { ...preparation(repo), worktreeSetup: setting },
+          HOST
+        );
+
+        const worker = (yield* (yield* EventStore).model).sessions.get(attempt.sessionId);
+        expect(worker?.session.worktreeSetup).toMatchObject({
+          status: "completed",
+          command: expected,
+          output: "installed fixture",
+        });
+      }).pipe(Effect.provide(fixture(state, execute)))
+    );
   },
-  20_000
+  15_000
 );

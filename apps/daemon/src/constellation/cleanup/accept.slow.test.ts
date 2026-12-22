@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -64,7 +64,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (tree !== "" && existsSync(join(tree, "cache"))) chmodSync(join(tree, "cache"), 0o755);
   removeTempDir(dir);
   removeTempDir(`${lead}.worktrees`);
 });
@@ -338,18 +337,18 @@ test("a removal that fails leaves the completion committed and lists the worktre
     Effect.gen(function* () {
       const { graphs, placed } = yield* start([finalA]);
       const head = work(placed);
-      // An ignored, read-only directory: the worktree is clean, but git can't delete it.
-      mkdirSync(join(tree, "cache"));
-      writeFileSync(join(tree, "cache", "blob"), "x");
-      chmodSync(join(tree, "cache"), 0o555);
+      // Git refuses to remove a checkout with submodule metadata, even when status is clean.
+      mkdirSync(join(git(tree, "rev-parse", "--absolute-git-dir"), "modules"));
 
       const result = yield* settle(graphs, A, workerA(placed), head);
 
       expect(result.constellation?.state).toBe("completed");
       expect(result.summary).toContain(`- kept A ${JSON.stringify(tree)}: "The removal failed:`);
       expect((yield* graphs.status(user, CID, true)).constellation?.state).toBe("completed");
-      // git deletes what it can first; on Windows the read-only attribute blocks only the rmdir.
-      expect(existsSync(join(tree, "cache"))).toBe(true);
+      expect(result.summary).toContain(
+        "working trees containing submodules cannot be moved or removed"
+      );
+      expect(existsSync(join(tree, "a.txt"))).toBe(true);
     })
   );
 });

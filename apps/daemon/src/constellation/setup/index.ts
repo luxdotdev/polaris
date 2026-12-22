@@ -18,6 +18,7 @@ import {
   Match,
   Option,
   Schema,
+  type Scope,
   Semaphore,
   Struct,
 } from "effect";
@@ -85,6 +86,10 @@ export const setupCommand = Effect.fn("WorktreeSetup.command")(function* (
   return "";
 });
 
+export class SetupExecutor extends Context.Reference<
+  (run: WorktreeSetupRun) => Effect.Effect<WorktreeSetupRun, Error, Scope.Scope>
+>("polaris/constellation/SetupExecutor", { defaultValue: () => executeSetup }) {}
+
 export class WorktreeSetupService extends Context.Service<
   WorktreeSetupService,
   {
@@ -103,6 +108,7 @@ export class WorktreeSetupService extends Context.Service<
     WorktreeSetupService,
     Effect.gen(function* () {
       const store = yield* EventStore;
+      const execute = yield* SetupExecutor;
       const locks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
 
       const record = Effect.fnUntraced(function* (sessionId: SessionId, setup: WorktreeSetupRun) {
@@ -188,7 +194,7 @@ export class WorktreeSetupService extends Context.Service<
                 Effect.gen(function* () {
                   yield* record(sessionId, started);
 
-                  const result = yield* restore(Effect.scoped(executeSetup(started))).pipe(
+                  const result = yield* restore(Effect.scoped(execute(started))).pipe(
                     Effect.catch((error) =>
                       Effect.succeed(
                         new WorktreeSetupRun({

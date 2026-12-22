@@ -21,15 +21,25 @@ const output = async (pipe: ReadableStream<Uint8Array>) => {
   return text + decoder.decode();
 };
 
-export const executeSetup = Effect.fn("WorktreeSetup.execute")(function* (run: WorktreeSetupRun) {
+type SetupChild = Bun.Subprocess<"ignore", "pipe", "pipe">;
+
+interface SetupProcessOptions {
+  readonly source?: Parameters<typeof setupEnv>[0];
+  readonly onSpawn?: (child: SetupChild) => void;
+}
+
+export const executeSetup = Effect.fn("WorktreeSetup.execute")(function* (
+  run: WorktreeSetupRun,
+  options: SetupProcessOptions = {}
+) {
   const proc = yield* Effect.acquireRelease(
     Effect.try({
       try: () => {
-        const shell = shellCommand(run.command);
+        const shell = shellCommand(run.command, process.platform, options.source);
 
         return Bun.spawn(shell.argv, {
           cwd: run.cwd,
-          env: setupEnv(),
+          env: setupEnv(options.source),
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",
@@ -47,6 +57,8 @@ export const executeSetup = Effect.fn("WorktreeSetup.execute")(function* (run: W
         await child.exited;
       })
   );
+
+  options.onSpawn?.(proc);
 
   const [stdout, stderr, code] = yield* Effect.promise(() =>
     Promise.all([output(proc.stdout), output(proc.stderr), proc.exited])
