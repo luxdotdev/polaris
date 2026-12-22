@@ -133,6 +133,19 @@ const stallReport = (progress: Progress, seconds: number): string => {
   return `${head} ${files.length} files still running:\n${list}`;
 };
 
+/** A run ended by a signal says so: its exit code alone reads as an ordinary failure. */
+const signalReport = (progress: Progress, signal: NodeJS.Signals): string => {
+  const last = progress.current ?? progress.ended.at(-1);
+  const files = progress.running.size > 0 || !last ? [...progress.running] : [last];
+
+  const where =
+    files.length > 0
+      ? `last in ${files.map((file) => describeFile(progress, file)).join(", ")}`
+      : "before the first test file reported";
+
+  return `bun test was killed by ${signal}, ${where}`;
+};
+
 /** Bun's reporter hides file headers from coding agents, and the watchdog needs them. */
 const AGENT_ENV = ["CLAUDECODE", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "CURSOR_AGENT"];
 
@@ -276,6 +289,9 @@ const runBunTest = async (
 
   try {
     const code = await waitForTestExit(child, () => clearTimeout(timer));
+
+    if (child.signalCode !== null && !stalled && interrupted === undefined)
+      console.error(`\n${signalReport(progress, child.signalCode)}`);
 
     return {
       code: interrupted ?? (stalled ? 1 : code),

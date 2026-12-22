@@ -174,6 +174,23 @@ test("detaches a child", () => {
     20_000
   );
 
+  test.skipIf(process.platform === "win32")(
+    "a test that kills its own run fails it and names the signal, its file and the last result",
+    async () => {
+      const dir = suite({
+        "a.test.ts": PASSES,
+        "b.test.ts": `import { test } from "bun:test";\ntest("first", () => {});\ntest("kills", async () => {\n  await Bun.sleep(0);\n  process.kill(0, "SIGKILL");\n  await new Promise(() => {});\n});\n`,
+      });
+
+      const { code, output } = await watch(dir, 30);
+
+      expect(code).toBe(1);
+      expect(output).toContain("bun test was killed by SIGKILL, last in b.test.ts");
+      expect(output).toContain("last result: (pass) first");
+    },
+    20_000
+  );
+
   test.each([
     ["passing", PASSES, 0],
     [
