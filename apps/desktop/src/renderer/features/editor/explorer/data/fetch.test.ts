@@ -148,6 +148,7 @@ describe("the explorer's git facts (04-7)", () => {
     bridge.refuse("git.status", { code: "GitError", message: "index.lock exists" });
     await refreshGit(KEY, HOST, ROOT);
     expect(facts()).toBe("main");
+    expect(explorerOf(KEY).gitFailure).toBe("index.lock exists");
 
     await refreshGit(KEY, HOST, `${ROOT}.worktrees/feature`);
 

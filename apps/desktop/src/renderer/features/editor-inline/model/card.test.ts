@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { WorkspaceId } from "@polaris/protocol";
-import { footerOf, type InlineRequest, landed, patchProblem } from "./card.ts";
+import { footerOf, type InlineRequest, isAnswer, landed, patchProblem } from "./card.ts";
 
 const content = "a\nawait sleep(BASE);\nb\n";
 
@@ -75,5 +75,17 @@ describe("footer", () => {
       removed: 1,
       thought: "Thought for 4s",
     });
+  });
+
+  test("no replacements is an answer", () => {
+    expect(
+      isAnswer({
+        kind: "proposed",
+        request,
+        patch: { summary: "It retries", replacements: [] },
+        thoughtMs: 1,
+        version: 0,
+      })
+    ).toBe(true);
   });
 });
