@@ -7,7 +7,12 @@ mockNative();
 
 void mock.module("../../sheet/index.tsx", () => sheetStubs);
 
-void mock.module("./dev.ts", () => ({ useDevTelemetry: () => null, devLastReport: () => null }));
+// Outlives this file in a single-process run, so it names every export; the real one needs Metro.
+void mock.module("./dev.ts", () => ({
+  devTelemetry: { launched: null, get: () => null, set: () => {}, subscribe: () => () => {} },
+  useDevTelemetry: () => null,
+  devLastReport: () => null,
+}));
 
 const { LastReportSheet } = await import("./LastReportSheet.tsx");
 

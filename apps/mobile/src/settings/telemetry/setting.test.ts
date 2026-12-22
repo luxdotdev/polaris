@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
   PRODUCT_TELEMETRY_CAPABILITY,
@@ -10,16 +10,20 @@ import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts
 import { createTelemetryConsent, type TelemetryConsent } from "./consent.ts";
 import { fakeTelemetryHost, memoryStorage } from "./daemon.testing.ts";
 import { pageRelease, type SettingAccess } from "./model.ts";
-import { createTelemetrySetting, hostRowsOf } from "./setting.ts";
-import { settingViewOf } from "./settingMachine.ts";
+import { createTelemetrySetting, hostRowsOf, type TelemetrySettingStore } from "./setting.ts";
+import { type SettingView, settingViewOf } from "./settingMachine.ts";
+import { eventually, WAITING_TEST_MS } from "../../waiting.testing.ts";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
 
-const settle = () =>
-  Effect.promise(async () => {
-    for (let i = 0; i < 30; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+const shows = (setting: TelemetrySettingStore, what: string, ok: (view: SettingView) => boolean) =>
+  Effect.promise(() => eventually(what, () => ok(settingViewOf(setting.get()))));
+
+const read = (setting: TelemetrySettingStore) =>
+  shows(setting, "the Host's setting is read", (view) => view.access.kind === "ready");
 
 const at = Timestamp.make("2026-12-09T14:05:00.000Z");
 
@@ -31,10 +35,10 @@ describe("the setting run against the Hosts (19-7)", () => {
         const setting = createTelemetrySetting(createTelemetryConsent(memoryStorage()));
 
         setting.follow([a.host], "a:1");
-        yield* settle();
+        yield* read(setting);
         setting.act({ kind: "tier", tier: "crashReports", on: false });
         setting.act({ kind: "tier", tier: "usageMetrics", on: false });
-        yield* settle();
+        yield* shows(setting, "both writes ended", (view) => !view.saving);
 
         return { stored: a.stored(), view: settingViewOf(setting.get()) };
       })
@@ -52,16 +56,16 @@ describe("the setting run against the Hosts (19-7)", () => {
     const view = await run(
       Effect.gen(function* () {
         const a = yield* fakeTelemetryHost("a");
-        const read = createTelemetryConsent(memoryStorage());
+        const real = createTelemetryConsent(memoryStorage());
 
         // The Host answers reads, and drops the link on the write.
-        const consent: TelemetryConsent = { read: read.read, act: async () => false };
+        const consent: TelemetryConsent = { read: real.read, act: async () => false };
         const setting = createTelemetrySetting(consent);
 
         setting.follow([a.host], "a:1");
-        yield* settle();
+        yield* read(setting);
         setting.act({ kind: "tier", tier: "crashReports", on: false });
-        yield* settle();
+        yield* shows(setting, "the write ended", (view) => !view.saving);
 
         return settingViewOf(setting.get());
       })
@@ -113,21 +117,25 @@ describe("the setting run against the Hosts (19-7)", () => {
       return access.kind === "ready" ? access.hosts[0]?.tiers.crashReports : null;
     };
 
+    /** Every answer given so far has been taken: they pass through promises only. */
+    const taken = () => new Promise((resolve) => setTimeout(resolve, 0));
+
     setting.follow([], "a:1");
     reads[0]?.resolve({ access: host(true), statuses: {} });
-    await Promise.resolve();
+    await taken();
     setting.retry();
     setting.act({ kind: "tier", tier: "crashReports", on: false });
-    reads[1]?.resolve({ access: host(true), statuses: {} });
-    await Promise.resolve();
-
-    expect(crashOn()).toBe(false);
     writes[0]?.resolve(true);
-    await Promise.resolve();
-    await Promise.resolve();
+    await taken();
+    expect([reads.length, writes.length]).toEqual([3, 1]);
+
+    // The read from before the choice answers while the one after it is still out.
+    reads[1]?.resolve({ access: host(true), statuses: {} });
+    await taken();
+    expect(crashOn()).toBe(false);
     reads[2]?.resolve({ access: host(false), statuses: {} });
-    await Promise.resolve();
-    expect([crashOn(), reads.length, writes.length]).toEqual([false, 3, 1]);
+    await taken();
+    expect(crashOn()).toBe(false);
   });
 });
 

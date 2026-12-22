@@ -17,7 +17,10 @@ void mock.module("../../home/feed/useFollowedHosts.ts", () => ({
   useFollowedHosts: () => [],
 }));
 
-void mock.module("./useProductTelemetry.ts", () => ({ useTelemetrySetting: () => null }));
+void mock.module("./useProductTelemetry.ts", () => ({
+  useTelemetrySetting: () => null,
+  useHostTelemetry: () => null,
+}));
 
 const { TelemetryNoticeView } = await import("./TelemetryNotice.tsx");
 

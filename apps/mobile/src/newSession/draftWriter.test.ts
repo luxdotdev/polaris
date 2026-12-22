@@ -1,7 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { type DraftStore, draftKey, draftWriter } from "./draftWriter.ts";
 
 const DELAY = 20;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 /** A Map behind the store's boundary, as SecureStore keeps it. */
 const memoryStore = () => {
@@ -38,15 +46,16 @@ test("each host and workspace keeps its own draft under a key SecureStore accept
   for (const key of keys) expect(key).toMatch(/^[\w.-]+$/);
 });
 
-test("typing waits for a pause, then writes only the latest text", async () => {
+test("typing waits for a pause, then writes only the latest text", () => {
   const { kept, store } = memoryStore();
   const writer = draftWriter(store, () => undefined, DELAY);
 
   writer.write(polaris, "Fix the");
   writer.write(polaris, "Fix the relay");
+  jest.advanceTimersByTime(DELAY - 1);
   expect(kept.size).toBe(0);
 
-  await Bun.sleep(DELAY * 3);
+  jest.advanceTimersByTime(1);
 
   expect(kept.get(polaris)).toBe("Fix the relay");
 });
@@ -58,7 +67,6 @@ test("switching place before the pause still keeps the first place's draft", asy
 
   writer.write(polaris, "Fix the relay reconnect");
   writer.write(dcai, "Retrain");
-  await Bun.sleep(0);
 
   expect(kept.get(polaris)).toBe("Fix the relay reconnect");
   expect(kept.has(dcai)).toBe(false);
@@ -75,9 +83,12 @@ test("after the first send, that place's draft is forgotten and a pending write 
 
   writer.write(dcai, "Retrain");
   await writer.flush();
+  writer.write(polaris, "Fix the");
+  await writer.flush();
+  expect(kept.get(polaris)).toBe("Fix the");
   writer.write(polaris, "Fix the relay");
   await writer.clear(polaris);
-  await Bun.sleep(DELAY * 3);
+  jest.advanceTimersByTime(DELAY * 3);
 
   expect(kept.has(polaris)).toBe(false);
   expect(kept.get(dcai)).toBe("Retrain");

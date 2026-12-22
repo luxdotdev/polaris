@@ -301,10 +301,14 @@ describe("startCommand", () => {
     }
   );
 
-  test("two sessions with the same prompt never share a branch", () => {
-    expect(branchFromPrompt(base.prompt, newSessionId())).not.toBe(
-      branchFromPrompt(base.prompt, newSessionId())
-    );
+  test("a branch carries its session's id, so two sessions with the same prompt get their own", () => {
+    const [first, second] = [
+      "3f9a0000-0000-4000-8000-000000000000",
+      "c07e0000-0000-4000-8000-000000000000",
+    ].map((id) => branchFromPrompt(base.prompt, id));
+
+    expect(first).toEndWith("-3f9a");
+    expect(second).toEndWith("-c07e");
   });
 });
 

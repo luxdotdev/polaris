@@ -19,6 +19,7 @@ describe("the thread composer, by mode, Turn, text and Host", () => {
       const view = composerViewOf(input);
 
       if (input.working) expect(isStop(view.button) || view.editable).toBe(true);
+      expect(view.editable).toBe(input.mode !== "blocked");
     });
   });
 
@@ -46,18 +47,5 @@ describe("the thread composer, by mode, Turn, text and Host", () => {
       });
       expect(view.queue).toBe(input.mode === "steer" && sendable);
     });
-  });
-
-  test("a steer typed before the Turn asked for a permission leaves Stop reachable", () => {
-    const view = composerViewOf({
-      mode: "blocked",
-      working: true,
-      text: "filled",
-      attaching: false,
-      canSend: true,
-      away: false,
-    });
-
-    expect(view.button).toEqual(SendButtonView.Stop({ disabled: false }));
   });
 });

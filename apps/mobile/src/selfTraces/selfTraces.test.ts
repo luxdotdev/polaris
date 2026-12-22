@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { DaemonClient } from "@polaris/client/rpc";
 import {
   Command,
@@ -22,7 +22,10 @@ import { NotConnected } from "../runtime/hostConnection.ts";
 import type { SelfTraceClient, SelfTraceHost } from "./developerMode.ts";
 import { syncSelfTraces } from "./sync.ts";
 import { openSelfTracer, MOBILE_SERVICE, type SelfTracer } from "./tracer.ts";
+import { eventually, WAITING_TEST_MS } from "../waiting.testing.ts";
 import app from "../../app.json";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 class FakeHostRpcs extends RpcGroup.make(Dispatch, IngestSelfTraces, WatchDeveloperMode) {}
 
@@ -51,9 +54,11 @@ interface FakeHost {
   readonly setOnline: (online: boolean) => void;
   /** Answers the next ingestSelf with SelfTraceRejected. */
   rejectNext: boolean;
+  /** How many times the phone asked for its Developer Mode. */
+  watched: number;
 }
 
-const fakeHost = (capabilities: ReadonlyArray<string>) =>
+const fakeHost = (capabilities: ReadonlyArray<string>, hostId = "host-a") =>
   Effect.gen(function* () {
     const modes = yield* Queue.unbounded<DeveloperMode>();
 
@@ -62,6 +67,7 @@ const fakeHost = (capabilities: ReadonlyArray<string>) =>
       ingested: [],
       modes,
       rejectNext: false,
+      watched: 0,
     };
 
     const handlers = FakeHostRpcs.toLayer({
@@ -79,7 +85,11 @@ const fakeHost = (capabilities: ReadonlyArray<string>) =>
 
               return { accepted: batch.spans.length };
             }),
-      "developerMode.watch": () => Stream.fromQueue(modes),
+      "developerMode.watch": () => {
+        host.watched += 1;
+
+        return Stream.fromQueue(modes);
+      },
     });
 
     const client: FakeClient = yield* RpcTest.makeClient(FakeHostRpcs).pipe(
@@ -98,7 +108,7 @@ const fakeHost = (capabilities: ReadonlyArray<string>) =>
     };
 
     const connection: FakeHost["connection"] = {
-      hostId: "host-a",
+      hostId,
       live: () => live,
       subscribe: (listener) => {
         listeners.add(listener);
@@ -106,7 +116,7 @@ const fakeHost = (capabilities: ReadonlyArray<string>) =>
         return () => listeners.delete(listener);
       },
       run: (use) =>
-        live === null ? Promise.reject(new NotConnected("host-a")) : Effect.runPromise(use(client)),
+        live === null ? Promise.reject(new NotConnected(hostId)) : Effect.runPromise(use(client)),
     };
 
     setOnline(true);
@@ -115,12 +125,6 @@ const fakeHost = (capabilities: ReadonlyArray<string>) =>
 
     return fake;
   });
-
-const until = async (check: () => boolean) => {
-  for (let tries = 0; tries < 200 && !check(); tries += 1) await Bun.sleep(5);
-
-  expect(check()).toBe(true);
-};
 
 const timers = () => {
   const active = new Set<number>();
@@ -156,7 +160,13 @@ const dispatchSteer = (tracer: SelfTracer, host: FakeHost) =>
 
 const withHost = (
   capabilities: ReadonlyArray<string>,
-  body: (host: FakeHost, tracer: SelfTracer, clock: ReturnType<typeof timers>) => Promise<void>
+  body: (
+    host: FakeHost,
+    tracer: SelfTracer,
+    clock: ReturnType<typeof timers>,
+    /** Resolves once a mode reached the phone and gave the tracer no Host to send to. */
+    untargeted: () => Promise<void>
+  ) => Promise<void>
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -164,9 +174,20 @@ const withHost = (
         const host = yield* fakeHost(capabilities);
         const clock = timers();
         const tracer = openSelfTracer(clock.runtime);
-        const stop = syncSelfTraces([host.connection], tracer);
+        let dropped = 0;
 
-        yield* Effect.promise(() => body(host, tracer, clock).finally(stop));
+        const stop = syncSelfTraces([host.connection], {
+          targetHostId: tracer.targetHostId,
+          setTarget: (target) => {
+            tracer.setTarget(target);
+
+            if (target === null) dropped += 1;
+          },
+        });
+
+        const untargeted = () => eventually("a mode without a target", () => dropped > 0);
+
+        yield* Effect.promise(() => body(host, tracer, clock, untargeted).finally(stop));
       })
     )
   );
@@ -175,9 +196,9 @@ const BOTH = [DEVELOPER_MODE_CAPABILITY, SELF_TRACES_CAPABILITY];
 
 describe("Mobile Self-Traces against a Host", () => {
   test("while Developer Mode is off, commands carry no context, nothing buffers and no timer runs", () =>
-    withHost(BOTH, async (host, tracer, clock) => {
+    withHost(BOTH, async (host, tracer, clock, untargeted) => {
       await Effect.runPromise(Queue.offer(host.modes, mode(false)));
-      await Bun.sleep(20);
+      await untargeted();
       await dispatchSteer(tracer, host);
       tracer.start("mobile.feed.subscribe").end();
       await tracer.flush();
@@ -191,7 +212,7 @@ describe("Mobile Self-Traces against a Host", () => {
   test("while on, a dispatch carries the traceparent of the Span ingestSelf then delivers", () =>
     withHost(BOTH, async (host, tracer) => {
       await Effect.runPromise(Queue.offer(host.modes, mode(true)));
-      await until(() => tracer.on());
+      await eventually("Self-Traces on", () => tracer.on());
       await host.connection.run((client) =>
         tracer.traced(
           "mobile.connect",
@@ -224,12 +245,12 @@ describe("Mobile Self-Traces against a Host", () => {
   test("turning Developer Mode off drops the buffer, stops the timer and the propagation", () =>
     withHost(BOTH, async (host, tracer, clock) => {
       await Effect.runPromise(Queue.offer(host.modes, mode(true)));
-      await until(() => tracer.on());
+      await eventually("Self-Traces on", () => tracer.on());
       expect(clock.active.size).toBe(1);
       tracer.start("mobile.feed.subscribe").end();
 
       await Effect.runPromise(Queue.offer(host.modes, mode(false)));
-      await until(() => !tracer.on());
+      await eventually("Self-Traces off", () => !tracer.on());
       await dispatchSteer(tracer, host);
       await tracer.flush();
 
@@ -240,25 +261,39 @@ describe("Mobile Self-Traces against a Host", () => {
     }));
 
   test("a Host with Developer Mode on but no Polaris Workspace gets nothing", () =>
-    withHost(BOTH, async (host, tracer) => {
+    withHost(BOTH, async (host, tracer, _, untargeted) => {
       await Effect.runPromise(Queue.offer(host.modes, mode(true, false)));
-      await Bun.sleep(20);
+      await untargeted();
 
       expect(tracer.on()).toBe(false);
     }));
 
   test("a Host that doesn't announce Self-Traces is never asked for Developer Mode", () =>
-    withHost([DEVELOPER_MODE_CAPABILITY], async (host, tracer) => {
-      await Effect.runPromise(Queue.offer(host.modes, mode(true)));
-      await Bun.sleep(20);
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const older = yield* fakeHost([DEVELOPER_MODE_CAPABILITY], "host-older");
+          const newer = yield* fakeHost(BOTH, "host-newer");
+          const tracer = openSelfTracer(timers().runtime);
 
-      expect(tracer.on()).toBe(false);
-    }));
+          yield* Queue.offer(older.modes, mode(true));
+          // Asked in order, so once the newer Host is asked the older one was passed over.
+          const stop = syncSelfTraces([older.connection, newer.connection], tracer);
+          yield* Effect.promise(() =>
+            eventually("the newer Host is asked", () => newer.watched > 0)
+          );
+
+          expect(older.watched).toBe(0);
+          expect(tracer.on()).toBe(false);
+          stop();
+        })
+      )
+    ));
 
   test("Spans wait out an unreachable Host and are sent once it is back", () =>
     withHost(BOTH, async (host, tracer) => {
       await Effect.runPromise(Queue.offer(host.modes, mode(true)));
-      await until(() => tracer.on());
+      await eventually("Self-Traces on", () => tracer.on());
       tracer.start("mobile.feed.subscribe").end();
 
       host.setOnline(false);
@@ -275,7 +310,7 @@ describe("Mobile Self-Traces against a Host", () => {
   test("a batch the Host refuses is dropped, not retried", () =>
     withHost(BOTH, async (host, tracer) => {
       await Effect.runPromise(Queue.offer(host.modes, mode(true)));
-      await until(() => tracer.on());
+      await eventually("Self-Traces on", () => tracer.on());
       tracer.start("mobile.feed.subscribe").end();
       host.rejectNext = true;
       await tracer.flush();

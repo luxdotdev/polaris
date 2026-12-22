@@ -199,18 +199,18 @@ test("after Unlink on the phone, the Host refuses its old key", async () => {
 
     const listed = await Effect.runPromise(host.client["devices.list"]());
     const row = listed.find((d) => d.relayAddress === device.keys.address);
-    expect(row?.unlinkedAt).not.toBeNull();
+    expect(row?.unlinkedAt).toBeString();
   } finally {
     await connection.close();
     device.close();
   }
 
   // Someone who copied the keys can't come back with them.
-  const stolen = makeRelayDevice(device.keys, { backoff: () => 100 });
+  const stolen = makeRelayDevice(device.keys, { backoff: () => 100, openTimeoutMs: 2_000 });
   const again = open(stolen);
 
   try {
-    await Bun.sleep(2_000);
+    await until("an attempt to fail", () => again.status().attempt > 0 || again.live() !== null);
     expect(again.live()).toBeNull();
   } finally {
     await again.close();
@@ -256,9 +256,9 @@ test.each([
       const events = () => items.filter(Predicate.isTagged("Event")).length;
 
       path.cut();
+      const missed = events();
       // Made after the link died: the phone must notice and resume to see it.
       await host.daemon.registerWorkspace();
-      const missed = events();
 
       if (how.checkAlive) connection.checkAlive();
       await until("the event made after the link died", () => events() > missed, 20_000);

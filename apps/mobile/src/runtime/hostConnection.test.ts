@@ -1,7 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { ConnectFailure } from "@polaris/client/failures";
 import { Effect } from "effect";
 import { type HostConnection, type HostTransport, openHostConnection } from "./hostConnection.ts";
+import { eventually, WAITING_TEST_MS } from "../waiting.testing.ts";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 const refused = new ConnectFailure({
   kind: "needs-attention",
@@ -50,11 +53,6 @@ const connect = (failures: ReadonlyArray<ConnectFailure>, initialDelayMs: number
   return { connection, opened: script.opened };
 };
 
-const until = async (check: () => boolean) => {
-  for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 2));
-  expect(check()).toBe(true);
-};
-
 /** What subscribers last heard; useHostStatus re-renders only when the status changes. */
 const heard = (connection: HostConnection) => {
   const seen = { status: connection.status() };
@@ -70,12 +68,12 @@ test("Retry now from Needs Attention reads Reconnecting at once, and subscribers
   const { connection, opened } = connect([refused], 60_000);
   const seen = heard(connection);
 
-  await until(() => connection.status().state === "needs-attention");
+  await eventually("Needs Attention", () => connection.status().state === "needs-attention");
   connection.retryNow();
 
   expect(connection.status().state).toBe("reconnecting");
   expect(seen.status.state).toBe("reconnecting");
-  await until(() => opened() === 2);
+  await eventually("the second attempt", () => opened() === 2);
   expect(seen.status).toMatchObject({
     state: "reconnecting",
     nextAttemptAt: null,
@@ -86,11 +84,11 @@ test("Retry now during a backoff drops the countdown before the attempt starts",
   const { connection, opened } = connect([unreachable], 60_000);
   const seen = heard(connection);
 
-  await until(() => connection.status().nextAttemptAt !== null);
+  await eventually("the backoff", () => connection.status().nextAttemptAt !== null);
   connection.retryNow();
 
   expect(seen.status.nextAttemptAt).toBeNull();
-  await until(() => opened() === 2);
+  await eventually("the second attempt", () => opened() === 2);
   expect(connection.status().nextAttemptAt).toBeNull();
 });
 
@@ -98,7 +96,7 @@ test("once a backoff runs out, the attempt in flight shows no countdown", async 
   const { connection, opened } = connect([unreachable], 5);
   const seen = heard(connection);
 
-  await until(() => opened() === 2);
+  await eventually("the second attempt", () => opened() === 2);
 
   expect(connection.status()).toMatchObject({ state: "reconnecting", nextAttemptAt: null });
   expect(seen.status.nextAttemptAt).toBeNull();
@@ -111,12 +109,20 @@ test("after close, nothing is heard and Retry now starts no attempt", async () =
   connection.subscribe(() => {
     calls += 1;
   });
-  await until(() => connection.status().state === "needs-attention");
+  await eventually("Needs Attention", () => connection.status().state === "needs-attention");
+  // The same Host left open: once its Retry now has tried, the closed one's would have too.
+  const control = connect([refused], 60_000);
+
+  await eventually(
+    "the open one's Needs Attention",
+    () => control.connection.status().state === "needs-attention"
+  );
   await connection.close();
   const before = calls;
 
   connection.retryNow();
-  await new Promise((r) => setTimeout(r, 10));
+  control.connection.retryNow();
+  await eventually("the open one's second attempt", () => control.opened() === 2);
 
   expect(calls).toBe(before);
   expect(opened()).toBe(1);

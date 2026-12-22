@@ -75,7 +75,7 @@ const subscribe = (app: App, overlap = false) => {
   app.heard = false;
   const ask = app.store.open({ hostId: "mac", constellationId: app.opened, epoch: app.epoch });
 
-  app.close = follow(app.host.client, ask, app.store.step);
+  app.close = follow(app.host.client, ask, app.store.step, app.host.later);
 };
 
 const record = (app: App) => {
@@ -203,8 +203,13 @@ const watchHost = host<App, Act, null, Snap>({
   open,
   act: async (app, a) => {
     run(app, a);
-    // Past the 150 ms re-read timer, so each snapshot's status read is asked within the step.
-    await settle(a.op === "snapshot" ? 170 : 0);
+    await settle();
+
+    // The burst's re-read, so each snapshot's status read is asked within the step.
+    if (a.op === "snapshot") {
+      app.host.fire();
+      await settle();
+    }
 
     return null;
   },

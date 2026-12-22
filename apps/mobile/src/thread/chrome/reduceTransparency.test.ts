@@ -82,6 +82,7 @@ describe("the chrome before Reduce Transparency is known (ENG-1660)", () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    expect(store.snapshot()).toBe(true);
     expect(surfaceOf(store.snapshot())).toBe("plain");
   });
 

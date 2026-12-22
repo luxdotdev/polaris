@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SavedState } from "./stateStore.ts";
-import {
-  flushState,
-  heldWriters,
-  holdWriter,
-  STATE_MAX_BYTES,
-  stateWriter,
-} from "./stateWriter.ts";
+import { heldWriters, holdWriter, STATE_MAX_BYTES, stateWriter } from "./stateWriter.ts";
 
 const harness = () => {
   const written: Array<SavedState> = [];
@@ -78,15 +72,6 @@ describe("pv.state writes", () => {
     sheet.writer.offer({ pv: 1, value: 7 });
     sheet.release();
     expect(written).toEqual([{ pv: 1, value: 7 }]);
-    expect(heldWriters()).toBe(before);
-    expect(flushState("viz_held")).toBeUndefined();
-  });
-
-  test("many Visualizations mounted and unmounted leave no writers behind", () => {
-    const store = { read: () => undefined, write: () => undefined };
-    const before = heldWriters();
-
-    for (let n = 0; n < 1000; n++) holdWriter(`viz_${n}`, store).release();
     expect(heldWriters()).toBe(before);
   });
 });

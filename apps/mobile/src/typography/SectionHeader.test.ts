@@ -1,9 +1,10 @@
 import { expect, mock, test } from "bun:test";
 import type { ReactElement } from "react";
+import * as appearance from "../theme/appearance.ts";
 
 const Text = (): null => null;
 
-const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` });
+const colours = appearance.themes.midnight;
 
 // A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
@@ -22,7 +23,12 @@ void mock.module("react-native", () => ({
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
 }));
 
+// Module mocks outlive this file in a single-process run: this one names every export.
 void mock.module("../theme/index.ts", () => ({
+  ...appearance,
+  ThemeProvider: Text,
+  useMotionPreference: () => ["system", () => undefined],
+  useReducedMotion: () => false,
   themedStyles:
     <T>(factory: (c: typeof colours) => T) =>
     () =>

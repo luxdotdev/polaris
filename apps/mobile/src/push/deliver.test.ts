@@ -28,8 +28,8 @@ const answer: Answer = {
   },
 };
 
-/** A Host that comes live after `liveAfterMs` (never when null) and records what it's sent. */
-const fakeHost = (liveAfterMs: number | null) => {
+/** A Host that comes live once it is asked to retry (`never` doesn't) and records what it's sent. */
+const fakeHost = (comes: "live" | "never") => {
   let live = false;
   const listeners = new Set<() => void>();
   const sent: Array<Answer["dispatch"]> = [];
@@ -55,12 +55,13 @@ const fakeHost = (liveAfterMs: number | null) => {
     retryNow: () => {
       retries.push(Date.now());
 
-      if (liveAfterMs === null) return;
-      setTimeout(() => {
+      if (comes === "never") return;
+      // After the caller subscribed, as a connection's hello would be.
+      queueMicrotask(() => {
         live = true;
 
         for (const listener of listeners) listener();
-      }, liveAfterMs);
+      });
     },
   };
 
@@ -69,16 +70,16 @@ const fakeHost = (liveAfterMs: number | null) => {
 
 describe("sending an answer after a wake", () => {
   test("waits for the Host to come live, then dispatches the answer once", async () => {
-    const fake = fakeHost(30);
+    const fake = fakeHost("live");
 
-    expect(await sendAnswer([fake.host], answer, 1_000)).toBe("sent");
+    expect(await sendAnswer([fake.host], answer)).toBe("sent");
     expect(fake.sent).toEqual([answer.dispatch]);
     expect(fake.retries).toHaveLength(1);
     expect(fake.listeners.size).toBe(0);
   });
 
   test("a Host that doesn't come back in time is offline, and nothing is sent", async () => {
-    const fake = fakeHost(null);
+    const fake = fakeHost("never");
 
     expect(await sendAnswer([fake.host], answer, 50)).toBe("offline");
     expect(fake.sent).toEqual([]);
@@ -93,12 +94,11 @@ describe("sending an answer after a wake", () => {
 // RV2 / RX1-5: an action that launches the app arrives before the Keychain is read.
 describe("answering from a cold start", () => {
   test("waits for the linked Hosts to load instead of finding none", async () => {
-    const fake = fakeHost(10);
+    const fake = fakeHost("live");
     let hosts: ReadonlyArray<AnswerHost> = [];
     const loaded = Promise.withResolvers<void>();
 
-    const outcome = deliverAnswer(loaded.promise, () => hosts, answer, 1_000);
-    await Bun.sleep(20);
+    const outcome = deliverAnswer(loaded.promise, () => hosts, answer);
     hosts = [fake.host];
     loaded.resolve();
 
@@ -118,11 +118,11 @@ describe("answering from a cold start", () => {
 describe("unlinking the announced browser", () => {
   const target = { hostId: "h1", deviceId: LinkedDeviceId.make("safari") };
   test("a cold start waits for the right Host, then unlinks there without dispatching", async () => {
-    const first = fakeHost(1);
-    const second = fakeHost(1);
+    const first = fakeHost("live");
+    const second = fakeHost("live");
     const loaded = Promise.withResolvers<void>();
     let hosts: ReadonlyArray<AnswerHost> = [];
-    const answer = deliverAnswer(loaded.promise, () => hosts, target, 1000);
+    const answer = deliverAnswer(loaded.promise, () => hosts, target);
     hosts = [{ ...first.host, hostId: "h2" }, second.host];
     loaded.resolve();
     expect(await answer).toBe("sent");
@@ -132,7 +132,7 @@ describe("unlinking the announced browser", () => {
     expect(unlinkNotice("sent", "Mac Studio")).toBeNull();
   });
   test("refusal, a removed Host, and a timeout never report success", async () => {
-    const { host, unlinked } = fakeHost(null);
+    const { host, unlinked } = fakeHost("never");
     expect(await sendAnswer([], target)).toBe("no-host");
     expect(await sendAnswer([host], target, 10)).toBe("offline");
     expect(await sendAnswer([{ ...host, isLive: () => true }], target)).toBe("failed");

@@ -60,6 +60,7 @@ describe("a sheet's openings and the screens that present them", () => {
     const unsubscribe = registry.subscribe(() => (heard += 1));
 
     registry.remove("a");
+    expect(registry.get("a")).toBeUndefined();
     unsubscribe();
     registry.open("a", { presentation, onClose: () => undefined, children: null });
 

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import type { ClientBlobs, DaemonClient } from "@polaris/client/rpc";
 import { HostId, HostInfo } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
@@ -8,6 +8,9 @@ import { session, snapshot, summary, synchronized } from "../fixtures.testing.ts
 import type { HomeHost } from "../model/home.ts";
 import { type FollowedHostsStore, followedHostsStore } from "./followedHosts.ts";
 import { homeHostsOf } from "./useFollowedHosts.ts";
+import { eventually, WAITING_TEST_MS } from "../../waiting.testing.ts";
+
+setDefaultTimeout(WAITING_TEST_MS);
 
 const blobs: ClientBlobs = {
   offer: () => Effect.die("no blobs"),
@@ -74,10 +77,6 @@ const connectedHost = (hostId: string) => {
   return { connection, feeds };
 };
 
-const until = async (check: () => boolean) => {
-  for (let tries = 0; tries < 200 && !check(); tries++) await Bun.sleep(5);
-};
-
 /** A screen that reads the store, as useSyncExternalStore mounts it, and keeps what it shows. */
 const mount = <A>(
   store: FollowedHostsStore,
@@ -105,7 +104,7 @@ test("Home, the Review badge and the Review tab share one host feed per connecte
   const badge = mount(store, readyCount, 0);
 
   store.follow([studio.connection]);
-  await until(() => badge.screen.shows === 1);
+  await eventually("the badge counts 1", () => badge.screen.shows === 1);
 
   expect(badge.screen.shows).toBe(1);
   expect(home.screen.shows).toEqual(["ended"]);
@@ -116,7 +115,7 @@ test("Home, the Review badge and the Review tab share one host feed per connecte
   const mini = connectedHost("mini");
 
   store.follow([studio.connection, mini.connection]);
-  await until(() => badge.screen.shows === 2);
+  await eventually("the badge counts 2", () => badge.screen.shows === 2);
 
   expect(badge.screen.shows).toBe(2);
   expect(tab.screen.shows).toBe(2);

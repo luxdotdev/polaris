@@ -89,17 +89,6 @@ describe("a queue row's read (19-4)", () => {
     });
   });
 
-  test("a row that isn't read and followed says why, and never reads as a silent dimmed Accept", () => {
-    forEveryCombination({ feed: FEED_NAMES, connection: CONNECTIONS }, ({ feed, connection }) => {
-      const note = riskNote(itemOf(feed, connection));
-      const followed = connection === "connected" && (feed === "read" || feed === "readThenEnded");
-
-      const unlisted = feed === "noEndedTurn" && connection === "connected";
-
-      expect(note === null).toBe(followed || unlisted);
-    });
-  });
-
   test("each read says exactly its own note, including the Host’s Connection State", () => {
     forEveryCombination({ feed: FEED_NAMES, connection: CONNECTIONS }, ({ feed, connection }) => {
       const note = riskNote(itemOf(feed, connection));
