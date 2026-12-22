@@ -43,7 +43,8 @@ test.skipIf(process.platform === "win32")(
     );
 
     expect(isRunning(pid)).toBe(false);
-  }
+  },
+  15_000
 );
 
 test.skipIf(process.platform === "win32")(
@@ -52,10 +53,15 @@ test.skipIf(process.platform === "win32")(
     const descendant = await Effect.runPromise(
       Effect.gen(function* () {
         const scope = yield* Scope.make();
-        // The leader dies on SIGTERM; its background child ignores it and would live on.
-        const child = yield* Scope.provide(scope)(sh('(trap "" TERM; sleep 60) & echo $!; wait'));
+
+        // The descendant prints its own pid strictly after installing `trap "" TERM`.
+        const child = yield* Scope.provide(scope)(
+          sh("/bin/sh -c 'trap \"\" TERM; echo $$; exec sleep 60' & wait")
+        );
+
         const pid = Number(yield* Effect.promise(() => firstLine(child.stdout)));
 
+        expect(Number.isInteger(pid) && pid > 0).toBe(true);
         expect(isRunning(pid)).toBe(true);
         yield* Scope.close(scope, Exit.void);
 
@@ -64,7 +70,14 @@ test.skipIf(process.platform === "win32")(
     );
 
     // Killed with its group before the scope closed; the system reaps the zombie a moment later.
-    await Effect.runPromise(waitUntil(() => !isRunning(descendant)));
+    await Effect.runPromise(
+      waitUntil(
+        () => !isRunning(descendant),
+        10_000,
+        `descendant process pid ${descendant} still running after group SIGKILL`
+      )
+    );
     expect(isRunning(descendant)).toBe(false);
-  }
+  },
+  15_000
 );
