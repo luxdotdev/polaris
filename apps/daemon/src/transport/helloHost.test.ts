@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type Capability, HostInfo, PROTOCOL_VERSION } from "@polaris/protocol";
 import { Schema } from "effect";
+import { CLI_IDENTITY } from "../cli/identity.ts";
 import { helloHost } from "./hostInfo.ts";
 
 const host = (platform: string) =>
@@ -34,5 +35,12 @@ describe("helloHost", () => {
     expect(answer.protocolVersion).toBeGreaterThan(PROTOCOL_VERSION);
     expect(answer.host.platform).not.toBe("windows-x64");
     expect(answer.host.hostId).toBe(host("windows-x64").hostId);
+  });
+
+  test("the Daemon's own CLI is told a windows-x64 Host as it is, so `host list` names it", () => {
+    expect(helloHost(host("windows-x64"), CLI_IDENTITY.capabilities)).toEqual({
+      host: host("windows-x64"),
+      protocolVersion: PROTOCOL_VERSION,
+    });
   });
 });

@@ -6,7 +6,6 @@ import { Engine } from "../engine/Engine.ts";
 import { cid, fakeRepo, makeFakeDriver, tempDir, waitFor, waitUntil } from "../engine/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { LIVE_TEXT_LIMIT } from "../store/hub.ts";
 import { MESSAGE_LIMIT } from "./activity.ts";
 import { Asides } from "./service.ts";
 import { eventually, run, scripted } from "./testing.ts";
@@ -116,7 +115,7 @@ test("an Aside asked mid-message reads the Turn's text so far and its running co
   expect(seen.afterTurn).toBeNull();
 });
 
-test("a long message in flight keeps its newest text, in the store and in the prompt", async () => {
+test("a long message in flight gives the prompt its newest text", async () => {
   const fake = scripted();
   const driver = makeFakeDriver("codex");
   const chunk = "x".repeat(1_000);
@@ -138,7 +137,7 @@ test("a long message in flight keeps its newest text, in the store and in the pr
         HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: " THE-NEWEST" })
       );
 
-      const flight = yield* eventually(
+      yield* eventually(
         store.inFlight(live),
         (f) => f?.texts.get("m1")?.endsWith("THE-NEWEST") === true
       );
@@ -147,11 +146,10 @@ test("a long message in flight keeps its newest text, in the store and in the pr
       yield* (yield* Asides).ask(live, "Where is it?");
       yield* waitUntil(() => fake.calls.length === 1);
 
-      return { kept: flight?.texts.get("m1")?.length ?? 0, prompt: fake.calls[0]!.job.prompt };
+      return { prompt: fake.calls[0]!.job.prompt };
     })
   );
 
-  expect(seen.kept).toBeLessThanOrEqual(LIVE_TEXT_LIMIT * 2);
   expect(seen.prompt).toContain("THE-NEWEST");
   expect(seen.prompt).not.toContain("THE-START");
   expect(seen.prompt.length).toBeLessThan(MESSAGE_LIMIT + 3_000);

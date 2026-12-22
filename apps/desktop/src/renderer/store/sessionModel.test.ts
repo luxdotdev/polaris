@@ -6,6 +6,7 @@ import {
   ContextUsage,
   type DomainEvent,
   DomainEvent as Events,
+  Sequence,
   SessionId,
   SessionStreamItem,
   SuggestedReply,
@@ -145,6 +146,22 @@ describe("session model", () => {
 
     expect(done.turns[0]?.items).toEqual([message]);
     expect(done.turns[0]?.live.size).toBe(0);
+  });
+
+  test("text resent from offset 0 after a reopen replaces the live text, so nothing doubles", () => {
+    const piece = (offset: number, text: string) =>
+      S.Delta.make({ turnId, itemId: "m1", field: "text", text, subagentId: null, offset });
+
+    const kept = applySessionItems(started, [piece(0, "one "), piece(4, "two")]);
+
+    const reopened = applySessionItems(kept, [
+      S.Synchronized.make({ sequence: Sequence.make(3) }),
+      piece(0, "one two thr"),
+      piece(7, " thr"),
+      piece(11, "ee"),
+    ]);
+
+    expect(reopened.turns[0]?.live.get("m1")?.text).toBe("one two three");
   });
 
   test("ItemProgress replaces an item's progress; TurnEnded clears what is left", () => {

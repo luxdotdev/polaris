@@ -20,7 +20,7 @@ export const idHint = (platform: HostFacts["platform"]): string => {
     case "macos":
       return "The app's bundle id, like com.apple.Safari";
     case "windows":
-      return "The app's .exe path, like C:\\Program Files\\Paper\\Paper.exe";
+      return "The app's file name, like Paper.exe";
     case "linux":
       return "The app's .desktop id, like org.gnome.Nautilus";
     default:
@@ -38,15 +38,15 @@ export const appIdProblem = (platform: HostFacts["platform"], raw: string): stri
 
   if (platform === "macos" && !BUNDLE_ID.test(id)) return "A bundle id looks like com.apple.Safari";
 
-  if (platform === "windows" && /[\\/]/.test(id) && !/\.exe$/i.test(id))
-    return "A path must end in .exe";
+  // Windows lists an app by its file name, so a path would never match the app an agent asks for.
+  if (platform === "windows" && /[\\/]/.test(id)) return "Use the app's file name, like Paper.exe";
 
   if (platform === "linux" && id.includes("/")) return "A .desktop id has no slashes";
 
   return null;
 };
 
-/** A typed id as a candidate: Windows paths are named by their file, others by the id itself. */
+/** A typed id as a candidate, named by its last path part (a Windows file name is its own). */
 export const typedCandidate = (raw: string): Candidate => {
   const id = raw.trim();
 

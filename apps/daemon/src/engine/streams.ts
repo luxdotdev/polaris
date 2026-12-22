@@ -39,6 +39,7 @@ import {
   type SessionRecord,
 } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
+import { textSoFar } from "./liveText.ts";
 import { newestWithin } from "./turnBudget.ts";
 import { markedWorker, workerSessions } from "./workers.ts";
 import { attributeApproval } from "./approvals/subagents.ts";
@@ -491,7 +492,11 @@ const make = (
 
       const { sessionId: _, ...ephemeral } = item;
 
-      return Result.succeed(ephemeral);
+      return Result.succeed(
+        Predicate.isTagged(ephemeral, "Delta")
+          ? { ...ephemeral, offset: ephemeral.offset ?? null }
+          : ephemeral
+      );
     };
 
   const liveSharedItem = (
@@ -686,6 +691,10 @@ const make = (
 
         if (answering !== undefined && answering.text !== "")
           head.push(SessionStreamItem.cases.AsideDelta.make({ ...answering, offset: 0 }));
+
+        // Each message still being written, whole, at offset 0, the same way.
+        if (capabilities.includes("session.live-text"))
+          head.push(...textSoFar(yield* store.inFlight(sessionId), record.turns, head));
 
         const liveItems = withPolarisRoster
           ? subscription.pipe(Stream.filterMapEffect(livePolarisItem(cut, sessionId)))

@@ -26,7 +26,7 @@
 </p>
 
 > [!NOTE]
-> Polaris is early and changing fast. It runs on Macs with Apple silicon. A Windows build is available as an experiment: it's unsigned, and it connects only to remote machines.
+> Polaris is early and changing fast. It runs on Macs with Apple silicon. A Windows build is available as an experiment: it's unsigned. On Windows x64 your agents can run on the PC itself; Windows on Arm runs them in WSL 2 or on remote machines.
 
 ## About
 
