@@ -4,7 +4,7 @@ import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
@@ -16,10 +16,12 @@ import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../../session/state.ts";
 import { APPROVAL, HOSTS, MODELS, QUESTION } from "../preview/fixtures.ts";
 import { NeedsYouCard, NeedsYouHover } from "./Hover.tsx";
+import { backToRealTimers } from "../../session/timers.testing.ts";
 
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  jest.useFakeTimers();
   bridge = installFakeBridge();
   // The Daemon never answers: the answer stays in flight.
   bridge.answer("dispatch", () => new Promise(() => undefined));
@@ -27,6 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  backToRealTimers();
   standInBridge(null);
   patchSessionUi(uiKey(QUESTION.hostKey, QUESTION.sessionId), () => ({ question: null }));
 });
@@ -97,7 +100,10 @@ test("closing and reopening the hover card cannot answer a sent question again",
   expect(answers()).toBe(1);
 });
 
-const waitMs = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+const waitMs = (ms: number) =>
+  act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
 
 /** The app with the approval fixture waiting, or answered (no request left). */
 const hoverStore = () =>

@@ -8,6 +8,7 @@ import { standInBridge } from "../../bridge.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { completedItemView } from "../model/items.ts";
 import { Tool } from "./tool.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -48,7 +49,7 @@ test("an image the agent viewed shows under its row, read from the session's Hos
   );
 
   await act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(bridge.sent("files.read")).toMatchObject([

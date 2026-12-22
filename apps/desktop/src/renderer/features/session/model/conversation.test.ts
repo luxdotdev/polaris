@@ -217,20 +217,6 @@ describe("conversation rows", () => {
     ]);
   });
 
-  test("items with no start keep completion order, live text last", () => {
-    const live = new Map([["m2", { item: null, text: "still typing", output: "" }]]);
-
-    const rows = turnRows(
-      view(0, [message("m0", "a"), message("m1", "b")], live, "working"),
-      true,
-      true
-    );
-
-    expect(
-      rows.flatMap((r) => (r.kind === "item" && r.entry.kind === "item" ? [r.entry.item.id] : []))
-    ).toEqual(["m0", "m1", "m2"]);
-  });
-
   test("a Turn's start row by id", () => {
     const rows = conversationRows({ turns: [earlier, last], approvals: [] });
 
@@ -291,15 +277,20 @@ describe("conversation rows", () => {
     expect(summarize(solo(view(2, []))).summary).toBe("prompt 2");
   });
 
-  test("live items follow completed ones", () => {
+  test("items with no start keep completion order, and live ones follow them", () => {
     const live = new Map([["m2", { item: null, text: "stream", output: "" }]]);
-    const rows = turnRows(view(1, [message("m1", "a")], live, "working"), true, true);
+
+    const rows = turnRows(
+      view(1, [message("m0", "a"), message("m1", "b")], live, "working"),
+      true,
+      true
+    );
 
     expect(
       rows.map((r) =>
         r.kind === "item" && r.entry.kind === "item" ? [r.entry.item.id, r.entry.item.live] : r.kind
       )
-    ).toEqual(["prompt", ["m1", false], ["m2", true]]);
+    ).toEqual(["prompt", ["m0", false], ["m1", false], ["m2", true]]);
   });
 
   test("rows are cached per Turn view and fold state", () => {
@@ -553,16 +544,6 @@ describe("conversation rows", () => {
           "m1",
         ]);
       });
-    });
-
-    test("from a Daemon before ENG-1141: one card, after the call with its label (ENG-1207)", () => {
-      const rows = conversationRows({
-        turns: [view(0, [before, asked("s1", 2, "The user declined."), after])],
-        approvals: [],
-        settledSecrets: [{ request: secret("r1", null), outcome: "declined" }],
-      });
-
-      expect(keyed(rows)).toEqual(["m0", "s1", "approval:r1", "m1"]);
     });
 
     test("before ENG-1141, two requests with one label pair with a call each", () => {

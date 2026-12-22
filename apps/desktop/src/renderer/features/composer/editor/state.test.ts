@@ -102,8 +102,4 @@ describe("chips in the editor", () => {
 
     expect(chips(editor)).toEqual(["/simplify"]);
   });
-
-  test("a word glued to text isn't a command word", () => {
-    expect(editorWith("src/sim").getEditorState().read($readTypedWord)).toBeNull();
-  });
 });

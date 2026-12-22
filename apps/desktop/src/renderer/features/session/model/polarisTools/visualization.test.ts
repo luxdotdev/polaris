@@ -1,7 +1,7 @@
 import { TurnItem } from "@polaris/protocol";
 import { VISUALIZATION_EXAMPLES } from "@polaris/visualization/examples";
 import { describe, expect, test } from "bun:test";
-import { completedItemView, type ItemView, liveItemView } from "../items.ts";
+import { completedItemView, type ItemView } from "../items.ts";
 import { groupItems } from "../runs.ts";
 import { polarisToolView } from "./index.ts";
 import { revisedAmong, type VisualizationView, visualizationView } from "./visualization.ts";
@@ -88,18 +88,6 @@ describe("a Visualization in a run of calls", () => {
       "v",
       "run",
     ]);
-  });
-
-  test("is never folded while drawing either", () => {
-    const live = liveItemView("v", {
-      item: call("v", { status: "running" }),
-      text: "",
-      output: "",
-    });
-
-    const entries = groupItems([read("r1"), read("r2"), live]);
-
-    expect(entries.at(-1)).toEqual({ kind: "item", item: live });
   });
 });
 

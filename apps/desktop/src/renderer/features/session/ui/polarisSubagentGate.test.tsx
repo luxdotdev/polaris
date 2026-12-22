@@ -23,6 +23,7 @@ import {
 } from "./polarisSubagentOutput.testing.tsx";
 import { asPlain } from "../../../store/plain.ts";
 import { CATCHING_UP, gateOpen } from "./subagentGate.ts";
+import { drained } from "../drain.testing.ts";
 
 resetAfterEach();
 
@@ -33,9 +34,8 @@ const reading = () =>
 const catchingUp = (model: SessionModel): SessionModel => ({ ...model, synchronized: false });
 
 test("while its feed catches up on a connected Host, Stop waits and sends nothing", async () => {
-  const { screen, bridge } = mount({
-    own: catchingUp(modelOf(reading(), own0())),
-  });
+  const m = mount({ own: catchingUp(modelOf(reading(), own0())) });
+  const { screen, bridge } = m;
 
   await settle();
 
@@ -44,36 +44,46 @@ test("while its feed catches up on a connected Host, Stop waits and sends nothin
   expect(stop.getAttribute("aria-label")).toBe(`Stop neon: ${CATCHING_UP}`);
   expect(pane(screen).queryByTestId("subagent-stop")).toBeNull();
   fireEvent.click(stop);
-  await settle();
-
   expect(commands(bridge)).toEqual([]);
+
+  // Caught up, one click sends one: the click that waited sent nothing.
+  m.feed(modelOf(reading(), m.own));
+  fireEvent.click(pane(screen).getByTestId("subagent-stop"));
+  await settle();
+  expect(commands(bridge)).toEqual([Commands.Interrupt({ sessionId: child })]);
 });
 
 test("before its first Snapshot lands, Stop waits too and the moon stands still", async () => {
-  const { screen, bridge } = mount({ own: emptySessionModel });
+  const m = mount({ own: emptySessionModel });
+  const { screen, bridge } = m;
+
+  const moon = () =>
+    screen.getByTestId("output-tab-subagent").querySelector("[data-working], [data-moving]");
+
   await settle();
 
   expect(pane(screen).getByTestId("subagent-stop-unable")).not.toBeNull();
   expect(pane(screen).getByTestId("subagent-status").textContent).toBe(CATCHING_UP);
-  expect(
-    screen.getByTestId("output-tab-subagent").querySelector("[data-working], [data-moving]")
-  ).toBeNull();
+  expect(moon() === null).toBe(true);
   fireEvent.click(pane(screen).getByTestId("subagent-stop-unable"));
-  await settle();
-
   expect(commands(bridge)).toEqual([]);
+
+  m.feed(modelOf(reading(), m.own));
+  expect(moon() === null).toBe(false);
+  fireEvent.click(pane(screen).getByTestId("subagent-stop"));
+  await settle();
+  expect(commands(bridge)).toEqual([Commands.Interrupt({ sessionId: child })]);
 });
 
 test("a paused queue stays readable while its feed catches up, and Resume and Cancel wait", async () => {
   const stopped = [view("c0", { prompt: "Review the parser split", status: "interrupted" })];
 
-  const { screen, bridge } = mount({
-    working: false,
-    own: catchingUp({
-      ...modelOf(stopped, { ...own0(), state: "idle" }),
-      queuedTurns: [asPlain(queued("q1", "Then check the lexer"))],
-    }),
-  });
+  const paused = {
+    ...modelOf(stopped, { ...own0(), state: "idle" }),
+    queuedTurns: [asPlain(queued("q1", "Then check the lexer"))],
+  };
+
+  const { screen, bridge, feed } = mount({ working: false, own: catchingUp(paused) });
 
   await settle();
 
@@ -86,9 +96,16 @@ test("a paused queue stays readable while its feed catches up, and Resume and Ca
   expect(resume.getAttribute("title")).toBe(CATCHING_UP);
   fireEvent.click(resume);
   fireEvent.click(cancel);
-  await settle();
-
   expect(commands(bridge)).toEqual([]);
+
+  feed(paused);
+  fireEvent.click(pane(screen).getByTestId("queue-resume"));
+  fireEvent.click(pane(screen).getByTestId("queued-turn-cancel"));
+  await settle();
+  expect(commands(bridge)).toEqual([
+    Commands.ResumeQueue({ sessionId: child }),
+    Commands.CancelQueuedTurn({ sessionId: child, turnId: TurnId.make("q1") }),
+  ]);
 });
 
 test("an open queue edit keeps its text while its feed catches up, and saves once it is current", async () => {
@@ -205,7 +222,7 @@ test("Send as next turn clicked twice before the Host answers sends one Turn, th
   expect(within(sending).queryByRole("button")).toBeNull();
   await act(async () => {
     answer?.(false);
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(within(failed()).getByTestId("outgoing-status").textContent).toBe(

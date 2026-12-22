@@ -31,6 +31,7 @@ import type { ConnectionStatusView } from "../../../../shared/api.ts";
 import { openForEdit, useOutputOpen } from "../output/open.ts";
 import { showTurnDiff, uiKey } from "../state.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -173,7 +174,7 @@ const mount = (
 
 const settle = () =>
   act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
 test("Output shows the whole session's diff by default", async () => {

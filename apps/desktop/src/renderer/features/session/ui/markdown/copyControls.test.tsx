@@ -56,17 +56,7 @@ test("a fence copies its code exactly, and inline code gets no button", async ()
   expect(written).toEqual(["const a = 1;\nconst b = `two`;"]);
 });
 
-test("a table copies as Markdown", async () => {
-  const { getByRole, written } = show();
-  const copy = getByRole("button", { name: "Copy table" });
-
-  fireEvent.click(copy);
-  await waitFor(() => expect(copy.getAttribute("data-copy-state")).toBe("copied"));
-  expect(written[0]).toContain("| Host | Latency |");
-  expect(written[0]).toContain("| Mac Studio | 12ms |");
-});
-
-test("a table's Markdown escapes pipes in its cells", async () => {
+test("a table copies as Markdown, the pipes in its cells escaped", async () => {
   const written: string[] = [];
 
   const { getByRole } = render(

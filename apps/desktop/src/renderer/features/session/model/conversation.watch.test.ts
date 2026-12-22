@@ -25,7 +25,6 @@ import {
 import type { TurnView } from "../../../store/sessionModel.ts";
 import { shownState } from "../../../routes/topBar.ts";
 import { conversationRows, type Folds, type Row } from "./conversation.ts";
-import { triggerPhrase } from "./background.ts";
 import { findSubagent } from "./subagents.ts";
 import { rowEntry, watchRunKey, watchRunLabel } from "./watchRuns.ts";
 
@@ -247,10 +246,9 @@ describe("a Navigator's Watch Turns fold into one disclosure per run", () => {
       "t5",
     ]);
     expect(texts(rows)).toContain("said: Nothing new");
-  });
-
-  test("a Watch Turn shown in full opens with what woke it", () => {
-    expect(triggerPhrase(watch)).toBe("Checked the lead");
+    expect(rows.flatMap((r) => (r.kind === "trigger" ? [r.text] : []))).toEqual(
+      Array.from({ length: 4 }, () => "Checked the lead")
+    );
   });
 });
 

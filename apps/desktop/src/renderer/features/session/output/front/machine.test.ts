@@ -56,10 +56,11 @@ const effects = (snapshot: FrontSnapshot, event: FrontEvent) =>
 
 describe("Output's front-tab machine, over every reachable state", () => {
   test("it reaches every tab, each with and without a Subagent over it", () => {
-    const states = new Set(edges.map((e) => serialize(e.nextState)));
-    const tabs = new Set(edges.map((e) => e.nextState.value));
+    for (const tab of FRONT_TABS) {
+      const on = edges.map((e) => e.nextState).filter((s) => s.value === tab);
 
-    expect([tabs.size, states.size >= FRONT_TABS.length * 2]).toEqual([FRONT_TABS.length, true]);
+      expect(new Set(on.map((s) => s.context.subagent !== null))).toEqual(new Set([false, true]));
+    }
   });
 
   test("a pick shows that tab alone: it closes a Subagent over it", () => {
@@ -79,7 +80,14 @@ describe("Output's front-tab machine, over every reachable state", () => {
 
       if (event.type === "subagent.close") expect(nextState.context.subagent).toBeNull();
 
-      if (event.type === "subagent.show") expect(nextState.context.preview).toBeNull();
+      if (event.type === "subagent.show")
+        expect(nextState.context).toEqual({
+          subagent: { id: event.id, follow: event.follow, report: event.report },
+          preview: null,
+        });
+
+      if (event.type === "subagent.reportShown")
+        expect(nextState.context.subagent?.report ?? false).toBe(false);
 
       if (event.type === "subagent.preview") expect(nextState.context.preview).toBe(event.id);
     }
@@ -104,6 +112,10 @@ describe("Output's front-tab machine, over every reachable state", () => {
             : { value: event.tool, effects: ["offer"] };
 
       expect({ value: nextState.value, effects: effects(state, event) }).toEqual(expected);
+      // Opened, nothing covers the tool; otherwise what was over the tab stays.
+      expect(nextState.context).toEqual(
+        event.panelOpen || event.heldClosed ? state.context : { subagent: null, preview: null }
+      );
     }
   });
 });

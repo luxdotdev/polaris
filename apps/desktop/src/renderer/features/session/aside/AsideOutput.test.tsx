@@ -30,6 +30,7 @@ import { pickBrowser } from "../output/browser.ts";
 import { ToolsBlock } from "../output/rail/tools.tsx";
 import { askFromComposer, asks } from "./requests.ts";
 import { asideUi, patchAsideUi } from "./state.ts";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -134,7 +135,7 @@ const mount = (
 
 const settle = () =>
   act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
 const type = (screen: ReturnType<typeof render>, text: string) => {
@@ -231,7 +232,7 @@ describe("Output's Aside tab", () => {
     act(() => patchAsideUi(key, { draft: "And the timeout?" }));
     await act(async () => {
       refuse();
-      await Bun.sleep(5);
+      await drained();
     });
 
     expect([asideUi(key).draft, screen.getByTestId("aside-refusal").textContent]).toEqual([
@@ -409,6 +410,7 @@ describe("the Aside where the host can't take it (09-9)", () => {
     const { screen } = mount(answering(), "reconnecting", ["session.asides"], "rail");
     const row = screen.getByTestId("output-rail-aside");
 
+    expect(row.textContent).toContain("1 question");
     expect([row.textContent?.includes("answering"), screen.queryByLabelText("Answering")]).toEqual([
       false,
       null,

@@ -251,8 +251,23 @@ describe("where a waiting session runs", () => {
             createdBySessionId: null,
             isMain: true,
           }),
+          new Worktree({
+            id: WorktreeId.make("login"),
+            workspaceId: workspace.id,
+            path: "/code/app.worktrees/login",
+            branch: "fix/login",
+            head: "def5678",
+            createdBySessionId: null,
+            isMain: false,
+          }),
         ],
         sessions: [
+          new SessionSummary({
+            session: sessionWith("b", { state: "needs-you", worktreeId: WorktreeId.make("login") }),
+            pendingApprovals: [request("r2", "b", at)],
+            lastTurnPreview: null,
+            subagents: [],
+          }),
           new SessionSummary({
             session: sessionWith("a", { state: "needs-you" }),
             pendingApprovals: [request("r1", "a", at)],
@@ -263,6 +278,11 @@ describe("where a waiting session runs", () => {
       }),
     ]);
 
-    expect(inbox({ local: withBranch }).waiting[0]?.branch).toBe("main");
+    const branches = inbox({ local: withBranch }).waiting.map((w) => [
+      String(w.entry.session.id),
+      w.branch,
+    ]);
+
+    expect(Object.fromEntries(branches)).toEqual({ a: "main", b: "fix/login" });
   });
 });

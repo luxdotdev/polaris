@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { WorkspaceId } from "@polaris/protocol";
 import { createDocsLinkOpener } from "../../../routes/docsLink.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
@@ -10,7 +10,7 @@ import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import { installKeyboard } from "../../../routes/keyboard.ts";
 import { createNavigation, type Navigation } from "../../../routes/navigation.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { createOnboarding, OnboardingProvider } from "../../onboarding/index.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { Columns } from "../../../shell/Columns.tsx";
@@ -25,13 +25,19 @@ let commands: CommandRegistry;
 
 let teardown: Array<() => void> = [];
 
-beforeEach(async () => {
+// The prompt's editor is a lazy chunk: loaded here, it mounts at once in every test.
+beforeAll(() => import("../../composer/ui/PromptEditor.tsx"));
+
+const clearDraft = () =>
   patchSessionUi(uiKey("local", "new:app"), () => ({
     draft: "",
     docsPrefill: null,
     docsNotice: null,
     attachments: [],
   }));
+
+beforeEach(async () => {
+  clearDraft();
   const fake = installFakeBridge();
 
   fake.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
@@ -74,6 +80,9 @@ afterEach(() => {
   cleanup();
 
   for (const off of teardown) off();
+
+  clearDraft();
+  standInBridge(null);
 });
 
 const prompt = () => document.querySelector<HTMLElement>('[data-testid="composer-input"]');
@@ -86,10 +95,7 @@ const commandN = async () => {
     );
   });
 
-  for (let i = 0; i < 20 && prompt() === null; i++) {
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-
+  await view.findByTestId("composer-input", {}, { timeout: 10_000 });
   await act(async () => undefined);
 };
 
@@ -137,7 +143,9 @@ test("docs provenance follows the prefill and hides after the draft is replaced 
   const caption = "From Polaris docs · Install Polaris";
   expect(view.queryByText(caption)).not.toBeNull();
   const key = uiKey("local", "new:app");
-  const prefill = prompt()?.textContent ?? "";
+  const prefill = prompt()?.textContent;
+
+  expect(prefill).toBeTruthy();
 
   await act(async () => patchSessionUi(key, () => ({ draft: `${prefill}How do I install?` })));
   expect(view.queryByText(caption)).not.toBeNull();
@@ -153,5 +161,7 @@ test("opening a saved draft from another pane keeps the conflict message after e
   expect(
     await view.findByText("Kept your draft. Clear it to ask about Install Polaris.")
   ).not.toBeNull();
-  expect((await view.findByTestId("composer-input")).textContent).toBe("Keep my saved draft");
+  expect((await view.findByTestId("composer-input", {}, { timeout: 10_000 })).textContent).toBe(
+    "Keep my saved draft"
+  );
 });

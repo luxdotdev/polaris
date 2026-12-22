@@ -8,7 +8,7 @@ import {
   SessionStreamItem,
   TurnDetail,
 } from "@polaris/protocol";
-import { TooltipProvider } from "@polaris/ui";
+import { dismissToast, TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Predicate } from "effect";
@@ -36,9 +36,11 @@ import { standInBridge } from "../../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { uiKey } from "../state.ts";
 import { SessionComposer } from "./SessionComposer.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
+  dismissToast();
   standInBridge(null);
 });
 
@@ -132,7 +134,7 @@ const mount = (model: SessionModel) => {
   return { screen, bridge, rerender: (m: SessionModel) => screen.rerender(element(m)) };
 };
 
-const settle = () => act(async () => await Bun.sleep(5));
+const settle = () => act(async () => await drained());
 
 const interrupts = (bridge: FakeBridge): ReadonlyArray<Command> =>
   bridge

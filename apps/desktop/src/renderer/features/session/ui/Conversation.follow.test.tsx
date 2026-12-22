@@ -1,11 +1,12 @@
 import "../../../test/dom.testing.ts";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { SessionId } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import type { Row } from "../model/conversation.ts";
 import { Conversation } from "./Conversation.tsx";
 import type { RowContext } from "./rows.tsx";
+import { backToRealTimers } from "../timers.testing.ts";
 
 // happy-dom has no layout, so it is faked: rows as tall as `heights`, a 400px list whose offset
 // clamps and fires `scroll` after a write, and resizes through a fake ResizeObserver.
@@ -72,6 +73,7 @@ const listOnly = (size: number) => ({
 });
 
 beforeEach(() => {
+  jest.useFakeTimers();
   fake(HTMLElement.prototype, "scrollTop", {
     get(this: Element) {
       return isList(this) ? (tops.get(this) ?? 0) : 0;
@@ -108,6 +110,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  backToRealTimers();
 
   for (const restore of restores.splice(0).reverse()) restore();
   heights.clear();
@@ -118,7 +121,7 @@ afterEach(() => {
 const settle = async () => {
   for (let i = 0; i < 4; i++) {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      jest.advanceTimersByTime(20);
     });
   }
 };

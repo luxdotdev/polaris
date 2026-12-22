@@ -10,7 +10,7 @@ import { type AppState, initialState, sessionKey } from "../../../store/store.ts
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { Outgoing } from "../model/outbox.ts";
-import { holdOutbox } from "../outboxRunner.ts";
+import { holdOutbox, stopOutboxRunners } from "../outboxRunner.ts";
 import { patchSessionUi, readSessionUi, type StagedAttachment } from "../state.ts";
 import {
   retrySteer,
@@ -20,8 +20,12 @@ import {
   steerRetryOf,
   subagentSendMode,
 } from "./subagentSend.ts";
+import { drained } from "../drain.testing.ts";
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  stopOutboxRunners();
+  standInBridge(null);
+});
 
 const DOMAINS = {
   away: [null, "Reconnecting to Devbox"],
@@ -113,7 +117,7 @@ const setup = (status: "working" | "completed") => {
   return { at, key, feeds: () => feeds };
 };
 
-const settle = () => Bun.sleep(5);
+const settle = () => drained();
 
 describe("retrying a failed steer", () => {
   test("the gate is read once per click, before the row is claimed, so a claimed row is always sent", async () => {
@@ -175,20 +179,26 @@ describe("retrying a failed steer", () => {
 
   test("Wait sends nothing and leaves the row failed", async () => {
     const bridge = installFakeBridge();
+
+    bridge.answerOk("dispatch", { sequence: null });
     const { at, key } = setup("working");
 
-    const sent = retrySteer(at, {
-      retry: SteerRetry.Wait({ reason: STEER_CHECKING }),
-      id: "f1",
-      text: "Skip the lexer",
-      turns: turns("working"),
-      still: () => true,
-    });
+    const retryAs = (retry: SteerRetry) =>
+      retrySteer(at, {
+        retry,
+        id: "f1",
+        text: "Skip the lexer",
+        turns: turns("working"),
+        still: () => true,
+      });
 
-    await settle();
-
-    expect(sent).toBe(false);
+    expect(retryAs(SteerRetry.Wait({ reason: STEER_CHECKING }))).toBe(false);
     expect(bridge.sent("dispatch")).toEqual([]);
     expect(readSessionUi(key).outbox.map((e) => e.status)).toEqual(["failed"]);
+
+    // The same row, once it may steer, sends at once.
+    expect(retryAs(SteerRetry.Steer())).toBe(true);
+    expect(bridge.sent("dispatch")).toHaveLength(1);
+    await settle();
   });
 });

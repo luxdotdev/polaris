@@ -41,7 +41,7 @@ const shown = (item: CommandView) => {
 
   return {
     label: () => row.querySelector(".tabular:last-of-type")?.textContent,
-    live: () => row.querySelector("canvas") !== null,
+    live: () => row.querySelector(".polaris-dither[data-moving]") !== null,
     failed: () => row.querySelector(".text-failed") !== null,
     check: () => row.querySelector("svg.text-text-subtle") !== null,
     /** The declined mark, first on the line: neutral, faint. */
@@ -53,6 +53,7 @@ test("a command still running after its item completed keeps the live mark besid
   const row = shown(command({ status: "running", live: false }));
 
   expect(row.label()).toBe("running");
+  expect(row.live()).toBe(true);
   expect(row.check()).toBe(false);
 });
 

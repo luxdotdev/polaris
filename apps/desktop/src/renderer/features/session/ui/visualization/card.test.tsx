@@ -6,10 +6,12 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { installFakeBridge } from "../../../../test/bridge.testing.ts";
 import { actAs, CLIENTS } from "../../../../test/client.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
+import { FRAME_BUDGET, frames } from "./budget.ts";
 import { type VisualizationScope, VisualizationScopeContext } from "./context.ts";
 import { clearCards, sendCard } from "./card.ts";
 import { Frame } from "./Frame.tsx";
 import { Visualization } from "./index.tsx";
+import { drained } from "../../drain.testing.ts";
 
 let ids = 0;
 
@@ -49,7 +51,7 @@ const card = (revised: boolean) => (
 
 const settle = () =>
   act(async () => {
-    await Bun.sleep(5);
+    await drained();
   });
 
 /** A frame's `pv.openLink`, as it posts it. */
@@ -67,7 +69,7 @@ const askToOpen = async () => {
 
   await act(async () => {
     openLink(frame);
-    await Bun.sleep(5);
+    await drained();
   });
 };
 
@@ -165,14 +167,25 @@ const onScreen = async (run: () => Promise<void>) => {
 };
 
 test("expanded, the inline frame gives up its place in the frame budget", async () => {
-  await onScreen(async () => {
-    render(card(false));
-    await settle();
-    fireEvent.click(screen.getByTestId("visualization-expand"));
-    await settle();
-  });
+  const others = Array.from({ length: FRAME_BUDGET }, (_, n) => `other-${n}`);
+  const live = () => others.filter((key) => frames.isLive(key));
 
-  expect(document.querySelector("[data-live]")?.getAttribute("data-live")).toBe("false");
+  for (const key of others) frames.place(key, "visible");
+
+  try {
+    await onScreen(async () => {
+      render(card(false));
+      await settle();
+      // The newest on screen, the card takes the oldest one's place.
+      expect(live()).toEqual(others.slice(1));
+      fireEvent.click(screen.getByTestId("visualization-expand"));
+      await settle();
+    });
+
+    expect(live()).toEqual(others);
+  } finally {
+    for (const key of others) frames.remove(key);
+  }
 });
 
 test("a frame that loads a second page is stopped, and stays stopped revised and opened again", async () => {
@@ -264,23 +277,10 @@ test("a new document in a mounted frame is not a second page; a second load of o
   expect(stops).toBe(1);
 });
 
-/** Every card on screen, so a Client that can frame it takes its inline frame live. */
-const withOnScreen = async (run: () => Promise<void>) => {
-  const saved = globalThis.IntersectionObserver;
-
-  observeAs(OnScreen);
-
-  try {
-    await run();
-  } finally {
-    observeAs(saved);
-  }
-};
-
 test.each(CLIENTS)("in the %s, a Visualization draws or says where it draws", async (client) => {
   actAs(client);
 
-  await withOnScreen(async () => {
+  await onScreen(async () => {
     render(card(false));
     await settle();
   });

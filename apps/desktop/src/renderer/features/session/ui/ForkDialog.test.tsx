@@ -16,6 +16,7 @@ import { standInBridge } from "../../bridge.ts";
 import { resetLive } from "../../harness/live.ts";
 import { connectModelGate } from "../../harness/sendGate.ts";
 import { ForkDialog } from "./ForkDialog.tsx";
+import { drained } from "../drain.testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -132,7 +133,7 @@ const mount = async () => {
   );
 
   await act(async () => {
-    await Bun.sleep(10);
+    await drained();
   });
 
   return { screen, bridge };
@@ -160,21 +161,21 @@ test("turning Daybreak off in the Fork's picker stays off and is sent as an expl
 
   await act(async () => {
     fireEvent.click(chip());
-    await Bun.sleep(5);
+    await drained();
   });
   act(() => {
     fireEvent.click(screen.getByTestId("daybreak-toggle"));
   });
   await act(async () => {
     fireEvent.click(chip());
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(chipLabel(screen)).not.toContain("Daybreak on");
 
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Fork" }));
-    await Bun.sleep(10);
+    await drained();
   });
 
   const [fork] = forks(bridge);

@@ -9,6 +9,7 @@ import { clearDecisions, setApprovalScope } from "../data/approval/decide.ts";
 import { fixtureDataApproval } from "../data/preview/fixtures.ts";
 import { onNeedsYouEvent } from "./bridge.ts";
 import { approve, deny } from "./respond.ts";
+import { drained } from "../session/drain.testing.ts";
 
 let bridge: FakeBridge;
 
@@ -73,26 +74,35 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
       () => [request]
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await drained();
     expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "server" })]);
   });
 
   test("a notification for a request already resolved answers nothing", async () => {
-    onNeedsYouEvent(
-      {
-        kind: "needs-you",
-        action: "approve",
-        hostKey: "local",
-        sessionId,
-        ownerSessionId: sessionId,
-        requestId: "r-gone",
-      },
-      actions,
-      () => undefined
-    );
+    const live = data();
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const approveFrom = (requestId: string) =>
+      onNeedsYouEvent(
+        {
+          kind: "needs-you",
+          action: "approve",
+          hostKey: "local",
+          sessionId,
+          ownerSessionId: sessionId,
+          requestId,
+        },
+        actions,
+        () => [live]
+      );
+
+    approveFrom("r-gone");
+    await drained();
     expect(decisions()).toEqual([]);
+
+    // The same event for a request still open does answer.
+    approveFrom(live.id);
+    await drained();
+    expect(decisions()).toHaveLength(1);
   });
 });
 
@@ -132,12 +142,11 @@ describe("A Polaris Subagent's Approval answered from its parent's Needs You (EN
     expect(answeredOn()).toEqual([String(child)]);
   });
 
-  test.each([true, false])(
-    "a notification reply answers only its still-pending owner (%p)",
-    async (live) => {
-      const request = asked("question", "r-q");
-      const other = asked("question", "r-q", parent);
+  test("a notification reply answers only its still-pending owner", async () => {
+    const request = asked("question", "r-q");
+    const other = asked("question", "r-q", parent);
 
+    const replyWith = async (pending: ReadonlyArray<ApprovalRequest>) => {
       onNeedsYouEvent(
         {
           kind: "needs-you",
@@ -149,11 +158,14 @@ describe("A Polaris Subagent's Approval answered from its parent's Needs You (EN
           text: "the fast one",
         },
         actions,
-        () => (live ? [other, request] : [other])
+        () => pending
       );
+      await drained();
+    };
 
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(answeredOn()).toEqual(live ? [String(child)] : []);
-    }
-  );
+    await replyWith([other]);
+    expect(answeredOn()).toEqual([]);
+    await replyWith([other, request]);
+    expect(answeredOn()).toEqual([String(child)]);
+  });
 });

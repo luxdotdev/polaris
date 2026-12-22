@@ -11,7 +11,15 @@ beforeAll(() => {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 });
 
-afterEach(cleanup);
+const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+
+afterEach(() => {
+  cleanup();
+
+  if (scrollDescriptor === undefined)
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  else Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollDescriptor);
+});
 
 const NOTE = "Replays are rare[^1].\n\n[^1]: Past 500 frames.";
 
@@ -44,6 +52,7 @@ describe.each(VIEWS)("footnotes in %s", (_, view) => {
     const note = container.querySelector(".footnotes li");
     const back = note?.querySelector("a") ?? null;
 
+    expect(note).not.toBeNull();
     expect(follow(reference)).toBe(note);
     expect(follow(back)).toBe(reference);
     expect(location.hash).toBe(hash);
@@ -70,12 +79,19 @@ describe.each(VIEWS)("two documents in %s", (_, view) => {
   });
 });
 
-describe.each(VIEWS)("a long unbroken run in %s", (_, view) => {
-  test("renders with its soft breaks, beside a footnote", () => {
-    const run = "a".repeat(200);
-    const { container } = render(<TooltipProvider>{view(`${run}\n\n${NOTE}`)}</TooltipProvider>);
+test("a long unbroken run in the transcript gets its soft breaks, beside a footnote that works", () => {
+  const run = "a".repeat(200);
 
-    expect(container.textContent).toContain(run);
-    expect(follow(container.querySelector("sup a"))).toBe(container.querySelector(".footnotes li"));
-  });
+  const { container } = render(
+    <TooltipProvider>
+      <Streamed text={`${run}\n\n${NOTE}`} live={false} />
+    </TooltipProvider>
+  );
+
+  const note = container.querySelector(".footnotes li");
+
+  expect(container.textContent).toContain(run);
+  expect(container.querySelectorAll("wbr")).toHaveLength(3);
+  expect(note).not.toBeNull();
+  expect(follow(container.querySelector("sup a"))).toBe(note);
 });

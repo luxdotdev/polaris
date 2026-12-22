@@ -85,6 +85,10 @@ const CASES: ReadonlyArray<readonly [string, Case]> = [
     },
   ],
   [
+    "an unfinished fence in a list item, settled",
+    { markdown: "- step\n\n  ```sh\n  echo $HOME", selector: "pre", expected: "echo $HOME" },
+  ],
+  [
     "a longer fence holding a shorter one",
     {
       markdown: "````md\n```\necho $HOME\n```\n````",

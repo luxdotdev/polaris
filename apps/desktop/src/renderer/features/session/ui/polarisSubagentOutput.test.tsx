@@ -25,8 +25,15 @@ import {
   type,
   view,
 } from "./polarisSubagentOutput.testing.tsx";
+import { drained } from "../drain.testing.ts";
 
 resetAfterEach();
+
+/** Whether the Subagent's moon moves: in its Output tab, then in its pane. */
+const moons = (screen: ReturnType<typeof mount>["screen"]) =>
+  ["output-tab-subagent", "subagent-pane"].map(
+    (id) => screen.getByTestId(id).querySelector("[data-working], [data-moving]") !== null
+  );
 
 test("a Polaris Subagent's tab shows its name, model and Harness, and its own transcript", () => {
   const { screen } = mount();
@@ -36,6 +43,7 @@ test("a Polaris Subagent's tab shows its name, model and Harness, and its own tr
     "gemini-4-neon-medium · Antigravity CLI"
   );
   expect(pane(screen).getByText("Reading parser.ts")).not.toBeNull();
+  expect(moons(screen)).toEqual([true, true]);
 });
 
 test("between its Turns, Send sends it a Turn", async () => {
@@ -43,7 +51,7 @@ test("between its Turns, Send sends it a Turn", async () => {
   type(screen, "neon", "Check the error paths too");
   await act(async () => {
     fireEvent.click(pane(screen).getByRole("button", { name: "Send" }));
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(commands(bridge)).toEqual([
@@ -81,7 +89,7 @@ test("while it works on a Harness that steers, the composer steers its Turn", as
   type(screen, "neon", "Skip the lexer");
   await act(async () => {
     fireEvent.click(pane(screen).getByRole("button", { name: "Steer" }));
-    await Bun.sleep(5);
+    await drained();
   });
 
   expect(commands(bridge)).toEqual([Commands.Steer({ sessionId: child, text: "Skip the lexer" })]);
@@ -263,26 +271,12 @@ test("its cached output catches up before it reads as live: stilled, dimmed, and
   expect(transcript.className).toContain("opacity-(--opacity-dimmed)");
   expect(within(transcript).getByText("Reading parser.ts")).not.toBeNull();
   expect(pane(screen).getByTestId("subagent-status").textContent).toBe(CATCHING_UP);
-  expect(
-    screen.getByTestId("output-tab-subagent").querySelector("[data-working], [data-moving]")
-  ).toBeNull();
-  expect(
-    screen.getByTestId("subagent-pane").querySelector("[data-working], [data-moving]")
-  ).toBeNull();
+  expect(moons(screen)).toEqual([false, false]);
   type(screen, "neon", "Hello");
 
   expect(pane(screen).getByTestId("subagent-composer").getAttribute("data-mode")).toBe("away");
   expect(pane(screen).getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
   expect(commands(bridge)).toEqual([]);
-});
-
-test("while its Host is away the tab's moon stands still too", async () => {
-  const { screen } = mount({ connection: "reconnecting" });
-  await settle();
-
-  expect(
-    screen.getByTestId("output-tab-subagent").querySelector("[data-working], [data-moving]")
-  ).toBeNull();
 });
 
 test("before its feed's Snapshot lands it says so, and a synchronized empty feed says nothing yet", async () => {
@@ -308,9 +302,7 @@ test("while its Host is away the output stays, dimmed and stilled, and Stop and 
   expect(transcript.className).toContain("opacity-(--opacity-dimmed)");
   expect(within(transcript).getByText("Reading parser.ts")).not.toBeNull();
   expect(away(pane(screen).getByTestId("subagent-status").textContent ?? "")).toBe(true);
-  expect(
-    screen.getByTestId("subagent-pane").querySelector("[data-working], [data-moving]")
-  ).toBeNull();
+  expect(moons(screen)).toEqual([false, false]);
   expect(pane(screen).queryByTestId("subagent-stop")).toBeNull();
 
   const stop = pane(screen).getByTestId("subagent-stop-unable");

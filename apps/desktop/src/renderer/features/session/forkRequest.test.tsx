@@ -1,5 +1,5 @@
 import "../../test/dom.testing.ts";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
 import { act, cleanup, render, within } from "@testing-library/react";
 import { StrictMode } from "react";
@@ -103,6 +103,7 @@ const ready = forkAbilityOf(can);
 beforeEach(() => void render(<Toaster />));
 
 afterEach(() => {
+  dismissToast();
   cleanup();
   forkRequests.clear();
 });

@@ -5,6 +5,7 @@ import { Commands } from "../../../commands.ts";
 import { patchSessionUi, uiKey } from "../state.ts";
 import { STEER_CHECKING, subagentSendMode } from "./subagentSend.ts";
 import {
+  at,
   child,
   commands,
   modelOf,
@@ -16,8 +17,42 @@ import {
   type,
   view,
 } from "./polarisSubagentOutput.testing.tsx";
+import { drained } from "../drain.testing.ts";
+import { hostView } from "../../../routes/fixtures.testing.ts";
 
 resetAfterEach();
+
+const steer = Commands.Steer({ sessionId: child, text: "Skip the lexer" });
+
+/** Holds the Harness's listing until `land` answers that it steers. */
+const holdListing = (bridge: ReturnType<typeof mount>["bridge"]) => {
+  const landed = Promise.withResolvers<void>();
+
+  bridge.answer("harness.models", async () => {
+    await landed.promise;
+
+    return {
+      ok: true,
+      value: {
+        harness: "antigravity",
+        models: [],
+        switchesModel: true,
+        backgroundsCommands: false,
+        stopsSubagents: false,
+        runsShellCommands: false,
+        steersAttachments: true,
+        access: { daybreak: "unknown", cvp: "unknown" },
+        fetchedAt: at,
+      },
+    };
+  });
+
+  return () =>
+    act(async () => {
+      landed.resolve();
+      await drained();
+    });
+};
 
 const queuedTurn = (prompt: string) =>
   Commands.SendTurn({ sessionId: child, prompt, attachments: [], queue: true });
@@ -37,25 +72,30 @@ describe("the Subagent tab's composer, while its own session works", () => {
   });
 
   test("while its Harness's answer on steering is pending, nothing sends: it doesn't queue what would steer", async () => {
-    // Between its Turns nothing asks for the listing; it then never answers in this test.
+    // Between its Turns nothing asks for the listing.
     const { screen, bridge, feed, own } = mount({ steers: true, working: false });
 
     await settle();
-    bridge.answer("harness.models", () => new Promise(() => undefined));
+    const land = holdListing(bridge);
     feed(modelOf([view("c0", { status: "working" })], { ...own, state: "working" }));
     await settle();
     type(screen, "neon", "Skip the lexer");
-    const field = pane(screen).getByRole("textbox", { name: "Message neon" });
 
-    await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter" });
-      await Bun.sleep(5);
-    });
+    const enter = () =>
+      fireEvent.keyDown(pane(screen).getByRole("textbox", { name: "Message neon" }), {
+        key: "Enter",
+      });
 
+    enter();
     expect(pane(screen).getByTestId("subagent-composer").getAttribute("data-mode")).toBe(
       "checking"
     );
     expect(commands(bridge)).toEqual([]);
+
+    await land();
+    enter();
+    await settle();
+    expect(commands(bridge)).toEqual([steer]);
   });
 });
 
@@ -74,8 +114,6 @@ describe("a steer that didn't land", () => {
     fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
     await settle();
 
-    const steer = Commands.Steer({ sessionId: child, text: "Skip the lexer" });
-
     expect(commands(bridge)).toEqual([steer, steer]);
     expect(pane(screen).queryByTestId("outgoing-failed")).toBeNull();
     expect(pane(screen).getAllByTestId("outgoing")).toHaveLength(1);
@@ -83,32 +121,30 @@ describe("a steer that didn't land", () => {
 });
 
 describe("Enter in the Subagent tab's composer", () => {
-  test("steers the running Turn where its Harness steers", async () => {
-    const { screen, bridge } = mount({ steers: true });
-
-    await settle();
-    type(screen, "neon", "Skip the lexer");
-    fireEvent.keyDown(pane(screen).getByRole("textbox", { name: "Message neon" }), {
-      key: "Enter",
-    });
-    await settle();
-
-    expect(commands(bridge)).toEqual([
-      Commands.Steer({ sessionId: child, text: "Skip the lexer" }),
-    ]);
-  });
-
   test("sends nothing while its Host is away", async () => {
-    const { screen, bridge } = mount({ steers: true, connection: "reconnecting" });
+    const { screen, bridge, store, hostKey } = mount({ steers: true, connection: "reconnecting" });
+
+    const enter = () =>
+      fireEvent.keyDown(pane(screen).getByRole("textbox", { name: "Message neon" }), {
+        key: "Enter",
+      });
 
     await settle();
     type(screen, "neon", "Skip the lexer");
-    fireEvent.keyDown(pane(screen).getByRole("textbox", { name: "Message neon" }), {
-      key: "Enter",
-    });
-    await settle();
-
+    enter();
     expect(commands(bridge)).toEqual([]);
+
+    const { state } = hostView(hostKey, "connected").status;
+
+    act(() =>
+      store.setState((s) => ({
+        hosts: s.hosts.map((host) => ({ ...host, status: { ...host.status, state } })),
+      }))
+    );
+    await settle();
+    enter();
+    await settle();
+    expect(commands(bridge)).toEqual([steer]);
   });
 });
 
@@ -138,7 +174,7 @@ describe("a failed steer's button reads the composer's mode", () => {
     const { screen, bridge, feed, own, hostKey } = mount({ steers: true, working: false });
 
     await settle();
-    bridge.answer("harness.models", () => new Promise(() => undefined));
+    const land = holdListing(bridge);
 
     act(() =>
       patchSessionUi(uiKey(hostKey, child), () => ({
@@ -166,9 +202,14 @@ describe("a failed steer's button reads the composer's mode", () => {
     expect(button.hasAttribute("disabled")).toBe(true);
     expect(button.getAttribute("title")).toBe(STEER_CHECKING);
     fireEvent.click(button);
-    await settle();
-
     expect(commands(bridge)).toEqual([]);
+
+    await land();
+    fireEvent.click(
+      within(pane(screen).getByTestId("outgoing-failed")).getByRole("button", { name: "Retry" })
+    );
+    await settle();
+    expect(commands(bridge)).toEqual([steer]);
   });
 });
 

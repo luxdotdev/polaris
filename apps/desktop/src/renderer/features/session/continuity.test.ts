@@ -8,6 +8,7 @@ import { standInBridge } from "../bridge.ts";
 import { useSessionContinuity } from "./continuity.ts";
 import { patchSessionUi, uiKey, useSessionUi } from "./state.ts";
 import { draftCaption } from "./ui/ComposerStatus.tsx";
+import { backToRealTimers } from "./timers.testing.ts";
 
 const at = "2026-10-27T00:00:00.000Z";
 
@@ -21,9 +22,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  jest.useRealTimers();
+  backToRealTimers();
   standInBridge(null);
 });
+
+/** Moves the fake clock; the answers a timer sets off arrive before it resolves. */
+const pass = (ms: number) =>
+  act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
 
 /** The open session on a fresh Host each test, so no feed carries over. */
 const openSession = (lastEnded: TurnId | null) => {
@@ -84,15 +91,14 @@ test("the Host's draft fills the composer, and typing here is saved after a paus
     ok: true,
     value: { sessionId, text, revision: 2, at },
   }));
+  jest.useFakeTimers();
   act(() => patchSessionUi(key, () => ({ draft: "From the phone, and the Mac" })));
+  await pass(DRAFT_SAVE_DELAY_MS - 1);
   expect(bridge.sent("continuity.saveDraft")).toEqual([]);
-  await waitFor(
-    () =>
-      expect(bridge.sent("continuity.saveDraft")).toEqual([
-        { hostKey, sessionId, text: "From the phone, and the Mac" },
-      ]),
-    { timeout: DRAFT_SAVE_DELAY_MS * 4 }
-  );
+  await pass(1);
+  expect(bridge.sent("continuity.saveDraft")).toEqual([
+    { hostKey, sessionId, text: "From the phone, and the Mac" },
+  ]);
 });
 
 test("the newest ended Turn on screen is reported read, once each", () => {
@@ -192,17 +198,16 @@ test("'Draft saved' shows once the Host holds the typing, and 'Draft not saved' 
     ok: true,
     value: { sessionId, text, revision: 1, at },
   }));
+  jest.useFakeTimers();
   act(() => patchSessionUi(key, () => ({ draft: "Check the token" })));
   expect(caption(view.result.current)).toBeNull();
-  await waitFor(() => expect(caption(view.result.current)).toBe("Draft saved"), {
-    timeout: DRAFT_SAVE_DELAY_MS * 4,
-  });
+  await pass(DRAFT_SAVE_DELAY_MS);
+  expect(caption(view.result.current)).toBe("Draft saved");
 
   bridge.refuse("continuity.saveDraft", offline);
   act(() => patchSessionUi(key, () => ({ draft: "Check the token again" })));
-  await waitFor(() => expect(caption(view.result.current)).toBe("Draft not saved"), {
-    timeout: DRAFT_SAVE_DELAY_MS * 4,
-  });
+  await pass(DRAFT_SAVE_DELAY_MS);
+  expect(caption(view.result.current)).toBe("Draft not saved");
 });
 
 test("a draft restored from the Host reads as saved, and an empty composer says nothing", () => {

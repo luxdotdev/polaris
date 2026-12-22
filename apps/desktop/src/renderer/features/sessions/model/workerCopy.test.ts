@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { clock } from "../../constellation/model/copy.ts";
 import { HOSTS, MODELS, C1 } from "../preview/fixtures.ts";
 import { lookupIn, type WorkerRow, workerRows } from "./leadGroups.ts";
 import { shownWorker } from "./workerCopy.ts";
@@ -16,10 +17,15 @@ const failed = (failureKind: WorkerRow["attempt"]["failureKind"], resetsAt: stri
 });
 
 describe("shownWorker", () => {
-  test("a usage limit reads neutral with its reset, never red failed", () => {
-    expect(shownWorker(failed("capacity", null))).toEqual({
+  const at = "2026-12-07T14:00:00.000Z";
+
+  test.each([
+    ["its reset", at, `Usage limit · resets ${clock(at)}`],
+    ["no known reset", null, "Usage limit · reset time unknown"],
+  ])("a usage limit with %s reads neutral and says so, never red failed", (_, resetsAt, word) => {
+    expect(shownWorker(failed("capacity", resetsAt))).toEqual({
       glyph: "stopped",
-      word: "Usage limit · reset time unknown",
+      word,
       tone: "subtle",
     });
   });

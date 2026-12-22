@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import { chooseCollapse, collapseChoice, initialOpen, outputOpen } from "./collapse.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  chooseCollapse,
+  clearCollapseChoices,
+  collapseChoice,
+  initialOpen,
+  outputOpen,
+} from "./collapse.ts";
+
+afterEach(clearCollapseChoices);
 
 const base = { running: false, failed: false, settled: true, choice: null };
 

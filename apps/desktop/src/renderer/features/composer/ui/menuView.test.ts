@@ -74,40 +74,6 @@ const DOMAINS = {
   highlight: HIGHLIGHTS,
 };
 
-test("something shows exactly when a word esc hasn't closed has something to say", () => {
-  forEveryCombination(DOMAINS, (input) => {
-    const view = menuViewOf(input);
-    const { typed } = input;
-
-    const commandsSay =
-      input.notice !== null || input.menu !== null || (input.loading && !input.listed);
-
-    const answeredEmpty =
-      input.results.query === "ap" &&
-      input.results.rows.length === 0 &&
-      input.results.failed === null;
-
-    const mentionsSay = input.mentionsOn && !answeredEmpty;
-
-    const says =
-      typed !== null && !input.dismissed && (typed.sigil === "@" ? mentionsSay : commandsSay);
-
-    expect(MenuView.$is("None")(view)).toBe(!says);
-    // The keys follow what shows: ↵ never sends under a visible card.
-    expect(ownsKeys(view)).toBe(!MenuView.$is("None")(view));
-  });
-});
-
-test("the loading card shows exactly while nothing is listed for an open / word", () => {
-  forEveryCombination(DOMAINS, (input) => {
-    const open = input.typed !== null && input.typed.sigil !== "@" && !input.dismissed;
-
-    expect(MenuView.$is("CommandsLoading")(menuViewOf(input))).toBe(
-      open && input.notice === null && input.menu === null && input.loading && !input.listed
-    );
-  });
-});
-
 /** What a `/` or `$` word shows, first match wins: the notice, the matched list, the loading card. */
 const commandsTag = (input: Input): MenuView["_tag"] => {
   if (input.notice !== null) return "Notice";
@@ -131,6 +97,8 @@ test("exactly one view shows for every input: the notice over the list, the pick
 
     seen.add(view._tag);
     expect(view._tag).toBe(open ? tag : "None");
+    // The keys follow what shows: ↵ never sends under a visible card.
+    expect(ownsKeys(view)).toBe(!MenuView.$is("None")(view));
 
     if (MenuView.$is("Mentions")(view)) {
       expect(view.rows).toBe(input.results.rows);

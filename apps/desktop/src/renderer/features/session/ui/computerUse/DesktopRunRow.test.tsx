@@ -1,7 +1,7 @@
 import "../../../../test/dom.testing.ts";
 import { AppId, ComputerUseCall, SessionId, TurnItem } from "@polaris/protocol";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../../routes/commands.ts";
 import { hostView } from "../../../../routes/fixtures.testing.ts";
@@ -14,9 +14,19 @@ import { standInBridge } from "../../../bridge.ts";
 import { groupItems } from "../../model/runs.ts";
 import { completedItemView } from "../../model/items.ts";
 import { RunThumbnail } from "./DesktopRunRow.tsx";
+import { backToRealTimers } from "../../timers.testing.ts";
+
+/** Longer than the live view's open and close delays. */
+const HOVER_MS = 1000;
+
+const pass = (ms: number) =>
+  act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
 
 afterEach(() => {
   cleanup();
+  backToRealTimers();
   standInBridge(null);
 });
 
@@ -70,6 +80,28 @@ const mount = () => {
 
 // The criterion: the Host captures only while the live view is open (D4 stops at the last unsubscribe).
 test("hovering the thumbnail subscribes to the session's frames, and leaving unsubscribes", async () => {
+  jest.useFakeTimers();
+  const bridge = installFakeBridge();
+
+  mount();
+  const thumbnail = within(document.body).getByTestId("desktop-thumbnail");
+  const feeds = () => bridge.feeds("computerUse.preview.watch").map((feed) => feed.closed());
+
+  await act(async () => {
+    fireEvent.pointerEnter(thumbnail, { pointerType: "mouse" });
+  });
+  expect(feeds()).toEqual([]);
+  await pass(HOVER_MS);
+  expect(feeds()).toEqual([false]);
+
+  await act(async () => {
+    fireEvent.pointerLeave(thumbnail, { pointerType: "mouse" });
+  });
+  await pass(HOVER_MS);
+  expect(feeds()).toEqual([true]);
+});
+
+test("a click opens it at once, and Escape unsubscribes", async () => {
   const bridge = installFakeBridge();
 
   mount();
