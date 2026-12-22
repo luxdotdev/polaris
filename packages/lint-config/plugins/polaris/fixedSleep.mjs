@@ -1,9 +1,9 @@
 // polaris/no-fixed-sleep: a test waits on a condition or TestClock, not on wall-clock time.
 // See packages/lint-config/README.md.
 
-const MAX_SLEEP_MS = 50;
+import { isTestFile } from "./testAst.mjs";
 
-const TEST_FILES = [/\.(test|testing)\.[cm]?[jt]sx?$/, /(^|\/)testing(\.[cm]?[jt]sx?$|\/)/];
+const MAX_SLEEP_MS = 50;
 
 const SLEEP_HELPERS = new Set(["sleep", "delay", "setTimeout"]);
 
@@ -131,6 +131,7 @@ function durationMs(node, scope, depth = 0) {
 
       return bound ? durationMs(bound, scope, depth + 1) : null;
     }
+
     case "BinaryExpression":
       return binaryMs(node, scope, depth + 1);
     case "ConditionalExpression":
@@ -265,9 +266,7 @@ export const noFixedSleep = {
     },
   },
   create(context) {
-    const path = context.filename.replaceAll("\\", "/");
-
-    if (!TEST_FILES.some((pattern) => pattern.test(path))) return {};
+    if (!isTestFile(context.filename)) return {};
 
     let testClock = false;
 

@@ -88,6 +88,26 @@ These don't count: `Effect.sleep` in a file that imports `TestClock`, a sleep di
 
 It can't see an imported constant, a computed duration, an aliased helper or `Effect.delay`. Proving that something does not happen sometimes needs a real wait; keep those at 50 ms or under, or disable the line with the reason.
 
+## Test determinism (ENG-1740)
+
+These rules share the `no-fixed-sleep` test and test-helper scope. They deliberately check recognizable syntax, not whether a test is deterministic in every execution.
+
+| Rule | What it reports | Existing hits | False positives / reviewed |
+| --- | --- | ---: | ---: |
+| `polaris/no-stopwatch-assertion` | A Bun `expect` order/approximate matcher comparing a `performance.now()` or `Date.now()` subtraction to a number, including local `const` aliases. Files that explicitly set or mock their clock are skipped. | 59 | 0 / 20 |
+| `polaris/no-test-math-random` | Direct calls to the global `Math.random`. Use a seeded generator. | 0 | 0 / 0 |
+| `polaris/seed-fast-check` | `fast-check` `assert` or `check` calls obviously missing seed options, or seeds derived from a wall-clock read or `Math.random`. Supply the shared `pbtSeed()` options or a fixed seed. Opaque options and spreads are not assumed unseeded. | 5 | 0 / 5 |
+| `polaris/no-external-test-fetch` | Direct global `fetch` of a literal HTTP(S) URL outside loopback. Constructing a URL or calling an injected `fetch` is allowed. Use a fake or an ephemeral loopback server. | 0 | 0 / 0 |
+| `polaris/no-fixed-test-port` | `Bun.serve` with an explicit positive integer port in its options. Pass `port: 0` and read the assigned port. | 0 | 0 / 0 |
+| `polaris/no-unpaired-test-env-mutation` | A direct `process.env` write or delete with no other access to the same key and no opaque use of `process.env` in the file. Restore the prior value or absence in teardown. | 4 | 0 / 4 |
+| `polaris/no-unpaired-test-global-mutation` | The same single-access check for `globalThis` and prototype properties, including `Object.defineProperty`. Restore the prior descriptor or absence in teardown. | 11 | 0 / 11 |
+| `polaris/no-tautological-assertion` | Bun equality matchers comparing identical primitive literals, or `toBeDefined()` on a literal or fresh object/array. Assert a result of the code under test. | 0 | 0 / 0 |
+| `polaris/no-empty-test` | A Bun `test` or `it` with a literally empty callback body. Assert an outcome or mark it `test.todo`. | 0 | 0 / 0 |
+
+Counts are from the ENG-1740 introduction. The audit sampled up to 20 hits per rule without replacement (sorted by path and position, Python random seed `1740`), and reviewed every hit when there were fewer than 20. Fixture pairs exercise the guards even when the checkout contains no violations.
+
+Not covered: timing hidden behind helpers, throughput and memory assertions, network via arbitrary clients or wrappers, and cross-file restoration or arbitrary aliases. A second access to a shared key may be a read, not cleanup: this rule finds obvious omissions, not proofs of restoration. A nonempty test may assert in a helper, or deliberately check that an operation doesn't throw, so lint does not guess whether it has an assertion. Scheduling and machine assumptions need review at the call site.
+
 ## `sonarjs/cognitive-complexity` (`plugins/sonarjs/index.mjs`)
 
 A one-rule wrapper around [`eslint-plugin-sonarjs`](https://github.com/SonarSource/SonarJS) (LGPL-3.0-only, a dev dependency pinned exactly, never shipped in the Daemon or Desktop App). oxlint has no native cognitive-complexity rule, and its `complexity` rule is cyclomatic, which punishes flat switches and lets deep nesting through. Only `cognitive-complexity` is registered.
