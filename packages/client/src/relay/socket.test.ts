@@ -35,6 +35,7 @@ const fakeRelay = (address: RelayAddress) => {
   };
 
   const server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch: (request, upgrading) =>
       upgrading.upgrade(request) ? undefined : new Response(null, { status: 400 }),
@@ -135,8 +136,8 @@ const setup = async () => {
     url: relay.url,
     identity,
     reconnect: true,
-    backoff: () => 10,
-    schedule: timers.schedule,
+    backoff: () => 0,
+    scheduleProbe: timers.schedule,
   });
 
   cleanups.push(() => socket.stop(), relay.stop);
