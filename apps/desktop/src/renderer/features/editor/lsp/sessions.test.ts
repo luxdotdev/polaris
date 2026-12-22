@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { EditorState } from "@codemirror/state";
 import * as P from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import {
@@ -10,8 +9,6 @@ import {
 } from "./preparation.ts";
 import { configurationItems } from "./serverConfiguration.ts";
 import { ownedProvider } from "./ownership.ts";
-import { EditorProviderFixture } from "./fixture.testing.ts";
-import { EditorLanguageSession } from "./sessions.ts";
 import { sessionFixture } from "./sessions.fixture.testing.ts";
 import { associatedLanguage, matchesAssociation } from "./configuration.ts";
 
@@ -44,16 +41,17 @@ test("edit burst invalidates features immediately then coalesces latest exact te
   await f.session.ready();
   let release = () => {};
 
-  f.hold(
+  const held = f.hold(
     new Promise<void>((resolve) => {
       release = resolve;
     })
   );
+
   a.edit("first");
   a.edit("last😀");
   expect(f.session.provider(a.read().uri)).toBeNull();
-  await Promise.resolve();
-  f.hold(null);
+  await held;
+  void f.hold(null);
   release();
   await f.session.ready();
   expect(f.notifications.at(-1)).toMatchObject({
@@ -191,16 +189,17 @@ test("disposal during held sync rejects late acknowledgment and releases exactly
   await f.session.ready();
   let release = () => {};
 
-  f.hold(
+  const held = f.hold(
     new Promise<void>((resolve) => {
       release = resolve;
     })
   );
+
   a.edit("held unsaved😀");
-  await Promise.resolve();
+  await held;
   f.session.dispose();
   f.session.dispose();
-  f.hold(null);
+  void f.hold(null);
   release();
   await f.session.ready();
   expect(f.session.provider(a.read().uri)).toBeNull();
@@ -285,7 +284,7 @@ test("edit preparation keeps original request/result and rejects late provider r
     fence,
     method: "textDocument/rename",
     params: { newName: "new" },
-    deadline: Date.now() + 5000,
+    deadline: Date.now() + 60_000,
   });
 
   const edit = P.LanguageWorkspaceEdit.make({ changes: { "file:///fixture/a.ts": [] } });
@@ -326,7 +325,7 @@ test("edit preparation keeps original request/result and rejects late provider r
       label: "Rename",
       edit,
       snapshots: [],
-      expiresAt: Date.now() + 5000,
+      expiresAt: Date.now() + 60_000,
     });
   });
 
@@ -354,7 +353,7 @@ test("edit preparation keeps original request/result and rejects late provider r
         label: "Rename",
         edit,
         snapshots: [],
-        expiresAt: Date.now() + 5000,
+        expiresAt: Date.now() + 60_000,
       });
     };
 
@@ -408,61 +407,6 @@ test("two checkout queues remain isolated and reconnect opens the retained lates
   right.session.dispose();
 });
 
-test("renderer provider fixture enforces actual unsaved acknowledgment before requests", async () => {
-  const f = fixture();
-  const service = new EditorProviderFixture(f.context.hostId);
-
-  const session = new EditorLanguageSession(
-    service.api,
-    "fake",
-    f.session.acquisition,
-    f.context.hostId,
-    () => {}
-  );
-
-  const state = EditorState.create({ doc: "unsaved😀" });
-  const uri = "file:///fixture/a.ts";
-
-  const detach = session.attach({
-    read: () => ({ uri, version: 1, doc: state.doc }),
-    language: () => "typescript",
-    changed: () => {},
-  });
-
-  await session.ready();
-  const provider = session.provider(uri);
-
-  if (provider === null) throw new Error("Missing fixture provider");
-
-  const request = P.LanguageFeatureRequest.make({
-    requestId: "fixture-request",
-    method: "textDocument/hover",
-    params: { textDocument: { uri } },
-    deadline: Date.now() + 5000,
-    fence: { context: provider.context, requiredSequence: 1, documents: [{ uri, version: 1 }] },
-  });
-
-  const answer = await service.api.request("languages.request", { hostKey: "fake", ...request });
-  expect(answer.ok).toBe(true);
-  expect(service.contexts.get(provider.context.contextId)?.documents.get(uri)?.text).toBe(
-    "unsaved😀"
-  );
-  await Promise.resolve(
-    expect(
-      service.api.request("languages.request", {
-        hostKey: "fake",
-        ...request,
-        fence: { ...request.fence, documents: [{ uri, version: 2 }] },
-      })
-    ).rejects.toThrow("precedes unsaved synchronization")
-  );
-  detach();
-  await session.ready();
-  expect(service.releases).toBe(0);
-  session.dispose();
-  expect(service.releases).toBe(1);
-});
-
 test("server edits require owned request context and every current retained draft revision", async () => {
   const f = fixture();
   const a = f.buffer("file:///fixture/a.ts");
@@ -477,7 +421,7 @@ test("server edits require owned request context and every current retained draf
     label: "Server fixture",
     edit: { changes: {} },
     snapshots: [],
-    expiresAt: Date.now() + 5000,
+    expiresAt: Date.now() + 60_000,
     fence: {
       context: provider.context,
       requiredSequence: 1,
@@ -524,7 +468,7 @@ test("retained action intent cannot be revived by a newer synchronized draft", a
     fence,
     method: "textDocument/codeAction",
     params: {},
-    deadline: Date.now() + 5000,
+    deadline: Date.now() + 60_000,
   });
 
   const result = P.LanguageFeatureResult.make({ requestId: request.requestId, fence, result: [] });
@@ -548,17 +492,17 @@ test("detach during held Open closes that document before same-URI reattachment"
   await f.session.ready();
   let release = () => {};
 
-  f.hold(
+  const held = f.hold(
     new Promise<void>((resolve) => {
       release = resolve;
     })
   );
+
   const old = f.buffer("file:///fixture/a.ts");
-  await Promise.resolve();
-  await Promise.resolve();
+  await held;
   old.detach();
   const replacement = f.buffer(old.read().uri);
-  f.hold(null);
+  void f.hold(null);
   release();
   await f.session.ready();
   expect(

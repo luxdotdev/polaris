@@ -1,4 +1,7 @@
 import { cleanup, waitFor } from "@testing-library/react";
+// The lazy chunks docs load, ready before any test waits for what they render.
+import "./DocMarkdown.tsx";
+import "../../session/ui/markdown/code/highlighter.ts";
 
 /** Every fenced block has its highlighted lines (the highlighter loads after the first render). */
 const highlighted = () =>

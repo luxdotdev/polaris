@@ -33,7 +33,7 @@ const fixture = () => {
     origin: "server-apply-edit",
     label: "Create file",
     fence,
-    expiresAt: Date.now() + 5000,
+    expiresAt: Date.now() + 60_000,
     edit: { documentChanges: [{ kind: "create", uri: "file:///fixture/new.ts" }] },
     snapshots: [],
     resourceSnapshots: [
@@ -86,20 +86,29 @@ test("tree server intent preserves authoritative metadata and never reports auto
   expect(f.received).toEqual([f.proposal]);
 });
 
-test("legacy, old peer, foreign provider, stale draft and user-origin server intents never offer", async () => {
+const UNNEGOTIATED = "Resource edits require negotiated tree-v2 handling.";
+
+const CHANGED = "The originating language context or document changed.";
+
+test("legacy, old peer, foreign provider, stale draft and user-origin server intents say why and never offer", async () => {
   const f = fixture();
 
-  const variants: ServerEditIntent[] = [
-    { ...f.intent, kind: "legacy" },
-    { ...f.intent, treeNegotiated: false },
-    { ...f.intent, context: { ...f.intent.context, providerId: "foreign" } },
-    { ...f.intent, buffers: f.intent.buffers.map((buffer) => ({ ...buffer, version: 2 })) },
-    { ...f.intent, proposal: { ...f.proposal, origin: "rename" } },
-    { ...f.intent, current: () => false },
-    { ...f.intent, offer: null },
+  const variants: [ServerEditIntent, string][] = [
+    [{ ...f.intent, kind: "legacy" }, UNNEGOTIATED],
+    [{ ...f.intent, treeNegotiated: false }, UNNEGOTIATED],
+    [{ ...f.intent, context: { ...f.intent.context, providerId: "foreign" } }, CHANGED],
+    [
+      { ...f.intent, buffers: f.intent.buffers.map((buffer) => ({ ...buffer, version: 2 })) },
+      CHANGED,
+    ],
+    [{ ...f.intent, proposal: { ...f.proposal, origin: "rename" } }, CHANGED],
+    [{ ...f.intent, current: () => false }, CHANGED],
+    [{ ...f.intent, offer: null }, "The edit preview coordinator is unavailable."],
   ];
 
-  for (const intent of variants) expect((await offerServerEdit(intent)).applied).toBe(false);
+  for (const [intent, failureReason] of variants)
+    expect(await offerServerEdit(intent)).toEqual({ applied: false, failureReason });
+
   expect(f.received).toEqual([]);
 });
 

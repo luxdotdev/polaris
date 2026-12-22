@@ -69,12 +69,11 @@ test("disconnect, removal, absent capability/epoch and ambiguous Host keys abort
   }
 });
 
-test("old Host with no Main epoch never creates a freshness token; disposal is final", () => {
-  const old = host();
-
-  const connections = new RendererLanguageConnections(() => [withoutEpoch(old)]);
-
-  expect(connections.keys()).toEqual([]);
+test("disposal aborts a live connection and mints no other for the Host that stays", () => {
+  const connections = new RendererLanguageConnections(() => [host()]);
+  const live = connections.connection("fake");
+  expect(live?.signal.aborted).toBe(false);
   connections.dispose();
+  expect(live?.signal.aborted).toBe(true);
   expect(connections.connection("fake")).toBeNull();
 });

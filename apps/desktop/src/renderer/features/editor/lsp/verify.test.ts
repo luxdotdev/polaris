@@ -81,6 +81,8 @@ const setup = async (server: Server, doc = MODULE, importFix: string | null = nu
 
   const file = f.open("a.ts");
   await f.settled(file);
+  // The Editor's own pull, 150 ms after opening, would add its diagnostics to the ones counted here.
+  file.entry()?.pull.stop();
   const verifier = file.view.state.facet(diagnosticsVerifier);
 
   if (verifier === null) throw new Error("The coordinator provides no verifier");
