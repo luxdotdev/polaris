@@ -13,7 +13,7 @@ import { Constellations } from "../service.ts";
 import { WAIT_CEILING_MS, WAIT_GRACE_MS } from "../waiting.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { newTurn } from "./turns.ts";
-import { WORKER, finish, send, setup, signal, wait, world } from "./testing.ts";
+import { WORKER, finish, finishObserved, send, setup, signal, wait, world } from "./testing.ts";
 
 const dirs: Array<string> = [];
 
@@ -92,8 +92,8 @@ const nudgedOnce = Effect.fnUntraced(function* (w: ReturnType<typeof world>, at:
   yield* TestClock.setTime(at);
   yield* brief();
   yield* (yield* ConstellationDelivery).start();
-  yield* finish(WORKER, "completed", iso(at));
-  yield* wait(() => Effect.succeed(w.turns.length === 1));
+  yield* finishObserved(WORKER, "completed", iso(at));
+  expect(w.turns).toHaveLength(1);
 });
 
 const declare = (on: string, minutes: number, now: number) =>
@@ -225,17 +225,14 @@ test("a declared wait holds until the worker's next Turn, and a Claim clears it"
       yield* brief();
       yield* (yield* ConstellationDelivery).start();
       yield* declare("pre-push hook", 10, T0);
-      yield* finish(WORKER, "completed", iso(T0 + 1000));
-      // The observer handles the Turn end on its own fiber; give a wrong nudge time to land.
-      yield* Effect.promise(() => Bun.sleep(50));
-      yield* (yield* ConstellationDelivery).flush();
+      yield* finishObserved(WORKER, "completed", iso(T0 + 1000));
       expect(w.turns).toHaveLength(0);
       expect((yield* seen(T0 + 60_000)).line).toStartWith('Worker: waiting on "pre-push hook"');
 
       // The user messages the worker: that Turn clears the wait, so its silent end is nudged.
       yield* turnAt("How is it going?", T0 + 110_000);
-      yield* finish(WORKER, "completed", iso(T0 + 120_000));
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      yield* finishObserved(WORKER, "completed", iso(T0 + 120_000));
+      expect(w.turns).toHaveLength(1);
 
       // Declared again in the nudge Turn, then the worker claims: the Claim ends the wait.
       yield* declare("pre-push hook", 10, T0 + 130_000);
@@ -265,8 +262,8 @@ test("a Codex worker with background processes is nudged at once, as before", as
       yield* brief();
       yield* (yield* ConstellationDelivery).start();
       yield* background([SCRIPT]);
-      yield* finish(WORKER, "completed", iso(T0));
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
+      yield* finishObserved(WORKER, "completed", iso(T0));
+      expect(w.turns).toHaveLength(1);
       expect(w.prompts[0]).toContain("Your Attempt isn't claimed");
     })
   );
@@ -281,9 +278,7 @@ test("after a Daemon restart stops the background work, the silent-end nudge car
       yield* brief();
       yield* (yield* ConstellationDelivery).start();
       yield* background([SCRIPT]);
-      yield* finish(WORKER, "completed", iso(T0));
-      // A real restart commits from a new process, never in the same millisecond as this.
-      yield* Effect.promise(() => Bun.sleep(5));
+      yield* finishObserved(WORKER, "completed", iso(T0));
       yield* TestClock.setTime(T0 + 60_000);
       yield* signal(WORKER, { type: "daemon.recover", cause: "restart", at: iso(T0 + 60_000) });
 

@@ -16,7 +16,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { commandId, LEAD, NAV, navigator, seed, start } from "../navigator/navigator.testing.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { finish, send, signal, world } from "./testing.ts";
+import { awaitDelivery, finishObserved, send, signal, world } from "./testing.ts";
 import { newTurn } from "./turns.ts";
 import { NAVIGATOR_DIGEST_CEILING_MS } from "./watch.ts";
 
@@ -69,12 +69,12 @@ const catchUp = Effect.gen(function* () {
   const delivery = yield* ConstellationDelivery;
   yield* delivery.start();
   yield* leadSays("The plan is ready.");
-  yield* finish(LEAD, "completed", yield* now);
+  yield* finishObserved(LEAD, "completed", yield* now);
   yield* tellNavigator("summary", "The plan is ready.");
   yield* delivery.flush();
   yield* TestClock.adjust(2000);
   yield* delivery.flush();
-  yield* finish(NAV, "completed", yield* now);
+  yield* finishObserved(NAV, "completed", yield* now);
 
   return delivery;
 });
@@ -106,7 +106,7 @@ test.each([{ ownChanges: false }, { ownChanges: true }])(
           );
         }
 
-        yield* finish(LEAD, "completed", yield* now);
+        yield* finishObserved(LEAD, "completed", yield* now);
         yield* delivery.flush();
         yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS);
         yield* delivery.flush();
@@ -139,7 +139,7 @@ const routineDigest = Effect.gen(function* () {
 
   yield* signal(LEAD, { type: "turn.send", turn });
   yield* leadSays("Still following the plan.");
-  yield* finish(LEAD, "completed", yield* now);
+  yield* finishObserved(LEAD, "completed", yield* now);
 
   return turn.id;
 });
@@ -163,7 +163,7 @@ test("a digest-triggered status reply rides the next real Watch once but does no
       expect(watches(w)).toHaveLength(2);
       expect(watches(w)[1]?.trigger).toMatchObject({ leadTurnIds: [routine] });
       expect(watches(w)[1]?.prompt).toContain("Still following the plan.");
-      yield* finish(NAV, "completed", yield* now);
+      yield* finishObserved(NAV, "completed", yield* now);
 
       yield* tellNavigator("later", "The decision has changed.");
       yield* delivery.flush();
@@ -187,7 +187,7 @@ test("a new user note gives a silent Lead Turn the normal routine ceiling", asyn
         commandId("user-note"),
         C.Note.make({ constellationId: CID, taskId: A, text: "Run the migration off-hours." })
       );
-      yield* finish(LEAD, "completed", yield* now);
+      yield* finishObserved(LEAD, "completed", yield* now);
       yield* delivery.flush();
       yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS - 1);
       yield* delivery.flush();
@@ -211,7 +211,7 @@ test("reopening the store does not turn an empty end or rider into a wake", asyn
       Effect.gen(function* () {
         yield* catchUp;
         yield* send(LEAD, "Check for updates.");
-        yield* finish(LEAD, "completed", yield* now);
+        yield* finishObserved(LEAD, "completed", yield* now);
 
         return { routine: yield* routineDigest, at: yield* Clock.currentTimeMillis };
       })
@@ -223,7 +223,7 @@ test("reopening the store does not turn an empty end or rider into a wake", asyn
         yield* TestClock.setTime(at + NAVIGATOR_DIGEST_CEILING_MS);
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
-        yield* delivery.flush();
+        yield* awaitDelivery();
         expect(watches(restarted)).toEqual([]);
         expect(yield* delivery.pendingTimers).toBe(0);
 

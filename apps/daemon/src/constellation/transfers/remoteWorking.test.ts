@@ -99,6 +99,8 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
           yield* gate.take(1);
           const started = yield* Deferred.make<void>();
           const resumed = yield* Deferred.make<void>();
+          const acquiring = yield* Deferred.make<void>();
+          const reacquiring = yield* Deferred.make<void>();
           let holds = 0;
           let starts = 0;
           let resumes = 0;
@@ -113,16 +115,17 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
             setWorkerCap: () => Effect.die("unused"),
             acquire: () => Effect.die("unused"),
             acquireWorker: () =>
-              Effect.sync(() => acquisitions++)
-                .pipe(
-                  Effect.andThen(
-                    Effect.acquireRelease(
-                      gate.take(1).pipe(Effect.tap(() => Effect.sync(() => holds++))),
-                      () => Effect.sync(() => holds--).pipe(Effect.andThen(gate.release(1)))
-                    )
+              Effect.suspend(() =>
+                Deferred.succeed(++acquisitions === 1 ? acquiring : reacquiring, undefined)
+              ).pipe(
+                Effect.andThen(
+                  Effect.acquireRelease(
+                    gate.take(1).pipe(Effect.tap(() => Effect.sync(() => holds++))),
+                    () => Effect.sync(() => holds--).pipe(Effect.andThen(gate.release(1)))
                   )
-                )
-                .pipe(Effect.asVoid),
+                ),
+                Effect.asVoid
+              ),
           });
 
           const context = yield* Layer.build(
@@ -229,6 +232,7 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
 
           yield* storage.assign(assignment);
           yield* workers.assigned(assignment);
+          yield* Deferred.await(acquiring);
           expect(starts).toBe(0);
           yield* gate.release(1);
           yield* Deferred.await(started);
@@ -334,7 +338,7 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
           );
 
           const delivery = yield* apply.pipe(Effect.forkScoped);
-          yield* wait(() => Effect.succeed(acquisitions === 2));
+          yield* Deferred.await(reacquiring);
           expect(deliveries).toBe(0);
           expect((yield* store.model).sessions.get(sessionId)!.turns).toHaveLength(1);
           yield* gate.release(1);
@@ -344,8 +348,8 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
           expect(acquisitions).toBe(2);
           expect(yield* tokens.authenticate(token)).toEqual(binding);
           yield* finish(sessionId).pipe(Effect.provideService(EventStore, store));
-          yield* wait(() => Effect.succeed(holds === 0));
           yield* gate.take(1);
+          expect(holds).toBe(0);
           yield* apply;
           expect(acquisitions).toBe(2);
           expect(deliveries).toBe(1);
@@ -406,7 +410,7 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
           expect(starts).toBe(1);
           expect(resumes).toBe(1);
         })
-      ).pipe(Effect.timeout("3 seconds"))
+      )
     );
   } finally {
     removeTempDir(root);

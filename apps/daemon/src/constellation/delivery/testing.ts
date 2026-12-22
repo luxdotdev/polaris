@@ -15,7 +15,7 @@ import {
   WorkerPlacement,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Layer, Predicate, type Scope } from "effect";
+import { Context, Effect, Layer, Predicate, type Scope, Stream, SubscriptionRef } from "effect";
 import { TestClock } from "effect/testing";
 import { A, AT, C, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { decideSession, type SessionInput } from "../../engine/session.ts";
@@ -30,6 +30,7 @@ import {
   ConstellationDelivery,
   ConstellationSessionEffects,
   ConstellationRemoteDelivery,
+  DeliveryObserved,
   type DeliveryPacket,
 } from "./index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
@@ -89,7 +90,7 @@ export const send = Effect.fnUntraced(function* (id: SessionId, text: string = "
   });
 });
 
-export const finish = Effect.fnUntraced(function* (
+const endTurn = Effect.fnUntraced(function* (
   id: SessionId,
   status: "completed" | "interrupted" | "failed" = "completed",
   at: string = AT
@@ -99,7 +100,8 @@ export const finish = Effect.fnUntraced(function* (
 
   if (turn === undefined) throw new Error("no working Turn");
   yield* signal(id, { type: "harness.opened" });
-  yield* signal(id, {
+
+  return yield* signal(id, {
     type: "harness.turnEnded",
     turnId: turn.id,
     status,
@@ -107,6 +109,45 @@ export const finish = Effect.fnUntraced(function* (
     checkpoint: null,
     error: status === "failed" ? "Harness failed" : null,
   });
+});
+
+export const finish = (...args: Parameters<typeof endTurn>) => endTurn(...args).pipe(Effect.asVoid);
+
+class DeliveryWatermark extends Context.Service<
+  DeliveryWatermark,
+  SubscriptionRef.SubscriptionRef<number>
+>()("polaris/test/constellation/DeliveryWatermark") {}
+
+const deliveryObservation = Layer.effectContext(
+  Effect.gen(function* () {
+    const watermark = yield* SubscriptionRef.make(-1);
+
+    return Context.make(DeliveryWatermark, watermark).pipe(
+      Context.add(DeliveryObserved, (sequence) => SubscriptionRef.set(watermark, sequence))
+    );
+  })
+);
+
+/** Wait for recovery (the default) or a sequence the delivery observer subscribes to. */
+export const awaitDelivery = Effect.fnUntraced(function* (sequence = 0) {
+  const watermark = yield* DeliveryWatermark;
+
+  yield* SubscriptionRef.changes(watermark).pipe(
+    Stream.filter((observed) => observed >= sequence),
+    Stream.take(1),
+    Stream.runDrain
+  );
+});
+
+export const finishObserved = Effect.fnUntraced(function* (...args: Parameters<typeof endTurn>) {
+  const result = yield* endTurn(...args);
+
+  const ended = Predicate.isTagged(result, "Committed")
+    ? result.envelopes.find((item) => Predicate.isTagged(item.event, "TurnEnded"))
+    : undefined;
+
+  if (ended === undefined) throw new Error("No TurnEnded commit to observe");
+  yield* awaitDelivery(ended.sequence);
 });
 
 /** Polls until `timeoutMs` passes, measured by the clock: Windows timers sleep ~15 ms, not 5. */
@@ -299,7 +340,10 @@ export const world = (
       ? ConstellationDelivery.layer.pipe(Layer.provideMerge(inspectionRunner))
       : ConstellationDelivery.layer;
 
-  const layer = Layer.mergeAll(Constellations.layer, delivery).pipe(
+  const layer = Layer.mergeAll(
+    Constellations.layer,
+    delivery.pipe(Layer.provideMerge(deliveryObservation))
+  ).pipe(
     Layer.provideMerge(
       (options.runtime ?? Layer.succeed(ConstellationRuntime)(runtime)).pipe(
         Layer.provide(configured)
@@ -328,6 +372,7 @@ export const world = (
       | Scope.Scope
       | Constellations
       | ConstellationDelivery
+      | DeliveryWatermark
       | EventStore
       | ConstellationSessionEffects
       | WorktreeSetupService

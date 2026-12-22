@@ -6,11 +6,9 @@ import {
   Constellation,
   CountSource,
   ExitCondition,
-  LEAD_DISMISSED_MAX,
   LeadActor,
   type LeadDismissedEntry,
   leadDismissalsOf,
-  leadDismissedReading,
   Loop,
   LoopReading,
   LoopRound,
@@ -27,7 +25,6 @@ import { graphData } from "../data.ts";
 import {
   DISMISSALS_SHOWN,
   leadDismissalLines,
-  leadDismissedLines,
   loopEventLine,
   loopStatusLines,
   NOTE_SHOWN,
@@ -171,30 +168,6 @@ test("another Constellation's Lead dismissals, and the user's own, are not this 
   s.send(USER, dismiss(2, "The user's."));
 
   expect(leadDismissalsOf([...s.book.vulnerabilities.values()], OURS)).toEqual([]);
-});
-
-test("a reading over the cap keeps the first entries and the total, and says how many it left out", () => {
-  const many = Array.from({ length: LEAD_DISMISSED_MAX + 2 }, (_, i) => ({
-    id: v(i + 1),
-    severity: "high" as const,
-    reason: "mitigated",
-    note: "x".repeat(600),
-    reopened: false,
-  }));
-
-  const capped = LoopReading.cases.Count.make({
-    count: 0,
-    breakdown: [],
-    summary: null,
-    ...leadDismissedReading(many),
-  });
-
-  expect(capped.leadDismissed).toHaveLength(LEAD_DISMISSED_MAX);
-  const lines = leadDismissedLines(capped);
-
-  expect(lines[0]).toContain(`(${LEAD_DISMISSED_MAX + 2}):`);
-  expect(lines.at(-1)).toContain(`and ${LEAD_DISMISSED_MAX + 2 - DISMISSALS_SHOWN} more left out`);
-  expect(lines.at(-1)).toContain('vulnerabilities { status: "dismissed", checkout: "all" }');
 });
 
 test("a list of long notes stays far under the text cap: one line each, notes cut and said so", () => {

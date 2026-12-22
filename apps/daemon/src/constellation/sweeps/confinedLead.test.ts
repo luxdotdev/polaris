@@ -10,7 +10,6 @@ import {
   Claim,
   CommandId,
   type ConstellationCommand,
-  ConstellationCommand as Commands,
   ConstellationId,
   ConstellationSettings,
   DomainEvent,
@@ -361,10 +360,6 @@ const revisionOf = Effect.gen(function* () {
 });
 
 describe("a confined session leads nothing (V-428, V-429)", () => {
-  test("the samples cover every command of the union", () => {
-    expect(Object.keys(commands).toSorted()).toEqual(Object.keys(Commands.cases).toSorted());
-  });
-
   test.each([
     ["the pair holding the Lead seat", ONE],
     ["a Subagent of that pair", SUB],

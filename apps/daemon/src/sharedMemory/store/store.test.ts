@@ -26,6 +26,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, ManagedRuntime, Result } from "effect";
+import { TestClock } from "effect/testing";
 import {
   type CreateLessonInput,
   type LessonMutation,
@@ -164,6 +165,7 @@ test("filters before applying limits and never opens or mutates another Workspac
           yield* store.create(billing, { ...lesson, title: "Billing checklist" })
         );
 
+        yield* TestClock.adjust("1 millis");
         const requestId = RequestId.make("host-create");
 
         const host = yield* store.applyApproved(
@@ -172,6 +174,7 @@ test("filters before applying limits and never opens or mutates another Workspac
           requestId
         );
 
+        yield* TestClock.adjust("1 millis");
         const foreign = applied(yield* store.create(release, { ...lesson, title: "Release only" }));
         const expected = [host.id, local.id];
         expect(
@@ -201,7 +204,7 @@ test("filters before applying limits and never opens or mutates another Workspac
         expect(brief).toEqual(yield* store.brief(billingReader));
         expect(brief.markdown).toInclude("Billing checklist");
         expect(brief.markdown).not.toInclude("Release only");
-      })
+      }).pipe(Effect.provide(TestClock.layer()))
     );
   }));
 
@@ -214,6 +217,7 @@ test("bounds listing and FTS, and shares one preview with complete lessons under
         const body = "firmware ".repeat(210).trim();
 
         for (let i = 0; i < 22; i += 1) {
+          yield* TestClock.adjust("1 millis");
           yield* store.create(billing, { title: `Release note ${i}`, body: `${body} finish${i}` });
         }
 
@@ -228,7 +232,7 @@ test("bounds listing and FTS, and shares one preview with complete lessons under
         expect(brief.markdown.length).toBeLessThanOrEqual(4_000);
         expect(brief.markdown).toInclude(`## Release note 21\n\n${body} finish21`);
         expect(brief.markdown).not.toInclude("Release note 0\n");
-      })
+      }).pipe(Effect.provide(TestClock.layer()))
     );
   }));
 

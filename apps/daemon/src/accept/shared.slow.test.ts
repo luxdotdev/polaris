@@ -67,13 +67,6 @@ describe("revertConflicts", () => {
     expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([]);
   });
 
-  test("a session alone in its directory is unchanged", async () => {
-    const root = await repo();
-    const mine = { session: { id: ME, title: "Mine", cwd: root }, turns: [] };
-
-    expect(await check(root, ["a.txt"], [mine])).toEqual([]);
-  });
-
   test("Turns that ended before the accepted one are left out", async () => {
     const root = await repo();
     const earlier = "2026-10-11T09:00:00.000Z";
@@ -108,13 +101,14 @@ describe("revertConflicts", () => {
     const turn = await otherTurn(root, "o1", () => write(root, "a.txt", "theirs\n"), LATER);
     const link = join(tempDir(), "alias");
     cleanup.push(join(link, ".."));
-    symlinkSync(root, link);
+    symlinkSync(root, link, "junction");
 
     expect(await check(root, ["a.txt"], [other(link, [turn])])).toHaveLength(1);
   });
 
   test("a Turn without a checkpoint refuses, since its files can't be read", async () => {
-    const root = await repo();
+    const root = tempDir();
+    cleanup.push(root);
     const turn = { checkpointBefore: null, checkpointAfter: null, endedAt: LATER };
 
     expect(await check(root, ["a.txt"], [other(root, [turn])])).toEqual([

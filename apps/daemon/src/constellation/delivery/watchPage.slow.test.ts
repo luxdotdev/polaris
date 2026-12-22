@@ -32,27 +32,10 @@ const ask = (id: string, text: string) =>
     )
   );
 
-test("a typed Lead question keeps its middle when the full text fits the Watch", async () => {
-  const w = world();
-  const decision = "Should we enable the irreversible migration?";
-  const question = `Here is the rollout context: ${"a".repeat(2100)} ${decision} ${"b".repeat(2100)} Keep the answer scoped to today.`;
-
-  await w.run(
-    Effect.gen(function* () {
-      yield* kickoff;
-      yield* ask("long-question", question);
-      yield* (yield* ConstellationDelivery).start();
-      yield* advance(0);
-      expect(watches(w)).toHaveLength(1);
-      expect(watches(w)[0]?.prompt).toContain(decision);
-      expect(watches(w)[0]?.prompt).toContain(question);
-    })
-  );
-});
-
 test("a typed question that does not fit stays pending until a Watch renders it whole", async () => {
   const w = world(":memory:", { canSteer: false });
-  const first = `${"a".repeat(70_000)} Is the first migration ready?`;
+  const decision = "Should we enable the irreversible migration?";
+  const first = `${"a".repeat(35_000)} ${decision} ${"b".repeat(35_000)} Keep the answer scoped to today.`;
   const second = `${"b".repeat(70_000)} Is the second migration ready?`;
 
   await w.run(

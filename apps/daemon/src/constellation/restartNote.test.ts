@@ -1,13 +1,19 @@
 import { expect, test } from "bun:test";
 import { BackgroundTask, DomainEvent, Subagent, SubagentId } from "@polaris/protocol";
 import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { AT } from "../engine/constellation.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { WORKER, send, signal, session } from "./delivery/testing.ts";
 import { sessionRestartNote } from "./restartNote.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, EventStore>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(EventStore.layerSqlite(":memory:"))));
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(EventStore.layerSqlite(":memory:")),
+      Effect.provide(TestClock.layer())
+    )
+  );
 
 const seed = Effect.gen(function* () {
   const store = yield* EventStore;
@@ -74,8 +80,8 @@ test("the note is said once: a Turn after the restart clears it, and ordinary en
         tasks: [],
       });
       expect(yield* sessionRestartNote(store, WORKER)).toBeNull();
-      // A real restart commits from a new process, never in the same millisecond as this.
-      yield* Effect.promise(() => Bun.sleep(5));
+      // The stopped shell belongs to a different commit timestamp than the restart batch.
+      yield* TestClock.adjust("1 millis");
       yield* signal(WORKER, { type: "daemon.recover", cause: "restart", at: AT });
       const note = yield* sessionRestartNote(store, WORKER);
       expect(note).toContain("subagent: Explore the parser");

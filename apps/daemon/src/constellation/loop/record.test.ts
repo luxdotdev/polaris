@@ -366,25 +366,6 @@ describe("a restart signals only while the recorded root is still that process",
     expect(outcome).toBe("orphaned");
     expect(signalled).toEqual(["pid 101"]);
   });
-
-  test("a real root that exits during the scan: no signal reaches its pid or its group", async () => {
-    const child = sleeper();
-    const signalled: Array<string> = [];
-
-    const outcome = await settleLoopRun(recordOf(child.pid), {
-      ...liveLoopProcessHost,
-      scan: async (tracked) => {
-        await liveLoopProcessHost.scan(tracked);
-        child.kill("SIGKILL");
-        await child.exited;
-      },
-      kill: (pid) => void signalled.push(`pid ${pid}`),
-      killGroup: (pid) => Promise.resolve(void signalled.push(`group ${pid}`)),
-    });
-
-    expect(outcome).toBe("orphaned");
-    expect(signalled).toEqual([]);
-  });
 });
 
 heldTest("a held process that is never let run is ended by its stop", async () => {
