@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer } from "node:net";
 import { Effect } from "effect";
 import type { Session } from "electron";
+import { recordedProxies } from "./hostAddress.testing.ts";
 import { createHostAddresses, type HostAddresses } from "./index.ts";
 import type { PartitionRoute } from "./partition.ts";
 
@@ -18,8 +19,11 @@ afterEach(async () => {
 interface FakeSetup {
   /** Setups fail while set. */
   failing: boolean;
-  /** Setups wait for this while set. */
-  hold: Promise<void> | null;
+  /** While set, setups say they have `entered`, then wait for `gate`. */
+  hold: {
+    readonly entered: PromiseWithResolvers<void>;
+    readonly gate: PromiseWithResolvers<void>;
+  } | null;
   /** What the Host's `names` answers next. */
   names: ReadonlyArray<string>;
 }
@@ -37,6 +41,8 @@ const setup = (local = false, names: ReadonlyArray<string> = []) => {
   const record = (session: Session, op: string) =>
     applied.set(session, [...(applied.get(session) ?? []), op]);
 
+  const proxies = recordedProxies();
+
   const state: FakeSetup = { failing: false, hold: null, names };
 
   hostAddresses = createHostAddresses<never>({
@@ -48,11 +54,15 @@ const setup = (local = false, names: ReadonlyArray<string> = []) => {
     },
     names: async () => state.names,
     run: (effect) => Effect.runFork(effect),
+    startProxy: proxies.startProxy,
     configure: async (session, route, isHostAddress) => {
       routes.push(route);
       hostNameChecks.push(isHostAddress);
 
-      if (state.hold !== null) await state.hold;
+      if (state.hold !== null) {
+        state.hold.entered.resolve();
+        await state.hold.gate.promise;
+      }
 
       if (state.failing) throw new Error("setProxy failed");
       record(session, `configured ${route.kind === "remote" ? route.proxyPort : "local"}`);
@@ -63,7 +73,17 @@ const setup = (local = false, names: ReadonlyArray<string> = []) => {
     },
   });
 
-  return { hostAddresses, routes, retired, applied, state, opened, hostNameChecks };
+  return {
+    hostAddresses,
+    routes,
+    retired,
+    applied,
+    state,
+    opened,
+    hostNameChecks,
+    /** Whether the proxy on `port` has let go of it. */
+    released: (port: number) => proxies.closed.has(port),
+  };
 };
 
 /** The realm the proxy on `port` challenges with, as Chromium reads it; "" if none. */
@@ -97,7 +117,7 @@ const canBind = (port: number) =>
     other.listen(port, "127.0.0.1", () => other.close(() => resolve(true)));
   });
 
-/** An authenticated CONNECT to a Host address on `port`, and whatever comes back. */
+/** An authenticated CONNECT to a Host address on `port`, and what comes back until the proxy closes. */
 const connectTo = (port: number, secret: string, authority = "localhost:3000") =>
   new Promise<string>((resolve) => {
     const credential = Buffer.from(`polaris:${secret}`).toString("base64");
@@ -113,7 +133,6 @@ const connectTo = (port: number, secret: string, authority = "localhost:3000") =
     socket.on("data", (chunk) => (received += Buffer.from(chunk).toString()));
     socket.on("error", () => {});
     socket.on("close", () => resolve(received));
-    setTimeout(() => socket.destroy(), 500);
   });
 
 const portOf = (route: PartitionRoute | undefined) =>
@@ -140,7 +159,7 @@ describe("a partition's setup", () => {
   });
 
   test("a removed Host's partitions lose their rules, and its port stays held until they move", async () => {
-    const { hostAddresses, routes, retired } = setup();
+    const { hostAddresses, routes, retired, released } = setup();
     const session = fakeSession();
 
     await hostAddresses.configureBrowserSession("rpi", session);
@@ -159,7 +178,7 @@ describe("a partition's setup", () => {
 
     expect(whileRetired).toEqual({ retired: true, bindable: false, answer: "" });
     expect(portOf(routes[1])).not.toBe(before);
-    expect(await canBind(before)).toBe(true);
+    expect(released(before)).toBe(true);
   });
 });
 
@@ -168,18 +187,23 @@ describe("a Host removed while its partition sets up", () => {
   const settingUp = async () => {
     const world = setup();
     const session = fakeSession();
-    const gate = Promise.withResolvers<void>();
+
+    const hold = {
+      entered: Promise.withResolvers<void>(),
+      gate: Promise.withResolvers<void>(),
+    };
+
     const first = fakeSession();
 
     await world.hostAddresses.configureBrowserSession("rpi", first);
-    world.state.hold = gate.promise;
+    world.state.hold = hold;
     const pending = world.hostAddresses.configureBrowserSession("rpi", session);
 
-    await Bun.sleep(10);
+    await hold.entered.promise;
 
     const finish = () => {
       world.state.hold = null;
-      gate.resolve();
+      hold.gate.resolve();
     };
 
     return { ...world, first, session, pending, finish, port: portOf(world.routes[1]) };
@@ -206,7 +230,8 @@ describe("a Host removed while its partition sets up", () => {
   });
 
   test("removed and added again at once, the partition ends on the new proxy and the old port goes", async () => {
-    const { hostAddresses, applied, first, session, pending, finish, port } = await settingUp();
+    const { hostAddresses, applied, first, session, pending, finish, port, released } =
+      await settingUp();
 
     const removed = hostAddresses.forget("rpi");
     const again = hostAddresses.configureBrowserSession("rpi", session);
@@ -217,7 +242,7 @@ describe("a Host removed while its partition sets up", () => {
     const outcomes = [await outcome(pending), await outcome(again)];
     const ops = applied.get(session) ?? [];
 
-    const heldWhileOneRemains = !(await canBind(port));
+    const heldWhileOneRemains = !released(port);
 
     await hostAddresses.configureBrowserSession("rpi", first);
 
@@ -226,7 +251,7 @@ describe("a Host removed while its partition sets up", () => {
     expect(ops.at(-2)).toBe("retired");
     expect(ops.at(-1)).toMatch(/^configured \d+$/);
     expect(ops.at(-1)).not.toBe(`configured ${port}`);
-    expect([heldWhileOneRemains, await canBind(port)]).toEqual([true, true]);
+    expect([heldWhileOneRemains, released(port)]).toEqual([true, true]);
   });
 });
 

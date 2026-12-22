@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { type AddressInfo, connect, createServer, Socket } from "node:net";
-import { type Cause, Effect, Queue, Stream } from "effect";
+import { type Cause, Deferred, Effect, Queue, Stream } from "effect";
 import { PROXY_USER, type ProxyStatus } from "./proxy.ts";
 import {
   type HostAddressTransport,
@@ -15,7 +16,7 @@ const isHostAddress = (name: string) =>
 
 /**
  * A Host side that records what it was sent and echoes it back in upper case, ending after
- * "BYE"; `written` is every byte the Host received.
+ * a "bye"; `written` is every byte the Host received.
  */
 const echoTransport = (written: Array<string>) =>
   Effect.gen(function* () {
@@ -30,31 +31,28 @@ const echoTransport = (written: Array<string>) =>
           written.push(text);
           yield* Queue.offer(queue, Buffer.from(text.toUpperCase()));
 
-          if (text.includes("BYE")) yield* Queue.end(queue);
+          if (text.toUpperCase().includes("BYE")) yield* Queue.end(queue);
         }),
     };
 
     return transport;
   });
 
-/** A Host side that answers its first bytes with `response`, then ends. */
-/** Answers the first write with `response`'s chunks: offered at once, or one at a time if `apart`. */
+/**
+ * A Host side that answers its first bytes with `response`'s chunks, then ends: the relay reads
+ * them all at once, or one at a time if `apart`.
+ */
 const fixedTransport = (response: string | ReadonlyArray<string>, apart: boolean) =>
   Effect.gen(function* () {
-    const queue = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-
+    const asked = yield* Deferred.make<void>();
     const chunks = [response].flat().map((chunk) => Buffer.from(chunk));
 
-    const offered: Effect.Effect<unknown> = apart
-      ? Effect.forEach(chunks, (chunk) =>
-          Effect.andThen(Queue.offer(queue, chunk), Effect.sleep(5))
-        )
-      : Queue.offerAll(queue, chunks);
-
     const transport: HostAddressTransport = {
-      incoming: Stream.fromQueue(queue),
-      // Forked, so the relay reads each chunk apart before the next is offered.
-      write: () => Effect.asVoid(Effect.forkDetach(Effect.andThen(offered, Queue.end(queue)))),
+      incoming: Stream.fromIterable(chunks).pipe(
+        Stream.rechunk(apart ? 1 : chunks.length),
+        (answer) => Stream.unwrap(Effect.as(Deferred.await(asked), answer))
+      ),
+      write: () => Effect.asVoid(Deferred.succeed(asked, undefined)),
     };
 
     return transport;
@@ -81,6 +79,8 @@ interface Start {
   readonly connectTimeoutMs?: number;
   /** The direct socket, for a test that controls it; `net.connect` to `directPort` otherwise. */
   readonly remote?: Socket;
+  /** Called as the proxy opens a direct connection. */
+  readonly onDirect?: () => void;
   readonly maxConnections?: number;
 }
 
@@ -99,6 +99,7 @@ const start = async (options: Start = {}) => {
     },
     connectDirect: (hostname, port) => {
       options.direct?.push(`${hostname}:${port}`);
+      options.onDirect?.();
 
       return options.remote ?? connect(options.directPort ?? port, "127.0.0.1");
     },
@@ -115,10 +116,9 @@ const start = async (options: Start = {}) => {
 const basic = (password: string) =>
   `Proxy-Authorization: Basic ${Buffer.from(`${PROXY_USER}:${password}`).toString("base64")}`;
 
-/** Sends `text` as the browser would, and collects everything until the proxy closes. */
-const exchange = (port: number, text: string, waitMs = 500) =>
-  new Promise<{ readonly received: string; readonly closedAt: number }>((resolve) => {
-    const began = Date.now();
+/** Sends `text` as the browser would, and collects everything until the proxy closes: only it does. */
+const exchange = (port: number, text: string) =>
+  new Promise<{ readonly received: string }>((resolve) => {
     const socket = connect(port, "127.0.0.1", () => socket.write(text));
     let received = "";
 
@@ -127,8 +127,7 @@ const exchange = (port: number, text: string, waitMs = 500) =>
     });
     // A reset still ends in "close", with what arrived before it.
     socket.on("error", () => {});
-    socket.on("close", () => resolve({ received, closedAt: Date.now() - began }));
-    setTimeout(() => socket.end(), waitMs);
+    socket.on("close", () => resolve({ received }));
   });
 
 const statusOf = (received: string) => received.slice(0, received.indexOf("\r\n"));
@@ -288,10 +287,9 @@ describe("the proxy's limits", () => {
   test("a connection that never sends a request is closed after the handshake timeout", async () => {
     const proxy = await start({ handshakeTimeoutMs: 100 });
 
-    const { received, closedAt } = await exchange(proxy.port, "CONNECT app.localhost:443", 2_000);
+    const { received } = await exchange(proxy.port, "CONNECT app.localhost:443");
 
     expect(received).toBe("");
-    expect(closedAt).toBeLessThan(1_000);
   });
 
   test("connections past the cap are closed unread", async () => {
@@ -301,30 +299,30 @@ describe("the proxy's limits", () => {
 
     await new Promise((resolve) => held.once("connect", resolve));
 
-    const { received, closedAt } = await exchange(
+    const { received } = await exchange(
       proxy.port,
-      `CONNECT app.localhost:443 HTTP/1.1\r\n${basic(proxy.secret)}\r\n\r\n`,
-      2_000
+      `CONNECT app.localhost:443 HTTP/1.1\r\n${basic(proxy.secret)}\r\n\r\n`
     );
 
     held.destroy();
     expect([received, opened]).toEqual(["", []]);
-    expect(closedAt).toBeLessThan(1_000);
   });
 });
 
 describe("the proxy's direct connections", () => {
   test("a load cancelled while its connection opens destroys that connection", async () => {
     const remote = new Socket();
-    const proxy = await start({ remote });
+    const opening = Promise.withResolvers<void>();
+    const proxy = await start({ remote, onDirect: opening.resolve });
+    const closed = once(remote, "close");
 
     const browser = connect(proxy.port, "127.0.0.1", () =>
       browser.write(`CONNECT printer2:80 HTTP/1.1\r\n${basic(proxy.secret)}\r\n\r\n`)
     );
 
-    await Bun.sleep(100);
+    await opening.promise;
     browser.destroy();
-    await Bun.sleep(100);
+    await closed;
 
     expect(remote.destroyed).toBe(true);
   });
@@ -335,8 +333,7 @@ describe("the proxy's direct connections", () => {
 
     const { received } = await exchange(
       proxy.port,
-      `CONNECT printer2:80 HTTP/1.1\r\n${basic(proxy.secret)}\r\n\r\n`,
-      2_000
+      `CONNECT printer2:80 HTTP/1.1\r\n${basic(proxy.secret)}\r\n\r\n`
     );
 
     expect([statusOf(received), remote.destroyed]).toEqual(["HTTP/1.1 504 Gateway Timeout", true]);

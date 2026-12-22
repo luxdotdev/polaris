@@ -1,7 +1,8 @@
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
-import { connect, createServer } from "node:net";
+import { connect } from "node:net";
 import { Effect } from "effect";
 import type { Session } from "electron";
+import { recordedProxies } from "./hostAddress.testing.ts";
 import { createHostAddresses, type HostAddresses } from "./index.ts";
 import type { PartitionRoute } from "./partition.ts";
 
@@ -91,6 +92,8 @@ interface HostAddressState {
 
 interface HostAddressApp extends HostAddressState {
   readonly ha: HostAddresses;
+  /** Ports whose proxy has closed. */
+  readonly closedPorts: ReadonlySet<number>;
 }
 
 const realmOf = (port: number) =>
@@ -104,14 +107,6 @@ const realmOf = (port: number) =>
     socket.on("data", (chunk) => (received += Buffer.from(chunk).toString()));
     socket.on("error", () => {});
     socket.on("close", () => resolve(/realm="([^"]*)"/.exec(received)?.[1] ?? ""));
-  });
-
-const canBind = (port: number) =>
-  new Promise<boolean>((resolve) => {
-    const other = createServer();
-
-    other.once("error", () => resolve(false));
-    other.listen(port, "127.0.0.1", () => other.close(() => resolve(true)));
   });
 
 const fakeSession = (): Session => {
@@ -166,7 +161,10 @@ const createApp = (): HostAddressApp => {
     namesGate: null,
   };
 
+  const proxies = recordedProxies();
+
   const ha = createHostAddresses<never>({
+    startProxy: proxies.startProxy,
     isLocal: (hostKey) => hostKey === "local",
     open: () => () => Effect.fail(502),
     names: async (hostKey) => {
@@ -209,7 +207,7 @@ const createApp = (): HostAddressApp => {
     },
   });
 
-  return Object.assign(state, { ha });
+  return Object.assign(state, { ha, closedPorts: proxies.closed });
 };
 
 const releaseNames = (app: HostAddressApp) => {
@@ -395,13 +393,13 @@ const observePartition = (app: HostAddressApp, sk: SessionKey): PartitionSnap =>
   };
 };
 
-const hasUnusedRetiredOpen = async (app: HostAddressApp): Promise<boolean> => {
+const hasUnusedRetiredOpen = (app: HostAddressApp): boolean => {
   let leaked = false;
 
   for (const retired of app.retiredProxies) {
     if (retired.users.size !== 0 || retired.closedChecked) continue;
 
-    if (await canBind(retired.port)) retired.closedChecked = true;
+    if (app.closedPorts.has(retired.port)) retired.closedChecked = true;
     else leaked = true;
   }
 
@@ -441,7 +439,7 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
         p2: observePartition(app, "p2"),
       },
       forgottenNamesLeaked,
-      unusedRetiredStillOpen: await hasUnusedRetiredOpen(app),
+      unusedRetiredStillOpen: hasUnusedRetiredOpen(app),
     };
   },
   close: async (app) => {
