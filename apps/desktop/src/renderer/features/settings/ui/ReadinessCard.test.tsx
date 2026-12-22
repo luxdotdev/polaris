@@ -181,6 +181,11 @@ test("13-5: a second cell's sign-in keeps the first one's terminal open, each un
       .getByRole("button", { name: "Sign in to Codex on Raspberry Pi 4" })
       .getAttribute("aria-pressed")
   ).toBe("true");
+
+  fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+  await act(async () => undefined);
+
+  expect(wells()).toEqual(["Sign in to Claude Code on Linux VM"]);
 });
 
 test("13-5: a terminal stays, never re-run, when its cell turns ready", async () => {

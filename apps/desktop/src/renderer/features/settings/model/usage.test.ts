@@ -292,8 +292,16 @@ describe("the split tooltip", () => {
       buckets: [bucket({ hour: "2026-09-30T11:00:00Z" })],
     }).days.at(-1)!;
 
+    const inside = usageSummary({
+      days: 7,
+      now: NOW,
+      buckets: [bucket({ hour: "2026-09-30T11:00:00Z", sessionId: SessionId.make("s1") })],
+    }).days.at(-1)!;
+
+    expect(dayTip(inside, true).polaris).toBeNull();
+    expect(dayTip(inside, true).rows.map((r) => r.outside)).toEqual([false]);
     expect(dayTip(outside, true).polaris).toBeNull();
-    expect(dayTip(outside, true).rows.every((r) => r.outside)).toBe(true);
+    expect(dayTip(outside, true).rows.map((r) => r.outside)).toEqual([true]);
   });
 });
 
@@ -342,7 +350,7 @@ describe("local days", () => {
 
   test("a range across the end of daylight saving has every day once", () => {
     process.env.TZ = "America/New_York";
-    expect(rangeDays(7, Date.parse("2026-11-03T12:00:00Z"))).toEqual([
+    expect(rangeDays(7, Date.parse("2026-11-04T04:30:00Z"))).toEqual([
       "2026-10-28",
       "2026-10-29",
       "2026-10-30",

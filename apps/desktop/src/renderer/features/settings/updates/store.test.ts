@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { AppEvent, PolarisApi, Result } from "../../../../shared/api.ts";
 import type { AppUpdateView } from "../../../../shared/appUpdates.ts";
 import { standInBridge } from "../../bridge.ts";
+import { drained } from "../../session/drain.testing.ts";
 import { checkForUpdates, connectUpdates, setAutomaticUpdates, updatesStore } from "./store.ts";
 
 const current: AppUpdateView = {
@@ -70,7 +71,7 @@ afterEach(() => standInBridge(null));
 
 test("a ready AppEvent wins a delayed checking reply", async () => {
   const api = fake("updates.check");
-  await Promise.resolve();
+  await drained();
   const checking = checkForUpdates();
   api.publish(ready);
   api.resolve({ ok: true, value: { ...current, phase: "checking" } });
@@ -82,7 +83,7 @@ test("a ready AppEvent wins a delayed checking reply", async () => {
 
 test("a later AppEvent wins the automatic-setting reply while clearing its pending control", async () => {
   const api = fake("updates.setAutomatic");
-  await Promise.resolve();
+  await drained();
   const setting = setAutomaticUpdates(false);
   api.publish({ ...ready, automatic: false });
   api.resolve({ ok: true, value: { ...current, automatic: false, phase: "downloading" } });
@@ -100,7 +101,7 @@ test("a ready AppEvent also wins a delayed initial snapshot", async () => {
   const api = fake("updates.get");
   api.publish(ready);
   api.resolve({ ok: true, value: current });
-  await Promise.resolve();
+  await drained();
 
   expect(updatesStore.getState().view).toEqual(ready);
   api.stop();

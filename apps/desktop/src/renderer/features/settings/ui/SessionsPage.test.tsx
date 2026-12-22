@@ -10,7 +10,7 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { connectSettings, settingsStore } from "../store.ts";
 import { SessionsPage } from "./SessionsPage.tsx";
 
@@ -30,6 +30,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   disconnect();
+  standInBridge(null);
+  settingsStore.setState(settingsStore.getInitialState(), true);
 });
 
 const mount = (dotfilesIsGit = true) => {

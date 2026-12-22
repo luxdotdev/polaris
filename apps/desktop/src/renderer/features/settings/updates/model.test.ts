@@ -117,6 +117,7 @@ describe("About Update states", () => {
     // A feed that didn't answer stays neutral: nothing was downloaded.
     expect(failed({ stage: "check", version: null, percent: null })).toMatchObject({
       title: "Couldn't check for updates",
+      caption: "polaris.lux.dev didn't answer · tries again in 6 hours",
       tone: "default",
     });
   });

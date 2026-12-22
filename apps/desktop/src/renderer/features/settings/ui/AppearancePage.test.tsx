@@ -2,7 +2,7 @@ import "../../../test/dom.testing.ts";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { connectSettings, DEFAULT_APPEARANCE, settingsStore } from "../store.ts";
 import { AppearancePage } from "./AppearancePage.tsx";
 
@@ -20,6 +20,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   disconnect();
+  standInBridge(null);
+  settingsStore.setState({ appearance: DEFAULT_APPEARANCE });
 });
 
 const cards = () => {

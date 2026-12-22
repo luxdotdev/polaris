@@ -97,6 +97,7 @@ test("a refused save puts the switch back", async () => {
   fireEvent.click(switchNamed("Forward traces to"));
   await settle();
 
+  expect(fake.sent("traces.setSettings").map((s) => s.settings)).toEqual([{ forwarding: false }]);
   expect(switchNamed("Forward traces to").getAttribute("aria-checked")).toBe("true");
 });
 
@@ -111,6 +112,21 @@ test("the Node override shows only while Node is requested", async () => {
   expect(fake.sent("traces.setSettings").map((s) => s.settings)).toEqual([
     { autoInstrumentOverride: true },
   ]);
+
+  cleanup();
+
+  const off = fixtureTracesSettingsApi({
+    sightline: { ...SIGHTLINE_SETTINGS, autoInstrument: "off" },
+  });
+
+  fake.answer("traces.settings", ({ hostKey, workspaceId }) => off.get(hostKey, workspaceId));
+  tracesSettingsTarget.setState({ hostKey: "mac", workspaceId: "sightline" }, true);
+  await mount();
+
+  expect(screen.getByText("Instrument automatically")).toBeTruthy();
+  expect(
+    screen.queryByRole("switch", { name: "Instrument even when the app sets up OpenTelemetry" })
+  ).toBeNull();
 });
 
 test("a daemon without traces.settings says so and reads nothing", async () => {

@@ -6,6 +6,7 @@ import { standInBridge } from "../bridge.ts";
 import { removeWorkspace } from "./removeWorkspace.ts";
 import { DEFAULT_SESSION_PREFS } from "../../../shared/sessionPrefs.ts";
 import { settingsStore } from "./store.ts";
+import { dismissToast } from "@polaris/ui";
 
 let fake: FakeBridge;
 
@@ -28,7 +29,11 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  standInBridge(null);
+  settingsStore.setState({ sessions: DEFAULT_SESSION_PREFS });
+  dismissToast();
+});
 
 test("a removal drops the workspace's overrides here and on its host, and only its own", async () => {
   expect(await removeWorkspace("mac", "warehouse")).toBe(true);

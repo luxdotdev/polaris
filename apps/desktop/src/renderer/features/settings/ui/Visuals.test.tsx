@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { DEFAULT_SESSION_PREFS } from "../../../../shared/sessionPrefs.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
-import { polaris } from "../../bridge.ts";
+import { polaris, standInBridge } from "../../bridge.ts";
 import { connectSettings, settingsStore } from "../store.ts";
 import { syncHostVisuals } from "../visualsSync.ts";
 import { Visuals } from "./Visuals.tsx";
@@ -22,6 +22,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   disconnect();
+  standInBridge(null);
+  settingsStore.setState(settingsStore.getInitialState(), true);
 });
 
 test("rich is chosen by default, and choosing off saves it", () => {

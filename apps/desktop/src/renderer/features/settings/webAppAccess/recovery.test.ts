@@ -42,7 +42,7 @@ describe("the recovery form", () => {
   });
 
   test("the Host's refusal is said as a sentence in its own words", () => {
-    expect(refusalLine("Check the recovery code or start again in account settings")).toBe(
+    expect(refusalLine("check the recovery code or start again in account settings.")).toBe(
       "Couldn't approve the recovery: Check the recovery code or start again in account settings."
     );
   });

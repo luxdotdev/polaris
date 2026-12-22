@@ -169,7 +169,10 @@ test("a refused removal returns to the row so the user can try again", async () 
     fireEvent.click(warehouse.getByRole("button", { name: "Remove warehouse" }));
   });
 
-  expect(warehouse.getByRole("button", { name: "Remove workspace…" })).toBeTruthy();
+  expect(warehouse.queryByText("Removing…")).toBeNull();
+  expect(
+    warehouse.getByRole("button", { name: "Remove workspace…" }).hasAttribute("disabled")
+  ).toBe(false);
 });
 
 test.each([

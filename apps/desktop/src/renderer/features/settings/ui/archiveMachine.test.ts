@@ -21,7 +21,16 @@ const EVENTS: ReadonlyArray<ArchiveEvent> = TOKENS.flatMap((token): ReadonlyArra
 
 const walk = walkMachine(archiveMachine, { events: EVENTS });
 
-const REPLIES = new Set(["answer", "fail", "saved", "refused"]);
+/** The replies each waiting state takes. */
+const AWAITED = {
+  reading: ["answer", "fail"],
+  saving: ["saved", "refused"],
+  unread: [],
+  ready: [],
+  failed: [],
+} as const satisfies Record<ArchiveSnapshot["value"], ReadonlyArray<ArchiveEvent["type"]>>;
+
+const REPLIES = new Set<ArchiveEvent["type"]>([...AWAITED.reading, ...AWAITED.saving]);
 
 describe("archiveMachine graph walk (13-6)", () => {
   test("walks every state, a refused read and a save over a pending read included", () => {
@@ -37,7 +46,11 @@ describe("archiveMachine graph walk (13-6)", () => {
     for (const { state, event, nextState } of walk.edges) {
       if (!REPLIES.has(event.type)) continue;
 
-      if (event.token !== state.context.token) expect(nextState).toBe(state);
+      const awaited = AWAITED[state.value].some((type) => type === event.type);
+
+      if (awaited && event.token === state.context.token)
+        expect(nextState.value).toBe(event.type === "fail" ? "failed" : "ready");
+      else expect(nextState).toBe(state);
     }
   });
 

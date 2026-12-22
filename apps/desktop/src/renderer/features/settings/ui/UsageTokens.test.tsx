@@ -1,6 +1,7 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
+import { drained } from "../../session/drain.testing.ts";
 import { type Bucket, usageSummary } from "../model/usage.ts";
 import { ScopeQuery } from "./usageQueries.ts";
 import { TokensCard } from "./UsageTokens.tsx";
@@ -91,7 +92,7 @@ describe("pinning a day", () => {
 
     fireEvent.focus(chart);
     fireEvent.keyDown(chart, { key: "Enter" });
-    await act(() => Bun.sleep(1));
+    await act(drained);
 
     expect(tableRows(view)).toEqual(["sonnet-5 2K", "opus-5 1K"]);
     expect(within(view.getByTestId("usage-pinned")).getByText("Today")).toBeTruthy();
