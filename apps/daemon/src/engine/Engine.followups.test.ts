@@ -154,7 +154,11 @@ describe("live item progress", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-progress");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(
+          () => codex.latest(s)?.turns.length === 1,
+          undefined,
+          "first Turn delivered"
+        );
         const harness = codex.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
 
@@ -239,7 +243,10 @@ describe("live item progress", () => {
           })
         );
 
-        yield* Effect.sleep(Duration.millis(20));
+        yield* dispatch(
+          Command.cases.RenameSession.make({ sessionId: s, title: "Progress marker" })
+        );
+        yield* waitUntil(() => eventTags(after.items).includes("SessionRenamed"));
         expect(after.items.some((i) => Predicate.isTagged(i, "ItemProgress"))).toBe(false);
         const snapshot = after.items[0]!;
 
@@ -265,7 +272,11 @@ describe("ApprovalWithdrawn", () => {
         const workspace = yield* registerWorkspace;
         const s = sid("s-withdrawn");
         yield* startSession(workspace, s, "codex");
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(
+          () => codex.latest(s)?.turns.length === 1,
+          undefined,
+          "first Turn delivered"
+        );
         const harness = codex.latest(s)!;
         const turnId = harness.turns[0]!.turnId;
         const requestId = RequestId.make("req-1");
@@ -331,14 +342,8 @@ describe("terminal hand-off", () => {
         yield* dispatch(Command.cases.OpenInTerminal.make({ sessionId: s }));
         yield* waitUntil(() => claude.sessions[0]!.closed);
 
-        const launch = yield* Effect.gen(function* () {
-          while (true) {
-            const found = yield* engine.terminalCommand(s);
-
-            if (found !== null) return found;
-            yield* Effect.sleep(Duration.millis(5));
-          }
-        }).pipe(Effect.timeout(Duration.seconds(2)));
+        // The terminal reactor publishes the launch command before closing the Harness.
+        const launch = yield* engine.terminalCommand(s);
 
         expect(launch).toMatchObject({
           argv: ["claude", "--resume", "new"],
@@ -374,6 +379,11 @@ describe("terminal hand-off", () => {
 
         yield* dispatch(Command.cases.ReturnFromTerminal.make({ sessionId: s }));
         const back = yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
+        yield* waitUntil(
+          () => claude.sessions.length === 2,
+          undefined,
+          "Harness reopened after terminal hand-off"
+        );
         expect(claude.follow.released).toEqual([s]);
         expect(yield* engine.terminalCommand(s)).toBeNull();
         const record = back.sessions.get(s)!;
@@ -715,11 +725,13 @@ describe("upgrade", () => {
         yield* startSession(workspace, busy);
         yield* startSession(workspace, idle);
         yield* startSession(workspace, remote, "codex");
-        yield* waitFor(
-          (m) =>
-            m.sessions.get(busy)?.session.state === "working" &&
-            m.sessions.get(idle)?.session.state === "working" &&
-            m.sessions.get(remote)?.session.state === "working"
+        yield* waitUntil(
+          () =>
+            [claude.latest(busy), claude.latest(idle), codex.latest(remote)].every(
+              (h) => h?.turns.length === 1
+            ),
+          undefined,
+          "all three first Turns delivered"
         );
         const idleHarness = claude.latest(idle)!;
         const idleTurn = idleHarness.turns[0]!.turnId;
@@ -780,7 +792,7 @@ describe("upgrade", () => {
     const codex = makeFakeDriver("codex", { liveCoAttach: true, onTurn: completesTurns("x1") });
     const { layer } = setup({ drivers: [claude, codex] });
     const engineContributors = () => handoffContributors().filter((c) => c.name === "engine");
-    expect(engineContributors()).toHaveLength(0);
+    const baseline = engineContributors();
     await run(
       layer,
       Effect.gen(function* () {
@@ -794,7 +806,11 @@ describe("upgrade", () => {
             m.sessions.get(inProcess)?.session.state === "idle" &&
             m.sessions.get(shared)?.session.state === "idle"
         );
-        const contributors = engineContributors();
+
+        const contributors = engineContributors().filter(
+          (contributor) => !baseline.includes(contributor)
+        );
+
         expect(contributors).toHaveLength(1);
         const contributor = contributors[0]!;
         expect(yield* contributor.collect()).toEqual({ fds: {}, children: {} });
@@ -808,6 +824,6 @@ describe("upgrade", () => {
       })
     );
     // Registered for the engine's lifetime only.
-    expect(engineContributors()).toHaveLength(0);
+    expect(engineContributors()).toEqual(baseline);
   });
 });

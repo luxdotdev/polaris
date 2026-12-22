@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Command, SessionId, SessionPlacement, type Workspace } from "@polaris/protocol";
-import { Duration, Effect, Layer, Logger } from "effect";
+import { Deferred, Duration, Effect, Layer, Logger } from "effect";
 import { gitText } from "../git/git.ts";
 import { type CheckpointPolicy, listCheckpointRefs } from "../git/prune.ts";
 import { HEAVY_GIT_MS, makeRepo, removeTempDir, removeTempDirSettled } from "../git/testing.ts";
@@ -190,59 +190,72 @@ fi
     }
   });
 
-  test("Archive compacts the session per the policy, keeping Turns a Fork started from", async () => {
-    const repo = await makeRepo();
-    const layer = setup({ policy: { compactAfterMs: 0, dropAfterMs: 30 * DAY } });
+  test(
+    "Archive compacts the session per the policy, keeping Turns a Fork started from",
+    async () => {
+      const repo = await makeRepo();
+      const parent = sid("s-ck-parent");
+      const cleanedUp = Deferred.makeUnsafe<void>();
 
-    try {
-      await run(
-        layer,
-        Effect.gen(function* () {
-          const workspace = yield* registerWorkspace(repo);
-          const parent = sid("s-ck-parent");
-          const other = sid("s-ck-other");
-          const turns = yield* sessionWithTurns(workspace, parent, 4);
-          const otherTurns = yield* sessionWithTurns(workspace, other, 2);
-          yield* createRefs(repo, parent, turns);
-          yield* createRefs(repo, other, otherTurns);
-          yield* dispatch(
-            Command.cases.ForkSession.make({
-              sessionId: sid("s-ck-fork"),
-              fromSessionId: parent,
-              fromTurnId: turns[1]!,
-              harness: "claude",
-              model: null,
-              effort: null,
-            })
-          );
-          yield* waitFor((m) => m.sessions.has(sid("s-ck-fork")));
+      const fakes = {
+        ...makeFakes(),
+        onArchived: (id: SessionId) =>
+          id === parent ? Deferred.succeed(cleanedUp, undefined) : Effect.void,
+      };
 
-          yield* archive(parent);
+      const layer = setup({ fakes, policy: { compactAfterMs: 0, dropAfterMs: 30 * DAY } });
 
-          const expected = [
-            `${turns[0]}/before`,
-            `${turns[1]}/after`,
-            `${turns[1]}/before`,
-            `${turns[3]}/after`,
-          ].sort();
+      try {
+        await run(
+          layer,
+          Effect.gen(function* () {
+            const workspace = yield* registerWorkspace(repo);
+            const other = sid("s-ck-other");
+            const turns = yield* sessionWithTurns(workspace, parent, 4);
+            const otherTurns = yield* sessionWithTurns(workspace, other, 2);
+            yield* createRefs(repo, parent, turns);
+            yield* createRefs(repo, other, otherTurns);
+            expect(yield* refsOf(repo, parent)).toEqual(
+              turns.flatMap((id) => [`${id}/after`, `${id}/before`]).sort()
+            );
+            yield* dispatch(
+              Command.cases.ForkSession.make({
+                sessionId: sid("s-ck-fork"),
+                fromSessionId: parent,
+                fromTurnId: turns[1]!,
+                harness: "claude",
+                model: null,
+                effort: null,
+              })
+            );
+            yield* waitFor((m) => m.sessions.has(sid("s-ck-fork")));
 
-          const deadline = Date.now() + 3000;
-          let kept = yield* refsOf(repo, parent);
+            yield* archive(parent);
 
-          while (kept.length !== expected.length && Date.now() < deadline) {
-            yield* Effect.sleep(Duration.millis(20));
-            kept = yield* refsOf(repo, parent);
-          }
+            const expected = [
+              `${turns[0]}/before`,
+              `${turns[1]}/after`,
+              `${turns[1]}/before`,
+              `${turns[3]}/after`,
+            ].sort();
 
-          expect(kept).toEqual(expected);
-          // Another session's checkpoints are untouched.
-          expect(yield* refsOf(repo, other)).toHaveLength(4);
-        })
-      );
-    } finally {
-      removeTempDir(repo);
-    }
-  });
+            yield* Deferred.await(cleanedUp).pipe(
+              Effect.timeoutOrElse({
+                duration: REACTOR_WAIT_MS,
+                orElse: () => Effect.die(new Error(`Archive cleanup did not finish for ${parent}`)),
+              })
+            );
+            expect(yield* refsOf(repo, parent)).toEqual(expected);
+            // Another session's checkpoints are untouched.
+            expect(yield* refsOf(repo, other)).toHaveLength(4);
+          })
+        );
+      } finally {
+        removeTempDir(repo);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 
   test(
     "the sweeper drops old Archived sessions and keeps live and unknown ones",

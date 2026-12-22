@@ -18,7 +18,7 @@ import {
   SharePerson,
   ShareTarget,
 } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Predicate } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { commentsOf } from "../store/comments.ts";
@@ -184,7 +184,9 @@ test("a SendFeedback queued behind a paused queue starts with its batch, and its
         )
       );
 
-      expect(edit._tag).toBe("CommandRejected");
+      expect(Predicate.isTagged(edit, "CommandRejected") && edit.reason).toBe(
+        "the Comment was already sent"
+      );
     }).pipe(Effect.provide(layer))
   );
 });

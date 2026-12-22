@@ -255,25 +255,26 @@ const daemon = host<App, Act, Reply, Snap>({
 
     const scope = Effect.runSync(Scope.make());
 
-    const services: Context.Context<Env> = await Effect.runPromise(
-      Layer.buildWithScope(layer, scope)
-    );
-
-    const workspaceId = await Effect.runPromise(
+    const { services, workspaceId } = await Effect.runPromise(
       Effect.gen(function* () {
-        const engine = yield* Engine;
-        const store = yield* EventStore;
-        yield* engine
-          .dispatch({
+        const services: Context.Context<Env> = yield* Layer.buildWithScope(layer, scope);
+
+        const workspaceId = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const store = yield* EventStore;
+          yield* engine.dispatch({
             commandId: CommandId.make("tear-register-ws"),
             command: Command.cases.RegisterWorkspace.make({ path: repoPath, name: "repo" }),
             deviceLabel: "tear",
-          })
-          .pipe(Effect.orDie);
-        const model = yield* store.model;
+          });
 
-        return [...model.workspaces.keys()][0]!;
-      }).pipe(Effect.provide(services))
+          return [...(yield* store.model).workspaces.keys()][0]!;
+        }).pipe(Effect.provide(services));
+
+        return { services, workspaceId };
+      }).pipe(
+        Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void))
+      )
     );
 
     return {

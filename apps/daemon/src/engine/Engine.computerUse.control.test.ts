@@ -1,7 +1,7 @@
 /** Computer use through the real Engine (ENG-846): headed input and one session per app. */
 import { describe, expect, test } from "bun:test";
 import { ApprovalDecision, type RequestId, SessionId } from "@polaris/protocol";
-import { Effect, Option, Predicate, Stream } from "effect";
+import { Effect, Option, Predicate, Schedule, Stream } from "effect";
 import { AppControl, ComputerUseHost } from "../computerUse/index.ts";
 import {
   allow,
@@ -18,7 +18,7 @@ import {
   setup,
   textOf,
 } from "./computerUse.testing.ts";
-import { waitFor, waitUntil } from "./testing.ts";
+import { waitFor } from "./testing.ts";
 
 describe("headed input", () => {
   test("needs its own approval once per app per session, and is never always-allowed", async () => {
@@ -182,13 +182,14 @@ describe("one session per app", () => {
         yield* allowed(a, A, "snapshot", { app: "Dia" });
         yield* host.disable;
         const off = yield* Effect.promise(() => call(a, "snapshot", { app: "Dia" }));
-        let held = true;
-
-        yield* waitUntil(() => {
-          void Effect.runPromise(control.controlling(A)).then((still) => (held = still));
-
-          return !held;
-        });
+        yield* control.controlling(A).pipe(
+          Effect.repeat({ schedule: Schedule.spaced("5 millis"), until: (held) => !held }),
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () =>
+              Effect.die(new Error("App control was not released after disabling computer use")),
+          })
+        );
         yield* host.enable;
         // Not "in use by": B is asked for the app like any first use.
         const { result, request } = yield* asking(b, B, "snapshot", { app: "Dia" });

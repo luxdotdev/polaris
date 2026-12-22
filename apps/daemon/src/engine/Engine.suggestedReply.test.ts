@@ -13,6 +13,7 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -52,7 +53,7 @@ describe("Harness Suggested Replies", () => {
             attachments: [],
           })
         );
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(() => claude.latest(s)?.turns.length === 1);
         const harness = claude.latest(s)!;
         const first = harness.turns[0]!.turnId;
 
@@ -78,7 +79,7 @@ describe("Harness Suggested Replies", () => {
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: s, prompt: "go", attachments: [] })
         );
-        yield* waitFor((m) => m.sessions.get(s)?.session.state === "working");
+        yield* waitUntil(() => harness.turns.length === 2);
         harness.emit(
           HarnessEvent.ReplySuggested({ turnId: first, text: "stale" }),
           HarnessEvent.TitleSuggested({ title: "Second" })

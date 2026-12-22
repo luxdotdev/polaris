@@ -226,7 +226,11 @@ const endTurn = (driver: FakeDriver, status: "completed" | "failed" = "completed
   });
 
 const handed = (driver: FakeDriver, count: number) =>
-  waitUntil(() => driver.latest(S)?.turns.length === count, 2000, `${count} Turns handed over`);
+  waitUntil(
+    () => driver.latest(S)?.turns.length === count,
+    undefined,
+    `${count} Turns handed over`
+  );
 
 const prompts = (driver: FakeDriver) => driver.latest(S)!.turns.map((turn) => turn.prompt);
 

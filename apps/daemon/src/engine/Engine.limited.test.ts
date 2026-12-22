@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command, SessionId, SessionPlacement, type TurnId } from "@polaris/protocol";
-import { Clock, Duration, Effect, Layer, Predicate, Scope } from "effect";
+import { Clock, Duration, Effect, Layer, Predicate } from "effect";
 import { TestClock } from "effect/testing";
 import { ConstellationHarness } from "../constellation/composition/attachments.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
@@ -56,7 +56,7 @@ const limitedSession = (
         attachments: [],
       })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+    yield* waitUntil(() => driver.latest(sessionId)?.turns.length === 1);
     const harness = driver.latest(sessionId)!;
     const turnId: TurnId = harness.turns[0]!.turnId;
     harness.emit(
@@ -88,51 +88,60 @@ const limitedLayer = (driver: FakeDriver, clock: TestClock.TestClock, filename?:
     drivers: [driver],
   }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(clock)));
 
-const testClock = () =>
-  Effect.runSync(TestClock.make().pipe(Effect.provideService(Scope.Scope, Scope.makeUnsafe())));
-
 /** `clock`, noting every sleep the Engine starts on it (in milliseconds). */
 const recording = (clock: TestClock.TestClock) => {
   const sleeps: Array<number> = [];
+  const cancelled: Array<number> = [];
 
   const recorded: TestClock.TestClock = {
     ...clock,
-    sleep: (duration) => {
-      sleeps.push(Duration.toMillis(duration));
+    sleep: (duration) =>
+      Effect.suspend(() => {
+        const millis = Duration.toMillis(duration);
+        sleeps.push(millis);
 
-      return clock.sleep(duration);
-    },
+        return clock
+          .sleep(duration)
+          .pipe(Effect.onInterrupt(() => Effect.sync(() => void cancelled.push(millis))));
+      }),
   };
 
-  return { clock: recorded, sleeps };
+  return { clock: recorded, sleeps, cancelled };
 };
 
-/**
- * Opts a second session in to Resume at reset, moves past the reset and waits for it to
- * resume: a resume due to the session under test at that reset has fired by then.
- */
-const resetPassed = (driver: FakeDriver, clock: TestClock.TestClock) =>
-  Effect.gen(function* () {
-    const control = SessionId.make("s-control");
-    yield* limitedSession(driver, { resetsAt: RESETS_AT }, control);
-    yield* setResumeAtReset(control, true);
-    yield* waitFor((m) => m.sessions.get(control)?.session.resumeAtReset === true);
-    yield* clock.adjust(RESET_MS * 2);
-    yield* waitFor((m) => m.sessions.get(control)?.session.state === "working");
-  });
+const runTimed = <A, E>(
+  driver: FakeDriver,
+  scenario: (time: ReturnType<typeof recording>) => Effect.Effect<A, E, Env>,
+  configure: (clock: TestClock.TestClock) => Layer.Layer<Env> = (clock) =>
+    limitedLayer(driver, clock)
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const time = recording(yield* TestClock.make({ warningDelay: "1 minute" }));
+
+        return yield* scenario(time).pipe(Effect.provide(configure(time.clock)));
+      })
+    )
+  );
 
 test("a usage limit leaves the session Limited, with the reset time; nothing resumes by default", async () => {
   const driver = makeFakeDriver("claude");
-  const clock = testClock();
-  await run(
-    limitedLayer(driver, clock),
+  await runTimed(driver, ({ clock, sleeps }) =>
     Effect.gen(function* () {
       yield* limitedSession(driver, { resetsAt: RESETS_AT });
       const record = (yield* (yield* EventStore).model).sessions.get(SESSION)!;
       expect(record.session.limitResetsAt).toBe(RESETS_AT);
       expect(record.session.resumeAtReset).toBe(false);
       expect(record.turns.at(-1)?.status).toBe("interrupted");
-      yield* resetPassed(driver, clock);
+      const control = SessionId.make("s-control");
+      yield* limitedSession(driver, { resetsAt: new Date(RESET_MS * 2).toISOString() }, control);
+      yield* setResumeAtReset(control, true);
+      yield* waitUntil(() => sleeps.includes(RESET_MS * 2));
+      // The watcher has reached the later control; it did not arm the first session.
+      expect(sleeps).not.toContain(RESET_MS);
+      yield* clock.adjust(RESET_MS * 2);
+      yield* waitUntil(() => driver.latest(control)?.turns.at(-1)?.prompt === CONTINUE_PROMPT);
       expect((yield* (yield* EventStore).model).sessions.get(SESSION)!.session.state).toBe(
         "limited"
       );
@@ -158,71 +167,76 @@ test("Resume at reset continues the same Turn at the reset, and a restart re-arm
   const before = makeFakeDriver("claude");
   let turnId: TurnId | undefined;
 
-  await run(
-    limitedLayer(before, testClock(), filename),
-    Effect.gen(function* () {
-      turnId = yield* limitedSession(before, { resetsAt: RESETS_AT });
-      yield* setResumeAtReset(SESSION, true);
-      yield* waitFor((m) => m.sessions.get(SESSION)?.session.resumeAtReset === true);
-      // The Daemon stops here, before the reset.
-    })
+  await runTimed(
+    before,
+    () =>
+      Effect.gen(function* () {
+        turnId = yield* limitedSession(before, { resetsAt: RESETS_AT });
+        yield* setResumeAtReset(SESSION, true);
+        yield* waitFor((m) => m.sessions.get(SESSION)?.session.resumeAtReset === true);
+        // The Daemon stops here, before the reset.
+      }),
+    (clock) => limitedLayer(before, clock, filename)
   );
 
   const after = makeFakeDriver("claude");
-  const clock = testClock();
-  await run(
-    limitedLayer(after, clock, filename),
-    Effect.gen(function* () {
-      expect((yield* (yield* EventStore).model).sessions.get(SESSION)!.session.state).toBe(
-        "limited"
-      );
-      yield* clock.adjust(RESET_MS);
-      yield* waitFor((m) => m.sessions.get(SESSION)?.session.state === "working");
-      expect(after.latest(SESSION)!.turns[0]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
+  await runTimed(
+    after,
+    ({ clock, sleeps }) =>
+      Effect.gen(function* () {
+        expect((yield* (yield* EventStore).model).sessions.get(SESSION)!.session.state).toBe(
+          "limited"
+        );
+        yield* waitUntil(() => sleeps.includes(RESET_MS), undefined, "restart re-arms the reset");
+        expect(after.sessions).toEqual([]);
+        yield* clock.adjust(RESET_MS);
+        yield* waitUntil(() => after.latest(SESSION)?.turns.length === 1);
+        expect(after.latest(SESSION)!.turns[0]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
 
-      const events = yield* (yield* EventStore).readEvents({
-        after: 0,
-        upTo: (yield* (yield* EventStore).model).sequence,
-        sessionId: SESSION,
-      });
+        const events = yield* (yield* EventStore).readEvents({
+          after: 0,
+          upTo: (yield* (yield* EventStore).model).sequence,
+          sessionId: SESSION,
+        });
 
-      const continued = events.findLast((e) => Predicate.isTagged(e.event, "TurnStarted"));
-      expect(continued?.commandId).toStartWith("resume-at-reset:");
-    })
+        const continued = events.findLast((e) => Predicate.isTagged(e.event, "TurnStarted"));
+        expect(continued?.commandId).toStartWith("resume-at-reset:");
+      }),
+    (clock) => limitedLayer(after, clock, filename)
   );
 });
 
 test("an overdue standalone reset waits for the Daemon to restore worker admissions", async () => {
   const driver = makeFakeDriver("claude");
-  const { clock, sleeps } = recording(testClock());
-  await run(
-    limitedLayer(driver, clock).pipe(Layer.provide(ConstellationHarness.layer)),
-    Effect.gen(function* () {
-      const turnId = yield* limitedSession(driver, { resetsAt: RESETS_AT });
-      yield* setResumeAtReset(SESSION, true);
-      yield* clock.adjust(RESET_MS);
-      expect(sleeps).not.toContain(RESET_MS);
-      const store = yield* EventStore;
-      expect((yield* store.model).sessions.get(SESSION)?.session.state).toBe("limited");
-      yield* (yield* Engine).refreshLimitResumes!;
-      yield* waitUntil(() => driver.latest(SESSION)?.turns.at(-1)?.prompt === CONTINUE_PROMPT);
-      expect(driver.latest(SESSION)?.turns.at(-1)?.turnId).toBe(turnId);
-    })
+  await runTimed(
+    driver,
+    ({ clock, sleeps }) =>
+      Effect.gen(function* () {
+        const turnId = yield* limitedSession(driver, { resetsAt: RESETS_AT });
+        yield* setResumeAtReset(SESSION, true);
+        yield* clock.adjust(RESET_MS);
+        expect(sleeps).not.toContain(RESET_MS);
+        const store = yield* EventStore;
+        expect((yield* store.model).sessions.get(SESSION)?.session.state).toBe("limited");
+        yield* (yield* Engine).refreshLimitResumes!;
+        yield* waitUntil(() => driver.latest(SESSION)?.turns.at(-1)?.prompt === CONTINUE_PROMPT);
+        expect(driver.latest(SESSION)?.turns.at(-1)?.turnId).toBe(turnId);
+      }),
+    (clock) => limitedLayer(driver, clock).pipe(Layer.provide(ConstellationHarness.layer))
   );
 });
 
 test("turning Resume at reset off before the reset cancels it", async () => {
   const driver = makeFakeDriver("claude");
-  const { clock, sleeps } = recording(testClock());
-  await run(
-    limitedLayer(driver, clock),
+  await runTimed(driver, ({ clock, sleeps, cancelled }) =>
     Effect.gen(function* () {
       yield* limitedSession(driver, { resetsAt: RESETS_AT });
       yield* setResumeAtReset(SESSION, true);
       // Armed: the resume sleeps until the reset.
       yield* waitUntil(() => sleeps.includes(RESET_MS));
       yield* setResumeAtReset(SESSION, false);
-      yield* resetPassed(driver, clock);
+      yield* waitUntil(() => cancelled.includes(RESET_MS));
+      yield* clock.adjust(RESET_MS * 2);
       expect((yield* (yield* EventStore).model).sessions.get(SESSION)!.session.state).toBe(
         "limited"
       );

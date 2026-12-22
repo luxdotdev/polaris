@@ -12,7 +12,7 @@ import {
   type SessionSummary,
   TurnId,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Layer, Predicate, Stream } from "effect";
+import { Deferred, Effect, Fiber, type Layer, Predicate, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { foldSession, patchTurn } from "../store/model.ts";
 import { Engine } from "./Engine.ts";
@@ -91,12 +91,19 @@ const snapshotSummary = (capabilities: ReadonlyArray<Capability>) =>
 const rename = dispatch(Command.cases.RenameSession.make({ sessionId: s, title: "Renamed" }));
 
 /** The event tags a feed carries up to the rename every test ends on. */
-const tagsUntilRenamed = <E>(feed: Stream.Stream<HostStreamItem | SessionStreamItem, E>) =>
+const tagsUntilRenamed = <E>(
+  feed: Stream.Stream<HostStreamItem | SessionStreamItem, E>,
+  ready?: Deferred.Deferred<void>
+) =>
   feed.pipe(
+    Stream.tap((item) =>
+      ready !== undefined && Predicate.isTagged(item, "Synchronized")
+        ? Deferred.succeed(ready, undefined)
+        : Effect.void
+    ),
     Stream.map((item) => (Predicate.isTagged(item, "Event") ? item.envelope.event._tag : null)),
     Stream.takeUntil((tag) => tag === "SessionRenamed"),
-    Stream.runCollect,
-    Effect.timeout("5 seconds")
+    Stream.runCollect
   );
 
 describe("Unseen (ADR 0140)", () => {
@@ -143,12 +150,16 @@ describe("Unseen (ADR 0140)", () => {
       layerAt(join(tempDir(), "state.sqlite")),
       Effect.gen(function* () {
         yield* finishedSession;
-        yield* markSeen;
-        yield* waitFor((m) => m.sessions.get(s)?.unseenSince === undefined);
-        const sequence = (yield* storeModel).sequence;
-
-        yield* markSeen;
-        expect((yield* storeModel).sequence).toBe(sequence);
+        const first = yield* markSeen;
+        expect(first.sequence).not.toBeNull();
+        expect((yield* storeModel).sessions.get(s)?.unseenSince).toBeUndefined();
+        expect((yield* markSeen).sequence).toBeNull();
+        const store = yield* EventStore;
+        const { sequence } = yield* store.model;
+        const events = yield* store.readEvents({ after: 0, upTo: sequence, sessionId: s });
+        expect(
+          events.filter(({ event }) => DomainEvent.guards.SessionSeenChanged(event))
+        ).toHaveLength(1);
       })
     );
   });
@@ -161,7 +172,9 @@ describe("Unseen (ADR 0140)", () => {
         const since = idle.sessions.get(s)!.unseenSince!;
 
         expect((yield* snapshotSummary(["session.unseen"]))?.unseenSince).toBe(since);
-        expect(yield* snapshotSummary([])).not.toHaveProperty("unseenSince");
+        const old = yield* snapshotSummary([]);
+        expect(old?.session.id).toBe(s);
+        expect(old).not.toHaveProperty("unseenSince");
 
         yield* markSeen;
         yield* waitFor((m) => m.sessions.get(s)?.unseenSince === undefined);
@@ -184,36 +197,47 @@ describe("Unseen (ADR 0140)", () => {
         const from = Sequence.make((yield* storeModel).sequence);
         const engine = yield* Engine;
 
-        const host = (after: Sequence | null, capabilities: ReadonlyArray<Capability>) =>
-          tagsUntilRenamed(engine.subscribeHost(after, { capabilities }));
+        const host = (capabilities: ReadonlyArray<Capability>, ready?: Deferred.Deferred<void>) =>
+          tagsUntilRenamed(engine.subscribeHost(from, { capabilities }), ready);
 
-        const session = (after: Sequence | null, capabilities: ReadonlyArray<Capability>) =>
+        const session = (
+          capabilities: ReadonlyArray<Capability>,
+          ready?: Deferred.Deferred<void>
+        ) =>
           tagsUntilRenamed(
             engine.subscribeSession({
               sessionId: s,
-              afterSequence: after,
+              afterSequence: from,
               turnLimit: null,
               capabilities,
-            })
+            }),
+            ready
           );
 
-        const feeds = (after: Sequence | null) =>
+        const readiness = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ] as const;
+
+        const feeds = (ready?: typeof readiness) =>
           Effect.all(
             {
-              newHost: host(after, ["session.unseen"]),
-              newSession: session(after, ["session.unseen"]),
-              oldHost: host(after, []),
-              oldSession: session(after, []),
+              newHost: host(["session.unseen"], ready?.[0]),
+              newSession: session(["session.unseen"], ready?.[1]),
+              oldHost: host([], ready?.[2]),
+              oldSession: session([], ready?.[3]),
             },
             { concurrency: "unbounded" }
           );
 
-        const watching = yield* Effect.forkChild(feeds(from));
-        yield* Effect.sleep("50 millis");
+        const watching = yield* Effect.forkChild(feeds(readiness));
+        yield* Effect.forEach(readiness, Deferred.await);
         yield* markSeen;
         yield* rename;
 
-        return [yield* Fiber.join(watching), yield* feeds(from)] as const;
+        return [yield* Fiber.join(watching), yield* feeds()] as const;
       })
     );
 

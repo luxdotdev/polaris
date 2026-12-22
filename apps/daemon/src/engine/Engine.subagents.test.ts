@@ -69,7 +69,7 @@ const startWorking = (driver: FakeDriver, sessionId: SessionId) =>
         attachments: [],
       })
     );
-    yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "working");
+    yield* waitUntil(() => driver.latest(sessionId)?.turns.length === 1);
 
     return driver.latest(sessionId)!.turns[0]!.turnId;
   });
@@ -159,10 +159,10 @@ describe("Subagents", () => {
             subagentId: SUB,
             itemId: "sub-m1",
             field: "text",
-            text: "me",
+            text: "me\n",
           }),
           subItem(turnId),
-          HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: "ok" })
+          HarnessEvent.ItemDelta({ turnId, itemId: "m1", field: "text", text: "ok\n" })
         );
         const opened = yield* waitFor((m) => m.sessions.get(s)?.subagents.has(SUB) === true);
         expect(opened.sessions.get(s)!.subagents.get(SUB)).toMatchObject({ status: "working" });
@@ -172,7 +172,16 @@ describe("Subagents", () => {
           HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
         );
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
-        yield* Effect.sleep(Duration.millis(20));
+
+        const sawIdle = (items: ReadonlyArray<SessionStreamItem>) =>
+          items.some(
+            (item) =>
+              Predicate.isTagged(item, "Event") &&
+              DomainEvent.guards.SessionStateChanged(item.envelope.event) &&
+              item.envelope.event.state === "idle"
+          );
+
+        yield* waitUntil(() => sawIdle(withSubagents.items) && sawIdle(without.items));
         yield* withSubagents.stop;
         yield* without.stop;
 
@@ -241,8 +250,9 @@ describe("Subagents", () => {
             options: [],
           })
         );
-        const asked = yield* waitFor((m) => m.sessions.get(s)?.pending.size === 1);
-        const [request] = asked.sessions.get(s)!.pending.values();
+        const id = RequestId.make("req-sub");
+        const asked = yield* waitFor((m) => m.sessions.get(s)?.pending.has(id) === true);
+        const request = asked.sessions.get(s)?.pending.get(id);
         expect(request?.subagentId).toBe(SUB);
       })
     );
@@ -261,16 +271,31 @@ describe("Subagents", () => {
           HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
         );
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
-        // Still working after its Turn, and its items still arrive.
-        harness.emit(subItem(turnId));
-        const idle = yield* waitFor((m) => m.sessions.get(s)?.subagents.has(SUB) === true);
+        // The title is behind the late item in the same Harness queue.
+        harness.emit(
+          subItem(turnId),
+          HarnessEvent.TitleSuggested({ title: "Late item processed" })
+        );
+
+        const idle = yield* waitFor(
+          (m) => m.sessions.get(s)?.session.title === "Late item processed"
+        );
+
         expect(idle.sessions.get(s)!.subagents.get(SUB)?.status).toBe("working");
+        const store = yield* EventStore;
+        const stored = yield* store.readEvents({ after: 0, upTo: idle.sequence, sessionId: s });
+        expect(
+          stored.map(({ event }) => event).find(DomainEvent.guards.TurnItemCompleted)
+        ).toMatchObject({
+          turnId,
+          subagentId: SUB,
+          item: { id: "sub-m1", text: "measured" },
+        });
 
         harness.emit(HarnessEvent.Exited({ error: null }));
         const closed = yield* waitFor((m) => m.sessions.get(s)?.subagents.size === 0);
         expect(closed.sessions.get(s)!.session.state).toBe("dormant");
 
-        const store = yield* EventStore;
         const events = yield* store.readEvents({ after: 0, upTo: closed.sequence, sessionId: s });
         const ended = events.map((e) => e.event).find(DomainEvent.guards.SubagentEnded);
         expect(ended?.subagent).toMatchObject({ id: SUB, status: "interrupted" });
@@ -291,12 +316,15 @@ describe("Subagents", () => {
         yield* waitFor((m) => m.sessions.get(s)?.session.state === "idle");
         harness.emit(
           spawn(turnId),
-          HarnessEvent.SubagentEnded({ subagentId: SUB, status: "completed" })
+          HarnessEvent.SubagentEnded({ subagentId: SUB, status: "completed" }),
+          HarnessEvent.TitleSuggested({ title: "Stale events processed" })
         );
-        yield* Effect.sleep(Duration.millis(30));
-
         const store = yield* EventStore;
-        const model = yield* store.model;
+
+        const model = yield* waitFor(
+          (m) => m.sessions.get(s)?.session.title === "Stale events processed"
+        );
+
         const events = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId: s });
         expect(events.some((e) => e.event._tag.startsWith("Subagent"))).toBe(false);
       })
@@ -645,8 +673,13 @@ test.each([false, true])(
         yield* Deferred.succeed(release, undefined);
         yield* waitUntil(() => harness.turns.length === 2);
         expect(harness.turns[1]!.prompt).toBe("Hold");
-        yield* Effect.sleep(Duration.millis(20));
-        expect(harness.turns).toHaveLength(2);
+        const store = yield* EventStore;
+        const holding = (yield* store.model).sessions.get(sessionId)!;
+        expect(holding.turns.at(-1)).toMatchObject({
+          id: harness.turns[1]!.turnId,
+          status: "working",
+        });
+        expect(holding.turns.map(({ prompt }) => prompt)).not.toContain("Queued");
         harness.emit(
           HarnessEvent.TurnEnded({
             turnId: harness.turns[1]!.turnId,
@@ -683,11 +716,28 @@ test.each([false, true])(
         expect(harness.turns.map((t) => t.prompt)).toEqual(
           queued ? ["go", "Hold", "Queued"] : ["go", "Hold"]
         );
-        expect(new Set(harness.turns.map((t) => t.turnId)).size).toBe(harness.turns.length);
-      }).pipe(
-        Effect.timeout(Duration.seconds(5)),
-        Effect.ensuring(Deferred.succeed(release, undefined))
-      )
+        expect(harness.turns.map(({ turnId }) => turnId)).toEqual(
+          turns.filter(({ id }) => id !== autoId).map(({ id }) => id)
+        );
+
+        if (queued) {
+          const events = yield* store.readEvents({ after: 0, upTo: model.sequence, sessionId });
+
+          const holdEnded = events.find(
+            ({ event }) =>
+              DomainEvent.guards.TurnEnded(event) && event.turn.id === harness.turns[1]!.turnId
+          );
+
+          const queuedStarted = events.find(
+            ({ event }) =>
+              DomainEvent.guards.TurnStarted(event) && event.turn.id === harness.turns[2]!.turnId
+          );
+
+          if (holdEnded === undefined || queuedStarted === undefined)
+            throw new Error("Expected Hold to end and Queued to start in the event log");
+          expect(queuedStarted.sequence).toBeGreaterThan(holdEnded.sequence);
+        }
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
     );
   }
 );

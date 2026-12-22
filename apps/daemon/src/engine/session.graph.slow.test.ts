@@ -21,7 +21,7 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Clock, type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
+import { Clock, type Context, Deferred, Duration, Effect, Exit, Latch, Layer, Scope } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -49,25 +49,17 @@ import {
   type Step,
   stepModel,
 } from "./session.testing.ts";
-import {
-  cid,
-  engineLayer,
-  makeFakeDriver,
-  makeFakes,
-  tempDir,
-  waitFor,
-  waitUntil,
-} from "./testing.ts";
+import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
 
 const PARENT = SessionId.make("s-parent");
 
-/** Long enough that an answered interrupt always lands first, short enough to wait out. */
-const INTERRUPT_GRACE = Duration.millis(250);
+/** A distinct duration lets the fixture control only Stop's grace, not the Engine's other clocks. */
+const INTERRUPT_GRACE = Duration.millis(271);
 
 type Env = Engine | EventStore;
 
-/** Use the model's wall time without freezing the Engine's timers. */
-const replayClock = (live: Clock.Clock): Clock.Clock => {
+/** Keep timestamps at the model's wall time; only the Stop grace needs a controlled tick. */
+const replayClock = (live: Clock.Clock, grace: () => Latch.Latch): Clock.Clock => {
   const millis = Date.parse(AT);
   const nanos = BigInt(millis) * 1_000_000n;
 
@@ -78,7 +70,10 @@ const replayClock = (live: Clock.Clock): Clock.Clock => {
     currentTimeNanos: Effect.succeed(nanos),
     monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
     monotonicTimeNanos: live.monotonicTimeNanos,
-    sleep: (duration) => live.sleep(duration),
+    sleep: (duration) =>
+      Duration.toMillis(duration) === Duration.toMillis(INTERRUPT_GRACE)
+        ? Effect.suspend(() => grace().await)
+        : live.sleep(duration),
   };
 };
 
@@ -90,12 +85,23 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
     /** Whether the fake Harness runs on a server that closing its session doesn't stop. */
     let shared = false;
 
+    let grace = Latch.makeUnsafe(false);
+    let interrupted = Deferred.makeUnsafe<SessionId>();
+    const parentTurn = yield* Deferred.make<TurnId>();
+
     const driver = makeFakeDriver(options.harness, {
       liveCoAttach: options.liveCoAttach,
       switchModel: options.switchModel,
       follow: !options.liveCoAttach,
       sharedServer: () => shared,
-      onInterrupt: () => {
+      onTurn: ({ turnId }, session) => {
+        if (session.options.sessionId === PARENT)
+          Deferred.doneUnsafe(parentTurn, Effect.succeed(turnId));
+
+        return [];
+      },
+      onInterrupt: (session) => {
+        Deferred.doneUnsafe(interrupted, Effect.succeed(session.options.sessionId));
         const turnId = confirms;
         confirms = null;
 
@@ -107,7 +113,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
     let beforeNextCommit: Effect.Effect<void, ServiceError> | null = null;
 
-    const clock = replayClock(yield* Clock.Clock);
+    const clock = replayClock(yield* Clock.Clock, () => grace);
 
     const layer = engineLayer({
       filename: join(tempDir(), "state.sqlite"),
@@ -128,8 +134,11 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
     }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(clock)));
 
     let scope = yield* Scope.make();
+    yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
     let services: Context.Context<Env> = yield* Layer.buildWithScope(layer, scope);
-    const inEngine = <A, E>(effect: Effect.Effect<A, E, Env>) => Effect.provide(effect, services);
+
+    const inEngine = <A, E>(effect: Effect.Effect<A, E, Env>) =>
+      effect.pipe(Effect.provideService(Clock.Clock, clock), Effect.provide(services));
 
     const dispatch = (command: Command) =>
       inEngine(
@@ -155,14 +164,14 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
     /** Wait for the Engine to show `expected` (its reactors run after the ack). */
     const settle = (expected: Observed, done: ReadonlyArray<Step>) =>
       Effect.gen(function* () {
-        const deadline = Date.now() + 3000;
+        const deadline = performance.now() + 10_000;
 
         while (true) {
           const actual = yield* observed();
 
           if (Bun.deepEquals(actual, expected)) return;
 
-          if (Date.now() > deadline) {
+          if (performance.now() > deadline) {
             return yield* Effect.die(
               new Error(
                 `after ${done.map((s) => s.type).join(" → ")}: the Engine shows ${JSON.stringify(actual)}, the machine ${JSON.stringify(expected)}`
@@ -247,7 +256,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
         worker &&
         (worker.pinned === null || (worker.owner !== null && worker.owner !== worker.pinned))
       )
-        yield* waitUntil(() => driver.latest(SESSION)!.interrupts === 1);
+        expect(yield* Deferred.await(interrupted)).toBe(SESSION);
     });
 
     const drive = (snapshot: ModelSnapshot, step: Step) =>
@@ -259,26 +268,13 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
             return yield* start(SESSION);
           case "fork": {
             yield* start(PARENT);
-            yield* Effect.gen(function* () {
-              while (!harnessLive(PARENT)) yield* Effect.sleep(2);
-            });
-
-            const parent = yield* inEngine(Effect.flatMap(EventStore, (store) => store.model)).pipe(
-              Effect.map((model) => model.sessions.get(PARENT)!)
-            );
-
-            const turnId = workingTurn(parent)!.id;
+            const turnId = yield* Deferred.await(parentTurn);
             driver
               .latest(PARENT)!
               .emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
-            yield* Effect.gen(function* () {
-              while (true) {
-                const model = yield* inEngine(Effect.flatMap(EventStore, (store) => store.model));
-
-                if (model.sessions.get(PARENT)?.session.state === "idle") return;
-                yield* Effect.sleep(2);
-              }
-            });
+            yield* inEngine(
+              waitFor((model) => model.sessions.get(PARENT)?.session.state === "idle")
+            );
 
             return yield* dispatch(
               Command.cases.ForkSession.make({
@@ -303,26 +299,38 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
           case "interrupt": {
             const turn = yield* Effect.map(record(), (r) => r && workingTurn(r));
 
-            // The fake Harness answers an interrupt by ending the Turn, well inside the grace.
+            // The grace stays parked while the fake Harness answers.
+            grace = Latch.makeUnsafe(false);
+            interrupted = Deferred.makeUnsafe<SessionId>();
             confirms = snapshot.live && turn !== undefined ? turn.id : null;
 
             return yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
           }
 
           // The fake Harness says nothing: the Engine ends the Turn when the grace runs out.
-          case "interruptUnconfirmed":
+          case "interruptUnconfirmed": {
             shared = false;
+            grace = Latch.makeUnsafe(false);
+            interrupted = Deferred.makeUnsafe<SessionId>();
+            const ack = yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            expect(yield* Deferred.await(interrupted)).toBe(SESSION);
+            yield* grace.open;
 
-            return yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            return ack;
+          }
 
           // On a shared server the Turn keeps working once the grace runs out, until forced.
           case "interruptForced": {
             shared = true;
+            grace = Latch.makeUnsafe(false);
+            interrupted = Deferred.makeUnsafe<SessionId>();
             yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            expect(yield* Deferred.await(interrupted)).toBe(SESSION);
+            yield* grace.open;
             yield* inEngine(
               waitFor(
                 (m) => m.sessions.get(SESSION)?.turns.at(-1)?.interruptUnconfirmedAt != null,
-                5000,
+                10_000,
                 "the Stop runs out"
               )
             );
@@ -448,20 +456,28 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
               })
             );
           case "stopAtLimit": {
-            const live = driver.latest(SESSION)!;
-            const before = live.interrupts;
+            grace = Latch.makeUnsafe(false);
+            interrupted = Deferred.makeUnsafe<SessionId>();
             yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
-            yield* waitUntil(() => live.interrupts > before);
+            expect(yield* Deferred.await(interrupted)).toBe(SESSION);
 
-            return emit(
+            const cursor = "quota-report-handled";
+            emit(
               snapshot,
               HarnessEvent.TurnEnded({
                 turnId: yield* working(),
                 status: "failed",
                 error: "usage limit",
                 limit: resetHintOf(options),
-              })
+              }),
+              HarnessEvent.CursorAssigned({ cursor })
             );
+            yield* inEngine(
+              waitFor((model) => model.sessions.get(SESSION)?.session.harnessCursor === cursor)
+            );
+            yield* grace.open;
+
+            return;
           }
 
           case "limitTurn":
@@ -532,14 +548,16 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
     if (late.next !== snapshot) {
       expect(observeModel(late.next)).toEqual(observeModel(snapshot));
       yield* drive(snapshot, { type: "lateApproval" });
-      yield* Effect.sleep(5);
-      yield* settle(observeModel(late.next), [...done, { type: "lateApproval" }]);
+      const cursor = "late-approval-handled";
+      emit(snapshot, HarnessEvent.CursorAssigned({ cursor }));
+      yield* inEngine(
+        waitFor((model) => model.sessions.get(SESSION)?.session.harnessCursor === cursor)
+      );
+      expect(yield* observed()).toEqual(observeModel(late.next));
     }
 
-    yield* Scope.close(scope, Exit.void);
-
     return refused;
-  });
+  }).pipe(Effect.scoped, Effect.timeout("30 seconds"));
 
 test("a usage hold keeps its reset across restart and Continue clears it", async () => {
   await Effect.runPromise(
@@ -550,7 +568,7 @@ test("a usage hold keeps its reset across restart and Continue clears it", async
       { type: "continue" },
     ])
   );
-});
+}, 40_000);
 
 test.each(REJECTED_RESET_HINTS)(
   "the Engine drops a %s reset hint without dropping the hold",
@@ -563,7 +581,8 @@ test.each(REJECTED_RESET_HINTS)(
         { type: "continue" },
       ])
     );
-  }
+  },
+  40_000
 );
 
 test("a persisted Stop wins a racing quota report", async () => {
@@ -573,7 +592,7 @@ test("a persisted Stop wins a racing quota report", async () => {
       { type: "stopAtLimit" },
     ])
   );
-});
+}, 40_000);
 
 test("a native background report starts a fresh Turn from Limited", async () => {
   await Effect.runPromise(
@@ -584,7 +603,7 @@ test("a native background report starts a fresh Turn from Limited", async () => 
       { type: "complete" },
     ])
   );
-});
+}, 40_000);
 
 const quotaOwner = AttemptId.make("quota-owner");
 
@@ -624,7 +643,7 @@ for (const [label, worker] of [
         ]
       )
     );
-  });
+  }, 40_000);
 }
 
 const suites: ReadonlyArray<ModelOptions> = [
@@ -647,14 +666,11 @@ for (const options of suites) {
     }, 120_000);
 
     test(`${paths.transitions.length} transition paths, one per state-changing transition`, async () => {
-      const queue = [...paths.transitions];
       // A few Engines at a time: each is its own SQLite file and fake Harness.
-      await Promise.all(
-        Array.from({ length: 4 }, async () => {
-          while (queue.length > 0) {
-            const steps = queue.shift()!;
-            await Effect.runPromise(replay(options, steps));
-          }
+      await Effect.runPromise(
+        Effect.forEach(paths.transitions, (steps) => replay(options, steps), {
+          concurrency: 4,
+          discard: true,
         })
       );
     }, 300_000);
@@ -673,4 +689,4 @@ test("inspector approval preserves terminal control through Allow and return", a
       { type: "returnTerminal" },
     ])
   );
-}, 30000);
+}, 40_000);

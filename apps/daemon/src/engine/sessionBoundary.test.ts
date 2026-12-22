@@ -6,12 +6,31 @@ import {
   Constellation,
   ConstellationId,
   DomainEvent,
+  type SessionId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Latch, Predicate, Stream, Struct, SubscriptionRef } from "effect";
+import {
+  Clock,
+  Duration,
+  Effect,
+  Fiber,
+  Latch,
+  Predicate,
+  Stream,
+  Struct,
+  SubscriptionRef,
+} from "effect";
 import { CID } from "./constellation.testing.ts";
-import { setup, wait, world } from "../constellation/delivery/testing.ts";
+import { setup, world } from "../constellation/delivery/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { registerStartupGraphs, withSessionBoundary, withSessionInput } from "./sessionBoundary.ts";
+
+const startupHangGuard = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(
+    effect,
+    Clock.Clock.defaultValue()
+      .sleep(Duration.seconds(10))
+      .pipe(Effect.andThen(Effect.die(new Error("Session startup observation did not settle"))))
+  );
 
 test("ordinary input commits without mounting a startup wait subscription", async () => {
   await world().run(
@@ -85,13 +104,37 @@ test("a startup ending between the optimistic check and subscription cannot stra
 });
 
 test("unassigned input rechecks a new startup after acquiring the Session boundary", async () => {
-  await world().run(
+  let watched: SessionId | undefined;
+  const checkedOrdinary = Latch.makeUnsafe(false);
+  const subscribed = Latch.makeUnsafe(false);
+  await world(":memory:", {
+    wrapStore: (store) => ({
+      ...store,
+      hasQueuedInputNow: (sessionId) => {
+        const queued = store.hasQueuedInputNow?.(sessionId) ?? false;
+
+        if (sessionId === watched && !queued) checkedOrdinary.openUnsafe();
+
+        return queued;
+      },
+      subscribe: (options) =>
+        store
+          .subscribe(options)
+          .pipe(
+            Effect.tap(() =>
+              options?.includeConstellation && options.sessionId === watched
+                ? subscribed.open
+                : Effect.void
+            )
+          ),
+    }),
+  }).run(
     Effect.gen(function* () {
       yield* setup();
       const store = yield* EventStore;
       const graph = (yield* store.model).constellations.get(CID)!.graph;
       const sid = graph.leadSessionId;
-      const before = yield* store.subscriberCount;
+      watched = sid;
       const held = Latch.makeUnsafe(false);
       const release = Latch.makeUnsafe(false);
 
@@ -113,8 +156,7 @@ test("unassigned input rechecks a new startup after acquiring the Session bounda
         })
       ).pipe(Effect.forkChild);
 
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
+      yield* checkedOrdinary.await;
       yield* store.commit({
         commandId: null,
         decide: () =>
@@ -133,7 +175,7 @@ test("unassigned input rechecks a new startup after acquiring the Session bounda
       });
       release.openUnsafe();
       yield* Fiber.join(holder);
-      yield* wait(() => Effect.map(store.subscriberCount, (count) => count > before));
+      yield* subscribed.await;
       expect(delivered).toBe(false);
       yield* store.commit({
         commandId: null,
@@ -148,7 +190,7 @@ test("unassigned input rechecks a new startup after acquiring the Session bounda
       });
       yield* Fiber.join(input);
       expect(delivered).toBe(true);
-    })
+    }).pipe(startupHangGuard)
   );
 });
 
@@ -179,11 +221,13 @@ for (const terminal of ["blocked", "lost"] as const)
         const changes = yield* SubscriptionRef.make(0);
 
         const checked = Latch.makeUnsafe(false);
+        let reads = 0;
         registerStartupGraphs(
           store,
           () =>
             Effect.sync(() => {
-              checked.openUnsafe();
+              // The second lookup is inside the subscription, after the mirror version was read.
+              if (++reads === 2) checked.openUnsafe();
 
               return [remote];
             }),
@@ -200,7 +244,6 @@ for (const terminal of ["blocked", "lost"] as const)
         ).pipe(Effect.forkChild);
 
         yield* checked.await;
-        yield* Effect.yieldNow;
         expect(delivered).toBe(false);
         const before = (yield* store.model).sequence;
         remote = Constellation.make(
@@ -213,24 +256,41 @@ for (const terminal of ["blocked", "lost"] as const)
         expect(delivered).toBe(true);
         expect((yield* store.model).sequence).toBe(before);
         expect(yield* store.hasCommandReceipt(CommandId.make(`${attempt.id}:start`))).toBe(false);
-      })
+      }).pipe(startupHangGuard)
     );
   });
 
 test("startup waiters wake only for their Session; graph wakes do not leak into Client Session feeds", async () => {
-  await world().run(
+  let watched: SessionId | undefined;
+  const offered: string[] = [];
+  await world(":memory:", {
+    wrapStore: (store) => ({
+      ...store,
+      subscribe: (options) =>
+        options?.includeConstellation && options.sessionId === watched
+          ? store.subscribe({
+              ...options,
+              filter: (item) => {
+                if (Predicate.isTagged(item, "Event")) offered.push(item.envelope.event._tag);
+
+                return options.filter?.(item) ?? true;
+              },
+            })
+          : store.subscribe(options),
+    }),
+  }).run(
     Effect.scoped(
       Effect.gen(function* () {
         yield* setup();
         const store = yield* EventStore;
         const graph = (yield* store.model).constellations.get(CID)!.graph;
         const sid = graph.attempts[0]!.sessionId;
+        watched = sid;
         const checked = Latch.makeUnsafe(false);
         let reads = 0;
         registerStartupGraphs(store, () =>
           Effect.sync(() => {
-            reads++;
-            checked.openUnsafe();
+            if (++reads === 2) checked.openUnsafe();
 
             return [];
           })
@@ -253,8 +313,7 @@ test("startup waiters wake only for their Session; graph wakes do not leak into 
         );
 
         yield* checked.await;
-        yield* Effect.yieldNow;
-        const before = reads;
+        const before = offered.length;
         yield* store.commit({
           commandId: null,
           decide: () =>
@@ -265,9 +324,7 @@ test("startup waiters wake only for their Session; graph wakes do not leak into 
               }),
             ]),
         });
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(reads).toBe(before);
+        expect(offered.slice(before)).toEqual([]);
         yield* store.commit({
           commandId: null,
           decide: () =>
@@ -280,7 +337,7 @@ test("startup waiters wake only for their Session; graph wakes do not leak into 
             ]),
         });
         expect(yield* Fiber.join(input)).toBe("delivered");
-        expect(seen).toEqual([]);
+        expect(offered.slice(before)).toEqual(["ConstellationStateChanged"]);
         yield* store.commit({
           commandId: null,
           decide: () =>
@@ -291,6 +348,6 @@ test("startup waiters wake only for their Session; graph wakes do not leak into 
         yield* Fiber.join(listener);
         expect(seen).toEqual(["SessionRenamed"]);
       })
-    )
+    ).pipe(startupHangGuard)
   );
 });

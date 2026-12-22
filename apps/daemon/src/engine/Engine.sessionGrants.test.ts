@@ -10,7 +10,6 @@ import { join } from "node:path";
 import {
   Actor,
   ApprovalDecision,
-  AgentSession,
   Attachment,
   AttachmentId,
   DomainEvent,
@@ -25,7 +24,7 @@ import {
   Starter,
   TurnId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Result, Schema, Struct, Predicate } from "effect";
+import { Effect, Fiber, Result, Predicate } from "effect";
 import { EventStore } from "../store/EventStore.ts";
 import { privacyRecords } from "../sharedMemory/crossSession.testing.ts";
 import { Engine } from "./Engine.ts";
@@ -196,7 +195,7 @@ test("a Share published while session_control waits for approval blocks the comm
 
       yield* waitFor(
         (model) => model.sessions.get(root)?.pending.size === 1,
-        2000,
+        undefined,
         "the control Grant"
       );
       expect(yield* publish(ShareTarget.cases.Session.make({ sessionId: root }))).toBe(true);
@@ -219,9 +218,11 @@ test("a Share published while session_control waits for approval blocks the comm
         deviceLabel: "Owner",
         command: Command.cases.Interrupt.make({ sessionId: target }),
       });
-      expect(
-        (yield* store.model).sessions.get(target)?.turns[0]?.interruptRequestedAt
-      ).not.toBeNull();
+
+      const interruptedAt = (yield* store.model).sessions.get(target)?.turns[0]
+        ?.interruptRequestedAt;
+
+      expect(Predicate.isString(interruptedAt)).toBe(true);
     })
   ));
 
@@ -390,7 +391,7 @@ const promptControlCase = (
       const fixture = yield* setup;
       const recipient = SessionId.make("control-recipient");
       yield* fixture.start(recipient);
-      yield* waitUntil(() => driver.latest(recipient) !== undefined, 2000);
+      yield* waitUntil(() => driver.latest(recipient)?.turns.length === 1);
       const command = yield* prepareControl(kind, recipient);
 
       return yield* program({ ...fixture, command, harness: driver.latest(recipient)! });
@@ -441,7 +442,7 @@ test.each(orderedControls)("%s orders recipient admission with publication: %s",
       if (Predicate.isTagged(command, "EditQueuedTurn")) {
         expect((yield* store.model).sessions.get(recipient)?.queue?.[0]?.prompt).toBe(replacement);
       } else {
-        yield* waitUntil(() => harness.steers.length > 0, 2000);
+        yield* waitUntil(() => harness.steers.length > 0);
         expect(harness.steers).toEqual([command.text]);
         expect(harness.steerAttachments).toEqual([kind === "Steer" ? [] : [attachment]]);
       }
@@ -450,7 +451,7 @@ test.each(orderedControls)("%s orders recipient admission with publication: %s",
 );
 
 test.each([...controlKinds])("ordinary local %s preserves Share eligibility", (kind) =>
-  promptControlCase(kind, ({ engine, store, command, allow }) =>
+  promptControlCase(kind, ({ engine, store, command, allow, harness }) =>
     Effect.gen(function* () {
       const { publish } = privacyRecords(store);
       const target = ShareTarget.cases.Session.make({ sessionId: command.sessionId });
@@ -466,6 +467,17 @@ test.each([...controlKinds])("ordinary local %s preserves Share eligibility", (k
 
       yield* allow(root, false);
       yield* Fiber.join(pending);
+
+      if (Predicate.isTagged(command, "EditQueuedTurn")) {
+        expect((yield* store.model).sessions.get(command.sessionId)?.queue?.[0]?.prompt).toBe(
+          replacement
+        );
+      } else {
+        yield* waitUntil(() => harness.steers.length > 0);
+        expect(harness.steers).toEqual([command.text]);
+        expect(harness.steerAttachments).toEqual([kind === "Steer" ? [] : [attachment]]);
+      }
+
       expect(yield* publish(target)).toBe(true);
     })
   )
@@ -489,7 +501,9 @@ test("same-session queue edits keep their Grant and an unchanged cross-session e
 
       yield* allow(root, true);
       yield* Fiber.join(own);
-      expect((yield* store.model).sessions.get(root)?.queue?.[0]?.prompt).toBe(replacement);
+      const updated = (yield* store.model).sessions.get(root);
+      expect(updated?.queue?.[0]?.prompt).toBe(replacement);
+      expect(updated?.session.grant).toContain("turn");
 
       const target = ShareTarget.cases.Session.make({ sessionId: command.sessionId });
       expect(yield* publish(target)).toBe(true);
@@ -592,7 +606,10 @@ test("concurrent starts serialize against the remaining slot", () =>
       );
 
       expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
-      expect(outcomes.filter(Result.isFailure)).toHaveLength(1);
+      const [refused] = outcomes.filter(Result.isFailure);
+      expect(
+        refused !== undefined && "reason" in refused.failure && refused.failure.reason
+      ).toContain("start budget");
       expect((yield* store.model).sessions.size).toBe(6);
     })
   ));
@@ -717,7 +734,8 @@ test("session and Workspace Grants, Starter, inherited privacy and both limits s
   );
   await Effect.runPromise(
     Effect.gen(function* () {
-      const model = yield* (yield* EventStore).model;
+      const store = yield* EventStore;
+      const model = yield* store.model;
       expect(model.sessions.get(root)?.session.grant).toContain("start");
       expect([...model.workspaces.values()][0]?.sessionGrant).toContain("settings");
       expect(model.sessionStartLimit).toBe(8);
@@ -725,6 +743,8 @@ test("session and Workspace Grants, Starter, inherited privacy and both limits s
       expect(model.sessions.get(SessionId.make("persisted-child"))?.session.starter).toEqual(
         Starter.cases.AgentSession.make({ sessionId: root })
       );
+      expect(store.memoryPrivacy.exposed(root)).toBe(true);
+      expect(store.memoryPrivacy.exposed(SessionId.make("persisted-child"))).toBe(true);
     }).pipe(Effect.provide(EventStore.layerSqlite(filename)))
   );
 });
@@ -808,26 +828,20 @@ test("a sessions tool cancellation withdraws its Grant Approval", () =>
     })
   ));
 
-test("old SessionCreated events decode with the user Starter and read/comment Grant", () =>
-  run(
-    Effect.gen(function* () {
-      const { store } = yield* setup;
-      const session = (yield* store.model).sessions.get(root)!.session;
-      const event = DomainEvent.cases.SessionCreated.make({ session });
+test("old SessionCreated events decode with the user Starter and read/comment Grant", () => {
+  const decoded = EventJson.decode(`{
+    "_tag": "SessionCreated",
+    "session": {
+      "id": "legacy-session", "workspaceId": "legacy-workspace", "harness": "codex",
+      "title": "Old session", "cwd": "/repo", "worktreeId": null, "state": "idle",
+      "permissionMode": "supervised", "model": null, "parentSessionId": null,
+      "forkedFromTurnId": null, "harnessCursor": null, "turnCount": 0, "lastError": null,
+      "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z"
+    }
+  }`);
 
-      const wire = JSON.stringify({
-        ...Struct.omit(event, ["starter"]),
-        session: Struct.omit(Schema.encodeSync(AgentSession)(session), [
-          "starter",
-          "grant",
-          "startLimit",
-        ]),
-      });
-
-      const decoded = EventJson.decode(wire);
-
-      if (!Predicate.isTagged(decoded, "SessionCreated")) throw new Error("wrong event");
-      expect(decoded.starter).toEqual(Starter.cases.User.make({}));
-      expect(decoded.session.grant).toEqual(["read", "comment"]);
-    })
-  ));
+  if (!Predicate.isTagged(decoded, "SessionCreated")) throw new Error("wrong event");
+  expect(decoded.starter).toEqual(Starter.cases.User.make({}));
+  expect(decoded.session.starter).toEqual(Starter.cases.User.make({}));
+  expect(decoded.session.grant).toEqual(["read", "comment"]);
+});

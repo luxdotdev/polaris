@@ -175,18 +175,22 @@ describe("a session asks for computer use while it's off", () => {
 
         const cleared = yield* waitFor(
           (m) => m.sessions.get(S)?.pending.size === 0,
-          2000,
+          undefined,
           "the request clears"
         );
 
         yield* endTurn(S, fake);
         const first = fake.latest(S)!;
-        yield* waitUntil(() => first.closed, 2000, "the Harness stops after the Turn");
+        yield* waitUntil(() => first.closed, undefined, "the Harness stops after the Turn");
 
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: S, prompt: "Carry on", attachments: [] })
         );
-        yield* waitUntil(() => servers.length === 2, 2000, "the next Turn reopens the Harness");
+        yield* waitUntil(
+          () => fake.latest(S) !== first && fake.latest(S)?.turns[0]?.prompt === "Carry on",
+          undefined,
+          "the reopened Harness receives the next Turn"
+        );
 
         return {
           request,
@@ -243,7 +247,7 @@ describe("a session asks for computer use while it's off", () => {
         );
         yield* waitUntil(
           () => requests.commands.includes(commandTask.id),
-          500,
+          undefined,
           "user Stop reaches the child's original Harness"
         );
         harness.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [] }));
@@ -309,7 +313,7 @@ describe("a session asks for computer use while it's off", () => {
       layer,
       Effect.gen(function* () {
         yield* startWorking(S, fake);
-        yield* agentAsks(S, servers[0]);
+        const { call, request } = yield* agentAsks(S, servers[0]);
         const engine = yield* Engine;
 
         const pendingSeen = (capabilities: ReadonlyArray<"computer-use">) =>
@@ -325,7 +329,17 @@ describe("a session asks for computer use while it's off", () => {
               })
             );
 
-        return [yield* pendingSeen([]), yield* pendingSeen(["computer-use"])] as const;
+        const counts = [yield* pendingSeen([]), yield* pendingSeen(["computer-use"])] as const;
+        yield* dispatch(
+          Command.cases.RespondToApproval.make({
+            sessionId: S,
+            requestId: request.id,
+            decision: ApprovalDecision.cases.Deny.make({ reason: null }),
+          })
+        );
+        yield* Fiber.join(call);
+
+        return counts;
       })
     );
 
