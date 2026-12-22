@@ -281,7 +281,13 @@ describe("Space on a Task row previews its worker", () => {
     await tab.press(" ", field);
     expect(tab.shown()).toBeNull();
 
+    // B2 is selected, so only the pointer being away keeps Space from it.
+    await tab.press(" ", document.body);
+    await tab.press(" ", document.body);
+    expect([leadUi(key).selected, tab.shown()]).toEqual(["task:B2", null]);
+
     tab.leave();
+    act(() => tab.rail.blur());
     await tab.press(" ", document.body);
     expect(tab.shown()).toBeNull();
   });
