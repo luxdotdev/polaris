@@ -136,9 +136,6 @@
     "apps/daemon/src/engine/Engine.subagents.test.ts": {
       "polaris/no-fixed-sleep": 4
     },
-    "apps/daemon/src/engine/session.setup.model.slow.test.ts": {
-      "polaris/seed-fast-check": 1
-    },
     "apps/daemon/src/engine/shellRun.ts": {
       "polaris/child-env": 1,
       "polaris/named-async-callback": 6
@@ -517,9 +514,6 @@
     "apps/daemon/src/languages/trust/repository.ts": {
       "polaris/named-async-callback": 6
     },
-    "apps/daemon/src/lines.test.ts": {
-      "polaris/seed-fast-check": 1
-    },
     "apps/daemon/src/linkedDevices/link.ts": {
       "polaris/named-async-callback": 8
     },
@@ -755,9 +749,6 @@
     },
     "apps/daemon/src/traces/receiverHandler.ts": {
       "polaris/named-async-callback": 7
-    },
-    "apps/daemon/src/traces/redaction.property.slow.test.ts": {
-      "polaris/seed-fast-check": 1
     },
     "apps/daemon/src/traces/settings.ts": {
       "polaris/named-async-callback": 1
@@ -1267,9 +1258,6 @@
     "apps/desktop/src/renderer/features/simulator/ui/LiveSimulator.tsx": {
       "react/refs": 1,
       "react/set-state-in-effect": 1
-    },
-    "apps/desktop/src/renderer/features/terminal/completion/controller.property.slow.test.ts": {
-      "polaris/seed-fast-check": 2
     },
     "apps/desktop/src/renderer/features/terminal/runtime.test.ts": {
       "polaris/no-fixed-sleep": 1
