@@ -50,6 +50,8 @@ export interface SnapshotCacheOptions {
   readonly encodeHost?: (host: CachedHost) => string;
   readonly files?: CacheFiles;
   readonly onError?: (cause: unknown) => void;
+  /** Runs `run` after `ms` and returns its cancel; a seam so tests pass a quit's deadlines by hand. */
+  readonly setTimer?: (run: () => void, ms: number) => () => void;
 }
 
 export interface SnapshotCache {
@@ -93,12 +95,10 @@ const readEntries = (path: string): ReadonlyArray<Entry> => {
   });
 };
 
-/** Waits for `promise`, at most `ms`. */
-const within = async (promise: Promise<void>, ms: number) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+const realTimer = (run: () => void, ms: number) => {
+  const timer = setTimeout(run, ms);
 
-  await Promise.race([promise, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
-  clearTimeout(timer);
+  return () => clearTimeout(timer);
 };
 
 export const openSnapshotCache = (
@@ -107,6 +107,7 @@ export const openSnapshotCache = (
 ): SnapshotCache => {
   const encodeHost = options.encodeHost ?? defaultEncodeHost;
   const files = options.files ?? nodeFiles;
+  const setTimer = options.setTimer ?? realTimer;
 
   const onError =
     options.onError ??
@@ -146,6 +147,15 @@ export const openSnapshotCache = (
     } finally {
       writing = null;
     }
+  };
+
+  /** Waits for `promise`, at most `ms`. */
+  const within = async (promise: Promise<void>, ms: number) => {
+    const late = Promise.withResolvers<void>();
+    const cancel = setTimer(late.resolve, ms);
+
+    await Promise.race([promise, late.promise]);
+    cancel();
   };
 
   const flush = () => writing ?? Promise.resolve();
