@@ -1,4 +1,4 @@
-const TEST_FILES = /\.(test|testing)\.[cm]?[jt]sx?$|(^|\/)testing(\.[cm]?[jt]sx?$|\/)/;
+const TEST_FILES = /\.(test|testing|tear)\.[cm]?[jt]sx?$|(^|\/)testing(\.[cm]?[jt]sx?$|\/)/;
 
 export const isTestFile = (path) => TEST_FILES.test(path.replaceAll("\\", "/"));
 

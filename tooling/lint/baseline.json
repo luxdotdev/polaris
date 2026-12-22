@@ -1547,8 +1547,7 @@
       "polaris/no-stopwatch-assertion": 1
     },
     "packages/lint-config/plugins/polaris/fixedSleep.mjs": {
-      "anti-slop/no-runtime-typeof": 3,
-      "anti-slop/require-readable-spacing": 1
+      "anti-slop/no-runtime-typeof": 3
     },
     "packages/protocol/src/dataContracts.test.ts": {
       "polaris/no-stopwatch-assertion": 1

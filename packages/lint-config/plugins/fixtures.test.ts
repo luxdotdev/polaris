@@ -154,6 +154,7 @@ describe("custom oxlint plugins", () => {
         "b.slow.test.ts",
         "c.test.tsx",
         "d.testing.ts",
+        "e.tear.ts",
         "testing.ts",
         "testing/fake.ts",
         "src/daemon.ts",
@@ -174,6 +175,7 @@ describe("custom oxlint plugins", () => {
         "b.slow.test.ts",
         "c.test.tsx",
         "d.testing.ts",
+        "e.tear.ts",
         "testing.ts",
         "testing/fake.ts",
       ]);

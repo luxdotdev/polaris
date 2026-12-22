@@ -11,8 +11,6 @@ import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
 import { createNavigation, type Navigation } from "./navigation.ts";
 import { startsNewSession, Stage, stageOf } from "./stage.ts";
 
-globalThis.requestAnimationFrame ??= () => 0;
-
 const HOME = WorkspaceId.make("local0");
 
 type Act =
@@ -33,7 +31,18 @@ interface App {
   readonly asks: Ask[];
   /** An answer filled a page the user was still on, so the home may be chosen. */
   homeAllowed: boolean;
+  readonly restoreFrame: () => void;
 }
+
+/** Frames never run here; switch timing asks for them. */
+const stubFrame = () => {
+  const original = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 0;
+
+  return () => {
+    globalThis.requestAnimationFrame = original;
+  };
+};
 
 interface Snap {
   readonly pending: number;
@@ -114,6 +123,7 @@ const navHost = host<App, Act, null, Snap>({
       nav: createNavigation({ app, storage: null, ensureWorkspace }),
       asks,
       homeAllowed: false,
+      restoreFrame: stubFrame(),
     };
   },
   async act(m, a) {
@@ -145,6 +155,7 @@ const navHost = host<App, Act, null, Snap>({
     for (const ask of m.asks.splice(0)) ask.answer(null);
     await drain();
     m.nav.dispose();
+    m.restoreFrame();
   },
 });
 
