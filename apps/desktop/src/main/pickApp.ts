@@ -23,9 +23,12 @@ const decodeInfo = Schema.decodeUnknownOption(Schema.fromJsonString(BundleInfo))
 const folderName = (bundlePath: string) =>
   (bundlePath.split("/").findLast((part) => part.length > 0) ?? bundlePath).replace(/\.app$/, "");
 
+/** The `plutil` arguments that print a plist as JSON. */
+export const plutilArgs = (plist: string) => ["-convert", "json", "-o", "-", plist];
+
 /** A plist as JSON, or null when `plutil` can't read it. */
 const plutilJson = (plist: string): Promise<string | null> =>
-  run("plutil", ["-convert", "json", "-o", "-", plist]).then(
+  run("plutil", plutilArgs(plist)).then(
     ({ stdout }) => stdout,
     () => null
   );

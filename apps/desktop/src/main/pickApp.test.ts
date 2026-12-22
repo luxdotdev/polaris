@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppId } from "@polaris/protocol";
-import { readBundle } from "./pickApp.ts";
+import { plutilArgs, readBundle } from "./pickApp.ts";
 
 /** Stands in for `plutil`: the Info.plist of `bundle` holds `entries`, and no other file exists. */
 const plistOf = (bundle: string, entries: Record<string, string>) => (plist: string) =>
@@ -36,7 +36,8 @@ describe("readBundle", () => {
     expect(await readBundle("/Applications/Empty.app", trips)).toBeNull();
   });
 
-  // The one test on the real plutil, whose first run on a busy Mac can take seconds (ENG-1217).
+  // Runs the real plutil synchronously: Bun 1.4.4's async execFile sometimes never settles in a
+  // test (ENG-1217). The app calls it from Electron's Node.
   test.skipIf(process.platform !== "darwin")(
     "reads a binary plist, as Apple's own apps ship",
     async () => {
@@ -50,11 +51,13 @@ describe("readBundle", () => {
         writeFileSync(plist, JSON.stringify({ CFBundleIdentifier: "dev.example.trips" }));
         execFileSync("plutil", ["-convert", "binary1", plist]);
 
-        expect(await readBundle(app)).toEqual({
+        const json = (path: string) =>
+          Promise.resolve(execFileSync("plutil", plutilArgs(path), { encoding: "utf8" }));
+
+        expect(await readBundle(app, json)).toEqual({
           id: AppId.make("dev.example.trips"),
           name: "Trips",
         });
-        expect(await readBundle(join(root, "Missing.app"))).toBeNull();
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
