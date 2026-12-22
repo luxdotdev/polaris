@@ -130,11 +130,11 @@ describe("rasterView refuses what Chromium would decode larger than the header s
   });
 
   test("no request or policy can raise the byte cap past 10 MiB", () => {
-    const padded = bytes(
-      [...png(16, 16)],
-      Array.from({ length: MAX }, () => 0)
-    );
+    const image = png(16, 16);
+    const padded = new Uint8Array(MAX + 1);
 
+    padded.set(image);
+    expect(rasterView(padded.subarray(0, MAX), 2 * MAX).mimeType).toBe("image/png");
     expect(() => rasterView(padded, 2 * MAX)).toThrow("too-large");
   });
 
