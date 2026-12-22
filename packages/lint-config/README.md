@@ -17,7 +17,7 @@ All at `error`. Type-aware rules run through `oxlint-tsgolint`, which uses the T
 - **`max-lines`**: 750 per file, blank lines skipped, comments counted.
 - **`sonarjs/cognitive-complexity`**: 15 per function.
 - **`polaris/no-long-comment`**: at most two lines of prose per comment.
-- **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `testing.ts`, `testing/`), no fixed sleep over 50 ms. See below.
+- **`polaris/no-fixed-sleep`** (`plugins/polaris/fixedSleep.mjs`): in test files and test helpers (`*.test.*`, `*.testing.*`, `*.tear.ts`, `testing.ts`, `testing/`), no fixed sleep over 50 ms. See below.
 - **`polaris/await-expect-promise`**: an `expect(…).rejects` / `.resolves` statement must be awaited. bun types the matcher as `void`, so write `await Promise.resolve(expect(p).rejects.toThrow(…))`; unawaited, the assertions after it run before the promise settles.
 - **`polaris/effect-cleanup-return`**: a `useEffect` / `useLayoutEffect` / `useInsertionEffect` callback is never `async` and has a block body, unless its expression body is a function, an identifier (a cleanup) or `void …`. React calls whatever an effect returns as its cleanup; Chromium's scroll methods return a Promise though the DOM types say `void`, so `() => el.scrollIntoView()` threw on unmount and blanked the window (ENG-756). Write `{ return subscribe(); }` when the call returns a cleanup.
 - **`polaris/no-ptr-argument`** (`plugins/polaris/ptrArgument.mjs`): `bun:ffi`'s `ptr(…)` (however imported) is never a direct call argument; pass the typed array, or a subarray or view for an offset (ADR 0066). `ptr()` roots nothing, so the buffer can be collected before the call reads it. Storing an address (`BigInt(ptr(x))`, a `const`) stays allowed where a later call keeps its memory alive.
@@ -90,7 +90,7 @@ It can't see an imported constant, a computed duration, an aliased helper or `Ef
 
 ## Test determinism (ENG-1740)
 
-These rules share the `no-fixed-sleep` test and test-helper scope. They deliberately check recognizable syntax, not whether a test is deterministic in every execution.
+These rules share the `no-fixed-sleep` test and test-helper scope, `*.tear.ts` model tests included. They deliberately check recognizable syntax, not whether a test is deterministic in every execution.
 
 | Rule | What it reports | Existing hits | False positives / reviewed |
 | --- | --- | ---: | ---: |
@@ -104,7 +104,7 @@ These rules share the `no-fixed-sleep` test and test-helper scope. They delibera
 | `polaris/no-tautological-assertion` | Bun equality matchers comparing identical primitive literals, or `toBeDefined()` on a literal or fresh object/array. Assert a result of the code under test. | 0 | 0 / 0 |
 | `polaris/no-empty-test` | A Bun `test` or `it` with a literally empty callback body. Assert an outcome or mark it `test.todo`. | 0 | 0 / 0 |
 
-Counts are from the ENG-1740 introduction. The audit sampled up to 20 hits per rule without replacement (sorted by path and position, Python random seed `1740`), and reviewed every hit when there were fewer than 20. Fixture pairs exercise the guards even when the checkout contains no violations.
+Counts are from the ENG-1740 introduction; adding `*.tear.ts` to the scope found one more `no-unpaired-test-global-mutation` hit, which was fixed rather than baselined. The audit sampled up to 20 hits per rule without replacement (sorted by path and position, Python random seed `1740`), and reviewed every hit when there were fewer than 20. Fixture pairs exercise the guards even when the checkout contains no violations.
 
 Not covered: timing hidden behind helpers, throughput and memory assertions, network via arbitrary clients or wrappers, and cross-file restoration or arbitrary aliases. A second access to a shared key may be a read, not cleanup: this rule finds obvious omissions, not proofs of restoration. A nonempty test may assert in a helper, or deliberately check that an operation doesn't throw, so lint does not guess whether it has an assertion. Scheduling and machine assumptions need review at the call site.
 
