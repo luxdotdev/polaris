@@ -12,8 +12,7 @@ import { emptyConstellations } from "../../features/constellation/model/types.ts
 import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { C1, HOSTS, LEAD_SESSION, MODELS } from "../../features/sessions/preview/fixtures.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
-import { createNavigation } from "../../routes/navigation.ts";
-import { stageOf, viewedOf } from "../../routes/stage.ts";
+import { createNavigation, disposeNavigations } from "../../routes/navigation.testing.ts";
 import type { HostModel } from "../../store/hostModel.ts";
 import { type AppState, type Connection, initialState } from "../../store/store.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
@@ -24,6 +23,7 @@ afterEach(() => {
   cleanup();
   restoreDismissed();
   standInBridge(null);
+  disposeNavigations();
 });
 
 const lead = LEAD_SESSION.sessionId;
@@ -105,8 +105,9 @@ test("the Lead's row is current exactly when its session is on stage, in Orchest
     } as const,
     (choice) => {
       act(() => navigation.store.setState(choice));
-      const viewed = viewedOf(stageOf(navigation.current()));
-      const onStage = viewed?.hostKey === "local" && viewed.sessionId === lead;
+
+      const onStage =
+        choice.settings === null && choice.pane === "session" && choice.shared === null;
 
       expect(leadRow().getAttribute("aria-current") === "true").toBe(onStage);
     }

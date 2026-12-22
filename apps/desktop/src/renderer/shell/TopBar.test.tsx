@@ -10,7 +10,7 @@ import { dismiss, restoreDismissed } from "../features/needs-you/dismissed.ts";
 import { inboxKey } from "../features/needs-you/index.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { shortcutLabel } from "../routes/topBar.ts";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
 import { shellCommands } from "./commands.ts";
@@ -21,6 +21,7 @@ afterEach(() => {
   cleanup();
   // A test that dismisses must not leave later ones calm.
   restoreDismissed();
+  disposeNavigations();
 });
 
 const page = () => within(document.body);

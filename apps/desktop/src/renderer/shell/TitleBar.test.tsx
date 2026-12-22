@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { Stage, stageOf } from "../routes/stage.ts";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
@@ -20,7 +20,10 @@ import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
 import { closeFeedback } from "../feedback/index.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  disposeNavigations();
+});
 
 const page = () => within(document.body);
 

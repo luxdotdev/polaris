@@ -3,9 +3,10 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { standInBridge } from "../features/bridge.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostView } from "../routes/fixtures.testing.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../routes/navigation.testing.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { installFakeBridge } from "../test/bridge.testing.ts";
 import { AppProvider } from "./hooks.ts";
@@ -22,6 +23,8 @@ afterEach(() => {
   cleanup();
   // The window's one card outlives a test's render.
   resetOfflineCard();
+  standInBridge(null);
+  disposeNavigations();
 });
 
 const mount = () => {

@@ -13,7 +13,7 @@ import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { C1, HOSTS, MODELS } from "../../features/sessions/preview/fixtures.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../../routes/fixtures.testing.ts";
-import { createNavigation } from "../../routes/navigation.ts";
+import { createNavigation, disposeNavigations } from "../../routes/navigation.testing.ts";
 import type { NavState } from "../../routes/selection.ts";
 import { type AppState, type Connection, initialState } from "../../store/store.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
@@ -24,6 +24,7 @@ afterEach(() => {
   cleanup();
   restoreDismissed();
   standInBridge(null);
+  disposeNavigations();
 });
 
 const page = () => within(document.body);
@@ -198,6 +199,16 @@ describe("an idle sidebar doesn't wake (LA-M6)", () => {
     const armed = minuteTimers(() => mount(state, { topBar: "machines", sidebar }));
 
     expect(armed).toBe(0);
+  });
+
+  test("under Sessions on a Host it does arm one, for the rows' ages", () => {
+    const state = { hosts: [hostView("local")], hostModels: { local: hostModel([{ id: "w" }]) } };
+
+    const armed = minuteTimers(() =>
+      mount(state, { topBar: "machines", hostKey: "local", sidebar: "sessions" })
+    );
+
+    expect(armed).toBeGreaterThan(0);
   });
 });
 

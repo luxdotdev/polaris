@@ -13,7 +13,7 @@ import { setApprovalScope } from "../features/data/approval/decide.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../features/data/preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../features/data/preview/scene.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
-import { createNavigation } from "../routes/navigation.ts";
+import { createNavigation, disposeNavigations, settle } from "../routes/navigation.testing.ts";
 import { type AppState, type Connection, initialState } from "../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../test/bridge.testing.ts";
 import { useShownApproval } from "./approvalInView.ts";
@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  disposeNavigations();
 });
 
 let next = 0;
@@ -170,11 +171,12 @@ test("⌘⇧A answers the lowest card on screen, not the first pending (F4)", as
   await waitFor(() => expect(answered().map(([id]) => id)).toEqual([second.id]));
 });
 
-test("with several pending and none in view, ⌘⇧A answers none", () => {
+test("with several pending and none in view, ⌘⇧A answers none", async () => {
   const commands = mount(requests(2), []);
 
   expect(commands.enabled("approval.approve")).toBe(false);
-  commands.run("approval.approve");
+  expect(commands.run("approval.approve")).toBe(false);
+  await settle();
   expect(answered()).toEqual([]);
 });
 
